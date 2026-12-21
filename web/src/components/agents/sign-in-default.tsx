@@ -3,7 +3,7 @@ import { codexCheckFailure, codexCheckUnsupported, sameCodexLogin, serverChanged
 import { CodexSignIn, type CodexMethod, keyLoginFailure } from '@/components/agents/codex-sign-in'
 import { label, loginFor } from '@/components/agents/agent-copy'
 import { AddedSwitches, loginAgent, useAgentLogins } from '@/components/agents/agent-logins'
-import { LoginAlternative, LoginFacts, NothingAdded, signInCommand, type SignInKind, SignInKindChoice, StepBody, Waiting } from '@/components/agents/sign-in-parts'
+import { LoginAlternative, LoginFacts, NothingAdded, signInCommand, SignInElsewhere, type SignInKind, SignInKindChoice, signsInElsewhere, StepBody, Waiting } from '@/components/agents/sign-in-parts'
 import { type SignInInput, SignInTerminal } from '@/components/assistant/sign-in'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -66,6 +66,10 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
   const [optionsChanged, setOptionsChanged] = useState(false)
   const agent = isCodex ? current : agents?.find((item) => item.name === target.agent)
   const loginInfo = agent && loginFor(agent)
+  // Once a read says the server keeps this sign-in out of the dashboard, no later read in this dialog brings the terminal or the key back.
+  const [latched, setLatched] = useState<AgentInfo | null>(null)
+  const elsewhere = latched ?? (agent && signsInElsewhere(agent) ? agent : null)
+  if (elsewhere && !latched) setLatched(elsewhere)
   const codex = agent?.source === 'shipped' && agent.name === 'codex'
   const switching = codex ? !!agent.login_found && !agent.login_problem : target.switching
   const [saving, setSaving] = useState(false)
@@ -190,8 +194,8 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
   }
   const header = (
     <DialogHeader>
-      <DialogTitle>{switching ? `Switch ${name} account` : <>Sign in to {name}{target.mode === 'again' && ' again'}</>}</DialogTitle>
-      {command && !ended && agent?.installed !== false && !codex && (
+      <DialogTitle>{elsewhere?.sign_in_refused ? `${name} sign-in is unavailable` : switching ? `Switch ${name} account` : <>Sign in to {name}{target.mode === 'again' && ' again'}</>}</DialogTitle>
+      {command && !ended && agent?.installed !== false && !codex && !elsewhere && (
         <DialogDescription>
           Runs <span className="font-code">{command}</span> in a new tab of your Environment terminal. The login it saves is your default login, in your home.
         </DialogDescription>
@@ -203,7 +207,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
     return (
       <>
         {header}
-        <Callout tone="needs-you" role="alert">{serverChanged}</Callout>
+        <Callout tone="warning" role="alert">{serverChanged}</Callout>
         <div className={dialogFooterClass}><Button variant="secondary" onClick={onClose}>Close</Button></div>
       </>
     )
@@ -213,7 +217,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
     return (
       <>
         {header}
-        <Callout tone="needs-you">{name} is not installed. Choose Set up on the Agents page to install it before signing in.</Callout>
+        <Callout tone="warning">{name} is not installed. Choose Set up on the Agents page to install it before signing in.</Callout>
         <div className={dialogFooterClass}>
           <Button onClick={() => { onClose(); useStore.getState().navigate('agents') }}>Open Agents</Button>
         </div>
@@ -226,6 +230,16 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
       <>
         {header}
         <Callout tone="failed" role="alert" actions={<Button variant="secondary" onClick={reload}>Retry</Button>}>{error}</Callout>
+      </>
+    )
+  }
+
+  if (elsewhere) {
+    return (
+      <>
+        {header}
+        <SignInElsewhere agent={elsewhere} />
+        <div className={dialogFooterClass}><Button variant="secondary" onClick={onClose}>Close</Button></div>
       </>
     )
   }
@@ -268,7 +282,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
         ) : (
           <>
             <StepBody>
-              <Callout tone={mismatch || unchanged || uncertain ? 'needs-you' : 'done'} title={<span role="status">{login
+              <Callout tone={mismatch || unchanged || uncertain ? 'warning' : 'done'} title={<span role="status">{login
                 // The account facts come from Claude Code's configuration, which the new sign-in may have written, not from the file read as the kind.
                 ? <LoginFacts login={mismatch ? { ...login, email: undefined, organization_name: undefined } : login} />
                 : saving ? 'API key saved' : uncertain ? 'Account change unconfirmed' : 'Login found'}</span>}>
@@ -309,7 +323,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
           {check === 'checking'
             ? <Waiting>{isCodex ? 'Checking your Codex login…' : 'Checking the sessions on your default login…'}</Waiting>
             : isCodex && check === codexCheckUnsupported
-              ? <Callout tone="needs-you" role="alert">{check}</Callout>
+              ? <Callout tone="warning" role="alert">{check}</Callout>
               : (
                 <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={() => runCheck()}>Retry</Button>}>
                   {isCodex ? check : <span className="font-code"><ServerText text={check} /></span>}

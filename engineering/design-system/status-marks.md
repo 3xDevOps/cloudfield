@@ -102,6 +102,12 @@ Three marks move wherever they show ([status-identity.md](status-identity.md#liv
   ticks out of step. A mark that starts to move sets its tiles' `startTime` to 0, the origin of the document
   timeline, so its place in the loop is the document clock's and it joins the others in the same frame however late
   it mounted. A negative `animation-delay` puts each tile its own number of steps further into the loop.
+- A moving mark's box clips its layers (`overflow: clip` with a 2px clip margin, so no stroke is cut). Unclipped, a
+  moving layer counts as overlapping everything painted after it, and each later item needs a compositor layer of its
+  own. The margin is a plain length: Chromium drops a `calc()` there. An engine without `overflow-clip-margin` leaves
+  the mark unclipped.
+- A stroke mark that does not move is one `<svg>` in the flow, with no positioned layers: a long list draws
+  hundreds of them. Working's tray keeps its layers at rest, so its still frame is the frame the loop starts on.
 - The resting drawing is the one drawn above; Working's is its still frame. Under reduced motion every mark shows it
   and nothing moves: the motion sits behind `motion-safe:`, so no rule can outrank the switch.
 

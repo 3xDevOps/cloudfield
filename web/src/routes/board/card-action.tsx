@@ -254,12 +254,6 @@ export function ReplyComposer({
             }
           }}
         />
-        {error && (
-          <p role="alert" className="break-words text-ui-sm text-state-failed">
-            {error}
-          </p>
-        )}
-        {!replies && <p role="status" className="text-ui-sm text-muted">{noLongerAnswers}</p>}
         <div className="flex items-center justify-end gap-2">
           <Button type="button" variant="ghost" size="sm" onClick={onDone}>
             Cancel
@@ -268,6 +262,12 @@ export function ReplyComposer({
             {sending ? 'Sending…' : 'Send'}
           </Button>
         </div>
+        {error && (
+          <p role="alert" className="break-words text-ui-sm text-state-failed">
+            {error}
+          </p>
+        )}
+        {!replies && <p role="status" className="text-ui-sm text-muted">{noLongerAnswers}</p>}
       </form>
     </PopoverContent>
   )

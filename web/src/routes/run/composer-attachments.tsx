@@ -36,7 +36,7 @@ function Chip({ image, index, state, disabled, onRemove }: {
   const name = attachmentName(image)
   const waiting = state.status === 'waiting'
   return (
-    <div className="flex h-7.5 max-w-56 min-w-0 shrink-0 items-center gap-1.5 rounded-control bg-soft pr-1 pl-1 shadow-[inset_0_0_0_1px_var(--seam)]" title={name}>
+    <div className="flex h-7.5 max-w-56 min-w-0 shrink-0 items-center gap-1.5 rounded-control bg-soft pr-1 pl-1 shadow-hairline" title={name}>
       {picture
         ? <span className="size-5.5 shrink-0 overflow-hidden rounded-chip bg-canvas">{preview && <img src={preview} alt={name} className={cn('size-full object-cover', waiting && 'opacity-muted')} />}</span>
         : <FileIcon aria-hidden className="ml-1 size-3.5 shrink-0 text-muted" />}

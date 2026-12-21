@@ -656,7 +656,7 @@ export function ShellTerminal({ shells, tabs, onCaptures }: {
         onCaptures={onCaptures}
         notice={notice && (
           <p role={dock.refusedMessage || error ? 'alert' : 'status'} className={cn('flex shrink-0 items-start gap-2 border-b border-seam py-1 pr-2 pl-3 text-ui-sm', dock.refusedMessage || error ? 'bg-state-failed/(--tone-wash) text-text' : 'text-muted')}>
-            {dock.refusedMessage || error ? <CircleX aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-failed" /> : <Info aria-hidden className="mt-0.5 size-3.5 shrink-0 text-icon-faint" />}
+            {dock.refusedMessage || error ? <span className="flex h-lh shrink-0 items-center"><CircleX aria-hidden className="size-3.5 shrink-0 text-state-failed" /></span> : <span className="flex h-lh shrink-0 items-center"><Info aria-hidden className="size-3.5 shrink-0 text-icon-faint" /></span>}
             <span className="min-w-0 break-words">{notice}</span>
           </p>
         )}

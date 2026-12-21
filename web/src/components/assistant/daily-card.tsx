@@ -213,11 +213,11 @@ export function DailySource({ method, daily, origin, expires }: { method: string
 export function DailyWarning({ daily }: { daily: DailyCard }) {
   const lines = [
     daily.lost && { tone: 'bg-state-failed-soft text-state-failed', text: `Cannot be undone: ${daily.lost}` },
-    daily.warning && { tone: 'bg-state-needs-you-soft text-state-needs-you', text: daily.warning },
+    daily.warning && { tone: 'bg-state-warning-soft text-text [&>svg]:text-state-warning', text: daily.warning },
   ].filter(Boolean) as { tone: string; text: string }[]
   return lines.map((line) => (
     <p key={line.text} data-slot="daily-warning" className={cn('flex min-w-0 items-start gap-1.5 rounded-control p-2 text-ui-sm font-medium', line.tone)}>
-      <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+      <span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3.5 shrink-0" /></span>
       <span className="min-w-0 break-words">{line.text}</span>
     </p>
   ))

@@ -34,7 +34,7 @@ export function AttachDialog({ member, onClose }: { member: Member; onClose: () 
         <ol className="flex min-w-0 flex-col gap-4">
           <li className="flex min-w-0 gap-3">
             <span aria-hidden className={step}>1</span>
-            <FormField className="min-w-0 flex-1" label="Their GitHub username" error={who.trim() && !login ? 'Enter a GitHub username, such as octocat, or paste their profile link.' : undefined}>
+            <FormField className="min-w-0 flex-1" label="Their GitHub username" help="Such as octocat, or paste their profile link." error={who.trim() && !login ? 'Enter a GitHub username, such as octocat, or paste their profile link.' : undefined}>
               <AtInput value={who} onChange={setWho} />
             </FormField>
           </li>

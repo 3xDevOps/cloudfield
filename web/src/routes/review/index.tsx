@@ -246,8 +246,8 @@ function Nothing() {
                     trailing={<RelativeTime compact at={row.run.stateChangedAt} />}
                     onClick={() => navigate('run', { runId: row.run.id })}
                   >
-                    {runLabel(row.run)}
-                    <span className="text-muted"> / {workspaces[row.run.workspace_id]?.name ?? row.run.workspace_id}</span>
+                    <bdi>{runLabel(row.run)}</bdi>
+                    <span className="text-muted"> / <bdi>{workspaces[row.run.workspace_id]?.name ?? row.run.workspace_id}</bdi></span>
                   </ListRow>
                 </li>
               ))}

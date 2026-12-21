@@ -35,6 +35,13 @@ type signInSeam struct {
 	// RunningLoginSignIn: before or after it reads the running sign-in.
 	settle           func()
 	settleBeforeRead bool
+	// defaultSandbox and defaultRefused are what DefaultSignIn answers.
+	defaultSandbox bool
+	defaultRefused string
+}
+
+func (f *signInSeam) DefaultSignIn(context.Context, domain.MemberID, string) (bool, string) {
+	return f.defaultSandbox, f.defaultRefused
 }
 
 func (f *signInSeam) BeginLoginSignIn(_ context.Context, _ domain.MemberID, _, name string, shared, console bool, added func(domain.AgentLogin)) (domain.LoginID, error) {
@@ -449,5 +456,58 @@ func TestAgentLoginListSaysWhenAddedLoginsCannotRun(t *testing.T) {
 	e.srv.cfg.LoginSignIns = &fakeLoginSignIns{}
 	if _, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: "claude", Name: "Team"}); perr == nil || perr.Code != protocol.CodeInvalidParams {
 		t.Fatalf("agent.login.add \"Team\" where added logins run = %v; want the name refused", perr)
+	}
+}
+
+// A server that signs the default login in in a sandbox of its own says so
+// in agent.list and reserves that sign-in through agent.login.add with
+// replace "default"; one that signs the agent in nowhere gives its reason
+// in both, and reserves nothing.
+func TestTheDefaultLoginSignsInThroughAddWhereTheServerSaysSo(t *testing.T) {
+	e := newLoginEnv(t)
+	seam := &signInSeam{defaultRefused: "test: this server signs claude in nowhere"}
+	e.srv.cfg.LoginSignIns = seam
+	add := protocol.AgentLoginAddParams{Agent: "claude", Replace: "default"}
+	listed := func() protocol.AgentInfo {
+		t.Helper()
+		raw, perr := e.call(t, e.member.ID, protocol.MethodAgentList, protocol.AgentListParams{})
+		if perr != nil {
+			t.Fatal(perr)
+		}
+		var out protocol.AgentListResult
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		for _, agent := range out.Agents {
+			if agent.Name == "claude" {
+				return agent
+			}
+		}
+		t.Fatalf("agent.list has no claude: %s", raw)
+		return protocol.AgentInfo{}
+	}
+
+	if _, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, add); perr == nil || perr.Code != protocol.CodeInvalidState || perr.Message != seam.defaultRefused {
+		t.Fatalf("a default sign-in the server refuses = %v; want its reason", perr)
+	}
+	if agent := listed(); agent.SignInSandbox || agent.SignInRefused != seam.defaultRefused {
+		t.Fatalf("agent.list gives sign_in_sandbox %v, sign_in_refused %q; want the reason alone", agent.SignInSandbox, agent.SignInRefused)
+	}
+
+	seam.defaultSandbox, seam.defaultRefused = true, ""
+	if agent := listed(); !agent.SignInSandbox || agent.SignInRefused != "" {
+		t.Fatalf("agent.list gives sign_in_sandbox %v, sign_in_refused %q; want the sandbox", agent.SignInSandbox, agent.SignInRefused)
+	}
+	named := add
+	named.Name = "work"
+	if _, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, named); perr == nil || perr.Code != protocol.CodeInvalidParams {
+		t.Fatalf("a default sign-in with a name = %v; want invalid params", perr)
+	}
+	if len(seam.reached) != 0 {
+		t.Fatalf("the seam was reached by %v; want nothing", seam.reached)
+	}
+	raw, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, add)
+	if perr != nil || !strings.Contains(string(raw), "lgn-signin0000") || strings.Join(seam.reached, ",") != "replace default" {
+		t.Fatalf("a default sign-in = %s, %v, reached %v; want the sign-in's own id", raw, perr, seam.reached)
 	}
 }

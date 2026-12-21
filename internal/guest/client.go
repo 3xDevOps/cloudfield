@@ -103,6 +103,8 @@ type Info struct {
 	// HelperKeepers reports a guest that gives a helper root directories
 	// and connects to a socket in one, so it can run an agent keeper.
 	HelperKeepers bool
+	// HelperShown reports a guest that reads HelperSpec.Shown.
+	HelperShown bool
 }
 
 // Size is a terminal's geometry.
@@ -134,6 +136,9 @@ type ProcessSpec struct {
 	// made: the process runs in that helper's cgroup, namespaces and
 	// mounts.
 	Helper HelperRef
+	// OwnGroup, with Helper, starts the process in a cgroup of its own,
+	// which StopHelperProcess ends as a whole.
+	OwnGroup bool
 }
 
 // BootSpec starts a session: dockerd when NestedDocker is set and the image
@@ -327,6 +332,7 @@ func (c *Client) Ping(ctx context.Context) (Info, error) {
 		Helpers:   slices.Contains(reply.GetCapabilities(), HelpersCapability),
 	}
 	info.HelperKeepers = info.Helpers && slices.Contains(reply.GetCapabilities(), HelperKeepersCapability)
+	info.HelperShown = info.Helpers && slices.Contains(reply.GetCapabilities(), HelperShownCapability)
 	for _, lack := range reply.GetHelperLacks() {
 		info.HelperLacks = append(info.HelperLacks, truncate(lack))
 	}
@@ -401,6 +407,21 @@ func (c *Client) Connect(ctx context.Context, id, path string) (*Process, error)
 // HelperKeepersCapability either, with FAILED_PRECONDITION.
 func (c *Client) ConnectHelper(ctx context.Context, ref HelperRef, id, path string) (*Process, error) {
 	return c.connect(ctx, c.api.ConnectHelper, &guestpb.ConnectRequest{Id: id, Path: path, Helper: ref.proto()})
+}
+
+// StopHelperProcess ends every process of the process id that was spawned
+// with OwnGroup in the helper ref names, and returns once the guest found
+// none left. An ID no spawn reached the guest with yet starts nothing
+// later. A guest from before the call fails with errors.ErrUnsupported.
+func (c *Client) StopHelperProcess(ctx context.Context, ref HelperRef, id string) error {
+	_, err := c.api.StopHelperProcess(ctx, &guestpb.StopHelperProcessRequest{Helper: ref.proto(), Id: id})
+	switch status.Code(err) {
+	case codes.OK:
+		return nil
+	case codes.Unimplemented:
+		return fmt.Errorf("guest: stop %s: the VM's helper predates it: %w", id, errors.ErrUnsupported)
+	}
+	return fmt.Errorf("guest: stop %s: %w", id, err)
 }
 
 func (c *Client) connect(ctx context.Context, call func(context.Context, *guestpb.ConnectRequest, ...grpc.CallOption) (*guestpb.ConnectReply, error), req *guestpb.ConnectRequest) (*Process, error) {
@@ -729,7 +750,7 @@ func retry[T any](ctx context.Context, call func() (T, error)) (T, error) {
 }
 
 func (s ProcessSpec) proto() *guestpb.Process {
-	p := &guestpb.Process{Id: s.ID, Argv: s.Argv, Env: s.Env, User: s.User, Dir: s.Dir, Lossless: s.Lossless, NoNewPrivileges: s.NoNewPrivileges}
+	p := &guestpb.Process{Id: s.ID, Argv: s.Argv, Env: s.Env, User: s.User, Dir: s.Dir, Lossless: s.Lossless, NoNewPrivileges: s.NoNewPrivileges, OwnGroup: s.OwnGroup}
 	if s.Helper.Run != "" {
 		p.Helper = s.Helper.proto()
 	}

@@ -233,7 +233,7 @@ export function NoteDetail({ workspaceID, id, client, canWrite, agents, items, u
       <dl aria-label="Facts" className="grid min-w-0 grid-cols-[5.5rem_minmax(0,1fr)] gap-x-3 gap-y-2.5 border-t border-seam pt-4">
         <Fact term="In briefs"><InBriefs item={note} used={used} /></Fact>
         <Fact term="Author">
-          <span className="inline-flex min-w-0 items-center gap-1.5">
+          <span className="inline-flex max-w-full min-w-0 items-center gap-1.5">
             <Avatar name={author === 'you' ? selfName ?? 'You' : author} member={authorMember} />
             <span className="truncate">{author === 'you' ? 'You' : author}</span>
           </span>

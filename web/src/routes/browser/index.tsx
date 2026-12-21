@@ -755,6 +755,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       </Button>
       <AddressBar url={page && page.url !== 'about:blank' ? page.url : ''} going={going} disabled={!status?.available} ports={page ? ports?.list ?? [] : []} input={address} onSubmit={go} onOpened={focusPage}
         loading={loading || page?.loading}
+        compact={compact}
         place={<Tooltip content={local ? 'Runs on this computer' : 'Runs on the server, beside the session'}><span role="img" aria-label={local ? 'Runs on this computer' : 'Runs on the server'} className="pointer-events-auto flex"><PlaceIcon /></span></Tooltip>}
         trailing={wide && (
           <Menu>
@@ -894,7 +895,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     <div ref={paneRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
       {shownNotice && (
         <div role={shownNotice.tone === 'failed' ? 'alert' : 'status'} className={cn('flex shrink-0 animate-fade-in items-start gap-2 border-b border-seam py-1.5 pr-1.5 pl-2.5 text-ui-sm text-text motion-reduce:animate-none', shownNotice.tone === 'failed' && 'bg-state-failed/(--tone-wash)')}>
-          {shownNotice.tone === 'failed' ? <CircleX aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-failed" /> : <Info aria-hidden className="mt-0.5 size-3.5 shrink-0 text-icon-faint" />}
+          {shownNotice.tone === 'failed' ? <span className="flex h-lh shrink-0 items-center"><CircleX aria-hidden className="size-3.5 shrink-0 text-state-failed" /></span> : <span className="flex h-lh shrink-0 items-center"><Info aria-hidden className="size-3.5 shrink-0 text-icon-faint" /></span>}
           <span className="min-w-0 flex-1 break-words py-px">{shownNotice.text}</span>
           {notice && <Button variant="ghost" size="icon-sm" label="Dismiss" onClick={() => setNotice(null)}><X /></Button>}
         </div>

@@ -13,11 +13,12 @@ import {
   Search,
   SquareTerminal,
   Trash2,
+  TriangleAlert,
   type LucideIcon,
 } from '@/components/icons'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Shimmer } from '@/components/ui/shimmer'
-import { type Tone, StatusMark } from '@/components/ui/status-dot'
+import { type NoticeTone, type Tone, StatusMark } from '@/components/ui/status-dot'
 import { clockTime } from '@/lib/format'
 import { prefersReducedMotion, useElementSize } from '@/lib/hooks'
 import { cn, focusRing, focusRingInset } from '@/lib/utils'
@@ -338,7 +339,7 @@ export function EventRow({
   full,
   children,
 }: {
-  tone?: Tone
+  tone?: NoticeTone
   still?: boolean
   trailing?: React.ReactNode
   detail?: React.ReactNode
@@ -349,7 +350,7 @@ export function EventRow({
   return (
     <div data-slot="event-row" className="flex min-w-0 flex-col text-ui-sm text-muted">
       <div className="flex min-h-7 min-w-0 items-center gap-2">
-        <StatusMark tone={tone} still={still} />
+        {tone === 'warning' ? <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" /> : <StatusMark tone={tone} still={still} />}
         <span className={cn('min-w-0 flex-1 break-words', tone !== 'neutral' && 'text-text')}>{children}</span>
         {trailing !== undefined && <span className="shrink-0 pl-2 text-icon-faint tabular-nums">{trailing}</span>}
       </div>

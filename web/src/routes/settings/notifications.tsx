@@ -33,7 +33,7 @@ const hosted = <Guide to="the-dashboard">the dashboard your server hosts</Guide>
 function help(state: PushState | null, gateway: string | undefined, hinted = false): ReactNode {
   if (!state) return 'Reading this device…'
   if (state.kind === 'blocked') {
-    if (androidShell()) return 'Android blocks notifications from Cloudfield. Allow them under App info → Notifications (long-press the Cloudfield icon), then turn this on.'
+    if (androidShell()) return 'Android blocks notifications from Cloudfield. Allow them under App info > Notifications (long-press the Cloudfield icon), then turn this on.'
     return 'This browser blocks notifications from this dashboard. Allow them in its site settings, then reload.'
   }
   if (state.kind !== 'unsupported') {

@@ -1,4 +1,4 @@
-import type { Tone } from '@/components/ui/status-dot'
+import type { NoticeTone, Tone } from '@/components/ui/status-dot'
 import type { SessionItem, SessionRequest, SessionScreen, SessionToolCall } from '@/lib/session-types'
 import type { RoomCause } from '@/lib/types'
 import { toolTenses } from '@/store/activity'
@@ -78,7 +78,7 @@ export type SessionRow =
       via?: string
       reply?: { authorID: string; via?: string; body: string }
     }
-  | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: Tone; report?: true; full?: true; plain?: true }
+  | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: NoticeTone; report?: true; full?: true; plain?: true }
   | { kind: 'finished'; id: string; at: string; text: string; tone: Tone }
   | { kind: 'agent-message'; id: string; at: string; messageID: string }
   | { kind: 'screen'; id: string; at: string; seq: number; screen: SessionScreen }
@@ -324,7 +324,7 @@ export function turnRows(turn: Turn): SessionRow[] {
             at: item.time,
             text: item.notice.title,
             detail: item.notice.description,
-            tone: item.notice.severity === 'error' ? 'failed' : item.notice.severity === 'warning' ? 'needs-you' : 'neutral',
+            tone: item.notice.severity === 'error' ? 'failed' : item.notice.severity === 'warning' ? 'warning' : 'neutral',
             // Keep quoted questions and interruption errors whole, outside later work and without turning agent text into links.
             ...(plainNotice.test(item.notice.title) ? { full: true as const, plain: true as const } : {}),
           } })

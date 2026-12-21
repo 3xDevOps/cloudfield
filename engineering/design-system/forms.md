@@ -29,10 +29,17 @@ that picks the kind at the right end of the label row (`action`), so the label i
   Optional after it in `text-ui-sm` `text-muted`, 6px away, on the same baseline and outside the label, so the field's
   name stays its label. A required field gets no visible mark; its control carries `aria-required`.
 - Field: 32px (`h-8`), 10px side padding, `rounded-control`, `bg-canvas`, `text-ui` `text-text`; placeholder
-  `--icon-faint`. Machine values (IDs, scripts, paths, commands) use `font-code` at 12px.
+  `--icon-faint`. Machine values (IDs, scripts, paths, commands) use `font-code` at 12px. A one-line value or
+  placeholder that does not fit ends in an ellipsis while the field is not focused (`Input` carries `text-ellipsis`),
+  so a cut address or name never looks whole.
 - Hint: one line 6px below, `text-ui-sm` `--text-muted` on every surface. An error replaces the hint in
   `text-state-failed`, in the server's own words ([wording.md](wording.md#errors)). A length limit shows as `7/32` at
-  the right end of that line, in `tabular-nums`.
+  the right end of that line, in `tabular-nums`. A field whose error can come and go keeps a standing hint, so the
+  error takes its line and nothing under the field moves.
+- A line that comes and goes never moves the control a person aims at. It replaces the hint in place, or sits on the
+  side away from the box's anchored edge: above a box anchored at the bottom (a composer), after the send row of one
+  anchored at the top (New session, a popover hanging from a card). A choice whose consequence differs per option
+  keeps every option's line in one place sized to the longest, so picking one moves nothing.
 
 | State | Look |
 | --- | --- |
@@ -127,7 +134,8 @@ empty value.
   `bg-action` and draws its mark in `text-on-accent` at a 2px stroke, the mark drawing itself in 200ms on
   `--ease-enter`. Mixed is a short dash.
 - The label sits 10px to the right; the box aligns with its first line. An optional hint sits under it in `text-ui-sm`.
-  The whole label is the target. Rows sit 10px apart. Space toggles.
+  The whole label is the target. Rows sit 10px apart. Space toggles. Under a finger the box, a radio and a switch reach
+  16px further each way (`coarseHitArea`), past 44px; a scroller that holds one at its edge pads 16px for it.
 - A parent shows mixed while only some children are on. Children indent 26px, so their boxes line up under the parent's
   label.
 - A checkbox whose choice needs a consequence line may sit in a bordered option: `rounded-control`, a `--seam` ring,
@@ -147,11 +155,12 @@ Use checkboxes for several of a list, or for a yes-or-no choice in a form confir
   preview of a mode, puts it in the card's children. Three cards whose lines are short sit side by side once their own
   column is 34rem wide (`@container` on the group's parent, `@min-[34rem]:grid-cols-3`), so every meaning shows before
   the choice; the window's width does not decide, since the same group sits in a page column and in a dialog. Hover
-  takes the hover fill; the chosen card adds a 1.5px ring of `--text` at 55% and a check at its trailing end
-  (`shadow-card-chosen`). It is the one selected item that takes a ring. Another surface whose whole area is the radio
-  item draws its mark with `RadioMark`, the same circle and dot. A choice that opens controls of its own, such as
-  colour swatches, keeps them inside its card: the card surface wraps a bare `ChoiceCard` and, once chosen, the
-  controls under it, lined up with its name.
+  takes the hover fill; the chosen card adds a 1.5px ring of `--text` at 55% (`shadow-card-chosen`) and its filled
+  radio mark is the one sign of the choice, with no second check. It is the one selected item that takes a ring.
+  Another surface whose whole area is the radio item draws its mark with `RadioMark`, the same circle and dot; a card
+  with no radio mark, such as a decision's option, shows a check at its trailing end instead. A choice that opens
+  controls of its own, such as colour swatches, keeps them inside its card: the card surface wraps a bare
+  `ChoiceCard` and, once chosen, the controls under it, lined up with its name.
 - A risky choice keeps its consequence on its card: "Each sudo waits for you. The agent can still change your home."
 - The group is one tab stop (`role="radiogroup"`); arrow keys move the choice and the focus together. Options with no
   sentence of their own are a [segmented control](controls.md#segmented-controls).

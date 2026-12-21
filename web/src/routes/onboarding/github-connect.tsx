@@ -17,7 +17,7 @@ import { useStore } from '@/store'
 import type { Capability } from '@/lib/capability'
 import { useCommandName, useIsAdmin } from '@/store/hooks'
 
-const failedWell = `rounded-control bg-soft text-state-failed ring-1 ring-seam ${pane}`
+const failedWell = `${pane} text-state-failed`
 
 /** Other sub-screens are named by harness, and no registry name starts with `@`. */
 export const githubSubStep = '@github'

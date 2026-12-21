@@ -274,6 +274,9 @@ a plain image). The lockup is `clamp(260px, 38vw, 520px)` wide, 3vh above centre
   animation events, so each running animation wakes the main thread for a style pass at its iterations; two
   animations on a layer, or a short loop, multiply that. A loop that many elements run together starts them all at
   the timeline's origin (`startTime = 0`), so their iterations land in the same frame.
+- Clip a looping layer to its own small box (`overflow: clip`, with a clip margin where strokes reach the edge). The
+  compositor treats an unclipped moving layer as overlapping everything painted after it, so each later row, card or
+  panel needs a layer of its own, and every repaint on the page, a keystroke or a scrolled list, costs more.
 - A one-shot change may animate layout (a fold's height, a workbench panel's rectangle, the sidebar's width) because
   it ends. Never animate layout in a loop, during a drag, on a timer, or inside a virtual list.
 - A blur runs only in a one-shot swap of a small block. Surfaces never use a backdrop blur.
@@ -290,6 +293,7 @@ run.
 | --- | --- |
 | A shimmer or skeleton sweep on `background-position` | A band that moves with `transform` |
 | Every clock re-rendering its parent several times a second | One shared one-second ticker; the clock text in its own small component |
+| A long list re-rendering every row on the half-minute tick | Each row reads only the text it shows from the clock (`useClockText`), and re-renders when that text changes |
 | An animation on a shape inside an SVG | Animate the outer `<svg>` or an HTML wrapper |
 | A decorative loop that never ends | Play it a few times, then rest |
 | A glide restarted on every data tick | Glide only on a person's action |

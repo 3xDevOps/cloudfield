@@ -135,8 +135,17 @@ nearest. Diffs and lanes keep their own steps below; other tints off the scale a
 | `--agent-claude`, `--agent-pi`, `--agent-omp` | `#f2cdcd`, `#b4befe`, `#94e2d5` | The tint of an agent logo drawn in one colour. Other logos keep their makers' own colours or `--text`. No agent tint equals a state, warning, accent or action colour. |
 
 A member's colour is not a token: the server sends it and the dashboard applies it inline
-([status-identity.md](status-identity.md#member-colour)). It never replaces a state colour. Code syntax colours are a
-palette of their own; they never stand for a state or a warning.
+([status-identity.md](status-identity.md#member-colour)). It never replaces a state colour.
+
+Code syntax colours are a palette of their own; they never stand for a state or a warning, and none is peach.
+Keywords, headings and links take `--accent-text`, comments and punctuation `--text-muted`.
+
+| Token | Dark | Light | For |
+| --- | --- | --- | --- |
+| `--syntax-string` | `#a6e3a1` | `#2c6e1d` | Strings, patterns and inserted text. |
+| `--syntax-constant` | `#f5c2e7` | `#a8458f` | Numbers, booleans, null, constants and changed text. |
+| `--syntax-function` | `#89b4fa` | `#1a56d6` | Functions, types, classes and namespaces. |
+| `--syntax-invalid` | `#f38ba8` | `#bb0d33` | Invalid and deleted text. |
 
 ### Scrims and the control bar
 
@@ -196,6 +205,8 @@ one pixel at a time; the others keep their size. Terminals keep their own zoom. 
 
 | Token | Utility | Value | For |
 | --- | --- | --- | --- |
+| `--radius-xs` | `rounded-xs` | 2px | Context window grid cells, legend swatches and Trace segments; the joined corners of a split button. |
+| `--radius-bar` | `rounded-bar` | 4px | Trace bars and their skeleton; the compact switch's thumb. |
 | `--radius-chip` | `rounded-chip` | 5px | Tags, chips, keycaps, checkboxes, tree rows, the highlight inside a segmented control. |
 | `--radius-thumb` | `rounded-thumb` | 6px | A switch thumb, tooltips. |
 | `--radius-control-sm` | `rounded-control-sm` | 7px | Buttons and icon buttons 24px tall or less. |
@@ -204,8 +215,8 @@ one pixel at a time; the others keep their size. Terminals keep their own zoom. 
 | `--radius-card` | `rounded-card` | 14px | Cards and the framed empty state. |
 | `--radius-composer` | `rounded-composer` | 14px | The message composer. |
 | `--radius-dialog` | `rounded-dialog` | 16px | Dialogs and the command palette. |
+| `--radius-column` | `rounded-column` | `--radius-card` plus 4px | A Home board column and a framed Map section, which hold their cards 4px in. |
 | Tailwind's own | `rounded-full` | full | State badges, counts, avatars, the empty-state icon circle. |
-| Tailwind's own | `rounded-xs` | 2px | Context window grid cells and legend swatches; the joined corners of a split button. |
 
 Tailwind's `rounded-sm` maps to `--radius-control`, and `rounded-md` through `rounded-4xl` map to `--radius-panel`, so
 a stray default still lands on the scale.
@@ -226,6 +237,9 @@ gets its edge back as a forced-colors outline or a transparent 1px border
 | `shadow-card-hover` | lit, `0 0 0 1px` `--text` at 9%, `0 6px 16px -8px rgb(0 0 0 / 60%)` | A card that opens something, under the pointer. |
 | `shadow-card-chosen` | lit, `0 0 0 1.5px` `--text` at 55% | The chosen choice card. |
 | `shadow-button` | lit, `inset 0 0 0 1px var(--seam)` | Secondary buttons on `bg-soft`. Hover changes the fill to `bg-hover`, not the shadow. |
+| `shadow-hairline` | `inset 0 0 0 1px var(--seam)` | A chip on `bg-soft` that is not a button: an attachment in the composer. |
+| `shadow-composer`, `shadow-composer-focus` | lit, `0 0 0 1px` `--text` at 10% (20% with focus), then `--composer-drop`: `0 8px 24px -14px` black at 70% (20% in the light theme) | The message composer, and the box that stands in for it when the session takes no message. |
+| `shadow-scrim-up`, `shadow-scrim-up-raised` | `0 -1rem 1rem -0.5rem` in `--canvas` or `--raised` | The fade above pinned actions, over the content scrolling under them. |
 | `shadow-thumb` | lit, `0 0 0 1px` `--text` at 9%, `0 1px 2px rgb(0 0 0 / 30%)` | The raised piece in a sunk track: a segmented control's chosen segment, a pressed chip in a toggle bar; the sidebar's search box. |
 | `shadow-keycap` | lit, `inset 0 0 0 1px` and `inset 0 -2px 0`, both `currentColor` at 24% | Keyboard keys. `currentColor` keeps a keycap right on the primary button. |
 | `shadow-field` | sunk, `0 0 0 1px var(--seam)` | A field, select or time field at rest. |
@@ -235,6 +249,8 @@ gets its edge back as a forced-colors outline or a transparent 1px border
 | `shadow-overlay` | lit, `0 0 0 1px` `--text` at 9%, then `--overlay-drop`: `0 1px 2px rgb(0 0 0 / 30%), 0 8px 24px -8px rgb(0 0 0 / 55%)` | Menus, popovers, hover cards, tooltips, toasts. `--overlay-drop` is its drop alone, which the tone shadows below and a floating notice reuse. |
 | `shadow-overlay-failed`, `shadow-overlay-warning` | lit, `0 0 0 1px` of `--state-failed` or `--state-warning` at `--tone-ring` (20%), then `--overlay-drop`: `shadow-overlay` with its ring replaced | A failed or warning toast. The tone ring replaces the neutral ring; there is never a second ring. |
 | `shadow-dialog` | lit, `0 0 0 1px` `--text` at 9%, `0 1px 2px rgb(0 0 0 / 30%), 0 12px 32px -8px rgb(0 0 0 / 60%)` | Dialogs, the command palette, an expanded workbench panel. |
+
+`--lifted-shadow`, `0 0 0 1px var(--control-border)`, is the edge a gliding workbench tile draws from script.
 
 ## Size
 
@@ -311,6 +327,8 @@ and `easing()` in `web/src/lib/motion.ts`; code names a token, never a literal t
 | `--ease-sheet` | `cubic-bezier(0.32, 0.72, 0, 1)` | Sheets sliding in from an edge. |
 | `--ease-in-out` | `cubic-bezier(0.42, 0, 0.58, 1)` | Sweeps and wobbles: progress, shake, bob. |
 | `--ease-linear` | `linear` | Shimmer bands and spinners. |
+| `--ease-exit` | `cubic-bezier(0.4, 0, 1, 1)` | The launch splash leaving. |
+| `--ease-control-close` | `cubic-bezier(0.333333, 0.5, 0.666667, 1)` | The control light pouring and draining: it starts at 1.5x speed. |
 
 ### Duration
 
@@ -327,6 +345,9 @@ and `easing()` in `web/src/lib/motion.ts`; code names a token, never a literal t
 | `--duration-mail-live` | 4500ms | A live mail arrow on Home, in and out. |
 | `--duration-mark-slide` | 500ms (`--duration-500`) | One step of the Working mark: a tile slides into the empty slot. |
 | `--duration-mark-nod` | 3200ms | One loop of the Needs you mark's nod. |
+| `--duration-launch-fade`, `-land`, `-settle`, `-lockup`, `-dash` | 260, 520, 160, 140, 120ms | The launch splash's fade, landing glide, settle, lockup fade and ring dashes ([motion.md](motion.md#launch-splash)); `launch-splash.tsx` times its unmounts to the first three. |
+| `--duration-signin-rise` | 260ms | The first screen's lines rising in after the splash lands. |
+| `--duration-control-travel`, `-takeover`, `-fade` | 720, 1440, 540ms | The control light pouring or draining across the whole bar, a lost takeover's drain, and its turn to red first ([motion.md](motion.md#control-bar)). |
 
 Each role has a `duration-<role>` utility that also sets `--tw-duration`, so a later `transition-*` class cannot reset
 it. Raw steps cover the rest: `--duration-100`, `-130`, `-150`, `-200`, `-220`, `-250`, `-300`, `-360`, `-450`, `-500`,
@@ -350,6 +371,7 @@ A scale below 1 is one of 0.95, 0.97, 0.98 and 0.985.
 | `--rise-entrance` | 6px | New rows and chat blocks rise this far as they arrive. |
 | `--slide-toast` | 12px | A toast slides in this far from the right. |
 | `--stagger-row` | 40ms | Between rows arriving together, up to the eighth; the rest arrive with it. |
+| `--stagger-rise` | 75ms | Between the first screen's lines rising in. |
 | `--stagger-cell` | 2ms | Between cells of the context window grid. |
 
 ### Animations
@@ -386,16 +408,13 @@ change that first builds the component; nothing else repeats it.
 
 | Component | Values |
 | --- | --- |
-| Composer text box | Drop `0 8px 24px -14px` black at 70% in the dark theme, 20% in the light one ([chat.md](chat.md#the-composer)) |
 | Request card | Ring 1.5px; the lift is the overlay's drop (`--overlay-drop`), so it follows the theme ([chat.md](chat.md#request-cards)) |
-| Compact switch, Trace bars | 4px radius |
-| Home board column | 18px radius, the card's 14px plus its 4px inset ([screens.md](screens.md#home)) |
 | Diff intraline words; in-panel tab bar | 3px radius; 2px radius |
 | Streaming caret | 7 by 14px, 2px radius ([chat.md](chat.md#messages)) |
 | Person's message bubble | 16px corners (`rounded-dialog`), 5px at the trailing foot (`rounded-chip`); a teammate's ring 1.5px at 80% |
-| Control bar | Pour 720ms, lost 540ms, drain 1440ms, request fill 3s ([motion.md](motion.md#control-bar)) |
+| Control bar | Request fill 3s ([motion.md](motion.md#control-bar)) |
 | Tooltip | Opens after 250ms; at once within 300ms of another closing |
 | Toast | Stays 5s, then leaves, unless it is sticky or loading ([surfaces.md](surfaces.md#toasts)) |
 | Workbench | A window resize commits after 120ms without change |
 | Off-scale tints | Activity heatmap levels `--accent-mark` at 24%, 46%, 70% and 100%; a Trace bar's inner edge 55%, a Trace turn or group bar `--text` at 7% with its edge at 14%, the Trace now line `--state-working` at 70%, the running Trace bar's light 35%; the workspace letter tile `--accent-mark` at 16%; the sticky note `--accent-mark` at 24% over `--canvas`, its edge at 38% |
-| Launch splash | Its timeline, scoped to `launch-splash` in `index.css` ([motion.md](motion.md#launch-splash)) |
+| Launch splash | Its `#181825` sky and the field's six colour stops, the same in every theme, in `index.css` and `launch-splash-opening.tsx`; its times are the `--duration-launch-*` tokens ([motion.md](motion.md#launch-splash)) |

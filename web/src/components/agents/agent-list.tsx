@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useRef } from 'react'
 import { enhancedSupported, label, ready, signedOutState, supportWords } from '@/components/agents/agent-copy'
 import { savedCodexKind } from '@/components/agents/codex-login'
-import { Ellipsis, LogIn, Play, Plus, RotateCw, Trash2 } from '@/components/icons'
+import { Ellipsis, LogIn, Play, Plus, RotateCw, Trash2, TriangleAlert } from '@/components/icons'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -111,16 +111,18 @@ export function AgentList({
         const signInWords = agent.login_problem ? 'Sign in again' : 'Sign in'
         const problem = installed && agent.login_problem
         const recover = runnable && signIn && problem
-        const action = runnable ? 'Run' : signIn ? signInWords : installed ? 'Log in' : 'Set up'
+        // The server signs this agent in nowhere: the action gives its reason, and is no main action.
+        const refused = !runnable && !!signIn && !!agent.sign_in_refused
+        const action = runnable ? 'Run' : refused ? 'See why' : signIn ? signInWords : installed ? 'Log in' : 'Set up'
         const button = (runnable || signIn || setup) && (
           <Button
             size="sm"
-            variant={agent.name === primary && !recover ? 'primary' : 'secondary'}
+            variant={agent.name === primary && !recover && !refused ? 'primary' : 'secondary'}
             data-agent-action={agent.name}
-            aria-label={!runnable && signIn ? `${signInWords} to ${name}` : `${action} ${name}`}
+            aria-label={refused ? `See why ${name} sign-in is unavailable` : !runnable && signIn ? `${signInWords} to ${name}` : `${action} ${name}`}
             onClick={() => (runnable ? onRun(agent) : signIn ? signIn(agent) : setup?.(agent))}
           >
-            {settings && (runnable ? <Play /> : installed ? <LogIn /> : <Plus />)}
+            {settings && (runnable ? <Play /> : installed ? !refused && <LogIn /> : <Plus />)}
             {action}
           </Button>
         )
@@ -151,7 +153,7 @@ export function AgentList({
                 <span className={cn('text-ui font-medium text-text', !compactAction && 'truncate')}>{name}</span>
                 <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-ui-sm text-muted">
                   <span className={compactAction ? 'inline-flex min-w-0 items-center gap-1.5' : 'contents'}>
-                    <StatusMark tone={problem ? 'needs-you' : available ? 'done' : 'neutral'} />
+                    {problem ? <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" /> : <StatusMark tone={available ? 'done' : 'neutral'} />}
                     <span>{facts(agent, !!compactAction)}</span>
                   </span>
                   <span className={compactAction ? 'inline-flex items-center gap-1.5' : 'contents'}>
@@ -187,8 +189,7 @@ export function AgentList({
         const status = problem
           ? shown && shown.length > 1 ? `default login ${signedOutState(agent).toLowerCase()}` : signedOutState(agent)
           : !available ? 'No login found' : issue ?? (agent.login_found === undefined ? 'Installed' : onRun ? 'Ready' : 'Login found')
-        const badge = problem || !available ? <StateBadge tone="needs-you">{status}</StateBadge>
-          : issue === 'Needs attention' ? <Badge tone="warning">{status}</Badge>
+        const badge = problem || !available || issue === 'Needs attention' ? <Badge tone="warning">{status}</Badge>
           : <StateBadge tone={issue ? 'working' : 'done'}>{status}</StateBadge>
         return (
           <li key={agent.name} className={cn(row, selected === agent.name && 'bg-selection')}>

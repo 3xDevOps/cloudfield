@@ -59,6 +59,8 @@ describe('a session Always allow covers', () => {
     expect(screen.queryByRole('button', { name: 'Follow my setting' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'How it works' }))
     expect(screen.getByText(/only future Enhanced tool requests/)).toBeDefined()
+    // Under the label and value rather than in the narrow value column, so its label stays on one line.
+    expect(screen.getByRole('button', { name: 'Allow in this session' }).closest('dd')!.className).toContain('col-span-full')
     await userEvent.click(screen.getByRole('button', { name: 'Allow in this session' }))
     expect(api.runAutoAllowSet).toHaveBeenCalledWith('run_1', 'on', was)
   })

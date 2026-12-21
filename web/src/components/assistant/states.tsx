@@ -53,7 +53,7 @@ function usePagePrompts(): Example[] {
 
 /** The Assistant's mark, standing alone at the head of a start or setup. */
 function Mark() {
-  return <IconTile aria-hidden className="size-10.5 rounded-full bg-text/5 shadow-none [&_svg]:size-4"><Sparkles /></IconTile>
+  return <IconTile aria-hidden className="size-10.5 rounded-full bg-text/(--tone-wash) shadow-none [&_svg]:size-4"><Sparkles /></IconTile>
 }
 
 export function AssistantSetup({ status }: { status: AssistantStatus }) {
@@ -137,11 +137,13 @@ export function EmptyConversation({ autoApprove, account, onPick }: { autoApprov
       <div className="flex max-w-75 flex-col items-center gap-1.5">
         <Mark />
         <h3 className="mt-2.5 text-title text-text">What should I do?</h3>
-        <p className="text-ui text-muted">
-          <Shield aria-hidden className="mr-1.5 inline size-3.5 align-[-2px] text-icon-faint" />
-          {autoApprove
-            ? 'Acts with your permissions. Launches, messages and stops your sessions and saves your environment without asking.'
-            : 'Acts with your permissions. Asks before it launches, messages or stops a session, or saves your environment.'}
+        <p className="flex items-start gap-1.5 text-ui text-muted">
+          <span className="flex h-lh shrink-0 items-center"><Shield aria-hidden className="size-3.5 text-icon-faint" /></span>
+          <span className="min-w-0">
+            {autoApprove
+              ? 'Acts with your permissions. Launches, messages and stops your sessions and saves your environment without asking.'
+              : 'Acts with your permissions. Asks before it launches, messages or stops a session, or saves your environment.'}
+          </span>
         </p>
         {account}
       </div>

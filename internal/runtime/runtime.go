@@ -271,6 +271,19 @@ type Mount struct {
 	// lookup a session VM makes. Docker resolves Subpath once, at container
 	// start, and ignores it.
 	NoSymlinks bool `json:",omitempty"`
+	// Hidden holds paths relative to HostPath the sandbox never sees, one
+	// per line; a string keeps Mount comparable. Only a session VM's file
+	// service hides them, answering each as absent with everything beneath
+	// it: Docker refuses such a mount.
+	Hidden string `json:",omitempty"`
+}
+
+// HiddenPaths is m.Hidden as a list.
+func (m Mount) HiddenPaths() []string {
+	if m.Hidden == "" {
+		return nil
+	}
+	return strings.Split(m.Hidden, "\n")
 }
 
 // MountKind names what a mount holds.

@@ -627,8 +627,8 @@ restart delays them rather than losing them, and neither carries the body:
 
 The dashboard's Activity feed shows `coord.message` as a row with an icon for
 the kind, then sender → recipient and, once the message is loaded, its
-delivery word, such as `run-child → run-parent · Delivered`. An
-acknowledgement shows as `run-child → run-parent · Acknowledged`.
+delivery word, such as `run-child → run-parent / Delivered`. An
+acknowledgement shows as `run-child → run-parent / Acknowledged`.
 `cloudfield timeline` prints the send as `<from-run> -> <to-run> · question`.
 Neither shows the body. Bodies come from `cloudfield messages` and
 `coord.messages.list`.
@@ -1820,12 +1820,7 @@ and security disclosure. Options take ids of 1 to 32 letters, digits, `-` or
 `_`, at most 8 of them; `-` alone is refused, as `cfd answer` reads
 an answer in words from stdin for it.
 
-This server refuses `pictures`, `group` and `replaces`, in `coord.ask` and
-in a report's `questions`, with `CodeInvalidParams`: `pictures, groups and
-replaces are not available yet; ask without them`. The rest of this
-paragraph and the versioned mail below describe them once they are
-available.
-Where the server takes them, `coord.status` lists the
+`coord.status` lists the
 `coord.ask.pictures` capability while the workspace has questions on;
 `ask --help`, `report --help` and the session tools `aether_ask` and
 `aether_report` describe them only then. From the CLI, a question with

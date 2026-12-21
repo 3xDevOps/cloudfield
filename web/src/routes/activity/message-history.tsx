@@ -84,9 +84,9 @@ export function MessageHistory({
 
   return (
     <>
-      {error && <div className="mx-auto w-full max-w-200 shrink-0 px-4 pb-3 sm:px-6"><Callout tone="failed" role="alert">{error}</Callout></div>}
+      {error && <div className="mx-auto w-full max-w-260 shrink-0 px-4 pb-3 sm:px-6"><Callout tone="failed" role="alert">{error}</Callout></div>}
       <div ref={scroller} role="region" aria-label="Agent messages" className={cn(focusRingInset, 'min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]')}>
-        <div className="mx-auto w-full max-w-200 min-w-0 px-1 pb-8 sm:px-3">
+        <div className="mx-auto w-full max-w-260 min-w-0 px-1 pb-8 sm:px-3">
           {waiting && <MessageSkeleton label="Loading agent messages" />}
           {loaded && shown.length === 0 && !error && (
             <EmptyState icon={<MessageSquare />} title={messages.length === 0 ? 'No agent messages yet' : 'No messages match'}>

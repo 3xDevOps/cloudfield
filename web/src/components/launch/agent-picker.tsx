@@ -148,7 +148,7 @@ export function SignedOutNote({ agent, owner, signedIn = false }: { agent: Agent
   const blocks = agent.login_blocks_launch && !signedIn
   return (
     <LaunchNote
-      tone="needs-you"
+      tone="warning"
       title={signedOutTitle(agent, owner)}
       action={!owner && canSignIn && <Button type="button" size="card" variant="secondary" aria-label={`Sign in to ${agentLabel(agent, agent.name)} again`} hint={`Sign in to ${agentLabel(agent, agent.name)} again`} onClick={() => openSignIn({ agent: agent.name, mode: 'again' })}>Sign in again</Button>}
     >

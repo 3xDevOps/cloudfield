@@ -14,18 +14,18 @@ describe('readiness', () => {
   it.each([
     ['Not installed', { agents: [claude({ installed: false })] }, { className: 'text-muted', refused: true }],
     ['Not installed', { agents: [] }, { className: 'text-muted', refused: true }],
-    ["Needs Bob's login", { agents: [claude({ login_missing: true })], usage: usage(10) }, { className: 'text-state-needs-you', refused: true, title: "Needs Bob's login" }],
+    ["Needs Bob's login", { agents: [claude({ login_missing: true })], usage: usage(10) }, { className: 'text-state-warning', refused: true, title: "Needs Bob's login" }],
     ['Your account only', { agents: [claude({ own_account_only: true })] }, { className: 'text-muted', refused: true }],
     ['Unavailable', { agents: [claude({ unavailable: hardLink })] }, { className: 'text-state-failed', title: hardLink, refused: true }],
     ['Sign in after launch', { agents: [claude({ login_found: false })] }, { className: 'text-muted', signIn: true }],
-    ['Signed out', { agents: [claude({ login_problem: signedOut, login_blocks_launch: true })], usage: usage(10) }, { className: 'text-state-needs-you', title: signedOut }],
+    ['Signed out', { agents: [claude({ login_problem: signedOut, login_blocks_launch: true })], usage: usage(10) }, { className: 'text-state-warning', title: signedOut }],
     ['Ready', { agents: [claude()] }, { className: 'text-text' }],
     ['Ready', { agents: [claude()], usageError: 'account.usage: usage providers unavailable' }, { className: 'text-text', title: 'Usage not read: account.usage: usage providers unavailable' }],
     ['Not checked', { agentsError: 'agent.list: connection refused' }, { className: 'text-state-failed', title: 'agent.list: connection refused' }],
     ['40% used', { agents: [claude()], usage: usage(40) }, { className: 'text-text' }],
     ['85% used', { agents: [claude()], usage: usage(85) }, { className: 'text-state-warning' }],
     ['100% used', { agents: [claude()], usage: usage(100) }, { className: 'text-state-warning' }],
-    ['40% used · stale', { agents: [claude()], usage: usage(40, 'stale') }, { className: 'text-text', title: 'vendor timed out' }],
+    ['40% used, stale', { agents: [claude()], usage: usage(40, 'stale') }, { className: 'text-text', title: 'vendor timed out' }],
   ])('says %s', (text, status, rest) => {
     expect(readiness(status, 'claude', 'Bob', now)).toEqual({ text, title: undefined, ...rest })
   })

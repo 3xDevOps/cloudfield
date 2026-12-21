@@ -18,9 +18,11 @@ import (
 // commitInHelper commits what the tree of helper id holds, as a process of
 // that helper.
 func (s *Scheduler) commitInHelper(ctx context.Context, id runtime.ID, message string) error {
-	// The runtime sends a kill to a commit this limit cuts short. A git of
-	// it that still runs holds the index's lock, on which the next try's
-	// commit fails and repeats.
+	// The runtime stops a commit this limit cuts short before Exec returns:
+	// the guest asks its git to end, which removes the index's lock, and
+	// kills what is left. In a paused session it kills nothing, the error
+	// says the stop is not confirmed, and git removes the lock once the
+	// session is resumed. The next try commits from the beginning.
 	ctx, cancel := context.WithTimeout(ctx, defaultHelperLimits.Commit)
 	defer cancel()
 	code, _, errOut, err := s.cfg.Runtime.Exec(ctx, id, []string{"/bin/sh", "-c", helperCommitScript, "commit", message}, s.cfg.WorktreeMount)
@@ -222,9 +224,8 @@ func (s *Scheduler) publishHelperLocked(ctx context.Context, entry, host *superv
 	}
 	if thawErr := ender.call(held, ender.limits.Thaw, func(ctx context.Context) error { return g.FreezeHelper(ctx, ref, false) }); thawErr != nil {
 		// A helper left held still answers no prompt, so its subsession
-		// ends. Its place and tree stay for its session's end, whose park
-		// the guest answers as it answered this one: the row says what
-		// this one left behind.
+		// ends. Its place and tree stay for its session's end. The row
+		// records what this park left behind.
 		if discarded {
 			record, written := context.WithTimeout(held, ender.limits.Reach)
 			err = errors.Join(err, slots.SetHelperSlotParked(record, slot.Run, slot.Incarnation, parked.Head, parked.Kept, true, ender.now()))

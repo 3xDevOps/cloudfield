@@ -172,7 +172,7 @@ evidence:
 | `system_fault` | Every read of the session's conditions failed for an hour, counted from the first failure or from the wait's report if later. A read that succeeds starts the hour over, and so does a server restart. Before that the wait is `source_unknown`. | `Needs you`, reason `wait broken: cannot read this session's wait conditions for over 1h, so the agent will not be woken`, and the read error. | Yes. |
 | `unverified` | The agent named no condition, or only ones that left pending before its current turn or whose wake was delivered. Once delivered, including a condition that resolved inside the agent's own report, the session waits on its agent, not on the condition. | The state, as described above. It goes stale like a wait with no condition. | No, until the wake has sat unread for 10 minutes: then the session is [stalled](#stalled). |
 
-The dashboard words the same evidence as "Waiting on <condition> · checked
+The dashboard words the same evidence as "Waiting on <condition> / checked
 2m ago", "Waiting on <condition>: status unknown since 01:10" or "Wait
 fault: <condition>".
 `wait` reaches every workspace member, so it never holds what a read found
@@ -385,7 +385,7 @@ woken, which is inexact for unread mail from another session.
 
 A reported success puts the session up for review. A row above the message
 box on the session page says what is true of its work and names what closing
-affects, such as **Finished · merged into main** or **Finished · commits not
+affects, such as **Finished / merged into main** or **Finished / commits not
 merged into main**; its arrow opens the list. It offers the close that fits:
 
 - **Mark complete** closes a live session as `completed`: it commits, publishes
@@ -2333,7 +2333,7 @@ started in Standard and switched to Enhanced, whose container would rerun its
 launch command.
 
 While it sleeps, the Chat view shows a one-row notice, **Asleep since
-&lt;time&gt; · processes stopped**, with **Resume** at its end. Selecting the
+&lt;time&gt;, processes stopped**, with **Resume** at its end. Selecting the
 row unfolds what the sleep kept and what it stopped. A session VM saved to
 disk reads **Asleep since &lt;time&gt;** alone, because its processes are
 saved. While the session wakes, the row reads **Waking…**.
@@ -2455,6 +2455,8 @@ more sessions sleep, sooner. A sleep has two steps:
    memory or a launch or wake needs the memory
    ([Recover from memory pressure](#recover-from-memory-pressure)).
    `--vm-unload-after 0` skips the first step: every sleep saves to disk.
+   With `--scoped-sessions` no VM is saved at this step: it is stopped
+   with its disks kept ([Scoped sessions](scoped-sessions.md#what-happens-to-a-sleeping-session)).
 
 On the host this default was measured on, 64% of the wakes of a sleeping
 session VM came within an hour of its sleep and 44% within 30 minutes.
@@ -4161,6 +4163,7 @@ sudo systemctl restart cloudfield-server
 | `--poll-interval` | `30s` | How often stalls and disk are checked, and an end that waits is started. Values above `1m` act as `1m`. | Keep it at a third of the threshold or less. |
 | `--run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced session of an agent that can restore its conversation keeps its container running, and how long any idle session VM runs before it falls asleep ([Idle sleep](#idle-sleep)). `0` keeps every session awake. | Lower on a host short of memory; `0` when processes in idle sessions must keep running. |
 | `--vm-unload-after` | `1h` | How long a sleeping session VM stays paused in memory, where it wakes in milliseconds, before it is saved to disk ([Sessions in VMs](#sessions-in-vms)). `0` saves every VM as it falls asleep. | Raise on a host with memory to spare, so more wakes are instant; lower, or `0`, when sleeping sessions must survive a host reboot sooner. |
+| `--scoped-sessions` | off | Stops a session VM with its disks kept at `--vm-unload-after` instead of saving its memory to disk, and gives it only its agent's part of the member's home ([Scoped sessions](scoped-sessions.md)). | Turn on where people who do not trust each other share the machine. |
 | `--min-free-disk` | automatic | The free-space reserve per filesystem, in bytes. The save band of a host of session VMs comes on top and has no option. Negative turns every disk check off; the memory check stays. | See below. |
 | `--run-cpus` | 8, or the host's CPU count if lower | CPU ceiling per session and environment. | Lower to share a small host. |
 | `--run-memory` | 8 GiB | Memory ceiling per session and environment, in bytes. Swap adds a quarter of it, in a container from the host's swap and in a VM from a swap file on its data disk. | Raise when sessions hit out-of-memory kills. |

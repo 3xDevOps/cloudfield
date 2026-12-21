@@ -60,7 +60,7 @@ export function SignedOutAlert() {
   )
   return (
     <Callout
-      tone="needs-you"
+      tone="warning"
       role="alert"
       className="mx-2 mt-2 md:mt-0 md:mb-(--panel-gap)"
       actions={(

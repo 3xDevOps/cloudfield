@@ -59,7 +59,7 @@ test('the sidebar lists a lead\'s finished subsessions a page at a time', async 
   await expect(sessions.getByRole('button', { name: 'Show older (961)' })).toBeVisible()
 
   const lead = sessions.getByRole('list', { name: 'Sessions in Lead the billing migration' })
-  await expect(sessions.getByRole('button', { name: /Lead the billing migration · .*300 subsessions · 4 working · 6 failed · 290 done/ })).toBeVisible()
+  await expect(sessions.getByRole('button', { name: /Lead the billing migration · .*300 subsessions \/ 4 working \/ 6 failed \/ 290 done/ })).toBeVisible()
   await lead.getByRole('button', { name: '296 finished' }).click()
   await expect(lead.getByRole('button', { name: 'Show older (196)' })).toBeVisible()
   await expect(lead.getByRole('button', { name: /Port ledger export batch 1 / })).toBeVisible()

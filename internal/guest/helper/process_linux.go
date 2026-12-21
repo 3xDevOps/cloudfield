@@ -49,6 +49,9 @@ var (
 	errExited  = errors.New("process exited")
 	errNoInput = errors.New("process input is closed")
 	errNoTerm  = errors.New("process has no terminal")
+	// errNotCommand is a stop of a process that has no cgroup of its own in
+	// the helper the stop names.
+	errNotCommand = errors.New("no command of this helper with a cgroup of its own")
 	// errSlowStart is a program the helper stopped waiting for and killed
 	// before it ran, as in a guest short of CPU or still loading its memory.
 	errSlowStart = errors.New("the program did not start")
@@ -78,7 +81,37 @@ type process struct {
 	// conn is a connection to a Unix socket (connect): stdin is the same
 	// file, which its output also reads, and there is no PID.
 	conn *os.File
+	// group is the cgroup of a helper's command that has one of its own.
+	group *commandGroup
 }
+
+// commandGroup is the cgroup of one command of the helper owner. A test
+// stands in for it with a dir of nil.
+type commandGroup struct {
+	owner *slot
+	dir   *os.File
+	// ask sends every process in the cgroup SIGTERM.
+	ask func()
+	// frozen reports whether the cgroup is frozen, where a process that
+	// handles SIGTERM acts on it only once thawed.
+	frozen func() bool
+	// kill ends every process in the cgroup, also in a frozen one.
+	kill func() error
+	// populated reports whether a process is left in it.
+	populated func() (bool, error)
+	// remove fails while one is.
+	remove func() error
+}
+
+// commandAsked bounds how long stop waits for a command's processes to
+// end on SIGTERM before it kills them or, in a frozen cgroup, gives up,
+// and commandStopped how long it waits after the kill. Together they stay
+// under the server's limit for the call (vm.helperExecStop). Tests
+// shorten them.
+var (
+	commandAsked   = 2 * time.Second
+	commandStopped = 5 * time.Second
+)
 
 // settled reports that no caller has more to read of p: its exit was
 // reported and both streams were read to their end.
@@ -114,6 +147,8 @@ type processes struct {
 	// kept counts the IDs taken, beside the main process's.
 	bare bool
 	kept int
+	// left are the cgroups of ended commands that still held a process.
+	left []*commandGroup
 }
 
 // forked is a child between its fork and its program's start.
@@ -157,7 +192,8 @@ func newProcesses(cgroup *os.File) *processes {
 // it in that cgroup instead of the session's; newIPC gives it an IPC
 // namespace of its own; passed is a file the program inherits as fd 5;
 // namespaces are more clone flags; slot is the view file of the helper the
-// process belongs to, which it runs in the namespaces of.
+// process belongs to, which it runs in the namespaces of, and owner that
+// helper; group is the cgroup of its own the process starts in.
 type spawnSpec struct {
 	guest.ProcessSpec
 	log    *os.File
@@ -169,6 +205,8 @@ type spawnSpec struct {
 	newIPC     bool
 	namespaces uintptr
 	slot       string
+	owner      *slot
+	group      *commandGroup
 }
 
 // inSession reports a process of the session: in its cgroup, or in one
@@ -203,7 +241,7 @@ func (t *processes) spawn(spec spawnSpec) (*process, error) {
 		t.kept++
 	}
 	p := &process{
-		id: spec.ID, done: make(chan struct{}),
+		id: spec.ID, done: make(chan struct{}), group: spec.group,
 		stdout: newOutput(spec.Lossless), stderr: newOutput(spec.Lossless),
 	}
 	dir := cmp.Or(spec.Dir, "/")
@@ -618,6 +656,9 @@ func (t *processes) collect(p *process, ws unix.WaitStatus) {
 	}
 	close(p.done)
 	t.retire(p)
+	if p.group != nil {
+		go t.release(p.group)
+	}
 	if p.id == guest.MainID && t.mainExited != nil {
 		go t.mainExited()
 	}
@@ -704,6 +745,78 @@ func (t *processes) signal(id string, sig syscall.Signal) error {
 		return errExited
 	}
 	return unix.Kill(p.pid, sig)
+}
+
+// release removes the cgroup g and those of earlier commands, each once no
+// process is left in it: a command that ended on its own may have left one
+// running.
+func (t *processes) release(g *commandGroup) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.left = slices.DeleteFunc(append(t.left, g), func(c *commandGroup) bool { return c.remove() == nil })
+}
+
+// stop ends every process of the command id of the helper owner and waits,
+// without mu, until none is left. It asks first, so a git among them
+// removes the lock files it holds, and kills what is left after
+// commandAsked. What is left in a frozen cgroup is not killed: a git there
+// removes its lock files once thawed, and the caller is told the stop is
+// not confirmed. It reaches only what is in the cgroup the command was
+// started in for that helper. A spawn puts its record in the table and
+// forks its child into the cgroup under one hold of mu, so a record found
+// here has its child in the cgroup. An ID with no record gets an exited
+// one, so its spawn, if it comes, starts nothing.
+func (t *processes) stop(ctx context.Context, owner *slot, id string) error {
+	t.mu.Lock()
+	p := t.byID[id]
+	if p == nil {
+		p = &process{id: id, done: make(chan struct{}), code: 128 + int(syscall.SIGKILL), stdout: newOutput(false), stderr: newOutput(false)}
+		p.reported.Store(true)
+		p.stdout.close()
+		p.stderr.close()
+		close(p.done)
+		t.byID[id] = p
+		t.retire(p)
+		t.mu.Unlock()
+		return nil
+	}
+	if p.group == nil || p.group.owner != owner {
+		t.mu.Unlock()
+		return fmt.Errorf("%w: %s", errNotCommand, id)
+	}
+	t.mu.Unlock()
+	ended := func(limit time.Duration) (bool, error) {
+		wait, cancel := context.WithTimeout(ctx, limit)
+		defer cancel()
+		for {
+			left, readErr := p.group.populated()
+			if readErr != nil || !left && p.exited() {
+				return readErr == nil, readErr
+			}
+			select {
+			case <-wait.Done():
+				return false, nil
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+	p.group.ask()
+	done, err := ended(commandAsked)
+	if err == nil && !done {
+		if p.group.frozen() {
+			return fmt.Errorf("processes of %s were asked to end while frozen and did not within %s: %w", id, commandAsked, os.ErrDeadlineExceeded)
+		}
+		if err = p.group.kill(); err == nil {
+			done, err = ended(commandStopped)
+		}
+	}
+	switch {
+	case err != nil:
+		return fmt.Errorf("stop %s: %w", id, err)
+	case !done:
+		return fmt.Errorf("processes of %s did not end within %s of being killed: %w", id, commandStopped, os.ErrDeadlineExceeded)
+	}
+	return nil
 }
 
 func (p *process) exited() bool {

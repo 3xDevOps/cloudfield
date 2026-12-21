@@ -116,7 +116,7 @@ test('a callout row shows its text folded, opens its panel from the arrow, title
       <p>disk full: 0 B left on /var/lib/cloudfield</p>
     </CalloutRow>,
   )
-  const row = screen.getByRole('button', { name: 'Wake failed · disk full' })
+  const row = screen.getByRole('button', { name: 'Wake failed / disk full' })
   const panel = document.getElementById(row.getAttribute('aria-controls')!)!
   // A container query never matches the element that declares the container.
   expect(row.closest('[data-slot="callout"]')!.className.split(' ').filter((name) => name.includes('@'))).toEqual(['@container'])

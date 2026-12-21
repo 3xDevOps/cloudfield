@@ -8,6 +8,7 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { Skeleton } from '@/components/ui/skeleton'
 import { StatusMark } from '@/components/ui/status-dot'
+import { well } from '@/components/ui/code'
 import { useDelayed } from '@/lib/hooks'
 import { markOf, presentRun, runLabel, stateTone } from '@/lib/status'
 import { FileDetail } from '@/routes/board/overlaps/file-detail'
@@ -18,6 +19,7 @@ import { PathName } from '@/routes/diff/patch-view'
 import { useStore } from '@/store'
 import { useOwnerFilter, useStateContext } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
+import { cn } from '@/lib/utils'
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
@@ -157,7 +159,7 @@ function NoOverlaps({ live, workspace, hidden, onShowAll, ended }: {
           : `${plural(live, 'live session', 'live sessions')} in ${workspace}. No two change the same file.`}
       </EmptyState>
       {ended && pair.length === 2 && (
-        <div className="flex w-full flex-col gap-1.5 rounded-panel bg-soft px-3 py-2.5 text-ui-sm ring-1 ring-seam ring-inset">
+        <div className={cn(well, 'flex w-full flex-col gap-1.5 rounded-panel px-3 py-2.5 text-ui-sm')}>
           <p className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-text">
             <span>Last overlap ended <RelativeTime at={ended.time} />:</span>
             {ended.files[0] && <PathName path={ended.files[0]} className="min-w-0" />}

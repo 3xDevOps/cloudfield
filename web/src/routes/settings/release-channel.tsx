@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ExternalLink } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
+import { verbatim } from '@/components/update-banner-shared'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
 import {
@@ -146,11 +147,11 @@ export function ReleaseChannelSection({ client = api }: { client?: Api } = {}) {
         {kept && (
           <div role="status" className="space-y-1 text-ui-sm text-muted">
             <p>The pending update to {kept.version} was kept, because the server could not check whether the {label[kept.channel]} channel takes it. It is still refused at its idle moment if it does not:</p>
-            <p className="max-h-28 min-w-0 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-control border border-state-failed/30 bg-state-failed/5 px-2 py-1.5 font-code leading-5 text-state-failed select-text">{kept.error}</p>
+            <p className={verbatim}>{kept.error}</p>
           </div>
         )}
         {notice && <p role="status" className="text-ui-sm text-muted">{notice}</p>}
-        {error && <p role="alert" className="max-h-28 overflow-auto min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-control border border-state-failed/30 bg-state-failed/5 px-2 py-1.5 font-code text-ui-sm leading-5 text-state-failed select-text">{error}</p>}
+        {error && <p role="alert" className={verbatim}>{error}</p>}
       </SettingRow>
       <AutoUpdateRow client={client} />
       {promotable &&
@@ -239,7 +240,7 @@ function WaitConfirm({ channel, dry }: { channel: ReleaseChannel; dry?: ServerRe
       ) : (
         <>
           <DialogDescription>{runs}The newest {lower} release could not be read:</DialogDescription>
-          <p role="alert" className="max-h-28 overflow-auto min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-control border border-state-failed/30 bg-state-failed/5 px-2 py-1.5 font-code text-ui-sm leading-5 text-state-failed select-text">{dry?.target_error}</p>
+          <p role="alert" className={verbatim}>{dry?.target_error}</p>
           <p className="text-ui text-muted">The server never installs an older build.</p>
         </>
       )}

@@ -72,7 +72,7 @@ function LinearBody({ client }: { client: Api }) {
 
   if (!served) return null
 
-  const keyHelp = <>Create one in Linear under Settings → Account → Security &amp; access (<a className={link} href="https://linear.app/docs/api-and-webhooks" target="_blank" rel="noreferrer">Linear&apos;s API guide</a>). Only your account uses it.</>
+  const keyHelp = <>Create one in Linear under Settings &gt; Account &gt; Security &amp; access (<a className={link} href="https://linear.app/docs/api-and-webhooks" target="_blank" rel="noreferrer">Linear&apos;s API guide</a>). Only your account uses it.</>
 
   return (
     <SettingsSection title="Linear" id="linear">

@@ -5,6 +5,7 @@
 import type { ReactNode } from 'react'
 import { X, type LucideIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { well } from '@/components/ui/code'
 import type { UpdateStatus } from '@/lib/types'
 import { cn, focusRing } from '@/lib/utils'
 import { releasePage } from '@/lib/version'
@@ -26,8 +27,7 @@ export const bannerActions =
 
 // Technical output is bounded so a failed rebuild cannot push the workbench
 // or its actions out of reach. It remains selectable and scrollable in place.
-export const verbatim =
-  'max-h-28 min-w-0 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-control border border-state-failed/30 bg-state-failed/5 px-2 py-1.5 font-code text-ui-sm leading-5 select-text'
+export const verbatim = cn(well, 'max-h-28 min-w-0 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] px-2 py-1.5 font-code text-ui-sm leading-5 text-state-failed select-text')
 
 /** The dismiss control every banner carries. */
 export function Dismiss({ kind, version }: { kind: UpdateKind; version: string }) {

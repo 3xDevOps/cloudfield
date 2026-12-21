@@ -218,6 +218,18 @@ func replaceFile(dir, name string, body []byte) error {
 	return nil
 }
 
+// TempFile reports whether name is one replaceFile gives a file of a
+// session directory until it has it whole: a server that stops in between
+// leaves the file there. A reader of the directory passes such a name over.
+func TempFile(name string) bool {
+	rest, dotted := strings.CutPrefix(name, ".")
+	i := strings.LastIndexByte(rest, '-')
+	if !dotted || i < 1 || i == len(rest)-1 {
+		return false
+	}
+	return strings.Trim(rest[i+1:], "0123456789") == ""
+}
+
 // Release stops the run's listeners, removes its coordination directory, and
 // retires only that run's inbox. Outbound rows remain durable for peers that
 // still need to read them. Idempotent, and safe for a run never provisioned.

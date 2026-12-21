@@ -83,7 +83,7 @@ export function memberAlwaysNote(sessions: number | undefined, ownChoice = false
   return `Allows this and every later tool request in ${where}, and in Enhanced sessions you launch from now on. Turn it off in Settings > Launch.${off}`
 }
 
-/** Where the choice that covers a session comes from, for "Always allow on · from …". */
+/** Where the choice that covers a session comes from, for "Always allow on / from …". */
 export function autoAllowSource(auto: AutoAllow, viewer: string | undefined, name: (id: string) => string): string {
   if (auto.source === 'default') return 'Cloudfield default'
   switch (auto.from) {

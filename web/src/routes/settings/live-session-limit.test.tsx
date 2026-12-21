@@ -36,6 +36,8 @@ describe('Live sessions per member row', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Use 12' }))
     expect(input.value).toBe('12')
+    // It stays in place, off, so Save does not jump under the pointer.
+    expect(screen.getByRole('button', { name: 'Use 12' })).toHaveProperty('disabled', true)
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await act(async () => {})
 

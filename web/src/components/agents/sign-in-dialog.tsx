@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useState } from 'react'
 import { AddedSwitches, loginAgent, shareReach, SwitchRow, useAgentLogins } from '@/components/agents/agent-logins'
 import { NamedCodexSignIn } from './named-codex-sign-in'
 import { DefaultSignIn } from '@/components/agents/sign-in-default'
-import { AddedTerminal, ConsoleDetail, LoginFacts, LoginName, NothingAdded, RunningSignIn, signInCommand, type SignInKind, SignInKindChoice, type SignInOutcome, StepBody, useSignInResult, Waiting } from '@/components/agents/sign-in-parts'
+import { AddedTerminal, ConsoleDetail, DefaultSignInRuns, defaultSignInRuns, LoginFacts, LoginName, NothingAdded, RunningSignIn, signInCommand, type SignInKind, SignInKindChoice, type SignInOutcome, StepBody, useSignInResult, Waiting } from '@/components/agents/sign-in-parts'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, dialogFooterClass } from '@/components/ui/dialog'
@@ -110,6 +110,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
   // A sign-in whose result arrived is over, though the list read before it still names it.
   const [over, setOver] = useState<string | null>(null)
   const signIn = listedSignIn?.login_id === over ? null : listedSignIn
+  const elsewhere = defaultSignInRuns(target, listedSignIn)
   const [phase, setPhase] = useState<Phase>(() => target.mode === 'add' && target.login
     ? { step: 'sign-in', id: target.login, name: target.name ?? '', replaces: target.replaces, console: target.console }
     : { step: 'name', replaces: target.mode === 'again' ? target.login : undefined })
@@ -138,7 +139,7 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
     setAfterEnd('reading')
     void reload().then((landed) => setAfterEnd(landed ? 'read' : 'failed'))
   }
-  useSignInResult(client, loginAgent, running?.id ?? offered, (outcome) => {
+  useSignInResult(client, loginAgent, elsewhere ? undefined : running?.id ?? offered, (outcome) => {
     if (running) {
       setPhase({ step: 'done', id: running.id, name, replaces: replaces ?? null, console: running.console ?? (listed ? !!listed.console : undefined), outcome })
       if ('login' in outcome && !replaces) target.onAdded?.(outcome.login)
@@ -173,6 +174,8 @@ function AddedSignIn({ target, client }: { target: SignInTarget; client: Api }) 
   const named = !replaces
   const steps = named ? ['Name', 'Sign in', 'Done'] : ['Sign in', 'Done']
   const offset = named ? 1 : 0
+
+  if (elsewhere) return <DefaultSignInRuns agent={loginAgent} name="Claude Code" />
 
   if (phase.step === 'done') {
     const { outcome } = phase

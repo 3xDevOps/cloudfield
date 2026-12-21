@@ -198,7 +198,7 @@ func (s *Scheduler) dropInstructionsFile(run domain.RunID, profile harness.Profi
 	if profile.InstructionsFile == "" {
 		return writeErr
 	}
-	if err := s.coordinationSeam().svc.RemoveFile(run, profile.InstructionsFile); err != nil {
+	if err := s.coordinationSeam().removeFile(run, profile.InstructionsFile); err != nil {
 		return errors.Join(writeErr, fmt.Errorf("%w: remove the instructions file: %w", errContextStayed, err))
 	}
 	return writeErr
