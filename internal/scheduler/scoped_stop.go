@@ -93,10 +93,14 @@ func (s *Scheduler) haltAsleep(ctx context.Context, entry *supervised, cid runti
 	s.mu.Lock()
 	entry.paused, entry.asleepHeld = true, false
 	s.mu.Unlock()
-	detachErr := s.detachForSave(ctx, entry)
-	// The session the failed wake attached reports no request until its
-	// keeper has sent the agent's again, which the detach did not wait for.
-	// The item log still has them.
+	// A detach would wait for the keeper's answer, which the session the
+	// failed wake attached may no longer take.
+	letGoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), acpStopGrace)
+	defer cancel()
+	_ = s.whileLettingGo(letGoCtx, entry, func() error { return nil })
+	// That session reports no request until its keeper has sent the
+	// agent's again, which letting go did not wait for. The item log still
+	// has them.
 	s.mu.Lock()
 	session := entry.agentSessionID
 	s.mu.Unlock()
@@ -128,7 +132,7 @@ func (s *Scheduler) haltAsleep(ctx context.Context, entry *supervised, cid runti
 	if haltErr != nil {
 		haltErr = fmt.Errorf("pause the VM of a session that sleeps with a request, whose wake failed: %w", haltErr)
 	}
-	return errors.Join(detachErr, keepErr, haltErr)
+	return errors.Join(keepErr, haltErr)
 }
 
 // stopForOperator is saveForOperator for a scoped session, no memory of
