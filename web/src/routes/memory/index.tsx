@@ -35,7 +35,7 @@ import { useNotes, type Load } from '@/routes/memory/use-notes'
 import { undoMs, useRemoval } from '@/routes/memory/use-removal'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { useStore } from '@/store'
-import { useCapability, useSelf } from '@/store/hooks'
+import { useCapability, usePageRoute, useSelf } from '@/store/hooks'
 
 const searchDelay = 250
 /** Rows that arrive together from elsewhere enter one by one only when this few; more just appear. */
@@ -75,7 +75,7 @@ function Ring({ share }: { share: number }) {
 
 export function MemoryRoute({ client = api }: RouteProps & { client?: Api }) {
   const navigate = useStore((s) => s.navigate)
-  const tab = useStore((s) => s.route.params.tab)
+  const tab = usePageRoute((route) => route.params.tab)
   const view = viewOf(tab)
   const hydrated = useStore((s) => s.hydrated)
   const activeWorkspace = useStore((s) => s.activeWorkspace)

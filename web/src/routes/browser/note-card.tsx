@@ -37,7 +37,7 @@ export function NoteCard({ runID, note, index, onClose, onCaptures }: {
       <header className="flex min-h-6 min-w-0 items-center gap-2">
         <span className="grid size-5 shrink-0 place-items-center rounded-full bg-accent text-ui-xs font-medium text-on-accent tabular-nums">{index}</span>
         <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate font-medium">
-          {!shot && !element && !failure && <Spinner className="size-3.5" />}
+          {!shot && !element && !failure && <Spinner />}
           <span className="truncate">{title}</span>
         </span>
         {!editing && (

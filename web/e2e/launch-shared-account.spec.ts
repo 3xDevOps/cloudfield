@@ -1,5 +1,5 @@
 // Launching on a teammate's account: Alice shares hers with Bob, Carol does
-// not. Bob's launch dialog lists his own account and Alice's, each with
+// not. Bob's New session lists his own account and Alice's, each with
 // whether Claude Code can launch there, and never Carol's; Launch on
 // Alice's sends her account to run.launch. The gateway the dashboard calls
 // refuses a launch on Carol's account, and on Alice's once she revokes,
@@ -36,7 +36,7 @@ test('a member picks an account shared with them to launch on, and the server re
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })).newPage()
   await page.goto(bob.url)
   await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
-  const dialog = page.getByRole('dialog', { name: 'New session' })
+  const dialog = page.getByRole('region', { name: 'New session' })
   await expect(dialog.getByRole('combobox', { name: 'Agent' })).toContainText('Claude Code')
   await dialog.getByRole('button', { name: /^More options/ }).click()
   await dialog.getByRole('combobox', { name: 'Account' }).click()

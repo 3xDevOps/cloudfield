@@ -80,14 +80,15 @@ describe('App', () => {
   // The launch form is hosted by the shell, not by the palette: a button on
   // any surface opens the real dialog. Asserting the store alone would pass
   // even if nothing were mounted to answer it.
-  it('opens the launch form from the sidebar, with no palette involved', async () => {
+  it('opens the New session page from the sidebar, with no palette involved', async () => {
     await mount()
     const nav = await screen.findByRole('navigation', { name: 'Cloudfield' })
     const launch = await within(nav).findByRole('button', { name: 'New session' })
 
     fireEvent.click(launch)
 
-    expect(await screen.findByRole('dialog', { name: 'New session' })).toBeDefined()
+    expect(await screen.findByRole('region', { name: 'New session' })).toBeDefined()
+    expect(launch.getAttribute('aria-current')).toBe('page')
     expect(await screen.findByRole('combobox', { name: 'Workspace' })).toBeDefined()
     expect(useStore.getState().paletteOpen).toBe(false)
   })

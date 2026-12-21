@@ -410,8 +410,9 @@ top to bottom:
    plain label.
 2. **New session**, the only filled button in the shell, for a member who may
    launch. A slanted cut splits it in two. The left half, **New session** (`n`),
-   slides the launch panel out of the sidebar's right edge over the view, with
-   no scrim. See [the forms](#the-forms) for how it closes and resumes drafts.
+   opens the New session page (the `launch` route) in the main area, and shows
+   as the current place while it is open. See [the forms](#the-forms) for how it
+   is left and how drafts resume.
    The right half appears once a launch choice has been saved. It shows the
    saved agent's glyph and launches that agent, mode,
    model, account and fallback at once with no task and with `children: "on"`,
@@ -434,16 +435,13 @@ top to bottom:
    default, sends what is typed, trimmed, as `branch` on `run.launch`, as the
    whole branch name; no prefix is added. Left blank, the agent
    [names the branch](../docs/coordination.md#name-the-session-branch). A name the
-   server refuses shows its error under **Launch failed**. Drag the panel's right
-   edge, or focus **Resize launch panel** and press the arrow keys, to set its
-   width from 360px to 720px, never past the room right of the sidebar. The
-   width is saved on this browser. While the panel is open it calls
+   server refuses shows its error under **Launch failed**. While the page is open it calls
    `workspace.mirror.warm` for its workspace, once when the panel opens or
    the workspace changes and at most every 5 seconds as the task is edited
    (`launch/warm-base.ts`), so a launch right after typing starts from a
    source mirror the server has just refreshed and does not wait for the
-   upstream. One call runs at a time, and after one fails the panel makes no
-   more until the workspace changes or the panel is reopened. Nothing is
+   upstream. One call runs at a time, and after one fails the page makes no
+   more until the workspace changes or the page is opened again. Nothing is
    shown; the launch reports a source that cannot be fetched.
    **Needs you** (`needs-you-button.tsx`) sits between **New session** and
    the **Assistant** button, for every member whose gateway has
@@ -728,7 +726,7 @@ one's name, muted, after the title.
 | --- | --- |
 | **Needs you** | the `needs-you` route; its badge counts what asks you |
 | **Sessions** | the `sessions` route: **List**, the sidebar's session list at full width, or **Lanes** ([phone lanes](#lanes)), chosen by a **Sessions view** switch in the top bar beside Search; the choice persists as `sessionsLanes`. Current on a session, the board and All workspaces too |
-| **New** | the [launch sheet](#the-forms); named **New session**, hidden if you cannot launch |
+| **New** | the New session page ([the forms](#the-forms)); named **New session**, current while that page is open, hidden if you cannot launch |
 | **Assistant** | the assistant, full screen, with the desktop button's stroke and name |
 | **More** | a bottom sheet, a `dialog` named "More"; the tab is **More pages** |
 
@@ -1603,7 +1601,7 @@ layout viewport for the keyboard, so `useKeyboardInset()`
 browsers that resize. `md` is a width breakpoint, so a desktop window
 narrower than 768px is treated as a phone here too. A menu with more than six
 items also opens as a bottom sheet below `md`.
-New session has its own phone sheet ([the forms](#the-forms)).
+New session is a page, not a sheet, on a phone too ([the forms](#the-forms)).
 
 What gives way first:
 
@@ -2114,7 +2112,7 @@ where a resend is deduped or refused and the eventual result still shows:
 | Composer **Send** and the Enhanced pill's Send, Steer and Queue | Sending… | Yes: the draft keeps its idempotency key, so a resend delivers once |
 | Enhanced pill's **Interrupt**, **Stop waiting** and **Resume**, and a session option | None: the pill dims | No: these carry no key, so a late interrupt could stop the turn sent after it |
 | **Create workspace** | Creating… | No: `workspace.add` carries no idempotency key |
-| **Launch** (launch dialog) | Launching… | The dialog's **Cancel** closes it at any time; the request keeps going, a success still opens the session, and a refusal shows as a toast |
+| **Launch** (New session) | Launching… | Leaving the page, or its **Cancel**, works at any time; the request keeps going, a success still opens the session, and a refusal shows as a toast |
 | Close dialog **Merged** / **Abandoned**, over another verb's pending prediction | Closing… | The dialog's **Cancel** closes it at any time; the answer shows as a toast |
 | Workspace settings **Save**, budget **Set** / **Clear budget** | Saving… / Clearing… | The dialog's own **Cancel** closes it at any time; the call sets values, so a repeat is harmless |
 | **Save identity** | Saving… | No: a second save could reach the server before the first and be overwritten by it |
@@ -2656,7 +2654,7 @@ A session shows one state and one plain-words reason line, derived in
 from a reason string. A live session or stored `run.status` event from before the
 server derived one has no `state`, and a newer server may send a `state`
 this dashboard does not know: a `running` one reads **Running** with the
-Turning arrows still in `icon-faint`, never Working, and a `needs-attention` one reads **Turn
+Sliding tiles still in `icon-faint`, never Working, and a `needs-attention` one reads **Turn
 ended**. The `idle` older servers wrote reads exactly as `waiting`; no
 surface says Idle. The reason line is the server's `status_reason` (`reason` on the
 wire) in plain words, such as an agent's waiting summary, "Turn ended
@@ -2676,8 +2674,8 @@ alone reads Conversation not restored in place of Disconnected while an
 Enhanced run has a `conversation_error` (`headerStateName`). Each state has
 a status mark, a few short strokes that states sharing a meaning share, and a
 text or `aria-label` label, so no state is told by colour alone. Nothing
-glows or pulses: Working's arrows turn, Starting's arrow nudges and Needs
-you's question mark nods, by transform only, and every mark rests under
+glows or pulses: Working's tiles slide, Starting's arrow nudges and Needs
+you's question mark nods, by transform and opacity only, and every mark rests under
 `prefers-reduced-motion`. Waiting states are a muted, still Hourglass; no
 other state takes the needs-you colour.
 
@@ -2740,7 +2738,7 @@ running"; beside the chip, the chip's own count stands.
 
 | State | Mark | Comes from | Group |
 | --- | --- | --- | --- |
-| Working | Turning arrows, turning | `state` `working` (a turn is in progress), or `queued` / `provisioning` ("Queued", "Starting") | Working |
+| Working | Sliding tiles, sliding | `state` `working` (a turn is in progress), or `queued` / `provisioning` ("Queued", "Starting") | Working |
 | Starting | Start line, nudging | A `running` session whose `aether-acp` stream is live in this tab and last acked `starting`: the launch returned before the agent started | Working |
 | Waiting for agents | Hourglass | `waiting-agents`: held background subagents or workflows, ACP Task agents, a session with live subsessions, or a `waiting --for agents` report | Working |
 | Waiting for CI | Hourglass | `waiting-ci`: a `waiting --for ci` report | Working |
@@ -3426,8 +3424,9 @@ input focused and its active descendant tied to a visible enabled result.
 
 ### The forms
 
-Three verbs that need prose open a dialog rather than calling straight
-through: launch, send a message to the agent, and launch from a template.
+Two verbs that need prose open a dialog rather than calling straight
+through: send a message to the agent, and launch from a template. Launch has a
+page of its own.
 The message form is `inject-dialog.tsx` over `run.inject`; each submission
 includes a caller-generated `idempotency_key`, which stays the same when the
 request is retried and changes only after the message payload changes or the
@@ -3435,21 +3434,41 @@ submission succeeds. The server records the message as a room
 `steer_request`, so it follows the controller lease, 45-second queue,
 moderation and receipt rules. A message the server did not send keeps the
 dialog open on its text, with "Not sent: <the server's reason>", such as
-the session moving to another account or login. The launch and message forms are store dialogs
+the session moving to another account or login. The message form is a store dialog
 (`openPaletteDialog` on the `palette` slice) hosted by `AppShell`, so a
 button on any surface opens one by asking the store, with no dependence on
-the palette being on screen. The template form's open state lives with
+the palette being on screen. New session is the `launch` route: `openLaunch`
+and `openLaunchWithTask` (a shared prompt, a Linear issue, a Needs you
+follow-up) go to it, and `CenterView` keeps its form mounted by `LaunchHost`
+while a draft is kept, so a draft left on another page keeps its images and a
+launch in flight. Under the form, `CenterView` keeps the page New session was
+opened from mounted in a wrapper that is `inert` and `invisible` (not
+`display: none`, so scroll positions and measured sizes hold), as a dialog's
+page would stay; its effects and polls keep running. New session is drawn
+over it as an opaque layer, since a terminal's recorded output and the desktop
+preview set their own `visibility: visible`. `CoveredRoute`
+(`store/hooks.ts`) carries that page's route to it: `useKeybindings` registers
+no handler under it, Files drops its own Go to file and Search keys, the
+Browser leaves Escape to New session, the page's `SidePanel` (docked outside
+`main`) shuts, and readers of the address use `usePageRoute`, so an open
+decision, a settings entry, a tab or a linked file does not close or move while
+covered. Effects that would replace the address also wait for the page to show
+again: the tiles following a session, an inspector the assistant squeezes out
+and Review opening its newest. A launch or a link to another page replaces the
+kept page. The template form's open state lives with
 `CommandPalette` in `index.tsx` instead, because the store's dialog union
 does not include it. Its body is the composer's template library (see
 [Templates](#templates)) with **Launch** as the primary action: it starts the
 session with `template.launch`, sending the name and the filled-in parameters,
 then reveals it. A refusal shows the server's error and any setup output.
 
-The launch form lives in `components/launch/`. Top to bottom, seams separate
-its groups: the task; the agent, its mode, model and effort, with the form's
-notes and callouts under them; the account, login and fallback, where there
-is a choice; the permission tier and permission prompts; then subsessions,
-extra repositories and session limits. The agent picker is a select over
+The launch form lives in `components/launch/` (`launch-page.tsx`, its box
+`launch-box.tsx`). Top to bottom: the heading; offers and a refusal; the task
+in the session chat's composer box; the agent, its model, effort and mode and
+the workspace as pills; the form's notes and callouts; the login, where there
+is a choice; then More options, whose groups seams separate: the starting
+point and branch name; the account and fallback; the permission tier and
+permission prompts; subsessions, extra repositories and session limits. The agent picker is a select over
 `agent.list`. Each agent shows the vendor glyph in its colour and the display
 name, with a status at the right of the closed field and of each entry in
 the list: "Ready" or "Sign in after launch"
@@ -3472,7 +3491,7 @@ For the chosen agent a needs-you callout under the refusal notes says
 shared account "<owner>'s Claude Code login is signed out" or "<owner>'s
 Claude Code sign-in was refused") with `login_problem` verbatim; on the member's own
 account it has **Sign in again**, which opens the sign-in dialog over the
-launch dialog on that agent's default login (where the gateway serves the
+New session page on that agent's default login (where the gateway serves the
 terminal socket), and on a shared one it says "<owner> signs in again on their Agents
 page or with `cloudfield agent login <agent>`". When `login_blocks_launch`
 is set it adds "Until you sign in again, a launch on your default login is
@@ -3518,17 +3537,17 @@ dialog do the same. All three call `noteTextOnlyPaste` (`lib/clipboard.ts`),
 which stays quiet when the paste also carries text, since Office apps add a
 picture of copied text.
 
-On desktop, clicking outside the form with a blank or whitespace-only **Task**
-saves the agent, mode and model from an edited or recovered form as launch
-defaults and discards the draft. With task text, attached images, active
-dictation or a launch in progress, the outside click slides the form away and
-leaves a resume arrow.
-The outside click still reaches the view behind the form. **Escape**
-also leaves the arrow, unless a picker handles Escape first. The arrow sits
-at the sidebar edge or, when the sidebar is hidden, the window edge. The arrow
-and **New session** restore the draft.
+Leaving the page by a link, a tab, the sidebar or Back with a blank or
+whitespace-only **Task** saves the agent, mode and model from an edited or
+recovered form as launch defaults and discards the draft. With task text,
+attached images, active dictation or a launch in progress, the form stays the
+draft: `LaunchHost` keeps it mounted, and **Resume new session draft** (a row
+under **New session** in the sidebar, an icon beside it in the compact top
+bar) and **New session** open it again. **Escape** keeps the draft too,
+unless a picker handles Escape first, and goes back to the page New session
+was opened from (Home when there is none).
 
-**X**, and closing the phone sheet, never delete a draft: a form with task
+**X** never deletes a draft: a form with task
 text joins the closed drafts. **New session** then opens a fresh form with
 the newest closed draft at its top: its task, "Closed <time ago>",
 **Restore** and **Discard**. **N more closed drafts** lists the others and
@@ -3537,22 +3556,22 @@ the newest closed draft at its top: its task, "Closed <time ago>",
 form joins the closed drafts in its place. A closed draft stays until it is
 restored or discarded, even after another launch; a form closed while its own
 launch is in flight leaves the list when that launch succeeds. A closed draft
-keeps no images, so X on a form with attached images collapses it as an
-outside click does, and **Restore** drops the images of the form it replaces.
-A fresh form's second button is
-**Cancel**, which deletes it. A reopened form (restored, recovered after a
-reload, or collapsed with task text and resumed) shows **Delete draft** there
-instead, in the failed colour, and the phone sheet shows it beside
-**Launch**. X's tooltip says it keeps the task. All of these keep saved
-launch defaults. **Cmd+Enter** on Mac and **Ctrl+Enter**
-elsewhere submit the open form when **Launch** is enabled. With a mouse or
-trackpad, **Launch** shows that shortcut as a keycap.
+keeps no images, so X on a form with attached images keeps it as the draft,
+as leaving does, and **Restore** drops the images of the form it replaces.
+Beside X in the page's toolbar, a fresh form shows
+**Cancel**, which deletes it (hidden on a phone). A reopened form (restored,
+recovered after a reload, or kept with task text and resumed) shows
+**Delete draft** there instead, in the failed colour, on a phone too. X's
+tooltip says it keeps the task. All of these keep saved launch defaults and
+go back as Escape does. **Enter** in the task launches when **Launch** is
+enabled, a held Enter excepted, and **Shift+Enter** adds a line; on a touch
+screen Enter adds a line. **Cmd+Enter** on Mac and **Ctrl+Enter** elsewhere
+launch from anywhere on the page, except from an open menu, list or popover.
+With a mouse or trackpad, **Launch** shows Enter as a keycap.
 
-The summary above **Launch** also describes the button to screen readers.
-It stays in view as the form scrolls on desktop and portrait phones.
-On a phone in landscape it scrolls with the fields to leave room above
-the keyboard. **Model** shows the listed name, the exact id for an unlisted
-model, or **Agent default**. **Sandbox** shows the **Permission** tier and
+A summary read only by screen readers describes **Launch**. **Model**
+gives the listed name, the exact id for an unlisted model, or **Agent
+default**. **Sandbox** shows the **Permission** tier and
 **Prompts** shows the selected **Permission prompts** label. Each appears
 only when the form offers its control.
 
@@ -3577,27 +3596,22 @@ successful launch clears the draft; a failed launch keeps it. Collapsing
 during launch keeps the pending request, so reopening does not launch twice.
 Shared text waits while a draft exists rather than replacing it.
 
-Below 768px the same dialog opens as a bottom sheet (`launch-dialog.tsx`): **Task**
-first, focused; then the **Repository** chip, the base
-branch as muted text ("from main"; sessions always start from it) and the
-**Agent** chip; then **Launch** pinned under the form. Mode, Model, Effort,
-the account and fallback, Permission, Permission prompts, Subsessions,
-extra repositories, Session limits and **New branch name** sit under
-**More options**, whose caption names the mode
-and, on a shared account, "<owner>'s account", only the name truncated.
-The Agent chip's list ends with **Install more agents…**, as on desktop.
-Closing the sheet returns focus to what opened it. The repository starts
-on the workspace of your newest session that you started yourself (not a
-subsession or a connector launch) in a workspace that still exists, read once
-when the sheet opens; without one, the active workspace. The agent is your
-saved agent; with none saved, that session's agent if it can launch; then as
-on desktop. A line under the chips says which of the two match that session. A repository chosen here affects only
-this launch. If the chosen workspace is deleted while the form is open,
-Launch turns off and a callout says so; the task is kept. With no workspace
-at all the sheet says so and offers **Add a
-workspace**, which opens Manage workspaces. A refusal scrolls into view
-at the end of the form. With the keyboard open you can scroll between
-the refusal and the fields while **Launch** stays above the keyboard.
+Below 768px New session is the same page. The task box comes first,
+focused, with **Launch** inside it; the pills, **Login** among them, wrap
+under it. **Cancel** is hidden, and the
+toolbar keeps **Delete draft** and X. The workspace starts on the workspace
+of your newest session that you started yourself (not a subsession or a
+connector launch) in a workspace that still exists, read once when the page
+opens; without one, the active workspace. The agent is your saved agent;
+with none saved, that session's agent if it can launch; then as on desktop.
+A note under the pills says which of the two match that session. A workspace
+chosen here affects only this launch. If the chosen workspace is deleted
+while the page is open, Launch turns off and a callout says so; the task is
+kept. With no workspace at all a note says so and offers **Add a
+workspace**, which opens Manage workspaces. A refusal shows above the box
+and scrolls into view. While the on-screen keyboard is up the phone tab bar
+hides, and the page pads its end by the keyboard's height, so the box and
+**Launch** can be scrolled above it.
 
 **Sharing from another app.** Opening `/?new=1&prompt=<encodeURIComponent(text)>`, or
 the gateway URL with `&new=1&prompt=...` through an edge, opens New session
@@ -3727,8 +3741,8 @@ assistant may have saved since. The first pick waits for that read and for
 the saved account to be applied, then
 preselects the saved agent if it can launch, else the agent of the newest
 session, else the first launchable one, in that agent's saved mode, else
-Enhanced, with its saved model. A successful launch or an outside click that
-discards a blank task saves the agent, mode and model through
+Enhanced, with its saved model. A successful launch, or leaving the page with
+a blank task, saves the agent, mode and model through
 `launch.defaults.set` with the revision it read. When another device has
 saved since that read, the refusal carries the current
 choices, and the form applies its change to those and saves once more. A
@@ -3818,10 +3832,10 @@ owner's when the caller has none.
 **Login for Codex.** With `codex-logins` in `server.info`, the shipped
 agent and the caller's own account, `codex-login-picker.tsx` offers
 **Default login** and the caller's [private logins](../docs/agents.md#named-codex-logins)
-when any exist. On phones the field sits above **More options**. A fresh
+when any exist, as the **Login** pill in New session's options row. A fresh
 form starts on **Default login**, keeps the normal fallback controls and
 sends no `login`. A private choice hides fallback, shows **Private login**
-and the billing method below the field, and reads ChatGPT usage by ID.
+and the billing method under the options row, and reads ChatGPT usage by ID.
 Standard, Enhanced and Background send the ID as `run.launch` `login`
 with `no_fallback: true` and no fallback list.
 
@@ -3836,11 +3850,11 @@ Isolated permission blocks the choice. Switching agents or accounts leaves
 Launch disabled until the selection matches again or the caller chooses
 **Clear private Codex login**.
 
-**Login** (`login-picker.tsx`) is a select under Account for Claude Code on
-the caller's own account, where `server.info` lists the `logins` feature,
+**Login** (`login-picker.tsx`) is a pill in New session's options row for
+Claude Code on the caller's own account, where `server.info` lists the `logins` feature,
 however many logins `agent.login.list` returns. Where the gateway serves the
 terminal socket, its last entry, under a separator, is **Add a login…**,
-which opens the sign-in dialog to add one over the launch dialog and, once
+which opens the sign-in dialog to add one over the New session page and, once
 one is added, picks it. Where `agent.login.list` returns `added_refused`, the
 entry is disabled with that reason verbatim under it. Its value is short:
 **Automatic**, which sends no `login`, or the picked login's name; it sends
@@ -3863,15 +3877,14 @@ it says what can cost and whom it charges, the login's organisation or else
 one, "Can start on <name>, billed per use to <organisation>." when the first
 automatic login is, and, while moves are on and another login with Automatic
 on that a move could reach is billed per use, "Can move to <name>, billed per
-use to <organisation>.". Under those lines sits the dialog's one
-control for moves, the **Move to another login when one runs out** switch
+use to <organisation>.". These lines (`LoginHelp`) sit under the options
+row, in view with **More options** shut. The one control for moves, the
+**Move to another login when one runs out** box
 (**Move to another login or account when one runs out** when another account
 is shared with the caller;
-`MoveSwitch` in `login-picker.tsx`), for Automatic and for a picked login
-alike, which sets `no_fallback`. On a phone the Login field, its lines and
-the switch sit in the sheet above **More options**, in view whether it is
-shut or open. The menu is as wide as the
-field and its options wrap; each shows as muted detail "Tries <name> first"
+`MoveChoice` in `login-picker.tsx`), for Automatic and for a picked login
+alike, sets `no_fallback` and sits in **More options** above Account and
+Fallback. The menu is 288px wide and its options wrap; each shows as muted detail "Tries <name> first"
 for Automatic, and for a login its kind and plan ("Subscription / pro",
 "Console · billed per use"), an Automatic that is off, and
 "At its limit (<window>), resets in …", by the same rule as the Agents
@@ -3928,7 +3941,8 @@ the name truncated (on the caller's own account with several logins it is
 **Fallback accounts**, above), holds the [usage
 fallback](../docs/teams.md#usage-fallback) controls (`launch-options.tsx`): a
 **Fall back to another account** checkbox (left out with several logins,
-where the switch under **Login** is that control) and the **Fallback
+where the **Move to another login when one runs out** box above **Account**
+is that control) and the **Fallback
 accounts** list,
 each account with a checkbox, "You" or "Shared", the account list's status
 ("Skipped: <status>" where a launch would be refused, which usage fallback
@@ -4803,7 +4817,7 @@ session." when the session has no agent terminal; a teammate question offers
 **Reply**, the owner's own question is a plain message), `event`,
 `finished`, and while the session works with no pending input a `live` row (the
 session's `toolActivity`, "Reading src/billing.js", else its state label such as
-"Working" or "Waiting for agents", with that state's mark, which turns only
+"Working" or "Waiting for agents", with that state's mark, which slides only
 while Working) and a
 `terminal-note` row, **Live detail is in the Terminal.** with **Open
 terminal**. An "Agent report" event is dropped while the report's agent
@@ -4894,8 +4908,8 @@ still list them.
 
 The to-dos bar (`plan-bar.tsx`, a `region "To-dos"`) is the tray's item
 in an Enhanced session's Chat and shows the main agent's
-to-do list, `state.plan`. Folded, it shows the Turning arrows (`working` and
-turning while an entry is `in_progress` and a turn runs, else a list icon in `icon-faint`), "To-dos 2 of 5"
+to-do list, `state.plan`. Folded, it shows the Sliding tiles (`working` and
+sliding while an entry is `in_progress` and a turn runs, else a list icon in `icon-faint`), "To-dos 2 of 5"
 (completed of all), and the current entry: the `in_progress` one, else the
 first not completed; under a 520px composer only the count. Open, the item drops the entry and the whole list,
 never folded, opens upward, at most 192px tall (30% of the viewport on a
@@ -5075,7 +5089,7 @@ connection cut off) or **Stopped**, or ends without an answer, gets a
 `finished` row with its mark instead, matching the session reasons `turn
 cancelled` and `turn interrupted`. Rows that arrive while the view is open
 rise in, at most eight at a time, and a streaming answer's new blocks fade
-in from a blur above the turning Working mark; a first load, a replay and a history
+in from a blur above the sliding Working mark; a first load, a replay and a history
 page do not animate. A person's
 message is matched to the room message that carried it for its author. While
 older items remain and the same text was sent more than once, a delivered
@@ -5755,7 +5769,7 @@ composer's text-sending actions (Send, Steer, Queue) are disabled and Enter
 does nothing, so a missed press cannot send the old draft mid-recording;
 Interrupt, Stop waiting and Resume stay available. The mic will not start in
 a box that is read-only because its message is still sending, since the sent
-draft would replace the dictated words; it shows a notice instead. The New session dialog and the onboarding
+draft would replace the dictated words; it shows a notice instead. The New session page and the onboarding
 first run hold **Launch** the same way through `useDictating()`, which is true
 while any box dictates. `DictationNotice` draws the notice as a strip
 above the box: failed tint, alert icon and `role="alert"` for an error, a plain
@@ -6046,7 +6060,8 @@ width; on a phone a menu longer than six items opens as a bottom sheet.
 The rest of this section is the terminal machinery the session terminal, its
 shells and the Environment share.
 
-`CenterView` mounts only the active route. A terminal key includes the route,
+`CenterView` mounts only the active route, and under New session the page it
+was opened from. A terminal key includes the route,
 the authenticated identity, the terminal data-generation epoch, and the session id,
 so a change of identity or epoch remounts the surface instead of reusing it.
 Leaving the session page, closing the session's last tab on screen or parking
@@ -6901,7 +6916,7 @@ name, container path, branch, `primary`), the primary first; a single-repo sessi
 has none and shows none of what follows. The dashboard offers it only when the
 gateway lists the `run.repos` method.
 
-- **Launch.** With another workspace to add, the launch dialog shows **Extra
+- **Launch.** With another workspace to add, New session shows **Extra
   repos** (`launch/extra-repos.tsx`), whose **Add** opens a checklist of the
   member's other workspaces. Each pick becomes a chip and goes out as
   `extra_workspace_ids` on `run.launch`; the repo
@@ -7670,7 +7685,7 @@ virtualized tree the focused row stays mounted while scrolled away. Each
 parent, `aria-expanded`. One polite status region announces rows that come
 to need you, fail, finish awaiting review or complete: transitions are
 gathered for 1.5 seconds from the first, then up to three are read, Needs
-you and Failed first. Only live marks move (Working turns, Needs you nods), and rows added after the first
+you and Failed first. Only live marks move (Working's tiles slide, Needs you nods), and rows added after the first
 render enter with `animate-entrance` (a fade and a 4px rise over 360ms); with
 reduced motion requested, neither animates.
 
@@ -8041,7 +8056,7 @@ switch is dropped.
 **Start session** calls `openLaunchWithTask("<ID> <title>", { identifier, url })`.
 The task carries no URL: `run.launch` links the first Linear URL in the task
 when `linear_issue_url` is omitted, so a URL there would link a session the
-member unlinked. The launch dialog sends the link as `linear_issue_url` and,
+member unlinked. New session sends the link as `linear_issue_url` and,
 unlike text shared from another app, shows no review notice. A chip above Task
 says the session will be linked, with **Unlink**. The draft carries the link
 (`LaunchDraft.linear`), so a restored draft shows its own chip. The chip's `<ID>` links to the issue. When Start
@@ -8052,7 +8067,7 @@ instead**, which replaces the task and link; phone and desktop share one compone
 
 The page picks the table or the stacked list from its own width (920px), shows
 the subtitle in the page on a phone, and shows **Open session**, with the
-Turning arrows still, in place of **Start session** for an issue with a live linked session (the run's canonical `linear_issue_url` equals the issue's URL without its slug, so the same ID in another workspace does not match).
+Sliding tiles still, in place of **Start session** for an issue with a live linked session (the run's canonical `linear_issue_url` equals the issue's URL without its slug, so the same ID in another workspace does not match).
 `src/routes/run/linear-issue.tsx` is the link to `run.linear_issue_url`: the
 identifier alone in the session header and the phone header, and in the Details
 panel's **Linear** row with the status from `linear.issue` as muted text beside
@@ -9095,7 +9110,7 @@ the sign-in dialog. **Sign in** still signs in the default login.
 The login count opens the list when there are several logins or a lone
 default login has a switch off. With Automatic off there, the list's lead says that a
 session that names no login is refused until Automatic is on, here or with
-`cfd agent logins auto default on`, since the launch dialog's
+`cfd agent logins auto default on`, since New session's
 **Automatic** names none. Turned back on, the server drops the row; the page keeps
 it, and the focus on its switch, until the member leaves the page. With multiple
 logins the status shows the count, such as "3 logins". A `login_problem`
@@ -9157,7 +9172,7 @@ per use to <organisation>"; its
 **Automatic** (`agent.login.automatic`) and **Use for shares**
 (`agent.login.share`) switches; and its usage windows
 (`account.usage` with `login`), whose reset reads in days and hours past 24
-hours ("resets in 1d 16h"), as the launch dialog's limit lines do; Settings →
+hours ("resets in 1d 16h"), as New session's limit lines do; Settings →
 Usage reads hours ("resets in 76h"). A Console login, whose usage the server
 reports `unsupported`, reads "No usage windows"; any other
 read error shows verbatim, and windows kept from a refresh that failed (`stale`)
@@ -9199,7 +9214,7 @@ bars on narrower lists.
 signs a default login in, `add` adds a named login (with `login`, it
 returns to that running sign-in), `again` signs a login in again (with
 `login`, an added one; `switching` from **Switch account**); `onAdded` hears of the login an `add` added, which
-the launch dialog picks. The store holds only that, never anything typed, and
+New session picks. The store holds only that, never anything typed, and
 is not persisted. Terminal sign-in needs the gateway's terminal socket
 (`useCanSignIn`). An uninstalled agent offers **Open Agents** for setup.
 The dialog is a portal over the page, so the signed-out
@@ -10239,13 +10254,13 @@ dialogs show the server's reason and, under **Setup script output**, what
 the script printed (`components/launch/setup-output.tsx`, from the error's
 `setup_output`).
 When the refusal is a pending source mirror with a revision to adopt (error
-data `adopt_command`), the New session dialog shows the server's reason with
+data `adopt_command`), New session shows the server's reason with
 its closing `cloudfield workspace mirror adopt` command moved into a code block
 with a copy button. An admin also gets **Open workspace settings**, which leads to
 **Review commit → Use this commit**; other members read where an admin
 adopts it.
 When the refusal is the [live-session limit](../docs/environments.md#live-sessions-per-member)
-(error data `holding`), the New session dialog lists the member's sessions
+(error data `holding`), New session lists the member's sessions
 that hold a sandbox under it, least recently used first, at desktop and phone
 width, each with **Free sandbox**, which calls `run.release` with no further
 confirmation, since the line above the list says what goes, and then reads
@@ -10496,7 +10511,7 @@ Categories:
   reads **Turn on Use the Assistant above to change the model.**, since listing
   the models (`agent.models`) can start the member's environment; the picker
   comes back once it is on. Approvals stay settable.
-  **Model the assistant uses** is the launch dialog's `ModelPicker` for the
+  **Model the assistant uses** is New session's `ModelPicker` for the
   assistant's agent (`assistantStatus.agent`), reading and setting
   `assistant.settings` `model` with `model_agent`; a model stored for
   another agent shows as Agent default, and Agent default reads plain
@@ -10551,7 +10566,7 @@ Categories:
   save on change; the order itself is set in the launch
   dialog with **Save as default**. **Clear** asks first, then clears
   them. Each change uses `launch.defaults.set` with the revision read and
-  retries once on a conflict, as the launch dialog does. The section starts
+  retries once on a conflict, as New session does. The section starts
   over, closing **Clear**'s confirmation, when a different member signs in. Subsessions keep
   their own choices in **Subsessions**.
 - **Subsessions**, where the server offers `child.settings`: **Let my sessions
@@ -10559,7 +10574,7 @@ Categories:
   cover** list (what it allows, that budgets and limits apply, how to override it for one session). The switch saves
   on change; a refused change rereads the setting and keeps the error under
   the row. **Subsession agents**, once the server lists `choices`, is the
-  launch panel's agents menu; a refused change there shows the server's error
+  New session's agent menu; a refused change there shows the server's error
   in a toast and rereads the setting. Where the server offers
   `workspace.child_limits`, a read-only row gives the active workspace's limit.
 - **Usage**: the subscription usage of your account, or of an account
@@ -12048,9 +12063,10 @@ coarse pointer at all and the dock offers collapsed, half and full instead
   mark with the reason, and `UnreadMark` is the short stroke that marks
   unread where no status mark leads. The states are described under
   [Session state](#session-state).
-- **Live marks move, nothing pulses.** Working's arrows turn, Starting's arrow
+- **Live marks move, nothing pulses.** Working's tiles slide, Starting's arrow
   nudges off its line and Needs you's question mark nods wherever they show;
-  each moving part is its own small `<svg>` that animates `transform` only.
+  each moving part is its own small `<svg>` that animates `transform`, and a
+  Working tile its `opacity` too.
   Every other mark is still.
 - **Motion is optional.** Every animation and transition stops under
   `prefers-reduced-motion: reduce`: the status marks, the Session live

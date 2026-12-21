@@ -743,7 +743,7 @@ export function boardCommands(ctx: BoardCommandContext): Command[] {
       label: 'New session…',
       Icon: Rocket,
       value: 'launch start create',
-      perform: (d) => d.openDialog('launch'),
+      perform: () => useStore.getState().openLaunch(),
     })
   }
   if (ctx.cap.hasMethod('template.launch') && allowed('launch', { id: null, role })) {

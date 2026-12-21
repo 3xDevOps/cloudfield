@@ -218,7 +218,7 @@ function RunLabel({ lane, agentName, compact, now, mail }: { lane: RunLane; agen
 /** A status section's mark, so a section reads like its board column. */
 const sectionMarks: Record<string, { tone: Tone; mark: Mark }> = {
   'needs-you': { tone: 'needs-you', mark: 'ask' },
-  working: { tone: 'working', mark: 'turn' },
+  working: { tone: 'working', mark: 'slide' },
   review: { tone: 'review', mark: 'finish' },
   finished: { tone: 'done', mark: 'finish' },
   archived: { tone: 'done', mark: 'finish' },

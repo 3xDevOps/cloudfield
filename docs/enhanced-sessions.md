@@ -212,10 +212,10 @@ by its member, among the largest storage owners.
   spare starts at the head of the workspace's base branch. None starts
   while a launch of yours runs or its agent still opens: making one takes
   about 10 seconds of a VM's CPU, which the session that just began would
-  wait for. Opening the launch dialog in a workspace counts as a launch for
+  wait for. Opening **New session** in a workspace counts as a launch for
   the kinds you launched there yourself: their 8 hours start again and
   missing spares are made. It is no launch for the 10 seconds above: the
-  launch that follows the dialog does not make the pool 3. A launch of
+  launch that follows it does not make the pool 3. A launch of
   yours while a spare still starts
   cancels that start, which begins again after the launch. A kind whose
   spare could not be made, as when memory is short, gets no more until your
@@ -772,7 +772,7 @@ requests already waiting alone.
 | --- | --- | --- |
 | **Always allow in this session** | A permission card; `cfd answer <session-id> <request-id> <option-id> --always`; `cfd session set <session-id> --permission-prompts allow`; `always` on a connector's `aether_decide_approval` | Every later request it can answer, of the session and of every [subsession](teams.md#subsessions) under it, replacing their own choices except one the server ended ([below](#when-the-chooser-can-no-longer-steer)) |
 | **Always allow in all my sessions** | A permission card of a session you launched and own, or **Always allow tool requests** in **Settings → Launch**; only the dashboard | Your setting, defaulting to allow for new sessions on your own or a shared account, is the fallback for an Enhanced session when you launched and own it and every session above it, and no nearer choice decides. It follows the launcher after account fallback. An explicit Ask is stored. A card answer can also turn that session itself on, which outlives your setting |
-| **Permission prompts**: **Ask me** or **Always allow** | The launch dialog in every mode; `cfd session "<task>" --agent <name> --mode enhanced --permission-prompts ask\|allow`; `permission_prompts` on a connector's `aether_launch_session` | A launch choice is recorded for the new session. Ask leaves eligible ACP tool requests for a person in Enhanced and ACP Background sessions, including subsessions. Native bypass stays in place. Untouched, the session follows your setting; an explicit pick is its own choice |
+| **Permission prompts**: **Ask me** or **Always allow** | **New session** in every mode; `cfd session "<task>" --agent <name> --mode enhanced --permission-prompts ask\|allow`; `permission_prompts` on a connector's `aether_launch_session` | A launch choice is recorded for the new session. Ask leaves eligible ACP tool requests for a person in Enhanced and ACP Background sessions, including subsessions. Native bypass stays in place. Untouched, the session follows your setting; an explicit pick is its own choice |
 
 On the **Needs you** page, a permission request with one allow once and one
 reject once option, each with an id no other option has, is answered on the

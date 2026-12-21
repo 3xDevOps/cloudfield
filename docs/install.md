@@ -796,7 +796,7 @@ phone signs in as a new device. To switch mode or
 check for updates, long-press the app icon and choose **Connection**.
 
 **Share** text or a link to Cloudfield's **New session** from any app and the
-dashboard opens a new session with it as the prompt, cut to 8000 characters;
+dashboard opens the **New session** page with it as the task, cut to 8000 characters;
 nothing starts until you send it. Back walks the dashboard's history, returns
 to its home from a page a share or notification opened, and leaves the app
 only from home.

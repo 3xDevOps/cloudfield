@@ -27,6 +27,7 @@ export interface LaunchImages {
   error: string | null
   add: (files: File[]) => void
   remove: (id: number) => void
+  clearError: () => void
 }
 
 let nextID = 0
@@ -55,6 +56,7 @@ export function useLaunchImages(): LaunchImages {
       setError(null)
       setImages((current) => current.filter((image) => image.id !== id))
     },
+    clearError: () => setError(null),
   }
 }
 

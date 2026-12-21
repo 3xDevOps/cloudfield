@@ -31,7 +31,7 @@ export default async function ({ page, open, step, shot, rpc, cli, note, expect,
       ? page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'New session' })
       : page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' })
     await press(newSession)
-    const dialog = page.getByRole('dialog', { name: 'New session' })
+    const dialog = page.getByRole('region', { name: 'New session' })
     await dialog.getByLabel('Task').fill(task)
     await press(dialog.getByRole('button', { name: 'Launch', exact: true }))
     await expect(dialog).toBeHidden()

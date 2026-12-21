@@ -1356,8 +1356,8 @@ several Claude Code logins ([shares and several
 logins](#shares-and-several-logins)), each account is scored by its first
 automatic login with usage left, after the requested account's own logins and,
 when your account is among the fallback accounts, your own. `--fallback` lists
-the other accounts; the requested account's own logins stay candidates. In the
-launch dialog, **Fallback → Fall back to another account** (with several logins
+the other accounts; the requested account's own logins stay candidates. In
+**New session**, **More options → Fallback → Fall back to another account** (with several logins
 of your own, the **Move to another login or account when one runs out** box)
 turns it off and lists
 **Fallback accounts**, which you untick or reorder; an account a launch could
@@ -1438,9 +1438,9 @@ them, and the launch is authorized as if nothing were saved. The built-in
 assistant's and the connectors' launch tools fill each field a launch leaves
 out from them ([Launch options](connectors.md#launch-options)).
 
-The dashboard's launch panel opens on them, the right half of **New session**
-launches the last agent, mode, model and permission tier at once, and the
-panel saves the agent, mode and model after a launch or when an outside click
+The dashboard's **New session** page opens on them, the right half of **New
+session** launches the last agent, mode, model and permission tier at once, and
+the page saves the agent, mode and model after a launch or when leaving it
 discards a blank task. It saves the permission tier as soon as you change it.
 It saves the account and fallback only when you select
 **Save as default** under **Account**. **Settings → Launch** shows them,

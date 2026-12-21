@@ -1495,8 +1495,8 @@ for 1.5 to 3 minutes.
 A workspace with a mirror refreshes it from the upstream before a launch, unless
 a refresh succeeded in the 10 seconds before: that launch starts from the
 commit the refresh accepted, so a commit pushed upstream in those seconds is
-not in it. The dashboard refreshes the mirror of the launch panel's
-workspace, not of its extra repositories, when the panel opens and at most
+not in it. The dashboard refreshes the mirror of the **New session** page's
+workspace, not of its extra repositories, when the page opens and at most
 every 5 seconds while you edit the task, so a launch right after typing does
 not wait for the upstream. Its upstream fetch gives up after 10 seconds. The
 session records the time of the refresh it started from as

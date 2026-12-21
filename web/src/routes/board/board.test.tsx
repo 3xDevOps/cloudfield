@@ -1198,7 +1198,7 @@ describe('empty board', () => {
 
     expect(await screen.findByText('A session is one agent on its own branch, in its own sandbox.')).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'New session' }))
-    expect(useStore.getState().paletteDialog).toBe('launch')
+    expect(useStore.getState().route.name).toBe('launch')
   })
 
   it('leaves New run out without launch access', async () => {

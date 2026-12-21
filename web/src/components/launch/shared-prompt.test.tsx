@@ -21,6 +21,7 @@ beforeEach(() => {
     capabilities: { gateway: 'remote', methods: ['*'], ws: [] },
     paletteDialog: null,
     paletteLaunchTask: '',
+    route: { name: 'board', params: {} },
     staleSince: null,
   })
 })
@@ -29,7 +30,7 @@ it('takes the shared text off the address at load and opens New session with it'
   share('new=1&prompt=fix%20the%20login')
   expect(window.location.search).toBe('?token=t')
   renderHook(() => useSharedPrompt())
-  expect(useStore.getState().paletteDialog).toBe('launch')
+  expect(useStore.getState().route.name).toBe('launch')
   expect(useStore.getState().paletteLaunchTask).toBe('fix the login')
 })
 
@@ -37,7 +38,7 @@ it('drops a prompt without new=1', () => {
   share('prompt=hi')
   expect(window.location.search).toBe('?token=t')
   renderHook(() => useSharedPrompt())
-  expect(useStore.getState().paletteDialog).toBeNull()
+  expect(useStore.getState().route.name).toBe('board')
 })
 
 it('keeps the first 8000 characters and says it cut the rest', () => {
@@ -67,7 +68,7 @@ it('names the role that cannot launch', () => {
   useStore.setState({ info: { ...serverInfo, member: { ...serverInfo.member, role: 'viewer' } } })
   share('new=1&prompt=hi')
   renderHook(() => useSharedPrompt())
-  expect(useStore.getState().paletteDialog).toBeNull()
+  expect(useStore.getState().route.name).toBe('board')
   expect(toast.error).toHaveBeenCalledWith('Shared text not opened: a viewer cannot launch sessions.')
 })
 
@@ -84,7 +85,7 @@ it('waits for an open form to close', () => {
   renderHook(() => useSharedPrompt())
   expect(useStore.getState().paletteDialog).toBe('inject')
   act(() => useStore.getState().closePaletteDialog())
-  expect(useStore.getState().paletteDialog).toBe('launch')
+  expect(useStore.getState().route.name).toBe('launch')
 })
 
 it('forgets shared text when the signed-in member changes', () => {
