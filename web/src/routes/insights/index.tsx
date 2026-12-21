@@ -21,7 +21,7 @@ import { Breakdown, FinishedList, Panel, StatsSection, Time, Usage } from '@/rou
 import { ranges, type RangeID } from '@/routes/insights/system/model'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { useCapability, usePageRoute } from '@/store/hooks'
 
 const METHOD_NOT_FOUND = -32601
 const all = '@all'
@@ -146,7 +146,7 @@ export function InsightsRoute({ client = api }: RouteProps & { client?: Api }) {
   const timeZone = resolvedZone && resolvedZone !== 'Etc/Unknown' ? resolvedZone : ''
   const problem = useConnectionProblem()
   const navigate = useStore((s) => s.navigate)
-  const tab = useStore((s) => s.route.params.tab) === 'system' ? 'system' : 'activity'
+  const tab = usePageRoute((route) => route.params.tab) === 'system' ? 'system' : 'activity'
   const [prErrors, setPRErrors] = useState<Record<string, string>>({})
   const checked = useRef(new Set<string>()).current
   const prs = useMemo(() => ({ checked, setErrors: setPRErrors }), [])

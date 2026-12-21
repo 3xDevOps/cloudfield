@@ -25,7 +25,7 @@ import { QuarantinedList, ReviewList } from '@/routes/settings/memory-review'
 import { MemorySearchBox, SearchResults } from '@/routes/settings/memory-search'
 import { TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
-import { useAssistantActions, useCapability } from '@/store/hooks'
+import { useAssistantActions, useCapability, usePageRoute } from '@/store/hooks'
 
 export const memorySwitchLabel = 'Use my memory in the Assistant'
 
@@ -86,7 +86,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
   const lookups = cap.hasMethod('lookup.ask')
   const portable = cap.hasMethod('member.export')
   const asFiles = useAssistantActions()
-  const entryParam = useStore((s) => (s.route.name === 'settings' ? s.route.params.entry : undefined))
+  const entryParam = usePageRoute((route) => (route.name === 'settings' ? route.params.entry : undefined))
   const address = parseAddress(entryParam)
 
   const [tick, setTick] = useState(0)

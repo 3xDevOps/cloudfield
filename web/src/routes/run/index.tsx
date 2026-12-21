@@ -40,7 +40,7 @@ import { TraceView } from '@/routes/run/trace-view'
 import { runViewIcon } from '@/routes/run/view-icons'
 import { defaultView, isPanelView, isRunView, mainViews, offeredViews, runViewLabel, type RunView } from '@/routes/run/views'
 import { useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { useCapability, usePageRoute } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import { activeTab, resolveView, routeTiles, tileList, tilesAfter, viewContext, viewHolder, withMain, withoutPanel, withTabPanels } from '@/store/tiles'
 import type { NavigateOptions } from '@/store/ui'
@@ -164,7 +164,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const opened = useVisited(open, elsewhere)
   const kept = mobile ? [] : (['changes', 'files'] as RunView[]).filter((item) => views.includes(item) && opened.has(item) && !open.includes(item) && !visited.has(item))
   // A link's file, line or review is for the one panel the route names; Changes elsewhere keeps the repo its tab holds.
-  const named = useStore((s) => (focused ? s.route.params.view : undefined))
+  const named = usePageRoute((route) => (focused ? route.params.view : undefined))
   const repo = useStore((s) => (focused ? activeTab(tileList(s.tiles.root).find((each) => each.id === s.tiles.focused)!)?.repo : params.repo))
   const panelParams = useMemo(
     () => Object.fromEntries(open.concat(kept).map((item) => [item, item === named ? { ...params, view: item } : { runId: run.id, view: item, ...((item === 'changes' || item === 'files') && repo && { repo }) }])),

@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from 'react'
+import { createContext, useContext, useMemo, useSyncExternalStore } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { capability, type Capability } from '@/lib/capability'
 import { useClock } from '@/lib/clock'
@@ -12,6 +12,7 @@ import { unansweredQuestions } from '@/store/collaboration'
 import { commandName } from '@/store/updates'
 import { runPeople, runWatchers } from '@/store/presence'
 import type { RunRecord } from '@/store/runs'
+import type { Route } from '@/store/ui'
 import { useStore, type RootState } from '@/store'
 import { runLabel } from '@/lib/status'
 import { runFacts, type ChildRunFacts } from '@/store/workflow'
@@ -291,4 +292,13 @@ export function useMainWidth(): number {
   const sidebar = useStore((s) => (s.sidebarCollapsed ? 0 : s.sidebarWidth))
   const innerWidth = useSyncExternalStore(subscribeResize, () => window.innerWidth)
   return innerWidth - sidebar
+}
+
+/** While New session covers the page it was opened from, that page's route; null while the page shows. */
+export const CoveredRoute = createContext<Route | null>(null)
+
+/** Selects from the route of the page a component is on, which stays as it was left while New session covers it. */
+export function usePageRoute<T>(select: (route: Route) => T): T {
+  const covered = useContext(CoveredRoute)
+  return useStore((s) => select(covered ?? s.route))
 }

@@ -390,7 +390,9 @@ Write the task, pick agent, model, mode and workspace, launch.
   Run, Linear's Start session, a Needs you follow-up, text shared from another app, and Launch again when the last
   launch needs a task. While it is open, the sidebar's New session shows as the current place (`bg-selection`,
   `aria-current="page"`) and the phone's New session tab as the current tab: the page's own **Launch** is its one ink
-  button.
+  button. The page it was opened from stays mounted under it, hidden and inert, and answers no shortcut, so leaving
+  finds that page as it was: typed text, scroll, open panels and choices. A launch or a link to another page lets it
+  go.
 - **Toolbar:** the 44px [toolbar](layout.md#toolbar) titled New session, with "`Esc` leaves and keeps the draft" as
   its quiet line on a fine pointer. Its actions are Cancel (Delete draft, `danger`, for a reopened draft) and Close
   (`X`); Close keeps a form with a task as a closed draft, which New session offers next time. A phone shows only
@@ -419,9 +421,8 @@ Write the task, pick agent, model, mode and workspace, launch.
 - **Keys:** Enter launches whenever Launch is on, with no task too where the mode allows one, and Shift+Enter adds a
   line, as in a session's chat; a held Enter launches nothing. `⌘Enter` launches from anywhere on the page. On a
   touch screen Enter adds a line and the Launch button launches. Esc goes back to the page New session was opened
-  from, keeping the draft. Esc, Cancel, Delete draft and Close give focus back to what opened New session. A page
-  left is drawn anew, so its opener carries `data-launch-opener` with the same value each time, and takes focus once
-  the page shows it again; without one, the page's heading takes it.
+  from, keeping the draft. Esc, Cancel, Delete draft and Close give focus back to what opened New session; the Resume
+  new session draft row, which hides while the page shows, comes back as a new button that `data-launch-opener` finds.
 - **Options row,** 8px under the box: the pickers as quiet pills ([forms.md](forms.md#selects-and-comboboxes)) that
   wrap on a narrow window:
   - **Agent:** the agent's logo in colour, its name in 500, and its state only when it is not Ready ("Sign in after

@@ -142,7 +142,7 @@ export function EmptyBoard({ agents, hiddenByOwner }: { agents: AgentInfo[] | nu
       framed
       icon={<SquareTerminal />}
       title="Start your first session"
-      action={withAsk(canLaunch({ cap: caps, role }) && <Button size="sm" variant={mobile ? 'secondary' : 'primary'} data-launch-opener="home" onClick={openLaunch}>New session</Button>)}
+      action={withAsk(canLaunch({ cap: caps, role }) && <Button size="sm" variant={mobile ? 'secondary' : 'primary'} onClick={openLaunch}>New session</Button>)}
     >
       A session is one agent on its own branch, in its own sandbox.
     </EmptyState>

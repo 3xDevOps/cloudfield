@@ -3441,7 +3441,15 @@ the palette being on screen. New session is the `launch` route: `openLaunch`
 and `openLaunchWithTask` (a shared prompt, a Linear issue, a Needs you
 follow-up) go to it, and `CenterView` keeps its form mounted by `LaunchHost`
 while a draft is kept, so a draft left on another page keeps its images and a
-launch in flight. The template form's open state lives with
+launch in flight. Under the form, `CenterView` keeps the page New session was
+opened from mounted in a wrapper that is `inert` and `invisible` (not
+`display: none`, so scroll positions and measured sizes hold), as a dialog's
+page would stay; its effects and polls keep running. `CoveredRoute`
+(`store/hooks.ts`) carries that page's route to it: `useKeybindings` registers
+no handler under it, Files drops its own Go to file and Search keys, and
+readers of the address use `usePageRoute`, so an open decision, a settings
+entry, a tab or a linked file does not close or move while covered. A launch or
+a link to another page replaces the kept page. The template form's open state lives with
 `CommandPalette` in `index.tsx` instead, because the store's dialog union
 does not include it. Its body is the composer's template library (see
 [Templates](#templates)) with **Launch** as the primary action: it starts the
@@ -6046,7 +6054,8 @@ width; on a phone a menu longer than six items opens as a bottom sheet.
 The rest of this section is the terminal machinery the session terminal, its
 shells and the Environment share.
 
-`CenterView` mounts only the active route. A terminal key includes the route,
+`CenterView` mounts only the active route, and under New session the page it
+was opened from. A terminal key includes the route,
 the authenticated identity, the terminal data-generation epoch, and the session id,
 so a change of identity or epoch remounts the surface instead of reusing it.
 Leaving the session page, closing the session's last tab on screen or parking

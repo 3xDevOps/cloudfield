@@ -1,11 +1,12 @@
 // Every dashboard shortcut, as data. The table drives behaviour, tooltips and
 // the shortcuts dialog; see "Keyboard and focus" in docs/dashboard-frontend.md.
 
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef } from 'react'
 import { matchKeybindingPress, parseKeybinding } from 'tinykeys'
 import { activeScopes, pushScope, type KeyScope } from '@/lib/key-scope'
 import { inModal, inOverlay, keyboardBusy } from '@/lib/keys'
 import { useStore } from '@/store'
+import { CoveredRoute } from '@/store/hooks'
 
 export interface Keybinding {
   id: string
@@ -251,9 +252,11 @@ let mounted = 0
  * keys on the bubbling pass, so a component that handles the key first can
  * mark it handled. */
 export function useKeybindings<S extends KeyScope>(scope: S, handlers: ScopeHandlers<S>): void {
+  // A page New session covers keeps its place among the scopes, as a page under a dialog did, and answers no key.
+  const covered = useContext(CoveredRoute) !== null
   const latest = useRef<ScopeHandlers<S>>(handlers)
   useLayoutEffect(() => {
-    latest.current = handlers
+    latest.current = covered ? {} : handlers
   })
   useEffect(() => {
     const pop = pushScope({ scope, handlers: latest })

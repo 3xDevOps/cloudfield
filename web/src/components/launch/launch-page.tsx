@@ -882,22 +882,10 @@ export function LaunchHost() {
   useEffect(() => {
     if (open || !refocus.current) return
     refocus.current = false
-    // An opener on the page left for comes back as a new control with the same `data-launch-opener`; in a list the page reads again, only later.
+    // The Resume new session draft row hides while the page shows, and comes back as a new button with the same `data-launch-opener`.
     const twin = () => opener?.isConnected ? opener : [...document.querySelectorAll<HTMLElement>('[data-launch-opener]')].find((el) => el.dataset.launchOpener === opener?.dataset.launchOpener)
-    let landed: Element | null = null
-    const wait = new MutationObserver(() => {
-      if (document.activeElement === landed) twin()?.focus()
-      if (document.activeElement !== landed) wait.disconnect()
-    })
     // After the effect of the page left for, which would otherwise move focus to its heading.
-    queueMicrotask(() => {
-      const target = twin()
-      if (target) return target.focus()
-      landed = document.activeElement
-      const main = document.getElementById('main')
-      if (main && opener?.dataset.launchOpener) wait.observe(main, { childList: true, subtree: true })
-    })
-    return () => wait.disconnect()
+    queueMicrotask(() => twin()?.focus())
   }, [open, opener])
   // A different member's launch starts over from their own accounts and saved choices; a restored draft remounts the form with it.
   return open || kept ? <LaunchPage key={`${identity ?? ''}:${restores}`} open={open} onLeave={() => { refocus.current = true }} /> : null

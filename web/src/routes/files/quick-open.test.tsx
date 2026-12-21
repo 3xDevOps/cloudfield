@@ -4,6 +4,7 @@ import { preloadChunks } from '@/components/lazy-chunk'
 import { FilesRoute } from '@/routes/files'
 import { rankPaths } from '@/routes/files/quick-open'
 import { useStore } from '@/store'
+import { CoveredRoute } from '@/store/hooks'
 import { filesKey } from '@/store/files'
 import { fakeApi, run, serverInfo, workspace } from '@/test/fixtures'
 
@@ -106,6 +107,27 @@ describe('Go to file', () => {
     await waitFor(() => expect(screen.getByRole('article').parentElement!.contains(document.activeElement)).toBe(true))
     expect((await screen.findByRole('treeitem', { name: 'guide.md' })).getAttribute('aria-selected')).toBe('true')
     expect(row.getAttribute('aria-selected')).toBe('false')
+  })
+
+  it('answers nothing while New session covers the Files page', async () => {
+    const client = fakeApi({
+      filesTree: vi.fn(async () => ({ entries: [{ name: 'README.md', kind: 'file' as const, size: 1 }] })),
+      filesFind: vi.fn(async () => ({ paths, truncated: false })),
+    })
+    const page = (covered: boolean) => (
+      <CoveredRoute.Provider value={covered ? { name: 'files', params: {} } : null}>
+        <FilesRoute params={{}} client={client} />
+      </CoveredRoute.Provider>
+    )
+    const { rerender } = render(page(true))
+    await screen.findByRole('treeitem', { name: 'README.md' })
+
+    fireEvent.keyDown(document.body, { key: 'p', ctrlKey: true })
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    rerender(page(false))
+    fireEvent.keyDown(document.body, { key: 'p', ctrlKey: true })
+    expect(await screen.findByRole('dialog', { name: 'Go to file' })).toBeDefined()
   })
 
   it('shows the server’s error, and is not offered in My files', async () => {

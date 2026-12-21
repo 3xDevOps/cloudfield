@@ -378,9 +378,8 @@ Under 768px of window width the app takes its phone layout.
 - `Esc` closes or cancels the topmost thing only, one per press. In the workbench: a drag or resize in progress, then an
   open menu, then the chat over an expanded panel, then the expanded panel.
 - Dialogs, sheets and the palette trap focus while open and return it to the control that opened them.
-- On the New session page, `Esc` goes back to the page it was opened from and returns focus to the control that
-  opened it. A control on that page, which is drawn anew, carries `data-launch-opener` with a value that names its
-  action and item (`linear:<issue>`, `agent:<name>`), so the new one takes focus; without it, the page's heading does.
+- On the New session page, `Esc` goes back to the page it was opened from, kept as it was left, and returns focus to
+  the control that opened it.
 - Menus put focus on their first item, move with the arrow keys, answer to typeahead, and return focus to their trigger
   on `Esc`. Shared primitives keep their props, events, refs and accessibility contracts.
 

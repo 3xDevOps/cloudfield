@@ -772,39 +772,6 @@ describe('new run', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Resume new session draft' })))
   })
 
-  it.each([
-    ['takes focus once its page shows it again', false],
-    ['leaves focus where the person moved it before its page shows it again', true],
-  ])('returns focus after Esc to an opener its page reads again: it %s', async (_, moved) => {
-    useStore.setState({ route: { name: 'board', params: {} } })
-    function Page({ read }: { read: boolean }) {
-      const shown = useStore((s) => s.route.name === 'board') && read
-      return (
-        <main id="main">
-          <button type="button">Search</button>
-          {shown && <button type="button" data-launch-opener="linear:ENG-1">Start session</button>}
-          <LaunchHost />
-        </main>
-      )
-    }
-    const { rerender } = render(<Page read />)
-    screen.getByRole('button', { name: 'Start session' }).focus()
-    act(() => useStore.getState().openLaunch())
-    await waitFor(() => expect(launchButton().disabled).toBe(false))
-    rerender(<Page read={false} />)
-
-    await userEvent.keyboard('{Escape}')
-    if (moved) screen.getByRole('button', { name: 'Search' }).focus()
-    rerender(<Page read />)
-
-    if (moved) {
-      await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
-      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Search' }))
-    } else {
-      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Start session' })))
-    }
-  })
-
   it('keeps Launch off with a reason while its workspace no longer exists, and keeps the task', async () => {
     await open()
     setTask('keep me')
