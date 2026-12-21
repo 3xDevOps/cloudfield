@@ -1,0 +1,385 @@
+//go:build kvm && inventorytrial
+
+package fleetsession
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/3xDevOps/cloudfield/internal/fleetlink"
+	"github.com/3xDevOps/cloudfield/internal/hostlink"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
+)
+
+// The one assignment the selected trial runs under: the fixture team, at
+// the epoch and seq its caller's signer writes.
+const (
+	selected602Epoch = 3
+	selected602Seq   = 1
+)
+
+// SelectedDriver602 is the far side of the selected trial, which its
+// caller holds: the fleet service the worker joined, and whoever selects.
+// Nothing here is that side. Every member but AfterRelease is required.
+type SelectedDriver602 struct {
+	// WorkerKey is the public key the join enrolled, and Enrolment that
+	// enrolment as the fleet service holds it.
+	WorkerKey ed25519.PublicKey
+	Enrolment inventoryv1.Enrolment
+	// Assign publishes a serve order that assigns team to this worker at
+	// epoch, with address as its controller's, and returns the team
+	// certificate of controller with that signed order.
+	Assign func(ctx context.Context, address, controller, team string, epoch int64) (certificate, order string, err error)
+	// ServeOptions has the Machine and Capacity the worker serves with.
+	// The trial sets every other member itself.
+	ServeOptions fleetlink.Options
+	// Select returns planned unchanged where exactly that create is
+	// selected for exactly this enrolment, applied inventory and order.
+	Select func(ctx context.Context, e inventoryv1.Enrolment, applied inventoryv1.Applied, orderRef string, planned placementv1.Statement) (placementv1.Statement, error)
+	// RegisterCurrent takes the worker's own check of its link, before the
+	// first inventory is sent.
+	RegisterCurrent func(func(context.Context) (inventoryv1.Link, error)) error
+	// WhileResident runs once the guest answered, while the worker and the
+	// VM are alive, with the time of that answer.
+	WhileResident func(context.Context, time.Time, placementv1.Statement, workercheck.Admission) error
+	// AfterRelease is never called: this trial places and releases
+	// nothing, and holds no receipt a release could rest on.
+	AfterRelease func(context.Context, placementv1.Statement, workercheck.Admission) error
+}
+
+// complete refuses a driver the trial cannot run with, and one whose
+// machine is not the worker's at dir.
+func (d SelectedDriver602) complete(dir string) error {
+	switch {
+	case len(d.WorkerKey) != ed25519.PublicKeySize:
+		return fmt.Errorf("the driver names no Ed25519 worker key: %d bytes", len(d.WorkerKey))
+	case d.Assign == nil || d.Select == nil || d.RegisterCurrent == nil || d.WhileResident == nil:
+		return errors.New("the driver lacks Assign, Select, RegisterCurrent or WhileResident")
+	case d.ServeOptions.Capacity == nil || d.ServeOptions.Machine.DataDir != dir:
+		return fmt.Errorf("the driver's machine is at %q with capacity set %t; the worker is at %s", d.ServeOptions.Machine.DataDir, d.ServeOptions.Capacity != nil, dir)
+	case d.ServeOptions.VMs != nil || d.ServeOptions.Released != nil:
+		return errors.New("the driver counts VMs or answers for releases: the trial does both from its own engine")
+	}
+	return nil
+}
+
+// selected602Pristine refuses a data directory that holds a team's folder
+// or anything of a VM engine. It reads and changes nothing else.
+func selected602Pristine(dir string) error {
+	for _, folder := range []string{filepath.Join(dir, "teams"), filepath.Join(dir, "vm")} {
+		entries, err := os.ReadDir(folder)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if len(entries) != 0 {
+			return fmt.Errorf("%s holds %q and %d more: the worker's storage is not fresh", folder, entries[0].Name(), len(entries)-1)
+		}
+	}
+	return nil
+}
+
+// selected602NoUnits refuses a machine systemd knows a VM unit on, loaded
+// or not. It only lists.
+func selected602NoUnits(ctx context.Context) error {
+	out, err := exec.CommandContext(ctx, "systemctl", "list-units", "--all", "--no-legend", "--plain", "aether-vm-*.service").Output()
+	if err != nil {
+		return fmt.Errorf("listing the VM units: %w", err)
+	}
+	if left := strings.TrimSpace(string(out)); left != "" {
+		return fmt.Errorf("VM units are left on this machine: %s", left)
+	}
+	return nil
+}
+
+// sameStatement is whether a and b are one statement: every member equal,
+// the times as instants.
+func sameStatement(a, b placementv1.Statement) bool {
+	if !a.EndBy.Equal(b.EndBy.Time) || !a.IssuedAt.Equal(b.IssuedAt.Time) || !a.CreateBy.Equal(b.CreateBy.Time) {
+		return false
+	}
+	b.EndBy, b.IssuedAt, b.CreateBy = a.EndBy, a.IssuedAt, a.CreateBy
+	return a == b
+}
+
+// runSelected602 is the worker's half of the selected trial: a worker that
+// joined from the child folder "w" of AETHER_VM_TEST_DIR makes one session
+// in a real VM, on the one connection it dialed, under a create its
+// caller's side selected for it.
+//
+// What is real: the worker's checks and session path as selectedTrial
+// starts them, its first inventory, the SSH connection with the key the
+// join enrolled, the VM engine and the trial disks, and the checks
+// kvmStatedGuest makes before it signs. What stands in: the controller is
+// a peer on loopback with a key made here, which checks nothing a
+// controller must; the machine's room, egress and group are the house's
+// fixtures; d is whatever its caller made it. The trial shows no drain, no
+// release and no removal, and Released refuses every one.
+//
+// It must run on the test's goroutine, and selectedTrial must call Connect
+// on it: the engine and the connection are made by helpers that end the
+// test where they fail. The worker is closed when it returns; the VM and
+// the team's folder go with the test's cleanup, the joined folder stays.
+func runSelected602(t *testing.T, ctx context.Context, fresh *selectedFresh, d SelectedDriver602) (err error) {
+	t.Helper()
+	base, kernel, server := kvmTrialEnv(t)
+	dir := filepath.Join(base, "w")
+	if err = d.complete(dir); err != nil {
+		return err
+	}
+	j, err := fleetlink.ReadJoined(dir)
+	if err != nil {
+		return err
+	}
+	if joined := (inventoryv1.Enrolment{Operator: j.Operator, Cell: j.CellID, Worker: j.WorkerID, Certificate: inventoryv1.CertificateDigest(j.MachineCertificate)}); d.Enrolment != joined {
+		return fmt.Errorf("the driver's enrolment %+v is not what this worker joined as, %+v", d.Enrolment, joined)
+	}
+	// The worker dials with the key its join made, loaded as the worker
+	// loads it. A key file that is not there is not made here.
+	keyPath := hostlink.KeyPath(dir)
+	if info, statErr := os.Lstat(keyPath); statErr != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("the join left no key file at %s: %v", keyPath, statErr)
+	}
+	signer, err := sshd.LoadOrCreateHostKey(keyPath)
+	if err != nil {
+		return err
+	}
+	pin, err := ssh.NewPublicKey(d.WorkerKey)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(signer.PublicKey().Marshal(), pin.Marshal()) {
+		return errors.New("the key this worker joined with is not the one the driver names")
+	}
+	if err = selected602Pristine(dir); err != nil {
+		return err
+	}
+
+	team, err := teamkey.Parse(teamA)
+	if err != nil {
+		return err
+	}
+	_, controllerKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return err
+	}
+	controller := placementv1.ControllerName(controllerKey.Public().(ed25519.PublicKey))
+	p := newPeerFor(t, controllerKey, d.WorkerKey, true)
+	loopback(t, p.proxy.Addr())
+	certificate, orderDoc, err := d.Assign(ctx, p.proxy.Addr(), controller, team.String(), selected602Epoch)
+	if err != nil {
+		return fmt.Errorf("the assignment: %w", err)
+	}
+	order := workercheck.DialTarget{Team: team, Address: p.proxy.Addr(), Epoch: selected602Epoch, Seq: selected602Seq, Ref: workercheck.Reference(orderDoc)}
+
+	h := &house{bench: &bench{t: t, dir: dir, joined: j, now: time.Now().UTC(), machine: &machine{}}, egress: &lists{}, group: &group{}}
+	// The engine is made only once the worker has started, in Connect:
+	// until then the worker's storage is as the join left it. mu guards
+	// what Connect publishes to the worker's own count of its VMs.
+	var (
+		mu        sync.Mutex
+		e         *kvmEngine
+		wire      *dialedLink
+		connected bool
+	)
+	published := func() *kvmEngine {
+		mu.Lock()
+		defer mu.Unlock()
+		return e
+	}
+	noVMFiles := func(checkCtx context.Context) error {
+		made := published()
+		if made == nil {
+			return selected602Pristine(dir)
+		}
+		vms, listErr := made.host.List(checkCtx)
+		if listErr != nil {
+			return listErr
+		}
+		entries, readErr := os.ReadDir(filepath.Join(dir, "teams"))
+		if readErr != nil {
+			return readErr
+		}
+		if len(vms) != 0 || len(entries) != 0 {
+			return fmt.Errorf("the worker holds %d VMs and %d team folders before any create", len(vms), len(entries))
+		}
+		return nil
+	}
+	serve := d.ServeOptions
+	serve.VMs = func(countCtx context.Context) (int, error) {
+		made := published()
+		if made == nil {
+			return 0, selected602Pristine(dir)
+		}
+		vms, listErr := made.host.List(countCtx)
+		return len(vms), listErr
+	}
+	serve.Released = func() error {
+		return errors.New("this trial holds no receipt of any release: nothing that left this worker is shown to be released")
+	}
+	w, err := selectedTrial(ctx, fresh, selectedConfig{
+		Enforcer: h.machine, Serve: serve, NoVMFiles: noVMFiles, Order: order, Controller: controller,
+		ReadyWithin: time.Minute, RegisterCurrent: d.RegisterCurrent,
+		Connect: func(dialCtx context.Context, s *Sessions, at workercheck.DialTarget) (*workercheck.Link, error) {
+			mu.Lock()
+			again := connected
+			connected = true
+			mu.Unlock()
+			switch {
+			case again:
+				return nil, errors.New("the trial's worker makes one connection, and was asked for another")
+			case s == nil || at != order:
+				return nil, fmt.Errorf("the worker would dial under %+v, and the order pinned is %+v", at, order)
+			}
+			if now := target(t, s, team.String()); now != order {
+				return nil, fmt.Errorf("the worker holds %+v for team %s, and the order pinned is %+v", now, team, order)
+			}
+			if checkErr := selected602Pristine(dir); checkErr != nil {
+				return nil, checkErr
+			}
+			if checkErr := selected602NoUnits(dialCtx); checkErr != nil {
+				return nil, checkErr
+			}
+			made := newKVMEngine(t, dir, kernel, server)
+			made.own(t, team)
+			h.s = s
+			made.bind(t, h)
+			dialed, dialErr := h.wiredJoined(signer, team.String(), certificate, made.host.VsockPath)
+			if dialErr != nil {
+				return nil, dialErr
+			}
+			mu.Lock()
+			e, wire = made, dialed
+			mu.Unlock()
+			return dialed.link, nil
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("the worker's start and first inventory: %w", err)
+	}
+	defer func() {
+		if closeErr := w.Close(); err == nil && closeErr != nil {
+			err = fmt.Errorf("stopping the worker: %w", closeErr)
+		}
+	}()
+
+	made := published()
+	settled := w.Settled
+	switch {
+	case made == nil || wire == nil:
+		return errors.New("the worker settled its first inventory with no connection made")
+	case w.Sessions != h.s || w.Link != wire.link || w.DataDir != dir:
+		return errors.New("the worker that settled is not the one that dialed: another session path, link or directory")
+	case settled.Enrolment != d.Enrolment || settled.Order != order || settled.Controller != controller:
+		return fmt.Errorf("the worker settled %+v under %+v for controller %q; the trial runs as %+v under %+v for %q", settled.Enrolment, settled.Order, settled.Controller, d.Enrolment, order, controller)
+	}
+
+	// The create is planned here and nowhere else: one run and one create
+	// ID, both random, for the worker, cell and order that settled.
+	var random [22]byte
+	if _, err = rand.Read(random[:]); err != nil {
+		return err
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	planned := placementv1.Statement{
+		Version: 1, Cell: j.CellID, Worker: j.WorkerID, Team: team.String(), Controller: controller,
+		Epoch: order.Epoch, Under: placementv1.UnderOrder, Seq: order.Seq,
+		Session: "run-" + hex.EncodeToString(random[:6]), Kind: kindSession, Class: kvmStatedClass, Generation: 1,
+		Shape:    placementv1.Shape{CPUMillis: kvmStatedCPU * 1000, MemoryBytes: kvmStatedMemory},
+		EndBy:    signed.At(now.Add(time.Hour)),
+		CreateID: hex.EncodeToString(random[6:]),
+		IssuedAt: signed.At(now.Add(-10 * time.Second)), CreateBy: signed.At(now.Add(50 * time.Second)),
+	}
+	selected, err := d.Select(ctx, settled.Enrolment, settled.Applied, order.Ref, planned)
+	if err != nil {
+		return fmt.Errorf("the selection: %w", err)
+	}
+	if !sameStatement(selected, planned) {
+		return fmt.Errorf("the selection returned %+v for the planned %+v", selected, planned)
+	}
+	// Only now is the worker's gate opened, and asked before the create.
+	if err = w.Select(ctx, settled); err != nil {
+		return fmt.Errorf("opening the worker for the selected create: %w", err)
+	}
+	if err = w.MayCreate(); err != nil {
+		return fmt.Errorf("the create is not allowed: %w", err)
+	}
+
+	resident := 0
+	kvmStatedGuest(ctx, t, h, made, kvmStatedCreate{
+		Peer: p, Wire: wire, Calls: p.linked(), Controller: controllerKey, Order: order, Statement: planned,
+	}, func(thenCtx context.Context, _ *house, seen kvmStatedSeen) error {
+		resident++
+		if seen.Worker != planned.Worker || seen.Team != team || seen.Run != planned.Session || seen.Controller != controller ||
+			seen.Generation != planned.Generation || seen.CreateID != planned.CreateID {
+			return fmt.Errorf("the session was seen as %+v, and the selected create is %+v", seen, planned)
+		}
+		return d.WhileResident(thenCtx, seen.Answered, planned, seen.Admission)
+	})
+	if resident != 1 {
+		return fmt.Errorf("what follows the guest's answer ran %d times", resident)
+	}
+	return nil
+}
+
+// A driver that could not carry the trial is refused before anything is
+// read, dialed or made.
+func TestSelected602RefusesAnIncompleteDriver(t *testing.T) {
+	whole := func() SelectedDriver602 {
+		return SelectedDriver602{
+			WorkerKey: make(ed25519.PublicKey, ed25519.PublicKeySize),
+			Assign: func(context.Context, string, string, string, int64) (string, string, error) {
+				return "", "", nil
+			},
+			ServeOptions: fleetlink.Options{
+				Machine:  fleetlink.Machine{DataDir: "/w"},
+				Capacity: func() (int, uint64, uint64) { return 1, 1, 1 },
+			},
+			Select: func(_ context.Context, _ inventoryv1.Enrolment, _ inventoryv1.Applied, _ string, planned placementv1.Statement) (placementv1.Statement, error) {
+				return planned, nil
+			},
+			RegisterCurrent: func(func(context.Context) (inventoryv1.Link, error)) error { return nil },
+			WhileResident: func(context.Context, time.Time, placementv1.Statement, workercheck.Admission) error {
+				return nil
+			},
+		}
+	}
+	if err := whole().complete("/w"); err != nil {
+		t.Fatalf("a whole driver: %v", err)
+	}
+	for name, cut := range map[string]func(*SelectedDriver602){
+		"no worker key":      func(d *SelectedDriver602) { d.WorkerKey = nil },
+		"no Assign":          func(d *SelectedDriver602) { d.Assign = nil },
+		"no Select":          func(d *SelectedDriver602) { d.Select = nil },
+		"no RegisterCurrent": func(d *SelectedDriver602) { d.RegisterCurrent = nil },
+		"no WhileResident":   func(d *SelectedDriver602) { d.WhileResident = nil },
+		"no Capacity":        func(d *SelectedDriver602) { d.ServeOptions.Capacity = nil },
+		"another machine":    func(d *SelectedDriver602) { d.ServeOptions.Machine.DataDir = "/other" },
+		"its own VM count":   func(d *SelectedDriver602) { d.ServeOptions.VMs = func(context.Context) (int, error) { return 0, nil } },
+		"its own releases":   func(d *SelectedDriver602) { d.ServeOptions.Released = func() error { return nil } },
+	} {
+		d := whole()
+		cut(&d)
+		if err := d.complete("/w"); err == nil {
+			t.Errorf("a driver with %s was taken", name)
+		}
+	}
+}

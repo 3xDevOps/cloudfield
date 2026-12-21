@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
@@ -362,8 +363,8 @@ func kvmStatedGuest(ctx context.Context, t *testing.T, h *house, e *kvmEngine, c
 	switch {
 	case !kvmStatedRun.MatchString(run):
 		t.Fatalf("the statement's session %q is not run- and 1 to 28 of a-z and 0-9", run)
-	case stated.Version != 1 || stated.Kind != kindSession || stated.Class != kvmStatedClass || stated.Shape != shape:
-		t.Fatalf("the statement is version %d for a %q of class %q and shape %+v; the trial makes a %q of class %q and shape %+v", stated.Version, stated.Kind, stated.Class, stated.Shape, kindSession, kvmStatedClass, shape)
+	case stated.Version != 1 || stated.Kind != kindSession || stated.Class != kvmStatedClass || stated.Generation != 1 || stated.Shape != shape:
+		t.Fatalf("the statement is version %d for generation %d of a %q of class %q and shape %+v; the trial makes generation 1 of a %q of class %q and shape %+v", stated.Version, stated.Generation, stated.Kind, stated.Class, stated.Shape, kindSession, kvmStatedClass, shape)
 	case stated.Controller != controller:
 		t.Fatalf("the statement names controller %q, and the key to sign it with is %q", stated.Controller, controller)
 	case stated.Worker != h.joined.WorkerID || stated.Cell != h.joined.CellID:
@@ -385,7 +386,7 @@ func kvmStatedGuest(ctx context.Context, t *testing.T, h *house, e *kvmEngine, c
 
 	key := team.String() + "-" + run
 	e.made = append(e.made, key)
-	c.Peer.primary.Route(run, "worker", 1, nil)
+	c.Peer.primary.Route(run, domain.HostID(stated.Worker), stated.Generation, nil)
 	g := &kvmGuest{t: t, team: team.String(), key: c.Controller, ctx: ctx, reach: c.Peer}
 	stage := kvmStatedStage(t, e.dir, team)
 	// The session writes its state and its checkout itself, then stays.
@@ -550,8 +551,9 @@ func kvmStatedSession(t *testing.T, then func(ctx context.Context, h *house, see
 	e := newKVMEngine(t, dir, kernel, server)
 	e.own(t, team)
 	// This worker never joined: its host folder is the fixture's own, made
-	// here and removed with the trial.
-	if err = os.MkdirAll(filepath.Join(dir, "host"), 0o700); err != nil {
+	// here and removed with the trial. One that is there already is some
+	// other worker's, and is neither used nor removed.
+	if err = os.Mkdir(filepath.Join(dir, "host"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	e.owned = append(e.owned, filepath.Join(dir, "host"))
