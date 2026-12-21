@@ -50,6 +50,13 @@ type Share struct {
 	ReadOnly bool   `json:"read_only,omitempty"`
 	// NoSymlinks refuses Subpath when any part of it is a symlink.
 	NoSymlinks bool `json:"no_symlinks,omitempty"`
+	// Hidden are paths relative to Source, one per line, that the service
+	// answers as absent, with everything beneath them: a lookup, a
+	// listing, an open, a create or a rename onto one finds nothing there.
+	// A directory on the way to one is never renamed, removed or made a
+	// symlink, so no hidden path gets another name. A string keeps Share
+	// comparable.
+	Hidden string `json:"hidden,omitempty"`
 }
 
 // Config is what one VM's service serves. Every file the VM sees is owned

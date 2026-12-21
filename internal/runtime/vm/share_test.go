@@ -144,3 +144,14 @@ func TestPlanMountsGivesASocketALoopbackPortAndSeedsStateMounts(t *testing.T) {
 		t.Error("a seed no state mount covers was planned")
 	}
 }
+
+func TestPlanMountsHandsHiddenPathsToTheFileService(t *testing.T) {
+	dir := t.TempDir()
+	p, err := planMounts(nil, []runtime.Mount{{HostPath: dir, ContainerPath: "/root", Hidden: ".ssh\n.config/gh/hosts.yml"}}, false, dir, func(string) bool { return false })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.home) != 1 || p.home[0].Hidden != ".ssh\n.config/gh/hosts.yml" || p.home[0].ReadOnly {
+		t.Errorf("the file service's shares = %+v, want the home, writable, with its two hidden paths", p.home)
+	}
+}

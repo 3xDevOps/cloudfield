@@ -543,6 +543,28 @@ describe('named Codex sign-in', () => {
     expect(client.agentLoginAdd).not.toHaveBeenCalled()
   })
 
+  it.each([
+    { name: 'returned to from Agents', target: { agent: 'codex', mode: 'add' as const, login: 'lgn-default', name: 'default', replaces: 'default' } },
+    { name: 'met by Add private login', target: { agent: 'codex', mode: 'add' as const } },
+  ])('gives the CLI command for a sign-in of the default login $name, and attaches to nothing', async ({ target }) => {
+    StubSocket.install()
+    const sign_in = { login_id: 'lgn-default', name: 'default', replaces: 'default', ends_at: new Date(Date.now() + 60_000).toISOString() }
+    const client = named(false, {
+      agentLoginState: vi.fn(async () => ({ agent: 'codex', logins: [work], sign_in })),
+      agentLoginResult: vi.fn(() => new Promise<never>(() => {})),
+    })
+    act(() => openSignIn(target))
+    const dialog = await screen.findByRole('dialog')
+    await waitFor(() => expect(dialog.textContent).toContain('Run this command in your terminal to sign in.cloudfield agent login codex'))
+    expect(screen.queryByRole('button', { name: /Return to the sign-in|Start|Save API key|Cancel sign-in/ })).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(client.agentLoginSocket).not.toHaveBeenCalled()
+    expect(client.agentLoginAdd).not.toHaveBeenCalled()
+    expect(client.agentLoginApiKey).not.toHaveBeenCalled()
+    expect(client.codexNamedKey).not.toHaveBeenCalled()
+    expect(client.agentLoginResult).not.toHaveBeenCalled()
+  })
+
   it('returns from Agents to the device reservation and confirms the original login ID', async () => {
     StubSocket.install()
     const chat = { ...work, kind: 'subscription' as const, per_use: false }

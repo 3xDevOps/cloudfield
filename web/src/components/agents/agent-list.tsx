@@ -103,23 +103,25 @@ export function AgentList({
         const signInWords = agent.login_problem ? 'Sign in again' : 'Sign in'
         const problem = installed && agent.login_problem
         const recover = runnable && signIn && problem
-        const action = runnable ? 'Run' : signIn ? signInWords : installed ? 'Log in' : 'Set up'
-        const accent = settings && installed && (runnable || signIn)
+        // The server signs this agent in nowhere: the action gives its reason, and is no main action.
+        const refused = !runnable && !!signIn && !!agent.sign_in_refused
+        const action = runnable ? 'Run' : refused ? 'See why' : signIn ? signInWords : installed ? 'Log in' : 'Set up'
+        const accent = settings && installed && (runnable || signIn) && !refused
         const button = (runnable || signIn || setup) && (
           <Button
             size={settings ? 'md' : 'sm'}
-            variant={accent ? 'ghost' : agent.name === primary && !recover ? 'primary' : 'secondary'}
+            variant={accent ? 'ghost' : agent.name === primary && !recover && !refused ? 'primary' : 'secondary'}
             className={settings ? cn(
               'h-11 min-w-21 coarse:min-h-11',
               installed ? 'gap-2 px-3.5 font-semibold @min-[27rem]/list:h-8.5 @min-[27rem]/list:min-w-20' : 'sm:h-8',
               accent && agentAction,
             ) : undefined}
             data-agent-action={agent.name}
-            aria-label={!runnable && signIn ? `${signInWords} to ${name}` : `${action} ${name}`}
+            aria-label={refused ? `See why ${name} sign-in is unavailable` : !runnable && signIn ? `${signInWords} to ${name}` : `${action} ${name}`}
             onClick={() => (runnable ? onRun(agent) : signIn ? signIn(agent) : setup?.(agent))}
           >
             {settings && runnable && <Play className="size-4" />}
-            {settings && !runnable && signIn && <LogIn className={cn('size-4', problem && '@min-[27rem]/list:@max-[32rem]/list:hidden')} />}
+            {settings && !runnable && signIn && !refused && <LogIn className={cn('size-4', problem && '@min-[27rem]/list:@max-[32rem]/list:hidden')} />}
             {settings && !installed && <Plus className="size-4" />}
             {action}
           </Button>
