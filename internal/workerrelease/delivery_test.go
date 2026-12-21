@@ -229,25 +229,23 @@ func TestDeliverHoldsOnEveryAnswerButTheMatchingOne(t *testing.T) {
 	other := op
 	other.ID = "operation-2"
 	otherGood, _ := confirm(other)
-	for name, answer := range map[string]func(Operation) (Confirmation, error){
-		"an error":                      lost,
-		"the confirmation and an error": func(Operation) (Confirmation, error) { return good, errors.New("the link closed") },
-		"nothing":                       func(Operation) (Confirmation, error) { return Confirmation{}, nil },
-		"the id alone":                  func(Operation) (Confirmation, error) { return Confirmation{ID: op.ID}, nil },
-		"the digest alone": func(Operation) (Confirmation, error) {
-			return Confirmation{OperationDigest: good.OperationDigest}, nil
-		},
-		"another id": func(Operation) (Confirmation, error) {
-			return Confirmation{ID: other.ID, OperationDigest: good.OperationDigest}, nil
-		},
-		"another digest": func(Operation) (Confirmation, error) {
-			return Confirmation{ID: op.ID, OperationDigest: otherGood.OperationDigest}, nil
-		},
-		"another operation's confirmation": func(Operation) (Confirmation, error) { return otherGood, nil },
+	closed := errors.New("the link closed")
+	for name, answer := range map[string]struct {
+		c   Confirmation
+		err error
+	}{
+		"an error":                         {err: closed},
+		"the confirmation and an error":    {c: good, err: closed},
+		"nothing":                          {},
+		"the id alone":                     {c: Confirmation{ID: op.ID}},
+		"the digest alone":                 {c: Confirmation{OperationDigest: good.OperationDigest}},
+		"another id":                       {c: Confirmation{ID: other.ID, OperationDigest: good.OperationDigest}},
+		"another digest":                   {c: Confirmation{ID: op.ID, OperationDigest: otherGood.OperationDigest}},
+		"another operation's confirmation": {c: otherGood},
 	} {
 		dir := t.TempDir()
 		d := open(t, dir)
-		l := &link{answer: answer}
+		l := &link{answer: func(Operation) (Confirmation, error) { return answer.c, answer.err }}
 		c, err := d.Deliver(context.Background(), op, inv, l.send)
 		wantUnconfirmed(t, name, c, err)
 		if got := files(t, dir); l.sends() != 1 || len(got) != 1 {
@@ -371,6 +369,33 @@ func TestDeliverSendsNothingBeforeTheDurabilityMark(t *testing.T) {
 	if l.sends() != 1 {
 		t.Fatalf("%d sends", l.sends())
 	}
+}
+
+func TestDeliverSendsTheOperationItKeptWhenTheMarkChangesTheCallersList(t *testing.T) {
+	dir := t.TempDir()
+	op, inv := captured()
+	kept, _ := captured()
+	want, err := confirm(kept)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := OpenDeliveries(dir, func(context.Context) error {
+		op.Request.Receipts[0].Size++
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &link{}
+	c, err := d.Deliver(context.Background(), op, inv, l.send)
+	if err != nil || c != want {
+		t.Fatalf("confirmation %+v, error %v, want %+v", c, err, want)
+	}
+	if len(l.got) != 1 || operationDigest(t, l.got[0]) != want.OperationDigest {
+		t.Fatalf("the worker was sent another operation than the one kept: %+v", l.got)
+	}
+	c, err = open(t, dir).Confirmed(kept)
+	wantConfirmed(t, "the kept operation, read back", kept, c, err)
 }
 
 func TestANewProcessReopensEachOutcome(t *testing.T) {

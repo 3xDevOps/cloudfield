@@ -96,6 +96,8 @@ func OpenDeliveries(dir string, mark Mark) (*Deliveries, error) {
 // reached the worker and may or may not have been carried out. Only the
 // same operation, delivered again, finds out.
 func (d *Deliveries) Deliver(ctx context.Context, op Operation, inventory Inventory, send Send) (Confirmation, error) {
+	// A mark or a send may hold the caller's list and change it.
+	op.Request.Receipts = slices.Clone(op.Request.Receipts)
 	want, intent, result, err := records(op)
 	if err == nil {
 		err = covered(op, inventory)
@@ -130,9 +132,7 @@ func (d *Deliveries) Deliver(ctx context.Context, op Operation, inventory Invent
 		if err = d.mark(ctx); err != nil {
 			return Confirmation{}, unconfirmed("wait for the durability mark", err)
 		}
-		sent := op
-		sent.Request.Receipts = slices.Clone(op.Request.Receipts)
-		got, sendErr := send(ctx, sent)
+		got, sendErr := send(ctx, op)
 		if sendErr != nil {
 			return Confirmation{}, unconfirmed("send the operation", sendErr)
 		}
