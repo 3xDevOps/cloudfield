@@ -1,6 +1,7 @@
 package fallback
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"path/filepath"
@@ -150,6 +151,130 @@ func TestSelectTriesTheAccountsLoginsThenTheLaunchersOwn(t *testing.T) {
 				t.Fatalf("chose %s; want %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// spendCredits turns usage credits on for the named logins.
+func (w *loginWorld) spendCredits(t *testing.T, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		login := w.logins[name]
+		if err := w.db.SetAgentLoginUsageCredits(t.Context(), login.Member, "claude", cmp.Or(login.Login, domain.DefaultLogin), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A login whose owner lets it spend usage credits keeps its place at its
+// plan limit, until its owner's session reports it run out; among other
+// accounts, ranked by usage, it comes after every one with plan usage left.
+func TestALoginSpendingCreditsKeepsItsPlaceAtItsLimit(t *testing.T) {
+	spent := map[string]float64{"Lena/default": 97, "Lena/work": 99, "Lena/spare": 40, "Ada/default": 0}
+	for _, tc := range []struct {
+		name      string
+		added     []string
+		credits   []string
+		ranOut    []string
+		requested string
+		usage     map[string]float64
+		want      string
+	}{
+		{"off", []string{"Lena/work", "Lena/spare"}, nil, nil, "Lena/default", spent, "Lena/spare"},
+		{"on for the requested login", []string{"Lena/work", "Lena/spare"}, []string{"Lena/default"}, nil, "Lena/default", spent, "Lena/default"},
+		{"on for a candidate", []string{"Lena/work", "Lena/spare"}, []string{"Lena/work"}, nil, "Lena/default", spent, "Lena/work"},
+		{"on for a later candidate", []string{"Lena/spare", "Lena/work"}, []string{"Lena/work"}, nil, "Lena/default", spent, "Lena/spare"},
+		{"the requested login run out", []string{"Lena/work", "Lena/spare"}, []string{"Lena/default"}, []string{"Lena/default"}, "Lena/default", spent, "Lena/spare"},
+		{"a candidate run out", []string{"Lena/work", "Lena/spare"}, []string{"Lena/work"}, []string{"Lena/work"}, "Lena/default", spent, "Lena/spare"},
+		{"run out below the limit", []string{"Lena/work", "Lena/spare"}, []string{"Lena/work"}, []string{"Lena/work"}, "Lena/default",
+			map[string]float64{"Lena/default": 97, "Lena/work": 60, "Lena/spare": 80}, "Lena/spare"},
+		{"another account after one with plan usage", []string{"Lena/work", "Ada/work"}, []string{"Ada/default"}, nil, "Lena/default",
+			map[string]float64{"Lena/default": 97, "Lena/work": 97, "Ada/default": 97, "Ada/work": 99, "Bo/default": 94}, "Bo/default"},
+		{"another account's later login with plan usage", []string{"Lena/work", "Ada/work"}, []string{"Ada/default"}, nil, "Lena/default",
+			map[string]float64{"Lena/default": 97, "Lena/work": 97, "Ada/default": 97, "Ada/work": 90, "Bo/default": 94}, "Ada/work"},
+		{"another account when no plan usage is left", []string{"Lena/work", "Ada/work"}, []string{"Ada/work"}, nil, "Lena/default",
+			map[string]float64{"Lena/default": 97, "Lena/work": 97, "Ada/default": 97, "Ada/work": 99, "Bo/default": 96}, "Ada/work"},
+		{"another account before one unreadable", []string{"Lena/work", "Ada/work"}, []string{"Ada/work"}, nil, "Lena/default",
+			map[string]float64{"Lena/default": 97, "Lena/work": 97, "Ada/default": 97, "Ada/work": 99}, "Ada/work"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newLoginWorld(t, tc.added...)
+			w.spendCredits(t, tc.credits...)
+			for _, name := range tc.ranOut {
+				login := w.logins[name]
+				NoteRunOut(login, "claude", time.Now())
+				t.Cleanup(func() { ForgetRunOuts(login.Member, "claude") })
+			}
+			if got := w.choose(t, tc.requested, tc.usage, nil); got != tc.want {
+				t.Fatalf("chose %s; want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// Usage credits open no login to a teammate that its owner keeps out of
+// shares or automatic use.
+func TestCreditsShareNothing(t *testing.T) {
+	w := newLoginWorld(t, "Lena/work", "Ada/private", "Ada/manual")
+	w.spendCredits(t, "Ada/private", "Ada/manual")
+	ada := w.ids["Ada"]
+	if err := w.db.SetAgentLoginShared(t.Context(), ada, "claude", w.logins["Ada/private"].Login, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.db.SetAgentLoginAutomatic(t.Context(), ada, "claude", w.logins["Ada/manual"].Login, false); err != nil {
+		t.Fatal(err)
+	}
+	usage := map[string]float64{"Lena/default": 97, "Lena/work": 97, "Ada/default": 97, "Ada/private": 97, "Ada/manual": 97, "Bo/default": 97}
+	if got := w.choose(t, "Lena/default", usage, nil); got != "Lena/default" {
+		t.Fatalf("chose %s; want Lena kept on her own login", got)
+	}
+}
+
+// A run whose agent reported its login's limit moves to a login that
+// spends usage credits, and never back to one it used, whose credits its
+// report says are gone. A fallback order puts such a login at its account's
+// place.
+func TestMeasureNextMovesToALoginSpendingCredits(t *testing.T) {
+	w := newLoginWorld(t, "Lena/work", "Lena/spare")
+	w.spendCredits(t, "Lena/default", "Lena/work", "Lena/spare")
+	lena, from := w.ids["Lena"], w.logins["Lena/default"]
+	next := func(used []domain.Account, usage map[string]float64, order ...string) string {
+		t.Helper()
+		reader := usageByLogin{}
+		for name, share := range usage {
+			reader[w.logins[name]] = share
+		}
+		var policy domain.AccountFallback
+		for _, name := range order {
+			policy.Order = append(policy.Order, w.ids[name])
+		}
+		measured, err := MeasureNext(t.Context(), w.db, reader, lena, from, used, "claude", policy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, excluded := Select(t.Context(), w.db, measured, lena, from, "claude", []domain.WorkspaceID{w.ws}, policy, nil)
+		if excluded != nil {
+			t.Fatal(excluded)
+		}
+		return w.name(got)
+	}
+	usage := map[string]float64{"Lena/default": 97, "Lena/work": 97, "Lena/spare": 97, "Ada/default": 97, "Bo/default": 97}
+	if got := next(nil, usage); got != "Lena/work" {
+		t.Fatalf("moved to %s; want Lena/work", got)
+	}
+	if got := next([]domain.Account{w.logins["Lena/work"]}, usage); got != "Lena/spare" {
+		t.Fatalf("moved to %s after using work; want Lena/spare", got)
+	}
+	used := []domain.Account{w.logins["Lena/work"], w.logins["Lena/spare"]}
+	if got := next(used, usage); got != "Lena/default" {
+		t.Fatalf("moved to %s after using every login; want none", got)
+	}
+	if _, err := w.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: w.ids["Ada"], Agent: "claude", ID: "lgn-ada0000000", Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
+		t.Fatal(err)
+	}
+	w.spendCredits(t, "Ada/default")
+	usage["Bo/default"] = 10
+	if got := next(used, usage, "Ada", "Bo"); got != "Ada/default" {
+		t.Fatalf("moved to %s with the order Ada, Bo; want Ada/default", got)
 	}
 }
 

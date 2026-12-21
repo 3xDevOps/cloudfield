@@ -121,12 +121,18 @@ func ResolveLaunchAccountIn(ctx context.Context, st store.Store, actor domain.Me
 }
 
 // Measured is the highest used share of each account's quota windows, for
-// the accounts whose usage could be read, and Unknown for a candidate whose
-// usage could not be read but may still be chosen.
+// the accounts whose usage could be read, Unknown for a candidate whose
+// usage could not be read but may still be chosen, and OnCredits for a login
+// with only usage credits left.
 type Measured map[domain.Account]float64
 
 // Unknown is the Measured value of a candidate whose usage could not be read.
 const Unknown = -1
+
+// OnCredits is the Measured value of a login at its plan limit whose owner
+// lets sessions spend the account's usage credits: it has usage left, but
+// ranks after a login with plan usage left.
+const OnCredits = -2
 
 // Measure reads the usage Select decides on: the requested login's, and,
 // only when it is exhausted, every candidate's. It reads vendor quota, so
@@ -149,6 +155,11 @@ func Measure(ctx context.Context, st store.Store, usage QuotaReader, launcher do
 	if !ok {
 		return nil, nil
 	}
+	credits, err := spendsCredits(ctx, st, requested, harness)
+	if err != nil {
+		return nil, err
+	}
+	used = withCredits(used, credits, requested, harness)
 	measured := Measured{requested: used}
 	if used < ExhaustedPercent {
 		return measured, nil
@@ -247,6 +258,8 @@ func measureCandidates(ctx context.Context, st store.Store, usage QuotaReader, l
 				used = 100
 			} else if !ok {
 				used = Unknown
+			} else {
+				used = withCredits(used, c.credits, c.account, harness)
 			}
 			mu.Lock()
 			measured[c.account] = used
@@ -272,7 +285,8 @@ type Launchable func(ctx context.Context, account domain.Account) (bool, error)
 // requested account's other logins in its owner's order; the launcher's own
 // logins when the account is a teammate's and the launcher added logins;
 // and the other accounts, in the policy's order or by most usage left, each
-// served by its first login with usage known to be left. The first with
+// served by its first login with usage known to be left. Ranked by usage,
+// a login OnCredits comes after every one with plan usage left. The first with
 // usage known to be left is taken; an Unknown one only when none is, in the
 // same sequence. A nil launchable refuses nothing. When no candidate
 // qualifies, the launch stays on the requested login. A candidate whose
@@ -295,6 +309,7 @@ func Select(ctx context.Context, st store.Store, measured Measured, launcher dom
 		unknown  *domain.Account
 		best     *domain.Account
 		bestUsed float64
+		credits  *domain.Account
 		served   = map[domain.MemberID]bool{}
 	)
 	if used == Unknown {
@@ -331,6 +346,12 @@ func Select(ctx context.Context, st store.Store, measured Measured, launcher dom
 		if c.group != otherAccounts || len(policy.Order) > 0 {
 			return c.account, errors.Join(failures...)
 		}
+		if used == OnCredits {
+			if credits == nil || c.account.Member < credits.Member {
+				credits = &c.account
+			}
+			continue
+		}
 		served[c.account.Member] = true
 		if best == nil || used < bestUsed || (used == bestUsed && c.account.Member < best.Member) {
 			best, bestUsed = &c.account, used
@@ -339,6 +360,8 @@ func Select(ctx context.Context, st store.Store, measured Measured, launcher dom
 	switch {
 	case best != nil:
 		return *best, errors.Join(failures...)
+	case credits != nil:
+		return *credits, errors.Join(failures...)
 	case unknown != nil:
 		return *unknown, errors.Join(failures...)
 	}
@@ -400,6 +423,8 @@ type candidate struct {
 	// legacy: neither the launcher, the requested account nor the
 	// candidate's account keeps an added login.
 	legacy bool
+	// credits: the login's owner lets sessions spend its usage credits.
+	credits bool
 }
 
 // candidates lists the logins a run of launcher on requested may move to.
@@ -418,7 +443,8 @@ func candidates(ctx context.Context, st store.Store, launcher domain.MemberID, r
 	add := func(member domain.MemberID, group int) (bool, error) {
 		logins, added, listErr := accountLogins(ctx, st, launcher, member, harness)
 		for _, l := range logins {
-			out = append(out, candidate{l, group, !involved && !added})
+			l.group, l.legacy = group, !involved && !added
+			out = append(out, l)
 		}
 		return added, listErr
 	}
@@ -459,15 +485,15 @@ func candidates(ctx context.Context, st store.Store, launcher domain.MemberID, r
 // without being named: in their owner's order, automatic, and on for shares
 // unless launcher owns them. A member who added none has their default
 // login alone. added reports whether added logins participate in selection.
-func accountLogins(ctx context.Context, st store.Store, launcher, member domain.MemberID, harness string) (logins []domain.Account, added bool, err error) {
+func accountLogins(ctx context.Context, st store.Store, launcher, member domain.MemberID, harness string) (logins []candidate, added bool, err error) {
 	if harness == "codex" {
-		return []domain.Account{domain.AccountOf(member)}, false, nil
+		return []candidate{{account: domain.AccountOf(member)}}, false, nil
 	}
 	rows, err := st.ListAgentLogins(ctx, member, harness)
 	if err != nil || len(rows) == 0 {
-		return []domain.Account{domain.AccountOf(member)}, false, err
+		return []candidate{{account: domain.AccountOf(member)}}, false, err
 	}
-	var out []domain.Account
+	var out []candidate
 	for _, row := range rows {
 		if !row.Automatic || (member != launcher && !row.Shared) {
 			continue
@@ -476,13 +502,37 @@ func accountLogins(ctx context.Context, st store.Store, launcher, member domain.
 		if row.ID.Added() {
 			account.Login = row.ID
 		}
-		out = append(out, account)
+		out = append(out, candidate{account: account, credits: row.UsageCredits})
 	}
 	return out, hasAddedLogin(rows), nil
 }
 
 func hasAddedLogin(rows []domain.AgentLogin) bool {
 	return slices.ContainsFunc(rows, func(l domain.AgentLogin) bool { return l.ID.Added() })
+}
+
+// spendsCredits reports whether account's owner lets sessions spend the
+// login's usage credits at its plan limit.
+func spendsCredits(ctx context.Context, st store.Store, account domain.Account, harness string) (bool, error) {
+	logins, err := st.ListAgentLogins(ctx, account.Member, harness)
+	id := cmp.Or(account.Login, domain.DefaultLogin)
+	return slices.ContainsFunc(logins, func(l domain.AgentLogin) bool { return l.ID == id && l.UsageCredits }), err
+}
+
+// withCredits is the Measured value of a login whose windows read used:
+// used itself unless its owner lets sessions spend its usage credits. Such
+// a login that ran out is exhausted whatever its windows read, since they do
+// not show its credits.
+func withCredits(used float64, credits bool, account domain.Account, harness string) float64 {
+	switch {
+	case !credits:
+		return used
+	case ranOutRecently(account, harness, time.Now()):
+		return 100
+	case used >= ExhaustedPercent:
+		return OnCredits
+	}
+	return used
 }
 
 // usedPercent reports the highest used share of account's quota windows in
@@ -574,8 +624,9 @@ func LoginShared(ctx context.Context, st store.Store, login domain.Account, harn
 	return nil
 }
 
-// runOutFor is how long a login whose usage cannot be read is passed over
-// after its owner's session reported it run out.
+// runOutFor is how long a login whose usage cannot be read, or that spends
+// usage credits, is passed over after its owner's session reported it run
+// out.
 const runOutFor = 30 * time.Minute
 
 type runOut struct {
@@ -588,8 +639,8 @@ var runOuts = struct {
 	at map[runOut]time.Time
 }{at: map[runOut]time.Time{}}
 
-// NoteRunOut records that account's login of agent, whose usage cannot be
-// read, ran out at.
+// NoteRunOut records that account's login of agent ran out at, for one whose
+// usage cannot be read or that spends usage credits, which no read shows.
 func NoteRunOut(account domain.Account, agent string, at time.Time) {
 	runOuts.Lock()
 	defer runOuts.Unlock()
