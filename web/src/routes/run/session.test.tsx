@@ -1048,6 +1048,35 @@ describe('the Enhanced session view', () => {
     await waitFor(async () => expect(await inControl()).not.toContain(alice.display_name))
   })
 
+  it('keeps no control for a session opened again whose stream will not ask for it back', async () => {
+    const inControl = async () => within(await screen.findByRole('complementary', { name: 'Session details' })).getByText('In control', { selector: 'dt' }).nextElementSibling!.textContent
+    const first = open({ member_id: bob.id })
+    acpSocket().open({ has_control: true, control_generation: 4 }, [item('turn_start', 1), item('turn_end', 1, { stop_reason: 'end_turn' })])
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    await waitFor(async () => expect(await inControl()).toContain(alice.display_name))
+    first.unmount()
+    await act(async () => {})
+    open({ member_id: bob.id })
+    acpSocket().open({ has_control: false, control_generation: 4 }, [])
+    expect(await inControl()).not.toContain(alice.display_name)
+  })
+
+  it('holds a send pressed after a session opened again is live but before its control is back', async () => {
+    vi.mocked(api.runInject).mockClear()
+    const first = open()
+    acpSocket().open({ has_control: true, control_generation: 4 }, [item('turn_start', 1), item('turn_end', 1, { stop_reason: 'end_turn' })])
+    await screen.findByRole('combobox', { name: 'Message the agent' })
+    first.unmount()
+    await act(async () => {})
+    open()
+    acpSocket().open({ has_control: false, control_generation: 4 }, [])
+    const field = await screen.findByRole('combobox', { name: 'Message the agent' })
+    await userEvent.type(field, 'Hi{Enter}')
+    expect(field.getAttribute('placeholder')).toBe('Connecting to the agent…')
+    expect(screen.queryByText(/Nothing was sent/)).toBeNull()
+    expect(api.runInject).not.toHaveBeenCalled()
+  })
+
   it('shows at once a teammate who took control while the session was away', async () => {
     const inControl = async () => within(await screen.findByRole('complementary', { name: 'Session details' })).getByText('In control', { selector: 'dt' }).nextElementSibling!.textContent
     const first = open()

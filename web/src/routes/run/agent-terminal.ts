@@ -132,12 +132,12 @@ export function useAgentTerminal(run: RunRecord, surfaceShown: boolean) {
 
   // A session opened again shows the control its stream last held while the stream reopens and asks again, for up to
   // reopenGraceMs, so its buttons and Details do not dim and come back. The reopened stream first reports no control,
-  // then the grant, so only the grant or the end of the grace ends it.
+  // then the grant, so only the grant or the end of the grace ends it. A stream that will not ask on its own keeps nothing.
   const [lastControl, setLastControl] = useKept<ControlMetadata | undefined>(`control:${runID}`, undefined)
   const [settled, setSettled] = useState<string>()
   // The run.controller event names a new holder at once; presence is polled every 10 seconds.
   const leaseHolder = run.controller_member_id !== undefined ? run.controller_member_id || undefined : roomStatus?.controller?.member_id
-  const reopening = acp && settled !== runID && lastControl?.has_control === true && !acpControl?.has_control && acpStream !== 'reconnecting' && acpStream !== 'offline' && (!leaseHolder || leaseHolder === self.id)
+  const reopening = acp && automaticWrite && settled !== runID && lastControl?.has_control === true && !acpControl?.has_control && acpStream !== 'reconnecting' && acpStream !== 'offline' && (!leaseHolder || leaseHolder === self.id)
   const waited = useDelayed(reopening, reopenGraceMs)
   const kept = reopening && !waited ? lastControl : undefined
   useEffect(() => {
