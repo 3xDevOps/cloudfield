@@ -48,6 +48,13 @@ type RefresherConfig struct {
 	// Open returns the view in a signed envelope once its signature, chain,
 	// purpose and key floor hold at now. It sets no Digest.
 	Open func(envelope string, now time.Time) (*View, error)
+	// Confirm is asked once a Current answer arrived and before the Reader
+	// is offered it. It returns nil only when the answer agrees with
+	// whatever else was read with it and nothing has signalled a change
+	// since the read began. Its error holds as Invalidate does, and the
+	// answer is not handed on. An answer that only restricts is handed on
+	// without it.
+	Confirm func(ctx context.Context, a Answer) error
 	// Review runs after every answer the Reader took, whatever it made of
 	// it: Links.Review.
 	Review func()
@@ -78,7 +85,7 @@ type Refresher struct {
 }
 
 func NewRefresher(cfg RefresherConfig) (*Refresher, error) {
-	if cfg.Reader == nil || cfg.Dial == nil || cfg.Open == nil || cfg.Review == nil || cfg.Failed == nil || cfg.Now == nil || cfg.Every <= 0 || cfg.Timeout <= 0 {
+	if cfg.Reader == nil || cfg.Dial == nil || cfg.Open == nil || cfg.Confirm == nil || cfg.Review == nil || cfg.Failed == nil || cfg.Now == nil || cfg.Every <= 0 || cfg.Timeout <= 0 {
 		return nil, errors.New("workeradmission: incomplete refresher config")
 	}
 	return &Refresher{cfg: cfg, change: make(chan struct{}, 1)}, nil
@@ -185,7 +192,15 @@ func (f *Refresher) Refresh(ctx context.Context) error {
 	case ans.Query != q:
 		f.cfg.Reader.Abandon(channel)
 		return fmt.Errorf("%w: the answer echoes another request", ErrRequest)
-	case f.signalled() != generation:
+	}
+	if ans.Kind == Current {
+		if err = f.cfg.Confirm(ctx, ans); err != nil {
+			f.cfg.Reader.Abandon(channel)
+			f.Invalidate()
+			return fmt.Errorf("%w: %w", ErrChangePending, err)
+		}
+	}
+	if f.signalled() != generation {
 		f.cfg.Reader.Abandon(channel)
 		return fmt.Errorf("%w: the answer was read before it", ErrChangePending)
 	}

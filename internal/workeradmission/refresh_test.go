@@ -86,6 +86,8 @@ type refreshBench struct {
 	f       *Refresher
 	reviews int
 	failed  []error
+	// confirm is what Confirm answers.
+	confirm error
 }
 
 func newRefreshBench(t *testing.T) *refreshBench {
@@ -95,10 +97,11 @@ func newRefreshBench(t *testing.T) *refreshBench {
 	}}}
 	f, err := NewRefresher(RefresherConfig{
 		Reader: b.r, Scope: scope, Dial: b.reader.dial, Open: b.reader.open,
-		Review: func() { b.reviews++ },
-		Failed: func(err error) { b.failed = append(b.failed, err) },
-		Now:    func() time.Time { return b.now },
-		Every:  time.Hour, Timeout: time.Minute,
+		Confirm: func(context.Context, Answer) error { return b.confirm },
+		Review:  func() { b.reviews++ },
+		Failed:  func(err error) { b.failed = append(b.failed, err) },
+		Now:     func() time.Time { return b.now },
+		Every:   time.Hour, Timeout: time.Minute,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -365,9 +368,10 @@ func TestAChangeDuringAReadKeepsAFreshReadOwed(t *testing.T) {
 	reviewed := make(chan struct{}, 4)
 	f, err := NewRefresher(RefresherConfig{
 		Reader: h.r, Scope: scope, Dial: rd.dial, Open: rd.open,
-		Review: func() { reviewed <- struct{}{} },
-		Failed: func(failure error) { t.Errorf("a read failed: %v", failure) },
-		Now:    func() time.Time { return t0 }, Every: time.Hour, Timeout: time.Minute,
+		Confirm: func(context.Context, Answer) error { return nil },
+		Review:  func() { reviewed <- struct{}{} },
+		Failed:  func(failure error) { t.Errorf("a read failed: %v", failure) },
+		Now:     func() time.Time { return t0 }, Every: time.Hour, Timeout: time.Minute,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -443,6 +447,40 @@ func TestAnInvalidationOvertakesAnOutstandingRead(t *testing.T) {
 	}
 }
 
+// A current answer that is not confirmed is not offered to the Reader and
+// holds; an answer that only restricts is taken all the same.
+func TestAnUnconfirmedAnswerIsNotOfferedAndHolds(t *testing.T) {
+	b := newRefreshBench(t)
+	if err := b.refresh(b.reader.current("view-7-12")); err != nil {
+		t.Fatal(err)
+	}
+	b.confirm = errors.New("the second sample differs")
+	err := b.refresh(b.reader.current("view-8-13"))
+	wantErr(t, err, ErrChangePending)
+	wantErr(t, err, b.confirm)
+	if got := b.store.st.Bound; got.Revision != 7 || b.reviews != 1 || !b.f.Held() {
+		t.Fatalf("an unconfirmed answer: bound %+v, %d reviews, held %v", got, b.reviews, b.f.Held())
+	}
+	if _, err = b.admit("w2"); err != nil {
+		t.Fatalf("the Reader was offered an unconfirmed answer: %v", err)
+	}
+
+	if err = b.refresh(func(q Query) (Answer, error) { return Answer{Query: q, Kind: Superseded, MinRevision: 8}, nil }); err == nil {
+		t.Fatal("Refresh returned nil with no current view installed")
+	}
+	if b.store.st.MinRevision != 8 || !b.f.Held() {
+		t.Fatalf("a restriction while unconfirmed: floor %d, held %v", b.store.st.MinRevision, b.f.Held())
+	}
+
+	b.confirm = nil
+	if err = b.refresh(b.reader.current("view-8-13")); err != nil {
+		t.Fatal(err)
+	}
+	if b.f.Held() {
+		t.Fatal("held after a confirmed read installed")
+	}
+}
+
 // A change signalled while the Reader saves a view leaves that view held:
 // the read that brought it began before the change.
 func TestAnInvalidationDuringTheSaveKeepsTheViewHeld(t *testing.T) {
@@ -498,6 +536,7 @@ func TestRunReadsAtStartOnChangeAndWhenDue(t *testing.T) {
 	done, failed := make(chan struct{}, 1), make(chan error, 1)
 	f, err := NewRefresher(RefresherConfig{
 		Reader: r, Scope: scope, Dial: rd.dial, Open: rd.open,
+		Confirm: func(context.Context, Answer) error { return nil },
 		Review: func() {
 			select {
 			case done <- struct{}{}:
