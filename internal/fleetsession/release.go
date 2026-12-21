@@ -165,17 +165,10 @@ func (r *Residents) decide(ctx context.Context, l *workercheck.Link, kept *worke
 	if err != nil {
 		return fmt.Errorf("%w: the session has no record on its controller's link", workerrelease.ErrRefused)
 	}
-	inventory := workerrelease.Inventory{Worker: r.sessions.worker.Name(), Booted: h.Booted, Stopped: h.Stopped, Wake: h.Wake}
-	for _, c := range h.Checkouts {
-		inventory.Checkouts = append(inventory.Checkouts, domain.RunID(c))
-	}
-	if h.State != nil {
-		sum := sha256.New()
-		if _, err = io.Copy(sum, h.State); err != nil {
-			slog.Warn("fleet sessions: a state disk cannot be read", "team", l.Team, "session", run, "error", err)
-			return errUnreleased
-		}
-		inventory.Disk = artifact.Digest(sum.Sum(nil))
+	inventory, err := r.inventory(h)
+	if err != nil {
+		slog.Warn("fleet sessions: a state disk cannot be read", "team", l.Team, "session", run, "error", err)
+		return errUnreleased
 	}
 	bound, err := workerrelease.InventoryDigest(inventory)
 	switch {
@@ -199,6 +192,24 @@ func (r *Residents) decide(ctx context.Context, l *workercheck.Link, kept *worke
 		return errUnreleased
 	}
 	return nil
+}
+
+// inventory is what this machine holds of the VM the machine read as h,
+// under this machine's own ID: the whole state disk is read for its
+// digest.
+func (r *Residents) inventory(h hostvm.Held) (workerrelease.Inventory, error) {
+	inventory := workerrelease.Inventory{Worker: r.sessions.worker.Name(), Booted: h.Booted, Stopped: h.Stopped, Wake: h.Wake}
+	for _, c := range h.Checkouts {
+		inventory.Checkouts = append(inventory.Checkouts, domain.RunID(c))
+	}
+	if h.State != nil {
+		sum := sha256.New()
+		if _, err := io.Copy(sum, h.State); err != nil {
+			return workerrelease.Inventory{}, err
+		}
+		inventory.Disk = artifact.Digest(sum.Sum(nil))
+	}
+	return inventory, nil
 }
 
 // retire has the checks forget the generation req names once its removal

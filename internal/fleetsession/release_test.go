@@ -38,11 +38,12 @@ type removing struct {
 	before func()
 	// stop fails a removal once decide allowed it and before the VM is
 	// marked: the VM is left whole. cut fails it once the VM is marked,
-	// which leaves the VM as a removal's remains. finishErr fails
-	// FinishRelease. leaves has a removal answer that it removed a VM it
-	// left whole.
-	stop, cut, finishErr error
-	leaves               bool
+	// which leaves the VM as a removal's remains. unended fails it once
+	// the VM is gone and before the machine forgot the rest of it.
+	// finishErr fails FinishRelease. leaves has a removal answer that it
+	// removed a VM it left whole.
+	stop, cut, unended, finishErr error
+	leaves                        bool
 	// removed is told each VM as it is removed.
 	removed func(key string)
 }
@@ -66,7 +67,7 @@ func (m *removing) release(key string, decide func(vm.Held) (string, error), mar
 	m.calls = append(m.calls, "release "+key)
 	h, ok := m.vms[key]
 	_, remains := m.remains[key]
-	before, stop, cut, leaves := m.before, m.stop, m.cut, m.leaves
+	before, stop, cut, unended, leaves := m.before, m.stop, m.cut, m.unended, m.leaves
 	m.mu.Unlock()
 	switch {
 	case remains:
@@ -98,6 +99,9 @@ func (m *removing) release(key string, decide func(vm.Held) (string, error), mar
 	m.mu.Unlock()
 	if err = marked(); err == nil && cut != nil {
 		err = cut
+	}
+	if err == nil && unended != nil {
+		gone = func() error { return unended }
 	}
 	if err == nil {
 		err = m.remove(key, gone)
@@ -725,6 +729,44 @@ func TestAKeptRemovalRetiresTheGenerationItsCutLeftCounted(t *testing.T) {
 	}
 	if calls := r.machine.called(); len(calls) != 0 {
 		t.Errorf("the machine was asked %v", calls)
+	}
+}
+
+func TestALaterGenerationWaitsForARemovalThatHasNotEnded(t *testing.T) {
+	r := newReleasing(t)
+	// The VM's folder is gone and the machine stopped before it forgot the
+	// rest of the generation.
+	r.machine.unended, r.machine.finishErr = errors.New("the machine stopped"), errors.New("the machine is stopped")
+	if got, err := r.service.Release(r.ctx, r.op); err == nil {
+		t.Fatalf("a release that stopped answered %+v", got)
+	}
+	if r.holds(teamA) {
+		t.Fatal("the VM's folder is still there")
+	}
+	// A create asks Made before the checks replace the session's record,
+	// and makes nothing while it is not zero.
+	made := func(want int64) {
+		t.Helper()
+		if got, err := r.teams.Made(r.ctx, releaseRun); err != nil || got != want {
+			t.Fatalf("the machine has generation %d of the session, %v; want %d", got, err, want)
+		}
+	}
+	made(2)
+	r.machine.unended, r.machine.finishErr = nil, nil
+	r.restart(func(*workercheck.VMRecord) {})
+	r.bind()
+	r.ctx, r.link = r.on(teamA, firstOfA)
+	made(2)
+	if !r.records(teamA, 2) {
+		t.Fatal("the checks retired a generation whose removal has not ended")
+	}
+	got, err := r.service.Release(r.ctx, r.op)
+	if want := confirmationOf(t, r.op); err != nil || got != want {
+		t.Fatalf("the same operation again: %+v, %v", got, err)
+	}
+	made(0)
+	if r.records(teamA, 2) {
+		t.Error("the checks still count the generation")
 	}
 }
 
