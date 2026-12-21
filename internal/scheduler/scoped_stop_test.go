@@ -90,7 +90,8 @@ func TestAScopedVMStaysPausedWhereAStopWouldLoseSomething(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			e, hr, cid := newScopedStopEnv(t, time.Nanosecond, func(cfg *Config) { cfg.sleepAnyAgent = lose != nil })
+			// A mark the sweep in sleepRun cannot reach: it would stop the VM before lose runs.
+			e, hr, cid := newScopedStopEnv(t, time.Hour, func(cfg *Config) { cfg.sleepAnyAgent = lose != nil })
 			run := e.runOf(t, cid)
 			e.sleepRun(t, run)
 			e.sched.mu.Lock()
