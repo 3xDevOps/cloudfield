@@ -177,16 +177,16 @@ func TestIntegrationCloseCheckFollowsSubsessionWorkToMain(t *testing.T) {
 		t.Fatalf("before any merge the check warns of %q, want %q", got, want)
 	}
 
-	// A pull request straight into main, and one into the lead's branch.
 	squash("main", "cloudfield/direct")
-	squash("cloudfield/lead", "cloudfield/through")
 	push()
-	if got, want := warned(), []string{string(shared.ID)}; !slices.Equal(got, want) {
-		t.Fatalf("after a squash into main and one into the lead's branch the check warns of %q, want %q", got, want)
+	if got, want := warned(), []string{string(shared.ID), string(through.ID)}; !slices.Equal(got, want) {
+		t.Fatalf("after a squash into main the check warns of %q, want %q", got, want)
 	}
 
-	// The lead's own pull request takes the second to main, main moves on
-	// and the lead's branch is used for something else.
+	// One goes into the lead's branch, whose own pull request takes it to
+	// main; then main moves on and the lead's branch is used for something
+	// else.
+	squash("cloudfield/lead", "cloudfield/through")
 	squash("main", "cloudfield/lead")
 	commit("through.txt", "main moved on")
 	git("checkout", "-q", "cloudfield/lead")
