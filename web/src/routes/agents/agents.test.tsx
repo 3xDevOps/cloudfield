@@ -480,6 +480,33 @@ describe('Claude Code logins', () => {
     expect(row.queryAllByRole('switch')).toEqual([])
   })
 
+  it.each([
+    ['using_credits_at', 'ended', 'Using usage credits'],
+    ['credits_refused_until', 'ended', 'Claude refused at the limit.'],
+    ['using_credits_at', 'still reported', 'Using usage credits'],
+  ] as const)('reads the list again once when usage answers for a login with %s, which is then %s', async (field, next, words) => {
+    const work = { id: 'lgn-work0000001', name: 'work', kind: 'subscription' as const, automatic: true, shared: true, usage_credits: true, position: 1 }
+    const first = { id: 'default', name: 'default', kind: 'subscription' as const, automatic: true, shared: true, position: 0 }
+    const reported = listed([first, { ...work, [field]: new Date(Date.now() + 60_000).toISOString() }])
+    vi.mocked(api.agentLoginState).mockResolvedValue(reported)
+    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
+    let answer = () => {}
+    vi.mocked(api.accountUsage).mockImplementation((params = {}) => new Promise((resolve) => {
+      if (params.login) answer = () => resolve({ account_member_id: serverInfo.member.id, login: params.login, providers: [] })
+    }))
+    mount()
+    await flush()
+    manageLogins()
+    const row = screen.getByRole('listitem', { name: 'Login work' })
+    expect(row.textContent).toContain(words)
+    vi.mocked(api.agentLoginState).mockClear().mockResolvedValue(next === 'ended' ? listed([first, work]) : reported)
+    answer()
+    await flush()
+    expect(row.textContent?.includes(words)).toBe(next !== 'ended')
+    // One usage answer, one read, whatever the read says.
+    expect(vi.mocked(api.agentLoginState).mock.calls.filter(([agent]) => agent === 'claude')).toHaveLength(1)
+  })
+
   it('opens Claude Code logins beside the agent list and names the teammates shares reach', async () => {
     vi.mocked(api.agentLoginState).mockResolvedValue(listed([
       { id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, position: 0 },

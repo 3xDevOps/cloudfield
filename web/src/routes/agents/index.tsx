@@ -183,7 +183,10 @@ function AgentsPage({ client }: { client: Api }) {
   const readUsage = caps.hasMethod('account.usage') && !dialogOpen && (!claude || !loginsServer || !!logins.logins || !!logins.error)
   const readDefault = (claude?.source === 'shipped' && claude.login_found && !claude.login_problem)
     || (codex?.login_found && !codex.login_problem && savedCodexKind(codex) !== 'API key')
-  const usage = useLoginUsage(client, readUsage && loginList ? loginList : undefined, readUsage && !!readDefault)
+  // The list goes by usage read before it, and this newer read can change what it says of a login's usage credits.
+  const usage = useLoginUsage(client, readUsage && loginList ? loginList : undefined, readUsage && !!readDefault, loginAgent, (id) => {
+    if (logins.logins?.some((login) => login.id === id && (login.using_credits_at || login.credits_refused_until))) void logins.reload()
+  })
   const first = loginList && firstAutomaticLogin(loginList, claude?.login_blocks_launch, logins.addedRefused)
   const defaultLimit = readDefault && claude?.login_found && !claude.login_problem && limitWords(usage.default?.provider, now)
   const limits = loginList ? loginList.flatMap((login) => {

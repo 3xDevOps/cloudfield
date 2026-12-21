@@ -9189,7 +9189,8 @@ with `usage_credits` still on, **Use usage credits**
 (`agent.login.usage_credits`); "Claude refused at the limit. Passed over until
 <time>." while `credits_refused_until` is ahead; with `using_credits_at`, a
 "Using usage credits" badge and "A session on this login reported using usage
-credits at <time>."; and its usage windows
+credits at <time>." (each `account.usage` answer for a login with either field
+reads the list again, once); and its usage windows
 (`account.usage` with `login`), whose reset reads in days and hours past 24
 hours ("resets in 1d 16h"), as New session's limit lines do; Settings →
 Usage reads hours ("resets in 76h"). A Console login, whose usage the server

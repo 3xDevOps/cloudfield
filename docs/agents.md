@@ -951,11 +951,11 @@ balance. When the account has them off, Claude Code refuses the session's
 first turn and the session [moves on or stops](#when-a-login-runs-out).
 
 On a subscription login the dashboard also shows what sessions reported, as of
-when the list loaded:
+when the list and its usage loaded:
 
 | The login shows | Meaning |
 | --- | --- |
-| `Claude refused at the limit. Passed over until <time>.` | The switch is on, your own session on the login got a usage-limit message, and the login is [counted as spent](#when-a-login-runs-out) until then. It goes early once a later usage read shows the login below its limit. |
+| `Claude refused at the limit. Passed over until <time>.` | The switch is on, your own session on the login got a usage-limit message, and the login is [counted as spent](#when-a-login-runs-out) until then. It goes early once a later usage read shows the login below its limit, unless the newest read failed. |
 | **Using usage credits**, and `A session on this login reported using usage credits at <time>.` | Claude Code said so in an Enhanced or Background session, yours or a teammate's, whether the switch is on or off. It goes once a session there reports otherwise, your own session there gets a usage-limit message, or a later usage read shows every window below 95%, and stays away until a session reports it again. A Standard session reports nothing here. |
 
 Loading the list asks Anthropic for nothing: it goes by usage already read, as

@@ -129,6 +129,20 @@ describe('login list', () => {
     expect((await screen.findByRole('alert')).textContent).toBe(refusal)
   })
 
+  it('sends a pasted new name as shown, a trailing non-breaking space included, for the server to refuse', async () => {
+    const user = userEvent.setup()
+    const refusal = `login name "my-work\\u00a0": use lowercase letters, digits and '-', starting with a letter or digit`
+    const { client } = show({ agentLoginRename: vi.fn(async () => { throw new Error(refusal) }) })
+    await choose(user, 'work', 'Rename')
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'New name for work' })
+    await user.clear(field)
+    await user.paste('My Work\u00a0')
+    expect(field.value).toBe('my-work\u00a0')
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(client.agentLoginRename).toHaveBeenCalledWith('claude', 'lgn-work0000001', 'my-work\u00a0')
+    expect((await screen.findByRole('alert')).textContent).toBe(refusal)
+  })
+
   it('shows a refused rename and a refused order verbatim', async () => {
     const user = userEvent.setup()
     show({

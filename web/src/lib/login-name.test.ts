@@ -32,6 +32,7 @@ describe('loginNameProblem', () => {
     expect(loginNameProblem('Work', [])).toBe(`login name "Work": use lowercase letters, digits and '-', starting with a letter or digit`)
     expect(loginNameProblem('-work', [])).toMatch(/starting with a letter or digit/)
     expect(loginNameProblem('team max', [])).toMatch(/use lowercase letters/)
+    expect(loginNameProblem('my-work\u00a0', [])).toMatch(/use lowercase letters/)
   })
 
   it('refuses a name the member already has', () => {

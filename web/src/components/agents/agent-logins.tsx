@@ -173,7 +173,7 @@ function RenameForm({ login, client, onDone, onFailed, onCancel }: { login: Agen
         event.preventDefault()
         setBusy(true)
         setError(null)
-        client.agentLoginRename(loginAgent, login.id, name.trim()).then(onDone, (err: unknown) => {
+        client.agentLoginRename(loginAgent, login.id, name).then(onDone, (err: unknown) => {
           setBusy(false)
           setError(message(err))
           onFailed()
@@ -183,7 +183,7 @@ function RenameForm({ login, client, onDone, onFailed, onCancel }: { login: Agen
       <label htmlFor={id} className="sr-only">New name for {login.name}</label>
       <span className="flex flex-wrap items-center gap-2">
         <Input id={id} value={name} autoFocus autoComplete="off" spellCheck={false} className="min-w-28 flex-1" onChange={(event) => setName(typedLoginName(event.target))} />
-        <Button size="sm" type="submit" variant="secondary" disabled={busy || !name.trim()}>{late ? stillWaiting : busy ? 'Saving…' : 'Save'}</Button>
+        <Button size="sm" type="submit" variant="secondary" disabled={busy || !name}>{late ? stillWaiting : busy ? 'Saving…' : 'Save'}</Button>
         <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
       </span>
       {error && <p role="alert" className="font-code text-ui-sm break-words text-state-failed">{error}</p>}
