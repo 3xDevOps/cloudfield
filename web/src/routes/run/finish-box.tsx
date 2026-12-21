@@ -304,7 +304,7 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
             <Button fold={noticeFold} size="sm" variant={shown && !warned ? 'primary' : 'secondary'} aria-describedby={asleep ? `${does} ${sleeps}` : does} hint={shown ? [description, asleep].filter(Boolean).join(' ') : undefined} disabled={!shown || busy || command.disabled} onClick={(event) => void press(event.currentTarget)}>
               <Check aria-hidden />{!shown ? 'Checking…' : busy ? 'Closing…' : confirms ? `${label}…` : label}
             </Button>
-            {canResume && <ResumeButton run={run} disabled={busy} />}
+            {canResume && <ResumeButton fold={noticeFold} run={run} disabled={busy} />}
             {notYet && <Button size="sm" variant="secondary" hint="Keep working and return to Chat" fold={noticeFold} disabled={busy || notYet.disabled} onClick={() => void perform(notYet)}><Undo2 aria-hidden />Not yet</Button>}
             {(later || run.review === 'later') && <Button size="sm" variant="ghost" hint="Keep the result for review without asking the agent to continue" fold={noticeFold} disabled={busy || later?.disabled} onClick={() => (later ? void perform(later) : setReviewing(false))}><Clock aria-hidden />Review later</Button>}
             {actions}
@@ -436,7 +436,7 @@ function Ended({ run, canResume, archive, restore, pull, stale, queue, className
           )}
           <NoticeActions>
             {stale && <span className="text-ui-sm text-muted">Reconnect to act</span>}
-            {canResume && <ResumeButton run={run} />}
+            {canResume && <ResumeButton fold={noticeFold} run={run} />}
             {pull && ownWork && <Button fold={noticeFold} size="sm" variant="secondary" disabled={pull.disabled} hint="Fetches the session branch into the linked repository, to continue from it." onClick={() => void perform(pull)}><Download aria-hidden />Pull branch</Button>}
             {restore && <Button fold={noticeFold} size="sm" variant="secondary" disabled={restore.disabled} onClick={() => void perform(restore)}><ArchiveRestore aria-hidden />Restore</Button>}
             {archive && !held && (
