@@ -615,7 +615,7 @@ export function RunContext({ run, inset }: { run: RunRecord; inset: boolean }) {
 
 /** The state's badge and the sentence that says why, as the toolbar shows them. */
 export function Status({ run }: { run: RunRecord }) {
-  const presented = useRunPresentation(run, 'header')
+  const presented = useRunPresentation(run, 'status')
   const since = useRunSince(run, presented.state)
   const words = stateWords(presented, since, useClock())
   const name = headerStateName(run, presented, useParks(run))

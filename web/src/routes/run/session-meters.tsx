@@ -53,7 +53,7 @@ export function useSandboxReading(run: RunRecord, on: boolean) {
 
 /**
  * Memory and CPU are read only while Chat is on screen; disk comes from the session's record whenever Details shows it.
- * The cell is a size container: the meters fold by the width the tray's other items leave.
+ * The cell is a size container: the meters fold by the width the strip's branch and Review leave.
  */
 export function SessionMeters({ run, active, onOpen }: { run: RunRecord; active: boolean; onOpen: () => void }) {
   const { box, error } = useSandboxReading(run, active)
@@ -67,7 +67,7 @@ export function SessionMeters({ run, active, onOpen }: { run: RunRecord; active:
     ? ['@max-[170px]/meters:px-1.5', '@min-[170px]/meters:flex', '@min-[23.25em]/meters:inline']
     : ['@max-[144px]/meters:px-1.5', '@min-[144px]/meters:flex', '@min-[21em]/meters:inline']
   return (
-    <div data-slot="resource-meters" className="@container/meters col-start-4 row-start-2 flex h-9 min-w-0 items-center justify-end text-ui-sm">
+    <div data-slot="resource-meters" className="@container/meters flex h-9 min-w-0 flex-1 items-center justify-end text-ui-sm">
       <Button
         variant="ghost"
         size="card"

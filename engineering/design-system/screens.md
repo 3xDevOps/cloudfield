@@ -245,8 +245,9 @@ The session's facts and rarer actions. Minimum 300px wide; `⌘.` opens and clos
   restored, with the real error in a code well) or, while the chat's dock shows the session's requests, one card that
   names the first and goes to it ("1 request, shown below the timeline").
 - Label and value [rows](surfaces.md#rows-and-lists) in `text-ui`, labels 124px wide (84px under a 300px panel):
-  Status (badge and sentence), Owner, Agent (its logo, then agent / mode), Permission prompts, Sandbox and its size,
-  then the account and login, who controls and who watches, Linear, Created, Changed, the last reason and the task.
+  Status (badge and sentence; Working stands alone, without the step the agent runs), Owner, Agent (its logo, then
+  agent / mode), Permission prompts, Sandbox and its size, then the account and login, who controls and who watches,
+  Linear, Created, Changed, the last reason and the task.
   A row's buttons and notes (Permission prompts' Allow, Turn off and Follow) sit on a line of their own under the
   label and value, across the row's whole width, so their labels stay on one line in a narrow panel. Nothing here
   folds: who pays, which login and the current state stay on the surface
@@ -420,10 +421,10 @@ Write the task, pick agent, model, mode and workspace, launch.
   the text, which grows to 320px (120px on a phone) and then scrolls; shared text shows whole until it is edited. The
   tools row holds Attach (+, off outside Enhanced with the reason as its tooltip, so nothing moves), and at the
   trailing end the reason Launch is off ("A Background session needs a task.", "Loading agents…") or "Still waiting
-  for the server…" in `text-ui-sm` `--text-muted`, which truncates, then Dictate and **Launch**: an ink Small button
-  with its Enter keycap, its tooltip naming Enter and `⌘Enter`. Busy, Launch keeps its label and width, with a
-  spinner in its keycap's place, and "Launching…" is only read out. Images dragged over the box show the composer's
-  drop overlay.
+  for the server…" in `text-ui-sm` `--text-muted`, which wraps rather than truncates, as a phone has no tooltip to
+  read the rest, then Dictate and **Launch**: an ink Small button with its Enter keycap, its tooltip naming Enter and
+  `⌘Enter`. Busy, Launch keeps its label and width, with a spinner in its keycap's place, and "Launching…" is only
+  read out. Images dragged over the box show the composer's drop overlay.
 - **Keys:** Enter launches whenever Launch is on, with no task too where the mode allows one, and Shift+Enter adds a
   line, as in a session's chat; a held Enter launches nothing. `⌘Enter` launches from anywhere on the page. On a
   touch screen Enter adds a line and the Launch button launches. An accepted launch hands the page over to the
@@ -831,9 +832,10 @@ Under 768px of window ([layout.md](layout.md#phone)). Each screen does one job, 
   at rest as a Small button with its word ([layout.md](layout.md#session-rows)). Every other action is in the session's
   menu once it is open.
 - **A session:** a compact header (back, title, state, agent and mode, the main action, menu); the views as one tab row
-  that scrolls sideways (Chat, Changes, Terminal, Trace, Files, Browser), Details in the menu; the pinned composer with
-  its tray (branch, to-dos, files) as icon and number, and the sandbox's meters, folded as far as the width needs (bars
-  without words, then one mark, then none), under a request when one waits.
+  that scrolls sideways (Chat, Changes, Terminal, Trace, Files, Browser), Details in the menu; the pinned composer
+  under a request when one waits: its shelf (to-dos, subagents and files as icon and number, then Interrupt), the box
+  with its tools on one line of icons, and its tray (the branch, the sandbox's meters folded as far as the width
+  needs: bars without words, then one mark, then none; Review).
 - **Needs you:** the same list, full width; the answer rows and buttons grow to 44px, keycaps hide, and the reply
   field stays above the keyboard.
 - **New session:** the same page: the box first, the options row wrapping under it, More options opening in place;

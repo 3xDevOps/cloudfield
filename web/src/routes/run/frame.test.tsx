@@ -656,7 +656,7 @@ describe('run frame', () => {
     fireEvent.click(panelSwitch('Details'))
     fireEvent.click(screen.getByRole('button', { name: 'Expand Details' }))
     fireEvent.click(screen.getByRole('button', { name: 'Chat', pressed: false }))
-    fireEvent.click(within(screen.getByRole('region', { name: 'Changes' })).getByRole('button', { name: 'Review' }))
+    fireEvent.click(within(document.querySelector<HTMLElement>('[data-slot=composer-tray]')!).getByRole('button', { name: 'Review' }))
     expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'changes', diff: 'current', main: 'session' })
     expect(within(screen.getByRole('region', { name: 'Changes' })).getByRole('button', { name: /^Back to layout/ })).toBeDefined()
   })
@@ -695,13 +695,16 @@ describe('run frame', () => {
     useStore.setState({ diffs: { run_1: { ...initialDiff, snapshots: [diffSnapshot('2026-08-14T10:05:00Z', { files: [{ path: 'a.go', additions: 1, deletions: 0, status: 'added' }] })] } } })
     follow({ mode: 'acp', acp: true })
     const animate = vi.spyOn(Element.prototype, 'animate')
-    fireEvent.click(within(screen.getByRole('region', { name: 'Changes' })).getByRole('button', { name: 'Review' }))
+    fireEvent.click(within(document.querySelector<HTMLElement>('[data-slot=composer-tray]')!).getByRole('button', { name: 'Review' }))
     expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'changes', diff: 'current', main: 'session' })
     // It grows in from the workbench's right edge with its content showing.
     expect(animate.mock.contexts).not.toContain(screen.getByRole('region', { name: 'Changes' }).querySelector('[data-bench-body]'))
+    const strip = within(document.querySelector<HTMLElement>('[data-slot=composer-tray]')!)
     expect(document.querySelector('[data-slot=changes-bar]')).toBeNull()
+    expect(strip.queryByRole('button', { name: 'Review' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Close Changes' }))
     expect(document.querySelector('[data-slot=changes-bar]')).not.toBeNull()
+    expect(strip.getByRole('button', { name: 'Review' })).toBeDefined()
   })
 
   it('switches the main view from the Main view tab and keeps the panels open', () => {

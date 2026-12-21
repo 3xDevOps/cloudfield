@@ -9,6 +9,7 @@ import { TextSwap } from '@/components/ui/text-swap'
 import type { SessionUsage } from '@/lib/session-types'
 import { useNumberTween } from '@/lib/use-number-tween'
 import { cn } from '@/lib/utils'
+import { toolFold } from '@/routes/run/composer-fold'
 import { cellCount, contextSegments, formatCost, formatShare, percentUsed, previousTurnUsage, type Segment, type SegmentKey, usageFormat, warnPercent } from '@/routes/run/context-usage'
 import { useStore } from '@/store'
 
@@ -222,9 +223,9 @@ export function ContextWindow({ runID, harness, usage, model, compact }: {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm" className="h-7.5 gap-1.5 px-1.5 tabular-nums aria-expanded:bg-hover aria-expanded:text-text" aria-label={`Context window, ${percent}% used, ${used} of ${size} tokens`} hint={`${used} of ${size} tokens used`}>
+        <Button variant="ghost" size="sm" className={cn('h-7.5 gap-1.5 px-1.5 tabular-nums coarse:px-2.5 aria-expanded:bg-hover aria-expanded:text-text', toolFold.modelGone)} aria-label={`Context window, ${percent}% used, ${used} of ${size} tokens`} hint={`${percent}% of the context window: ${used} of ${size} tokens used`}>
           <ContextRing percent={percent} />
-          <span className="@max-[520px]/composer:hidden">{percent}%</span>
+          <span className={toolFold.percent}>{percent}%</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent

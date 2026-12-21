@@ -261,6 +261,15 @@ describe('run presentation', () => {
     expect(presentRun({ ...reading, state: 'waiting-agents', reason: 'waiting on 3 child runs' }, ctx).reason).toBe('waiting on 3 child runs')
   })
 
+  it('leaves the running step out of the session\'s own status words, and keeps the reason of a wait', () => {
+    const running = { ...toRecord(run({ state: 'working' })), toolActivity: { verb: 'Running', target: 'cd /srv/app && git checkout --theirs web', at: '2026-08-14T10:19:00Z' } }
+    expect(presentRun(running, ctx, 'header').reason).toBe('Running cd /srv/app && git checkout --theirs web')
+    const status = presentRun(running, ctx, 'status')
+    expect(stateWords(status)).toEqual({ label: 'Working' })
+    expect(stateTitle(status, running.stateChangedAt)).not.toContain('git checkout')
+    expect(presentRun({ ...running, state: 'waiting-agents', reason: 'waiting on 3 child runs' }, ctx, 'status').reason).toBe('waiting on 3 child runs')
+  })
+
   it('counts held background tasks in the reason', () => {
     expect(backgroundReason([])).toBe('Working in background')
     expect(backgroundReason([{ id: 'a', holds: true }, { id: 'b', holds: true }, { id: 'c' }])).toBe('Working in background: 2 tasks')
