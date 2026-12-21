@@ -260,24 +260,7 @@ func (p *Provider) Prepare(ctx context.Context, b hostvm.Binding) error {
 	if _, _, ok, diskErr := g.VMCheckoutDisk(ctx, checkout, c.GetTarget(), int(c.GetUid()), int(c.GetGid())); diskErr != nil || !ok {
 		return fmt.Errorf("worker disks: the checkout of session %s has no disk of its own: %w", b.Run, errors.Join(diskErr, os.ErrNotExist))
 	}
-	if err = os.MkdirAll(statePath(root, b.Run, b.Generation), 0o700); err != nil {
-		return err
-	}
-	raw, err := json.Marshal(recordOf(b))
-	if err != nil {
-		return err
-	}
-	if err = os.MkdirAll(filepath.Dir(recordPath(root, b.Run)), 0o700); err != nil {
-		return err
-	}
-	// The record is what makes the binding ready, so it is written last and
-	// never over another.
-	f, err := os.OpenFile(recordPath(root, b.Run), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(raw)
-	return errors.Join(err, f.Sync(), f.Close())
+	return bindRecord(root, b)
 }
 
 // unpack puts the objects of the staged pack at path into repo and points
