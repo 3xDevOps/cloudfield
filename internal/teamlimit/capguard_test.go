@@ -21,7 +21,8 @@ type fakeTeam struct {
 	// extra is memory of the slice no listed VM accounts for.
 	extra uint64
 	acts  []string
-	// inAct and inList, when set, run inside every Stop and every List.
+	// inAct and inList, when set, run inside every Stop and Freeze and
+	// every List.
 	inAct, inList func()
 }
 
@@ -57,6 +58,9 @@ func (f *fakeTeam) Stop(_ context.Context, key teamkey.Key, vm teamslice.VM) err
 }
 
 func (f *fakeTeam) Freeze(_ context.Context, key teamkey.Key, vm teamslice.VM) error {
+	if f.inAct != nil {
+		f.inAct()
+	}
 	if f.actErr != nil {
 		return f.actErr
 	}
@@ -168,6 +172,11 @@ func TestAFrozenVMThawsOnlyAfterTheCapIsLifted(t *testing.T) {
 		if err := g.BeforeCap(t.Context(), teamA, 0); err != nil || len(f.acts) != 0 {
 			t.Fatalf("%s: BeforeCap: %v, did %q; want nil and no thaw while the old cap is on the slice", name, err, f.acts)
 		}
+		// The timer runs before the apply, or after one that failed.
+		pending(t, g.Check(t.Context(), teamA), name+": a check while the old cap is on the slice")
+		if len(f.acts) != 0 {
+			t.Fatalf("%s: a check before the apply did %q; want the VM left frozen", name, f.acts)
+		}
 		if err := g.AfterCap(t.Context(), teamA, 0); err != nil {
 			t.Fatalf("%s: AfterCap: %v", name, err)
 		}
@@ -229,6 +238,97 @@ func TestACheckDoesNotThawWhatALowerCapWaitsFor(t *testing.T) {
 		if got := f.acts[len(f.acts)-1]; got != "thaw taaaaaaaaaaaa work" {
 			t.Fatalf("%s: after the lower cap was given up the guard did %q last; want the thaw", name, got)
 		}
+	}
+}
+
+// growingTeam is a team of two working VMs that both grew over the line of
+// its 800 MiB cap since the guard's last reading, with that guard.
+func growingTeam(t *testing.T) (*fakeTeam, *CapGuard) {
+	t.Helper()
+	f := &fakeTeam{vms: []teamslice.VM{
+		{Team: teamA, ID: "work", State: teamslice.AwakeWorking, MemoryBytes: 350 * mib},
+		{Team: teamA, ID: "more", State: teamslice.AwakeWorking, MemoryBytes: 350 * mib},
+	}}
+	g := newCapGuard(f)
+	if err := g.AfterCap(t.Context(), teamA, 800*mib); err != nil {
+		t.Fatal(err)
+	}
+	f.grow("work", 25*mib)
+	f.grow("more", 25*mib)
+	return f, g
+}
+
+func TestAFreezeThatFailsIsTriedAgain(t *testing.T) {
+	f, g := growingTeam(t)
+	ctx := t.Context()
+	boom := errors.New("boom")
+	f.inAct = func() {
+		f.inAct = nil
+		f.actErr = boom
+	}
+	if err := g.Check(ctx, teamA); !errors.Is(err, ErrPending) || !errors.Is(err, boom) || len(f.acts) != 0 {
+		t.Fatalf("the freeze fails: %v, did %q; want ErrPending that wraps the cause and nothing frozen", err, f.acts)
+	}
+	f.actErr = nil
+	// Neither VM grew since the reading of the failed freeze.
+	pending(t, g.Check(ctx, teamA), "the next check, with flat readings")
+	want := "freeze taaaaaaaaaaaa work, freeze taaaaaaaaaaaa more"
+	if got := strings.Join(f.acts, ", "); got != want {
+		t.Fatalf("the check after a failed freeze did %q; want %q", got, want)
+	}
+	pending(t, g.Check(ctx, teamA), "frozen and still over")
+	if len(f.acts) != 2 {
+		t.Fatalf("a check with both VMs frozen did %q", f.acts[2:])
+	}
+}
+
+func TestACheckDoesNotThawUnderACapPreparedMeanwhile(t *testing.T) {
+	f, g := frozenTeam(t)
+	ctx := t.Context()
+	// 700 MiB: under the line of 800 MiB, over the 666 MiB line of 740 MiB.
+	f.vms[0].MemoryBytes = 700 * mib
+	var during error
+	f.inList = func() {
+		f.inList = nil
+		during = g.BeforeCap(ctx, teamA, 740*mib)
+	}
+	pending(t, g.Check(ctx, teamA), "the check the lower cap overtook")
+	pending(t, during, "BeforeCap during a check")
+	if len(f.acts) != 0 {
+		t.Fatalf("a check that read before the lower cap was prepared did %q; want the VM left frozen", f.acts)
+	}
+	if err := g.Check(ctx, teamA); err != nil || len(f.acts) != 0 {
+		t.Fatalf("the next check, over the prepared cap's line: %v, did %q; want the VM left frozen", err, f.acts)
+	}
+	// The lower cap is given up.
+	if err := g.AfterCap(ctx, teamA, 800*mib); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(f.acts, ", "); got != "thaw taaaaaaaaaaaa work" {
+		t.Fatalf("after the lower cap was given up the guard did %q; want the thaw", got)
+	}
+}
+
+func TestACheckStopsFreezingWhenTheCapChanges(t *testing.T) {
+	f, g := growingTeam(t)
+	ctx := t.Context()
+	var during error
+	f.inAct = func() {
+		f.inAct = nil
+		during = g.AfterCap(ctx, teamA, 2000*mib)
+	}
+	pending(t, g.Check(ctx, teamA), "the check the new cap overtook")
+	pending(t, during, "AfterCap during a freeze")
+	if got := strings.Join(f.acts, ", "); got != "freeze taaaaaaaaaaaa work" {
+		t.Fatalf("a check whose cap was raised during its first freeze did %q; want no second freeze", got)
+	}
+	// 750 MiB is under the line of 2000 MiB.
+	if err := g.Check(ctx, teamA); err != nil {
+		t.Fatal(err)
+	}
+	want := "freeze taaaaaaaaaaaa work, thaw taaaaaaaaaaaa work"
+	if got := strings.Join(f.acts, ", "); got != want {
+		t.Fatalf("the guard did %q; want %q", got, want)
 	}
 }
 
