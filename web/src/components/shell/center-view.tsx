@@ -57,8 +57,9 @@ export function CenterView() {
   }, [unavailable, route])
 
   return (
-    <div className="relative h-full">
-      {/* First, so the heading `focusView` finds while New session shows is its own. */}
+    <div className="relative isolate h-full">
+      {/* First, so the heading `focusView` finds while New session shows is its own; it paints over the page it covers, whose
+          terminal history and desktop preview set their own `visibility: visible`. */}
       <LaunchHost />
       <div className={cn('absolute inset-0', launch && 'invisible')} inert={launch}>
         <CoveredRoute.Provider value={launch ? page : null}>

@@ -4,11 +4,13 @@ import { Component, useState } from 'react'
 import type { ComponentType } from 'react'
 import { api } from '@/lib/api'
 import { useKeybindings } from '@/lib/keybindings'
+import { SidePanel, SidePanelSlot } from '@/components/shell/side-panel'
 import type { RouteProps } from '@/routes/registry'
 import { toRecord } from '@/store/runs'
 import { useStore } from '@/store'
 import { usePageRoute } from '@/store/hooks'
 import { agentInfo, alice, run, serverInfo, workspace } from '@/test/fixtures'
+import { atWindowWidth } from '@/test/viewport'
 
 const routeRegistry = vi.hoisted(() => ({
   current: {} as Record<string, ComponentType<RouteProps>>,
@@ -298,12 +300,29 @@ describe('New session over the page it was opened from', () => {
     await openFromPage()
     const note = screen.getByDisplayValue('half a note')
     expect(note.closest('[inert]')?.className).toContain('invisible')
+    // The page's terminal history and desktop preview set `visibility: visible` on their own parts, so New session paints over it.
+    expect([...screen.getByRole('region', { name: 'New session' }).classList]).toEqual(expect.arrayContaining(['relative', 'z-10', 'bg-canvas']))
 
     await userEvent.keyboard('{Escape}')
 
     expect(useStore.getState().route.name).toBe('board')
     expect(screen.getByRole('textbox', { name: 'Note' })).toBe(note)
     expect(note.closest('[inert]')).toBeNull()
+  })
+
+  it('hides the page\'s side panel, docked outside the main panel, until Esc', async () => {
+    atWindowWidth(1920)
+    useStore.setState({ sidePanelOpen: true })
+    routeRegistry.current.board = () => <><TypedPage /><SidePanel label="Brief" tab="Brief"><p>Brief text</p></SidePanel></>
+    render(<><main id="main"><CenterView /></main><SidePanelSlot /></>)
+    const panel = await screen.findByRole('complementary', { name: 'Brief' })
+
+    await openFromPage()
+    expect(panel.hasAttribute('inert')).toBe(true)
+    expect(panel.style.width).toBe('0px')
+
+    await userEvent.keyboard('{Escape}')
+    expect(panel.hasAttribute('inert')).toBe(false)
   })
 
   it('gives focus back to the control that opened it', async () => {

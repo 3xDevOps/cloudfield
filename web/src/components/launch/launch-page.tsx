@@ -775,7 +775,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
 
   if (!open) return null
   return (
-    <section aria-label="New session" aria-describedby={`${summaryID}-page`} tabIndex={-1} className="flex h-full min-h-0 flex-col outline-none" onKeyDown={pageKeyDown}>
+    <section aria-label="New session" aria-describedby={`${summaryID}-page`} tabIndex={-1} className="relative z-10 flex h-full min-h-0 flex-col bg-canvas outline-none" onKeyDown={pageKeyDown}>
       <p id={`${summaryID}-page`} className="sr-only">Starts an agent in its own sandbox.</p>
       <ViewHeader
         title="New session"
