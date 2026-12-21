@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -196,56 +197,120 @@ func (x *exchangeRun) install(ctx context.Context, logf func(string, ...any)) (S
 	return st, nil
 }
 
-// change waits for the child to signal a change after the install that
-// stored first, requires the hold that signal raises, and reads again. It
-// returns once a confirmed view of a strictly newer revision is installed
-// in which a worker that first was assigned and not denied is withdrawn
-// and denied. A signal from before the install, a read that confirms the
-// same revision and the end of the exchange are none of that.
-func (x *exchangeRun) change(ctx context.Context, first State, logf func(string, ...any)) error {
+// The two lines the change test writes to its standard output, each alone
+// on a line, for the harness that makes the change. They grant nothing.
+const (
+	markInstalled = "ADMISSION_INSTALLED"
+	markHeld      = "ADMISSION_HELD"
+)
+
+// affected is the worker the change test follows: the second, in order, of
+// exactly two that the first installed view assigns and nothing denies.
+func (x *exchangeRun) affected(first State) (string, error) {
+	rows := first.View.Workers
+	if len(rows) != 2 {
+		return "", fmt.Errorf("the first view names %d workers, and the test takes two", len(rows))
+	}
+	for _, e := range rows {
+		if e.Action != Assign || x.tr.Denied(e.Worker) {
+			return "", fmt.Errorf("worker %s is not assigned and undenied in the first view", e.Worker)
+		}
+	}
+	return rows[1].Worker, nil
+}
+
+// read makes one read and returns what is stored after it. confirmed says
+// the read ended with a current view installed and nothing held.
+func (x *exchangeRun) read(ctx context.Context, logf func(string, ...any)) (st State, confirmed bool, err error) {
+	readErr := x.f.Refresh(ctx)
+	if readErr != nil {
+		logf("read: %v", readErr)
+		if _, ended := x.signals(); ended != nil {
+			return State{}, false, ended
+		}
+	}
+	st, _, err = x.state.Load()
+	return st, readErr == nil, err
+}
+
+// change follows worker through a change made in two steps after the
+// install that stored first, and returns nil only when all of this was
+// seen, in this order:
+//
+//  1. a signal from the child that came after that install, and the hold
+//     it raises;
+//  2. a read with no usable view, that raised the lowest revision a view
+//     may have above the installed one, with worker denied by a deny list
+//     verified here, and still held: then mark(markHeld);
+//  3. a confirmed view, at or above that revision, in which worker is
+//     withdrawn with no cover for residents and still denied.
+//
+// A confirmed view before step 2 ended, another worker, cover for
+// residents, the end of the exchange and ctx running out are errors.
+func (x *exchangeRun) change(ctx context.Context, first State, worker string, mark func(string), logf func(string, ...any)) error {
 	x.b.mu.Lock()
 	seen := x.atReview
 	x.b.mu.Unlock()
 	for {
-		for {
-			n, ended := x.signals()
-			if ended != nil {
-				return ended
-			}
-			// The hold follows the count at once; both are waited for.
-			if n > seen && x.f.Held() {
-				seen = n
-				break
-			}
-			select {
-			case <-x.signalled:
-			case <-ctx.Done():
-				if n > seen {
-					return errors.New("a signalled change raised no hold")
-				}
-				return fmt.Errorf("no change was signalled after revision %d was installed", first.Bound.Revision)
-			}
+		n, ended := x.signals()
+		if ended != nil {
+			return ended
 		}
-		logf("a change was signalled after revision %d; held", first.Bound.Revision)
-		st, err := x.install(ctx, logf)
-		if err != nil {
+		// The hold follows the count at once; both are waited for.
+		if n > seen && x.f.Held() {
+			break
+		}
+		select {
+		case <-x.signalled:
+		case <-ctx.Done():
+			if n > seen {
+				return errors.New("a signalled change raised no hold")
+			}
+			return fmt.Errorf("no change was signalled after revision %d was installed", first.Bound.Revision)
+		}
+	}
+	logf("a change was signalled after revision %d; held", first.Bound.Revision)
+
+	var floor uint64
+	for floor == 0 {
+		st, confirmed, err := x.read(ctx, logf)
+		switch {
+		case err != nil:
 			return err
+		case confirmed:
+			return fmt.Errorf("revision %d was confirmed before any read held a higher lowest revision with %s denied", st.Bound.Revision, worker)
+		case st.MinRevision > first.Bound.Revision && x.tr.Denied(worker) && x.f.Held():
+			floor = st.MinRevision
+		case ctx.Err() != nil:
+			return fmt.Errorf("no read held a lowest revision above %d with %s denied", first.Bound.Revision, worker)
 		}
-		if st.Bound.Revision <= first.Bound.Revision {
-			logf("revision %d is not newer than %d: waiting for another change", st.Bound.Revision, first.Bound.Revision)
-			x.b.mu.Lock()
-			seen = max(seen, x.atReview)
-			x.b.mu.Unlock()
+	}
+	logf("revision %d is the lowest a view may have, %s is denied; held", floor, worker)
+	mark(markHeld)
+
+	for {
+		st, confirmed, err := x.read(ctx, logf)
+		switch {
+		case err != nil:
+			return err
+		case !confirmed && ctx.Err() != nil:
+			return fmt.Errorf("no view at or above revision %d was confirmed", floor)
+		case !confirmed:
 			continue
 		}
-		for _, was := range first.View.Workers {
-			e, ok := st.View.entry(was.Worker)
-			if ok && was.Action == Assign && e.Action == Withdraw && x.tr.Denied(e.Worker) {
-				logf("worker %s is withdrawn at revision %d and denied", e.Worker, st.Bound.Revision)
-				return nil
-			}
+		e, ok := st.View.entry(worker)
+		switch {
+		case st.Bound.Revision < floor || st.Bound.Revision <= first.Bound.Revision || st.View.Scope != x.in.scope:
+			return fmt.Errorf("revision %d was confirmed below the lowest revision %d", st.Bound.Revision, floor)
+		case !ok || e.Action != Withdraw:
+			return fmt.Errorf("revision %d does not withdraw %s", st.Bound.Revision, worker)
+		case e.ResidentOnly:
+			return fmt.Errorf("revision %d withdraws %s with cover for residents", st.Bound.Revision, worker)
+		case !x.tr.Denied(worker):
+			return fmt.Errorf("%s is no longer denied at revision %d", worker, st.Bound.Revision)
 		}
-		return fmt.Errorf("revision %d withdraws and denies no worker that revision %d assigned", st.Bound.Revision, first.Bound.Revision)
+		logf("worker %s is withdrawn at revision %d and denied", worker, st.Bound.Revision)
+		return nil
 	}
 }
 
@@ -287,17 +352,25 @@ func TestAdmissionOverAnInheritedExchange(t *testing.T) {
 }
 
 // TestAdmissionChangeOverAnInheritedExchange runs for the same harness
-// input on pipes of its own. Once it logged the installed revision, the
-// harness makes the change; the test passes as change describes.
+// input on pipes of its own. It writes markInstalled once the first view is
+// installed; the harness then denies the second of the two workers, waits
+// for markHeld, and withdraws that worker. The test passes as change
+// describes.
 func TestAdmissionChangeOverAnInheritedExchange(t *testing.T) {
 	x := inherited(t)
 	ctx, cancel := context.WithTimeout(context.Background(), exchangeLimit)
 	defer cancel()
+	mark := func(line string) { fmt.Println(line) }
 	first, err := x.install(ctx, t.Logf)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = x.change(ctx, first, t.Logf); err != nil {
+	worker, err := x.affected(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark(markInstalled)
+	if err = x.change(ctx, first, worker, mark, t.Logf); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -392,54 +465,77 @@ func TestAdmissionOverPipesWithAScriptedChild(t *testing.T) {
 	}
 }
 
-// withdrawn is k.current's answer with its first worker withdrawn under a
-// new order.
-func (k *bridgeBench) withdrawn(envelope string, revision, issuance, deny uint64, denied ...string) func(bridgeRequest) []any {
+// withdrawn is k.current's answer at revision 8, beside deny list number 2,
+// with worker withdrawn under a new order.
+func (k *bridgeBench) withdrawn(worker string, residentOnly bool, denied ...string) func(bridgeRequest) []any {
 	return func(req bridgeRequest) []any {
-		lines := k.current(envelope, revision, issuance, true, deny, denied...)(req)
+		lines := k.current("view-b", 8, 13, true, 2, denied...)(req)
 		rows := lines[0].(map[string]any)["view"].(map[string]any)["workers"].([]any)
-		rows[0] = map[string]any{"worker": "w1", "action": "withdraw", "epoch": k.c.scope.Epoch, "seq": 6, "ref": ref("w1", Withdraw, 6), "resident_only": false}
+		for i, row := range rows {
+			if row.(map[string]any)["worker"] == worker {
+				rows[i] = map[string]any{"worker": worker, "action": "withdraw", "epoch": k.c.scope.Epoch, "seq": 6, "ref": ref(worker, Withdraw, 6), "resident_only": residentOnly}
+			}
+		}
 		return lines
 	}
 }
 
-// The change the second opt-in test waits for, and what is none: a signal
-// from before the install, the same revision confirmed again, a newer
-// revision that withdraws or denies nothing, and the end of the exchange.
+// superseded is a read answered with a lowest revision and no view, beside
+// deny list number 2.
+func (k *bridgeBench) superseded(min uint64, denied ...string) func(bridgeRequest) []any {
+	return func(req bridgeRequest) []any {
+		return []any{childAnswer(req, map[string]any{"status": "superseded", "min_revision": min, "reason": "superseded", "evidence": k.evidence(2, denied...)})}
+	}
+}
+
+// The change the second opt-in test follows, in the two steps of its
+// harness, and what must not pass for it or bring its second mark early.
 func TestAdmissionChangeWithAScriptedChild(t *testing.T) {
 	changed := map[string]any{"event": "changed"}
+	type step = func(k *bridgeBench) func(bridgeRequest) []any
+	denial := func(k *bridgeBench) func(bridgeRequest) []any { return k.superseded(8, "w2") }
 	for _, tc := range []struct {
 		name string
-		// early is a signal beside the first answer, late one after the
-		// first install, and next the view read after that.
-		early, late bool
-		next        func(k *bridgeBench) func(bridgeRequest) []any
-		want        string
+		// early is a signal beside the first answer and late one after the
+		// first install. denied answers the reads after that signal until
+		// the second mark, and final those after it.
+		early, late   bool
+		denied, final step
+		held          bool
+		want          string
 	}{
-		{"a withdrawal and denial after a signal", false, true, func(k *bridgeBench) func(bridgeRequest) []any {
-			return k.withdrawn("view-b", 8, 13, 2, "w1")
-		}, ""},
-		{"a signal before the install alone", true, false, nil, "no change was signalled"},
-		{"the same revision again", false, true, func(k *bridgeBench) func(bridgeRequest) []any {
-			return k.current("view-a", 7, 12, true, 1)
-		}, "no change was signalled"},
-		{"a newer revision that withdraws nothing", false, true, func(k *bridgeBench) func(bridgeRequest) []any {
-			return k.current("view-b", 8, 13, true, 2, "w1")
-		}, "withdraws and denies no worker"},
-		{"a withdrawal the deny list does not name", false, true, func(k *bridgeBench) func(bridgeRequest) []any {
-			return k.withdrawn("view-b", 8, 13, 1)
-		}, "withdraws and denies no worker"},
-		{"the child gone after the install", false, false, nil, "the exchange ended"},
+		{"denial, then withdrawal of the same worker", false, true, denial,
+			func(k *bridgeBench) func(bridgeRequest) []any {
+				return k.withdrawn("w2", false, "w2")
+			}, true, ""},
+		{"a signal before the install alone", true, false, nil, nil, false, "no change was signalled"},
+		{"the child gone after the install", false, false, nil, nil, false, "the exchange ended"},
+		{"the same revision confirmed again", false, true,
+			func(k *bridgeBench) func(bridgeRequest) []any { return k.current("view-a", 7, 12, true, 1) }, nil, false, "was confirmed before"},
+		{"the withdrawal with no read of the denial before it", false, true,
+			func(k *bridgeBench) func(bridgeRequest) []any {
+				return k.withdrawn("w2", false, "w2")
+			}, nil, false, "was confirmed before"},
+		{"a denial of the other worker", false, true,
+			func(k *bridgeBench) func(bridgeRequest) []any { return k.superseded(8, "w1") }, nil, false, "no read held"},
+		{"a denial with no higher lowest revision", false, true,
+			func(k *bridgeBench) func(bridgeRequest) []any { return k.superseded(7, "w2") }, nil, false, "no read held"},
+		{"the other worker withdrawn", false, true, denial,
+			func(k *bridgeBench) func(bridgeRequest) []any {
+				return k.withdrawn("w1", false, "w2")
+			}, true, "does not withdraw w2"},
+		{"the worker withdrawn with cover for residents", false, true, denial,
+			func(k *bridgeBench) func(bridgeRequest) []any {
+				return k.withdrawn("w2", true, "w2")
+			}, true, "with cover for residents"},
+		{"no view after the denial", false, true, denial, denial, true, "no view at or above"},
 	} {
 		k, x := scripted(t)
-		early, installed := tc.early, false
+		early := tc.early
 		k.read = func(req bridgeRequest) []any {
-			switch {
-			case early:
+			if early {
 				early = false
 				return append([]any{changed}, k.current("view-a", 7, 12, true, 1)(req)...)
-			case installed && tc.next != nil:
-				return tc.next(k)(req)
 			}
 			return k.current("view-a", 7, 12, true, 1)(req)
 		}
@@ -449,7 +545,10 @@ func TestAdmissionChangeWithAScriptedChild(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
-		installed = true
+		worker, err := x.affected(first)
+		if err != nil || worker != "w2" {
+			t.Fatalf("%s: the worker to follow = %q, %v", tc.name, worker, err)
+		}
 		switch {
 		case tc.late:
 			// The child writes its event after its next end; one more
@@ -463,20 +562,26 @@ func TestAdmissionChangeWithAScriptedChild(t *testing.T) {
 				sent = true
 				return []any{changed}
 			}
-			k.read = k.current("view-a", 7, 12, true, 1)
 			if err = x.f.Refresh(context.Background()); err != nil {
 				t.Fatalf("%s: %v", tc.name, err)
 			}
-			k.read = tc.next(k)
-		case tc.next == nil && !tc.early:
+			k.read = tc.denied(k)
+		case !tc.early:
 			k.hangUp()
+		}
+		var marks []string
+		mark := func(line string) {
+			marks = append(marks, line)
+			if tc.final != nil {
+				k.read = tc.final(k)
+			}
 		}
 		limit := 30 * time.Second
 		if tc.want != "" {
 			limit = 2 * time.Second
 		}
 		ctx, cancel = context.WithTimeout(context.Background(), limit)
-		err = x.change(ctx, first, t.Logf)
+		err = x.change(ctx, first, worker, mark, t.Logf)
 		cancel()
 		switch {
 		case tc.want == "" && err != nil:
@@ -484,6 +589,33 @@ func TestAdmissionChangeWithAScriptedChild(t *testing.T) {
 		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
 			t.Errorf("%s: change = %v, want an error with %q", tc.name, err, tc.want)
 		}
+		if held := len(marks) == 1 && marks[0] == markHeld; held != tc.held || len(marks) > 1 {
+			t.Errorf("%s: marks %q", tc.name, marks)
+		}
+	}
+}
+
+// The first view the change test starts from names exactly two workers,
+// both assigned and neither denied.
+func TestTheChangeTestStartsFromTwoAssignedWorkers(t *testing.T) {
+	k, x := scripted(t)
+	k.read = k.current("view-a", 7, 12, true, 1, "w1")
+	ctx, cancel := context.WithTimeout(context.Background(), exchangeLimit)
+	defer cancel()
+	if _, err := x.install(ctx, t.Logf); err != nil {
+		t.Fatal(err)
+	}
+	st, _, err := x.state.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = x.affected(st); err == nil {
+		t.Error("a first view with a denied worker was taken")
+	}
+	one := st
+	one.View = &View{Workers: st.View.Workers[:1]}
+	if _, err = x.affected(one); err == nil {
+		t.Error("a first view with one worker was taken")
 	}
 }
 
@@ -521,5 +653,72 @@ func TestAdmissionEntryInItsOwnProcess(t *testing.T) {
 	_ = fromBridge.Close()
 	if err != nil || !strings.Contains(string(out), "--- PASS: TestAdmissionOverAnInheritedExchange") || !strings.Contains(string(out), "installed revision 7 issuance 12") {
 		t.Fatalf("the entry in its own process: %v\n%s", err, out)
+	}
+}
+
+// The change test in a process of its own, with this test as its harness:
+// it reads the two marks from that process's standard output and makes
+// each step of the change only once it saw the mark before it.
+func TestAdmissionChangeEntryInItsOwnProcess(t *testing.T) {
+	k := &bridgeBench{t: t, c: newCell(t), identity: testKey(1), stopped: make(chan struct{})}
+	k.c.at = time.Now().Truncate(time.Second)
+	fromChild, toBridge, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromBridge, toChild, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.hangUp = func() { _ = toBridge.Close() }
+	k.read = k.current("view-a", 7, 12, true, 1)
+	go k.child(bufio.NewScanner(fromBridge), toBridge)
+
+	entry := exec.Command(os.Args[0], "-test.run=^TestAdmissionChangeOverAnInheritedExchange$", "-test.v")
+	entry.ExtraFiles = []*os.File{fromChild, toChild}
+	scope := `{"operator":"` + k.c.scope.Operator + `","cell":"` + k.c.scope.Cell + `","team":"` + k.c.scope.Team +
+		`","controller_key":"` + k.c.scope.ControllerKey + `","epoch":` + strconv.FormatUint(k.c.scope.Epoch, 10) + `}`
+	entry.Env = append(os.Environ(),
+		envExchange+"=3,4", envPeer+"="+pinned, envScope+"="+scope,
+		envAnchor+"="+hex.EncodeToString(public(k.c.root)), envHostKey+"="+hex.EncodeToString(public(k.c.host)))
+	stdout, err := entry.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry.Stderr = entry.Stdout
+	if err = entry.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	script := func(read func(bridgeRequest) []any) {
+		k.mu.Lock()
+		k.read = read
+		k.mu.Unlock()
+	}
+	lines := bufio.NewScanner(stdout)
+	for lines.Scan() {
+		out = append(out, lines.Text())
+		switch lines.Text() {
+		case markInstalled:
+			// The denial: a signal on the open exchange, then no view.
+			script(k.superseded(8, "w2"))
+			if _, err = io.WriteString(toBridge, `{"event":"changed"}`+"\n"); err != nil {
+				t.Fatal(err)
+			}
+		case markHeld:
+			script(k.withdrawn("w2", false, "w2"))
+		}
+	}
+	err = entry.Wait()
+	_ = toChild.Close()
+	_ = fromChild.Close()
+	<-k.stopped
+	k.hangUp()
+	_ = fromBridge.Close()
+	all := strings.Join(out, "\n")
+	installed, held := slices.Index(out, markInstalled), slices.Index(out, markHeld)
+	if err != nil || installed < 0 || held < installed || !strings.Contains(all, "--- PASS: TestAdmissionChangeOverAnInheritedExchange") ||
+		!strings.Contains(all, "worker w2 is withdrawn at revision 8 and denied") {
+		t.Fatalf("the change test in its own process: %v, marks at lines %d and %d\n%s", err, installed, held, all)
 	}
 }

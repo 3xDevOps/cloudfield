@@ -183,14 +183,15 @@ func (b *bridge) serve(in io.Reader) {
 			err = fmt.Errorf("event %q", m.Event)
 		default:
 			b.mu.Lock()
-			c := b.waiting[m.ID]
+			c, asked := b.waiting[m.ID]
 			delete(b.waiting, m.ID)
 			b.mu.Unlock()
-			if c == nil {
+			switch {
+			case !asked:
 				err = fmt.Errorf("an answer to request %d, which is not outstanding", m.ID)
-				break
+			case c != nil:
+				c <- m
 			}
-			c <- m
 		}
 	}
 	if err == nil {
@@ -208,7 +209,9 @@ func (b *bridge) serve(in io.Reader) {
 	b.waiting = nil
 	b.mu.Unlock()
 	for _, c := range waiting {
-		close(c)
+		if c != nil {
+			close(c)
+		}
 	}
 	// Whoever waits for a signal is woken again now that the end shows.
 	b.changed()
@@ -247,8 +250,12 @@ func (b *bridge) call(ctx context.Context, req bridgeRequest) (bridgeMessage, er
 		}
 		return m, nil
 	case <-ctx.Done():
+		// The answer may still come: it is then dropped, and is no fault
+		// of the child's.
 		b.mu.Lock()
-		delete(b.waiting, req.ID)
+		if _, waiting := b.waiting[req.ID]; waiting {
+			b.waiting[req.ID] = nil
+		}
 		b.mu.Unlock()
 		return bridgeMessage{}, ctx.Err()
 	}

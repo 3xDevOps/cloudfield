@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,6 +36,9 @@ type bridgeBench struct {
 	// read answers the child's next read with the lines to write: a value
 	// is written as JSON and a string as it is. A nil read hangs up.
 	read func(bridgeRequest) []any
+	// mu guards read where a test sets it from another goroutine than
+	// the one that waits for the read's answer.
+	mu sync.Mutex
 	// afterEnd, when set, gives the lines the child writes after it
 	// answered an end.
 	afterEnd func() []any
@@ -107,11 +111,14 @@ func (k *bridgeBench) child(requests *bufio.Scanner, replies io.Writer) {
 				lines = append(lines, k.afterEnd()...)
 			}
 		case "read":
-			if k.read == nil {
+			k.mu.Lock()
+			read := k.read
+			k.mu.Unlock()
+			if read == nil {
 				k.hangUp()
 				continue
 			}
-			lines = k.read(req)
+			lines = read(req)
 		}
 		for _, line := range lines {
 			raw, isRaw := line.(string)
