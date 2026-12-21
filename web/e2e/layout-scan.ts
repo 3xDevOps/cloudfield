@@ -1,5 +1,6 @@
-// What the layout scans share: the pages the dashboard registers, and the
-// check that no visible text is cut by its box without an ellipsis.
+// What the layout scans share: the pages the dashboard registers, text cut by
+// its box without an ellipsis, what a phone cannot use, and text boxes whose
+// edge or corner is cut off.
 
 import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -65,4 +66,159 @@ export async function clippedText(page: Page): Promise<string[]> {
     }
     return problems
   })
+}
+
+/** The page never scrolls sideways, no control a finger hits is under 24px either way, and every button and link has a name. */
+export async function phoneProblems(page: Page): Promise<string[]> {
+  const found = await page.evaluate(() => {
+    const problems: string[] = []
+    const root = document.documentElement
+    if (root.scrollWidth > root.clientWidth) problems.push(`scrolls sideways by ${root.scrollWidth - root.clientWidth}px`)
+    const controls = document.querySelectorAll<HTMLElement>(
+      'button, a[href], input:not([type=hidden]):not([type=file]), select, textarea, [role=button], [role=tab], [role=link], [role=checkbox], [role=switch], [role=radio], [role=menuitem], [role=combobox], [role=option], [role=slider]',
+    )
+    for (const control of controls) {
+      if (control.closest('[aria-hidden=true], [inert]') || !control.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue
+      const box = control.getBoundingClientRect()
+      const style = getComputedStyle(control)
+      // A visually hidden control (Skip to content until it has focus) and a link inside a sentence are exempt, as WCAG 2.5.8 allows.
+      if (box.width <= 1 || box.height <= 1 || style.clipPath === 'inset(50%)' || style.display === 'inline') continue
+      // A control may reach past its drawn box with an absolutely placed ::after.
+      const reach = getComputedStyle(control, '::after')
+      const placed = reach.position === 'absolute'
+      const width = Math.max(box.width, placed ? parseFloat(reach.width) || 0 : 0)
+      const height = Math.max(box.height, placed ? parseFloat(reach.height) || 0 : 0)
+      if (width < 24 || height < 24) {
+        const name = (control.getAttribute('aria-label') ?? control.textContent ?? '').trim().slice(0, 40)
+        problems.push(`${control.getAttribute('role') ?? control.tagName.toLowerCase()} "${name}" is ${Math.round(width)}x${Math.round(height)}px`)
+      }
+    }
+    return problems
+  })
+  for (const role of ['button', 'link'] as const) {
+    const unnamed = await page.getByRole(role, { name: /^$/ }).evaluateAll((elements) =>
+      elements.filter((element) => element.checkVisibility()).map((element) => element.outerHTML.slice(0, 160)))
+    found.push(...unnamed.map((html) => `${role} with no name: ${html}`))
+  }
+  return found
+}
+
+/**
+ * Every text box, at rest and with keyboard focus: the whole edge its box
+ * draws (border, outline with its offset, and a ring drawn as a box shadow)
+ * lies inside every box that clips it, as far as that box can scroll, and
+ * inside the window; no neighbour covers it; and a clipping box's rounded
+ * corner does not cut its corner. The box that draws the edge is the field
+ * itself or, for a field drawn borderless inside a frame, the nearest
+ * ancestor that draws one.
+ */
+export async function fieldEdgeProblems(page: Page): Promise<string[]> {
+  const selector = 'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]), textarea, [contenteditable=true], [contenteditable=""], [role=combobox], [role=searchbox], [role=textbox]'
+  const problems: string[] = []
+  for (const focused of [false, true]) {
+    // A key press first, so focus from script shows the keyboard ring.
+    if (focused) await page.keyboard.press('Shift')
+    problems.push(...(await page.evaluate(({ selector, focused }) => [...document.querySelectorAll<HTMLElement>(selector)].flatMap((field) => {
+      if (field.closest('[aria-hidden=true], [inert]') || !field.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return []
+      const own = field.getBoundingClientRect()
+      if (own.width < 8 || own.height < 8) return []
+      if (focused) field.focus({ preventScroll: true })
+      const visible = (color: string) => color !== 'transparent' && !/(,\s*0|\/\s*0)\)$/.test(color)
+      const sides = ['top', 'right', 'bottom', 'left'] as const
+      const reach = (el: Element) => {
+        const style = getComputedStyle(el)
+        let out = 0
+        if (style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0 && visible(style.outlineColor)) out = parseFloat(style.outlineOffset) + parseFloat(style.outlineWidth)
+        // Outer box-shadows only: each is "color x y blur spread"; a ring has no offset and no blur.
+        for (const shadow of style.boxShadow === 'none' ? [] : style.boxShadow.split(/,(?![^(]*\))/)) {
+          if (/inset/.test(shadow) || !visible(shadow.match(/^\S+\([^)]*\)|^\S+/)?.[0] ?? '')) continue
+          const lengths = shadow.replace(/[a-z-]+\([^)]*\)/g, '').match(/-?[\d.]+px/g)?.map(parseFloat) ?? []
+          const [x = 0, y = 0, blur = 0, spread = 0] = lengths
+          if (x === 0 && y === 0 && blur === 0 && spread > 0) out = Math.max(out, spread)
+        }
+        const painted = Object.fromEntries(sides.map((side) => [side, out > 0 || (parseFloat(style.getPropertyValue(`border-${side}-width`)) > 0 && visible(style.getPropertyValue(`border-${side}-color`)))]))
+        return { out, painted, draws: sides.some((side) => painted[side]) }
+      }
+      // The frame of a borderless field is a near ancestor not much larger than it; a field inside no frame paints no edge.
+      let painter: Element | null = null
+      for (let el: Element | null = field, depth = 0; el && depth < 6 && !painter; el = el.parentElement, depth++) if (reach(el).draws) painter = el
+      const area = (el: Element) => el.getBoundingClientRect().width * el.getBoundingClientRect().height
+      if (!painter || area(painter) > 4 * area(field)) return []
+      const { out, painted } = reach(painter)
+      const box = painter.getBoundingClientRect()
+      // Up to the nearest box that scrolls: past it, where the field sits is a scroll position.
+      const clippers: Element[] = []
+      let scrolls = false
+      for (let el = painter.parentElement; el && !scrolls; el = el.parentElement) {
+        const style = getComputedStyle(el)
+        if (style.overflowX !== 'visible' || style.overflowY !== 'visible' || /paint|strict|content/.test(style.contain)) clippers.push(el)
+        scrolls = /auto|scroll/.test(style.overflowX + style.overflowY)
+      }
+      // A box partly scrolled out of sight is a scroll position, not a cut edge.
+      const shows = (el: Element) => {
+        const b = el.getBoundingClientRect()
+        return box.left >= b.left + el.clientLeft - 0.5 && box.top >= b.top + el.clientTop - 0.5 && box.right <= b.left + el.clientLeft + el.clientWidth + 0.5 && box.bottom <= b.top + el.clientTop + el.clientHeight + 0.5
+      }
+      if (!clippers.every(shows) || box.left < 0 || box.top < 0 || box.right > innerWidth || box.bottom > innerHeight) return []
+      const edge = { left: box.left - out, top: box.top - out, right: box.right + out, bottom: box.bottom + out }
+      const radius = parseFloat(getComputedStyle(painter).borderTopLeftRadius) + out
+      const name = field.getAttribute('aria-label') || field.getAttribute('placeholder') || (field as HTMLInputElement).labels?.[0]?.textContent || field.id || field.tagName.toLowerCase()
+      const where = `${focused ? 'focused' : 'at rest'}: "${name.trim().slice(0, 40)}"`
+      const named = (el: Element) => (el === document.documentElement ? 'the window' : `<${el.tagName.toLowerCase()} class="${(el.getAttribute('class') ?? '').slice(0, 60)}">`)
+      const found: string[] = []
+      const cut = (side: (typeof sides)[number], by: number, clipper: Element) => {
+        if (painted[side] && by > 0.5) found.push(`${where} loses ${by.toFixed(1)}px of its ${side} edge to ${named(clipper)}`)
+      }
+      for (const el of clippers) {
+        const b = el.getBoundingClientRect()
+        // The padding box at the scroll origin, grown to all it can scroll to: ink outside that never shows.
+        const left = b.left + el.clientLeft - el.scrollLeft
+        const top = b.top + el.clientTop - el.scrollTop
+        const right = left + Math.max(el.scrollWidth, el.clientWidth)
+        const bottom = top + Math.max(el.scrollHeight, el.clientHeight)
+        cut('left', left - edge.left, el)
+        cut('top', top - edge.top, el)
+        cut('right', edge.right - right, el)
+        cut('bottom', edge.bottom - bottom, el)
+        // A rounded clip cuts a corner of the edge that sits inside its own corner.
+        const inner = Math.max(0, parseFloat(getComputedStyle(el).borderTopLeftRadius) - el.clientLeft)
+        if (inner === 0) continue
+        const corners = [['top', 'left', left, top, 1, 1, edge.left, edge.top], ['top', 'right', right, top, -1, 1, edge.right, edge.top], ['bottom', 'left', left, bottom, 1, -1, edge.left, edge.bottom], ['bottom', 'right', right, bottom, -1, -1, edge.right, edge.bottom]] as const
+        for (const [a, c, cx0, cy0, sx, sy, ex, ey] of corners) {
+          if (!painted[a] || !painted[c]) continue
+          const cx = cx0 + sx * inner, cy = cy0 + sy * inner
+          const px = ex + sx * radius, py = ey + sy * radius
+          const outside = Array.from({ length: 9 }, (_, step) => (step / 8) * (Math.PI / 2)).some((angle) => {
+            const x = px - sx * radius * Math.cos(angle), y = py - sy * radius * Math.sin(angle)
+            return (x - cx) * sx < 0 && (y - cy) * sy < 0 && Math.hypot(x - cx, y - cy) > inner + 0.75
+          })
+          if (outside) found.push(`${where} has its ${a} ${c} corner cut by the rounded corner of ${named(el)}`)
+        }
+      }
+      const root = document.documentElement
+      if (!scrolls) {
+        cut('left', -edge.left, root)
+        cut('top', -edge.top, root)
+        cut('right', edge.right - root.clientWidth, root)
+        cut('bottom', edge.bottom - root.clientHeight, root)
+      }
+      // A neighbour drawn over the edge: what is on top of the middle of the ring, or of the border, four points a side.
+      const mid = out > 0 ? -out / 2 : 0.75
+      for (const t of [0.2, 0.4, 0.6, 0.8]) {
+        const x = box.left + radius + (box.width - 2 * radius) * t, y = box.top + radius + (box.height - 2 * radius) * t
+        const points: [(typeof sides)[number], number, number][] = [['top', x, box.top + mid], ['bottom', x, box.bottom - mid], ['left', box.left + mid, y], ['right', box.right - mid, y]]
+        for (const [side, px, py] of points) {
+          if (!painted[side] || px < 0 || py < 0 || px >= innerWidth || py >= innerHeight) continue
+          const top = document.elementFromPoint(px, py)
+          if (!top || top === painter || top.contains(painter) || painter.contains(top)) continue
+          const style = getComputedStyle(top)
+          if (!visible(style.backgroundColor) && sides.every((s) => !(parseFloat(style.getPropertyValue(`border-${s}-width`)) > 0))) continue
+          found.push(`${where} has its ${side} edge covered at ${Math.round(px)},${Math.round(py)} by ${named(top)}`)
+        }
+      }
+      if (focused) field.blur()
+      return found
+    }), { selector, focused })))
+  }
+  return [...new Set(problems)]
 }

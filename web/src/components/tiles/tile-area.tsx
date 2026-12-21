@@ -5,7 +5,6 @@ import { changeTiles, focusHeading, narrowBelow, takeDetachedFrom, TileAreaConte
 import { TileDragLayer } from '@/components/tiles/drag'
 import { fits, tileRects, type Rect } from '@/components/tiles/geometry'
 import { Tile } from '@/components/tiles/tile'
-import { Moved } from '@/components/ui/empty-state'
 import { Splitter } from '@/components/ui/splitter'
 import { useIsMobile } from '@/lib/breakpoints'
 import { prefersReducedMotion, useElementSize } from '@/lib/hooks'
@@ -114,8 +113,6 @@ interface FrameProps {
   tab: TileTab
   view: RunView
   slot: HTMLElement | null
-  /** The view was on screen before its tile grew in, and mounts there only because it moved. */
-  moved: boolean
   tile: FrameTile
 }
 
@@ -128,10 +125,10 @@ interface SessionProps {
 }
 
 const sameFrame = (before: FrameProps, now: FrameProps) =>
-  before.tab === now.tab && before.view === now.view && before.slot === now.slot && before.moved === now.moved && JSON.stringify(before.tile) === JSON.stringify(now.tile)
+  before.tab === now.tab && before.view === now.view && before.slot === now.slot && JSON.stringify(before.tile) === JSON.stringify(now.tile)
 
 /** One session view inside its tile. The focused tile's frame reads the route, and its tab's repo where the route names none; the others only their tab. */
-const TileFrame = memo(function TileFrame({ Frame, phone, run, route, tab, view, slot, moved, tile }: Omit<SessionProps, 'frames'> & FrameProps & { slot: HTMLElement }) {
+const TileFrame = memo(function TileFrame({ Frame, phone, run, route, tab, view, slot, tile }: Omit<SessionProps, 'frames'> & FrameProps & { slot: HTMLElement }) {
   const params = useMemo(
     () => ({ ...(tab.repo && { repo: tab.repo }), ...(tile.focused && route), runId: run.id, view }),
     [tile.focused, route, run.id, view, tab.repo],
@@ -140,7 +137,7 @@ const TileFrame = memo(function TileFrame({ Frame, phone, run, route, tab, view,
   useEffect(() => {
     if (tile.focused && document.activeElement?.id === 'main') focusView()
   }, [])
-  return createPortal(<Moved value={moved}><Frame run={run} params={params} tile={phone ? undefined : tile} /></Moved>, slot, tab.id)
+  return createPortal(<Frame run={run} params={params} tile={phone ? undefined : tile} />, slot, tab.id)
 }, (before, now) => before.Frame === now.Frame && before.phone === now.phone && before.run === now.run && (!now.tile.focused || before.route === now.route) && sameFrame(before, now))
 
 /**
@@ -535,7 +532,6 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
                   tab,
                   view,
                   slot: opens && !opening.onScreen.includes(tab.id) ? null : slots[tile.id] ?? null,
-                  moved: opens,
                   tile: {
                     tabId: tab.id,
                     panels: phone ? [] : runViews.filter((item) => tab.panels?.includes(item)),

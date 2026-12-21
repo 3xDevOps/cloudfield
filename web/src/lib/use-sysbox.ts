@@ -21,17 +21,15 @@ export function useSysbox(client: Api = api) {
   const caps = useCapability()
   const admin = useIsSuperAdmin()
   const enabled = admin && caps.hasMethod('server.sysbox.status')
-  const [status, setStatus] = useState<SysboxStatus | null>(null)
+  const status = useStore((s) => s.sysboxStatus)
   const [error, setError] = useState<string | null>(null)
   const [attempted, setAttempted] = useState(false)
   const [justInstalled, setJustInstalled] = useState(false)
   const [attempt, setAttempt] = useState(0)
 
   const apply = useCallback((next: SysboxStatus) => {
-    const { sysboxState, setSysboxState } = useStore.getState()
-    if (sysboxState === 'installing' && next.state === 'on') setJustInstalled(true)
-    setSysboxState(next.state)
-    setStatus(next)
+    if (useStore.getState().sysboxState === 'installing' && next.state === 'on') setJustInstalled(true)
+    useStore.setState({ sysboxState: next.state, sysboxStatus: next })
     setError(null)
   }, [])
 

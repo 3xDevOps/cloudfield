@@ -42,6 +42,18 @@ it('stacks the map on a narrow screen with the sources first and no lines, and c
   expect(document.querySelector('path[stroke-width="1"]')).toBeNull()
 })
 
+it('opens the map again with the notes it read last time while it reads them again', async () => {
+  seedMemory()
+  useStore.setState({ route: { name: 'memory', params: { tab: 'map' } } })
+  const first = render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async () => ({ items: [agentNote] })) })} />)
+  await screen.findByRole('button', { name: /^Reattach races the lease sweeper/ })
+  first.unmount()
+  const waiting = fakeApi({ memorySearch: vi.fn(async (params: MemorySearchParams) => (params.all ? new Promise<never>(() => {}) : { items: [agentNote] })) })
+  render(<MemoryRoute params={{}} client={waiting} />)
+  expect(await screen.findByRole('button', { name: /^Reattach races the lease sweeper/ })).toBeDefined()
+  expect(screen.queryByRole('status', { name: 'Reading workspace notes' })).toBeNull()
+})
+
 it('connects visible replacements, PRs and exact paths, never just a matching filename or PR number', () => {
   const shared = memoryItem({ id: 'shared', files: ['internal/scheduler/lease.go'] })
   const pr = memoryItem({ id: 'pull', pr_url: agentNote.pr_url })

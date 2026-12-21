@@ -1,12 +1,14 @@
 import { fireEvent, screen, within } from '@testing-library/react'
 import type { MemoryItem, MemorySearchParams } from '@/lib/types'
 import { useStore } from '@/store'
+import { useKeptAnswers } from '@/store/kept'
 import { alice, bob, memoryItem, run, serverInfo, workspace } from '@/test/fixtures'
 import { atWindowWidth } from '@/test/viewport'
 
 /** A member in a workspace, in a desktop window with room for the side panel beside the notes. */
 export function seedMemory(member = alice) {
   atWindowWidth(1440)
+  useKeptAnswers.setState({}, true)
   useStore.setState({
     route: { name: 'memory', params: { tab: 'list' } },
     workspaces: { [workspace.id]: workspace },

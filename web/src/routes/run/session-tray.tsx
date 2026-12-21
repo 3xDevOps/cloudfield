@@ -1,10 +1,12 @@
-import { GitBranch } from '@/components/icons'
+import { GitBranch, GitCommitHorizontal } from '@/components/icons'
+import { Button } from '@/components/ui/button'
 import { CopyButton } from '@/components/ui/copy-button'
-import { workingBranch } from '@/lib/types'
+import { cn } from '@/lib/utils'
 import { AgentsBar } from '@/routes/run/agents-bar'
 import { ChangesBar, ReviewButton } from '@/routes/run/changes-bar'
 import type { RunNavigation } from '@/routes/run/header'
 import { PlanBar } from '@/routes/run/plan-bar'
+import { trayItem } from '@/routes/run/session-bars'
 import { SessionMeters } from '@/routes/run/session-meters'
 import type { RunRecord } from '@/store/runs'
 
@@ -19,16 +21,28 @@ export function SessionShelf({ run, go, changes }: { run: RunRecord; go: RunNavi
   )
 }
 
-/** Under the composer's box: the branch, the sandbox's meters in the room the branch leaves, and Review. */
-export function SessionTray({ run, go, changes, active, openDetails }: { run: RunRecord; go: RunNavigation['go']; changes: boolean; active: boolean; openDetails: () => void }) {
-  const branch = workingBranch(run)
+/** Under the composer's box: the branch, which `onBranch` shows in Details, the sandbox's meters in the room the branch leaves, and Review. */
+export function SessionTray({ run, go, changes, active, openDetails, repo, onBranch }: { run: RunRecord; go: RunNavigation['go']; changes: boolean; active: boolean; openDetails: () => void; repo: { checkout: string; base: string }; onBranch: () => void }) {
+  const branch = repo.checkout
+  const detached = branch === 'HEAD'
+  const name = detached ? 'Detached HEAD' : branch
   return (
     <div data-slot="composer-tray" className="flex min-h-9 items-center px-1.5 pb-0.5">
       {branch && (
-        <div className="flex h-9 max-w-[50%] min-w-24 items-center gap-1.5 pl-1 text-ui-sm" title={branch}>
-          <GitBranch aria-hidden className="size-3.5 shrink-0 text-icon-faint" />
-          <code className="min-w-0 truncate font-code text-text">{branch}</code>
-          <CopyButton text={branch} label="Copy branch name" className="shrink-0" />
+        <div className="flex h-9 max-w-[50%] min-w-24 items-center">
+          <Button
+            variant="ghost"
+            size="card"
+            aria-label={`Branch details: ${name}`}
+            hint={`${name}${repo.base ? `, based on ${repo.base}` : ''}. Show branch details`}
+            className={cn(trayItem, 'shrink')}
+            onClick={onBranch}
+          >
+            {detached ? <GitCommitHorizontal aria-hidden /> : <GitBranch aria-hidden />}
+            {/* Shortened, the branch keeps its end, which tells branches apart. */}
+            <code className="min-w-0 truncate font-code text-text [direction:rtl]"><span dir="ltr">{name}</span></code>
+          </Button>
+          {!detached && <CopyButton text={branch} label="Copy branch name" className="shrink-0" />}
         </div>
       )}
       <SessionMeters run={run} active={active} onOpen={openDetails} />

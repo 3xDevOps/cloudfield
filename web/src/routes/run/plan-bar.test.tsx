@@ -111,12 +111,12 @@ describe('PlanBar', () => {
 
   it('shows in an Enhanced session\'s shelf, never in the strip under the box', () => {
     seed(plan)
-    const record = toRecord(run({ id: 'run_1', mode: 'acp', acp: true, branch: 'cloudfield/add-rate-limiting' }))
-    const { container } = render(<><SessionShelf run={record} go={() => {}} changes /><SessionTray run={record} go={() => {}} changes active openDetails={() => {}} /></>)
+    const record = toRecord(run({ id: 'run_1', mode: 'acp', acp: true }))
+    const { container } = render(<><SessionShelf run={record} go={() => {}} changes /><SessionTray run={record} go={() => {}} changes active openDetails={() => {}} repo={{ checkout: 'cloudfield/add-rate-limiting', base: '' }} onBranch={() => {}} /></>)
     const strip = container.querySelector<HTMLElement>('[data-slot=composer-tray]')!
     expect(bar()).not.toBeNull()
     expect(strip.contains(bar())).toBe(false)
-    expect(within(strip).getByText('cloudfield/add-rate-limiting')).toBeDefined()
+    expect(within(strip).getByRole('button', { name: 'Branch details: cloudfield/add-rate-limiting' })).toBeDefined()
   })
 
   it('follows the main agent, not a subagent, and leaves once the list is emptied', () => {

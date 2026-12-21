@@ -128,6 +128,8 @@ export function BoardLanes({ agentNames, merges, notices }: { agentNames: Record
     for (const id of paged) readFinishedSince(useStore, id, windowStart).catch((err: unknown) => toast.error(errorSentence(err), { id: 'lanes-older' }))
   }, [paged, snapshot, windowStart])
   const history = useLaneHistory(workspaces, windowStart, historyBudgetFor(span))
+  // A loading word waits as a skeleton does, so a quick read shows none.
+  const readingHistory = useDelayed(history.loading)
   // Load more was pressed and its read has not ended.
   const [more, setMore] = useState(false)
   useEffect(() => { if (!history.loading) setMore(false) }, [history.loading])
@@ -383,7 +385,7 @@ export function BoardLanes({ agentNames, merges, notices }: { agentNames: Record
             </>
           )}
           {!following && <Button variant="secondary" size="sm" onClick={() => setEnd(null)}>Now</Button>}
-          {history.loading && !loadingMore && <span role="status" className="text-ui-sm text-muted">Loading history…</span>}
+          {readingHistory && !loadingMore && <span role="status" className="text-ui-sm text-muted">Loading history…</span>}
           {(loadingMore || (!history.loading && history.capped)) && (
             // One item, so the label and its button wrap together; on a phone it takes a row of its own.
             <span className={cn('flex items-center gap-2', compact && 'basis-full')}>

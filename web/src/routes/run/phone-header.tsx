@@ -16,8 +16,6 @@ import { useRunAccountLine, useRunPayer } from '@/lib/run-account'
 import { headerStateName, markOf, runLabel, toneOf } from '@/lib/status'
 import { historyDepth, redirectRoute, sessionEntry } from '@/lib/url-state'
 import { modeLabel } from '@/routes/run/agent-name'
-import { autoAllowLabel } from '@/routes/run/auto-allow'
-import { useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { RunLinearIssue } from '@/routes/run/linear-issue'
 import type { RunNavigation } from '@/routes/run/header'
 import { runViewIcon } from '@/routes/run/view-icons'
@@ -48,7 +46,7 @@ function leave() {
   else redirectRoute(useStore, { name: 'sessions', params: {} })
 }
 
-export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, primary, beside, detailsOpen, onDetails, onWorkflow, sideQuestions, extra, branch, pullRequest }: {
+export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, primary, beside, detailsOpen, onDetails, onWorkflow, sideQuestions, extra, badges, pullRequest }: {
   run: RunRecord
   view: RunView
   views: RunView[]
@@ -63,7 +61,8 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
   onWorkflow: (opener: HTMLElement | null) => void
   sideQuestions?: ExtraItem
   extra: ExtraItem[]
-  branch?: React.ReactNode
+  /** The access badges, at the end of the tab row. */
+  badges?: React.ReactNode
   /** Kept to the Changes tab, where it cannot crowd the tabs. */
   pullRequest: React.ReactNode
 }) {
@@ -71,7 +70,6 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
   const parks = useParks(run)
   const assistant = useAssistantAvailable()
   // Chat shows an open request's own card, whose answer is the screen's one filled button.
-  const autoAllow = useAutoAllowSupported()
   const asking = useStore((s) => (s.acpSessions[run.id]?.pending.length ?? 0) > 0)
   const totals = useStore(useShallow((s) => {
     const snapshot = s.diffs[run.id]?.snapshots[0] ?? s.diffs[run.id]?.persisted
@@ -80,7 +78,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
   const notCurrent = useStore((s) => (s.diffs[run.id]?.snapshots[0] ?? s.diffs[run.id]?.persisted)?.notCurrent)
   const order = defaultView(run) === 'terminal' ? standardTabs : tabViews
   const tabs = order.filter((item) => views.includes(item) || item === view)
-  // Tabs past the second can sit beyond the strip's edge beside a long branch, so the menu offers them too.
+  // Tabs past the second can sit beyond the strip's edge beside the access badges, so the menu offers them too.
   const elsewhere: ExtraItem[] = tabs.slice(2).map((item) => ({ id: `view-${item}`, label: runViewLabel[item], Icon: runViewIcon[item], onSelect: () => nav.go(item) }))
   const strip = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -132,7 +130,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
             <StatusMark tone={toneOf(shown)} mark={markOf(shown)} />
             <span className={keyboard ? 'whitespace-nowrap max-[399px]:sr-only' : 'min-w-0 truncate'}>
               <span role="status">{state}</span>
-              {!keyboard && <span>{autoAllow && run.auto_allow && ` / ${autoAllowLabel(run.auto_allow)}`} / {agentName} / {modeLabel[run.mode] ?? run.mode}</span>}
+              {!keyboard && <span> / {agentName} / {modeLabel[run.mode] ?? run.mode}</span>}
             </span>
             {!keyboard && <RunLinearIssue run={run} compact className="coarse:h-auto coarse:px-0" />}
           </p>
@@ -146,7 +144,7 @@ export function PhoneRunHeader({ run, view, views, nav, agentName, keyboard, pri
       <div ref={strip} className={keyboard ? 'sr-only' : 'flex h-11 shrink-0 items-stretch border-b border-seam'}>
         {/* Over the row's bottom line, as the tabs' underline is; the scroll padding stops a chosen tab clear of the 22px fade. */}
         {keyboard ? viewTabs : <FadeStrip className="-mb-px scroll-px-6">{viewTabs}</FadeStrip>}
-        {!keyboard && branch}
+        {!keyboard && <div className="flex min-w-0 shrink-0 items-center gap-1 pr-3 pl-1 empty:hidden">{badges}</div>}
       </div>
       {!keyboard && view === 'changes' && pullRequest && (
         <div className="flex h-11 shrink-0 items-center overflow-x-auto border-b border-seam px-2 [&>[role=group]]:ml-0 [&>[role=group]]:pl-0">{pullRequest}</div>

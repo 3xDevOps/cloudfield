@@ -35,9 +35,11 @@ tray the shell draws nothing of its own.
    moves when a list opens. A changes note (the diff is not current, or could not be read) is a failed callout above
    the composer, with Review or Retry, never a line in the shelf. The shelf shows over Chat's box only, also over the
    gate.
-5. Tray: a 36px strip in the shell under the box: the session's working branch in code font with Copy (never under
-   96px, at most half the strip), the sandbox's meters in the room that leaves, and Review at the trailing end while
-   the session has changed files. The tray shows under Chat only, also under the gate.
+5. Tray: a 36px strip in the shell under the box: the session's branch, its live checkout, in code font as an item that
+   opens Details on **Branch and pull requests**, with Copy (never under 96px, at most half the strip; shortened, it
+   keeps its end; a detached checkout reads Detached HEAD, without Copy), the sandbox's meters in the room that leaves,
+   and Review at the trailing end while the session has changed files. The tray shows under Chat only, also under the
+   gate. Where Chat is not on screen, the branch is in Details, which every width reaches.
 
 - Meters: in the tray's free width, between the branch and Review, the session's sandbox against its limits: Memory,
   CPU and Disk, each its word in `text-ui-sm` `text-muted` and a 32 by 4px bar on a `--seam` track, 12px apart. Words, not

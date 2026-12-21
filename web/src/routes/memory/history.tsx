@@ -3,10 +3,13 @@ import { Callout } from '@/components/ui/callout'
 import { FailureCallout } from '@/components/ui/failure-callout'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { Api } from '@/lib/api'
+import { useDelayed } from '@/lib/hooks'
 import { message } from '@/lib/format'
 import type { MemoryItem } from '@/lib/types'
 import { listLimit, type Listing } from '@/routes/memory/model'
 import { MemoryMap } from '@/routes/memory/map'
+import { useStore } from '@/store'
+import { useKept } from '@/store/kept'
 
 type Snapshot = { items: MemoryItem[]; partial: boolean }
 
@@ -18,17 +21,16 @@ export const partialHistory = `This server only returned the newest ${listLimit}
  * frequent memory.change events cannot starve the view.
  */
 export function useHistory(client: Api, workspaceID: string, revision: Listing | null, hidden: ReadonlySet<string>) {
-  const [snapshot, setSnapshot] = useState<Snapshot>()
+  const reach = useStore((s) => s.reachChanges)
+  // Kept per workspace, so the Map opened again draws at once; notes read before a session or access went are not.
+  const [snapshot, setSnapshot] = useKept<Snapshot | undefined>(`memory:history:${reach}:${workspaceID}`, undefined)
   const [error, setError] = useState('')
   const [retries, setRetries] = useState(0)
   const refresh = useRef<() => void>(undefined)
   const checking = !revision
 
   useEffect(() => {
-    if (checking) {
-      setSnapshot(undefined)
-      return
-    }
+    if (checking) return
     let stopped = false
     let reading = false
     let queued = false
@@ -64,7 +66,7 @@ export function useHistory(client: Api, workspaceID: string, revision: Listing |
     }
     refresh.current = () => void read()
     return () => { stopped = true }
-  }, [client, workspaceID, checking])
+  }, [client, workspaceID, checking, setSnapshot])
 
   useEffect(() => {
     if (revision) refresh.current?.()
@@ -86,10 +88,11 @@ export function MemoryHistory({ client, workspaceID, revision, hidden, selected,
   onItems: (items: MemoryItem[]) => void
 }) {
   const { items, partial, error, retry } = useHistory(client, workspaceID, revision, hidden)
+  const waiting = useDelayed(!items)
   useEffect(() => onItems(items ?? []), [items, onItems])
   if (error) return <FailureCallout error={error} onRetry={retry} />
   if (!items) {
-    return (
+    return waiting && (
       <div role="status" aria-label="Reading workspace notes" className="grid grid-cols-3 gap-6 pt-4">
         {[0, 1, 2].map((n) => <Skeleton key={n} className="h-64 rounded-card" />)}
       </div>

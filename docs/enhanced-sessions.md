@@ -896,8 +896,9 @@ It is recorded:
 
 To see it and turn it off:
 
-- The header shows **Auto-allow** for the default and **Always allow on**
-  for an explicit choice. **Details → Permission prompts** says whether
+- The right end of the line with the **Chat** and **Trace** tabs shows
+  **Auto-allow** for the default and **Always allow on** for an explicit
+  choice; on a phone, the end of the tab row. **Details → Permission prompts** says whether
   it is set on this session, inherited from its parent session, taken
   from a member’s setting or on by default. For explicit choices it names who turned it on and when.
 - **Turn off in this session** there, or
