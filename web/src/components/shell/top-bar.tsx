@@ -101,7 +101,7 @@ function PageTabs() {
   return (
     <FadeStrip className="h-full">
       <nav ref={nav} aria-label="Main navigation" className="relative flex h-full w-max items-center">
-        <SlidingIndicator activeKey={active} className="rounded-control bg-selection" />
+        <SlidingIndicator activeKey={active} className="rounded-control bg-chosen shadow-chosen" />
         <ul className="flex items-center gap-0.5">
           {list.map(({ name, label, Icon }) => {
             const selected = name === active
@@ -123,7 +123,12 @@ function PageTabs() {
                 >
                   <Icon className={selected ? 'text-text' : undefined} />
                   {label}
-                  {count > 0 && <CountBadge tone={name === 'review' ? 'done' : 'needs-you'} aria-hidden className="-mr-1">{count}</CountBadge>}
+                  {count > 0 && (
+                    // A tone's tint is measured over chrome; on the chosen fill it needs that base under it.
+                    <span className={cn('-mr-1 flex rounded-full', selected && 'bg-chrome')}>
+                      <CountBadge tone={name === 'review' ? 'done' : 'needs-you'} aria-hidden>{count}</CountBadge>
+                    </span>
+                  )}
                 </Button>
               </li>
             )

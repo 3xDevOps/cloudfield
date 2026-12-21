@@ -780,7 +780,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       {!narrow && <Button variant="ghost" size="icon" label="Screenshot" aria-disabled={!page || undefined} onClick={() => { if (page) screenshot() }}><Camera /></Button>}
       {!compact && (
         <Button variant="ghost" size="sm" aria-label="Console and network" hint={unseenLogs ? `Console and network: ${unseenLogs} new` : 'Console and network'}
-          aria-pressed={logsOpen} aria-disabled={!page || undefined} className="min-w-7 gap-1 px-1.5 aria-pressed:bg-selection aria-pressed:text-text" onClick={() => { if (page) setLogsOpen(!logsOpen) }}>
+          aria-pressed={logsOpen} aria-disabled={!page || undefined} className="min-w-7 gap-1 px-1.5" onClick={() => { if (page) setLogsOpen(!logsOpen) }}>
           <Bug className="size-3.75 text-current" />
           {unseenLogs > 0 && <span className="text-ui-sm font-semibold text-state-failed tabular-nums">{unseenLogs}</span>}
         </Button>
@@ -789,9 +789,9 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
         <div role="group" aria-label="Shared preview" className={cn(segmented.track, 'shrink-0 flex-nowrap')}>
           <SlidingIndicator activeKey={local ? 'desktop' : 'server'} className={segmented.thumb} />
           <Button data-indicator-key="desktop" size="sm" variant="ghost" aria-pressed={!!local} hint="Share a fresh preview of this site with the agent on this computer"
-            className={cn(segmented.item, 'hover:not-aria-disabled:bg-transparent aria-pressed:text-text')} disabled={!local && (!!other || !!pending)} onClick={shareHere}>Desktop</Button>
+            className={cn(segmented.item, 'hover:not-aria-disabled:bg-transparent aria-pressed:bg-transparent aria-pressed:hover:not-aria-disabled:bg-transparent aria-pressed:shadow-none')} disabled={!local && (!!other || !!pending)} onClick={shareHere}>Desktop</Button>
           <Button data-indicator-key="server" size="sm" variant="ghost" aria-pressed={!local} hint="Close the desktop preview and return to the server browser"
-            className={cn(segmented.item, 'hover:not-aria-disabled:bg-transparent aria-pressed:text-text')} disabled={!!pending} onClick={() => { if (local) stopHosting() }}>Server browser</Button>
+            className={cn(segmented.item, 'hover:not-aria-disabled:bg-transparent aria-pressed:bg-transparent aria-pressed:hover:not-aria-disabled:bg-transparent aria-pressed:shadow-none')} disabled={!!pending} onClick={() => { if (local) stopHosting() }}>Server browser</Button>
         </div>
       )}
       <Menu>
@@ -848,7 +848,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
             const fresh = unseen.includes(item.page_id)
             const current = item.page_id === selected
             return (
-              <div key={item.page_id} className={cn('flex min-w-0 shrink-0 items-center rounded-control transition-colors motion-reduce:transition-none', current ? 'bg-selection pr-0.5' : 'hover:bg-hover')}>
+              <div key={item.page_id} className={cn('flex min-w-0 shrink-0 items-center rounded-control transition-colors motion-reduce:transition-none', current ? 'bg-chosen pr-0.5 shadow-chosen' : 'hover:bg-hover')}>
                 <Button
                   role="tab"
                   variant="ghost"
@@ -856,7 +856,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
                   aria-selected={current}
                   aria-label={fresh ? `${pageLabel(item)} (new)` : undefined}
                   tabIndex={index === focusedTab ? 0 : -1}
-                  className={cn(headChip, 'max-w-48 hover:bg-transparent aria-selected:bg-transparent', current && 'pr-1')}
+                  className={cn(headChip, 'max-w-48 hover:bg-transparent aria-selected:bg-transparent aria-selected:shadow-none', current && 'pr-1')}
                   onFocus={() => setFocusedTab(index)}
                   onKeyDown={(event) => onTabListKeyDown(event, pages.length, focusedTab, setFocusedTab)}
                   onClick={() => { if (!current) selectPage(item) }}

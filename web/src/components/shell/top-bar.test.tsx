@@ -78,7 +78,7 @@ describe('top bar', () => {
     expect(home.className).toContain('hover:not-aria-disabled:bg-transparent')
     expect(agents.className).toContain('hover:not-aria-disabled:bg-hover-chrome')
     expect(agents.className).not.toMatch(/:bg-hover(?!-chrome)/)
-    expect(topBar().getByRole('navigation').parentElement!.querySelector('[data-slot=sliding-indicator]')!.className).toContain('bg-selection')
+    expect(topBar().getByRole('navigation').parentElement!.querySelector('[data-slot=sliding-indicator]')!.className).toContain('bg-chosen')
   })
 })
 

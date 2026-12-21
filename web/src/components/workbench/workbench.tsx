@@ -481,7 +481,7 @@ function PanelHead({ bench, panel, folded, slot }: { bench: Bench; panel: BenchP
         </Button>
       ) : big ? (
         <>
-          <Button variant="ghost" size="header" data-bench="chat" aria-pressed={bench.peek} className="aria-pressed:bg-hover aria-pressed:text-text" onClick={() => bench.setPeek(!bench.peek)}>
+          <Button variant="ghost" size="header" data-bench="chat" aria-pressed={bench.peek} onClick={() => bench.setPeek(!bench.peek)}>
             <MessageSquare aria-hidden />
             Chat
           </Button>

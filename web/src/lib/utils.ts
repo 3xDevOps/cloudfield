@@ -9,7 +9,7 @@ const twMerge = extendTailwindMerge({
   extend: {
     theme: {
       radius: ['xs', 'bar', 'chip', 'thumb', 'control-sm', 'control', 'panel', 'card', 'composer', 'dialog', 'column'],
-      shadow: ['lit', 'sunk', 'panel', 'card', 'card-hover', 'card-chosen', 'button', 'hairline', 'composer', 'composer-focus', 'scrim-up', 'scrim-up-raised', 'thumb', 'keycap', 'field', 'field-hover', 'field-focus', 'field-invalid', 'overlay', 'overlay-failed', 'overlay-warning', 'dialog'],
+      shadow: ['lit', 'sunk', 'panel', 'card', 'card-hover', 'card-chosen', 'chosen', 'button', 'hairline', 'composer', 'composer-focus', 'scrim-up', 'scrim-up-raised', 'thumb', 'keycap', 'field', 'field-hover', 'field-focus', 'field-invalid', 'overlay', 'overlay-failed', 'overlay-warning', 'dialog'],
       ease: ['hover', 'standard', 'enter', 'glide', 'press', 'pop', 'sheet'],
       animate: [
         'overlay-in',

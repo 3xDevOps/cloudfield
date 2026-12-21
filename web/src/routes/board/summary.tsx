@@ -56,7 +56,7 @@ export function SummaryRow({ needsYou, merges = [], failed, failedLeft = 0, work
 }
 
 /** A view option such as Show older or Show archived: quiet words that fill while the option is on. */
-export const quietToggle = 'font-normal text-muted aria-pressed:bg-soft aria-pressed:text-text'
+export const quietToggle = 'font-normal text-muted'
 
 const chips = {
   'needs-you': { one: 'needs you', many: 'need you', list: 'Sessions that need you', tone: 'needs-you' },
