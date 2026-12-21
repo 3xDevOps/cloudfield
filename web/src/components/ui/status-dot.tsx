@@ -140,8 +140,9 @@ export function StatusMark({
       className={cn(
         'inline-block shrink-0',
         // A moving layer is composited. Clipped to the mark's box, it stops counting as overlapping all that paints
-        // after it, which would otherwise each need a compositor layer and slow every repaint of the page.
-        moves && 'relative motion-safe:overflow-clip motion-safe:[overflow-clip-margin:--spacing(0.5)]',
+        // after it, which would otherwise each need a compositor layer and slow every repaint of the page. The clip
+        // margin takes no calc() in Chromium, and an engine without it would cut the strokes, so it stays unclipped.
+        moves && 'relative supports-[overflow-clip-margin:2px]:motion-safe:overflow-clip motion-safe:[overflow-clip-margin:2px]',
         size === 12 ? 'size-3' : 'size-3.5',
         tone === 'neutral' ? 'text-icon-faint' : classes[tone].text,
         className,

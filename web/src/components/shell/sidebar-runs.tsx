@@ -453,23 +453,25 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   const controller = run.controller_member_id
   const watching = people.filter((id) => id !== controller).map((id) => (id === self ? 'you' : name(id)))
   const theirs = run.member_id !== self
-  const age = useClockText(() => timeAgo(since))
-  const words = stateWords({ state, reason, cause, wait })
-  const label = [
-    words.label,
-    workspaceName,
-    title,
-    words.detail,
-    run.warning,
-    counts,
-    unopened && 'Not opened yet',
-    age,
-    run.member_id === self ? 'your session' : `${name(run.member_id)}'s session`,
-    controller
-      ? controller === self ? 'you control' : `${name(controller)} controls`
-      : controller === '' && people.length > 0 && !isTerminal(run.status) && 'nobody controls',
-    watching.length > 0 && `${names.format(watching)} watching`,
-  ].filter(Boolean).join(' · ')
+  // The name carries the age and a wait's "checked" age, so it is read from the clock whole.
+  const label = useClockText((now) => {
+    const words = stateWords({ state, reason, cause, wait }, undefined, now)
+    return [
+      words.label,
+      workspaceName,
+      title,
+      words.detail,
+      run.warning,
+      counts,
+      unopened && 'Not opened yet',
+      timeAgo(since, now),
+      run.member_id === self ? 'your session' : `${name(run.member_id)}'s session`,
+      controller
+        ? controller === self ? 'you control' : `${name(controller)} controls`
+        : controller === '' && people.length > 0 && !isTerminal(run.status) && 'nobody controls',
+      watching.length > 0 && `${names.format(watching)} watching`,
+    ].filter(Boolean).join(' · ')
+  })
   const actions = resumes || waiting || beside
   const mark = <StatusMark tone={toneOf({ state, wait })} mark={markOf({ state, cause })} />
   // The row's quick actions take the meta's place under the pointer or the keyboard, and at rest on a coarse pointer.

@@ -305,6 +305,29 @@ describe('run rows', () => {
     }
   })
 
+  it("ages a wait's last check in a row's name while the row's own age holds", () => {
+    vi.useFakeTimers({ now: new Date('2026-08-14T11:00:00Z') })
+    try {
+      useStore.setState({
+        runs: {
+          run_ci: toRecord(run({
+            id: 'run_ci', task: 'land the fix', started_at: '2026-08-14T08:00:00Z', status: 'needs-attention', state: 'waiting-ci', reason: 'CI on #12', cause: 'report',
+            wait: { kind: 'condition', detail: 'pr:acme/web#12:checks: open', verified_at: '2026-08-14T10:58:00Z' },
+          })),
+        },
+      })
+      render(<AppShell />)
+
+      const row = runList().getByRole('button', { name: /checked 2m ago · 3 hours ago · your session$/ })
+      act(() => {
+        vi.advanceTimersByTime(10 * 60_000)
+      })
+      expect(row.getAttribute('aria-label')).toMatch(/checked 12m ago · 3 hours ago · your session$/)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps a finish nobody has opened at full strength, nested child runs too, and says so in its name', () => {
     const repos = [workspace, otherWorkspace].map((w, i) => ({ workspace_id: w.id, name: w.name, path: w.name, branch: 'main', primary: i === 0 }))
     useStore.setState((s) => ({

@@ -82,7 +82,8 @@ Three marks move wherever they show ([status-identity.md](status-identity.md#liv
   colour. The cost on a page is in [motion.md](motion.md#idle-budget).
 - A moving mark's box clips its layers (`overflow: clip` with a 2px clip margin, so no stroke is cut). Unclipped, a
   moving layer counts as overlapping everything painted after it, and each later item needs a compositor layer of its
-  own.
+  own. The margin is a plain length: Chromium drops a `calc()` there. An engine without `overflow-clip-margin` leaves
+  the mark unclipped.
 - A mark that does not move is one `<svg>` in the flow, with no positioned layers: a long list draws hundreds of
   them.
 - The resting drawing is the one drawn above. Under reduced motion every mark shows it and nothing moves.
