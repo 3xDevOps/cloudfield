@@ -4803,7 +4803,7 @@ session." when the session has no agent terminal; a teammate question offers
 **Reply**, the owner's own question is a plain message), `event`,
 `finished`, and while the session works with no pending input a `live` row (the
 session's `toolActivity`, "Reading src/billing.js", else its state label such as
-"Working" or "Waiting for agents", with that state's mark, which turns only
+"Working" or "Waiting for agents", with that state's mark, which slides only
 while Working) and a
 `terminal-note` row, **Live detail is in the Terminal.** with **Open
 terminal**. An "Agent report" event is dropped while the report's agent
@@ -7670,7 +7670,7 @@ virtualized tree the focused row stays mounted while scrolled away. Each
 parent, `aria-expanded`. One polite status region announces rows that come
 to need you, fail, finish awaiting review or complete: transitions are
 gathered for 1.5 seconds from the first, then up to three are read, Needs
-you and Failed first. Only live marks move (Working turns, Needs you nods), and rows added after the first
+you and Failed first. Only live marks move (Working's tiles slide, Needs you nods), and rows added after the first
 render enter with `animate-entrance` (a fade and a 4px rise over 360ms); with
 reduced motion requested, neither animates.
 
