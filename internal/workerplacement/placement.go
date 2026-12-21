@@ -31,8 +31,10 @@ import (
 )
 
 var (
-	// ErrExpired is a create whose time to start has passed. Its
-	// generation is used: the session's next create is of another.
+	// ErrExpired is a create asked for past its time to start. Its
+	// reservation is closed for good. Whether a worker made its VM is not
+	// known here: the caller reads that from the worker before it creates
+	// the session again, and a Placer never moves to another generation.
 	ErrExpired = errors.New("worker placement: the create's time to start has passed")
 	// ErrReserved is a generation this controller already reserved for
 	// another VM than the one asked for.
@@ -139,7 +141,8 @@ func New(cfg Config) (*Placer, error) {
 
 // Create makes, and does not start, the session VM of want on a worker the
 // selection service gives: req is the create Call the worker's create
-// takes, of want's session and generation.
+// takes, of want's session and generation. Asked for past the create's time
+// to start, it closes the reservation and asks nobody.
 //
 // The create's identity and its time to start are stored before anything
 // is asked, and are the same at every attempt: asked again after a lost
@@ -159,8 +162,8 @@ func (p *Placer) Create(ctx context.Context, want Want, req *hostpb.CallRequest)
 	if err != nil {
 		return nil, err
 	}
-	if p.cfg.Now().After(r.Request.CreateBy.Time) {
-		return nil, ErrExpired
+	if r.Closed || p.cfg.Now().After(r.Request.CreateBy.Time) {
+		return nil, p.close(r)
 	}
 	reply, err := p.cfg.Selector.Select(ctx, r.Request)
 	if err != nil {
@@ -208,6 +211,8 @@ func (p *Placer) FirstBoot(ctx context.Context, session string, generation int64
 		return nil, ErrNoSelection
 	case r.scope() != p.cfg.Scope:
 		return nil, fmt.Errorf("%w: it was made in another controller's name", ErrReserved)
+	case r.Closed:
+		return nil, ErrExpired
 	}
 	a, err := p.authorized(ctx, r)
 	if err != nil {
@@ -277,6 +282,27 @@ func (p *Placer) reserve(want Want, shape placementv1.Shape) (Reservation, error
 	return r, nil
 }
 
+// close stores that r's create was asked for past its time to start, the
+// first time it is, and returns ErrExpired once that is stored.
+func (p *Placer) close(r Reservation) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	stored, ok, err := p.cfg.Reservations.Load(r.key())
+	switch {
+	case err != nil:
+		return err
+	case !ok || stored.Operator != r.Operator || stored.Request != r.Request:
+		return fmt.Errorf("%w: the reservation changed while it was being closed", ErrReserved)
+	case stored.Closed:
+		return ErrExpired
+	}
+	stored.Closed = true
+	if err = p.cfg.Reservations.Save(stored); err != nil {
+		return err
+	}
+	return ErrExpired
+}
+
 // keep stores the selection of r's create, the first time it is made, and
 // refuses one that differs from the selection stored.
 func (p *Placer) keep(r Reservation, s placementv1.Statement, ref string) (Reservation, error) {
@@ -288,6 +314,8 @@ func (p *Placer) keep(r Reservation, s placementv1.Statement, ref string) (Reser
 		return Reservation{}, err
 	case !ok || stored.Operator != r.Operator || stored.Request != r.Request:
 		return Reservation{}, fmt.Errorf("%w: the reservation changed while the selection service was asked", ErrReserved)
+	case stored.Closed:
+		return Reservation{}, ErrExpired
 	case stored.selected() && (stored.Worker != s.Worker || stored.Seq != s.Seq || stored.OrderRef != ref):
 		return Reservation{}, fmt.Errorf("%w: worker %q under order %d was selected, and now %q under order %d", ErrMoved, stored.Worker, stored.Seq, s.Worker, s.Seq)
 	case stored.selected():
