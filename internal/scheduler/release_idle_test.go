@@ -842,7 +842,7 @@ func TestASupervisionStartedBeforeAReleaseLeavesTheSessionOpen(t *testing.T) {
 		t.Fatalf("Release: %v", err)
 	}
 	e.waitReleased(t, run.ID)
-	e.sched.superviseWait(entry, cid, gen)
+	e.sched.superviseWait(e.sched.superCtx, entry, cid, gen)
 
 	if row, err := e.db.GetRun(t.Context(), run.ID); err != nil || row.Status != domain.RunNeedsAttention {
 		t.Fatalf("row %+v, %v; want the session open", row, err)
