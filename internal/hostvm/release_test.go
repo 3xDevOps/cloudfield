@@ -380,9 +380,24 @@ func TestAReleaseCutShortIsFinishedByItsMarkAlone(t *testing.T) {
 		}
 	}
 
+	// The VM is gone and its removal has not ended: the session still has
+	// that generation here, so nothing makes it another VM, and there is
+	// no VM to reach.
+	unended := func(when string) {
+		t.Helper()
+		if made, err := f.teams.Made(onLink(t, teamA), "run-1"); err != nil || made != 1 {
+			t.Fatalf("%s: Made = %d, %v; want 1", when, made, err)
+		}
+		if key, err := f.teams.VMKey(onLink(t, teamA), "run-1", 1); err == nil {
+			t.Fatalf("%s: VMKey = %q for a VM that is gone", when, key)
+		}
+	}
+	unended("after a release cut short")
+
 	// The machine restarts: its lists are gone, its records are not.
 	f.egress.Remove(keyA)
 	f.over(e, d)
+	unended("after a restart")
 	if err := f.teams.Finish(onLink(t, teamB), "run-1", 1, markA); err == nil {
 		t.Fatal("team B finished team A's removal on its own VM")
 	}
@@ -391,6 +406,9 @@ func TestAReleaseCutShortIsFinishedByItsMarkAlone(t *testing.T) {
 	}
 	if f.recorded(teamA) != `{}` || !slices.Equal(d.dropped, []string{"taaaaaaaaaaaa/run-1/1"}) {
 		t.Fatalf("after the finish: recorded %s, dropped %v", f.recorded(teamA), d.dropped)
+	}
+	if made, err := f.teams.Made(onLink(t, teamA), "run-1"); err != nil || made != 0 {
+		t.Fatalf("after the finish: Made = %d, %v; want 0", made, err)
 	}
 	f.again(teamA, 2)
 	f.whole(teamB, 1, 3, "after team A's removal")
