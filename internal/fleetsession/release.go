@@ -34,19 +34,18 @@ var errUnreleased = errors.New("this machine did not release the session's VM, w
 // it yet.
 //
 // Nothing in op says who asks. The team, the controller and the epoch are
-// the link's, the worker is this machine's own ID, and op must name all
-// four as they are. The release waits the turn the session's creates
-// take. The machine then holds its lock of the VM from before it reads it
-// until it is gone, as hostvm.Teams.Release does. With that lock held the
-// checks' record is read again and must be as it was, the state disk is
-// digested, and the inventory is made of this machine's own readings
-// alone. It must be the inventory and
-// the wake op names, and workerrelease.Verify must pass on it: a VM that
-// never booted, one that is not stopped, one with no stored wake, no
-// state disk or no checkout, and one whose receipts do not cover all it
-// has, is refused. The decision is kept, with the machine's own name of
-// that one VM, before anything is removed, and the machine marks the VM
-// with the operation's digest before it removes any of it.
+// the link's, and op must name all three as they are. The release waits
+// the turn the session's creates take. The machine then holds its lock of
+// the VM from before it reads it until it is gone, as hostvm.Teams.Release
+// does. With that lock held the checks' record is read again, the state
+// disk is digested, and the inventory is made of this machine's own
+// readings alone, under its own ID. It must be the inventory and the wake
+// op names, and workerrelease.Verify must pass on it: a VM that never
+// booted, one that is not stopped, one with no stored wake, no state disk
+// or no checkout, and one whose receipts do not cover all it has, is
+// refused. The decision is kept, with the machine's own name of that one
+// VM, before anything is removed, and the machine marks the VM with the
+// operation's digest before it removes any of it.
 //
 // The removal is kept once the machine holds no VM of the session. Only
 // then do the checks retire the generation, which they go on counting
@@ -85,8 +84,6 @@ func (r *Residents) Release(ctx context.Context, op workerrelease.Operation) (wo
 		return none, fmt.Errorf("%w: the operation is not of this link's team and controller", workerrelease.ErrRefused)
 	case op.Epoch != l.Epoch:
 		return none, fmt.Errorf("%w: the operation is of epoch %d, and this link of %d", workerrelease.ErrRefused, op.Epoch, l.Epoch)
-	case req.Worker != r.sessions.worker.Name():
-		return none, fmt.Errorf("%w: the operation is for another worker", workerrelease.ErrRefused)
 	}
 	want, mark := workerrelease.Confirmation{ID: op.ID, OperationDigest: digest}, hex.EncodeToString(digest[:])
 
@@ -119,7 +116,7 @@ func (r *Residents) Release(ctx context.Context, op workerrelease.Operation) (wo
 	}
 	var refusal error
 	err = r.teams.Release(ctx, run, req.Generation, func(h hostvm.Held) (string, error) {
-		refusal = r.decide(ctx, l, kept, record, op, h)
+		refusal = r.decide(ctx, l, kept, op, h)
 		return mark, refusal
 	})
 	if refusal != nil {
@@ -160,12 +157,13 @@ func (r *Residents) Release(ctx context.Context, op workerrelease.Operation) (wo
 }
 
 // decide is nil once the decision to carry out op on the VM the machine
-// holds as h is kept, with the machine's lock of that VM held. record is
-// the checks' record read before the lock was taken.
-func (r *Residents) decide(ctx context.Context, l *workercheck.Link, kept *workerrelease.Removals, record workercheck.VMRecord, op workerrelease.Operation, h hostvm.Held) error {
-	now, err := r.sessions.worker.VM(l, record.Session)
-	if err != nil || now != record {
-		return fmt.Errorf("%w: the session's record changed on its controller's link", workerrelease.ErrRefused)
+// holds as h is kept, with the machine's lock of that VM held. The
+// checks' record is read here, with that lock held.
+func (r *Residents) decide(ctx context.Context, l *workercheck.Link, kept *workerrelease.Removals, op workerrelease.Operation, h hostvm.Held) error {
+	run := string(op.Request.Run)
+	record, err := r.sessions.worker.VM(l, run)
+	if err != nil {
+		return fmt.Errorf("%w: the session has no record on its controller's link", workerrelease.ErrRefused)
 	}
 	inventory := workerrelease.Inventory{Worker: r.sessions.worker.Name(), Booted: h.Booted, Stopped: h.Stopped, Wake: h.Wake}
 	for _, c := range h.Checkouts {
@@ -174,7 +172,7 @@ func (r *Residents) decide(ctx context.Context, l *workercheck.Link, kept *worke
 	if h.State != nil {
 		sum := sha256.New()
 		if _, err = io.Copy(sum, h.State); err != nil {
-			slog.Warn("fleet sessions: a state disk cannot be read", "team", l.Team, "session", record.Session, "error", err)
+			slog.Warn("fleet sessions: a state disk cannot be read", "team", l.Team, "session", run, "error", err)
 			return errUnreleased
 		}
 		inventory.Disk = artifact.Digest(sum.Sum(nil))
@@ -188,7 +186,7 @@ func (r *Residents) decide(ctx context.Context, l *workercheck.Link, kept *worke
 	case bound != op.InventoryDigest || h.Wake != op.Wake:
 		return fmt.Errorf("%w: the operation names another inventory or wake than this machine holds", workerrelease.ErrRefused)
 	}
-	if err = workerrelease.Verify(now, op.Request, inventory); err != nil {
+	if err = workerrelease.Verify(record, op.Request, inventory); err != nil {
 		return err
 	}
 	if err = ctx.Err(); err != nil {
@@ -197,7 +195,7 @@ func (r *Residents) decide(ctx context.Context, l *workercheck.Link, kept *worke
 	// A decision kept for this operation is of one VM: another under the
 	// same names is not taken in its place.
 	if err = kept.Decide(op, h.Instance); err != nil {
-		slog.Warn("fleet sessions: a release's decision cannot be kept", "team", l.Team, "session", record.Session, "error", err)
+		slog.Warn("fleet sessions: a release's decision cannot be kept", "team", l.Team, "session", run, "error", err)
 		return errUnreleased
 	}
 	return nil

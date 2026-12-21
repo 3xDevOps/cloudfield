@@ -459,11 +459,30 @@ func TestAReleaseCutShortIsCarriedOnOnlyByItsOwnOperation(t *testing.T) {
 	if !r.holds(teamA) || !r.records(teamA, 2) {
 		t.Fatal("the VM's remains or its record went under another operation")
 	}
+	// Nor does the operation itself, while the checks' record is not of
+	// the create it names.
+	edit := func(grant string) {
+		r.restart(func(record *workercheck.VMRecord) {
+			if record.Team == teamA && record.Session == releaseRun {
+				record.Grant = grant
+			}
+		})
+		r.bind()
+		r.ctx, r.link = r.on(teamA, firstOfA)
+	}
+	edit("create-2")
+	if got, err := r.service.Release(r.ctx, r.op); err == nil {
+		t.Fatalf("the removal was carried on under another create's record: %+v", got)
+	}
+	if !r.holds(teamA) || !r.records(teamA, 2) {
+		t.Fatal("the VM's remains or its record went under another create's record")
+	}
 	for _, call := range r.machine.called()[asked:] {
 		if strings.HasPrefix(call, "finish ") {
 			t.Fatalf("the machine was asked to %s", call)
 		}
 	}
+	edit("create-1")
 
 	got, err := r.service.Release(r.ctx, r.op)
 	if want := confirmationOf(t, r.op); err != nil || got != want {
@@ -624,6 +643,17 @@ func TestAnAnsweredReleaseIsAnsweredAgainAndRemovesNothing(t *testing.T) {
 	if got, err := r.service.Release(r.ctx, changed); err == nil {
 		t.Fatalf("a changed operation was answered %+v", got)
 	}
+	// The answer is the controller's that asked: no other link reads it,
+	// whether or not its team has a session of that name.
+	for name, host := range map[string]struct {
+		team string
+		key  ed25519.PrivateKey
+	}{"the other team": {teamB, onlyOfB}, "the team's other controller": {teamA, secondOfA}} {
+		other, _ := r.on(host.team, host.key)
+		if got, err := r.service.Release(other, r.op); err == nil {
+			t.Errorf("%s was answered %+v", name, got)
+		}
+	}
 	if calls := r.machine.called(); !slices.Equal(calls, asked) {
 		t.Errorf("the machine was asked %v after its answer, and %v before", calls, asked)
 	}
@@ -654,6 +684,30 @@ func TestAKeptRemovalRetiresTheGenerationItsCutLeftCounted(t *testing.T) {
 	}
 	if calls := r.machine.called(); len(calls) != 0 {
 		t.Errorf("the machine was asked %v", calls)
+	}
+}
+
+func TestAGenerationIsCountedUntilItsRemovalIsKept(t *testing.T) {
+	r := newReleasing(t)
+	// The removal cannot be kept: its folder is no folder once the VM is
+	// gone.
+	releases := filepath.Join(r.dir, "releases")
+	r.machine.removed = func(string) {
+		if err := os.RemoveAll(releases); err != nil {
+			t.Error(err)
+		}
+		if err := os.WriteFile(releases, nil, 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+	if got, err := r.service.Release(r.ctx, r.op); err == nil {
+		t.Fatalf("a release whose removal was not kept answered %+v", got)
+	}
+	if r.holds(teamA) {
+		t.Fatal("the VM was not removed")
+	}
+	if !r.records(teamA, 2) {
+		t.Error("the checks retired a generation whose removal is not kept")
 	}
 }
 
