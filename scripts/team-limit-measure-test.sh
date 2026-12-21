@@ -13,20 +13,81 @@ fail() {
 }
 
 mkdir "$tmp/slice"
-echo "usage_usec 5000000" >"$tmp/slice/cpu.stat"
+echo "usage_usec 0" >"$tmp/slice/cpu.stat"
 printf 'max 3\noom 0\noom_kill 0\n' >"$tmp/slice/memory.events"
 echo "rcu: INFO: rcu_sched self-detected stall on CPU" >"$tmp/guest.log"
-sh "$script" sample --cgroup "$tmp/slice" --seconds 1 --interval 0.1 --out "$tmp/sample" \
-	--stall "cat $tmp/guest.log" -- true false
+# Charge five CPU seconds per log read, outside the timed window.
+export sample_slice="$tmp/slice"
+charge='read -r key used <"$sample_slice/cpu.stat"; echo "usage_usec $((used + 5000000))" >"$sample_slice/cpu.stat"; echo boot'
+sh "$script" sample --cgroup "$sample_slice" --seconds 1 --interval 0.1 --out "$tmp/sample" \
+	--stall "cat $tmp/guest.log" --stall "$charge" -- true false
 for want in 'cputime before 5000000' 'cputime after 5000000' 'mem before max 3' 'mem after oom_kill 0' \
-	'stall 1 before 1' 'stall 1 after 1' 'probe 2 miss'; do
+	'stall 1 before 1' 'stall 1 after 1' 'stall 2 before 0' 'stall 2 after 0' 'probe 2 miss'; do
 	grep -qx "$want" "$tmp/sample" || fail "sample has no line \"$want\": $(cat "$tmp/sample")"
 done
 grep -Eq '^elapsed (0\.9|1\.[0-9])' "$tmp/sample" || fail "sample's elapsed time is not about 1 s"
 grep -Eq '^probe 1 [0-9]+$' "$tmp/sample" || fail "sample timed no probe of the first command"
 
-# run LIMIT USED_USEC P95_US: a 60 s busy sample of one VM beside an idle
-# one whose echo takes 10 ms.
+reject_sample() {
+	if sh "$script" sample --cgroup "$sample_slice" --seconds 0.1 --out "$tmp/bad" "$@" 2>"$tmp/error"; then
+		fail "sample accepted $*"
+	fi
+}
+reject_sample --stall false -- true
+reject_sample --stall true -- true
+reject_sample --stall 'echo boot; exit 1' -- true
+reject_sample --stall 'echo boot; mkdir "$sample_slice/once"' -- true
+reject_sample --stall 'echo boot' -- true true
+mv "$sample_slice/memory.events" "$sample_slice/saved"
+reject_sample -- true
+printf 'max 3\noom 0\noom_kill unknown\n' >"$sample_slice/memory.events"
+reject_sample -- true
+mv "$sample_slice/saved" "$sample_slice/memory.events"
+
+# Hold the worker at its interval until the sampler signals it to stop.
+# Exit on a removed directory too so a broken sampler cannot leak a loop.
+mkdir "$tmp/bin" "$tmp/work"
+cat >"$tmp/bin/sleep" <<'EOF'
+#!/bin/sh
+set -eu
+attempts=500
+pause() {
+	attempts=$((attempts - 1))
+	[ "$attempts" -gt 0 ] || exit 1
+	/bin/sleep 0.01
+}
+if [ "$1" = 60 ]; then
+	while [ ! -s "$TMPDIR/ready" ]; do pause; done
+	if [ "$action" = signal ]; then
+		kill -TERM "$PPID"
+		exit 0
+	fi
+	exit 1
+fi
+echo "$PPID" >"$TMPDIR/ready"
+while [ -d "$TMPDIR"/*/ ]; do
+	if [ -f "$TMPDIR"/*/stop ]; then
+		echo "$PPID" >"$TMPDIR/stopped"
+		exit 0
+	fi
+	pause
+done
+exit 1
+EOF
+chmod +x "$tmp/bin/sleep"
+for action in signal error; do
+	work=$tmp/work/$action
+	mkdir "$work"
+	if TMPDIR="$work" PATH="$tmp/bin:$PATH" action="$action" sh "$script" sample \
+		--cgroup "$sample_slice" --seconds 60 --out "$tmp/interrupted" -- true; then
+		fail "sample succeeded after $action"
+	fi
+	[ -s "$work/stopped" ] || fail "worker never saw stop on $action"
+	if kill -0 "$(cat "$work/stopped")" 2>/dev/null; then fail "worker survived $action"; fi
+	[ ! -d "$work"/*/ ] || fail "sample left its directory on $action"
+done
+
+# A 60 s sample with 20 echoes.
 write() {
 	file=$1 used=$2 slow=$3 extra=$4
 	{
@@ -34,7 +95,7 @@ write() {
 		echo "cputime after $((1000 + used))"
 		echo "elapsed 60.00"
 		echo "stall 1 before 2"
-		echo "stall 1 after 2"
+		echo "stall 1 after ${5:-2}"
 		n=0
 		while [ "$n" -lt 18 ]; do
 			n=$((n + 1))
@@ -42,27 +103,46 @@ write() {
 		done
 		echo "probe 1 $slow"
 		echo "probe 1 $slow"
-		[ -z "$extra" ] || echo "$extra"
+		[ -z "$extra" ] || printf '%s\n' "$extra"
 	} >"$file"
 }
-write "$tmp/idle" 0 10000 ''
 
 verdict() {
 	want=$1
-	shift
-	write "$tmp/busy" "$@"
+	write "$tmp/idle" 0 10000 "${5:-}"
+	write "$tmp/busy" "$2" "$3" "$4" "${6:-2}"
 	if sh "$script" cpu --limit 4 --idle "$tmp/idle" --busy "$tmp/busy" >"$tmp/verdict"; then got=pass; else got=fail; fi
 	[ "$got" = "$want" ] || fail "cpu with $* is $got, want $want: $(cat "$tmp/verdict")"
 }
 verdict pass 240000000 59000 ''
 verdict pass 228000000 59000 ''
 verdict pass 252000000 59000 ''
+verdict fail 252240000 59000 ''
+verdict fail 227760000 59000 ''
+verdict pass 240000000 59960 ''
 verdict fail 226000000 59000 ''
 verdict fail 254000000 59000 ''
 verdict fail 240000000 60000 ''
 verdict fail 240000000 59000 'probe 1 miss'
-verdict fail 240000000 59000 'stall 1 after 3'
+verdict fail 240000000 59000 '' 'probe 1 miss'
+two='probe 2 10000
+stall 2 before 0
+stall 2 after 0'
+verdict pass 240000000 59000 "$two" 'probe 2 10000'
+verdict fail 240000000 59000 "$two" 'probe 2 10000
+probe 3 10000'
+verdict fail 240000000 59000 'probe 2 10000' 'probe 2 10000'
+verdict fail 240000000 59000 '' '' 3
 grep -q 'FAIL  kernel log 1: 1 stall reports' "$tmp/verdict" || fail "cpu does not name the stall report: $(cat "$tmp/verdict")"
+
+write "$tmp/busy" 240000000 59000 ''
+for edit in '/^stall/d' '/^stall 1 before/d' '/^stall 1 after/d' 's/after 2$/after bad/' \
+	'/^cputime before/d' 's/cputime before 1000/cputime before bad/' '/^elapsed/d'; do
+	sed "$edit" "$tmp/busy" >"$tmp/incomplete"
+	if sh "$script" cpu --limit 4 --idle "$tmp/idle" --busy "$tmp/incomplete" >"$tmp/verdict" 2>&1; then
+		fail "cpu accepted $edit"
+	fi
+done
 
 memory() {
 	want=$1 slice=$2 host=$3
@@ -75,5 +155,12 @@ memory pass 1 4
 memory fail 2 4
 memory fail 1 5
 grep -q 'reached its cap 7 times' "$tmp/verdict" || fail "memory does not report the cap count"
+printf 'mem before max 0\nmem after max 7\nmem before oom_kill 0\nmem after oom_kill 0\nhost before oom_kill 0\nhost after oom_kill 0\n' >"$tmp/run"
+for edit in 'd' '/mem before max/d' '/mem after oom_kill/d' '/host before/d' 's/oom_kill 0/oom_kill bad/'; do
+	sed "$edit" "$tmp/run" >"$tmp/incomplete"
+	if sh "$script" memory --run "$tmp/incomplete" >"$tmp/verdict" 2>&1; then
+		fail "memory accepted $edit"
+	fi
+done
 
 echo "team-limit-measure-test: ok"

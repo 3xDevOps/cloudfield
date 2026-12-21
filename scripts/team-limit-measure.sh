@@ -9,8 +9,8 @@
 #       Reads DIR's CPU time and memory events before and after N seconds.
 #       Meanwhile it runs each PROBE, one command a VM that types one line
 #       into the VM and waits for its echo, again and again, and writes how
-#       long each took. Each --stall COMMAND prints a kernel log; lines that
-#       report a stall are counted before and after.
+#       long each took. For the busy sample, supply one --stall COMMAND per
+#       probe. Each prints a kernel log to check for stalls before and after.
 #   cpu     --limit CORES --idle FILE --busy FILE
 #       Passes when the busy sample used CORES within 0.2, every probe's
 #       95th percentile is under 50 ms above its idle one, no probe is
@@ -30,49 +30,67 @@ uptime_s() { cut -d' ' -f1 /proc/uptime; }
 
 now_us() { echo $(($(date +%s%N) / 1000)); }
 
-# counter FILE KEY prints the value of "KEY value" in FILE, or 0.
 counter() {
-	awk -v key="$2" '$1 == key { v = $2 } END { print v + 0 }' "$1" 2>/dev/null || echo 0
-}
-
-stall_lines() {
-	sh -c "$1" 2>/dev/null | grep -Eci 'rcu.*stall|soft lockup|hung_task|blocked for more than' || true
+	awk -v key="$2" '
+		$1 == key {
+			if (NF != 2) exit 1
+			if (key == "elapsed") {
+				if ($2 !~ /^[0-9]+(\.[0-9]+)?$/ || $2 <= 0) exit 1
+			} else if ($2 !~ /^[0-9]+$/) exit 1
+			value = $2
+			count++
+		}
+		END { if (count != 1) exit 1; print value }
+	' "$1" || die "invalid or missing $2 in $1"
 }
 
 snapshot() {
 	when=$1
-	echo "cputime $when $(counter "$cgroup/cpu.stat" usage_usec)"
 	for key in max oom oom_kill; do
-		echo "mem $when $key $(counter "$cgroup/memory.events" "$key")"
+		value=$(counter "$cgroup/memory.events" "$key")
+		echo "mem $when $key $value"
 	done
-	echo "host $when oom_kill $(counter /proc/vmstat oom_kill)"
+	value=$(counter /proc/vmstat oom_kill)
+	echo "host $when oom_kill $value"
 	n=0
 	while [ "$n" -lt "$stalls" ]; do
 		n=$((n + 1))
-		echo "stall $n $when $(stall_lines "$(sed -n "${n}p" "$stall_file")")"
+		command=$(cat "$tmp/stall-$n")
+		sh -c "$command" >"$tmp/log" || die "sample: kernel log $n failed ($when)"
+		[ -s "$tmp/log" ] || die "sample: empty kernel log $n ($when)"
+		lines=$(grep -Eci 'rcu.*stall|soft lockup|hung_task|blocked for more than' "$tmp/log") ||
+			[ "$?" -eq 1 ] || die "sample: cannot read kernel log $n ($when)"
+		echo "stall $n $when $lines"
 	done
 }
 
 probe_loop() {
 	index=$1
 	command=$2
-	while [ ! -e "$tmp/stop" ]; do
+	while [ -d "$tmp" ] && [ ! -e "$tmp/stop" ]; do
 		start=$(now_us)
 		if timeout 5 sh -c "$command" >/dev/null 2>&1; then
 			echo "probe $index $(($(now_us) - start))"
 		else
 			echo "probe $index miss"
 		fi
-		sleep "$interval"
+		[ -e "$tmp/stop" ] || sleep "$interval"
 	done >"$tmp/probe-$index"
 }
 
+cleanup() {
+	trap '' HUP INT TERM
+	: >"$tmp/stop"
+	if [ -n "$timer" ]; then kill "$timer" 2>/dev/null || :; fi
+	wait
+	rm -rf "$tmp"
+}
+
 sample() {
-	cgroup='' seconds='' out='' interval=0.2 stalls=0
+	cgroup='' seconds='' out='' interval=0.2 stalls=0 timer='' workers=''
 	tmp=$(mktemp -d)
-	trap 'rm -rf "$tmp"' EXIT HUP INT TERM
-	stall_file=$tmp/stalls
-	: >"$stall_file"
+	trap cleanup EXIT
+	trap 'exit 1' HUP INT TERM
 	while [ $# -gt 0 ]; do
 		case $1 in
 		--cgroup) cgroup=$2 ;;
@@ -80,8 +98,8 @@ sample() {
 		--out) out=$2 ;;
 		--interval) interval=$2 ;;
 		--stall)
-			echo "$2" >>"$stall_file"
 			stalls=$((stalls + 1))
+			printf '%s' "$2" >"$tmp/stall-$stalls"
 			;;
 		--)
 			shift
@@ -93,21 +111,30 @@ sample() {
 	done
 	[ -r "$cgroup/cpu.stat" ] || die "sample: $cgroup/cpu.stat is not readable"
 	[ -n "$seconds" ] && [ -n "$out" ] || die "sample: --seconds and --out are required"
+	[ "$stalls" -eq 0 ] || [ "$stalls" -eq "$#" ] || die "sample: supply one --stall per probe"
 
 	snapshot before >"$tmp/out"
 	index=0
 	for command in "$@"; do
 		index=$((index + 1))
 		probe_loop "$index" "$command" &
+		workers="$workers $!"
 	done
+	before=$(counter "$cgroup/cpu.stat" usage_usec)
 	begin=$(uptime_s)
-	sleep "$seconds"
+	sleep "$seconds" &
+	timer=$!
+	wait "$timer"
+	timer=''
 	end=$(uptime_s)
-	echo "cputime after $(counter "$cgroup/cpu.stat" usage_usec)" >>"$tmp/out"
-	echo "elapsed $(awk -v a="$begin" -v b="$end" 'BEGIN { printf "%.2f", b - a }')" >>"$tmp/out"
+	after=$(counter "$cgroup/cpu.stat" usage_usec)
 	: >"$tmp/stop"
-	wait
-	snapshot after | grep -v '^cputime ' >>"$tmp/out"
+	for worker in $workers; do wait "$worker"; done
+	echo "cputime before $before" >>"$tmp/out"
+	echo "cputime after $after" >>"$tmp/out"
+	elapsed=$(awk -v a="$begin" -v b="$end" 'BEGIN { printf "%.2f", b - a }')
+	echo "elapsed $elapsed" >>"$tmp/out"
+	snapshot after >>"$tmp/out"
 	n=0
 	while [ "$n" -lt "$index" ]; do
 		n=$((n + 1))
@@ -116,34 +143,43 @@ sample() {
 	cp "$tmp/out" "$out"
 }
 
-# p95 FILE INDEX prints the 95th percentile of probe INDEX in ms, by
-# nearest rank, or nothing when it has no timed probe.
+# Sample numbers start at 1 and have no gaps.
+count_vms() {
+	awk -v kind="$2" '
+		$1 == kind {
+			if ($2 !~ /^[1-9][0-9]*$/) exit 1
+			if (kind == "probe" && (NF != 3 || ($3 != "miss" && $3 !~ /^[0-9]+$/))) exit 1
+			if (!seen[$2]++) count++
+			if ($2 > last) last = $2
+		}
+		END { if (!count || count != last) exit 1; print count }
+	' "$1" || die "cpu: missing or invalid $2 rows in $1"
+}
+
+# Nearest rank in microseconds, or nothing when there is no timed probe.
 p95() {
 	awk -v i="$2" '$1 == "probe" && $2 == i && $3 != "miss" { print $3 }' "$1" | sort -n |
-		awk '{ v[NR] = $1 } END { if (NR) { r = int(NR * 0.95); if (r < NR * 0.95) r++; printf "%.1f", v[r] / 1000 } }'
+		awk '{ v[NR] = $1 } END { if (NR) { r = int(NR * 0.95); if (r < NR * 0.95) r++; print v[r] } }'
 }
 
-# delta FILE PREFIX... prints after minus before of the line that starts
-# with the PREFIX words.
+# delta FILE KIND [KEY]. The VM number precedes the snapshot name on
+# stall rows, while memory event names follow it.
 delta() {
-	file=$1
-	shift
-	awk -v prefix="$*" '
-		BEGIN { n = split(prefix, want, " ") }
-		{
-			for (i = 1; i <= n; i++) if ($i != want[i]) next
-			if ($(n + 1) == "before") b = $(n + 2)
-			if ($(n + 1) == "after") a = $(n + 2)
+	awk -v kind="$2" -v key="${3:-}" '
+		$1 == kind {
+			if (kind == "stall" && $2 != key) next
+			if ((kind == "mem" || kind == "host") && $3 != key) next
+			when = kind == "stall" ? $3 : $2
+			if (NF != (kind == "cputime" ? 3 : 4) || $NF !~ /^[0-9]+$/) exit 1
+			if (when != "before" && when != "after") exit 1
+			if (when in value) exit 1
+			value[when] = $NF
 		}
-		END { print a - b }' "$file"
-}
-
-# delta_keyed FILE KIND KEY is delta for lines "KIND before|after KEY value".
-delta_keyed() {
-	awk -v kind="$2" -v key="$3" '
-		$1 == kind && $3 == key && $2 == "before" { b = $4 }
-		$1 == kind && $3 == key && $2 == "after" { a = $4 }
-		END { print a - b }' "$1"
+		END {
+			if (!("before" in value) || !("after" in value)) exit 1
+			printf "%.0f\n", value["after"] - value["before"]
+		}
+	' "$1" || die "invalid or missing $2${3:+ $3} snapshots in $1"
 }
 
 cpu() {
@@ -159,34 +195,44 @@ cpu() {
 	done
 	[ -n "$limit" ] && [ -r "$idle" ] && [ -r "$busy" ] || die "cpu: --limit, --idle and --busy are required"
 	fail=0
-	cores=$(awk -v used="$(delta "$busy" cputime)" -v s="$(counter "$busy" elapsed)" 'BEGIN { if (s <= 0) exit 1; printf "%.2f", used / 1e6 / s }') ||
-		die "cpu: $busy has no elapsed time"
-	if awk -v c="$cores" -v l="$limit" 'BEGIN { d = int(c * 100 + 0.5) - int(l * 100 + 0.5); if (d < 0) d = -d; exit !(d <= 20) }'; then
-		echo "ok    cores used: $cores over $(counter "$busy" elapsed) s (limit $limit, within 0.2)"
-	else
-		echo "FAIL  cores used: $cores over $(counter "$busy" elapsed) s (limit $limit, within 0.2)"
+	used=$(delta "$busy" cputime)
+	elapsed=$(counter "$busy" elapsed)
+	if ! awk -v used="$used" -v s="$elapsed" -v l="$limit" 'BEGIN {
+		cores = used / (s * 1e6)
+		ok = cores >= l - 0.2 && cores <= l + 0.2
+		printf "%-6scores used: %.2f over %s s (limit %s, within 0.2)\n", ok ? "ok" : "FAIL", cores, s, l
+		exit !ok
+	}'; then
 		fail=1
 	fi
-	probes=$(awk '$1 == "probe" && $2 > n { n = $2 } END { print n + 0 }' "$busy")
-	[ "$probes" -gt 0 ] || die "cpu: $busy has no probe"
+	probes=$(count_vms "$busy" probe)
+	idle_probes=$(count_vms "$idle" probe)
+	logs=$(count_vms "$busy" stall)
+	[ "$idle_probes" -eq "$probes" ] || die "cpu: idle and busy probes differ"
+	[ "$logs" -eq "$probes" ] || die "cpu: need one busy kernel log per probe"
 	n=0
 	while [ "$n" -lt "$probes" ]; do
 		n=$((n + 1))
 		was=$(p95 "$idle" "$n")
 		is=$(p95 "$busy" "$n")
-		missing=$(awk -v i="$n" '$1 == "probe" && $2 == i && $3 == "miss" { m++ } END { print m + 0 }' "$busy")
-		gap=$(awk -v i="$n" '$1 == "probe" && $2 == i && $3 != "miss" && $3 > g { g = $3 } END { printf "%.1f", g / 1000 }' "$busy")
-		line="VM $n echo p95: idle ${was:-none} ms, busy ${is:-none} ms, longest $gap ms, missing $missing"
-		if [ -n "$was" ] && [ -n "$is" ] && [ "$missing" -eq 0 ] &&
-			awk -v a="$was" -v b="$is" 'BEGIN { exit !(b - a < 50) }'; then
-			echo "ok    $line"
-		else
-			echo "FAIL  $line"
+		if ! awk -v i="$n" -v a="$was" -v b="$is" '
+			function ms(us) { return us == "" ? "none" : sprintf("%.1f", us / 1000) }
+			$1 == "probe" && $2 == i {
+				if ($3 == "miss") missing++
+				else if (FILENAME == ARGV[2] && $3 > gap) gap = $3
+			}
+			END {
+				ok = a != "" && b != "" && !missing && b - a < 50000
+				printf "%-6sVM %d echo p95: idle %s ms, busy %s ms, longest %.1f ms, missing %d\n", \
+					ok ? "ok" : "FAIL", i, ms(a), ms(b), gap / 1000, missing
+				exit !ok
+			}
+		' "$idle" "$busy"; then
 			fail=1
 		fi
 	done
 	n=0
-	while [ "$n" -lt "$(awk '$1 == "stall" && $2 > n { n = $2 } END { print n + 0 }' "$busy")" ]; do
+	while [ "$n" -lt "$logs" ]; do
 		n=$((n + 1))
 		reports=$(delta "$busy" stall "$n")
 		if [ "$reports" -eq 0 ]; then
@@ -202,9 +248,10 @@ cpu() {
 memory() {
 	[ "${1:-}" = --run ] && [ -r "${2:-}" ] || die "memory: --run FILE is required"
 	fail=0
-	echo "      slice reached its cap $(delta_keyed "$2" mem max) times"
+	reached=$(delta "$2" mem max)
+	echo "      slice reached its cap $reached times"
 	for where in mem host; do
-		killed=$(delta_keyed "$2" "$where" oom_kill)
+		killed=$(delta "$2" "$where" oom_kill)
 		name=slice
 		[ "$where" = mem ] || name=machine
 		if [ "$killed" -eq 0 ]; then
