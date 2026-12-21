@@ -68,7 +68,7 @@ export function SubsessionAgents({ settings, id, inline, disabled, client = api 
 
   const enabled = [...groups].filter(([agent, choices]) => !agentOff(agent) && choices.some((c) => !accountOff(agent, c.account_member_id)))
   const rows = (
-    <div role="group" aria-label="Subsession agents" className="divide-y divide-border">
+    <div role="group" aria-label="Subsession agents" className="divide-y divide-seam">
       {[...groups].map(([harness, list]) => {
         const name = list[0].display_name || harness
         const multiple = list.length > 1
@@ -106,7 +106,7 @@ export function SubsessionAgents({ settings, id, inline, disabled, client = api 
                         </span>
                       </Tooltip>
                     )}
-                    {state && own && <button type="button" className="text-ui-sm underline" onClick={() => useStore.getState().navigate('agents')}>Sign in</button>}
+                    {state && own && <Button type="button" variant="link" size="sm" onClick={() => useStore.getState().navigate('agents')}>Sign in</Button>}
                     <Switch size="compact" aria-label={!multiple && own ? name : rowLabel(choice)} disabled={disabled || (multiple && !active)} checked={on} onCheckedChange={change} />
                   </div>
                 </div>
