@@ -56,6 +56,12 @@ func booted() fixture {
 	}
 }
 
+func underLease(f *fixture) {
+	f.record.Admission.Under = workercheck.UnderLease
+	f.record.Admission.GrantID, f.record.Admission.LeaseID = "", "lease-ref"
+	f.request.Admission = f.record.Admission
+}
+
 func TestVerifyAcceptsABootedStoredSandbox(t *testing.T) {
 	f := booted()
 	if err := f.verify(); err != nil {
@@ -63,9 +69,7 @@ func TestVerifyAcceptsABootedStoredSandbox(t *testing.T) {
 	}
 
 	lease := booted()
-	lease.record.Admission.Under = workercheck.UnderLease
-	lease.record.Admission.GrantID, lease.record.Admission.LeaseID = "", "lease-ref"
-	lease.request.Admission = lease.record.Admission
+	underLease(&lease)
 	if err := lease.verify(); err != nil {
 		t.Fatalf("under a lease: %v", err)
 	}
@@ -131,6 +135,20 @@ func TestVerifyRefuses(t *testing.T) {
 		},
 		"admission with two references": func(f *fixture) {
 			f.record.Admission.LeaseID, f.request.Admission.LeaseID = "lease-ref", "lease-ref"
+		},
+		"admission with no epoch": func(f *fixture) {
+			f.record.Admission.Epoch, f.request.Admission.Epoch = 0, 0
+		},
+		"admission with no seq": func(f *fixture) {
+			f.record.Admission.Seq, f.request.Admission.Seq = 0, 0
+		},
+		"lease admission with no epoch": func(f *fixture) {
+			underLease(f)
+			f.record.Admission.Epoch, f.request.Admission.Epoch = 0, 0
+		},
+		"lease admission with no seq": func(f *fixture) {
+			underLease(f)
+			f.record.Admission.Seq, f.request.Admission.Seq = 0, 0
 		},
 		"admission with no time": func(f *fixture) {
 			f.record.Admission.CreatedAt, f.request.Admission.CreatedAt = signed.Time{}, signed.Time{}
