@@ -16,6 +16,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -23,6 +24,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
@@ -51,6 +54,13 @@ var (
 	// ErrNoSelection is a first boot of a create this controller holds no
 	// selection for.
 	ErrNoSelection = errors.New("worker placement: no worker was selected for this create")
+	// ErrLane is a generation whose calls are not this controller's
+	// placement's alone to number: something else called for it, or its
+	// reservation was stored without its calls. Nothing is sent for it.
+	ErrLane = errors.New("worker placement: the generation's calls are not this placement's to number")
+	// ErrUnsettled is a first boot of a create that no stored answer says
+	// made its VM. The same Create, asked again, reads the worker's answer.
+	ErrUnsettled = errors.New("worker placement: the create is not answered as made")
 )
 
 // Scope is the controller a Placer creates for. Every request, statement
@@ -114,6 +124,12 @@ type Config struct {
 	// now do not allow, and any VM while it cannot tell. r is the create
 	// as it was reserved, the same at every attempt.
 	Limits func(ctx context.Context, scope Scope, r Request) error
+	// Unused returns nil only while this controller's record of the calls
+	// it makes to machines holds none for generation of session. It is
+	// asked once, before the generation's calls are numbered and stored,
+	// and guards only that: the caller keeps every other caller off a
+	// generation it gives a Placer, for as long as the generation lasts.
+	Unused func(ctx context.Context, scope Scope, session string, generation int64) error
 	// Worker returns the calls of a link this controller holds to the
 	// worker of a, admitted under that assignment.
 	Worker func(ctx context.Context, scope Scope, a Assignment) (Calls, error)
@@ -129,8 +145,8 @@ type Placer struct {
 
 func New(cfg Config) (*Placer, error) {
 	switch {
-	case cfg.Selector == nil || cfg.Reservations == nil || cfg.Authorized == nil || cfg.Limits == nil || cfg.Worker == nil || cfg.Now == nil:
-		return nil, errors.New("worker placement: a placer has a selection service, reservations, assignments, limits, workers and a clock")
+	case cfg.Selector == nil || cfg.Reservations == nil || cfg.Authorized == nil || cfg.Limits == nil || cfg.Unused == nil || cfg.Worker == nil || cfg.Now == nil:
+		return nil, errors.New("worker placement: a placer has a selection service, reservations, assignments, limits, a record of its calls, workers and a clock")
 	case cfg.Scope.Operator == "" || cfg.Scope.Team == "" || cfg.Scope.Epoch < 1:
 		return nil, errors.New("worker placement: a placer is of an operator's team, at an epoch that starts at 1")
 	case len(cfg.Key) != ed25519.PrivateKeySize || placementv1.ControllerName(cfg.Key.Public().(ed25519.PublicKey)) != cfg.Scope.Controller:
@@ -140,25 +156,30 @@ func New(cfg Config) (*Placer, error) {
 }
 
 // Create makes, and does not start, the session VM of want on a worker the
-// selection service gives: req is the create Call the worker's create
-// takes, of want's session and generation. Asked for past the create's time
-// to start, it closes the reservation and asks nobody.
+// selection service gives: spec is the VM the worker's create takes. Asked
+// for past the create's time to start, it closes the reservation and asks
+// nobody.
 //
-// The create's identity and its time to start are stored before anything
-// is asked, and are the same at every attempt: asked again after a lost
-// answer, a failure or a restart, the service is sent the same request and
-// the worker the same statement, so one worker is reserved and one VM made.
+// The create's identity, its time to start and its calls are stored
+// before anything is asked, and are the same at every attempt: asked again
+// after a lost answer, a failure or a restart, the service is sent the
+// same request and the worker the same statement and the same call, so
+// one worker is reserved and one VM made. The calls are numbered from the
+// generation's first, which only a generation nothing else calls for
+// allows: the worker's own admit is 1, the create 2 and the first boot 3.
+// The generation is the Placer's alone from then on.
 // A selection that names another worker or order than the one stored is
 // refused. Before the statement is signed the selection is checked against
 // the team's assignments as the controller verified them, and the VM
-// against the limits applied to the team. An error leaves the reservation
-// as it is.
-func (p *Placer) Create(ctx context.Context, want Want, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
-	shape, err := want.shape(req)
+// against the limits applied to the team. That the create is about to
+// leave is stored before it does, and its answer once the worker gave
+// one. An error leaves the reservation as it is.
+func (p *Placer) Create(ctx context.Context, want Want, spec *hostpb.HostSpec) (*hostpb.CallReply, error) {
+	shape, digest, err := want.vm(spec)
 	if err != nil {
 		return nil, err
 	}
-	r, err := p.reserve(want, shape)
+	r, err := p.reserve(ctx, want, shape, digest)
 	if err != nil {
 		return nil, err
 	}
@@ -191,18 +212,20 @@ func (p *Placer) Create(ctx context.Context, want Want, req *hostpb.CallRequest)
 	if err != nil {
 		return nil, fmt.Errorf("worker placement: the link to worker %q: %w", a.Worker, err)
 	}
-	return answer(req)(calls.Create(ctx, doc, req))
+	if err = p.record(r, createOf, Sent); err != nil {
+		return nil, err
+	}
+	req := &hostpb.CallRequest{OpId: r.Create.ID, RunId: want.Session, Generation: want.Generation, Seq: r.Create.Seq, Op: "create", Spec: spec}
+	return p.answer(r, createOf, req)(calls.Create(ctx, doc, req))
 }
 
 // FirstBoot starts the VM that Create made for generation of session, on
-// the worker selected for it: req is the boot Call the worker's first boot
-// takes. The worker must still be the team's under the order the create
-// was made under, for new creates: a worker kept only for what it already
-// runs first starts nothing.
-func (p *Placer) FirstBoot(ctx context.Context, session string, generation int64, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
-	if req.GetOp() != "boot" || req.GetRunId() != session || req.GetGeneration() != generation {
-		return nil, fmt.Errorf("worker placement: the call is not a boot of generation %d of session %q", generation, session)
-	}
+// the worker selected for it, once a stored answer of that worker says the
+// create made it. The worker must still be the team's under the order the
+// create was made under, for new creates: a worker kept only for what it
+// already runs first starts nothing. The boot is the same call at every
+// attempt, stored as about to leave before it does.
+func (p *Placer) FirstBoot(ctx context.Context, session string, generation int64) (*hostpb.CallReply, error) {
 	r, ok, err := p.cfg.Reservations.Load(p.cfg.Scope.key(session, generation))
 	switch {
 	case err != nil:
@@ -213,6 +236,10 @@ func (p *Placer) FirstBoot(ctx context.Context, session string, generation int64
 		return nil, fmt.Errorf("%w: it was made in another controller's name", ErrReserved)
 	case r.Closed:
 		return nil, ErrExpired
+	case !r.numbered():
+		return nil, fmt.Errorf("%w: its reservation holds no calls", ErrLane)
+	case r.Create.State != statusDone:
+		return nil, fmt.Errorf("%w: what is stored of its answer is %q", ErrUnsettled, r.Create.State)
 	}
 	a, err := p.authorized(ctx, r)
 	if err != nil {
@@ -222,23 +249,30 @@ func (p *Placer) FirstBoot(ctx context.Context, session string, generation int64
 	if err != nil {
 		return nil, fmt.Errorf("worker placement: the link to worker %q: %w", a.Worker, err)
 	}
-	return answer(req)(calls.FirstBoot(ctx, req))
+	if err = p.record(r, bootOf, Sent); err != nil {
+		return nil, err
+	}
+	req := &hostpb.CallRequest{OpId: r.Boot.ID, RunId: session, Generation: generation, Seq: r.Boot.Seq, Op: "boot"}
+	return p.answer(r, bootOf, req)(calls.FirstBoot(ctx, req))
 }
 
-// shape is the CPU and memory ceilings of the VM req asks for, as the
-// worker's create reads them from its spec, when req is a create of w.
-func (w Want) shape(req *hostpb.CallRequest) (placementv1.Shape, error) {
-	spec := req.GetSpec()
+// vm is the CPU and memory ceilings of the VM spec asks for, as the
+// worker's create reads them, and the SHA-256 of spec, when w is a create
+// to ask for.
+func (w Want) vm(spec *hostpb.HostSpec) (placementv1.Shape, string, error) {
 	shape := placementv1.Shape{CPUMillis: int64(math.Ceil(spec.GetCpuLimit() * 1000)), MemoryBytes: spec.GetMemoryLimitBytes()}
 	switch {
 	case !strings.HasPrefix(w.Session, "run-") || w.Generation < 1:
-		return placementv1.Shape{}, errors.New("worker placement: a create is of a generation, from 1, of a session named by its whole run ID")
-	case req.GetOp() != "create" || req.GetRunId() != w.Session || req.GetGeneration() != w.Generation:
-		return placementv1.Shape{}, fmt.Errorf("worker placement: the call is not a create of generation %d of session %q", w.Generation, w.Session)
+		return placementv1.Shape{}, "", errors.New("worker placement: a create is of a generation, from 1, of a session named by its whole run ID")
 	case shape.CPUMillis < 1 || shape.MemoryBytes < 1:
-		return placementv1.Shape{}, errors.New("worker placement: a VM made on a worker has a CPU and a memory ceiling")
+		return placementv1.Shape{}, "", errors.New("worker placement: a VM made on a worker has a CPU and a memory ceiling")
 	}
-	return shape, nil
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(spec)
+	if err != nil {
+		return placementv1.Shape{}, "", fmt.Errorf("worker placement: the VM's spec: %w", err)
+	}
+	sum := sha256.Sum256(body)
+	return shape, hex.EncodeToString(sum[:]), nil
 }
 
 func (s Scope) key(session string, generation int64) Key {
@@ -246,9 +280,10 @@ func (s Scope) key(session string, generation int64) Key {
 }
 
 // reserve returns the reservation of want, which it stores first where
-// there is none: a create ID of its own and the window to start in, from
-// now. A stored one is for the same VM, in this controller's name.
-func (p *Placer) reserve(want Want, shape placementv1.Shape) (Reservation, error) {
+// there is none: a create ID and two call IDs of its own, the calls'
+// numbers and the window to start in, from now. A stored one is for the
+// same VM, in this controller's name, with its calls.
+func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape, spec string) (Reservation, error) {
 	scope := p.cfg.Scope
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -258,21 +293,37 @@ func (p *Placer) reserve(want Want, shape placementv1.Shape) (Reservation, error
 	}
 	if ok {
 		q := r.Request
-		if r.scope() != scope || q.Kind != string(vmkind.Session) || q.Class != want.Class || q.Shape != shape || !q.EndBy.Equal(signed.At(want.EndBy).Time) {
+		switch {
+		case r.scope() != scope || q.Kind != string(vmkind.Session) || q.Class != want.Class || q.Shape != shape || !q.EndBy.Equal(signed.At(want.EndBy).Time):
 			return Reservation{}, ErrReserved
+		case !r.numbered():
+			return Reservation{}, fmt.Errorf("%w: its reservation holds no calls", ErrLane)
+		case r.Spec != spec:
+			return Reservation{}, fmt.Errorf("%w: with another spec", ErrReserved)
 		}
 		return r, nil
 	}
-	id := make([]byte, 16)
-	if _, err = rand.Read(id); err != nil {
-		return Reservation{}, fmt.Errorf("worker placement: %w", err)
+	if err = p.cfg.Unused(ctx, scope, want.Session, want.Generation); err != nil {
+		return Reservation{}, fmt.Errorf("%w: %w", ErrLane, err)
+	}
+	var ids [3]string
+	for i := range ids {
+		id := make([]byte, 16)
+		if _, err = rand.Read(id); err != nil {
+			return Reservation{}, fmt.Errorf("worker placement: %w", err)
+		}
+		ids[i] = hex.EncodeToString(id)
 	}
 	now := p.cfg.Now()
-	r = Reservation{Operator: scope.Operator, Request: Request{
-		Version: placementv1.Version, Cell: scope.Cell, Team: scope.Team, Controller: scope.Controller, Epoch: scope.Epoch,
-		Session: want.Session, Generation: want.Generation, Kind: string(vmkind.Session), Class: want.Class, Shape: shape,
-		CreateID: hex.EncodeToString(id), IssuedAt: signed.At(now), CreateBy: signed.At(now.Add(placementv1.Life)), EndBy: signed.At(want.EndBy),
-	}}
+	r = Reservation{
+		Operator: scope.Operator, Revision: 1, Spec: spec,
+		Admit: admitSeq, Create: Call{ID: ids[1], Seq: createSeq}, Boot: Call{ID: ids[2], Seq: bootSeq},
+		Request: Request{
+			Version: placementv1.Version, Cell: scope.Cell, Team: scope.Team, Controller: scope.Controller, Epoch: scope.Epoch,
+			Session: want.Session, Generation: want.Generation, Kind: string(vmkind.Session), Class: want.Class, Shape: shape,
+			CreateID: ids[0], IssuedAt: signed.At(now), CreateBy: signed.At(now.Add(placementv1.Life)), EndBy: signed.At(want.EndBy),
+		},
+	}
 	if !r.Request.EndBy.After(r.Request.CreateBy.Time) {
 		return Reservation{}, errors.New("worker placement: a VM ends after its create's time to start")
 	}
@@ -297,6 +348,7 @@ func (p *Placer) close(r Reservation) error {
 		return ErrExpired
 	}
 	stored.Closed = true
+	stored.Revision++
 	if err = p.cfg.Reservations.Save(stored); err != nil {
 		return err
 	}
@@ -322,6 +374,7 @@ func (p *Placer) keep(r Reservation, s placementv1.Statement, ref string) (Reser
 		return stored, nil
 	}
 	stored.Worker, stored.Seq, stored.OrderRef = s.Worker, s.Seq, ref
+	stored.Revision++
 	if err = p.cfg.Reservations.Save(stored); err != nil {
 		return Reservation{}, err
 	}
@@ -341,15 +394,51 @@ func (p *Placer) authorized(ctx context.Context, r Reservation) (Assignment, err
 	return a, nil
 }
 
-// answer passes on a worker's answer to req, and refuses one that answers
-// another call.
-func answer(req *hostpb.CallRequest) func(*hostpb.CallReply, error) (*hostpb.CallReply, error) {
+func createOf(r *Reservation) *Call { return &r.Create }
+
+func bootOf(r *Reservation) *Call { return &r.Boot }
+
+// record stores state as what is known of the call of r that call
+// returns. Sent is stored once, for a call that has not left before, and
+// never under a closed reservation. An answer takes the place of Sent and
+// of an earlier answer, but for one that said the call was done.
+func (p *Placer) record(r Reservation, call func(*Reservation) *Call, state string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	stored, ok, err := p.cfg.Reservations.Load(r.key())
+	switch {
+	case err != nil:
+		return err
+	case !ok || stored.Operator != r.Operator || stored.Request != r.Request || stored.Worker != r.Worker:
+		return fmt.Errorf("%w: the reservation changed while its call was made", ErrReserved)
+	case stored.Closed && state == Sent:
+		return ErrExpired
+	}
+	c := call(&stored)
+	if c.State == state || c.State == statusDone || (state == Sent && c.State != "") {
+		return nil
+	}
+	c.State = state
+	stored.Revision++
+	return p.cfg.Reservations.Save(stored)
+}
+
+// answer passes on a worker's answer to req, the call of r that call
+// returns, and refuses one that answers another call. An answer that says
+// what became of the call is stored first: one that does not, and no
+// answer, leave the call as sent.
+func (p *Placer) answer(r Reservation, call func(*Reservation) *Call, req *hostpb.CallRequest) func(*hostpb.CallReply, error) (*hostpb.CallReply, error) {
 	return func(reply *hostpb.CallReply, err error) (*hostpb.CallReply, error) {
 		if err != nil {
 			return nil, err
 		}
 		if reply.GetOpId() != req.GetOpId() {
 			return nil, fmt.Errorf("worker placement: the worker answered call %q, not %q", reply.GetOpId(), req.GetOpId())
+		}
+		if status := reply.GetStatus(); status != "" && status != statusRunning {
+			if err = p.record(r, call, status); err != nil {
+				return nil, err
+			}
 		}
 		return reply, nil
 	}

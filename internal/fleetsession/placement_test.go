@@ -30,6 +30,9 @@ func (l linked) FirstBoot(_ context.Context, req *hostpb.CallRequest) (*hostpb.C
 	return l.service.FirstBoot(l.ctx, req)
 }
 
+// placedSpec is the VM a placed create asks for: that of createCall.
+func placedSpec() *hostpb.HostSpec { return createCall("", 0).GetSpec() }
+
 // held is the serve order h's machine holds for team now.
 func (h *lot) held(team string) (workercheck.DialTarget, bool) {
 	targets := h.s.worker.DialTargets()
@@ -86,6 +89,7 @@ func (h *lot) placer(team string, host ed25519.PrivateKey, service *picking, dir
 			return workerplacement.Assignment{Worker: worker, Epoch: order.Epoch, Seq: order.Seq, Ref: order.Ref}, nil
 		},
 		Limits: func(context.Context, workerplacement.Scope, workerplacement.Request) error { return nil },
+		Unused: func(context.Context, workerplacement.Scope, string, int64) error { return nil },
 		Worker: func(context.Context, workerplacement.Scope, workerplacement.Assignment) (workerplacement.Calls, error) {
 			ctx, _ := h.on(team, host)
 			return linked{ctx, h.service}, nil
@@ -113,13 +117,13 @@ func TestAPlacedCreateMakesAndStartsOneVMThroughRetries(t *testing.T) {
 		team string
 		host ed25519.PrivateKey
 	}{{teamA, firstOfA}, {teamB, onlyOfB}} {
-		reply, err := h.placer(c.team, c.host, service, dir).Create(t.Context(), want, createCall("op-create", 2))
+		reply, err := h.placer(c.team, c.host, service, dir).Create(t.Context(), want, placedSpec())
 		if err != nil || reply.GetStatus() != hostcall.StatusDone || reply.GetRepeat() || reply.GetState().GetBooted() {
 			t.Fatalf("team %s's create = %v, %v", c.team, reply, err)
 		}
 		h.restart()
 		p := h.placer(c.team, c.host, service, dir)
-		if reply, err = p.Create(t.Context(), want, createCall("op-again", 4)); err != nil || reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() {
+		if reply, err = p.Create(t.Context(), want, placedSpec()); err != nil || reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() {
 			t.Fatalf("team %s's create asked again = %v, %v", c.team, reply, err)
 		}
 		kept, ok, err := dir.Load(workerplacement.Key{Operator: testOperator, Cell: testCell, Team: c.team, Session: "run-1", Generation: 1})
@@ -132,7 +136,7 @@ func TestAPlacedCreateMakesAndStartsOneVMThroughRetries(t *testing.T) {
 			record.Admission.GrantID != kept.OrderRef || !record.EndsAt.Equal(want.EndBy) {
 			t.Fatalf("the checks record team %s's create as %+v, %v", c.team, record, err)
 		}
-		if reply, err = p.FirstBoot(t.Context(), "run-1", 1, bootCall("op-boot", 3)); err != nil || reply.GetStatus() != hostcall.StatusDone || !reply.GetState().GetBooted() {
+		if reply, err = p.FirstBoot(t.Context(), "run-1", 1); err != nil || reply.GetStatus() != hostcall.StatusDone || !reply.GetState().GetBooted() {
 			t.Fatalf("team %s's first boot = %v, %v", c.team, reply, err)
 		}
 		did = append(did, "create "+c.team+"-run-1", "start "+c.team+"-run-1")
@@ -152,7 +156,7 @@ func TestAPlacedCreateForAnotherWorkerMakesNothingHere(t *testing.T) {
 	h := newLot(t, true)
 	service := &picking{h: h, worker: "worker-2", reserved: map[string]workerplacement.Reply{}}
 	want := workerplacement.Want{Session: "run-1", Generation: 1, Class: "standard", EndBy: h.now.Add(time.Hour)}
-	reply, err := h.placer(teamA, firstOfA, service, workerplacement.Dir(t.TempDir())).Create(t.Context(), want, createCall("op-create", 2))
+	reply, err := h.placer(teamA, firstOfA, service, workerplacement.Dir(t.TempDir())).Create(t.Context(), want, placedSpec())
 	if err != nil || reply.GetStatus() != hostcall.StatusRefused || reply.GetState() != nil {
 		t.Fatalf("the create = %v, %v", reply, err)
 	}
@@ -168,14 +172,14 @@ func TestAPlacedCreateIsNotFirstStartedAfterItsOrderIsWithdrawn(t *testing.T) {
 	service := &picking{h: h, worker: testWorker, reserved: map[string]workerplacement.Reply{}}
 	want := workerplacement.Want{Session: "run-1", Generation: 1, Class: "standard", EndBy: h.now.Add(time.Hour)}
 	p := h.placer(teamA, firstOfA, service, workerplacement.Dir(t.TempDir()))
-	reply, err := p.Create(t.Context(), want, createCall("op-create", 2))
+	reply, err := p.Create(t.Context(), want, placedSpec())
 	if err != nil || reply.GetStatus() != hostcall.StatusDone {
 		t.Fatalf("the create = %v, %v", reply, err)
 	}
 	if err = h.order(h.s, teamA, workercheck.ActionWithdraw, 3, 2); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = p.FirstBoot(t.Context(), "run-1", 1, bootCall("op-boot", 3)); !errors.Is(err, workerplacement.ErrNotAssigned) {
+	if _, err = p.FirstBoot(t.Context(), "run-1", 1); !errors.Is(err, workerplacement.ErrNotAssigned) {
 		t.Fatalf("the first boot under a withdrawn order: %v", err)
 	}
 	if got := h.yard.did(); !slices.Equal(got, []string{"create " + teamA + "-run-1"}) {

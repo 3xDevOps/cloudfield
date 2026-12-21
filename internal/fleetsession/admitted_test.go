@@ -65,6 +65,7 @@ func newAdmitting(h *lot, service *picking) *admitting {
 		Scope: workerplacement.Scope{Operator: c.scope.Operator, Cell: c.scope.Cell, Team: c.scope.Team, Controller: c.scope.ControllerKey, Epoch: 3},
 		Key:   firstOfA, Selector: service, Reservations: workerplacement.Dir(h.t.TempDir()),
 		Limits: func(context.Context, workerplacement.Scope, workerplacement.Request) error { return nil },
+		Unused: func(context.Context, workerplacement.Scope, string, int64) error { return nil },
 		Now:    func() time.Time { return h.clock },
 	}, c.links))
 	if err != nil {
@@ -142,7 +143,7 @@ func TestAnAdmittedWorkerTakesAPlacedCreateAndFirstBoot(t *testing.T) {
 	c := newAdmitting(h, service)
 	want := workerplacement.Want{Session: "run-1", Generation: 1, Class: "standard", EndBy: h.now.Add(time.Hour)}
 
-	if _, err := c.placer.Create(t.Context(), want, createCall("op-create", 2)); !errors.Is(err, workerplacement.ErrNotAssigned) || !errors.Is(err, workeradmission.ErrNoLink) {
+	if _, err := c.placer.Create(t.Context(), want, placedSpec()); !errors.Is(err, workerplacement.ErrNotAssigned) || !errors.Is(err, workeradmission.ErrNoLink) {
 		t.Fatalf("Create with no view and no link: %v", err)
 	}
 	row := c.row()
@@ -152,7 +153,7 @@ func TestAnAdmittedWorkerTakesAPlacedCreateAndFirstBoot(t *testing.T) {
 	if err := c.link(stale); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.placer.Create(t.Context(), want, createCall("op-create", 2)); !errors.Is(err, workerplacement.ErrNotAssigned) {
+	if _, err := c.placer.Create(t.Context(), want, placedSpec()); !errors.Is(err, workerplacement.ErrNotAssigned) {
 		t.Fatalf("Create under an order the view does not have: %v", err)
 	}
 	if got := h.yard.did(); len(got) != 0 || h.recorded() != 0 {
@@ -164,21 +165,21 @@ func TestAnAdmittedWorkerTakesAPlacedCreateAndFirstBoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.held = true
-	if _, err := c.placer.Create(t.Context(), want, createCall("op-create", 2)); !errors.Is(err, workeradmission.ErrChangePending) {
+	if _, err := c.placer.Create(t.Context(), want, placedSpec()); !errors.Is(err, workeradmission.ErrChangePending) {
 		t.Fatalf("Create while a change to the view is not yet read: %v", err)
 	}
 	if got := h.yard.did(); len(got) != 0 || h.recorded() != 0 {
 		t.Fatalf("the engine was asked %v while a change to the view was not yet read", got)
 	}
 	c.held = false
-	reply, err := c.placer.Create(t.Context(), want, createCall("op-create", 2))
+	reply, err := c.placer.Create(t.Context(), want, placedSpec())
 	if err != nil || reply.GetStatus() != hostcall.StatusDone || reply.GetRepeat() {
 		t.Fatalf("the create = %v, %v", reply, err)
 	}
-	if reply, err = c.placer.Create(t.Context(), want, createCall("op-again", 4)); err != nil || reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() {
+	if reply, err = c.placer.Create(t.Context(), want, placedSpec()); err != nil || reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() {
 		t.Fatalf("the create asked again = %v, %v", reply, err)
 	}
-	if reply, err = c.placer.FirstBoot(t.Context(), "run-1", 1, bootCall("op-boot", 3)); err != nil || reply.GetStatus() != hostcall.StatusDone || !reply.GetState().GetBooted() {
+	if reply, err = c.placer.FirstBoot(t.Context(), "run-1", 1); err != nil || reply.GetStatus() != hostcall.StatusDone || !reply.GetState().GetBooted() {
 		t.Fatalf("the first boot = %v, %v", reply, err)
 	}
 	if got := h.yard.did(); !slices.Equal(got, []string{"create " + teamA + "-run-1", "start " + teamA + "-run-1"}) {
@@ -203,7 +204,7 @@ func TestAWorkerKeptForItsResidentsFirstStartsNoPlacedCreate(t *testing.T) {
 	if err := c.link(row); err != nil {
 		t.Fatal(err)
 	}
-	reply, err := c.placer.Create(t.Context(), want, createCall("op-create", 2))
+	reply, err := c.placer.Create(t.Context(), want, placedSpec())
 	if err != nil || reply.GetStatus() != hostcall.StatusDone {
 		t.Fatalf("the create = %v, %v", reply, err)
 	}
@@ -215,7 +216,7 @@ func TestAWorkerKeptForItsResidentsFirstStartsNoPlacedCreate(t *testing.T) {
 	if err != nil || !residentOnly {
 		t.Fatalf("the link after the withdrawal: resident only %v, %v", residentOnly, err)
 	}
-	if _, err = c.placer.FirstBoot(t.Context(), "run-1", 1, bootCall("op-boot", 3)); !errors.Is(err, workerplacement.ErrNotAssigned) {
+	if _, err = c.placer.FirstBoot(t.Context(), "run-1", 1); !errors.Is(err, workerplacement.ErrNotAssigned) {
 		t.Fatalf("the first boot on a worker kept for its residents: %v", err)
 	}
 	if got := h.yard.did(); !slices.Equal(got, []string{"create " + teamA + "-run-1"}) {

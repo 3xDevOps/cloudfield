@@ -199,7 +199,8 @@ func TestAtAsksOnlyThePinnedServiceAndShowsItsCertificate(t *testing.T) {
 // generation.
 func TestDirKeepsReservationsAcrossARestart(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "reservations")
-	first, other := Reservation{Operator: "o", Request: asked()}, Reservation{Operator: "o", Request: asked(), Worker: workerY, Seq: 2, OrderRef: refY}
+	first := Reservation{Revision: 1, Operator: "o", Request: asked()}
+	other := Reservation{Revision: 1, Operator: "o", Request: asked(), Worker: workerY, Seq: 2, OrderRef: refY}
 	other.Request.Team, other.Request.CreateID = teamB, "create0000000002"
 	if _, ok, err := Dir(dir).Load(first.key()); ok || err != nil {
 		t.Fatalf("Load from no directory = %v, %v", ok, err)
@@ -209,7 +210,8 @@ func TestDirKeepsReservationsAcrossARestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	first.Worker, first.Seq, first.OrderRef = workerX, 4, refX
+	first.Revision, first.Worker, first.Seq, first.OrderRef = 2, workerX, 4, refX
+	first.Admit, first.Create, first.Boot = 1, Call{ID: "c", Seq: 2, State: Sent}, Call{ID: "b", Seq: 3}
 	if err := Dir(dir).Save(first); err != nil {
 		t.Fatal(err)
 	}
@@ -225,8 +227,42 @@ func TestDirKeepsReservationsAcrossARestart(t *testing.T) {
 		t.Errorf("Load of a generation never reserved = %v, %v", ok, err)
 	}
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 2 {
-		t.Fatalf("the directory holds %d files, %v", len(entries), err)
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("the directory holds %d files with its lock, %v", len(entries), err)
+	}
+}
+
+// A reservation is kept only at the revision that follows the one stored:
+// a Save of what another Save has since replaced, by this controller or
+// another started on the same directory, keeps nothing.
+func TestDirKeepsOnlyTheRevisionThatFollows(t *testing.T) {
+	dir := Dir(t.TempDir())
+	r := Reservation{Operator: "o", Request: asked()}
+	for _, revision := range []int64{0, 2} {
+		r.Revision = revision
+		if err := dir.Save(r); !errors.Is(err, ErrStale) {
+			t.Fatalf("the first Save at revision %d = %v", revision, err)
+		}
+	}
+	r.Revision = 1
+	if err := dir.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	second := r
+	second.Revision, second.Worker, second.Seq, second.OrderRef = 2, workerX, 4, refX
+	if err := dir.Save(second); err != nil {
+		t.Fatal(err)
+	}
+	stale := r
+	stale.Revision, stale.Worker, stale.Seq, stale.OrderRef = 2, workerY, 4, refY
+	for _, revision := range []int64{1, 2, 4} {
+		stale.Revision = revision
+		if err := dir.Save(stale); !errors.Is(err, ErrStale) {
+			t.Errorf("Save at revision %d over revision 2 = %v", revision, err)
+		}
+	}
+	if got, ok, err := dir.Load(r.key()); err != nil || !ok || got != second {
+		t.Fatalf("the reservation = %+v, %v, %v", got, ok, err)
 	}
 }
 
@@ -234,7 +270,7 @@ func TestDirKeepsReservationsAcrossARestart(t *testing.T) {
 // cannot read whole, is not a reservation.
 func TestDirRefusesAReservationThatIsNotTheOneAsked(t *testing.T) {
 	dir := Dir(t.TempDir())
-	r := Reservation{Operator: "o", Request: asked(), Worker: workerX, Seq: 4, OrderRef: refX}
+	r := Reservation{Revision: 1, Operator: "o", Request: asked(), Worker: workerX, Seq: 4, OrderRef: refX}
 	if err := dir.Save(r); err != nil {
 		t.Fatal(err)
 	}

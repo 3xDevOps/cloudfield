@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -33,22 +34,40 @@ func seeded(seed byte) ed25519.PrivateKey {
 
 func public(key ed25519.PrivateKey) ed25519.PublicKey { return key.Public().(ed25519.PublicKey) }
 
-// memory keeps reservations for as long as the test runs, and fails every
-// Save while failing is set.
+// memory keeps reservations for as long as the test runs, each Save at the
+// revision that follows the one it keeps, and fails every Save while
+// failing is set.
 type memory struct {
+	mu      sync.Mutex
 	kept    map[Key]Reservation
 	saves   int
 	failing bool
+	// refuse is the number of the one Save to fail, counted from the first
+	// that was kept.
+	refuse int
+	// read runs after each Load, with nothing held.
+	read func()
 }
 
 func (m *memory) Load(k Key) (Reservation, bool, error) {
+	m.mu.Lock()
 	r, ok := m.kept[k]
+	read := m.read
+	m.mu.Unlock()
+	if read != nil {
+		read()
+	}
 	return r, ok, nil
 }
 
 func (m *memory) Save(r Reservation) error {
-	if m.failing {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.failing || m.refuse == m.saves+1 {
 		return errors.New("disk full")
+	}
+	if kept := m.kept[r.key()]; r.Revision != kept.Revision+1 {
+		return fmt.Errorf("%w: revision %d is kept", ErrStale, kept.Revision)
 	}
 	m.saves++
 	m.kept[r.key()] = r
@@ -59,6 +78,7 @@ func (m *memory) Save(r Reservation) error {
 // it is told to give, once for each create ID of a team, and answers a
 // request it has seen as it first did.
 type selection struct {
+	mu     sync.Mutex
 	worker string
 	seq    int64
 	ref    string
@@ -73,6 +93,8 @@ type selection struct {
 }
 
 func (s *selection) Select(_ context.Context, r Request) (Reply, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.asked = append(s.asked, r)
 	if s.down != nil {
 		return Reply{}, s.down
@@ -90,37 +112,65 @@ func (s *selection) Select(_ context.Context, r Request) (Reply, error) {
 }
 
 // machine is a worker's create and first boot. It opens each statement
-// with the controller's key, as a worker does, and makes each create ID's
-// VM once.
+// with the controller's key, as a worker does, makes each create ID's VM
+// once and starts it once for each boot's call ID.
 type machine struct {
 	t          *testing.T
 	controller ed25519.PublicKey
+	mu         sync.Mutex
 	stated     []placementv1.Statement
-	made       map[string]bool
-	booted     int
-	// lose drops the answer to the next create after the worker took it.
+	// calls is every create and boot received, in order.
+	calls   []*hostpb.CallRequest
+	made    map[string]bool
+	started map[string]bool
+	booted  int
+	// lose drops the answer to the next call after the worker took it.
 	lose bool
+	// status is the worker's answer to a create, done when empty.
+	status string
+}
+
+// lost reports, once, that the answer to the call being taken is to drop.
+func (m *machine) lost() bool {
+	lose := m.lose
+	m.lose = false
+	return lose
 }
 
 func (m *machine) Create(_ context.Context, statement string, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	s, err := placementv1.OpenStatement(statement, m.controller)
 	if err != nil {
 		m.t.Errorf("the worker cannot open the statement: %v", err)
 		return nil, err
 	}
-	m.stated = append(m.stated, s)
+	m.stated, m.calls = append(m.stated, s), append(m.calls, req)
 	repeat := m.made[s.CreateID]
 	m.made[s.CreateID] = true
-	if m.lose {
-		m.lose = false
+	if m.lost() {
 		return nil, errors.New("the link is cut")
 	}
-	return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusDone, Repeat: repeat}, nil
+	status := hostcall.StatusDone
+	if m.status != "" {
+		status = m.status
+	}
+	return &hostpb.CallReply{OpId: req.GetOpId(), Status: status, Repeat: repeat}, nil
 }
 
 func (m *machine) FirstBoot(_ context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
-	m.booted++
-	return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusDone}, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls = append(m.calls, req)
+	repeat := m.started[req.GetOpId()]
+	if !repeat {
+		m.started[req.GetOpId()] = true
+		m.booted++
+	}
+	if m.lost() {
+		return nil, errors.New("the link is cut")
+	}
+	return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusDone, Repeat: repeat}, nil
 }
 
 // site is one controller of team A with a worker assigned to its team, the
@@ -134,11 +184,15 @@ type site struct {
 	service  *selection
 	machine  *machine
 	assigned map[string]Assignment
-	// unverified is the answer of Authorized when set, and over that of
-	// Limits.
-	unverified, over error
-	limited          []Request
-	linked           []Assignment
+	// unverified is the answer of Authorized when set, over that of
+	// Limits and used that of Unused.
+	unverified, over, used error
+	// mu is held while a hook writes what follows.
+	mu sync.Mutex
+	// numbered counts the times Unused was asked.
+	numbered int
+	limited  []Request
+	linked   []Assignment
 }
 
 func newSite(t *testing.T) *site {
@@ -146,7 +200,7 @@ func newSite(t *testing.T) *site {
 	return &site{
 		t: t, clock: start, key: key, store: &memory{kept: map[Key]Reservation{}},
 		service:  &selection{worker: workerX, seq: 4, ref: refX, reserved: map[string]Reply{}},
-		machine:  &machine{t: t, controller: public(key), made: map[string]bool{}},
+		machine:  &machine{t: t, controller: public(key), made: map[string]bool{}, started: map[string]bool{}},
 		assigned: map[string]Assignment{workerX: {Worker: workerX, Epoch: 7, Seq: 4, Ref: refX}},
 	}
 }
@@ -178,13 +232,26 @@ func (s *site) placer(team string) *Placer {
 			if scope != s.scope(team) {
 				s.t.Errorf("limits were asked for %+v", scope)
 			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
 			s.limited = append(s.limited, r)
 			return s.over
+		},
+		Unused: func(_ context.Context, scope Scope, session string, generation int64) error {
+			if scope != s.scope(team) || session != "run-1" || generation != 1 {
+				s.t.Errorf("the calls of generation %d of %q were asked about for %+v", generation, session, scope)
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.numbered++
+			return s.used
 		},
 		Worker: func(_ context.Context, scope Scope, a Assignment) (Calls, error) {
 			if scope != s.scope(team) {
 				s.t.Errorf("a link was asked for %+v", scope)
 			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
 			s.linked = append(s.linked, a)
 			return s.machine, nil
 		},
@@ -200,14 +267,18 @@ func wanted() Want {
 	return Want{Session: "run-1", Generation: 1, Class: "standard", EndBy: start.Add(time.Hour)}
 }
 
-func createCall(id string, seq int64) *hostpb.CallRequest {
-	return &hostpb.CallRequest{OpId: id, RunId: "run-1", Generation: 1, Seq: seq, Op: "create", Spec: &hostpb.HostSpec{
-		Image: "aether/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30,
-	}}
+func vmSpec() *hostpb.HostSpec {
+	return &hostpb.HostSpec{Image: "aether/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30}
 }
 
-func bootCall(id string, seq int64) *hostpb.CallRequest {
-	return &hostpb.CallRequest{OpId: id, RunId: "run-1", Generation: 1, Seq: seq, Op: "boot"}
+// kept is team A's reservation of generation 1 of run-1 as it is stored.
+func (s *site) kept() Reservation {
+	s.t.Helper()
+	r, ok, err := s.store.Load(s.scope(teamA).key("run-1", 1))
+	if err != nil || !ok {
+		s.t.Fatalf("the reservation = %v, %v", ok, err)
+	}
+	return r
 }
 
 // A create is asked of the selection service with every field of the
@@ -216,7 +287,7 @@ func bootCall(id string, seq int64) *hostpb.CallRequest {
 // worker and the order selected.
 func TestCreateSignsTheSelectionItAskedFor(t *testing.T) {
 	s := newSite(t)
-	reply, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2))
+	reply, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec())
 	if err != nil || reply.GetStatus() != hostcall.StatusDone || reply.GetRepeat() {
 		t.Fatalf("Create = %v, %v", reply, err)
 	}
@@ -242,8 +313,12 @@ func TestCreateSignsTheSelectionItAskedFor(t *testing.T) {
 	if fmt.Sprint(s.limited) != fmt.Sprint([]Request{want}) || fmt.Sprint(s.linked) != fmt.Sprint([]Assignment{s.assigned[workerX]}) {
 		t.Fatalf("limits were asked for %v and links for %v", s.limited, s.linked)
 	}
-	kept, ok, _ := s.store.Load(s.scope(teamA).key("run-1", 1))
-	if !ok || kept != (Reservation{Operator: "o", Request: want, Worker: workerX, Seq: 4, OrderRef: refX}) || s.store.saves != 2 {
+	kept := s.kept()
+	whole := Reservation{
+		Revision: 4, Operator: "o", Request: want, Worker: workerX, Seq: 4, OrderRef: refX, Spec: kept.Spec,
+		Admit: 1, Create: Call{ID: kept.Create.ID, Seq: 2, State: hostcall.StatusDone}, Boot: Call{ID: kept.Boot.ID, Seq: 3},
+	}
+	if kept != whole || len(kept.Spec) != 64 || s.store.saves != 4 {
 		t.Fatalf("after %d saves the reservation is %+v", s.store.saves, kept)
 	}
 }
@@ -254,17 +329,17 @@ func TestCreateSignsTheSelectionItAskedFor(t *testing.T) {
 func TestCreateAskedAgainReservesAndMakesOnce(t *testing.T) {
 	s := newSite(t)
 	s.machine.lose = true
-	if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2)); err == nil {
+	if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); err == nil {
 		t.Fatal("Create over a cut link was answered")
 	}
 	s.service.down = ErrUnanswered
-	if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2)); !errors.Is(err, ErrUnanswered) {
+	if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrUnanswered) {
 		t.Fatalf("Create with no answer from the service: %v", err)
 	}
 	s.service.down = nil
 	s.clock = s.clock.Add(placementv1.Life)
-	reply, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-2", 4))
-	if err != nil || !reply.GetRepeat() || reply.GetOpId() != "op-2" {
+	reply, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec())
+	if err != nil || !reply.GetRepeat() {
 		t.Fatalf("Create asked again = %v, %v", reply, err)
 	}
 	if len(s.service.asked) != 3 || s.service.asked[0] != s.service.asked[1] || s.service.asked[1] != s.service.asked[2] || len(s.service.reserved) != 1 {
@@ -273,8 +348,8 @@ func TestCreateAskedAgainReservesAndMakesOnce(t *testing.T) {
 	if len(s.machine.stated) != 2 || s.machine.stated[0] != s.machine.stated[1] || len(s.machine.made) != 1 {
 		t.Fatalf("the worker made %d VMs under %+v", len(s.machine.made), s.machine.stated)
 	}
-	if s.store.saves != 2 {
-		t.Fatalf("the reservation was saved %d times", s.store.saves)
+	if s.store.saves != 4 || s.numbered != 1 {
+		t.Fatalf("the reservation was saved %d times, and its calls numbered %d times", s.store.saves, s.numbered)
 	}
 }
 
@@ -283,7 +358,7 @@ func TestCreateAskedAgainReservesAndMakesOnce(t *testing.T) {
 func TestEachTeamHasItsOwnReservation(t *testing.T) {
 	s := newSite(t)
 	for _, team := range []string{teamA, teamB} {
-		if _, err := s.placer(team).Create(t.Context(), wanted(), createCall("op-1", 2)); err != nil {
+		if _, err := s.placer(team).Create(t.Context(), wanted(), vmSpec()); err != nil {
 			t.Fatalf("team %s: %v", team, err)
 		}
 	}
@@ -321,7 +396,7 @@ func TestCreateRefusesAnAnswerThatIsNotItsSelection(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newSite(t)
 			s.service.edit = edit
-			if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2)); !errors.Is(err, ErrReply) {
+			if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrReply) {
 				t.Fatalf("Create = %v", err)
 			}
 			kept, _, _ := s.store.Load(s.scope(teamA).key("run-1", 1))
@@ -343,13 +418,13 @@ func TestCreateRefusesASelectionThatMoved(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newSite(t)
 			s.machine.lose = true
-			if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2)); err == nil {
+			if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); err == nil {
 				t.Fatal("Create over a cut link was answered")
 			}
 			s.assigned[workerY] = Assignment{Worker: workerY, Epoch: 7, Seq: 4, Ref: refY}
 			s.assigned[workerX] = Assignment{Worker: workerX, Epoch: 7, Seq: 5, Ref: refY}
 			s.service.edit = edit
-			if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2)); !errors.Is(err, ErrMoved) {
+			if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrMoved) {
 				t.Fatalf("Create = %v", err)
 			}
 			kept, _, _ := s.store.Load(s.scope(teamA).key("run-1", 1))
@@ -374,7 +449,7 @@ func TestCreateSignsNothingTheAssignmentsDoNotBearOut(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newSite(t)
 			change(s)
-			if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2)); !errors.Is(err, ErrNotAssigned) {
+			if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrNotAssigned) {
 				t.Fatalf("Create = %v", err)
 			}
 			if len(s.limited) != 0 || len(s.linked) != 0 || len(s.machine.stated) != 0 {
@@ -387,7 +462,7 @@ func TestCreateSignsNothingTheAssignmentsDoNotBearOut(t *testing.T) {
 func TestCreateSignsNothingOverTheTeamsLimits(t *testing.T) {
 	s := newSite(t)
 	s.over = errors.New("over the team's memory")
-	if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2)); !errors.Is(err, s.over) {
+	if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, s.over) {
 		t.Fatalf("Create = %v", err)
 	}
 	if len(s.limited) != 1 || len(s.linked) != 0 || len(s.machine.stated) != 0 {
@@ -400,24 +475,26 @@ func TestCreateSignsNothingOverTheTeamsLimits(t *testing.T) {
 func TestCreateIsNotStartedLateNorAsAnotherVM(t *testing.T) {
 	s := newSite(t)
 	s.service.down = ErrUnavailable
-	if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2)); !errors.Is(err, ErrUnavailable) {
+	if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("Create with no worker to give: %v", err)
 	}
 	s.service.down = nil
-	for name, other := range map[string]func(*Want, *hostpb.CallRequest){
-		"another class":  func(w *Want, _ *hostpb.CallRequest) { w.Class = "large" },
-		"another end":    func(w *Want, _ *hostpb.CallRequest) { w.EndBy = w.EndBy.Add(time.Hour) },
-		"another memory": func(_ *Want, r *hostpb.CallRequest) { r.Spec.MemoryLimitBytes <<= 1 },
-		"another CPU":    func(_ *Want, r *hostpb.CallRequest) { r.Spec.CpuLimit = 4 },
+	for name, other := range map[string]func(*Want, *hostpb.HostSpec){
+		"another class":  func(w *Want, _ *hostpb.HostSpec) { w.Class = "large" },
+		"another end":    func(w *Want, _ *hostpb.HostSpec) { w.EndBy = w.EndBy.Add(time.Hour) },
+		"another memory": func(_ *Want, spec *hostpb.HostSpec) { spec.MemoryLimitBytes <<= 1 },
+		"another CPU":    func(_ *Want, spec *hostpb.HostSpec) { spec.CpuLimit = 4 },
+		"another image":  func(_ *Want, spec *hostpb.HostSpec) { spec.Image = "aether/standard:2" },
+		"another user":   func(_ *Want, spec *hostpb.HostSpec) { spec.User = "root" },
 	} {
-		want, req := wanted(), createCall("op-1", 2)
-		other(&want, req)
-		if _, err := s.placer(teamA).Create(t.Context(), want, req); !errors.Is(err, ErrReserved) {
+		want, spec := wanted(), vmSpec()
+		other(&want, spec)
+		if _, err := s.placer(teamA).Create(t.Context(), want, spec); !errors.Is(err, ErrReserved) {
 			t.Errorf("Create of %s = %v", name, err)
 		}
 	}
 	s.clock = s.clock.Add(placementv1.Life + time.Second)
-	if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2)); !errors.Is(err, ErrExpired) {
+	if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrExpired) {
 		t.Fatalf("Create past its time to start: %v", err)
 	}
 	if len(s.service.asked) != 1 || len(s.machine.stated) != 0 || s.store.saves != 2 {
@@ -430,22 +507,22 @@ func TestCreateIsNotStartedLateNorAsAnotherVM(t *testing.T) {
 // made its VM, nothing more is asked, sent or first started under it.
 func TestALateCreateClosesItsReservation(t *testing.T) {
 	s := newSite(t)
-	if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2)); err != nil {
+	if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); err != nil {
 		t.Fatal(err)
 	}
 	s.clock = start.Add(placementv1.Life + time.Second)
-	if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2)); !errors.Is(err, ErrExpired) {
+	if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrExpired) {
 		t.Fatalf("Create past its time to start: %v", err)
 	}
 	s.clock = start
-	if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-2", 4)); !errors.Is(err, ErrExpired) {
+	if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrExpired) {
 		t.Fatalf("Create under a closed reservation: %v", err)
 	}
-	if _, err := s.placer(teamA).FirstBoot(t.Context(), "run-1", 1, bootCall("op-3", 5)); !errors.Is(err, ErrExpired) {
+	if _, err := s.placer(teamA).FirstBoot(t.Context(), "run-1", 1); !errors.Is(err, ErrExpired) {
 		t.Fatalf("FirstBoot under a closed reservation: %v", err)
 	}
 	kept, _, _ := s.store.Load(s.scope(teamA).key("run-1", 1))
-	if !kept.Closed || kept.Worker != workerX || len(s.service.asked) != 1 || len(s.machine.stated) != 1 || s.machine.booted != 0 || s.store.saves != 3 {
+	if !kept.Closed || kept.Worker != workerX || len(s.service.asked) != 1 || len(s.machine.stated) != 1 || s.machine.booted != 0 || s.store.saves != 5 {
 		t.Fatalf("after %d saves the reservation is %+v; the service was asked %d times and the worker %d", s.store.saves, kept, len(s.service.asked), len(s.machine.stated))
 	}
 }
@@ -456,7 +533,7 @@ func TestALateCreateClosesItsReservation(t *testing.T) {
 func TestAReservationIsOfTheControllerThatMadeIt(t *testing.T) {
 	s := newSite(t)
 	whole := s.placer(teamA).cfg
-	if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2)); err != nil {
+	if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); err != nil {
 		t.Fatal(err)
 	}
 	later := seeded(9)
@@ -472,10 +549,10 @@ func TestAReservationIsOfTheControllerThatMadeIt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = p.Create(t.Context(), wanted(), createCall("op-2", 4)); !errors.Is(err, ErrReserved) {
+		if _, err = p.Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrReserved) {
 			t.Errorf("Create at %s = %v", name, err)
 		}
-		if _, err = p.FirstBoot(t.Context(), "run-1", 1, bootCall("op-3", 5)); !errors.Is(err, ErrReserved) {
+		if _, err = p.FirstBoot(t.Context(), "run-1", 1); !errors.Is(err, ErrReserved) {
 			t.Errorf("FirstBoot at %s = %v", name, err)
 		}
 	}
@@ -485,7 +562,7 @@ func TestAReservationIsOfTheControllerThatMadeIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = p.FirstBoot(t.Context(), "run-1", 1, bootCall("op-3", 5)); !errors.Is(err, ErrNoSelection) {
+	if _, err = p.FirstBoot(t.Context(), "run-1", 1); !errors.Is(err, ErrNoSelection) {
 		t.Errorf("FirstBoot by another operator's controller = %v", err)
 	}
 	if len(s.service.asked) != 1 || len(s.machine.stated) != 1 || s.machine.booted != 0 {
@@ -498,40 +575,29 @@ func TestAReservationIsOfTheControllerThatMadeIt(t *testing.T) {
 func TestCreateStopsWhereItsReservationIsNotStored(t *testing.T) {
 	s := newSite(t)
 	s.store.failing = true
-	if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2)); err == nil || len(s.service.asked) != 0 {
+	if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); err == nil || len(s.service.asked) != 0 {
 		t.Fatalf("Create = %v after %d requests", err, len(s.service.asked))
 	}
 	s.store.failing = false
 	s.service.edit = func(*Reply) { s.store.failing = true }
-	if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2)); err == nil || len(s.machine.stated) != 0 || len(s.linked) != 0 {
+	if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); err == nil || len(s.machine.stated) != 0 || len(s.linked) != 0 {
 		t.Fatalf("Create = %v after %d statements", err, len(s.machine.stated))
 	}
 }
 
-func TestCreateTakesOnlyACreateOfItsSession(t *testing.T) {
-	for name, c := range map[string]struct {
-		want func(*Want)
-		req  func(*hostpb.CallRequest)
-	}{
-		"a boot":                  {req: func(r *hostpb.CallRequest) { r.Op = "boot" }},
-		"another session":         {req: func(r *hostpb.CallRequest) { r.RunId = "run-2" }},
-		"another generation":      {req: func(r *hostpb.CallRequest) { r.Generation = 2 }},
-		"no CPU ceiling":          {req: func(r *hostpb.CallRequest) { r.Spec.CpuLimit = 0 }},
-		"no memory ceiling":       {req: func(r *hostpb.CallRequest) { r.Spec.MemoryLimitBytes = 0 }},
-		"no spec":                 {req: func(r *hostpb.CallRequest) { r.Spec = nil }},
-		"half a run ID":           {want: func(w *Want) { w.Session = "1" }, req: func(r *hostpb.CallRequest) { r.RunId = "1" }},
-		"generation zero":         {want: func(w *Want) { w.Generation = 0 }, req: func(r *hostpb.CallRequest) { r.Generation = 0 }},
-		"an end before the start": {want: func(w *Want) { w.EndBy = start.Add(placementv1.Life) }},
+func TestCreateTakesOnlyAVMOfAGenerationOfAWholeSession(t *testing.T) {
+	for name, change := range map[string]func(*Want, **hostpb.HostSpec){
+		"no CPU ceiling":          func(_ *Want, spec **hostpb.HostSpec) { (*spec).CpuLimit = 0 },
+		"no memory ceiling":       func(_ *Want, spec **hostpb.HostSpec) { (*spec).MemoryLimitBytes = 0 },
+		"no spec":                 func(_ *Want, spec **hostpb.HostSpec) { *spec = nil },
+		"half a run ID":           func(w *Want, _ **hostpb.HostSpec) { w.Session = "1" },
+		"generation zero":         func(w *Want, _ **hostpb.HostSpec) { w.Generation = 0 },
+		"an end before the start": func(w *Want, _ **hostpb.HostSpec) { w.EndBy = start.Add(placementv1.Life) },
 	} {
 		s := newSite(t)
-		want, req := wanted(), createCall("op-1", 2)
-		if c.want != nil {
-			c.want(&want)
-		}
-		if c.req != nil {
-			c.req(req)
-		}
-		if _, err := s.placer(teamA).Create(t.Context(), want, req); err == nil || len(s.store.kept) != 0 || len(s.service.asked) != 0 {
+		want, spec := wanted(), vmSpec()
+		change(&want, &spec)
+		if _, err := s.placer(teamA).Create(t.Context(), want, spec); err == nil || len(s.store.kept) != 0 || len(s.service.asked) != 0 {
 			t.Errorf("Create of %s = %v, with %d reservations", name, err, len(s.store.kept))
 		}
 	}
@@ -542,24 +608,21 @@ func TestCreateTakesOnlyACreateOfItsSession(t *testing.T) {
 func TestFirstBootGoesWhereItsCreateWent(t *testing.T) {
 	s := newSite(t)
 	p := s.placer(teamA)
-	if _, err := p.FirstBoot(t.Context(), "run-1", 1, bootCall("op-2", 3)); !errors.Is(err, ErrNoSelection) {
+	if _, err := p.FirstBoot(t.Context(), "run-1", 1); !errors.Is(err, ErrNoSelection) {
 		t.Fatalf("FirstBoot before any create: %v", err)
 	}
-	if _, err := p.Create(t.Context(), wanted(), createCall("op-1", 2)); err != nil {
+	if _, err := p.Create(t.Context(), wanted(), vmSpec()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.FirstBoot(t.Context(), "run-1", 1, createCall("op-2", 3)); err == nil {
-		t.Fatal("FirstBoot took a create")
-	}
-	if _, err := s.placer(teamB).FirstBoot(t.Context(), "run-1", 1, bootCall("op-2", 3)); !errors.Is(err, ErrNoSelection) {
+	if _, err := s.placer(teamB).FirstBoot(t.Context(), "run-1", 1); !errors.Is(err, ErrNoSelection) {
 		t.Fatalf("FirstBoot of another team's create: %v", err)
 	}
-	reply, err := s.placer(teamA).FirstBoot(t.Context(), "run-1", 1, bootCall("op-2", 3))
+	reply, err := s.placer(teamA).FirstBoot(t.Context(), "run-1", 1)
 	if err != nil || reply.GetStatus() != hostcall.StatusDone || s.machine.booted != 1 || s.linked[len(s.linked)-1] != s.assigned[workerX] {
 		t.Fatalf("FirstBoot = %v, %v", reply, err)
 	}
 	s.assigned[workerX] = Assignment{Worker: workerX, Epoch: 7, Seq: 5, Ref: refY}
-	if _, err = p.FirstBoot(t.Context(), "run-1", 1, bootCall("op-3", 4)); !errors.Is(err, ErrNotAssigned) || s.machine.booted != 1 {
+	if _, err = p.FirstBoot(t.Context(), "run-1", 1); !errors.Is(err, ErrNotAssigned) || s.machine.booted != 1 {
 		t.Fatalf("FirstBoot under a later order: %v", err)
 	}
 }
@@ -581,8 +644,8 @@ func TestAnAnswerToAnotherCallIsNoAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = p.Create(t.Context(), wanted(), createCall("op-1", 2)); err == nil {
-		t.Fatal("Create took an answer to another call")
+	if _, err = p.Create(t.Context(), wanted(), vmSpec()); err == nil || s.kept().Create.State != Sent {
+		t.Fatalf("Create took an answer to another call: %v, and stored %q", err, s.kept().Create.State)
 	}
 }
 
@@ -594,6 +657,7 @@ func TestNewRefusesAPlacerThatLacksAPart(t *testing.T) {
 		"no reservations":      func(c *Config) { c.Reservations = nil },
 		"no assignments":       func(c *Config) { c.Authorized = nil },
 		"no limits":            func(c *Config) { c.Limits = nil },
+		"no record of calls":   func(c *Config) { c.Unused = nil },
 		"no workers":           func(c *Config) { c.Worker = nil },
 		"no clock":             func(c *Config) { c.Now = nil },
 		"no operator":          func(c *Config) { c.Scope.Operator = "" },

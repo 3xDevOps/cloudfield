@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
@@ -19,6 +20,8 @@ import (
 // the service made one. There is at most one for a generation of a session
 // of a team of an operator's cell, and its request never changes.
 type Reservation struct {
+	// Revision counts the times the reservation was stored, from 1.
+	Revision int64 `json:"revision"`
 	// Operator is the operator of the controller that reserved. The
 	// request names the rest of that controller.
 	Operator string  `json:"operator"`
@@ -32,9 +35,57 @@ type Reservation struct {
 	// Closed is set once the create was asked for past its time to start.
 	// Nothing more is asked or sent under a closed reservation.
 	Closed bool `json:"closed"`
+	// Spec is the SHA-256 of the spec of the VM the create asks for.
+	Spec string `json:"spec"`
+	// Admit is the number left free for the admit the worker makes itself
+	// just before the create. The controller never sends it and records
+	// no answer to it.
+	Admit int64 `json:"admit"`
+	// Create and Boot are the two calls the controller sends, numbered
+	// after Admit. They are stored with the create ID, before anything is
+	// asked, and never change but in their State.
+	Create Call `json:"create"`
+	Boot   Call `json:"boot"`
 }
 
+// Sent is the State of a call that was stored as about to leave and has
+// no answer stored: the worker may have carried it out.
+const Sent = "sent"
+
+// Call is one call a controller sends for a reservation.
+type Call struct {
+	// ID is the call's op_id, the same at every attempt.
+	ID string `json:"id"`
+	// Seq is the call's number among the calls of the generation.
+	Seq int64 `json:"seq"`
+	// State is empty until the call first leaves, then Sent, then the
+	// status of the worker's last answer that settled it.
+	State string `json:"state"`
+}
+
+// The statuses of a worker's answer that a Placer reads, as internal/hostcall
+// names them: a call that was carried out, and one still being carried out
+// when its answer was given.
+const (
+	statusDone    = "done"
+	statusRunning = "running"
+)
+
+// The numbers of the calls of a generation that nothing else calls.
+const (
+	admitSeq  = 1
+	createSeq = 2
+	bootSeq   = 3
+)
+
 func (r Reservation) selected() bool { return r.Worker != "" }
+
+// numbered reports whether r holds the calls of a generation that was
+// this controller's placement's to number from its first call.
+func (r Reservation) numbered() bool {
+	return r.Admit == admitSeq && r.Create.Seq == createSeq && r.Boot.Seq == bootSeq &&
+		r.Create.ID != "" && r.Boot.ID != "" && r.Create.ID != r.Boot.ID
+}
 
 func (r Reservation) scope() Scope {
 	return Scope{Operator: r.Operator, Cell: r.Request.Cell, Team: r.Request.Team, Controller: r.Request.Controller, Epoch: r.Request.Epoch}
@@ -54,12 +105,21 @@ type Key struct {
 type Reservations interface {
 	// Load returns the reservation of k, and whether there is one.
 	Load(k Key) (Reservation, bool, error)
-	// Save keeps r in place of the reservation of the same Key. What it
-	// returned nil for survives a power cut.
+	// Save keeps r in place of the reservation of the same Key when
+	// r.Revision is one more than that reservation's, or 1 where there is
+	// none. Any other is ErrStale and keeps nothing. What it returned nil
+	// for survives a power cut.
 	Save(r Reservation) error
 }
 
-// Dir keeps each reservation in a file of its own in one directory.
+// ErrStale is a Save of a reservation that another Save took the place of
+// since it was read: the reservation is read again before anything more
+// is done under it.
+var ErrStale = errors.New("worker placement: the reservation was stored anew since it was read")
+
+// Dir keeps each reservation in a file of its own in one directory. Every
+// Save of the directory, by this process or another, waits its turn on
+// one lock file.
 type Dir string
 
 func (d Dir) path(k Key) string {
@@ -91,6 +151,24 @@ func (d Dir) Save(r Reservation) error {
 	raw, err := json.Marshal(r)
 	if err != nil {
 		return fmt.Errorf("worker placement: %w", err)
+	}
+	if err = os.MkdirAll(string(d), 0o700); err != nil {
+		return fmt.Errorf("worker placement: keep a reservation: %w", err)
+	}
+	lock, err := os.OpenFile(filepath.Join(string(d), "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("worker placement: keep a reservation: %w", err)
+	}
+	defer lock.Close() //nolint:errcheck // closing gives the lock up
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return fmt.Errorf("worker placement: keep a reservation: %w", err)
+	}
+	stored, _, err := d.Load(r.key())
+	if err != nil {
+		return err
+	}
+	if r.Revision != stored.Revision+1 {
+		return fmt.Errorf("%w: revision %d is stored, not %d", ErrStale, stored.Revision, r.Revision-1)
 	}
 	if err = selfupdate.WriteFileAtomic(d.path(r.key()), raw); err != nil {
 		return fmt.Errorf("worker placement: keep a reservation: %w", err)
