@@ -82,8 +82,8 @@ describe('ChangesBar', () => {
   })
 
   it('offers Review only while there are changed files to review', () => {
-    for (const record of [seed(), seed({ files: [] }), seed({ files, status: 'merged' })]) {
-      const { unmount } = render(<ReviewButton run={record} go={go} />)
+    for (const opts of [{}, { files: [] }, { files, status: 'merged' as const }]) {
+      const { unmount } = render(<ReviewButton run={seed(opts)} go={go} />)
       expect(screen.queryByRole('button', { name: 'Review' })).toBeNull()
       unmount()
     }
