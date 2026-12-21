@@ -87,7 +87,27 @@ func (g *generations) set(run string, generation int64) error {
 		g.of[run] = generation
 		g.at[run] = g.changes
 	}
-	data, err := json.Marshal(g.of)
+	return g.write(g.of)
+}
+
+// forget is set(run, 0) that keeps run's record when the file cannot be
+// written, so that asking again forgets it.
+func (g *generations) forget(run string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	left := maps.Clone(g.of)
+	delete(left, run)
+	if err := g.write(left); err != nil {
+		return err
+	}
+	g.changes++
+	g.of = left
+	delete(g.at, run)
+	return nil
+}
+
+func (g *generations) write(of map[string]int64) error {
+	data, err := json.Marshal(of)
 	if err != nil {
 		return err
 	}
