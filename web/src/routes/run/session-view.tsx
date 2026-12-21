@@ -215,7 +215,7 @@ function SessionWelcome({ run, agentName }: { run: RunRecord; agentName: string 
   const workspace = useStore((s) => s.workspaces[run.workspace_id]?.name ?? run.workspace_id)
   const owner = useStore((s) => memberName(s, run.member_id))
   return (
-    <section aria-label="Session overview" className="flex min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-6 [scrollbar-gutter:stable_both-edges]">
+    <section aria-label="Session overview" className="flex min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-[calc(var(--composer-height)+1.5rem)] [scrollbar-gutter:stable_both-edges]">
       <div className="field-plate m-auto flex w-full min-w-0 max-w-sm flex-col items-center gap-6">
         <div
           aria-hidden="true"
@@ -602,7 +602,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
           role="log"
           aria-live="off"
           aria-label="Chat"
-          className="min-h-0 flex-1 [mask-image:linear-gradient(black_calc(100%_-_var(--composer-height)_-_1rem),transparent_calc(100%_-_var(--composer-height)))]"
+          className="min-h-0 flex-1 scroll-pb-[calc(var(--composer-height)+1rem)] [mask-image:linear-gradient(black_calc(100%_-_var(--composer-height)_-_1rem),transparent_calc(100%_-_var(--composer-height)))]"
           style={loading || (enhanced && count === 0) ? { display: 'none' } : undefined}
           data={older ? [null, ...flat] : flat}
           shift={shift}
@@ -639,7 +639,11 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
               role="article"
               aria-posinset={index + (older ? 0 : 1)}
               aria-setsize={flat.length}
-              onFocus={() => setFocused(item.key)}
+              onFocus={(event) => {
+                setFocused(item.key)
+                const target = event.target
+                if (target.matches(':focus-visible')) target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+              }}
               onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget)) setFocused(null)
               }}

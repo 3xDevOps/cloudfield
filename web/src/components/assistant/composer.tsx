@@ -160,7 +160,7 @@ export function AssistantComposer({ textarea, running, dock }: {
   const keys = shortcutLabel('composer-send')
   const sendLabel = busy ? 'Sending…' : running ? 'Queue' : 'Send'
   return (
-    <div className="shrink-0 pb-[var(--keyboard-inset,0px)]">
+    <div className="shrink-0 bg-canvas pb-[var(--keyboard-inset,0px)]">
       <div className="flex flex-col gap-2 px-3 pt-2 pb-3">
         {dock}
         {error && <Callout tone="failed" role="alert">{error}</Callout>}

@@ -1,0 +1,56 @@
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Ellipsis } from '@/components/icons'
+import { Button } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+
+export const noticeFold = '[button[data-compact]_&]:sr-only'
+
+export function NoticeActions({ children, label = 'More actions' }: { children: ReactNode; label?: string }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [menu, setMenu] = useState(false)
+  useLayoutEffect(() => {
+    const group = ref.current!
+    const row = group.parentElement!
+    const summary = group.previousElementSibling!
+    const measure = () => {
+      if (!row.clientWidth) return
+      group.style.display = ''
+      const trigger = group.nextElementSibling as HTMLElement | null
+      if (trigger) trigger.style.display = 'none'
+      const buttons = [...group.querySelectorAll('button')]
+      for (const button of buttons) button.removeAttribute('data-compact')
+      const title = summary.querySelector('[data-notice-title]') ?? summary.querySelector('button > span') ?? summary
+      const fits = () => row.scrollWidth <= row.clientWidth && title.getBoundingClientRect().right <= summary.getBoundingClientRect().right && title.scrollWidth <= title.clientWidth
+      for (const button of buttons.reverse()) {
+        if (fits()) break
+        if (button.querySelector('svg')) button.setAttribute('data-compact', '')
+      }
+      const overflow = !fits() && buttons.length > 0
+      group.style.display = overflow ? 'none' : 'flex'
+      if (trigger) trigger.style.display = ''
+      setMenu(overflow)
+    }
+    const resize = new ResizeObserver(measure)
+    resize.observe(row)
+    const mutations = new MutationObserver(measure)
+    mutations.observe(row, { subtree: true, childList: true, characterData: true })
+    measure()
+    return () => {
+      resize.disconnect()
+      mutations.disconnect()
+    }
+  }, [])
+  return (
+    <>
+      <div ref={ref} data-flow className="relative flex shrink-0 items-center gap-1 py-1 empty:hidden">{children}</div>
+      {menu && (
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button size="icon-sm" variant="ghost" label={label}><Ellipsis /></Button>
+          </PopoverTrigger>
+          <PopoverContent side="top" align="end" className="flex w-fit flex-col gap-1 p-1">{children}</PopoverContent>
+        </Popover>
+      )}
+    </>
+  )
+}

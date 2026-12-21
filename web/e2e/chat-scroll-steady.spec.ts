@@ -55,4 +55,23 @@ test('wheeling to the end of a working session leaves Chat still', async ({ page
   expect(tops.filter((top, n) => n > 0 && top < tops[n - 1]), 'the list never moves back on the way to the end').toEqual([])
   const last = frames.at(-1)!
   expect(last.height - last.top - last.box, 'the list rests at its end').toBeLessThanOrEqual(1)
+
+  await log.hover()
+  await page.mouse.wheel(0, -500)
+  await expect(jump).toBeVisible()
+  const covered = log.getByText('paragraph 30', { exact: true })
+  await covered.evaluate((node) => {
+    const log = node.closest('[role="log"]')!
+    const previous = node.previousElementSibling as HTMLElement
+    previous.tabIndex = 0
+    node.tabIndex = 0
+    previous.focus({ preventScroll: true })
+    log.scrollTop += node.getBoundingClientRect().bottom - log.getBoundingClientRect().bottom + 20
+  })
+  await page.keyboard.press('Tab')
+  await expect(covered).toBeFocused()
+  await expect.poll(() => covered.evaluate((node) => {
+    const log = node.closest('[role="log"]')!
+    return node.getBoundingClientRect().bottom <= log.getBoundingClientRect().bottom - parseFloat(getComputedStyle(log).scrollPaddingBottom) + 1
+  })).toBe(true)
 })

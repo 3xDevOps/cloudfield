@@ -283,5 +283,5 @@ space beside the composer transparent and selectable.
 Show the first applicable notice in this order. Sign-in or agent failure
 comes first, followed by stall recovery, sandbox or conversation state,
 changes, then the finish decision. The count reveals the remaining rows
-above it. Keep the full error in the disclosure and fold secondary actions
-before cutting the summary.
+above it. Keep the full error in the disclosure and fold actions from right to left, the primary action last. Use a menu
+before cutting the title. Reserve footer clearance for the overview and keyboard focus.

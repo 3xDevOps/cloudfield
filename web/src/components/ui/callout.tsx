@@ -1,3 +1,4 @@
+import { NoticeActions } from '@/components/ui/notice-actions'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import { CircleAlert, CircleCheck, CircleX, Info, Pause, TriangleAlert } from '@/components/icons'
@@ -98,12 +99,13 @@ export function Callout({
 }
 
 /** A callout folded to one row: the title, then `inline` while folded, then the actions. `children` open behind the row's arrow, above the row unless `opensUp` is false; `note` stays shown under the row. */
-export function CalloutRow({ mark, tone, title, inline, actions, note, defaultOpen = false, opensUp = true, children }: {
+export function CalloutRow({ mark, tone, title, inline, actions, menuLabel, note, defaultOpen = false, opensUp = true, children }: {
   tone: NoticeTone
   title: React.ReactNode
   mark?: React.ReactNode
   inline?: React.ReactNode
   actions: React.ReactNode
+  menuLabel?: string
   note?: React.ReactNode
   defaultOpen?: boolean
   opensUp?: boolean
@@ -122,14 +124,14 @@ export function CalloutRow({ mark, tone, title, inline, actions, note, defaultOp
           <span aria-hidden className={cn('shrink-0 [&_svg]:size-4', text)}>{mark}</span>
           <div className="min-w-0 flex-1">
             <WorkGroup
-              summary={<><span className={cn('font-medium', text)}>{title}</span>{!open && inline && <> / {inline}</>}</>}
+              summary={<><span data-notice-title className={cn('font-medium', text)}>{title}</span>{!open && inline && <> / {inline}</>}</>}
               expanded={open}
               controls={panelID}
               opensUp
               onToggle={() => setOpen(!open)}
             />
           </div>
-          {actions && <div className="flex max-w-2/3 items-center gap-1 overflow-x-auto py-1">{actions}</div>}
+          {actions && <NoticeActions label={menuLabel}>{actions}</NoticeActions>}
         </div>
         {note && <p className="text-ui-sm text-muted">{note}</p>}
       </Callout>
