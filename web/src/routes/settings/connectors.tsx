@@ -17,6 +17,7 @@ import { randomID } from '@/lib/utils'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { useCapability, useCommandName } from '@/store/hooks'
+import { useKept } from '@/store/kept'
 
 /** The section's element id and its `section` route param. */
 export const CONNECTORS_SECTION_ID = 'connectors'
@@ -276,10 +277,10 @@ function Connectors({ client }: { client: Api }) {
   const servesEdge = useCapability().hasMethod('server.edge')
   const cli = useCommandName()
   const route = useStore((s) => s.route)
-  const [connectors, setConnectors] = useState<Connector[] | null>(null)
-  const [info, setInfo] = useState<ListInfo>({})
+  const [connectors, setConnectors] = useKept<Connector[] | null>('connectors:list', null)
+  const [info, setInfo] = useKept<ListInfo>('connectors:info', {})
   const [listError, setListError] = useState<Failure | null>(null)
-  const [edge, setEdge] = useState<ServerEdge | null>(null)
+  const [edge, setEdge] = useKept<ServerEdge | null>('connectors:edge', null)
   const [edgeError, setEdgeError] = useState<string | null>(null)
   const [app, setApp] = useState<App>('chatgpt')
   // An attempt watches for a new connector of `app` at `into` until
@@ -318,7 +319,7 @@ function Connectors({ client }: { client: Api }) {
     const { connectors: list, ...rest } = r
     setInfo(rest)
     return list
-  }), [client])
+  }), [client, setInfo])
   const refresh = () => read().then((next) => {
     setConnectors(next)
     setListError(null)
@@ -344,7 +345,7 @@ function Connectors({ client }: { client: Api }) {
     return () => {
       live = false
     }
-  }, [client, read, servesEdge])
+  }, [client, read, servesEdge, setConnectors, setEdge])
 
   useEffect(() => {
     if (connected) done.current?.focus()

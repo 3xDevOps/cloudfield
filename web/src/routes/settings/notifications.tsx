@@ -16,6 +16,7 @@ import { disablePush, enablePush, readPush, testPush, watchAndroidPushState, typ
 import { HowItWorks } from '@/components/ui/collapsible'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
+import { useKept } from '@/store/kept'
 
 const docs = 'https://github.com/3xDevOps/cloudfield/blob/main/docs'
 
@@ -61,7 +62,7 @@ function help(state: PushState | null, gateway: string | undefined, hinted = fal
 }
 
 export function SlackSection({ client }: { client: Api }) {
-  const [status, setStatus] = useState<SlackStatusResult | null>(null)
+  const [status, setStatus] = useKept<SlackStatusResult | null>('slack:status', null)
   const [code, setCode] = useState<SlackLinkResult | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -77,7 +78,7 @@ export function SlackSection({ client }: { client: Api }) {
     return () => {
       live = false
     }
-  }, [client, attempt])
+  }, [client, attempt, setStatus])
 
   const act = (work: Promise<unknown>) => {
     setBusy(true)
@@ -172,7 +173,7 @@ function InstallHint({ onDismiss }: { onDismiss: () => void }) {
 
 export function PushSection({ client, onSubscriptionChange }: { client: Api; onSubscriptionChange?: () => void }) {
   const gateway = useStore((s) => s.capabilities?.gateway)
-  const [state, setState] = useState<PushState | null>(null)
+  const [state, setState] = useKept<PushState | null>('push:state', null)
   const [busy, setBusy] = useState(false)
   const [sent, setSent] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -191,9 +192,9 @@ export function PushSection({ client, onSubscriptionChange }: { client: Api; onS
     return () => {
       live = false
     }
-  }, [client, gateway])
+  }, [client, gateway, setState])
 
-  useEffect(() => watchAndroidPushState(setState), [])
+  useEffect(() => watchAndroidPushState(setState), [setState])
 
   const act = (work: Promise<PushState>, done = false) => {
     setBusy(true)
@@ -278,9 +279,9 @@ function destinations(prefs: NotifyPrefs, unavailable: string | null): string {
 /** subscriptions changes whenever this device subscribes or unsubscribes, so the device count is re-read. */
 export function WatchNotifySection({ client, subscriptions = 0 }: { client: Api; subscriptions?: number }) {
   const cap = useStore((s) => s.capabilities)
-  const [prefs, setPrefs] = useState<NotifyPrefs | null>(null)
-  const [quiet, setQuiet] = useState(quietDefault)
-  const [digestAt, setDigestAt] = useState('09:00')
+  const [prefs, setPrefs] = useKept<NotifyPrefs | null>('notify:prefs', null)
+  const [quiet, setQuiet] = useState(() => prefs?.quiet_hours ?? quietDefault())
+  const [digestAt, setDigestAt] = useState(() => prefs?.digest?.at ?? '09:00')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<{ row: Row; text: string } | null>(null)
   const [unavailable, setUnavailable] = useState<string | null>(null)
@@ -306,7 +307,7 @@ export function WatchNotifySection({ client, subscriptions = 0 }: { client: Api;
     return () => {
       live = false
     }
-  }, [client, attempt, supported, subscriptions])
+  }, [client, attempt, supported, subscriptions, setPrefs])
 
   if (!supported) return null
 

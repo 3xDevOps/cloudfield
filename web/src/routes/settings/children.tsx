@@ -10,6 +10,7 @@ import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { saveChildSettings, useChildSettings, useChildSettingsRead } from '@/store/children'
 import { useCapability } from '@/store/hooks'
+import { useKept } from '@/store/kept'
 
 export const childRunsLabel = 'Let my sessions start subsessions'
 
@@ -25,18 +26,18 @@ export function limitsText(limits: ChildLimits): string {
 
 /** The workspace's child-run limits as a sentence: read, reading, or the refusal. */
 function useChildLimitsText(client: Api, workspaceID: string, seq = 0): string {
-  const [read, setRead] = useState<{ workspaceID: string; text: string } | null>(null)
+  const [read, setRead] = useKept<string | null>(`child-limits:${workspaceID}`, null)
   useEffect(() => {
     let live = true
     client.workspaceChildLimits(workspaceID).then(
-      (limits) => live && setRead({ workspaceID, text: limitsText(limits) }),
-      (err: unknown) => live && setRead({ workspaceID, text: errorSentence(err) }),
+      (limits) => live && setRead(limitsText(limits)),
+      (err: unknown) => live && setRead(errorSentence(err)),
     )
     return () => {
       live = false
     }
-  }, [client, workspaceID, seq])
-  return read?.workspaceID === workspaceID ? read.text : 'Reading the limits…'
+  }, [client, workspaceID, seq, setRead])
+  return read ?? 'Reading the limits…'
 }
 
 export function ChildLimitsRow({ client, workspaceID, seq, control }: { client: Api; workspaceID: string; seq: number; control: ReactNode }) {

@@ -23,6 +23,7 @@ import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { assistantSessionID } from '@/store/assistant'
 import { useAssistantMemory, useCapability } from '@/store/hooks'
+import { useKept } from '@/store/kept'
 
 export const preferencesLabel = 'Use my preferences in the assistant'
 
@@ -53,9 +54,9 @@ function MemoryBody({ client }: { client: Api }) {
   const turns = useStore((s) => s.acpSessions[assistantSessionID]?.turns)
   const assistantChanges = useMemo(() => (turns ?? []).flatMap((turn) => turn.items).filter((item) => item.notice?.action?.target?.preference_id).length, [turns])
   const undos = useStore((s) => s.preferenceUndos)
-  const [list, setList] = useState<Preference[]>([])
-  const [enabled, setEnabled] = useState<boolean | null>(null)
-  const [load, setLoad] = useState<{ kind: 'loading' } | { kind: 'ready' } | { kind: 'failed'; error: string }>({ kind: 'loading' })
+  const [list, setList] = useKept<Preference[]>('preferences:list', [])
+  const [enabled, setEnabled] = useKept<boolean | null>('preferences:enabled', null)
+  const [load, setLoad] = useKept<{ kind: 'loading' } | { kind: 'ready' } | { kind: 'failed'; error: string }>('preferences:load', { kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const [query, setQuery] = useState('')
   const [text, setText] = useState('')
@@ -76,7 +77,8 @@ function MemoryBody({ client }: { client: Api }) {
   useEffect(() => {
     let live = true
     const before = writes.current
-    setLoad({ kind: 'loading' })
+    // The last answer stays on screen while this one is read.
+    setLoad((current) => (current.kind === 'ready' ? current : { kind: 'loading' }))
     client.preferenceList({ include_disabled: true }).then(
       (result) => {
         if (!live) return
@@ -94,7 +96,7 @@ function MemoryBody({ client }: { client: Api }) {
     return () => {
       live = false
     }
-  }, [client, attempt, assistantChanges, undos])
+  }, [client, attempt, assistantChanges, undos, setList, setEnabled, setLoad])
 
   const found = entry !== undefined && list.some((p) => p.id === entry)
   // The assistant may have changed it since the list was read.
