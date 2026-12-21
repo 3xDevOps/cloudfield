@@ -100,8 +100,9 @@ export function StopButton({ pill, label, disabled, onClick }: { pill: 'interrup
   )
 }
 
-export function ComposerBox({ textarea, autoFocus, collapsed, value, onIntent, onChange, onCaret, onFocusChange, onSend, onQueue, onEscape, placeholder, describedBy, menu, onKeyDown, combobox, onPaste, readOnly, askDisabled, uploading, images, footer, tray }: {
+export function ComposerBox({ textarea, label = 'Message the agent', autoFocus, collapsed, value, onIntent, onChange, onCaret, onFocusChange, onSend, onQueue, onEscape, placeholder, describedBy, menu, onKeyDown, combobox, onPaste, readOnly, askDisabled, uploading, images, footer, tray }: {
   textarea: React.RefObject<HTMLTextAreaElement | null>
+  label?: string
   autoFocus?: boolean
   collapsed?: boolean
   value: string
@@ -196,7 +197,7 @@ export function ComposerBox({ textarea, autoFocus, collapsed, value, onIntent, o
           <Textarea
             variant="embedded"
             ref={textarea}
-            aria-label="Message the agent"
+            aria-label={label}
             aria-describedby={describedBy}
             role={combobox ? 'combobox' : undefined}
             aria-expanded={combobox?.expanded}
@@ -281,7 +282,7 @@ export const pillLook: Record<Pill, { label: string; Icon: typeof ArrowUp }> = {
 }
 
 // A tooltip on a wrapper, so a disabled button still says what it does.
-function Tip({ content, children }: { content: string; children: React.ReactNode }) {
+export function Tip({ content, children }: { content: string; children: React.ReactNode }) {
   return (
     <Tooltip content={content}>
       <span className="inline-flex">{children}</span>

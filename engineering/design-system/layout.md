@@ -77,7 +77,7 @@ From top to bottom, inside 10px of side padding:
 | Head | `--toolbar-height` 44px | The workspace switcher, filling the row; **Hide sidebar** (28px icon button, `⌘B`) |
 | Search | `--row-height` 30px, 8px below | Search icon, "Search", `⌘K` keycap at the right. `bg-canvas`, `shadow-thumb`, `--icon-faint` text. Opens the command palette |
 | Actions | 30px, 10px below, 6px gap | **New session**, the one ink button of the frame; **Assistant**, a 30px square on `bg-soft` with `shadow-button` |
-| Kept draft | 30px, 6px below, only while New session keeps a draft | **Resume new session draft** with `FilePen`, a full-width secondary button in `text-ui-sm`, so New session keeps its label at the narrowest sidebar |
+| Kept draft | 30px, 6px below, only while New session keeps a draft and its page is not open | **Resume new session draft** with `FilePen`, a full-width secondary button in `text-ui-sm`, so New session keeps its label at the narrowest sidebar |
 | Waiting launches | Only while a launch of yours waits for room | Each launch's task over its state line, after an hourglass, or a crossed circle in `--state-failed` once it ended |
 | Sessions | 32px, 6px above | `text-eyebrow` "Sessions" and the owner filter |
 | List | Fills the rest, scrolls without a visible scrollbar | Session groups and rows |
@@ -93,7 +93,9 @@ From top to bottom, inside 10px of side padding:
   workspace's [Needs you count](status-identity.md#needs-you-count), and an up-down chevron. Its menu lists each
   workspace with its count and a check on the current one, then **All workspaces**, then **Manage workspaces** and
   **Workspace settings**.
-- **New session** is the ink [split button](controls.md#split-buttons) with **Launch again** as its second half.
+- **New session** is the ink [split button](controls.md#split-buttons) with **Launch again** as its second half. It
+  opens the [New session page](screens.md#new-session); while that page is open, the group shows as the current place
+  instead of the frame's ink action.
 - **Owner filter.** A 24px quiet button in `text-ui-sm`: Everyone, Mine or a first name, with the person's avatar. Its
   menu lists Everyone and each member, then one line: "Needs you ignores this filter." The Needs you group always shows
   everything waiting on you.
@@ -216,6 +218,7 @@ Pick the template that matches the job, then fill it. Rows, cards and dialogs ar
 | Board | Everything at a glance, by state | The full panel width; views in the toolbar's view switch | Home |
 | Settings | Many small choices | A 236px nav column, then a centred 658px column of sections | Settings |
 | Form in a dialog | A short task that returns you to where you were | A dialog over the page ([surfaces.md](surfaces.md#dialogs)) | Hand off, Close session, Forward a port |
+| Prompt | Starting work from one message | A centred column as wide as a session's chat: a heading, the composer near the middle of the page and the choices under it | New session |
 | Dashboard of tiles | Numbers and charts | A centred column up to 1120px, tiles 16px apart; the time range as a segmented control at the toolbar's right | Insights |
 | Full-bleed tool | A terminal, a browser, a diff, a file tree | The tool fills its panel edge to edge; its own toolbar is the 34px panel head, or one 34px row under it where the controls do not fit there; no page padding | Environment, Files, [workbench](workbench.md) panels |
 
@@ -251,6 +254,7 @@ Pick the template that matches the job, then fill it. Rows, cards and dialogs ar
 | Single list with a view switch (Needs you) | The view switch 12px below the toolbar; no title |
 | List and detail with the item beside the list (Review) | The list and the open item start at the toolbar; no title |
 | Full-bleed tool | Nothing: the tool starts at the toolbar |
+| Prompt | The heading half the window's height less 192px below the toolbar, 48px at least |
 
 - **Title.** `text-page-title`, the same words as the toolbar's last crumb. One line under it, 6px below, in `text-ui`
   `text-muted`, at most 580px, says what the page is for; most pages need none.
@@ -304,7 +308,8 @@ Under 768px of window width the app takes its phone layout.
 - **Tab bar** along the bottom, solid `--chrome` with no blur: **Needs you**, **Sessions**, **New session**,
   **Assistant**, **More**. Each tab is at least 56px tall: a 20px icon in a 56 by 30px box over its 11px label
   (`text-ui-xs`). The current tab is `--text` with a `--hover` pill behind its icon that glides between tabs; the others
-  are `--text-muted`. New session is always an ink tile. The bar hides inside a session and while the keyboard is up.
+  are `--text-muted`. New session is always an ink tile, and the current tab while its page is open. The bar hides
+  inside a session and while the keyboard is up.
 - Needs you's [count](status-identity.md#needs-you-count) sits on the top right corner of its icon, over 99
   reading 99+. A tab with something unread (an Assistant reply, an update under More) shows the 8 by 2px unread stroke
   there instead ([status-identity.md](status-identity.md#unread)).
@@ -371,6 +376,8 @@ Under 768px of window width the app takes its phone layout.
 - `Esc` closes or cancels the topmost thing only, one per press. In the workbench: a drag or resize in progress, then an
   open menu, then the chat over an expanded panel, then the expanded panel.
 - Dialogs, sheets and the palette trap focus while open and return it to the control that opened them.
+- On the New session page, `Esc` goes back to the page it was opened from and returns focus to the control that
+  opened it.
 - Menus put focus on their first item, move with the arrow keys, answer to typeahead, and return focus to their trigger
   on `Esc`. Shared primitives keep their props, events, refs and accessibility contracts.
 

@@ -1,5 +1,5 @@
-// The launch sheet's Add a login… at phone width: the sign-in dialog opens as
-// a full-height sheet over it and returns to it with the new login picked.
+// New session's Add a login… at phone width: the sign-in dialog opens as a
+// full-height sheet over the page and returns to it with the new login picked.
 // The sign-in runs the stand-in `claude`; see sign-in.ts.
 
 import { expect } from '@playwright/test'
@@ -12,11 +12,11 @@ test.skip(!dockerReachable(), 'a sign-in runs in a container of its own')
 
 test.use({ colorScheme: 'dark' })
 
-test('Add a login… in the launch sheet adds one and comes back with it picked', async ({ page, aether }) => {
+test('Add a login… in New session on a phone adds one and comes back with it picked', async ({ page, aether }) => {
   const alice = await memberWithStandIn(aether, 'alice', await aether.seedRepo('project'))
   await page.goto(alice.url)
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'New session' }).tap()
-  const sheet = page.getByRole('dialog', { name: 'New session' })
+  const sheet = page.getByRole('region', { name: 'New session' })
   const picker = sheet.getByRole('combobox', { name: 'Login' })
   await expect(picker).toHaveText('Automatic', { timeout: 60_000 })
   await picker.tap()

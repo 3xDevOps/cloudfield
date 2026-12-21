@@ -7,7 +7,7 @@ listed in [components.md](components.md#chat).
 
 ## The composer
 
-The composer is where a person writes to an agent: in a session, in New session and in the Assistant. Its shell is
+The composer is where a person writes to an agent: in a session, on the New session page and in the Assistant. Its shell is
 `rounded-composer` (14px), `bg-soft` and a 1px `--seam` ring, holding the text box and, under it, the tray. Without a
 tray the shell draws nothing of its own.
 

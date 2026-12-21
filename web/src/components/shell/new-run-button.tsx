@@ -14,17 +14,20 @@ import { useCapability, useSelfRole } from '@/store/hooks'
 
 // Joined halves share an edge, so a pressed half changes its fill and never scales.
 const half = 'pointer-fine:active:not-aria-disabled:scale-100 coarse:h-11 coarse:active:not-aria-disabled:brightness-100'
+// The page's own Launch is its one ink button, so the frame's New session shows where you are instead.
+const here = 'bg-selection text-text hover:not-aria-disabled:bg-selection active:not-aria-disabled:bg-selection [&_[data-slot=kbd]]:text-muted'
 
 export function NewSessionButton({ compact = false }: { compact?: boolean }) {
   const cap = useCapability()
   const role = useSelfRole()
   const blocked = useStore((s) => launchBlocked(s.linkStatus))
-  const openDialog = useStore((s) => s.openPaletteDialog)
+  const openLaunch = useStore((s) => s.openLaunch)
+  const current = useStore((s) => s.route.name === 'launch')
   const singleKeys = useStore((s) => s.singleKeyShortcuts)
   if (!canLaunch({ cap, role })) return null
   return (
     <>
-      <SplitNewRun blocked={blocked ?? null} shortcut={singleKeys ? shortcutLabel('launch') : undefined} onOpen={() => openDialog('launch')} compact={compact} />
+      <SplitNewRun blocked={blocked ?? null} shortcut={singleKeys ? shortcutLabel('launch') : undefined} onOpen={openLaunch} current={current} compact={compact} />
       {compact && <ResumeDraftButton compact />}
     </>
   )
@@ -32,25 +35,27 @@ export function NewSessionButton({ compact = false }: { compact?: boolean }) {
 
 /** In the sidebar it takes a line of its own, so New session keeps its label down to the narrowest sidebar. */
 export function ResumeDraftButton({ compact = false, className }: { compact?: boolean; className?: string }) {
-  const kept = useStore((s) => s.launchDraft !== null && s.paletteDialog !== 'launch')
-  const openDialog = useStore((s) => s.openPaletteDialog)
+  const kept = useStore((s) => s.launchDraft !== null && s.route.name !== 'launch')
+  const openLaunch = useStore((s) => s.openLaunch)
   if (!kept) return null
   return compact ? (
-    <Button variant="secondary" size="icon" label="Resume new session draft" className="size-7" onClick={() => openDialog('launch')}>
+    <Button variant="secondary" size="icon" label="Resume new session draft" className="size-7" onClick={openLaunch}>
       <FilePen />
     </Button>
   ) : (
-    <Button variant="secondary" className={cn('h-(--row-height) w-full justify-start gap-2 pr-1.5 pl-2.25 text-ui-sm', className)} onClick={() => openDialog('launch')}>
+    <Button variant="secondary" className={cn('h-(--row-height) w-full justify-start gap-2 pr-1.5 pl-2.25 text-ui-sm', className)} onClick={openLaunch}>
       <FilePen className="size-3.75" />
       <span className="truncate">Resume new session draft</span>
     </Button>
   )
 }
 
-export function SplitNewRun({ blocked, shortcut, onOpen, compact = false }: {
+export function SplitNewRun({ blocked, shortcut, onOpen, current = false, compact = false }: {
   blocked: string | null
   shortcut?: string
   onOpen: () => void
+  /** The New session page is open: the group shows the current place instead of the frame's ink action. */
+  current?: boolean
   compact?: boolean
 }) {
   const { last, saved } = useLastLaunch()
@@ -94,8 +99,9 @@ export function SplitNewRun({ blocked, shortcut, onOpen, compact = false }: {
       <Button
         hint={blocked ?? (shortcut ? `New session / ${shortcut}` : 'New session')}
         aria-disabled={blocked ? true : undefined}
+        aria-current={current ? 'page' : undefined}
         onClick={() => !blocked && onOpen()}
-        className={cn(half, compact ? 'h-7 gap-1.5 px-2.5' : 'h-(--row-height) min-w-0 flex-1 justify-start gap-1.5 pr-1.5 pl-2.25', last && 'rounded-r-xs')}
+        className={cn(half, compact ? 'h-7 gap-1.5 px-2.5' : 'h-(--row-height) min-w-0 flex-1 justify-start gap-1.5 pr-1.5 pl-2.25', last && 'rounded-r-xs', current && here)}
       >
         <Plus className="size-3.75" />
         <span className="truncate">New session</span>
@@ -116,9 +122,9 @@ export function SplitNewRun({ blocked, shortcut, onOpen, compact = false }: {
             onPointerLeave={() => setPreviewTop(null)}
             onFocus={(event) => !compact && event.currentTarget.matches(':focus-visible') && showPreview()}
             onBlur={() => setPreviewTop(null)}
-            className={cn(half, 'rounded-l-xs px-0', compact ? 'size-7 coarse:w-11' : 'size-(--row-height) coarse:w-11')}
+            className={cn(half, 'rounded-l-xs px-0', compact ? 'size-7 coarse:w-11' : 'size-(--row-height) coarse:w-11', current && here)}
           >
-            <AgentGlyph agent={last.harness} className="size-3.5 text-on-accent" />
+            <AgentGlyph agent={last.harness} className={cn('size-3.5', current ? 'text-text' : 'text-on-accent')} />
           </Button>
           {lingering && <LaunchPreview id={previewID} open={previewTop !== null} top={shownTop.current} last={last} needsTask={needsTask} />}
         </>

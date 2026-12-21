@@ -245,7 +245,7 @@ function AgentsPage({ client }: { client: Api }) {
   const run = (agent: AgentInfo) => {
     const state = useStore.getState()
     rememberChoice(agent.name, defaultMode(agent, rememberedChoice(agent.name, useLaunchDefaults.getState().result).mode))
-    state.openPaletteDialog('launch')
+    state.openLaunch()
   }
 
   const settingsPanel = (

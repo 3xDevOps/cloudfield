@@ -4,18 +4,15 @@ import { DictationButton } from '@/components/dictation/dictation-button'
 import { DictationNotice } from '@/components/dictation/dictation-notice'
 import { AgentPicker, customAgent, launchable, type PickedLogin } from '@/components/launch/agent-picker'
 import { EffortPicker } from '@/components/launch/effort-picker'
-import { LaunchImageButton, LaunchImageThumbs, type LaunchImages } from '@/components/launch/launch-images'
 import { ModeControl, ModeSelect } from '@/components/launch/mode-control'
 import { ModelPicker } from '@/components/launch/model-picker'
 import { initialMode, modeRefusal, refusals } from '@/components/launch/modes'
-import { Callout } from '@/components/ui/callout'
 import { FormField } from '@/components/ui/form-field'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { api, type Api } from '@/lib/api'
 import { noteTextOnlyPaste } from '@/lib/clipboard'
 import { message } from '@/lib/format'
-import { clipboardFiles } from '@/lib/term-clipboard'
 import type { AgentInfo, LaunchDefaultsResult, LaunchMode } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
@@ -180,56 +177,31 @@ export function AgentField({ choice, onSetUp, onChoice, owner, picked, disabled 
   )
 }
 
-/** The task box. `shared` titles a notice over text handed over from elsewhere, which shows whole until edited; `chips` sit
- * above the text with the attached images, and `tools` in the row under it, between Attach and Dictate. */
-export function TaskField({ mode, task, onTask, autoFocus = false, shared, chips, tools, disabled = false, images }: {
+/** The task box of a form that starts a session, such as onboarding's first session. */
+function TaskField({ mode, task, onTask }: {
   mode: LaunchMode
   task: string
   onTask: (task: string) => void
-  autoFocus?: boolean
-  shared?: string
-  chips?: React.ReactNode
-  tools?: React.ReactNode
-  disabled?: boolean
-  images?: LaunchImages
 }) {
   const id = useId()
   const headless = mode === 'headless'
-  const characters = [...task].length
-  const lines = task.split('\n').length
   const imageNote = headless
-    ? `A Background session cannot take images: its task is text only and it takes no input after it starts.${images ? ' Enhanced attaches images to the task.' : ''}`
-    : images
-      ? "Enhanced attaches images to the task. In Standard, paste them into the session's message box once it starts."
-      : "The task takes text only. Paste images into the session's message box once it starts."
+    ? 'A Background session cannot take images: its task is text only and it takes no input after it starts.'
+    : "The task takes text only. Paste images into the session's message box once it starts."
   return (
-    <>
-      {shared && (
-        <Callout tone="neutral" role="status" title={shared}>
-          {characters} {characters === 1 ? 'character' : 'characters'}, {lines} {lines === 1 ? 'line' : 'lines'}. Nothing runs until you choose Launch.
-        </Callout>
-      )}
-      <div className="flex min-w-0 flex-col gap-1.5">
-        {/* New session names the box by its placeholder and says in its footer why Launch is off. */}
-        <Label htmlFor={id} className={cn(tools && 'sr-only')}>Task</Label>
-        <TaskBox
-          id={id}
-          aria-describedby={headless && !tools ? `${id}-help` : undefined}
-          className={shared ? 'max-h-none' : 'max-h-80'}
-          autoFocus={autoFocus}
-          readOnly={disabled}
-          required={headless}
-          value={task}
-          onTask={onTask}
-          images={images}
-          imagesOff={mode !== 'acp'}
-          imageNote={imageNote}
-          chips={chips}
-          tools={tools}
-        />
-        {headless && !tools && <p id={`${id}-help`} className="text-ui-sm text-muted">Required in Background mode.</p>}
-      </div>
-    </>
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <Label htmlFor={id}>Task</Label>
+      <TaskBox
+        id={id}
+        aria-describedby={headless ? `${id}-help` : undefined}
+        className="max-h-80"
+        required={headless}
+        value={task}
+        onTask={onTask}
+        imageNote={imageNote}
+      />
+      {headless && <p id={`${id}-help`} className="text-ui-sm text-muted">Required in Background mode.</p>}
+    </div>
   )
 }
 
@@ -296,16 +268,11 @@ export function AgentOptions({ choice, onSetUp, onChoice, disabled = false }: {
   )
 }
 
-/** The composer's text box: chips and images over the text, the tools row under it. With `imagesOff` the box takes no
- * images and Attach stays in place, off, with `imageNote` as the reason. */
-function TaskBox({ onTask, images: offered, imagesOff, imageNote, chips, tools, className, ...props }: React.ComponentProps<'textarea'> & {
+/** A text box that grows with the task, with Dictate under it. */
+function TaskBox({ onTask, imageNote, className, ...props }: React.ComponentProps<'textarea'> & {
   value: string
   onTask: (task: string) => void
-  images?: LaunchImages
-  imagesOff: boolean
   imageNote: string
-  chips?: React.ReactNode
-  tools?: React.ReactNode
 }) {
   const textarea = useRef<HTMLTextAreaElement>(null)
   const textSize = useStore((s) => s.textSize)
@@ -336,49 +303,22 @@ function TaskBox({ onTask, images: offered, imagesOff, imageNote, chips, tools, 
       observer.disconnect()
     }
   }, [props.value, textSize])
-  const images = imagesOff ? undefined : offered
-  const thumbs = images && images.images.length > 0
   return (
-    <div
-      className="relative flex min-w-0 flex-col rounded-composer bg-canvas shadow-field transition-shadow hover:shadow-field-hover focus-within:shadow-field-focus motion-reduce:transition-none forced-colors:outline-1 forced-colors:outline-solid"
-      onDragOver={images && !props.readOnly ? (event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault() } : undefined}
-      onDrop={images && !props.readOnly ? (event) => {
-        const files = clipboardFiles(event.dataTransfer)
-        if (!files.length) return
-        event.preventDefault()
-        images.add(files)
-      } : undefined}
-    >
-      {(chips || thumbs) && (
-        <div className="flex min-w-0 flex-wrap gap-1.5 px-2.5 pt-2.5">
-          {chips}
-          {images && <LaunchImageThumbs images={images} disabled={Boolean(props.readOnly)} />}
-        </div>
-      )}
+    <div className="relative flex min-w-0 flex-col rounded-composer bg-canvas shadow-field transition-shadow hover:shadow-field-hover focus-within:shadow-field-focus motion-reduce:transition-none forced-colors:outline-1 forced-colors:outline-solid">
       <Textarea
         variant="embedded"
         rows={3}
         placeholder="What should the agent do?"
         className={cn('resize-none px-3 pt-2.5 text-prose', className)}
         onChange={(event) => onTask(event.target.value)}
-        onPaste={images ? (event) => {
-          const files = clipboardFiles(event.clipboardData)
-          if (props.readOnly || !files.length) return
-          if (!event.clipboardData.getData('text/plain').trim()) event.preventDefault()
-          images.add(files)
-        } : (event) => noteTextOnlyPaste(event, imageNote)}
+        onPaste={(event) => noteTextOnlyPaste(event, imageNote)}
         {...props}
         ref={textarea}
       />
       <div className="px-3 empty:hidden"><DictationNotice textarea={textarea} /></div>
-      <div className="flex min-w-0 items-start gap-0.5 px-1.5 pt-1 pb-1.5">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">
-          {offered && <LaunchImageButton images={offered} refusal={imagesOff ? imageNote : undefined} disabled={Boolean(props.readOnly)} />}
-          {tools}
-        </div>
+      <div className="flex min-w-0 justify-end px-1.5 pt-1 pb-1.5">
         <DictationButton textarea={textarea} onInsert={onTask} />
       </div>
-      {images?.error && <p role="alert" className="px-3 pb-2 text-ui-sm text-state-failed">{images.error}</p>}
     </div>
   )
 }

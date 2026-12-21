@@ -3,7 +3,7 @@ import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
 
 test.use({ colorScheme: 'dark', video: 'on' })
-test.skip(!dockerReachable(), 'the launch dialog needs a reachable Docker daemon')
+test.skip(!dockerReachable(), 'New session needs a reachable Docker daemon')
 
 test('pasted tasks grow to the limit and scroll past it', async ({ page, aether }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -15,8 +15,8 @@ test('pasted tasks grow to the limit and scroll past it', async ({ page, aether 
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(alice.url).origin })
   const nav = page.getByRole('navigation', { name: 'Cloudfield' })
   await nav.getByRole('button', { name: 'New session' }).click()
-  const dialog = page.getByRole('dialog', { name: 'New session' })
-  const task = dialog.getByLabel('Task')
+  const launchPage = page.getByRole('region', { name: 'New session' })
+  const task = launchPage.getByLabel('Task')
   const paste = async (text: string) => {
     await page.evaluate((value) => navigator.clipboard.writeText(value), text)
     await task.click()
@@ -26,15 +26,10 @@ test('pasted tasks grow to the limit and scroll past it', async ({ page, aether 
   const initial = await task.evaluate((el) => el.clientHeight)
   await paste('\nfirst line\nsecond line\nthird line\nfourth line\nfifth line')
   await expect(task).toHaveValue('Existing words\nfirst line\nsecond line\nthird line\nfourth line\nfifth line')
-  const grownSizing = await task.evaluate((el) => {
-    const style = getComputedStyle(el)
-    return { height: el.clientHeight, styleHeight: Number.parseFloat(el.style.height), border: Number.parseFloat(style.borderTopWidth) + Number.parseFloat(style.borderBottomWidth), scrollHeight: el.scrollHeight, overflowY: style.overflowY }
-  })
+  const grownSizing = await task.evaluate((el) => ({ height: el.clientHeight, scrollHeight: el.scrollHeight }))
   const grown = grownSizing.height
   expect(grown).toBeGreaterThan(initial)
-  expect(grownSizing.styleHeight).toBe(grown + grownSizing.border)
   expect(grownSizing.scrollHeight).toBe(grown)
-  expect(grownSizing.overflowY).toBe('hidden')
   await page.screenshot({ path: testInfo.outputPath('task-field-grown.png') })
 
   await task.evaluate((el) => { el.style.width = '100px' })
@@ -62,22 +57,23 @@ test('pasted tasks grow to the limit and scroll past it', async ({ page, aether 
   await task.fill(longPrompt)
 
   await page.setViewportSize({ width: 390, height: 844 })
-  const phoneDialog = page.getByRole('dialog', { name: 'New session' })
-  await expect(phoneDialog.getByRole('button', { name: /^More options/ })).toBeVisible()
-  const phoneTask = phoneDialog.getByLabel('Task')
+  await expect(launchPage.getByRole('button', { name: /^More options/ })).toBeVisible()
+  const phoneTask = launchPage.getByLabel('Task')
   await expect(phoneTask).toHaveValue(longPrompt)
+  // A phone keeps the box short, so Launch stays in sight over the keyboard.
+  expect(await phoneTask.evaluate((el) => el.clientHeight)).toBeLessThanOrEqual(120)
   await phoneTask.scrollIntoViewIfNeeded()
   await phoneTask.evaluate((el) => { el.scrollTop = 0 })
   await page.screenshot({ path: testInfo.outputPath('task-field-phone.png') })
 
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.getByRole('dialog', { name: 'New session' }).getByRole('button', { name: 'Cancel', exact: true }).click()
+  await launchPage.getByRole('button', { name: 'Cancel', exact: true }).click()
   await page.setViewportSize({ width: 390, height: 844 })
   const sharedURL = new URL(alice.url)
   sharedURL.searchParams.set('new', '1')
   sharedURL.searchParams.set('prompt', longPrompt)
   await page.goto(sharedURL.toString())
-  const sharedTask = page.getByRole('dialog', { name: 'New session' }).getByLabel('Task')
+  const sharedTask = page.getByRole('region', { name: 'New session' }).getByLabel('Task')
   await expect(sharedTask).toHaveValue(longPrompt)
   const sharedSizing = await sharedTask.evaluate((el) => ({ height: el.clientHeight, scrollHeight: el.scrollHeight, maxHeight: getComputedStyle(el).maxHeight }))
   expect(sharedSizing.maxHeight).toBe('none')

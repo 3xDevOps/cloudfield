@@ -230,7 +230,7 @@ describe('agents page', () => {
     await flush()
 
     fireEvent.click(screen.getByRole('button', { name: 'Run Claude Code' }))
-    expect(useStore.getState().paletteDialog).toBe('launch')
+    expect(useStore.getState().route.name).toBe('launch')
     expect(useStore.getState().launchDefaults.claude?.mode).toBe('tui')
   })
 

@@ -2292,7 +2292,7 @@ question is not a needs-input one. Otherwise `question.answer` refuses it
 (`session <id> ended and no session it reports to is live, so nothing would
 read an answer to question <id>; launch a follow-up session with your answer,
 or dismiss the question`), and the card offers **Dismiss** and, per option and
-in words, **Follow up**, which opens the launch dialog in the question's
+in words, **Follow up**, which opens the **New session** page in the question's
 workspace with a task to read before launching: the question, quoted on one
 line as the session wrote it, and under `My answer:` the chosen option's id
 and quoted label, or the words typed. A launch draft already open is kept,

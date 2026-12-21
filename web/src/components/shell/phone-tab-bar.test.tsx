@@ -32,10 +32,10 @@ function tap(tab: HTMLElement) {
 
 function done() {
   const s = useStore.getState()
-  return { route: s.route.name, dialog: s.paletteDialog, assistant: s.assistantOpen, more: s.sidebarDrawerOpen }
+  return { route: s.route.name, assistant: s.assistantOpen, more: s.sidebarDrawerOpen }
 }
 
-const nothing = { route: 'board', dialog: null, assistant: false, more: false }
+const nothing = { route: 'board', assistant: false, more: false }
 
 beforeEach(() => {
   useStore.setState({ info: null, identityKey: null, capabilities: null, linkStatus: null, hydrated: false, hydrationError: null })
@@ -54,7 +54,7 @@ describe('phone tab bar', () => {
     const lifted = tabAt(point)
     expect(lifted.textContent).toBe('Sessions')
     fireEvent.click(lifted, { detail: 1 })
-    expect(done()).toEqual({ ...nothing, dialog: 'launch' })
+    expect(done()).toEqual({ ...nothing, route: 'launch' })
   })
 
   it('opens New when the Assistant tab arriving with the role moves under the finger', () => {
@@ -68,7 +68,7 @@ describe('phone tab bar', () => {
     const lifted = tabAt(point)
     expect(lifted.textContent).toBe('Assistant')
     fireEvent.click(lifted, { detail: 1 })
-    expect(done()).toEqual({ ...nothing, dialog: 'launch' })
+    expect(done()).toEqual({ ...nothing, route: 'launch' })
   })
 
   it('does nothing when the tab a tap began on goes away under the finger', () => {
@@ -92,11 +92,12 @@ describe('phone tab bar', () => {
     tap(screen.getByRole('button', { name: 'Sessions' }))
     expect(done()).toEqual({ ...nothing, route: 'sessions' })
     tap(screen.getByRole('button', { name: 'New session' }))
-    expect(done()).toEqual({ ...nothing, route: 'sessions', dialog: 'launch' })
+    expect(done()).toEqual({ ...nothing, route: 'launch' })
+    expect(screen.getByRole('button', { name: 'New session' }).getAttribute('aria-current')).toBe('page')
     tap(screen.getByRole('button', { name: 'Assistant' }))
-    expect(done()).toEqual({ ...nothing, route: 'sessions', dialog: 'launch', assistant: true })
+    expect(done()).toEqual({ ...nothing, route: 'launch', assistant: true })
     tap(screen.getByRole('button', { name: 'More pages' }))
-    expect(done()).toEqual({ ...nothing, route: 'sessions', dialog: 'launch', assistant: true, more: true })
+    expect(done()).toEqual({ ...nothing, route: 'launch', assistant: true, more: true })
   })
 
   it('runs the keyboard’s tab after a tap that never lifted', () => {
@@ -136,8 +137,9 @@ describe('phone tab bar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'More pages' }), { detail: 1 })
     expect(done()).toEqual({ ...nothing, more: true })
     tap(fresh)
+    expect(done()).toEqual({ ...nothing, route: 'launch', more: true })
     fireEvent.click(screen.getByRole('button', { name: 'Sessions' }), { detail: 1 })
-    expect(done()).toEqual({ ...nothing, route: 'sessions', dialog: 'launch', more: true })
+    expect(done()).toEqual({ ...nothing, route: 'sessions', more: true })
   })
 
   it('keeps New on the centre line when the assistant is off, with an empty cell where its tab was', () => {

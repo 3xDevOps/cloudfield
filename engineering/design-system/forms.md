@@ -54,7 +54,8 @@ that picks the kind at the right end of the label row (`action`), so the label i
   script, a task, a message, a commit message, a pull request description or a list of host keys; 256px for a rule.
   No resize handle, except in a browser without `field-sizing`, where the box keeps its rows, drops the cap and takes
   the handle. The 24px expand button at the top right that opens long text in a tall editor has no component yet. The
-  hint may name the key that sends it: ⌘Enter launches the session.
+  hint may name the key that sends it: ⌘Enter saves the template. A box that writes to an agent, as New session's
+  task does, is the [composer](chat.md#the-composer), not a text area.
 - **Search fields** are `SearchField` (`input.tsx`): the 14px search icon in `--icon-faint` leads, 10px in, and the text
   starts 32px in. They end with the keycap of the key that focuses them, and name what they search in the placeholder:
   "Search schedules". The browser's own clear button stays unless the field puts its own action at the trailing end (a

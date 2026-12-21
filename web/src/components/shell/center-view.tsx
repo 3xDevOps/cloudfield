@@ -1,9 +1,11 @@
 import { useEffect, useRef } from 'react'
+import { LaunchHost } from '@/components/launch/launch-page'
+import { canLaunch } from '@/lib/commands'
 import { pageOf, withheld } from '@/lib/surfaces'
 import { redirectRoute } from '@/lib/url-state'
 import { lookupRoute } from '@/routes'
 import { useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { useCapability, useSelfRole } from '@/store/hooks'
 import type { Route } from '@/store/ui'
 
 export function focusView() {
@@ -26,8 +28,11 @@ export function CenterView() {
   // The Knowledge page follows a switch only live state knows, so a deep link to it waits for that.
   const decided = useStore((s) => s.hydrated && (s.route.name !== 'knowledge' || s.staleSince === null))
   const cap = useCapability()
-  const View = lookupRoute(route.name)
-  const unavailable = !View || (decided && withheld(route.name, cap))
+  const role = useSelfRole()
+  // New session is the frame's own page: its form outlives the page while it keeps a draft.
+  const launch = route.name === 'launch'
+  const View = launch ? undefined : lookupRoute(route.name)
+  const unavailable = launch ? decided && !canLaunch({ cap, role }) : !View || (decided && withheld(route.name, cap))
   // The tile area outlives a change of session, and of width: it keys each session itself.
   const viewKey = route.name === 'run' ? JSON.stringify([route.name, identityKey, terminalCacheEpoch]) : pageOf(route.name)
 
@@ -50,6 +55,7 @@ export function CenterView() {
   return (
     <div className="relative h-full">
       {View && !unavailable && <View key={viewKey} params={route.params} />}
+      <LaunchHost />
     </div>
   )
 }
