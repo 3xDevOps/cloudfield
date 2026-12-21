@@ -112,7 +112,7 @@ export function ChildRunsSection({ client }: { client: Api }) {
         <SettingRow
           label="Subsession agents"
         >
-          <SubsessionAgents inline settings={settings} disabled={busy} client={client} />
+          <SubsessionAgents inline settings={settings} disabled={busy} client={client} onSignIn={() => useStore.getState().navigate('agents')} />
           <AgentsError settings={settings} />
         </SettingRow>
       )}

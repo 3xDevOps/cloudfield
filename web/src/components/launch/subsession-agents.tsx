@@ -36,7 +36,7 @@ export function AgentsError({ settings }: { settings: ChildSettings }) {
 // Saves run one after another, so the last response is the last change.
 let saving: Promise<unknown> = Promise.resolve()
 
-export function SubsessionAgents({ settings, id, inline, disabled, client = api }: { settings: ChildSettings; id?: string; inline?: boolean; disabled?: boolean; client?: Api }) {
+export function SubsessionAgents({ settings, id, inline, disabled, onSignIn, client = api }: { settings: ChildSettings; id?: string; inline?: boolean; disabled?: boolean; onSignIn?: (harness: string) => void; client?: Api }) {
   const self = useStore((s) => s.info?.member.id)
   const members = useStore((s) => s.members)
   const me = useStore((s) => s.info?.member)
@@ -106,7 +106,7 @@ export function SubsessionAgents({ settings, id, inline, disabled, client = api 
                         </span>
                       </Tooltip>
                     )}
-                    {state && own && <Button type="button" variant="link" size="sm" onClick={() => useStore.getState().navigate('agents')}>Sign in</Button>}
+                    {state && own && onSignIn && <Button type="button" variant="link" size="sm" onClick={() => onSignIn(harness)}>Sign in</Button>}
                     <Switch size="compact" aria-label={!multiple && own ? name : rowLabel(choice)} disabled={disabled || (multiple && !active)} checked={on} onCheckedChange={change} />
                   </div>
                 </div>

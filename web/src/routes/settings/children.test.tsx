@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { SubsessionAgents } from '@/components/launch/subsession-agents'
 import { ApiError } from '@/lib/api'
 import type { ChildChoice, ChildSettings } from '@/lib/types'
 import { ChildRunsSection, childRunsLabel } from '@/routes/settings/children'
@@ -55,7 +56,26 @@ describe('child run settings', () => {
   it('shows why no agents are listed when every account fails to list them', async () => {
     show(['*'], { childSettings: vi.fn(async () => ({ enabled: true, off: [], choices: [], choices_error: 'list the agents on account mem_bob: decode harness definition: boom' })) })
     expect((await screen.findByRole('alert')).textContent).toBe('list the agents on account mem_bob: decode harness definition: boom')
-    expect(screen.queryByRole('button', { name: /^Subsession agents/ })).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Subsession agents' })).toBeNull()
+  })
+
+  it('opens Agents from Settings for a missing sign-in', async () => {
+    const choices: ChildChoice[] = [{ account_member_id: alice.id, account_name: 'Alice', harness: 'codex', display_name: 'Codex', status: 'not-signed-in' }]
+    show(['*'], { childSettings: vi.fn(async () => ({ enabled: true, choices })) })
+    const navigate = vi.fn()
+    useStore.setState({ navigate })
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Sign in' }))
+    expect(navigate).toHaveBeenCalledWith('agents')
+  })
+
+  it('shows the warning without leaving a draft when no sign-in action is provided', async () => {
+    useStore.setState({ info: serverInfo })
+    render(<SubsessionAgents settings={{ enabled: true, choices: [
+      { account_member_id: alice.id, account_name: 'Alice', harness: 'codex', display_name: 'Codex', status: 'not-signed-in' },
+    ] }} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: /^Subsession agents/ }))
+    expect(await screen.findByText('Not signed in')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
   })
 
   it('turns an agent, or one account of it, off for subsessions inline', async () => {
