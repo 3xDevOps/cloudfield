@@ -39,7 +39,7 @@ import { registerRoute } from '@/routes/registry'
 import { EdgeNoticeCard } from '@/routes/settings/remote-access-notice'
 import { useStore } from '@/store'
 import { loadEdge } from '@/store/edge'
-import { useCapability, useIsSuperAdmin } from '@/store/hooks'
+import { useCapability, useIsSuperAdmin, usePageRoute } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import { stateContextOf } from '@/store/selectors'
 import { useHeldRuns } from '@/store/run-history'
@@ -184,9 +184,9 @@ function NeedsYou() {
   const looked = useLastLooked(member)
   const defaulted = useAttention((s) => s.defaulted)
   const went = wentAhead(defaulted, looked)
-  const focus = useStore((s) => (s.route.name === 'needs-you' ? s.route.params.question : undefined))
+  const focus = usePageRoute((route) => (route.name === 'needs-you' ? route.params.question : undefined))
   // A start request's push links to it here, where it is answered.
-  const linked = useStore((s) => (s.route.name === 'needs-you' && s.route.params.request ? s.route : undefined))
+  const linked = usePageRoute((route) => (route.name === 'needs-you' && route.params.request ? route : undefined))
   const { merges } = useAccountNeeds()
   const count = useAskingCount()
   const edge = useEdgeNeed()
@@ -199,7 +199,7 @@ function NeedsYou() {
   const loading = useDelayed(items === null && !error && !stale)
   const history = useCapability().hasMethod('question.history')
   // A link to a question opens it where it waits.
-  const tab = useStore((s) => (s.route.name === 'needs-you' && s.route.params.tab === 'history' && !s.route.params.question ? 'history' : 'waiting'))
+  const tab = usePageRoute((route) => (route.name === 'needs-you' && route.params.tab === 'history' && !route.params.question ? 'history' : 'waiting'))
   const identity = useStore((s) => s.identityKey)
   const navigate = useStore((s) => s.navigate)
   const decisions = decisionGroups(asks)

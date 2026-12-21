@@ -1044,7 +1044,7 @@ async function cli(runArg: string | undefined, rest: string[]): Promise<void> {
   process.exit(res.status ?? 1)
 }
 
-// A stand-in claude makes Claude Code count as installed, so it changes the launch dialog's agent list: only the sign-in recipe asks for it.
+// A stand-in claude makes Claude Code count as installed, so it changes New session's agent list: only the sign-in recipe asks for it.
 function standIn(runArg: string | undefined, name: string | undefined): void {
   const { run, meta } = ownRun(runArg)
   const state = ownState(run)

@@ -276,6 +276,12 @@ describe.each([
     expect(css).toMatch(/--shadow-field-focus:[^;]*var\(--text\) var\(--field-focus-ring\)/)
     expect(contrast(over(colours.text, colours[bg], share('field-focus-ring')), colours[bg])).toBeGreaterThanOrEqual(3)
   })
+  it.each(['canvas', 'chrome', 'raised', 'soft', 'hover', 'hover-chrome', 'selection', 'state-working-soft'])('the dimmest working tile, over its slot, on %s', (bg) => {
+    const track = Number(readFileSync(path.join(src, 'motion.css'), 'utf8').match(/--opacity-track:\s*([\d.]+);/)?.[1])
+    const tile = 1 - (1 - share('mark-tile-dim')) * (1 - track)
+    const fills = bg === 'state-working-soft' ? ['canvas', 'chrome'].map((under) => over(colours['state-working'], colours[under], share('tone-soft'))) : painted(bg)
+    for (const fill of fills) expect(contrast(over(colours['state-working'], fill, tile), fill)).toBeGreaterThanOrEqual(3)
+  })
   it.each(['text-muted', 'state-failed'])('%s on a neutral Trace span over chrome', (fg) => {
     const trace = sources.find((source) => source.file === 'routes/run/trace-row.tsx')?.text ?? ''
     const fills = [...trace.matchAll(/\bbg-text\/(?:\(--([\w-]+)\)|(\d+))/g)].map(([, token, n]) => (token ? share(token) : Number(n) / 100))
@@ -343,7 +349,7 @@ describe('endless animations', () => {
   })
 
   it('finds the live shimmer and the status marks among them', () => {
-    expect(endless).toEqual(expect.arrayContaining(['live-shimmer-band', 'live-shimmer-copy', 'trace-live', 'mark-nudge', 'mark-nod']))
+    expect(endless).toEqual(expect.arrayContaining(['live-shimmer-band', 'live-shimmer-copy', 'trace-live', 'mark-slide', 'mark-nudge', 'mark-nod']))
   })
 
   it.each(endless)('%s animates only what the compositor runs', (name) => {

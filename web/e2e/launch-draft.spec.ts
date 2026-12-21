@@ -1,7 +1,7 @@
 import { expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 
-test('outside clicks discard blank drafts and preserve drafts with tasks', async ({ page, aether }, testInfo) => {
+test('leaving New session discards a blank form and keeps one with a task', async ({ page, aether }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.emulateMedia({ colorScheme: 'dark' })
   const alice = await aether.member('alice')
@@ -10,14 +10,14 @@ test('outside clicks discard blank drafts and preserve drafts with tasks', async
 
   await page.goto(alice.url)
   const nav = page.getByRole('navigation', { name: 'Cloudfield' })
-  const open = nav.getByRole('button', { name: 'New session' })
+  const open = nav.getByRole('button', { name: 'New session', exact: true })
   const search = nav.getByRole('button', { name: 'Search' })
-  const dialog = page.getByRole('dialog', { name: 'New session' })
+  const dialog = page.getByRole('region', { name: 'New session' })
   const palette = page.getByRole('dialog', { name: 'Command Palette' })
   const resume = page.getByRole('button', { name: 'Resume new session draft' })
   const mode = dialog.getByRole('combobox', { name: 'Mode', exact: true })
-  // The form is modal: a click beside it lands on its scrim.
-  const outside = () => page.mouse.click(1420, 880)
+  // Another page, from the top tabs.
+  const outside = () => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Home', exact: true }).click()
   await open.click()
   await expect(mode).toHaveText('Enhanced')
   await mode.click()
@@ -46,6 +46,7 @@ test('outside clicks discard blank drafts and preserve drafts with tasks', async
 
   await resume.click()
   await expect(dialog.getByLabel('Task')).toHaveValue('keep this draft')
+  await expect(open).toHaveAttribute('aria-current', 'page')
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
   await expect(resume).toBeVisible()
@@ -53,22 +54,28 @@ test('outside clicks discard blank drafts and preserve drafts with tasks', async
   await page.reload()
   await expect(page.getByRole('button', { name: 'Resume new session draft' })).toBeVisible()
   await page.getByRole('button', { name: 'Resume new session draft' }).click()
-  const restored = page.getByRole('dialog', { name: 'New session' })
+  const restored = page.getByRole('region', { name: 'New session' })
   await expect(restored.getByLabel('Task')).toHaveValue('keep this draft')
 
   await restored.getByRole('button', { name: 'Close' }).click()
   await expect(page.getByRole('button', { name: 'Resume new session draft' })).toHaveCount(0)
   await nav.getByRole('button', { name: 'New session' }).click()
-  await expect(page.getByRole('dialog', { name: 'New session' }).getByLabel('Task')).toHaveValue('')
+  await expect(page.getByRole('region', { name: 'New session' }).getByLabel('Task')).toHaveValue('')
+
+  // Esc goes back to the page New session was opened from, with focus on what opened it.
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(open).toBeFocused()
+  await expect(open).not.toHaveAttribute('aria-current')
 })
 
 test('X keeps the form as a closed draft that New session offers to restore', async ({ page, aether }, testInfo) => {
-  const launch = page.getByRole('dialog', { name: 'New session' }).getByRole('button', { name: 'Launch' })
-  // The form slides in and its agents load; a picture waits for both.
+  const launch = page.getByRole('region', { name: 'New session' }).getByRole('button', { name: 'Launch' })
+  // The page's agents load; a picture waits for them.
   const shot = async (name: string) => {
     await expect(launch).toBeEnabled()
     await expect(launch).toBeInViewport({ ratio: 1 })
-    await page.getByRole('dialog', { name: 'New session' }).evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+    await page.getByRole('region', { name: 'New session' }).evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
     await page.screenshot({ path: testInfo.outputPath(`${name}.png`) })
   }
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -80,7 +87,7 @@ test('X keeps the form as a closed draft that New session offers to restore', as
 
   await page.goto(alice.url)
   const open = page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' })
-  const dialog = page.getByRole('dialog', { name: 'New session' })
+  const dialog = page.getByRole('region', { name: 'New session' })
   await open.click()
   await dialog.getByLabel('Task').fill(task)
   await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible()

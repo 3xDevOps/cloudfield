@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type ReactNode } from 'react'
+import { useContext, useLayoutEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { PanelRight } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -7,7 +7,7 @@ import { useDrag } from '@/lib/hooks'
 import { splitterTarget } from '@/lib/keys'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
-import { useMainWidth } from '@/store/hooks'
+import { CoveredRoute, useMainWidth } from '@/store/hooks'
 import { maxSidePanelWidth, minSidePanelWidth } from '@/store/ui'
 
 const slotID = 'side-panel-slot'
@@ -57,7 +57,9 @@ export function SidePanel({ label, tab, actions, onEscape, children }: {
   children: ReactNode
 }) {
   const room = useRoom()
-  const open = useStore((s) => s.sidePanelOpen)
+  // Docked outside the main panel, it hides itself while New session covers its page.
+  const covered = useContext(CoveredRoute) !== null
+  const open = useStore((s) => s.sidePanelOpen) && !covered
   const width = useStore((s) => Math.min(s.sidePanelWidth, room))
   const max = Math.min(maxSidePanelWidth, room)
   const setWidth = useStore((s) => s.setSidePanelWidth)

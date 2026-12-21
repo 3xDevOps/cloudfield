@@ -6,10 +6,11 @@ import { AgentsBar } from '@/routes/run/agents-bar'
 import { ChangesBar } from '@/routes/run/changes-bar'
 import type { RunNavigation } from '@/routes/run/header'
 import { PlanBar } from '@/routes/run/plan-bar'
+import { SessionMeters } from '@/routes/run/session-meters'
 import type { RunRecord } from '@/store/runs'
 
-/** Under the composer's box: the branch, then to-dos, subagents and changes, each opening its list above them. */
-export function SessionTray({ run, go, changes }: { run: RunRecord; go: RunNavigation['go']; changes: boolean }) {
+/** Under the composer's box: the branch, then to-dos, subagents, the sandbox's meters and changes; each list opens above them. */
+export function SessionTray({ run, go, changes, active, openDetails }: { run: RunRecord; go: RunNavigation['go']; changes: boolean; active: boolean; openDetails: () => void }) {
   const branch = workingBranch(run)
   return (
     <div
@@ -25,6 +26,7 @@ export function SessionTray({ run, go, changes }: { run: RunRecord; go: RunNavig
       )}
       {run.acp && <PlanBar runID={run.id} />}
       <AgentsBar runID={run.id} />
+      <SessionMeters run={run} active={active} onOpen={openDetails} />
       {changes && <ChangesBar run={run} go={go} />}
     </div>
   )

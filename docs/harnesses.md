@@ -285,7 +285,7 @@ While the server knows a login is signed out:
 | Dashboard, for your own account | **\<Agent\> is signed out** (the login file) or **\<Agent\>'s sign-in was refused** (a refusal) with the problem and **Sign in again**, which opens the sign-in dialog in place, on every page but Agents and the refused session, which show it themselves |
 | **Agents** page | **Signed out** or **Sign-in refused** with the problem, and **Sign in again** (**Log in** where the gateway serves no terminal socket) |
 | **Settings → Agents** | **Signed out** or **Sign-in refused** with the problem. On a developer nightly, choose **Sign in again** on the row where supported. Otherwise follow **Sign-in options** or the CLI instructions. **Open Agents** takes you to the full list. |
-| Launch dialog | **Signed out** or **Sign-in refused** on the account or agent, with the problem and the way to sign in |
+| **New session** page | **Signed out** or **Sign-in refused** on the account or agent, with the problem and the way to sign in |
 | `cloudfield agent list` | `signed out` under `LOGIN`, then `claude is signed out: <problem>` and `sign in again: ...` |
 | `cfd status` | `agent: claude: installed, signed out: <problem>` and `next:` naming `cfd agent login claude` |
 | `cloudfield agent list --json`, `agent.list` | `login_problem`, and `login_blocks_launch` |

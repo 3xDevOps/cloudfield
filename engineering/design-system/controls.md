@@ -147,7 +147,9 @@ is structure, not an accent. The main half holds a 15px plus icon, the words and
 `N` keycap. The second half is square, shows the logo of the agent the last session ran, and its tooltip says what it
 repeats (Launch again: Claude Code / Enhanced). Each half has its own name and focus ring. A pressed half takes
 `bg-action-pressed` and does not scale. In the sidebar both are `--row-height` (30px); the compact form is 28px with no
-keycap.
+keycap. While the New session page is open, the group shows the current place: both halves take `bg-selection` with
+`--text`, as a selected row does, and the main half carries `aria-current="page"`, so the page's own Launch is its one
+ink button.
 
 ### Answer buttons
 

@@ -1,4 +1,4 @@
-// The sign-in dialog opened from outside the Agents page: the launch dialog's
+// The sign-in dialog opened from outside the Agents page: New session's
 // Add a login…, which returns with the new login picked, the signed-out
 // band's Sign in again, which opens the dialog in place and never resizes its
 // terminal, and the onboarding Agent row's Sign in. The sign-ins run the stand-in `claude`; see sign-in.ts.
@@ -17,12 +17,12 @@ test.skip(!dockerReachable(), 'a sign-in runs in a container of its own')
 
 test.use({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })
 
-test('Add a login… in the launch dialog adds one and comes back with it picked', async ({ page, aether }) => {
+test('Add a login… in New session adds one and comes back with it picked', async ({ page, aether }) => {
   const alice = await memberWithStandIn(aether, 'alice', await aether.seedRepo('project'))
   await page.goto(alice.url)
   await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
-  const launch = page.getByRole('dialog', { name: 'New session' })
-  await launch.getByRole('button', { name: /^More options/ }).click()
+  const launch = page.getByRole('region', { name: 'New session' })
+  // Login sits under the options row, in sight with More options shut.
   const picker = launch.getByRole('combobox', { name: 'Login' })
   await expect(picker).toHaveText('Automatic', { timeout: 60_000 })
   await picker.click()

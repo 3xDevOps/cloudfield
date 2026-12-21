@@ -701,7 +701,7 @@ time on purpose, pass a new `idempotency_key`.
 
 ### Launch options
 
-`aether_launch_options` answers what the launch dialog shows, in one call:
+`aether_launch_options` answers what the **New session** page shows, in one call:
 
 - `workspaces`, and `modes` with their dashboard names: `tui` Standard,
   `headless` Background, `acp` Enhanced.

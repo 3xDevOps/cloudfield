@@ -32,7 +32,7 @@ const twMerge = extendTailwindMerge({
         'pop-in',
         'shake',
         'bob',
-        'mark-turn',
+        'mark-slide',
         'mark-nudge',
         'mark-nod',
       ],

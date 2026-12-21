@@ -45,6 +45,7 @@ import { NoteMessage, NoteThread } from '@/routes/run/note-thread'
 import type { RunPullRequest } from '@/routes/run/pull-request'
 import { NeedsYouCards, useRunRequests } from '@/routes/run/requests'
 import type { RunRoom } from '@/routes/run/room'
+import { sessionMeters, toneText, useSandboxReading } from '@/routes/run/session-meters'
 import { useLastInterruption } from '@/routes/run/session-pull-requests'
 import type { RunView } from '@/routes/run/views'
 import { WaitConditions } from '@/routes/run/wait-conditions'
@@ -295,6 +296,18 @@ export function SandboxSize({ disk }: { disk: RunDisk }) {
       <span className="block text-muted">measured <RelativeTime at={disk.measured_at} /></span>
     </Row>
   )
+}
+
+/** Memory and CPU against their limits while the sandbox is awake, the figures the tray's meters hold in their tooltip. */
+export function SandboxUse({ run, active }: { run: RunRecord; active: boolean }) {
+  const { box, error } = useSandboxReading(run, active)
+  const meters = sessionMeters(box, undefined)
+  return meters.map((m, i) => (
+    <Row key={m.label} label={m.label}>
+      <span className={cn('tabular-nums', toneText[m.tone])}>{m.figures}</span>
+      {error && i === meters.length - 1 && <span className="block text-state-failed">{error}</span>}
+    </Row>
+  ))
 }
 
 export const heldPollMs = 10_000
@@ -635,7 +648,7 @@ export function LastInterruption({ run, inset }: { run: RunRecord; inset: boolea
 }
 
 /** `cardReason`: the words the Needs you card above shows, which Last reason does not repeat. */
-function Facts({ run, agent, agentName, inset, cardReason }: { run: RunRecord; agent: AgentTerminal; agentName: string; inset: boolean; cardReason?: string }) {
+function Facts({ run, agent, agentName, inset, covered, cardReason }: { run: RunRecord; agent: AgentTerminal; agentName: string; inset: boolean; covered: boolean; cardReason?: string }) {
   const last = useLastInterruption(run.id)
   const reason = run.reason && plainReason(run.reason)
   const showReason = reason && reason !== cardReason && !(last && run.reason?.includes(last.reason))
@@ -662,6 +675,7 @@ function Facts({ run, agent, agentName, inset, cardReason }: { run: RunRecord; a
         {autoAllow && <AutoAllowStatus run={run} />}
         <Row label="Sandbox">{container(run, parks)}</Row>
         <Held run={run} />
+        <SandboxUse run={run} active={!covered} />
         {run.sandbox?.disk && (run.sandbox.state === 'awake' || run.sandbox.state === 'asleep') && <SandboxSize disk={run.sandbox.disk} />}
         {run.account_member_id && run.account_member_id !== run.member_id && <Row label="Agent account"><Person id={run.account_member_id} /></Row>}
         {(login || payer) && <Row label="Login">{login || 'default'}{payer && <PerUseBadge className="ml-1.5" title={payer.title} />}</Row>}
@@ -715,8 +729,10 @@ function ConditionCard({ run, shown, agent, nav }: { run: RunRecord; shown: RunV
   )
 }
 
-export function RunDetails({ run, shown, agent, agentName, room, nav, inset, noteFocus, onNoteFocused, notesWide, pullRequest }: {
+export function RunDetails({ run, covered, shown, agent, agentName, room, nav, inset, noteFocus, onNoteFocused, notesWide, pullRequest }: {
   run: RunRecord
+  /** Another panel hides Details, so it reads no live figures. */
+  covered: boolean
   /** The views on screen beside Details. */
   shown: RunView[]
   agentName: string
@@ -755,7 +771,7 @@ export function RunDetails({ run, shown, agent, agentName, room, nav, inset, not
         </Section>
       )}
       {interrupted && <LastInterruption run={run} inset={inset} />}
-      <Facts run={run} agent={agent} agentName={agentName} inset={inset} cardReason={waiting === 0 && condition && condition !== 'conversation' ? presented.reason : undefined} />
+      <Facts run={run} agent={agent} agentName={agentName} inset={inset} covered={covered} cardReason={waiting === 0 && condition && condition !== 'conversation' ? presented.reason : undefined} />
       <WaitConditions run={run} inset={inset} />
       <RunBranches run={run} pullRequest={pullRequest} nav={nav} inset={inset} />
       <ChildRuns run={run} inset={inset} />

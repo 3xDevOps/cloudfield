@@ -69,7 +69,7 @@ export function PhoneTabBar() {
   const role = useSelfRole()
   const route = useStore((s) => s.route.name)
   const navigate = useStore((s) => s.navigate)
-  const openDialog = useStore((s) => s.openPaletteDialog)
+  const openLaunch = useStore((s) => s.openLaunch)
   const blocked = useStore((s) => launchBlocked(s.linkStatus))
   const assistantOpen = useStore((s) => s.assistantOpen)
   const setAssistantOpen = useStore((s) => s.setAssistantOpen)
@@ -91,9 +91,10 @@ export function PhoneTabBar() {
   const tabs = {
     needsYou: page && route === 'needs-you',
     sessions: page && sessionRoutes.has(route),
-    more: moreOpen || (!assistantOpen && !sessionRoutes.has(route) && route !== 'needs-you'),
+    launch: page && route === 'launch',
+    more: moreOpen || (!assistantOpen && !sessionRoutes.has(route) && route !== 'needs-you' && route !== 'launch'),
   }
-  const current = tabs.needsYou ? 'Needs you' : tabs.sessions ? 'Sessions' : assistantOpen ? 'Assistant' : tabs.more ? 'More' : undefined
+  const current = tabs.needsYou ? 'Needs you' : tabs.sessions ? 'Sessions' : tabs.launch ? 'New session' : assistantOpen ? 'Assistant' : tabs.more ? 'More' : undefined
   // A mouse and a hardware keyboard leave the screen alone, so only touch hides the bar.
   const hidden = useKeyboardUp(typingTarget) && coarse
   const bar = useRef<HTMLElement>(null)
@@ -153,7 +154,8 @@ export function PhoneTabBar() {
             aria-disabled={blocked ? true : undefined}
             icon={<Plus />}
             ink
-            onClick={() => !blocked && openDialog('launch')}
+            active={tabs.launch}
+            onClick={() => !blocked && openLaunch()}
           />
         )}
         {assistant && (

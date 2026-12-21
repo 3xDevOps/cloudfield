@@ -616,7 +616,7 @@ subscription. Turn on their switch under **Uses my logins** in **Members**
 (**Can use my agent logins** in a narrow window), or run `cfd account share
 <member-id>`; turn it off again, or run `cfd
 account revoke <member-id>`, to revoke. The other member picks your account in
-the launch dialog's **Account** picker, or with `cfd session --account
+**New session** under **More options → Account**, or with `cfd session --account
 <your-member-id>`. They stay the session's owner; usage and cost count against your
 account. Their agents can use it too: a subsession running the same agent as a
 session they launched on your account starts on it, up to the workspace's

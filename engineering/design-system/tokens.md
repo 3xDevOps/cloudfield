@@ -126,6 +126,7 @@ nearest. Diffs and lanes keep their own steps below; other tints off the scale a
 | `--diff-intraline` | 24% (light 19%) | The changed words inside a changed line. |
 | `--lane-tint` | 26% (light 16%) | A lane's fill on Home. |
 | `--field-focus-ring` | 45% (light 60%) | The ring of a focused field, `--text` at this strength in `shadow-field-focus`, so it holds 3:1 on `--canvas`, `--chrome`, `--raised` and `--soft` in both themes; `design-system.test.ts` checks it. |
+| `--mark-tile-dim`, `--mark-tile-mid` | 48% and 72% (light 68% and 84%) | The opacity of the Working mark's dimmest and middle tiles ([status-marks.md](status-marks.md#sliding-tiles)). At the dim step a tile over its slot holds 3:1 on every surface a mark sits on, so the light values are higher; `design-system.test.ts` checks it. |
 
 ### Charts, agents and members
 
@@ -345,7 +346,7 @@ and `easing()` in `web/src/lib/motion.ts`; code names a token, never a literal t
 | `--duration-glide` | 300ms | Highlights, panels and layouts gliding; a swapped block changing size. |
 | `--duration-pulse` | 1600ms | The period of live loops: the live shimmer, a running Trace bar, a skeleton, the Starting mark. |
 | `--duration-mail-live` | 4500ms | A live mail arrow on Home, in and out. |
-| `--duration-mark-turn` | 3000ms | One turn of the Working mark. |
+| `--duration-mark-slide` | 500ms (`--duration-500`) | One step of the Working mark: a tile slides into the empty slot. |
 | `--duration-mark-nod` | 3200ms | One loop of the Needs you mark's nod. |
 | `--duration-launch-fade`, `-land`, `-settle`, `-lockup`, `-dash` | 260, 520, 160, 140, 120ms | The launch splash's fade, landing glide, settle, lockup fade and ring dashes ([motion.md](motion.md#launch-splash)); `launch-splash.tsx` times its unmounts to the first three. |
 | `--duration-signin-rise` | 260ms | The first screen's lines rising in after the splash lands. |
@@ -368,7 +369,7 @@ A scale below 1 is one of 0.95, 0.97, 0.98 and 0.985.
 | `--scale-lift` | 0.985 | A workbench panel lifted to be dragged, at `--opacity-muted`. |
 | `--scale-count` | 1.15 | A count that changed settles from here. |
 | `--opacity-muted` | 0.45 | Something held back: a disabled control, a lifted panel, rows waiting on a new filter, an offline member's picture. |
-| `--opacity-track` | 0.2 | An empty track behind a fill. |
+| `--opacity-track` | 0.2 | An empty track behind a fill; the Working mark's slots. |
 | `--blur-swap` | 4px | Content swapped in place starts this blurred. |
 | `--rise-entrance` | 6px | New rows and chat blocks rise this far as they arrive. |
 | `--slide-toast` | 12px | A toast slides in this far from the right. |
@@ -398,7 +399,7 @@ A scale below 1 is one of 0.95, 0.97, 0.98 and 0.985.
 | `animate-shake` | 3px each way; 360ms `--ease-in-out` | A row that failed, once. |
 | `animate-bob` | 3px up and back; 450ms, alternating | The arrow in a drop zone being dragged over. |
 | `animate-mail-live`, `-travel`, `-bow`, `-ping` | Mail arrows on Home | Live messages between sessions. |
-| `animate-mark-turn` | A full turn; `--duration-mark-turn`, linear, endless | The Working mark. |
+| `animate-mark-slide` | A tile's place and shade over 12 steps of `--duration-mark-slide` on `--ease-standard`, endless | The Working mark's tiles. |
 | `animate-mark-nudge` | 14% right and back; `--duration-pulse`, out on `--ease-enter`, back on `--ease-in-out`, endless | The Starting mark's arrow. |
 | `animate-mark-nod` | Still, then -12, +7, -2 and 0 degrees; `--duration-mark-nod` on `--ease-glide`, endless | The Needs you mark. |
 

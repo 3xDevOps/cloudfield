@@ -33,7 +33,7 @@ describe('linear page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start session' }))
 
     const state = useStore.getState()
-    expect(state.paletteDialog).toBe('launch')
+    expect(state.route.name).toBe('launch')
     expect(state.paletteLaunchTask).toBe('ENG-123 Fix checkout total rounding')
     expect(state.paletteLaunchLinear).toEqual({ identifier: 'ENG-123', url: issue.url })
   })

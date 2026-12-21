@@ -86,7 +86,7 @@ export function MissingRun({ runId, tiled }: { runId?: string; tiled?: boolean }
         className="w-full max-w-3xl px-3 py-3 sm:px-4 sm:py-4"
       >
         <div className="flex items-center gap-2">
-          <Spinner className="size-4" />
+          <Spinner size={16} />
           <p className="text-ui leading-5 text-muted">Loading session details…</p>
         </div>
         {mobile && (

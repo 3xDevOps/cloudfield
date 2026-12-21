@@ -1495,8 +1495,8 @@ for 1.5 to 3 minutes.
 A workspace with a mirror refreshes it from the upstream before a launch, unless
 a refresh succeeded in the 10 seconds before: that launch starts from the
 commit the refresh accepted, so a commit pushed upstream in those seconds is
-not in it. The dashboard refreshes the mirror of the launch panel's
-workspace, not of its extra repositories, when the panel opens and at most
+not in it. The dashboard refreshes the mirror of the **New session** page's
+workspace, not of its extra repositories, when the page opens and at most
 every 5 seconds while you edit the task, so a launch right after typing does
 not wait for the upstream. Its upstream fetch gives up after 10 seconds. The
 session records the time of the refresh it started from as
@@ -3123,7 +3123,9 @@ limit: <size> of <limit>` until a new sandbox starts, and is otherwise a
 session whose sandbox was released: a message, mail or **Resume** starts a
 new one on its branch ([A new sandbox](#a-new-sandbox)).
 
-**Where the size shows.** The session's **Sandbox size** row in Details,
+**Where the size shows.** The **Disk** bar under the session's message box
+in Chat ([Enhanced sessions](enhanced-sessions.md)); the session's
+**Sandbox size** row in Details,
 with the limit, the parts and when it was measured. Where writes fail at
 the limit, it reads `At the limit, writes fail until files are deleted.`
 from 80% and `Writes fail with "No space left on device" until files are
