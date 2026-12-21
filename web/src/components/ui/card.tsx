@@ -52,3 +52,18 @@ export function CardTitle({
 export function CardControls({ className, ...props }: React.ComponentProps<'span'>) {
   return <span data-slot="card-controls" className={cn('relative z-10 flex min-w-0 items-center gap-1.5', className)} {...props} />
 }
+
+/**
+ * A card's footer. `controls`, the avatar and the action, keep their size at the trailing end of its first line;
+ * `facts` take the room left and give way before them, flowing as peers onto a second line only where a narrow
+ * column leaves no other room. It is a container (`card-foot`), so a fact can drop its words by the footer's width.
+ */
+export function CardFooter({ facts, controls, title, className }: { facts: React.ReactNode; controls?: React.ReactNode; title?: string; className?: string }) {
+  return (
+    <div data-slot="card-footer" className={cn('@container/card-foot flex min-w-0 items-start gap-2 text-ui-sm text-icon-faint', className)}>
+      {/* The 4px above and below centre a single line of facts on the 26px action. */}
+      <div data-flow title={title} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 py-1 tabular-nums">{facts}</div>
+      <div className="flex shrink-0 items-center gap-2 empty:hidden">{controls}</div>
+    </div>
+  )
+}

@@ -375,7 +375,7 @@ describe('board columns', () => {
     expect(column('Working').getByText('lead the checkout')).toBeDefined()
     expect(card.getByText('Waiting for 2 subsessions')).toBeDefined()
     expect(card.queryByText('2 subsessions')).toBeNull()
-    expect(card.getByRole('img', { name: '2 working' })).toBeDefined()
+    expect(card.getByRole('img', { name: '2 subsessions: 2 working' })).toBeDefined()
   })
 
   it('renders an overlap count on a card', () => {
