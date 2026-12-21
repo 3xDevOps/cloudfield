@@ -245,6 +245,13 @@ func decodeRecord(key string, data []byte) (*record, error) {
 // Reserve before the guest can run. A failed attempt may invalidate a
 // capture, but a server restart must never revive a pre-wake receipt.
 func (e *engine) reserveWake(rec *record) error {
+	// A VM whose removal has begun is the VM its remover read: it never
+	// runs again. Only a VM with an instance is one Release removes.
+	if rec.Instance != "" {
+		if _, err := os.Lstat(e.path(rec.Key, releaseFile)); !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("vm runtime: VM %s is being removed and does not run again", rec.Key)
+		}
+	}
 	if rec.WakeCount == ^uint64(0) {
 		return errors.New("vm runtime: wake counter exhausted")
 	}

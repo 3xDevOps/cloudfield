@@ -16,6 +16,9 @@ type removal struct {
 	Mark       string `json:"mark"`
 	// Instance is Held.Instance of the VM the caller decided on.
 	Instance string `json:"instance"`
+	// Marked says the mark was written into the VM's folder, to stay: from
+	// then the VM never ran again, and a VM that is gone is this removal's.
+	Marked bool `json:"marked,omitempty"`
 	// Done says all that the removal removes is gone.
 	Done bool `json:"done,omitempty"`
 }
@@ -67,7 +70,7 @@ func (r *removals) begin(run string, v removal) error {
 	if err != nil {
 		return err
 	}
-	if last, ok := all[run]; ok && last.Generation == v.Generation && !last.Done && last.Instance != v.Instance {
+	if last, ok := all[run]; ok && last.Generation == v.Generation && !last.Done && (last.Marked || last.Instance != v.Instance) {
 		return fmt.Errorf("session %s's VM of generation %d is not the one whose removal began", run, v.Generation)
 	}
 	all[run] = v
@@ -77,9 +80,9 @@ func (r *removals) begin(run string, v removal) error {
 	return nil
 }
 
-// done records that the removal of run at generation under mark has
-// ended. It changes no other removal.
-func (r *removals) done(run string, generation int64, mark string) error {
+// set changes the recorded removal of run at generation under mark, and
+// no other removal.
+func (r *removals) set(run string, generation int64, mark string, change func(*removal)) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	all, err := r.read()
@@ -90,7 +93,7 @@ func (r *removals) done(run string, generation int64, mark string) error {
 	if !ok || last.Generation != generation || last.Mark != mark {
 		return fmt.Errorf("session %s generation %d has no removal of that mark on this machine", run, generation)
 	}
-	last.Done = true
+	change(&last)
 	all[run] = last
 	if err = writeWhole(r.path, all); err != nil {
 		return fmt.Errorf("record the VMs' removals: %w", err)

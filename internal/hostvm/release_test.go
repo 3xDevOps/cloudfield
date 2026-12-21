@@ -39,12 +39,13 @@ type releasingEngine struct {
 	// ids names each VM this engine has read, by the VM itself: a later
 	// VM under the same key is another.
 	ids map[*vm.VM]string
-	// cut, when set, ends a removal once the VM is gone and before
-	// anything else is.
-	cut error
+	// cutAtMark, when set, ends a removal once its mark is in the VM's
+	// folder, with the VM whole. cut ends it once the VM is gone and
+	// before anything else is.
+	cutAtMark, cut error
 }
 
-func (e *releasingEngine) Release(_ context.Context, key string, decide func(vm.Held) (string, error), gone func() error) error {
+func (e *releasingEngine) Release(_ context.Context, key string, decide func(vm.Held) (string, error), marked, gone func() error) error {
 	e.mu.Lock()
 	v, begun := e.vms[key], e.remains[key] != ""
 	if v != nil && e.ids[v] == "" {
@@ -68,9 +69,18 @@ func (e *releasingEngine) Release(_ context.Context, key string, decide func(vm.
 	if err != nil {
 		return err
 	}
+	// The mark is in the VM's folder first, and the VM is still whole.
+	e.mu.Lock()
+	e.remains[key] = mark
+	e.mu.Unlock()
+	if e.cutAtMark != nil {
+		return fmt.Errorf("%w: %w", vm.ErrReleaseBegun, e.cutAtMark)
+	}
+	if err = marked(); err != nil {
+		return fmt.Errorf("%w: %w", vm.ErrReleaseBegun, err)
+	}
 	e.mu.Lock()
 	delete(e.vms, key)
-	e.remains[key] = mark
 	e.mu.Unlock()
 	if e.cut != nil {
 		return fmt.Errorf("%w: %w", vm.ErrReleaseBegun, e.cut)
@@ -78,12 +88,20 @@ func (e *releasingEngine) Release(_ context.Context, key string, decide func(vm.
 	return e.end(key, gone)
 }
 
-func (e *releasingEngine) FinishRelease(_ context.Context, key, mark string, gone func() error) error {
+func (e *releasingEngine) FinishRelease(_ context.Context, key, mark string, marked, gone func() error) error {
 	e.mu.Lock()
 	began, whole := e.remains[key], e.vms[key] != nil
 	e.mu.Unlock()
-	if mark == "" || whole || began != "" && began != mark {
+	switch {
+	case mark == "", began != "" && began != mark, began == "" && whole:
 		return errors.New("not the VM whose removal began")
+	case began == mark:
+		if err := marked(); err != nil {
+			return fmt.Errorf("%w: %w", vm.ErrReleaseBegun, err)
+		}
+		e.mu.Lock()
+		delete(e.vms, key)
+		e.mu.Unlock()
 	}
 	return e.end(key, gone)
 }
@@ -385,24 +403,60 @@ func TestAReleaseCutShortIsFinishedByItsMarkAlone(t *testing.T) {
 	}
 	f.whole(teamA, 2, 7, "after the session came back")
 
-	// A removal this machine holds no record of is not finished, though
-	// nothing of the VM is left: absence alone is no removal.
-	e.cut = errors.New("the machine stopped")
-	if err := f.teams.Release(onLink(t, teamB), "run-1", 1, func(Held) (string, error) { return markB, nil }); !errors.Is(err, ErrBegun) {
-		t.Fatalf("team B's release cut short = %v", err)
+	// Team B's caller decided, and the machine stopped before the mark was
+	// in place. The VM then went by another hand: that is no removal of
+	// this mark, and absence alone finishes nothing.
+	d.markErr = errors.New("the machine stopped")
+	letB := func(Held) (string, error) { return markB, nil }
+	if err := f.teams.Release(onLink(t, teamB), "run-1", 1, letB); !errors.Is(err, d.markErr) || errors.Is(err, ErrBegun) {
+		t.Fatalf("team B's release cut before its mark = %v", err)
 	}
-	e.cut = nil
+	d.markErr = nil
 	e.mu.Lock()
-	delete(e.remains, keyB)
+	delete(e.vms, keyB)
 	e.mu.Unlock()
-	if err := os.Remove(filepath.Join(f.hostDir(teamB), "removals.json")); err != nil {
-		t.Fatal(err)
+	if err := f.teams.Release(onLink(t, teamB), "run-1", 1, letB); err == nil || errors.Is(err, ErrBegun) {
+		t.Fatalf("a release of a VM that went before its mark = %v", err)
 	}
-	if err := f.teams.Finish(onLink(t, teamB), "run-1", 1, markB); err == nil || errors.Is(err, ErrBegun) {
-		t.Fatalf("a finish with no record of the removal = %v", err)
+	if err := f.teams.Finish(onLink(t, teamB), "run-1", 1, markB); err == nil {
+		t.Fatal("a removal whose mark was never in place was finished from absence")
 	}
 	if !f.egress.has(keyB) || f.recorded(teamB) != `{"run-1":1}` || d.marked["tbbbbbbbbbbbb/run-1/1"] != markB {
-		t.Fatalf("a removal with no record was finished: list kept %v, recorded %s, disks marked %v", f.egress.has(keyB), f.recorded(teamB), d.marked)
+		t.Fatalf("a removal with no mark was finished: list kept %v, recorded %s, disks marked %v", f.egress.has(keyB), f.recorded(teamB), d.marked)
+	}
+}
+
+// The machine stops with the mark in the VM's folder and before its own
+// record says so: the folder's mark is the proof, and the finish goes on.
+func TestAMarkedVMIsFinishedThoughTheMachinesRecordWasCutShort(t *testing.T) {
+	f, e, d := newReleaseFixture(t)
+	f.stopped(teamA)
+	asked := 0
+	let := func(Held) (string, error) {
+		asked++
+		return markA, nil
+	}
+	e.cutAtMark = errors.New("the machine stopped")
+	if err := f.teams.Release(onLink(t, teamA), "run-1", 1, let); !errors.Is(err, ErrBegun) {
+		t.Fatalf("a release cut at its mark = %v", err)
+	}
+	e.cutAtMark = nil
+	f.whole(teamA, 1, 3, "after a release cut at its mark")
+	f.over(e, d)
+	if err := f.teams.Release(onLink(t, teamA), "run-1", 1, let); !errors.Is(err, ErrBegun) || asked != 1 {
+		t.Fatalf("a release of a marked VM = %v, decide asked %d times", err, asked)
+	}
+	if err := f.teams.Finish(onLink(t, teamA), "run-1", 1, markB); err == nil {
+		t.Fatal("a finish with another mark was taken")
+	}
+	f.whole(teamA, 1, 3, "after a finish with another mark")
+	for range 2 {
+		if err := f.teams.Finish(onLink(t, teamA), "run-1", 1, markA); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.engine.State(t.Context(), keyA); err == nil || f.egress.has(keyA) || f.recorded(teamA) != `{}` || !slices.Equal(d.dropped, []string{"taaaaaaaaaaaa/run-1/1"}) {
+		t.Fatalf("after the finish: VM read %v, list kept %v, recorded %s, dropped %v", err, f.egress.has(keyA), f.recorded(teamA), d.dropped)
 	}
 }
 

@@ -20,8 +20,8 @@ var ErrBegun = errors.New("hostvm: a removal has begun")
 // Releaser is the part of *vm.Host that removes a stopped VM whole. An
 // engine without it releases no VM.
 type Releaser interface {
-	Release(ctx context.Context, key string, decide func(vm.Held) (mark string, err error), gone func() error) error
-	FinishRelease(ctx context.Context, key, mark string, gone func() error) error
+	Release(ctx context.Context, key string, decide func(vm.Held) (mark string, err error), marked, gone func() error) error
+	FinishRelease(ctx context.Context, key, mark string, marked, gone func() error) error
 }
 
 var _ Releaser = (*vm.Host)(nil)
@@ -117,11 +117,12 @@ func (t *Teams) Release(ctx context.Context, run string, generation int64, decid
 		}
 		mark = decided
 		return mark, nil
-	}, func() error { return s.gone(ctx, disks, sc.team, run, generation, mark) })
-	// The VM is gone and its removal is not recorded as ended: what is
-	// left of it is Finish's.
+	}, func() error { return s.marked(run, generation, mark) },
+		func() error { return s.gone(ctx, disks, sc.team, run, generation, mark) })
+	// The VM is gone after its removal's mark was in place, and the
+	// removal is not recorded as ended: what is left of it is Finish's.
 	if errors.Is(err, runtime.ErrNotFound) {
-		if last, ok, readErr := s.removed.of(run); readErr == nil && ok && last.Generation == generation && !last.Done {
+		if last, ok, readErr := s.removed.of(run); readErr == nil && ok && last.Generation == generation && last.Marked && !last.Done {
 			return fmt.Errorf("%w: %w", ErrBegun, err)
 		}
 	}
@@ -136,7 +137,9 @@ func (t *Teams) Release(ctx context.Context, run string, generation int64, decid
 // It acts only on this machine's own record of that removal: a session
 // with no removal recorded of exactly that generation and mark is an
 // error and is left as it is, whatever it has here and though it has
-// nothing. So is whatever the session has here that does not hold exactly
+// nothing. A VM that is gone is this removal's only where the record says
+// the mark was once in its folder: one that went before that, by whatever
+// hand, is an error too. So is whatever the session has here that does not hold exactly
 // mark, a VM made since or one whose removal never reached it: a whole VM
 // with no mark is removed only by a Release that asks decide again.
 func (t *Teams) Finish(ctx context.Context, run string, generation int64, mark string) error {
@@ -153,7 +156,8 @@ func (t *Teams) Finish(ctx context.Context, run string, generation int64, mark s
 	case last.Done:
 		return nil
 	}
-	return begun(engine.FinishRelease(ctx, sc.key(run), mark, func() error { return s.gone(ctx, disks, sc.team, run, generation, mark) }))
+	return begun(engine.FinishRelease(ctx, sc.key(run), mark, func() error { return s.marked(run, generation, mark) },
+		func() error { return s.gone(ctx, disks, sc.team, run, generation, mark) }))
 }
 
 func begun(err error) error {
@@ -187,12 +191,26 @@ func (t *Teams) releasing(ctx context.Context, run string, generation int64) (s 
 	return s, sc, engine, disks, nil
 }
 
+// marked records that the mark of run's removal at generation is in the
+// VM's folder.
+func (s *Service) marked(run string, generation int64, mark string) error {
+	return s.removed.set(run, generation, mark, func(v *removal) { v.Marked = true })
+}
+
 // gone forgets what this machine keeps of generation of team's session
 // run beside the VM, which the engine has removed and still locks, and
-// then records the removal under mark as ended.
+// then records the removal under mark as ended. It does neither for a
+// removal whose mark this machine has no record was ever in place.
 func (s *Service) gone(ctx context.Context, disks Dropper, team teamkey.Key, run string, generation int64, mark string) error {
+	last, ok, err := s.removed.of(run)
+	if err != nil {
+		return err
+	}
+	if !ok || last.Generation != generation || last.Mark != mark || !last.Marked {
+		return fmt.Errorf("session %s generation %d: this machine holds no record that the removal's mark was in place", run, generation)
+	}
 	if disks != nil {
-		if err := disks.Drop(ctx, team, run, generation, mark); err != nil {
+		if err = disks.Drop(ctx, team, run, generation, mark); err != nil {
 			return fmt.Errorf("drop the disks of session %s generation %d: %w", run, generation, err)
 		}
 	}
@@ -201,11 +219,11 @@ func (s *Service) gone(ctx context.Context, disks Dropper, team teamkey.Key, run
 	// A later create that recorded its own generation keeps its record
 	// and its list.
 	if s.gens.get(run) == generation && !s.making[run] {
-		if err := s.gens.forget(run); err != nil {
+		if err = s.gens.forget(run); err != nil {
 			return err
 		}
 		s.admit.release(s.start(&hostpb.CallRequest{RunId: run, Generation: generation}))
 		s.egress.Remove(run)
 	}
-	return s.removed.done(run, generation, mark)
+	return s.removed.set(run, generation, mark, func(v *removal) { v.Done = true })
 }

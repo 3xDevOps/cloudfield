@@ -78,8 +78,12 @@ type Held struct {
 // the removal; its error, or a mark that is not one, is returned wrapped
 // and changes nothing. From then every error wraps ErrReleaseBegun, and so
 // does a Release that finds a removal already begun, which asks nothing.
-func (h *Host) Release(ctx context.Context, key string, decide func(Held) (mark string, err error), gone func() error) error {
-	return h.e.release(ctx, key, decide, gone)
+//
+// Once the mark is in the VM's directory, and will be there after a power
+// loss, the VM never runs again and marked is called, before anything is
+// removed.
+func (h *Host) Release(ctx context.Context, key string, decide func(Held) (mark string, err error), marked, gone func() error) error {
+	return h.e.release(ctx, key, decide, marked, gone)
 }
 
 // FinishRelease goes on with the removal of key's VM that a Release began
@@ -87,14 +91,15 @@ func (h *Host) Release(ctx context.Context, key string, decide func(Held) (mark 
 // Whatever is at key that does not hold exactly mark is another VM, or one
 // whose removal never began: it is an error and is left as it is.
 //
-// With nothing at key it only calls gone. Nothing here tells a VM that
-// this removal took from one that never was: the caller asks only with
-// its own record that a Release of key was let go on with mark.
-func (h *Host) FinishRelease(ctx context.Context, key, mark string, gone func() error) error {
-	return h.e.finishRelease(ctx, key, mark, gone)
+// Where it finds what holds mark it calls marked before it removes
+// anything. With nothing at key it calls gone alone: nothing here tells a
+// VM that this removal took from one that never was, so gone answers an
+// error unless its caller's own record says the mark was once in place.
+func (h *Host) FinishRelease(ctx context.Context, key, mark string, marked, gone func() error) error {
+	return h.e.finishRelease(ctx, key, mark, marked, gone)
 }
 
-func (e *engine) release(ctx context.Context, key string, decide func(Held) (string, error), gone func() error) error {
+func (e *engine) release(ctx context.Context, key string, decide func(Held) (string, error), marked, gone func() error) error {
 	if err := checkKey(key); err != nil {
 		return err
 	}
@@ -171,6 +176,9 @@ func (e *engine) release(ctx context.Context, key string, decide func(Held) (str
 		return fmt.Errorf("vm runtime: VM %s is kept: %w", key, err)
 	}
 	begun, err := e.beginRelease(key, mark)
+	if err == nil {
+		err = marked()
+	}
 	if err == nil {
 		err = e.removeReleased(ctx, key, rec)
 	}
@@ -257,7 +265,7 @@ func (e *engine) removeReleased(ctx context.Context, key string, rec *record) er
 	return nil
 }
 
-func (e *engine) finishRelease(ctx context.Context, key, mark string, gone func() error) error {
+func (e *engine) finishRelease(ctx context.Context, key, mark string, marked, gone func() error) error {
 	if err := checkKey(key); err != nil {
 		return err
 	}
@@ -294,7 +302,10 @@ func (e *engine) finishRelease(ctx context.Context, key, mark string, gone func(
 			rec = nil
 		}
 	}
-	if err = e.removeReleased(ctx, key, rec); err == nil {
+	if err = marked(); err == nil {
+		err = e.removeReleased(ctx, key, rec)
+	}
+	if err == nil {
 		err = gone()
 	}
 	return begunErr(key, err)
