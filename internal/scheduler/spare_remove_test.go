@@ -141,14 +141,14 @@ func TestAClaimWhoseCheckoutCannotBeRenamedFailsTheSession(t *testing.T) {
 	e.opened(t, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
 	spare := e.waitSpare(t)
 	agent := &rt.all()[len(rt.all())-1].wire
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
 		if argv[0] == "git" {
 			return 128, "", nil
 		}
 		return 0, "", nil
 	}
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	_, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong again", "claude", domain.LaunchACP, domain.LaunchOptions{})
 	if err == nil || !strings.Contains(err.Error(), "session "+string(spare)+" failed") || !strings.Contains(err.Error(), "git branch -m exited 128") {
 		t.Fatalf("the launch = %v, want the claimed session's failure to rename its checkout", err)

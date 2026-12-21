@@ -70,9 +70,9 @@ func TestASubsessionBesideItsSessionCountsAsOneSession(t *testing.T) {
 	if err = e.db.SetChildState(ctx, child.ID, domain.ChildStarted, "", domain.ChildLaunching); err != nil {
 		t.Fatal(err)
 	}
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	sandboxes := rt.seq
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	if sandboxes != 1 {
 		t.Fatalf("%d sandboxes were created, want the session's alone", sandboxes)
 	}
@@ -306,9 +306,9 @@ func TestASubsessionsStartAtTheAwakeLimitTakesAVMOfItsOwnOnceItsSessionSleeps(t 
 	if _, err := e.sched.cfg.HelperSlots.GetHelperSlot(ctx, child.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("the subsession's place = %v, want none", err)
 	}
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	sandboxes := rt.seq
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	if helpers, held := e.holds(parent.ID); sandboxes != 2 || helpers != 0 || held != 0 {
 		t.Fatalf("%d sandboxes, %d subsessions beside the session and %d held places; want a sandbox of the subsession's own and nothing held", sandboxes, helpers, held)
 	}

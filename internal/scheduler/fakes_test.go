@@ -219,8 +219,11 @@ func (c *fakeContainer) currentState() string {
 }
 
 func (r *fakeRuntime) Create(_ context.Context, spec runtime.Spec) (runtime.ID, error) {
-	if r.createHook != nil {
-		r.createHook()
+	r.mu.Lock()
+	hook := r.createHook
+	r.mu.Unlock()
+	if hook != nil {
+		hook()
 	}
 	if err := spec.Validate(); err != nil {
 		return "", err
@@ -263,16 +266,19 @@ func (r *fakeRuntime) get(id runtime.ID) (*fakeContainer, error) {
 }
 
 func (r *fakeRuntime) Start(_ context.Context, id runtime.ID) error {
-	if r.startErr != nil {
-		return r.startErr
+	r.mu.Lock()
+	startErr, delay := r.startErr, r.startDelay
+	r.mu.Unlock()
+	if startErr != nil {
+		return startErr
 	}
-	time.Sleep(r.startDelay)
+	time.Sleep(delay)
 	c, err := r.get(id)
 	if err != nil {
 		return err
 	}
 	r.mu.Lock()
-	imageErr := r.imageStartErr[c.spec.Image]
+	imageErr, hook := r.imageStartErr[c.spec.Image], r.startHook
 	r.mu.Unlock()
 	if imageErr != nil {
 		return imageErr
@@ -288,8 +294,8 @@ func (r *fakeRuntime) Start(_ context.Context, id runtime.ID) error {
 		return fmt.Errorf("fake runtime: start from state %q", c.state)
 	}
 	c.state = "running"
-	if r.startHook != nil {
-		go r.startHook(c)
+	if hook != nil {
+		go hook(c)
 	}
 	return nil
 }
@@ -323,12 +329,12 @@ func (r *fakeRuntime) Pause(ctx context.Context, id runtime.ID) error {
 }
 
 func (r *fakeRuntime) Resume(ctx context.Context, id runtime.ID) error {
-	if r.resumeHook != nil {
-		r.resumeHook()
-	}
 	r.mu.Lock()
-	block := r.resumeBlock
+	hook, block := r.resumeHook, r.resumeBlock
 	r.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	if block != nil {
 		if err := block(ctx, id); err != nil {
 			return err
@@ -348,11 +354,17 @@ func (r *fakeRuntime) Resume(ctx context.Context, id runtime.ID) error {
 }
 
 func (r *fakeRuntime) Stop(_ context.Context, id runtime.ID, _ time.Duration) error {
-	if r.stopHook != nil {
-		r.stopHook()
+	r.mu.Lock()
+	hook := r.stopHook
+	r.mu.Unlock()
+	if hook != nil {
+		hook()
 	}
-	if r.stopErr != nil {
-		return r.stopErr
+	r.mu.Lock()
+	stopErr := r.stopErr
+	r.mu.Unlock()
+	if stopErr != nil {
+		return stopErr
 	}
 	c, err := r.get(id)
 	if err != nil {
@@ -698,8 +710,11 @@ func (r *fakeRuntime) TagImage(_ context.Context, source, target string) error {
 }
 
 func (r *fakeRuntime) ExportImage(_ context.Context, tag string) (io.ReadCloser, error) {
-	if r.exportHook != nil {
-		r.exportHook()
+	r.mu.Lock()
+	hook := r.exportHook
+	r.mu.Unlock()
+	if hook != nil {
+		hook()
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

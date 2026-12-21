@@ -336,7 +336,7 @@ func TestKnowledgeTheCommandFilesAreWrittenUnderTheFileLock(t *testing.T) {
 			launch := latestDelivery(t, e.testEnv, run.ID).ID
 			var once sync.Once
 			done := make(chan struct{})
-			e.rt.mu.Lock()
+			e.rt.fakeRuntime.mu.Lock()
 			e.rt.inspectHook = func(runtime.ID) {
 				if latestDelivery(t, e.testEnv, run.ID).ID == launch {
 					return
@@ -367,7 +367,7 @@ func TestKnowledgeTheCommandFilesAreWrittenUnderTheFileLock(t *testing.T) {
 					}
 				})
 			}
-			e.rt.mu.Unlock()
+			e.rt.fakeRuntime.mu.Unlock()
 			if err := e.sched.SwitchMode(t.Context(), run.ID, e.member.ID, domain.LaunchTUI, admitNow); err != nil {
 				t.Fatalf("switch to Standard: %v", err)
 			}

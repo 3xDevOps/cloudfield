@@ -117,9 +117,9 @@ func TestTheBootMessageIsNotHeldWhileItsSandboxStarts(t *testing.T) {
 		close(fail)
 		t.Fatalf("take back while the message rides the boot = %v; want it refused", err)
 	}
-	e.rt.mu.Lock()
+	e.rt.fakeRuntime.mu.Lock()
 	e.rt.createErr = errors.New("fake runtime: no room to create")
-	e.rt.mu.Unlock()
+	e.rt.fakeRuntime.mu.Unlock()
 	close(fail)
 	<-resumed
 	waitCause(t, e.testEnv, id, store.CauseSandbox, store.AgentQueued)

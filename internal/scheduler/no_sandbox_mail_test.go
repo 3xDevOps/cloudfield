@@ -261,14 +261,14 @@ func TestTheBootPromptOfATerminalResumeIsDeliveredOnceTheAgentRuns(t *testing.T)
 func TestAnUnreadableStartedCheckDoesNotTypeTheBootPromptAgain(t *testing.T) {
 	t.Parallel()
 	e, run := bootEnv(t)
-	e.rt.mu.Lock()
+	e.rt.fakeRuntime.mu.Lock()
 	e.rt.execHandler = func(cid runtime.ID, argv []string) (int, string, error) {
 		if len(argv) == 6 && argv[3] == "aether-started" {
 			return 0, "", errors.New("docker: connection reset")
 		}
 		return e.sup.exec(cid, argv)
 	}
-	e.rt.mu.Unlock()
+	e.rt.fakeRuntime.mu.Unlock()
 	r, err := e.db.GetRun(t.Context(), run)
 	if err != nil {
 		t.Fatal(err)
@@ -289,7 +289,7 @@ func TestAnUnreadableStartedCheckDoesNotTypeTheBootPromptAgain(t *testing.T) {
 func TestAStartStoppedDuringItsStartedCheckGivesTheBootPromptBack(t *testing.T) {
 	t.Parallel()
 	e, r, id := startWithMessage(t)
-	e.rt.mu.Lock()
+	e.rt.fakeRuntime.mu.Lock()
 	e.rt.execHandler = func(cid runtime.ID, argv []string) (int, string, error) {
 		if len(argv) == 6 && argv[3] == "aether-started" {
 			e.sched.mu.Lock()
@@ -300,7 +300,7 @@ func TestAStartStoppedDuringItsStartedCheckGivesTheBootPromptBack(t *testing.T) 
 		}
 		return e.sup.exec(cid, argv)
 	}
-	e.rt.mu.Unlock()
+	e.rt.fakeRuntime.mu.Unlock()
 	if err := e.sched.Resume(t.Context(), r.ID, e.member.ID); err == nil {
 		t.Fatal("Resume of a build stopped during its started-check succeeded")
 	}
@@ -308,9 +308,9 @@ func TestAStartStoppedDuringItsStartedCheckGivesTheBootPromptBack(t *testing.T) 
 	if cause := e.sched.Awaiting(r.ID, id); cause != store.CauseSandbox {
 		t.Fatalf("after the stopped build the message is held for %q; want the sandbox", cause)
 	}
-	e.rt.mu.Lock()
+	e.rt.fakeRuntime.mu.Lock()
 	e.rt.execHandler = e.sup.exec
-	e.rt.mu.Unlock()
+	e.rt.fakeRuntime.mu.Unlock()
 	resume(t, e, r.ID)
 	if !bootCommandHolds(t, e, r.ID, "run the tests again") {
 		t.Fatalf("the next sandbox boots %q; want the given-back message on its command", e.rt.byName(string(r.ID)).spec.Command)

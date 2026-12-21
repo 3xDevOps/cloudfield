@@ -223,8 +223,11 @@ func TestASubsessionStartsAndEndsBesideItsSession(t *testing.T) {
 	if !slices.Contains(main.Env, coordtransport.RunIDEnv+"="+tree) || len(main.Argv) == 0 {
 		t.Errorf("main process = %+v, want one that names the subsession", main)
 	}
+	rt.fakeRuntime.mu.Lock()
+	created := rt.seq
+	rt.fakeRuntime.mu.Unlock()
 	rt.mu.Lock()
-	created, specs := rt.seq, append(slices.Clone(rt.specs), rt.bridges...)
+	specs := append(slices.Clone(rt.specs), rt.bridges...)
 	rt.mu.Unlock()
 	if created != 1 {
 		t.Errorf("%d sandboxes were created, want the session's alone", created)
@@ -263,10 +266,10 @@ func TestASubsessionStartsAndEndsBesideItsSession(t *testing.T) {
 	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
 		t.Fatalf("slot after the end = %s, want removed", slot.State)
 	}
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	commit := slices.IndexFunc(rt.execRunCalls, func(c fakeExecCall) bool { return c.id == id && slices.Contains(c.argv, helperCommitScript) })
 	_, session := rt.containers[runtime.ID("fc-1")]
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	if commit < 0 {
 		t.Error("the subsession's tree was not committed before its end")
 	}
@@ -637,10 +640,10 @@ func TestAServerRestartEndsAHelperAnEarlierServerPlaced(t *testing.T) {
 				t.Fatalf("guest calls after the restart = %v, want the end's %v", got[calls:], want)
 			}
 			started := commands() - execs
-			rt.mu.Lock()
+			rt.fakeRuntime.mu.Lock()
 			ran := slices.ContainsFunc(rt.execRunCalls, func(c fakeExecCall) bool { return c.id == id })
 			other := slices.ContainsFunc(rt.execRunCalls, func(c fakeExecCall) bool { return c.id == id && !slices.Contains(c.argv, helperCommitScript) })
-			rt.mu.Unlock()
+			rt.fakeRuntime.mu.Unlock()
 			if started != 0 || ran != tc.commits || other {
 				t.Fatalf("after the restart %d commands were started for the subsession, one ran in its helper = %v and one other than the commit = %v; want none started and a commit = %v", started, ran, other, tc.commits)
 			}
@@ -684,9 +687,9 @@ func TestAServerRestartEndsAHelperWhoseLaunchDidNotFinish(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !tc.ran {
-				rt.mu.Lock()
+				rt.fakeRuntime.mu.Lock()
 				delete(rt.containers, vms.HelperID(parent.ID, guest.HelperRef{Run: string(child.ID)}))
-				rt.mu.Unlock()
+				rt.fakeRuntime.mu.Unlock()
 			}
 			// The session's checkout does not take the tree.
 			vms.guest.fail = func(call string, _ int) error {
@@ -736,9 +739,9 @@ func TestAnEndLeavesBehindWhatAHelperWithNoEnvironmentDidNotCommit(t *testing.T)
 	vms.mu.Lock()
 	delete(vms.mains, runtime.ID(sc.ContainerID))
 	vms.mu.Unlock()
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	execs := len(rt.execRunCalls)
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	tree := string(child.ID)
 	vms.guest.mu.Lock()
 	// The guest's reply to a discard that left the branch as it was.
@@ -760,9 +763,9 @@ func TestAnEndLeavesBehindWhatAHelperWithNoEnvironmentDidNotCommit(t *testing.T)
 	if got, want := vms.guest.made(), []string{"quiesce", "park " + tree, "park-discard " + tree, "copy", "remove"}; !slices.Equal(got[len(got)-len(want):], want) {
 		t.Fatalf("guest calls = %v, want the end to leave behind what the checkout cannot take", got)
 	}
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	ran := slices.ContainsFunc(rt.execRunCalls[execs:], func(c fakeExecCall) bool { return slices.Contains(c.argv, helperCommitScript) })
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	if ran {
 		t.Fatal("a commit was started in a helper whose environment the VM's record does not hold")
 	}
