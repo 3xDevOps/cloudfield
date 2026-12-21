@@ -145,6 +145,8 @@ to the pixel. With Instrument Sans this needs no nudges, only whole-pixel boxes.
   the capitals is within 0.25px of the middle of the line box, so centring the line box centres the capitals.
 - Mark and word sit in one flex row with `items-center`. No `translate` or `top` nudge, and no `text-box-trim`, which
   Chromium 130 lacks.
+- A box that wraps the mark, such as a parent row's fold button, is a flex box too. In a plain inline wrapper the mark
+  sits on the text's baseline, 2px above the middle of a 20px line.
 - The word's line height is a whole pixel with the same evenness as its box, as
   [foundations.md](foundations.md#alignment) says.
 - Measured in Chromium: in a sidebar row the mark sits 0.22px above the middle of the title's capitals; in a state badge
