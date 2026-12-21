@@ -12,15 +12,15 @@ import (
 )
 
 // ErrBegun is every failure of a removal that Release or Finish has
-// begun: part of the VM may be gone, and only Finish with the same
-// instance goes on with it.
+// begun: part of the VM may be gone, and only Finish with the same mark
+// goes on with it.
 var ErrBegun = errors.New("hostvm: a removal has begun")
 
 // Releaser is the part of *vm.Host that removes a stopped VM whole. An
 // engine without it releases no VM.
 type Releaser interface {
-	Release(ctx context.Context, key string, decide func(vm.Held) error, gone func() error) error
-	FinishRelease(ctx context.Context, key, instance string, gone func() error) error
+	Release(ctx context.Context, key string, decide func(vm.Held) (mark string, err error), gone func() error) error
+	FinishRelease(ctx context.Context, key, mark string, gone func() error) error
 }
 
 var _ Releaser = (*vm.Host)(nil)
@@ -29,22 +29,23 @@ var _ Releaser = (*vm.Host)(nil)
 // generation of a team's session. A machine whose Disks is no Dropper
 // releases no VM.
 type Dropper interface {
-	// Mark ties the disks held for that generation to the removal
-	// instance, durably, in place of any removal they were tied to
-	// before. With none held it does nothing.
-	Mark(ctx context.Context, team teamkey.Key, run string, generation int64, instance string) error
-	// Drop removes every byte of the disks tied to exactly instance and
+	// Mark ties the disks held for that generation to the removal of
+	// mark, durably, in place of any removal they were tied to before.
+	// With none held it does nothing.
+	Mark(ctx context.Context, team teamkey.Key, run string, generation int64, mark string) error
+	// Drop removes every byte of the disks tied to exactly mark and
 	// answers nil once none is left. Disks of that generation tied to
 	// another removal or to none are an error and are kept, and no disk
 	// of another generation, session or team is touched.
-	Drop(ctx context.Context, team teamkey.Key, run string, generation int64, instance string) error
+	Drop(ctx context.Context, team teamkey.Key, run string, generation int64, mark string) error
 }
 
 // Held is what this machine holds of one session VM, read with the
 // engine's lock of the VM held.
 type Held struct {
-	// Instance names this one removal of this one VM. No VM made later,
-	// under any name or generation, and no other call has it.
+	// Instance names this one VM and its bound disks, and is the same at
+	// every read of that VM. No VM made later has it, whatever session,
+	// generation or disk names it is made under.
 	Instance string
 	Booted   bool
 	// Stopped says the VM's guest exited and none is saved.
@@ -71,10 +72,13 @@ type Held struct {
 // being made, is half made or is running, and one this machine cannot
 // read, are errors that change nothing, before decide is asked. decide is
 // asked once, with the lock held, and calls nothing of this machine's
-// VMs; its error is returned wrapped and changes nothing. From then
-// every error wraps ErrBegun, and so does a Release that finds a removal
-// already begun, which asks nothing: Finish goes on with it.
-func (t *Teams) Release(ctx context.Context, run string, generation int64, decide func(Held) error) error {
+// VMs. It answers the mark of the removal, 16 to 128 lower-case
+// hexadecimal digits that name the one operation it is: the mark is
+// written into the VM's folder before anything goes. decide's error, and
+// a mark that is not one, are returned wrapped and change nothing. From
+// then every error wraps ErrBegun, and so does a Release that finds a
+// removal already begun, which asks nothing: Finish goes on with it.
+func (t *Teams) Release(ctx context.Context, run string, generation int64, decide func(Held) (mark string, err error)) error {
 	s, sc, engine, disks, err := t.releasing(ctx, run, generation)
 	if err != nil {
 		return err
@@ -90,37 +94,36 @@ func (t *Teams) Release(ctx context.Context, run string, generation int64, decid
 	if err = standing(); err != nil {
 		return err
 	}
-	var instance string
-	err = engine.Release(ctx, sc.key(run), func(h vm.Held) error {
+	var mark string
+	err = engine.Release(ctx, sc.key(run), func(h vm.Held) (string, error) {
 		if left := standing(); left != nil {
-			return left
+			return "", left
 		}
-		if kept := decide(Held{Instance: h.Instance, Booted: h.Booted, Stopped: h.Stopped, Wake: h.Wake, State: h.State, Checkouts: h.Checkouts}); kept != nil {
-			return kept
+		decided, kept := decide(Held{Instance: h.Instance, Booted: h.Booted, Stopped: h.Stopped, Wake: h.Wake, State: h.State, Checkouts: h.Checkouts})
+		if kept != nil {
+			return "", kept
 		}
-		instance = h.Instance
+		mark = decided
 		if disks != nil {
-			return disks.Mark(ctx, sc.team, run, generation, instance)
+			return mark, disks.Mark(ctx, sc.team, run, generation, mark)
 		}
-		return nil
-	}, func() error { return s.gone(ctx, disks, sc.team, run, generation, instance) })
+		return mark, nil
+	}, func() error { return s.gone(ctx, disks, sc.team, run, generation, mark) })
 	return begun(err)
 }
 
 // Finish goes on with the removal that a Release of session run at
-// generation began as instance, and answers nil only once all that
-// Release removes is gone. Asked again, it changes nothing. Whatever the
-// session has here that does not hold exactly instance, a VM made since or
-// one whose removal never began, is an error and is left as it is.
-func (t *Teams) Finish(ctx context.Context, run string, generation int64, instance string) error {
+// generation began with mark, and answers nil only once all that Release
+// removes is gone. Asked again, it changes nothing. Whatever the session
+// has here that does not hold exactly mark, a VM made since or one whose
+// removal never began, is an error and is left as it is: a whole VM with
+// no mark is removed only by a Release that asks decide again.
+func (t *Teams) Finish(ctx context.Context, run string, generation int64, mark string) error {
 	s, sc, engine, disks, err := t.releasing(ctx, run, generation)
 	if err != nil {
 		return err
 	}
-	if instance == "" {
-		return errors.New("a removal is finished by its instance")
-	}
-	return begun(engine.FinishRelease(ctx, sc.key(run), instance, func() error { return s.gone(ctx, disks, sc.team, run, generation, instance) }))
+	return begun(engine.FinishRelease(ctx, sc.key(run), mark, func() error { return s.gone(ctx, disks, sc.team, run, generation, mark) }))
 }
 
 func begun(err error) error {
@@ -156,9 +159,9 @@ func (t *Teams) releasing(ctx context.Context, run string, generation int64) (s 
 
 // gone forgets what this machine keeps of generation of team's session
 // run beside the VM, which the engine has removed and still locks.
-func (s *Service) gone(ctx context.Context, disks Dropper, team teamkey.Key, run string, generation int64, instance string) error {
+func (s *Service) gone(ctx context.Context, disks Dropper, team teamkey.Key, run string, generation int64, mark string) error {
 	if disks != nil {
-		if err := disks.Drop(ctx, team, run, generation, instance); err != nil {
+		if err := disks.Drop(ctx, team, run, generation, mark); err != nil {
 			return fmt.Errorf("drop the disks of session %s generation %d: %w", run, generation, err)
 		}
 	}

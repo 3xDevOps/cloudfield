@@ -3,6 +3,7 @@ package vm
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -11,24 +12,40 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	"golang.org/x/sys/unix"
 )
 
 // ErrReleaseBegun is every failure of a removal Release or FinishRelease
 // has begun: part of the VM may be gone, and only FinishRelease with the
-// same instance goes on with it.
+// same mark goes on with it.
 var ErrReleaseBegun = errors.New("vm runtime: a VM's removal has begun")
 
-// releaseFile, in a VM's directory, holds the instance of the removal that
-// has begun there. It is written whole before the record goes and goes
-// last, with the directory.
+// releaseFile, in a VM's directory, holds the mark of the removal that has
+// begun there. It is written whole before the record goes and goes last,
+// with the directory.
 const releaseFile = "releasing"
+
+// markPattern is a mark as a file's whole content: no caller's mark is a
+// path, and none is empty.
+var markPattern = regexp.MustCompile(`^[0-9a-f]{16,128}$`)
+
+// newInstance is a name no other VM has.
+func newInstance() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("vm runtime: name a VM: %w", err)
+	}
+	return hex.EncodeToString(b[:]), nil
+}
 
 // Held is a VM as Release reads it, with the VM's lock held.
 type Held struct {
-	// Instance names this one removal of this one VM: no other VM and no
-	// other call has it.
+	// Instance names this one VM and the disks it has outside its
+	// directory, and is the same each time the VM is read. No VM made
+	// later has it, whatever key it is made under, and neither has this VM
+	// once one of those disks is another file.
 	Instance string
 	Booted   bool
 	// Stopped says the record holds a guest that exited and no saved one.
@@ -50,25 +67,26 @@ type Held struct {
 // and kills nothing.
 //
 // A key with no VM, a VM that is half made, one whose unit is up, one that
-// shares a checkout from this machine and a record or state disk it cannot
-// read are errors that change nothing, before decide is asked. decide is
-// asked once; its error is returned wrapped and changes nothing. From
-// then every error wraps ErrReleaseBegun, and so does a Release that finds
-// a removal already begun, which asks nothing.
-func (h *Host) Release(ctx context.Context, key string, decide func(Held) error, gone func() error) error {
+// shares a checkout from this machine, one made before instances were kept
+// and a record or disk it cannot read are errors that change nothing,
+// before decide is asked. decide is asked once, and answers the mark of
+// the removal; its error, or a mark that is not one, is returned wrapped
+// and changes nothing. From then every error wraps ErrReleaseBegun, and so
+// does a Release that finds a removal already begun, which asks nothing.
+func (h *Host) Release(ctx context.Context, key string, decide func(Held) (mark string, err error), gone func() error) error {
 	return h.e.release(ctx, key, decide, gone)
 }
 
 // FinishRelease goes on with the removal of key's VM that a Release began
-// as instance, and then calls gone, with the VM's lock held throughout.
-// With nothing of the VM left it only calls gone. Whatever is at key that
-// does not hold exactly instance is another VM: it is an error and is left
-// as it is.
-func (h *Host) FinishRelease(ctx context.Context, key, instance string, gone func() error) error {
-	return h.e.finishRelease(ctx, key, instance, gone)
+// with mark, and then calls gone, with the VM's lock held throughout. With
+// nothing of the VM left it only calls gone. Whatever is at key that does
+// not hold exactly mark is another VM, or one whose removal never began:
+// it is an error and is left as it is.
+func (h *Host) FinishRelease(ctx context.Context, key, mark string, gone func() error) error {
+	return h.e.finishRelease(ctx, key, mark, gone)
 }
 
-func (e *engine) release(ctx context.Context, key string, decide func(Held) error, gone func() error) error {
+func (e *engine) release(ctx context.Context, key string, decide func(Held) (string, error), gone func() error) error {
 	if err := checkKey(key); err != nil {
 		return err
 	}
@@ -107,12 +125,20 @@ func (e *engine) release(ctx context.Context, key string, decide func(Held) erro
 	if err = json.Unmarshal(raw, &stored); err != nil {
 		return fmt.Errorf("vm runtime: decode VM %q: %w", key, err)
 	}
-	if len(rec.Checkouts) > 0 {
+	switch {
+	case len(rec.Checkouts) > 0:
 		return fmt.Errorf("vm runtime: VM %s shares a checkout from this machine", key)
+	case rec.Instance == "":
+		return fmt.Errorf("vm runtime: VM %s was made before a VM had an instance", key)
 	}
 	held := Held{Booted: rec.Booted, Stopped: rec.Exited && !rec.Saved, Wake: stored.WakeCount}
+	outside := []string{rec.State.Path}
 	for _, c := range rec.CheckoutDisks {
 		held.Checkouts = append(held.Checkouts, c.Checkout.Key)
+		outside = append(outside, c.Disk.Path)
+	}
+	if held.Instance, err = instanceOf(rec.Instance, outside); err != nil {
+		return fmt.Errorf("vm runtime: VM %s: %w", key, err)
 	}
 	if rec.State.Path != "" {
 		info, statErr := os.Lstat(rec.State.Path)
@@ -127,15 +153,14 @@ func (e *engine) release(ctx context.Context, key string, decide func(Held) erro
 		}
 		defer func() { _ = held.State.Close() }()
 	}
-	var instance [16]byte
-	if _, err = rand.Read(instance[:]); err != nil {
-		return err
+	mark, err := decide(held)
+	if err == nil && !markPattern.MatchString(mark) {
+		err = errors.New("the removal has no mark")
 	}
-	held.Instance = hex.EncodeToString(instance[:])
-	if err = decide(held); err != nil {
+	if err != nil {
 		return fmt.Errorf("vm runtime: VM %s is kept: %w", key, err)
 	}
-	begun, err := e.beginRelease(key, held.Instance)
+	begun, err := e.beginRelease(key, mark)
 	if err == nil {
 		err = e.removeReleased(ctx, key, rec)
 	}
@@ -148,14 +173,32 @@ func (e *engine) release(ctx context.Context, key string, decide func(Held) erro
 	return err
 }
 
-// beginRelease writes instance to key's releaseFile. begun is false while
-// the directory cannot hold the file yet.
-func (e *engine) beginRelease(key, instance string) (begun bool, err error) {
+// instanceOf is Held.Instance for a VM made as made whose disks outside
+// its directory are the files at paths: an empty path is no disk.
+func instanceOf(made string, paths []string) (string, error) {
+	named := fmt.Appendf(nil, "%q", made)
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		var st unix.Stat_t
+		if err := unix.Lstat(path, &st); err != nil {
+			return "", fmt.Errorf("read a disk: %w", err)
+		}
+		named = fmt.Appendf(named, " %q %d %d", path, st.Dev, st.Ino)
+	}
+	sum := sha256.Sum256(named)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// beginRelease writes mark to key's releaseFile. begun is false while the
+// directory cannot hold the file yet.
+func (e *engine) beginRelease(key, mark string) (begun bool, err error) {
 	tmp, err := os.CreateTemp(e.dir(key), "."+releaseFile+".*")
 	if err != nil {
 		return false, fmt.Errorf("vm runtime: begin removing VM %s: %w", key, err)
 	}
-	_, werr := tmp.WriteString(instance)
+	_, werr := tmp.WriteString(mark)
 	if err = errors.Join(werr, tmp.Sync(), tmp.Close()); err != nil {
 		_ = os.Remove(tmp.Name())
 		return false, fmt.Errorf("vm runtime: begin removing VM %s: %w", key, err)
@@ -204,9 +247,12 @@ func (e *engine) removeReleased(ctx context.Context, key string, rec *record) er
 	return nil
 }
 
-func (e *engine) finishRelease(ctx context.Context, key, instance string, gone func() error) error {
+func (e *engine) finishRelease(ctx context.Context, key, mark string, gone func() error) error {
 	if err := checkKey(key); err != nil {
 		return err
+	}
+	if !markPattern.MatchString(mark) {
+		return fmt.Errorf("vm runtime: VM %s: the removal has no mark", key)
 	}
 	unlock, err := e.lockCtx(ctx, key)
 	if err != nil {
@@ -221,7 +267,7 @@ func (e *engine) finishRelease(ctx context.Context, key, instance string, gone f
 		return fmt.Errorf("vm runtime: VM %s: %w", key, err)
 	}
 	began, err := os.ReadFile(e.path(key, releaseFile))
-	if err != nil || instance == "" || string(began) != instance {
+	if err != nil || string(began) != mark {
 		return fmt.Errorf("vm runtime: VM %s is not the one whose removal began", key)
 	}
 	up, err := e.running(ctx, key)

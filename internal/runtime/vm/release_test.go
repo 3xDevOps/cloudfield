@@ -10,6 +10,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
+// testMark is the mark of every removal these tests make.
+const testMark = "0123456789abcdef0123456789abcdef"
+
 // stoppedWithState makes key's VM with a state disk in a directory of its
 // own, starts it and stops it, and returns that directory.
 func (h *harness) stoppedWithState(key string) string {
@@ -29,10 +32,10 @@ func TestReleaseRemovesAStoppedVMOnlyOnceDecideLetsIt(t *testing.T) {
 	host := &Host{e: h.engine}
 	asked, ended := 0, 0
 	var seen Held
-	let := func(held Held) error {
+	let := func(held Held) (string, error) {
 		asked++
 		seen = held
-		return nil
+		return testMark, nil
 	}
 	gone := func() error {
 		ended++
@@ -62,19 +65,49 @@ func TestReleaseRemovesAStoppedVMOnlyOnceDecideLetsIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec.WakeCount = 0
+	made := rec.Instance
+	rec.WakeCount, rec.Instance = 0, ""
+	if err = h.engine.store(rec); err != nil {
+		t.Fatal(err)
+	}
+	if err = host.Release(t.Context(), "run-a", let, gone); err == nil || errors.Is(err, ErrReleaseBegun) || asked != 0 {
+		t.Fatalf("a release of a VM with no instance = %v, decide asked %d times", err, asked)
+	}
+	rec.Instance = made
 	if err = h.engine.store(rec); err != nil {
 		t.Fatal(err)
 	}
 	kept := errors.New("not covered")
-	err = host.Release(t.Context(), "run-a", func(held Held) error {
+	var instances []string
+	refuse := func(held Held) (string, error) {
 		if !held.Booted || !held.Stopped || held.Wake != 0 {
 			t.Errorf("a record that stores no wake count was read as %+v", held)
 		}
-		return kept
-	}, gone)
-	if !errors.Is(err, kept) || errors.Is(err, ErrReleaseBegun) || ended != 0 {
-		t.Fatalf("a release decide refused = %v, gone asked %d times", err, ended)
+		instances = append(instances, held.Instance)
+		return testMark, kept
+	}
+	disk := filepath.Join(state, stateDiskFile)
+	// The same VM is the same instance until a disk it has is another file.
+	for _, step := range []func() error{
+		func() error { return nil },
+		func() error { return os.Rename(disk, disk+".was") },
+		func() error { return os.WriteFile(disk, nil, 0o600) },
+		func() error { return os.Rename(disk+".was", disk) },
+	} {
+		if err = step(); err != nil {
+			t.Fatal(err)
+		}
+		err = host.Release(t.Context(), "run-a", refuse, gone)
+		if err == nil || errors.Is(err, ErrReleaseBegun) || ended != 0 {
+			t.Fatalf("a release that is refused = %v, gone asked %d times", err, ended)
+		}
+	}
+	// The second step left no disk to read, so decide was not asked.
+	if len(instances) != 3 || len(instances[0]) != 64 || instances[1] == instances[0] || instances[2] != instances[0] {
+		t.Fatalf("the instances decide saw: %q", instances)
+	}
+	if err = host.Release(t.Context(), "run-a", func(Held) (string, error) { return "not a mark", nil }, gone); err == nil || errors.Is(err, ErrReleaseBegun) {
+		t.Fatalf("a release with no mark = %v", err)
 	}
 	if _, err = os.Stat(h.engine.path("run-a", releaseFile)); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("a refused release began a removal: %v", err)
@@ -90,8 +123,7 @@ func TestReleaseRemovesAStoppedVMOnlyOnceDecideLetsIt(t *testing.T) {
 	if err = host.Release(t.Context(), "run-a", let, gone); err != nil {
 		t.Fatal(err)
 	}
-	disk := filepath.Join(state, stateDiskFile)
-	if asked != 1 || ended != 1 || len(seen.Instance) != 32 || !seen.Booted || !seen.Stopped || seen.Wake != 3 || seen.State == nil || seen.State.Name() != disk || len(seen.Checkouts) != 0 {
+	if asked != 1 || ended != 1 || seen.Instance != instances[0] || !seen.Booted || !seen.Stopped || seen.Wake != 3 || seen.State == nil || seen.State.Name() != disk || len(seen.Checkouts) != 0 {
 		t.Fatalf("decide was asked %d times, gone %d, and decide saw %+v", asked, ended, seen)
 	}
 	if _, err = h.engine.load("run-a"); !errors.Is(err, runtime.ErrNotFound) {
@@ -101,22 +133,20 @@ func TestReleaseRemovesAStoppedVMOnlyOnceDecideLetsIt(t *testing.T) {
 	if _, err = os.Stat(disk); err != nil {
 		t.Fatalf("the release removed a disk outside the VM's directory: %v", err)
 	}
-	if err = host.FinishRelease(t.Context(), "run-a", seen.Instance, gone); err != nil || ended != 2 {
+	if err = host.FinishRelease(t.Context(), "run-a", testMark, gone); err != nil || ended != 2 {
 		t.Fatalf("a finish with nothing left = %v, gone asked %d times", err, ended)
 	}
 }
 
-func TestAReleaseCutShortIsFinishedByItsInstanceAlone(t *testing.T) {
+func TestAReleaseCutShortIsFinishedByItsMarkAlone(t *testing.T) {
 	h := newHarness(t)
 	host := &Host{e: h.engine}
 	h.stoppedWithState("run-a")
 	h.stoppedWithState("run-b")
 	asked, ended := 0, 0
-	var instance string
-	let := func(held Held) error {
+	let := func(Held) (string, error) {
 		asked++
-		instance = held.Instance
-		return nil
+		return testMark, nil
 	}
 	gone := func() error {
 		ended++
@@ -134,26 +164,26 @@ func TestAReleaseCutShortIsFinishedByItsInstanceAlone(t *testing.T) {
 		t.Fatalf("a release cut short left the record: %v", err)
 	}
 	began, err := os.ReadFile(h.engine.path("run-a", releaseFile))
-	if err != nil || string(began) != instance {
-		t.Fatalf("the removal that began is recorded as %q, %v, not %q", began, err, instance)
+	if err != nil || string(began) != testMark {
+		t.Fatalf("the removal that began is recorded as %q, %v", began, err)
 	}
 	removeAll = os.RemoveAll
 	if err = host.Release(t.Context(), "run-a", let, gone); !errors.Is(err, ErrReleaseBegun) || asked != 1 {
 		t.Fatalf("a release over a removal that has begun = %v, decide asked %d times", err, asked)
 	}
-	for _, other := range []string{"", instance + "0"} {
+	for _, other := range []string{"", testMark + "0"} {
 		if err = host.FinishRelease(t.Context(), "run-a", other, gone); err == nil || ended != 0 {
 			t.Fatalf("a finish as %q = %v, gone asked %d times", other, err, ended)
 		}
 	}
 	// Another VM, whole, is not what this removal began on.
-	if err = host.FinishRelease(t.Context(), "run-b", instance, gone); err == nil || ended != 0 {
+	if err = host.FinishRelease(t.Context(), "run-b", testMark, gone); err == nil || ended != 0 {
 		t.Fatalf("a finish on a VM whose removal never began = %v, gone asked %d times", err, ended)
 	}
 	if _, err = h.engine.load("run-b"); err != nil {
 		t.Fatal(err)
 	}
-	if err = host.FinishRelease(t.Context(), "run-a", instance, gone); err != nil || ended != 1 {
+	if err = host.FinishRelease(t.Context(), "run-a", testMark, gone); err != nil || ended != 1 {
 		t.Fatalf("the finish = %v, gone asked %d times", err, ended)
 	}
 	if _, err = os.Stat(h.engine.dir("run-a")); !errors.Is(err, fs.ErrNotExist) {
@@ -166,7 +196,7 @@ func TestAReleaseCutShortIsFinishedByItsInstanceAlone(t *testing.T) {
 	if !errors.Is(err, ErrReleaseBegun) || !errors.Is(err, lost) {
 		t.Fatalf("a release whose gone failed = %v", err)
 	}
-	if err = host.FinishRelease(t.Context(), "run-b", instance, gone); err != nil || ended != 2 {
+	if err = host.FinishRelease(t.Context(), "run-b", testMark, gone); err != nil || ended != 2 {
 		t.Fatalf("the finish after gone failed = %v, gone asked %d times", err, ended)
 	}
 }
