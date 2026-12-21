@@ -43,8 +43,9 @@ tray the shell draws nothing of its own.
   sandbox is awake or asleep. A resource the server does not limit, or a reading not in yet, has no bar; with no bar,
   nothing shows. They take only the width the other items leave, so they give way first: under 21em of it (252px at
   the default text size) the words go, under 144px the bars fold into one Gauge mark in the worst tone whose tooltip
-  keeps the lines, under 28px nothing shows. A failed read keeps the last bars at `--opacity-muted` and adds the error
-  to the tooltip and to the Details rows.
+  keeps the lines, under 28px nothing shows. A failed read, or a sample the server holds over a failed one, puts a
+  `CircleAlert` in `--state-failed` before the bars, in the Gauge's place once they fold, keeps the last bars at
+  `--opacity-muted`, and adds the error to the button's name, its tooltip and the Details rows.
 - Send slot: Send is a 30px square, `rounded-control`, `bg-action` with `text-on-accent`, at `--opacity-muted` while
   the box is empty. While a turn runs and the box holds text, Queue (ghost) and Steer replace it; the one Enter does is
   ink and carries an Enter keycap, so Queue turns ink while Ctrl or Cmd and Shift are held. An agent that cannot steer

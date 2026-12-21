@@ -17,6 +17,8 @@ export interface SystemStats {
   containers: SystemContainer[]
   containersAt: number
   containersError: string
+  /** The containers are the last answer's again because the newest sample failed. */
+  containersHeld: boolean
   others?: SystemOthers
   history: History
 }
@@ -40,6 +42,7 @@ function fold(previous: SystemStats | null, result: SystemStatsResult): SystemSt
     containers: result.containers,
     containersAt: at,
     containersError: result.containers_error ?? '',
+    containersHeld: sameSnapshot && Boolean(result.containers_error),
     others: result.others,
     history: at === 0 || sameSnapshot ? previous?.history ?? new Map() : appendHistory(previous?.history ?? new Map(), result.containers, at),
   }

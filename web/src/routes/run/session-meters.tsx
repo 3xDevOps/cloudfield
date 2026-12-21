@@ -1,4 +1,4 @@
-import { Gauge } from '@/components/icons'
+import { CircleAlert, Gauge } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import { api } from '@/lib/api'
@@ -48,7 +48,7 @@ export function useSandboxReading(run: RunRecord, on: boolean) {
   const connection = useStore((s) => s.connection)
   const live = run.sandbox?.state === 'awake' && !isTerminal(run.status)
   const { stats, error } = useSystemStats(api, connection, live && on)
-  return { box: live ? stats?.containers.find((c) => c.owner_kind === 'run' && c.owner_id === run.id) : undefined, error }
+  return { box: live ? stats?.containers.find((c) => c.owner_kind === 'run' && c.owner_id === run.id) : undefined, error: error || (stats?.containersHeld ? stats.containersError : '') }
 }
 
 /**
@@ -67,19 +67,21 @@ export function SessionMeters({ run, active, onOpen }: { run: RunRecord; active:
       <Button
         variant="ghost"
         size="card"
-        aria-label={meters.map((m) => m.line).join(', ')}
+        aria-label={[...meters.map((m) => m.line), ...(stale ? [error] : [])].join(', ')}
         hint={
           <>
             {meters.map((m) => <span key={m.label} className="block tabular-nums">{m.line}</span>)}
             {stale && <span className="block text-state-failed">{error}</span>}
           </>
         }
-        className={cn(trayItem, 'hidden gap-3 @min-[28px]/meters:inline-flex @max-[144px]/meters:px-1.5', stale && 'opacity-muted')}
+        className={cn(trayItem, 'hidden gap-3 @min-[28px]/meters:inline-flex @max-[144px]/meters:px-1.5')}
         onClick={onOpen}
       >
-        <Gauge aria-hidden className={cn('@min-[144px]/meters:hidden', toneText[worst] ?? 'text-icon-faint')} />
+        {stale
+          ? <CircleAlert aria-hidden className="text-state-failed" />
+          : <Gauge aria-hidden className={cn('@min-[144px]/meters:hidden', toneText[worst] ?? 'text-icon-faint')} />}
         {meters.map((m) => (
-          <span key={m.label} className="hidden items-center gap-1.5 @min-[144px]/meters:flex">
+          <span key={m.label} className={cn('hidden items-center gap-1.5 @min-[144px]/meters:flex', stale && 'opacity-muted')}>
             <span className={cn('hidden @min-[21em]/meters:inline', toneText[m.tone])}>{m.label}</span>
             <ProgressBar value={m.used} max={m.limit} className="w-8 bg-seam" fillClassName={cn('transition-none', fill[m.tone])} />
           </span>

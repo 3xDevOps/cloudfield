@@ -449,7 +449,8 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   Memory and CPU show while the sandbox is awake, for the session's owner and
   super admins; Disk shows its last measure while the sandbox is awake or
   asleep. A resource with no limit has no bar. In a narrow tray the bars fold
-  into one mark, then leave.
+  into one mark, then leave. When a reading fails, a red mark leads the
+  dimmed last bars, and Details shows the error under the rows.
 - While the agent keeps a to-do list, the tray shows how many are done and
   the one in progress ("To-dos 2 of 5 Run the tests"). Click it for the
   whole list, scrolled to the one in progress. It leaves once every to-do is

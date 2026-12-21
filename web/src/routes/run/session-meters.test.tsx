@@ -84,10 +84,37 @@ describe('SessionMeters', () => {
     await act(() => vi.advanceTimersByTimeAsync(5000))
 
     const button = resources()!
-    expect(button.getAttribute('aria-label')).toBe('Memory 4.0 GB of 8.0 GB, CPU 2.50 of 4 cores')
-    expect(button.className).toContain('opacity-muted')
+    expect(button.getAttribute('aria-label')).toBe('Memory 4.0 GB of 8.0 GB, CPU 2.50 of 4 cores, system.stats: gateway timeout')
+    expect([...button.querySelectorAll(':scope > span')].map((group) => group.className)).toEqual([expect.stringContaining('opacity-muted'), expect.stringContaining('opacity-muted')])
     fireEvent.click(button)
     expect(onOpen).toHaveBeenCalledOnce()
+  })
+
+  it('marks the bars and Details rows failed while the server holds a sample over a failed one, until a sample succeeds', async () => {
+    const answer = (at: number, error?: string) => stats.mockImplementation(async () => systemStats({ containers_at_ms: at, containers: [systemContainer()], containers_error: error }))
+    render(
+      <>
+        <SessionMeters run={session('run_1', { state: 'awake' })} active onOpen={() => {}} />
+        <dl><SandboxUse run={session('run_1', { state: 'awake' })} active /></dl>
+      </>,
+    )
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    const figures = 'Memory 4.0 GB of 8.0 GB, CPU 2.50 of 4 cores'
+    const failed = () => document.querySelector('dl .text-state-failed')?.textContent
+    const marked = () => resources()!.querySelector('svg.text-state-failed') !== null
+
+    answer(2, '1 of 3 containers could not be sampled: container stats: No such container: c3')
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    expect([resources()!.getAttribute('aria-label'), failed(), marked()]).toEqual([figures, undefined, false])
+
+    const daemon = 'container stats: Cannot connect to the Docker daemon'
+    answer(2, daemon)
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    expect([resources()!.getAttribute('aria-label'), failed(), marked()]).toEqual([`${figures}, ${daemon}`, daemon, true])
+
+    answer(3)
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    expect([resources()!.getAttribute('aria-label'), failed(), marked()]).toEqual([figures, undefined, false])
   })
 
   it('keeps the bars the page already read when another session replaces this one', async () => {
