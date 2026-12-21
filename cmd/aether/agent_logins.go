@@ -855,7 +855,7 @@ func creditsLogin(args []string) error {
 		if on {
 			fmt.Printf("login %s: at its plan limit Cloudfield keeps choosing it, and its sessions spend the account's usage credits; turn those on for the account at claude.ai, Settings > Usage\n", args[0])
 		} else {
-			fmt.Printf("login %s: at its plan limit Cloudfield chooses another login\n", args[0])
+			fmt.Printf("login %s: at its plan limit Cloudfield passes it over when another login has usage left\n", args[0])
 		}
 		return nil
 	})

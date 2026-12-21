@@ -1017,7 +1017,7 @@ func TestAgentLoginsCredits(t *testing.T) {
 		{"on", `{"agent":"claude","login_id":"lgn-work000000","usage_credits":true}`,
 			"login work: at its plan limit Cloudfield keeps choosing it, and its sessions spend the account's usage credits; turn those on for the account at claude.ai, Settings > Usage\n"},
 		{"off", `{"agent":"claude","login_id":"lgn-work000000","usage_credits":false}`,
-			"login work: at its plan limit Cloudfield chooses another login\n"},
+			"login work: at its plan limit Cloudfield passes it over when another login has usage left\n"},
 	} {
 		out, err := credits("work", tc.value)
 		if err != nil || out != tc.out || string(set.params()) != tc.sent {
