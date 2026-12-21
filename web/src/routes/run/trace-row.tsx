@@ -131,12 +131,12 @@ function Bar({ span, axis }: { span: Span; axis: Axis }) {
   const tone = barTone(span)
   return (
     <>
-      <span aria-hidden data-bar data-tone={tone} className={cn('trace-bar absolute inset-y-0 rounded-[4px] forced-colors:outline-1 forced-colors:-outline-offset-1 forced-colors:outline-solid', tone === 'working' && 'trace-live')} style={placed(axis, span.start, span.end)} />
+      <span aria-hidden data-bar data-tone={tone} className={cn('trace-bar absolute inset-y-0 rounded-bar forced-colors:outline-1 forced-colors:-outline-offset-1 forced-colors:outline-solid', tone === 'working' && 'trace-live')} style={placed(axis, span.start, span.end)} />
       {span.lane?.map((segment, i) => (
         <span
           key={i}
           aria-hidden
-          className={cn('absolute inset-y-px rounded-[2px]', laneClass[segment.tone] ?? 'bg-text/(--tone-soft)')}
+          className={cn('absolute inset-y-px rounded-xs', laneClass[segment.tone] ?? 'bg-text/(--tone-soft)')}
           style={placed(axis, segment.from, segment.to)}
         />
       ))}
@@ -144,7 +144,7 @@ function Bar({ span, axis }: { span: Span; axis: Axis }) {
         <span
           key={i}
           aria-hidden
-          className={cn('absolute top-1/2 h-1.5 -translate-y-1/2 rounded-[2px]', segmentClass[segment.tone])}
+          className={cn('absolute top-1/2 h-1.5 -translate-y-1/2 rounded-xs', segmentClass[segment.tone])}
           style={placed(axis, segment.from, segment.to)}
         />
       ))}

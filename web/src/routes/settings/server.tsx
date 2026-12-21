@@ -104,13 +104,13 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
                     ? "Could not read the server's update status:"
                     : 'The server could not check for a new release:'}
               </p>
-              <p className={cn(verbatim, 'text-state-failed')}>{failed.error}</p>
+              <p className={verbatim}>{failed.error}</p>
             </div>
           )}
         </SettingRow>
         {info.tailnet_dashboard_error && (
           <SettingRow label="Tailnet dashboard" help="Not serving. The server keeps retrying; restart it after a config change.">
-            <p className={cn(verbatim, 'text-state-failed')}>{info.tailnet_dashboard_error}</p>
+            <p className={verbatim}>{info.tailnet_dashboard_error}</p>
             <CopyableCommand command="sudo systemctl restart aether-server" />
           </SettingRow>
         )}
@@ -119,7 +119,7 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
             label="Staging git"
             help="Not confined: the git that stages session checkouts runs without a view, a filesystem that holds only that checkout."
           >
-            <p className={cn(verbatim, 'border-state-warning/33 bg-state-warning/6 text-state-warning')}>staging git is not confined: git-view is false</p>
+            <p className={cn(verbatim, 'text-state-warning')}>staging git is not confined: git-view is false</p>
             <p className="text-ui-sm text-muted">With git-view on, the server starts only as root, outside a container that forbids mounts, on Linux 5.14 or newer. If it does not start after the restart, <code className="font-code">sudo journalctl -u aether-server</code> shows why and the command that turns git-view back off.</p>
             <CopyableCommand command="sudo cloudfield-server config set git-view true" wrap />
             <CopyableCommand command="sudo systemctl restart aether-server" wrap />
@@ -277,8 +277,8 @@ function LiveSessionLimitRow({ client }: { client: Api }) {
             disabled={saving}
             onChange={(event) => setDraft(event.target.value)}
           />
-          {suggested > 0 && String(suggested) !== shown && (
-            <Button size="sm" variant="secondary" disabled={saving} onClick={() => setDraft(String(suggested))}>
+          {suggested > 0 && (
+            <Button size="sm" variant="secondary" disabled={saving || String(suggested) === shown} onClick={() => setDraft(String(suggested))}>
               Use {suggested}
             </Button>
           )}

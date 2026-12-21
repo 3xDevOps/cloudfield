@@ -641,7 +641,7 @@ export function BenchArea({ bench, chat, body, bare = false }: { bench: Bench; c
           onKeyDown={bench.nudge(divider)}
           className={cn(
             'absolute top-(--y) left-(--x) h-(--h) w-(--w) touch-none outline-none in-data-glide:transition-[left,top,width,height] in-data-glide:duration-glide in-data-glide:ease-glide motion-reduce:transition-none',
-            'before:absolute before:rounded-full before:bg-accent before:opacity-0 after:absolute after:top-1/2 after:left-1/2 after:-translate-1/2 after:rounded-full after:bg-text/14',
+            'before:absolute before:rounded-full before:bg-accent before:opacity-0 after:absolute after:top-1/2 after:left-1/2 after:-translate-1/2 after:rounded-full after:bg-text/(--tone-soft)',
             'before:transition-opacity after:transition-colors hover:before:opacity-100 hover:after:bg-accent focus-visible:before:opacity-100 focus-visible:after:bg-accent data-active:before:opacity-100 data-active:after:bg-accent motion-reduce:before:transition-none motion-reduce:after:transition-none',
             divider.kind === 'row' ? lineY : lineX,
           )}

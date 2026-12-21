@@ -539,7 +539,7 @@ export function LaunchDialog({ open = true }: { open?: boolean }) {
       {agents && agentError === null && !codex.selected && <SignedOutNote agent={choice.agent} owner={sharedAccount ? accountName : undefined} signedIn={!!pickedAdded && !pickedAdded.problem} />}
       {pickedAdded?.problem && (
         <LaunchNote
-          tone="needs-you"
+          tone="warning"
           title={`Your login ${pickedAdded.name} is signed out`}
           action={addedRefused
             ? undefined

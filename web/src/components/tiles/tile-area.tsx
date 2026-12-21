@@ -45,7 +45,7 @@ const glides = new WeakMap<HTMLElement, Animation>()
 const glideMotion = { duration: '--duration-glide', easing: '--ease-glide' } as const
 const percent = (rect: Rect) => Object.fromEntries(sides.map((side) => [side, `${rect[side]}%`]))
 /** A gliding tile draws its own edge: its moving side has no seam, and would cut the tile under it mid-word. */
-const lifted = { zIndex: 1, boxShadow: '0 0 0 1px var(--control-border)' }
+const lifted = { zIndex: 1, boxShadow: 'var(--lifted-shadow)' }
 
 /**
  * Plays a tile from the rectangle it had, in percent of the area, to the one

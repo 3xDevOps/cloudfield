@@ -304,7 +304,7 @@ func exitOn(err error) {
 	switch {
 	case errors.Is(err, serverupdate.ErrRestartUnit):
 		os.Exit(75)
-	case errors.Is(err, errNotConnected), errors.Is(err, errHostNotLinked):
+	case errors.Is(err, errNotConnected), errors.Is(err, errHostNotLinked), errors.Is(err, errFleetNotReporting):
 		os.Exit(3)
 	}
 	os.Exit(1)
@@ -403,6 +403,13 @@ type serveOptions struct {
 	pollInterval         *time.Duration
 	runSleepAfter        *time.Duration
 	vmUnloadAfter        *time.Duration
+	scopedSessions       *bool
+	tokenBroker          *string
+	tokenBrokerCA        *string
+	tokenBrokerCert      *string
+	tokenBrokerKey       *string
+	tokenTeamCert        *string
+	tokenKeyCert         *string
 	runReleaseAfter      *time.Duration
 	finishedReleaseAfter *time.Duration
 	helperReleaseAfter   *time.Duration
@@ -496,6 +503,16 @@ func serveFlags(fs *flag.FlagSet) *serveOptions {
 	o.vmUnloadAfter = fs.Duration("vm-unload-after", scheduler.DefaultVMUnloadAfter,
 		"how long a sleeping session VM stays paused in memory, where it wakes at once, before it is saved to disk (0 = saved as it falls asleep); "+
 			"the server saves it sooner when the host runs short of memory")
+	o.scopedSessions = fs.Bool("scoped-sessions", false,
+		"give each session VM a home of its own with only its agent's login, conversations, settings and program from the member's home, "+
+			"stop it with its disks kept after -vm-unload-after instead of saving its memory to disk, and keep the member's own GitHub login out of it")
+	o.tokenBroker = fs.String("repository-token-broker", "",
+		"https://host[:port] of a token broker that gives each scoped session a GitHub token for its workspace's repository; needs -scoped-sessions and the five -repository-token flags")
+	o.tokenBrokerCA = fs.String("repository-token-ca", "", "PEM file of the only certificate authorities trusted to sign the token broker's certificate")
+	o.tokenBrokerCert = fs.String("repository-token-cert", "", "PEM file of the certificate this server presents to the token broker")
+	o.tokenBrokerKey = fs.String("repository-token-key", "", "PEM file of the private key of -repository-token-cert")
+	o.tokenTeamCert = fs.String("repository-token-team-certificate", "", "file of the signed team certificate sent to the token broker with each request")
+	o.tokenKeyCert = fs.String("repository-token-key-certificate", "", "file of the signed key certificate sent to the token broker with each request")
 	o.sleepWaiting = fs.Bool("sleep-waiting-sessions", false,
 		"let a session VM that only waits fall asleep after -run-sleep-after: one whose Enhanced agent is disconnected, and an Enhanced one whose agent waits for an answer to a request, "+
 			"which stays paused in memory with the request until the answer wakes it (default off)")
@@ -638,6 +655,10 @@ func serve(args []string) error {
 		drainMu.Unlock()
 		stopServe(errors.New("restarting for a server update"))
 	}
+	tokens, err := repositoryTokens(o)
+	if err != nil {
+		return err
+	}
 	policy, err := operator.Open(*o.operatorFile, *o.dataDir)
 	if err != nil {
 		return err
@@ -697,6 +718,8 @@ func serve(args []string) error {
 		RunSleepAfter:        *o.runSleepAfter,
 		VMSleepAfter:         vmSleepAfter,
 		VMUnloadAfter:        *o.vmUnloadAfter,
+		ScopedSessions:       *o.scopedSessions,
+		RepositoryTokens:     tokens,
 		SleepWaiting:         *o.sleepWaiting,
 		RunReleaseAfter:      *o.runReleaseAfter,
 		FinishedReleaseAfter: *o.finishedReleaseAfter,

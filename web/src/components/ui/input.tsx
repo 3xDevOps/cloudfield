@@ -3,7 +3,7 @@ import { Search } from '@/components/icons'
 import { cn, field, fieldFocus } from '@/lib/utils'
 
 export function Input({ className, ...props }: React.ComponentProps<'input'>) {
-  return <input data-slot="input" className={cn(field, fieldFocus, className)} {...props} />
+  return <input data-slot="input" className={cn(field, fieldFocus, 'text-ellipsis placeholder:text-ellipsis', className)} {...props} />
 }
 
 /** A search box: the icon leads, `className` places the box, and `children`, such as a clear button, take the browser's own clear button's place at the trailing end. `size="sm"` is the 28px field of a page's controls row. */

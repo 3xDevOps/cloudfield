@@ -120,9 +120,6 @@ func (s *slot) placeRoot() error {
 		if filepath.Dir(dir) != "/run" {
 			return fmt.Errorf("%w: root directory %q is not directly beneath /run", errInvalid, dir)
 		}
-		if err := ensureRootDir("/run", filepath.Base(dir)); err != nil {
-			return err
-		}
 		if err := ownRootDir(s.rootPrivate(i), 0, 0); err != nil {
 			return err
 		}
@@ -145,27 +142,6 @@ func ownRootDir(own string, uid, gid int) error {
 		if err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-// ensureRootDir makes name in the directory parent, root's with mode 0700,
-// when parent lacks it: a slot's process would make it 0755, and an agent
-// keeper of the session refuses a socket root others can enter. A directory
-// parent has keeps its owner and mode, which a keeper of the session may
-// have set. It follows a link neither to parent nor at name.
-func ensureRootDir(parent, name string) error {
-	fd, err := unix.Open(parent, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return fmt.Errorf("open %s: %w", parent, err)
-	}
-	defer func() { _ = unix.Close(fd) }()
-	if err = unix.Mkdirat(fd, name, 0o700); err != nil && !errors.Is(err, unix.EEXIST) {
-		return fmt.Errorf("root directory %s/%s: %w", parent, name, err)
-	}
-	var st unix.Stat_t
-	if err = unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
-		return fmt.Errorf("%w: root directory %s/%s: the VM has no such directory: %v", errInvalid, parent, name, err)
 	}
 	return nil
 }
@@ -258,8 +234,12 @@ func openBeneath(dir, rel string) (int, error) {
 		return -1, err
 	}
 	defer func() { _ = unix.Close(dirFD) }()
+	return openOnMount(dirFD, rel, 0)
+}
+
+func openOnMount(dirFD int, rel string, flags int) (int, error) {
 	fd, err := unix.Openat2(dirFD, rel, &unix.OpenHow{
-		Flags:   unix.O_PATH | unix.O_CLOEXEC,
+		Flags:   uint64(flags | unix.O_PATH | unix.O_CLOEXEC),
 		Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_MAGICLINKS | unix.RESOLVE_NO_XDEV,
 	})
 	if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.EXDEV) {

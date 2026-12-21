@@ -186,7 +186,7 @@ test('an image the server could not read stays beside a later one it could', asy
   await box(page).getByRole('button', { name: /Checkout parked.*2 images, 6\.0 GB kept on the server/ }).click()
   await expect(page.getByRole('main').getByText(/from the session's branch/)).toHaveCount(0)
   // Each row says what Resume does with its image, in the order the server lists them: the older, unreadable one first.
-  await expect(box(page).locator('[data-slot="badge"]')).toHaveText(labels)
+  await expect(box(page).locator('[data-slot="state-badge"]')).toHaveText(labels)
   await expect(box(page).getByText('To check an export:')).toHaveCount(2)
   // One checkout needs no name on its rows, and the reason both images share is said once.
   await expect(box(page)).not.toContainText('session repository')
@@ -256,7 +256,7 @@ test('five parked checkouts stay inside the phone screen, and a touch scroll rea
     const exports = box(small).getByRole('button', { name: 'Export', exact: true })
     await expect(exports).toHaveCount(5)
     // Every image here is one Resume restores, so no row needs a label, and a name's colon sits against it.
-    await expect(box(small).locator('[data-slot="badge"]')).toHaveCount(0)
+    await expect(box(small).locator('[data-slot="state-badge"]')).toHaveCount(0)
     expect(await box(small).getByText('service-1', { exact: true }).evaluate((name) => getComputedStyle(name).paddingRight)).toBe('0px')
     await expect(box(small)).toBeInViewport({ ratio: 1 })
     await expect(box(small).getByText(`${ownerOnly} The server keeps them until you discard them, a resumed sandbox's work is saved, or the session is deleted.`)).toBeInViewport({ ratio: 1 })

@@ -47,7 +47,7 @@ const views: { value: BoardView; label: string; Icon: LucideIcon }[] = [
 /** Three 200px columns, their two 8px gaps and the 16px page gutters. */
 const boardMinWidth = 648
 /** The toolbar with every view's word: Show sidebar, the title, the owner filter, the side panel toggle and a status pill of three counts. */
-const wordsMinWidth = 760
+const wordsMinWidth = 776
 
 export function Board() {
   const { columns, archivedCards, hiddenByOwner } = useBoard()

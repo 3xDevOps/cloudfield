@@ -62,7 +62,7 @@ export interface Span {
   answer?: string
   /** On the run: why its status history could not be read. */
   laneError?: string
-  /** On the run and its subsessions: the agent, for its logo. */
+  /** On the run, its subagents and its subsessions: the agent, for its logo. */
   harness?: string
 }
 
@@ -236,11 +236,11 @@ const agentStatus: Record<ReturnType<typeof agentState>, SpanStatus> = {
 
 const agentCache = new WeakMap<Subagent, { live: boolean; children: Span[]; span: Span }>()
 
-function agentSpan(index: AgentIndex, id: string, live: boolean, seen: Set<string>): Span | null {
+function agentSpan(index: AgentIndex, id: string, live: boolean, seen: Set<string>, harness: string | undefined): Span | null {
   const agent = index.agents[id]
   if (!agent || seen.has(id)) return null
   seen.add(id)
-  const nested = agent.children.flatMap((child) => agentSpan(index, child, live, seen) ?? [])
+  const nested = agent.children.flatMap((child) => agentSpan(index, child, live, seen, harness) ?? [])
   const cached = agentCache.get(agent)
   if (cached && cached.live === live && cached.children.length === nested.length && cached.children.every((child, i) => child === nested[i])) return cached.span
   const state = agentState(agent)
@@ -271,6 +271,7 @@ function agentSpan(index: AgentIndex, id: string, live: boolean, seen: Set<strin
     unknownStart: !agent.startedAt,
     agentID: id,
     turn: agent.turn,
+    harness,
   })
   agentCache.set(agent, { live, children: nested, span })
   return span
@@ -370,7 +371,7 @@ export function deriveTrace(sources: TraceSources): Span {
   // A subagent whose launch is not held is in no parent's list.
   const unlaunched = Object.values(agents.agents).filter((agent) => agent.launchSeq === undefined).map((agent) => agent.id)
   for (const id of [...agents.roots, ...unlaunched]) {
-    const span = agentSpan(agents, id, live, seen)
+    const span = agentSpan(agents, id, live, seen, sources.harness)
     if (!span) continue
     const turn = agents.agents[id]!.turn ?? agents.agents[id]!.items[0]?.turn ?? 0
     byTurn.set(turn, [...(byTurn.get(turn) ?? []), span])

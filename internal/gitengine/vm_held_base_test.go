@@ -47,6 +47,9 @@ func (g packingGuest) Stage(context.Context, *guestpb.StageRequest) (*guestpb.St
 }
 
 func (g packingGuest) Objects(req *guestpb.ObjectsRequest, stream grpc.ServerStreamingServer[guestpb.Chunk]) error {
+	if req.GetKey() != string(baseRun) {
+		return fmt.Errorf("objects requested from %q, want %q", req.GetKey(), baseRun)
+	}
 	var revs strings.Builder
 	for _, id := range req.GetWants() {
 		revs.WriteString(id + "\n")
@@ -286,7 +289,7 @@ func TestThePruneKeepsWhatAReceiveBeforeBasePinsBorrowed(t *testing.T) {
 	// and nothing pinned the fork point.
 	tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
 	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
-	if err := r.e.receiveVMObjects(context.Background(), 0, baseRun, r.store(t), []string{tree, head}, []string{r.base}, maxVMPackBytes, math.MaxUint64, nil, nil, nil); err != nil {
+	if err := r.e.receiveVMObjects(context.Background(), 0, baseRun, baseRun, r.store(t), []string{tree, head}, []string{r.base}, maxVMPackBytes, math.MaxUint64, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	gitOutput(t, r.store(t), "update-ref", snapshotHistoryRoot+tree, tree)
@@ -353,7 +356,7 @@ func TestAFailedTypeLookupLeavesNoForkPointUnpinned(t *testing.T) {
 	}
 	tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
 	head := gitOutput(t, r.checkout, "rev-parse", "HEAD")
-	if err := r.e.receiveVMObjects(context.Background(), 0, baseRun, r.store(t), []string{tree, head}, []string{r.base}, maxVMPackBytes, math.MaxUint64, nil, nil, nil); err != nil {
+	if err := r.e.receiveVMObjects(context.Background(), 0, baseRun, baseRun, r.store(t), []string{tree, head}, []string{r.base}, maxVMPackBytes, math.MaxUint64, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	gitOutput(t, r.store(t), "update-ref", snapshotHistoryRoot+tree, tree)

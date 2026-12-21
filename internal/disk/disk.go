@@ -2,6 +2,7 @@
 package disk
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -136,18 +137,18 @@ func dataDirTrees(dataDir string, only []string) Usage {
 		return u
 	}
 	defer func() { _ = root.Close() }()
-	return componentTreeOwners(root.FS(), newSeen(root), componentOwner, only)
+	return componentTreeOwners(context.Background(), root.FS(), newSeen(root), componentOwner, only)
 }
 
 func componentTree(tree fs.FS, counted seen) Usage {
-	return componentTreeOwners(tree, counted, componentOwner, nil)
+	return componentTreeOwners(context.Background(), tree, counted, componentOwner, nil)
 }
 
 // componentTreeOwners walks every top-level tree, or with only those named
 // and each held to the session caps.
-func componentTreeOwners(tree fs.FS, counted seen, owner func(string) (string, string), only []string) Usage {
+func componentTreeOwners(ctx context.Context, tree fs.FS, counted seen, owner func(string) (string, string), only []string) Usage {
 	var u Usage
-	tree = sessionTrees{FS: tree, owner: owner, listed: make(map[string]int), all: only != nil}
+	tree = sessionTrees{FS: tree, ctx: ctx, owner: owner, listed: make(map[string]int), all: only != nil}
 	top, err := fs.ReadDir(tree, ".")
 	if err != nil {
 		u.Warnings = []string{"data directory: " + measurementError(err)}
@@ -158,6 +159,9 @@ func componentTreeOwners(tree fs.FS, counted seen, owner func(string) (string, s
 	sort.SliceStable(top, func(i, j int) bool { return top[i].Name() == reposDir && top[j].Name() != reposDir })
 	var roots []string
 	for _, dir := range top {
+		if ctx.Err() != nil {
+			return Usage{}
+		}
 		// WalkDir opens its root to stat it. Skip links, sockets and other
 		// special files before that open can follow a link, fail or block.
 		if !dir.IsDir() && !dir.Type().IsRegular() || only != nil && !slices.Contains(only, dir.Name()) {
@@ -175,6 +179,9 @@ func componentTreeOwners(tree fs.FS, counted seen, owner func(string) (string, s
 	warnings := make(map[string]bool)
 	for _, root := range roots {
 		walkErr := fs.WalkDir(tree, root, func(name string, d fs.DirEntry, err error) error {
+			if ctx.Err() != nil {
+				return fs.SkipAll
+			}
 			if name == vmImagesDir && root != vmImagesDir {
 				return fs.SkipDir
 			}
@@ -249,6 +256,9 @@ func componentTreeOwners(tree fs.FS, counted seen, owner func(string) (string, s
 			}
 			return nil
 		})
+		if ctx.Err() != nil {
+			return Usage{}
+		}
 		if walkErr != nil {
 			u.Warnings = append(u.Warnings, "data directory: "+measurementError(walkErr))
 		}
@@ -294,6 +304,7 @@ var (
 // more and reports why.
 type sessionTrees struct {
 	fs.FS
+	ctx    context.Context
 	owner  func(string) (string, string)
 	listed map[string]int
 	all    bool
@@ -325,7 +336,22 @@ func (t sessionTrees) ReadDir(name string) ([]fs.DirEntry, error) {
 	if !ok {
 		return nil, &fs.PathError{Op: "readdir", Path: name, Err: errors.ErrUnsupported}
 	}
-	list, err := dir.ReadDir(left + 1)
+	n := left + 1
+	if t.ctx.Done() != nil {
+		n = min(n, 1024)
+	}
+	list, err := dir.ReadDir(n)
+	for err == nil && len(list) <= left && t.ctx.Done() != nil {
+		if err = t.ctx.Err(); err != nil {
+			return nil, err
+		}
+		var batch []fs.DirEntry
+		batch, err = dir.ReadDir(min(n, left+1-len(list)))
+		list = append(list, batch...)
+		if len(batch) == 0 {
+			break
+		}
+	}
 	t.listed[key] += len(list)
 	switch {
 	case errors.Is(err, io.EOF):
@@ -418,7 +444,7 @@ func MeasureCachePools(cacheRoot string) (map[string]uint64, error) {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	u := componentTreeOwners(root.FS(), newSeen(root), cachePoolOwner, nil)
+	u := componentTreeOwners(context.Background(), root.FS(), newSeen(root), cachePoolOwner, nil)
 	pools := make(map[string]uint64)
 	for _, entry := range u.Entries {
 		if entry.Kind == "cache" {
@@ -438,7 +464,7 @@ func MeasureCachePools(cacheRoot string) (map[string]uint64, error) {
 // partial. A size past math.MaxInt64 counts as math.MaxInt64. A missing
 // tree is empty.
 func MeasureTree(parent, name string) (sizes map[string]int64, uncounted bool, err error) {
-	return measureTree(parent, name, "tree", "")
+	return measureTree(context.Background(), parent, name, "tree", "")
 }
 
 // MeasureStoredTree is MeasureTree by what each file holds on disk: a
@@ -446,7 +472,12 @@ func MeasureTree(parent, name string) (sizes map[string]int64, uncounted bool, e
 // top-level entry except, when set, is not read at all: a file linked
 // from inside it counts for the entry that also has it.
 func MeasureStoredTree(parent, name, except string) (sizes map[string]int64, uncounted bool, err error) {
-	return measureTree(parent, name, "vm", except)
+	return MeasureStoredTreeContext(context.Background(), parent, name, except)
+}
+
+// MeasureStoredTreeContext discards partial sizes when the walk is cancelled.
+func MeasureStoredTreeContext(ctx context.Context, parent, name, except string) (sizes map[string]int64, uncounted bool, err error) {
+	return measureTree(ctx, parent, name, "vm", except)
 }
 
 // without is FS with entry missing from the listing of dir.
@@ -463,7 +494,10 @@ func (w without) ReadDir(name string) ([]fs.DirEntry, error) {
 	return list, err
 }
 
-func measureTree(parent, name, kind, except string) (sizes map[string]int64, uncounted bool, err error) {
+func measureTree(ctx context.Context, parent, name, kind, except string) (sizes map[string]int64, uncounted bool, err error) {
+	if err = ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	root, err := os.OpenRoot(parent)
 	if errors.Is(err, fs.ErrNotExist) {
 		return map[string]int64{}, false, nil
@@ -479,7 +513,7 @@ func measureTree(parent, name, kind, except string) (sizes map[string]int64, unc
 	if except != "" {
 		tree = without{FS: tree, dir: name, entry: except}
 	}
-	u := componentTreeOwners(tree, newSeen(root), func(path string) (string, string) {
+	u := componentTreeOwners(ctx, tree, newSeen(root), func(path string) (string, string) {
 		_, rest, _ := strings.Cut(path, "/")
 		part, _, _ := strings.Cut(rest, "/")
 		if part == vmDatabasesDir {
@@ -487,6 +521,9 @@ func measureTree(parent, name, kind, except string) (sizes map[string]int64, unc
 		}
 		return kind, part
 	}, []string{name})
+	if err = ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	sizes = make(map[string]int64)
 	for _, e := range u.Entries {
 		sizes[e.Key] = int64(min(addCapped(uint64(sizes[e.Key]), e.Bytes), math.MaxInt64))

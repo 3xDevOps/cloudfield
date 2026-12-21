@@ -3,7 +3,7 @@ import type * as React from 'react'
 import { CircleAlert, CircleCheck, CircleX, Info, Pause, TriangleAlert } from '@/components/icons'
 import { IconTile } from '@/components/ui/icon-tile'
 import { Spinner } from '@/components/ui/spinner'
-import { type NoticeTone, type Tone, toneClasses } from '@/components/ui/status-dot'
+import { type NoticeTone, toneClasses } from '@/components/ui/status-dot'
 import { WorkGroup } from '@/components/ui/timeline'
 import { cn } from '@/lib/utils'
 
@@ -12,7 +12,7 @@ type Look = { box: string; tile: string; icon: React.ReactNode }
 // Severity shows through the tile, the wash and the ring together, plus the icon's shape; the sentence stays --text.
 const failed: Look = { box: 'bg-state-failed/(--tone-wash) ring-state-failed/(--tone-ring)', tile: 'bg-state-failed-soft text-state-failed shadow-none', icon: <CircleX /> }
 const done: Look = { box: 'bg-state-done/(--tone-wash) ring-state-done/(--tone-ring)', tile: 'bg-state-done-soft text-state-done shadow-none', icon: <CircleCheck /> }
-const neutral: Look = { box: 'bg-text/3 ring-seam', tile: '', icon: <Info /> }
+const neutral: Look = { box: 'bg-soft ring-seam', tile: '', icon: <Info /> }
 const warning = toneClasses('warning')
 const looks: Record<NoticeTone, Look> = {
   failed,
@@ -79,7 +79,7 @@ export function Callout({
 
 /** A callout folded to one row: the title, then `inline` while folded, then the actions. `children` open behind the row's arrow, above the row unless `opensUp` is false; `note` stays shown under the row. */
 export function CalloutRow({ tone, title, inline, actions, note, defaultOpen = false, opensUp = true, children }: {
-  tone: Tone
+  tone: NoticeTone
   title: React.ReactNode
   inline?: React.ReactNode
   actions: React.ReactNode
@@ -91,7 +91,7 @@ export function CalloutRow({ tone, title, inline, actions, note, defaultOpen = f
   const [open, setOpen] = useState(defaultOpen)
   const panelID = useId()
   const { text } = toneClasses(tone)
-  const summary = <span className="line-clamp-2 @max-xl:line-clamp-3"><span className={cn('font-medium', text === 'text-muted' ? 'text-text' : text)}>{title}</span>{!open && inline && <> · {inline}</>}</span>
+  const summary = <span className="line-clamp-2 @max-xl:line-clamp-3"><span className={cn('font-medium', text === 'text-muted' ? 'text-text' : text)}>{title}</span>{!open && inline && <> / {inline}</>}</span>
   const panel = children && <div id={panelID} hidden={!open} className={cn('w-full pl-5.5 text-ui-sm', opensUp ? 'pt-1 pointer-fine:mb-2' : 'pb-1 pointer-fine:mt-2')}>{children}</div>
   return (
     <Callout tone={tone} icon={false} className="@container min-h-0 rounded-control px-2 py-0 coarse:pt-1">

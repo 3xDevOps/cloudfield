@@ -333,7 +333,7 @@ export function RunLimitsOption({ value, onChange, effective, disabled }: {
       </CollapsibleTrigger>
       <CollapsibleContent className="flex flex-col gap-2 pt-2 pl-5">
         <RunLimitsFields idPrefix="launch-limit" value={value} onChange={onChange} placeholders={effective} disabled={disabled} />
-        <p className={parsed.error ? 'text-ui-sm text-state-failed' : lowered ? 'text-ui-sm text-state-needs-you' : 'text-ui-sm text-muted'} role={parsed.error ? 'alert' : 'status'}>
+        <p className={parsed.error ? 'text-ui-sm text-state-failed' : lowered ? 'text-ui-sm text-state-warning' : 'text-ui-sm text-muted'} role={parsed.error ? 'alert' : 'status'}>
           {parsed.error ?? help}
         </p>
       </CollapsibleContent>

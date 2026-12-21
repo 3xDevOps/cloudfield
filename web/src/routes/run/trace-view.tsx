@@ -44,7 +44,7 @@ const freshAtMost = 8
 const bottomSlack = 4
 const atEnd = (node: HTMLElement) => node.scrollTop + node.clientHeight >= node.scrollHeight - bottomSlack
 const modeName = { tui: 'Standard', acp: 'Enhanced' }
-const noticeRow = 'h-auto min-h-9 rounded-control bg-text/3 px-3 ring-1 ring-seam ring-inset'
+const noticeRow = 'h-auto min-h-9 rounded-control bg-soft px-3 ring-1 ring-seam ring-inset'
 
 /** The connecting skeleton's rows: the name's share of its pane, and the bar's start and length as shares of the track. */
 const skeletonRows = [[0.6, 0, 0.3], [0.45, 0.05, 0.12], [0.55, 0.2, 0.25], [0.4, 0.3, 0.15], [0.5, 0.4, 0.3], [0.35, 0.5, 0.18]] as const
@@ -396,7 +396,7 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
                     <div className="flex h-full items-center pl-12" style={{ width: pane }}>
                       <Skeleton className="h-2.5 rounded-full" style={{ width: `${name * 100}%` }} />
                     </div>
-                    <Skeleton className="absolute top-2 h-3.5 rounded-[4px]" style={{ left: pane + from * track, width: length * track }} />
+                    <Skeleton className="absolute top-2 h-3.5 rounded-bar" style={{ left: pane + from * track, width: length * track }} />
                   </div>
                 ))}
                 {run.switching && (
@@ -414,22 +414,25 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
             </div>
           </div>
           {live && !noTurns && <TraceNowMarker pane={pane} track={track} />}
+          {/* Docked under the rows rather than floating over them, so it never covers the last row. */}
           {live && !following && (
-            <Button
-              variant="secondary"
-              size="sm"
-              className="absolute bottom-4 left-1/2 z-20 -translate-x-1/2 animate-overlay-in rounded-full bg-raised shadow-overlay motion-reduce:animate-none"
-              onClick={() => {
-                pinned.current = true
-                setFollowing(true)
-                setView({ zoom: undefined })
-                toBottom()
-              }}
-            >
-              <ArrowDown />
-              Jump to now
-              {arrived > 0 && <span className="font-normal text-muted">/ {arrived} new</span>}
-            </Button>
+            <div className="flex shrink-0 justify-center border-t border-seam py-1.5">
+              <Button
+                variant="secondary"
+                size="sm"
+                className="animate-overlay-in motion-reduce:animate-none"
+                onClick={() => {
+                  pinned.current = true
+                  setFollowing(true)
+                  setView({ zoom: undefined })
+                  toBottom()
+                }}
+              >
+                <ArrowDown />
+                Jump to now
+                {arrived > 0 && <span className="font-normal text-muted">/ {arrived} new</span>}
+              </Button>
+            </div>
           )}
         </div>
         {mobile ? (

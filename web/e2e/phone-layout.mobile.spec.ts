@@ -6,9 +6,9 @@
 // page is scanned without an edit here. A page's view switch and actions sit
 // on its content's side edges up to the 768px phone limit.
 
-import { fieldEdgeProblems, phoneProblems, registeredRoutes } from './harness/layout'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
+import { fieldEdgeProblems, phoneProblems, registeredRoutes } from './layout-scan'
 import { expect, test } from './mobile'
 
 for (const width of [360, 412]) {

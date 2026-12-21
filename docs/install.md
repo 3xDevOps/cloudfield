@@ -1024,6 +1024,13 @@ after the key and value of `config set`.
 | `min-free-disk` | `0` (5% of the filesystem, 5 to 20 GiB) | Free-space reserve the server's own writes leave free and below which a VM session's home takes no new space. With `session-runtime vm`, new sessions are refused that far plus the save band above it, and the writes the server can skip need 4 GiB more ([Recover from disk pressure](failure-handling.md#recover-from-disk-pressure)). Negative turns every one of these checks off. |
 | `run-sleep-after` | `30m`; `5m` for session VMs | How long an idle Enhanced Claude Code session keeps its container running before Cloudfield stops it until its next use, and how long an idle session VM runs before it falls asleep ([Idle sleep](failure-handling.md#idle-sleep)). A value you set applies to both. `0` keeps every session awake. |
 | `vm-unload-after` | `1h` | How long a sleeping session VM stays paused in memory, where it wakes in milliseconds, before Cloudfield saves it to disk; sooner when the host is short of memory ([Sessions in VMs](failure-handling.md#sessions-in-vms)). `0` saves it as it falls asleep. |
+| `scoped-sessions` | `false` | Gives each session VM a home of its own with only its agent's login, conversations, settings and program from the member's home, stops it with its disks kept after `vm-unload-after` instead of saving its memory to disk, and keeps the member's own GitHub login out of it ([Scoped sessions](scoped-sessions.md)). Needs `session-runtime vm` and `vm-unload-after` above `0`. |
+| `repository-token-broker` | unset | `https://host[:port]` of a token broker that gives each scoped session a GitHub token for its workspace's repository ([GitHub access](scoped-sessions.md#github-access)). Needs `scoped-sessions` and the five options below. |
+| `repository-token-ca` | unset | PEM file of the only certificate authorities trusted to sign the token broker's certificate. |
+| `repository-token-cert` | unset | PEM file of the certificate the server presents to the token broker. |
+| `repository-token-key` | unset | PEM file of the private key of `repository-token-cert`. |
+| `repository-token-team-certificate` | unset | File of the signed team certificate the server sends to the token broker with each request. |
+| `repository-token-key-certificate` | unset | File of the signed key certificate the server sends to the token broker with each request. |
 | `sleep-waiting-sessions` | off | Let a session VM that only waits fall asleep after `run-sleep-after`: an Enhanced session that is **Disconnected**, and an Enhanced session whose agent waits for your answer to a request, which stays paused in memory with the request until your answer wakes it ([Sessions in VMs](failure-handling.md#sessions-in-vms)). |
 | `run-release-after` | `48h` | How long an open session goes unused before Cloudfield commits its work to its branch and removes its sandbox, with the files git ignores and its processes. The session stays open, and its next message, mail or **Resume** starts a new sandbox ([Idle release](failure-handling.md#idle-release)). `0` releases nothing on the clock; low disk still releases sleeping sandboxes. |
 | `finished-release-after` | `0` (off) | How long after its agent reported finished, its last use and its last work a sleeping session's sandbox is released, as `run-release-after` releases one ([Release after an agent finishes](failure-handling.md#release-after-an-agent-finishes)). The server keeps the sandbox until it verifies the saved work and can retry a start that has to wait for capacity. |
@@ -1167,6 +1174,9 @@ A failed save is retried.
 Reading history and signing in remain available. To resume, send a higher
 sequence with `"compute": "active"`. Session VMs wake on use.
 Use Resume for frozen containers.
+With `--scoped-sessions` no session VM is saved: an idle one is stopped
+with its disks kept, and one that is working or holds a request is paused
+in memory ([What happens to a sleeping session](scoped-sessions.md#what-happens-to-a-sleeping-session)).
 
 Before a planned reboot, ask the server to save session VMs and block
 starts until restart.
@@ -1178,7 +1188,10 @@ sudo curl --fail-with-body --unix-socket /var/lib/aether/operator.sock \
 
 Reboot only after a successful response. A failed request reopens
 admission. Fix the reported error and retry. A runtime that cannot save
-a session VM prevents preparation.
+a session VM prevents preparation. With `--scoped-sessions` the request
+stops idle session VMs with their disks kept, saves none, and fails while
+a session is working or holds a request a person has yet to answer: the
+error names the session.
 
 #### Hold one session
 

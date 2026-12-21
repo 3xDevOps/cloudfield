@@ -14,7 +14,7 @@ export function MergeProposalCard({ proposal }: { proposal: MergeProposal }) {
     <Card data-merge-proposal-id={proposal.id}>
       <div className="flex items-start gap-2">
         <span className="flex h-5 shrink-0 items-center"><Users aria-hidden className="size-3.25 text-state-needs-you" /></span>
-        <h3 className="line-clamp-2 min-w-0 text-ui font-medium break-words text-text">{proposer} proposes merging their sign-ins into your member</h3>
+        <h3 className="line-clamp-2 min-w-0 text-ui font-medium break-words text-text"><bdi>{proposer}</bdi> proposes merging their sign-ins into your member</h3>
       </div>
       <p className="line-clamp-2 pl-5.25 text-ui-sm break-words text-text">
         {proposal.refusal ?? 'Review the settings they chose to keep, then accept or cancel.'}

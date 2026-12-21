@@ -1,12 +1,11 @@
 import { RadioGroup as RadioGroupPrimitive } from 'radix-ui'
 import { useId } from 'react'
 import type * as React from 'react'
-import { Check } from '@/components/icons'
 import { coarseHitArea } from '@/components/ui/checkbox'
 import { cn, focusRing } from '@/lib/utils'
 
 const box = 'grid size-4 shrink-0 place-items-center rounded-full border-[1.5px] border-control transition-colors motion-reduce:transition-none'
-const dot = 'size-1.5 rounded-full bg-on-accent transition-[opacity,scale] duration-200 ease-enter motion-reduce:transition-none'
+const dot = 'size-1.5 rounded-full bg-on-accent transition-[opacity,scale] duration-200 ease-enter motion-reduce:transition-none forced-colors:bg-[CanvasText]'
 
 export function RadioGroup({ className, ...props }: React.ComponentProps<typeof RadioGroupPrimitive.Root>) {
   return <RadioGroupPrimitive.Root data-slot="radio-group" className={cn('grid gap-2', className)} {...props} />
@@ -70,7 +69,6 @@ export function ChoiceCard({
         {description && <span id={`${id}-description`} className="text-ui-sm text-muted">{description}</span>}
         {children}
       </span>
-      <Check aria-hidden className="mt-0.5 size-3.5 shrink-0 text-text opacity-0 group-data-[state=checked]:opacity-100" />
     </RadioGroupPrimitive.Item>
   )
 }

@@ -213,7 +213,9 @@ func TestAHelperInATeamsVMGetsNamedValuesNoRecordHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	whole("a process a later server starts", "")
-	r.ForgetHelper(id)
+	if err := r.ForgetHelper(id); err != nil {
+		t.Fatal(err)
+	}
 	files()
 	if kept, err := r.HelperEnvKept(id); err != nil || kept {
 		t.Fatalf("a forgotten helper's environment is kept = %v, %v; want it gone", kept, err)

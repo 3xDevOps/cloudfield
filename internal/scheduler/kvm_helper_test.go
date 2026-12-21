@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,6 +57,10 @@ func (h kvmHelperVMs) HelperValues(host domain.RunID, env, secret []string) erro
 }
 func (h kvmHelperVMs) HostFrozen(host domain.RunID) (bool, error) { return h.vms.HostFrozen(host) }
 
+func (h kvmHelperVMs) HelperAddress(ctx context.Context, host, run domain.RunID) (netip.Addr, error) {
+	return h.vms.HelperAddress(ctx, host, run)
+}
+
 func (h kvmHelperVMs) LinkHelperSockets(host domain.RunID, links map[uint32]string) error {
 	return h.vms.LinkHelperSockets(host, links)
 }
@@ -70,7 +75,7 @@ func (h kvmHelperVMs) HelperID(host domain.RunID, ref guest.HelperRef) runtime.I
 
 func (h kvmHelperVMs) HelperEnvKept(id runtime.ID) (bool, error) { return h.vms.HelperEnvKept(id) }
 
-func (h kvmHelperVMs) ForgetHelper(id runtime.ID) { h.vms.ForgetHelper(id) }
+func (h kvmHelperVMs) ForgetHelper(id runtime.ID) error { return h.vms.ForgetHelper(id) }
 
 func (h kvmHelperVMs) HelperUser(ctx context.Context, host domain.RunID) (int, int, error) {
 	return h.vms.HelperUser(ctx, host)
@@ -124,6 +129,19 @@ func (c answeringCoordinator) Provision(ctx context.Context, run domain.RunID, f
 		}
 	}()
 	return dir, nil
+}
+
+// WriteCoAuthors keeps the list as a file of the run's directory too, as
+// the coordination service does.
+func (c answeringCoordinator) WriteCoAuthors(run domain.RunID, trailers []string) error {
+	if err := c.fakeCoordinator.WriteCoAuthors(run, trailers); err != nil {
+		return err
+	}
+	var list []byte
+	if len(trailers) > 0 {
+		list = []byte(strings.Join(trailers, "\n") + "\n")
+	}
+	return c.WriteFiles(run, map[string][]byte{"co-authors": list})
 }
 
 // kvmCheckouts is the git engine the VM runtime asks for checkout disks,
@@ -207,7 +225,13 @@ func kvmGitEnv(t *testing.T, vmMutate func(*vm.Config), mutate func(*Config)) (*
 // names of the tests are short because each is part of the path of a socket in the test's directory.
 func kvmHelperPair(t *testing.T, mutate ...func(*Config)) (e *testEnv, vms *vm.Runtime, parent, child *domain.Run, cid, hid runtime.ID) {
 	t.Helper()
-	e, vms = kvmGitEnv(t, func(c *vm.Config) { c.Helpers = true }, func(cfg *Config) {
+	return kvmHelperPairOn(t, func(*vm.Config) {}, mutate...)
+}
+
+// kvmHelperPairOn is kvmHelperPair in VMs that vmMutate changed.
+func kvmHelperPairOn(t *testing.T, vmMutate func(*vm.Config), mutate ...func(*Config)) (e *testEnv, vms *vm.Runtime, parent, child *domain.Run, cid, hid runtime.ID) {
+	t.Helper()
+	e, vms = kvmGitEnv(t, func(c *vm.Config) { c.Helpers = true; vmMutate(c) }, func(cfg *Config) {
 		cfg.Helpers, cfg.PlaceHelpers, cfg.HelperRoom = kvmHelperVMs{cfg.Runtime.(*vm.Runtime)}, true, 4
 		cfg.HelperSlots = cfg.Store.(storetest.Unscoped).DB
 		proxy := egress.New(cfg.Runtime.(*vm.Runtime), cfg.Store.(storetest.Unscoped).WithSpares(), cfg.Bus)
@@ -320,7 +344,7 @@ func TestKVMHelperEnds(t *testing.T) {
 	if got, want := kvmSh(t, vms, cid, "/", kvmSocketCall), string(parent.ID)+" answered"; got != want {
 		t.Errorf("the session's call over its session directory's socket was answered %q, want %q", got, want)
 	}
-	inHelper := kvmEgress(t, e, vms, parent.ID, child.ID, hid, "helper")
+	inHelper := kvmEgress(t, e, vms, child.ID, parent.ID, hid, "helper")
 	if inSession := kvmEgress(t, e, vms, parent.ID, child.ID, cid, "session"); inHelper != inSession {
 		t.Errorf("a name lookup in the helper: %s; in the session: %s; want the same", inHelper, inSession)
 	}
@@ -368,9 +392,9 @@ func TestKVMHelperEnds(t *testing.T) {
 // egress proxy fails. The proxy answers for a host on an Isolated
 // session's list without refusing it, whether or not that host can be
 // reached from here, and refuses a host that is not on the list, which it
-// notes on the session and not on the subsession: the proxy names a run by
-// its VM's address. It returns how a name lookup ended there.
-func kvmEgress(t *testing.T, e *testEnv, rt runtime.Runtime, session, subsession domain.RunID, id runtime.ID, from string) string {
+// notes on sender, the run id sends as, and not on other, the run beside
+// it in the VM. It returns how a name lookup ended there.
+func kvmEgress(t *testing.T, e *testEnv, rt runtime.Runtime, sender, other domain.RunID, id runtime.ID, from string) string {
 	t.Helper()
 	env, err := e.cfg.Egress.Prepare(t.Context())
 	if err != nil {
@@ -393,14 +417,14 @@ func kvmEgress(t *testing.T, e *testEnv, rt runtime.Runtime, session, subsession
 	if answer := connect(refused); !strings.Contains(answer, " 403") {
 		t.Errorf("from the %s the proxy answered %q for %s, want it refused", from, answer, refused)
 	}
-	if note := waitTimelineEvent(t, sub, session, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "egress to "+refused+" denied; an isolated session reaches only the agents' own hosts") {
-		t.Errorf("the note on the session for the %s's refused host reads %q", from, note)
+	if note := waitTimelineEvent(t, sub, sender, events.TimelineNote).Payload.(events.TimelinePayload).Message; !strings.Contains(note, "egress to "+refused+" denied; an isolated session reaches only the agents' own hosts") {
+		t.Errorf("the note on the %s's own run for its refused host reads %q", from, note)
 	}
 	for quiet := time.After(2 * time.Second); ; {
 		select {
 		case ev := <-sub.Events():
-			if tl, ok := ev.Payload.(events.TimelinePayload); ok && ev.RunID == subsession && strings.Contains(tl.Message, refused) {
-				t.Errorf("the subsession has a note for the %s's refused host: %q", from, tl.Message)
+			if tl, ok := ev.Payload.(events.TimelinePayload); ok && ev.RunID == other && strings.Contains(tl.Message, refused) {
+				t.Errorf("the run beside the %s has a note for its refused host: %q", from, tl.Message)
 			}
 			continue
 		case <-quiet:

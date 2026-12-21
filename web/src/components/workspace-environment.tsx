@@ -414,7 +414,7 @@ function Editor({ environment, client, onSaved }: { environment: WorkspaceEnviro
       )}
       {environment.warning && !error && (
         <div className="px-4 py-3">
-          <Callout tone="needs-you" role="status" title="Saved">{environment.warning}</Callout>
+          <Callout tone="warning" role="status" title="Saved">{environment.warning}</Callout>
         </div>
       )}
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3">

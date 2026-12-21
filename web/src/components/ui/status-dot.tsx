@@ -1,4 +1,5 @@
 import type * as React from 'react'
+import { memo } from 'react'
 import { cn } from '@/lib/utils'
 
 export type Tone =
@@ -110,7 +111,7 @@ const layerStyles = {
  * A state's mark: a few short strokes in the tone's colour. Working, Starting and Needs you move unless `still`, a
  * state shown in the working colour that is not live work. With `label` it is the one copy of the state and an image.
  */
-export function StatusMark({
+export const StatusMark = memo(function StatusMark({
   tone,
   mark = toneMarks[tone],
   still = false,
@@ -126,15 +127,29 @@ export function StatusMark({
   className?: string
 }) {
   const live = !still && (tone === 'working' || tone === 'needs-you')
+  const layers = mark ? drawings[mark] : []
+  const moves = live && layers.some((layer) => layer.motion)
+  // At rest the strokes share one svg in the flow, which paints with its row: a positioned layer per mark in a long
+  // list multiplies the work of every repaint.
+  const parts = moves ? layers : [{ strokes: layers.flatMap((layer) => layer.strokes), motion: undefined }]
   return (
     <span
       data-slot="status-mark"
       data-tone={tone}
       data-mark={mark}
       {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
-      className={cn('relative inline-block shrink-0', size === 12 ? 'size-3' : 'size-3.5', tone === 'neutral' ? 'text-icon-faint' : classes[tone].text, className)}
+      className={cn(
+        'inline-block shrink-0',
+        // A moving layer is composited. Clipped to the mark's box, it stops counting as overlapping all that paints
+        // after it, which would otherwise each need a compositor layer and slow every repaint of the page. The clip
+        // margin takes no calc() in Chromium, and an engine without it would cut the strokes, so it stays unclipped.
+        moves && 'relative supports-[overflow-clip-margin:2px]:motion-safe:overflow-clip motion-safe:[overflow-clip-margin:2px]',
+        size === 12 ? 'size-3' : 'size-3.5',
+        tone === 'neutral' ? 'text-icon-faint' : classes[tone].text,
+        className,
+      )}
     >
-      {mark && drawings[mark].map((layer, index) => (
+      {mark && parts.map((layer, index) => (
         <svg
           key={index}
           viewBox="0 0 14 14"
@@ -143,7 +158,7 @@ export function StatusMark({
           strokeLinecap="round"
           strokeLinejoin="round"
           style={layerStyles[size]}
-          className={cn('absolute inset-0 overflow-visible', live && layer.motion)}
+          className={moves ? cn('absolute inset-0 overflow-visible', layer.motion) : 'block overflow-visible'}
         >
           {layer.strokes.map((stroke) => typeof stroke === 'string'
             ? <path key={stroke} d={stroke} />
@@ -152,7 +167,7 @@ export function StatusMark({
       ))}
     </span>
   )
-}
+})
 
 /**
  * A pill holding a state's mark and word. It is never a button: put the action beside it. `label` names the mark.

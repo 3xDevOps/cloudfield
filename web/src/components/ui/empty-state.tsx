@@ -22,11 +22,11 @@ export function EmptyState({
       data-slot="empty-state"
       className={cn(
         'mx-auto flex max-w-sm flex-col items-center gap-1.5 px-4 py-16 text-center',
-        framed && 'max-w-none min-h-66 justify-center rounded-card border border-transparent bg-text/3 ring-1 ring-seam ring-inset',
+        framed && 'max-w-none min-h-66 justify-center rounded-card border border-transparent bg-soft ring-1 ring-seam ring-inset',
         className,
       )}
     >
-      {icon && <span data-slot="empty-state-icon" className="mb-2.5 grid size-10.5 shrink-0 place-items-center rounded-full bg-text/5 text-muted [&_svg]:size-4">{icon}</span>}
+      {icon && <span data-slot="empty-state-icon" className="mb-2.5 grid size-10.5 shrink-0 place-items-center rounded-full bg-text/(--tone-wash) text-muted [&_svg]:size-4">{icon}</span>}
       <h2 className="text-title text-text">{title}</h2>
       {children && <p className="max-w-75 text-ui text-muted" style={{ textWrap: 'balance' }}>{children}</p>}
       {action && <div className="mt-3">{action}</div>}

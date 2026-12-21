@@ -1,4 +1,4 @@
-import { useContext, useRef, useState } from 'react'
+import { useContext, useId, useRef, useState } from 'react'
 import { Check, MessageSquare, X } from '@/components/icons'
 import {
   AlertDialog,
@@ -51,6 +51,7 @@ export function ReviewBar({
   // The store's copy is the live one: a queued message is later sent, denied or refused.
   const delivered = useStore((s) => (sent ? s.roomMessages[run.id]?.find((entry) => entry.id === sent.message.id) : undefined))
   const agentSend = useAgentSend(run, agent)
+  const noteID = useId()
   const [discarding, setDiscarding] = useState(false)
   const latest = useRef({ files, scope })
   latest.current = { files, scope }
@@ -109,12 +110,19 @@ export function ReviewBar({
         {plural(count)}
       </span>
       {error && <p role="alert" className="min-w-0 flex-1 basis-40 break-words text-ui-sm text-state-failed">{error}</p>}
-      {agentSend.note && <p className="min-w-0 flex-1 basis-40 text-ui-sm text-muted">{agentSend.note}</p>}
+      {agentSend.note && <p id={noteID} className="min-w-0 flex-1 basis-40 text-ui-sm text-muted">{agentSend.note}</p>}
       <span className="ml-auto flex shrink-0 items-center gap-2">
         <Button variant="ghost" size="sm" disabled={Boolean(sending)} onClick={() => setDiscarding(true)}>
           Discard
         </Button>
-        <Button size="sm" variant={elsewhere ? 'secondary' : 'primary'} busy={Boolean(sending)} disabled={agentSend.blocked !== null} onClick={() => agentSend.dispatch(() => void deliver())}>
+        <Button
+          size="sm"
+          variant={elsewhere ? 'secondary' : 'primary'}
+          busy={Boolean(sending)}
+          aria-disabled={agentSend.blocked !== null || undefined}
+          aria-describedby={agentSend.note ? noteID : undefined}
+          onClick={() => agentSend.blocked === null && agentSend.dispatch(() => void deliver())}
+        >
           Send to agent
         </Button>
       </span>

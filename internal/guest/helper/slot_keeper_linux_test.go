@@ -172,6 +172,7 @@ func TestAPlacementFromTheRecordChecksItAgain(t *testing.T) {
 
 func TestARootDirectoryIsADirectoryReachedByNoLink(t *testing.T) {
 	vm := t.TempDir()
+	table, s := &slots{}, &slot{}
 	if err := os.WriteFile(filepath.Join(vm, "file"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -189,12 +190,15 @@ func TestARootDirectoryIsADirectoryReachedByNoLink(t *testing.T) {
 		if err := checkRoot(slotRecord{RootPrivate: []string{dir}}); !errors.Is(err, errInvalid) {
 			t.Errorf("start, %s: %v", name, err)
 		}
-		if err := ensureRootDir(vm, filepath.Base(dir)); !errors.Is(err, errInvalid) {
+		if err := table.takeTarget(s, vm, dir, 0o700); !errors.Is(err, errInvalid) {
 			t.Errorf("placement, %s: %v", name, err)
 		}
 	}
-	if err := ensureRootDir(filepath.Join(vm, "link"), "keeper"); err == nil {
+	if err := table.takeTarget(s, vm, filepath.Join(vm, "link", "keeper"), 0o700); err == nil {
 		t.Error("a placement followed a link to its parent")
+	}
+	if err := table.takeTarget(s, filepath.Join(vm, "link"), filepath.Join(vm, "link", "keeper"), 0o700); err == nil {
+		t.Error("a placement followed a link to /run")
 	}
 	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
 		t.Fatalf("a placement made %v beyond a link: %v", entries, err)
@@ -377,10 +381,12 @@ func TestARootDirectoryTheVMHasKeepsItsOwnerAndMode(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(vm, "kept"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"missing", "kept"} {
-		if err := ensureRootDir(vm, name); err != nil {
-			t.Fatal(err)
-		}
+	root := []string{filepath.Join(vm, "missing"), filepath.Join(vm, "kept")}
+	s := &slot{rec: slotRecord{RootPrivate: root}}
+	table := &slots{}
+	view := slotView{Binds: []viewBind{{Target: root[0]}, {Target: root[1]}}}
+	if err := table.placeTargets(s, vm, view); err != nil {
+		t.Fatal(err)
 	}
 	// The test runs as its own user, PID 1 as root: a made directory is
 	// the maker's.
@@ -392,6 +398,15 @@ func TestARootDirectoryTheVMHasKeepsItsOwnerAndMode(t *testing.T) {
 		if st := info.Sys().(*syscall.Stat_t); info.Mode().Perm() != want || int(st.Uid) != os.Getuid() || int(st.Gid) != os.Getgid() {
 			t.Errorf("%s: %v owned by %d:%d, want %v owned by %d:%d", name, info.Mode(), st.Uid, st.Gid, want, os.Getuid(), os.Getgid())
 		}
+	}
+	if err := table.releaseTargets(s, vm); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(root[0]); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the helper's root after removal: %v", err)
+	}
+	if _, err := os.Stat(root[1]); err != nil {
+		t.Fatalf("the VM's root after removal: %v", err)
 	}
 }
 

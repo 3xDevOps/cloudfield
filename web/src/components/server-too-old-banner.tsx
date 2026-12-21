@@ -51,7 +51,7 @@ export function ServerTooOldBanner({
 }) {
   return (
     <Callout
-      tone="needs-you"
+      tone="warning"
       role="status"
       aria-label="This server is older than this app"
       title="This server is older than this app"

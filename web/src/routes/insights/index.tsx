@@ -180,7 +180,7 @@ export function InsightsRoute({ client = api }: RouteProps & { client?: Api }) {
           actions={tab === 'activity' ? <WorkspaceSelect workspace={workspace} onWorkspace={setWorkspace} /> : <RangePicker range={range} onChange={setRange} />}
         />
         <div className={cn(focusRingInset, 'min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]')}>
-          <div className="@container/insights mx-auto flex w-full max-w-280 min-w-0 flex-col gap-8 px-4 pt-6 pb-12 sm:px-6 md:pt-12">
+          <div className="@container/insights mx-auto flex w-full max-w-260 min-w-0 flex-col gap-8 px-4 pt-6 pb-12 sm:px-6 md:pt-12">
             <p aria-hidden className="text-page-title text-text max-md:hidden">Insights</p>
             <TabsContent value="activity" className="flex min-w-0 flex-col gap-8">
               <div className="flex min-w-0 flex-col gap-3 empty:hidden">

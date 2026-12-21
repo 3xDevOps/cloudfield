@@ -221,9 +221,10 @@ func (s *gitService) Park(ctx context.Context, req *guestpb.ParkRequest) (*guest
 	reply := func(mark parkedMark) *guestpb.ParkReply {
 		return &guestpb.ParkReply{Head: mark.Head, Kept: mark.Kept, Dropped: mark.Dropped}
 	}
-	// A marker of an earlier quiesce, or of an earlier life of the helper,
-	// says nothing of the tree now.
-	if parked, readErr := readParked(marker); readErr == nil && parked.Incarnation == rec.Incarnation && parked.Quiesces == rec.Quiesces {
+	discard := req.GetDiscard()
+	// A park with discard skipped the checks for work outside the branch.
+	if parked, readErr := readParked(marker); readErr == nil && parked.Incarnation == rec.Incarnation &&
+		parked.Quiesces == rec.Quiesces && (!parked.Discard || discard) {
 		return reply(parked), nil
 	} else if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
 		return nil, status.Errorf(codes.Internal, "read %s: %v", marker, readErr)
@@ -231,10 +232,10 @@ func (s *gitService) Park(ctx context.Context, req *guestpb.ParkRequest) (*guest
 	mark := parkedMark{}
 	// No process ran in a tree that was never cut.
 	if _, statErr := os.Stat(cutPath(s.slots.records, rec.Run, tree.Key)); statErr == nil {
-		mark, err = s.park(ctx, rec, tree, req.GetDiscard())
+		mark, err = s.park(ctx, rec, tree, discard)
 		// A park whose call ended says nothing of what the checkout takes:
-		// it leaves no marker, so a repeat parks the tree.
-		if ctx.Err() == nil && errors.Is(err, errNotTaken) && req.GetDiscard() {
+		// it writes no new marker, so a repeat parks the tree.
+		if ctx.Err() == nil && errors.Is(err, errNotTaken) && discard {
 			mark, err = parkedMark{Dropped: true}, nil
 		}
 		if err != nil {
@@ -245,6 +246,7 @@ func (s *gitService) Park(ctx context.Context, req *guestpb.ParkRequest) (*guest
 		return nil, status.FromContextError(err).Err()
 	}
 	mark.Incarnation, mark.Quiesces = rec.Incarnation, rec.Quiesces
+	mark.Discard = discard
 	if err = writeParked(marker, mark); err != nil {
 		return nil, status.Errorf(codes.Internal, "record that tree %s is parked: %v", tree.Key, err)
 	}
@@ -323,9 +325,6 @@ func (s *gitService) park(ctx context.Context, rec slotRecord, tree slotTree, di
 	current, _, err := refAt(ctx, parent, ref)
 	if err != nil {
 		if discard {
-			// No later park follows a discard, so a checkout that cannot
-			// say where its branch is gets the commits beside it, or
-			// nothing.
 			return keep()
 		}
 		return parkedMark{}, err
@@ -349,8 +348,6 @@ func (s *gitService) park(ctx context.Context, rec slotRecord, tree slotTree, di
 	}
 	if err = landBranch(ctx, parent, git, ref, head, string(expected)); err != nil {
 		if discard {
-			// No later park follows a discard, so the commits go beside a
-			// branch that could not be moved now.
 			return keep()
 		}
 		return parkedMark{}, fmt.Errorf("%w: %w", errNotTaken, err)

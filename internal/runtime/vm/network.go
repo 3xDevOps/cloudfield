@@ -136,18 +136,30 @@ func (e *engine) releaseNet(index int) {
 	e.netMu.Unlock()
 }
 
-// egressKey names the VM with egress control whose guest address is ip.
-// The firewall drops a packet whose source is not its own tap's guest, so
-// the address names the VM it came from.
+// egressKey names the VM with egress control whose guest address is ip,
+// or the run of the helper beside such a VM's session whose address ip is.
+// The firewall drops a packet whose source its tap is not the route to, so
+// the address names the VM it came from; which of that VM's runs sent
+// under which of its addresses is the guest's doing.
 func (e *engine) egressKey(ip netip.Addr) (string, error) {
-	if index, ok := guestIndex(ip); ok {
+	index, vm := guestIndex(ip)
+	if vm || helperSubnet.Contains(ip) {
 		keys, err := e.keys()
 		if err != nil {
 			return "", err
 		}
 		for _, key := range keys {
-			if rec, loadErr := e.load(key); loadErr == nil && rec.Net == index && rec.Egress {
+			rec, loadErr := e.load(key)
+			if loadErr != nil || !rec.Egress {
+				continue
+			}
+			if vm && rec.Net == index {
 				return key, nil
+			}
+			for run, addr := range rec.HelperAddr {
+				if addr == ip {
+					return run, nil
+				}
 			}
 		}
 	}

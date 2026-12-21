@@ -101,8 +101,8 @@ export function AssistantDecisions() {
         'flex max-h-[70%] shrink flex-col gap-4 overflow-y-auto px-3 pt-3',
         pinnedActions,
         sheet
-          ? 'min-h-[min(34rem,60%)] [&_[data-actions]]:bg-raised [&_[data-actions]]:shadow-[0_-1rem_1rem_-0.5rem_var(--color-raised)]'
-          : 'min-h-[min(6rem,20%)] [&_[data-actions]]:bg-canvas [&_[data-actions]]:shadow-[0_-1rem_1rem_-0.5rem_var(--color-canvas)]',
+          ? 'min-h-[min(34rem,60%)] [&_[data-actions]]:bg-raised [&_[data-actions]]:shadow-scrim-up-raised'
+          : 'min-h-[min(6rem,20%)] [&_[data-actions]]:bg-canvas [&_[data-actions]]:shadow-scrim-up',
       )}
     >
       <AnswerRefusals listed={listed} decisions surface="assistant" onHistory={() => go({ tab: 'history' })} />

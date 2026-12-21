@@ -84,7 +84,7 @@ export function useCodexPicker({ agent, owner, account, permission, open, initia
             <SelectContent className="max-w-(--radix-select-trigger-width)">
               <SelectItem value="default">Default login</SelectItem>
               {named.map((item) => (
-                <SelectItem key={item.id} value={item.id} description={`Private · ${codexMethod(item)}`}
+                <SelectItem key={item.id} value={item.id} description={`Private / ${codexMethod(item)}`}
                   disabled={!!read.addedRefused || !['api_key', 'subscription'].includes(item.kind ?? '')}>{item.name}</SelectItem>
               ))}
             </SelectContent>
@@ -99,7 +99,7 @@ export function useCodexPicker({ agent, owner, account, permission, open, initia
         <p role="alert" className="text-ui-sm wrap-anywhere text-state-failed">{reason || read?.addedRefused}</p>
       ) : pick && !read ? <p role="status">Reading your Codex logins…</p> : selected && (
         <>
-          <p className="text-ui-sm text-muted">Private login · {codexMethod(selected)}. {selected.kind === 'subscription' && 'One session at a time. '}This session stays on this login without fallback.</p>
+          <p className="text-ui-sm text-muted">Private login / {codexMethod(selected)}. {selected.kind === 'subscription' && 'One session at a time. '}This session stays on this login without fallback.</p>
           {row && (row.error || row.provider?.error) && <p className="text-ui-sm wrap-anywhere text-muted">{windows.length ? 'Last read, not current' : 'Usage unavailable'}: {row.error || row.provider?.error}</p>}
           {windows.length > 0 && <LoginMeters label={`Login ${selected.name}`} windows={windows} now={Date.now()} compact />}
         </>

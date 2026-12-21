@@ -139,6 +139,9 @@ const expiresSoon = (at: string) => Date.parse(at) - Date.now() < 86_400_000
 
 const counted = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
+/** Up to three names, then how many more, so an error that reaches every member stays one line. */
+export const namesOf = (names: string[]) => (names.length <= 3 ? names.join(', ') : `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`)
+
 /** `alone` leaves out the counts: a team of one has nothing to count yet. */
 export function Roster({ client, invited, alone }: { client: Api; invited?: ReactNode; alone: boolean }) {
   const members = useStore((s) => s.members)
@@ -273,7 +276,7 @@ export function Roster({ client, invited, alone }: { client: Api; invited?: Reac
             line={cannot
               ? (
                 <>
-                  <Badge tone="needs-you">Can&apos;t sign in</Badge>
+                  <Badge tone="warning">Can&apos;t sign in</Badge>
                   <Button size="sm" variant="quiet" aria-label={`Attach a GitHub account to ${member.display_name}`} onClick={() => setAttaching(member)}>
                     <GitHub aria-hidden />
                     Attach
@@ -295,7 +298,7 @@ export function Roster({ client, invited, alone }: { client: Api; invited?: Reac
                         const Icon = roleIcon[role]
                         return (
                           <SelectItem key={role} value={role} description={roleDescription[role]}>
-                            <span className="inline-flex items-center gap-1.5"><Icon aria-hidden className="size-3.5 shrink-0 text-icon-faint" />{roleLabel[role]}</span>
+                            <span className="flex min-w-0 items-center gap-1.5"><Icon aria-hidden className="size-3.5 shrink-0 text-icon-faint" /><span className="truncate">{roleLabel[role]}</span></span>
                           </SelectItem>
                         )
                       })}
@@ -383,7 +386,7 @@ export function Roster({ client, invited, alone }: { client: Api; invited?: Reac
       )}
       {failures.map((failure) => <FailureCallout key={failure.id} error={failure.error} onRetry={failure.retry} />)}
       {[...new Set(Object.values(signInErrors))].map((error) => (
-        <Callout key={error} tone="failed" role="alert" title={`Could not read the sign-ins of ${all.filter((m) => signInErrors[m.id] === error).map((m) => m.display_name).join(', ')}`}>
+        <Callout key={error} tone="failed" role="alert" title={`Could not read the sign-ins of ${namesOf(all.filter((m) => signInErrors[m.id] === error).map((m) => m.display_name))}`}>
           {error}
         </Callout>
       ))}

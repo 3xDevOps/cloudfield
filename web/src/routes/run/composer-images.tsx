@@ -21,7 +21,7 @@ let nextID = 0
 
 const mib = (bytes: number) => `${bytes / 1024 / 1024} MiB`
 const sizeLimits = `Images up to ${mib(MAX_TERMINAL_IMAGE_BYTES)}, other files up to ${mib(MAX_TERMINAL_FILE_BYTES)}`
-export const limitsHint = `${sizeLimits} · at most ${maxAttachments}`
+export const limitsHint = `${sizeLimits} / at most ${maxAttachments}`
 
 export const attachmentName = (image: ComposerImage): string => image.file.name || (isImage(image) ? 'Clipboard image' : 'Clipboard file')
 

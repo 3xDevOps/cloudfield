@@ -164,7 +164,9 @@ func (s *Scheduler) wakeHeld(ctx context.Context, entry *supervised) (err error)
 // to, as a restart left it, is halted again when its save fails. A save
 // without room on disk is not started, and the VM stays halted, as does one
 // the memory brake froze, which the memory guard saves as it stands. One
-// whose agent waits on a request stays halted with it.
+// whose agent waits on a request stays halted with it. Every scoped
+// session's is stopped instead, but one that staysPausedLocked or whose
+// turn a compute pause paused (turnPending).
 // One that died holds no memory any more: its next wake starts it from its
 // disk.
 func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
@@ -185,18 +187,26 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 		s.publishSleep(entry)
 		return nil
 	}
-	release, err := s.bookSave(s.vmMemoryUse(ctx)[cid])
-	if err != nil {
-		s.mu.Lock()
-		stampSaveLocked(entry, err)
-		s.mu.Unlock()
-		return err
+	scoped := s.cfg.ScopedSessions
+	// A compute pause paused it mid-turn: a stop would end the turn.
+	if scoped && s.turnPending(entry) {
+		return errStayAwake
 	}
-	release()
+	var err error
+	if !scoped {
+		var release func()
+		if release, err = s.bookSave(s.vmMemoryUse(ctx)[cid]); err != nil {
+			s.mu.Lock()
+			stampSaveLocked(entry, err)
+			s.mu.Unlock()
+			return err
+		}
+		release()
+	}
 	s.mu.Lock()
 	held := entry.asleepHeld
 	if s.runs[entry.runID] != entry || !entry.asleepRunning || entry.asleepCard || entry.sleeping || entry.waking != nil || entry.memorySaving > 0 || entry.memorySaved > 0 ||
-		entry.killRequested || entry.finalizing || s.guestsNeeded[cid] > 0 {
+		entry.killRequested || entry.finalizing || s.guestsNeeded[cid] > 0 || scoped && s.staysPausedLocked(entry) {
 		s.mu.Unlock()
 		return errStayAwake
 	}
@@ -205,6 +215,11 @@ func (s *Scheduler) unloadIdle(ctx context.Context, entry *supervised) error {
 	if s.heldLocked(entry.runID) != nil {
 		s.mu.Unlock()
 		return errStayAwake
+	}
+	if scoped {
+		s.mu.Unlock()
+		defer s.publishSleep(entry)
+		return s.stopVMKeepingDisks(ctx, entry, "which reached its stop mark", stoppedAtMarkNote)
 	}
 	if held {
 		entry.sleeping = true

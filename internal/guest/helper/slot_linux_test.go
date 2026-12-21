@@ -25,8 +25,10 @@ import (
 // countedSlots stands in for the VM: it counts what the table asks of it.
 type countedSlots struct {
 	placed, cleared []string
-	frozen          map[string]bool
-	fail            error
+	// wrote names the helper of each write of its session directory.
+	wrote  []string
+	frozen map[string]bool
+	fail   error
 	// refuse is what the VM says of a new helper's record.
 	refuse error
 	// layers holds each helper's upper layers, roots the directories
@@ -65,6 +67,10 @@ func (c *countedSlots) system() slotSystem {
 		check:   func(slotRecord) error { return c.refuse },
 		upper:   func(s *slot, i int) string { return filepath.Join(c.layers, s.rec.Run, strconv.Itoa(i)) },
 		dialDir: func(s *slot, dir string) string { return filepath.Join(c.roots, s.rec.Run, dir) },
+		files: func(_ *slots, s *slot) error {
+			c.wrote = append(c.wrote, s.rec.Run)
+			return nil
+		},
 	}
 }
 

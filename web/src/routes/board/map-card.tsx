@@ -96,7 +96,8 @@ function FoldButton({ label, unitKey, childRuns, partial, hidden, hiddenNeedsYou
       aria-expanded={!folded}
       aria-controls={controls}
       aria-label={folded ? `Expand the subsessions of ${label}, ${hidden} hidden` : `Collapse the subsessions of ${label}`}
-      className={cn('gap-1 px-1.5 font-normal text-muted tabular-nums', hiddenNeedsYou > 0 && 'text-state-needs-you')}
+      // The Map draws below 100%, so the hit area grows as labels do and stays 24px tall on screen.
+      className={cn("relative gap-1 px-1.5 font-normal text-muted tabular-nums after:absolute after:inset-x-0 after:top-1/2 after:h-[calc(--spacing(6)*var(--map-label-scale,1)/0.9)] after:-translate-y-1/2 after:content-['']", hiddenNeedsYou > 0 && 'text-state-needs-you')}
       onClick={() => onFold(unitKey, !folded)}
     >
       {hiddenNeedsYou > 0 && <StatusMark tone="needs-you" size={12} />}

@@ -122,8 +122,8 @@ export function WorkspacesRoute({ client = api }: RouteProps & { client?: Api })
           </Button>
         )}
       />
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <PageBody width="lg" className="@container gap-6 md:pt-12">
+      <div className="min-h-0 flex-1 overflow-y-auto md:[scrollbar-gutter:stable_both-edges]">
+        <PageBody className="@container gap-6 md:pt-12">
           <div className="flex min-w-0 flex-col gap-1.5">
             <p aria-hidden className="text-page-title text-text max-md:hidden">Manage workspaces</p>
             <p className="max-w-145 text-ui text-muted">A workspace is a repository and the base branch sessions start from. The sidebar shows one at a time.</p>

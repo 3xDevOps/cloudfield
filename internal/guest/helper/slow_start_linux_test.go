@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -14,8 +15,8 @@ import (
 
 // A process whose working directory holds a FIFO named startGate starts as
 // one does in a guest short of CPU or still loading its memory: its helper
-// binary runs, leaves startHeld beside the FIFO and gets no further until
-// the test opens the FIFO.
+// binary runs, leaves startHeld with its PID beside the FIFO and gets no
+// further until the test opens the FIFO.
 const (
 	startGate = "start-gate"
 	startHeld = "start-held"
@@ -26,7 +27,7 @@ func holdSlowStart(dir string) {
 	if _, err := os.Lstat(gate); err != nil {
 		return
 	}
-	_ = os.WriteFile(filepath.Join(dir, startHeld), nil, 0o600)
+	_ = os.WriteFile(filepath.Join(dir, startHeld), []byte(strconv.Itoa(os.Getpid())), 0o600)
 	if f, err := os.Open(gate); err == nil {
 		_ = f.Close()
 	}

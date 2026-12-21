@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { Code } from '@/components/ui/code'
+import { Code, well } from '@/components/ui/code'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
@@ -12,6 +12,7 @@ import { Actual, Attest, Diagnostics, InlineError, Outcome, Warning } from '@/ro
 import { stateLabel } from '@/routes/diff/publish-pr'
 import type { Publish } from '@/routes/diff/publish-state'
 import { githubRepository, pushMatches, sameBranch } from '@/routes/diff/publish-target'
+import { cn } from '@/lib/utils'
 
 /** Why no push sentence can be written, which also holds the push back. */
 function undetermined(p: Publish): string | null {
@@ -135,7 +136,7 @@ export function PushStep({ p }: { p: Publish }) {
             <span className="text-ui-sm text-muted">Change destination</span>
           </CollapsibleTrigger>
           <CollapsibleContent>
-            <div className="mt-1 grid min-w-0 gap-3 rounded-control bg-soft p-3 ring-1 ring-seam ring-inset">
+            <div className={cn(well, 'mt-1 grid min-w-0 gap-3 p-3')}>
               <fieldset disabled={p.busy} className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,3fr)_minmax(0,5fr)_minmax(0,4fr)]">
                 <div className="grid min-w-0 gap-1.5">
                   <Label htmlFor={`${ids}-remote`}>Push remote</Label>

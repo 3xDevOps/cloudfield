@@ -30,7 +30,7 @@ export function TeamSummary({ heading }: { heading?: ReactNode }) {
     <div className="pb-1 text-ui-sm text-muted">
       {heading}
       <p className="flex items-start gap-1.5 px-2.25">
-        {warn && <TriangleAlert aria-hidden className="mt-0.5 size-3 shrink-0 text-state-warning" />}
+        {warn && <span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3 shrink-0 text-state-warning" /></span>}
         <span title={names.length ? `Online: ${names.join(', ')}` : undefined}>{parts.join(' / ')}</span>
       </p>
     </div>

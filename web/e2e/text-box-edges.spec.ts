@@ -6,10 +6,10 @@
 
 import type { Page } from '@playwright/test'
 
-import { expect, test } from './fixtures'
-import { fieldEdgeProblems, registeredRoutes } from './harness/layout'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
+import { expect, test } from './fixtures'
+import { fieldEdgeProblems, registeredRoutes } from './layout-scan'
 
 async function expectWhole(page: Page, where: string) {
   await expect(page.locator('#main h1').first()).toBeAttached()
