@@ -1,4 +1,5 @@
 import type * as React from 'react'
+import { memo } from 'react'
 import { cn } from '@/lib/utils'
 
 export type Tone =
@@ -110,7 +111,7 @@ const layerStyles = {
  * A state's mark: a few short strokes in the tone's colour. Working, Starting and Needs you move unless `still`, a
  * state shown in the working colour that is not live work. With `label` it is the one copy of the state and an image.
  */
-export function StatusMark({
+export const StatusMark = memo(function StatusMark({
   tone,
   mark = toneMarks[tone],
   still = false,
@@ -166,7 +167,7 @@ export function StatusMark({
       ))}
     </span>
   )
-}
+})
 
 /**
  * A pill holding a state's mark and word. It is never a button: put the action beside it. `label` names the mark.
