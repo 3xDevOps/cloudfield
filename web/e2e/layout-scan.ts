@@ -222,3 +222,132 @@ export async function fieldEdgeProblems(page: Page): Promise<string[]> {
   }
   return [...new Set(problems)]
 }
+
+/**
+ * Boxes whose inner space is uneven. A box is an element that paints its own
+ * edge: a border, a ring or shadow, or a fill that differs from what lies
+ * behind it. Top and bottom are measured from its inner edge to what it
+ * paints: text by its glyph box (the font's ascent to descent, so a line's
+ * leading counts as space, as the eye reads it); an icon, a control or a
+ * picture by its box, a quiet button's included. Left and right are measured
+ * to what its own children lay out in, and only where they reach the trailing
+ * edge or sit in the middle: a ragged line's end, or a row's, is not an edge.
+ * Each side may differ from its opposite by 1px. A box its row or grid
+ * stretches is judged at its own height. Not judged: boxes as large as a page
+ * panel, boxes that scroll or clip what they hold, a text box's frame
+ * (fieldEdgeProblems has those), switches, whose thumb sits at one end to say
+ * on or off, buttons, tabs, segmented controls and pills, whose size
+ * controls.md sets, and the boxes `uneven` names.
+ */
+export async function boxSpacingProblems(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const visible = (color: string) => color !== 'transparent' && !/(,\s*0|\/\s*0)\)$/.test(color)
+    const behind = (el: Element) => {
+      for (let up = el.parentElement; up; up = up.parentElement) {
+        const fill = getComputedStyle(up).backgroundColor
+        if (visible(fill)) return fill
+      }
+      return getComputedStyle(document.documentElement).backgroundColor
+    }
+    const paints = (el: Element) => {
+      const style = getComputedStyle(el)
+      if (visible(style.backgroundColor) && style.backgroundColor !== behind(el)) return true
+      if (['top', 'right', 'bottom', 'left'].every((side) => parseFloat(style.getPropertyValue(`border-${side}-width`)) > 0 && visible(style.getPropertyValue(`border-${side}-color`)))) return true
+      // A ring, a lit edge or a drop shadow draws the box's edge too.
+      return style.boxShadow !== 'none' && style.boxShadow.split(/,(?![^(]*\))/).some((shadow) => visible(shadow.match(/[a-z-]+\([^)]*\)/)?.[0] ?? ''))
+    }
+    const fields = 'input, textarea, select, [contenteditable=true], [role=textbox], [role=combobox], [role=searchbox]'
+    const replaced = `svg, img, canvas, video, iframe, ${fields}, [role=progressbar], [role=meter], [role=separator], [role=switch], hr`
+    // A control's box is its own room, drawn or not: a quiet button keeps its padding around its label.
+    const controls = 'button, a[data-slot=button], [role=button], [role=tab], [role=radio], [role=checkbox], [role=menuitem], [role=option]'
+    const pills = 'button, a[data-slot=button], [role=button], [role=tab], [data-slot=state-badge], [data-slot=badge], [data-slot=radio-pills], kbd'
+    const hidden = (el: Element) => {
+      const box = el.getBoundingClientRect()
+      const style = getComputedStyle(el)
+      return !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || box.width <= 1 || box.height <= 1 || style.clipPath.startsWith('inset(50%') || (style.clip !== 'auto' && style.clip !== '')
+    }
+    const textRects = (node: Node) => {
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      return [...range.getClientRects()]
+    }
+    const measure = (box: HTMLElement) => {
+      const own = box.getBoundingClientRect()
+      const inner = { left: own.left + box.clientLeft, top: own.top + box.clientTop, right: own.left + box.clientLeft + box.clientWidth, bottom: own.top + box.clientTop + box.clientHeight }
+      const ink = { top: Infinity, bottom: -Infinity }
+      const add = (r: DOMRect) => {
+        if (r.width < 1 || r.height < 1 || r.bottom <= inner.top || r.top >= inner.bottom) return
+        ink.top = Math.min(ink.top, Math.max(r.top, inner.top))
+        ink.bottom = Math.max(ink.bottom, Math.min(r.bottom, inner.bottom))
+      }
+      const walk = (el: Element) => {
+        for (const node of el.childNodes) {
+          if (node.nodeType === Node.TEXT_NODE) {
+            if (node.textContent?.trim()) textRects(node).forEach(add)
+          } else if (node instanceof Element && !hidden(node)) {
+            if (node.matches(replaced) || node.matches(controls) || paints(node)) add(node.getBoundingClientRect())
+            else walk(node)
+          }
+        }
+      }
+      walk(box)
+      const laid = { left: Infinity, right: -Infinity, reach: -Infinity }
+      for (const node of box.childNodes) {
+        const placed = node instanceof Element && !hidden(node) && !['absolute', 'fixed'].includes(getComputedStyle(node).position)
+        const rects = node.nodeType === Node.TEXT_NODE ? (node.textContent?.trim() ? textRects(node) : []) : placed ? [node.getBoundingClientRect()] : []
+        for (const r of rects) {
+          laid.left = Math.min(laid.left, r.left)
+          laid.right = Math.max(laid.right, r.right)
+        }
+        laid.reach = Math.max(laid.reach, placed ? node.getBoundingClientRect().right : laid.right)
+      }
+      return {
+        own,
+        top: ink.top - inner.top,
+        bottom: inner.bottom - ink.bottom,
+        left: laid.left - inner.left,
+        right: inner.right - laid.right,
+        empty: ink.top === Infinity,
+        ragged: inner.right - parseFloat(getComputedStyle(box).paddingRight) - laid.reach > 1 && !/center/.test(getComputedStyle(box).justifyContent + getComputedStyle(box).textAlign),
+      }
+    }
+    const describe = (el: Element) => {
+      const name = el.getAttribute('aria-label') ?? (el.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 40)
+      const slot = el.getAttribute('data-slot')
+      return `${el.tagName.toLowerCase()}${slot ? `[data-slot=${slot}]` : ''}${el.getAttribute('role') ? `[role=${el.getAttribute('role')}]` : ''} "${name}"`
+    }
+    // Uneven on purpose, each by the design system page that says so.
+    const uneven = [
+      // chat.md, The composer: the text box sits flush in the shell, with the tray under it.
+      '[data-slot=composer]',
+      // chat.md, The composer, item 4: the shelf tucks 14px behind the box.
+      '[data-slot=composer-shelf]',
+    ].join(', ')
+    const problems: string[] = []
+    for (const box of document.body.querySelectorAll<HTMLElement>('*')) {
+      if (box.matches(replaced) || box.matches(pills) || box.matches(uneven) || box.closest('[aria-hidden=true], [inert], .xterm, .cm-editor') || hidden(box) || !paints(box)) continue
+      const own = box.getBoundingClientRect()
+      if (own.width < 24 || own.height < 16 || own.width > innerWidth * 0.9 || own.height > innerHeight * 0.8) continue
+      const style = getComputedStyle(box)
+      if (!/^visible(visible)?$/.test(style.overflowX + style.overflowY) || box.scrollHeight > box.clientHeight + 1 || box.scrollWidth > box.clientWidth + 1) continue
+      // The frame a text box draws itself in is the text box's own edge.
+      if ([...box.querySelectorAll(fields)].some((field) => { const f = field.getBoundingClientRect(); return f.width * f.height * 4 > own.width * own.height })) continue
+      let at = measure(box)
+      if (at.empty) continue
+      if (Math.abs(at.top - at.bottom) > 1) {
+        // At its own height: a row or grid that stretches it gives it room that is the row's.
+        const saved = box.getAttribute('style')
+        box.style.setProperty('align-self', 'start', 'important')
+        box.style.setProperty('flex-grow', '0', 'important')
+        if (box.getBoundingClientRect().height < own.height - 1) at = measure(box)
+        if (saved === null) box.removeAttribute('style')
+        else box.setAttribute('style', saved)
+      }
+      const found: string[] = []
+      if (Math.abs(at.top - at.bottom) > 1) found.push(`top ${at.top.toFixed(1)}px, bottom ${at.bottom.toFixed(1)}px`)
+      if (Number.isFinite(at.left) && !at.ragged && Math.abs(at.left - at.right) > 1) found.push(`left ${at.left.toFixed(1)}px, right ${at.right.toFixed(1)}px`)
+      if (found.length) problems.push(`${describe(box)} at ${Math.round(own.left)},${Math.round(own.top)} ${Math.round(own.width)}x${Math.round(own.height)}: ${found.join('; ')}`)
+    }
+    return problems
+  })
+}

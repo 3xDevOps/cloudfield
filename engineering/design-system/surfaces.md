@@ -19,7 +19,7 @@ session's chat in [chat.md](chat.md). Each section names its component ([compone
 diff.
 
 - `rounded-card` (14px), `bg-canvas`, `shadow-card`: it sits on a panel of the same fill and reads by its ring and lit
-  top edge. Padding 12px, 14px leading, 10px at the foot; 4px between lines.
+  top edge. Padding 12px at the top and foot, 14px at the sides; 4px between lines.
 - Title: `text-ui` 500 after a 13px agent logo or icon, 8px apart; two lines at most, then an ellipsis. A session's logo
   is in colour, named, and its tooltip says agent, mode and model. Body: one `text-ui-sm` line in `text-muted`, what
   the object is doing now, shimmering while it is live; a request waiting on you is up to two lines in `--text`. Body
@@ -220,7 +220,8 @@ problem is.
 - Box: `rounded-card` with the lit edge, the tone at `--tone-wash` (6%) over `--canvas`, and a 1px ring of the tone at
   `--tone-ring` (20%). The sentence stays `--text` in every tone. Severity shows through the tile, the wash and the ring
   together, plus the icon's shape; never a line down the left edge, and never a coloured title alone.
-- Row: at least 46px, padding 9px 9px 9px 10px, 11px gap. A 28px [icon tile](#icon-tiles-and-wells) in
+- Row: at least 46px, padding 9px 9px 9px 10px, 11px gap. Text that wraps ends 9px from the foot, as the tile starts
+  9px from the top. A 28px [icon tile](#icon-tiles-and-wells) in
   `bg-<tone>-soft`, its 14px icon in the tone, at the top, so it stays beside the first line when the text wraps; the
   sentence in `text-ui` 500, then the detail in `text-ui-sm` `text-muted` on the same line, wrapping under it when
   narrow: one flow, never two columns; a detail that is its own paragraph, a list or a command starts under the
@@ -258,6 +259,8 @@ problem is.
   real failures.
 - A callout row is a callout folded to one line above the composer ("Possibly stalled / No progress for 6 minutes"): a
   chevron, the title in its state's colour, the detail, up to two small actions. Its detail opens above the line.
+  Padding 6px 8px. Narrow, the actions drop under the line and keep as much room below them as the line leaves above
+  its letters.
 
 ## Empty states
 

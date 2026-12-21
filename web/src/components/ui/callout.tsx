@@ -60,12 +60,12 @@ export function Callout({
       className={cn('flex min-h-11.5 items-start gap-2.75 rounded-card py-2.25 pr-2.25 pl-2.5 text-ui text-text shadow-lit ring-1 ring-inset forced-colors:outline-1 forced-colors:outline-solid', looks[tone].box, className)}
       {...props}
     >
-      {/* On touch a Small button is 44px tall, so the tile and the first line move down to its centre. */}
-      {tile && <IconTile aria-hidden className={cn('[&_svg]:size-3.5', looks[tone].tile, actions && 'coarse:mt-2')}>{looks[tone].icon}</IconTile>}
+      {tile && <IconTile aria-hidden className={cn('[&_svg]:size-3.5', looks[tone].tile)}>{looks[tone].icon}</IconTile>}
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
         {(title || children) && (
           // One flow: the detail follows the sentence and wraps under it; block content starts its own line.
-          <div className={cn('min-w-0 flex-[1_1_12rem] break-words', tile && 'py-1', tile && actions && 'coarse:py-3')}>
+          // The last line's leading is not room: the margin hands it back (Instrument Sans's glyph box is 1.25em tall), so wrapped text ends as far from the edge as the tile starts.
+          <div className={cn('min-w-0 flex-[1_1_12rem] break-words', tile && 'pt-1 mb-[calc(0.625em-0.5lh)]')}>
             {title && <span data-slot="callout-title" className="font-medium">{title}</span>}
             {title && children && ' '}
             {children && (title ? <span className="text-ui-sm text-muted">{children}</span> : children)}
@@ -92,20 +92,22 @@ export function CalloutRow({ tone, title, inline, actions, note, defaultOpen = f
   const panelID = useId()
   const { text } = toneClasses(tone)
   const summary = <span className="line-clamp-2 @max-xl:line-clamp-3"><span className={cn('font-medium', text === 'text-muted' ? 'text-text' : text)}>{title}</span>{!open && inline && <> / {inline}</>}</span>
+  // A fixed room above the first line, whatever the line count, so the room under the buttons can match it.
+  const line = 'min-h-0 py-1 coarse:min-h-0 coarse:py-3.25'
   const panel = children && <div id={panelID} hidden={!open} className={cn('w-full pl-5.5 text-ui-sm', opensUp ? 'pt-1 pointer-fine:mb-2' : 'pb-1 pointer-fine:mt-2')}>{children}</div>
   return (
-    <Callout tone={tone} icon={false} className="@container min-h-0 rounded-control px-2 py-0 coarse:pt-1">
-      <div className="flex flex-wrap items-center gap-x-3 coarse:@xl:pb-1">
+    <Callout tone={tone} icon={false} className="@container min-h-0 rounded-control px-2 py-1.5">
+      <div className="flex flex-wrap items-center gap-x-3">
         {opensUp && panel}
         <div className="min-w-48 flex-1">
           {children ? (
-            <WorkGroup summary={summary} expanded={open} controls={panelID} wrap opensUp={opensUp} onToggle={() => setOpen(!open)} />
+            <WorkGroup summary={summary} expanded={open} controls={panelID} wrap opensUp={opensUp} className={line} onToggle={() => setOpen(!open)} />
           ) : (
-            <p className="flex min-h-6 items-center py-0.5 text-ui-sm text-muted coarse:min-h-11"><span className="min-w-0 break-words">{summary}</span></p>
+            <p className={cn('flex items-center text-ui-sm text-muted', line)}><span className="min-w-0 break-words">{summary}</span></p>
           )}
         </div>
-        {/* Narrow, the buttons come last, under the row; wide, the header keeps the folded row's two-line height, so opening the row does not move them. */}
-        {actions && <div className={cn('flex flex-wrap items-center gap-2 text-ui-sm @max-xl:order-last @max-xl:w-full @max-xl:pt-2 @max-xl:pb-3 @xl:min-h-[calc(2lh+--spacing(1))]', children && '@max-xl:pl-5.5')}>{actions}</div>}
+        {/* Narrow, the buttons come last, under the row, with as much room below them as the row leaves above its letters; wide, the header keeps the folded row's two-line height, so opening the row does not move them. */}
+        {actions && <div className={cn('flex flex-wrap items-center gap-2 text-ui-sm @max-xl:order-last @max-xl:w-full @max-xl:pt-2 @max-xl:pb-1.25 coarse:@max-xl:pb-3.5 @xl:min-h-[calc(2lh+--spacing(1))]', children && '@max-xl:pl-5.5')}>{actions}</div>}
         {note && <p className="w-full pb-1 pl-5.5 text-ui-sm text-muted">{note}</p>}
         {!opensUp && panel}
       </div>
