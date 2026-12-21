@@ -18,9 +18,10 @@ type applying struct {
 	t *testing.T
 	// head is the checkout's commit and tree the tree to apply.
 	head, tree string
-	// source is a clone the tree was staged in.
-	source string
-	synced chan string
+	// source is a clone the tree was staged in, and commit a commit of
+	// the tree that the checkout holds.
+	source, commit string
+	synced         chan string
 }
 
 // newApplying seeds a fork point with files to change, remove and keep, and
@@ -70,7 +71,8 @@ func newApplying(t *testing.T, stage func(a *applying)) *applying {
 	a.tree = runGit(t, a.source, "write-tree")
 	// The objects reach the checkout as a pack Install brought would:
 	// nothing of the checkout's own moves.
-	runGit(t, a.source, "update-ref", "refs/heads/files", runGit(t, a.source, "commit-tree", a.tree, "-p", a.head, "-m", "files"))
+	a.commit = runGit(t, a.source, "commit-tree", a.tree, "-p", a.head, "-m", "files")
+	runGit(t, a.source, "update-ref", "refs/heads/files", a.commit)
 	runGit(t, a.checkout, "fetch", "--quiet", a.source, "refs/heads/files")
 	return a
 }
@@ -227,6 +229,36 @@ func TestApplyTreeGoesThroughTheGuestsGitService(t *testing.T) {
 	}
 }
 
+func TestApplyTreeFailsWhereTheFilesWrittenAreNotTheTree(t *testing.T) {
+	// The checkout's own rules ignore a file of the tree, so the files it
+	// then holds stage as another tree than the one asked for.
+	a := newApplying(t, func(a *applying) {
+		a.write("build/out.txt", "tracked in the tree\n")
+		runGit(a.t, a.source, "add", "-f", "build/out.txt")
+	})
+	if err := a.apply(a.head, a.tree); err == nil {
+		t.Fatal("an apply whose files are not the tree was answered as done")
+	}
+	if n := a.syncs(); n != 0 {
+		t.Errorf("the checkout was synced %d times", n)
+	}
+}
+
+func TestApplyTreeReachesOnlyACheckoutSetupReached(t *testing.T) {
+	a := newApplying(t, nil)
+	other := filepath.Join(a.guestDir, "ses9")
+	runGit(t, a.guestDir, "clone", "--quiet", "--no-hardlinks", a.repo, other)
+	runGit(t, other, "checkout", "--quiet", a.head)
+	runGit(t, other, "fetch", "--quiet", a.source, "refs/heads/files")
+	_, err := a.git.ApplyTree(testContext(t), &guestpb.ApplyTreeRequest{Key: "ses9", Head: a.head, Tree: a.tree})
+	if err == nil {
+		t.Fatal("a checkout no setup reached was applied to")
+	}
+	if _, statErr := os.Lstat(filepath.Join(other, "new.txt")); !os.IsNotExist(statErr) {
+		t.Errorf("a file of the tree was written there: %v", statErr)
+	}
+}
+
 func TestApplyTreeRefusesWhatIsNotTheCheckoutAsItsHeadHasIt(t *testing.T) {
 	cases := map[string]struct {
 		stage  func(a *applying)
@@ -260,9 +292,12 @@ func TestApplyTreeRefusesWhatIsNotTheCheckoutAsItsHeadHasIt(t *testing.T) {
 		"a tree the checkout does not hold": {change: func(a *applying) (string, string) {
 			return a.head, strings.Repeat("1", len(a.tree))
 		}},
-		"a commit in place of a tree": {change: func(a *applying) (string, string) { return a.head, a.head }},
-		"a short tree":                {change: func(a *applying) (string, string) { return a.head, a.tree[:12] }},
-		"a short head":                {change: func(a *applying) (string, string) { return a.head[:12], a.tree }},
+		"a commit in place of a tree": {change: func(a *applying) (string, string) { return a.head, a.commit }},
+		"another commit of the head's tree": {change: func(a *applying) (string, string) {
+			return runGit(a.t, a.checkout, "commit-tree", a.head+"^{tree}", "-p", a.head, "-m", "another"), a.tree
+		}},
+		"a short tree": {change: func(a *applying) (string, string) { return a.head, a.tree[:12] }},
+		"a short head": {change: func(a *applying) (string, string) { return a.head[:12], a.tree }},
 		"a tree with a submodule": {stage: func(a *applying) {
 			if err := os.Mkdir(filepath.Join(a.source, "sub"), 0o755); err != nil {
 				a.t.Fatal(err)

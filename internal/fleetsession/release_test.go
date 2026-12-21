@@ -16,10 +16,15 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/hostvm"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
@@ -767,6 +772,88 @@ func TestALaterGenerationWaitsForARemovalThatHasNotEnded(t *testing.T) {
 	made(0)
 	if r.records(teamA, 2) {
 		t.Error("the checks still count the generation")
+	}
+}
+
+// releasingYard is a yard whose engine releases a VM: it takes the VM's
+// folder away and, while unended is set, stops before the machine forgot
+// the rest of it.
+type releasingYard struct {
+	*yard
+	unended error
+}
+
+func (y *releasingYard) Release(_ context.Context, key string, decide func(vm.Held) (string, error), marked, gone func() error) error {
+	if _, err := decide(vm.Held{Instance: "vm-1", Booted: true, Stopped: true, Wake: 1}); err != nil {
+		return err
+	}
+	err := marked()
+	if err == nil {
+		y.mu.Lock()
+		delete(y.vms, key)
+		y.mu.Unlock()
+		if err = y.unended; err == nil {
+			err = gone()
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", vm.ErrReleaseBegun, err)
+	}
+	return nil
+}
+
+func (y *releasingYard) FinishRelease(_ context.Context, _, _ string, _, gone func() error) error {
+	return gone()
+}
+
+func TestNoLaterGenerationIsCreatedWhileARemovalHasNotEnded(t *testing.T) {
+	h := newLot(t, true)
+	engine := &releasingYard{yard: h.yard, unended: errors.New("the machine stopped")}
+	if err := h.teams.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.teams = hostvm.NewTeams(engine, &lists{}, &group{}, func() scheduler.MachineStatus { return scheduler.MachineStatus{} }, h.dir, h.s.Team,
+		func(string) (func(), error) { return func() {}, nil })
+	teams := h.teams
+	t.Cleanup(func() { _ = teams.Close() })
+	h.service = h.s.Residents(h.teams)
+	h.service.now = func() time.Time { return h.clock }
+
+	ctx, l := h.on(teamA, firstOfA)
+	if reply := h.create(ctx, h.stated(teamA, firstOfA, nil), createCall("op-create", 2)); reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("the create: %v", reply)
+	}
+	mark := strings.Repeat("a", 64)
+	if err := h.teams.Release(ctx, "run-1", 1, func(hostvm.Held) (string, error) { return mark, nil }); !errors.Is(err, hostvm.ErrBegun) {
+		t.Fatalf("a removal that stopped: %v", err)
+	}
+
+	later := h.stated(teamA, firstOfA, func(s *placementv1.Statement) { s.Generation, s.CreateID = 2, "create0000000002" })
+	call := func(id string) *hostpb.CallRequest {
+		req := createCall(id, 2)
+		req.Generation = 2
+		return req
+	}
+	reply := h.create(ctx, later, call("op-create-later"))
+	if reply.GetStatus() != hostcall.StatusRefused || !strings.Contains(reply.GetError(), "removed before another is made") {
+		t.Fatalf("a later generation's create during the removal: %v", reply)
+	}
+	if got := h.recorded(); got != 1 {
+		t.Fatalf("the checks keep generation %d of the session", got)
+	}
+	if _, made := h.yard.vms[teamA+"-run-1"]; made {
+		t.Fatal("a VM was made during the removal")
+	}
+
+	engine.unended = nil
+	if err := h.teams.Finish(ctx, "run-1", 1, mark); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.s.worker.Destroy(l, "run-1", 1); err != nil {
+		t.Fatal(err)
+	}
+	if reply = h.create(ctx, later, call("op-create-after")); reply.GetStatus() != hostcall.StatusDone || h.recorded() != 2 {
+		t.Fatalf("the later generation's create once the removal ended: %v, generation %d", reply, h.recorded())
 	}
 }
 
