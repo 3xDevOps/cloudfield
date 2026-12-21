@@ -106,7 +106,6 @@ export function PortableSection({ client, onImported }: { client: Api; onImporte
           help={signInsOut
             ? 'No sessions, transcripts or other files. Your sign-ins go in a second, encrypted file only when you tick them.'
             : 'No sessions, transcripts, other files or sign-ins.'}
-          stackControl
           control={(
             <>
               <Button variant="secondary" size="sm" onClick={() => setExporting(true)}>Export…</Button>

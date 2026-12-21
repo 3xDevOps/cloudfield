@@ -60,8 +60,8 @@ export function WorkspaceRepository({ client = api, caps, workspace, initialLoca
     {!source?.enabled && <p className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted"><GitBranch aria-hidden className="size-3.5 shrink-0" />Base branch <Code className="break-all">{workspace.base_branch}</Code></p>}
     <PublishDestination key={generation} client={client} workspace={workspace} editable={caps.hasMethod('workspace.origin')} source={source?.enabled ? source.source_url : undefined} />
     {!packaged && <div className="flex min-w-0 flex-col items-start gap-2 border-t border-seam pt-3">
-      <div className="flex w-full flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0 flex-1 basis-52 space-y-1">
+      <div className="flex w-full items-center justify-between gap-2 max-sm:flex-col max-sm:items-start">
+        <div className="min-w-0 flex-1 space-y-1">
           <h3 className="flex items-center gap-2 text-ui font-medium text-text"><Monitor aria-hidden className="size-4 text-muted" />Local clone</h3>
           {verified && !local && onNext && !source?.enabled && (
             <p className="text-ui-sm text-text"><Code>{workspace.base_branch}</Code> is ready on the server. You can continue without linking a local clone.</p>

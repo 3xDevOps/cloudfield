@@ -186,7 +186,8 @@ Every main panel starts with a toolbar: `--toolbar-height` (44px), padding 0 8px
   instead ([workbench.md](workbench.md#the-session-toolbar)).
 - **When it runs short,** it gives way in this order: the status slot's spare room goes, parent crumbs drop (the title
   keeps its room), then labelled controls drop their words and keep their icon, tooltip and pressed state. The status
-  pill keeps only its numbers once the toolbar is under 880px (`@container/toolbar`). Buttons never fold into a menu
+  pill keeps only its numbers once the toolbar is under 880px (`@container/toolbar`), and the owner filter keeps only
+  its avatar or icon under 640px, as on a phone, so the toolbar holds beside the Assistant or a side panel. Buttons never fold into a menu
   to save space. The title truncates last.
 - Icon buttons are 28px with 15px icons, each with a tooltip ([controls.md](controls.md#tooltips)).
 
@@ -240,7 +241,9 @@ Pick the template that matches the job, then fill it. Rows, cards and dialogs ar
   then a card of rows: `rounded-card`, `bg-canvas`, `shadow-card`, rows divided by `--seam` hairlines and clipped to
   the corners. A row has 12px above and below, 14px leading and 12px trailing: the label in `text-ui` 500 and at most
   one help line in `text-ui-sm` `text-muted` on the left, the control at the trailing end, and anything more (a list,
-  choice cards, an error, a "How it works" fold) 10px under them. A destructive section's card adds a ring of
+  choice cards, an error, a "How it works" fold) 10px under them. The card is a container: under 30rem every row of it
+  puts its control under its label, aligned to the label's left edge, and none does above that; a lone switch stays
+  beside its label at any width. A destructive section's card adds a ring of
   `--state-failed` at 33%. Notes inside a row are wells ([surfaces.md](surfaces.md#icon-tiles-and-wells)).
 - Sections on a page stand 32px apart ([foundations.md](foundations.md#spacing)). How each template's top starts is in
   [Page head](#page-head).
@@ -298,10 +301,39 @@ Maximum widths of content columns:
   most. Memory's map drops the cap and fills the panel.
 
 - Long names truncate with an ellipsis or wrap cleanly. Times, counts and buttons never wrap or get pushed out.
+  How a row keeps one line is [Rows keep one line](#rows-keep-one-line).
 - Never let a capped column sit to one side of a wide panel with the other half empty: centre it, or give the room to a
   side panel or the workbench.
 - A centred column keeps symmetric scrollbar gutters, so it does not shift when a scrollbar appears.
 - Menus and popovers stay inside the window and scroll to their last item.
+
+## Rows keep one line
+
+A row is a run of facts and controls side by side: a card's footer, a list row's meta, a panel or page head, a summary
+row, a toolbar. Nothing in it breaks onto a second line by its length.
+
+1. **Facts keep one line.** When a row runs short it gives way in this order: a fact the surface already shows is
+   cut, then words fold to an icon or a number (the words stay the tooltip and the accessible name), then the one
+   flexible text truncates with an ellipsis. Times, counts, marks and buttons keep their size.
+2. **Actions have a fixed place**, at the trailing end of the row's first line; no fact pushes one onto a line of its
+   own. Short of room a secondary action keeps its icon and drops its words (`Button` `fold`); the main action keeps
+   its words.
+3. **Say it once.** A row does not repeat what its surface says: the column's or group's state, a total beside its
+   own parts, a count the badge states, a word the icon's tooltip gives.
+4. **Stack on purpose, never by luck.** A row that cannot fit stacks as a whole at a width of its own container: the
+   control under its label, the actions under the line, for every row of the card or list at once.
+5. **Only peers flow.** A group of equal items with no action inside it (filter chips, a legend, the New session
+   choices, and a card's or summary row's facts beside their pinned actions once rule 1 has cut and folded what it
+   can) may wrap like text. So may the few layouts that wrap as a whole by their own rule: a callout's actions under
+   its text, a phone page's view switch under its title, a table's rows stacked by the table's width, Home's summary
+   row whose controls move as one under its facts, and the Finish actions on a touch screen. Mark each `data-flow`;
+   the check still fails it on an overlap or a spill. Nothing else wraps.
+6. **Measure the container, not the window.** Folds and stacks follow the row's own container (a container query, or
+   `useOverflowFold` where only the content can tell), because the sidebar, the side panel, the Assistant and the
+   workbench change a row's width at any window width. Window breakpoints are for the phone layout only.
+
+`web/e2e/rows-one-line.spec.ts` and its phone twin scan every page at 1440, 1180, 1040, 900, 412 and 360px with busy
+data and fail on a row that wraps, overlaps or spills; `rowProblems` in `web/e2e/layout-scan.ts` is the check.
 
 ## Phone
 

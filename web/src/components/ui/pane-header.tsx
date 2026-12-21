@@ -57,7 +57,8 @@ export function PaneHeader({
   return (
     <header
       data-slot="pane-header"
-      className={cn('@container/toolbar flex h-(--toolbar-height) shrink-0 items-center gap-0.5 bg-canvas pr-2 pl-2.5 coarse:pl-2', className)}
+      // Short of room the owner filter keeps its icon or avatar, as the phone's head does, and its name stays its tooltip.
+      className={cn('@container/toolbar flex h-(--toolbar-height) shrink-0 items-center gap-0.5 bg-canvas pr-2 pl-2.5 coarse:pl-2 @max-[40rem]/toolbar:[&_[data-slot=owner-name]]:sr-only', className)}
     >
       {onOpenSidebar && (
         <Button variant="ghost" size="icon" label="Show sidebar" hint={`Show sidebar / ${shortcutLabel('sidebar')}`} onClick={onOpenSidebar}>

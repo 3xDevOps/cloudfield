@@ -1,11 +1,12 @@
-import { type ComponentType, type ReactNode, useId } from 'react'
+import { type ComponentType, isValidElement, type ReactNode, useId } from 'react'
 import { AppWindow, Monitor, Shield, Smartphone } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { well } from '@/components/ui/code'
+import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 
-/** A settings card: rows on the panel's fill, read by the card's ring and lit edge, divided by hairlines. */
-export const settingsCard = 'flex min-w-0 flex-col divide-y divide-seam overflow-hidden rounded-card border border-transparent bg-canvas shadow-card'
+/** A settings card: rows on the panel's fill, read by the card's ring and lit edge, divided by hairlines. It is a container, so its rows stack together by its width. */
+export const settingsCard = '@container/settings-card flex min-w-0 flex-col divide-y divide-seam overflow-hidden rounded-card border border-transparent bg-canvas shadow-card'
 
 /** A quiet block of facts or a note inside a row. */
 export const settingsWell = cn(well, 'px-3 py-2.5 text-ui-sm')
@@ -65,7 +66,6 @@ export function SettingRow({
   control,
   children,
   labelFor,
-  stackControl,
 }: {
   id?: string
   label: ReactNode
@@ -73,18 +73,18 @@ export function SettingRow({
   control?: ReactNode
   children?: ReactNode
   labelFor?: string
-  /** Puts the control under the text on a phone even when it would fit beside it. */
-  stackControl?: boolean
 }) {
   const Caption = labelFor ? 'label' : 'p'
+  // Under 30rem of card every row puts its control under its label, together; a lone switch always fits beside it.
+  const stacks = !(isValidElement(control) && control.type === Switch)
   return (
     <div id={id} className="flex min-w-0 scroll-mt-4 flex-col gap-2.5 py-3 pr-3 pl-3.5 transition-colors data-highlight:bg-selection motion-reduce:transition-none">
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-2">
-        <div className="flex min-w-0 flex-[1_1_10rem] flex-col gap-0.5">
+      <div className={cn('flex min-w-0 items-center justify-between gap-x-6 gap-y-2', stacks && '@max-[30rem]/settings-card:flex-col @max-[30rem]/settings-card:items-start')}>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5 self-stretch">
           <Caption htmlFor={labelFor} className="text-ui font-medium text-text">{label}</Caption>
           {help && <div className="text-ui-sm text-muted">{help}</div>}
         </div>
-        {control && <div className={cn('flex shrink-0 items-center gap-2 max-sm:has-[[data-slot=select-trigger]]:basis-full', stackControl && 'max-sm:basis-full')}>{control}</div>}
+        {control && <div className="flex max-w-full shrink-0 items-center gap-2">{control}</div>}
       </div>
       {children}
     </div>

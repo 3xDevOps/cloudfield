@@ -375,7 +375,9 @@ describe('board columns', () => {
     expect(column('Working').getByText('lead the checkout')).toBeDefined()
     expect(card.getByText('Waiting for 2 subsessions')).toBeDefined()
     expect(card.queryByText('2 subsessions')).toBeNull()
-    expect(card.getByRole('img', { name: '2 working' })).toBeDefined()
+    expect(card.getByRole('img', { name: '2 subsessions: 2 working' })).toBeDefined()
+    // Laid out at its 40px least, the badge truncates before a fact moves to a second line.
+    expect(card.getByText('Waiting for 2 subsessions').closest('[data-slot=state-badge]')!.className).toContain('basis-10')
   })
 
   it('renders an overlap count on a card', () => {
@@ -632,6 +634,7 @@ describe('Needs you actions', () => {
     expect(screen.getByRole('heading', { name: 'Needs you 2' })).toBeDefined()
     expect(column('Needs you').getByText('picks a port')).toBeDefined()
     expect(cardOf('picks a port').getByText('Which port?')).toBeDefined()
+    expect(cardOf('picks a port').getByRole('img', { name: '1 subsession: 1 working' })).toBeDefined()
 
     act(() => {
       useAttention.setState({
@@ -643,7 +646,10 @@ describe('Needs you actions', () => {
         ],
       })
     })
-    expect(look()).toEqual(before)
+    // No card, heading or action moves: the lead card's subsession count only marks its one subsession as needing you.
+    expect(cardOf('picks a port').getByRole('img', { name: '1 subsession: 1 needs you' })).toBeDefined()
+    const [[lead, ...waiting], ...others] = before.columns
+    expect(look()).toEqual({ ...before, columns: [[lead.replace('4mo1Answer', '4mo11Answer'), ...waiting], ...others] })
 
     fireEvent.click(cardOf('picks a port').getByRole('button', { name: 'Answer' }))
     expect(useStore.getState().route).toEqual({ name: 'needs-you', params: { question: 'q_first' } })
@@ -1271,7 +1277,6 @@ describe('map view', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'Map' }))
 
     expect(within(screen.getByRole('region', { name: 'Needs you elsewhere' })).getByRole('button', { name: 'teammate lead' })).toBeDefined()
-    expect(screen.getByRole('heading', { name: 'Sessions 2' })).toBeDefined()
     expect(screen.queryByRole('button', { name: /^Show older/ })).toBeNull()
     expect(read).not.toHaveBeenCalled()
   })

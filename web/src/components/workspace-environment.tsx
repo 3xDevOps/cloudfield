@@ -417,8 +417,8 @@ function Editor({ environment, client, onSaved }: { environment: WorkspaceEnviro
           <Callout tone="warning" role="status" title="Saved">{environment.warning}</Callout>
         </div>
       )}
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3">
-        <p className="min-w-0 flex-[1_1_16rem] text-ui-sm text-muted">
+      <div className="flex min-w-0 items-center justify-between gap-x-6 gap-y-2 px-4 py-3 @max-[30rem]/settings-card:flex-col @max-[30rem]/settings-card:items-start">
+        <p className="min-w-0 flex-1 text-ui-sm text-muted">
           {dirty && <span className="font-medium text-text">Unsaved changes. </span>}
           Sessions launched after you save get this. Sandboxes that already exist keep what they started with.
         </p>

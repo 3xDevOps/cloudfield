@@ -88,15 +88,25 @@ export function GitHubConnection({ client = api, onConnected, onDisconnected, qu
 
   if (!admin) return null
   const waiting = pending(result?.state)
-  return <section aria-label="GitHub connection" className="flex flex-wrap items-center justify-between gap-2 text-ui">
-    {result?.state !== 'connected' && !waiting && <p className="w-full text-ui-sm text-muted">Connect GitHub to choose repositories and let your sessions publish changes.</p>}
-    <p role="status" className="flex min-w-0 items-center gap-1.5 break-all">{result?.state === 'connected' && <CircleCheck aria-hidden className="size-4 shrink-0 text-state-done" />}{result?.state === 'connected' ? `Connected as ${result.login ?? result.connection?.login ?? 'GitHub member'}`
+  const actions = (
+    <div className="flex shrink-0 gap-2">
+      {waiting ? <Button type="button" size="sm" variant="secondary" disabled={busy || !result?.session_id} onClick={() => command.current('cancel')}>Cancel connection</Button>
+        : result?.state !== 'connected' && <Button type="button" size="sm" variant={quiet ? 'secondary' : 'primary'} disabled={busy} onClick={() => command.current('start')}><GitHub aria-hidden />Connect GitHub</Button>}
+      {(error || result?.state === 'connected') && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => command.current('status')}>Check connection</Button>}
+    </div>
+  )
+  return <section aria-label="GitHub connection" className="flex flex-col gap-2 text-ui">
+    {result?.state !== 'connected' && !waiting && <p className="text-ui-sm text-muted">Connect GitHub to choose repositories and let your sessions publish changes.</p>}
+    <div className="flex min-w-0 items-center justify-between gap-2">
+      <p role="status" className="flex min-w-0 items-center gap-1.5 break-all">{result?.state === 'connected' && <CircleCheck aria-hidden className="size-4 shrink-0 text-state-done" />}{result?.state === 'connected' ? `Connected as ${result.login ?? result.connection?.login ?? 'GitHub member'}`
       : result?.state === 'finishing' ? 'Finishing GitHub setup…'
         : waiting ? 'Waiting for GitHub authorization…'
           : result?.state === 'cancelled' ? 'GitHub connection cancelled.'
             : result?.state === 'expired' ? 'GitHub authorization expired. Connect again to get a new code.'
               : result?.state === 'failed' ? 'GitHub connection failed.'
                 : busy ? 'Checking GitHub connection…' : 'GitHub is not connected.'}</p>
+      {!waiting && actions}
+    </div>
     {waiting && result?.user_code && <div className="space-y-2">
       <p>Enter this one-time code on GitHub: <strong className="select-all font-code">{result.user_code}</strong></p>
       <p className="text-ui-sm text-muted">Authorize GitHub CLI on GitHub; Cloudfield uses it to connect this server.</p>
@@ -116,10 +126,6 @@ export function GitHubConnection({ client = api, onConnected, onDisconnected, qu
       <p className="text-ui-sm text-muted">This page completes automatically after authorization. If no tab opened, use Open GitHub.</p>
     </div>}
     {error && <p role="alert" className="whitespace-pre-wrap break-words text-ui-sm text-state-failed">{error}</p>}
-    <div className="flex flex-wrap gap-2">
-      {waiting ? <Button type="button" size="sm" variant="secondary" disabled={busy || !result?.session_id} onClick={() => command.current('cancel')}>Cancel connection</Button>
-        : result?.state !== 'connected' && <Button type="button" size="sm" variant={quiet ? 'secondary' : 'primary'} disabled={busy} onClick={() => command.current('start')}><GitHub aria-hidden />Connect GitHub</Button>}
-      {(error || result?.state === 'connected') && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => command.current('status')}>Check connection</Button>}
-    </div>
+    {waiting && actions}
   </section>
 }

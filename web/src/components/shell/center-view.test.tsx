@@ -301,7 +301,9 @@ describe('New session over the page it was opened from', () => {
     const note = screen.getByDisplayValue('half a note')
     expect(note.closest('[inert]')?.className).toContain('invisible')
     // The page's terminal history and desktop preview set `visibility: visible` on their own parts, so New session paints over it.
-    expect([...screen.getByRole('region', { name: 'New session' }).classList]).toEqual(expect.arrayContaining(['relative', 'z-10', 'bg-canvas']))
+    const launch = screen.getByRole('region', { name: 'New session' })
+    expect([...launch.classList]).toEqual(expect.arrayContaining(['relative', 'z-10']))
+    expect(launch.querySelector('[data-slot=launch-backdrop]')?.classList).toContain('bg-canvas')
 
     await userEvent.keyboard('{Escape}')
 

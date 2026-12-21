@@ -60,6 +60,10 @@
   --duration-field-run-out: 680ms;
   --duration-field-surge: 520ms;
   --duration-field-comb: 620ms;
+  /* New session handing over to the session it launched (components/launch/launch-leave.ts). */
+  --duration-launch-travel: 540ms;
+  --duration-launch-rise: 420ms;
+  --duration-launch-handoff: 560ms;
 
   --default-transition-duration: var(--duration-hover);
   --default-transition-timing-function: var(--ease-hover);

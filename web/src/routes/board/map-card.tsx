@@ -50,12 +50,18 @@ export const MapNodeCard = memo(function MapNodeCard({ card, agentName, showOwne
           <div className="flex min-w-0 items-start gap-2">
             <SessionAgent card={card} agentName={agentName} colored className="h-5" />
             <CardTitle onOpen={() => navigate('run', { runId: run.id })}>{facts.title}</CardTitle>
+            {fold && (
+              // In the head, where the sidebar puts a parent's fold, so the footer's facts keep their room.
+              <CardControls className="-my-0.75 ml-auto shrink-0">
+                <FoldButton label={facts.title} {...fold} />
+              </CardControls>
+            )}
           </div>
           {facts.description && (facts.live ? <Shimmer text={facts.description} className="block truncate pl-5.25 text-ui-sm" /> : (
             <p className={cn('truncate pl-5.25 text-ui-sm', needsYou ? 'text-text' : 'text-muted')}>{facts.description}</p>
           ))}
           <div className="mt-auto flex h-6.5 min-w-0 items-center gap-2 text-ui-sm text-icon-faint">
-            <StateBadge tone={facts.tone} mark={facts.mark} title={facts.sentence}>{facts.label}</StateBadge>
+            <StateBadge tone={facts.tone} mark={facts.mark} title={facts.sentence} className="max-w-2/5">{facts.label}</StateBadge>
             <span className="flex h-4.5 min-w-0 flex-1 flex-wrap items-center gap-x-2 overflow-hidden tabular-nums">
               <RelativeTime compact at={facts.since} />
               {where && <span title={where} className="max-w-fit min-w-0 grow basis-0 truncate">{where}</span>}
@@ -66,11 +72,6 @@ export const MapNodeCard = memo(function MapNodeCard({ card, agentName, showOwne
             </span>
             {showOwner && <Avatar name={owner} member={card.owner} size="header" />}
             <SessionActions card={card} facts={facts} onReply={() => setReplying(true)} />
-            {fold && (
-              <CardControls className="shrink-0">
-                <FoldButton label={facts.title} {...fold} />
-              </CardControls>
-            )}
           </div>
         </Card>
       </PopoverAnchor>

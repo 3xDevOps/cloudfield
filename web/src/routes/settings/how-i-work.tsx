@@ -93,7 +93,8 @@ function LevelEditor({ read, base, options, onSaved, onCancel }: { read: LevelGe
             key={l.id}
             value={l.id}
             disabled={raise(l.id)}
-            label={<>{l.name}{capped(l.id) && allowed && <Badge>Team limit: {allowed.name}</Badge>}</>}
+            label={l.name}
+            tag={capped(l.id) && allowed && <Badge>Team limit: {allowed.name}</Badge>}
             description={options.find((o) => o.id === l.id)?.line}
           />
         ))}
@@ -165,7 +166,6 @@ function LevelRows({ identity, generation, setUp, options, onSaved }: {
       <SettingRow
         label="Level"
         help={levelHelp(read)}
-        stackControl
         control={setUp && editBase === null && <Button size="sm" variant="secondary" onClick={() => setEditBase(read.level?.version ?? 0)}>Change</Button>}
       >
         {lines.length > 0 && <ul className="flex flex-col gap-0.5 text-ui-sm text-muted">{lines.map((l) => <li key={l}>{l}</li>)}</ul>}
@@ -249,7 +249,7 @@ function HowIWork({ identity }: { identity: string | null }) {
         <SettingRow label="Ordinary sessions"><OrdinaryLines lines={form.ordinary} /></SettingRow>
       )}
       {form && answered && form.questions.some((q) => q.kind === 'ask_first') && (
-        <SettingRow label="Ask me first about" help={askFirstLine(form)} stackControl
+        <SettingRow label="Ask me first about" help={askFirstLine(form)}
           control={!open && (
             <>
               <Button size="sm" variant="secondary" aria-label="Change what I ask first" onClick={review}>Change</Button>
@@ -259,7 +259,6 @@ function HowIWork({ identity }: { identity: string | null }) {
       )}
       <SettingRow
         label="Setup"
-        stackControl
         help={error ?? (form ? (answered ? setupState(form) : 'You have not answered the setup questions.') : 'Reading the setup…')}
         control={error
           ? <TryAgain onClick={load} />

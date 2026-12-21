@@ -2,7 +2,7 @@ import { memo, useRef } from 'react'
 import { ProtectedMark } from '@/components/protected-mark'
 import { Slot } from '@/components/slots'
 import { Avatar } from '@/components/ui/avatar'
-import { CardControls, CardTitle } from '@/components/ui/card'
+import { CardControls, CardTitle, givesWay } from '@/components/ui/card'
 import { Popover, PopoverAnchor } from '@/components/ui/popover'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { Shimmer } from '@/components/ui/shimmer'
@@ -67,16 +67,16 @@ export const RunRow = memo(function RunRow({ card, agentName }: { card: BoardCar
               <CardTitle onOpen={() => navigate('run', { runId: run.id })} className="line-clamp-1 after:rounded-control">{facts.title}</CardTitle>
               {run.protected && <ProtectedMark />}
             </div>
-            {/* What the session does takes only the room left, so it truncates in place and the facts after it wrap instead. */}
-            <div title={facts.sentence} className="flex min-h-4.5 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-ui-sm">
+            {/* The badge and what the session does take only the room left, so they truncate in place; a fact that still does not fit flows to the next line. */}
+            <div data-flow title={facts.sentence} className="flex min-h-4.5 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-ui-sm">
               <SessionAgent card={card} agentName={agentName} className="@5xl:hidden" />
-              {addsToGroup(card, facts.label) && <StateBadge tone={facts.tone} mark={facts.mark}>{facts.label}</StateBadge>}
+              {addsToGroup(card, facts.label) && <StateBadge tone={facts.tone} mark={facts.mark} className={givesWay}>{facts.label}</StateBadge>}
               <RelativeTime compact at={facts.since} className="shrink-0 text-muted tabular-nums @lg:hidden" />
               {facts.description && (facts.live ? <Shimmer text={facts.description} className="block min-w-0 max-w-max grow basis-0 truncate" /> : (
                 <span className={cn('min-w-0 max-w-max grow basis-0 truncate', needsYou ? 'text-text' : 'text-muted')}>{facts.description}</span>
               ))}
               {card.workspaceName && <span className="max-w-1/3 shrink-0 truncate text-muted">{card.workspaceName}</span>}
-              {card.childRuns && <span className="shrink-0 text-muted"><ChildRunCounts summary={card.childRuns} counted={facts.countsChildren} /></span>}
+              {card.childRuns && <span className="shrink-0 text-muted"><ChildRunCounts summary={card.childRuns} /></span>}
               {facts.owner && <Avatar name={facts.owner.name} member={facts.owner.member} className="@3xl:hidden" />}
               <SessionChanges runId={run.id} className="tabular-nums @lg:hidden" />
             </div>

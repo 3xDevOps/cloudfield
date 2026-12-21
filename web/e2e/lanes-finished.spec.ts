@@ -6,6 +6,8 @@ import { expect, test } from './fixtures'
 import { deliverStatus, plantFinishedLanes } from './lanes-finished'
 
 async function setUp(page: Page, aether: Parameters<typeof plantFinishedLanes>[1]) {
+  // Wide enough for every lane option to sit in the summary row rather than in Filters.
+  await page.setViewportSize({ width: 1920, height: 1000 })
   const planted = await plantFinishedLanes(page, aether)
   await planted.openLanes(false)
   await expect(planted.lane(planted.familyKey)).toBeVisible()

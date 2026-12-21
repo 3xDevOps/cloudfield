@@ -1,5 +1,5 @@
 import { useState, type ReactNode, type Ref, type RefObject } from 'react'
-import { ChevronDown, ListFilter, Plus, X } from '@/components/icons'
+import { ChevronDown, Group, ListFilter, Plus, X } from '@/components/icons'
 import { CopyableCommand } from '@/components/copyable-command'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger, HowItWorks } from '@/components/ui/collapsible'
@@ -64,12 +64,13 @@ export function Controls({ filter, onFilter, grouping, onGrouping, counts, typed
     </span>
   )
   return (
-    <div role="toolbar" aria-label="Notes controls" className="flex min-w-0 flex-wrap items-center gap-2">
+    // A phone gives the search a line of its own; elsewhere Filter and Group drop their words before anything wraps.
+    <div role="toolbar" aria-label="Notes controls" className="@container flex min-w-0 items-center gap-2 max-md:flex-col max-md:items-stretch">
       <SearchField
         ref={searchRef}
         aria-label="Search notes"
         placeholder="Search notes"
-        className="w-56 max-md:w-full"
+        className="w-56 min-w-36 shrink-[100] max-md:w-full"
         value={typed}
         onChange={(e) => onTyped(e.target.value)}
         onKeyDown={(e) => {
@@ -85,7 +86,8 @@ export function Controls({ filter, onFilter, grouping, onGrouping, counts, typed
           </Button>
         )}
       </SearchField>
-      <RadioPills aria-label="Show" value={filter.show} onValueChange={(show) => onFilter({ ...filter, show: show as Show })}>
+      <div className="flex min-w-0 flex-auto items-center gap-2">
+      <RadioPills aria-label="Show" value={filter.show} onValueChange={(show) => onFilter({ ...filter, show: show as Show })} className="min-w-0">
         {shows.map(({ value, label }) => (
           <RadioPillsItem key={value} value={value}>
             {label}
@@ -95,7 +97,7 @@ export function Controls({ filter, onFilter, grouping, onGrouping, counts, typed
       </RadioPills>
       <Menu>
         <MenuTrigger asChild>
-          <Button variant="ghost" size="sm"><ListFilter />Filter</Button>
+          <Button variant="ghost" size="sm" fold="@max-[40rem]:sr-only"><ListFilter />Filter</Button>
         </MenuTrigger>
         <MenuContent align="start">
           <MenuLabel>Kind</MenuLabel>
@@ -124,12 +126,17 @@ export function Controls({ filter, onFilter, grouping, onGrouping, counts, typed
           </MenuRadioGroup>
         </MenuContent>
       </Menu>
-      {filter.kind && chip(kindLabel[filter.kind], `${kindLabel[filter.kind]} filter`, () => onFilter({ ...filter, kind: undefined }))}
-      {filter.source && chip(sourceGroups[filter.source], `${sourceGroups[filter.source]} filter`, () => onFilter({ ...filter, source: undefined }))}
+      {(filter.kind || filter.source) && (
+        <div data-flow className="flex min-w-0 flex-wrap items-center gap-2">
+          {filter.kind && chip(kindLabel[filter.kind], `${kindLabel[filter.kind]} filter`, () => onFilter({ ...filter, kind: undefined }))}
+          {filter.source && chip(sourceGroups[filter.source], `${sourceGroups[filter.source]} filter`, () => onFilter({ ...filter, source: undefined }))}
+        </div>
+      )}
       <Menu>
         <MenuTrigger asChild>
-          <Button variant="ghost" size="sm" aria-label={`Group by ${groupings.find((g) => g.value === grouping)!.label}`}>
-            <span className="text-muted">Group</span>
+          <Button variant="ghost" size="sm" aria-label={`Group by ${groupings.find((g) => g.value === grouping)!.label}`} fold="@max-[40rem]:sr-only">
+            <Group aria-hidden />
+            <span className="text-muted @max-[40rem]:sr-only">Group</span>
             {groupings.find((g) => g.value === grouping)!.label}
             <ChevronDown className="size-3" />
           </Button>
@@ -142,8 +149,9 @@ export function Controls({ filter, onFilter, grouping, onGrouping, counts, typed
       </Menu>
       {/* The All read leaves replaced notes out, so Superseded has no total to count against. */}
       {(typed || narrowed(filter)) && filter.show !== 'superseded' && total && (
-        <span className="ml-auto text-ui-sm text-icon-faint tabular-nums">{`${shown} of ${total}`}</span>
+        <span className="ml-auto shrink-0 text-ui-sm text-icon-faint tabular-nums">{`${shown} of ${total}`}</span>
       )}
+      </div>
     </div>
   )
 }

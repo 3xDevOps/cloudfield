@@ -264,6 +264,26 @@ test('a segment fills the 44px track on a coarse pointer and is at least 44px wi
   }
 })
 
+test('a segmented control whose segments do not fit on one line shows as a select with the same name and choices', () => {
+  // The track is narrower than its segments; nothing else in jsdom measures.
+  const track = (el: HTMLElement, width: number) => (el.dataset.slot === 'radio-pills' ? width : 0)
+  const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) { return track(this, 400) })
+  const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return track(this, 300) })
+  try {
+    render(
+      <RadioPills value="session" aria-label="How long" onValueChange={() => {}}>
+        <RadioPillsItem value="once">Just once</RadioPillsItem>
+        <RadioPillsItem value="session">This session</RadioPillsItem>
+      </RadioPills>,
+    )
+    expect(screen.queryByRole('radiogroup')).toBeNull()
+    expect(screen.getByRole('combobox', { name: 'How long' }).textContent).toContain('This session')
+  } finally {
+    scroll.mockRestore()
+    client.mockRestore()
+  }
+})
+
 test('a chosen segment draws its muted count in the full text colour, which holds 4.5:1 on the on fill', () => {
   render(
     <>

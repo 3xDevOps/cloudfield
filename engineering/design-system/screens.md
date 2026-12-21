@@ -24,16 +24,21 @@ Every session in the chosen workspace by state, so a person sees what needs them
   proposals among what needs you, archived failures while Show archived is on; picking one opens it where it is
   answered, or on Map brings it into view. Then the Working mark with "3 working / 1 paused" in `text-ui-sm`
   `text-muted`, the `U` keycap with "next that needs you" while single-key shortcuts are on, then the view's own
-  options at the trailing end: on Map the session count, Show older, Show archived and the workspace scope; on Lanes
-  the session count, Show archived, Links (the agent messages and overlaps drawn between lanes), Show finished,
-  Legend, the grouping, the workspace scope and the time window. Its controls are 28px tall and its selects fit
-  their value, so the row keeps its height from view to view; under 1024px of row the `U` hint goes whole, never
-  leaving a bare keycap, and the Lanes session count gives way first. It is Home's own
-  row, not a frame status bar.
+  options at the trailing end: on Map Show older, Show archived and the workspace scope; on Lanes Show archived, Links
+  (the agent messages and overlaps drawn between lanes), Show finished, Legend, the grouping, the workspace scope and
+  the time window. The counts are peers that flow onto a second line before a control moves; where they would keep
+  less than 9rem beside the controls, as on a phone's Lanes, the controls move as one to a line of their own at the
+  end. Under the width where
+  every option fits (1200px of row on Lanes, 720px on Map, so always on a phone) the options fold into one **Filters**
+  button whose popover holds them, counts those changed from the defaults ("Filters, 2 changed") and resets them; the
+  time window and Now stay in the row. Its controls are 28px tall and its selects fit their value, so the row keeps
+  its height from view to view; under 1024px of row the `U` hint goes whole, never leaving a bare keycap. The lanes,
+  the chips and Show older count the sessions, so the row does not. It is Home's own row, not a frame status bar.
 - **Board:** columns Needs you, Working, Finished, 12px under the summary row and 8px apart; every column folds. A
   [card](surfaces.md#cards): agent logo and title (two lines at most); what it asks or does, the live step shimmering;
-  the [state badge](status-identity.md#state-badge) only where it adds to the column, age, `+a -d`, the owner's avatar
-  when not yours, and one visible action.
+  the [state badge](status-identity.md#state-badge) only where it adds to the column, age, a parent's subsessions as
+  the tree mark and total with how many need you or failed, `+a -d`, the overlaps count, then the owner's avatar when
+  not yours and one visible action, which keep the footer's first line whatever the facts need.
 - **A column** is a well of `--chrome` inside the main panel ([foundations.md](foundations.md#surfaces)): 18px radius
   (the card's 14px plus its 4px inset), padding 3px 4px 4px, a 1px inner ring of `--text` at 3%; its cards sit 6px
   apart. A 34px head holds a 28px fold button with the column's status mark (still), its name as a `text-eyebrow` in
@@ -58,8 +63,9 @@ Every session in the chosen workspace by state, so a person sees what needs them
   review, Working, Finished) fold with a chevron, their menu still on the folded head; Finished starts folded. Under
   648px of page, Board draws this list.
 - **Map** draws owner frames of session trees in a `--chrome` well; each session is the board card at a fixed size,
-  its badge always shown, the model and workspace after the age (truncated first), an overlap count as its icon and
-  number, with its subsessions' fold. Zoom out, the zoom, zoom in and Fit float at the canvas's bottom
+  its badge always shown and its words giving way to the facts, the model and workspace after the age (truncated
+  first), an overlap count as its icon and number; a parent's subsessions' fold sits in the card's head beside the
+  title, where the sidebar puts it, so the footer keeps its facts. Zoom out, the zoom, zoom in and Fit float at the canvas's bottom
   right. Live updates never move a node or reset the camera. **Lanes** draws one [lane](surfaces.md#lanes) per session
   on a time axis; a status section's head is its column's mark, name and count.
 - **Overlaps** lists the files more than one live session of the workspace changes, from the sessions the member can
@@ -106,8 +112,8 @@ workspaces, the palette and `G` then `L`.
   owner's colour. Status is the [state badge](status-identity.md#state-badge), then the peach request count that opens
   the session while requests wait. Changed is the relative time, the exact time in its tooltip. The row opens its
   session. Subsessions list under their parent, folded by the chevron before its title, with the tree lines in the
-  indent; one that needs you stays when folded. Under 48rem of table a row wraps, its owner, status and time on a line
-  under the title.
+  indent; one that needs you stays when folded. Under 48rem of table a row stacks, its owner, status and compact time
+  ("44m", the exact time in its tooltip) on one line under the title.
 - **States:** loading shows three skeleton rows after 200ms; with the server out of reach, a failed callout says
   "Cannot reach the server. Retrying.", or gives the token error word for word once nothing retries. Nothing yet is a
   framed [empty state](surfaces.md#empty-states), "No sessions yet". "Show older (12)" follows the
@@ -143,7 +149,7 @@ Everything waiting on you, one card per request, worked through from the top.
 - **After an answer** the card shows its outcome in a green soft-filled line (Answered; Dismissed in grey) until the
   list drops it, and the [count](status-identity.md#needs-you-count) falls everywhere at once.
 - **Below the list:** **Approvals** (sign-in merges) under its own head, then **While you were away** ("Since 13:40"):
-  what went ahead on its default, as grey cards with Send a different answer, and Finished: review the result as rows
+  what went ahead on its default, as grey cards with Send a different answer, and Finished: review as rows
   with Resume, Mark all complete… at the trailing end of its head.
 - **States:** empty is the good-news [empty state](surfaces.md#empty-states) with See past questions. Loading is two
   card-shaped skeletons after 200ms. Offline keeps the saved sessions that need you as rows under one line, answers
@@ -254,7 +260,9 @@ The session's facts and rarer actions. Minimum 300px wide; `⌘.` opens and clos
   ([wording.md](wording.md#never-fold)).
 - Then sections divided by `--seam` lines, each under a `text-ui` 500 title: **Waiting until**, **Branch and pull
   requests** (the branch in a code well that copies it, base, starting commit, the pull requests and their checks),
-  **Subsessions**, **Agent messages**, **Notes** for people, and **Context**.
+  **Subsessions**, **Agent messages**, **Notes** for people, and **Context**. A message's head keeps one line: the
+  sender and recipient truncate with their whole names on hover, the delivery word and a compact time ("22m") keep
+  their size.
 
 ### Changes
 
@@ -262,7 +270,10 @@ The diff, read and commented on before it is published. Minimum 360px wide.
 
 - **Toolbar:** a 34px row under the panel head: "4 files +86 -12" (under 780px a button that lists the files), the
   compare picker (All changes; secondary while it shows less), the overlaps chip, then Wrap, Expand all, Collapse all,
-  Refresh ("Load new changes" while a large diff waits), `⋯` with Review locally…, and **Publish…** (ink).
+  Refresh ("Load new changes" while a large diff waits), `⋯` with Review locally…, and **Publish…** (ink). It keeps
+  one line: as the toolbar narrows (it measures itself, so the file rail narrows it too), `+a -d` goes under 640px, All
+  changes keeps its icon and a narrower comparison truncates its words, the overlaps chip keeps its number under
+  30rem, the menu chevrons go under 26rem and Load new changes keeps its icon under 30rem; the tools keep their place. On a phone, whose tools are finger-sized, they take a line of their own under the files.
 - **File rail:** from 780px wide, the changed files: type icon, name, folder, a letter for added, deleted and binary
   files, `+a -d`. The last file jumped to is selected.
 - **Body:** the [git card](surfaces.md#cards), then the toolbar, then the notices in one
@@ -292,7 +303,12 @@ Where a finished session gets its decision.
   what the filled action does ("Mark complete commits open changes and closes the session."), then the actions:
   **Mark complete** (Close as merged when the work is merged), Open pull request (or Merge), **Not yet**, which answers
   the agent that the work is not done, then Close… and Later as ghost buttons. A rule picks the filled action, never
-  Merge while checks run. The actions wrap, never clip.
+  Merge while checks run. The bar is a container and keeps its line and actions on one line: as it narrows, Open pull
+  request (under 44rem) and Review later (under 38rem) keep their icon and drop their words, their name and tooltip
+  staying; under 34rem the line and the actions stack, every bar alike, and the actions take their words back until
+  the bar is narrower still (31rem, 27rem, and 22rem for Not yet). Mark complete keeps its words. A touch screen shows
+  no tooltip to name an icon, so there the bar always stacks and every action keeps its words, the actions flowing onto
+  a second line where they must.
 - Closing removes the sandbox, so the check of what closing affects runs again before every close.
 
 ### Trace
@@ -363,8 +379,9 @@ The agent's terminal and the session's shells. Minimum 340px wide.
 - **Environment**, your own long-lived sandbox, is a page on the same terminal frame: its head holds Running (or
   Stopped) with "started 12m ago", **Stop…**, **Save environment** (ink) and a menu with Forward port and Reset to
   standard. The tab chips (`main` and up to six) and the terminal's tools share one head. A side column, from 896px of
-  page, says what new sessions get. Stop is off while a save runs. On a phone the actions take a row of their own
-  under the tabs, and Running or Stopped leads the line under that.
+  page, says what new sessions get. Stop is off while a save runs. The state line ends in an ellipsis rather than cut a
+  word. On a phone the actions share the tabs' row, the tabs giving way and Stop keeping only its icon; Running or
+  Stopped and its age lead the line under that, and the hint until the first save takes a line of its own.
 
 ### Files
 
@@ -407,6 +424,10 @@ Write the task, pick agent, model, mode and workspace, launch.
   options row (`launch-options`), notes, the login's lines, and More options (`launch-more`).
 - **Heading:** "What should the agent do?" in `text-page-title`, centred, 24px above the box (16px on a phone). It is
   the page's second heading: the toolbar's New session is the `h1`.
+- **Field:** the [stream field](surfaces.md#stream-field) at full strength behind the column, parting around the box,
+  under the toolbar and never over the sidebar or the page kept under New session. It is released from upstream each
+  time the page opens while the box is already drawn and focused, and bends under a mouse pointer
+  ([motion.md](motion.md#stream-field)).
 - **Above the box,** so nothing pushes the box from below: the newest closed draft as a neutral
   [callout](surfaces.md#banners-and-callouts) with Restore and Discard, the older ones behind "2 more closed drafts";
   a Linear issue or a Needs you follow-up offered while a draft is open ("Use ENG-9 instead", "Keep the draft"); a
@@ -423,7 +444,9 @@ Write the task, pick agent, model, mode and workspace, launch.
   read out. Images dragged over the box show the composer's drop overlay.
 - **Keys:** Enter launches whenever Launch is on, with no task too where the mode allows one, and Shift+Enter adds a
   line, as in a session's chat; a held Enter launches nothing. `⌘Enter` launches from anywhere on the page. On a
-  touch screen Enter adds a line and the Launch button launches. Esc goes back to the page New session was opened
+  touch screen Enter adds a line and the Launch button launches. An accepted launch hands the page over to the
+  session ([motion.md](motion.md#launch-hand-off)); a refused one leaves it as it was, with the server's reason above
+  the box. Esc goes back to the page New session was opened
   from, keeping the draft. Esc, Cancel, Delete draft and Close give focus back to what opened New session; the Resume
   new session draft row, which hides while the page shows, comes back as a new button that `data-launch-opener` finds.
 - **Options row,** 8px under the box: the pickers as quiet pills ([forms.md](forms.md#selects-and-comboboxes)) that
@@ -543,7 +566,8 @@ How sessions ended, what they cost, where the time went, and whether the server 
 - **Activity:** **My statistics** and **Team statistics**, each three stat tiles over "Sessions ended per day": one
   stacked bar per day (Done, Failed with its stripe, Abandoned), its total on top and each part's count inside it where
   it fits, a dashed scale of three lines and a legend that counts each outcome; the team's chart switches **By
-  outcome** | **By member**, and By member swaps the legend for the members and their counts. Below them, for your
+  outcome** | **By member**, and By member swaps the legend for the members and their counts. Short of room the chart's
+  head stacks on purpose: the legend takes the line under the summary, never beside it by length. Below them, for your
   sessions: **Finished work** as a table (two-line rows when the column is narrow), **Last 26 weeks** beside **Time**,
   **By workspace** and **By agent** (one split bar per row and the Launched, Finished and Failed counts), and the
   **Usage** fold, whose head shows the cost floor ("at least $4.12 / 90K in, 10K out").
@@ -572,7 +596,8 @@ Team memory: the notes agents and people write, and what the next session gets.
   note", "Your answer", "Typed by Bob") with the agent's logo, the author's avatar, age, and a visible pin button. A
   read that stops at 100 says so in one line at the list's end. **Newest first** reads every note instead, 48 to a
   page, with **Newer**, **Jump to date** and **Older** under the list. On a phone the workspace select sits above the
-  controls, since the crumbs drop.
+  controls, since the crumbs drop. The controls keep one line: short of room Filter and Group keep their icon and drop
+  their words (Group's name and tooltip keep the chosen grouping), and a phone gives the search a line of its own.
 - **Side panel:** with no note open, what the next session gets: the brief size, its pins (each opens its note) and
   recent sessions. An open note shows its kind, title and text; Pin (a split button: for every new session, or for me
   only) or Unpin, Replace…, Remove with a 5-second Undo toast; its facts (In briefs with what a pin would cost, author,
@@ -581,7 +606,8 @@ Team memory: the notes agents and people write, and what the next session gets.
 - **Map:** the sessions and people notes came from in a middle column, notes clustered by the place in the repository
   they cite (or by kind) on both sides, five to a cluster before "n more", and a line from each note to its source.
   Pointing at a source lights its notes; search dims what does not match. Under 560px the sources stack above the
-  clusters, without lines. **Next session:** the brief under a budget
+  clusters, without lines. Its count says "9 notes from 5 sources", and "9 notes" when the row is short, the source
+  column naming the sources. **Next session:** the brief under a budget
   bar ("642 of 3,072 bytes") split into its parts with each pin budget, then Readable or Exact text; the side panel
   lists notes not pinned yet with what each pin costs.
 - **Knowledge:** a summary line ("2 rules / 1 directive / 0 proposals"), then folds Proposals, Directives and Rules,

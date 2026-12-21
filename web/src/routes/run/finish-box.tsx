@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { toast } from 'sonner'
 import { byRisk, CloseWarningLines } from '@/components/close-warnings'
-import { ChevronRight } from '@/components/icons'
+import { ChevronRight, Clock, Undo2 } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
 import { RelativeTime } from '@/components/ui/relative-time'
@@ -281,7 +281,7 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
   }
   return (
     <div className={className}>
-      <section aria-label="Finish" className="flex min-w-0 flex-col gap-1 rounded-control border border-seam bg-chrome px-2 py-1 coarse:pt-2.5 coarse:pb-3">
+      <section aria-label="Finish" className={cn(finishBar, 'coarse:pt-2.5 coarse:pb-3')}>
         <div id={panel} hidden={!open} className={cn(panelLines, 'coarse:mb-2')}>
           {changed && <p role="status" className="text-text">This changed since it was shown. Read it again, then close.</p>}
           {shown && !shown.error && shown.warnings.length > 0 && (
@@ -291,19 +291,19 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
           {asleep && <p id={sleeps}>{asleep}</p>}
           {summary && <p className="whitespace-pre-wrap">The agent’s report: {summary}</p>}
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 coarse:gap-y-1.5">
-          <div className="min-w-48 flex-1">
+        <div className={cn(finishRow, 'coarse:gap-y-1.5')}>
+          <div className="min-w-0 flex-1">
             {/* On touch the row hugs its text and keeps a 44px target in ::after; the relative button group stays above that target. */}
             <WorkGroup wrap className="relative coarse:min-h-0 coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2" summary={<span className="line-clamp-2">{title}</span>} expanded={open} controls={panel} opensUp onToggle={() => setOpen(!open)} />
           </div>
-          <div className="relative flex flex-wrap items-center gap-2 pl-5.5">
+          <div data-flow className={cn(finishActions, 'relative')}>
             {stale && <span className="text-ui-sm text-muted">Reconnect to act</span>}
             <Button size="sm" variant={shown && !warned ? 'primary' : 'secondary'} aria-describedby={asleep ? `${does} ${sleeps}` : does} hint={shown ? [description, asleep].filter(Boolean).join(' ') : undefined} disabled={!shown || busy || command.disabled} onClick={(event) => void press(event.currentTarget)}>
               {!shown ? 'Checking…' : busy ? 'Closing…' : confirms ? `${label}…` : label}
             </Button>
             {canResume && <ResumeButton run={run} disabled={busy} />}
-            {notYet && <Button size="sm" variant="secondary" hint="Keep working and return to Chat" disabled={busy || notYet.disabled} onClick={() => void perform(notYet)}>Not yet</Button>}
-            {(later || run.review === 'later') && <Button size="sm" variant="ghost" hint="Keep the result for review without asking the agent to continue" disabled={busy || later?.disabled} onClick={() => (later ? void perform(later) : setReviewing(false))}>Review later</Button>}
+            {notYet && <Button size="sm" variant="secondary" hint="Keep working and return to Chat" fold="pointer-fine:@max-[22rem]/finish:sr-only" disabled={busy || notYet.disabled} onClick={() => void perform(notYet)}><Undo2 aria-hidden />Not yet</Button>}
+            {(later || run.review === 'later') && <Button size="sm" variant="ghost" hint="Keep the result for review without asking the agent to continue" fold="pointer-fine:@min-[34rem]/finish:@max-[38rem]/finish:sr-only pointer-fine:@max-[27rem]/finish:sr-only" disabled={busy || later?.disabled} onClick={() => (later ? void perform(later) : setReviewing(false))}><Clock aria-hidden />Review later</Button>}
             {actions}
           </div>
         </div>
@@ -319,6 +319,17 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
 }
 
 const panelLines = 'flex max-h-[min(40dvh,20rem)] flex-col gap-1.5 overflow-y-auto pt-1 pl-5.5 text-ui-sm text-muted'
+
+/**
+ * The bar is a container: under 34rem its line and its actions stack, every bar alike, rather than wrap by length.
+ * Beside the line, Open pull request and Review later drop their words first; stacked, the actions have the bar's
+ * width and drop them again only when it is narrower still. A touch screen shows no tooltip to name an icon, so there
+ * the bar always stacks and its actions keep their words, flowing onto a second line where they must.
+ */
+const finishBar = '@container/finish flex min-w-0 flex-col gap-1 rounded-control border border-seam bg-chrome px-2 py-1'
+const finishRow = 'flex min-w-0 items-center gap-x-3 gap-y-1 @max-[34rem]/finish:flex-col @max-[34rem]/finish:items-stretch coarse:flex-col coarse:items-stretch'
+/** Under the line they sit past its 22px chevron; beside it, or on a phone that needs the room, they take no inset. */
+const finishActions = 'flex shrink-0 items-center gap-2 pl-5.5 pointer-fine:@min-[34rem]/finish:pl-0 @max-[22rem]/finish:pl-0 coarse:flex-wrap'
 
 /** What the check says of the session's own work, as the row states it. */
 function fact(check: RunCloseCheck | undefined, settled: boolean, run: RunRecord, into: string | undefined, pr?: { number: number; text: string }) {
@@ -399,16 +410,16 @@ function Ended({ run, canResume, archive, restore, pull, stale, queue, className
   const listed = blocked ?? (work && work.warnings.length > 0 ? work : undefined)
   return (
     <div className={className}>
-      <section aria-label="Finish" className="flex min-w-0 flex-col gap-1 rounded-control border border-seam bg-chrome px-2 py-1">
+      <section aria-label="Finish" className={finishBar}>
         {listed && (
           <div id={panel} hidden={!expanded} className={panelLines}>
             {blocked && <p>The server refuses to archive it while:</p>}
             <CloseWarningLines check={listed} run={run} onLeave={() => {}} subsessionsLead="Open subsessions:" />
           </div>
         )}
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <div className={finishRow}>
           {listed ? (
-            <div className="min-w-48 flex-1">
+            <div className="min-w-0 flex-1">
               <WorkGroup
                 wrap
                 summary={<span className="line-clamp-2">{line} / {blocked && 'archive blocked: '}{phrases(listed.warnings.filter((w) => !w.subsession), run)}</span>}
@@ -419,10 +430,10 @@ function Ended({ run, canResume, archive, restore, pull, stale, queue, className
               />
             </div>
           ) : (
-            <p className="min-w-48 flex-1 text-ui-sm text-muted">{line}</p>
+            <p className="min-w-0 flex-1 text-ui-sm text-muted">{line}</p>
           )}
-          {stale && <span className="text-ui-sm text-muted">Reconnect to act</span>}
-          <div className="flex items-center gap-2 empty:hidden">
+          <div data-flow className={cn(finishActions, 'empty:hidden')}>
+            {stale && <span className="text-ui-sm text-muted">Reconnect to act</span>}
             {canResume && <ResumeButton run={run} />}
             {pull && ownWork && <Button size="sm" variant="secondary" disabled={pull.disabled} hint="Fetches the session branch into the linked repository, to continue from it." onClick={() => void perform(pull)}>Pull branch</Button>}
             {restore && <Button size="sm" variant="secondary" disabled={restore.disabled} onClick={() => void perform(restore)}>Restore</Button>}
