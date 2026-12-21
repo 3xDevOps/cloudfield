@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/wire/signed"
@@ -54,18 +55,23 @@ type RefresherConfig struct {
 	// installed.
 	Failed func(error)
 	Now    func() time.Time
-	// Every is how often Run asks whether a read is due.
-	Every time.Duration
+	// Every is how often Run asks whether a read is due, and Timeout how
+	// long one read may take from its dial to its answer.
+	Every   time.Duration
+	Timeout time.Duration
 }
 
 // Refresher keeps the Reader's view current. Nothing starts one yet.
 type Refresher struct {
 	cfg    RefresherConfig
 	change chan struct{}
+	// mu is held for a whole read, so the review of one answer is done
+	// before the Reader takes the next.
+	mu sync.Mutex
 }
 
 func NewRefresher(cfg RefresherConfig) (*Refresher, error) {
-	if cfg.Reader == nil || cfg.Dial == nil || cfg.Open == nil || cfg.Review == nil || cfg.Failed == nil || cfg.Now == nil || cfg.Every <= 0 {
+	if cfg.Reader == nil || cfg.Dial == nil || cfg.Open == nil || cfg.Review == nil || cfg.Failed == nil || cfg.Now == nil || cfg.Every <= 0 || cfg.Timeout <= 0 {
 		return nil, errors.New("workeradmission: incomplete refresher config")
 	}
 	return &Refresher{cfg: cfg, change: make(chan struct{}, 1)}, nil
@@ -81,7 +87,8 @@ func (f *Refresher) Changed() {
 }
 
 // Run reads when Changed was called and whenever the Reader says a read is
-// due, until ctx ends.
+// due, until ctx ends. A read that installed no current view leaves one
+// due, so it is made again at the next Every.
 func (f *Refresher) Run(ctx context.Context) {
 	tick := time.NewTicker(f.cfg.Every)
 	defer tick.Stop()
@@ -106,6 +113,10 @@ func (f *Refresher) Run(ctx context.Context) {
 // Reader. It returns nil only when a current view is installed. A
 // connection that is lost before its answer changes nothing.
 func (f *Refresher) Refresh(ctx context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, f.cfg.Timeout)
+	defer cancel()
 	ex, err := f.cfg.Dial(ctx)
 	if err != nil {
 		return fmt.Errorf("reach the current-state reader: %w", err)
