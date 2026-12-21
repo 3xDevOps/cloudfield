@@ -28,17 +28,19 @@ To set, change or lift a team's cap:
    freezes the VMs that grew since the last reading, and returns an error
    that is `ErrPending` until a reading of its own is under the new cap's
    line. It never thaws: the slice still has its old cap.
-2. On nil, set the cap. `teamslice.Manager.Apply` still refuses with
-   `ErrOverCap` when the slice holds more than it at that moment. When the
-   apply fails, the old cap stays in force. The guard sees the working
-   set, which excludes inactive file cache. The kernel charges that cache
-   in `memory.current`, the value checked by `Apply`. On `ErrOverCap`,
-   restore the old settings and call `AfterCap` with the old cap to abandon
-   the change. Check the slice's `memory.current` file and the
-   `inactive_file` entry in `memory.stat`.
-   Retry from step 1 only once the total charge falls below the proposed
-   cap, or choose a cap with room for the cache.
-3. Call `AfterCap` with the cap now on the slice, 0 for none. It thaws what
+2. On nil, call `teamslice.Manager.Apply`. On error, check the slice's
+   `cgroup.freeze` and the `frozen` entry in `cgroup.events`. Resolve a
+   failed thaw with the slice owner before resuming starts or wakes.
+   - `ErrOverCap` means the write was refused. Restore the old settings
+     and use the old cap in step 3. The guard excludes inactive file cache
+     from its working set. The kernel charges that cache in `memory.current`,
+     which `Apply` checks. Compare it with `inactive_file` in `memory.stat`.
+     Retry from step 1 once the charge falls below the proposed cap, or
+     choose a cap with room for the cache.
+   - For any other error, read `memory.max`. A thaw can fail after the new
+     cap was written. Use the actual cap and its settings in step 3. If
+     the cap is unknown, keep starts and wakes on hold until verified.
+3. Call `AfterCap` with the cap now on the slice, 0 for `max`. It thaws what
    the guard froze when the cap is off or a reading is under its line. It
    stops and freezes nothing.
 
