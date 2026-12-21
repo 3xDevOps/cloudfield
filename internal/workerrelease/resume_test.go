@@ -97,9 +97,6 @@ func TestResumeSendsNothingItDidNotKeepWhole(t *testing.T) {
 	l.answer = lost
 	_, _ = d.Deliver(context.Background(), op, inv, l.send)
 	l.answer = nil
-	cut(t, d.path(op.ID, ".operation"))
-	_, c, err = open(t, dir).Resume(context.Background(), op.ID, l.send)
-	wantUnconfirmed(t, "a cut operation", c, err)
 
 	// An operation kept under another id's name is not that id's.
 	other := op
@@ -113,6 +110,10 @@ func TestResumeSendsNothingItDidNotKeepWhole(t *testing.T) {
 	}
 	_, c, err = open(t, dir).Resume(context.Background(), other.ID, l.send)
 	wantUnconfirmed(t, "an operation under another id's name", c, err)
+
+	cut(t, d.path(op.ID, ".operation"))
+	_, c, err = open(t, dir).Resume(context.Background(), op.ID, l.send)
+	wantUnconfirmed(t, "a cut operation", c, err)
 	if l.sends() != 1 {
 		t.Fatalf("%d sends", l.sends())
 	}
