@@ -6,7 +6,7 @@
 // phone, where no tooltip opens, shows why Launch is off in full.
 
 import type { Locator, Page } from '@playwright/test'
-import { memberID, seedWorkspace } from './harness/setup'
+import { memberID, seedWorkspace, signInAdmin } from './harness/setup'
 import { expect, test } from './mobile'
 
 const runID = 'run-composer-late'
@@ -101,6 +101,8 @@ test('a held message or interrupt shortens its words and keeps the tools and the
 test('New session on a narrow phone shows why Launch is off in full', async ({ page, aether }) => {
   await page.setViewportSize({ width: 320, height: 640 })
   const alice = await aether.member('alice')
+  // Signed in with no workspace: the shell, not onboarding, and Launch off until one is added.
+  await signInAdmin(alice, aether.server)
   await offerDictation(page)
   await page.goto(alice.url)
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'New session' }).tap()
