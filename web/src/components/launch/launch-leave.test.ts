@@ -7,8 +7,8 @@ describe('the hand-off states', () => {
   it('holds the page from an accepted launch until its session is claimed, then ends', () => {
     const handing = next(null, { type: 'accepted', runID: 'run-1' })
     expect(handing).toEqual({ runID: 'run-1', phase: 'handing' })
-    const leaving = next(handing, { type: 'claimed', way: 'chat', clip: 'inset(0px)' })
-    expect(leaving).toEqual({ runID: 'run-1', phase: 'leaving', way: 'chat', clip: 'inset(0px)', rows: undefined })
+    const leaving = next(handing, { type: 'claimed', way: 'chat' })
+    expect(leaving).toEqual({ runID: 'run-1', phase: 'leaving', way: 'chat', rows: undefined })
     expect(next(leaving, { type: 'ended' })).toBeNull()
   })
 

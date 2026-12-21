@@ -19,12 +19,12 @@ type Rows = (own: DOMRect) => FieldRows
 export type Leave =
   /** The launch was accepted; the page holds still over its session until the session is on screen. */
   | { runID: string; phase: 'handing' }
-  /** The page leaves: under the session for `chat`, over it otherwise, and only inside `clip` when it has one. */
-  | { runID: string; phase: 'leaving'; way: Way; clip?: string; rows?: Rows }
+  /** The page leaves: under the session for `chat`, over it otherwise, shown only over the session's card. */
+  | { runID: string; phase: 'leaving'; way: Way; rows?: Rows }
 
 export type LeaveEvent =
   | { type: 'accepted'; runID: string }
-  | { type: 'claimed'; way: Way; clip?: string; rows?: Rows }
+  | { type: 'claimed'; way: Way; rows?: Rows }
   /** Played out, or cut short. */
   | { type: 'ended' }
 
@@ -34,7 +34,7 @@ export function next(state: Leave | null, event: LeaveEvent): Leave | null {
     case 'accepted':
       return { runID: event.runID, phase: 'handing' }
     case 'claimed':
-      return state?.phase === 'handing' ? { runID: state.runID, phase: 'leaving', way: event.way, clip: event.clip, rows: event.rows } : state
+      return state?.phase === 'handing' ? { runID: state.runID, phase: 'leaving', way: event.way, rows: event.rows } : state
     case 'ended':
       return null
   }
@@ -88,6 +88,11 @@ export function useLaunchLeave() {
   return useSyncExternalStore(subscribe, () => snapshot)
 }
 
+/** Whether New session is handing over to a session it launched. */
+export function useLaunchHeld() {
+  return useSyncExternalStore(subscribe, () => state !== null)
+}
+
 /** `landing` while New session hands over to this session, `landed` after; null for a session not launched from the page. */
 export function useLanding(runID: string): 'landing' | 'landed' | null {
   return useSyncExternalStore(subscribe, () => (state?.runID === runID ? 'landing' : launched.has(runID) ? 'landed' : null))
@@ -124,6 +129,9 @@ export function beginLeave(page: HTMLElement, runID: string, mode: LaunchMode) {
   if (document.activeElement instanceof HTMLElement && page.contains(document.activeElement)) document.activeElement.blur()
   const current: Job = { runID, mode, page, box: box.getBoundingClientRect(), text: page.querySelector('[data-slot=launch-box] textarea'), frame: 0, timer: 0, animations: [], undo: [] }
   job = current
+  // Written here, not rendered, so the hand-off never renders the whole form again; a fresh page follows it.
+  page.setAttribute('inert', '')
+  page.dataset.leaving = 'handing'
   send({ type: 'accepted', runID })
   window.addEventListener('keydown', escape, true)
   let since = 0
@@ -167,6 +175,7 @@ function claim(current: Job, late: boolean): boolean {
   const way = chooseWay(current.mode, prefersReducedMotion(), { card: card !== undefined, composer: composer !== null, loaded, rows: Boolean(rows?.firstElementChild) }, late)
   if (!way) return false
   if (way === 'plain' || !card) {
+    current.page.dataset.leaving = 'plain'
     flushSync(() => send({ type: 'claimed', way }))
     endIn(current, '--duration-200')
     return true
@@ -176,18 +185,23 @@ function claim(current: Job, late: boolean): boolean {
   const shown = card.getBoundingClientRect()
   const layer = current.page.getBoundingClientRect()
   const clip = `inset(${shown.top - layer.top}px ${layer.right - shown.right}px ${layer.bottom - shown.bottom}px ${shown.left - layer.left}px round ${getComputedStyle(card).borderTopLeftRadius})`
-  if (way === 'chat') chat(current, card, composer!, clip)
-  else terminal(current, rows!, clip)
+  if (way === 'chat') chat(current, card, composer!)
+  else terminal(current, rows!)
+  const { page } = current
+  page.dataset.leaving = way
+  page.style.clipPath = clip
+  // Leaving for a chat, the page goes under the session, whose card it shows through.
+  if (way === 'chat') page.style.zIndex = 'auto'
   return true
 }
 
 /** The session's box travels from the page's box to its dock with its tools fading in; the words rise into the first message. */
-function chat(current: Job, card: HTMLElement, composer: HTMLElement, clip: string) {
+function chat(current: Job, card: HTMLElement, composer: HTMLElement) {
   const to = composer.getBoundingClientRect()
   const head = card.querySelector('[data-slot=pane-header]')?.getBoundingClientRect().bottom ?? card.getBoundingClientRect().top
   const message = textIn(card.querySelector('[data-slot=first-message]'), current.text?.value ?? '')
   const conversation = card.querySelectorAll('[role=log], [aria-label="Session overview"]')
-  flushSync(() => send({ type: 'claimed', way: 'chat', clip }))
+  flushSync(() => send({ type: 'claimed', way: 'chat' }))
   // The card's fill is the page's own, which shows through it while the page leaves under the session.
   const fill = card.style.backgroundColor
   card.style.backgroundColor = 'transparent'
@@ -214,7 +228,7 @@ function chat(current: Job, card: HTMLElement, composer: HTMLElement, clip: stri
 }
 
 /** The page's box folds away, and its words are carried to the terminal's prompt line, turning monospace under a short dip. */
-function terminal(current: Job, rows: HTMLElement, clip: string) {
+function terminal(current: Job, rows: HTMLElement) {
   const lines = [...rows.children] as HTMLElement[]
   const first = lines[0]!.getBoundingClientRect()
   const block = rows.getBoundingClientRect()
@@ -236,7 +250,7 @@ function terminal(current: Job, rows: HTMLElement, clip: string) {
     if (words) text[at] = [start - own.left, end - own.left, 0.79]
     return { top: first.top + first.height / 2 - own.top, pitch: first.height, count, left: block.left - own.left, right: block.right - own.left, text }
   }
-  flushSync(() => send({ type: 'claimed', way: 'terminal', clip, rows: comb }))
+  flushSync(() => send({ type: 'claimed', way: 'terminal', rows: comb }))
   const line = lines[at]?.getBoundingClientRect() ?? first
   const carried = rise(current, () => ({ left: start, top: line.top }), { fontFamily: mono.fontFamily, fontSize: mono.fontSize, lineHeight: `${first.height}px`, color: mono.color })
   // The line is the agent's to print; the words go as they reach it.

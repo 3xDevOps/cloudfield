@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useDictating } from '@/components/dictation/state'
 import { launchDraftGatewayPending, type BranchStart, type LaunchDraft } from '@/components/launch/draft'
@@ -18,7 +18,7 @@ import { ExtraRepos } from '@/components/launch/extra-repos'
 import { handLaunchImages, useLaunchImages } from '@/components/launch/launch-images'
 import { ClosedDrafts, LinkedIssue, OfferedFollowUp, OfferedIssue } from '@/components/launch/linked-issue'
 import { LaunchBox } from '@/components/launch/launch-box'
-import { beginLeave, endLeave, fieldLeave, type Leave, useLaunchLeave } from '@/components/launch/launch-leave'
+import { beginLeave, endLeave, fieldLeave, useLaunchHeld, useLaunchLeave } from '@/components/launch/launch-leave'
 import { LaunchTools, needsTask, useAgentChoice } from '@/components/launch/run-fields'
 import { emptyLimits, limitsText, loweredText, parseLimits, useServerRunLimits } from '@/components/launch/run-limits'
 import { useWarmBase } from '@/components/launch/warm-base'
@@ -56,8 +56,8 @@ import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 const signedOutLogin = /\blogin is signed out: login ([^:\s]+): /
 
 /** The New session page. Left with its draft kept, the form stays mounted and shut, so its state is there when it opens again.
- * Esc, Cancel, Delete draft and Close call `onLeave` as they leave. While `handOff` is set it hands over to the session it launched. */
-export function LaunchPage({ open = true, onLeave, handOff = null }: { open?: boolean; onLeave?: () => void; handOff?: Leave | null }) {
+ * Esc, Cancel, Delete draft and Close call `onLeave` as they leave. After a launch it stays on screen while it hands over to the session. */
+export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?: () => void }) {
   const page = useRef<HTMLElement>(null)
   const phone = useIsMobile()
   const [identityKey] = useState(() => useStore.getState().identityKey)
@@ -202,6 +202,7 @@ export function LaunchPage({ open = true, onLeave, handOff = null }: { open?: bo
   const cli = useCommandName()
   const [launching, setLaunching] = useState(false)
   const late = usePastDeadline(launching)
+  const handingOver = useLaunchHeld()
 
   const errorCallout = useRef<HTMLDivElement>(null)
   const shown = useRef(true)
@@ -779,21 +780,9 @@ export function LaunchPage({ open = true, onLeave, handOff = null }: { open?: bo
     </>
   )
 
-  if (!open && !handOff) return null
-  const leaving = handOff?.phase === 'leaving' ? handOff : null
+  if (!open && !handingOver) return null
   return (
-    <section
-      ref={page}
-      aria-label="New session"
-      aria-describedby={`${summaryID}-page`}
-      tabIndex={-1}
-      inert={handOff !== null}
-      data-leaving={handOff ? leaving?.way ?? 'handing' : undefined}
-      // Leaving for a chat, the page goes under the session, whose card it shows through.
-      style={leaving ? { clipPath: leaving.clip, zIndex: leaving.way === 'chat' ? 'auto' : undefined } : undefined}
-      className="relative z-10 flex h-full min-h-0 flex-col outline-none"
-      onKeyDown={pageKeyDown}
-    >
+    <section ref={page} aria-label="New session" aria-describedby={`${summaryID}-page`} tabIndex={-1} className="relative z-10 flex h-full min-h-0 flex-col outline-none" onKeyDown={pageKeyDown}>
       <div aria-hidden data-slot="launch-backdrop" className="absolute inset-0 -z-10 bg-canvas" />
       <p id={`${summaryID}-page`} className="sr-only">Starts an agent in its own sandbox.</p>
       <ViewHeader
@@ -802,7 +791,7 @@ export function LaunchPage({ open = true, onLeave, handOff = null }: { open?: bo
         actions={actions}
       />
       <div className="@container/chat relative isolate min-h-0 flex-1 overflow-y-auto pb-[var(--keyboard-inset,0px)] [scrollbar-gutter:stable_both-edges]">
-        <StreamField around={() => page.current?.querySelector<HTMLElement>('[data-slot=launch-box] [data-slot=composer]') ?? null} strength="full" enter leave={fieldLeave(handOff)} />
+        <PageField page={page} />
         <form
           id="launch-form"
           className={cn(sessionColumn, 'flex flex-col pt-[max(3rem,calc(50dvh-12rem))] pb-12 max-md:pt-6')}
@@ -853,6 +842,12 @@ export function LaunchPage({ open = true, onLeave, handOff = null }: { open?: bo
   )
 }
 
+/** The page's field, its own component so the hand-off renders only it. */
+function PageField({ page }: { page: React.RefObject<HTMLElement | null> }) {
+  const { leave } = useLaunchLeave()
+  return <StreamField around={() => page.current?.querySelector<HTMLElement>('[data-slot=launch-box] [data-slot=composer]') ?? null} strength="full" enter leave={fieldLeave(leave)} />
+}
+
 /** What Launch starts with, read out as its description. */
 function LaunchSummary({ id, choice, permission, prompts }: {
   id: string
@@ -885,6 +880,9 @@ function lastSession(s: RootState): Run | undefined {
   return last
 }
 
+// A hand-off renders the page only as it starts.
+const HeldPage = memo(LaunchPage)
+
 /** Mounts New session while its page is open or a draft is kept, so a draft left on another page keeps all it holds. */
 export function LaunchHost() {
   const open = useStore((s) => s.route.name === 'launch')
@@ -906,6 +904,7 @@ export function LaunchHost() {
     if (leave && (open || shownRun !== leave.runID)) endLeave()
   }, [leave, open, shownRun])
   useEffect(() => endLeave, [])
+  const left = useCallback(() => { refocus.current = true }, [])
   useEffect(() => {
     if (open || !refocus.current) return
     refocus.current = false
@@ -916,5 +915,5 @@ export function LaunchHost() {
   }, [open, opener])
   // A different member's launch starts over from their own accounts and saved choices; a restored draft, or a launch that
   // has handed over, remounts the form.
-  return open || kept || leave ? <LaunchPage key={`${identity ?? ''}:${restores}:${generation}`} open={open} handOff={open ? null : leave} onLeave={() => { refocus.current = true }} /> : null
+  return open || kept || leave ? <HeldPage key={`${identity ?? ''}:${restores}:${generation}`} open={open} onLeave={left} /> : null
 }
