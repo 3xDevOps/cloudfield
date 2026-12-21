@@ -226,11 +226,13 @@ export async function fieldEdgeProblems(page: Page): Promise<string[]> {
 /**
  * Boxes whose inner space is uneven. A box is an element that paints its own
  * edge: a border, a ring or shadow, or a fill that differs from what lies
- * behind it. Top and bottom are measured from its inner edge to what it
- * paints in its flow (not a hit area or a turning mark's drawing placed over
- * it): text by its glyph box (the font's ascent to descent, so a line's
- * leading counts as space, as the eye reads it); an icon, a control or a
- * picture by its box, a quiet button's included. Left and right are measured
+ * behind it; a lit edge alone, a 1px highlight along the top, draws none.
+ * Top and bottom are measured from its inner edge to what it paints in its
+ * flow (not a hit area or a turning mark's drawing placed over it): text by
+ * its glyph box (the font's ascent to descent, so a line's leading counts as
+ * space, as the eye reads it); an icon, a picture or a control that paints
+ * its own box by its box; a button that paints nothing at rest, such as a
+ * ghost or quiet one, by what it draws. Left and right are measured
  * to what its own children lay out in, and only where they reach the trailing
  * edge or sit in the middle: a ragged line's end, or a row's, is not an edge.
  * Each side may differ from its opposite by 1px. A box its row or grid
@@ -254,13 +256,13 @@ export async function boxSpacingProblems(page: Page): Promise<string[]> {
       const style = getComputedStyle(el)
       if (visible(style.backgroundColor) && style.backgroundColor !== behind(el)) return true
       if (['top', 'right', 'bottom', 'left'].every((side) => parseFloat(style.getPropertyValue(`border-${side}-width`)) > 0 && visible(style.getPropertyValue(`border-${side}-color`)))) return true
-      // A ring, a lit edge or a drop shadow draws the box's edge too.
-      return style.boxShadow !== 'none' && style.boxShadow.split(/,(?![^(]*\))/).some((shadow) => visible(shadow.match(/[a-z-]+\([^)]*\)/)?.[0] ?? ''))
+      // A ring or a drop shadow draws the box's edge too; a lit edge alone is too faint to.
+      return style.boxShadow !== 'none' && style.boxShadow.split(/,(?![^(]*\))/).some((shadow) => visible(shadow.match(/[a-z-]+\([^)]*\)/)?.[0] ?? '') && !/\) 0px 1px 0px 0px inset$/.test(shadow.trim()))
     }
     const fields = 'input, textarea, select, [contenteditable=true], [role=textbox], [role=combobox], [role=searchbox]'
     const replaced = `svg, img, canvas, video, iframe, ${fields}, [role=progressbar], [role=meter], [role=separator], [role=switch], hr`
-    // A control's box is its own room, drawn or not: a quiet button keeps its padding around its label.
-    const controls = 'button, a[data-slot=button], [role=button], [role=tab], [role=radio], [role=checkbox], [role=menuitem], [role=option]'
+    // A tab, a choice or a menu item keeps its box as its room, drawn or not; a button that draws no box is read by what it draws.
+    const items = '[role=tab], [role=radio], [role=checkbox], [role=menuitem], [role=option]'
     const pills = 'button, a[data-slot=button], [role=button], [role=tab], [data-slot=state-badge], [data-slot=badge], [data-slot=radio-pills], kbd'
     const hidden = (el: Element) => {
       const box = el.getBoundingClientRect()
@@ -286,7 +288,7 @@ export async function boxSpacingProblems(page: Page): Promise<string[]> {
           if (node.nodeType === Node.TEXT_NODE) {
             if (node.textContent?.trim()) textRects(node).forEach(add)
           } else if (node instanceof Element && !hidden(node) && !['absolute', 'fixed'].includes(getComputedStyle(node).position)) {
-            if (node.matches(replaced) || node.matches(controls) || paints(node)) add(node.getBoundingClientRect())
+            if (node.matches(replaced) || node.matches(items) || paints(node)) add(node.getBoundingClientRect())
             else walk(node)
           }
         }

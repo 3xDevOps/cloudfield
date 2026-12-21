@@ -77,7 +77,6 @@ function MemoryBody({ client }: { client: Api }) {
   useEffect(() => {
     let live = true
     const before = writes.current
-    // The last answer stays on screen while this one is read.
     setLoad((current) => (current.kind === 'ready' ? current : { kind: 'loading' }))
     client.preferenceList({ include_disabled: true }).then(
       (result) => {

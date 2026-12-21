@@ -135,7 +135,9 @@ export function useAgentTerminal(run: RunRecord, surfaceShown: boolean) {
   // then the grant, so only the grant or the end of the grace ends it.
   const [lastControl, setLastControl] = useKept<ControlMetadata | undefined>(`control:${runID}`, undefined)
   const [settled, setSettled] = useState<string>()
-  const reopening = acp && settled !== runID && lastControl?.has_control === true && !acpControl?.has_control && acpStream !== 'reconnecting' && acpStream !== 'offline'
+  // The run.controller event names a new holder at once; presence is polled every 10 seconds.
+  const leaseHolder = run.controller_member_id !== undefined ? run.controller_member_id || undefined : roomStatus?.controller?.member_id
+  const reopening = acp && settled !== runID && lastControl?.has_control === true && !acpControl?.has_control && acpStream !== 'reconnecting' && acpStream !== 'offline' && (!leaseHolder || leaseHolder === self.id)
   const waited = useDelayed(reopening, reopenGraceMs)
   const kept = reopening && !waited ? lastControl : undefined
   useEffect(() => {
@@ -150,8 +152,6 @@ export function useAgentTerminal(run: RunRecord, surfaceShown: boolean) {
   const controlMetadata = acp ? kept ?? acpControl : session.controlMetadata
   const roomControl = live && steerable && !state.steerDenied ? controlMetadata : undefined
   const localControl = live && (acp || state.write) && controlMetadata?.has_control === true && steerable && !state.steerDenied
-  // The run.controller event names a new holder at once; presence is polled every 10 seconds.
-  const leaseHolder = run.controller_member_id !== undefined ? run.controller_member_id || undefined : roomStatus?.controller?.member_id
   const reserved = roomStatus?.controller?.member_id === leaseHolder && roomStatus?.controller?.connected === false
   const requestAcpTakeover = useCallback((action: TakeoverAction, id: string, generation?: number) => {
     if (action === 'start') useStore.getState().acpTakeover(runID, useStore.getState().acpSessions[runID]?.takeover)
@@ -195,6 +195,8 @@ export function useAgentTerminal(run: RunRecord, surfaceShown: boolean) {
       : leaseHolder === self.id && takeover.interaction.canStart && !reserved
         ? takeover.interaction.begin : undefined,
     localControl,
+    /** The stream reopens and its last control stands in, so the session keeps its look. */
+    reopening: kept !== undefined,
     liveWritable: localControl && !replaying && !readingHistory,
     controlUnavailable: !live || state.steerDenied || !steerable,
     controlError: acp ? acpControlError : state.message,

@@ -99,7 +99,7 @@ function AgentSettings({ client }: { client: Api }) {
       {error && <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={reload}>Retry</Button>}>{error}</Callout>}
       {!refreshing && agents?.length === 0 && <p className="text-ui text-muted">This server lists no agents.</p>}
       {/* The list read last time shows at once; its actions wait for the fresh read, since a stale one may offer the wrong sign-in. */}
-      {agents && agents.length > 0 && <AgentList agents={agents} compactAction={refreshing ? () => null : action} returnFocusTo={refresh.focus} />}
+      {agents && agents.length > 0 && <AgentList agents={agents} compactAction={refreshing ? () => null : action} returnFocusTo={refreshing ? undefined : refresh.focus} />}
     </>
   )
 }

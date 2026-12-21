@@ -220,9 +220,10 @@ problem is.
 - Box: `rounded-card` with the lit edge, the tone at `--tone-wash` (6%) over `--canvas`, and a 1px ring of the tone at
   `--tone-ring` (20%). The sentence stays `--text` in every tone. Severity shows through the tile, the wash and the ring
   together, plus the icon's shape; never a line down the left edge, and never a coloured title alone.
-- Row: at least 46px, padding 9px 9px 9px 10px, 11px gap. Text that wraps ends 9px from the foot, as the tile starts
-  9px from the top. A 28px [icon tile](#icon-tiles-and-wells) in
-  `bg-<tone>-soft`, its 14px icon in the tone, at the top, so it stays beside the first line when the text wraps; the
+- Row: at least 46px, padding 9px 9px 9px 10px, 11px gap. Text that wraps ends 9px from the foot, as a filled tile
+  starts 9px from the top; a neutral tile has no fill of its own, so there the text keeps its leading at the foot too. A
+  28px [icon tile](#icon-tiles-and-wells) in `bg-<tone>-soft`, its 14px icon in the tone, level with the first line
+  wherever the buttons beside it centre the text, so it stays beside the first line when the text wraps; the
   sentence in `text-ui` 500, then the detail in `text-ui-sm` `text-muted` on the same line, wrapping under it when
   narrow: one flow, never two columns; a detail that is its own paragraph, a list or a command starts under the
   sentence. At the trailing end one Small `secondary` button, and Dismiss where it can go away. The buttons drop under
@@ -258,9 +259,10 @@ problem is.
   blip (600ms) and is not read out: the connection announcer says it. A reconnect leaves the toolbar's quiet line to
   real failures.
 - A callout row is a callout folded to one line above the composer ("Possibly stalled / No progress for 6 minutes"): a
-  chevron, the title in its state's colour, the detail, up to two small actions. Its detail opens above the line.
-  Padding 6px 8px. Narrow, the actions drop under the line and keep as much room below them as the line leaves above
-  its letters.
+  chevron, the title in its state's colour, the detail, up to two small actions and a `quiet` text button for a costly
+  second choice (Resend last prompt). Its detail opens above the line. Padding 6px 8px; on touch the row is 44px tall.
+  Narrow, the actions drop under the line and keep as much room below them as the line leaves above its letters; on
+  touch a wrapped line of text buttons sits 14px under the buttons, so their 44px targets do not overlap.
 
 ## Empty states
 

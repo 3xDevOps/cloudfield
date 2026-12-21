@@ -34,6 +34,16 @@ describe('useKept', () => {
     expect(answer()).toBe('loading')
   })
 
+  it('keeps an answer read before the first sign-in of a load lands, and drops it on sign-out', () => {
+    act(() => useStore.setState({ identityKey: null }))
+    render(<Page id="e" />)
+    act(() => write('read at load'))
+    act(() => useStore.setState({ identityKey: 'alice@one' }))
+    expect(answer()).toBe('read at load')
+    act(() => useStore.setState({ identityKey: null }))
+    expect(answer()).toBe('loading')
+  })
+
   it('drops an answer that lands after its page closed', () => {
     const first = render(<Page id="d" />)
     const late = write
