@@ -205,10 +205,16 @@ function chat(current: Job, card: HTMLElement, composer: HTMLElement) {
   const message = textIn(card.querySelector('[data-slot=first-message]'), current.text?.value ?? '')
   const conversation = card.querySelectorAll('[role=log], [aria-label="Session overview"]')
   flushSync(() => send({ type: 'claimed', way: 'chat' }))
-  // The card's fill is the page's own, which shows through it while the page leaves under the session.
-  const fill = card.style.backgroundColor
-  card.style.backgroundColor = 'transparent'
-  current.undo.push(() => { card.style.backgroundColor = fill })
+  // The card's fill is the page's own, which shows through it while the page leaves under the session; the box starts
+  // where the page's box was, which can be past the card's edge, over a panel beside it.
+  const slot = card.parentElement
+  const was = { fill: card.style.backgroundColor, overflow: card.style.overflow, z: slot?.style.zIndex ?? '' }
+  Object.assign(card.style, { backgroundColor: 'transparent', overflow: 'visible' })
+  if (slot) slot.style.zIndex = '1'
+  current.undo.push(() => {
+    Object.assign(card.style, { backgroundColor: was.fill, overflow: was.overflow })
+    if (slot) slot.style.zIndex = was.z
+  })
   const { box } = current
   keep(current, glideFrom(composer, { left: box.left + (box.width - to.width) / 2, top: box.top + (box.height - to.height) / 2 }, { duration: '--duration-launch-travel', easing: '--ease-standard' }))
   // The box's tools, and the conversation over the page's heading and options, arrive once those have gone.

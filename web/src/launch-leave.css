@@ -1,67 +1,66 @@
-@layer components {
-  /* New session leaving for the session it launched (components/launch/launch-leave.ts). The heading drops away
-     first, then the options, while the session's own box takes the place of the page's. */
-  .launch-words {
-    position: fixed;
-    z-index: 50;
-    margin: 0;
-    overflow: hidden;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    pointer-events: none;
+/* New session leaving for the session it launched (components/launch/launch-leave.ts). The heading drops away first,
+   then the options, while the session's own box takes the place of the page's. Outside the layers, so the page's own
+   utilities never outrank its leave. */
+.launch-words {
+  position: fixed;
+  z-index: 50;
+  margin: 0;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+:is([data-leaving='chat'], [data-leaving='terminal']) {
+  [data-slot='launch-heading'] {
+    animation: launch-drop var(--duration-100) var(--ease-exit) forwards;
   }
 
-  :is([data-leaving='chat'], [data-leaving='terminal']) {
-    [data-slot='launch-heading'] {
-      animation: launch-drop var(--duration-100) var(--ease-exit) forwards;
-    }
+  :is([data-slot='launch-options'], [data-slot='launch-notes'], [data-slot='launch-more']) {
+    --launch-drop: 8px;
+    animation: launch-drop var(--duration-220) var(--ease-exit) forwards;
+  }
+}
 
-    :is([data-slot='launch-options'], [data-slot='launch-notes'], [data-slot='launch-more']) {
-      --launch-drop: 8px;
-      animation: launch-drop var(--duration-220) var(--ease-exit) forwards;
-    }
+[data-leaving='chat'] [data-slot='launch-box'] {
+  visibility: hidden;
+}
+
+[data-leaving='terminal'] {
+  [data-slot='launch-box'] {
+    transform-origin: 50% 50%;
+    animation: launch-fold var(--duration-300) var(--ease-exit) forwards;
   }
 
-  [data-leaving='chat'] [data-slot='launch-box'] {
-    visibility: hidden;
+  [data-slot='launch-box'] textarea {
+    color: transparent;
   }
 
-  [data-leaving='terminal'] {
-    [data-slot='launch-box'] {
-      transform-origin: 50% 50%;
-      animation: launch-fold var(--duration-300) var(--ease-exit) forwards;
-    }
-
-    [data-slot='launch-box'] textarea {
-      color: transparent;
-    }
-
-    [data-slot='launch-backdrop'] {
-      animation: launch-fade var(--duration-200) var(--ease-standard) var(--duration-200) forwards;
-    }
+  [data-slot='launch-backdrop'] {
+    animation: launch-fade var(--duration-200) var(--ease-standard) var(--duration-200) forwards;
   }
+}
 
-  [data-leaving='plain'] {
-    animation: launch-fade var(--duration-200) var(--ease-standard) forwards;
+[data-leaving='plain'] {
+  animation: launch-fade var(--duration-200) var(--ease-standard) forwards;
+}
+
+@keyframes launch-drop {
+  to {
+    opacity: 0;
+    translate: 0 var(--launch-drop, 12px);
   }
+}
 
-  @keyframes launch-drop {
-    to {
-      opacity: 0;
-      translate: 0 var(--launch-drop, 12px);
-    }
+@keyframes launch-fold {
+  to {
+    opacity: 0;
+    scale: 1 0.03;
   }
+}
 
-  @keyframes launch-fold {
-    to {
-      opacity: 0;
-      scale: 1 0.03;
-    }
-  }
-
-  @keyframes launch-fade {
-    to {
-      opacity: 0;
-    }
+@keyframes launch-fade {
+  to {
+    opacity: 0;
   }
 }
