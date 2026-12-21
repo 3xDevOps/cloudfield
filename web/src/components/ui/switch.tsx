@@ -10,7 +10,7 @@ const sizes = {
   },
   compact: {
     track: 'h-4 w-7 rounded-thumb',
-    thumb: 'size-3 rounded-[4px] group-active/switch:w-4 data-[state=checked]:translate-x-3 group-active/switch:data-[state=checked]:translate-x-2',
+    thumb: 'size-3 rounded-bar group-active/switch:w-4 data-[state=checked]:translate-x-3 group-active/switch:data-[state=checked]:translate-x-2',
   },
 }
 
@@ -22,7 +22,7 @@ export function Switch({ className, size = 'default', ...props }: React.Componen
       className={cn(
         focusRing,
         coarseHitArea,
-        'group/switch inline-flex shrink-0 items-center border border-transparent bg-text/14 p-px transition-colors motion-reduce:transition-none',
+        'group/switch inline-flex shrink-0 items-center border border-transparent bg-text/(--tone-soft) p-px transition-colors motion-reduce:transition-none',
         'disabled:cursor-not-allowed disabled:opacity-muted data-[state=checked]:bg-action',
         sizes[size].track,
         className,

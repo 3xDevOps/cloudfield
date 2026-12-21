@@ -61,7 +61,7 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Frame outside the app | `OutsideFrame` (`web/src/components/shell/outside-frame.tsx`) | `leading` and `trailing` controls in its top bar | [layout.md](layout.md#outside-the-app) |
 | Stat tile | `StatTile`, `StatUnit` (`stat-tile.tsx`) | `spark`, `warning`; `StatUnit` for the unit after the figure | [surfaces.md](surfaces.md#charts) |
 | Chart | `ChartContainer`, `ChartTooltipContent`, `ChartLegend` (`chart.tsx`) | | [surfaces.md](surfaces.md#charts) |
-| Code, code block | `Code`, `CodeBlock` (`code.tsx`) | | [surfaces.md](surfaces.md#code-and-diffs) |
+| Code, code block, well | `Code`, `CodeBlock`, `well` (`code.tsx`) | `well`: the one surface class of every well | [surfaces.md](surfaces.md#code-and-diffs) |
 | Drop zone | `DropZone` (`drop-zone.tsx`) | | [motion.md](motion.md#confirmations) |
 | Scroll fade | `FadeStrip` (`fade-strip.tsx`) | | [surfaces.md](surfaces.md#rows-and-lists) |
 | Live shimmer | `Shimmer` (`shimmer.tsx`) | | [motion.md](motion.md#loading) |

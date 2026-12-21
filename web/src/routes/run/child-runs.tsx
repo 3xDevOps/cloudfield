@@ -212,6 +212,8 @@ export function useChildRunsItems(run: RunRecord, client: Api = api): ExtraItem[
   const items: ExtraItem[] = []
   if (owner && run.children !== 'on') items.push(item('on'))
   if ((owner || isAdminRole(self.role)) && run.children !== 'off') items.push(item('off'))
+  // Without its own setting the session follows its owner's, which this menu cannot read, so neither item is the current one.
+  if (!run.children && items[0]) items[0] = { ...items[0], heading: 'This session follows Settings > Subsessions' }
   return items
 }
 

@@ -17,7 +17,8 @@ describe('AgentList', () => {
     expect(screen.queryByRole('button', { name: 'Run Claude Code' })).toBeNull()
     screen.getByRole('button', { name: 'Log in Claude Code' }).click()
     expect(onSetUp).toHaveBeenCalled()
-    expect(container.querySelector('[data-tone="needs-you"]')).not.toBeNull()
+    expect(container.querySelector('[data-tone="needs-you"]')).toBeNull()
+    expect(container.querySelector('svg.text-state-warning')).not.toBeNull()
   })
 
   it("names an agent's refusal as a refused sign-in, not a signed-out login", () => {

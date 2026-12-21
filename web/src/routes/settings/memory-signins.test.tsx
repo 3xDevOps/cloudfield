@@ -155,9 +155,12 @@ describe('sign-ins export', () => {
     await userEvent.type(first!, 'too-short')
     await userEvent.type(second!, 'too-short')
     expect(dialog.textContent).toContain('A passphrase you type needs at least 15 characters, a floor that does not stop guessing on a stolen file.')
+    // The length rule stays out of Again's line, so typing there moves neither field.
+    expect(second!.getAttribute('aria-invalid')).toBeNull()
     expect(download.hasAttribute('disabled')).toBe(true)
     await userEvent.type(first!, '-but-long-now')
     expect(dialog.textContent).toContain('The two passphrases differ.')
+    expect(second!.getAttribute('aria-invalid')).toBe('true')
     await userEvent.type(second!, '-but-long-now')
     expect(download.hasAttribute('disabled')).toBe(false)
     await userEvent.click(download)

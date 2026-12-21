@@ -265,6 +265,7 @@ describe('ParkedCheckouts', () => {
     const reason = 'copy the checkout disk: write /srv/parks/run_1.img: no space left on device'
     show({ parked: [], incomplete: { retry_at: new Date(Date.now() + 10 * 60_000).toISOString(), reason } }, { fields: { sandbox: { state: 'releasing' } } })
     fireEvent.click(await screen.findByRole('button', { name: /Checkout not parked yet.*next try/ }))
+    expect(screen.getByRole('status', { name: 'Parked checkout' }).getAttribute('data-tone')).toBe('warning')
     expect(said()).toContain(`The server could not finish parking this session's checkout. It removed nothing: the sandbox's disks stay on the server until the park is complete and checked.${reason}Retry tries now. The server retries by itself at `)
     expect(said()).toContain('Resume does not skip the park: the new sandbox starts once parking finishes, and these disks stay on the server until then.')
     expect(said()).toContain('Only you, the session owner, can see or use this.')

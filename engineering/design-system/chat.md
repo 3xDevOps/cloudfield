@@ -43,6 +43,9 @@ tray the shell draws nothing of its own.
 - Gate: when the composer cannot send, the box becomes a 48px line: a lock icon in `text-icon-faint`, the reason in
   `text-ui-sm` `text-muted`, and the action that lifts it at the trailing end ("Answer the request above to continue."
   beside Interrupt).
+- One composer per session. Trace, Chat's other view, keeps it whole. A tile showing Changes or Files while the
+  session's Chat is off screen folds it to one line with Send at its end; it opens whole when it takes focus (`C`)
+  and folds again on `Esc`.
 - Errors: a refused send, option or upload shows the exact error as a failed [callout](surfaces.md#banners-and-callouts) above the box,
   with Dismiss; a refused resume is a callout row titled "Resume failed".
 - Dictate: a ghost mic icon button. Starting, finishing and transcribing, it is a Small `secondary` button holding a
@@ -148,8 +151,9 @@ expanded where the request is what the view is about (Home's preview panel, the 
   command or path in a 38px [code well](surfaces.md#icon-tiles-and-wells) with Copy, `$` before the command. Files,
   locations and a link follow in the same 14px padding, with no rule between them.
 - **Compact.** How long the answer holds is a full-width segmented control (Just once, Agent's own rule, This session,
-  All my sessions) in the card's body, with one line on the chosen one's consequence; This session and All my sessions
-  add a "How it works" fold that says what still asks. Only the scopes the request can take show: the last two need
+  All my sessions) in the card's body, with a line on the chosen one's consequence, Just once's included; This session
+  and All my sessions add a "How it works" fold that says what still asks. Every scope's line holds one place, sized to
+  the longest, so picking a scope moves neither the control nor the answers. Only the scopes the request can take show: the last two need
   Cloudfield's Always allow for this request, and All my sessions a session you launched and own. The main answer
   takes the chosen scope's words (the agent's own for its two, "Always allow in this session" for Cloudfield's) and no
   digit for Cloudfield's, so a digit never widens permission. Picking the scope is the first of the two presses that

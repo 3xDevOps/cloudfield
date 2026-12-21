@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import type * as React from 'react'
 import { Ellipsis, LoaderCircle, User } from '@/components/icons'
 import { RunCommandConfirmation } from '@/components/run-command-confirmation'
@@ -26,6 +26,8 @@ export interface ExtraItem {
   Icon: React.ComponentType<{ className?: string }>
   onSelect: (returnTo: HTMLElement | null) => void
   description?: string
+  /** A muted line above the item. */
+  heading?: string
   disabled?: boolean
   /** Words for an accent dot on the item and the More button, such as `new answer`. */
   dot?: string
@@ -98,16 +100,18 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
   }
 
   const extraItem = (entry: ExtraItem) => (
-    <MenuItem
-      key={entry.id}
-      disabled={entry.disabled}
-      description={entry.description}
-      icon={<entry.Icon aria-hidden />}
-      onSelect={() => entry.onSelect(trigger.current)}
-    >
-      {entry.label}
-      {entry.dot && <UnreadMark label={entry.dot} className="ml-auto" />}
-    </MenuItem>
+    <Fragment key={entry.id}>
+      {entry.heading && <MenuLabel className="text-ui-sm font-normal">{entry.heading}</MenuLabel>}
+      <MenuItem
+        disabled={entry.disabled}
+        description={entry.description}
+        icon={<entry.Icon aria-hidden />}
+        onSelect={() => entry.onSelect(trigger.current)}
+      >
+        {entry.label}
+        {entry.dot && <UnreadMark label={entry.dot} className="ml-auto" />}
+      </MenuItem>
+    </Fragment>
   )
 
   const item = (command: Command) => (

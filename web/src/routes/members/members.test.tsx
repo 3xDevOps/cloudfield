@@ -4,6 +4,8 @@ import type { Api } from '@/lib/api'
 import { ApiError } from '@/lib/api'
 import type { Device, Invitation, Member, MemberIdentities, MemberList } from '@/lib/types'
 import { MembersRoute } from '@/routes/members'
+import { namesOf } from '@/routes/members/roster'
+import { tableColumns } from '@/routes/members/table'
 import { useStore, type RootState } from '@/store'
 import { optimisticDeadlineMs } from '@/store/optimistic'
 import { applyEvent } from '@/store/sync'
@@ -201,6 +203,11 @@ describe('members page', () => {
     expect(screen.getAllByRole('alert')).toHaveLength(1)
   })
 
+  it('names at most three members whose sign-ins could not be read', () => {
+    expect(namesOf(['Ann', 'Bob', 'Cai'])).toBe('Ann, Bob, Cai')
+    expect(namesOf(['Ann', 'Bob', 'Cai', 'Dee', 'Eve'])).toBe('Ann, Bob, Cai and 2 more')
+  })
+
   it('shows a team of one their own row and how to invite, with the same Invite member button', async () => {
     seed({ members: { [alice.id]: alice } })
     render(<MembersRoute params={{}} client={api({ memberList: vi.fn(async () => ({ members: [alice] })) })} />)
@@ -288,6 +295,12 @@ describe('members page', () => {
     fireEvent.click(waiting.getByRole('button', { name: 'Attach a GitHub account to Cara' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Attach a GitHub account to Cara' }))
     expect(dialog.getByText(/When Cara opens it, they join as Collaborator\.$/)).toBeDefined()
+    // An error replaces the standing help line in place, so typing never moves step 2.
+    fireEvent.change(dialog.getByLabelText('Their GitHub username'), { target: { value: 'cara d' } })
+    expect(dialog.getByLabelText('Their GitHub username').getAttribute('aria-invalid')).toBe('true')
+    expect(dialog.queryByText('Such as octocat, or paste their profile link.')).toBeNull()
+    fireEvent.change(dialog.getByLabelText('Their GitHub username'), { target: { value: '' } })
+    expect(dialog.getByText('Such as octocat, or paste their profile link.')).toBeDefined()
     fireEvent.change(dialog.getByLabelText('Their GitHub username'), { target: { value: 'cara-d' } })
     expect(dialog.getByText('cloudfield member link --github cara-d --member mem_cara')).toBeDefined()
   })
@@ -730,4 +743,8 @@ describe('members who cannot sign in', () => {
     await within(screen.getByRole('region', { name: 'People' })).findByText('Erin')
     expect(screen.queryByText("Can't sign in")).toBeNull()
   })
+})
+
+test('the role and workspaces columns grow with the text size, so a role is not cut at Larger', () => {
+  expect(tableColumns).toContain('_calc(var(--text-ui-sm)*11.7)_var(--workspaces-column)_')
 })

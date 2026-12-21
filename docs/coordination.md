@@ -627,8 +627,8 @@ restart delays them rather than losing them, and neither carries the body:
 
 The dashboard's Activity feed shows `coord.message` as a row with an icon for
 the kind, then sender → recipient and, once the message is loaded, its
-delivery word, such as `run-child → run-parent · Delivered`. An
-acknowledgement shows as `run-child → run-parent · Acknowledged`.
+delivery word, such as `run-child → run-parent / Delivered`. An
+acknowledgement shows as `run-child → run-parent / Acknowledged`.
 `cloudfield timeline` prints the send as `<from-run> -> <to-run> · question`.
 Neither shows the body. Bodies come from `cloudfield messages` and
 `coord.messages.list`.

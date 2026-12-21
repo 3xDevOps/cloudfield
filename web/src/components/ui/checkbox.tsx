@@ -3,7 +3,8 @@ import type * as React from 'react'
 import { Check, Minus } from '@/components/icons'
 import { cn, focusRing } from '@/lib/utils'
 
-export const coarseHitArea = "relative coarse:after:absolute coarse:after:-inset-3.5 coarse:after:content-['']"
+// 16px each way: a 16px box with its border reaches 46px, a radio 45px, past the 44px touch target.
+export const coarseHitArea = "relative coarse:after:absolute coarse:after:-inset-4 coarse:after:content-['']"
 
 export function Checkbox({ className, ...props }: React.ComponentProps<typeof CheckboxPrimitive.Root>) {
   const Mark = props.checked === 'indeterminate' ? Minus : Check

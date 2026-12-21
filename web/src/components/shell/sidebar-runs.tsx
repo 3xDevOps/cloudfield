@@ -6,7 +6,7 @@ import { RunActions, type MenuPoint } from '@/components/run-actions'
 import { RunDetails, RunDetailsGroup } from '@/components/shell/run-details'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
-import { Button } from '@/components/ui/button'
+import { Button, coarseTarget } from '@/components/ui/button'
 import { ArrowUpRight, ChevronRight, Columns2, Copy, MessageSquare, Network, Play } from '@/components/icons'
 import { OwnerHiddenLine } from '@/components/owner-filter'
 import { ProtectedMark } from '@/components/protected-mark'
@@ -55,7 +55,7 @@ function childRunCounts({ counts }: TreeSummary): string {
     counts.needsYou > 0 && `${counts.needsYou} needs you`,
     counts.failed > 0 && `${counts.failed} failed`,
     counts.done > 0 && `${counts.done} done`,
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(' / ')
 }
 
 function useRovingRows(region: React.RefObject<HTMLElement | null>) {
@@ -379,7 +379,7 @@ function RunRowItem({ tree, subsessions = 0, expanded, onToggle }: { tree: RunTr
       wait={tree.wait}
       since={tree.since}
       workspaceName={tree.workspaceName}
-      counts={tree.childRuns ? `${childRunsText(tree.childRuns)} · ${childRunCounts(tree.childRuns)}` : ''}
+      counts={tree.childRuns ? `${childRunsText(tree.childRuns)} / ${childRunCounts(tree.childRuns)}` : ''}
       childCount={tree.childRuns && childRunCount(tree.childRuns)}
       subsessions={subsessions}
       expanded={expanded}
@@ -598,7 +598,7 @@ function AnswerButton({ run, resumes, labelled }: { run: RunRecord; resumes: boo
     }
   }
   return labelled ? (
-    <Button variant="ghost" size="sm" tabIndex={-1} onClick={answer}>{action.label}</Button>
+    <Button variant="primary" size="sm" tabIndex={-1} className={cn('relative coarse:h-8', coarseTarget)} onClick={answer}>{action.label}</Button>
   ) : (
     <Button variant="ghost" size="icon-sm" tabIndex={-1} label={action.label} onClick={answer}>
       {action.kind === 'reply' ? <MessageSquare /> : <ArrowUpRight />}

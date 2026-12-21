@@ -45,7 +45,7 @@ function payers(logins: AgentLogin[]): string {
 function CostLine({ children }: { children: ReactNode }) {
   return (
     <p className="flex items-start gap-1.5 text-ui-sm text-text">
-      <Coins aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted" />
+      <span className="flex h-lh shrink-0 items-center"><Coins aria-hidden className="size-3.5 shrink-0 text-muted" /></span>
       <span className="min-w-0 break-words">{children}</span>
     </p>
   )

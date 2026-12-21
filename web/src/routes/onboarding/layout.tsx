@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
+import { well } from '@/components/ui/code'
+import { cn } from '@/lib/utils'
 import type { OnboardingStep } from '@/store/ui'
 
 /** Sticky because a step can be taller than the window, and Back must stay in reach. Back sits left of the step's
@@ -7,8 +9,7 @@ import type { OnboardingStep } from '@/store/ui'
 export const actionRow =
   'sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t border-seam bg-canvas py-3'
 
-export const pane =
-  'max-h-64 min-w-0 overflow-x-auto overflow-y-auto px-3 py-2 font-code text-ui-sm whitespace-pre-wrap break-words'
+export const pane = cn(well, 'max-h-64 min-w-0 overflow-x-auto overflow-y-auto px-3 py-2 font-code text-ui-sm whitespace-pre-wrap break-words')
 
 /** The crumb over an open sub-screen: the step, a way back to it, and the sub-screen's name. */
 export function SubStepCrumb({ step, name, onBack }: { step: OnboardingStep; name?: string; onBack: () => void }) {

@@ -1,4 +1,4 @@
-import type { Tone } from '@/components/ui/status-dot'
+import type { NoticeTone } from '@/components/ui/status-dot'
 import type { SessionRequest, SessionScreen } from '@/lib/session-types'
 import type { ReplyImage, SessionRow } from '@/store/session-rows'
 
@@ -38,7 +38,7 @@ export type Step =
   | { kind: 'subagents'; id: string; at: string; ids: string[] }
   | { kind: 'answered'; id: string; at: string; request: SessionRequest; command?: string }
   // plain: a notice quoting the agent's own text, shown whole as plain text on its own row.
-  | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: Tone; full?: true; plain?: true }
+  | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: NoticeTone; full?: true; plain?: true }
   | { kind: 'screen'; id: string; at: string; seq: number; screen: SessionScreen }
 
 export type StepsRow = Extract<SessionRow, { kind: 'steps' }>

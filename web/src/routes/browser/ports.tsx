@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Cable, Copy, ExternalLink, Globe } from '@/components/icons'
 import { Button, buttonVariants } from '@/components/ui/button'
-import { Code } from '@/components/ui/code'
+import { Code, well } from '@/components/ui/code'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { SectionLabel } from '@/components/ui/section-label'
@@ -242,7 +242,7 @@ export function OpenAPage({ runID, ports, onOpen }: { runID: string; ports: Port
         className="max-w-md [&>div:last-child]:w-full"
         action={(
           <div className="flex w-full flex-col gap-2 text-left">
-            <div className="rounded-card bg-text/3 p-1.5 ring-1 ring-seam ring-inset">
+            <div className={cn(well, 'rounded-card p-1.5')}>
               <PortList key={runID} runID={runID} ports={ports} available onOpen={onOpen} />
             </div>
             {beside && <p className="text-center text-ui-sm text-muted">{beside}</p>}

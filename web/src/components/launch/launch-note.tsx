@@ -1,18 +1,17 @@
 import type * as React from 'react'
-import { CircleAlert, CircleX, Info, TriangleAlert } from '@/components/icons'
+import { CircleX, Info, TriangleAlert } from '@/components/icons'
 
-export type NoteTone = 'failed' | 'needs-you' | 'warning' | 'neutral'
+export type NoteTone = 'failed' | 'warning' | 'neutral'
 
 const signs: Record<NoteTone, React.ReactNode> = {
   failed: <CircleX className="text-state-failed" />,
-  'needs-you': <CircleAlert className="text-state-needs-you" />,
   warning: <TriangleAlert className="text-state-warning" />,
   neutral: <Info className="text-icon-faint" />,
 }
 
 /**
- * One line of New session's note slot under the task, which lists failures first, then what needs you, warnings and
- * facts: the tone's sign, the sentence, `children` as the detail under it, and the one action at the trailing end.
+ * One line of New session's note slot under the task, which lists failures first, then warnings and facts: the tone's
+ * sign, the sentence, `children` as the detail under it, and the one action at the trailing end.
  */
 export function LaunchNote({ tone, title, action, children }: {
   tone: NoteTone

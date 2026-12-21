@@ -43,7 +43,7 @@ export function ListRow({
         {...props}
       >
         {leading}
-        <span className="relative min-w-0 flex-1 truncate">{children}</span>
+        <span className="relative min-w-0 flex-1 truncate text-left [unicode-bidi:plaintext]">{children}</span>
         {trailing !== undefined && (
           <span className={cn('shrink-0 text-ui-sm tabular-nums', selected ? 'text-text' : 'text-muted')}>{trailing}</span>
         )}

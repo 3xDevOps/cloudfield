@@ -12,7 +12,7 @@ const controlMotion =
 // The pseudo-element grows the click target 2px past the painted square, so neighbours 2px apart (gap-0.5) never overlap.
 const hitbox = 'relative after:absolute after:-inset-0.5'
 
-const coarseTarget = 'coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2'
+export const coarseTarget = 'coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2'
 
 const buttonVariants = cva(
   // An `aria-disabled` control stays focusable and keeps its pointer, so each
@@ -23,10 +23,10 @@ const buttonVariants = cva(
       variant: {
         // One main action per view: in a session tile that is not the focused one it is drawn as `secondary`.
         // A keycap on it takes the button's text colour, so the cap's edge still shows.
-        primary: `bg-action text-on-accent hover:not-aria-disabled:bg-action-hover active:not-aria-disabled:bg-action-pressed [&_[data-slot=kbd]]:bg-transparent [&_[data-slot=kbd]]:text-current in-data-tile-rest:border in-data-tile-rest:border-transparent in-data-tile-rest:bg-soft in-data-tile-rest:text-text in-data-tile-rest:shadow-button in-data-tile-rest:hover:not-aria-disabled:bg-hover`,
+        primary: `bg-action text-on-accent forced-colors:outline-1 forced-colors:outline-solid hover:not-aria-disabled:bg-action-hover active:not-aria-disabled:bg-action-pressed [&_[data-slot=kbd]]:bg-transparent [&_[data-slot=kbd]]:text-current in-data-tile-rest:border in-data-tile-rest:border-transparent in-data-tile-rest:bg-soft in-data-tile-rest:text-text in-data-tile-rest:shadow-button in-data-tile-rest:hover:not-aria-disabled:bg-hover`,
         secondary: 'border border-transparent bg-soft text-text shadow-button hover:not-aria-disabled:bg-hover',
         ghost: 'text-muted hover:not-aria-disabled:bg-hover hover:not-aria-disabled:text-text',
-        danger: 'bg-state-failed-soft text-state-failed hover:not-aria-disabled:bg-state-failed/(--tone-ring)',
+        danger: 'bg-state-failed-soft text-state-failed forced-colors:outline-1 forced-colors:outline-solid hover:not-aria-disabled:bg-state-failed/(--tone-ring)',
         link: `relative rounded-chip text-accent underline-offset-3 hover:not-aria-disabled:underline ${coarseTarget}`,
         quiet: `relative rounded-chip text-muted underline-offset-3 hover:not-aria-disabled:text-text hover:not-aria-disabled:underline ${coarseTarget}`,
       },

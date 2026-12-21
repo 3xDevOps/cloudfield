@@ -205,7 +205,7 @@ export function AgentCallout({ run, maySteer, paused, opensUp, onWake }: { run: 
       <CalloutRow
         tone={maySteer ? 'needs-you' : 'paused'}
         title={failed ? failedTitle[failed] : 'Agent not running'}
-        inline={<>{error?.replace(/^invalid session state transition: /, '') ?? why}{at && <> · asleep since {at}</>}</>}
+        inline={<>{error?.replace(/^invalid session state transition: /, '') ?? why}{at && <> / asleep since {at}</>}</>}
         opensUp={opensUp}
         actions={(resume || wake || fresh) && (
           <>

@@ -52,7 +52,7 @@ const stateWord: Record<AssistantState, string> = {
 }
 
 const stateTone: Record<AssistantState, Tone> = {
-  setup: 'needs-you',
+  setup: 'neutral',
   idle: 'neutral',
   installing: 'working',
   starting: 'working',

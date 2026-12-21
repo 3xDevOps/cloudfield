@@ -1,13 +1,14 @@
 import { type ComponentType, type ReactNode, useId } from 'react'
 import { AppWindow, Monitor, Shield, Smartphone } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { well } from '@/components/ui/code'
 import { cn } from '@/lib/utils'
 
 /** A settings card: rows on the panel's fill, read by the card's ring and lit edge, divided by hairlines. */
 export const settingsCard = 'flex min-w-0 flex-col divide-y divide-seam overflow-hidden rounded-card border border-transparent bg-canvas shadow-card'
 
 /** A quiet block of facts or a note inside a row. */
-export const well = 'rounded-control bg-soft px-3 py-2.5 text-ui-sm ring-1 ring-seam'
+export const settingsWell = cn(well, 'px-3 py-2.5 text-ui-sm')
 
 const scopeIcons: Record<string, ComponentType<{ className?: string }>> = {
   'This browser': AppWindow,
@@ -48,7 +49,7 @@ export function SettingsSection({ title, id: sectionID, heading = 'h3', scope, d
         className={cn(
           settingsCard,
           'transition-colors group-data-highlight/section:bg-hover motion-reduce:transition-none',
-          tone === 'danger' && 'ring-1 ring-state-failed/33',
+          tone === 'danger' && 'ring-1 ring-state-failed/(--tone-strong)',
         )}
       >
         {children}

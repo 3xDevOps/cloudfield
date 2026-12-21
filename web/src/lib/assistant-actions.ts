@@ -1,4 +1,4 @@
-import type { Tone } from '@/components/ui/status-dot'
+import type { NoticeTone, Tone } from '@/components/ui/status-dot'
 import type { AssistantActionRecord, AssistantConfirmation } from '@/lib/assistant-types'
 import type { DailyCard } from '@/lib/daily-card'
 import { phrases, readTools, toolMethods, toolRows } from '@/lib/assistant-tools'
@@ -414,7 +414,7 @@ const recordTone: Partial<Record<AssistantActionRecord['outcome'], Tone>> = {
  * Approved one. Cards placed after a dropped record move to the kept one.
  */
 function latestRecords(rows: SessionRow[], records: Map<string, AssistantActionRecord>, groups: Map<string, ActionGroup[]>): SessionRow[] {
-  const latest = new Map<string, { id: string; text: string; detail?: string; tone?: Tone; failed: boolean }>()
+  const latest = new Map<string, { id: string; text: string; detail?: string; tone?: NoticeTone; failed: boolean }>()
   const visit = (item: Step | SessionRow) => {
     const saved = item.kind === 'event' ? records.get(item.id) : undefined
     if (saved && item.kind === 'event') latest.set(saved.id, { id: item.id, text: item.text, detail: item.detail, tone: recordTone[saved.outcome] ?? item.tone, failed: saved.outcome === 'failed' })

@@ -220,6 +220,9 @@ describe('run rows', () => {
     atViewport(1024, { pointer: 'coarse' })
     render(<AppShell />)
     expect(answer().textContent).toBe('Reply')
+    // Drawn shorter than its 44px target, so the ink buttons of neighbouring rows stay apart.
+    expect(answer().className).toContain('coarse:h-8')
+    expect(answer().className).toContain('coarse:after:h-11')
   })
 
   it('shows Resume in place of the meta at rest on a coarse pointer', () => {
@@ -449,7 +452,7 @@ describe('run rows', () => {
     const read = vi.spyOn(api, 'runList').mockImplementation(async (params = {}) => (params.before ? page(10) : page(0, '3.run_child_9')))
     render(<AppShell />)
 
-    expect(runList().getByRole('button', { name: /^Working · coordinate · 299 subsessions · 1 working · 2 failed · 296 done · / })).toBeDefined()
+    expect(runList().getByRole('button', { name: /^Working · coordinate · 299 subsessions \/ 1 working \/ 2 failed \/ 296 done · / })).toBeDefined()
     // The Finished group counts the rows not read yet, and offers them.
     expect(runList().getByRole('button', { name: /^Finished\s*140$/ })).toBeDefined()
     expect(runList().getByRole('button', { name: 'Show older (139)' })).toBeDefined()
@@ -461,7 +464,7 @@ describe('run rows', () => {
     expect(await runList().findByText('check 19')).toBeDefined()
     expect(read).toHaveBeenLastCalledWith({ parents: ['run_lead'], ancestors: true, before: '3.run_child_9' })
     expect(runList().getByRole('button', { name: 'Show older (278)' })).toBeDefined()
-    expect(runList().getByRole('button', { name: /^Working · coordinate · 299 subsessions · 1 working · 2 failed · 296 done · / })).toBeDefined()
+    expect(runList().getByRole('button', { name: /^Working · coordinate · 299 subsessions \/ 1 working \/ 2 failed \/ 296 done · / })).toBeDefined()
   })
 
   it('keeps Finished, and the way to its older rows, when the owner filter hides every row it holds', () => {
@@ -488,7 +491,7 @@ describe('run rows', () => {
     }))
     render(<AppShell />)
 
-    expect(runList().getByRole('button', { name: /^Working · coordinate · 3 subsessions · 1 failed · 2 done · / })).toBeDefined()
+    expect(runList().getByRole('button', { name: /^Working · coordinate · 3 subsessions \/ 1 failed \/ 2 done · / })).toBeDefined()
     expect(runList().getByText('failed check')).toBeDefined()
     expect(runList().queryByText('reported check')).toBeNull()
     expect(runList().queryByText('stopped check')).toBeNull()
@@ -609,7 +612,7 @@ describe('run rows', () => {
         })
         const shown = within(details()!)
         expect(shown.getByText('rewrite the checkout flow')).toBeDefined()
-        expect(shown.getByText(/^Working since [^—]*\.$/)).toBeDefined()
+        expect(shown.getByText(/^Working since [^:]*\.$/)).toBeDefined()
         expect(shown.getByText('main-repo')).toBeDefined()
         expect(shown.getByText('aether/run-1-checkout')).toBeDefined()
         expect(shown.getByText('Started').nextElementSibling?.textContent).toBe(
@@ -646,8 +649,8 @@ describe('run rows', () => {
         expect(state.textContent).not.toContain('Codex dismissed')
         const line = within(details()!).getByText(warning).parentElement!
         expect(line.previousElementSibling).toBe(state.parentElement)
-        expect(line.className).toContain('text-state-needs-you')
-        expect(line.querySelector('svg')).not.toBeNull()
+        expect(line.className).not.toContain('text-state-needs-you')
+        expect(line.querySelector('svg')?.getAttribute('class')).toContain('text-state-warning')
       } finally {
         vi.useRealTimers()
       }
@@ -1387,7 +1390,9 @@ describe('merge proposals', () => {
     useStore.setState({ sidebarCollapsed: true, mergeProposals: [proposal], profileOpen: false })
     render(<AppShell />)
 
-    const card = (await screen.findByText('Bob proposes merging their sign-ins into your member')).closest('[data-merge-proposal-id]') as HTMLElement
+    const card = (await screen.findByText((_, el) => el?.tagName === 'H3' && el.textContent === 'Bob proposes merging their sign-ins into your member')).closest('[data-merge-proposal-id]') as HTMLElement
+    // A right-to-left name keeps its own direction and does not pull the words after it along.
+    expect(card.querySelector('h3 bdi')?.textContent).toBe('Bob')
     fireEvent.click(within(card).getByRole('button', { name: 'Review' }))
     const profile = await screen.findByRole('dialog', { name: 'Profile' })
     expect(within(profile).getByRole('region', { name: 'Sign-ins' })).toBeDefined()

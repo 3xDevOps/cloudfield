@@ -97,7 +97,7 @@ export function WorkspaceEnvironmentImport({ current, onAdd, onClose }: {
             <Button type="button" size="sm" variant="secondary" onClick={() => picker.current?.click()}>Choose file…</Button>
           </div>
           {fileError && <Callout tone="failed" role="alert">{fileError}</Callout>}
-          {badLines.length > 0 && <Callout tone="needs-you" role="status">{skipped(badLines)}</Callout>}
+          {badLines.length > 0 && <Callout tone="warning" role="status">{skipped(badLines)}</Callout>}
           {count > 0 && (
             <ul aria-label="Variables to add" className="flex max-h-48 min-w-0 flex-col gap-1.5 overflow-y-auto">
               {variables.map(({ name, value }) => (

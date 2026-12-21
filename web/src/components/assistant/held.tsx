@@ -109,7 +109,7 @@ function Held({ client, where }: { client: Api; where: 'panel' | 'settings' }) {
     </ul>
   )
   return (
-    <Callout tone="needs-you" role="status" className={where === 'panel' ? 'mx-3 mt-3 shrink-0' : undefined}>
+    <Callout tone="warning" role="status" className={where === 'panel' ? 'mx-3 mt-3 shrink-0' : undefined}>
       <p>{line}</p>
       {where === 'settings' && items}
       {/* On touch the link's 44 px tap area must not reach into the button above it. */}

@@ -7,6 +7,7 @@ import { SectionLabel } from '@/components/ui/section-label'
 import { Shimmer } from '@/components/ui/shimmer'
 import { type Mark, StatusMark, type Tone } from '@/components/ui/status-dot'
 import { AgentCard, duration, WorkGroup } from '@/components/ui/timeline'
+import { well } from '@/components/ui/code'
 import type { WorkflowAgent, WorkflowProgress } from '@/lib/session-types'
 import { chevronTurn, cn } from '@/lib/utils'
 import { usageFormat } from '@/routes/run/context-usage'
@@ -192,7 +193,7 @@ export function WorkflowView({ runID, agentID, workflow, live, loading, script, 
       )}
       {logs.length > 0 && (
         <Fold runID={runID} foldKey={`wf:${agentID}:log`} summary={`Log / last ${logs.length} ${logs.length === 1 ? 'line' : 'lines'}`}>
-          <pre className="max-h-60 overflow-auto rounded-control bg-soft px-3 py-2 font-code text-ui-sm whitespace-pre text-text ring-1 ring-seam ring-inset">{logs.join('\n')}</pre>
+          <pre className={cn(well, 'max-h-60 overflow-auto px-3 py-2 font-code text-ui-sm whitespace-pre text-text')}>{logs.join('\n')}</pre>
         </Fold>
       )}
       {script && <Fold runID={runID} foldKey={`wf:${agentID}:script`} summary="Script" initial={old}>{script}</Fold>}

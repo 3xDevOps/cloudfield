@@ -11,7 +11,7 @@ import { cn, surface } from '@/lib/utils'
  * until it is submitted, dropped with Escape, or the page moves on while the
  * field is not focused. While it has focus it offers the run's listening
  * ports that match what is typed. */
-export function AddressBar({ url, going, disabled, ports, input, onSubmit, onOpened, place, trailing, loading }: {
+export function AddressBar({ url, going, disabled, ports, input, onSubmit, onOpened, place, trailing, loading, compact = false }: {
   /** The page's address. */
   url: string
   /** The address being opened, shown in its place until it is open or refused. */
@@ -30,6 +30,8 @@ export function AddressBar({ url, going, disabled, ports, input, onSubmit, onOpe
   trailing?: ReactNode
   /** A line sweeps along the field's foot while the page loads. */
   loading?: boolean
+  /** The field is too narrow for the example address; Chromium drops the ellipsis of a focused field's placeholder. */
+  compact?: boolean
 }) {
   const [draft, setDraft] = useState<string | null>(null)
   const [offering, setOffering] = useState(false)
@@ -85,7 +87,7 @@ export function AddressBar({ url, going, disabled, ports, input, onSubmit, onOpe
         autoCapitalize="off"
         autoCorrect="off"
         spellCheck={false}
-        placeholder="localhost:3000"
+        placeholder={compact ? 'Address' : 'localhost:3000'}
         value={draft ?? shown}
         disabled={disabled}
         className={cn('h-7 rounded-full coarse:h-11', place && 'pl-8', trailing && 'pr-22')}

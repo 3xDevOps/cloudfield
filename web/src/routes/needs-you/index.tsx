@@ -356,7 +356,7 @@ function NeedsYou() {
       data-pinned-actions={opened ? true : undefined}
       className={cn(
         'min-h-0 flex-1 overflow-y-auto pb-[calc(1.5rem+var(--keyboard-inset,0px))] [scrollbar-gutter:stable_both-edges]',
-        opened && cn('[&_[data-actions]]:bg-canvas [&_[data-actions]]:shadow-[0_-2rem_1.5rem_-0.5rem_var(--color-canvas)]', pinnedActions, '[&_[data-actions]]:-bottom-6 [&_[data-actions]]:pb-9'),
+        opened && cn('[&_[data-actions]]:bg-canvas [&_[data-actions]]:shadow-scrim-up', pinnedActions, '[&_[data-actions]]:-bottom-6 [&_[data-actions]]:pb-9'),
       )}
     >
       {/* An open decision takes the panel's width: its options sit beside the pictures from 48rem. */}

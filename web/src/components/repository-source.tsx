@@ -32,8 +32,8 @@ export function RepositorySource({ source }: { source: WorkspaceMirrorResult }) 
         <Icon aria-hidden className="size-4 shrink-0" />
         <span className="break-all">{name || source.source_url}</span>
       </span>
-      <Badge tone={state === 'ready' ? 'done' : state === 'failed' ? 'failed' : 'needs-you'}>
-        {state === 'ready' ? <CircleCheck aria-hidden /> : <CircleAlert aria-hidden />}{labels[state]}
+      <Badge tone={state === 'ready' ? 'done' : state === 'failed' ? 'failed' : state === 'disabling' || state === 'refreshing' ? 'neutral' : 'warning'}>
+        {state === 'ready' ? <CircleCheck aria-hidden /> : state === 'failed' && <CircleAlert aria-hidden />}{labels[state]}
       </Badge>
     </div>
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-ui-sm text-muted">

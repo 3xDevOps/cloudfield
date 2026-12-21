@@ -1,5 +1,7 @@
 import { FileImage, House } from '@/components/icons'
 import { ViewHeader } from '@/components/view-header'
+import { well } from '@/components/ui/code'
+import { cn } from '@/lib/utils'
 import { useIsMobile } from '@/lib/breakpoints'
 import { TerminalDock } from '@/routes/environment/terminal-dock'
 import { registerRoute } from '@/routes/registry'
@@ -14,12 +16,12 @@ function NewSessionsGet() {
     { Icon: House, label: 'Home files', value: 'Kept across stops and resets' },
   ]
   return (
-    <section aria-labelledby="env-new-sessions" className="rounded-card bg-text/3 p-3 ring-1 ring-seam ring-inset">
+    <section aria-labelledby="env-new-sessions" className={cn(well, 'rounded-card p-3')}>
       <h2 id="env-new-sessions" className="mb-2 text-ui font-medium text-text">What new sessions get</h2>
       <dl className="flex flex-col gap-1.5 text-ui-sm">
         {rows.map(({ Icon, label, value }) => (
           <div key={label} className="flex min-w-0 items-start gap-2">
-            <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-icon-faint" />
+            <span className="flex h-lh shrink-0 items-center"><Icon aria-hidden className="size-3.5 shrink-0 text-icon-faint" /></span>
             <dt className="w-20 shrink-0 text-muted">{label}</dt>
             <dd className="min-w-0 break-words text-text">{value}</dd>
           </div>

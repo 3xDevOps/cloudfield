@@ -16,7 +16,7 @@ import { errorSentence } from '@/lib/format'
 import { useDelayed } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import type { MemberRule, MemberRuleBudget } from '@/lib/member-rule-types'
-import { SettingRow, settingsCard, TryAgain, well } from '@/routes/settings/layout'
+import { SettingRow, settingsCard, settingsWell, TryAgain } from '@/routes/settings/layout'
 import { RuleAdd } from '@/routes/settings/rule-add'
 import { RuleDetail } from '@/routes/settings/rule-detail'
 import { RuleBudget, RuleMerge } from '@/routes/settings/rule-merge'
@@ -256,7 +256,7 @@ function RulesBody({ client }: { client: Api }) {
       )}
       {(load.kind === 'ready' || empty) && (
         <RulesGroup title="Always comes to you">
-          <p className={cn(well, 'text-muted')}>Questions with pictures, anything on a teammate’s session, sign-ins and keys, and anything that changes what your Assistant may do.</p>
+          <p className={cn(settingsWell, 'text-muted')}>Questions with pictures, anything on a teammate’s session, sign-ins and keys, and anything that changes what your Assistant may do.</p>
         </RulesGroup>
       )}
       <p className="text-ui-sm text-muted">

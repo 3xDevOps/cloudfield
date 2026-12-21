@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { FileCode } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { codeWell } from '@/components/ui/code'
+import { well } from '@/components/ui/code'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Highlighted } from '@/components/ui/markdown'
 import { StatusMark } from '@/components/ui/status-dot'
@@ -55,7 +55,7 @@ export function PlanEntries({ entries, live, fold = true }: { entries: PlanEntry
 
 const clipLines = 10
 
-const well = cn(codeWell, 'overflow-hidden')
+const block = cn(well, 'overflow-hidden')
 const wellHead = 'flex h-7.5 min-w-0 items-center gap-2 pr-1 pl-3 text-ui-sm'
 const wellBody = 'overflow-auto px-3 pb-2 font-code text-ui-sm leading-5 whitespace-pre text-text'
 
@@ -68,7 +68,7 @@ export function ToolValue({ label, value, failed = false }: { label: string; val
   const clipped = !all && lines.length > clipLines
   const shown = clipped ? lines.slice(0, clipLines).join('\n') : text
   return (
-    <figure data-slot="tool-value" className={cn(well, failed && 'bg-state-failed-soft')}>
+    <figure data-slot="tool-value" className={cn(block, failed && 'bg-state-failed-soft')}>
       <figcaption className={cn(wellHead, 'justify-between text-muted')}>
         {label}
         <CopyButton text={text} label={`Copy the ${label.toLowerCase()}`} source={code} reveal={() => flushSync(() => setAll(true))} />
@@ -119,7 +119,7 @@ export function DiffBlock({ path, patch }: { path: string; patch: string }) {
   const file = useMemo(() => patchFile(path, patch), [path, patch])
   if (!file) return null
   return (
-    <figure data-slot="diff-block" className={cn(well, 'rounded-panel')}>
+    <figure data-slot="diff-block" className={cn(block, 'rounded-panel')}>
       <figcaption className="flex h-9 min-w-0 items-center gap-2 border-b border-seam px-3 text-ui-sm">
         <FileCode aria-hidden className="size-3.5 shrink-0 text-muted" />
         <span className="min-w-0 flex-1 truncate font-code text-text"><PathText>{file.path}</PathText></span>
@@ -141,7 +141,7 @@ export function OutputTail({ command, output, exitCode }: { command?: string; ou
   const shown = useRef<HTMLElement>(null)
   const kept = cut ? lines.slice(-tailLines) : lines
   return (
-    <figure data-slot="output-tail" className={cn(well, 'rounded-panel')}>
+    <figure data-slot="output-tail" className={cn(block, 'rounded-panel')}>
       <figcaption className={cn(wellHead, 'h-auto min-h-7.5 items-start')}>
         <code className="min-w-0 flex-1 py-1.25 font-code leading-5 break-all whitespace-pre-wrap text-text">
           {command && <><span className="text-muted select-none">$ </span><PathText>{command}</PathText></>}

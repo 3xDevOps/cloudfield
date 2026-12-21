@@ -129,7 +129,8 @@ describe('invitations', () => {
     expect(list.getByText('main-repo').className).not.toContain('truncate')
     expect(list.getByText('dev@example.com').closest('li')!.textContent).toContain('expires in 7 days / invited by BobViewer')
     expect(list.getByText('old@example.com on google')).toBeDefined()
-    expect(list.getByText(/^Links to Bob/)).toBeDefined()
+    // A phone has no tooltip, so the line wraps there and is cut only in the table layout.
+    expect(list.getByText(/^Links to Bob/).className.split(' ')).not.toContain('truncate')
     expect(list.getByRole('button', { name: 'New link for @octocat' })).toBeDefined()
     expect(list.getByRole('button', { name: 'New link for dev@example.com' })).toBeDefined()
     expect(list.queryByRole('button', { name: 'New link for @bob-gh' })).toBeNull()
@@ -182,10 +183,14 @@ describe('invitations', () => {
     const client = fakeApi()
     render(<MembersRoute params={{}} client={client} />)
     const dialog = await inviteDialog()
+    // The field holds a help line from the start, so an error that comes on leaving it moves nothing under it.
+    const help = dialog.getByText('Such as octocat, or paste their profile link.')
+    expect(dialog.getByLabelText('GitHub username').getAttribute('aria-describedby')).toBe(help.id)
 
     invite(dialog, 'dana lee')
 
     expect(dialog.getByText('Enter a GitHub username, such as octocat, or paste their profile link.')).toBeDefined()
+    expect(dialog.queryByText('Such as octocat, or paste their profile link.')).toBeNull()
     expect(dialog.getByLabelText('GitHub username').getAttribute('aria-invalid')).toBe('true')
     expect(client.memberInvitationCreate).not.toHaveBeenCalled()
     expect((dialog.getByRole('button', { name: 'Create invite' }) as HTMLButtonElement).disabled).toBe(false)

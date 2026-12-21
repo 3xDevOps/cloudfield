@@ -7,7 +7,7 @@ import { Settings } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
-import { codeWell } from '@/components/ui/code'
+import { well } from '@/components/ui/code'
 import {
   Dialog,
   DialogContent,
@@ -124,7 +124,7 @@ export function WorkspaceSettingsDialog({
             void save()
           }}
         >
-          <div className={cn(codeWell, 'px-3 py-2.5 text-ui-sm')}>
+          <div className={cn(well, 'px-3 py-2.5 text-ui-sm')}>
             <p className="text-muted">Base branch</p>
             <p className="mt-0.5 font-code break-all text-text" aria-label="Base branch">
               {workspace?.base_branch || 'unknown'}
@@ -154,7 +154,7 @@ export function WorkspaceSettingsDialog({
               {prefixError && <p id="workspace-branch-prefix-error" role="alert" className="text-ui-sm text-state-failed">{prefixError}</p>}
               {!prefixError && <p id="workspace-branch-prefix-example" className="text-ui-sm text-muted">
                 {branchPrefix === '' || /[/-]$/.test(branchPrefix)
-                  ? <>New branches are named like<code className="block font-code text-text">{`${branchPrefix}fix-login-redirect`.split(/(?<=[/-])/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>)}</code></>
+                  ? <>New branches are named like <code className="font-code text-text">{`${branchPrefix}fix-login-redirect`.split(/(?<=[/-])/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>)}</code></>
                   : <>Add <code className="font-code">/</code> or <code className="font-code">-</code> at the end, for example <code className="font-code">team/</code>.</>}
               </p>}
               <p id="workspace-branch-prefix-help" className="text-ui-sm text-muted">

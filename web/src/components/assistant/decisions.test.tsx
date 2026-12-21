@@ -334,7 +334,7 @@ describe('Focus in the Assistant, round 1', () => {
     const sheet = await onPhone()
     const region = await sheet.findByRole('region', { name: 'Decisions' })
     expect(region.className).toContain('min-h-[min(34rem,60%)]')
-    expect(region.className).toContain('[&_[data-actions]]:shadow-[0_-1rem_1rem_-0.5rem_var(--color-raised)]')
+    expect(region.className).toContain('[&_[data-actions]]:shadow-scrim-up-raised')
     expect(region.className).not.toContain('min-h-[min(6rem,20%)]')
   })
 
