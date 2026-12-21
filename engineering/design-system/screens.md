@@ -395,7 +395,7 @@ Write the task, pick agent, model, mode and workspace, launch.
   sits half the window's height less 192px under the toolbar (48px at least, 24px on a phone), so the box sits near
   the middle of an empty page; what opens under it scrolls the page and never moves the box. In order, with stable
   `data-slot` names for later motion: the heading (`launch-heading`), offers and errors, the box (`launch-box`), the
-  options row (`launch-options`), notes, Login, and More options (`launch-more`).
+  options row (`launch-options`), notes, the login's lines, and More options (`launch-more`).
 - **Heading:** "What should the agent do?" in `text-page-title`, centred, 24px above the box (16px on a phone). It is
   the page's second heading: the toolbar's New session is the `h1`.
 - **Above the box,** so nothing pushes the box from below: the newest closed draft as a neutral
@@ -412,10 +412,11 @@ Write the task, pick agent, model, mode and workspace, launch.
   with its Enter keycap, its tooltip naming Enter and `⌘Enter`. Busy, Launch keeps its label and width, with a
   spinner in its keycap's place, and "Launching…" is only read out. Images dragged over the box show the composer's
   drop overlay.
-- **Keys:** Enter launches once the box has words and Shift+Enter adds a line, as in a session's chat; `⌘Enter`
-  launches from anywhere on the page, with no task too, where the mode allows one. On a touch screen Enter adds a line
-  and the Launch button launches. Esc goes back to the page New session was opened from, keeping the draft, and
-  gives focus back to what opened it.
+- **Keys:** Enter launches whenever Launch is on, with no task too where the mode allows one, and Shift+Enter adds a
+  line, as in a session's chat; a held Enter launches nothing. `⌘Enter` launches from anywhere on the page. On a
+  touch screen Enter adds a line and the Launch button launches. Esc goes back to the page New session was opened
+  from, keeping the draft. Esc, Cancel, Delete draft and Close give focus back to what opened New session; when
+  that was on the page left, which is drawn anew, the page's heading takes it.
 - **Options row,** 8px under the box: the pickers as quiet pills ([forms.md](forms.md#selects-and-comboboxes)) that
   wrap on a narrow window:
   - **Agent:** the agent's logo in colour, its name in 500, and its state only when it is not Ready ("Sign in after
@@ -427,14 +428,16 @@ Write the task, pick agent, model, mode and workspace, launch.
     on what the session shows, or why this agent cannot run it; "Set up Enhanced…" ends the list when the mode only
     needs installing.
   - **Workspace:** the workspace tile and name, and the branch the session starts from in code font.
+  - **Login:** for Claude Code, and for Codex with a private login, `KeyRound` and the login: Automatic or its name
+    for Claude Code, Default login or its name for Codex. Claude Code's list ends with Add a login….
 - **Notes,** under the options row: one line per note, failures first, then what needs you, warnings and facts, so
   the worst comes first. A note is a 14px sign in its tone (`CircleX` failed, `CircleAlert` needs you, `TriangleAlert`
   warning, `Info` in `--icon-faint` for a fact), the sentence in `text-ui-sm` `--text`, the detail under it in
   `--text-muted` (a login's problem in code font), and its one action as a card-size secondary button at the trailing
   end: Retry account read, Sign in again, Set up an agent, Add a workspace. The parts are `LaunchNote`
   (`web/src/components/launch/launch-note.tsx`).
-- **Login,** under the notes, when the agent has more than one login: the Login select with "Move to another login
-  when one runs out", in sight with More options shut.
+- **The login's lines,** under the notes, in sight with More options shut: what the picked login does and what it
+  can cost ("Can move to console, billed per use to Acme."), or why it cannot be used and its Retry.
 - **More options,** a disclosure row with a live summary of what differs from a plain launch, joined by ` / `: the
   access level ("Default access", Root access in `--state-warning` with its triangle), permission prompts other than
   Default, whose account, the picked login, "Billed per use" with `Coins` when the launch can start on or move to a
@@ -442,7 +445,7 @@ Write the task, pick agent, model, mode and workspace, launch.
   extra repos ("+1 repo"), session limits and a changed Subsessions, on one line that ends in an ellipsis when it runs
   out of room. Folded by default; it opens itself when the server refuses the branch name and for a restored draft
   with a starting point. It opens in place, under its row, in groups split by a `--seam` line: the starting point and
-  New branch name (Optional); Account, Fallback and Save as default; Permission as
+  New branch name (Optional); "Move to another login when one runs out", Account, Fallback and Save as default; Permission as
   [choice cards](forms.md#radios-and-choice-cards) that keep their consequence, and Permission prompts; Subsessions
   as a checkbox, Extra repos and Session limits.
 - **Leaving:** Esc, an action that goes to another page (Set up an agent, Add a workspace, Open workspace settings) or

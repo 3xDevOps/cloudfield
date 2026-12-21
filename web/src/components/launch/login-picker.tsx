@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { kindWords, loginAgent } from '@/components/agents/agent-logins'
-import { Coins, Plus } from '@/components/icons'
+import { Coins, KeyRound, Plus } from '@/components/icons'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -80,11 +80,11 @@ export function billedPerUse(logins: AgentLogin[], value: string, moves: boolean
 }
 
 /**
- * Which of the member's own logins a launch starts on; '' lets the server choose. A `value` the list no longer holds shows no choice.
- * `usage` is any login's usage the dialog already read, by login id, for its limit state; `moves` is whether automatic changes are on.
- * `move` is the MoveChoice, shown under the help. `onAdd` makes the last entry Add a login…, disabled with `addRefused` when the server refuses added logins.
+ * Which of the member's own logins a launch starts on, as a pill in New session's options row; '' lets the server choose.
+ * A `value` the list no longer holds shows no choice. `usage` is any login's usage already read, by login id, for its
+ * limit state. `onAdd` makes the last entry Add a login…, disabled with `addRefused` when the server refuses added logins.
  */
-export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage = {}, now, moves, move, disabled }: {
+export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage = {}, now, disabled }: {
   logins: AgentLogin[]
   value: string
   onChange: (login: string) => void
@@ -92,17 +92,47 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
   addRefused?: string
   usage?: Record<string, UsageProvider | undefined>
   now: number
-  moves: boolean
-  move?: ReactNode
   disabled?: boolean
 }) {
   const first = logins.find((login) => login.automatic)
-  const picked = logins.find((login) => login.id === value)
-  const known = value === '' || picked !== undefined
-  const pickedLimit = picked && limitWords(usage[picked.id], now)
+  const known = value === '' || logins.some((login) => login.id === value)
   const detail = (login: AgentLogin) => [kindWords(login), login.per_use && 'billed per use', !login.automatic && 'Automatic off', limitWords(usage[login.id], now)].filter(Boolean).join(' / ')
   // Radix's typeahead on the closed field picks items too, and Add a login… is an action, not a value.
   const listOpen = useRef(false)
+  return (
+    <Select value={known ? value || automatic : ''} onOpenChange={(open) => { listOpen.current = open }} onValueChange={(next) => next === addLogin ? listOpen.current && onAdd?.() : onChange(next === automatic ? '' : next)} disabled={disabled}>
+      <SelectTrigger look="pill" aria-label="Login">
+        <KeyRound aria-hidden className="size-3.5 text-icon-faint" />
+        <SelectValue placeholder="Pick a login" />
+      </SelectTrigger>
+      <SelectContent className="w-72 max-w-[calc(100vw-16px)]">
+        <SelectItem value={automatic} description={first ? `Tries ${first.name} first` : undefined}>Automatic</SelectItem>
+        {logins.map((login) => (
+          <SelectItem key={login.id} value={login.id} description={detail(login)}>{login.name}</SelectItem>
+        ))}
+        {onAdd && (
+          <>
+            <SelectSeparator />
+            <SelectItem value={addLogin} disabled={!!addRefused} description={addRefused}><span className="inline-flex items-center gap-2"><Plus aria-hidden className="size-3.5 text-muted" />Add a login…</span></SelectItem>
+          </>
+        )}
+      </SelectContent>
+    </Select>
+  )
+}
+
+/** What LoginPicker's choice does: where the session starts and moves, given `moves`, and what it can be billed per use. */
+export function LoginHelp({ logins, value, usage = {}, now, moves }: {
+  logins: AgentLogin[]
+  value: string
+  usage?: Record<string, UsageProvider | undefined>
+  now: number
+  moves: boolean
+}) {
+  const first = logins.find((login) => login.automatic)
+  const picked = logins.find((login) => login.id === value)
+  if (value !== '' && !picked) return null
+  const pickedLimit = picked && limitWords(usage[picked.id], now)
   const reach = perUseReach(logins, picked ?? first)
   const never = reach.length ? `: it never moves to ${orList(reach.map((login) => login.name))}` : ''
   const help = picked
@@ -117,35 +147,11 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
       ? ''
       : `Starts on your first automatic login, even at its limit, and stays on it${never}.`
   return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <Label htmlFor="launch-login">Login</Label>
-      <Select value={known ? value || automatic : ''} onOpenChange={(open) => { listOpen.current = open }} onValueChange={(next) => next === addLogin ? listOpen.current && onAdd?.() : onChange(next === automatic ? '' : next)} disabled={disabled}>
-        <SelectTrigger id="launch-login" className="w-full min-w-0">
-          <SelectValue placeholder="Pick a login" />
-        </SelectTrigger>
-        {/* As wide as the field, so a long option wraps instead of leaving the screen. */}
-        <SelectContent className="max-w-(--radix-select-trigger-width)">
-          <SelectItem value={automatic} description={first ? `Tries ${first.name} first` : undefined}>Automatic</SelectItem>
-          {logins.map((login) => (
-            <SelectItem key={login.id} value={login.id} description={detail(login)}>{login.name}</SelectItem>
-          ))}
-          {onAdd && (
-            <>
-              <SelectSeparator />
-              <SelectItem value={addLogin} disabled={!!addRefused} description={addRefused}><span className="inline-flex items-center gap-2"><Plus aria-hidden className="size-3.5 text-muted" />Add a login…</span></SelectItem>
-            </>
-          )}
-        </SelectContent>
-      </Select>
-      {known && (
-        <>
-          {help && <p className="text-ui-sm text-muted">{help}</p>}
-          {picked?.per_use && <CostLine>{picked.name} is billed per use to {payers([picked])}.</CostLine>}
-          {!picked && first?.per_use && <CostLine>Can start on {first.name}, billed per use to {payers([first])}.</CostLine>}
-          {moves && reach.length > 0 && <CostLine>Can move to {orList(reach.map((login) => login.name))}, billed per use to {payers(reach)}.</CostLine>}
-          {move}
-        </>
-      )}
-    </div>
+    <>
+      {help && <p className="text-ui-sm text-muted">{help}</p>}
+      {picked?.per_use && <CostLine>{picked.name} is billed per use to {payers([picked])}.</CostLine>}
+      {!picked && first?.per_use && <CostLine>Can start on {first.name}, billed per use to {payers([first])}.</CostLine>}
+      {moves && reach.length > 0 && <CostLine>Can move to {orList(reach.map((login) => login.name))}, billed per use to {payers(reach)}.</CostLine>}
+    </>
   )
 }

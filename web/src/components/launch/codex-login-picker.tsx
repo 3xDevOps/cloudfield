@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { useLoginUsage } from '@/components/agents/agent-usage'
+import { KeyRound } from '@/components/icons'
 import { codexMethod, useCodexLogin, useNamedCodex } from '@/components/agents/codex-login'
 import { LoginMeters } from '@/components/agents/login-meters'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api } from '@/lib/api'
 import type { AgentInfo, Permission } from '@/lib/types'
@@ -63,33 +63,36 @@ export function useCodexPicker({ agent, owner, account, permission, open, initia
     setPick(undefined)
     onChange()
   }
-  const field = (pick || offered && (named.length || read?.error)) ? (
-    <div className="flex min-w-0 flex-col gap-1">
-      {incompatible || !read?.logins ? (
+  const shown = pick || offered && (named.length || read?.error)
+  const listed = shown && !incompatible && read?.logins
+  const pill = listed ? (
+    <Select disabled={disabled} value={pick ? selected?.id ?? '' : 'default'} onValueChange={(id) => {
+      if (id === 'default') return clear()
+      const item = named.find((login) => login.id === id)
+      if (item?.kind !== 'subscription' && item?.kind !== 'api_key') return
+      setPick({ id, name: item.name, owner, kind: item.kind })
+      onChange()
+    }}>
+      <SelectTrigger look="pill" aria-label="Login">
+        <KeyRound aria-hidden className="size-3.5 text-icon-faint" />
+        <SelectValue placeholder="Pick a login" />
+      </SelectTrigger>
+      <SelectContent className="w-72 max-w-[calc(100vw-16px)]">
+        <SelectItem value="default">Default login</SelectItem>
+        {named.map((item) => (
+          <SelectItem key={item.id} value={item.id} description={`Private · ${codexMethod(item)}`}
+            disabled={!!read.addedRefused || !['api_key', 'subscription'].includes(item.kind ?? '')}>{item.name}</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  ) : null
+  const field = shown ? (
+    <>
+      {!listed && (
         <div className="flex flex-wrap items-center justify-between gap-1">
           <span className="text-ui font-medium">Login {pick && !incompatible && pick.name}</span>
           {pick && <Button type="button" size="sm" variant="secondary" disabled={disabled} onClick={clear}>Clear private Codex login</Button>}
         </div>
-      ) : (
-        <>
-          <Label htmlFor="launch-codex-login">Login</Label>
-          <Select disabled={disabled} value={pick ? selected?.id ?? '' : 'default'} onValueChange={(id) => {
-            if (id === 'default') return clear()
-            const item = named.find((login) => login.id === id)
-            if (item?.kind !== 'subscription' && item?.kind !== 'api_key') return
-            setPick({ id, name: item.name, owner, kind: item.kind })
-            onChange()
-          }}>
-            <SelectTrigger id="launch-codex-login" className="w-full min-w-0"><SelectValue placeholder="Pick a login" /></SelectTrigger>
-            <SelectContent className="max-w-(--radix-select-trigger-width)">
-              <SelectItem value="default">Default login</SelectItem>
-              {named.map((item) => (
-                <SelectItem key={item.id} value={item.id} description={`Private · ${codexMethod(item)}`}
-                  disabled={!!read.addedRefused || !['api_key', 'subscription'].includes(item.kind ?? '')}>{item.name}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </>
       )}
       {read?.error ? (
         <Callout tone="failed" role="alert" actions={<Button type="button" variant="secondary" size="sm" onClick={() => setAttempt((n) => n + 1)}>Retry login read</Button>}>
@@ -104,7 +107,7 @@ export function useCodexPicker({ agent, owner, account, permission, open, initia
           {windows.length > 0 && <LoginMeters label={`Login ${selected.name}`} windows={windows} now={Date.now()} compact />}
         </>
       )}
-    </div>
+    </>
   ) : null
-  return { pick, selected, blocked, field, verify }
+  return { pick, selected, blocked, pill, field, verify }
 }

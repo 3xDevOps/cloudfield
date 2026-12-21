@@ -729,6 +729,27 @@ describe('new run', () => {
     await waitFor(() => expect(document.activeElement).toBe(before))
   })
 
+  it.each([
+    ['Cancel', ''],
+    ['Close', 'keep this as a closed draft'],
+    ['Delete draft', 'drop this draft'],
+  ])('returns focus to what opened the page after %s, which ends the form', async (action, task) => {
+    if (action === 'Delete draft') useStore.setState({ launchDraft: draft({ task, reopened: true }) })
+    useStore.setState({ route: { name: 'board', params: {} } })
+    render(<><button type="button">Board</button><LaunchHost /></>)
+    const before = screen.getByRole('button', { name: 'Board' })
+    before.focus()
+    act(() => useStore.getState().openLaunch())
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    if (action === 'Close') setTask(task)
+
+    await userEvent.click(screen.getByRole('button', { name: action }))
+
+    expect(useStore.getState().route.name).toBe('board')
+    expect(screen.queryByLabelText('Task')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(before))
+  })
+
   it('keeps Launch off with a reason while its workspace no longer exists, and keeps the task', async () => {
     await open()
     setTask('keep me')
@@ -1764,14 +1785,24 @@ describe('new run', () => {
     })
   })
 
-  it('launches with Enter once the task has words, as the chat sends', async () => {
+  it('launches with Enter, as the chat sends', async () => {
     const user = userEvent.setup()
     await open()
     await user.click(screen.getByLabelText('Task'))
-    await user.keyboard('{Enter}')
-    expect(api.runLaunch).not.toHaveBeenCalled()
     await user.keyboard('fix the login redirect{Enter}')
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ task: 'fix the login redirect' })))
+  })
+
+  it('launches with Enter in an empty box as Launch does, but not on a held Enter', async () => {
+    const user = userEvent.setup()
+    await open()
+    const task = screen.getByLabelText('Task')
+    fireEvent.keyDown(task, { key: 'Enter', repeat: true })
+    expect(api.runLaunch).not.toHaveBeenCalled()
+    await user.click(task)
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledOnce())
+    expect(vi.mocked(api.runLaunch).mock.calls[0]?.[0]).not.toHaveProperty('task')
   })
 
   it('adds a line with Enter on a touch screen, where Launch launches', async () => {
@@ -2300,11 +2331,12 @@ describe('login', () => {
     expect(picker.textContent).toBe('Automatic')
     expect(screen.queryByText(/^Starts on/)).toBeNull()
     expect(screen.getByText(/^Can move to/).textContent).toBe('Can move to console, billed per use to Alice API.')
-    // The switch under the Login select is the one control for moving; with no other account there is no Fallback to open.
+    // The switch in More options is the one control for moving; with no other account there is no Fallback to open.
     expect(screen.getByRole('checkbox', { name: 'Move to another login when one runs out' })).toBeDefined()
     expect(screen.queryByRole('button', { name: /^Fallback/ })).toBeNull()
     const menu = await openSelect(picker)
-    expect(menu.className).toContain('max-w-(--radix-select-trigger-width)')
+    // Wider than the pill, so the options' details fit.
+    expect(menu.className).toContain('w-72')
     expect(within(menu).getByRole('option', { name: 'Automatic' }).textContent).toBe('AutomaticTries work first')
     expect(within(menu).getByRole('option', { name: 'console' }).textContent).toBe('consoleConsole / billed per use')
     expect(within(menu).getByRole('option', { name: 'default' }).textContent).toBe('defaultSubscription / Automatic off')
@@ -2344,22 +2376,22 @@ describe('login', () => {
     expect(summary.className.split(' ')).not.toContain('flex')
   })
 
-  it('keeps the Login select with its box directly under it in sight on a phone, with More options shut or open', async () => {
+  it('keeps the Login pill in the options row and what it costs in sight with More options shut, and the switch for moving inside it', async () => {
     atViewport(390, { pointer: 'coarse' })
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
     await open({ options: false })
     const more = () => screen.getByRole('button', { name: /^More options/ })
     const picker = await screen.findByRole('combobox', { name: 'Login' })
-    const moves = screen.getByRole('checkbox', { name: 'Move to another login when one runs out' })
+    expect(picker.closest('[data-slot="launch-options"]')).not.toBeNull()
     expect(more().getAttribute('aria-expanded')).toBe('false')
-    const follows = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(follows(picker, moves) && follows(moves, more())).toBe(true)
     expect(screen.getByText(/^Can move to/).textContent).toBe('Can move to console, billed per use to Alice API.')
+    expect(screen.queryByRole('checkbox', { name: 'Move to another login when one runs out' })).toBeNull()
+    fireEvent.click(more())
+    const moves = screen.getByRole('checkbox', { name: 'Move to another login when one runs out' })
+    const follows = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(follows(more(), moves)).toBe(true)
     fireEvent.click(moves)
     expect(screen.getByText('Starts on your first automatic login, even at its limit, and stays on it: it never moves to console.')).toBeDefined()
-    await pickOption(picker, 'console')
-    expect(screen.getByRole('checkbox', { name: 'Move to another login when one runs out' })).toBeDefined()
-    fireEvent.click(more())
     expect(screen.getAllByRole('combobox', { name: 'Login' })).toHaveLength(1)
     expect(screen.getAllByRole('checkbox', { name: 'Move to another login when one runs out' })).toHaveLength(1)
   })
@@ -2860,6 +2892,17 @@ describe('images', () => {
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledOnce())
     expect(vi.mocked(api.runLaunch).mock.calls[0]?.[0]).not.toHaveProperty('images')
     expect(takeLaunchImages(run().id).map((file) => file.name)).toEqual(['two.png'])
+  })
+
+  it('dismisses the image error without launching', async () => {
+    offerImages()
+    await open()
+    setTask('fix the login redirect')
+    const user = userEvent.setup({ applyAccept: false })
+    await user.upload(screen.getByLabelText('Choose images to attach'), [new File(['x'], 'notes.txt', { type: 'text/plain' })])
+    await user.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(api.runLaunch).not.toHaveBeenCalled()
   })
 
   it('pastes the text that comes with an image, but not whitespace alone', async () => {

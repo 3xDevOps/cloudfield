@@ -3817,10 +3817,10 @@ owner's when the caller has none.
 **Login for Codex.** With `codex-logins` in `server.info`, the shipped
 agent and the caller's own account, `codex-login-picker.tsx` offers
 **Default login** and the caller's [private logins](../docs/agents.md#named-codex-logins)
-when any exist. On phones the field sits above **More options**. A fresh
+when any exist, as the **Login** pill in New session's options row. A fresh
 form starts on **Default login**, keeps the normal fallback controls and
 sends no `login`. A private choice hides fallback, shows **Private login**
-and the billing method below the field, and reads ChatGPT usage by ID.
+and the billing method under the options row, and reads ChatGPT usage by ID.
 Standard, Enhanced and Background send the ID as `run.launch` `login`
 with `no_fallback: true` and no fallback list.
 
@@ -3835,8 +3835,8 @@ Isolated permission blocks the choice. Switching agents or accounts leaves
 Launch disabled until the selection matches again or the caller chooses
 **Clear private Codex login**.
 
-**Login** (`login-picker.tsx`) is a select under Account for Claude Code on
-the caller's own account, where `server.info` lists the `logins` feature,
+**Login** (`login-picker.tsx`) is a pill in New session's options row for
+Claude Code on the caller's own account, where `server.info` lists the `logins` feature,
 however many logins `agent.login.list` returns. Where the gateway serves the
 terminal socket, its last entry, under a separator, is **Add a login…**,
 which opens the sign-in dialog to add one over the New session page and, once
@@ -3862,15 +3862,14 @@ it says what can cost and whom it charges, the login's organisation or else
 one, "Can start on <name>, billed per use to <organisation>." when the first
 automatic login is, and, while moves are on and another login with Automatic
 on that a move could reach is billed per use, "Can move to <name>, billed per
-use to <organisation>.". Under those lines sits the dialog's one
-control for moves, the **Move to another login when one runs out** switch
+use to <organisation>.". These lines (`LoginHelp`) sit under the options
+row, in view with **More options** shut. The one control for moves, the
+**Move to another login when one runs out** box
 (**Move to another login or account when one runs out** when another account
 is shared with the caller;
-`MoveSwitch` in `login-picker.tsx`), for Automatic and for a picked login
-alike, which sets `no_fallback`. On a phone the Login field, its lines and
-the switch sit in the sheet above **More options**, in view whether it is
-shut or open. The menu is as wide as the
-field and its options wrap; each shows as muted detail "Tries <name> first"
+`MoveChoice` in `login-picker.tsx`), for Automatic and for a picked login
+alike, sets `no_fallback` and sits in **More options** above Account and
+Fallback. The menu is 288px wide and its options wrap; each shows as muted detail "Tries <name> first"
 for Automatic, and for a login its kind and plan ("Subscription / pro",
 "Console · billed per use"), an Automatic that is off, and
 "At its limit (<window>), resets in …", by the same rule as the Agents

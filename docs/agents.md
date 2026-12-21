@@ -376,7 +376,7 @@ sign-in dialog, with the steps **Name** (adding a login only), **Sign in** and
 - On **Agents**, choose **Add private login** beside [Codex](#named-codex-logins)
   or **Add named login** beside [Claude Code](#several-logins) to keep another
   login alongside the default. Select the login count to manage those logins.
-- On the **New session** page for Claude Code, **Add a login…** under **Login**
+- On the **New session** page for Claude Code, **Add a login…** in the **Login** menu
   adds a login and picks it for the session. A refusal naming a signed-out added login has **Sign in
   to `<name>` again** beside it, and a signed-out agent has **Sign in again**.
 - The signed-out band, which reports the default login's problems only: **Sign
@@ -562,8 +562,8 @@ logins**. Each row shows its method and any remaining ChatGPT usage.
 **Remove** on the login you chose.
 
 On the **New session** page, choose Codex, check that your own account is
-picked under **More options**, then choose the name under **Login**, which sits
-above **More options**. New sessions start with **Default login** unless you
+picked under **More options**, then choose the name in the **Login** menu
+under the task box. New sessions start with **Default login** unless you
 choose a private login. On a phone, **New session** in **Private Codex logins**
 opens the same page.
 Standard, Enhanced and Background can use a private login even when the
@@ -636,7 +636,7 @@ cloudfield session "fix the flaky test" --agent claude --login work
 Notes, reasons and prompts name a login as its member's name with an added
 login's name after it, `Ada (work)`; a default login is the member's name
 alone. The dashboard's **Agents** page lists the same logins with the same
-controls, and the **Login** field on the **New session** page names one or,
+controls, and the **Login** menu on the **New session** page names one or,
 with **Add a login…**, adds one and picks it. The CLI prints a
 server's refusal as `rpc error <code>: <message>`, and the dashboard shows the
 same message after `agent.login.result: `; the quotes below are the message.

@@ -39,7 +39,7 @@ function Shell({ tray, children }: { tray?: React.ReactNode; children: React.Rea
 
 export function ErrorLine({ children, onDismiss }: { children: React.ReactNode; onDismiss: () => void }) {
   return (
-    <Callout role="alert" tone="failed" actions={<Button size="sm" variant="secondary" onClick={onDismiss}>Dismiss</Button>}>
+    <Callout role="alert" tone="failed" actions={<Button type="button" size="sm" variant="secondary" onClick={onDismiss}>Dismiss</Button>}>
       {children}
     </Callout>
   )

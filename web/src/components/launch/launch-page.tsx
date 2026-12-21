@@ -8,7 +8,7 @@ import { AccountPicker, readiness, useAccountStatus } from '@/components/launch/
 import { agentLabel } from '@/components/launch/modes'
 import { loginAgent } from '@/components/agents/agent-logins'
 import { useCodexPicker } from '@/components/launch/codex-login-picker'
-import { billedPerUse, LoginPicker, MoveChoice, useOwnLogins } from '@/components/launch/login-picker'
+import { billedPerUse, LoginHelp, LoginPicker, MoveChoice, useOwnLogins } from '@/components/launch/login-picker'
 import { automaticFallback, BranchField, ChildRunsOption, type ChildRunsChoice, fallbackParams, FallbackOptions, ownLoginsOnly, RunLimitsOption, WorkspacePicker } from '@/components/launch/launch-options'
 import { useModelSelection } from '@/components/launch/model-picker'
 import { LaunchNote } from '@/components/launch/launch-note'
@@ -54,8 +54,8 @@ import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 const signedOutLogin = /\blogin is signed out: login ([^:\s]+): /
 
 /** The New session page. Left with its draft kept, the form stays mounted and shut, so its state is there when it opens again.
- * Esc, Cancel and Close give focus back to `opener`. */
-export function LaunchPage({ open = true, opener }: { open?: boolean; opener?: HTMLElement | null }) {
+ * Esc, Cancel, Delete draft and Close call `onLeave` as they leave. */
+export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?: () => void }) {
   const phone = useIsMobile()
   const [identityKey] = useState(() => useStore.getState().identityKey)
   const [restored] = useState(() => useStore.getState().launchDraft)
@@ -63,7 +63,6 @@ export function LaunchPage({ open = true, opener }: { open?: boolean; opener?: H
   const ended = useRef(false)
   // Set by what leaves the page keeping the form as it is; a page left any other way drops a form with nothing in it.
   const kept = useRef(false)
-  const refocus = useRef(false)
   const [reopened, setReopened] = useState(restored?.reopened ?? false)
   const storageFailed = useRef(false)
   const choiceEdited = useRef(false)
@@ -356,7 +355,7 @@ export function LaunchPage({ open = true, opener }: { open?: boolean; opener?: H
 
   /** Back to where New session was opened from, with focus on what opened it; with nothing of the app below, to Home. */
   const leave = () => {
-    refocus.current = true
+    onLeave?.()
     if (historyDepth() > 0) window.history.back()
     else navigate('board')
   }
@@ -610,12 +609,15 @@ export function LaunchPage({ open = true, opener }: { open?: boolean; opener?: H
   const moves = !fallbackParams(fallback, accounts, account, ownForm).no_fallback
   const setMoves = (on: boolean) => { fallbackPicked.current = true; setFallback({ ...fallback, off: !on }) }
   const moveChoice = severalLogins && <MoveChoice accounts={accounts.length > 1} moves={moves} onMoves={setMoves} disabled={launching} />
+  const claudePill = loginsOffered && ownLogins && (
+    <LoginPicker logins={ownLogins} value={login?.id ?? ''} onChange={(id) => setLogin(id ? { id, name: ownLogins.find((item) => item.id === id)?.name ?? id } : null)} onAdd={canSignIn ? () => openSignIn({ agent: loginAgent, mode: 'add', onAdded: pickAdded }) : undefined} addRefused={addedRefused} usage={loginUsage} now={now} disabled={launching} />
+  )
   const claudeChoice = loginsOffered && (ownLogins
     ? (
-      <div className="flex flex-col gap-1">
-        <LoginPicker logins={ownLogins} value={login?.id ?? ''} onChange={(id) => setLogin(id ? { id, name: ownLogins.find((item) => item.id === id)?.name ?? id } : null)} onAdd={canSignIn ? () => openSignIn({ agent: loginAgent, mode: 'add', onAdded: pickAdded }) : undefined} addRefused={addedRefused} usage={loginUsage} now={now} moves={moves} move={moveChoice} disabled={launching} />
+      <>
+        <LoginHelp logins={ownLogins} value={login?.id ?? ''} usage={loginUsage} now={now} moves={moves} />
         {loginWait === 'gone' && login && <p role="alert" className="text-ui-sm text-state-failed">You have no login {login.name} any more. Pick another to launch.</p>}
-      </div>
+      </>
     )
     : listMatters
       ? (login || ownRead === null) && (
@@ -635,6 +637,7 @@ export function LaunchPage({ open = true, opener }: { open?: boolean; opener?: H
   const fallbackOffered = accounts.length > 1 || severalLogins
   const accountChoice = fallbackOffered && (
     <div className="flex flex-col gap-4">
+      {moveChoice}
       {accounts.length > 1 && <AccountPicker accounts={accounts} ownAccountID={ownAccountID} value={account} onChange={(next) => { accountPicked.current = true; setError(null); setAccount(next) }} agentName={harness ? agentLabel(choice.agent, harness) : ''} status={accountReadiness} disabled={launching} />}
       {!codex.pick && (
         <>
@@ -729,9 +732,6 @@ export function LaunchPage({ open = true, opener }: { open?: boolean; opener?: H
     const was = wasOpen.current
     wasOpen.current = open
     if (open || !was) return
-    // After the effect of the page left for, which would otherwise move focus to its heading.
-    if (refocus.current && opener?.isConnected) queueMicrotask(() => opener.focus())
-    refocus.current = false
     const keep = kept.current
     kept.current = false
     if (ended.current || keep) return
@@ -804,16 +804,17 @@ export function LaunchPage({ open = true, opener }: { open?: boolean; opener?: H
               status={status}
               launch={launch}
               disabled={launching}
-              onEnter={() => { if (task.trim()) submitIfReady() }}
+              onEnter={submitIfReady}
               onEscape={escape}
             />
           </div>
           <div data-slot="launch-options" className="mt-2 flex min-w-0 flex-wrap items-center gap-0.5 px-1">
             <LaunchTools choice={choice} onSetUp={setUp} onChoice={edited} owner={sharedAccount ? accountName : undefined} picked={codex.selected ? { agent: 'codex', problem: codex.selected.problem } : pickedAdded && { agent: loginAgent, problem: pickedAdded.problem }} disabled={launching} />
             {allWorkspaces.length > 0 && <WorkspacePicker workspaces={allWorkspaces} value={workspaceID} onChange={(id) => { setError(null); setPickedWorkspace(id) }} branch={branchName} disabled={launching} />}
+            {codex.pill ?? claudePill}
           </div>
-          <div className="mt-2 flex flex-col gap-0.5 px-1 empty:hidden">{notes}</div>
-          {loginChoice && <div className="mt-4 px-2.5">{loginChoice}</div>}
+          <div className="mt-2 flex flex-col gap-0.5 px-2.5 empty:hidden">{notes}</div>
+          {loginChoice && <div className="mt-2 flex flex-col gap-1 px-2.5 empty:hidden">{loginChoice}</div>}
           <Collapsible data-slot="launch-more" open={optionsOpen} onOpenChange={setOptionsOpen} className="mt-3">
             <CollapsibleTrigger className="min-h-9 gap-2 px-2.5 hover:bg-transparent [&:hover>span:first-of-type]:text-text">
               <span className="shrink-0 font-medium text-muted">More options</span>
@@ -870,13 +871,20 @@ export function LaunchHost() {
   const identity = useStore((s) => s.identityKey)
   const kept = useStore((s) => s.launchDraft !== null)
   const restores = useStore((s) => s.launchDraftRestores)
-  // What had focus as the page opened; kept here, since the form remounts when the member becomes known.
+  // What had focus as the page opened, kept here since the form remounts when the member becomes known, or unmounts with its draft.
   const [opener, setOpener] = useState<HTMLElement | null>(null)
   const [wasOpen, setWasOpen] = useState(false)
   if (wasOpen !== open) {
     setWasOpen(open)
     if (open) setOpener(document.activeElement instanceof HTMLElement ? document.activeElement : null)
   }
+  const refocus = useRef(false)
+  useEffect(() => {
+    if (open || !refocus.current) return
+    refocus.current = false
+    // After the effect of the page left for, which would otherwise move focus to its heading.
+    queueMicrotask(() => { if (opener?.isConnected) opener.focus() })
+  }, [open, opener])
   // A different member's launch starts over from their own accounts and saved choices; a restored draft remounts the form with it.
-  return open || kept ? <LaunchPage key={`${identity ?? ''}:${restores}`} open={open} opener={opener} /> : null
+  return open || kept ? <LaunchPage key={`${identity ?? ''}:${restores}`} open={open} onLeave={() => { refocus.current = true }} /> : null
 }

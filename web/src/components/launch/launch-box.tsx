@@ -5,7 +5,7 @@ import { LaunchImageButton, LaunchImageThumbs, type LaunchImages } from '@/compo
 import { Callout } from '@/components/ui/callout'
 import { noteTextOnlyPaste } from '@/lib/clipboard'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
-import { shortcutLabel } from '@/lib/keybindings'
+import { isPress, shortcutLabel } from '@/lib/keybindings'
 import { useFileDrop } from '@/lib/file-drag'
 import { clipboardFiles } from '@/lib/term-clipboard'
 import type { LaunchMode } from '@/lib/types'
@@ -17,7 +17,7 @@ import { maxAttachments } from '@/routes/run/composer-images'
 /**
  * New session's message box: the session chat's box, holding the task, the linked issue and images over it, and
  * Attach, Dictate and `launch` under it. `shared` titles a notice over text handed over from elsewhere, which shows
- * whole until edited. Enter calls `onEnter`; Esc with nothing typed calls `onEscape`.
+ * whole until edited. Enter calls `onEnter`, a held one only once; Esc with nothing typed calls `onEscape`.
  */
 export function LaunchBox({ mode, task, onTask, shared, images: offered, chips, status, launch, disabled, onEnter, onEscape }: {
   mode: LaunchMode
@@ -71,6 +71,7 @@ export function LaunchBox({ mode, task, onTask, shared, images: offered, chips, 
           onFocusChange={() => {}}
           onSend={onEnter}
           onEscape={onEscape}
+          onKeyDown={(event) => { if (event.repeat && isPress(event.nativeEvent, 'composer-send')) event.preventDefault() }}
           onPaste={images ? (event) => {
             const files = clipboardFiles(event.clipboardData)
             if (disabled || !files.length) return

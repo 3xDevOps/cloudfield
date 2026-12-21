@@ -349,6 +349,15 @@ describe('Focus in the Assistant, round 1', () => {
     expect(useStore.getState().route).toEqual({ name: 'needs-you', params: {} })
   })
 
+  it('closes the sheet on a phone when it opens New session with a follow-up', async () => {
+    items = [ask({ ...chart, ended: true })]
+    const sheet = await onPhone()
+    fireEvent.click(within(await sheet.findByRole('region', { name: `Review ${chart.text}` })).getByRole('button', { name: /Follow up: B/ }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Assistant' })).toBeNull())
+    expect(useStore.getState().route.name).toBe('launch')
+    expect(useStore.getState().paletteLaunchFollowUp).toEqual({ question: 'q-chart', workspace: workspace.id })
+  })
+
   it('closes the sheet on a phone when it sends the person to a past answer', async () => {
     items = [ask(chart)]
     vi.mocked(api.questionAnswer).mockRejectedValueOnce(elsewhere)
