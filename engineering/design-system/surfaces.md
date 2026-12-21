@@ -285,7 +285,8 @@ never "Nothing here."
   Background work reports through a loading [toast](#toasts); a thinking agent through the
   [live status](chat.md#the-dock).
 - A progress bar (`ProgressBar`) is a 4px `rounded-full` track of its fill's colour at `--opacity-track`; with
-  `role="meter"` or `role="progressbar"` it reports `value` of `max`.
+  `role="meter"` or `role="progressbar"` it reports `value` of `max`. Its fill slides with `transform`, so a new value
+  lays nothing out.
 - A meter is a labelled progress bar for a limit: the label at the left in `text-ui-sm` `text-muted`; at the right the
   value in `text-ui-sm` 500 `text-text` and " of {limit}" in `text-muted`, `tabular-nums`; the bar 6px under them. The
   fill is `--accent-mark`, and `--state-warning` from 80% of the limit, at the limit included.

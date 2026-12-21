@@ -224,8 +224,8 @@ test('a progress bar with a role reports its value; without one it only draws', 
   const meter = screen.getByRole('meter', { name: 'Disk used' })
   expect([meter.getAttribute('aria-valuemin'), meter.getAttribute('aria-valuemax'), meter.getAttribute('aria-valuenow')]).toEqual(['0', '100', '100'])
   const [full, quarter] = container.querySelectorAll<HTMLElement>('[data-slot="progress-fill"]')
-  expect(full.style.width).toBe('100%')
-  expect(quarter.style.width).toBe('25%')
+  expect(full.style.transform, 'the fill slides, so a new value lays nothing out').toBe('translateX(0%)')
+  expect(quarter.style.transform).toBe('translateX(-75%)')
   expect(container.querySelectorAll('[role]')).toHaveLength(1)
 })
 
@@ -235,5 +235,5 @@ test('a progress bar with no value sweeps its track and reports no value', () =>
   expect(bar.hasAttribute('aria-valuenow')).toBe(false)
   const fill = bar.querySelector<HTMLElement>('[data-slot="progress-fill"]')!
   expect(fill.className).toContain('animate-progress-sweep')
-  expect(fill.style.width).toBe('')
+  expect(fill.style.transform).toBe('')
 })

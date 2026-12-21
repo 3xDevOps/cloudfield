@@ -131,7 +131,7 @@ Rows, cards and chat blocks added after the first render enter with `animate-ent
   in a fixed-width box. Every other count changes at once.
 - A grid of cells that recolours, such as the context window, turns each cell `--stagger-cell` (2ms) after the one
   before, on `--ease-glide`. It moves when a new report arrives or the pointer singles out a category, never on open.
-- A progress fill glides to its value over `--duration-glide`. A caller that sets a value every frame turns the
+- A progress fill glides to its value over `--duration-glide`, by `transform`. A caller that sets a value every frame turns the
   transition off, or each value restarts the glide and the fill lags near empty.
 - Charts draw at once: bars, lines and slices do not animate.
 
