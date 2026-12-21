@@ -1,0 +1,178 @@
+package workerplacement
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
+)
+
+// Request asks the selection service for a worker for one create. Its
+// fields are those of the create statement the controller will sign, less
+// the three the service fills in: the worker, what the statement is under
+// and that document's seq. A controller sends the same Request at every
+// attempt of a create.
+type Request struct {
+	Version    int               `json:"v"`
+	Cell       string            `json:"cell"`
+	Team       string            `json:"team"`
+	Controller string            `json:"controller"`
+	Epoch      int64             `json:"epoch"`
+	Session    string            `json:"session"`
+	Generation int64             `json:"generation"`
+	Kind       string            `json:"kind"`
+	Class      string            `json:"class"`
+	Shape      placementv1.Shape `json:"shape"`
+	CreateID   string            `json:"create_id"`
+	IssuedAt   signed.Time       `json:"issued_at"`
+	CreateBy   signed.Time       `json:"create_by"`
+	EndBy      signed.Time       `json:"end_by"`
+}
+
+// Reply is a selection: the unsigned statement of Request with the worker
+// and the team's serve order on it filled in, and the reference of that
+// order as it was signed. It reserves room and admits nothing: the worker
+// admits the create, under the statement the controller signs.
+type Reply struct {
+	Statement placementv1.Statement `json:"statement"`
+	OrderRef  string                `json:"order_ref"`
+}
+
+// Selector reserves a worker for a create. The same Request reserves once
+// however often it is sent, and is answered the same while the reservation
+// can still be used.
+type Selector interface {
+	Select(ctx context.Context, r Request) (Reply, error)
+}
+
+var (
+	// ErrMalformed is a Request the service could not read.
+	ErrMalformed = errors.New("worker placement: the selection service could not read the request")
+	// ErrDenied is a Request for another controller than the one the
+	// service knows the connection by.
+	ErrDenied = errors.New("worker placement: the selection service does not take this request from this controller")
+	// ErrConflict is a create whose time to start has passed, or whose
+	// create ID, or session and generation, the service holds for another
+	// create.
+	ErrConflict = errors.New("worker placement: the create has expired or conflicts with one the selection service holds")
+	// ErrUnavailable is a service with no worker to give now, or none it
+	// can stand behind.
+	ErrUnavailable = errors.New("worker placement: the selection service has no worker it can give now")
+	// ErrUnanswered is a Request with no answer this side can read. The
+	// service may have reserved a worker for it: the same Request asks.
+	ErrUnanswered = errors.New("worker placement: the selection service did not answer")
+)
+
+// maxReply is the longest answer read: a statement's fields are each far
+// shorter than a signed envelope may be.
+const maxReply = signed.MaxBytes
+
+// Service is a selection service reached over HTTP. Client is the caller's:
+// it reaches only the service, on a connection that proves each end to the
+// other, and follows no redirect. URL is where the service takes
+// selections.
+type Service struct {
+	Client *http.Client
+	URL    string
+}
+
+func (s Service) Select(ctx context.Context, r Request) (Reply, error) {
+	body, err := json.Marshal(r)
+	if err != nil {
+		return Reply{}, fmt.Errorf("worker placement: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.URL, bytes.NewReader(body))
+	if err != nil {
+		return Reply{}, fmt.Errorf("worker placement: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := s.Client.Do(req)
+	if err != nil {
+		return Reply{}, fmt.Errorf("%w: %w", ErrUnanswered, err)
+	}
+	defer resp.Body.Close() //nolint:errcheck // the reply is read or dropped below
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusBadRequest:
+		return Reply{}, ErrMalformed
+	case http.StatusForbidden:
+		return Reply{}, ErrDenied
+	case http.StatusConflict:
+		return Reply{}, ErrConflict
+	case http.StatusServiceUnavailable:
+		return Reply{}, ErrUnavailable
+	default:
+		return Reply{}, fmt.Errorf("%w: HTTP %d", ErrUnanswered, resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
+	if err != nil {
+		return Reply{}, fmt.Errorf("%w: %w", ErrUnanswered, err)
+	}
+	if len(raw) > maxReply {
+		return Reply{}, fmt.Errorf("%w: its answer is over %d bytes", ErrUnanswered, maxReply)
+	}
+	var reply Reply
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err = dec.Decode(&reply); err != nil {
+		return Reply{}, fmt.Errorf("%w: %w", ErrUnanswered, err)
+	}
+	if dec.More() {
+		return Reply{}, fmt.Errorf("%w: more follows its answer", ErrUnanswered)
+	}
+	return reply, nil
+}
+
+// statement is the create statement of r on worker under the serve order
+// numbered seq, unsigned.
+func (r Request) statement(worker string, seq int64) placementv1.Statement {
+	return placementv1.Statement{
+		Version: r.Version, Cell: r.Cell, Worker: worker, Team: r.Team, Controller: r.Controller, Epoch: r.Epoch,
+		Under: placementv1.UnderOrder, Seq: seq, Session: r.Session, Kind: r.Kind, Class: r.Class,
+		Generation: r.Generation, Shape: r.Shape, EndBy: r.EndBy, CreateID: r.CreateID, IssuedAt: r.IssuedAt, CreateBy: r.CreateBy,
+	}
+}
+
+// selected returns the statement to sign for reply when reply is a
+// selection for r and nothing else: every field r gave comes back as it
+// was given, and the service filled in a worker, a serve order and that
+// order's reference.
+func (r Request) selected(reply Reply) (placementv1.Statement, error) {
+	s := reply.Statement
+	want := r.statement(s.Worker, s.Seq)
+	got, err := json.Marshal(s)
+	if err != nil {
+		return placementv1.Statement{}, fmt.Errorf("%w: %w", ErrReply, err)
+	}
+	asked, err := json.Marshal(want)
+	if err != nil {
+		return placementv1.Statement{}, fmt.Errorf("%w: %w", ErrReply, err)
+	}
+	switch {
+	case !bytes.Equal(got, asked):
+		return placementv1.Statement{}, fmt.Errorf("%w: its statement is not the one asked for, under a serve order", ErrReply)
+	case s.Worker == "" || s.Seq < 1:
+		return placementv1.Statement{}, fmt.Errorf("%w: it names no worker or no serve order", ErrReply)
+	case !isReference(reply.OrderRef):
+		return placementv1.Statement{}, fmt.Errorf("%w: its order reference is not a SHA-256 in lower-case hex", ErrReply)
+	}
+	return want, nil
+}
+
+func isReference(ref string) bool {
+	if len(ref) != 64 {
+		return false
+	}
+	for _, c := range ref {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
