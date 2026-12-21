@@ -31,43 +31,42 @@ type removing struct {
 	mu    sync.Mutex
 	vms   map[string]vm.Held
 	disks map[string]string
-	// remains is the mark of each VM a removal that began left part of,
-	// and done the mark of each removal the engine carried out.
-	remains, done map[string]string
-	calls         []string
+	// remains is the mark of each VM a removal that began left part of.
+	remains map[string]string
+	calls   []string
 	// before runs with the VM's lock held, before decide.
 	before func()
 	// stop fails a removal once decide allowed it and before the VM is
 	// marked: the VM is left whole. cut fails it once the VM is marked,
-	// which leaves the VM as a removal's remains. lost fails it once the
-	// VM is gone. finishErr fails FinishRelease. leaves has a removal
-	// answer that it removed a VM it left whole.
-	stop, cut, lost, finishErr error
-	leaves                     bool
+	// which leaves the VM as a removal's remains. finishErr fails
+	// FinishRelease. leaves has a removal answer that it removed a VM it
+	// left whole.
+	stop, cut, finishErr error
+	leaves               bool
 	// removed is told each VM as it is removed.
 	removed func(key string)
 }
 
-func (e *engine) Release(_ context.Context, key string, decide func(vm.Held) (string, error), gone func() error) error {
+func (e *engine) Release(_ context.Context, key string, decide func(vm.Held) (string, error), marked, gone func() error) error {
 	if e.removing == nil {
 		return errors.New("this engine releases no VM")
 	}
-	return e.removing.release(key, decide, gone)
+	return e.removing.release(key, decide, marked, gone)
 }
 
-func (e *engine) FinishRelease(_ context.Context, key, mark string, gone func() error) error {
+func (e *engine) FinishRelease(_ context.Context, key, mark string, marked, gone func() error) error {
 	if e.removing == nil {
 		return errors.New("this engine releases no VM")
 	}
-	return e.removing.finish(key, mark, gone)
+	return e.removing.finish(key, mark, marked, gone)
 }
 
-func (m *removing) release(key string, decide func(vm.Held) (string, error), gone func() error) (err error) {
+func (m *removing) release(key string, decide func(vm.Held) (string, error), marked, gone func() error) (err error) {
 	m.mu.Lock()
 	m.calls = append(m.calls, "release "+key)
 	h, ok := m.vms[key]
 	_, remains := m.remains[key]
-	before, stop, cut, lost, leaves := m.before, m.stop, m.cut, m.lost, m.leaves
+	before, stop, cut, leaves := m.before, m.stop, m.cut, m.leaves
 	m.mu.Unlock()
 	switch {
 	case remains:
@@ -94,14 +93,14 @@ func (m *removing) release(key string, decide func(vm.Held) (string, error), gon
 	if leaves {
 		return nil
 	}
-	if cut != nil {
-		m.mu.Lock()
-		m.remains[key] = mark
-		m.mu.Unlock()
-		return fmt.Errorf("%w: %w", vm.ErrReleaseBegun, cut)
+	m.mu.Lock()
+	m.remains[key] = mark
+	m.mu.Unlock()
+	if err = marked(); err == nil && cut != nil {
+		err = cut
 	}
-	if err = m.remove(key, mark, gone); err == nil && lost != nil {
-		err = lost
+	if err == nil {
+		err = m.remove(key, gone)
 	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", vm.ErrReleaseBegun, err)
@@ -109,33 +108,32 @@ func (m *removing) release(key string, decide func(vm.Held) (string, error), gon
 	return nil
 }
 
-func (m *removing) finish(key, mark string, gone func() error) error {
+func (m *removing) finish(key, mark string, marked, gone func() error) error {
 	m.mu.Lock()
 	m.calls = append(m.calls, "finish "+key)
 	_, ok := m.vms[key]
-	marked, done, finishErr := m.remains[key], m.done[key], m.finishErr
+	began, finishErr := m.remains[key], m.finishErr
 	m.mu.Unlock()
 	switch {
 	case finishErr != nil:
 		return finishErr
-	case ok && marked != mark:
-		return fmt.Errorf("%s is not marked %s", key, mark)
-	case !ok && done != mark:
-		return fmt.Errorf("nothing says the removal %s of %s was carried out", mark, key)
-	}
-	if !ok {
+	case !ok:
 		return gone()
+	case began != mark:
+		return fmt.Errorf("%s is not marked %s", key, mark)
 	}
-	return m.remove(key, mark, gone)
+	if err := marked(); err != nil {
+		return err
+	}
+	return m.remove(key, gone)
 }
 
-// remove takes key's VM off the machine as the removal marked mark does,
-// and then has the machine forget the rest of it.
-func (m *removing) remove(key, mark string, gone func() error) error {
+// remove takes key's VM off the machine, and then has the machine forget
+// the rest of it.
+func (m *removing) remove(key string, gone func() error) error {
 	m.mu.Lock()
 	delete(m.vms, key)
 	delete(m.remains, key)
-	m.done[key] = mark
 	removed := m.removed
 	m.mu.Unlock()
 	m.h.engine.mu.Lock()
@@ -188,7 +186,7 @@ func newReleasing(t *testing.T) *releasing {
 	if err := os.WriteFile(state, releaseState, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r.machine = &removing{h: r.house, vms: map[string]vm.Held{}, disks: map[string]string{}, remains: map[string]string{}, done: map[string]string{}}
+	r.machine = &removing{h: r.house, vms: map[string]vm.Held{}, disks: map[string]string{}, remains: map[string]string{}}
 	r.engine.removing = r.machine
 	for _, team := range []string{teamA, teamB} {
 		key := team + "-" + releaseRun
@@ -585,8 +583,14 @@ func TestAReleaseStoppedBeforeItsVMIsMarkedChecksThatVMAgainInFull(t *testing.T)
 
 func TestARemovalTheMachineCarriedOutIsKeptAfterAStop(t *testing.T) {
 	r := newReleasing(t)
-	// The machine removed the VM and stopped before the removal was kept.
-	r.machine.lost, r.machine.finishErr = errors.New("the machine stopped"), errors.New("the machine is stopped")
+	// The machine removed the VM and stopped before the removal was kept:
+	// it can no longer be asked what it holds.
+	key := teamA + "-" + releaseRun
+	r.machine.removed = func(string) {
+		r.engine.mu.Lock()
+		r.engine.unreadable = map[string]error{key: errors.New("the machine stopped")}
+		r.engine.mu.Unlock()
+	}
 	if got, err := r.service.Release(r.ctx, r.op); err == nil {
 		t.Fatalf("a release that stopped answered %+v", got)
 	}
@@ -597,7 +601,9 @@ func TestARemovalTheMachineCarriedOutIsKeptAfterAStop(t *testing.T) {
 		t.Fatalf("the removal was kept before the stop: %v, %v", removed, err)
 	}
 
-	r.machine.lost, r.machine.finishErr = nil, nil
+	r.engine.mu.Lock()
+	r.engine.unreadable = nil
+	r.engine.mu.Unlock()
 	r.restart(func(*workercheck.VMRecord) {})
 	r.bind()
 	r.ctx, r.link = r.on(teamA, firstOfA)
@@ -674,7 +680,7 @@ func TestAKeptRemovalRetiresTheGenerationItsCutLeftCounted(t *testing.T) {
 	if err := r.kept.Decide(r.op, "vm-of-"+teamA); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.machine.remove(teamA+"-"+releaseRun, "the removal's mark", func() error { return nil }); err != nil {
+	if err := r.machine.remove(teamA+"-"+releaseRun, func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.kept.Removed(r.op); err != nil {
