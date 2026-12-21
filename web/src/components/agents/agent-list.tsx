@@ -151,12 +151,13 @@ export function AgentList({
               <IconTile className="size-8"><AgentGlyph agent={glyph} colored className="size-5" /></IconTile>
               <span className={cn('flex flex-1 flex-col', compactAction ? 'min-w-0 basis-36 wrap-anywhere' : 'min-w-48')}>
                 <span className={cn('text-ui font-medium text-text', !compactAction && 'truncate')}>{name}</span>
-                {/* One line: the modes truncate first, then the state; the whole line is the tooltip. */}
+                {/* One line, whole in its tooltip. */}
                 <span title={`${facts(agent, !!compactAction)} / ${supportWords(agent)}`} className="flex min-w-0 items-center gap-x-1.5 text-ui-sm text-muted">
                   {problem ? <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" /> : <StatusMark tone={available ? 'done' : 'neutral'} />}
-                  <span className="min-w-0 truncate">{facts(agent, !!compactAction)}</span>
+                  {/* The state keeps its words while the modes give way; only a state longer than the line truncates. */}
+                  <span className="max-w-full shrink-0 truncate">{facts(agent, !!compactAction)}</span>
                   <span aria-hidden className="text-icon-faint">/</span>
-                  <span className="min-w-0 shrink-[8] truncate">{support}</span>
+                  <span className="min-w-0 truncate">{support}</span>
                 </span>
                 {problem && <span className="font-code text-ui-sm break-words text-muted">{problem}</span>}
               </span>
