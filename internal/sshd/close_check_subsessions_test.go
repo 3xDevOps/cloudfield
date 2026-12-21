@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -155,5 +156,36 @@ func TestWorkMergedReadsEveryBranchInOneSessionsTime(t *testing.T) {
 	}
 	if git.left[2] > landedBudget-40*time.Millisecond {
 		t.Fatalf("the third branch had %s, want what the first two left of %s", git.left[2], landedBudget)
+	}
+}
+
+// Edits the final commit could not save are in no commit, so the merge of
+// what was committed before them says nothing of them.
+func TestCloseCheckWarnsOfASubsessionsUnpublishedWork(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	lead := leadSession(t, e, "lead")
+	kept := endedSubsession(t, e, lead, "kept", "c1", nil)
+	endedSubsession(t, e, lead, "saved", "c1", nil)
+	e.git.land("c1")
+	e.runs.mu.Lock()
+	e.runs.refusals = map[domain.RunID][]protocol.PublishRefusal{kept.ID: {{Branch: kept.Branch, Outcome: string(domain.PublishCommitFailed), Kept: true, Error: "pre-commit hook failed"}}}
+	e.runs.mu.Unlock()
+	want := []protocol.CloseWarning{
+		{Kind: protocol.CloseWarningSubsessions, RunIDs: []string{string(kept.ID)}, EndedRunIDs: []string{string(kept.ID)}, Detail: "1 subsession close with it: " + string(kept.ID) + " (kept)"},
+		{Kind: protocol.CloseWarningUnpublished, Subsession: string(kept.ID), Detail: "Checkout kept for branch cloudfield/kept: pre-commit hook failed"},
+	}
+	if check := closeCheckOf(t, e, lead); !reflect.DeepEqual(check.Warnings, want) {
+		t.Fatalf("warnings = %+v, want %+v", check.Warnings, want)
+	}
+	e.runs.mu.Lock()
+	e.runs.refusalsErr = errors.New("database is locked")
+	e.runs.mu.Unlock()
+	var res protocol.RunCloseCheckResult
+	if err := controlClient(t, e).Call(protocol.MethodRunCloseCheck, protocol.RunCloseCheckParams{RunIDs: []string{string(lead.ID)}}, &res); err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Runs) != 1 || res.Runs[0].Error == nil {
+		t.Fatalf("a check that cannot read them = %+v, want its error", res.Runs)
 	}
 }

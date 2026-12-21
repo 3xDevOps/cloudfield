@@ -157,6 +157,11 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 		if err != nil {
 			return nil, false, rpcError(err)
 		}
+		unpublished, err := s.unpublishedWarnings(ctx, actor, child)
+		if err != nil {
+			return nil, false, rpcError(err)
+		}
+		childWork = append(childWork, unpublished...)
 		if child.Protected {
 			childWork = append(childWork, protectedWarning)
 		}

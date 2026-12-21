@@ -326,10 +326,24 @@ func (s *Server) finishedWarnings(ctx context.Context, actor permissions.Actor, 
 	warnings = slices.DeleteFunc(warnings, func(w protocol.CloseWarning) bool {
 		return w.Subsession == "" && (w.Kind == protocol.CloseWarningPullRequest || w.Kind == protocol.CloseWarningUnmergedWork)
 	})
-	refusals, err := s.cfg.Runs.ReadPublishRefusals(ctx, run)
+	unpublished, err := s.unpublishedWarnings(ctx, actor, run)
 	if err != nil {
 		return []protocol.CloseWarning{}, rpcError(err)
 	}
+	if warnings = append(warnings, unpublished...); warnings == nil {
+		warnings = []protocol.CloseWarning{}
+	}
+	return warnings, nil
+}
+
+// unpublishedWarnings are the branches of run Cloudfield has not published
+// or kept a checkout for.
+func (s *Server) unpublishedWarnings(ctx context.Context, actor permissions.Actor, run *domain.Run) ([]protocol.CloseWarning, error) {
+	refusals, err := s.cfg.Runs.ReadPublishRefusals(ctx, run)
+	if err != nil || len(refusals) == 0 {
+		return nil, err
+	}
+	var warnings []protocol.CloseWarning
 	// A carried session's git errors read as the line, without branches.
 	line := s.cfg.Carry.Reads(carryViewer(ctx, actor.ID)).Line(ctx, run.ID)
 	for _, refusal := range refusals {
@@ -350,9 +364,6 @@ func (s *Server) finishedWarnings(ctx context.Context, actor permissions.Actor, 
 			detail += ": " + reason
 		}
 		warnings = append(warnings, protocol.CloseWarning{Kind: protocol.CloseWarningUnpublished, Detail: detail})
-	}
-	if warnings == nil {
-		warnings = []protocol.CloseWarning{}
 	}
 	return warnings, nil
 }

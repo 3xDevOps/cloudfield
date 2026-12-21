@@ -1385,11 +1385,12 @@ holds for a pull request the agent opened with `gh`. When the session's own
 base branch does not hold the commit, the server asks the same of the
 branches its recorded merged pull requests merged into and of the base
 branch of each session above it, so a subsession squash-merged into `main`
-counts although its parent's branch never holds it. Such a branch must hold
-every change made since the session started: a subsession that only undid
-its parent's work is not merged because `main` never had that work. The
-session's own branch, and those its pull requests were opened from, are not
-asked. Branches that do not hold the commit are fetched from the
+counts although its parent's branch never holds it. Of such a branch only what
+the session changed since it started is asked, whatever became of its
+parent's work. Where it changed a file its parent had changed before it, the
+branch must have held the parent's work first: a subsession that undid a
+change `main` never had is not merged. The session's own branch, and those
+its pull requests were opened from, are not asked. Branches that do not hold the commit are fetched from the
 workspace's mirror first, at most every 30 seconds for a workspace and
 waiting 3 seconds; a workspace with no mirror knows only what members
 pushed. One session's read of the repository takes at most 2 seconds over
@@ -1405,14 +1406,15 @@ skips `unmerged_work`. It reads like `run.get`, so any approved
 member may call it; a session that does not exist answers with its own
 `error` and leaves the others unaffected. Each warning has a `kind`, a `detail`
 sentence and, where it applies, `url`, `count` and `run_ids`. A subsession that
-closes with the session adds its own `pull_request`, `unmerged_work` and
-`awaited` warnings, with `subsession` naming it; their `detail` does not repeat the subsession:
+closes with the session adds its own `pull_request`, `unmerged_work`,
+`unpublished` and `awaited` warnings, with `subsession` naming it; their `detail` does not repeat the subsession:
 
 | `kind` | When |
 | --- | --- |
 | `protected` | The session is protected (`cfd protect`). |
-| `pull_request` | A pull request recorded for it was neither merged nor closed when Cloudfield last checked it; `url` links it and `observed_at` is when that was. The check first reads such pull requests of the session and of the subsessions that close with it again from GitHub, with the GitHub login of each session's home: those last checked over 30 seconds ago, at most 20 for one call, longest unread first, waiting 3 seconds in all. One it did not read, or could not, still warns with its old `observed_at`. The check does not wait for the search for pull requests the agent opened with `gh`: it starts one, at most once a minute and otherwise when that minute ends, and a later check reads what it records. |
+| `pull_request` | A pull request recorded for it was neither merged nor closed when Cloudfield last checked it; `url` links it and `observed_at` is when that was. The check first reads such pull requests of the session and of the subsessions that close with it again from GitHub, with the GitHub login of each session's home: those last checked over 30 seconds ago, at most 20 for one call, longest untried first, waiting 3 seconds in all. One it did not read, or could not, still warns with its old `observed_at`. The check does not wait for the search for pull requests the agent opened with `gh`: it starts one, at most once a minute and otherwise when that minute ends, and a later check reads what it records. |
 | `unmerged_work` | Its branch has commits past its base, `merged_pull_request` is false and no open pull request is recorded for its own repository. |
+| `unpublished` | A branch of a subsession Cloudfield has not published, or a checkout it kept for one, whose work may be in no commit; `detail` has git's error. Only `run.review_finished` lists the session's own. |
 | `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. While its reported success stands, the reports and notices of its attached subsessions that have ended do not count: they do not wake a finished session, so they wait unread for its next turn. |
 | `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |
 | `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `run_ids`. One that has ended is listed only for a warning of its own: `ended_run_ids` names those, and `count` is the open ones. |
