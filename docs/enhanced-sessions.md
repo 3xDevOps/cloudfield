@@ -430,15 +430,17 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   opened or closed them yourself or a subagent still runs. When a turn ends
   with no request, the session says **Waiting for your reply**, and the header's
   **Reply** focuses the composer.
-- Under the message box, a tray holds the session's branch with **Copy**,
-  the to-dos, the subagents, the sandbox's meters, and the changed files with
-  **Review**. Each item opens its list above the tray; opening one closes the
-  others. The subagents item appears with the first subagent or workflow the
-  agent launches and counts them ("3 subagents and 1 workflow / 2 running, 1
-  failed"). Its list has one row each, running ones first; click a row to
-  open that subagent or workflow beside the chat. Once the session finishes
-  and every subagent and workflow succeeded, open the work header in Chat to
-  see them again.
+- Over the message box, a shelf holds the to-dos, the subagents and the
+  changed files, and **Interrupt** while a turn runs. Each item opens its list
+  upward, above the shelf's items; opening one closes the others. Under the
+  box, a strip holds the session's branch with **Copy**, the sandbox's meters,
+  and **Review** once files have changed. In a narrow box the shelf's words
+  give way to counts. The subagents item appears with the first subagent or
+  workflow the agent launches and counts them ("3 subagents and 1 workflow /
+  2 running, 1 failed"). Its list has one row each, running ones first; click
+  a row to open that subagent or workflow beside the chat. Once the session
+  finishes and every subagent and workflow succeeded, open the work header in
+  Chat to see them again.
 - With omp, one `task` call can start several subagents. Each appears when
   it starts, not while it waits for a slot. Open its row for the assignment,
   tool previews and any nested agents omp reported. A background agent’s
@@ -450,10 +452,10 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   Details, which lists **Memory** and **CPU** above **Sandbox size**.
   Memory and CPU show while the sandbox is awake, for the session's owner and
   super admins; Disk shows its last measure while the sandbox is awake or
-  asleep. A resource with no limit has no bar. In a narrow tray the bars fold
+  asleep. A resource with no limit has no bar. In a narrow box the bars fold
   into one mark, then leave. When a reading fails, a red mark leads the
   dimmed last bars, and Details shows the error under the rows.
-- While the agent keeps a to-do list, the tray shows how many are done and
+- While the agent keeps a to-do list, the shelf shows how many are done and
   the one in progress ("To-dos 2 of 5 Run the tests"). Click it for the
   whole list, scrolled to the one in progress. It leaves once every to-do is
   done or the session ends.
@@ -468,8 +470,8 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   show inline. **Hide from Session**, under **Agent messages** in Details,
   turns agent messages off.
 - Scrolling near the top loads older items. A failed load shows the server's
-  error with **Retry**. Once you scroll up, **Jump to latest** above the
-  composer takes you back to the end.
+  error with **Retry**. Once you scroll up, **Jump to latest**, over the end
+  of the conversation, takes you back to the end.
 - `Esc` in an empty composer moves focus to the timeline. `Esc` again leaves the
   session.
 
@@ -538,10 +540,14 @@ and the button sends. The button changes with the turn:
 | **Resume** | the session is paused | resumes it |
 | **Ask** | the message starts with `/btw` | asks a [side question](#side-questions); the turn goes on |
 
-While a turn runs, **Interrupt** sits in its own row above the box, whatever
-the box holds: it stops the turn and cancels its requests. While the agent
-only waits on background work, **Stop waiting** takes its place: it stops
-the wait, and tasks already started keep running.
+While a turn runs, **Interrupt** sits at the right end of the shelf over the
+box, whatever the box holds: it stops the turn and cancels its requests. While
+the agent only waits on background work, **Stop waiting** takes its place: it
+stops the wait, and tasks already started keep running.
+
+The controls under the text stay on one line. In a narrow box their words give
+way to their icons, the mode's name first and the send button's last; hover or
+focus a control for its name.
 
 `Enter` never interrupts. `Mod+Shift+Enter` always queues, except a `/btw`
 message. `/` lists the agent's commands, led by `/btw` where the agent answers

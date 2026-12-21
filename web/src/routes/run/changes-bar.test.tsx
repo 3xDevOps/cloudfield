@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { api } from '@/lib/api'
 import type { FileDiffStat } from '@/lib/types'
-import { ChangesBar, ChangesNote } from '@/routes/run/changes-bar'
+import { ChangesBar, ChangesNote, ReviewButton } from '@/routes/run/changes-bar'
 import { useStore } from '@/store'
 import { diffSnapshot, initialDiff } from '@/store/diff'
 import { toRecord } from '@/store/runs'
@@ -33,7 +33,7 @@ function seed(opts: { files?: FileDiffStat[]; truncated?: boolean; status?: 'run
 
 const go = vi.fn()
 
-/** As in Chat: the note above the composer, the bar in its tray. */
+/** As in Chat: the note above the composer, the bar in its shelf. */
 function Changes({ run }: { run: ReturnType<typeof seed> }) {
   return <><ChangesNote run={run} go={go} /><ChangesBar run={run} go={go} /></>
 }
@@ -68,14 +68,25 @@ describe('ChangesBar', () => {
     expect(screen.queryByRole('list')).toBeNull()
   })
 
-  it('opens Changes through its frame at a file or at the whole review', () => {
-    render(<ChangesBar run={seed({ files })} go={go} />)
+  it('opens Changes through its frame at a file, or from Review in the strip at the whole review', () => {
+    const record = seed({ files })
+    render(<><ChangesBar run={record} go={go} /><ReviewButton run={record} go={go} /></>)
     fireEvent.click(screen.getByRole('button', { name: /2 files changed/ }))
     fireEvent.click(screen.getByRole('button', { name: /old\.go/ }))
     expect(go).toHaveBeenLastCalledWith('changes', undefined, { file: 'internal/old.go' })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+    const review = screen.getByRole('button', { name: 'Review' })
+    expect(review.closest('[data-slot=changes-bar]'), 'Review stays under the box').toBeNull()
+    fireEvent.click(review)
     expect(go).toHaveBeenLastCalledWith('changes', undefined, { diff: 'current' })
+  })
+
+  it('offers Review only while there are changed files to review', () => {
+    for (const record of [seed(), seed({ files: [] }), seed({ files, status: 'merged' })]) {
+      const { unmount } = render(<ReviewButton run={record} go={go} />)
+      expect(screen.queryByRole('button', { name: 'Review' })).toBeNull()
+      unmount()
+    }
   })
 
   it('renders nothing without files or once the run is merged, but stays for a failed run', () => {

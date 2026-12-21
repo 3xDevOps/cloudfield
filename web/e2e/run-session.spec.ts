@@ -98,12 +98,12 @@ test('an Enhanced run streams, answers a permission, takes a message and stops o
   // The demo ticks its three to-dos off within a few seconds, so each poll reads the bar's place and count at once.
   const todos = page.getByRole('region', { name: 'To-dos', exact: true })
   await expect.poll(async () => {
-    // The region is display: contents and has no box of its own, so its row is measured.
+    // The region is display: contents and has no box of its own, so its button is measured.
     const row = todos.getByRole('button')
     const [bar, composer] = await Promise.all([row.boundingBox({ timeout: 50 }).catch(() => null), box.boundingBox()])
-    if (!bar || !composer || bar.y < composer.y + composer.height) return ''
+    if (!bar || !composer || bar.y + bar.height > composer.y) return ''
     return (await row.textContent({ timeout: 50 }).catch(() => null)) ?? ''
-  }, { message: 'the to-dos sit in the tray under the message box while the turn runs', intervals: [100], timeout: 30_000 }).toMatch(/To-dos [0-2] of 3/)
+  }, { message: 'the to-dos sit in the shelf over the message box while the turn runs', intervals: [100], timeout: 30_000 }).toMatch(/To-dos [0-2] of 3/)
   // The mock advertises steering but does not implement it, so wait for the turn to end and its block to shut.
   const steps = log.getByRole('button', { name: /^Read 2 files, ran 1 command and edited 1 file/ })
   await expect(steps).toHaveAttribute('aria-expanded', 'false', { timeout: 30_000 })

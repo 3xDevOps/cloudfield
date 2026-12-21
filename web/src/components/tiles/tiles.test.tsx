@@ -1007,7 +1007,7 @@ describe('the composer', () => {
     expect(document.activeElement).toBe(docked)
     expect(docked.rows).toBe(2)
     expect(state().route).toEqual(route)
-    const footer = tile(1).getByRole('button', { name: 'Attach files' }).closest('.wrap-from-end')!
+    const footer = tile(1).getByRole('button', { name: 'Attach files' }).closest('[data-slot=composer-tools]')!
     expect(footer.className).toContain('pointer-events-none')
     fireEvent.pointerMove(window)
     expect(footer.className).not.toContain('pointer-events-none')

@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { Plus, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { isTerminalImageType, MAX_TERMINAL_IMAGE_BYTES, TERMINAL_IMAGE_TYPES } from '@/lib/api'
+import { toolSquare } from '@/routes/run/composer-fold'
 import { maxAttachments, usePreviewURL } from '@/routes/run/composer-images'
 import type { ComposerImage } from '@/routes/run/composer-state'
 
@@ -84,7 +85,7 @@ export function LaunchImageButton({ images, refusal, disabled }: { images: Launc
         variant="ghost"
         label="Attach images"
         hint={refusal ?? 'Attach, paste or drop images'}
-        className="size-7.5"
+        className={toolSquare}
         aria-disabled={refusal ? true : undefined}
         disabled={disabled || images.images.length >= maxAttachments}
         onClick={() => !refusal && input.current?.click()}

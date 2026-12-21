@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { PlanEntries } from '@/components/ui/session-blocks'
 import type { SessionItem, SessionState } from '@/lib/session-types'
 import { PlanBar } from '@/routes/run/plan-bar'
-import { SessionTray } from '@/routes/run/session-tray'
+import { SessionShelf, SessionTray } from '@/routes/run/session-tray'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
 import { item, resetItems, state } from '@/test/acp-stream'
@@ -66,7 +66,7 @@ describe('PlanBar', () => {
     expect(within(list).getAllByRole('listitem').map((row) => row.textContent)).toEqual(plan.map((entry) => entry.content))
     expect(within(list).getAllByRole('listitem').map((row) => row.getAttribute('aria-current'))).toEqual([null, 'step', null])
     expect(toggle.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
-    // The open list takes the tray's first row, above every item, so no item moves when another's list opens.
+    // The open list takes the shelf's first row, above every item, so no item moves when another's list opens.
     expect(bar()!.className).toBe('contents')
     expect(document.getElementById(toggle.getAttribute('aria-controls')!)!.className).toContain('row-start-1')
     expect(useStore.getState().expandedRows.run_1).toEqual({ 'plan-bar': true })
@@ -103,21 +103,20 @@ describe('PlanBar', () => {
     expect(document.getElementById(toggle.getAttribute('aria-controls')!)!.scrollTop).toBe(24 * 24 - (192 - 24) / 2)
   })
 
-  it('stays out of a Standard session\'s tray, even with a list left from Enhanced', () => {
+  it('stays out of a Standard session\'s shelf, even with a list left from Enhanced', () => {
     seed(plan)
-    render(<SessionTray run={toRecord(run({ id: 'run_1', mode: 'tui', acp: false }))} go={() => {}} changes={false} active openDetails={() => {}} />)
+    render(<SessionShelf run={toRecord(run({ id: 'run_1', mode: 'tui', acp: false }))} go={() => {}} changes={false} />)
     expect(bar()).toBeNull()
   })
 
-  it('keeps the tray\'s last column, Changes and Review, at its whole width beside a long branch and to-do', () => {
+  it('shows in an Enhanced session\'s shelf, never in the strip under the box', () => {
     seed(plan)
-    for (const branch of ['cloudfield/add-rate-limiting-to-the-public-api-so-e', '']) {
-      const { container, unmount } = render(<SessionTray run={toRecord(run({ id: 'run_1', mode: 'acp', acp: true, branch }))} go={() => {}} changes active openDetails={() => {}} />)
-      // jsdom lays nothing out: an `auto` last column shares space with the truncating ones and Review spills past the box.
-      const columns = container.querySelector('[data-slot=composer-tray]')!.className.match(/grid-cols-\[[^\]]*\]/g)!
-      expect(columns.map((track) => track.split('_').at(-1))).toEqual(columns.map(() => 'max-content]'))
-      unmount()
-    }
+    const record = toRecord(run({ id: 'run_1', mode: 'acp', acp: true, branch: 'cloudfield/add-rate-limiting' }))
+    const { container } = render(<><SessionShelf run={record} go={() => {}} changes /><SessionTray run={record} go={() => {}} changes active openDetails={() => {}} /></>)
+    const strip = container.querySelector<HTMLElement>('[data-slot=composer-tray]')!
+    expect(bar()).not.toBeNull()
+    expect(strip.contains(bar())).toBe(false)
+    expect(within(strip).getByText('cloudfield/add-rate-limiting')).toBeDefined()
   })
 
   it('follows the main agent, not a subagent, and leaves once the list is emptied', () => {

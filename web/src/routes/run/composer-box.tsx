@@ -11,7 +11,9 @@ import { Tooltip } from '@/components/ui/tooltip'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { isPress, shortcutLabel, useKeybindings } from '@/lib/keybindings'
 import { cn } from '@/lib/utils'
+import { sendFold, shelfFold, toolSquare } from '@/routes/run/composer-fold'
 import { pillHint, saveComposerDraft, type Pill } from '@/routes/run/composer-state'
+import { shelfItem } from '@/routes/run/session-bars'
 import { sessionColumn } from '@/routes/run/session-rows'
 
 export function ComposerFrame({ docked, children }: { docked?: boolean; children: React.ReactNode }) {
@@ -22,12 +24,25 @@ export function ComposerFrame({ docked, children }: { docked?: boolean; children
   )
 }
 
-/** The text box or the gate, and under it the session's tray on the composer's own fill. */
-function Shell({ tray, children }: { tray?: React.ReactNode; children: React.ReactNode }) {
+/**
+ * The shelf over the text box or the gate, and under the box the session's strip on the composer's own fill. The shelf
+ * starts 20px in from the box's leading edge, clear of its corner, and reaches that edge once its items need the room.
+ * It tucks 14px behind the box, so the box's corners sit on its fill.
+ */
+function Shell({ shelf, stop, tray, children }: { shelf?: React.ReactNode; stop?: React.ReactNode; tray?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="@container/composer rounded-composer has-[[data-slot=composer-tray]]:bg-soft has-[[data-slot=composer-tray]]:ring-1 has-[[data-slot=composer-tray]]:ring-seam">
-      {children}
-      {tray}
+    <div className="@container/composer">
+      <div
+        data-slot="composer-shelf"
+        className="ml-auto grid w-fit max-w-full min-w-[calc(100%_-_--spacing(5))] grid-cols-[minmax(0,auto)_minmax(0,auto)_max-content_minmax(0,1fr)_max-content] items-center rounded-t-composer bg-soft px-1 pt-0.75 pb-4.25 -mb-3.5 ring-1 ring-seam empty:hidden"
+      >
+        {shelf}
+        {stop}
+      </div>
+      <div className="relative rounded-composer has-[[data-slot=composer-tray]]:bg-soft has-[[data-slot=composer-tray]]:ring-1 has-[[data-slot=composer-tray]]:ring-seam">
+        {children}
+        {tray}
+      </div>
     </div>
   )
 }
@@ -61,11 +76,11 @@ export function DraftFailure({ runID, failure, compact = false, onDismiss = () =
 }
 
 /** The box when it takes no message: why, and the one action that lifts it. */
-export function Closed({ runID, reason, action, failure, tray }: { runID: string; reason: string; action?: React.ReactNode; failure?: string; tray?: React.ReactNode }) {
+export function Closed({ runID, reason, action, failure, shelf, tray }: { runID: string; reason: string; action?: React.ReactNode; failure?: string; shelf?: React.ReactNode; tray?: React.ReactNode }) {
   return (
     <>
       <DraftFailure runID={runID} failure={failure} />
-      <Shell tray={tray}>
+      <Shell shelf={shelf} tray={tray}>
         <div className="flex min-h-12 min-w-0 items-center gap-2.5 rounded-composer bg-canvas py-2 pr-2.25 pl-4 shadow-composer forced-colors:outline-1 forced-colors:outline-solid">
           <Lock aria-hidden className="size-3.5 shrink-0 text-icon-faint" />
           <p role="status" className="min-w-0 flex-1 text-ui-sm text-muted">{reason}</p>
@@ -76,26 +91,29 @@ export function Closed({ runID, reason, action, failure, tray }: { runID: string
   )
 }
 
-/** Interrupt, or Stop waiting: away from Send, so a second press on Send never stops a turn. */
-export function StopButton({ pill, label, disabled, onClick }: { pill: 'interrupt' | 'stop-waiting'; label?: string; disabled: boolean; onClick: () => void }) {
+/**
+ * Interrupt, or Stop waiting: away from Send, so a second press on Send never stops a turn. `shelf`: at the trailing
+ * end of the composer's shelf, as one of its items; otherwise the gate's own button.
+ */
+export function StopButton({ pill, label, disabled, shelf, onClick }: { pill: 'interrupt' | 'stop-waiting'; label?: string; disabled: boolean; shelf?: boolean; onClick: () => void }) {
   const interrupt = pill === 'interrupt'
   return (
     <Button
-      size="sm"
-      variant="secondary"
+      size={shelf ? 'card' : 'sm'}
+      variant={shelf ? 'ghost' : 'secondary'}
       aria-label={interrupt ? 'Interrupt the agent' : 'Stop waiting for background work'}
       hint={pillHint[pill]}
       disabled={disabled}
-      className="h-7.5 gap-1.75 pr-2.5 pl-2.75 hover:not-aria-disabled:bg-state-failed-soft"
+      className={cn('hover:not-aria-disabled:bg-state-failed-soft', shelf ? cn(shelfItem, 'col-start-5 font-medium text-text') : 'h-7.5 gap-1.75 pr-2.5 pl-2.75')}
       onClick={onClick}
     >
       <Square aria-hidden className="size-2.5 fill-current text-state-failed" />
-      {label ?? (interrupt ? 'Interrupt' : 'Stop waiting')}
+      <span className={cn(shelf && shelfFold.stop)}>{label ?? (interrupt ? 'Interrupt' : 'Stop waiting')}</span>
     </Button>
   )
 }
 
-export function ComposerBox({ textarea, label = 'Message the agent', autoFocus, collapsed, value, onIntent, onChange, onCaret, onFocusChange, onSend, onQueue, onEscape, placeholder, describedBy, menu, onKeyDown, combobox, onPaste, readOnly, required, askDisabled, uploading, images, footer, tray }: {
+export function ComposerBox({ textarea, label = 'Message the agent', autoFocus, collapsed, value, onIntent, onChange, onCaret, onFocusChange, onSend, onQueue, onEscape, placeholder, describedBy, menu, onKeyDown, combobox, onPaste, readOnly, required, askDisabled, uploading, images, tools, send, shelf, stop, tray }: {
   textarea: React.RefObject<HTMLTextAreaElement | null>
   label?: string
   autoFocus?: boolean
@@ -120,7 +138,14 @@ export function ComposerBox({ textarea, label = 'Message the agent', autoFocus, 
   /** The one-line box hides the attachment chips, so its Send shows the upload. */
   uploading?: boolean
   images?: React.ReactNode
-  footer: React.ReactNode
+  /** The row under the text: the tools that fold as it narrows, which take the room `send` leaves. */
+  tools: React.ReactNode
+  /** Dictate and the send slot, at the row's trailing end. */
+  send: React.ReactNode
+  /** The session's to-dos, subagents and changed files, in the shelf over the box. */
+  shelf?: React.ReactNode
+  /** Interrupt or Stop waiting, at the shelf's trailing end. */
+  stop?: React.ReactNode
   tray?: React.ReactNode
 }) {
   const coarse = useMediaQuery(coarsePointer)
@@ -177,7 +202,7 @@ export function ComposerBox({ textarea, label = 'Message the agent', autoFocus, 
     <div className="relative">
       <DictationNotice textarea={textarea} className="mb-2" />
       {menu}
-      <Shell tray={collapsed ? undefined : tray}>
+      <Shell shelf={collapsed ? undefined : shelf} stop={collapsed ? undefined : stop} tray={collapsed ? undefined : tray}>
         <div
           className={cn(
             'relative rounded-composer bg-canvas transition-shadow duration-hover ease-hover motion-reduce:transition-none forced-colors:outline-1 forced-colors:outline-solid',
@@ -251,7 +276,10 @@ export function ComposerBox({ textarea, label = 'Message the agent', autoFocus, 
               </Button>
             </>
           ) : (
-            <div className={cn('wrap-from-end mt-1.5 min-w-0 items-center gap-0.5', opening && 'pointer-events-none')}>{footer}</div>
+            <div data-slot="composer-tools" className={cn('mt-1.5 flex min-w-0 items-center gap-0.5', opening && 'pointer-events-none')}>
+              <div className="@container/tools flex min-w-0 flex-1 items-center gap-0.5">{tools}</div>
+              {send}
+            </div>
           )}
         </div>
       </Shell>
@@ -286,13 +314,14 @@ export function Tip({ content, children }: { content: string; children: React.Re
   )
 }
 
-const enterCap = <Kbd aria-hidden className="coarse:hidden @max-[420px]/composer:hidden">{shortcutLabel('composer-send')}</Kbd>
+const enterCap = <Kbd aria-hidden className={cn('coarse:hidden', sendFold.keycap)}>{shortcutLabel('composer-send')}</Kbd>
 
 /**
  * The send slot. Send is an ink square; while a turn runs and the box holds text, Queue and Steer take its place, the
- * one Enter does in ink. An empty box during a turn shows the square, disabled, named for what Enter will do.
+ * one Enter does in ink. An empty box during a turn shows the square, disabled, named for what Enter will do. In a
+ * narrow box a button keeps its icon and its name.
  */
-export function SendActions({ pill, plain, steering, label, hint, description, disabled, onAct, onCancel, tools }: {
+export function SendActions({ pill, plain, steering, label, hint, description, disabled, onAct, onCancel }: {
   pill: Pill
   /** The header holds the filled button for this state. */
   plain?: boolean
@@ -304,8 +333,6 @@ export function SendActions({ pill, plain, steering, label, hint, description, d
   disabled: boolean
   onAct: (pill: Pill) => void
   onCancel?: () => void
-  /** The trailing tools before the slot: the model, the context window, Dictate. */
-  tools: React.ReactNode
 }) {
   const look = pillLook[pill]
   const idle = label === look.label
@@ -315,15 +342,15 @@ export function SendActions({ pill, plain, steering, label, hint, description, d
     slot = (
       <>
         <Tip content={tip('Queue', shortcutLabel('composer-queue'), pillHint.queue)}>
-          <Button size="sm" variant={pill === 'queue' ? 'primary' : 'ghost'} aria-label="Queue" hint={false} disabled={disabled} className="ml-1 h-7.5 px-2" onClick={() => onAct('queue')}>
+          <Button size="sm" variant={pill === 'queue' ? 'primary' : 'ghost'} aria-label="Queue" hint={false} disabled={disabled} className="ml-1 h-7.5 px-2 coarse:px-2.75" onClick={() => onAct('queue')}>
             <ListPlus />
-            <span className="@max-[520px]/composer:hidden">Queue</span>
+            <span className={sendFold.queue}>Queue</span>
           </Button>
         </Tip>
         <Tip content={tip('Steer', shortcutLabel('composer-send'), pillHint.steer)}>
-          <Button size="sm" variant={pill === 'steer' ? 'primary' : 'ghost'} hint={false} disabled={disabled} className="ml-0.5 h-7.5 gap-1.5 pr-1.25 pl-2.5" onClick={() => onAct('steer')}>
+          <Button size="sm" variant={pill === 'steer' ? 'primary' : 'ghost'} aria-label="Steer" hint={false} disabled={disabled} className={cn('ml-0.5 h-7.5 pl-2.5', sendFold.capped)} onClick={() => onAct('steer')}>
             <CornerUpRight />
-            Steer
+            <span className={sendFold.word}>Steer</span>
             {pill === 'steer' && enterCap}
           </Button>
         </Tip>
@@ -335,7 +362,7 @@ export function SendActions({ pill, plain, steering, label, hint, description, d
     const name = pillLook[next].label
     slot = (
       <Tip content={tip(name, hint, pill === 'send' ? description : pillHint[next])}>
-        <Button size="icon" variant="primary" label={name} hint={false} disabled={disabled} className="ml-1 size-7.5 [&_svg:not([class*='size-'])]:size-4" onClick={() => onAct(pill)}>
+        <Button size="icon" variant="primary" label={name} hint={false} disabled={disabled} className={cn(toolSquare, "ml-1 [&_svg:not([class*='size-'])]:size-4")} onClick={() => onAct(pill)}>
           <ArrowUp />
         </Button>
       </Tip>
@@ -343,19 +370,18 @@ export function SendActions({ pill, plain, steering, label, hint, description, d
   } else {
     slot = (
       <Tip content={tip(look.label, hint, description)}>
-        <Button size="sm" variant={plain ? 'secondary' : 'primary'} hint={false} disabled={disabled} className={cn('ml-1 h-7.5', idle && pill === 'queue' && 'gap-1.5 pr-1.25')} onClick={() => onAct(pill)}>
+        <Button size="sm" variant={plain ? 'secondary' : 'primary'} aria-label={label} hint={false} disabled={disabled} className={cn('ml-1 h-7.5', idle && pill === 'queue' ? sendFold.capped : sendFold.bare)} onClick={() => onAct(pill)}>
           <look.Icon />
-          {label}
+          <span className={sendFold.word}>{label}</span>
           {idle && pill === 'queue' && enterCap}
         </Button>
       </Tip>
     )
   }
   return (
-    <div className="wrap-from-end ml-auto min-w-0 items-center justify-start gap-0.5">
-      {tools}
+    <>
       {onCancel && <Button size="sm" variant="ghost" className="h-7.5" onClick={onCancel}>Cancel</Button>}
       {slot}
-    </div>
+    </>
   )
 }

@@ -8,7 +8,8 @@ import { ChangedFileRow } from '@/routes/diff/file-list'
 import { Counts } from '@/routes/diff/patch-view'
 import { SessionReported } from '@/routes/diff/session-reported'
 import type { RunNavigation } from '@/routes/run/header'
-import { toggleSessionBar, trayItem, trayList } from '@/routes/run/session-bars'
+import { shelfFold } from '@/routes/run/composer-fold'
+import { shelfItem, shelfList, toggleSessionBar } from '@/routes/run/session-bars'
 import { useStore } from '@/store'
 import { diffTotals, notCurrentLine, readPersistedDiff } from '@/store/diff'
 import type { RunRecord } from '@/store/runs'
@@ -34,6 +35,20 @@ export function ChangesNote({ run, go }: { run: RunRecord; go: RunNavigation['go
   )
 }
 
+/** The session's diff while it has files to list: none once the checkout is gone, or while the diff is not current. */
+function useChangedFiles(run: RunRecord) {
+  const snapshot = useStore((s) => s.diffs[run.id]?.snapshots[0] ?? s.diffs[run.id]?.persisted)
+  // Closing a run removes its checkout; a failed or interrupted one keeps it until cleanup.
+  const checkout = run.status !== 'merged' && run.status !== 'abandoned'
+  return checkout && !snapshot?.notCurrent && snapshot?.files.length ? snapshot : undefined
+}
+
+/** In the strip under the composer's box, while the session has changed files. */
+export function ReviewButton({ run, go }: { run: RunRecord; go: RunNavigation['go'] }) {
+  if (!useChangedFiles(run)) return null
+  return <Button variant="ghost" size="card" className="ml-auto h-6.5 px-2 text-text coarse:h-11" onClick={() => go('changes', undefined, { diff: 'current' })}>Review</Button>
+}
+
 export function ChangesBar({ run, go }: { run: RunRecord; go: RunNavigation['go'] }) {
   const latest = useStore((s) => s.diffs[run.id]?.snapshots[0])
   const persisted = useStore((s) => s.diffs[run.id]?.persisted)
@@ -41,7 +56,6 @@ export function ChangesBar({ run, go }: { run: RunRecord; go: RunNavigation['go'
   const connected = useStore((s) => s.connection === 'live')
   const expanded = useStore((s) => s.changesOpen[run.id] === true)
   const listID = useId()
-  // Closing a run removes its checkout; a failed or interrupted one keeps it until cleanup.
   const checkout = run.status !== 'merged' && run.status !== 'abandoned'
   const wasConnected = useRef(connected)
   useEffect(() => {
@@ -52,9 +66,8 @@ export function ChangesBar({ run, go }: { run: RunRecord; go: RunNavigation['go'
     if (checkout && connected && !latest && (back || (persisted === undefined && !error))) void readPersistedDiff(useStore, api, run, back)
   }, [checkout, connected, latest, persisted, error, run])
 
-  const snapshot = latest ?? persisted
-  if (!checkout || snapshot?.notCurrent || !snapshot?.files.length) return null
-  const open = (params: Record<string, string>) => go('changes', undefined, params)
+  const snapshot = useChangedFiles(run)
+  if (!snapshot) return null
   const { files, truncated } = snapshot
   const totals = diffTotals(files)!
   return (
@@ -64,33 +77,30 @@ export function ChangesBar({ run, go }: { run: RunRecord; go: RunNavigation['go'
       data-slot="changes-bar"
       className="contents"
     >
-      <ul id={listID} hidden={!expanded} className={cn(trayList, 'py-1')}>
+      <ul id={listID} hidden={!expanded} className={cn(shelfList, 'py-1')}>
         {expanded && files.map((file) => (
           <li key={file.path}>
-            <ChangedFileRow inset file={file} counts={!truncated} onOpen={(path) => open({ file: path })} />
+            <ChangedFileRow inset file={file} counts={!truncated} onOpen={(path) => go('changes', undefined, { file: path })} />
           </li>
         ))}
       </ul>
-      <div className="col-start-5 row-start-2 flex min-w-0 items-center">
-        <Button
-          variant="ghost"
-          size="card"
-          aria-label={`${files.length} ${files.length === 1 ? 'file' : 'files'} changed${truncated ? '' : ` +${totals.additions} −${totals.deletions}`}`}
-          aria-expanded={expanded}
-          aria-controls={listID}
-          className={trayItem}
-          onClick={() => toggleSessionBar(run.id, 'changes', !expanded)}
-        >
-          <FileDiff className="text-icon-faint" />
-          <span className="tabular-nums">
-            <span className="font-medium text-text">{files.length}</span>
-            <span className="@max-[520px]/composer:hidden"> {files.length === 1 ? 'file' : 'files'}</span>
-          </span>
-          {!truncated && <span className="@max-[420px]/composer:hidden"><Counts {...totals} /></span>}
-          <ChevronRight aria-hidden className={cn('size-3 text-icon-faint @max-[420px]/composer:hidden', chevronTurn, expanded && '-rotate-90')} />
-        </Button>
-        <Button variant="ghost" size="card" className="h-6.5 px-2 text-text coarse:h-11" onClick={() => open({ diff: 'current' })}>Review</Button>
-      </div>
+      <Button
+        variant="ghost"
+        size="card"
+        aria-label={`${files.length} ${files.length === 1 ? 'file' : 'files'} changed${truncated ? '' : ` +${totals.additions} −${totals.deletions}`}`}
+        aria-expanded={expanded}
+        aria-controls={listID}
+        className={cn(shelfItem, 'col-start-3')}
+        onClick={() => toggleSessionBar(run.id, 'changes', !expanded)}
+      >
+        <FileDiff className="text-icon-faint" />
+        <span className="tabular-nums">
+          <span className="font-medium text-text">{files.length}</span>
+          <span className={shelfFold.words}> {files.length === 1 ? 'file' : 'files'}</span>
+        </span>
+        {!truncated && <span className={shelfFold.detail}><Counts {...totals} /></span>}
+        <ChevronRight aria-hidden className={cn('size-3 text-icon-faint', shelfFold.detail, chevronTurn, expanded && '-rotate-90')} />
+      </Button>
     </section>
   )
 }

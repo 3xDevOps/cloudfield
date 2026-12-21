@@ -29,7 +29,7 @@ import { SessionFailureCallout } from '@/routes/run/session-failure'
 import { SleepCallout } from '@/routes/run/sleep-callout'
 import { StallCallout } from '@/routes/run/stall-recovery'
 import { RequestDock } from '@/routes/run/request-dock'
-import { SessionTray } from '@/routes/run/session-tray'
+import { SessionShelf, SessionTray } from '@/routes/run/session-tray'
 import { requestAnnouncement } from '@/routes/run/session-requests'
 import { EnteringRow, rowGap, sessionColumn, TimelineRow, useArrivals, useFlatRows, useRowContext, type FlatRow, type OpenPolicy } from '@/routes/run/session-rows'
 import { NotesRail, NotesStrip } from '@/routes/run/session-notes'
@@ -554,15 +554,14 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
           )}
         </VList>
         {notesWide && <NotesRail run={run} room={room} />}
-      </div>
-      {!following && count > 0 && !loading && (
-        <div className={cn(sessionColumn, 'flex shrink-0 justify-center pb-2')}>
-          <Button variant="secondary" size="sm" className="animate-fade-in rounded-full bg-raised text-ui-sm shadow-overlay motion-reduce:animate-none" onClick={jumpToLatest}>
+        {/* Over the thread's end, out of the layout: a row of its own would resize the log each time it came and went. */}
+        {!following && count > 0 && !loading && (
+          <Button variant="secondary" size="sm" className="absolute bottom-2 left-1/2 -translate-x-1/2 animate-fade-in rounded-full bg-raised text-ui-sm shadow-overlay motion-reduce:animate-none" onClick={jumpToLatest}>
             <ArrowDown />
             Jump to latest
           </Button>
-        </div>
-      )}
+        )}
+      </div>
       <div className={cn(sessionColumn, 'flex flex-col gap-2 pb-2 empty:hidden')}>
         {enhanced && <SessionFailureCallout run={run} session={session} switchable={switchable} shells={shells} nav={nav} />}
         {enhanced && <StallCallout run={run} agent={agent} rows={rows} nav={nav} />}
@@ -572,7 +571,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
       {!notesWide && <NotesStrip run={run} room={room} className={cn(sessionColumn, 'pb-2')} />}
       <FinishBox run={run} className={cn(sessionColumn, 'pb-2')} />
       <TypingIndicator runID={run.id} className={cn(sessionColumn, 'pb-2')} />
-      <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} tray={<SessionTray run={run} go={nav.go} changes={!changesBeside} active={active && !covered} openDetails={() => nav.reveal('details-people')} />} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} />
+      <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} shelf={<SessionShelf run={run} go={nav.go} changes={!changesBeside} />} tray={<SessionTray run={run} go={nav.go} changes={!changesBeside} active={active && !covered} openDetails={() => nav.reveal('details-people')} />} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} />
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{announcement}</span>
       {drop.overlay}
     </div>

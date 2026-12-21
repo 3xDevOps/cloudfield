@@ -9,6 +9,7 @@ import { fitLabel, useFileDrop } from '@/lib/file-drag'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { AttachmentList } from '@/routes/run/attachment-rows'
+import { toolSquare } from '@/routes/run/composer-fold'
 import { limitsHint, maxAttachments, type ComposerImageState } from '@/routes/run/composer-images'
 
 export function dropRoom(images: ComposerImageState, disabled: boolean): { limit: number; blocked?: string } {
@@ -86,11 +87,11 @@ export function AttachButton({ images, disabled, unsupported, textarea }: {
         }}
       />
       {coarse ? (
-        <Button variant="ghost" size="icon" label="Attach files" disabled={Boolean(room.blocked)} className="size-7.5" onClick={browse}>{icon}</Button>
+        <Button variant="ghost" size="icon" label="Attach files" disabled={Boolean(room.blocked)} className={toolSquare} onClick={browse}>{icon}</Button>
       ) : (
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
-            <Button variant="ghost" size="icon" label="Attach files" disabled={disabled} className="size-7.5">{icon}</Button>
+            <Button variant="ghost" size="icon" label="Attach files" disabled={disabled} className={toolSquare}>{icon}</Button>
           </PopoverTrigger>
           <PopoverContent
             side="top"

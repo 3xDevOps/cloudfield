@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useIsMobile } from '@/lib/breakpoints'
 import { surfaces } from '@/lib/surfaces'
+import { toolSquare } from '@/routes/run/composer-fold'
 import { composerDraft, saveComposerDraft } from '@/routes/run/composer-state'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
@@ -59,7 +60,7 @@ export function TemplateInsert({ run, textarea, disabled }: { run: RunRecord; te
     />
   )
   const trigger = (
-    <Button variant="ghost" size="icon" label="Insert a template" disabled={disabled} className="size-7.5">
+    <Button variant="ghost" size="icon" label="Insert a template" disabled={disabled} className={toolSquare}>
       <ScrollText />
     </Button>
   )

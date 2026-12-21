@@ -1,33 +1,38 @@
 import { GitBranch } from '@/components/icons'
 import { CopyButton } from '@/components/ui/copy-button'
 import { workingBranch } from '@/lib/types'
-import { cn } from '@/lib/utils'
 import { AgentsBar } from '@/routes/run/agents-bar'
-import { ChangesBar } from '@/routes/run/changes-bar'
+import { ChangesBar, ReviewButton } from '@/routes/run/changes-bar'
 import type { RunNavigation } from '@/routes/run/header'
 import { PlanBar } from '@/routes/run/plan-bar'
 import { SessionMeters } from '@/routes/run/session-meters'
 import type { RunRecord } from '@/store/runs'
 
-/** Under the composer's box: the branch, then to-dos, subagents, the sandbox's meters and changes; each list opens above them. */
+/** In the shelf over the composer's box: to-dos, subagents and changed files; each list opens above them. */
+export function SessionShelf({ run, go, changes }: { run: RunRecord; go: RunNavigation['go']; changes: boolean }) {
+  return (
+    <>
+      {run.acp && <PlanBar runID={run.id} />}
+      <AgentsBar runID={run.id} />
+      {changes && <ChangesBar run={run} go={go} />}
+    </>
+  )
+}
+
+/** Under the composer's box: the branch, the sandbox's meters in the room the branch leaves, and Review. */
 export function SessionTray({ run, go, changes, active, openDetails }: { run: RunRecord; go: RunNavigation['go']; changes: boolean; active: boolean; openDetails: () => void }) {
   const branch = workingBranch(run)
   return (
-    <div
-      data-slot="composer-tray"
-      className={cn('grid min-h-9 items-center px-1.5 pb-0.5', branch ? 'grid-cols-[minmax(6rem,max-content)_auto_auto_minmax(0,1fr)_max-content] @max-[420px]/composer:grid-cols-[minmax(4.5rem,max-content)_auto_auto_minmax(0,1fr)_max-content]' : 'grid-cols-[0_auto_auto_minmax(0,1fr)_max-content]')}
-    >
+    <div data-slot="composer-tray" className="flex min-h-9 items-center px-1.5 pb-0.5">
       {branch && (
-        <div className="col-start-1 row-start-2 flex h-9 min-w-0 items-center gap-1.5 pl-1 text-ui-sm" title={branch}>
+        <div className="flex h-9 max-w-[50%] min-w-24 items-center gap-1.5 pl-1 text-ui-sm" title={branch}>
           <GitBranch aria-hidden className="size-3.5 shrink-0 text-icon-faint" />
           <code className="min-w-0 truncate font-code text-text">{branch}</code>
           <CopyButton text={branch} label="Copy branch name" className="shrink-0" />
         </div>
       )}
-      {run.acp && <PlanBar runID={run.id} />}
-      <AgentsBar runID={run.id} />
       <SessionMeters run={run} active={active} onOpen={openDetails} />
-      {changes && <ChangesBar run={run} go={go} />}
+      {changes && <ReviewButton run={run} go={go} />}
     </div>
   )
 }

@@ -7,8 +7,9 @@ listed in [components.md](components.md#chat).
 
 ## The composer
 
-The composer is where a person writes to an agent: in a session, on the New session page and in the Assistant. Its shell is
-`rounded-composer` (14px), `bg-soft` and a 1px `--seam` ring, holding the text box and, under it, the tray. Without a
+The composer is where a person writes to an agent: in a session, on the New session page and in the Assistant. A
+session's composer is three pieces that read as one: the shelf over the text box, the box, and the tray under it.
+Around the box and the tray its shell draws `rounded-composer` (14px), `bg-soft` and a 1px `--seam` ring. Without a
 tray the shell draws nothing of its own.
 
 1. Attachments: 30px chips (`rounded-control`, `bg-soft`, `--seam` ring): a 22px thumbnail or a file icon, the name in
@@ -21,18 +22,25 @@ tray the shell draws nothing of its own.
 3. Tools row, 6px below, 30px controls 2px apart: Attach (+), Insert template, the mode pill (a shield and the mode's
    name); at the trailing end the model pill (agent logo, model, effort in `text-icon-faint`), the context ring with its
    percentage, Dictate, the send slot. The pills are ghost buttons that open popovers; the model popover has search, a
-   check on the pick, and effort as a segmented control. A row that does not fit wraps its leading tools above the
-   trailing ones, then the model pill and the context ring above Dictate, never the send slot.
-4. Tray: a 36px strip in the shell under the box: the session's working branch in code font with Copy (never under
-   96px), To-dos `n of m` with the current one in `text-text`, subagents, the sandbox's meters, and at the trailing end
-   the changed files with `+a -d`, then Review, which keep their whole width while the branch and the to-do truncate. An item is a 26px
-   ghost button: its mark or icon, the words in `text-ui-sm` `text-muted`,
-   the count in `text-text` 500, and a chevron that turns up while its list is open. Each item opens its list above the items, inside the shell, one at a
-   time. A changes note (the diff is not current, or could not be read) is a failed callout above the composer, with
-   Review or Retry, never a line in the tray. The tray shows under Chat only, also under the gate.
+   check on the pick, and effort as a segmented control. The row is one line at every width: its words fold to their
+   icons (Narrow, below) and nothing wraps.
+4. Shelf: a `bg-soft` tab with a 1px `--seam` ring and 14px top corners, on the box's top edge, 32px tall (50px on a
+   touch screen), drawn only while it holds something. It starts 20px in from the box's leading edge, clear of the
+   box's corner, and runs to the trailing edge; it reaches the leading edge once its items need the room. It tucks
+   14px behind the box, so the box's corners sit on its fill. From its leading end: To-dos `n of m` with the current
+   one in `text-text`, the subagents, and the changed files with `+a -d`; at its trailing end Interrupt, while a turn
+   runs. An item is a 26px ghost button: its mark or icon, the words in `text-ui-sm` `text-muted`, the count in
+   `text-text` 500, and a chevron that turns up while its list is open. Each item opens its list upward, inside the
+   shelf above its items, one at a time, at most 192px tall (30dvh in the phone layout) before it scrolls; no item
+   moves when a list opens. A changes note (the diff is not current, or could not be read) is a failed callout above
+   the composer, with Review or Retry, never a line in the shelf. The shelf shows over Chat's box only, also over the
+   gate.
+5. Tray: a 36px strip in the shell under the box: the session's working branch in code font with Copy (never under
+   96px, at most half the strip), the sandbox's meters in the room that leaves, and Review at the trailing end while
+   the session has changed files. The tray shows under Chat only, also under the gate.
 
-- Meters: in the tray's free width, before the changed files, the session's sandbox against its limits: Memory, CPU
-  and Disk, each its word in `text-ui-sm` `text-muted` and a 32 by 4px bar on a `--seam` track, 12px apart. Words, not
+- Meters: in the tray's free width, between the branch and Review, the session's sandbox against its limits: Memory,
+  CPU and Disk, each its word in `text-ui-sm` `text-muted` and a 32 by 4px bar on a `--seam` track, 12px apart. Words, not
   icons: at 12px the memory, chip and disk icons read alike. The fill is `--text-muted`, `--state-warning` from 80% of
   the limit and `--state-failed` from 95%, with the word in the same tone; a new reading moves the fill by `transform`
   at once, without a glide. The three are one 26px ghost button: its tooltip holds a line each and its name joins them
@@ -53,9 +61,9 @@ tray the shell draws nothing of its own.
   shows Queue alone, in ink. An empty box during a turn shows the square, disabled, named for what Enter will do. Resume,
   Resume and send, and Ask are ink buttons with words in the same slot; a busy one reads Sending… or Still waiting with
   Cancel beside it. A queued message stays in the conversation, marked Queued, with Deliver now.
-- Interrupt: while a turn runs, Interrupt sits at the trailing end of a row above the composer, whatever the box holds,
-  away from Send ([The dock](#the-dock)); while the agent only waits on background work, Stop waiting takes its place.
-  Neither takes a key.
+- Interrupt: while a turn runs, Interrupt sits at the trailing end of the shelf, whatever the box holds, away from
+  Send: a shelf item in `text-text` 500 with a `--state-failed` stop square, which tints red (`bg-state-failed-soft`)
+  under the pointer. While the agent only waits on background work, Stop waiting takes its place. Neither takes a key.
 - Gate: when the composer cannot send, the box becomes a 48px line: a lock icon in `text-icon-faint`, the reason in
   `text-ui-sm` `text-muted`, and the action that lifts it at the trailing end ("Answer the request above to continue."
   beside Interrupt).
@@ -68,8 +76,9 @@ tray the shell draws nothing of its own.
   spinner and the word (Starting mic…, Transcribing…). Recording, it is a toggle that is on: `bg-selection`, a 12px
   stop square, a seven-bar level meter that follows the microphone and the elapsed time in `tabular-nums`, with Cancel
   dictation (`Esc`) as a 24px ghost icon button before it. Both keep a 112px minimum width, so the row does not jump
-  between states, and the word always shows whole: a row too narrow for it wraps (in the Assistant's box, Dictate moves
-  above Stop and Send). A failure is a failed callout above the box with the real error and Dismiss; an empty result
+  between states, and the word always shows whole. Dictate takes its room from the tools before it, which fold
+  further (Narrow, below); in the Assistant's box a row too narrow for it wraps (Dictate moves above Stop and Send).
+  A failure is a failed callout above the box with the real error and Dismiss; an empty result
   ("No speech was recognized.") is a neutral one. Words heard so far show greyed in the box until the recording ends.
 - Nothing sits under the shell, so the box never moves. The sentence for what a send does now (a suggestion that waits
   45 s, a finished session that resumes first) is the text box's screen-reader description, never a visible line.
@@ -83,9 +92,24 @@ tray the shell draws nothing of its own.
   does. A drop that attaches turns the edge `--accent-mark` with an accent wash (`--tone-wash`); a refused one keeps a
   `--control-border` edge and no wash. Over the whole chat the overlay lays an 80% `--canvas` scrim and sets its line
   on a raised pill.
-- Narrow, measured on the shell: icon buttons never shrink, and the mode and model names always show. The model name
-  truncates first; under 520px effort, the context percentage, the word Queue and the tray's words hide, so tray items
-  show as icon and number; under 420px the tray's chevrons and the Enter keycap go.
+- Narrow: the tools row, the shelf and the tray each stay one line at every width. Words fold to their icons one at a
+  time; nothing wraps, overlaps or leaves the box. The folds are container queries in em of the box's text (13px by
+  default, so the pixels below are for that size and a larger text size folds sooner), kept in
+  `web/src/routes/run/composer-fold.ts`. A folded control keeps its accessible name and says it in its tooltip.
+  - Tools row. The tools before Dictate fold by the room Dictate and the send slot leave them, in this order: the
+    mode's name, leaving its shield (under 36em of room, 468px); the effort (24.75em, 322px); the context percentage
+    (21.5em, 280px); the model's name, leaving the agent's logo (18.75em, 244px). The send slot folds last, by the
+    box's own width: the word Queue (under 38.5em, 500px), the Enter keycap (28.5em, 370px), then the button's word,
+    leaving its icon (25em, 325px). Before a fold a long mode or model name truncates.
+  - On a touch screen the row's controls are 44px tall and wider, so each fold comes sooner (39.5em, 28.5em, 25.25em
+    and 22.75em of room; the button's word under 29em), and in a box under 30em (390px) the icon controls narrow from
+    44 to 36px. That fits a 360px phone with every control showing as an icon.
+  - A row with no room even for the icons, as a recording on a phone leaves, lets go of the model and the context ring
+    (under 156px of room, 188px on a touch screen), then the mode (94px, 112px), until the room is back.
+  - Shelf, by the box's width: the to-do in hand truncates, then hides (under 46em, 598px); the words To-dos and
+    files, and the subagents' summary, give way to counts (43em, 559px); the chevrons and `+a -d` go (34em, 442px);
+    Interrupt keeps its stop square (23em, 299px).
+  - Tray: the branch truncates to its 96px floor, the meters fold as above, and Review keeps its width.
 
 ## Chat and thread
 
@@ -225,9 +249,9 @@ urgent; the rest wait behind one row with a count.
 
 - One live status: a 30px pill (`bg-canvas`, `shadow-card`) with the thinking indicator (the turning Working mark and
   what runs now, shimmering) and the timer in `text-icon-faint` ([motion.md](motion.md#thinking)). The header and
-  Details say Working without the step ([status-identity.md](status-identity.md#session-states)). Interrupt sits at
-  the trailing end of that row: a 30px `secondary` button with a `--state-failed` stop icon that tints red
-  (`bg-state-failed-soft`) under the pointer, with no key.
-- Jump to latest: a 28px `rounded-full` pill on `bg-raised` with `shadow-overlay`, centred in the dock's row; it never
-  covers text. It shows while the reader is scrolled up from the end, scrolls to the end (at once under reduced motion)
+  Details say Working without the step ([status-identity.md](status-identity.md#session-states)). Interrupt is in
+  the composer's shelf ([The composer](#the-composer)).
+- Jump to latest: a 28px `rounded-full` pill on `bg-raised` with `shadow-overlay`, centred over the thread, 8px above
+  its end. It floats: the thread shows around it right down to the composer, and it comes and goes without resizing
+  the log. It shows while the reader is scrolled up from the end, scrolls to the end (at once under reduced motion)
   and leaves focus on the log.

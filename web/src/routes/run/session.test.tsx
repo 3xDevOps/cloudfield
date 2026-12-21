@@ -177,15 +177,19 @@ describe('the Enhanced session view', () => {
     expect(within(log).getByRole('button', { name: 'Copy the output' })).toBeDefined()
   })
 
-  it('puts the to-dos in the tray under the message box once the agent reports a plan', async () => {
+  it('puts the to-dos in the shelf over the message box once the agent reports a plan, and keeps them out of the strip under it', async () => {
     open()
     const session = acpSocket().open({}, [item('turn_start', 1), say(1, 'user', 'Round the totals')])
     await screen.findByRole('log', { name: 'Chat' })
-    const tray = document.querySelector<HTMLElement>('[data-slot="composer-tray"]')!
-    expect(within(tray).queryByRole('region', { name: 'To-dos' })).toBeNull()
+    const shelf = document.querySelector<HTMLElement>('[data-slot="composer-shelf"]')!
+    expect(within(shelf).queryByRole('region', { name: 'To-dos' })).toBeNull()
     session.items(item('plan', 1, { plan: [{ content: 'Run the tests', status: 'in_progress' }] }))
-    expect(await within(tray).findByRole('region', { name: 'To-dos' })).toBeDefined()
-    expect(screen.getByRole('combobox', { name: 'Message the agent' }).compareDocumentPosition(tray) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(await within(shelf).findByRole('region', { name: 'To-dos' })).toBeDefined()
+    const box = screen.getByRole('combobox', { name: 'Message the agent' })
+    expect(box.compareDocumentPosition(shelf) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+    const tray = document.querySelector<HTMLElement>('[data-slot="composer-tray"]')!
+    expect(box.compareDocumentPosition(tray) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(within(tray).queryByRole('region')).toBeNull()
   })
 
   it('says above the message box, never in its tray, that the diff is not current', async () => {
@@ -196,7 +200,7 @@ describe('the Enhanced session view', () => {
       files: [], not_current: { since: '2026-08-14T10:06:00Z', error: 'git diff: exit status 128' },
     })))
     const note = await screen.findByText(/^Diff not current since /)
-    expect(note.closest('[data-slot="composer-tray"]')).toBeNull()
+    expect(note.closest('[data-slot="composer-shelf"], [data-slot="composer-tray"]')).toBeNull()
     expect(note.compareDocumentPosition(screen.getByRole('combobox', { name: 'Message the agent' }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   })
 
@@ -1155,11 +1159,12 @@ describe('the Enhanced session view', () => {
     expect(api.runACPSetOption).toHaveBeenCalledOnce()
   })
 
-  it('keeps Interrupt above the box while a turn runs, and puts Queue beside Steer once the box holds text', async () => {
+  it('keeps Interrupt in the shelf over the box while a turn runs, and puts Queue beside Steer once the box holds text', async () => {
     open()
     acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true, steering: true }) }, [item('turn_start', 1)])
     const box = await screen.findByRole('combobox', { name: 'Message the agent' })
-    expect(screen.getByRole('button', { name: 'Interrupt the agent' })).toBeDefined()
+    const shelf = screen.getByRole('button', { name: 'Interrupt the agent' }).closest('[data-slot="composer-shelf"]')!
+    expect(box.compareDocumentPosition(shelf) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
     expect(document.getElementById(box.getAttribute('aria-describedby')!)!.textContent, 'the box describes what Enter does').toBe('Added to the current turn.')
     expect((screen.getByRole('button', { name: 'Steer' }) as HTMLButtonElement).disabled).toBe(true)
     expect(screen.queryByRole('button', { name: 'Queue' })).toBeNull()
