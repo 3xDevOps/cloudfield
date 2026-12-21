@@ -146,7 +146,7 @@ function Subsessions({ lead, warning, warnings, onLeave }: { lead?: string; warn
   const ended = warning.count ? (warning.ended_run_ids ?? []) : ids
   const open = ids.filter((id) => !ended.includes(id))
   return (
-    <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-3">
       {open.length > 0 && <div><SubsessionList lead={lead} ids={open} warnings={warnings} onLeave={onLeave} /></div>}
       {ended.length > 0 && <div><SubsessionList lead="Ended subsessions with open work:" ids={ended} warnings={warnings} onLeave={onLeave} /></div>}
     </div>
