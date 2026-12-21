@@ -51,6 +51,15 @@ func End(ctx context.Context) time.Time {
 	return end
 }
 
+type ownDisksKey struct{}
+
+// OnOwnDisks is ctx for a Create of a session VM whose checkout is on a
+// disk of its own: one this machine would share from its files instead is
+// not made, and the targets of its state mounts are made its user's.
+func OnOwnDisks(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ownDisksKey{}, true)
+}
+
 // Create makes the VM of a session's spec; a host runs nothing else. The
 // guest of a session carries its run ID, which is the VM's key and, on a
 // host that keeps teams apart, the key of a team's VM without its team.
@@ -66,7 +75,17 @@ func (h *Host) Create(ctx context.Context, spec runtime.Spec) error {
 	if !end.IsZero() && !end.After(time.Now()) {
 		return fmt.Errorf("vm runtime: session %q ended at %s", spec.CreationKey, end.UTC().Format(time.RFC3339))
 	}
-	_, err := h.e.create(ctx, spec.CreationKey, spec, options{Kind: vmkind.Session, Browser: true, EndsAt: end})
+	opts := options{Kind: vmkind.Session, Browser: true, EndsAt: end}
+	if onOwnDisks, _ := ctx.Value(ownDisksKey{}).(bool); onOwnDisks {
+		opts.OwnDisks = true
+		// A host has no home to give a state mount's target its owner.
+		for _, m := range spec.Mounts {
+			if m.Kind == runtime.MountState {
+				opts.OwnedDirs = append(opts.OwnedDirs, m.ContainerPath)
+			}
+		}
+	}
+	_, err := h.e.create(ctx, spec.CreationKey, spec, opts)
 	return err
 }
 

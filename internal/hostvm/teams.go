@@ -57,6 +57,7 @@ type Teams struct {
 
 	mu     sync.Mutex
 	closed bool
+	disks  Disks
 	of     map[teamkey.Key]*Service
 }
 
@@ -115,7 +116,7 @@ func (t *Teams) team(ctx context.Context) (*Service, scope, error) {
 	}
 	journal := filepath.Join(t.dataDir, "teams", key.String(), "host", "journal.jsonl")
 	s, err := newService(scopedEngine{sc, t.engine, t}, scopedEgress{sc, t.egress}, holds, scopedRoom{sc, t.budget}, t.budget, journal, t.now(),
-		func(run string) (func(), error) { return t.gate(sc.key(run)) }, true)
+		func(run string) (func(), error) { return t.gate(sc.key(run)) }, true, t.bind(key))
 	if err != nil {
 		return nil, scope{}, status.Errorf(codes.Unavailable, "team %s: %v", key, err)
 	}

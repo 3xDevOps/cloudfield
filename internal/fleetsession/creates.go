@@ -70,7 +70,7 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 	case !(cpu > 0) || math.Abs(cpu-float64(shape.CPUMillis)) > 1e-6 || shape != s.Shape:
 		reply.Error = "the VM asked for is not of the create statement's shape"
 		return reply, nil
-	case hostvm.Takes(run, generation, spec) != nil:
+	case r.teams.Takes(run, generation, spec) != nil:
 		reply.Error = "this machine does not take the VM asked for"
 		return reply, nil
 	}
@@ -156,12 +156,12 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 	if admit.GetStatus() != hostcall.StatusDone {
 		return relayed(reply, admit, ""), nil
 	}
-	create, err := r.teams.Call(hostvm.Guarded(vm.EndingAt(ctx, kept.EndsAt), func() error {
+	create, err := r.teams.Call(hostvm.Stated(hostvm.Guarded(vm.EndingAt(ctx, kept.EndsAt), func() error {
 		if !stands() {
 			return errors.New("the checks no longer record the create")
 		}
 		return may()
-	}), &hostpb.CallRequest{
+	}), s.CreateID), &hostpb.CallRequest{
 		OpId: id, RunId: run, Generation: generation, Seq: req.GetSeq(), Op: "create", Spec: spec, Reservation: admit.GetReservation(),
 	})
 	if err != nil {

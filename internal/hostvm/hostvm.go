@@ -84,6 +84,9 @@ type Service struct {
 	// it names: an end, a destroy or an egress list of another generation
 	// changes nothing.
 	exact bool
+	// disks finds the disks bound to a create of a VM on disks; nil where
+	// the machine binds none, and every such VM is refused.
+	disks func(ctx context.Context, run string, generation int64, stage *hostpb.CheckoutStage) (Bound, error)
 }
 
 // room is the admission as one Service spends it, under its own names for
@@ -107,11 +110,11 @@ const opTimeout = 30 * time.Minute
 // that is still being made from none.
 func New(engine Engine, egress Egress, holds Holds, measure func() scheduler.MachineStatus, journal string, now time.Time, gate func(run string) (leave func(), err error)) (*Service, error) {
 	budget := newAdmission(measure, time.Now)
-	return newService(engine, egress, holds, budget, budget, journal, now, gate, false)
+	return newService(engine, egress, holds, budget, budget, journal, now, gate, false, nil)
 }
 
-func newService(engine Engine, egress Egress, holds Holds, admit room, budget *admission, journal string, now time.Time, gate func(run string) (leave func(), err error), exact bool) (*Service, error) {
-	s := &Service{engine: engine, egress: egress, holds: holds, admit: admit, budget: budget, gate: gate, exact: exact}
+func newService(engine Engine, egress Egress, holds Holds, admit room, budget *admission, journal string, now time.Time, gate func(run string) (leave func(), err error), exact bool, disks func(ctx context.Context, run string, generation int64, stage *hostpb.CheckoutStage) (Bound, error)) (*Service, error) {
+	s := &Service{engine: engine, egress: egress, holds: holds, admit: admit, budget: budget, gate: gate, exact: exact, disks: disks}
 	openJournal := hostcall.Open
 	if exact {
 		openJournal = hostcall.OpenApart
@@ -364,7 +367,7 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 	run, start := req.GetRunId(), s.start(req)
 	switch req.GetOp() {
 	case "create":
-		spec, err := asked(run, req.GetGeneration(), req.GetSpec())
+		spec, err := s.asked(ctx, req)
 		if err != nil {
 			return refusal{err}
 		}
@@ -384,6 +387,9 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 		}
 		if err = s.admit.spend(start, req.GetReservation()); err != nil {
 			return refusal{err}
+		}
+		if spec.WorktreeHostPath != "" {
+			ctx = vm.OnOwnDisks(ctx)
 		}
 		// The generation is recorded first, so a VM the agent stops in the
 		// middle of making is still named by the create that made it.

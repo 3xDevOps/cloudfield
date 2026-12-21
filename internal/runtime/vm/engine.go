@@ -286,6 +286,9 @@ type options struct {
 	Serves []guest.Socket
 	// Browser gives the VM the development browser's disk, once built.
 	Browser bool
+	// OwnDisks refuses a VM any checkout of which it would share from this
+	// machine's files, or no checkout at all: each is on a disk of its own.
+	OwnDisks bool
 }
 
 func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts options) (_ runtime.ID, err error) {
@@ -360,6 +363,9 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 	disks, shared, err := e.checkoutDisks(ctx, spec)
 	if err != nil {
 		return "", err
+	}
+	if opts.OwnDisks && (len(shared) > 0 || len(disks) == 0) {
+		return "", fmt.Errorf("vm runtime: create %s: its checkout has no disk of its own", key)
 	}
 	runtime.Step(ctx, "checkout_disk")
 	state, err := e.stateDisk(ctx, spec.Mounts)
