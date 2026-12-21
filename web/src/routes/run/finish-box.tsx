@@ -269,7 +269,7 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
 
   const pr = tracked.feedback?.pull_request
   const into = pr?.state === 'merged' ? pr.base_branch : run.base_branch
-  const title = <><span className="font-medium text-text">{owner ? `${owner}’s session` : 'Finished'}</span> / {fact(shown, settled, run, into, pr && tracked.feedback ? { number: pr.number, text: summarizePR(pr, tracked.feedback).text } : undefined)}</>
+  const title = <><span data-notice-title className="font-medium text-text">{owner ? `${owner}’s session` : 'Finished'}</span> / {fact(shown, settled, run, into, pr && tracked.feedback ? { number: pr.number, text: summarizePR(pr, tracked.feedback).text } : undefined)}</>
   if (run.review === 'later' && !reviewing) {
     return (
       <div className={className}>
@@ -401,7 +401,7 @@ function Ended({ run, canResume, archive, restore, pull, stale, queue, className
   }
   const line = (
     <>
-      <span className={failed ? 'text-state-failed' : 'text-text'}>{what}</span> <RelativeTime at={run.archived_at ?? (run.review === 'accepted' ? run.review_changed_at : undefined) ?? run.finished_at ?? run.stateChangedAt} />
+      <span data-notice-title className={failed ? 'text-state-failed' : 'text-text'}>{what}</span> <RelativeTime at={run.archived_at ?? (run.review === 'accepted' ? run.review_changed_at : undefined) ?? run.finished_at ?? run.stateChangedAt} />
       {failed && run.reason && <span className="break-words"> / {plainReason(run.reason)}</span>}
       {onBranch && <span className="break-words"> / {run.working_branch ? 'Cloudfield backup' : 'Work is on'} <Code>{run.branch}</Code> at <Code>{run.last_commit!.slice(0, 8)}</Code>.</span>}
       {run.archived_at && ' / hidden from the sidebar and lists'}
