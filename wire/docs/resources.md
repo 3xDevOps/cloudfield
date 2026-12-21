@@ -49,6 +49,12 @@ the stream closes, whichever comes first. The receiver must be strictly
 before `not_after` with no clock allowance. Cancel outstanding work on
 disconnection or authorization loss. Reconnect after certificate rotation.
 
+Include a team only while the worker holds a current verified assignment
+with retained limits for it. An assigned team may have no VMs. A retained
+VM alone never adds a team. Omit teams on the worker's latest deny list
+before signing. The receiver rejects the entire sample with 403 if any
+team is denied or lacks an eligible assignment.
+
 Use `[]` for empty lists. Scope session VM IDs to their team. States are
 `awake`, `paused` and `stopped`. Exclude the parent from helper counts.
 Omit missing readings and keep measured zeros. Report CPU in millicores

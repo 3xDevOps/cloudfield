@@ -213,23 +213,49 @@ func TestObserveEncodesTwoTeams(t *testing.T) {
 	}
 }
 
-func TestObserveIncludesAssignedSlicesAndRetainedVMs(t *testing.T) {
+func TestObserveCarriesOnlyAssignedTeams(t *testing.T) {
 	w := twoTeams()
 	w.assigned = []teamkey.Key{teamA}
-	w.vms = w.vms[:1] // Team B still has a stopped VM.
+	w.vms = w.vms[:1] // Team B's stopped VM outlasts its assignment.
 	s := w.sampler(t)
 	first, _ := observe(t, s)
-	if len(first.Teams) != 2 || first.Teams[0].TeamID != teamA.String() || first.Teams[0].VMs == nil || len(first.Teams[0].VMs) != 0 || len(first.Teams[1].VMs) != 1 {
-		t.Fatalf("unexpected inventory: %s", encode(t, first))
+	if len(first.Teams) != 1 || first.Teams[0].TeamID != teamA.String() || first.Teams[0].VMs == nil || len(first.Teams[0].VMs) != 0 {
+		t.Fatalf("sample = %s, want team A alone with an empty list of VMs", encode(t, first))
+	}
+	// The inventory, assignments, the machine, and team A's slice and disk.
+	if w.reads != 5 {
+		t.Errorf("%d reads, want 5: nothing of team B is read", w.reads)
 	}
 	slice := watch(t, w, s, Window).Teams[0].Slice
 	if slice.CPUMillicores == nil || *slice.CPUMillicores != 1600 || slice.MemoryBytes == nil || *slice.MemoryBytes != 3<<30 || slice.DiskBytes == nil || *slice.DiskBytes != 7<<30 {
 		t.Errorf("wrong slice without VMs: %+v", slice)
 	}
 	w.assigned = nil
-	sample := watch(t, w, s, Interval)
-	if len(sample.Teams) != 1 || sample.Teams[0].TeamID != teamB.String() {
-		t.Errorf("unexpected teams after withdrawal: %s", encode(t, sample))
+	if got := encode(t, watch(t, w, s, Interval)); !strings.HasSuffix(got, `"teams":[]}`) {
+		t.Errorf("sample with no assignment = %s, want an empty teams list", got)
+	}
+}
+
+func TestCPUStartsOverForATeamAssignedAgain(t *testing.T) {
+	w := twoTeams()
+	s := w.sampler(t)
+	observe(t, s)
+	if got := cpuCount(t, watch(t, w, s, Window)); got != 6 {
+		t.Fatalf("%d CPU amounts after a window, want 6", got)
+	}
+	w.assigned = []teamkey.Key{teamA}
+	if sample := watch(t, w, s, Interval); len(sample.Teams) != 1 || cpuCount(t, sample) != 5 {
+		t.Fatalf("sample without team B's assignment = %s, want team A alone", encode(t, sample))
+	}
+	w.assigned = []teamkey.Key{teamA, teamB}
+	if sample := watch(t, w, s, Interval); len(sample.Teams) != 2 || cpuCount(t, sample) != 5 {
+		t.Errorf("sample with team B assigned again = %s, want its slice with no CPU amount", encode(t, sample))
+	}
+	if got := cpuCount(t, watch(t, w, s, Window-Interval)); got != 5 {
+		t.Errorf("%d CPU amounts %s after, want 5", got, Window-Interval)
+	}
+	if got := cpuCount(t, watch(t, w, s, Interval)); got != 6 {
+		t.Errorf("%d CPU amounts a window after, want 6", got)
 	}
 }
 
