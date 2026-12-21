@@ -206,15 +206,22 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 	sh("head -c 1048576 /dev/zero > /tmp/again")
 
 	// With /tmp full again and the budget told what the host then holds, a
-	// 64 MiB write is refused, and the lift alone lets it through.
+	// 64 MiB write is refused, and the lift alone lets it through. Blocks
+	// the deletes freed can reach the host after the renewal the fill ended
+	// on, which leaves this measure under the limit and room in /tmp, so the
+	// last budget's limit is no higher than the measure.
 	fill("/tmp/fill")
 	stopRenewing()
 	sh("sync")
 	held, err := h.e.diskUse()
-	if err == nil {
-		err = r.SetDiskBudget(t.Context(), id, limit, held[id].Own())
-	}
 	if err != nil {
+		t.Fatal(err)
+	}
+	used := held[id].Own()
+	if used <= 0 {
+		t.Fatalf("the host measures %d bytes held by the session; a limit of 0 would lift the budget", used)
+	}
+	if err = r.SetDiskBudget(t.Context(), id, min(limit, used), used); err != nil {
 		t.Fatal(err)
 	}
 	const more = "dd if=/dev/zero of=/tmp/lifted bs=1M count=64"
