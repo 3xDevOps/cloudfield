@@ -75,7 +75,8 @@ test('X keeps the form as a closed draft that New session offers to restore', as
   const shot = async (name: string) => {
     await expect(launch).toBeEnabled()
     await expect(launch).toBeInViewport({ ratio: 1 })
-    await page.getByRole('region', { name: 'New session' }).evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)))
+    // The page's field cancels its enter's fades once its rest takes over, which settles them too.
+    await page.getByRole('region', { name: 'New session' }).evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {}))))
     await page.screenshot({ path: testInfo.outputPath(`${name}.png`) })
   }
   await page.setViewportSize({ width: 1440, height: 900 })

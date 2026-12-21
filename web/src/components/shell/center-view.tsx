@@ -11,7 +11,9 @@ import type { Route } from '@/store/ui'
 
 export function focusView() {
   const main = document.getElementById('main')
-  ;(main?.querySelector<HTMLElement>('h1[tabindex]') ?? main)?.focus({ preventScroll: true })
+  // New session handing over to its session is inert under or over it until it goes.
+  const heading = [...(main?.querySelectorAll<HTMLElement>('h1[tabindex]') ?? [])].find((el) => !el.closest('[inert]'))
+  ;(heading ?? main)?.focus({ preventScroll: true })
 }
 
 let quietRoute: Route | null = null
