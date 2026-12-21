@@ -465,7 +465,8 @@ Write the task, pick agent, model, mode and workspace, launch.
   (`web/src/components/launch/launch-note.tsx`).
 - **The login's lines,** under the notes, inside the panel: what the picked login does and what it
   can cost ("Can move to console, billed per use to Acme."), or why it cannot be used and its Retry.
-- **Options:** Workspace, starting point, new branch name and extra repos come first. Agent, model, effort and mode share the next row. Sandbox access, permission prompts, account and login follow. Subsessions and limits sit last.
+- **Options:** Four equal columns, two below 700px. Each cell has a centred icon, caption over value and trailing chevron. Workspace, Branch, Agent and Model come first. Branch opens the starting point, New branch or Continue and the optional name. Effort, Mode, Sandbox, Permission prompts, Account, Subsessions and Session limits follow when available.
+  Cells use the overlay entrance when they appear. Changed values fade in once. Reduced motion skips both.
 - **Leaving:** Esc, an action that goes to another page (Set up an agent, Add a workspace, Open workspace settings) or
   a launch in flight keeps the form as the current draft. Leaving by any other way (a tab, the sidebar, Back) keeps a
   form with a task, images, dictation or a launch in flight, and drops a blank one, remembering the agent, mode and

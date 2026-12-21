@@ -1,3 +1,4 @@
+import { OptionValue } from './option-value'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useDictating } from '@/components/dictation/state'
@@ -25,7 +26,7 @@ import { useWarmBase } from '@/components/launch/warm-base'
 import { fallbackFromSaved, fallbackToSaved, SaveAccountDefault, SavedIssues, savedOwnLogins } from '@/components/launch/saved-defaults'
 import { HoldingSandboxes, holdingSandboxes } from '@/components/launch/holding-sandboxes'
 import { AdoptCommand, adoptCommand, SetupOutput, setupOutput } from '@/components/launch/setup-output'
-import { Coins, MessagesSquare, Network, Shield, TriangleAlert, User, X } from '@/components/icons'
+import { ChevronDown, GitBranch, Coins, MessagesSquare, Network, Shield, TriangleAlert, User, X } from '@/components/icons'
 import { StreamField } from '@/components/stream-field'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -193,6 +194,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   )
   const [error, setError] = useState<string | null>(null)
   const [setup, setSetup] = useState<string | null>(null)
+  const [branchOpen, setBranchOpen] = useState(false)
   const [branchRefused, setBranchRefused] = useState(false)
   // A draft that starts from a branch or pull request opens with its starting point and its warnings in view.
   const [holding, setHolding] = useState<ReturnType<typeof holdingSandboxes>>(null)
@@ -519,6 +521,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
       setSetup(setupOutput(err))
       const refusedName = err instanceof ApiError && err.data?.reason === 'invalid_branch_name'
       setBranchRefused(refusedName)
+      if (refusedName) setBranchOpen(true)
       setHolding(holdingSandboxes(err))
       const command = adoptCommand(err)
       setUnadopted(command ? { workspace: workspaceID, command } : null)
@@ -703,6 +706,13 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const submitIfReady = () => { if (open && !launchDisabled) void submit() }
   // pageKeyDown hears keys pressed inside the page; Esc with nothing focused, or focus elsewhere, arrives here.
   useKeybindings('launch', open ? { 'leave-launch': escape } : {})
+  const optionKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || !isPress(event.nativeEvent, 'launch-submit')) return
+    if (!(event.target instanceof HTMLInputElement) || !event.target.closest('[data-launch-option]')) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (!event.repeat) submitIfReady()
+  }
   const pageKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return
     // A list, menu or popover opened from the page takes its own keys.
@@ -793,26 +803,24 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
               onEscape={escape}
             />
           </div>
-          <div data-slot="launch-options" className="mt-1.5 divide-y divide-seam">
-            <div className={group}>
-            {allWorkspaces.length > 0 && <div><span className="px-2 text-ui-sm text-muted">Workspace</span><WorkspacePicker workspaces={allWorkspaces} value={workspaceID} onChange={(id) => { setError(null); setPickedWorkspace(id) }} branch={branchName} disabled={launching} /></div>}
-              {branchStart}
-              {branchChoice}
-              {reposChoice}
-            </div>
-            <div className={group}>
-            <LaunchTools choice={choice} onSetUp={setUp} onChoice={edited} owner={sharedAccount ? accountName : undefined} picked={codex.selected ? { agent: 'codex', problem: codex.selected.problem } : pickedAdded && { agent: loginAgent, problem: pickedAdded.problem }} disabled={launching} />
-            </div>
-            <div className={group}>
+          <div data-slot="launch-options" className="mt-1.5">
+            <div className={group} onKeyDownCapture={optionKeyDown}>
+              {allWorkspaces.length > 0 && <WorkspacePicker workspaces={allWorkspaces} value={workspaceID} onChange={(id) => { setError(null); setPickedWorkspace(id) }} disabled={launching} />}
+              {(branchStart || branchChoice) && (
+                <Setting label="Branch" icon={<GitBranch />} value={continuing ? branchName || 'Continue' : branch.trim() || (branchName ? `New from ${branchName}` : 'New branch')} open={branchOpen} onOpenChange={setBranchOpen}>
+                  {branchStart}
+                  {branchChoice}
+                </Setting>
+              )}
+              <LaunchTools choice={choice} onSetUp={setUp} onChoice={edited} owner={sharedAccount ? accountName : undefined} picked={codex.selected ? { agent: 'codex', problem: codex.selected.problem } : pickedAdded && { agent: loginAgent, problem: pickedAdded.problem }} disabled={launching} />
               {permissionChoice && <Setting label="Sandbox" icon={permission === 'root' ? <TriangleAlert className="text-state-warning" /> : <Shield />} value={permissionLabel(permission)} warning={permission === 'root'}>{permissionChoice}</Setting>}
               {promptsChoice && <Setting label="Permission prompts" icon={<MessagesSquare />} value={promptSelection.label}>{promptsChoice}</Setting>}
               {accountChoice && <Setting label="Account" icon={<User />} value={sharedAccount ? accountName : 'Your account'}>{accountChoice}</Setting>}
-              {codex.pill ?? claudePill}
-            </div>
-            <div className="flex min-w-0 items-center gap-1 px-2 py-1.5 empty:hidden @min-[500px]/chat:gap-3">
               {childRunsChoice && <Setting label="Subsessions" icon={<Network />} value={childrenOn ? 'On' : 'Off'}>{childRunsChoice}</Setting>}
-              {showAgents && <SubsessionAgents id="launch-child-agents" settings={childSettings} disabled={launching} />}
               {limitsChoice}
+              {showAgents && <SubsessionAgents id="launch-child-agents" settings={childSettings} onSignIn={setUp} disabled={launching} />}
+              {codex.pill ?? claudePill}
+              {reposChoice}
             </div>
             <div data-slot="launch-notes" className="flex flex-col gap-1 px-3 py-2 text-ui-sm text-muted empty:hidden">
               {notes}
@@ -852,11 +860,13 @@ function LaunchSummary({ id, choice, permission, prompts }: {
   )
 }
 
-const group = 'grid grid-cols-2 items-center gap-2 p-2 @min-[700px]/chat:grid-cols-4 [&>*]:min-w-0 [&_button[role=combobox]]:w-full [&_button[role=combobox]]:justify-between'
+const group = 'grid grid-cols-2 px-3 py-2 @min-[700px]/chat:grid-cols-4 [&>*]:min-w-0 [&>*]:animate-overlay-in motion-reduce:[&>*]:animate-none [&_button]:h-14 [&_button]:w-full [&_button]:justify-between [&_button]:gap-2 [&_button]:px-2'
 const sharedNotice = 'Shared from another app: review it before launching'
 const followUpNotice = 'Your answer from Needs you: review it before launching'
 
-function Setting({ label, icon, value, warning, children }: {
+function Setting({ label, icon, value, warning, children, open, onOpenChange }: {
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
   label: string
   icon: React.ReactNode
   value: string
@@ -864,17 +874,14 @@ function Setting({ label, icon, value, warning, children }: {
   children: React.ReactNode
 }) {
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
         <Button type="button" variant="ghost" aria-label={label + ': ' + value} title={value} className="h-auto min-w-0 justify-start gap-2 px-2 py-1">
-          {icon}
-          <span className="grid min-w-0 text-left">
-            <span className="truncate text-ui-sm text-muted">{label}</span>
-            <span key={value} className={cn('truncate text-text animate-overlay-in motion-reduce:animate-none', warning && 'text-state-warning')}>{value}</span>
-          </span>
+          <OptionValue icon={icon} caption={label}><span key={value} className={cn('block truncate animate-overlay-in motion-reduce:animate-none', warning && 'text-state-warning')}>{value}</span></OptionValue>
+          <ChevronDown className="size-3 text-icon-faint" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent aria-label={label}>{children}</PopoverContent>
+      <PopoverContent data-launch-option="" className="flex flex-col gap-3" aria-label={label}>{children}</PopoverContent>
     </Popover>
   )
 }

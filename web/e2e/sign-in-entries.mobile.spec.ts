@@ -18,7 +18,7 @@ test('Add a login… in New session on a phone adds one and comes back with it p
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'New session' }).tap()
   const sheet = page.getByRole('region', { name: 'New session' })
   const picker = sheet.getByRole('combobox', { name: 'Login' })
-  await expect(picker).toHaveText('Automatic', { timeout: 60_000 })
+  await expect(picker).toContainText('Automatic', { timeout: 60_000 })
   await picker.tap()
   await page.getByRole('option', { name: 'Add a login…' }).tap()
 
@@ -37,5 +37,5 @@ test('Add a login… in New session on a phone adds one and comes back with it p
   await expect(page.getByRole('heading', { name: 'Added phone' })).toBeHidden()
 
   await expect(sheet).toBeVisible()
-  await expect(sheet.getByRole('combobox', { name: 'Login' })).toHaveText('phone')
+  await expect(sheet.getByRole('combobox', { name: 'Login' })).toContainText('phone')
 })

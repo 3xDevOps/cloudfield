@@ -1,3 +1,4 @@
+import { OptionValue } from './option-value'
 import { signedOutState, signedOutTitle } from '@/components/agents/agent-copy'
 import { Plus } from '@/components/icons'
 import { LaunchNote } from '@/components/launch/launch-note'
@@ -78,11 +79,16 @@ export function AgentPicker({
   const trigger = (
     <SelectTrigger look={look} title={pill ? chosen?.label : undefined} aria-label={pill ? label : undefined} className={pill ? undefined : 'w-full min-w-0'}>
       <SelectValue placeholder="Pick an agent">
-        {chosen && (
+        {pill && chosen ? (
+          <OptionValue icon={<AgentGlyph agent={chosen.glyph} colored={chosen.enabled} className="size-4" />} caption="Agent">
+            {chosen.label}
+            {word && <span title={chosen.title} className={cn('ml-1', chosen.warns ? 'text-state-warning' : 'text-muted')}>{word}</span>}
+          </OptionValue>
+        ) : chosen && (
           <span className="flex min-w-0 items-center gap-2">
-            <AgentGlyph agent={chosen.glyph} colored={chosen.enabled} className={pill ? 'size-3.5' : 'size-4'} />
-            <span className={cn('min-w-0 truncate', pill && 'shrink-0 max-w-[65%] font-medium')}>{chosen.label}</span>
-            {word && <span title={chosen.title} className={cn('max-w-[60%] truncate text-ui-sm', !pill && 'ml-auto', chosen.warns ? 'text-state-warning' : 'text-muted')}>{word}</span>}
+            <AgentGlyph agent={chosen.glyph} colored={chosen.enabled} className="size-4" />
+            <span className="min-w-0 truncate">{chosen.label}</span>
+            {word && <span title={chosen.title} className={cn('max-w-[60%] truncate text-ui-sm ml-auto', chosen.warns ? 'text-state-warning' : 'text-muted')}>{word}</span>}
           </span>
         )}
       </SelectValue>

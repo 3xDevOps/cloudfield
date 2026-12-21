@@ -1,3 +1,4 @@
+import { OptionValue } from './option-value'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ChevronDown, ChevronUp, Gauge, GitBranch } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -238,12 +239,10 @@ export function BranchField({ value, onChange, base, extras, refused, disabled }
   )
 }
 
-/** The workspace a session launches in, as a pill in New session's tools row, with the branch it starts from. */
-export function WorkspacePicker({ workspaces, value, onChange, branch, disabled }: {
+export function WorkspacePicker({ workspaces, value, onChange, disabled }: {
   workspaces: Workspace[]
   value: string
   onChange: (id: string) => void
-  branch?: string
   disabled?: boolean
 }) {
   const chosen = workspaces.find((item) => item.id === value)
@@ -251,18 +250,7 @@ export function WorkspacePicker({ workspaces, value, onChange, branch, disabled 
     <Select value={chosen ? value : ''} onValueChange={onChange} disabled={disabled}>
       <SelectTrigger look="pill" aria-label="Workspace">
         <SelectValue placeholder="Pick a workspace">
-          {chosen && (
-            <span className="flex min-w-0 items-center gap-1.5">
-              <WorkspaceIcon workspace={chosen} />
-              <span className="min-w-0 truncate font-medium">{chosen.name}</span>
-              {branch && (
-                <span className="flex min-w-0 shrink-[3] items-center gap-1 text-muted">
-                  <GitBranch aria-hidden className="size-3" />
-                  <code className="min-w-0 truncate font-code text-ui-sm">{branch}</code>
-                </span>
-              )}
-            </span>
-          )}
+          {chosen && <OptionValue icon={<WorkspaceIcon workspace={chosen} />} caption="Workspace">{chosen.name}</OptionValue>}
         </SelectValue>
       </SelectTrigger>
       <SelectContent className="w-72 max-w-[calc(100vw-16px)]">
@@ -319,12 +307,11 @@ export function RunLimitsOption({ value, onChange, effective, disabled }: {
     <Popover>
       <PopoverTrigger asChild>
         <Button type="button" variant="ghost" size="sm" title="Session limits" className="min-w-0 @max-[480px]/chat:shrink-0 @max-[480px]/chat:px-2">
-          <Gauge aria-hidden />
-          <span className="font-medium @max-[480px]/chat:sr-only">Session limits</span>
-          {summary && <span className="min-w-0 truncate text-muted @max-[480px]/chat:sr-only">{summary}</span>}
+          <OptionValue icon={<Gauge />} caption="Session limits">{summary || 'Default'}</OptionValue>
+          <ChevronDown className="size-3 text-icon-faint" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent aria-label="Session limits" className="flex flex-col gap-2">
+      <PopoverContent data-launch-option="" aria-label="Session limits" className="flex flex-col gap-2">
         <RunLimitsFields idPrefix="launch-limit" value={value} onChange={onChange} placeholders={effective} disabled={disabled} />
         <p className={parsed.error ? 'text-ui-sm text-state-failed' : lowered ? 'text-ui-sm text-state-warning' : 'text-ui-sm text-muted'} role={parsed.error ? 'alert' : 'status'}>
           {parsed.error ?? help}

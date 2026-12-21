@@ -30,7 +30,7 @@ for (const { mode, reduced } of [{ mode: 'Enhanced', reduced: false }, { mode: '
       await modes.click()
       await page.getByRole('option', { name: 'Standard' }).click()
     }
-    await expect(modes).toHaveText(mode)
+    await expect(modes).toContainText(mode)
     await box.fill(task)
     await expect(launchPage.getByRole('button', { name: 'Launch', exact: true })).toBeEnabled({ timeout: 30_000 })
     await page.keyboard.press('Enter')

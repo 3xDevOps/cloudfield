@@ -1,3 +1,4 @@
+import { OptionValue } from './option-value'
 import { useId } from 'react'
 import { MessageSquare, Moon, SquareTerminal } from '@/components/icons'
 import { modeLabel, modes, type Refusal } from '@/components/launch/modes'
@@ -24,8 +25,7 @@ export function ModeSelect({ value, onChange, refused = {}, onSetUp, disabled = 
   return (
     <Select value={value} onValueChange={(next) => (next === setUpItem ? onSetUp() : onChange(next as LaunchMode))} disabled={disabled}>
       <SelectTrigger look="pill" aria-label="Mode">
-        <Icon aria-hidden className="size-3.5 text-icon-faint" />
-        <SelectValue />
+        <OptionValue icon={<Icon className="size-4" />} caption="Mode"><SelectValue /></OptionValue>
       </SelectTrigger>
       <SelectContent className="w-72 max-w-[calc(100vw-16px)]">
         {modes.map((mode) => (

@@ -68,9 +68,11 @@ test('no text box loses an edge or a corner', async ({ page, aether }) => {
       await expect(launch).toBeVisible()
       await page.waitForTimeout(500)
       await expectEdges(page, `New session ${at}`, boxes)
-      await launch.getByLabel('New branch name').focus()
+      await launch.getByRole('button', { name: /^Branch: / }).click()
+      await page.getByLabel('New branch name').focus()
       await page.waitForTimeout(500)
       await expectEdges(page, `New session's branch name ${at}`, boxes)
+      await page.keyboard.press('Escape')
       await page.keyboard.press('Escape')
       await expect(launch).toBeHidden()
 

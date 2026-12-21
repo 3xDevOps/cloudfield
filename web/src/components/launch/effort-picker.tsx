@@ -1,3 +1,5 @@
+import { OptionValue } from './option-value'
+import { Gauge } from '@/components/icons'
 import type * as React from 'react'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
@@ -14,8 +16,7 @@ export function EffortPicker({ levels, value, onChange, disabled = false, look, 
   return (
     <Select value={value || agentDefault} onValueChange={(next) => onChange(next === agentDefault ? '' : next)} disabled={disabled}>
       <SelectTrigger look={look} {...trigger}>
-        {/* Beside the model's pill, a bare "Agent default" would read as a second model. */}
-        {look === 'pill' ? <SelectValue>{value || 'Default effort'}</SelectValue> : <SelectValue />}
+        {look === 'pill' ? <OptionValue icon={<Gauge className="size-4" />} caption="Effort"><SelectValue>{value || 'Default effort'}</SelectValue></OptionValue> : <SelectValue />}
       </SelectTrigger>
       <SelectContent>
         <SelectItem value={agentDefault}>Agent default</SelectItem>

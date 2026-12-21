@@ -1,4 +1,3 @@
-import { Layers2, Gauge } from '@/components/icons'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import { DictationButton } from '@/components/dictation/dictation-button'
@@ -208,7 +207,6 @@ export function TaskField({ mode, task, onTask }: {
   )
 }
 
-/** New session's pickers as pills in the task box's tools row: agent, model, effort and mode. */
 export function LaunchTools({ choice, onSetUp, onChoice, owner, picked, disabled = false }: {
   choice: ReturnType<typeof useAgentChoice>
   onSetUp: () => void
@@ -225,7 +223,6 @@ export function LaunchTools({ choice, onSetUp, onChoice, owner, picked, disabled
         <p role="status" className="flex h-7.5 items-center px-2 text-ui text-muted coarse:h-11">Loading agents…</p>
       ) : (
         <span aria-busy={agents === null} className={cn('flex min-w-0 flex-col', agents === null && 'opacity-muted')}>
-          <span className="px-2 text-ui-sm text-muted">Agent</span>
           <AgentPicker
             look="pill"
             label="Agent"
@@ -241,11 +238,11 @@ export function LaunchTools({ choice, onSetUp, onChoice, owner, picked, disabled
       )}
       {harness && (
         <>
-          <div className="min-w-0"><span className="flex items-center gap-1.5 px-2 text-ui-sm text-muted"><Layers2 aria-hidden className="size-3.5" />Model</span><ModelPicker look="pill" aria-label="Model" harness={harness} accountMemberID={choice.accountMemberID} value={choice.model} onChange={(next) => { onChoice(); choice.setModel(next) }} disabled={disabled} /></div>
+          <div className="min-w-0"><ModelPicker look="pill" aria-label="Model" harness={harness} accountMemberID={choice.accountMemberID} value={choice.model} onChange={(next) => { onChoice(); choice.setModel(next) }} disabled={disabled} /></div>
           {choice.effortLevels.length > 0 && (
-            <div className="min-w-0"><span className="flex items-center gap-1.5 px-2 text-ui-sm text-muted"><Gauge aria-hidden className="size-3.5" />Effort</span><EffortPicker look="pill" aria-label="Effort" levels={choice.effortLevels} value={choice.effort} onChange={(next) => { onChoice(); choice.setEffort(next) }} disabled={disabled} /></div>
+            <div className="min-w-0"><EffortPicker look="pill" aria-label="Effort" levels={choice.effortLevels} value={choice.effort} onChange={(next) => { onChoice(); choice.setEffort(next) }} disabled={disabled} /></div>
           )}
-          <div className="min-w-0"><span className="flex items-center gap-1.5 px-2 text-ui-sm text-muted">Mode</span><ModeSelect value={mode} onChange={(next) => { onChoice(); choice.setMode(next) }} refused={refusals(agent, harness)} onSetUp={onSetUp} disabled={disabled} /></div>
+          <div className="min-w-0"><ModeSelect value={mode} onChange={(next) => { onChoice(); choice.setMode(next) }} refused={refusals(agent, harness)} onSetUp={onSetUp} disabled={disabled} /></div>
         </>
       )}
     </>
