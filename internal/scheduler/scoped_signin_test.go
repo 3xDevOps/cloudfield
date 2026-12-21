@@ -214,6 +214,9 @@ func TestADefaultSignInAStoppedServerLeftIsRemoved(t *testing.T) {
 	if _, err := e.logins.Add(e.member.ID, "claude", added); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := e.db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: added, Name: "added", CreatedAt: time.Now()}, ""); err != nil {
+		t.Fatal(err)
+	}
 	e.pty.mu.Lock()
 	e.pty.leftSignIns = []domain.LoginID{leftSignIn, added}
 	e.pty.mu.Unlock()
@@ -224,6 +227,10 @@ func TestADefaultSignInAStoppedServerLeftIsRemoved(t *testing.T) {
 	}
 	if _, err := e.rt.get(left); err == nil {
 		t.Fatal("the sandbox an earlier sign-in left outlived the member's next sign-in")
+	}
+	// The finished sign-in reconciles the logins after it reads as done.
+	if err := e.sched.ReconcileLogins(t.Context(), e.member.ID); err != nil {
+		t.Fatal(err)
 	}
 	e.pty.mu.Lock()
 	removed := slices.Clone(e.pty.removedTranscripts)
