@@ -82,11 +82,21 @@ func openDeliveries(dir string, mark Mark, flush func(dir string) error) (*Deliv
 	// A directory's name is kept by its parent. A call that failed earlier
 	// may have made any directory of the path and synced none, so nothing
 	// here tells a new one from an old one: each is synced, up to the root.
-	at, err := filepath.Abs(dir)
+	//
+	// The directory is the one the system made: a ".." after a link leaves
+	// the link's target, so no name is cleaned away before links resolve.
+	if !filepath.IsAbs(dir) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return nil, fmt.Errorf("workerrelease: %w", err)
+		}
+		dir = wd + string(filepath.Separator) + dir
+	}
+	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return nil, fmt.Errorf("workerrelease: %w", err)
 	}
-	for {
+	for at := dir; ; {
 		if err = flush(at); err != nil {
 			return nil, fmt.Errorf("workerrelease: %w", err)
 		}
