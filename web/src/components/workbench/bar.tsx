@@ -123,7 +123,7 @@ export function PanelBar({ bench, onArrow }: { bench: Bench; onArrow: (tile: str
                 onFocus: () => onArrow(panel.arrow!.tile),
                 onBlur: () => onArrow(null),
               })}
-              className="relative min-w-0 touch-none rounded-chip pr-2.25 pl-2 font-normal aria-disabled:cursor-default aria-disabled:opacity-100 @max-[760px]/views:px-1.75"
+              className="relative min-w-0 touch-none rounded-chip pr-2.25 pl-2 font-normal aria-disabled:cursor-default aria-disabled:not-aria-busy:opacity-100 @max-[760px]/views:px-1.75"
             >
               <panel.Icon aria-hidden />
               <span data-fold="chips" className="min-w-0 truncate @max-[760px]/views:hidden">{panel.label}</span>
