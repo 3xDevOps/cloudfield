@@ -71,13 +71,30 @@ func (p Points) Release(ctx context.Context, s Session, r Stored) (workerrelease
 	}
 	defer release()
 
-	kept, confirmation, err := r.Kept.Resume(ctx, r.ID, r.Send)
+	// An operation kept under the ID is sent again only as this session's
+	// own: it is checked before the link carries it, and a confirmed one
+	// before its confirmation is answered.
+	mine := func(op workerrelease.Operation) bool {
+		q := op.Request
+		return q.Run == s.Run && q.Generation == s.Generation && q.Worker == s.Worker && q.Team == s.Team && q.CreateID == s.CreateID
+	}
+	other := errors.New("workerpoint: the operation kept under this ID is of another sandbox")
+	asked := false
+	kept, confirmation, err := r.Kept.Resume(ctx, r.ID, func(sendCtx context.Context, op workerrelease.Operation) (workerrelease.Confirmation, error) {
+		asked = true
+		if !mine(op) {
+			return workerrelease.Confirmation{}, other
+		}
+		return r.Send(sendCtx, op)
+	})
 	switch {
-	case err == nil && (kept.Request.Run != s.Run || kept.Request.Generation != s.Generation || kept.Request.Worker != s.Worker || kept.Request.CreateID != s.CreateID):
-		return none, errors.New("workerpoint: the operation kept under this ID is of another sandbox")
+	case err == nil && !mine(kept):
+		return none, other
 	case err == nil:
 		return confirmation, nil
-	case !errors.Is(err, fs.ErrNotExist):
+	// Only an ID that keeps no operation goes on to read the worker: an
+	// error of the link, whatever it wraps, is the kept operation's.
+	case asked || !errors.Is(err, fs.ErrNotExist):
 		return none, err
 	}
 
@@ -86,16 +103,16 @@ func (p Points) Release(ctx context.Context, s Session, r Stored) (workerrelease
 		return none, fmt.Errorf("workerpoint: reach worker %s: %w", s.Worker, err)
 	}
 	var (
-		asked     bool
+		answered  bool
 		request   workerrelease.Request
 		inventory workerrelease.Inventory
 	)
 	req := fleetsession.ExportRequest{Run: s.Run, Generation: s.Generation, CreateID: s.CreateID, Epoch: s.Epoch, Kind: fleetsession.ExportParked}
 	err = worker.Export(ctx, req, func(e fleetsession.Export) error {
-		if asked {
+		if answered {
 			return errors.New("workerpoint: the worker answered an export twice")
 		}
-		asked = true
+		answered = true
 		snapshot, images, refusal := p.Parked(s, e, r.At, r.Readable)
 		if refusal != nil {
 			return refusal
@@ -105,7 +122,7 @@ func (p Points) Release(ctx context.Context, s Session, r Stored) (workerrelease
 		inventory = e.Inventory
 		return captureErr
 	})
-	if err == nil && !asked {
+	if err == nil && !answered {
 		err = errors.New("workerpoint: the worker answered no export")
 	}
 	if err != nil {

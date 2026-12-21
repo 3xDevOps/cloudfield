@@ -5,6 +5,8 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"fmt"
+	"io/fs"
 	"slices"
 	"testing"
 	"time"
@@ -153,6 +155,45 @@ func TestAnUnansweredReleaseSendsTheKeptOperationAgainAndReadsNothing(t *testing
 	second, secondErr := workerrelease.OperationDigest(f.sent[1])
 	if len(f.sent) != 2 || firstErr != nil || secondErr != nil || first != second || confirmation.OperationDigest != first || len(f.worker.requests) != 1 {
 		t.Fatalf("after the retry: %d sends of digests %x and %x, %d exports", len(f.sent), first, second, len(f.worker.requests))
+	}
+}
+
+func TestAKeptOperationIsSentAgainOnlyForItsOwnSandbox(t *testing.T) {
+	f := newReleasing(t)
+	f.lose = 1
+	if _, err := f.points(t).Release(t.Context(), f.s, f.stored); !errors.Is(err, workerrelease.ErrUnconfirmed) {
+		t.Fatalf("a release whose answer was lost = %v", err)
+	}
+
+	// Another session's caller, under the same ID and records, sends and
+	// reads nothing while the operation waits for its answer.
+	g := newReleasing(t)
+	g.stored.Kept = f.stored.Kept
+	if _, err := g.points(t).Release(t.Context(), g.s, g.stored); err == nil || len(g.sent) != 0 || len(g.worker.requests) != 0 || len(f.sent) != 1 {
+		t.Fatalf("a release under another sandbox's waiting ID = %v, after %d sends, %d exports, and %d sends on the first link", err, len(g.sent), len(g.worker.requests), len(f.sent))
+	}
+
+	// An error of the link is the kept operation's, whatever it wraps:
+	// the worker is not read again for it.
+	send := f.stored.Send
+	f.stored.Send = func(context.Context, workerrelease.Operation) (workerrelease.Confirmation, error) {
+		f.sent = append(f.sent, workerrelease.Operation{})
+		return workerrelease.Confirmation{}, fmt.Errorf("the link's record of the worker: %w", fs.ErrNotExist)
+	}
+	if _, err := f.points(t).Release(t.Context(), f.s, f.stored); !errors.Is(err, workerrelease.ErrUnconfirmed) || len(f.worker.requests) != 1 || len(f.sent) != 2 {
+		t.Fatalf("a retry whose link failed = %v, after %d exports and %d sends", err, len(f.worker.requests), len(f.sent))
+	}
+
+	// The sandbox's own retry sends the kept operation and is confirmed.
+	f.stored.Send = send
+	confirmation, err := f.points(t).Release(t.Context(), f.s, f.stored)
+	first, digestErr := workerrelease.OperationDigest(f.sent[0])
+	if err != nil || digestErr != nil || confirmation.OperationDigest != first || len(f.worker.requests) != 1 {
+		t.Fatalf("the sandbox's own retry = %+v, %v, after %d exports", confirmation, err, len(f.worker.requests))
+	}
+	// Confirmed, it is still no other sandbox's.
+	if _, err = g.points(t).Release(t.Context(), g.s, g.stored); err == nil || len(g.sent) != 0 || len(g.worker.requests) != 0 {
+		t.Fatalf("a release under another sandbox's confirmed ID = %v, after %d sends and %d exports", err, len(g.sent), len(g.worker.requests))
 	}
 }
 
