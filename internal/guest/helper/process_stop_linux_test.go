@@ -245,8 +245,12 @@ func TestAStopDuringASpawnEndsIt(t *testing.T) {
 // own way, as a git that removes its lock files, and is not killed. The
 // shell's child says the command is ready, as a program of its own: asked
 // before it has dropped the shell's trap, a child takes the question and
-// runs on.
+// runs on. The stop's limit for the question is lifted, so that only a
+// command that does not end is killed, however late its end is seen.
 func TestAStopAsksACommandToEndFirst(t *testing.T) {
+	limit := commandAsked
+	commandAsked = time.Minute
+	t.Cleanup(func() { commandAsked = limit })
 	owner := &slot{}
 	p, dir := startCommand(t, "asked", owner, "trap 'echo 1 > asked; exit 0' TERM; sh -c 'echo 1 > ready; exec sleep 60' & wait")
 	written(t, dir, "ready")
