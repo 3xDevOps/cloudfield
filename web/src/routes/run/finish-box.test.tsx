@@ -210,6 +210,23 @@ describe('FinishBox', () => {
     expect(box()?.textContent).toContain('Write the backoff testPull request acme/shop#9 was open, not merged')
   })
 
+  it('lists ended subsessions with open work apart from the open ones', async () => {
+    const pr = { kind: 'pull_request', subsession: 'run_2', url: 'https://github.com/acme/shop/pull/9', number: 9, detail: 'Pull request acme/shop#9 was open' } as const
+    const subsessions = [run({ id: 'run_2', title: 'Write the backoff test', parent_run_id: 'run_1', status: 'completed' }), run({ id: 'run_3', title: 'Review the rewrite', parent_run_id: 'run_1', status: 'running', state: 'working' })]
+    checks({ warnings: [{ kind: 'subsessions', detail: '2 subsessions close with it: run_2, run_3', run_ids: ['run_2', 'run_3'], ended_run_ids: ['run_2'], count: 1 }, pr] })
+    seed({}, subsessions)
+    const { unmount } = render(<Box />)
+    await screen.findByRole('button', { name: 'Close anyway…' })
+    expect(box()?.textContent).toContain('Open subsessions close with it:Review the rewriteEnded subsessions with open work:Write the backoff testPull request acme/shop#9 was open')
+    unmount()
+
+    checks({ warnings: [{ kind: 'subsessions', detail: '1 subsession close with it: run_2', run_ids: ['run_2'], ended_run_ids: ['run_2'] }, pr] })
+    render(<Box />)
+    await screen.findByRole('button', { name: 'Close anyway…' })
+    expect(box()?.textContent).toContain('Ended subsessions with open work:Write the backoff test')
+    expect(box()?.textContent).not.toContain('Open subsessions')
+  })
+
   it('closes over unmerged work alone in one click', async () => {
     checks({ warnings: [unmerged] })
     seed()

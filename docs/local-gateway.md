@@ -1415,7 +1415,7 @@ closes with the session adds its own `pull_request`, `unmerged_work` and
 | `unmerged_work` | Its branch has commits past its base, `merged_pull_request` is false and no open pull request is recorded for its own repository. |
 | `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. While its reported success stands, the reports and notices of its attached subsessions that have ended do not count: they do not wake a finished session, so they wait unread for its next turn. |
 | `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |
-| `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `count`, `run_ids`. |
+| `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `run_ids`. One that has ended is listed only for a warning of its own: `ended_run_ids` names those, and `count` is the open ones. |
 
 Closing stays allowed: `run.close` and `run.review` do not read the check.
 The dashboard, `cfd close` and the connector's close tools show the

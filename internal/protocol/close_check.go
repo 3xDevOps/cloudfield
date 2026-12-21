@@ -40,17 +40,20 @@ type RunCloseCheck struct {
 
 // CloseWarning.Subsession names the subsession a warning is about, when
 // it is one that closes with the checked run; Detail does not repeat it.
+// EndedRunIDs are those of a subsessions warning's RunIDs that have ended;
+// its Count is the open ones.
 // A pull_request warning also carries the pull request's Number and when
 // Aether last observed it.
 type CloseWarning struct {
-	Kind       string   `json:"kind"`
-	Detail     string   `json:"detail"`
-	URL        string   `json:"url,omitempty"`
-	Count      int      `json:"count,omitempty"`
-	RunIDs     []string `json:"run_ids,omitempty"`
-	Subsession string   `json:"subsession,omitempty"`
-	Number     int      `json:"number,omitempty"`
-	ObservedAt string   `json:"observed_at,omitempty"`
+	Kind        string   `json:"kind"`
+	Detail      string   `json:"detail"`
+	URL         string   `json:"url,omitempty"`
+	Count       int      `json:"count,omitempty"`
+	RunIDs      []string `json:"run_ids,omitempty"`
+	EndedRunIDs []string `json:"ended_run_ids,omitempty"`
+	Subsession  string   `json:"subsession,omitempty"`
+	Number      int      `json:"number,omitempty"`
+	ObservedAt  string   `json:"observed_at,omitempty"`
 }
 
 type RunCloseCheckResult struct {

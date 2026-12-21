@@ -172,7 +172,8 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 	})
 	if len(listed) > 0 {
 		children, labels := s.visibleRuns(ctx, actor, known, listed, true)
-		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningSubsessions, Count: len(deps.Live), RunIDs: children,
+		ended := slices.DeleteFunc(slices.Clone(children), func(c string) bool { return slices.Contains(deps.Live, domain.RunID(c)) })
+		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningSubsessions, Count: len(deps.Live), RunIDs: children, EndedRunIDs: ended,
 			Detail: fmt.Sprintf("%d %s close with it: %s", len(listed), plural(len(listed), "subsession", "subsessions"), labels)})
 	}
 	return append(out, childOut...), merged, nil
