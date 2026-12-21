@@ -11,13 +11,16 @@ is a token in [tokens.md](tokens.md#motion); code names the token, never the num
   a changed Needs you count and a landed file.
 - Motion never blocks. A person can act while anything moves, and a new change starts from wherever the last one is.
 - Content does not animate on a first load, hydration, a replay, a history page, a session switch or a scope change.
-  The person did not cause those, and they would set the whole screen moving.
+  The person did not cause those, and they would set the whole screen moving. A session opened for the first time in
+  the window enters once ([Session entrance](#session-entrance)); going back to it does not replay that.
 - A press never blanks the screen, even for one frame. What a press opens is drawn complete in the first frame that
   shows it, and everything the press did not change holds still ([Kept content](#kept-content)).
 - Only something live loops, and the loop stops when the live thing stops.
 - A changing value never shifts its neighbours: counts keep a fixed width and numbers use `tabular-nums`.
 - `prefers-reduced-motion: reduce` stops all of it ([Reduced motion](#reduced-motion)).
-- The desktop launch splash is the one decorative motion. It plays once per launch ([Launch splash](#launch-splash)).
+- Two motions are decorative: the desktop launch splash, once per launch ([Launch splash](#launch-splash)), and the
+  stream field, which the current draws in and carries off, and which bends under a pointer
+  ([Stream field](#stream-field)).
 
 ## Press and hover
 
@@ -137,6 +140,57 @@ Rows, cards and chat blocks added after the first render enter with `animate-ent
 - A short list the person reorders, and at most eight cards moving between Home's columns, glide each item from its
   old place with `transform` only (`web/src/lib/flip.ts`). Never in a virtual list.
 - Rows leave at once.
+
+## Session entrance
+
+A session opened for the first time in this window enters: a new session, a new tab of one, or one picked into a new
+pane. It plays only when the person caused it (the page has had a press or a key) and never when they come back to a
+session already shown in this window. `web/src/routes/run/first-open.ts` decides and plays it. All of it ends within
+400ms, and nothing starts from blank: what the person saw before is replaced in the same frame.
+
+| Part | Motion |
+| --- | --- |
+| Chat card | Rises 8px into place over `--duration-300` on `--ease-enter`; it never fades, so its content shows from the first frame |
+| Tab | Its contents slide 8px in from the leading side and brighten from `--opacity-muted` over `--duration-220` on `--ease-enter`; the tab itself holds still, so its underline stays measured |
+| Toolbar items | The same, each `--stagger-row` after the one before, from the tab up to the fourth item |
+| First messages | Up to three first rows of a conversation that was empty, or that opened with the session, play the [entrance](#new-content) as they land |
+
+- A new split pane first glides in as [Workbench](#workbench) says; its session enters when it lands.
+- Under reduced motion the tab and toolbar items only brighten, and the card and rows hold still.
+
+## Stream field
+
+The [stream field](surfaces.md#stream-field) belongs to its current: it arrives and leaves the way the flow would, and
+rests in between. Each motion draws every frame from the lines and the flow's travel time along them.
+
+| Moment | Motion |
+| --- | --- |
+| Enters | The current is released from upstream over `--duration-field-enter` (820ms). Each line is drawn behind a bright head that leaves the upstream edge as the front reaches it, races down its own line at the flow's speed or faster, parts around the box and runs on; a head dims to a third as it passes within 48px of the box, where the lines crowd beside the words. The light blooms from 0.9 of its size on `--ease-enter`. The rest drawing takes over in the last fifth. Only when its session [enters](#session-entrance); otherwise the rest drawing fades in over `--duration-200` once it is painted |
+| Pointer | Lines within 104px of a mouse pointer bow apart along their normals, most 36px from it and by at most 6px, as if the pointer pressed into strings. The bend follows the pointer and eases back when it stops or leaves. Not on touch, and not over the box |
+| First keystroke | At the first keystroke or the first message, one ring leaves the caret and crosses the field, bowing the lines up to 12px as it passes and brightening them at its crest; behind it the current runs out, its lines breaking into streaks that stretch and are carried off downstream. All of it over `--duration-field-run-out` (680ms); the light fades over `--duration-360` |
+| Surges | Leaving New session for an Enhanced session, the current surges: streaks with bright heads on the heaviest lines are carried off downstream over `--duration-field-surge` (520ms), and the whole field slides 140px downstream with them |
+| Combs | Leaving New session for a Standard session, the streaks stop, slide on and lie flat on the terminal's rows, each row fading as its text lands, over `--duration-field-comb` (620ms). Only the terminal's text block takes rows; streaks outside it are gone by 300ms |
+
+- At rest the field does no work: no timer, no frame callback, no running animation.
+- A worker draws every frame, on canvases the page hands it (`transferControlToOffscreen`), so the page's main thread
+  does no field work during an enter, a leave or a bend. One worker serves every field on the page and stops with
+  the last one. The page measures the field and its box on a layout or theme change, which a `ResizeObserver` on
+  both coalesces to one a frame, and passes the mouse pointer on. A browser without such a worker shows no field.
+- The worker draws only during an enter or a leave, each under a second; while a mouse pointer moves over the field,
+  one repaint a frame of only the region around the pointer, found through an index of the line segments by 32px
+  cell; and on a layout or theme change.
+- The rest drawing is a grid of canvases 300px square at the display's density, capped at 2x, painted a few a frame.
+  A pointer frame repaints and hands the compositor only the one to four tiles it touches, and allocates nothing.
+  Enter and leave frames draw at the same density on one more canvas that shows only while they run, with the
+  field's fade as a CSS mask, so the lines never soften or sharpen at a hand-off. A moving line is one device pixel
+  wide, as much brighter as the line it stands for is wider, because a wider stroke takes the slow path where the
+  browser draws without a GPU; lines that move draw in eight colour bands instead of sixteen. At the end of an enter
+  the compositor cross-fades the motion canvas into the rest drawing.
+- Every motion runs once on a scratch canvas in the worker after its first field rests, so the first real frame does
+  not run cold.
+- The light layer animates `transform` and `opacity` only.
+- Under reduced motion the field is a still that fades in and out over `--duration-200`: no enter, ring, streaks or
+  bend.
 
 ## Numbers
 
@@ -298,7 +352,9 @@ a plain image). The lockup is `clamp(260px, 38vw, 520px)` wide, 3vh above centre
   compositor treats an unclipped moving layer as overlapping everything painted after it, so each later row, card or
   panel needs a layer of its own, and every repaint on the page, a keystroke or a scrolled list, costs more.
 - A one-shot change may animate layout (a fold's height, a workbench panel's rectangle, the sidebar's width) because
-  it ends. Never animate layout in a loop, during a drag, on a timer, or inside a virtual list.
+  it ends.
+- Script repaints a canvas only for a one-shot or while the pointer moves, as the [stream field](#stream-field) does;
+  never on a timer. Never animate layout in a loop, during a drag, on a timer, or inside a virtual list.
 - A blur runs only in a one-shot swap of a small block. Surfaces never use a backdrop blur.
 
 ## Idle budget
@@ -345,6 +401,8 @@ and timers keep their length: a tooltip still waits 250ms, Copied still holds 1.
 | Message arrow | The arrow and tint show still, with no dot or ring, and go when their time ends |
 | Terminal control bar | The light changes at once; fills become still marks with a countdown |
 | Launch splash | Skipped |
+| Session entrance | The tab and toolbar items brighten in place; the card and rows hold still |
+| Stream field | A still that fades in and out over 200ms; no enter, ring, streaks or bend |
 
 - On a utility, add `motion-reduce:animate-none`. A state variant such as `data-[state=open]:animate-...` outranks it,
   so put `motion-safe:` in front of a state-driven animation instead.

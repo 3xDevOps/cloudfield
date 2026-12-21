@@ -261,7 +261,7 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
               <Button variant="secondary" size="icon" label="Zoom out" disabled={sending || smaller === undefined} onClick={() => smaller !== undefined && setScale(smaller)}><ZoomOut /></Button>
               <span aria-live="polite" className="w-12 text-center text-ui-sm text-text tabular-nums">{shown ? `${Math.round(shown * 100)}%` : 'Fit'}</span>
               <Button variant="secondary" size="icon" label="Zoom in" disabled={sending || larger === undefined} onClick={() => larger !== undefined && setScale(larger)}><ZoomIn /></Button>
-              <Button variant="secondary" size="sm" aria-pressed={scale === null} className="aria-pressed:bg-selection aria-pressed:hover:not-aria-disabled:bg-selection" disabled={sending} onClick={() => setScale(null)}><Maximize2 aria-hidden />Fit</Button>
+              <Button variant="secondary" size="sm" aria-pressed={scale === null} disabled={sending} onClick={() => setScale(null)}><Maximize2 aria-hidden />Fit</Button>
               <Button variant="secondary" size="sm" className="ml-auto" disabled={sending || done || !(loaded && 'url' in loaded && shown)} onClick={addPin}><Plus aria-hidden />Add pin</Button>
             </div>
           </div>

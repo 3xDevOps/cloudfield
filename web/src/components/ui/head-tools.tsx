@@ -55,5 +55,5 @@ export function HeadTools({ label, away, className, children, ...props }: { labe
 export const headChip = cn(
   focusRingInset,
   'inline-flex h-6.5 min-w-0 shrink-0 items-center gap-1.5 rounded-control px-2 text-ui whitespace-nowrap text-muted transition-colors motion-reduce:transition-none coarse:h-11',
-  'hover:bg-hover hover:text-text aria-selected:bg-selection aria-selected:font-medium aria-selected:text-text [&_svg]:size-3.5 [&_svg]:shrink-0',
+  'hover:bg-hover hover:text-text aria-selected:bg-chosen aria-selected:font-medium aria-selected:text-text aria-selected:shadow-chosen [&_svg]:size-3.5 [&_svg]:shrink-0',
 )

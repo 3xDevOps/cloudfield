@@ -481,7 +481,7 @@ function PanelHead({ bench, panel, folded, slot }: { bench: Bench; panel: BenchP
         </Button>
       ) : big ? (
         <>
-          <Button variant="ghost" size="header" data-bench="chat" aria-pressed={bench.peek} className="aria-pressed:bg-hover aria-pressed:text-text" onClick={() => bench.setPeek(!bench.peek)}>
+          <Button variant="ghost" size="header" data-bench="chat" aria-pressed={bench.peek} onClick={() => bench.setPeek(!bench.peek)}>
             <MessageSquare aria-hidden />
             Chat
           </Button>
@@ -582,7 +582,7 @@ export function BenchArea({ bench, chat, body, bare = false }: { bench: Bench; c
         inert={Boolean(big) && !peek}
         className={cn(geo ? chatSlot : 'absolute inset-0', big && peek && 'z-30')}
       >
-        <div className={cn('flex h-full flex-col overflow-hidden', !bare && 'rounded-panel bg-canvas shadow-panel forced-colors:outline-1 forced-colors:outline-solid', big && peek && 'shadow-dialog')}>{chat}</div>
+        <div data-slot="chat-card" className={cn('flex h-full flex-col overflow-hidden', !bare && 'rounded-panel bg-canvas shadow-panel forced-colors:outline-1 forced-colors:outline-solid', big && peek && 'shadow-dialog')}>{chat}</div>
         {big && peek && (
           <Button variant="ghost" size="icon-sm" label="Hide chat" hint="Hide chat / Esc" className="absolute top-1.5 right-1.5" onClick={() => bench.keep(big, 'chat', () => bench.setPeek(false))}>
             <X aria-hidden />

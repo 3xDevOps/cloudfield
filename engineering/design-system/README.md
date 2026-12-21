@@ -17,7 +17,7 @@ a permission request, an approval. Every other term is in the [glossary](wording
 Every rule in these pages follows from one of these.
 
 1. **Calm, dark, Cloudfield's own colours.** The dashboard is a dense work tool, designed dark first: navy panels
-   inset on a darker frame, pastel state colours, no gradient, glow or blur
+   inset on a darker frame, pastel state colours, no gradient, glow or blur outside the stream field
    ([foundations.md](foundations.md#colour-roles)).
 2. **Ink acts, peach waits.** The one main button in a view is ink, the light text colour. Peach means Needs you: what
    waits on a person, never something to press. Yellow warns. Sky is for links, info and focus

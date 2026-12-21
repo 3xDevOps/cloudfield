@@ -45,7 +45,8 @@ chat itself is drawn in [chat.md](chat.md).
 Five panels, in this fixed order: **Details**, **Changes** (with its file count), **Files**, **Terminal**, **Browser**.
 
 - The panel bar sits in the toolbar after a 1px by 18px `--seam` rule: a sunk track (`shadow-sunk` and a `--seam` ring)
-  of 26px chips. An open panel's chip is `bg-raised` with `shadow-thumb`; any number can be open. Click toggles; the
+  of 26px chips. An open panel's chip is on: `bg-chosen` with `shadow-chosen`, its label, icon and count in `--text`
+  ([controls.md](controls.md#on-chosen-and-current)); any number can be open. Click toggles; the
   tooltip says "Open Terminal" or "Close Terminal".
 - After the bar, **Layout** (28px): a picture of the current layout, the word, a chevron.
 - Each panel is a frame card (`--canvas`, `rounded-panel`, `shadow-panel`) with a `--panel-head-height` (34px) header
