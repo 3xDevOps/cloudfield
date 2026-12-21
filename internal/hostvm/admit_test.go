@@ -1,6 +1,8 @@
 package hostvm
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -32,8 +34,8 @@ func TestAdmitHoldsRoomUntilTheBootEnds(t *testing.T) {
 		}
 	}
 	_, _, err := a.admit("run-e")
-	if err == nil || !strings.Contains(err.Error(), "of memory available; it keeps 4294967296, and 5 starts need 536870912 each") {
-		t.Fatalf("fifth admit = %v", err)
+	if err == nil || !strings.Contains(err.Error(), "of memory available; it keeps 4294967296, and 5 starts need 536870912 each") || hostcall.ClassOf(err) != hostcall.ClassMemory {
+		t.Fatalf("fifth admit = %v, of class %q", err, hostcall.ClassOf(err))
 	}
 	if err = a.spend("run-a", first); err != nil {
 		t.Fatal(err)
@@ -158,17 +160,33 @@ func TestAdmitRefusesAMachineItCannotMeasureOrWithNoDisk(t *testing.T) {
 	noMemory.MemoryError = "read /proc/meminfo: permission denied"
 	full := roomy
 	full.Filesystems = []scheduler.MachineFilesystem{{Name: "Cloudfield data filesystem", TotalBytes: 100 << 30, FreeBytes: 10<<30 + 1, ReserveBytes: 10 << 30}}
+	noDisk := roomy
+	noDisk.DiskError = "statfs /var/lib/cloudfield: permission denied"
 	for _, c := range []struct {
-		m    scheduler.MachineStatus
-		want string
+		m     scheduler.MachineStatus
+		want  string
+		class hostcall.Class
 	}{
-		{noMemory, "this machine cannot measure its memory: read /proc/meminfo: permission denied"},
-		{full, "this machine's Cloudfield data filesystem has 10737418241 bytes free; it keeps 10737418240, and 1 starts need 1073741824 each"},
+		{noMemory, "this machine cannot measure its memory: read /proc/meminfo: permission denied", ""},
+		{noDisk, "this machine cannot measure its disk: statfs /var/lib/cloudfield: permission denied", ""},
+		{full, "this machine's Cloudfield data filesystem has 10737418241 bytes free; it keeps 10737418240, and 1 starts need 1073741824 each", hostcall.ClassDisk},
 	} {
 		a, _ := newTestAdmission(c.m)
-		if _, _, err := a.admit("run-a"); err == nil || err.Error() != c.want {
-			t.Errorf("admit = %v, want %q", err, c.want)
+		if _, _, err := a.admit("run-a"); err == nil || err.Error() != c.want || hostcall.ClassOf(err) != c.class {
+			t.Errorf("admit = %v of class %q, want %q of class %q", err, hostcall.ClassOf(err), c.want, c.class)
 		}
+		if _, err := a.reserve(1); err == nil || hostcall.ClassOf(err) != c.class {
+			t.Errorf("reserve = %v of class %q, want class %q", err, hostcall.ClassOf(err), c.class)
+		}
+	}
+	// A class is one of the four and comes from no words.
+	for _, err := range []error{nil, errors.New("no room: memory"), &hostcall.NoRoom{Class: "figures", Err: errors.New("memory")}} {
+		if class := hostcall.ClassOf(err); class != "" {
+			t.Errorf("%v has the class %q", err, class)
+		}
+	}
+	if class := hostcall.ClassOf(fmt.Errorf("admit: %w", &hostcall.NoRoom{Class: hostcall.ClassCPU, Err: errors.New("no room")})); class != hostcall.ClassCPU {
+		t.Errorf("a wrapped refusal has the class %q", class)
 	}
 }
 
@@ -233,5 +251,28 @@ func TestTheServiceGivesRoomBackWhenAStartEnds(t *testing.T) {
 				t.Errorf("admit after the start's %s = %v", end, r)
 			}
 		})
+	}
+}
+
+// An admit the machine has no room for is answered with the class of the
+// line it is past, and one it cannot measure for with none.
+func TestARefusedAdmitNamesItsClass(t *testing.T) {
+	short := roomy
+	short.MemoryAvailableBytes = short.MemoryFloorBytes
+	full := roomy
+	full.Filesystems = []scheduler.MachineFilesystem{{Name: "Cloudfield data filesystem", TotalBytes: 100 << 30, FreeBytes: 10 << 30, ReserveBytes: 10 << 30}}
+	blind := roomy
+	blind.MemoryError = "read /proc/meminfo: permission denied"
+	for class, m := range map[string]scheduler.MachineStatus{"memory": short, "disk": full, "": blind} {
+		f := newFixture(t)
+		f.machine = m
+		reply := f.call("run-a", "admit", nil)
+		if reply.GetStatus() != hostcall.StatusRefused || reply.GetRefusedClass() != class {
+			t.Errorf("the admit is answered %v, want a refusal of class %q", reply, class)
+		}
+	}
+	f := newFixture(t)
+	if reply := f.call("run-a", "admit", nil); reply.GetStatus() != hostcall.StatusDone || reply.GetRefusedClass() != "" {
+		t.Errorf("an admit with room is answered %v", reply)
 	}
 }
