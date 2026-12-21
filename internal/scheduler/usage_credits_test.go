@@ -1,6 +1,7 @@
 package scheduler
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
@@ -8,9 +9,9 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/fallback"
 )
 
-func (e *loginShareEnv) setCredits(t *testing.T, login domain.Account, on bool) {
+func (e *loginShareEnv) spendCredits(t *testing.T, login domain.Account) {
 	t.Helper()
-	if err := e.db.SetAgentLoginUsageCredits(t.Context(), login.Member, "claude", login.Login, on); err != nil {
+	if err := e.db.SetAgentLoginUsageCredits(t.Context(), login.Member, "claude", login.Login, true); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -32,7 +33,7 @@ func TestCreditsSpentInTheOwnersSessionAreNoted(t *testing.T) {
 	t.Parallel()
 	e, rt, _, usage, second := newLoginMoveEnv(t, enhancedClaude)
 	t.Cleanup(func() { fallback.ForgetRunOuts(e.member.ID, "claude") })
-	e.setCredits(t, second, true)
+	e.spendCredits(t, second)
 	usage.set(domain.AccountOf(e.member.ID), 97)
 	usage.set(second, 97)
 	run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP)
@@ -59,6 +60,35 @@ func TestCreditsSpentInTheOwnersSessionAreNoted(t *testing.T) {
 	}
 }
 
+// Ada's session shares its VM with a subsession, so a limit cannot move it;
+// her login's spent credits are noted all the same.
+func TestCreditsSpentInASharedVMAreNoted(t *testing.T) {
+	t.Parallel()
+	e, rt, _, usage, second := newLoginMoveEnv(t, enhancedClaude)
+	t.Cleanup(func() { fallback.ForgetRunOuts(e.member.ID, "claude") })
+	e.spendCredits(t, second)
+	usage.set(second, 97)
+	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "", "claude", domain.LaunchACP, domain.LaunchOptions{AccountLogin: second.Login})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
+	hold := func(places int) {
+		e.sched.mu.Lock()
+		defer e.sched.mu.Unlock()
+		e.sched.runs[run.ID].helperHolds += places
+	}
+	hold(1)
+	defer hold(-1)
+	_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
+	if got := e.waitSpent(t, run.ID); !strings.Contains(got.Reason, "shares its VM with a subsession") || len(rt.all()) != 1 {
+		t.Fatalf("run rests with %q after %d agents; want it kept beside its subsession", got.Reason, len(rt.all()))
+	}
+	if got := e.measureLogin(t, usage, second); got != 97 {
+		t.Fatalf("second measured %v after it ran out; want it exhausted at 97", got)
+	}
+}
+
 // With usage credits off, a limit on a login whose usage reads leaves no
 // mark: its windows say when it is usable again.
 func TestALimitWithCreditsOffIsNotNoted(t *testing.T) {
@@ -74,7 +104,7 @@ func TestALimitWithCreditsOffIsNotNoted(t *testing.T) {
 	waitFor(t, "session", func() bool { return e.sched.acp.session(run.ID) != nil })
 	_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
 	e.waitSpent(t, run.ID)
-	e.setCredits(t, second, true)
+	e.spendCredits(t, second)
 	if got := e.measureLogin(t, usage, second); got != fallback.OnCredits {
 		t.Fatalf("second measured %v once on credits; want no run-out noted", got)
 	}
@@ -89,7 +119,7 @@ func TestATeammatesLimitDoesNotSpendTheOwnersCredits(t *testing.T) {
 	e.share(t)
 	work := e.addLogin(t, e.owner.ID, "lgn-work000000", "work", workLogin)
 	t.Cleanup(func() { fallback.ForgetRunOuts(e.owner.ID, "claude") })
-	e.setCredits(t, work, true)
+	e.spendCredits(t, work)
 	usage.set(work, 97)
 	run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.owner.ID, "", "claude", domain.LaunchACP, domain.LaunchOptions{AccountLogin: work.Login})
 	if err != nil {

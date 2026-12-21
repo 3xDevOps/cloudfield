@@ -100,23 +100,32 @@ func (s *Scheduler) checkTeammateSignal(ctx context.Context, f *UsageFallback, r
 	return "the agent reported a usage limit that " + s.accountLabel(ctx, from, run.Harness) + "'s usage does not show"
 }
 
-// noteRunOut passes a login whose usage cannot be read, or that spends usage
-// credits, which no read shows, over for a while, when its owner's own
-// session reported it run out: a login out of credit is not chosen again by
-// every launch.
+// noteRunOut passes a login whose usage cannot be read over for a while,
+// when its owner's own session reported it run out: a Console login out of
+// credit is not chosen again by every launch.
 func (s *Scheduler) noteRunOut(ctx context.Context, f *UsageFallback, run *domain.Run, from domain.Account) {
 	if run.MemberID != from.Member || run.HomeMember() != from.Member {
 		return
 	}
-	if login, _ := s.loginRow(ctx, from, run.Harness); !login.UsageCredits {
-		providers, err := readLogin(ctx, f.Usage, from, false)
-		if err == nil {
-			if _, read := spentWindows(providers, run.Harness, time.Now()); read {
-				return
-			}
+	providers, err := readLogin(ctx, f.Usage, from, false)
+	if err == nil {
+		if _, read := spentWindows(providers, run.Harness, time.Now()); read {
+			return
 		}
 	}
 	fallback.NoteRunOut(from, run.Harness, time.Now())
+}
+
+// noteCreditsSpent passes a login that spends usage credits over for a while
+// when its owner's own session reported it run out, since no usage read
+// shows whether credits are left.
+func (s *Scheduler) noteCreditsSpent(ctx context.Context, run *domain.Run, from domain.Account) {
+	if run.MemberID != from.Member || run.HomeMember() != from.Member {
+		return
+	}
+	if login, _ := s.loginRow(ctx, from, run.Harness); login.UsageCredits {
+		fallback.NoteRunOut(from, run.Harness, time.Now())
+	}
 }
 
 // triedLogins ends the reason of a session that ran out on every login it
