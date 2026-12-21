@@ -62,6 +62,7 @@ if [ "$1" = 60 ]; then
 		kill -TERM "$PPID"
 		exit 0
 	fi
+	if [ "$action" = finish ]; then exit 0; fi
 	exit 1
 fi
 echo "$PPID" >"$TMPDIR/ready"
@@ -87,6 +88,26 @@ for action in signal error; do
 	[ ! -d "$work"/*/ ] || fail "sample left its directory on $action"
 done
 
+# The probe ignores TERM but eventually returns so the test itself is bounded.
+failures=''
+stuck='trap "" TERM; echo ready >"$TMPDIR/ready"; /bin/sleep 10; echo late >"$TMPDIR/late"'
+for action in finish signal; do
+	work=$tmp/work/stuck-$action
+	mkdir "$work"
+	status=0
+	TMPDIR="$work" PATH="$tmp/bin:$PATH" action="$action" sh "$script" sample \
+		--cgroup "$sample_slice" --seconds 60 --out "$tmp/stuck" -- "$stuck" || status=$?
+	[ -s "$work/ready" ] || fail "stuck probe never started on $action"
+	[ ! -e "$work/late" ] || failures="$failures stuck-$action"
+	[ ! -d "$work"/*/ ] || fail "sample left its directory with a stuck probe on $action"
+	if [ "$action" = finish ]; then
+		[ "$status" -eq 0 ] || fail "sample failed with a stuck probe"
+		grep -qx 'probe 1 miss' "$tmp/stuck" || fail "sample did not record the timeout"
+	else
+		[ "$status" -ne 0 ] || fail "sample succeeded after signal with a stuck probe"
+	fi
+done
+
 # A 60 s sample with 20 echoes.
 write() {
 	file=$1 used=$2 slow=$3 extra=$4
@@ -96,6 +117,7 @@ write() {
 		echo "elapsed 60.00"
 		echo "stall 1 before 2"
 		echo "stall 1 after ${5:-2}"
+		echo "$first"
 		n=0
 		while [ "$n" -lt 18 ]; do
 			n=$((n + 1))
@@ -114,6 +136,7 @@ verdict() {
 	if sh "$script" cpu --limit 4 --idle "$tmp/idle" --busy "$tmp/busy" >"$tmp/verdict"; then got=pass; else got=fail; fi
 	[ "$got" = "$want" ] || fail "cpu with $* is $got, want $want: $(cat "$tmp/verdict")"
 }
+first=$(sed -n '/^probe-id 1 /p' "$tmp/sample")
 verdict pass 240000000 59000 ''
 verdict pass 228000000 59000 ''
 verdict pass 252000000 59000 ''
@@ -125,24 +148,47 @@ verdict fail 254000000 59000 ''
 verdict fail 240000000 60000 ''
 verdict fail 240000000 59000 'probe 1 miss'
 verdict fail 240000000 59000 '' 'probe 1 miss'
-two='probe 2 10000
+second=$(sed -n '/^probe-id 2 /p' "$tmp/sample")
+idle_two="$second
+probe 2 10000"
+two="$idle_two
 stall 2 before 0
-stall 2 after 0'
-verdict pass 240000000 59000 "$two" 'probe 2 10000'
-verdict fail 240000000 59000 "$two" 'probe 2 10000
-probe 3 10000'
-verdict fail 240000000 59000 'probe 2 10000' 'probe 2 10000'
+stall 2 after 0"
+verdict pass 240000000 59000 "$two" "$idle_two"
+verdict fail 240000000 59000 "$two" "$idle_two
+probe 3 10000"
+verdict fail 240000000 59000 "$idle_two" "$idle_two"
 verdict fail 240000000 59000 '' '' 3
 grep -q 'FAIL  kernel log 1: 1 stall reports' "$tmp/verdict" || fail "cpu does not name the stall report: $(cat "$tmp/verdict")"
 
 write "$tmp/busy" 240000000 59000 ''
 for edit in '/^stall/d' '/^stall 1 before/d' '/^stall 1 after/d' 's/after 2$/after bad/' \
-	'/^cputime before/d' 's/cputime before 1000/cputime before bad/' '/^elapsed/d'; do
+	'/^cputime before/d' 's/cputime before 1000/cputime before bad/' '/^elapsed/d' '/^probe-id/d'; do
 	sed "$edit" "$tmp/busy" >"$tmp/incomplete"
 	if sh "$script" cpu --limit 4 --idle "$tmp/idle" --busy "$tmp/incomplete" >"$tmp/verdict" 2>&1; then
-		fail "cpu accepted $edit"
+		failures="$failures accepted-$edit"
 	fi
 done
+
+# By position the increases are 35, 30 and 5 ms. Probe A gained 60 ms.
+sh "$script" sample --cgroup "$sample_slice" --seconds 0.1 --out "$tmp/ordered" \
+	-- 'echo A' 'echo B' 'echo C'
+sed '/^probe /d' "$tmp/ordered" >"$tmp/idle"
+printf 'probe 1 10000\nprobe 2 40000\nprobe 3 15000\n' >>"$tmp/idle"
+for order in matched swapped; do
+	set -- 'echo A' 'echo B' 'echo C'
+	if [ "$order" = swapped ]; then set -- 'echo B' 'echo A' 'echo C'; fi
+	sh "$script" sample --cgroup "$sample_slice" --seconds 0.1 --out "$tmp/$order" \
+		--stall 'echo boot' --stall 'echo boot' --stall 'echo boot' -- "$@"
+	sed '/^probe /d; /^cputime /d; /^elapsed /d' "$tmp/$order" >"$tmp/busy"
+	printf 'cputime before 0\ncputime after 240000000\nelapsed 60\nprobe 1 45000\nprobe 2 70000\nprobe 3 20000\n' >>"$tmp/busy"
+	if sh "$script" cpu --limit 4 --idle "$tmp/idle" --busy "$tmp/busy" >"$tmp/verdict" 2>&1; then
+		[ "$order" = matched ] || failures="$failures swapped-probes"
+	else
+		[ "$order" = swapped ] || fail "cpu rejected matched probes: $(cat "$tmp/verdict")"
+	fi
+done
+[ -z "$failures" ] || fail "probe checks:$failures"
 
 memory() {
 	want=$1 slice=$2 host=$3

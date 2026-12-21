@@ -101,6 +101,9 @@ started. Use made-up repositories and logins only. Run it as root.
 You need three session VMs in one team slice, each with all its vCPUs busy
 (for example `sh -c 'while :; do :; done'` once a vCPU), and one command a
 VM that types a line into the VM and returns when the echo arrives.
+Use the same commands in the same order for both samples. Each command
+must reach the same VM each time. If either sample lacks probe IDs, take
+both samples again.
 
 ```sh
 slice=/sys/fs/cgroup/aether.slice/aether-t.slice/aether-t-<key>.slice

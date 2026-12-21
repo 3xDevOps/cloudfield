@@ -11,6 +11,7 @@
 #       into the VM and waits for its echo, again and again, and writes how
 #       long each took. For the busy sample, supply one --stall COMMAND per
 #       probe. Each prints a kernel log to check for stalls before and after.
+#       Use the same probe commands in the same order for idle and busy.
 #   cpu     --limit CORES --idle FILE --busy FILE
 #       Passes when the busy sample used CORES within 0.2, every probe's
 #       95th percentile is under 50 ms above its idle one, no probe is
@@ -69,7 +70,7 @@ probe_loop() {
 	command=$2
 	while [ -d "$tmp" ] && [ ! -e "$tmp/stop" ]; do
 		start=$(now_us)
-		if timeout 5 sh -c "$command" >/dev/null 2>&1; then
+		if timeout -k 1 5 sh -c "$command" >/dev/null 2>&1; then
 			echo "probe $index $(($(now_us) - start))"
 		else
 			echo "probe $index miss"
@@ -117,6 +118,8 @@ sample() {
 	index=0
 	for command in "$@"; do
 		index=$((index + 1))
+		digest=$(printf '%s' "$command" | sha256sum)
+		echo "probe-id $index ${digest%% *}" >>"$tmp/out"
 		probe_loop "$index" "$command" &
 		workers="$workers $!"
 	done
@@ -154,6 +157,18 @@ count_vms() {
 		}
 		END { if (!count || count != last) exit 1; print count }
 	' "$1" || die "cpu: missing or invalid $2 rows in $1"
+}
+
+probe_ids() {
+	awk -v count="$2" '
+		$1 == "probe-id" {
+			n++
+			if (NF != 3 || $2 !~ /^[1-9][0-9]*$/ || $2 != n) exit 1
+			if (length($3) != 64 || $3 !~ /^[0-9a-f]+$/) exit 1
+			print $3
+		}
+		END { if (n != count) exit 1 }
+	' "$1" || die "cpu: missing or invalid probe IDs in $1"
 }
 
 # Nearest rank in microseconds, or nothing when there is no timed probe.
@@ -210,6 +225,9 @@ cpu() {
 	logs=$(count_vms "$busy" stall)
 	[ "$idle_probes" -eq "$probes" ] || die "cpu: idle and busy probes differ"
 	[ "$logs" -eq "$probes" ] || die "cpu: need one busy kernel log per probe"
+	idle_ids=$(probe_ids "$idle" "$probes")
+	busy_ids=$(probe_ids "$busy" "$probes")
+	[ "$idle_ids" = "$busy_ids" ] || die "cpu: idle and busy probe commands or order differ"
 	n=0
 	while [ "$n" -lt "$probes" ]; do
 		n=$((n + 1))
