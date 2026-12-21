@@ -126,7 +126,7 @@ nearest. Diffs and lanes keep their own steps below; other tints off the scale a
 | `--diff-intraline` | 24% (light 19%) | The changed words inside a changed line. |
 | `--lane-tint` | 26% (light 16%) | A lane's fill on Home. |
 | `--field-focus-ring` | 45% (light 60%) | The ring of a focused field, `--text` at this strength in `shadow-field-focus`, so it holds 3:1 on `--canvas`, `--chrome`, `--raised` and `--soft` in both themes; `design-system.test.ts` checks it. |
-| `--mark-tile-dim`, `--mark-tile-mid` | 48% and 72% (light 68% and 84%) | The opacity of the Working mark's dimmest and middle tiles ([status-marks.md](status-marks.md#sliding-tiles)). At the dim step a tile over its slot holds 3:1 on every surface a mark sits on, so the light values are higher; `design-system.test.ts` checks it. |
+| `--mark-tile-dim`, `--mark-tile-mid` | 49% and 72% (light 68% and 84%) | The opacity of the Working mark's dimmest and middle tiles ([status-marks.md](status-marks.md#sliding-tiles)). At the dim step a tile over its slot holds 3:1 on every surface a mark sits on, so the light values are higher; `design-system.test.ts` checks it. |
 
 ### Charts, agents and members
 
