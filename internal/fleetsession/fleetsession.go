@@ -70,11 +70,15 @@ type Sessions struct {
 	mu sync.Mutex
 	// denyOwed is set from when the fleet link hands the checks a deny
 	// list until they took it: one they could not take may name any link.
-	// denyAgain hands them that list again, and denyTaking is set while
-	// the fleet link's own hand-on has not returned.
+	// denyAgain hands them that list, denyHanded, again, and denyTaking is
+	// set while the fleet link's own hand-on has not returned.
 	denyOwed   bool
 	denyTaking bool
 	denyAgain  func(now time.Time) error
+	denyHanded denyList
+	// denyInForce is the list the checks last took here, and nil until
+	// they took one: what they hold from before this start proves nothing.
+	denyInForce *denyList
 	// denyPending is what DenyListPending last took.
 	denyPending bool
 	// localReady is what LocalReady last took. Nothing else sets it.
@@ -88,6 +92,9 @@ type Sessions struct {
 	links   map[*workercheck.Link]*conn
 	cut     []*conn
 }
+
+// denyList is one deny list as the fleet link hands it on.
+type denyList struct{ operator, cellID, kind, envelope string }
 
 // conn is what shuts the connection a link came on. started is set, with
 // linksMu held, by the one caller that runs shut, and done closes after it.
@@ -123,12 +130,29 @@ func (a *applied) CellSettings(ctx context.Context, s workercheck.Settings) erro
 }
 
 func (a *applied) TeamLimits(ctx context.Context, team teamkey.Key, l operator.Limits) error {
+	// A call under way, like one that failed, leaves the slice as nobody
+	// knows.
+	a.mu.Lock()
+	a.teams[team] = false
+	a.mu.Unlock()
 	err := a.Enforcer.TeamLimits(ctx, team, l)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	// A call that failed leaves the slice as nobody knows.
 	a.teams[team] = err == nil
 	return err
+}
+
+// holds is nil while the cell's settings and team's limits are in force.
+func (a *applied) holds(team teamkey.Key) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.unsettled {
+		return errors.New("fleet sessions: the cell's settings are not in force on this machine, and it starts no VM until they are")
+	}
+	if !a.teams[team] {
+		return fmt.Errorf("fleet sessions: this machine holds team %s to no limits, and starts no VM for it", team)
+	}
+	return nil
 }
 
 func (a *applied) TeamRemoved(ctx context.Context, team teamkey.Key) error {
@@ -196,19 +220,41 @@ func (s *Sessions) Options(opts fleetlink.Options) fleetlink.Options {
 	return opts
 }
 
+// applyDenyList hands the checks a deny list of the fleet link. The fleet
+// link hands on the list it holds each time it serves, with the keys in
+// force then, which need not be those that signed it. The very list the
+// checks last took here is in force already, so it is not checked again,
+// and it changes nothing of a list that is owed. Like any other, it
+// returns only once the connections that are being shut are shut: a call
+// that put it in force may still be shutting those it names.
 func (s *Sessions) applyDenyList(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error {
 	ctx = context.WithoutCancel(ctx)
+	list := denyList{operator, cellID, kind, envelope}
 	again := func(now time.Time) error {
 		return s.worker.ApplyDenyList(ctx, operator, cellID, kind, envelope, keys, now)
 	}
 	s.mu.Lock()
-	s.denyOwed, s.denyTaking, s.denyAgain = true, true, again
+	inForce := s.denyInForce != nil && *s.denyInForce == list
+	s.denyTaking = true
+	if !inForce {
+		s.denyOwed, s.denyAgain, s.denyHanded = true, again, list
+	}
 	s.mu.Unlock()
-	err := again(now)
+	var err error
+	if !inForce {
+		err = again(now)
+	}
 	s.shutCut(true)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.denyOwed, s.denyTaking = err != nil, false
+	s.denyTaking = false
+	if inForce {
+		return nil
+	}
+	s.denyOwed = err != nil
+	if err == nil {
+		s.denyInForce = &list
+	}
 	return err
 }
 
@@ -299,8 +345,9 @@ func (s *Sessions) open(now time.Time) error {
 		return errors.New("fleet sessions: this machine's session service is shut down")
 	}
 	// A call does not wait behind a hand-on that is still under way.
-	if s.denyOwed && !s.denyTaking {
-		s.denyOwed = s.denyAgain(now) != nil
+	if s.denyOwed && !s.denyTaking && s.denyAgain(now) == nil {
+		list := s.denyHanded
+		s.denyOwed, s.denyInForce = false, &list
 	}
 	if s.denyOwed {
 		return errors.New("fleet sessions: a deny list this machine was handed is not in force")
@@ -354,10 +401,12 @@ type Dialed struct {
 	target   workercheck.DialTarget
 
 	mu sync.Mutex
-	// seen is set by the first HostKey, and key by one that took the key;
-	// whatever spends the proof clears key.
-	seen bool
-	key  ed25519.PublicKey
+	// seen is set by the first HostKey or Open, and opened by the first
+	// Open. key is the key the first HostKey took, until the connection
+	// shows another.
+	seen   bool
+	opened bool
+	key    ed25519.PublicKey
 }
 
 // Dial is a connection to make to target, one of Targets.
@@ -366,24 +415,31 @@ func (s *Sessions) Dial(target workercheck.DialTarget) *Dialed {
 }
 
 // HostKey is the ssh.HostKeyCallback of the one connection d is: it keeps
-// the key the controller proved it holds in the handshake. It accepts any
-// Ed25519 key, once, so the connection says nothing of a team and carries
-// no call until Open returned a link. A connection that shows a second
-// key has proved none.
+// the key the controller proved it holds in the first handshake. It
+// accepts any Ed25519 key then, so the connection says nothing of a team
+// and carries no call until Open returned a link. SSH shows the host key
+// at every later key exchange too, before and after Open: the same key
+// again changes nothing. A connection that shows another key, or one of
+// another kind, has proved none from then on, and every key it shows
+// after is refused.
 func (d *Dialed) HostKey(_ string, _ net.Addr, key ssh.PublicKey) error {
+	var shown ed25519.PublicKey
+	if held, ok := key.(ssh.CryptoPublicKey); ok {
+		shown, _ = held.CryptoPublicKey().(ed25519.PublicKey)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.seen {
-		d.key = nil
-		return errors.New("fleet sessions: this connection showed its host key before")
-	}
+	first := !d.seen
 	d.seen = true
-	held, ok := key.(ssh.CryptoPublicKey)
-	if !ok {
+	switch {
+	case shown == nil:
+		d.key = nil
 		return fmt.Errorf("fleet sessions: a controller's host key is an Ed25519 key, not %s", key.Type())
-	}
-	if d.key, ok = held.CryptoPublicKey().(ed25519.PublicKey); !ok {
-		return fmt.Errorf("fleet sessions: a controller's host key is an Ed25519 key, not %s", key.Type())
+	case first:
+		d.key = shown
+	case !d.key.Equal(shown):
+		d.key = nil
+		return errors.New("fleet sessions: this connection showed another host key than its first, or proved none before")
 	}
 	return nil
 }
@@ -407,7 +463,10 @@ func (d *Dialed) HostKey(_ string, _ net.Addr, key ssh.PublicKey) error {
 func (d *Dialed) Open(certificate string, now time.Time, shut func()) (*workercheck.Link, error) {
 	d.mu.Lock()
 	key := d.key
-	d.seen, d.key = true, nil
+	if d.opened {
+		key = nil
+	}
+	d.seen, d.opened = true, true
 	d.mu.Unlock()
 	switch {
 	case shut == nil:
@@ -503,23 +562,17 @@ func (s *Sessions) link(ctx context.Context) (*workercheck.Link, error) {
 // first, for an assigned team as for any other; what answers a create
 // again from its record does not.
 func (s *Sessions) MayStart(team teamkey.Key) error {
+	// The limits are read with mu held, so the self-test said yes while
+	// they were in force, not before.
 	s.mu.Lock()
-	ready, err := s.localReady, s.open(time.Now())
+	err := s.open(time.Now())
+	if err == nil && !s.localReady {
+		err = errors.New("fleet sessions: this machine's self-test has not said it may take a new VM")
+	}
+	if err == nil {
+		err = s.limits.holds(team)
+	}
 	s.mu.Unlock()
 	s.shutCut(false)
-	switch {
-	case err != nil:
-		return err
-	case !ready:
-		return errors.New("fleet sessions: this machine's self-test has not said it may take a new VM")
-	}
-	s.limits.mu.Lock()
-	defer s.limits.mu.Unlock()
-	if s.limits.unsettled {
-		return errors.New("fleet sessions: the cell's settings are not in force on this machine, and it starts no VM until they are")
-	}
-	if !s.limits.teams[team] {
-		return fmt.Errorf("fleet sessions: this machine holds team %s to no limits, and starts no VM for it", team)
-	}
-	return nil
+	return err
 }

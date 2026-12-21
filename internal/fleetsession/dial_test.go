@@ -91,7 +91,7 @@ func TestADialedLinkOpensOnlyUnderTheOrderHeld(t *testing.T) {
 		shuts(t, "the connection of a link refused for "+c.name, w, 0)
 	}
 
-	// A connection that proved no key, a key of another kind, or two.
+	// A connection that proved no key, a key of another kind, or two keys.
 	unproved := &wire{}
 	if _, err = s.Dial(held).Open(b.certificate(b.identity, teamA, 3, host), b.now, unproved.shut); err == nil {
 		t.Error("a link on a connection that proved no host key")
@@ -119,8 +119,18 @@ func TestADialedLinkOpensOnlyUnderTheOrderHeld(t *testing.T) {
 	if err = d.HostKey("", nil, proved); err != nil {
 		t.Fatal(err)
 	}
-	if err = d.HostKey("", nil, proved); err == nil {
-		t.Error("a connection showed its host key twice")
+	if err = d.HostKey("", nil, proved); err != nil {
+		t.Errorf("a connection showed the same host key again: %v", err)
+	}
+	second, err := ssh.NewPublicKey(testKey(14).Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = d.HostKey("", nil, second); err == nil {
+		t.Error("a connection showed a second host key")
+	}
+	if _, err = d.Open(b.certificate(b.identity, teamA, 3, host), b.now, unproved.shut); err == nil {
+		t.Error("a link on a connection that showed two host keys")
 	}
 
 	// A dial that outlasts its order: the team is assigned again at the
@@ -219,8 +229,8 @@ func TestADialedConnectionOpensOneLink(t *testing.T) {
 	keeps(t, s, 1)
 	s.CloseLink(link.Load())
 	shuts(t, "the connection", &w, 1)
-	if err = d.HostKey("", nil, proved); err == nil {
-		t.Error("a connection that opened its link showed a host key again")
+	if err = d.HostKey("", nil, proved); err != nil {
+		t.Errorf("a connection that opened its link showed the same host key again: %v", err)
 	}
 	if l, openErr := d.Open(certificate, b.now, w.shut); openErr == nil {
 		t.Errorf("a connection whose link closed opened another: %v", l)
@@ -250,17 +260,45 @@ func TestADialedConnectionOpensOneLink(t *testing.T) {
 		t.Errorf("a connection whose link was refused opened another: %v", l)
 	}
 
-	// A connection that showed a second key proved none.
+	// A connection that showed a second key proved none, whichever of the
+	// two it shows after.
+	other, err := ssh.NewPublicKey(testKey(12).Public())
+	if err != nil {
+		t.Fatal(err)
+	}
 	d = s.Dial(held)
 	if err = d.HostKey("", nil, proved); err != nil {
 		t.Fatal(err)
 	}
-	if err = d.HostKey("", nil, proved); err == nil {
-		t.Fatal("a connection showed its host key twice")
+	if err = d.HostKey("", nil, other); err == nil {
+		t.Fatal("a connection showed a second host key")
+	}
+	for _, key := range []ssh.PublicKey{proved, other} {
+		if err = d.HostKey("", nil, key); err == nil {
+			t.Error("a connection that showed two host keys showed one again")
+		}
 	}
 	if l, openErr := d.Open(certificate, b.now, w.shut); openErr == nil {
 		t.Errorf("a connection that showed two host keys opened a link: %v", l)
 	}
+	keeps(t, s, 0)
+
+	// The same key again, as each later key exchange shows it, proves what
+	// the first did: the connection opens its one link.
+	d = s.Dial(held)
+	for range 2 {
+		if err = d.HostKey("", nil, proved); err != nil {
+			t.Fatal(err)
+		}
+	}
+	again, err := d.Open(certificate, b.now, w.shut)
+	if err != nil {
+		t.Fatalf("a link on a connection that showed the same host key twice: %v", err)
+	}
+	if l, openErr := d.Open(certificate, b.now, w.shut); openErr == nil {
+		t.Errorf("a connection that showed the same host key twice opened a second link: %v", l)
+	}
+	s.CloseLink(again)
 	keeps(t, s, 0)
 
 	for range 2 {
