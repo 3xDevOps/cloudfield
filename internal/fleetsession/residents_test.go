@@ -456,3 +456,48 @@ func TestAListReadsOnlyAControllersOwnVMs(t *testing.T) {
 		t.Errorf("the lists asked the machine's group %v", asked)
 	}
 }
+
+// A team whose record of its VMs' generations the machine cannot read is
+// told so alike by an egress list and by a list, without the machine's
+// reason or its paths, and no egress list is set for it. The other team
+// goes on.
+func TestATeamTheMachineCannotOpenIsToldSoWithoutItsPaths(t *testing.T) {
+	h := newHouse(t)
+	first, _ := h.on(teamA, firstOfA)
+	other, _ := h.on(teamB, onlyOfB)
+	// A folder in the file's place cannot be read, whoever runs the test.
+	generations := filepath.Join(h.dir, "teams", teamB, "host", "generations.json")
+	if err := os.Remove(generations); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(generations, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	_, egressErr := h.service.Egress(other, &hostpb.EgressRequest{RunId: "run-1", Generation: 2, Hosts: []string{"example.test"}})
+	_, listErr := h.service.List(other, &hostpb.ListRequest{})
+	for name, err := range map[string]error{"an egress list": egressErr, "a list": listErr} {
+		if status.Code(err) != codes.Unavailable {
+			t.Errorf("%s for a team the machine cannot open: %v", name, err)
+			continue
+		}
+		for _, told := range []string{h.dir, "generations", teamB, "directory"} {
+			if strings.Contains(err.Error(), told) {
+				t.Errorf("%s for a team the machine cannot open tells of %q: %v", name, told, err)
+			}
+		}
+	}
+	if fmt.Sprint(egressErr) != fmt.Sprint(listErr) {
+		t.Errorf("an egress list is refused with %q and a list with %q", egressErr, listErr)
+	}
+	if got := h.egress.sets(); len(got) != 0 {
+		t.Errorf("the machine set the egress lists %v for a team it cannot open", got)
+	}
+
+	if _, err := h.service.Egress(first, &hostpb.EgressRequest{RunId: "run-1", Generation: 2}); err != nil {
+		t.Errorf("an egress list for the other team's own VM: %v", err)
+	}
+	if got, want := h.egress.sets(), []string{teamA + "-run-1@2"}; !slices.Equal(got, want) {
+		t.Errorf("the machine set the egress lists %v, want %v", got, want)
+	}
+}

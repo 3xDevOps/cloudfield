@@ -38,6 +38,10 @@ func (s *Sessions) Residents(teams *hostvm.Teams) *Residents {
 
 var errNoSession = status.Error(codes.NotFound, "no such session")
 
+// errUnread stands for the machine's own reason, which names its paths:
+// they are no controller's to read.
+var errUnread = status.Error(codes.Unavailable, "this machine cannot read one of the controller's VMs")
+
 // refused is the answer to a call the session path does not take from
 // ctx's link.
 func refused(err error) error {
@@ -65,7 +69,11 @@ func (r *Residents) Egress(ctx context.Context, req *hostpb.EgressRequest) (*hos
 	case req.GetGeneration() != record.Generation:
 		return nil, status.Errorf(codes.FailedPrecondition, "the session is at generation %d here, not %d", record.Generation, req.GetGeneration())
 	}
-	return r.teams.Egress(ctx, req)
+	reply, err := r.teams.Egress(ctx, req)
+	if status.Code(err) == codes.Unavailable {
+		return nil, errUnread
+	}
+	return reply, err
 }
 
 func (r *Residents) List(ctx context.Context, _ *hostpb.ListRequest) (*hostpb.ListReply, error) {
@@ -83,9 +91,7 @@ func (r *Residents) List(ctx context.Context, _ *hostpb.ListRequest) (*hostpb.Li
 	}
 	vms, err := r.teams.Sessions(ctx, generations)
 	if err != nil {
-		// The machine's reason names its own paths, which are no
-		// controller's to read.
-		return nil, status.Error(codes.Unavailable, "this machine cannot read one of the controller's VMs")
+		return nil, errUnread
 	}
 	return &hostpb.ListReply{Vms: vms}, nil
 }
