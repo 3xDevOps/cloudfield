@@ -17,7 +17,8 @@ right:
    `text-muted` ("You" when it is you), then **Take control** or **Release** as a Small `secondary` button, while the
    session is shared.
 4. The state's reason and facts in `text-ui-sm` `text-muted`, which take the spare room and truncate first. While
-   panels hide all of the chat card, the access badges from its head follow them.
+   a panel is expanded over the chat card, or panels lie over its right side, the access badges from its head follow
+   them; panels that cover the card leave its head, and the badges, in sight.
 5. The session's actions: the pull request, the main action, **Side questions** and the session menu (`⋯`), on the
    tile that carries the session's controls.
 6. A 1px by 18px `--seam` rule, the [panel bar](#panels) and **Layout**, on every tile.

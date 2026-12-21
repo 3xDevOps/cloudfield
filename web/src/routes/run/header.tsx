@@ -381,7 +381,7 @@ export function ChatHead({ run, view, views, covering, peeking, elsewhere, uncov
         })}
       </TabsList>
       {/* Badges give way, truncating, before the view switch does. */}
-      <div className={cn('ml-auto flex min-w-0 items-center gap-1 pl-2 empty:hidden [&>*]:min-w-0 [&>*]:shrink', peeking && 'pr-8')}><AccessBadges run={run} /></div>
+      <div className={cn('ml-auto flex min-w-0 items-center gap-1 pl-2 empty:hidden [&>*]:min-w-0 [&>*]:shrink', peeking && 'pr-8 coarse:pr-13')}><AccessBadges run={run} /></div>
     </div>
   )
 }
@@ -473,7 +473,7 @@ export function RunHeader({
   controls,
   pullRequest,
   sideQuestions,
-  chatHidden,
+  headEndHidden,
 }: {
   run: RunRecord
   agentName: string
@@ -505,8 +505,8 @@ export function RunHeader({
   pullRequest: RunPullRequest
   /** The Side questions panel's toggle, where the session's agent answers side questions. */
   sideQuestions?: { open: boolean; unseen: boolean; onToggle: () => void }
-  /** Panels hide all of the chat card, so its head's access badges show in the toolbar instead. */
-  chatHidden: boolean
+  /** An expanded panel, or panels lying over the chat card, hide the end of its head, so its access badges show here instead. */
+  headEndHidden: boolean
 }) {
   const mobile = useIsMobile()
   const workspace = useStore((s) => s.workspaces[run.workspace_id])
@@ -652,7 +652,7 @@ export function RunHeader({
           squeeze={squeeze}
           accountFolded={fold.account !== undefined}
           controls={controls}
-          badges={chatHidden}
+          badges={headEndHidden}
           chip={controls && !narrow ? workflow : undefined}
           people={presence && <PresenceControls run={run} agent={agent} level={level} onPeople={() => nav.reveal('details-people')} />}
         />

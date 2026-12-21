@@ -906,6 +906,17 @@ describe('run frame', () => {
     act(() => useStore.getState().navigate('run', { runId: 'run_1', view: 'changes' }))
     expect(screen.getByRole('region', { name: 'Changes' }).hasAttribute('inert')).toBe(false)
   })
+
+  // At 620px Changes lies over the chat card, head included; at 240px it covers the card under its head.
+  it.each([[620, true], [240, false]])('shows the access badges in the toolbar only while panels lie over the end of the chat card\'s head (%ipx)', (width, toolbar) => {
+    atViewport(900)
+    benchBeside(width)
+    useStore.setState({ info: { ...serverInfo, features: ['auto-allow'] }, assistantStatus: assistantOn, assistantOpen: true, assistantWidth: 400, sidebarCollapsed: false, sidebarWidth: 260 })
+    follow({ mode: 'acp', acp: true, permission: 'root', auto_allow: { from: 'session', set_by: alice.id, set_at: '2026-12-01T10:00:00Z', source: 'card', client: 'dashboard' } }, 'changes')
+    const bar = within(document.querySelector<HTMLElement>('[data-slot=pane-header]')!)
+    expect([bar.queryByText('Root access') !== null, bar.queryByText('Always allow on') !== null]).toEqual([toolbar, toolbar])
+    expect(within(screen.getByRole('tablist', { name: 'Main view' }).parentElement!).getByText('Root access')).toBeDefined()
+  })
 })
 
 describe('the Trace view', () => {
