@@ -30,9 +30,14 @@ To set, change or lift a team's cap:
    line. It never thaws: the slice still has its old cap.
 2. On nil, set the cap. `teamslice.Manager.Apply` still refuses with
    `ErrOverCap` when the slice holds more than it at that moment. When the
-   apply fails, the old cap stays the one guarded: try again from step 1,
-   or give the new cap up by calling `AfterCap` with the cap the slice
-   still has.
+   apply fails, the old cap stays in force. The guard sees the working
+   set, which excludes inactive file cache. The kernel charges that cache
+   in `memory.current`, the value checked by `Apply`. On `ErrOverCap`,
+   restore the old settings and call `AfterCap` with the old cap to abandon
+   the change. Check the slice's `memory.current` file and the
+   `inactive_file` entry in `memory.stat`.
+   Retry from step 1 only once the total charge falls below the proposed
+   cap, or choose a cap with room for the cache.
 3. Call `AfterCap` with the cap now on the slice, 0 for none. It thaws what
    the guard froze when the cap is off or a reading is under its line. It
    stops and freezes nothing.
@@ -43,9 +48,15 @@ a step as in `BeforeCap` at the line, a thaw under it. Between steps 1 and
 three steps need no lock against the timer. A failed callback or a slice it
 cannot read is `ErrPending`, and the next call tries again.
 
-No lock is held while a callback runs. A second call for a team while one
-acts is `ErrPending`, and a check that read under a cap that changed
-meanwhile takes no step.
+Each cap keeps the settings in effect when it was reported. Turning the
+guard off in the settings still leaves the applied cap guarded until
+`AfterCap` confirms its removal. Serialize changes to `Settings` with
+calls that read it.
+
+The guard rechecks both caps before each action. No lock is held during
+a callback. If a cap changes during a callback, the guard returns
+`ErrPending` before taking another action. A failed freeze is retried
+while the VM remains eligible and the team stays over the line.
 
 `Guard` stops no VM marked `KeepPaused` and reads no other team's VMs.
 
@@ -60,7 +71,7 @@ Run them as root on a machine of its own with `/dev/kvm`, systemd, at least
 8 CPUs and 8 GiB of free memory, after `make kernel`:
 
 ```sh
-AETHER_VM_TEST_TEAM_LIMIT=1 make test-kvm KVM_RUN='^TestKVMTeam'
+GOFLAGS=-v AETHER_VM_TEST_TEAM_LIMIT=1 make test-kvm KVM_RUN='^TestKVMTeam(Quota|Memory)'
 ```
 
 They take about 6 minutes after the first image build. `make test-kvm`
@@ -75,8 +86,10 @@ The quota test fails, without a verdict, on a machine where the three VMs
 use under 5 cores with no quota: nothing there shows the quota holding.
 
 Both tests put the units in the team slice themselves and remove the slice
-at the end. They change no other setting of the machine. Keep the test log
-with the commit it ran on: it holds every figure.
+at the end. As in the [VM tests](testing.md#vm-tests), unless
+`shmem_enabled` is `deny`, the host keeps `shmem_enabled` at `advise`
+and `khugepaged/max_ptes_none` at 0 until reboot. Keep the verbose test
+log with the commit it ran on. It holds every figure.
 
 ## Measure a quota on a machine that runs sessions
 

@@ -166,6 +166,38 @@ func (b *teamBench) background(t *testing.T, key, script string) {
 	}()
 }
 
+// busy starts one spin loop per guest CPU and returns a check that the
+// same processes are still running after the measurement.
+func (b *teamBench) busy(t *testing.T, key string, vcpus int) func() {
+	t.Helper()
+	script := fmt.Sprintf(`set -e
+while [ "$#" -lt %d ]; do
+	while :; do :; done &
+	set -- "$@" "$!"
+done
+kill -0 "$@"
+echo load-ready
+read -r line
+kill -0 "$@"
+echo load-alive
+wait`, vcpus)
+	att, err := b.e.execTTY(t.Context(), key, []string{"/bin/sh", "-c", script}, "", 80, 24)
+	if err != nil {
+		t.Fatalf("start load in %s: %v", key, err)
+	}
+	t.Cleanup(func() { _ = att.Close() })
+	readUntil(t, att, "load-ready")
+	return func() {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), echoLimit)
+		defer cancel()
+		if _, writeErr := att.Stdin().(runtime.ContextWriter).WriteContext(ctx, []byte("\n")); writeErr != nil {
+			t.Fatalf("check load in %s: %v", key, writeErr)
+		}
+		readUntil(t, att, "load-alive")
+	}
+}
+
 var stallReport = regexp.MustCompile(`(?i)rcu.*stall|soft lockup|blocked for more than`)
 
 // stallReports counts the stall reports in key's guest kernel log.
@@ -227,16 +259,19 @@ func (p *echoLine) run(ctx context.Context) (r echoTimes) {
 		}
 		token := fmt.Sprintf("echo%06d", n)
 		start := time.Now()
-		if _, err := p.att.Stdin().Write([]byte(token + "\n")); err != nil {
+		// A line sent just before the sample ends still gets its full deadline.
+		lineCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), echoLimit)
+		if _, err := p.att.Stdin().(runtime.ContextWriter).WriteContext(lineCtx, []byte(token+"\n")); err != nil {
+			cancel()
 			r.err = fmt.Errorf("type into %s: %w", p.key, err)
 			return r
 		}
-		limit := time.After(echoLimit)
 	wait:
 		for {
 			select {
 			case line, ok := <-p.lines:
 				if !ok {
+					cancel()
 					r.err = fmt.Errorf("the terminal of %s closed", p.key)
 					return r
 				}
@@ -244,11 +279,12 @@ func (p *echoLine) run(ctx context.Context) (r echoTimes) {
 					r.took = append(r.took, time.Since(start))
 					break wait
 				}
-			case <-limit:
+			case <-lineCtx.Done():
 				r.missing++
 				break wait
 			}
 		}
+		cancel()
 		time.Sleep(200 * time.Millisecond)
 	}
 	return r
@@ -308,12 +344,13 @@ func TestKVMTeamQuotaHoldsThreeBusyVMsWithoutAStall(t *testing.T) {
 
 	_, idle, _, _ := b.sample(t, echoes, window)
 	stallsBefore := make([]int, len(keys))
+	var checkLoad []func()
 	for i, key := range keys {
 		if idle[i].missing > 0 {
 			t.Fatalf("%s lost %d echoes while idle with no quota: the machine cannot measure this", key, idle[i].missing)
 		}
 		stallsBefore[i] = b.stallReports(t, key)
-		b.background(t, key, fmt.Sprintf("n=0; while [ $n -lt %d ]; do n=$((n+1)); while :; do :; done & done; wait", vcpus))
+		checkLoad = append(checkLoad, b.busy(t, key, vcpus))
 	}
 
 	free, _, _, _ := b.sample(t, echoes, 10*time.Second)
@@ -336,6 +373,7 @@ func TestKVMTeamQuotaHoldsThreeBusyVMsWithoutAStall(t *testing.T) {
 	var held teamlimit.Held
 	held.Observe(time.Now(), b.usage(t).CPU, settings)
 	var states []teamlimit.HeldState
+	var readErr error
 	stop := make(chan struct{})
 	observed := make(chan struct{})
 	go func() {
@@ -347,15 +385,28 @@ func TestKVMTeamQuotaHoldsThreeBusyVMsWithoutAStall(t *testing.T) {
 			case <-stop:
 				return
 			case now := <-tick.C:
-				if u, usageErr := b.slice.Usage(b.key); usageErr == nil {
-					states = append(states, held.Observe(now, u.CPU, settings))
+				u, usageErr := b.slice.Usage(b.key)
+				if usageErr != nil {
+					readErr = usageErr
+					return
 				}
+				states = append(states, held.Observe(now, u.CPU, settings))
 			}
 		}
 	}()
+	stopReading := sync.OnceFunc(func() {
+		close(stop)
+		<-observed
+	})
+	defer stopReading()
 	cores, busy, before, after := b.sample(t, echoes, window)
-	close(stop)
-	<-observed
+	stopReading()
+	if readErr != nil {
+		t.Fatalf("read quota counters: %v", readErr)
+	}
+	for _, check := range checkLoad {
+		check()
+	}
 
 	t.Logf("quota %d: %.2f cores over %s, throttled in %d of %d periods for %d ms", limit, cores, window,
 		after.Throttled-before.Throttled, after.Periods-before.Periods, (after.ThrottledUsec-before.ThrottledUsec)/1000)
