@@ -211,6 +211,48 @@ func TestALoginSpendingCreditsKeepsItsPlaceAtItsLimit(t *testing.T) {
 	}
 }
 
+// The usage is read before the authorization mutex is held, so Select checks
+// again that a login measured on usage credits may still spend them: one
+// turned off or run out meanwhile is exhausted.
+func TestSelectChecksCreditsAgain(t *testing.T) {
+	turnOff := func(t *testing.T, w *loginWorld, login domain.Account) {
+		if err := w.db.SetAgentLoginUsageCredits(t.Context(), login.Member, "claude", cmp.Or(login.Login, domain.DefaultLogin), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runOut := func(t *testing.T, _ *loginWorld, login domain.Account) {
+		NoteRunOut(login, "claude", time.Now())
+		t.Cleanup(func() { ForgetRunOuts(login.Member, "claude") })
+	}
+	for _, tc := range []struct {
+		name, credits, want string
+		meanwhile           func(*testing.T, *loginWorld, domain.Account)
+	}{
+		{"a candidate unchanged", "Lena/work", "Lena/work", func(*testing.T, *loginWorld, domain.Account) {}},
+		{"a candidate turned off", "Lena/work", "Lena/spare", turnOff},
+		{"a candidate run out", "Lena/work", "Lena/spare", runOut},
+		{"the requested login unchanged", "Lena/default", "Lena/default", func(*testing.T, *loginWorld, domain.Account) {}},
+		{"the requested login turned off", "Lena/default", "Lena/spare", turnOff},
+		{"the requested login run out", "Lena/default", "Lena/spare", runOut},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newLoginWorld(t, "Lena/work", "Lena/spare")
+			w.spendCredits(t, tc.credits)
+			lena, requested := w.ids["Lena"], w.logins["Lena/default"]
+			usage := usageByLogin{requested: 100, w.logins["Lena/work"]: 100, w.logins["Lena/spare"]: 20}
+			measured, err := Measure(t.Context(), w.db, usage, lena, requested, "claude", domain.AccountFallback{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.meanwhile(t, w, w.logins[tc.credits])
+			got, excluded := Select(t.Context(), w.db, measured, lena, requested, "claude", []domain.WorkspaceID{w.ws}, domain.AccountFallback{}, nil)
+			if excluded != nil || w.name(got) != tc.want {
+				t.Fatalf("chose %s, %v; want %s", w.name(got), excluded, tc.want)
+			}
+		})
+	}
+}
+
 // Usage credits open no login to a teammate that its owner keeps out of
 // shares or automatic use.
 func TestCreditsShareNothing(t *testing.T) {

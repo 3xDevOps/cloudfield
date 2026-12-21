@@ -131,11 +131,12 @@ const Unknown = -1
 
 // OnCredits is the Measured value of a login at its plan limit whose owner
 // lets sessions spend the account's usage credits: it has usage left, but
-// ranks after a login with plan usage left.
+// where accounts rank by usage it comes after one with plan usage left.
 const OnCredits = -2
 
 // Measure reads the usage Select decides on: the requested login's, and,
-// only when it is exhausted, every candidate's. It reads vendor quota, so
+// only when it is exhausted or OnCredits, every candidate's: Select may
+// find the credits gone. It reads vendor quota, so
 // callers run it before taking the shared authorization mutex, and under it
 // only once more, bounded by ReadTimeout, for a login chosen again there;
 // Select authorises each account again under that mutex.
@@ -161,7 +162,7 @@ func Measure(ctx context.Context, st store.Store, usage QuotaReader, launcher do
 	}
 	used = withCredits(used, credits, requested, harness)
 	measured := Measured{requested: used}
-	if used < ExhaustedPercent {
+	if used != OnCredits && used < ExhaustedPercent {
 		return measured, nil
 	}
 	if err := measureCandidates(ctx, st, usage, launcher, requested, harness, policy, measured, false); err != nil {
@@ -280,7 +281,8 @@ type Launchable func(ctx context.Context, account domain.Account) (bool, error)
 // launch on requested and holds the shared authorization mutex until the
 // scheduler's durable launch boundary, so each candidate needs only its
 // account authorization checked here; a login Measure could not read, or
-// launchable refuses, is never chosen. A requested login Measure recorded
+// launchable refuses, is never chosen, and one measured OnCredits that may
+// no longer spend them counts as exhausted. A requested login Measure recorded
 // as Unknown is the first Unknown candidate. Candidates come in three groups: the
 // requested account's other logins in its owner's order; the launcher's own
 // logins when the account is a teammate's and the launcher added logins;
@@ -297,6 +299,15 @@ func Select(ctx context.Context, st store.Store, measured Measured, launcher dom
 		return requested, nil
 	}
 	used, ok := measured[requested]
+	if used == OnCredits {
+		credits, err := spendsCredits(ctx, st, requested, harness)
+		if err != nil {
+			return requested, fmt.Errorf("read the requested login's usage credits: %w", err)
+		}
+		if !credits || ranOutRecently(requested, harness, time.Now()) {
+			used = ExhaustedPercent
+		}
+	}
 	if !ok || (used != Unknown && used < ExhaustedPercent) {
 		return requested, nil
 	}
@@ -327,6 +338,9 @@ func Select(ctx context.Context, st store.Store, measured Measured, launcher dom
 		}
 		used, ok := measured[c.account]
 		if !ok || used >= ExhaustedPercent || (used == Unknown && unknown != nil) {
+			continue
+		}
+		if used == OnCredits && (!c.credits || ranOutRecently(c.account, harness, time.Now())) {
 			continue
 		}
 		if launchable != nil {
