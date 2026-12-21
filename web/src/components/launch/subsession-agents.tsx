@@ -73,7 +73,7 @@ export function SubsessionAgents({ settings, id, inline, disabled, client = api 
         const name = list[0].display_name || harness
         const multiple = list.length > 1
         const active = !agentOff(harness)
-        const agent = <><AgentGlyph agent={harness} colored={active} className="size-4 shrink-0" /><span className="truncate">{name}</span></>
+        const agent = <><AgentGlyph agent={harness} colored className="size-4 shrink-0" /><span className="truncate">{name}</span></>
         return (
           <div key={harness} className="py-1">
             {multiple && (
