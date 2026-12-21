@@ -420,7 +420,7 @@ Any new turn clears the review, and a later success report asks again.
 your own sessions in that group at once, each the same as **Mark complete**
 on its page. It is on the group's header in the board's list and phone views,
 beside **To review** inside Finished in the three-column board, and on
-**Finished: review the result** in Needs you,
+**Finished: review** in Needs you,
 where it takes every workspace and exactly the sessions that group lists:
 not those you put off with **Review later**, nor one showing another row,
 such as a teammate's question. Teammates' sessions in the group are

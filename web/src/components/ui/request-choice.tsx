@@ -118,9 +118,10 @@ export function AnswerRows({ label, answers, keys = false, className }: { label:
             >
               <Kbd aria-hidden className={cn('w-5 coarse:hidden', digit === undefined && 'invisible')}>{digit}</Kbd>
               <span className="flex min-w-0 flex-1 flex-col gap-px">
-                <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui font-medium text-text">
-                  <TextSwap mode="crossfade" layerClassName="break-words">{answer.label}</TextSwap>
-                  {answer.tags && <span id={`${id}-${index}-tags`} className="contents">{answer.tags}</span>}
+                {/* The tags keep the trailing top corner; the label wraps as text beside them. */}
+                <span className="flex min-w-0 items-start gap-x-2 text-ui font-medium text-text">
+                  <TextSwap mode="crossfade" className="min-w-0 flex-1" layerClassName="break-words">{answer.label}</TextSwap>
+                  {answer.tags && <span id={`${id}-${index}-tags`} className="flex shrink-0 items-center gap-1">{answer.tags}</span>}
                 </span>
                 {answer.note && <span id={`${id}-${index}`} className="text-ui-sm break-words text-muted">{answer.note}</span>}
               </span>

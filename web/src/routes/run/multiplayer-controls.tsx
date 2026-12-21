@@ -143,6 +143,8 @@ export function MultiplayerControls({ run, agent, onPeople }: {
   // The connection word beside the words already says they may be stale.
   const said = stream !== 'live' ? summary.text : summary.summary
   const controllerSummary = controller && summary.text === 'You control' ? <><bdi>{controller.name}</bdi> / {said}</> : said
+  // The short form the terminal's own line uses on a phone, so Take control keeps its place.
+  const shortSummary = typeof controllerSummary === 'string' && controllerSummary.startsWith('Nobody controls') ? controllerSummary.replace(/^Nobody controls/, 'No one') : undefined
   const staleWatchers = stream !== 'live' || Boolean(presenceError)
 
   return (
@@ -155,14 +157,17 @@ export function MultiplayerControls({ run, agent, onPeople }: {
           : agent.controlUnavailable ? 'hidden' : agent.roomControl?.loss ?? 'hidden'}
         takeoverProgress={agent.takeover.holderProgress}
       />
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <div className="flex min-w-0 items-center gap-x-2">
         <Button size="sm" variant="ghost" className="shrink-0" hint="See people and notes for this session" onClick={onPeople}>
           <Users />
           <span className="@max-[30rem]/multiplayer:sr-only">Multiplayer</span>
         </Button>
         <div className="flex min-w-24 flex-1">
           <div className="flex min-w-0 items-center gap-2 px-1 text-ui-sm">
-            <span className="shrink-0 text-muted">Watching{status && staleWatchers && ' (last known)'}</span>
+            <span className="flex shrink-0 items-center text-muted">
+              <Eye aria-hidden className="hidden size-3.5 @max-[26rem]/multiplayer:block" />
+              <span className="@max-[26rem]/multiplayer:sr-only">Watching{status && staleWatchers && ' (last known)'}</span>
+            </span>
             <FadeStrip role="group" aria-label="Session watchers" tabIndex={status?.watchers.length ? 0 : undefined} className="touch-pan-x">
               <div className="flex w-max items-center gap-3">
                 {status ? status.watchers.length > 0 ? status.watchers.map((id) => {
@@ -182,7 +187,14 @@ export function MultiplayerControls({ run, agent, onPeople }: {
           {run.protected && <span className="inline-flex shrink-0 items-center gap-1 text-ui-sm text-muted"><Shield />Protected</span>}
           <div role="group" aria-label="Session controller" className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted tabular-nums">
             {agent.steerable && controller && <Avatar name={controller.name} member={controller.member} />}
-            <span className="min-w-0 max-w-48 truncate" title={agent.steerable ? summary.title : undefined}>{agent.steerable ? controllerSummary : agent.starting ? 'Starting…' : 'Session finished / read-only'}</span>
+            <span className="min-w-0 max-w-48 truncate" title={agent.steerable ? summary.title : undefined}>
+              {!agent.steerable ? (agent.starting ? 'Starting…' : 'Session finished / read-only') : shortSummary ? (
+                <>
+                  <span className="@max-[26rem]/multiplayer:hidden">{controllerSummary}</span>
+                  <span className="hidden @max-[26rem]/multiplayer:inline">{shortSummary}</span>
+                </>
+              ) : controllerSummary}
+            </span>
           </div>
           {agent.steerable && stream !== 'live' && <><span aria-hidden className="text-ui-sm text-icon-faint">/</span><span className="shrink-0 text-ui-sm text-state-warning">{connection}</span></>}
           {agent.steerable && maySteer && (

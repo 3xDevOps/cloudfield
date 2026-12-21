@@ -1375,7 +1375,7 @@ describe('phone shell', () => {
     expect(await tabs.findByRole('button', { name: 'Needs you, 2' })).toBeDefined()
     const cards = within(screen.getByRole('list', { name: 'Needs you' }))
     expect(cards.getAllByRole('group').map((card) => card.getAttribute('aria-label'))).toEqual(['asks one', 'failed one'])
-    const finished = within(screen.getByRole('region', { name: /^Finished: review the result/ }))
+    const finished = within(screen.getByRole('region', { name: /^Finished: review/ }))
     expect(finished.getByRole('button', { name: /finished one/ })).toBeDefined()
   })
 })

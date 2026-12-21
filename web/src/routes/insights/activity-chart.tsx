@@ -119,13 +119,14 @@ export function ActivityChart({ result, team }: { result: InsightsResult; team: 
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-4 rounded-card border border-transparent bg-canvas p-4 shadow-card">
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+    // A container: short of room its legend takes the line under the summary, and the switch the line above the legend.
+    <div className="@container/chart flex min-w-0 flex-col gap-4 rounded-card border border-transparent bg-canvas p-4 shadow-card">
+      <div className="flex items-start justify-between gap-x-4 gap-y-2 @max-[44rem]/chart:flex-col">
         <div className="flex min-w-0 flex-col">
           <h3 className="text-ui font-medium text-text">Sessions ended per day</h3>
           <p className="text-ui-sm text-muted">{plural(total, 'session')} ended in the last 7 days</p>
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="flex min-w-0 items-center gap-x-4 gap-y-2 @max-[28rem]/chart:flex-col @max-[28rem]/chart:items-start">
           {team && (
             <RadioPills value={stack} onValueChange={(value) => setStack(value as Stack)} aria-label="Stack bars">
               <RadioPillsItem value="outcome">By outcome</RadioPillsItem>
@@ -133,7 +134,7 @@ export function ActivityChart({ result, team }: { result: InsightsResult; team: 
             </RadioPills>
           )}
           {stack === 'outcome' ? (
-            <ul aria-label="Legend" className="flex flex-wrap gap-x-3 gap-y-1 text-ui-sm text-muted">
+            <ul aria-label="Legend" data-flow className="flex flex-wrap gap-x-3 gap-y-1 text-ui-sm text-muted">
               {outcomeKeys.map((key) => (
                 <li key={key} className="flex items-center gap-1.5">
                   <Swatch fill={outcomes[key].fill} style={outcomes[key].texture} />
@@ -143,7 +144,7 @@ export function ActivityChart({ result, team }: { result: InsightsResult; team: 
               ))}
             </ul>
           ) : (
-            <ul aria-label="Members" className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-ui-sm text-muted">
+            <ul aria-label="Members" data-flow className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-ui-sm text-muted">
               {members.map((m) => (
                 <li key={m.member_id} className="flex min-w-0 items-center gap-1.5">
                   <Member id={m.member_id} name={m.display_name} tag={tags[m.member_id]} color={m.color} />

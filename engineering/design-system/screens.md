@@ -143,7 +143,7 @@ Everything waiting on you, one card per request, worked through from the top.
 - **After an answer** the card shows its outcome in a green soft-filled line (Answered; Dismissed in grey) until the
   list drops it, and the [count](status-identity.md#needs-you-count) falls everywhere at once.
 - **Below the list:** **Approvals** (sign-in merges) under its own head, then **While you were away** ("Since 13:40"):
-  what went ahead on its default, as grey cards with Send a different answer, and Finished: review the result as rows
+  what went ahead on its default, as grey cards with Send a different answer, and Finished: review as rows
   with Resume, Mark all complete… at the trailing end of its head.
 - **States:** empty is the good-news [empty state](surfaces.md#empty-states) with See past questions. Loading is two
   card-shaped skeletons after 200ms. Offline keeps the saved sessions that need you as rows under one line, answers
