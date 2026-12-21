@@ -32,6 +32,8 @@ type admitting struct {
 	placer *workerplacement.Placer
 	// revision is that of the view last installed.
 	revision uint64
+	// held is set while a change to the view is signalled and not read.
+	held bool
 }
 
 func newAdmitting(h *lot, service *picking) *admitting {
@@ -53,7 +55,8 @@ func newAdmitting(h *lot, service *picking) *admitting {
 		Controller: func(now time.Time) (workeradmission.Scope, workeradmission.Validity, error) {
 			return c.scope, workeradmission.Validity{NotBefore: now.Add(-time.Hour), NotAfter: now.Add(23 * time.Hour)}, nil
 		},
-		Now: func() time.Time { return h.clock },
+		Held: func() bool { return c.held },
+		Now:  func() time.Time { return h.clock },
 	})
 	if err != nil {
 		h.t.Fatal(err)
@@ -130,8 +133,9 @@ func (c *admitting) link(row workeradmission.Entry) error {
 // A controller creates on a worker only while its verified view assigns
 // the worker and the worker's admitted link is open: the create and the
 // first boot then go out on that link to the machine's own checks, once
-// each through a retry. With no view, no link, or a view that names
-// another order, nothing is signed for the machine.
+// each through a retry. With no view, no link, a view that names another
+// order, or a change to the view that is not yet read, nothing is signed
+// for the machine.
 func TestAnAdmittedWorkerTakesAPlacedCreateAndFirstBoot(t *testing.T) {
 	h := newLot(t, true)
 	service := &picking{h: h, worker: testWorker, reserved: map[string]workerplacement.Reply{}}
@@ -159,6 +163,14 @@ func TestAnAdmittedWorkerTakesAPlacedCreateAndFirstBoot(t *testing.T) {
 	if err := c.link(row); err != nil {
 		t.Fatal(err)
 	}
+	c.held = true
+	if _, err := c.placer.Create(t.Context(), want, createCall("op-create", 2)); !errors.Is(err, workeradmission.ErrChangePending) {
+		t.Fatalf("Create while a change to the view is not yet read: %v", err)
+	}
+	if got := h.yard.did(); len(got) != 0 || h.recorded() != 0 {
+		t.Fatalf("the engine was asked %v while a change to the view was not yet read", got)
+	}
+	c.held = false
 	reply, err := c.placer.Create(t.Context(), want, createCall("op-create", 2))
 	if err != nil || reply.GetStatus() != hostcall.StatusDone || reply.GetRepeat() {
 		t.Fatalf("the create = %v, %v", reply, err)
