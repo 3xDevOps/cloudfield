@@ -38,6 +38,9 @@ type fakeHelperGuest struct {
 	started  []guest.HelperSpec
 	// noKeepers is a guest from before helpers had root's directories.
 	noKeepers bool
+	// shown is a guest that shows a helper directories of its layer inside
+	// one of its own.
+	shown bool
 	// conversation is what a read of the helper's layer sends: a path
 	// starts a file, an empty one carries more of it. asked are the
 	// patterns of the last read.
@@ -103,7 +106,7 @@ func (f *fakeHelperGuest) made() []string {
 func (f *fakeHelperGuest) Ping(context.Context) (guest.Info, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return guest.Info{Helpers: true, HelperKeepers: !f.noKeepers}, nil
+	return guest.Info{Helpers: true, HelperKeepers: !f.noKeepers, HelperShown: f.shown}, nil
 }
 func (f *fakeHelperGuest) StartHelper(ctx context.Context, spec guest.HelperSpec) error {
 	f.mu.Lock()

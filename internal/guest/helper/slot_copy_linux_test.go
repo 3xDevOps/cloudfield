@@ -163,6 +163,63 @@ func TestAHelpersConversationsAreCopiedHome(t *testing.T) {
 	}
 }
 
+// An agent that looks for its conversations inside a directory of the
+// helper's own writes them where the helper is shown its layer's: the copy
+// finds them in the layer under the home's name, and takes them as it takes
+// any other.
+func TestWhatAHelperWritesWhereItIsShownIsCopiedHome(t *testing.T) {
+	h := newCopyHost(t)
+	kept, layer := filepath.Join(h.home, ".agent/kept"), filepath.Join(h.upper, ".agent/kept")
+	h.rec.Conversations = []string{kept}
+	// The directory the helper is shown is the one a placement opens in its
+	// layer, and makes where the home has none.
+	fd, err := ownDir(h.upper, ".agent/kept")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = unix.Close(fd)
+	h.write(t, filepath.Join(layer, "one.jsonl"), "one")
+	h.write(t, filepath.Join(layer, "sub/two.jsonl"), "two")
+	h.write(t, filepath.Join(h.outside, "secret"), "not the helper's")
+	if err = os.Symlink(filepath.Join(h.outside, "secret"), filepath.Join(layer, "link.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	if err = unix.Mkfifo(filepath.Join(layer, "pipe.jsonl"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.write(t, filepath.Join(layer, "index.json"), "the helper's")
+	h.write(t, filepath.Join(kept, "index.json"), "the session's")
+
+	one, two, index := filepath.Join(kept, "one.jsonl"), filepath.Join(kept, "sub/two.jsonl"), filepath.Join(kept, "index.json")
+	check := func(when, wantOne string) {
+		t.Helper()
+		got := h.copy(t)
+		var refused []string
+		for _, r := range got.Refused {
+			refused = append(refused, r.Path)
+		}
+		if !slices.Equal(got.Copied, []string{one, two}) || !slices.Equal(got.Kept, []string{index}) ||
+			!slices.Equal(refused, []string{filepath.Join(kept, "link.jsonl"), filepath.Join(kept, "pipe.jsonl")}) {
+			t.Fatalf("%s: copied %v, kept %v, refused %v", when, got.Copied, got.Kept, got.Refused)
+		}
+		if read := []string{h.read(one), h.read(two), h.read(index)}; !slices.Equal(read, []string{wantOne, "two", "the session's"}) {
+			t.Fatalf("%s: the home reads %q", when, read)
+		}
+		if names := h.names(t, kept); !slices.Equal(names, []string{"index.json", "one.jsonl", "sub"}) {
+			t.Fatalf("%s: the home's directory holds %v", when, names)
+		}
+		if h.read(filepath.Join(h.outside, "secret")) != "not the helper's" || len(h.names(t, h.outside)) != 1 {
+			t.Fatalf("%s: outside the home there is now %v", when, h.names(t, h.outside))
+		}
+	}
+	check("a first copy", "one")
+	// The guest stopped before its marker listed the copy, and the helper
+	// ran on.
+	h.stopped()
+	h.write(t, filepath.Join(layer, "one.jsonl"), "one and more")
+	check("a copy after one that stopped", "one and more")
+}
+
 // stopped forgets what the copies so far wrote down as done, as a guest
 // that stopped before it wrote the marker: what they were about to do
 // stays.

@@ -79,7 +79,7 @@ func newGRPCServer(maxRecv int, pingTimeout time.Duration) *grpc.Server {
 func (s *service) Info(context.Context, *guestpb.InfoRequest) (*guestpb.InfoReply, error) {
 	reply := &guestpb.InfoReply{Protocol: guest.Protocol, Version: version.String(), BootId: s.bootID, BootError: s.bootError}
 	if s.helpers != nil {
-		reply.Capabilities = []string{guest.HelpersCapability, guest.HelperKeepersCapability}
+		reply.Capabilities = []string{guest.HelpersCapability, guest.HelperKeepersCapability, guest.HelperShownCapability}
 		reply.HelperLacks = []string{guest.HelperLacksDocker, guest.HelperLacksLiveDiff}
 	}
 	return reply, nil

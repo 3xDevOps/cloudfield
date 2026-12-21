@@ -126,6 +126,11 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 	if !info.HelperKeepers {
 		return "", fmt.Errorf("the guest of session %s gives a helper no directory of root's", sb.host)
 	}
+	// A guest that does not report helper-shown starts the helper without
+	// them, and what its agent writes there reaches no copy.
+	if len(state.Shown) > 0 && !info.HelperShown {
+		return "", fmt.Errorf("the guest of session %s shows a helper no directory of its layer inside one of its own", sb.host)
+	}
 	git, err := hr.HelperGit(ctx, sb.host)
 	if err != nil {
 		return "", err
@@ -193,7 +198,7 @@ func (s *Scheduler) startHelper(ctx context.Context, entry *supervised, run *dom
 		// the agent's user.
 		RootPrivate: []string{acpkeeper.SocketRoot},
 		Private:     state.Private, Overlay: state.Overlay, Seed: state.Seed, Loopbacks: state.Loopbacks,
-		Through: state.Through, Conversations: state.Conversations,
+		Through: state.Through, Conversations: state.Conversations, Shown: state.Shown,
 		UID: uid, GID: gid,
 	})
 	if err != nil {

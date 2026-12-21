@@ -179,6 +179,9 @@ func placeSlot(ctx context.Context, t *slots, s *slot) error {
 	if err = seedPrivate(s.rec, s.private); err != nil {
 		return err
 	}
+	if err = s.placeShown(); err != nil {
+		return err
+	}
 	if err = os.MkdirAll(s.tmp(), 0o755); err == nil {
 		err = os.Chmod(s.tmp(), 0o1777)
 	}
@@ -385,6 +388,9 @@ func clearSlot(ctx context.Context, _ *slots, s *slot) error {
 	}
 	for i := range s.rec.Through {
 		targets = append(targets, s.through(i))
+	}
+	for i := range s.rec.Shown {
+		targets = append(targets, s.shown(i))
 	}
 	for _, tree := range s.rec.Trees {
 		targets = append(targets, tree.shown(slotTreesDir))
