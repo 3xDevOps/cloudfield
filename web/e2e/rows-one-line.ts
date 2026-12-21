@@ -63,7 +63,9 @@ export async function walkRows(page: Page, aether: Aether, widths: number[], pho
     if (!phone) {
       for (const panel of ['Details', 'Changes', 'Files', 'Terminal', 'Browser']) {
         await page.goto(`${alice.url}&run=${run.id}&view=session`)
-        await page.getByRole('group', { name: 'Panels' }).getByRole('button', { name: panel, exact: true }).click()
+        const toggle = page.getByRole('group', { name: 'Panels' }).getByRole('button', { name: panel, exact: true })
+        // The layout is kept on the device, so a panel opened earlier may be open already.
+        if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click()
         await page.waitForTimeout(1500)
         await scan(`session with ${panel}`)
       }
@@ -105,9 +107,11 @@ export async function walkRows(page: Page, aether: Aether, widths: number[], pho
     await scan(`Home ${view}`)
   }
   if (!phone) {
+    // Alice never signed the Assistant in, so its panel starts a sign-in; this check holds it at the socket.
+    await page.routeWebSocket(/\/ws\/terminal\?assistant_login=/, () => {})
     await page.goto(`${alice.url}&page=board`)
-    await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'Assistant' }).click()
-    await page.waitForTimeout(1500)
+    await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: /^Assistant/ }).click()
+    await expect(page.getByRole('complementary', { name: 'Assistant' })).toBeVisible()
     await scan('Home beside the Assistant')
   }
 }
