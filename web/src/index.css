@@ -324,7 +324,7 @@ div.xterm .xterm-viewport {
   --accent-text: #89dceb;
   --focus-ring: #89dceb;
   --on-accent: #11111b;
-  --selection: color-mix(in srgb, var(--text) 18%, transparent);
+  --selection: color-mix(in srgb, var(--text) 12%, transparent);
   --chosen: color-mix(in srgb, var(--text) 18%, transparent);
 
   --state-working: #cba6f7;
@@ -527,8 +527,11 @@ div.xterm .xterm-viewport {
 
 @utility bg-chosen {
   @media (forced-colors: active) {
-    outline: 1px solid Highlight;
-    outline-offset: -1px;
+    /* A pressed toggle is focusable; its focus ring must win over this edge. */
+    &:not(:focus-visible) {
+      outline: 1px solid Highlight;
+      outline-offset: -1px;
+    }
   }
 }
 

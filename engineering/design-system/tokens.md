@@ -25,8 +25,8 @@ declared by the change that first builds that component.
   the page gives. A percentage two components share becomes a named token.
 - The same test checks the contrast of text and mark colours on the surfaces they sit on, in both themes; the pairs it
   covers are in [checklist.md](checklist.md#what-the-tests-enforce). A colour written as `--text` mixed over
-  transparent (`--hover-chrome`, `--selection`, `--chosen`) is measured over `--chrome` and `--canvas`; `--chosen` also
-  over `--soft` and `--raised`, the tracks and menus a control sits on.
+  transparent (`--hover-chrome`, `--selection`, `--chosen`) is measured over `--chrome` and `--canvas`; `--selection` and
+  `--chosen` also over `--soft` and `--raised`, the dialogs, tracks and menus they sit on.
 - This page gives dark values, and a light one where the light theme takes its own share or a colour derived for it;
   the rest are in `index.css`. A shadow's theme value is `--<role>-shadow`; its utility is `shadow-<role>`.
 
@@ -58,8 +58,8 @@ theme darkens each colour until the contrast test passes.
 | `--soft` | `bg-soft` | `#1f1f2e` | A quiet fill inside a panel: secondary buttons, chips, keycaps, wells, segmented tracks. Never a hover. |
 | `--hover` | `bg-hover` | `#27283a` | Under the pointer on a panel or floating surface: buttons, icon buttons, menu items, list rows. |
 | `--hover-chrome` | `bg-hover-chrome` | `--text` at 5% (`#1a1b26` on `--chrome`) | Under the pointer on navigation: sidebar rows, page tabs, breadcrumb links, sidebar group headers. |
-| `--selection` | `bg-selection` | `--text` at 18% (`#333442` on `--chrome`, `#393a4a` on `--canvas`: 1.53:1 and 1.57:1); light 9.5% (`#d5d8df`, `#dddfe4`: 1.17:1, held there so `--text-muted` on it keeps 4.5:1) | A selected row: the open session's row, a selected list row, the current settings page in its nav, the line a link opened in the editor. A fill over the whole item. Never selected text, which it is too faint to show: the Files editor paints that `--accent-mark` at `--tone-ring`, the terminal `--accent-mark` at 25%. |
-| `--chosen` | `bg-chosen` | `--text` at 18%, as `--selection`; light 24% (`#babdc6` on `--chrome`, `#c1c3cb` on `--canvas`, `#bdbfc8` on `--soft`) | A control that is on, chosen or current: a pressed toggle, a toggle-bar chip, a segmented control's chosen segment, the current page tab or head chip. 1.5:1 or more against every surface it sits on, always with `shadow-chosen` ([controls.md](controls.md#on-chosen-and-current)). |
+| `--selection` | `bg-selection` | `--text` at 12% (`#282935` on `--chrome`, `#2e2f3e` on `--canvas`); light 9.5% (`#d5d8df`, `#dddfe4`). Held there so `--text-muted` on it keeps 4.5:1 over `--soft` and `--raised` too, in the dialogs, menus and wells a row sits in | A selected row: the open session's row, a selected list row, the current settings page in its nav, the line a link opened in the editor. A fill over the whole item. Never selected text, which it is too faint to show: the Files editor paints that `--accent-mark` at `--tone-ring`, the terminal `--accent-mark` at 25%. |
+| `--chosen` | `bg-chosen` | `--text` at 18% (`#333442` on `--chrome`, `#393a4a` on `--canvas`); light 24% (`#babdc6` on `--chrome`, `#c1c3cb` on `--canvas`, `#bdbfc8` on `--soft`) | A control that is on, chosen or current: a pressed toggle, a toggle-bar chip, a segmented control's chosen segment, the current page tab or head chip. 1.5:1 or more against every surface it sits on, always with `shadow-chosen` ([controls.md](controls.md#on-chosen-and-current)). |
 
 ### Text
 

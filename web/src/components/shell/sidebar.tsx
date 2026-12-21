@@ -327,7 +327,7 @@ function MoreContent() {
               >
                 <Icon />
                 <span className="line-clamp-2 text-left whitespace-normal">{label}</span>
-                {count > 0 && <span className="ml-auto rounded-full bg-soft"><CountBadge tone="done" aria-hidden>{count}</CountBadge></span>}
+                {count > 0 && <span className="ml-auto flex rounded-full bg-soft"><CountBadge tone="done" aria-hidden>{count}</CountBadge></span>}
               </Button>
             </li>
           )

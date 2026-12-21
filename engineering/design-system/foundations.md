@@ -41,7 +41,7 @@ Values are in [tokens.md](tokens.md#surfaces).
   fill and keeps the weight. No ring and no edge mark a selected row
   ([No left-edge stripes](#no-left-edge-stripes)). Keyboard focus is the sky focus ring, except on a text field, which
   shows focus on its own ring ([forms.md](forms.md#fields)). Faint text inside a selected row becomes
-  `--text-muted`, and a receding title `--text` ([Contrast](#contrast)).
+  `--text-muted` ([Contrast](#contrast)).
 - A control that is on takes `--chosen` over its whole box and the 1px `shadow-chosen` ring, its label and icon in
   `--text`; off, its label is `--text-muted`. Hover never changes it. The numbers are in
   [controls.md](controls.md#on-chosen-and-current).
@@ -248,8 +248,9 @@ Depth is drawn with three things: a 1px ring, a lit top edge and a shadow. Value
   Never put a `--seam` border under a shadow. Check with Chromium's forced-colors emulation.
 - That mode also paints over every fill, so a state or control a fill alone draws gets an edge there too. `bg-selection`
   and `bg-chosen` carry a 1px `Highlight` outline inside their box under any variant that sets them (a `@utility` in
-  `index.css`), so a selected row, the current tab or page and a pressed toggle still stand out; `Button` `primary` and `danger` add a 1px
-  outline under the `forced-colors:` variant. A new state drawn by another fill does the same.
+  `index.css`), so a selected row, the current tab or page and a pressed toggle still stand out; `bg-chosen` leaves it
+  out while the control has keyboard focus, so the focus ring shows. `Button` `primary` and `danger` add a 1px outline
+  under the `forced-colors:` variant. A new state drawn by another fill does the same.
 - Do not: add a drop shadow to a panel, a second ring around a card, or a backdrop blur behind anything.
 
 ## Density

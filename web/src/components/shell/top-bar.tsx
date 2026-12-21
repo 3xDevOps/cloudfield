@@ -124,7 +124,7 @@ function PageTabs() {
                   {label}
                   {count > 0 && (
                     // A tone's tint is measured over chrome; on the chosen fill it needs that base under it.
-                    <span className={cn('-mr-1 rounded-full', selected && 'bg-chrome')}>
+                    <span className={cn('-mr-1 flex rounded-full', selected && 'bg-chrome')}>
                       <CountBadge tone={name === 'review' ? 'done' : 'needs-you'} aria-hidden>{count}</CountBadge>
                     </span>
                   )}

@@ -143,11 +143,12 @@ rule and links the page that owns it.
 
 The colour rule reads class names only: a hex value in a style prop, a constant or plain CSS passes the test and is a
 review rule ([tokens.md](tokens.md#where-tokens-live)). It also fails when a `:has()` in `index.css` or `motion.css` is
-not anchored to an element, when `bg-selection` or `bg-chosen` there loses its forced-colors edge, when a looping keyframe there
-animates anything but `transform` and `opacity`, when an icon is not drawn at stroke 1.75, or when a `text-*` or
-`bg-*` class in `components/ui/` names no token.
+not anchored to an element, when `bg-selection` or `bg-chosen` there loses its forced-colors edge or `bg-chosen`'s
+edge would hide a focus ring, when a looping keyframe there animates anything but `transform` and `opacity`, when an
+icon is not drawn at stroke 1.75, or when a `text-*` or `bg-*` class in `components/ui/` names no token.
 
-In both themes it checks these contrast pairs: `--text` and `--text-muted` on every surface and on `--selection`;
+In both themes it checks these contrast pairs: `--text` and `--text-muted` on every surface and on `--selection` over
+`--chrome`, `--canvas`, `--soft` and `--raised`;
 `--text-recede` and `--text-unread` on `--chrome` and `--hover-chrome`; `--icon-faint` on `--chrome` and `--canvas`;
 `--accent-text` on `--canvas` and `--chrome`; each state colour, the warning and the diff colours as text on `--canvas`;
 each state colour, the warning and the accent on its own soft fill; `--accent-mark`, `--control-border`, `--focus-ring`,

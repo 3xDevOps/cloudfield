@@ -205,11 +205,11 @@ describe.each([
 ])('%s theme contrast', (_, selector) => {
   const colours = themeColours(selector)
   const mixes = themeMixes(selector)
-  // A mixed fill is measured over both surfaces it lies on.
+  // A mixed fill is measured over the surfaces it lies on; a selected row also sits in dialogs, menus and wells.
   const painted = (token: string): string[] => {
     const mix = mixes[token]
     if (!mix) return [colours[token]]
-    return ['chrome', 'canvas'].map((bg) => over(colours[mix[0]], colours[bg], mix[1]))
+    return (token === 'selection' ? ['chrome', 'canvas', 'soft', 'raised'] : ['chrome', 'canvas']).map((bg) => over(colours[mix[0]], colours[bg], mix[1]))
   }
   it.each(pairs)('%s on %s', (fg, bg, min) => {
     for (const token of [fg, bg]) {
@@ -303,6 +303,9 @@ describe('style sheets', () => {
     const rule = css.match(new RegExp(`@utility bg-${fill} \\{([\\s\\S]*?)\\n\\}`))?.[1] ?? ''
     expect(rule).toContain('@media (forced-colors: active)')
     expect(rule).toContain('outline: 1px solid Highlight')
+  })
+  it('let the focus ring of a pressed toggle win over its forced-colors edge', () => {
+    expect(css.match(/@utility bg-chosen \{([\s\S]*?)\n\}/)?.[1]).toMatch(/&:not\(:focus-visible\) \{\s*outline: 1px solid Highlight/)
   })
 })
 

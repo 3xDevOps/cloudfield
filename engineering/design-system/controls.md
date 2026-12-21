@@ -47,7 +47,8 @@ a head chip, the phone tab bar's tab) reads as on at a glance in both themes, ne
 
 The hover fill itself stays at 1.08:1 to 1.21:1 against its surface (light 1.06:1 to 1.12:1), so hover never reads as on.
 
-- Text inside an on control is `--text`. `--text-muted` there is for an icon only (3:1 or more), such as an agent's mark
+- Text inside an on control is `--text`; a chosen segment turns a `text-muted` count inside it to `--text` itself.
+  `--text-muted` there is for an icon only (3:1 or more), such as an agent's mark
   in a head chip. A count with a tone (Needs you, Review) keeps the surface its tint is measured on under it:
   `bg-chrome` in a page tab, `bg-soft` in a segment or a page tile.
 - `Button` draws on for `aria-pressed` on `secondary` and `ghost` at every size, and for `aria-current="page"` on icon
@@ -57,8 +58,8 @@ The hover fill itself stays at 1.08:1 to 1.21:1 against its surface (light 1.06:
   3:1 against the track; in the light theme its inner edge measures 2.7:1 to 2.9:1 against the chosen fill.
 - On is never peach, which is Needs you only, and never sky.
 - A selected row in a list is not a control: it takes `--selection` and weight 500
-  ([foundations.md](foundations.md#surfaces)). In the dark theme the two fills match. In light a row's fill stays at
-  1.17:1, the most its `--text-muted` lines allow at 4.5:1, and its weight marks it.
+  ([foundations.md](foundations.md#surfaces)). Its fill stays fainter (1.17:1 in light, 1.30:1 in dark), the most its
+  `--text-muted` lines allow at 4.5:1 in a dialog or menu, and its weight marks it.
 - A chosen choice card keeps its own look: `shadow-card-chosen` (1.5px, `--text` at 55%) and its filled radio or check
   ([forms.md](forms.md#radios-and-choice-cards)).
 - A checked menu item shows its check and its label in `--text` ([Menus](#menus)).
