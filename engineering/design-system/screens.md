@@ -209,8 +209,8 @@ One agent's work: the conversation on the left, its tools on the right, to read,
   the panels.
 - **Toolbar:** in the order on [workbench.md](workbench.md#the-session-toolbar): crumbs, the state badge, the people
   on the session and who controls it, Take control or Release, the session menu `⋯`, the panel bar and Layout.
-- **Chat card:** a 34px head with the view switch **Chat**, **Run**, **Trace** ([workbench.md](workbench.md#the-chat-card));
-  a Standard session shows its agent's terminal.
+- **Chat card:** a 34px head with the view switch **Chat**, **Run**, **Trace** and the access badges at its end
+  ([workbench.md](workbench.md#the-chat-card)); a Standard session shows its agent's terminal.
 - **Chat** ([chat.md](chat.md#chat-and-thread)): agent turns under logo, name and time; the work summary ("Read
   2 files, edited 4 files, ran 2 commands / 38s") folded; code with a header and Copy; the outcome row with Open in
   Trace. The dock holds one live status and at most one card above the [composer](chat.md#the-composer): a request

@@ -452,6 +452,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
               switchable={switchable}
               notesWide={notesWide}
               changesBeside={open.includes('changes')}
+              repo={pullRequest.repos[0]!}
             />
           </TabsContent>
         )}
@@ -538,6 +539,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
         agentEntry={agentEntry}
         controls={controls}
         sideQuestions={side.toggle}
+        chatHidden={hidden}
         bar={!mobile && <PanelBar bench={bench} onArrow={onArrow} />}
         workflow={(
           <WorkflowChip
@@ -557,7 +559,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
           bare={mobile}
           chat={(
             <>
-              {!mobile && <ChatHead view={view} views={main} covering={covered} elsewhere={elsewhere} uncover={uncover} arrows={arrows} onArrow={onArrow} />}
+              {!mobile && <ChatHead run={run} view={view} views={main} covering={covered} peeking={Boolean(bench.big && bench.peek)} elsewhere={elsewhere} uncover={uncover} arrows={arrows} onArrow={onArrow} />}
               {mainPane}
             </>
           )}

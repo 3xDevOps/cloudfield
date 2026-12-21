@@ -1741,7 +1741,7 @@ describe('Enhanced multiplayer controls', () => {
 
   /**
    * Lays the header row out as Chromium would, 8px a character it shows and 24px an icon button, with the reason taking
-   * what the rest leaves; while the crumb or the branch's full length shows, the row needs the reason's 96px floor too.
+   * what the rest leaves; while the crumb shows, the row needs the reason's 96px floor too.
    * `resize` and `grow` tell the observers of the row, or of one of its parts, as a resize would.
    */
   function laidOut(initial: number) {
@@ -1758,7 +1758,7 @@ describe('Enhanced multiplayer controls', () => {
       return inner === 0 && node.matches('button') ? 24 : inner
     }
     const content = () => shown(header()) + grown
-    const yielding = () => !header().className.includes('[data-fold=crumb]]:hidden') || header().querySelector('[aria-label^="Branch details: "]:not(.max-w-28)') !== null
+    const yielding = () => !header().className.includes('[data-fold=crumb]]:hidden')
     const needs = () => content() + (yielding() ? 96 : 0)
     const row = (node: Element) => node.matches('[data-slot=pane-header]')
     vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) { return row(this) ? width : 0 })
@@ -1806,13 +1806,12 @@ describe('Enhanced multiplayer controls', () => {
   const shownWords = () => screen.getByRole('group', { name: 'Session controller' }).querySelector(':scope > span:not([role=img]):not(.sr-only)')?.textContent ?? ''
   const folds = () => ({
     crumb: document.querySelector('[data-slot=pane-header]')!.className.includes('[data-fold=crumb]]:hidden'),
-    branch: screen.getByRole('button', { name: /^Branch details: / }).classList.contains('max-w-28'),
     pile: !screen.queryByRole('button', { name: /^Watching: / }),
     text: document.querySelector('[data-slot=pane-header]')!.className.includes('[data-fold=text]]:sr-only'),
     words: shownWords(),
   })
 
-  it('folds the parent crumb, the branch, the watchers, the row\'s words, then the controller\'s words a step at a time, and brings each back, last folded first', async () => {
+  it('folds the parent crumb, the watchers, the row\'s words, then the controller\'s words a step at a time, and brings each back, last folded first', async () => {
     const row = laidOut(2000)
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, watchers: [alice.id, bob.id, 'mem_carol'] })
     open({ member_id: bob.id, controller_member_id: bob.id })
@@ -1826,13 +1825,12 @@ describe('Enhanced multiplayer controls', () => {
       needed.push(row.needs())
     }
     expect(steps).toEqual([
-      { crumb: false, branch: false, pile: false, text: false, words: 'Bob controls' },
-      { crumb: true, branch: false, pile: false, text: false, words: 'Bob controls' },
-      { crumb: true, branch: true, pile: false, text: false, words: 'Bob controls' },
-      { crumb: true, branch: true, pile: true, text: false, words: 'Bob controls' },
-      { crumb: true, branch: true, pile: true, text: true, words: 'Bob controls' },
-      { crumb: true, branch: true, pile: true, text: true, words: 'Bob' },
-      { crumb: true, branch: true, pile: true, text: true, words: '' },
+      { crumb: false, pile: false, text: false, words: 'Bob controls' },
+      { crumb: true, pile: false, text: false, words: 'Bob controls' },
+      { crumb: true, pile: true, text: false, words: 'Bob controls' },
+      { crumb: true, pile: true, text: true, words: 'Bob controls' },
+      { crumb: true, pile: true, text: true, words: 'Bob' },
+      { crumb: true, pile: true, text: true, words: '' },
     ])
     // A part comes back once the row has 2px more than it took.
     for (let i = steps.length - 2; i >= 0; i--) {

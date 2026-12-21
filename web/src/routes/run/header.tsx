@@ -1,6 +1,6 @@
 import { useCallback, useContext, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import type * as React from 'react'
-import { ArrowUpRight, Camera, Copy, Eye, GitBranch, GitCommitHorizontal, MessageSquarePlus, MessagesSquare, Network, ScrollText, Users } from '@/components/icons'
+import { ArrowUpRight, Camera, Copy, Eye, MessageSquarePlus, MessagesSquare, Network, ScrollText, Users } from '@/components/icons'
 import { permissionLabel, permissions } from '@/components/launch/permission-control'
 import { ReasonWarning } from '@/components/reason-warning'
 import { RunActions, type MenuPoint } from '@/components/run-actions'
@@ -170,14 +170,27 @@ function WaitLine({ run }: { run: RunRecord }) {
 /** The narrowest the state's reason shows; under it the reason goes whole. */
 const reasonFloor = 96
 
+/** The session's access tier, unless it is Default, and its Always allow. */
+function AccessBadges({ run }: { run: RunRecord }) {
+  return (
+    <>
+      {run.permission && run.permission !== 'default' && (
+        <Badge tone={run.permission === 'root' ? 'warning' : 'neutral'} title={permissions.find((p) => p.value === run.permission)?.detail}><span className="truncate">{permissionLabel(run.permission)}</span></Badge>
+      )}
+      <AutoAllowBadge run={run} />
+    </>
+  )
+}
+
 /**
  * The state's dot and label, for which `chip` stands in, then on a wide row the reason and what the session runs as.
  * `compact` is a row under 800px, where the per-use badge names who pays instead of the account line.
  * `squeeze` is a run that names a login or is billed per use, whose reason keeps the mode under its 96px floor.
  * `accountFolded` drops the line naming the viewer's own login, the row's first fold, or, its last, lets a line naming who
  * else pays truncate, or under 800px folds the per-use badge that stands for it to its coins.
+ * `badges` draws the access badges, which the chat card's head carries while it is on screen.
  */
-export function StateLine({ run, agentName, narrow, compact, squeeze, accountFolded = false, controls, chip, people }: { run: RunRecord; agentName: string; narrow: boolean; compact: boolean; squeeze: boolean; accountFolded?: boolean; controls: boolean; chip?: React.ReactNode; people?: React.ReactNode }) {
+export function StateLine({ run, agentName, narrow, compact, squeeze, accountFolded = false, controls, chip, people, badges = false }: { run: RunRecord; agentName: string; narrow: boolean; compact: boolean; squeeze: boolean; accountFolded?: boolean; controls: boolean; chip?: React.ReactNode; people?: React.ReactNode; badges?: boolean }) {
   const presented = useRunPresentation(run, 'header')
   const asks = useNeedsYouRuns([run.id]).has(run.id)
   const presentation = run.switching
@@ -287,10 +300,7 @@ export function StateLine({ run, agentName, narrow, compact, squeeze, accountFol
       )}
       {/* What the session costs stays when every other part has gone. */}
       {payer && <PerUseBadge className="shrink-0" payer={compact ? payer.payer : undefined} folded={compact && accountFolded} title={payer.title} />}
-      {!narrow && run.permission && run.permission !== 'default' && (
-        <Badge tone={run.permission === 'root' ? 'warning' : 'neutral'} className="shrink-0" title={permissions.find((p) => p.value === run.permission)?.detail}>{permissionLabel(run.permission)}</Badge>
-      )}
-      {!narrow && <AutoAllowBadge run={run} />}
+      {!narrow && badges && <AccessBadges run={run} />}
       {!narrow && controls && watch && (
         <Button
           variant="quiet"
@@ -319,14 +329,18 @@ const arrowHandlers = (arrow: FrameTile['arrows'][RunView], onArrow: FrameTile['
 }
 
 /**
- * The chat card's head: the switch between the views that fill the card. While `covering`, the workbench's panels cover all
- * of the card, so no view reads as current and a pick closes them. A view on screen in another tile carries an arrow there.
+ * The chat card's head: the switch between the views that fill the card, then the access badges. While `covering`, the
+ * workbench's panels cover all of the card, so no view reads as current and a pick closes them. A view on screen in another
+ * tile carries an arrow there.
  */
-export function ChatHead({ view, views, covering, elsewhere, uncover, arrows, onArrow }: {
+export function ChatHead({ run, view, views, covering, peeking, elsewhere, uncover, arrows, onArrow }: {
+  run: RunRecord
   /** What the card shows: one of `views`, or a panel's view opened in a tile of its own, which the head names. */
   view: RunView
   views: RunView[]
   covering: boolean
+  /** The card peeks over an expanded panel, with Hide chat at the head's end. */
+  peeking: boolean
   elsewhere: RunView[]
   uncover: () => void
   arrows: FrameTile['arrows']
@@ -366,11 +380,13 @@ export function ChatHead({ view, views, covering, elsewhere, uncover, arrows, on
           )
         })}
       </TabsList>
+      {/* Badges give way, truncating, before the view switch does. */}
+      <div className={cn('ml-auto flex min-w-0 items-center gap-1 pl-2 empty:hidden [&>*]:min-w-0 [&>*]:shrink', peeking && 'pr-8')}><AccessBadges run={run} /></div>
     </div>
   )
 }
 
-type FoldPart = 'crumb' | 'branch' | 'pile' | 'text' | 'words' | 'name' | 'count' | 'chips' | 'side' | 'pullRequest' | 'account'
+type FoldPart = 'crumb' | 'pile' | 'text' | 'words' | 'name' | 'count' | 'chips' | 'side' | 'pullRequest' | 'account'
 
 /** The multiplayer controls' parts, in the order they fold. */
 const controlParts: FoldPart[] = ['pile', 'words', 'name', 'count']
@@ -457,6 +473,7 @@ export function RunHeader({
   controls,
   pullRequest,
   sideQuestions,
+  chatHidden,
 }: {
   run: RunRecord
   agentName: string
@@ -488,6 +505,8 @@ export function RunHeader({
   pullRequest: RunPullRequest
   /** The Side questions panel's toggle, where the session's agent answers side questions. */
   sideQuestions?: { open: boolean; unseen: boolean; onToggle: () => void }
+  /** Panels hide all of the chat card, so its head's access badges show in the toolbar instead. */
+  chatHidden: boolean
 }) {
   const mobile = useIsMobile()
   const workspace = useStore((s) => s.workspaces[run.workspace_id])
@@ -520,20 +539,16 @@ export function RunHeader({
   const { asker } = useTakeoverParty(agent)
   const said = usePresenceSummary(run, agent).summary
   const pullRequestShown = controls && !narrow && Boolean(pullRequest.status)
-  const { checkout, base } = pullRequest.repos[0]!
-  const detached = checkout === 'HEAD'
-  const branchName = detached ? 'Detached HEAD' : checkout
-  const prefix = mobile ? '' : branchName.slice(0, Math.min(branchName.indexOf('/') + 1, 12))
   const presence = controls && run.mode === 'acp' && shared
-  // The viewer's own login gives way first, then the parent crumb, the branch's length, the watchers, the words, the
+  // The viewer's own login gives way first, then the parent crumb, the watchers, the words, the
   // multiplayer controls' words a step at a time, the panel bar's words, the Side questions toggle, the pull request, and
   // last whose account pays when it is someone else's or billed per use. Where the row draws no account line, its part
   // frees nothing.
   const ownLogin = squeeze && !run.account_login_per_use && accountOwner === null
-  const order: FoldPart[] = ['crumb', 'branch', 'pile', 'text', 'words', 'name', 'count', 'chips', 'side', 'pullRequest']
+  const order: FoldPart[] = ['crumb', 'pile', 'text', 'words', 'name', 'count', 'chips', 'side', 'pullRequest']
   const sequence: FoldPart[] = ownLogin ? ['account', ...order] : [...order, 'account']
   const parts = sequence.filter((part) =>
-    part === 'crumb' ? Boolean(workspace) : part === 'branch' ? Boolean(controls && checkout) : part === 'chips' ? Boolean(bar)
+    part === 'crumb' ? Boolean(workspace) : part === 'chips' ? Boolean(bar)
     : part === 'pullRequest' ? pullRequestShown : part === 'account' ? squeeze : part === 'side' ? sideQuestions !== undefined : part === 'text' || presence)
   const fold = useRowFold(
     header,
@@ -541,28 +556,11 @@ export function RunHeader({
     `${narrow} ${compact} ${ownLogin}`,
     said,
     parts,
-    // The reason keeps its floor over the viewer's own login, the crumb and the branch's length, a prefix of the order, and
-    // gives way to the rest. A narrow row draws no reason.
-    narrow ? [] : ownLogin ? ['account', 'crumb', 'branch'] : ['crumb', 'branch'],
+    // The reason keeps its floor over the viewer's own login and the crumb, a prefix of the order, and gives way to the
+    // rest. A narrow row draws no reason.
+    narrow ? [] : ownLogin ? ['account', 'crumb'] : ['crumb'],
     // A Side questions toggle that folds hands the keyboard to More, where it went.
     (lost) => lost.matches(`[aria-controls="${sideQuestionsID}"]`) && header!.querySelector<HTMLElement>('[aria-label=More]')?.focus(),
-  )
-  const branch = controls && checkout && (
-    <Button
-      variant="ghost"
-      size="sm"
-      aria-label={`Branch details: ${branchName}`}
-      hint={`${branchName}${base ? `, based on ${base}` : ''}. Show branch details`}
-      onClick={() => nav.reveal('details-branches')}
-      className={mobile ? 'relative mr-1 max-w-[35vw] self-center border border-seam coarse:h-9 coarse:px-2 coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2' : cn('min-w-0 max-w-[min(30cqw,26rem)] shrink @max-[860px]/views:max-w-28 @max-[660px]/views:px-1.5', fold.branch && 'max-w-28')}
-    >
-      {detached ? <GitCommitHorizontal aria-hidden /> : <GitBranch aria-hidden />}
-      <span className="flex min-w-0 font-code @max-[660px]/views:hidden">
-        {/* Shortened, the branch keeps its end, which tells branches apart. */}
-        {prefix && <span className={cn('shrink-0 @max-[860px]/views:hidden', fold.branch && 'hidden')}>{prefix}</span>}
-        <span className="min-w-0 truncate [direction:rtl]"><span dir="ltr">{branchName.slice(prefix.length)}</span></span>
-      </span>
-    </Button>
   )
   const pullRequestFolded = pullRequestShown && fold.pullRequest !== undefined
   const sideFolded = sideQuestions !== undefined && fold.side !== undefined
@@ -606,7 +604,7 @@ export function RunHeader({
           onWorkflow={onWorkflow}
           sideQuestions={sideItem}
           extra={extra}
-          branch={branch}
+          badges={<AccessBadges run={run} />}
           pullRequest={pullRequest.status}
         />
         {!keyboard && <WaitLine run={run} />}
@@ -654,13 +652,13 @@ export function RunHeader({
           squeeze={squeeze}
           accountFolded={fold.account !== undefined}
           controls={controls}
+          badges={chatHidden}
           chip={controls && !narrow ? workflow : undefined}
           people={presence && <PresenceControls run={run} agent={agent} level={level} onPeople={() => nav.reveal('details-people')} />}
         />
         {/* One element whether or not this tile has the controls, so a switch that moves them to another tile keeps its focus. */}
         {/* It holds the row's end padding, which Chromium leaves out of an overflowing row's scrollWidth. */}
         <div {...(controls && { role: 'toolbar', 'aria-label': 'Session actions' })} className="flex shrink-0 items-center gap-1">
-          {branch}
           {pullRequestShown && !pullRequestFolded && pullRequest.status}
           {controls && beside && <Button size="sm" variant="secondary" disabled={beside.disabled} onClick={beside.act}>{beside.label}</Button>}
           {controls && primary && <Button size="sm" variant={focused ? 'primary' : 'secondary'} disabled={primary.disabled} onClick={primary.act}>{primary.label}</Button>}
