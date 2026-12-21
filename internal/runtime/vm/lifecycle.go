@@ -608,6 +608,11 @@ func (e *engine) destroyWithState(ctx context.Context, key string, visit func(*o
 	}
 	unlock := e.lock(key)
 	defer unlock()
+	return e.destroyLocked(ctx, key, visit)
+}
+
+// destroyLocked is destroyWithState for a caller that holds key's lock.
+func (e *engine) destroyLocked(ctx context.Context, key string, visit func(*os.File, uint64, bool) error) error {
 	if _, err := os.Stat(e.dir(key)); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
