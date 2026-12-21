@@ -32,6 +32,7 @@ for (const { mode, reduced } of [{ mode: 'Enhanced', reduced: false }, { mode: '
     }
     await expect(modes).toHaveText(mode)
     await box.fill(task)
+    await expect(launchPage.getByRole('button', { name: 'Launch', exact: true })).toBeEnabled({ timeout: 30_000 })
     await page.keyboard.press('Enter')
 
     await expect(launchPage).toBeHidden({ timeout: 60_000 })
