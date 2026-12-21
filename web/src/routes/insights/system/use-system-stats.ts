@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, type Api } from '@/lib/api'
 import { useStore } from '@/store'
+import { useKept } from '@/store/kept'
 import { message } from '@/lib/format'
 import type { SystemContainer, SystemHost, SystemOthers, SystemSample, SystemStatsResult } from '@/lib/types'
 import { appendHistory, mergeSamples, type History } from '@/routes/insights/system/model'
@@ -50,7 +51,8 @@ function visible(): boolean {
 }
 
 export function useSystemStats(client: Api, connection: string): SystemStatsState {
-  const [stats, setStats] = useState<SystemStats | null>(null)
+  // Kept while the tab is closed, so it opens on the last numbers; the first poll merges what is new.
+  const [stats, setStats] = useKept<SystemStats | null>('insights:system', null)
   const [error, setError] = useState('')
   const [unsupported, setUnsupported] = useState(false)
   const [intervalMs, setIntervalMs] = useState(defaultIntervalMs)
@@ -60,7 +62,6 @@ export function useSystemStats(client: Api, connection: string): SystemStatsStat
   const identity = useStore((s) => s.identityKey)
 
   useEffect(() => {
-    setStats(null)
     setError('')
     setUnsupported(false)
     newest.current = 0
@@ -115,7 +116,7 @@ export function useSystemStats(client: Api, connection: string): SystemStatsStat
       clearTimeout(timer)
       inFlight?.abort()
     }
-  }, [client, polling, identity])
+  }, [client, polling, identity, setStats])
 
   return { stats, error, unsupported, paused: !shown ? 'hidden' : connection === 'live' ? null : 'offline', intervalMs }
 }

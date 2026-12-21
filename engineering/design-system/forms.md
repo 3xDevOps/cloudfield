@@ -50,6 +50,13 @@ that picks the kind at the right end of the label row (`action`), so the label i
 | Disabled | Fades to `--opacity-muted`; no hover. |
 | Read-only | No clear button; a copy button when the value is worth copying, such as a session ID. |
 
+- A field shows its whole edge and all four corners, at rest and focused. Its ring is drawn 1px outside its box and
+  a control's focus outline reaches 4px out (2px at a 2px offset), so every box that clips what it holds (a scroll
+  container, `overflow: hidden`, `contain: paint`) keeps at least 4px (`p-1`) between its edge and any field or control
+  that can reach it. A field that sits flush under a head takes that room from the head, not from its own edge: New
+  session's head keeps 8px under its title and its scrolling form starts 4px above the task box. `fieldEdgeProblems`
+  in `web/e2e/layout-scan.ts` checks every text box on every page, dialog and panel, at 1440px, 1180px and phone
+  width, in both themes.
 - A prefix is fixed text in `text-muted` (`cloudfield/`, `$`) or a 14px icon in `--icon-faint` 8px from the text. A
   suffix may be the keycap that focuses the field.
 - Inline actions are 24px square buttons, `rounded-chip`, icon `--icon-faint`, hover `bg-soft` with `text-text`: clear

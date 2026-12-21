@@ -5,9 +5,11 @@ import type { Api } from '@/lib/api'
 import type { InsightsParams, InsightsResult } from '@/lib/types'
 import { InsightsRoute } from '@/routes/insights'
 import { useStore } from '@/store'
+import { useKeptAnswers } from '@/store/kept'
 import { alice, fakeApi, insights, insightsRun, otherWorkspace, serverInfo, teamInsights, workspace } from '@/test/fixtures'
 
 function seed() {
+  useKeptAnswers.setState({}, true)
   useStore.setState({
     workspaces: { [workspace.id]: workspace, [otherWorkspace.id]: otherWorkspace },
     activeWorkspace: '',
@@ -49,6 +51,15 @@ describe('insights page', () => {
     }
     const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
     expect(headings.slice(0, 2)).toEqual(['My statistics', 'Team statistics'])
+  })
+
+  it('opens again with the numbers it read last time while it reads them again', async () => {
+    const first = renderPage()
+    await within(await screen.findByRole('region', { name: sections.mine })).findByRole('article', { name: 'Sessions completed' })
+    first.unmount()
+    render(<InsightsRoute params={{}} client={fakeApi({ insightsGet: vi.fn(() => new Promise<never>(() => {})) })} />)
+    const mine = screen.getByRole('region', { name: sections.mine })
+    expect(within(mine).getByRole('article', { name: 'Sessions completed' }).textContent).toBe('Sessions completed7 sessions1 failed / 1 abandoned')
   })
 
   it('shows the three boxes for me and for the team from the server numbers', async () => {
@@ -388,7 +399,9 @@ describe('insights page', () => {
     const runPRStatus = vi.fn<Api['runPRStatus']>(async () => { throw new ApiError(502, 'run.pr.status: github: 401 Bad credentials') })
     render(<InsightsRoute params={{}} client={fakeApi({ insightsGet, runPRStatus })} />)
 
-    await userEvent.hover(await screen.findByRole('link', { name: 'PR #7 (open)' }))
+    // The link takes its tooltip once the failed check lands; a hover before that is on a link without one.
+    await waitFor(() => expect(screen.getByRole('link', { name: 'PR #7 (open)' }).hasAttribute('data-state')).toBe(true))
+    await userEvent.hover(screen.getByRole('link', { name: 'PR #7 (open)' }))
     expect((await screen.findByRole('tooltip')).textContent).toBe('Could not refresh this pull request: run.pr.status: github: 401 Bad credentials')
     expect(runPRStatus).toHaveBeenCalledTimes(1)
   })

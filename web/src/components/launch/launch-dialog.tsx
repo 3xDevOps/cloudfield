@@ -732,13 +732,13 @@ export function LaunchDialog({ open = true }: { open?: boolean }) {
           'max-md:max-h-[calc(100dvh-var(--keyboard-inset,0px)-var(--safe-top))] max-md:pb-0',
         )}
       >
-        <DialogHeader className="mb-0 px-4 pt-3.75 pb-3">
+        <DialogHeader className="mb-0 px-4 pt-3.75 pb-2">
           <DialogTitle>New session</DialogTitle>
           <DialogDescription className="sr-only">Starts an agent in its own sandbox.</DialogDescription>
         </DialogHeader>
         <form
           id="launch-form"
-          className="flex min-h-0 flex-col gap-3.5 overflow-y-auto px-4 pb-4 [&>*]:shrink-0"
+          className="flex min-h-0 flex-col gap-3.5 overflow-y-auto px-4 pt-1 pb-4 [&>*]:shrink-0"
           onSubmit={(event) => { event.preventDefault(); submitIfReady() }}
         >
           {offers}

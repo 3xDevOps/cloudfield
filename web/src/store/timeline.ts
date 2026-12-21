@@ -58,6 +58,7 @@ export interface TimelineSlice {
   appendLiveEvent: (event: Event) => void
   setFeedFilters: (filters: Partial<FeedFilters>) => void
   beginFeed: (open?: boolean) => void
+  /** Opens the window at `floor`; rows already read inside it stay on screen while the read adds what is new. */
   resetFeed: (floor: number, older: boolean) => void
   /** Empties the list for new filters and keeps the read position. */
   clearFeed: () => void
@@ -117,7 +118,7 @@ export const createTimelineSlice: SliceCreator<TimelineSlice> = (set, get) => ({
       feedReached: open ? 'nothing' : s.feedReached,
     })),
   resetFeed: (floor, older) =>
-    set((s) => ({ feed: [], feedReadFor: s.feedFilters, feedFloor: floor, feedCursor: floor, feedOlder: older, feedReached: 'head' })),
+    set((s) => ({ feed: s.feed.filter((e) => e.seq > floor), feedReadFor: s.feedFilters, feedFloor: floor, feedCursor: floor, feedOlder: older, feedReached: 'head' })),
   clearFeed: () =>
     set((s) => ({ feed: [], feedReadFor: s.feedFilters })),
   extendFeed: (floor, older) => set({ feedFloor: floor, feedOlder: older }),

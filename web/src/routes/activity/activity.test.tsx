@@ -595,6 +595,27 @@ describe('agent message history', () => {
 })
 
 describe('activity reader', () => {
+  it('keeps the rows it read last time on screen while it reads them again', async () => {
+    seed()
+    useStore.setState({ feedFilters: { ...emptyFilters, workspaceID: workspace.id } })
+    await openFeed(useStore, feedApi())
+    let release!: (page: TimelinePage) => void
+    const held = fakeApi({
+      workspaceTimeline: vi.fn(async (q: TimelineQuery) =>
+        (q.after_seq ?? 0) >= Number.MAX_SAFE_INTEGER
+          ? { events: [], next_seq: head, more: false }
+          : new Promise<TimelinePage>((resolve) => {
+              release = resolve
+            })),
+    })
+    const reading = openFeed(useStore, held)
+    await vi.waitFor(() => expect(held.workspaceTimeline).toHaveBeenCalledTimes(2))
+    expect(useStore.getState().feed.map((e) => e.seq)).toEqual([4198, 4199])
+    release({ events: history, next_seq: head, more: false })
+    await reading
+    expect(useStore.getState().feed.map((e) => e.seq)).toEqual([4198, 4199])
+  })
+
   it('puts the floor back when a load-older read fails, so a retry fills the gap', async () => {
     const client = feedApi()
     seed()

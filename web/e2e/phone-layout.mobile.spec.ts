@@ -1,55 +1,21 @@
 // Every page of the dashboard at the two common phone widths: the page never
-// scrolls sideways, no control a finger hits is under 24px either way, and
-// every button and link has a name. The pages are the routes the app
-// registers in web/src/routes, the Settings pages its phone nav lists and
-// the views a session's tabs offer, so a new page is scanned without an edit
-// here. A page's view switch and actions sit on its content's side edges up
-// to the 768px phone limit.
-
-import type { Page } from '@playwright/test'
+// scrolls sideways, no control a finger hits is under 24px either way, every
+// button and link has a name, and no text box loses an edge or a corner. The
+// pages are the routes the app registers in web/src/routes, the Settings
+// pages its phone nav lists and the views a session's tabs offer, so a new
+// page is scanned without an edit here. A page's view switch and actions sit
+// on its content's side edges up to the 768px phone limit.
 
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
-import { registeredRoutes } from './layout-scan'
+import { fieldEdgeProblems, phoneProblems, registeredRoutes } from './layout-scan'
 import { expect, test } from './mobile'
-
-async function layoutProblems(page: Page): Promise<string[]> {
-  const found = await page.evaluate(() => {
-    const problems: string[] = []
-    const root = document.documentElement
-    if (root.scrollWidth > root.clientWidth) problems.push(`scrolls sideways by ${root.scrollWidth - root.clientWidth}px`)
-    const controls = document.querySelectorAll<HTMLElement>(
-      'button, a[href], input:not([type=hidden]):not([type=file]), select, textarea, [role=button], [role=tab], [role=link], [role=checkbox], [role=switch], [role=radio], [role=menuitem], [role=combobox], [role=option], [role=slider]',
-    )
-    for (const control of controls) {
-      if (control.closest('[aria-hidden=true], [inert]') || !control.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue
-      const box = control.getBoundingClientRect()
-      const style = getComputedStyle(control)
-      // A visually hidden control (Skip to content until it has focus) and a link inside a sentence are exempt, as WCAG 2.5.8 allows.
-      if (box.width <= 1 || box.height <= 1 || style.clipPath === 'inset(50%)' || style.display === 'inline') continue
-      // A control may reach past its drawn box with an absolutely placed ::after.
-      const reach = getComputedStyle(control, '::after')
-      const placed = reach.position === 'absolute'
-      const width = Math.max(box.width, placed ? parseFloat(reach.width) || 0 : 0)
-      const height = Math.max(box.height, placed ? parseFloat(reach.height) || 0 : 0)
-      if (width < 24 || height < 24) {
-        const name = (control.getAttribute('aria-label') ?? control.textContent ?? '').trim().slice(0, 40)
-        problems.push(`${control.getAttribute('role') ?? control.tagName.toLowerCase()} "${name}" is ${Math.round(width)}x${Math.round(height)}px`)
-      }
-    }
-    return problems
-  })
-  for (const role of ['button', 'link'] as const) {
-    const unnamed = await page.getByRole(role, { name: /^$/ }).evaluateAll((elements) =>
-      elements.filter((element) => element.checkVisibility()).map((element) => element.outerHTML.slice(0, 160)))
-    found.push(...unnamed.map((html) => `${role} with no name: ${html}`))
-  }
-  return found
-}
 
 for (const width of [360, 412]) {
   test(`every page fits a ${width}px phone`, async ({ page, aether }) => {
     test.setTimeout(10 * 60 * 1000)
+    // The theme follows the scheme each text box scan emulates.
+    await page.addInitScript(() => localStorage.setItem('aether.ui', JSON.stringify({ state: { theme: 'system' }, version: 15 })))
     await page.setViewportSize({ width, height: 800 })
     const alice = await aether.member('alice')
     const repo = await aether.seedRepo('project')
@@ -72,7 +38,11 @@ for (const width of [360, 412]) {
       await expect(page.locator('#main h1').first()).toBeAttached()
       // Pages fill in from live reads after their first paint.
       await page.waitForTimeout(1500)
-      expect.soft(await layoutProblems(page), `${where} at ${width}px`).toEqual([])
+      expect.soft(await phoneProblems(page), `${where} at ${width}px`).toEqual([])
+      for (const colorScheme of ['dark', 'light'] as const) {
+        await page.emulateMedia({ colorScheme })
+        expect.soft(await fieldEdgeProblems(page), `text boxes on ${where} at ${width}px, ${colorScheme}`).toEqual([])
+      }
     }
 
     for (const route of registeredRoutes()) {

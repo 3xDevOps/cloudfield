@@ -29,7 +29,7 @@ import {
 import { api, type Api } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
 import { errorSentence, message } from '@/lib/format'
-import { phoneScreen, useMediaQuery } from '@/lib/hooks'
+import { phoneScreen, useDelayed, useMediaQuery } from '@/lib/hooks'
 import { openOAuthLink, remoteOAuthInstructions } from '@/lib/oauth-forward'
 import type { ConnectionState } from '@/lib/stream'
 import {
@@ -451,6 +451,8 @@ export function TerminalDock({
   const tabs = dock.tabs.map((tab) => ({ id: tab, label: tab, permanent: tab === 'main' }))
   const empty = dock.tabs.length === 0 && dock.status?.running !== true
   const loading = dock.status === null && dock.statusError === null
+  // A loading word waits as a skeleton does, so a quick first read shows no word at all.
+  const checking = useDelayed(loading)
   const open = () => {
     setCollapsed(false)
     const opened = openTab()
@@ -585,8 +587,7 @@ export function TerminalDock({
           <div className="min-h-0 flex-1 overflow-hidden">
             {loading ? (
               <div role="status" className="flex h-full items-center justify-center gap-2 bg-canvas p-3 text-ui text-muted">
-                <Spinner />
-                Checking environment…
+                {checking && <><Spinner />Checking environment…</>}
               </div>
             ) : dock.statusError ? (
               <div className="h-full min-h-0 min-w-0 overflow-y-auto whitespace-pre-wrap bg-canvas p-3">
