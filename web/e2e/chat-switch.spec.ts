@@ -6,35 +6,10 @@
 // session-tiles.spec.ts: what is under test is the list, not how a session
 // starts.
 
-import type { Page } from '@playwright/test'
+import { chatFrames, recordChat } from './chat-frames'
 import { expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 import { SessionViews } from './pages/session-views'
-
-interface Frame {
-  list: number
-  top: number
-  height: number
-}
-
-/** Records the Chat list's scroll offset and content height on every frame; each mounted list gets its own number. */
-const record = (page: Page) => page.evaluate(() => {
-  const w = window as unknown as { chatFrames: Frame[]; chatLists: WeakMap<Element, number> }
-  w.chatLists ??= new WeakMap()
-  w.chatFrames = []
-  let next = Date.now()
-  const tick = () => {
-    const log = document.querySelector('[role="log"][aria-label="Chat"]')
-    if (log) {
-      if (!w.chatLists.has(log)) w.chatLists.set(log, next++)
-      w.chatFrames.push({ list: w.chatLists.get(log)!, top: Math.round(log.scrollTop), height: log.scrollHeight })
-    }
-    requestAnimationFrame(tick)
-  }
-  requestAnimationFrame(tick)
-})
-
-const frames = (page: Page) => page.evaluate(() => (window as unknown as { chatFrames: Frame[] }).chatFrames)
 
 test('a Chat returned to paints its first frame at the scroll position it settles on', async ({ page, aether }) => {
   const alice = await aether.member('alice')
@@ -72,12 +47,12 @@ test('a Chat returned to paints its first frame at the scroll position it settle
   }
 
   for (const n of [0, 1]) {
-    await record(page)
+    await recordChat(page)
     await rows[n].click()
     await expect(log.getByText(`run-chat-${n} ask 39 line 0`)).toBeVisible()
     // Long enough for a list that started from guessed heights to measure its rows and move.
     await page.waitForTimeout(1000)
-    const all = await frames(page)
+    const all = await chatFrames(page)
     const shown = all.filter((frame) => frame.list !== all[0].list)
     expect(shown.length, 'the switch mounts a new list').toBeGreaterThan(0)
     const settled = shown.at(-1)!
