@@ -2122,7 +2122,10 @@ never gets it. A VM that got it reports the capability
 `helpers` in `Info` (`guest.Info.Helpers`), and with it `helper-keepers`
 (`guest.Info.HelperKeepers`) when it gives a helper root directories and
 answers [`ConnectHelper`](#sessions-and-processes): a caller places an
-agent keeper in a helper only on such a guest. Any other guest refuses every
+agent keeper in a helper only on such a guest. It reports `helper-shown`
+(`guest.Info.HelperShown`) when it reads the `shown` list of `StartHelper`;
+a guest without it starts the helper and shows it nothing, so a caller
+sends that list only to a guest that reports it. Any other guest refuses every
 call below with `FAILED_PRECONDITION` and its git service refuses `Cut`
 and `Park`; `vm.Runtime.HelperClient` returns `vm.ErrNoHelpers` for it, and
 for a VM on another machine. A VM booted before the switch was set keeps
@@ -2157,6 +2160,7 @@ read, then makes:
 | Layered directories | Per directory `StartHelper` lists in `overlay`, at most 4 and none inside another, a private directory, the guest's own, `/tmp` or `/dev/shm`, an overlay of it with an upper layer at `helpers/<run>.overlay/<n>` on the data disk, mounted at `/run/aether-guest/helpers/<run>/overlay/<n>` with `metacopy=off,redirect_dir=off`, so the upper layer holds all of every file it holds anything of, under the name the helper sees. A caller lists the home there: the helper reads the session's files and its writes stay in its layer. |
 | Files written through | Per file `StartHelper` lists in `through`, at most 32, each beneath a layered directory and outside every private one: the VM's own file at that path, which the helper writes as the session does. A caller lists an agent's login files there, by name, and nothing else; the list is in the helper's record. PID 1 opens each file from its layered directory without following a link in any component, refuses a start that names a directory, a link, a path that leaves the directory or a file the VM lacks, before it records the helper, and binds the file it opened at `/run/aether-guest/helpers/<run>/through/<n>`, so the helper gets the file that was checked. A file the VM has mounted in place is that mount. The helper cannot rename another file over one: the rename fails with `EBUSY`, as it does in the session for a login mounted in place, and a rewrite of the file reaches every reader. A new file beside it, and everything else the helper writes in the home, such as its agent's conversations, stays in its layer. |
 | Conversation directories | Per directory `StartHelper` lists in `conversations`, at most 16, each beneath a layered directory, none inside another, in or over a private one, or holding a file written through. Nothing is mounted for one: the helper writes it in its layer, and [`CopyHelperHome`](#a-helpers-conversations) copies its files into the VM's own directory. |
+| Shown directories | Per entry of `shown`, at most 8, a directory of the helper's layer, `dir`, that the helper also finds at `at`: what it writes at `at` is in its layer at `dir`. `dir` lies beneath a layered directory, outside every private one and inside no other shown directory; `at` lies directly beneath a private directory, so the helper has no directory above it to put a link in, and neither holds nor lies in another entry's `at`. A caller lists there the directories of the home that an agent looks for inside its own state directory, as oh-my-pi does for its plugins, session files and blobs (`ompShared`); those among them that are conversation directories the copy takes. Before it records the helper PID 1 refuses a `dir` the VM has as anything but a directory reached by no link. At every placement it opens `dir` in the layer and `at` in the helper's private directory one name at a time, following no link, makes a part that is missing there, in the layer or the private directory and never in the VM's own, with that directory's owner and mode `0700`, and refuses the placement for a link or anything else that is no directory. It binds the `dir` it opened at `/run/aether-guest/helpers/<run>/shown/<n>`. A boot places it again the same way. A repeated start of a helper that is placed changes nothing and checks nothing again; one that goes on with a placement that stopped checks `at` again and keeps a `dir` that is bound already. `RemoveHelper` unmounts it. |
 | Loopback ports | Per entry of `loopbacks`, at most 8, a listener on `127.0.0.1:<port>` in the helper's network namespace. PID 1 relays each connection to the socket of this helper the entry names, which must be one of `sockets`, and so to that socket's vsock port. The listeners close with the helper and are made again for a new holder. |
 | Sockets and files | Per directory that holds a forwarded socket of the VM, a session directory or a socket or file of the helper, a directory of the helper's own. PID 1 listens there on each of the helper's sockets and relays it to the socket's own vsock port, from `guest.HelperPortBase` up, as it does a [forwarded socket](#forwarded-sockets). It writes the helper's files there at each placement, and [`SetHelperFiles`](#a-helpers-session-directory) replaces those of the session directory later. |
 
@@ -2257,6 +2261,8 @@ in:
   checkout the helper has no tree of read-only;
 - its own `/tmp` and `/dev/shm`, its private directories and its root
   directories;
+- each shown directory, from where PID 1 bound it, over its place in the
+  private directory, after that directory;
 - its own directory, read-only, over `/run/aether`, `/run/cloudfield` and
   every directory of a forwarded socket, so it reaches its own sockets
   under the session's paths and none of the session's;
@@ -2391,16 +2397,19 @@ whose name ends with that name is not taken for it:
   is a plain ref at the commit is left as it is, with no write.
 
 Either way it leaves the marker `helpers/<run>.parked.<key>` with the
-helper's incarnation, the quiesce it parked in, the commit and the kept
-ref. A park whose checkout does not take the objects or the ref, as on a
+helper's incarnation, the quiesce it parked in, the commit, the kept
+ref and whether the caller set `discard`. Older markers without that
+field count as parks without `discard`.
+
+A park whose checkout does not take the objects or the ref, as on a
 full disk or with the branch locked, fails and changes nothing of the
-tree. With `discard` no later park follows, so the commit goes under the
+tree. With `discard`, the commit goes under the
 kept ref too when the branch could not be moved, and when git cannot read
 where the checkout has the branch; only when the checkout takes neither
 the objects nor that ref does the park end with no commit in the marker
 and `ParkReply.dropped` set, so `RemoveHelper` can free the tree.
 
-A park leaves no marker and stays repeatable when its call ended before it
+A park writes no new marker and stays repeatable when its call ended before it
 did, whatever git said by then and also for a tree that was never cut, when the tree's own repository or a record
 of the guest cannot be read, and, without `discard`, when the checkout
 took nothing. Git whose call ended gets `SIGTERM`, on which it removes the
@@ -2525,7 +2534,11 @@ QuiesceHelper, Park per tree, CopyHelperHome, RemoveHelper, UnlinkHelperSockets
 
 A helper's processes write no directory of the home. Its agent's
 conversations are files in the helper's layer until `CopyHelperHome`, which
-PID 1 runs for a quiesced helper, copies them into the VM's own directories:
+PID 1 runs for a quiesced helper, copies them into the VM's own directories.
+An agent that writes them inside its own state directory, as oh-my-pi
+does, writes them in the layer too, through a shown directory. No oh-my-pi
+subsession runs beside its session yet: `placeHelper` gives an agent that
+signs in through the auth broker a VM of its own.
 
 - It reads only the directories the helper's record lists as
   `conversations`, in the upper directory of the helper's layer,
@@ -2638,7 +2651,8 @@ its parent. A subsession takes a VM of its own when:
 - the parent has extra repositories: a helper gets one tree;
 - the agent signs in through the auth broker, or `helperStateOf` finds its
   state does not fit a shared VM;
-- the guest does not answer, lacks `helpers` or `helper-keepers`, or lists
+- the guest does not answer, lacks `helpers` or `helper-keepers`, lacks
+  `helper-shown` where `helperStateOf` lists shown directories, or lists
   in `helper_lacks` something the subsession needs (`docker` under a
   parent with nested Docker);
 - the parent's processes can become root in its VM, which is every
@@ -2825,8 +2839,7 @@ end holds the subsession as `holdKept` does, from before the row is
 answered as still ending and builds no checkout the discard would take.
 A publish's park with discard (a fetch, or a report that is not the
 subsession's own turn) whose helper then does not thaw is written on the
-row as an end's is (`left_behind`), for the session's end, whose park the
-guest answers with that park's answer.
+row as an end's is (`left_behind`), for the session's end.
 The two ends take the subsession's lifecycle lock one after the other,
 and the one that runs last discards the record: the subsession's own end
 when it finds the row `removed`, the session's end when it finds the
@@ -2932,9 +2945,11 @@ A saving end leaves nothing of a helper behind while it has tries left
   kinds of work were not kept, without file names: files the tree held
   uncommitted, and commits its branch did not hold. A later try that
   finds the helper gone writes the same note from the row. So does one
-  that parks again with the helper never thawed: until a thaw the guest
-  answers a park with what the earlier park of that quiesce answered,
-  whichever way either was asked. Every thaw an end makes that
+  that parks again with the helper never thawed. The guest reuses the
+  answer for that quiesce unless a park without `discard` follows one
+  with it. In that case the guest parks again and may move the checkout's
+  branch for the first time if the earlier park could not, leaving any
+  kept ref in place. Every thaw an end makes that
   succeeds, also the one after a quiesce that failed, clears
   `left_behind` on the row: the tree still holds those files, and the
   commit that follows takes them. Where that write of the row fails
@@ -3084,7 +3099,7 @@ the session's VM, where the helper's next sandbox, a VM of its own, never
 reads. For an agent that names a conversation's files
 (`harness.Profile.ConversationFiles`) the move's release therefore keeps
 them (`internal/scheduler/helper_conversation.go`). Of those agents only
-Claude Code runs beside a session today (`helperStateOf`):
+Claude Code runs beside a session today (`placeHelper`):
 
 - Before `RemoveHelper`, on every try, `ReadHelperConversation` streams
   the regular files of the quiesced helper's layer that match the agent's

@@ -13,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/signinfile"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func (s *Scheduler) SupportsCodexAPIKey() bool {
@@ -22,6 +23,10 @@ func (s *Scheduler) SupportsCodexAPIKey() bool {
 }
 
 func (s *Scheduler) StageCodexAPIKey(ctx context.Context, member domain.MemberID, key string) ([]byte, error) {
+	if s.cfg.ScopedSessions {
+		// The key would be staged in the terminal, which holds no login.
+		return nil, &loginError{store.ErrConflict, "this server runs scoped sessions, which save no OpenAI API key as the default Codex login: the key would pass through your terminal, which holds no agent login on this server. Sign Codex in with cloudfield agent login codex"}
+	}
 	lock := s.terminalLock(member)
 	lock.Lock()
 	defer lock.Unlock()

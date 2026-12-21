@@ -610,6 +610,41 @@ func (h *Host) RemoveSessionTranscript(ctx context.Context, key SessionKey) erro
 	return nil
 }
 
+// LeftSignInTranscripts lists the logins whose sign-in by member has a
+// transcript and no session: a server that stopped during the sign-in
+// left it.
+func (h *Host) LeftSignInTranscripts(member domain.MemberID) ([]domain.LoginID, error) {
+	entries, err := os.ReadDir(h.cfg.TranscriptDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("ptyhost: list transcripts: %w", err)
+	}
+	prefix := strings.ReplaceAll(string(LoginSignInSession(member, "")), ":", "-")
+	var left []domain.LoginID
+	for _, entry := range entries {
+		rest, ok := strings.CutPrefix(entry.Name(), prefix)
+		if !ok {
+			continue
+		}
+		// A login id holds one dash, so a member whose id only starts
+		// with this one's is not taken for it.
+		id, _, _ := strings.Cut(rest, ".")
+		if !strings.HasPrefix(id, "lgn-") || strings.Count(id, "-") != 1 {
+			continue
+		}
+		login := domain.LoginID(id)
+		h.mu.Lock()
+		_, running := h.sessions[LoginSignInSession(member, login)]
+		h.mu.Unlock()
+		if !running && !slices.Contains(left, login) {
+			left = append(left, login)
+		}
+	}
+	return left, nil
+}
+
 // forgetSignInTab removes everything recorded of a sign-in tab that ended.
 // It runs before the session's end or stop completes, so a new process
 // under the same key cannot start until it returns.

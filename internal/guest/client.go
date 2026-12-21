@@ -103,6 +103,8 @@ type Info struct {
 	// HelperKeepers reports a guest that gives a helper root directories
 	// and connects to a socket in one, so it can run an agent keeper.
 	HelperKeepers bool
+	// HelperShown reports a guest that reads HelperSpec.Shown.
+	HelperShown bool
 }
 
 // Size is a terminal's geometry.
@@ -330,6 +332,7 @@ func (c *Client) Ping(ctx context.Context) (Info, error) {
 		Helpers:   slices.Contains(reply.GetCapabilities(), HelpersCapability),
 	}
 	info.HelperKeepers = info.Helpers && slices.Contains(reply.GetCapabilities(), HelperKeepersCapability)
+	info.HelperShown = info.Helpers && slices.Contains(reply.GetCapabilities(), HelperShownCapability)
 	for _, lack := range reply.GetHelperLacks() {
 		info.HelperLacks = append(info.HelperLacks, truncate(lack))
 	}

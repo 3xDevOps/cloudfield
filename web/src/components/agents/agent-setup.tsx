@@ -6,7 +6,7 @@ import { codexCheckFailure, serverChanged, useCodexLogin, useNamedCodex } from '
 import type { CodexMethod } from '@/components/agents/codex-sign-in'
 import { DefaultSignIn } from '@/components/agents/sign-in-default'
 import { SignInSheet } from '@/components/agents/sign-in-dialog'
-import { LoginAlternative, type SignInKind, SignInKindChoice, signInCommand } from '@/components/agents/sign-in-parts'
+import { LoginAlternative, SignInElsewhere, type SignInKind, SignInKindChoice, signInCommand, signsInElsewhere } from '@/components/agents/sign-in-parts'
 import { ArrowDown, KeyRound, MonitorSmartphone } from '@/components/icons'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
@@ -70,6 +70,7 @@ function CodexSetup({ agent, client, check }: { agent: AgentInfo; client: Api; c
     setMethod(null)
     check()
   }
+  if (signsInElsewhere(agent)) return <SignInElsewhere agent={agent} />
   return (
     <div className="flex flex-col gap-2">
       <p className="text-ui-sm text-muted">
@@ -324,7 +325,7 @@ export function AgentSetup({
           </Collapsible>
         )}
         {codex && !installing && <CodexSetup key={identity} agent={agent} client={client} check={check} />}
-        {guided ? (
+        {showLogin && signsInElsewhere(agent) ? !codex && <SignInElsewhere agent={agent} /> : guided ? (
           <>
             <Button ref={signInButton} className="self-start" variant={(canInstall && needsInstall) || done ? 'secondary' : 'primary'} onClick={() => setSigningIn({ wasReady: runnable(agent) })}>Sign in to {name}</Button>
             <Collapsible>

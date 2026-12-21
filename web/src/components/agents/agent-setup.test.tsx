@@ -431,3 +431,38 @@ describe('copying setup commands', () => {
     await waitFor(() => expect(window.getSelection()?.toString()).toBe('opencode auth login'))
   })
 })
+
+describe('setup on a server that signs default logins in outside the dashboard', () => {
+  const sentence = (agent: string) => `Run this command in your terminal to sign in.cloudfield agent login ${agent}`
+
+  beforeEach(() => useStore.setState({ capabilities: { ...caps, ws: ['terminal'] }, info: serverInfo, hydrated: true }))
+
+  it('gives the CLI command for Claude Code in place of the dialog and the terminal steps', () => {
+    setUp({ ...claude, installed: true, login_found: false, login_command: 'claude auth login', console_login_command: 'claude auth login --console', sign_in_sandbox: true })
+    expect(screen.getByRole('region', { name: 'Install and log in' }).textContent).toContain(sentence('claude'))
+    for (const name of ['Sign in to Claude Code', 'Use the terminal instead', 'Copy login command']) {
+      expect(screen.queryByRole('button', { name })).toBeNull()
+    }
+    expect(screen.queryByRole('radio', { name: 'Anthropic Console' })).toBeNull()
+    expect(terminalDock).not.toHaveBeenCalled()
+  })
+
+  it('gives the CLI command for Codex in place of both sign-in methods', () => {
+    const { client } = setUp({ ...codex, login_command: 'codex login --device-auth', login_found: false, api_key_login: true, sign_in_sandbox: true })
+    const step = screen.getByRole('region', { name: 'Codex sign-in' })
+    expect(step.textContent).toContain(sentence('codex'))
+    expect(step.textContent).not.toContain('--with-api-key')
+    for (const name of ['ChatGPT device code', 'OpenAI API key']) {
+      expect(screen.queryByRole('button', { name })).toBeNull()
+    }
+    expect(client.terminalSocket).not.toHaveBeenCalled()
+    expect(client.agentLoginApiKey).not.toHaveBeenCalled()
+  })
+
+  it("shows the server's reason for an agent it signs in nowhere, and no command to paste", () => {
+    setUp(agentInfo({ name: 'opencode', display_name: 'OpenCode', login_found: false, login_command: 'opencode auth login', sign_in_refused: 'test: this server signs opencode in nowhere' }))
+    expect(screen.getByRole('alert').textContent).toContain('test: this server signs opencode in nowhere')
+    expect(screen.queryByRole('button', { name: 'Copy login command' })).toBeNull()
+    expect(terminalDock).not.toHaveBeenCalled()
+  })
+})

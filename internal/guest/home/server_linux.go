@@ -9,6 +9,8 @@ import (
 	"net"
 	"os"
 	"path"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -114,9 +116,37 @@ type server struct {
 // source that could not be opened fails every request for it with errno.
 type share struct {
 	Share
-	fd    int
-	errno syscall.Errno
-	index uint32
+	fd     int
+	errno  syscall.Errno
+	index  uint32
+	hidden []string
+}
+
+// hides reports whether rel, a clean path relative to the share's root,
+// names one of its hidden paths or a path beneath one.
+func (s *share) hides(rel string) bool {
+	if len(s.hidden) == 0 || rel == "" {
+		return false
+	}
+	full := path.Join(s.Subpath, rel)
+	for _, h := range s.hidden {
+		if full == h || strings.HasPrefix(full, h+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsHidden reports whether rel is a directory on the way to one of the
+// share's hidden paths.
+func (s *share) holdsHidden(rel string) bool {
+	full := path.Join(s.Subpath, rel)
+	for _, h := range s.hidden {
+		if strings.HasPrefix(h, full+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 func newServer(cfg Config, reserve Reserve) *server {
@@ -127,7 +157,18 @@ func newServer(cfg Config, reserve Reserve) *server {
 	}
 	for i, sh := range cfg.Shares {
 		fd, err := unix.Open(sh.Source, unix.O_PATH|unix.O_CLOEXEC, 0)
-		s.shares = append(s.shares, share{Share: sh, fd: fd, errno: errnoOf(err), index: uint32(i)})
+		opened := share{Share: sh, fd: fd, errno: errnoOf(err), index: uint32(i)}
+		if sh.Hidden != "" {
+			opened.hidden = strings.Split(sh.Hidden, "\n")
+		}
+		// A list the service cannot hide by serves nothing of the share.
+		if opened.errno == 0 && slices.ContainsFunc(opened.hidden, func(h string) bool {
+			return h == "." || !filepath.IsLocal(h) || path.Clean(h) != h
+		}) {
+			_ = unix.Close(fd)
+			opened.errno = unix.EINVAL
+		}
+		s.shares = append(s.shares, opened)
 	}
 	return s
 }
@@ -190,6 +231,9 @@ func (s *server) resolve(p string) (*entry, syscall.Errno) {
 	sh := &s.shares[i]
 	if sh.errno != 0 {
 		return nil, sh.errno
+	}
+	if sh.hides(rel) {
+		return nil, unix.ENOENT
 	}
 	e := &entry{share: sh, root: sh.fd, dir: -1}
 	if sh.Subpath != "" {
@@ -496,6 +540,7 @@ func (s *server) Readdir(_ context.Context, req *guestpb.HomeNodeRequest) (*gues
 		return &guestpb.HomeReaddirReply{Errno: int32(errno)}, nil
 	}
 	defer func() { _ = dir.Close() }()
+	_, dirRel, _ := split(req.GetPath(), len(s.shares))
 	reply := &guestpb.HomeReaddirReply{}
 	size := 0
 	for {
@@ -508,6 +553,9 @@ func (s *server) Readdir(_ context.Context, req *guestpb.HomeNodeRequest) (*gues
 		}
 		errno = withFD(dir, func(fd int) syscall.Errno {
 			for _, name := range names {
+				if e.share.hides(path.Join(dirRel, name)) {
+					continue
+				}
 				var st unix.Statx_t
 				if err := unix.Statx(fd, name, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_TYPE|unix.STATX_INO|unix.STATX_BTIME, &st); err != nil {
 					continue
@@ -584,6 +632,22 @@ func (s *server) mutable(p string) (*entry, syscall.Errno) {
 	return e, 0
 }
 
+// renamable is mutable for a request that renames, removes or links a
+// path, which a directory on the way to a hidden path never is: under
+// another name, or with a symlink in its place, what it holds would no
+// longer be hidden.
+func (s *server) renamable(p string) (*entry, syscall.Errno) {
+	e, errno := s.mutable(p)
+	if errno != 0 {
+		return nil, errno
+	}
+	if _, rel, _ := split(p, len(s.shares)); e.share.holdsHidden(rel) {
+		e.close()
+		return nil, unix.EBUSY
+	}
+	return e, 0
+}
+
 func (s *server) Mknod(_ context.Context, req *guestpb.HomeMknodRequest) (*guestpb.HomeEntryReply, error) {
 	e, errno := s.mutable(req.GetPath())
 	if errno != 0 {
@@ -607,7 +671,7 @@ func (s *server) Mknod(_ context.Context, req *guestpb.HomeMknodRequest) (*guest
 }
 
 func (s *server) Symlink(_ context.Context, req *guestpb.HomeSymlinkRequest) (*guestpb.HomeEntryReply, error) {
-	e, errno := s.mutable(req.GetPath())
+	e, errno := s.renamable(req.GetPath())
 	if errno != 0 {
 		return &guestpb.HomeEntryReply{Errno: int32(errno)}, nil
 	}
@@ -629,11 +693,11 @@ func (s *server) pair(from, to string) (*entry, *entry, syscall.Errno) {
 	if okFrom && okTo && i != j {
 		return nil, nil, unix.EXDEV
 	}
-	a, errno := s.mutable(from)
+	a, errno := s.renamable(from)
 	if errno != 0 {
 		return nil, nil, errno
 	}
-	b, errno := s.mutable(to)
+	b, errno := s.renamable(to)
 	if errno != 0 {
 		a.close()
 		return nil, nil, errno
@@ -655,7 +719,7 @@ func (s *server) Link(_ context.Context, req *guestpb.HomeLinkRequest) (*guestpb
 }
 
 func (s *server) Remove(_ context.Context, req *guestpb.HomeRemoveRequest) (*guestpb.HomeErrnoReply, error) {
-	e, errno := s.mutable(req.GetPath())
+	e, errno := s.renamable(req.GetPath())
 	if errno != 0 {
 		return &guestpb.HomeErrnoReply{Errno: int32(errno)}, nil
 	}
