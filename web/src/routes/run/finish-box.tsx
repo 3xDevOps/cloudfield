@@ -303,7 +303,7 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
             </Button>
             {canResume && <ResumeButton run={run} disabled={busy} />}
             {notYet && <Button size="sm" variant="secondary" hint="Keep working and return to Chat" fold="@max-[22rem]/finish:sr-only" disabled={busy || notYet.disabled} onClick={() => void perform(notYet)}><Undo2 aria-hidden />Not yet</Button>}
-            {(later || run.review === 'later') && <Button size="sm" variant="ghost" hint="Keep the result for review without asking the agent to continue" fold="@max-[38rem]/finish:sr-only" disabled={busy || later?.disabled} onClick={() => (later ? void perform(later) : setReviewing(false))}><Clock aria-hidden />Review later</Button>}
+            {(later || run.review === 'later') && <Button size="sm" variant="ghost" hint="Keep the result for review without asking the agent to continue" fold="@min-[34rem]/finish:@max-[38rem]/finish:sr-only @max-[27rem]/finish:sr-only" disabled={busy || later?.disabled} onClick={() => (later ? void perform(later) : setReviewing(false))}><Clock aria-hidden />Review later</Button>}
             {actions}
           </div>
         </div>
@@ -320,7 +320,11 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
 
 const panelLines = 'flex max-h-[min(40dvh,20rem)] flex-col gap-1.5 overflow-y-auto pt-1 pl-5.5 text-ui-sm text-muted'
 
-/** The bar is a container: under 34rem its line and its actions stack, every bar alike, rather than wrap by length. */
+/**
+ * The bar is a container: under 34rem its line and its actions stack, every bar alike, rather than wrap by length.
+ * Beside the line, Open pull request and Review later drop their words first; stacked, the actions have the bar's
+ * width and drop them again only when it is narrower still.
+ */
 const finishBar = '@container/finish flex min-w-0 flex-col gap-1 rounded-control border border-seam bg-chrome px-2 py-1'
 const finishRow = 'flex min-w-0 items-center gap-x-3 gap-y-1 @max-[34rem]/finish:flex-col @max-[34rem]/finish:items-stretch'
 /** Under the line they sit past its 22px chevron; beside it they need no inset. */

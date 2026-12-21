@@ -298,9 +298,9 @@ Where a finished session gets its decision.
   **Mark complete** (Close as merged when the work is merged), Open pull request (or Merge), **Not yet**, which answers
   the agent that the work is not done, then Close… and Later as ghost buttons. A rule picks the filled action, never
   Merge while checks run. The bar is a container and keeps its line and actions on one line: as it narrows, Open pull
-  request (under 44rem), Review later (under 38rem) and Not yet (under 22rem) keep their icon and drop their words,
-  their name and tooltip staying; under 34rem the line and the actions stack, every bar alike. Mark complete keeps
-  its words.
+  request (under 44rem) and Review later (under 38rem) keep their icon and drop their words, their name and tooltip
+  staying; under 34rem the line and the actions stack, every bar alike, and the actions take their words back until
+  the bar is narrower still (31rem, 27rem, and 22rem for Not yet). Mark complete keeps its words.
 - Closing removes the sandbox, so the check of what closing affects runs again before every close.
 
 ### Trace
