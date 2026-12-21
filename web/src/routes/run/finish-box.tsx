@@ -331,7 +331,7 @@ const panelLines = 'flex max-h-[min(40dvh,20rem)] flex-col gap-1.5 overflow-y-au
 const finishBar = '@container/finish flex min-w-0 flex-col gap-1 rounded-control border border-seam bg-chrome px-2 py-1'
 const finishRow = 'flex min-w-0 items-center gap-x-3 gap-y-1 '
 /** Under the line they sit past its 22px chevron; beside it, or on a phone that needs the room, they take no inset. */
-const finishActions = 'flex max-w-2/3 items-center gap-2 overflow-x-auto py-1'
+const finishActions = 'flex max-w-2/3 items-center gap-2 overflow-x-auto'
 
 /** What the check says of the session's own work, as the row states it. */
 function fact(check: RunCloseCheck | undefined, settled: boolean, run: RunRecord, into: string | undefined, pr?: { number: number; text: string }) {

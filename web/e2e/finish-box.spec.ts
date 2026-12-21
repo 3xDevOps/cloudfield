@@ -149,7 +149,6 @@ test('a session can finish successfully without merging its commits', async ({ p
 test('a sleeping session says the close starts its sandbox without the agent, under its Asleep row', async ({ page, aether }) => {
   const planted = await open(page, aether, { run: { asleep_since: iso(25), asleep_saved: true } })
   await expect(page.getByText(/^Asleep since /)).toBeVisible()
-  await page.getByRole('button', { name: 'Show other notices' }).click()
   await expect(box(page).getByRole('button', { name: 'Mark complete' })).toHaveAccessibleDescription(/Asleep: closing starts its sandbox again, without the agent, to commit its files\./)
   await box(page).getByRole('button', { name: 'Mark complete' }).click()
   await ends(page, planted, 'Marked complete')
