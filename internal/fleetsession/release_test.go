@@ -623,6 +623,36 @@ func TestARemovalTheMachineCarriedOutIsKeptAfterAStop(t *testing.T) {
 	}
 }
 
+func TestRemainsAreLeftOnceTheirDecisionIsLost(t *testing.T) {
+	r := newReleasing(t)
+	r.machine.cut, r.machine.finishErr = errors.New("the machine stopped"), errors.New("the machine is stopped")
+	if got, err := r.service.Release(r.ctx, r.op); err == nil {
+		t.Fatalf("a release cut short answered %+v", got)
+	}
+	r.machine.cut, r.machine.finishErr = nil, nil
+	// The machine still holds its own record of the removal. This
+	// operation's decision is gone from the release records.
+	releases := filepath.Join(r.dir, "releases")
+	if err := os.RemoveAll(releases); err != nil {
+		t.Fatal(err)
+	}
+	r.restart(func(*workercheck.VMRecord) {})
+	r.bind()
+	r.ctx, r.link = r.on(teamA, firstOfA)
+	asked := len(r.machine.called())
+	if got, err := r.service.Release(r.ctx, r.op); err == nil {
+		t.Fatalf("Release: %+v", got)
+	}
+	if !r.holds(teamA) || !r.records(teamA, 2) {
+		t.Error("the VM's remains or its record went with no decision kept")
+	}
+	for _, call := range r.machine.called()[asked:] {
+		if strings.HasPrefix(call, "finish ") {
+			t.Errorf("the machine was asked to %s", call)
+		}
+	}
+}
+
 func TestRemainsUnderNoDecisionAreLeft(t *testing.T) {
 	r := newReleasing(t)
 	r.machine.remains[teamA+"-"+releaseRun] = "another removal's mark"
