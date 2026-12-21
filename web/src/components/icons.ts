@@ -126,6 +126,7 @@ import {
   WifiOff as LucideWifiOff,
   Columns2 as LucideColumns2,
   Rows2 as LucideRows2,
+  Group as LucideGroup,
   Maximize2 as LucideMaximize2,
   Minimize2 as LucideMinimize2,
   ArrowUpRight as LucideArrowUpRight,
@@ -361,6 +362,7 @@ export const UserPlus = icon(LucideUserPlus)
 export const WifiOff = icon(LucideWifiOff)
 export const Columns2 = icon(LucideColumns2)
 export const Rows2 = icon(LucideRows2)
+export const Group = icon(LucideGroup)
 export const Maximize2 = icon(LucideMaximize2)
 export const GripVertical = icon(LucideGripVertical)
 export const Move = icon(LucideMove)
