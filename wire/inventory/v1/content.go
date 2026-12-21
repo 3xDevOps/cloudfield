@@ -227,13 +227,20 @@ func (s Snapshot) validate(h Header) error {
 	if err := checkEvents(s.Events, h.after(), h.Cursor, h.CapturedAt); err != nil {
 		return err
 	}
-	for _, e := range s.Events {
+	// Last to first, so that only an end after a create answers for it.
+	ended := map[Identity]bool{}
+	for i := len(s.Events) - 1; i >= 0; i-- {
+		e := s.Events[i]
 		hold, ok := held[key{e.Team, e.Session, e.Generation}]
 		switch {
-		case !ok || e.Type == EventRefuse:
-		case e.Type == EventEnd:
+		case e.Type == EventRefuse:
+		case e.Type == EventEnd && ok:
 			return fmt.Errorf("inventory: event %d ends a generation the snapshot still holds", e.N)
-		case e.Identity != hold.Identity || !e.At.Equal(hold.CreatedAt.Time):
+		case e.Type == EventEnd:
+			ended[e.Identity] = true
+		case !ok && !ended[e.Identity]:
+			return fmt.Errorf("inventory: event %d creates a generation the snapshot neither holds nor ends after it", e.N)
+		case ok && (e.Identity != hold.Identity || !e.At.Equal(hold.CreatedAt.Time)):
 			return fmt.Errorf("inventory: event %d and the holding it created disagree", e.N)
 		}
 	}

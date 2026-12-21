@@ -24,7 +24,7 @@ func stageHeader(e Enrolment, applied Applied, chain Staged, through uint64) Hea
 // each.
 const (
 	firstBatchDigest  = "d47c77734401daebe28524781a9834c41f59de8159b3d330908101cf1c850055"
-	secondBatchDigest = "12c7cdc34fb782b645403ba0ee30e8a63d9da122792e21347266f4846fc9f735"
+	secondBatchDigest = "0161b573b91818c3dd62a9cdd2d3868c099a78653da57b26ac36b917c4c30b58"
 )
 
 func TestBatchVectors(t *testing.T) {
@@ -50,15 +50,15 @@ func TestBatchVectors(t *testing.T) {
 	if first.Chained() != (Staged{Through: 92, Digest: firstBatchDigest}) {
 		t.Fatalf("the chain after the first batch is %+v", first.Chained())
 	}
-	second, _, err := SignBatch(workerKey, stageHeader(testEnrolment(), applied, first.Chained(), 94), Batch{Version, events[2:]})
+	second, _, err := SignBatch(workerKey, stageHeader(testEnrolment(), applied, first.Chained(), 95), Batch{Version, events[2:]})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.Chained() != (Staged{Through: 94, Digest: secondBatchDigest}) {
+	if second.Chained() != (Staged{Through: 95, Digest: secondBatchDigest}) {
 		t.Fatalf("the chain after the second batch is %+v", second.Chained())
 	}
 	// The same second batch over another first one is another chain.
-	fork := stageHeader(testEnrolment(), applied, Staged{Through: 92, Digest: digest(0xe9)}, 94)
+	fork := stageHeader(testEnrolment(), applied, Staged{Through: 92, Digest: digest(0xe9)}, 95)
 	fork, _, err = SignBatch(workerKey, fork, Batch{Version, events[2:]})
 	if err != nil || fork.SHA256 != second.SHA256 || fork.Chained() == second.Chained() {
 		t.Errorf("a batch over another chain: %+v, %v", fork.Chained(), err)
@@ -75,7 +75,7 @@ func TestBatchVectors(t *testing.T) {
 	if replay, err := final.Against(testEnrolment(), final.Challenge, applied, second.Chained()); err != nil || replay {
 		t.Errorf("the snapshot over the chain: replay %v, %v", replay, err)
 	}
-	if final.Settled().Cursor != 94 {
+	if final.Settled().Cursor != 95 {
 		t.Errorf("the snapshot settles through %d", final.Settled().Cursor)
 	}
 }
@@ -160,11 +160,11 @@ func TestAgainstChainAndStageOutcome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, _, err := SignBatch(workerKey, stageHeader(want, applied, first.Chained(), 94), Batch{Version, events[2:]})
+	second, _, err := SignBatch(workerKey, stageHeader(want, applied, first.Chained(), 95), Batch{Version, events[2:]})
 	if err != nil {
 		t.Fatal(err)
 	}
-	later := Applied{Seq: 5, Digest: digest(0xd5), Cursor: 94}
+	later := Applied{Seq: 5, Digest: digest(0xd5), Cursor: 95}
 	other := Staged{Through: 92, Digest: digest(0xe9)}
 
 	for name, tc := range map[string]struct {
@@ -228,15 +228,17 @@ func TestAgainstChainAndStageOutcome(t *testing.T) {
 }
 
 // tail is n events after the one numbered after, each as large as its
-// ids allow.
+// ids allow: a create, the end of what it created, and so on. An odd n
+// leaves the last create held.
 func tail(after uint64, n int) []Event {
 	long := strings.Repeat("s", 60)
 	events := make([]Event, n)
 	for i := range events {
 		number := after + uint64(i) + 1
-		events[i] = Event{number, EventCreate, Identity{
-			Team: teamA, Session: fmt.Sprintf("%s%04d", long, number%10000), Generation: 1, Kind: "session", Class: "standard", Epoch: 7,
-			Source: Source{Under: UnderLease, Seq: 12, CreateID: fmt.Sprintf("%s%04d", long, number%10000)},
+		created := number - uint64(i%2)
+		events[i] = Event{number, []string{EventCreate, EventEnd}[i%2], Identity{
+			Team: teamA, Session: fmt.Sprintf("%s%04d", long, created%10000), Generation: 1, Kind: "session", Class: "standard", Epoch: 7,
+			Source: Source{Under: UnderLease, Seq: 12, CreateID: fmt.Sprintf("%s%04d", long, created%10000)},
 		}, at(-time.Hour)}
 	}
 	return events
@@ -348,7 +350,27 @@ func TestCatchUpOverOneUpload(t *testing.T) {
 		Version: Version, Op: OpSnapshot, Enrolment: renewed, Challenge: nonce(0xb5),
 		Applied: applied, Staged: chain, Seq: applied.Seq + 1, Cursor: journal[len(journal)-1].N, CapturedAt: at(0),
 	}
-	final, bodies, err := SignSnapshot(workerKey, final, Snapshot{Version, []Link{}, []Holding{}, []LeaseSeen{}, journal[sent:]})
+	held := journal[len(journal)-1]
+	cut := Snapshot{Version, []Link{}, []Holding{{held.Identity, held.At}}, []LeaseSeen{}, journal[sent:]}
+	// The last of them is a create that nothing ended. A cut without its
+	// holding contradicts itself, and neither side takes it.
+	bare := cut
+	bare.Holdings = []Holding{}
+	if _, _, signErr := SignSnapshot(workerKey, final, bare); signErr == nil || !strings.Contains(signErr.Error(), "neither holds nor ends") {
+		t.Fatalf("a snapshot without the holding its last event created: SignSnapshot = %v", signErr)
+	}
+	content, err := json.Marshal(bare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unheld, _, err := seal(workerKey, final, content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = DecodeSnapshot(unheld, content); err == nil || !strings.Contains(err.Error(), "neither holds nor ends") {
+		t.Fatalf("a snapshot without the holding its last event created: DecodeSnapshot = %v", err)
+	}
+	final, bodies, err := SignSnapshot(workerKey, final, cut)
 	if err != nil {
 		t.Fatal(err)
 	}

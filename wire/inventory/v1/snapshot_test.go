@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +32,7 @@ func underLease(id string) Source {
 func testHeader() Header {
 	return Header{
 		Version: Version, Op: OpSnapshot, Enrolment: testEnrolment(), Challenge: nonce(0xb1),
-		Applied: Applied{Seq: 4, Digest: digest(0xd4), Cursor: 90}, Seq: 5, Cursor: 94, CapturedAt: at(0),
+		Applied: Applied{Seq: 4, Digest: digest(0xd4), Cursor: 90}, Seq: 5, Cursor: 95, CapturedAt: at(0),
 	}
 }
 
@@ -39,9 +40,10 @@ func testHeader() Header {
 // create, one created under a lease a minute ago, and another team's
 // session of the same id, created under its serve order in the very
 // second of the capture. Its events carry a lease create that ended
-// before any snapshot saw it, and a refusal of a generation older than
-// the one held.
+// before any snapshot saw it, a refusal of a generation older than the
+// one held, and after it the create of the one held.
 func testSnapshot() Snapshot {
+	ordered := Identity{Team: teamB, Session: "s1", Generation: 3, Kind: "session", Class: "large", Epoch: 2, Source: Source{Under: UnderOrder, Seq: 4, CreateID: "bbbbbbbbbbbbbbb1"}}
 	ended := Identity{Team: teamA, Session: "s9", Generation: 1, Kind: "session", Class: "standard", Epoch: 7, Source: underLease("aaaaaaaaaaaaaaa9")}
 	leased := Identity{Team: teamA, Session: "s2", Generation: 1, Kind: "session", Class: "standard", Epoch: 7, Source: underLease("aaaaaaaaaaaaaaa2")}
 	return Snapshot{
@@ -53,7 +55,7 @@ func testSnapshot() Snapshot {
 		Holdings: []Holding{
 			{Identity{Team: teamA, Session: "s1", Generation: 3, Kind: "session", Class: "standard", Epoch: 7, Source: Source{GrantID: "0123456789abcdef"}}, at(-10 * time.Hour)},
 			{leased, at(-time.Minute)},
-			{Identity{Team: teamB, Session: "s1", Generation: 3, Kind: "session", Class: "large", Epoch: 2, Source: Source{Under: UnderOrder, Seq: 4, CreateID: "bbbbbbbbbbbbbbb1"}}, at(0)},
+			{ordered, at(0)},
 		},
 		Leases: []LeaseSeen{{Team: teamA, Epoch: 7, Class: "standard", Seq: 12}},
 		Events: []Event{
@@ -61,12 +63,13 @@ func testSnapshot() Snapshot {
 			{92, EventEnd, ended, at(-3 * time.Minute)},
 			{93, EventCreate, leased, at(-time.Minute)},
 			{94, EventRefuse, Identity{Team: teamB, Session: "s1", Generation: 2, Kind: "session", Class: "large", Epoch: 2, Source: Source{GrantID: "fedcba9876543210"}}, at(-30 * time.Second)},
+			{95, EventCreate, ordered, at(0)},
 		},
 	}
 }
 
 // The digest of testHeader once SignSnapshot has filled it in.
-const snapshotDigest = "e6fb21faed2747f6b7f3f30dc7e7dfd2d9d28ce96ed9e9389e532c72ca1d3492"
+const snapshotDigest = "af49b180db9d36347b0aaa9ec69f578b7b7593fd369d290da5d133300a7d3fe7"
 
 func openAll(t *testing.T, bodies []PartBody) []Part {
 	t.Helper()
@@ -113,6 +116,18 @@ func TestSnapshotVector(t *testing.T) {
 	if s.Holdings[0].Session != s.Holdings[2].Session || s.Holdings[0].Identity == s.Holdings[2].Identity {
 		t.Error("two teams' sessions of one id were not kept apart")
 	}
+	// A reader that replays the example from its predecessor finds the
+	// create of every holding made since the first event it carries.
+	for _, hold := range s.Holdings {
+		if hold.CreatedAt.Before(s.Events[0].At.Time) {
+			continue
+		}
+		if !slices.ContainsFunc(s.Events, func(e Event) bool {
+			return e.Type == EventCreate && e.Identity == hold.Identity && e.At.Equal(hold.CreatedAt.Time)
+		}) {
+			t.Errorf("no event creates the holding of %s for %s", hold.Session, hold.Team)
+		}
+	}
 }
 
 // pattern is n bytes no part of which repeats at a part's boundary.
@@ -127,8 +142,8 @@ func pattern(n int) []byte {
 // The digests of an upload of pattern(MaxBytes) under testHeader: its
 // header's, and the SHA-256 of the envelope of its last proof.
 const (
-	fullDigest    = "7671ffb149e6d9b3411f5fe52a0d6235d74949872d23ac0059d7bd11238bf2cf"
-	fullLastProof = "d6eb33b92021e104189866a608e0b81bfb752ad6e9df6f5d5f6369f55d7651e9"
+	fullDigest    = "eb51fb43e6475d28d391c48a020586f77992687e7a719ec70d287bfa901677d1"
+	fullLastProof = "79e896c98d15ce71a8e61462ab1160b0018740365973e05baa0b93e648925af6"
 )
 
 func TestParts(t *testing.T) {
@@ -398,7 +413,7 @@ func TestDecodeSnapshotRefuses(t *testing.T) {
 		"a lease seen with no class": {edit(func(s *Snapshot) { s.Leases[0].Class = "" }), "a lease seen has"},
 		"a lease seen at seq 0":      {edit(func(s *Snapshot) { s.Leases[0].Seq = 0 }), "a lease seen has"},
 		"an event missing":           {edit(func(s *Snapshot) { s.Events = append(s.Events[:1], s.Events[2:]...) }), "not every one"},
-		"the last event missing":     {edit(func(s *Snapshot) { s.Events = s.Events[:3] }), "not every one"},
+		"the last event missing":     {edit(func(s *Snapshot) { s.Events = s.Events[:4] }), "not every one"},
 		"an event the service has": {edit(func(s *Snapshot) {
 			s.Events = append([]Event{{90, EventEnd, s.Events[0].Identity, at(-time.Hour)}}, s.Events...)
 		}), "not every one"},
@@ -413,6 +428,20 @@ func TestDecodeSnapshotRefuses(t *testing.T) {
 		"an end of a generation still held": {edit(func(s *Snapshot) {
 			s.Events[3] = Event{94, EventEnd, s.Holdings[0].Identity, at(0)}
 		}), "still holds"},
+		// A create the snapshot carries and does not hold is answered only
+		// by the end of that very identity, after it.
+		"a create neither held nor ended": {edit(func(s *Snapshot) {
+			s.Holdings = append(s.Holdings[:1], s.Holdings[2:]...)
+		}), "neither holds nor ends"},
+		"a create whose end came before it": {edit(func(s *Snapshot) {
+			s.Events[0].Type, s.Events[1].Type = EventEnd, EventCreate
+		}), "neither holds nor ends"},
+		"a create refused after it, not ended":       {edit(func(s *Snapshot) { s.Events[1].Type = EventRefuse }), "neither holds nor ends"},
+		"a create ended under another create id":     {edit(func(s *Snapshot) { s.Events[1].CreateID = "aaaaaaaaaaaaaaa8" }), "neither holds nor ends"},
+		"a create ended under a grant":               {edit(func(s *Snapshot) { s.Events[1].Source = Source{GrantID: "0123456789abcdef"} }), "neither holds nor ends"},
+		"a create ended for another team":            {edit(func(s *Snapshot) { s.Events[1].Team = teamB }), "neither holds nor ends"},
+		"a create ended at another generation":       {edit(func(s *Snapshot) { s.Events[1].Generation = 2 }), "neither holds nor ends"},
+		"a create ended at another controller epoch": {edit(func(s *Snapshot) { s.Events[1].Epoch = 6 }), "neither holds nor ends"},
 	} {
 		if _, err := DecodeSnapshot(h, tc.content); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: DecodeSnapshot = %v, want an error with %q", name, err, tc.want)

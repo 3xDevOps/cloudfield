@@ -21,7 +21,7 @@ func TestAgainst(t *testing.T) {
 	h, before, after := sealed(t)
 	chain := Staged{Through: 92, Digest: digest(0xe1)}
 	want := testEnrolment()
-	if after != (Applied{Seq: 5, Digest: snapshotDigest, Cursor: 94}) {
+	if after != (Applied{Seq: 5, Digest: snapshotDigest, Cursor: 95}) {
 		t.Fatalf("Settled = %+v", after)
 	}
 	if replay, err := h.Against(want, h.Challenge, before, Staged{}); err != nil || replay {
@@ -41,7 +41,7 @@ func TestAgainst(t *testing.T) {
 		}
 	}
 	next := h
-	next.Applied, next.Seq, next.Cursor = after, 6, 94
+	next.Applied, next.Seq, next.Cursor = after, 6, 95
 	for name, tc := range map[string]struct {
 		h         Header
 		enrolment func(*Enrolment)
@@ -54,8 +54,8 @@ func TestAgainst(t *testing.T) {
 		"the applied snapshot, then a renewal":  {h, func(e *Enrolment) { e.Certificate = digest(0xc2) }, h.Challenge, after, Staged{}, ErrEnrolment},
 		"the same worker id in another cell":    {h, func(e *Enrolment) { e.Cell = "c2" }, h.Challenge, before, Staged{}, ErrEnrolment},
 		"a snapshot below the one applied":      {h, nil, h.Challenge, Applied{Seq: 6, Digest: digest(0xd6), Cursor: 99}, Staged{}, ErrStale},
-		"another snapshot under the number":     {h, nil, h.Challenge, Applied{Seq: 5, Digest: digest(0xd5), Cursor: 94}, Staged{}, ErrConflict},
-		"the same digest at another cursor":     {h, nil, h.Challenge, Applied{Seq: 5, Digest: snapshotDigest, Cursor: 93}, Staged{}, ErrConflict},
+		"another snapshot under the number":     {h, nil, h.Challenge, Applied{Seq: 5, Digest: digest(0xd5), Cursor: 95}, Staged{}, ErrConflict},
+		"the same digest at another cursor":     {h, nil, h.Challenge, Applied{Seq: 5, Digest: snapshotDigest, Cursor: 94}, Staged{}, ErrConflict},
 		"a gap: the service is one behind":      {next, nil, h.Challenge, before, Staged{}, ErrPredecessor},
 		"a fork: another digest at the number":  {h, nil, h.Challenge, Applied{Seq: 4, Digest: digest(0xd9), Cursor: 90}, Staged{}, ErrPredecessor},
 		"a fork: another cursor at the number":  {h, nil, h.Challenge, Applied{Seq: 4, Digest: digest(0xd4), Cursor: 89}, Staged{}, ErrPredecessor},
@@ -99,9 +99,9 @@ func TestOutcome(t *testing.T) {
 		t.Errorf("the tuple the snapshot followed: settled %v, %v", settled, err)
 	}
 	for name, applied := range map[string]Applied{
-		"the same number, another digest": {Seq: 5, Digest: digest(0xd5), Cursor: 94},
-		"the same digest, a cursor short": {Seq: 5, Digest: snapshotDigest, Cursor: 93},
-		"the same digest, a cursor past":  {Seq: 5, Digest: snapshotDigest, Cursor: 95},
+		"the same number, another digest": {Seq: 5, Digest: digest(0xd5), Cursor: 95},
+		"the same digest, a cursor short": {Seq: 5, Digest: snapshotDigest, Cursor: 94},
+		"the same digest, a cursor past":  {Seq: 5, Digest: snapshotDigest, Cursor: 96},
 		"a later snapshot":                {Seq: 6, Digest: digest(0xd6), Cursor: 120},
 		"an earlier one":                  {Seq: 3, Digest: digest(0xd3), Cursor: 70},
 		"nothing at all":                  {},
@@ -110,7 +110,7 @@ func TestOutcome(t *testing.T) {
 			t.Errorf("%s: Outcome = settled %v, %v", name, settled, err)
 		}
 	}
-	if settled, err := h.Outcome(Applied{Seq: 5, Digest: "", Cursor: 94}); settled || err == nil {
+	if settled, err := h.Outcome(Applied{Seq: 5, Digest: "", Cursor: 95}); settled || err == nil {
 		t.Errorf("a tuple with no digest: settled %v, %v", settled, err)
 	}
 
@@ -120,7 +120,7 @@ func TestOutcome(t *testing.T) {
 	}
 	for name, s := range map[string]Settlement{
 		"another worker":              {Worker: "w2", Applied: after},
-		"a chain behind what it says": {Worker: "w1", Applied: after, Staged: Staged{Through: 94, Digest: digest(0xe1)}},
+		"a chain behind what it says": {Worker: "w1", Applied: after, Staged: Staged{Through: 95, Digest: digest(0xe1)}},
 	} {
 		if settled, err := s.Check(h); settled || err == nil {
 			t.Errorf("%s: Check = settled %v, %v", name, settled, err)
@@ -129,7 +129,7 @@ func TestOutcome(t *testing.T) {
 	// A staged chain is never a settlement: the answer to a snapshot the
 	// service only staged batches for still names what the snapshot
 	// followed.
-	staged := Settlement{Worker: "w1", Applied: before, Staged: Staged{Through: 94, Digest: digest(0xe1)}}
+	staged := Settlement{Worker: "w1", Applied: before, Staged: Staged{Through: 95, Digest: digest(0xe1)}}
 	if settled, err := staged.Check(h); err != nil || settled {
 		t.Errorf("a staged chain through the snapshot's cursor: settled %v, %v", settled, err)
 	}
@@ -152,7 +152,7 @@ func TestLostAnswerRestartAndRenewal(t *testing.T) {
 	}
 	next := Header{
 		Version: Version, Op: OpSnapshot, Enrolment: renewed, Challenge: nonce(0xb3),
-		Applied: after, Seq: 6, Cursor: 94, CapturedAt: at(time.Minute),
+		Applied: after, Seq: 6, Cursor: 95, CapturedAt: at(time.Minute),
 	}
 	s := testSnapshot()
 	s.Events = []Event{}

@@ -136,10 +136,18 @@ later one, nor of another team's session of the same id.
 A reader refuses a snapshot whole when it is not in this encoding, when
 its events are not exactly those after what the service holds through the
 header's `cursor`, when a time is after the capture, when a `create` and
-the holding it made disagree in any field or in their time, or when an
-`end` names a generation the snapshot still holds. A snapshot that is
-refused, incomplete or late proves nothing: it frees no place and clears
-no earlier holding.
+the holding it made disagree in any field or in their time, when an
+`end` names a generation the snapshot still holds, or when it carries a
+`create` of a generation it does not hold with no `end` of that exact
+identity after it. A refusal, an earlier `end`, and an `end` that differs
+in team, generation or source do not answer for the create. A snapshot
+that is refused, incomplete or late proves nothing: it frees no place and
+clears no earlier holding.
+
+`DecodeSnapshot` sees only the events the snapshot carries. A `create`
+in the staged chain the snapshot follows is the service's to match in
+the same way, against the snapshot's holdings and the `end`s of the chain
+and of the snapshot together.
 
 ## Parts and proofs
 
@@ -197,7 +205,7 @@ it changes: the holdings, the events, the leases seen, and the new
 Only then does the service answer the last part:
 
 ```json
-{"worker":"<id>","applied":{"seq":5,"digest":"<hex>","cursor":94},"staged":{"through":0,"digest":""}}
+{"worker":"<id>","applied":{"seq":5,"digest":"<hex>","cursor":95},"staged":{"through":0,"digest":""}}
 ```
 
 Storing a part, staging a batch or answering a readiness report settles

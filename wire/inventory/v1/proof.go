@@ -269,7 +269,10 @@ func Assemble(parts []Part) (Header, []byte, error) {
 // DecodeSnapshot reads the content Assemble returned with h. It refuses
 // a snapshot that is not in its signer's encoding, that does not carry
 // exactly the events h names, or whose times and entries contradict each
-// other. A snapshot refused here settles nothing: no part of it is used.
+// other, as a create it carries of a generation it neither holds nor
+// ends. A snapshot refused here settles nothing: no part of it is used.
+// The creates of a staged chain are not in content: the service, which
+// holds the chain, checks those.
 func DecodeSnapshot(h Header, content []byte) (Snapshot, error) {
 	var s Snapshot
 	if h.Op != OpSnapshot {
