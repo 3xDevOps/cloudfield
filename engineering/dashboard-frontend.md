@@ -3517,17 +3517,17 @@ dialog do the same. All three call `noteTextOnlyPaste` (`lib/clipboard.ts`),
 which stays quiet when the paste also carries text, since Office apps add a
 picture of copied text.
 
-On desktop, clicking outside the form with a blank or whitespace-only **Task**
-saves the agent, mode and model from an edited or recovered form as launch
-defaults and discards the draft. With task text, attached images, active
-dictation or a launch in progress, the outside click slides the form away and
-leaves a resume arrow.
-The outside click still reaches the view behind the form. **Escape**
-also leaves the arrow, unless a picker handles Escape first. The arrow sits
-at the sidebar edge or, when the sidebar is hidden, the window edge. The arrow
-and **New session** restore the draft.
+Leaving the page by a link, a tab, the sidebar or Back with a blank or
+whitespace-only **Task** saves the agent, mode and model from an edited or
+recovered form as launch defaults and discards the draft. With task text,
+attached images, active dictation or a launch in progress, the form stays the
+draft: `LaunchHost` keeps it mounted, and **Resume new session draft** (a row
+under **New session** in the sidebar, an icon beside it in the compact top
+bar) and **New session** open it again. **Escape** keeps the draft too,
+unless a picker handles Escape first, and goes back to the page New session
+was opened from (Home when there is none).
 
-**X**, and closing the phone sheet, never delete a draft: a form with task
+**X** never deletes a draft: a form with task
 text joins the closed drafts. **New session** then opens a fresh form with
 the newest closed draft at its top: its task, "Closed <time ago>",
 **Restore** and **Discard**. **N more closed drafts** lists the others and
@@ -3536,22 +3536,22 @@ the newest closed draft at its top: its task, "Closed <time ago>",
 form joins the closed drafts in its place. A closed draft stays until it is
 restored or discarded, even after another launch; a form closed while its own
 launch is in flight leaves the list when that launch succeeds. A closed draft
-keeps no images, so X on a form with attached images collapses it as an
-outside click does, and **Restore** drops the images of the form it replaces.
-A fresh form's second button is
-**Cancel**, which deletes it. A reopened form (restored, recovered after a
-reload, or collapsed with task text and resumed) shows **Delete draft** there
-instead, in the failed colour, and the phone sheet shows it beside
-**Launch**. X's tooltip says it keeps the task. All of these keep saved
-launch defaults. **Cmd+Enter** on Mac and **Ctrl+Enter**
-elsewhere submit the open form when **Launch** is enabled. With a mouse or
-trackpad, **Launch** shows that shortcut as a keycap.
+keeps no images, so X on a form with attached images keeps it as the draft,
+as leaving does, and **Restore** drops the images of the form it replaces.
+Beside X in the page's toolbar, a fresh form shows
+**Cancel**, which deletes it (hidden on a phone). A reopened form (restored,
+recovered after a reload, or kept with task text and resumed) shows
+**Delete draft** there instead, in the failed colour, on a phone too. X's
+tooltip says it keeps the task. All of these keep saved launch defaults and
+go back as Escape does. **Enter** in the task launches when **Launch** is
+enabled, a held Enter excepted, and **Shift+Enter** adds a line; on a touch
+screen Enter adds a line. **Cmd+Enter** on Mac and **Ctrl+Enter** elsewhere
+launch from anywhere on the page, except from an open menu, list or popover.
+With a mouse or trackpad, **Launch** shows Enter as a keycap.
 
-The summary above **Launch** also describes the button to screen readers.
-It stays in view as the form scrolls on desktop and portrait phones.
-On a phone in landscape it scrolls with the fields to leave room above
-the keyboard. **Model** shows the listed name, the exact id for an unlisted
-model, or **Agent default**. **Sandbox** shows the **Permission** tier and
+A summary read only by screen readers describes **Launch**. **Model**
+gives the listed name, the exact id for an unlisted model, or **Agent
+default**. **Sandbox** shows the **Permission** tier and
 **Prompts** shows the selected **Permission prompts** label. Each appears
 only when the form offers its control.
 
@@ -3576,27 +3576,22 @@ successful launch clears the draft; a failed launch keeps it. Collapsing
 during launch keeps the pending request, so reopening does not launch twice.
 Shared text waits while a draft exists rather than replacing it.
 
-Below 768px the same form is a bottom sheet (`phone-launch.tsx`): **Task**
-first, focused; then the **Repository** chip, the base
-branch as muted text ("from main"; sessions always start from it) and the
-**Agent** chip; then **Launch** pinned under the form. Mode, Model, Effort,
-the account and fallback, Permission, Permission prompts, Subsessions,
-extra repositories, Session limits and **New branch name** sit under
-**More options**, whose caption names the mode
-and, on a shared account, "<owner>'s account", only the name truncated.
-The Agent chip's list ends with **Install more agents…**, as on desktop.
-Closing the sheet returns focus to what opened it. The repository starts
-on the workspace of your newest session that you started yourself (not a
-subsession or a connector launch) in a workspace that still exists, read once
-when the sheet opens; without one, the active workspace. The agent is your
-saved agent; with none saved, that session's agent if it can launch; then as
-on desktop. A line under the chips says which of the two match that session. A repository chosen here affects only
-this launch. If the chosen workspace is deleted while the form is open,
-Launch turns off and a callout says so; the task is kept. With no workspace
-at all the sheet says so and offers **Add a
-workspace**, which opens Manage workspaces. A refusal scrolls into view
-at the end of the form. With the keyboard open you can scroll between
-the refusal and the fields while **Launch** stays above the keyboard.
+Below 768px New session is the same page. The task box comes first,
+focused, with **Launch** inside it; the pills, **Login** among them, wrap
+under it. **Cancel** is hidden, and the
+toolbar keeps **Delete draft** and X. The workspace starts on the workspace
+of your newest session that you started yourself (not a subsession or a
+connector launch) in a workspace that still exists, read once when the page
+opens; without one, the active workspace. The agent is your saved agent;
+with none saved, that session's agent if it can launch; then as on desktop.
+A note under the pills says which of the two match that session. A workspace
+chosen here affects only this launch. If the chosen workspace is deleted
+while the page is open, Launch turns off and a callout says so; the task is
+kept. With no workspace at all a note says so and offers **Add a
+workspace**, which opens Manage workspaces. A refusal shows above the box
+and scrolls into view. While the on-screen keyboard is up the phone tab bar
+hides, and the page pads its end by the keyboard's height, so the box and
+**Launch** can be scrolled above it.
 
 **Sharing from another app.** Opening `/?new=1&prompt=<encodeURIComponent(text)>`, or
 the gateway URL with `&new=1&prompt=...` through an edge, opens New session
@@ -3726,8 +3721,8 @@ assistant may have saved since. The first pick waits for that read and for
 the saved account to be applied, then
 preselects the saved agent if it can launch, else the agent of the newest
 session, else the first launchable one, in that agent's saved mode, else
-Enhanced, with its saved model. A successful launch or an outside click that
-discards a blank task saves the agent, mode and model through
+Enhanced, with its saved model. A successful launch, or leaving the page with
+a blank task, saves the agent, mode and model through
 `launch.defaults.set` with the revision it read. When another device has
 saved since that read, the refusal carries the current
 choices, and the form applies its change to those and saves once more. A
@@ -3926,7 +3921,8 @@ the name truncated (on the caller's own account with several logins it is
 **Fallback accounts**, above), holds the [usage
 fallback](../docs/teams.md#usage-fallback) controls (`launch-options.tsx`): a
 **Fall back to another account** checkbox (left out with several logins,
-where the switch under **Login** is that control) and the **Fallback
+where the **Move to another login when one runs out** box above **Account**
+is that control) and the **Fallback
 accounts** list,
 each account with a checkbox, "You" or "Shared", the account list's status
 ("Skipped: <status>" where a launch would be refused, which usage fallback
