@@ -326,10 +326,11 @@ func (e *Engine) keptBranchesOf(ctx context.Context, p *keepPlan, store string, 
 	return branches, nil
 }
 
-// changesGitlinks reports whether commit adds or moves a nested repository,
-// whose own work a commit of the files around it does not hold.
-func (e *Engine) changesGitlinks(ctx context.Context, repo, commit string) (bool, error) {
-	raw, err := e.git(ctx, repo, "diff-tree", "-r", "--raw", "--no-commit-id", commit)
+// changesGitlinks reports whether revs, a commit against its parent or one
+// against another, adds or moves a nested repository, whose own work a
+// commit of the files around it does not hold.
+func (e *Engine) changesGitlinks(ctx context.Context, repo string, revs ...string) (bool, error) {
+	raw, err := e.git(ctx, repo, append([]string{"diff-tree", "-r", "--raw", "--no-commit-id"}, revs...)...)
 	if err != nil {
 		return false, err
 	}

@@ -477,7 +477,8 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []Uncar
 	} else if err != nil {
 		return nil, true, err
 	}
-	var remaining, branches []UncarriedWork
+	// heads are clean linked worktrees, whose commit is all they hold.
+	var remaining, branches, heads []UncarriedWork
 	for _, w := range found {
 		if len(w.Commit) == len(meta.Base) && validObjectID(w.Commit) {
 			if e.workspaceHolds(ctx, repo, meta, w) {
@@ -487,14 +488,28 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []Uncar
 				branches = append(branches, w)
 				continue
 			}
+			if w.Kind == uncarriedWorktree && !slices.ContainsFunc(found, func(d UncarriedWork) bool { return d.Kind == uncarriedDirtyWorktree && d.Name == w.Name }) {
+				heads = append(heads, w)
+				continue
+			}
 		}
 		remaining = append(remaining, w)
 	}
-	if len(branches) == 0 {
+	if len(branches)+len(heads) == 0 {
 		return remaining, true, ctx.Err()
 	}
-	if err = e.saveBranches(ctx, key, meta, repo, branches); err != nil {
-		return append(remaining, branches...), true, fmt.Errorf("gitengine: save the session's local branches: %w", err)
+	onBranch := func(w UncarriedWork) bool {
+		return w.Kind == uncarriedWorktree && slices.ContainsFunc(branches, func(b UncarriedWork) bool { return b.Commit == w.Commit })
+	}
+	tips := slices.Clone(branches)
+	for _, w := range heads {
+		if !onBranch(w) {
+			w.Name = savedWorktreeName(w)
+			tips = append(tips, w)
+		}
+	}
+	if err = e.saveBranches(ctx, key, meta, repo, tips); err != nil {
+		return slices.Concat(remaining, heads, branches), true, fmt.Errorf("gitengine: save the session's local branches: %w", err)
 	}
 	// A pack can take long enough for another writer to move a branch or
 	// leave more work. Never retire the checkout on the earlier listing.
@@ -505,9 +520,33 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []Uncar
 	if !slices.Equal(found, again) {
 		return again, true, errors.New("gitengine: the checkout changed while saving its local branches")
 	}
-	return slices.DeleteFunc(remaining, func(w UncarriedWork) bool {
-		return w.Kind == uncarriedWorktree && slices.ContainsFunc(branches, func(b UncarriedWork) bool { return b.Commit == w.Commit })
-	}), true, nil
+	remaining = slices.DeleteFunc(remaining, onBranch)
+	run, _ := domain.ParentRun(key)
+	for _, w := range heads {
+		if onBranch(w) {
+			continue
+		}
+		// A nested repository those commits move can have its own commits
+		// in the checkout alone, and no check looks for them there.
+		moved, movedErr := e.changesGitlinks(ctx, savedRepo(repo, run), meta.Base, w.Commit)
+		if movedErr != nil {
+			return again, true, movedErr
+		}
+		if moved {
+			remaining = append(remaining, w)
+		}
+	}
+	return remaining, true, nil
+}
+
+// savedWorktreeName names the saved branch of linked worktree w's commit:
+// after the worktree where git takes its name in a ref, else after the
+// commit.
+func savedWorktreeName(w UncarriedWork) string {
+	if name := "worktree/" + w.Name; carriableName(name) {
+		return name
+	}
+	return "worktree/" + w.Commit[:12]
 }
 
 // workspaceHolds reports whether a branch or tag of repo holds w's commit.

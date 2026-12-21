@@ -3671,7 +3671,8 @@ capture that fails, keeps them all:
   workspace was deleted keeps nothing.
 - **Work a commit cannot carry** that no branch or tag of the workspace
   holds: a stash, a local branch other than the one checked out, a linked worktree
-  at another commit or with uncommitted files, a merge, rebase,
+  with uncommitted files, or at a commit that moves a nested repository, a
+  merge, rebase,
   cherry-pick or revert in progress, and what a repository inside the
   checkout at a path its index records as a gitlink holds, such as a
   submodule or a repository cloned or created there: a commit records it as
@@ -3746,7 +3747,11 @@ as in the checkout, go with a deleted disk.
 
 **Recover a local branch.** When a checkout is removed, Cloudfield saves
 local branch commits that would otherwise be lost, including screenshots
-on a separate branch or original commits after a squash. The session owner
+on a separate branch or original commits after a squash. It saves the commit
+of a linked worktree with no uncommitted files the same way, such as a pull
+request's head checked out for a review, as `worktree/<name>`, or
+`worktree/<first 12 characters of the commit>` when git refuses the name in a
+branch. The session owner
 can open **Branch and pull requests → Saved branches**, select **Restore…**,
 enter an unused name and choose **Create branch**. This makes that history
 visible to the workspace. It does not push upstream. To use it, start a
@@ -3758,7 +3763,7 @@ A stash, dirty worktree or unfinished operation can still need the checkout.
 
 **Carried git work.** With the server option `carry-git-work` on
 ([install.md](install.md#server-options)), a session no longer keeps its
-checkout for a stash, a linked worktree at another commit or an unfinished
+checkout for a stash, work in a linked worktree or an unfinished
 merge, rebase, cherry-pick or revert. The check copies this to the
 session's private archive,
 `repos/<workspace-id>.git/saved/<run-id>.git`, the same one that holds
