@@ -358,3 +358,60 @@ func TestAFailedTrustWriteDeniesEverything(t *testing.T) {
 		t.Fatalf("after the write succeeded: %d keys, w1 denied %v, w9 denied %v", keys(tr, t0), tr.Denied("w1"), tr.Denied("w9"))
 	}
 }
+
+// A floor the anchor signed for this cell is taken and kept whatever the
+// key certificate beside it is: the key the floor retires signs nothing
+// more, here or after a restart, and evidence from before the floor is
+// refused. What was denied stays denied. A floor that does not verify
+// moves nothing.
+func TestAHigherFloorOutlivesARefusedKey(t *testing.T) {
+	c := newCell(t)
+	first := testKey(1)
+	for name, key := range map[string]string{
+		"a key certificate another root signed": c.keyCertificate(testKey(6), 2, testKey(2), nil),
+		"the key the floor retires":             c.keyCertificate(c.root, 1, first, nil),
+		"a key certificate past its dates":      c.keyCertificate(c.root, 2, testKey(2), func(k *fleetv1.KeyCertificate) { k.NotAfter = signed.At(t0) }),
+		"no key certificate":                    "",
+	} {
+		store := &trustStore{}
+		tr := c.trust(store)
+		if _, err := tr.Apply(c.evidence(first, 1, 1, 1, "w9"), t0); err != nil {
+			t.Fatal(err)
+		}
+		e := c.evidence(testKey(2), 2, 2, 2, "w9")
+		e.KeyCertificate = key
+		restricted, err := tr.Apply(e, t0)
+		if err == nil || !restricted || store.st.FloorSeq != 2 {
+			t.Errorf("%s beside a higher floor: restricted %v, stored floor %d, %v", name, restricted, store.st.FloorSeq, err)
+		}
+		for _, held := range []*Trust{tr, c.trust(store)} {
+			if keys(held, t0) != 0 || !held.Denied("w9") || held.st.DenyList == nil || held.st.DenyList.Seq != 1 {
+				t.Errorf("%s: %d keys in force, w9 denied %v, list held %+v", name, keys(held, t0), held.Denied("w9"), held.st.DenyList)
+			}
+			if _, err = held.Apply(c.evidence(first, 1, 1, 1, "w9"), t0); !errors.Is(err, ErrStale) {
+				t.Errorf("%s: the evidence of before the floor = %v", name, err)
+			}
+		}
+		// The key at the floor is taken afterwards, with its list.
+		if _, err = tr.Apply(c.evidence(testKey(2), 2, 2, 2, "w9"), t0); err != nil || keys(tr, t0) != 1 {
+			t.Errorf("%s: the whole evidence at the new floor: %v, %d keys", name, err, keys(tr, t0))
+		}
+	}
+
+	store := &trustStore{}
+	tr := c.trust(store)
+	if _, err := tr.Apply(c.evidence(first, 1, 1, 1), t0); err != nil {
+		t.Fatal(err)
+	}
+	for name, floor := range map[string]string{
+		"a floor an identity key signed": seal(t, first, signed.Floor, fleetv1.Floor{Version: fleetv1.Version, Operator: "op", Purpose: fleetv1.PurposeIdentity, CellID: "cell-1", MinSeq: 2}),
+		"a floor of another cell":        seal(t, c.root, signed.Floor, fleetv1.Floor{Version: fleetv1.Version, Operator: "op", Purpose: fleetv1.PurposeIdentity, CellID: "cell-2", MinSeq: 2}),
+		"a floor for placement keys":     seal(t, c.root, signed.Floor, fleetv1.Floor{Version: fleetv1.Version, Operator: "op", Purpose: fleetv1.PurposePlacement, CellID: "cell-1", MinSeq: 2}),
+	} {
+		e := c.evidence(testKey(2), 2, 2, 2)
+		e.Floor = floor
+		if restricted, err := tr.Apply(e, t0); err == nil || restricted || store.st.FloorSeq != 1 || keys(tr, t0) != 1 {
+			t.Errorf("%s: restricted %v, stored floor %d, %d keys, %v", name, restricted, store.st.FloorSeq, keys(tr, t0), err)
+		}
+	}
+}
