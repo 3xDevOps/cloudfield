@@ -221,7 +221,8 @@ problem is.
   `--tone-ring` (20%). The sentence stays `--text` in every tone. Severity shows through the tile, the wash and the ring
   together, plus the icon's shape; never a line down the left edge, and never a coloured title alone.
 - Row: at least 46px, padding 9px 9px 9px 10px, 11px gap. Text that wraps ends 9px from the foot, as a filled tile
-  starts 9px from the top; a neutral tile has no fill of its own, so there the text keeps its leading at the foot too. A
+  starts 9px from the top; a neutral tile has no fill of its own, so there the text keeps its leading at the top and
+  the foot, and one line centres on the tile. A
   28px [icon tile](#icon-tiles-and-wells) in `bg-<tone>-soft`, its 14px icon in the tone, level with the first line
   wherever the buttons beside it centre the text, so it stays beside the first line when the text wraps; the
   sentence in `text-ui` 500, then the detail in `text-ui-sm` `text-muted` on the same line, wrapping under it when

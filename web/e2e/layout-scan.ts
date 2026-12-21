@@ -261,8 +261,8 @@ export async function boxSpacingProblems(page: Page): Promise<string[]> {
     }
     const fields = 'input, textarea, select, [contenteditable=true], [role=textbox], [role=combobox], [role=searchbox]'
     const replaced = `svg, img, canvas, video, iframe, ${fields}, [role=progressbar], [role=meter], [role=separator], [role=switch], hr`
-    // A tab, a choice or a menu item keeps its box as its room, drawn or not; a button that draws no box is read by what it draws.
-    const items = '[role=tab], [role=radio], [role=checkbox], [role=menuitem], [role=option]'
+    // A tab, a choice, a menu item or a card's title keeps its box as its room, drawn or not; a button that draws no box is read by what it draws.
+    const items = '[role=tab], [role=radio], [role=checkbox], [role=menuitem], [role=option], [data-card-open]'
     const pills = 'button, a[data-slot=button], [role=button], [role=tab], [data-slot=state-badge], [data-slot=badge], [data-slot=radio-pills], kbd'
     const hidden = (el: Element) => {
       const box = el.getBoundingClientRect()

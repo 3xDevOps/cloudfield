@@ -57,20 +57,22 @@ export function Callout({
     <div
       data-slot="callout"
       data-tone={tone}
-      className={cn('flex min-h-11.5 items-start rounded-card py-2.25 pr-2.25 pl-2.5 text-ui text-text shadow-lit ring-1 ring-inset forced-colors:outline-1 forced-colors:outline-solid', tile && 'pl-12.25', looks[tone].box, className)}
+      className={cn('flex min-h-11.5 items-start rounded-card py-2.25 pr-2.25 pl-2.5 text-ui text-text shadow-lit ring-1 ring-inset forced-colors:outline-1 forced-colors:outline-solid', looks[tone].box, className)}
       {...props}
     >
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
         {(tile || title || children) && (
-          // One flow: the detail follows the sentence and wraps under it; block content starts its own line.
-          // The tile rides on the text, so it stays level with the first line wherever the actions centre the text.
-          // Under a filled tile the margin hands back the last line's leading (the glyph box is 1.25em), so wrapped text ends as
-          // far from the edge as the tile starts; a neutral tile has no fill of its own, so its text keeps its leading.
-          <div className={cn('relative min-w-0 flex-[1_1_12rem] break-words', tile && (looks[tone] === neutral ? 'min-h-7 py-1' : 'min-h-[calc(1.75rem-0.625em+0.5lh)] pt-1 mb-[calc(0.625em-0.5lh)]'))}>
-            {tile && <IconTile aria-hidden className={cn('absolute top-0 -left-9.75 [&_svg]:size-3.5', looks[tone].tile)}>{looks[tone].icon}</IconTile>}
-            {title && <span data-slot="callout-title" className="font-medium">{title}</span>}
-            {title && children && ' '}
-            {children && (title ? <span className="text-ui-sm text-muted">{children}</span> : children)}
+          // The tile and the text are one item, so the tile stays level with the first line wherever the actions centre it.
+          <div className="flex min-w-0 flex-[1_1_12rem] items-start gap-2.75">
+            {tile && <IconTile aria-hidden className={cn('[&_svg]:size-3.5', looks[tone].tile)}>{looks[tone].icon}</IconTile>}
+            {/* One flow: the detail follows the sentence and wraps under it; block content starts its own line. */}
+            {/* Under a filled tile the margin hands back the last line's leading (the glyph box is 1.25em), so wrapped text ends as
+                far from the edge as the tile starts; a neutral tile draws no box, so its text centres a line on it. */}
+            <div className={cn('min-w-0 flex-1 break-words', tile && (looks[tone] === neutral ? 'py-[calc((1.75rem-1lh)/2)]' : 'pt-1 mb-[calc(0.625em-0.5lh)]'))}>
+              {title && <span data-slot="callout-title" className="font-medium">{title}</span>}
+              {title && children && ' '}
+              {children && (title ? <span className="text-ui-sm text-muted">{children}</span> : children)}
+            </div>
           </div>
         )}
         {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
