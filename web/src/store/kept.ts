@@ -1,17 +1,12 @@
 import { type SetStateAction, useCallback, useEffect, useRef } from 'react'
 import { create } from 'zustand'
-import { useStore } from '@/store'
 
 /**
  * The last answer each page read, by key, so a page that opens again draws it
  * at once while its refresh runs instead of starting from empty. Another
- * member or server starts over.
+ * member or server starts over (`@/store`).
  */
 export const useKeptAnswers = create<Record<string, unknown>>(() => ({}))
-
-useStore.subscribe((state, previous) => {
-  if (state.identityKey !== previous.identityKey) useKeptAnswers.setState({}, true)
-})
 
 /**
  * `useState` whose value outlives the component under `key`: a page's read

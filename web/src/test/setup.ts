@@ -1,3 +1,5 @@
+import { useKeptAnswers } from '@/store/kept'
+
 // jsdom implements no media queries; components that ask for the colour
 // scheme (theme effect, sonner) need one to render at all.
 if (!window.matchMedia) {
@@ -22,6 +24,8 @@ if (!window.matchMedia) {
 beforeEach(() => {
   window.localStorage.clear()
   window.history.replaceState(null, '', '/')
+  // Kept answers outlive a page on purpose, so a test starts without the last test's.
+  useKeptAnswers.setState({}, true)
 })
 
 // Captured before any test installs fake timers. Radix focus scope returns

@@ -145,6 +145,18 @@ describe('SessionMeters', () => {
     expect(rows()).toEqual([])
   })
 
+  it('draws the figures it read last at once when the session opens again, while it reads again', async () => {
+    const rows = () => [...document.querySelectorAll('dl > div')].map((row) => row.textContent)
+    const first = render(<dl><SandboxUse run={session('run_1', { state: 'awake' })} active /></dl>)
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    first.unmount()
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    stats.mockImplementation(() => new Promise<never>(() => {}))
+    render(<dl><SandboxUse run={session('run_1', { state: 'awake' })} active /></dl>)
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(rows()).toEqual(['Memory4.0 GB of 8.0 GB', 'CPU2.50 of 4 cores'])
+  })
+
   it('folds the words first, then the bars into one mark, then shows nothing, by the width of its own cell', async () => {
     render(<SessionMeters run={session('run_1', { state: 'awake' })} active onOpen={() => {}} />)
     await act(() => vi.advanceTimersByTimeAsync(0))
