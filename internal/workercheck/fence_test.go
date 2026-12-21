@@ -165,3 +165,72 @@ func TestFenceFreezesAgainAfterAThawTheTapsDidNotTake(t *testing.T) {
 	}
 	done()
 }
+
+// gatedSlice freezes at once and answers only when confirm closes.
+type gatedSlice struct {
+	fakeSlice
+	reached, confirm chan struct{}
+}
+
+func (s *gatedSlice) Freeze(ctx context.Context, team teamkey.Key) error {
+	err := s.fakeSlice.Freeze(ctx, team)
+	if s.confirm != nil {
+		s.reached <- struct{}{}
+		<-s.confirm
+	}
+	return err
+}
+
+// A freeze that is confirmed only after a thaw the slice took and the taps
+// did not leaves the freeze owed: the next Tick freezes the slice again.
+func TestFenceFreezesAgainAfterAThawDuringAFreeze(t *testing.T) {
+	ctx := context.Background()
+	s := keys(t)
+	w := reopen(t, &failingStore{}, s)
+	s.serve(t, w)
+	l := s.link(t, w)
+	slice := &gatedSlice{reached: make(chan struct{}), confirm: make(chan struct{})}
+	taps := &fakeTaps{restore: errors.New("the taps were not restored")}
+	f, err := NewFence(DefaultFenceTimes, slice, taps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Watch(l.Team, t0)
+	ticked := make(chan error, 1)
+	go func() { ticked <- f.Tick(ctx, t0.Add(DefaultFenceTimes.LinkGrace)) }()
+	<-slice.reached
+	if f.State(l.Team) != FenceHeld || !slice.frozen {
+		t.Fatalf("control: the silent team: state %d, frozen %t", f.State(l.Team), slice.frozen)
+	}
+
+	at := t0.Add(DefaultFenceTimes.LinkGrace + 10*time.Second)
+	if err = f.Thaw(w, l, at); !errors.Is(err, taps.restore) {
+		t.Fatalf("the thaw: %v, want %v", err, taps.restore)
+	}
+	if slice.frozen || slice.thaws != 1 || f.State(l.Team) != FenceHeld {
+		t.Fatalf("control: after the thaw: frozen %t after %d thaws, state %d", slice.frozen, slice.thaws, f.State(l.Team))
+	}
+	close(slice.confirm)
+	if err = <-ticked; err != nil {
+		t.Errorf("the tick whose freeze was confirmed late: %v", err)
+	}
+	slice.confirm = nil
+
+	if err = f.Tick(ctx, at.Add(time.Second)); err != nil {
+		t.Errorf("the next tick: %v", err)
+	}
+	if !slice.frozen || slice.freezes != 2 || slice.thaws != 1 {
+		t.Fatalf("after the next tick: frozen %t, %d freezes and %d thaws, want the slice frozen again with no new thaw", slice.frozen, slice.freezes, slice.thaws)
+	}
+	if err = f.Tick(ctx, at.Add(2*time.Second)); err != nil || slice.freezes != 2 {
+		t.Errorf("a further tick: %v, %d freezes, want no more", err, slice.freezes)
+	}
+
+	taps.restore = nil
+	if err = f.Thaw(w, l, at.Add(3*time.Second)); err != nil {
+		t.Fatalf("the thaw once the taps take it: %v", err)
+	}
+	if f.State(l.Team) != FenceOpen || slice.frozen {
+		t.Errorf("after the thaw: state %d, frozen %t, want open and running", f.State(l.Team), slice.frozen)
+	}
+}
