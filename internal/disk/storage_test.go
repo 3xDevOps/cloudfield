@@ -1,6 +1,7 @@
 package disk
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -12,6 +13,38 @@ import (
 	"testing"
 	"time"
 )
+
+func TestCancelDuringTreeWalkDiscardsPartialUsage(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "team"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b"} {
+		if err := os.WriteFile(filepath.Join(dir, "team", name), []byte(name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	owner := func(name string) (string, string) {
+		switch name {
+		case "team/a":
+			cancel()
+		case "team/b":
+			t.Fatal("continued to the second file after cancellation")
+		}
+		return "tree", name
+	}
+	u := componentTreeOwners(ctx, root.FS(), newSeen(root), owner, []string{"team"})
+	if ctx.Err() == nil || len(u.Entries) != 0 {
+		t.Fatalf("expected a cancelled walk without partial usage, got %+v", u)
+	}
+}
 
 func TestPersistentBytesAndGlobalHardlinks(t *testing.T) {
 	dir := t.TempDir()

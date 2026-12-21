@@ -1,0 +1,288 @@
+package workercheck
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
+)
+
+// FenceTimes are the fence's settings.
+type FenceTimes struct {
+	// BlockAfter is the silence after which a team's VMs open no new
+	// connection.
+	BlockAfter time.Duration
+	// LinkGrace is the silence after which the team's slice is frozen.
+	LinkGrace time.Duration
+	// PlannedGap replaces LinkGrace after a controller said it restarts,
+	// at most once per PlannedEvery.
+	PlannedGap   time.Duration
+	PlannedEvery time.Duration
+}
+
+// DefaultFenceTimes are the times of the design.
+var DefaultFenceTimes = FenceTimes{
+	BlockAfter:   10 * time.Second,
+	LinkGrace:    30 * time.Second,
+	PlannedGap:   60 * time.Second,
+	PlannedEvery: 10 * time.Minute,
+}
+
+// Slices freezes and thaws one team's slice. Freeze returns an error when
+// the slice does not read frozen in time. *teamslice.Manager is one.
+type Slices interface {
+	Freeze(ctx context.Context, key teamkey.Key) error
+	Thaw(key teamkey.Key) error
+}
+
+// Taps acts on the network taps of one team's VMs and no other's.
+type Taps interface {
+	// BlockNew stops new connections; open ones go on.
+	BlockNew(key teamkey.Key) error
+	// Cut stops all traffic.
+	Cut(key teamkey.Key) error
+	// Restore lifts both.
+	Restore(key teamkey.Key) error
+}
+
+// FenceState is where one team's fence stands.
+type FenceState int
+
+const (
+	FenceOpen FenceState = iota
+	// FenceBlocked: new connections are blocked, VMs run.
+	FenceBlocked
+	// FenceHeld: the team is fenced until its controller thaws it.
+	FenceHeld
+)
+
+type teamFence struct {
+	state       FenceState
+	last        time.Time
+	planned     bool
+	lastPlanned time.Time
+	ops         int
+	// frozen is false while a held team's freeze is still owed: an
+	// operation was in flight, or the freeze was not confirmed.
+	frozen   bool
+	freezing bool
+	// thawed: the slice was thawed while a freeze was being confirmed, so
+	// that freeze's answer does not say the slice is frozen.
+	thawed bool
+}
+
+// Fence freezes one team's VMs when the worker loses that team's
+// controller. Each team has its own timer; nothing here acts on two teams
+// at once.
+type Fence struct {
+	times  FenceTimes
+	slices Slices
+	taps   Taps
+
+	mu    sync.Mutex
+	teams map[teamkey.Key]*teamFence
+}
+
+func NewFence(times FenceTimes, slices Slices, taps Taps) (*Fence, error) {
+	if times.BlockAfter <= 0 || times.LinkGrace < times.BlockAfter || times.PlannedGap < times.LinkGrace || times.PlannedEvery <= 0 {
+		return nil, fmt.Errorf("workercheck: fence times %+v are not in order", times)
+	}
+	return &Fence{times: times, slices: slices, taps: taps, teams: map[teamkey.Key]*teamFence{}}, nil
+}
+
+// Watch starts team's timer at now, when its controller's first link
+// opens. A team already watched keeps its timer.
+func (f *Fence) Watch(team teamkey.Key, now time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.teams[team]; !ok {
+		f.teams[team] = &teamFence{last: now}
+	}
+}
+
+// Recover is the first call of a restarted worker, made while the slice
+// above every team is still frozen. It holds and freezes each team in
+// teams, so that lifting the freeze above them lets none run. The caller
+// lifts that freeze only after a nil error.
+func (f *Fence) Recover(ctx context.Context, teams []teamkey.Key, now time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var errs []error
+	for _, team := range teams {
+		t := &teamFence{state: FenceHeld, last: now}
+		f.teams[team] = t
+		if err := f.taps.Cut(team); err != nil {
+			errs = append(errs, err)
+		}
+		if err := f.slices.Freeze(ctx, team); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		t.frozen = true
+	}
+	return errors.Join(errs...)
+}
+
+// Heartbeat records an answered heartbeat from team's controller.
+// restarting is the controller saying it restarts on purpose. A held team
+// stays held: only Thaw lifts a fence.
+func (f *Fence) Heartbeat(team teamkey.Key, now time.Time, restarting bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, ok := f.teams[team]
+	if !ok || t.state == FenceHeld {
+		return nil
+	}
+	t.last = now
+	t.planned = false
+	if restarting && (t.lastPlanned.IsZero() || now.Sub(t.lastPlanned) >= f.times.PlannedEvery) {
+		t.planned = true
+		t.lastPlanned = now
+	}
+	if t.state == FenceBlocked {
+		if err := f.taps.Restore(team); err != nil {
+			return err
+		}
+		t.state = FenceOpen
+	}
+	return nil
+}
+
+// Begin marks an operation on one of team's VMs as in flight. It is
+// refused while the team is held. The caller calls done when it ends.
+func (f *Fence) Begin(team teamkey.Key) (done func(), err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, ok := f.teams[team]
+	if !ok {
+		return nil, fmt.Errorf("workercheck: team %s is not watched", team)
+	}
+	if t.state == FenceHeld {
+		return nil, fmt.Errorf("workercheck: team %s is fenced", team)
+	}
+	t.ops++
+	return sync.OnceFunc(func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		t.ops--
+	}), nil
+}
+
+// Forwarding reports whether anything from team's VMs may go to a
+// controller.
+func (f *Fence) Forwarding(team teamkey.Key) bool {
+	return f.State(team) != FenceHeld
+}
+
+func (f *Fence) State(team teamkey.Key) FenceState {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if t, ok := f.teams[team]; ok {
+		return t.state
+	}
+	return FenceOpen
+}
+
+// Tick moves every team's fence to where now puts it. One team's error
+// does not stop the others, and a freeze that is slow to confirm holds up
+// no other team's: Tick may be called again while one is still waiting.
+func (f *Fence) Tick(ctx context.Context, now time.Time) error {
+	var (
+		wg   sync.WaitGroup
+		errs []error
+	)
+	fail := func(team teamkey.Key, err error) {
+		if err != nil {
+			errs = append(errs, fmt.Errorf("fence %s: %w", team, err))
+		}
+	}
+	f.mu.Lock()
+	for team, t := range f.teams {
+		freeze, err := f.tick(team, t, now)
+		fail(team, err)
+		if !freeze {
+			continue
+		}
+		t.freezing = true
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := f.slices.Freeze(ctx, team)
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			t.freezing = false
+			thawed := t.thawed
+			t.thawed = false
+			switch {
+			case t.state != FenceHeld:
+				// Thawed while the freeze was being confirmed.
+				fail(team, f.slices.Thaw(team))
+			case err != nil:
+				fail(team, errors.Join(err, f.taps.Cut(team)))
+			case !thawed:
+				t.frozen = true
+			}
+		}()
+	}
+	f.mu.Unlock()
+	wg.Wait()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return errors.Join(errs...)
+}
+
+// tick moves one team's state and reports whether its slice is to be
+// frozen now.
+func (f *Fence) tick(team teamkey.Key, t *teamFence, now time.Time) (freeze bool, err error) {
+	silent := now.Sub(t.last)
+	grace := f.times.LinkGrace
+	if t.planned {
+		grace = f.times.PlannedGap
+	}
+	if t.state == FenceOpen && silent >= f.times.BlockAfter {
+		if err = f.taps.BlockNew(team); err == nil {
+			t.state = FenceBlocked
+		}
+	}
+	// A team whose taps did not take the block is held all the same.
+	if t.state != FenceHeld && silent >= grace {
+		t.state = FenceHeld
+	}
+	if t.state != FenceHeld || t.frozen || t.freezing {
+		return false, err
+	}
+	if t.ops > 0 {
+		return false, errors.Join(err, f.taps.Cut(team))
+	}
+	return true, err
+}
+
+// Thaw lifts the fence of l's team, for a thaw that arrived on l. Only a
+// live link at the team's current epoch lifts it, and only for its own
+// team.
+func (f *Fence) Thaw(w *Worker, l *Link, now time.Time) error {
+	if l == nil || !w.Current(l) {
+		return fmt.Errorf("workercheck: thaw: %w", ErrLinkClosed)
+	}
+	team := l.Team
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, ok := f.teams[team]
+	if !ok || t.state != FenceHeld {
+		return nil
+	}
+	if err := f.slices.Thaw(team); err != nil {
+		return err
+	}
+	// The slice runs again: a team the taps leave held owes its freeze.
+	t.frozen = false
+	t.thawed = t.freezing
+	if err := f.taps.Restore(team); err != nil {
+		return err
+	}
+	*t = teamFence{last: now, lastPlanned: t.lastPlanned, ops: t.ops, freezing: t.freezing, thawed: t.thawed}
+	return nil
+}

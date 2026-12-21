@@ -3,7 +3,16 @@
 // signed documents the service answers with. docs/fleet.md describes it.
 package fleetv1
 
-import "github.com/3xDevOps/cloudfield/wire/signed"
+import (
+	"regexp"
+
+	"github.com/3xDevOps/cloudfield/wire/signed"
+)
+
+var workerIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
+// ValidWorkerID reports whether id is a worker name the join accepts.
+func ValidWorkerID(id string) bool { return workerIDPattern.MatchString(id) }
 
 // The paths a worker posts to on its fleet service.
 const (

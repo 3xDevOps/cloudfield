@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 
@@ -35,10 +34,6 @@ type Credential struct {
 	IdentityDocument  []byte
 	IdentitySignature []byte
 }
-
-// workerIDPattern bounds what a fleet service may name a worker: the id is
-// printed and written into file names.
-var workerIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // loadKey returns this machine's key, the one a host dials its server
 // with, creating it when there is none.
@@ -162,7 +157,7 @@ func Join(ctx context.Context, dataDir string, e Endpoint, cred Credential, now 
 		}
 	}
 	j := &Joined{Endpoint: e, WorkerID: reply.WorkerID, trust: trust{Anchor: reply.OperatorAnchor}, MachineCertificate: reply.MachineCertificate, Settings: reply.Settings}
-	if !workerIDPattern.MatchString(reply.WorkerID) {
+	if !fleet.ValidWorkerID(reply.WorkerID) {
 		return nil, spent(fmt.Errorf("worker id %q is not 1 to 63 lowercase letters, digits and dashes", reply.WorkerID))
 	}
 	for _, token := range reply.KeyCertificates {
