@@ -385,3 +385,72 @@ func TestCaptureRefusesAReplacedSandbox(t *testing.T) {
 		t.Fatalf("stored %d recovery points, parked %v", points, parked)
 	}
 }
+
+// reads is a state image that arrives as these reads, then ends.
+type reads []struct {
+	data []byte
+	err  error
+}
+
+func (r *reads) Read(p []byte) (int, error) {
+	if len(*r) == 0 {
+		return 0, io.EOF
+	}
+	next := &(*r)[0]
+	n := copy(p, next.data)
+	if next.data = next.data[n:]; len(next.data) > 0 {
+		return n, nil
+	}
+	err := next.err
+	*r = (*r)[1:]
+	return n, err
+}
+
+func TestCaptureRefusesAStateImageThatStopsWithAnError(t *testing.T) {
+	stopped := errors.New("the link closed")
+	for name, c := range map[string]struct {
+		state func(image []byte) *reads
+		cause error
+	}{
+		"after a short read": {
+			state: func(image []byte) *reads {
+				return &reads{{data: image[:1024]}, {err: io.ErrUnexpectedEOF}}
+			},
+			cause: io.ErrUnexpectedEOF,
+		},
+		"with a read that fills a block": {
+			state: func(image []byte) *reads {
+				return &reads{{data: image[:artifact.BlockSize], err: stopped}, {data: image[artifact.BlockSize:]}}
+			},
+			cause: stopped,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, storetest.OpenDurable, worker)
+			in := f.input()
+			in.images.State = c.state(f.state)
+			request, err := f.capture(t, in)
+			refused(t, name, request, err)
+			if !errors.Is(err, c.cause) {
+				t.Errorf("the error does not carry the read's own: %v", err)
+			}
+			if points, parked := f.stored(t); points != 0 || parked {
+				t.Fatalf("stored %d recovery points, parked %v", points, parked)
+			}
+			if selected, selErr := f.db.SelectedParks(t.Context(), f.run); selErr != nil || len(selected) != 0 {
+				t.Fatalf("selected checkouts: %+v, %v", selected, selErr)
+			}
+
+			request, err = f.capture(t, f.input())
+			if err != nil {
+				t.Fatalf("the whole image at the same capture time: %v", err)
+			}
+			if err = workerrelease.Verify(f.record(), request, f.snapshot.Inventory); err != nil {
+				t.Fatal(err)
+			}
+			if points, parked := f.stored(t); points != 1 || !parked {
+				t.Fatalf("after the whole image: %d recovery points, parked %v", points, parked)
+			}
+		})
+	}
+}
