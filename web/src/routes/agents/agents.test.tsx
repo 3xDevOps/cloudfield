@@ -450,6 +450,16 @@ describe('Claude Code logins', () => {
     expect(logins.textContent).toContain('At launch, Cloudfield considers automatic logins in order and checks usage.')
   })
 
+  it('lists a lone default login with usage credits on, so they can be turned off', async () => {
+    useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-usage-credits'] } })
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, usage_credits: true, position: 0 }]))
+    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
+    mount()
+    await flush()
+    manageLogins()
+    expect(screen.getByRole('switch', { name: 'Use usage credits, default' }).getAttribute('aria-checked')).toBe('true')
+  })
+
   it('opens Claude Code logins beside the agent list and names the teammates shares reach', async () => {
     vi.mocked(api.agentLoginState).mockResolvedValue(listed([
       { id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, position: 0 },

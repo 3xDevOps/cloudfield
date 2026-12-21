@@ -3,9 +3,10 @@ import userEvent from '@testing-library/user-event'
 import { type ComponentProps } from 'react'
 import { firstAutomaticLogin, LoginList, useAgentLogins, useLoginEdits } from '@/components/agents/agent-logins'
 import type { Api } from '@/lib/api'
+import { clockTime } from '@/lib/format'
 import type { AgentLogin, AgentLoginListResult, Member } from '@/lib/types'
 import { useStore } from '@/store'
-import { alice, bob, fakeApi } from '@/test/fixtures'
+import { alice, bob, fakeApi, serverInfo } from '@/test/fixtures'
 import { stillWaiting } from '@/store/optimistic'
 import { useLoginUsage } from './agent-usage'
 
@@ -221,6 +222,80 @@ describe('login list', () => {
     expect(client.agentLoginShare).toHaveBeenLastCalledWith('claude', 'default', false)
     expect((await screen.findByRole('alert')).textContent).toBe(refusal)
     expect(onChanged).toHaveBeenCalledTimes(2)
+  })
+
+  describe('usage credits', () => {
+    const detail = "When this plan's limit is reached, sessions stay on this login and spend its usage credits. Turn usage credits on for this account at claude.ai first."
+    const showWork = (work: Partial<AgentLogin>) =>
+      render(<LoginsWithUsage logins={[logins[0]!, { ...logins[1]!, ...work }, logins[2]!]} sharedWith={[]} client={fakeApi()} onChanged={async () => true} />)
+    beforeEach(() => { useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-usage-credits'] } }) })
+    afterEach(() => { useStore.setState({ info: null }) })
+
+    it('turns the switch through agent.login.usage_credits, pending until the list is read, and shows its refusal verbatim', async () => {
+      const user = userEvent.setup()
+      const refusal = 'login "default" is billed per use, so it has no plan limit and spends no usage credits'
+      let answer = () => {}
+      const credits = vi.fn<Api['agentLoginUsageCredits']>()
+        .mockImplementationOnce(() => new Promise<unknown>((resolve) => { answer = () => resolve({}) }))
+        .mockRejectedValueOnce(new Error(refusal))
+      const { onChanged } = show({ agentLoginUsageCredits: credits })
+      const work = screen.getByRole('switch', { name: 'Use usage credits, work', description: detail })
+      expect(work.getAttribute('aria-checked')).toBe('false')
+      await user.click(work)
+      expect(credits).toHaveBeenCalledWith('claude', 'lgn-work0000001', true)
+      expect(work.getAttribute('aria-disabled')).toBe('true')
+      expect(within(row('work')).getByRole('status').textContent).toBe('Saving…')
+      expect(screen.getByRole('switch', { name: 'Automatic, work' }).getAttribute('aria-disabled')).toBe(null)
+      await act(async () => answer())
+      expect(onChanged).toHaveBeenCalledTimes(1)
+      expect(work.getAttribute('aria-disabled')).toBe(null)
+      await user.click(screen.getByRole('switch', { name: 'Use usage credits, default' }))
+      expect((await screen.findByRole('alert')).textContent).toBe(refusal)
+      expect(onChanged).toHaveBeenCalledTimes(2)
+    })
+
+    it('turns the switch off on a login that has it on', async () => {
+      const user = userEvent.setup()
+      const credits = vi.fn<Api['agentLoginUsageCredits']>().mockResolvedValue({})
+      render(<LoginsWithUsage logins={[logins[0]!, { ...logins[1]!, usage_credits: true }]} sharedWith={[]} client={fakeApi({ agentLoginUsageCredits: credits })} onChanged={async () => true} />)
+      const work = screen.getByRole('switch', { name: 'Use usage credits, work' })
+      expect(work.getAttribute('aria-checked')).toBe('true')
+      await user.click(work)
+      expect(credits).toHaveBeenCalledWith('claude', 'lgn-work0000001', false)
+    })
+
+    it('offers the switch on subscription logins alone, and on none against a server without it', () => {
+      show()
+      expect(screen.getAllByRole('switch', { name: /^Use usage credits/ }).map((item) => item.getAttribute('aria-label'))).toEqual(['Use usage credits, default', 'Use usage credits, work'])
+      act(() => useStore.setState({ info: { ...serverInfo, features: ['logins'] } }))
+      expect(screen.queryByRole('switch', { name: /^Use usage credits/ })).toBeNull()
+    })
+
+    it("says until when a login refused at its limit is passed over, and drops it once that passes", () => {
+      vi.useFakeTimers({ now: new Date(2026, 11, 21, 14, 0) })
+      onTestFinished(() => { vi.useRealTimers() })
+      const until = new Date(2026, 11, 21, 14, 25).toISOString()
+      showWork({ usage_credits: true, credits_refused_until: until })
+      const words = `Claude refused at the limit. Passed over until ${clockTime(until)}.`
+      expect(within(row('work')).getByText(words)).toBeDefined()
+      expect(row('default').textContent).not.toContain('Claude refused')
+      act(() => { vi.advanceTimersByTime(26 * 60_000) })
+      expect(screen.queryByText(words)).toBeNull()
+    })
+
+    it('marks a login whose session reports usage credits in use, switch on or off, and claims nothing without a report', () => {
+      const at = new Date(Date.now() - 60_000).toISOString()
+      for (const usage_credits of [true, false]) {
+        const { unmount } = showWork({ usage_credits, using_credits_at: at })
+        expect(within(row('work')).getByText('Using usage credits')).toBeDefined()
+        expect(row('work').textContent).toContain(`A session on this login reported using usage credits at ${clockTime(at)}.`)
+        expect(within(row('default')).queryByText('Using usage credits')).toBeNull()
+        unmount()
+      }
+      showWork({ usage_credits: true })
+      expect(screen.queryByText('Using usage credits')).toBeNull()
+      expect(row('work').textContent).not.toContain('Claude refused')
+    })
   })
 
   it("says a Console login has no usage windows, and shows any other usage error verbatim", async () => {

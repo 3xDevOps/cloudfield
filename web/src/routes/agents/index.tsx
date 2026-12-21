@@ -118,9 +118,9 @@ function AgentsPage({ client }: { client: Api }) {
   const loginsServer = useLoginsServer()
   const identity = useStore((s) => s.identityKey)
   const logins = useAgentLogins(client, !!claude && loginsServer)
-  // The server keeps a lone default login's row while a switch is off, and lists it so it can be turned back on.
-  const listed = (logins.logins?.length ?? 0) > 1 || (logins.logins?.some((login) => !login.automatic || !login.shared) ?? false)
-  // Turning that lone row's switch back on drops it on the server; it stays until the page is left, so the switch is not pulled from under the pointer.
+  // The server keeps a lone default login's row while a switch is not as it starts, and lists it so it can be set back.
+  const listed = (logins.logins?.length ?? 0) > 1 || (logins.logins?.some((login) => !login.automatic || !login.shared || login.usage_credits) ?? false)
+  // Setting that lone row's switch back drops it on the server; it stays until the page is left, so the switch is not pulled from under the pointer.
   const [keptLone, setKeptLone] = useState<string | null | undefined>(undefined)
   if (listed && logins.logins?.length === 1 && keptLone !== identity) setKeptLone(identity)
   const shown = listed || keptLone === identity
