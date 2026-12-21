@@ -89,8 +89,10 @@ test('a press never blanks the page or moves what it did not change', async ({ p
     await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session', exact: true }).click()
     const launch = page.getByRole('region', { name: 'New session' })
     await launch.getByLabel('Task').fill(`${task}, launched ${round}`)
+    const launchButton = launch.getByRole('button', { name: 'Launch', exact: true })
+    await expect(launchButton).toBeEnabled({ timeout: 30_000 })
     await page.waitForTimeout(1500)
-    await press('Launch', launch.getByRole('button', { name: 'Launch', exact: true }), { moving: ['section[aria-label="New session"]', '[data-slot=chat-card]', '[data-slot=composer]'], settle: 5000 })
+    await press('Launch', launchButton, { moving: ['section[aria-label="New session"]', '[data-slot=chat-card]', '[data-slot=composer]'], settle: 5000 })
     await expect(launch).toBeHidden({ timeout: 60_000 })
     await page.waitForTimeout(1000)
   }
