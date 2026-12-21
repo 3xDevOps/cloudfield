@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { AssistantAccountCheck } from '@/components/assistant/account-check'
 import { useAssistantAllowed } from '@/components/assistant/button'
 import { HeldResume } from '@/components/assistant/held'
@@ -46,8 +46,10 @@ export function AssistantSection({ client, onSettings }: { client: Api; onSettin
   const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
 
+  // The kept answer may be older than what the page has learned since: only this visit's reads report.
+  const kept = useRef(loaded)
   useEffect(() => {
-    if (loaded) onSettings?.(loaded)
+    if (loaded && loaded !== kept.current) onSettings?.(loaded)
   }, [loaded, onSettings])
 
   useEffect(() => {
