@@ -1,5 +1,5 @@
 // A member's launch is held to the server's session limits. Bob, not an
-// admin, types more CPUs than the limit Alice set: the launch dialog says
+// admin, types more CPUs than the limit Alice set: New session says
 // what the session gets before he launches, and the toast after says what
 // the server gave it, from the run.launch result.
 //
@@ -21,7 +21,7 @@ test('a member who asks for more than the server limit is told before and after 
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'dark' })).newPage()
   await page.goto(bob.url)
   await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
-  const dialog = page.getByRole('dialog', { name: 'New session' })
+  const dialog = page.getByRole('region', { name: 'New session' })
   await dialog.getByRole('button', { name: /^More options/ }).click()
   await dialog.getByRole('button', { name: /^Session limits/ }).click()
   await expect(dialog.getByLabel('CPUs')).toHaveAttribute('placeholder', '0.5')
@@ -66,7 +66,7 @@ test('a limit that is not a whole number of GiB is shown to two decimals and sav
   const page = await context.newPage()
   await page.goto(bob.url)
   await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
-  const dialog = page.getByRole('dialog', { name: 'New session' })
+  const dialog = page.getByRole('region', { name: 'New session' })
   await dialog.getByRole('button', { name: /^More options/ }).click()
   await dialog.getByRole('button', { name: /^Session limits/ }).click()
   await expect(dialog.getByLabel('Memory (GiB)')).toHaveAttribute('placeholder', '11.18')

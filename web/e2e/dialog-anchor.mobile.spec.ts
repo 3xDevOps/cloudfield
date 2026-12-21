@@ -41,7 +41,7 @@ test('a confirm opens as a sheet along the bottom of a phone screen', async ({
   expect(box.y).toBeGreaterThan(viewport.height / 2)
 })
 
-test('the launch form keeps its footer on screen with the keyboard up', async ({
+test('New session keeps its box and Launch in sight with the keyboard up', async ({
   page,
   aether,
 }) => {
@@ -57,25 +57,16 @@ test('the launch form keeps its footer on screen with the keyboard up', async ({
     .getByRole('button', { name: 'New session' })
     .tap()
 
-  const dialog = page.getByRole('dialog', { name: 'New session' })
-  await expect(dialog).toBeVisible()
-
-  const height = await page.evaluate(() => window.innerHeight)
-  await expect
-    .poll(async () => {
-      const box = await dialog.boundingBox()
-      return box ? Math.round(box.y + box.height) : -1
-    })
-    .toBe(height)
-  const box = await dialog.boundingBox()
-  if (!box) throw new Error('the launch form did not render')
-  expect(box.y).toBeGreaterThanOrEqual(0)
-  await expect(dialog.getByRole('button', { name: 'Launch' })).toBeInViewport({
+  const launchPage = page.getByRole('region', { name: 'New session' })
+  const task = launchPage.getByLabel('Task')
+  await expect(task).toBeFocused()
+  await expect(task).toBeInViewport()
+  await expect(launchPage.getByRole('button', { name: 'Launch' })).toBeInViewport({
     ratio: 1,
   })
 })
 
-test('a launch refusal sits below the form, not over it', async ({ page, aether }) => {
+test('a launch refusal sits above the box, not over it', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
   await seedWorkspace(alice, aether.server, repo)
@@ -85,20 +76,17 @@ test('a launch refusal sits below the form, not over it', async ({ page, aether 
     .getByRole('navigation', { name: 'Main navigation' })
     .getByRole('button', { name: 'New session' })
     .tap()
-  const dialog = page.getByRole('dialog', { name: 'New session' })
-  await dialog.getByRole('combobox', { name: 'Agent' }).tap()
+  const launchPage = page.getByRole('region', { name: 'New session' })
+  await launchPage.getByRole('combobox', { name: 'Agent' }).tap()
   await page.getByRole('option', { name: 'custom' }).tap()
-  await dialog.getByLabel('Task').fill('say hello')
-  await dialog.getByRole('button', { name: 'Launch', exact: true }).tap()
+  await launchPage.getByLabel('Task').fill('say hello')
+  await launchPage.getByRole('button', { name: 'Launch', exact: true }).tap()
 
-  const refusal = dialog.getByRole('alert').filter({ hasText: 'Launch failed' })
+  const refusal = launchPage.getByRole('alert').filter({ hasText: 'Launch failed' })
   await refusal.scrollIntoViewIfNeeded()
-  const agent = await dialog.getByRole('combobox', { name: 'Agent' }).boundingBox()
   const callout = await refusal.boundingBox()
-  if (!agent || !callout) throw new Error('the launch form did not render')
-  expect(callout.y).toBeGreaterThanOrEqual(agent.y + agent.height)
-
-  const width = (await dialog.boundingBox())?.width ?? 0
-  const launch = await dialog.getByRole('button', { name: 'Launch', exact: true }).boundingBox()
-  expect(launch?.width).toBeGreaterThan(width / 2)
+  const task = await launchPage.getByLabel('Task').boundingBox()
+  if (!task || !callout) throw new Error('New session did not render')
+  expect(callout.y + callout.height).toBeLessThanOrEqual(task.y)
+  await expect(launchPage.getByLabel('Task')).toHaveValue('say hello')
 })

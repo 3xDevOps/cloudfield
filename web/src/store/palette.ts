@@ -6,7 +6,7 @@ import type { RootState } from '@/store'
 import type { SliceCreator } from '@/store/slice'
 
 /** Every form the shell hosts; sweep this list rather than keep a copy. */
-export const paletteDialogs = ['launch', 'inject', 'forward', 'close', 'discard', 'clear-done', 'watch'] as const
+export const paletteDialogs = ['inject', 'forward', 'close', 'discard', 'clear-done', 'watch'] as const
 
 export type PaletteDialog = (typeof paletteDialogs)[number]
 
@@ -24,7 +24,7 @@ export interface PaletteSlice {
   paletteForwardTarget: string | null
   /** The pull request the Watch form is for; a run's comes from paletteRunID. */
   paletteWatchTarget: WatchTarget | null
-  /** The task the launch form opens with: text shared to Aether. */
+  /** The task New session opens with: text shared to Aether. */
   paletteLaunchTask: string
   /** The Linear issue a launch from the Linear page links to; null for none. */
   paletteLaunchLinear: LinearLink | null
@@ -55,6 +55,8 @@ export interface PaletteSlice {
   setResumeChoice: (choice: PaletteSlice['resumeChoice']) => void
   togglePalette: (open?: boolean) => void
   openPaletteDialog: (dialog: PaletteDialog, runID?: string) => void
+  /** Goes to the New session page; a kept draft opens there. */
+  openLaunch: () => void
   openLaunchWithTask: (task: string, linear?: LinearLink, followUp?: LaunchFollowUp) => void
   openForwardDialog: (target: string) => void
   openWatchDialog: (target: WatchTarget) => void
@@ -145,21 +147,17 @@ export const createPaletteSlice: SliceCreator<PaletteSlice> = (set, get) => {
       paletteRunID: runID ?? null,
       paletteForwardTarget: null,
       paletteWatchTarget: null,
-      paletteLaunchTask: '',
-      paletteLaunchLinear: null,
-      paletteLaunchFollowUp: null,
     }),
-  openLaunchWithTask: (task, linear, followUp) =>
+  openLaunch: () => get().openLaunchWithTask(''),
+  openLaunchWithTask: (task, linear, followUp) => {
     set({
       paletteOpen: false,
-      paletteDialog: 'launch',
-      paletteRunID: null,
-      paletteForwardTarget: null,
-      paletteWatchTarget: null,
       paletteLaunchTask: task,
       paletteLaunchLinear: linear ?? null,
       paletteLaunchFollowUp: followUp ?? null,
-    }),
+    })
+    get().navigate('launch')
+  },
   openForwardDialog: (target) =>
     set({
       paletteOpen: false,
@@ -182,9 +180,6 @@ export const createPaletteSlice: SliceCreator<PaletteSlice> = (set, get) => {
       paletteRunID: null,
       paletteForwardTarget: null,
       paletteWatchTarget: null,
-      paletteLaunchTask: '',
-      paletteLaunchLinear: null,
-      paletteLaunchFollowUp: null,
     }),
   // A later check's answer never replaces the confirmation on screen, whose
   // Close anyway would then run another session's close.

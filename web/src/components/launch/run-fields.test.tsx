@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react'
 import { TaskField } from '@/components/launch/run-fields'
 
 vi.mock('@/components/dictation/dictation-notice', () => ({ DictationNotice: () => <p>No speech was recognized.</p> }))
+vi.mock('@/components/dictation/dictation-button', () => ({ DictationButton: () => <button type="button">Dictate</button> }))
 
 const follows = (first: Node, second: Node) => (first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
 
@@ -14,6 +15,6 @@ it('says Background needs a task beside the label, above the box', () => {
 })
 
 it('puts a dictation notice under the tools row, so neither the text nor the tools move', () => {
-  render(<TaskField mode="acp" task="" onTask={vi.fn()} tools={<span>Agent pill</span>} />)
-  expect(follows(screen.getByText('Agent pill'), screen.getByText('No speech was recognized.'))).toBe(true)
+  render(<TaskField mode="acp" task="" onTask={vi.fn()} />)
+  expect(follows(screen.getByRole('button', { name: 'Dictate' }), screen.getByText('No speech was recognized.'))).toBe(true)
 })

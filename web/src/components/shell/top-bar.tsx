@@ -23,6 +23,7 @@ import { useCapability, useSidebarGroups } from '@/store/hooks'
 const titles: Record<string, string> = {
   overview: 'All workspaces',
   'needs-you': 'Needs you',
+  launch: 'New session',
 }
 
 /** Without `navigation` it is the bar of the screens outside the app: `leading` and `trailing` hold their own controls. */

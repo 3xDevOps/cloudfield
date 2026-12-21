@@ -898,6 +898,19 @@ describe('focus', () => {
     expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: first }))
   })
 
+  it('keeps New session and its address while the session under it changes', async () => {
+    const stop = bindRouteToUrl(useStore)
+    render(<main id="main" tabIndex={-1}><CenterView /></main>)
+    act(() => state().navigate('run', { runId: 'run_1' }))
+    await settled()
+    act(() => state().openLaunch())
+    const address = window.location.search
+    act(() => useStore.setState((s) => ({ runs: { ...s.runs, run_1: { ...s.runs.run_1 } } })))
+    expect(state().route.name).toBe('launch')
+    expect(window.location.search).toBe(address)
+    stop()
+  })
+
   it('adds a history entry only for a change that opens a tab', () => {
     const stop = bindRouteToUrl(useStore)
     show()

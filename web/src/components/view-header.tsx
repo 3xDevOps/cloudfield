@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { type Crumb, PaneHeader } from '@/components/ui/pane-header'
 import { useIsMobile } from '@/lib/breakpoints'
 import { useStore } from '@/store'
+import { usePageRoute } from '@/store/hooks'
 
 /** Pages that draw the phone page head themselves: the workspace, Search and the page's actions over the title. */
 export const phonePageHeads = new Set(['board', 'sessions'])
@@ -32,7 +33,7 @@ export function ViewHeader({
   actions?: ReactNode
 }) {
   const mobile = useIsMobile()
-  const ownHead = useStore((s) => phonePageHeads.has(s.route.name))
+  const ownHead = usePageRoute((route) => phonePageHeads.has(route.name))
   const collapsed = useStore((s) => s.sidebarCollapsed)
   const toggleSidebar = useStore((s) => s.toggleSidebar)
   const togglePalette = useStore((s) => s.togglePalette)

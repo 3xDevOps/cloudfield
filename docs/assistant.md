@@ -1067,7 +1067,7 @@ spelled out.
 When you ask it to keep a choice for next time ("from now on use codex"), the
 assistant saves it with `aether_save_launch_defaults`, behind a card that
 spells out every saved choice; a choice for one launch is never saved. The
-launch dialog and **Settings → Launch** show the same choices.
+**New session** page and **Settings → Launch** show the same choices.
 
 **Approve** runs it. **Decline** or no answer before the card expires fails
 the action with the reason, for example `run.kill was not approved: the member
@@ -1506,7 +1506,7 @@ announced. The watch ends when the session reaches its final state, expires afte
 ## Model
 
 **Settings → Assistant → Model** picks the model the assistant uses, from the
-list the launch dialog shows for its agent (`agent.models`); **Agent default**
+list **New session** shows for its agent (`agent.models`); **Agent default**
 leaves the agent's own. The choice is stored per member for that agent and
 applies from the next turn, with no restart. **Agent default** sets the model
 the agent reported when it started the conversation (for one started before

@@ -1,5 +1,5 @@
-// Launching from a phone against a real server: + New opens a bottom sheet
-// on your last session's repository, not the active one, with your saved
+// Launching from a phone against a real server: + New opens the New session
+// page on your last session's repository, not the active one, with your saved
 // agent, a shared prompt fills it in without launching, and lanes fit the
 // screen.
 
@@ -30,7 +30,7 @@ test('+ New launches on the last session\'s repository with the saved agent', as
   await page.goto(alice.url)
   const tabs = page.getByRole('navigation', { name: 'Main navigation' })
   await tabs.getByRole('button', { name: 'New session' }).tap()
-  const sheet = page.getByRole('dialog', { name: 'New session' })
+  const sheet = page.getByRole('region', { name: 'New session' })
   await expect(sheet.getByRole('combobox', { name: 'Workspace' })).toContainText('docs')
   await expect(sheet.getByRole('combobox', { name: 'Agent' })).toContainText('Claude Code')
   await expect(sheet.getByText('Workspace from your last session.')).toBeVisible()
@@ -69,7 +69,7 @@ test('a shared prompt fills + New without launching and leaves the address', asy
   url.searchParams.set('prompt', 'hi')
   await page.goto(url.toString())
 
-  const sheet = page.getByRole('dialog', { name: 'New session' })
+  const sheet = page.getByRole('region', { name: 'New session' })
   await expect(sheet.getByLabel('Task')).toHaveValue('hi')
   await expect(sheet.getByRole('status').filter({ hasText: 'Shared from another app' })).toContainText('2 characters, 1 line')
   // Launch could start a session now; none starts until it is tapped.
@@ -82,10 +82,12 @@ test('a shared prompt fills + New without launching and leaves the address', asy
 
   await page.reload()
   await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible()
-  await expect(sheet).toBeHidden()
+  // The address keeps New session open; the shared text is not handed over again.
+  await expect(sheet).toBeVisible()
+  await expect(sheet.getByRole('status').filter({ hasText: 'Shared from another app' })).toHaveCount(0)
 })
 
-test('closing the phone sheet keeps the form as a draft to restore', async ({ page, aether }) => {
+test('closing New session on a phone keeps the form as a draft to restore', async ({ page, aether }) => {
   await page.setViewportSize({ width: 360, height: 760 })
   await page.emulateMedia({ colorScheme: 'dark' })
   const alice = await aether.member('alice')
@@ -94,7 +96,7 @@ test('closing the phone sheet keeps the form as a draft to restore', async ({ pa
   await page.goto(alice.url)
 
   const open = page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'New session' })
-  const sheet = page.getByRole('dialog', { name: 'New session' })
+  const sheet = page.getByRole('region', { name: 'New session' })
   await open.tap()
   await sheet.getByLabel('Task').fill('Check the mobile release')
   await sheet.getByRole('button', { name: 'Close', exact: true }).tap()

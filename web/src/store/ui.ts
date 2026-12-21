@@ -416,6 +416,10 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
       ...(s.route.name === 'onboarding' && name !== 'onboarding'
         ? { onboarded: true, onboardingStep: s.onboardingFurthest }
         : {}),
+      // What New session was opened with is offered once: back on the page later, a kept draft opens alone.
+      ...(s.route.name === 'launch' && name !== 'launch'
+        ? { paletteLaunchTask: '', paletteLaunchLinear: null, paletteLaunchFollowUp: null }
+        : {}),
     })
     if (name === 'workspace' && params.workspaceId) {
       set({ activeWorkspace: params.workspaceId })

@@ -251,7 +251,7 @@ Every step below differs from a real installation. A behavior that depends on on
 | `control-cloudfield` | `$H launch [--second-member] [--scripted-assistant]`, `$H doctor <run>`, `$H drive <run> <script> [--viewport desktop\|phone] [--label name]`, `$H cli <run> [--as bob] [--pty\|--send <text>] -- cloudfield <args>`, `$H copy-file <from-run> <file-name> <to-run>`, `$H stand-in <run> claude`, `$H cleanup <run>`. It finds `bun` on `PATH` or in `~/.bun/bin` and runs `cfv.ts`. |
 | `cfv.ts` | The subcommands above, plus `stack`, which only `launch` starts. |
 | `cliargs.ts`, `cliargs.test.ts` | The argument checks of `export` and `import` (see [Files](#files)) and of `cli`'s own flags, and their test. |
-| `stand-ins/claude` | Copied by `$H stand-in <run> claude` to alice's `~/.local/bin/claude`; `launch` does not install it, because an installed `claude` joins the launch dialog's agent list. |
+| `stand-ins/claude` | Copied by `$H stand-in <run> claude` to alice's `~/.local/bin/claude`; `launch` does not install it, because an installed `claude` joins New session's agent list. |
 | `drives/launch-session.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/launch-session.ts [--viewport phone]`. |
 | `drives/message-permission.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/message-permission.ts [--viewport phone]`. |
 | `drives/export-import.ts` | A drive script: `$H drive <run> $(dirname $H)/drives/export-import.ts [--viewport phone]`. |

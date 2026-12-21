@@ -72,7 +72,7 @@ export function WaitingLaunch({ runId, fallback }: { runId: string; fallback: Re
   const mobile = useIsMobile()
   // An identity change empties these only once its own read answers.
   const launch = useStore((s) => (s.launchesFor === s.identityKey ? s.waitingLaunches[runId] : undefined))
-  const openDialog = useStore((s) => s.openPaletteDialog)
+  const openLaunch = useStore((s) => s.openLaunch)
   const [none, setNone] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const known = launch !== undefined
@@ -178,7 +178,7 @@ export function WaitingLaunch({ runId, fallback }: { runId: string; fallback: Re
             </Button>
           )}
           {over && (
-            <Button variant="secondary" size="sm" onClick={() => openDialog('launch')}>
+            <Button variant="secondary" size="sm" onClick={openLaunch}>
               New session
             </Button>
           )}

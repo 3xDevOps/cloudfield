@@ -63,7 +63,7 @@ the team filter narrows the list to one team; when nothing matches,
 Linear**. A refused key shows Linear's own error. Both offer **Open Linear
 settings**, which opens that page.
 
-**Start session** on a row opens the launch dialog with the task
+**Start session** on a row opens the **New session** page with the task
 `<ID> <title>` and a chip, `<ID> · will be linked`, with an **Unlink** button.
 The task holds no URL: the link travels only as `linear_issue_url`, so the
 dashboard sends no link after **Unlink**. A Linear issue URL you type into the
@@ -72,9 +72,9 @@ links the first Linear URL in the task. The `<ID>` in the chip opens the issue
 in Linear. **Open in Linear** opens the issue in a new tab. An issue
 that already has a live session shows **Open session** instead.
 
-The launch dialog saves its draft, and the draft carries its linked issue. A
+**New session** saves its draft, and the draft carries its linked issue. A
 restored draft shows its own chip. If a draft is open when you press **Start
-session**, the dialog keeps the draft and says `Your unfinished <ID or session>
+session**, the page keeps the draft and says `Your unfinished <ID or session>
 draft was kept. <ID> was not loaded.` with **Use <ID> instead**, which replaces
 the task and the link. After **Unlink**, **Start session** for the same issue
 offers it the same way and never launches unlinked on its own.
