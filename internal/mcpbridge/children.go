@@ -73,4 +73,14 @@ func registerChildTools(ctx context.Context, srv *mcp.Server, socket string) {
 		}
 		return nil, out, nil
 	})
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "aether_subsession_keep",
+		Description: "Put the work Cloudfield keeps an ended subsession's checkout for on branches of the workspace under cloudfield/kept/<run_id>/, then remove the checkout. It refuses, and removes nothing, when it cannot put all of it on branches; not_kept names what it never saves.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.ChildRunParams) (*mcp.CallToolResult, protocol.ChildKeepResult, error) {
+		out := protocol.ChildKeepResult{Branches: []protocol.ChildKeptBranch{}}
+		if err := coordtransport.Call(ctx, socket, protocol.MethodChildKeep, in, &out); err != nil {
+			return failed(err), out, nil
+		}
+		return nil, out, nil
+	})
 }

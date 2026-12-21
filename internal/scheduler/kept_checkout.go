@@ -111,8 +111,9 @@ func (s *Scheduler) holdKept(ctx context.Context, run domain.RunID) (*domain.Run
 // r with why; once none is kept, every row of r goes and r's checkout is
 // forgotten. The caller holds the session, so nothing starts in a checkout
 // meanwhile. The evidence service keeps one packet per evidenceKey and
-// holds the session from that capture through the removal.
-func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evidenceKey string) error {
+// holds the session from that capture through the removal. check is
+// checkUncarried, but for a caller that has just made the check pass.
+func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evidenceKey string, check func(context.Context, domain.RunID) error) error {
 	active, err := s.cfg.Store.ListActiveRuns(ctx)
 	if err != nil {
 		return fmt.Errorf("scheduler: list the open sessions before removing session %s's checkout: %w", r.ID, err)
@@ -147,7 +148,7 @@ func (s *Scheduler) removeCheckoutByRule(ctx context.Context, r *domain.Run, evi
 			return err
 		}
 	default:
-		if checkErr := s.checkUncarried(ctx, r.ID); checkErr != nil {
+		if checkErr := check(ctx, r.ID); checkErr != nil {
 			err = fmt.Errorf("scheduler: check session %s's checkout for work a commit cannot carry: %w", r.ID, checkErr)
 			held, listErr := s.cfg.Store.ListPublishRefusals(ctx, r.ID)
 			if listErr != nil {
@@ -342,16 +343,114 @@ func (s *Scheduler) retryKept(ctx context.Context, run domain.RunID) error {
 	if r.Worktree == "" || ctx.Err() != nil {
 		return ctx.Err()
 	}
+	return s.removeCheckoutByRule(ctx, r, s.cleanupEvidenceKey(r), s.checkUncarried)
+}
+
+// cleanupEvidenceKey is the evidence key of a removal of r's checkouts
+// after its end.
+func (s *Scheduler) cleanupEvidenceKey(r *domain.Run) string {
 	identity := r.LastCommit
 	s.mu.Lock()
 	if entry := s.runs[r.ID]; entry != nil && entry.evidenceIdentity != "" {
 		identity = entry.evidenceIdentity
 	}
 	s.mu.Unlock()
-	if identity == "" {
-		identity = "none"
+	return "cleanup:" + string(r.ID) + ":" + cmp.Or(identity, "none")
+}
+
+// copyForParent copies, for KeepForParent, what the check of an ending
+// attached subsession found on its VM's disks, which nothing reads once the
+// VM is gone, while its parent is open to ask for it. It changes nothing
+// for the end: without a copy, KeepForParent refuses.
+func (s *Scheduler) copyForParent(ctx context.Context, run domain.RunID) {
+	r, err := s.cfg.Store.GetRun(ctx, run)
+	if err == nil && r.OutcomeHeld() {
+		var parent *domain.Run
+		if parent, err = s.cfg.Store.GetRun(ctx, r.ParentRunID); err == nil && !parent.Status.Terminal() {
+			ctx, cancel := context.WithTimeout(ctx, s.cfg.uncarriedCheck)
+			defer cancel()
+			err = s.cfg.Git.CopyUncarried(ctx, run)
+		}
 	}
-	return s.removeCheckoutByRule(ctx, r, "cleanup:"+string(r.ID)+":"+identity)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		slog.Warn("scheduler: copy what a subsession's checkout holds for its parent", "run", run, "error", err)
+	}
+}
+
+// KeepForParent puts what the kept checkouts of run, an ended subsession,
+// hold on workspace branches on its parent's say-so, has the rule every
+// removal goes by remove them, and notes both sessions. attached is as for
+// DiscardKeptForParent. When it refuses, or the rule still keeps one, the
+// checkouts stay.
+func (s *Scheduler) KeepForParent(ctx context.Context, run, parent domain.RunID, attached func() error) ([]protocol.ChildKeptBranch, error) {
+	r, release, err := s.holdKept(ctx, run)
+	if err != nil {
+		return nil, keptBusyForParent(run, err)
+	}
+	defer release()
+	if err = attached(); err != nil {
+		return nil, err
+	}
+	refuse := func(format string, args ...any) error {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(format, args...)}
+	}
+	if !r.Status.Terminal() {
+		return nil, refuse("session %s was resumed, and its checkout is its own", run)
+	}
+	rows, err := s.cfg.Store.ListPublishRefusals(ctx, run)
+	if err != nil {
+		return nil, fmt.Errorf("scheduler: read session %s's unpublished branches: %w", run, err)
+	}
+	if !slices.ContainsFunc(rows, func(row domain.PublishRefusal) bool { return row.Outcome == domain.PublishCheckoutKept }) {
+		return nil, refuse("session %s has no kept checkout", run)
+	}
+	keepCtx, cancel := context.WithTimeout(ctx, protocol.RunRepublishTimeout)
+	defer cancel()
+	made, err := s.cfg.Git.KeepWork(keepCtx, run)
+	branches := make([]protocol.ChildKeptBranch, len(made))
+	var list strings.Builder
+	for i, b := range made {
+		branches[i] = protocol.ChildKeptBranch{Branch: b.Branch, Commit: b.Commit, Holds: b.Holds, Repository: s.repositoryName(ctx, r, b.Key)}
+		list.WriteString("\nbranch " + b.Branch + ": " + b.Holds)
+	}
+	if err != nil {
+		return nil, refuse("the checkout of session %s stays, with all it holds: %s", run, gitengine.ReasonText(err))
+	}
+	if err = s.removeCheckoutByRule(ctx, r, s.cleanupEvidenceKey(r), func(context.Context, domain.RunID) error { return nil }); err != nil {
+		if len(made) > 0 {
+			return nil, refuse("the work of session %s is on branches, but its checkout stays: %s%s", run, gitengine.ReasonText(err), list.String())
+		}
+		return nil, refuse("the checkout of session %s stays: %s", run, gitengine.ReasonText(err))
+	}
+	s.publishAgentNote(ctx, r.WorkspaceID, run, "", fmt.Sprintf("Put the work in the checkout Cloudfield kept for this session on branches and removed the checkout, as its parent session %s asked.", parent)+list.String())
+	s.publishAgentNote(ctx, r.WorkspaceID, parent, "", fmt.Sprintf("This session put the work in the checkout Cloudfield kept for its subsession %s on branches and removed the checkout.", run)+list.String())
+	return branches, nil
+}
+
+// repositoryName names the repository of r whose checkout key is, "" for a
+// session of one.
+func (s *Scheduler) repositoryName(ctx context.Context, r *domain.Run, key domain.RunID) string {
+	if len(r.Extras) == 0 {
+		return ""
+	}
+	if i := slices.IndexFunc(r.Extras, func(x domain.RunRepo) bool { return x.Key == key }); i >= 0 {
+		return r.Extras[i].Name
+	}
+	ws, err := s.cfg.Store.GetWorkspace(ctx, r.WorkspaceID)
+	if err != nil {
+		slog.Warn("scheduler: read the name of a session's repository", "run", r.ID, "error", err)
+		return ""
+	}
+	return ws.Name
+}
+
+// KeepRefusal is why KeepForParent would refuse run, as far as the server
+// knows it without reading a checkout, or "".
+func (s *Scheduler) KeepRefusal(run domain.RunID) string {
+	if err := s.cfg.Git.KeepRefusal(run); err != nil {
+		return gitengine.ReasonText(err)
+	}
+	return ""
 }
 
 // DiscardKept deletes, whatever they hold, the checkouts Cloudfield keeps

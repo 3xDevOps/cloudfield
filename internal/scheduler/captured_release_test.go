@@ -838,7 +838,7 @@ func checkCapturedPark(t *testing.T, refusal error) {
 	if err = s.captureFinishEvidence(ctx, f.run.ID, domain.RunMerged, "park"); err != nil || len(capture.reqs) != 0 {
 		t.Errorf("close during parking: evidence requests %d, %v", len(capture.reqs), err)
 	}
-	if err = s.removeCheckoutByRule(ctx, &f.run, "cleanup:park"); !errors.Is(err, errIncompletePark) || len(f.git.removed) != 0 {
+	if err = s.removeCheckoutByRule(ctx, &f.run, "cleanup:park", s.checkUncarried); !errors.Is(err, errIncompletePark) || len(f.git.removed) != 0 {
 		t.Fatalf("checkout cleanup before this park was selected: removed %v, %v", f.git.removed, err)
 	}
 	if err = s.destroyWithState(ctx, f.run.ID, "vm"); err != nil || !f.vm.removed {
@@ -863,7 +863,7 @@ func checkCapturedPark(t *testing.T, refusal error) {
 	if err = f.objects.CheckState(ctx, points[0]); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.removeCheckoutByRule(ctx, &f.run, "cleanup:park"); err != nil || !slices.Equal(f.git.removed, checkoutKeys(&f.run)) || len(capture.reqs) != 0 {
+	if err = s.removeCheckoutByRule(ctx, &f.run, "cleanup:park", s.checkUncarried); err != nil || !slices.Equal(f.git.removed, checkoutKeys(&f.run)) || len(capture.reqs) != 0 {
 		t.Fatalf("parked checkout cleanup: removed %v, evidence requests %d, %v", f.git.removed, len(capture.reqs), err)
 	}
 	if f.vm.boots != 0 {

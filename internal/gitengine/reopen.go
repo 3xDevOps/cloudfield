@@ -105,6 +105,9 @@ func (e *Engine) reopenCheckout(ctx context.Context, r domain.RunRepo, last, ori
 		return ReopenedCheckout{}, err
 	}
 	if kept {
+		if err = e.forgetKeptCopy(r.Key); err != nil {
+			return ReopenedCheckout{}, err
+		}
 		if err = e.reoriginKept(ctx, r.Key, checkout, origin, carried, resetAfter, agent); err != nil {
 			return ReopenedCheckout{}, err
 		}

@@ -162,7 +162,7 @@ func cleanNoticeText(text string, maxBytes int) string {
 func isChildMethod(method string) bool {
 	switch method {
 	case protocol.MethodChildOptions, protocol.MethodChildStart, protocol.MethodChildList,
-		protocol.MethodChildCancel, protocol.MethodChildFetch, protocol.MethodChildDiscard:
+		protocol.MethodChildCancel, protocol.MethodChildFetch, protocol.MethodChildDiscard, protocol.MethodChildKeep:
 		return true
 	}
 	return false

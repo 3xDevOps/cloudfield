@@ -13,6 +13,7 @@ import (
 func TestSubsessionSettlesAKeptCheckout(t *testing.T) {
 	for command, result := range map[string]string{
 		"discard": `{"run_id":"run-b","discarded":[{"branch":"cloudfield/b","reason":"a stash"}]}`,
+		"keep":    `{"run_id":"run-b","branches":[{"branch":"cloudfield/kept/run-b/stash/0","commit":"c","holds":"stash@{0}"}],"not_kept":"files git ignores"}`,
 	} {
 		socket := newCLISocket(t, func(protocol.Request) protocol.Response {
 			return protocol.Response{Result: json.RawMessage(result)}

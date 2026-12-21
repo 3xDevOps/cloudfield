@@ -56,6 +56,7 @@ var socketMethods = map[string]sessionText{
 	protocol.MethodChildOptions:     {none: "the limits, accounts and agents the caller may start a subsession on"},
 	protocol.MethodChildFetch:       {none: "the ref and commit of the caller's own subsession"},
 	protocol.MethodChildDiscard:     {none: "what the kept checkout of the caller's own attached subsession held, of the caller's tree"},
+	protocol.MethodChildKeep:        {none: "the branches made of the caller's own attached subsession's work, of the caller's tree"},
 }
 
 func init() {

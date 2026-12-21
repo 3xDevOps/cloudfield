@@ -196,7 +196,7 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 	); err != nil {
 		return nil, err
 	}
-	work, carry, err := e.carryCheckout(ctx, key, listed, repo, &c)
+	work, carry, err := e.carryCheckout(ctx, key, listed, repo, &c, false)
 	if err != nil {
 		return nil, err
 	}

@@ -35,6 +35,7 @@ type fakeRuns struct {
 	// settledKept is what each parent did with its subsessions' kept
 	// checkouts.
 	settledKept []domain.RunID
+	keepRefusal string
 	// spare is the session ID of the spare session that waits for a
 	// subsession, and dropped those removed. A launch misses the spare
 	// while missed is set, which AwaitSpare clears after awaitGone.
@@ -224,6 +225,16 @@ func (f *fakeRuns) DiscardKeptForParent(_ context.Context, run, parent domain.Ru
 	f.settledKept = append(f.settledKept, parent+" discards "+run)
 	return []protocol.ChildKept{{Branch: "cloudfield/review", Reason: "a stash"}}, nil
 }
+
+func (f *fakeRuns) KeepForParent(_ context.Context, run, parent domain.RunID, attached func() error) ([]protocol.ChildKeptBranch, error) {
+	if err := attached(); err != nil {
+		return nil, err
+	}
+	f.settledKept = append(f.settledKept, parent+" keeps "+run)
+	return []protocol.ChildKeptBranch{{Branch: "cloudfield/kept/" + string(run) + "/stash/0", Commit: "c", Holds: "stash@{0}"}}, nil
+}
+
+func (f *fakeRuns) KeepRefusal(domain.RunID) string { return f.keepRefusal }
 
 func (f *fakeRuns) DefaultMode(_ context.Context, _, _ domain.MemberID, agent string) (domain.LaunchMode, error) {
 	if agent == "antigravity" {

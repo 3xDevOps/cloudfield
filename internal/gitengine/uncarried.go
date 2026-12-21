@@ -480,9 +480,7 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []Uncar
 	var remaining, branches []UncarriedWork
 	for _, w := range found {
 		if len(w.Commit) == len(meta.Base) && validObjectID(w.Commit) {
-			// Cleanup can still move the backup to HEAD after this check.
-			held, checkErr := e.git(ctx, repo, "--no-replace-objects", "for-each-ref", "--count=2", "--format=%(refname)", "--contains", w.Commit, "refs/heads/", "refs/tags/")
-			if checkErr == nil && held != "" && (w.Kind != uncarriedBranch || held != "refs/heads/"+meta.Branch) {
+			if e.workspaceHolds(ctx, repo, meta, w) {
 				continue
 			}
 			if w.Kind == uncarriedBranch {
@@ -512,6 +510,14 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []Uncar
 	}), true, nil
 }
 
+// workspaceHolds reports whether a branch or tag of repo holds w's commit.
+// For a local branch the session's own branch alone is not enough: cleanup
+// can still move the backup to HEAD after this check.
+func (e *Engine) workspaceHolds(ctx context.Context, repo string, meta runMeta, w UncarriedWork) bool {
+	held, err := e.git(ctx, repo, "--no-replace-objects", "for-each-ref", "--count=2", "--format=%(refname)", "--contains", w.Commit, "refs/heads/", "refs/tags/")
+	return err == nil && held != "" && (w.Kind != uncarriedBranch || held != "refs/heads/"+meta.Branch)
+}
+
 // carriedKinds are the kinds of uncarried work a carry holds.
 var carriedKinds = []string{uncarriedStash, uncarriedWorktree, uncarriedDirtyWorktree, uncarriedOperation}
 
@@ -533,7 +539,7 @@ func (e *Engine) carryUncarried(ctx context.Context, key domain.RunID, found []U
 	if err != nil {
 		return found, nil, false, err
 	}
-	_, carried, err = e.carryCheckout(ctx, key, meta, repo, nil)
+	_, carried, err = e.carryCheckout(ctx, key, meta, repo, nil, false)
 	if err != nil {
 		return found, nil, false, fmt.Errorf("gitengine: carry the git work of session %s: %w", key, err)
 	}
@@ -549,6 +555,9 @@ func (e *Engine) carryUncarried(ctx context.Context, key domain.RunID, found []U
 // out of time, as the reason to keep key's checkout, or forgets the reason
 // when both are empty.
 func (e *Engine) recordUncarried(key domain.RunID, found []UncarriedWork, failure error) error {
+	if err := e.forgetKeptCopy(key); err != nil {
+		return err
+	}
 	var reasons []string
 	switch {
 	case errors.Is(failure, context.DeadlineExceeded):
@@ -650,7 +659,7 @@ func (e *Engine) forgetKeptMarks(run domain.RunID) error {
 	if err != nil {
 		return err
 	}
-	for _, name := range []string{commitRefusedFile, uncarriedFile} {
+	for _, name := range []string{commitRefusedFile, uncarriedFile, keptCopyFile} {
 		if err = os.Remove(filepath.Join(store, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("gitengine: forget why session %s kept its checkout: %w", run, err)
 		}

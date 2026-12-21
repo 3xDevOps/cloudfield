@@ -207,6 +207,10 @@ func (e *Engine) ListCarry(ctx context.Context, key domain.RunID) (guest.CarryLi
 	return l, nil
 }
 
+// worktreeCommitSubject starts the subject of commitLinkedWorktree's
+// commits.
+const worktreeCommitSubject = "wip: linked worktree "
+
 // commitLinkedWorktree makes, in key's snapshot store, an unsigned commit on
 // head of the files of the linked worktree in dir of checkout, whose record
 // in gitDir is admin, and returns it, or head when the files are head's.
@@ -289,7 +293,7 @@ func (e *Engine) commitLinkedWorktree(ctx context.Context, key domain.RunID, che
 			"GIT_AUTHOR_NAME="+committerName, "GIT_AUTHOR_EMAIL="+committerEmail, "GIT_AUTHOR_DATE=@"+date+" +0000",
 			"GIT_COMMITTER_NAME="+committerName, "GIT_COMMITTER_EMAIL="+committerEmail, "GIT_COMMITTER_DATE=@"+date+" +0000",
 		)
-		if commit, err = e.gitInput(ctx, scratch, env, []byte("wip: linked worktree "+dir+"\n"), "commit-tree", files, "-p", head); err != nil {
+		if commit, err = e.gitInput(ctx, scratch, env, []byte(worktreeCommitSubject+dir+"\n"), "commit-tree", files, "-p", head); err != nil {
 			return "", "", err
 		}
 		wants = append(wants, commit)
@@ -402,8 +406,10 @@ func manifestOf(key domain.RunID, base string, held map[string]string, l guest.C
 // every object it names. A checkout in a VM is listed by its guest. A
 // checkout with no such work, still at its fork point, forgets its carry,
 // and nil is returned. A capture is bound into the manifest it returns.
-// Nothing a carry holds enters repo under any ref.
-func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMeta, repo string, capture *artifact.Capture) (carryManifest, *Carry, error) {
+// Nothing a carry holds enters repo under any ref. aside leaves the
+// checkout's carry as it is: the one returned is the caller's to use and
+// prune, and no reopen restores it.
+func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMeta, repo string, capture *artifact.Capture, aside bool) (carryManifest, *Carry, error) {
 	run, _ := domain.ParentRun(key)
 	archive := savedRepo(repo, run)
 	dir := carryDir(archive, key)
@@ -437,6 +443,9 @@ func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMe
 	m, err := list()
 	if err != nil {
 		return carryManifest{}, nil, err
+	}
+	if m.empty() && aside {
+		return m, nil, nil
 	}
 	if m.empty() {
 		// With nothing of its own, the session's next checkout still needs
@@ -526,7 +535,7 @@ func (e *Engine) carryCheckout(ctx context.Context, key domain.RunID, meta runMe
 		return carryManifest{}, nil, err
 	}
 	carried := &Carry{Digest: digest, Size: packed + int64(len(data))}
-	if capture != nil {
+	if capture != nil || aside {
 		// The capture makes this carry current with itself, so one that
 		// fails leaves the carry before it in place.
 		return m, carried, nil

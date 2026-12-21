@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -58,6 +59,11 @@ func (s *Service) keptNotice(ctx context.Context, c *domain.ChildReservation, ke
 	cli := s.cfg.Runs.RunCLI(ctx, c.ParentRunID)
 	var b strings.Builder
 	fmt.Fprintf(&b, "Cloudfield keeps the checkout of your subsession %s (%s), which ended: it holds work no branch has.", c.RunID, c.Purpose)
+	if why := s.cfg.Runs.KeepRefusal(c.RunID); why != "" {
+		fmt.Fprintf(&b, "\nCloudfield cannot put this work on branches (subsession keep): %s.", why)
+	} else {
+		fmt.Fprintf(&b, "\nTo put the work on branches under cloudfield/kept/%s/ and remove the checkout: %s subsession keep --run-id %s. It cannot save %s. If it finds anything else it cannot save, it says what and removes nothing.", c.RunID, cli, c.RunID, protocol.ChildNotKept)
+	}
 	fmt.Fprintf(&b, "\nTo delete the checkout with that work, which cannot be undone: %s subsession discard --run-id %s", cli, c.RunID)
 	b.WriteString("\nIf you leave it, Cloudfield keeps the checkout, and asks your session's owner about it once your session ends.")
 	for _, row := range kept {

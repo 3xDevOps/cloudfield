@@ -115,7 +115,7 @@ func TestRecoverPublishedFilesAndGitWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, carry, err := s.e.carryCheckout(ctx, key, meta, s.repo, nil)
+	_, carry, err := s.e.carryCheckout(ctx, key, meta, s.repo, nil, false)
 	if err != nil || carry == nil {
 		t.Fatalf("carry: %v, %v", carry, err)
 	}

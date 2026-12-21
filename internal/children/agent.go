@@ -28,7 +28,7 @@ func (s *Service) Capabilities(ctx context.Context, run domain.RunID) ([]string,
 	if err != nil {
 		return nil, err
 	}
-	caps := []string{protocol.MethodChildOptions, protocol.MethodChildList, protocol.MethodChildCancel, protocol.MethodChildFetch, protocol.MethodChildDiscard}
+	caps := []string{protocol.MethodChildOptions, protocol.MethodChildList, protocol.MethodChildCancel, protocol.MethodChildFetch, protocol.MethodChildDiscard, protocol.MethodChildKeep}
 	if p.refusal == "" {
 		caps = append(caps, protocol.MethodChildStart)
 	}
@@ -63,7 +63,7 @@ func (s *Service) HandleAgent(ctx context.Context, run domain.RunID, method stri
 			return nil, perr
 		}
 		return s.list(ctx, run, p)
-	case protocol.MethodChildCancel, protocol.MethodChildFetch, protocol.MethodChildDiscard:
+	case protocol.MethodChildCancel, protocol.MethodChildFetch, protocol.MethodChildDiscard, protocol.MethodChildKeep:
 		p, perr := decode[protocol.ChildRunParams](raw)
 		if perr != nil {
 			return nil, perr
@@ -80,6 +80,8 @@ func (s *Service) HandleAgent(ctx context.Context, run domain.RunID, method stri
 			return s.cancelChild(ctx, c)
 		case protocol.MethodChildDiscard:
 			return s.discard(ctx, c)
+		case protocol.MethodChildKeep:
+			return s.keep(ctx, c)
 		}
 		return s.fetch(ctx, c)
 	}
@@ -519,6 +521,19 @@ func (s *Service) discard(ctx context.Context, c *domain.ChildReservation) (prot
 		return protocol.ChildDiscardResult{}, rpcErr(method, err)
 	}
 	return protocol.ChildDiscardResult{RunID: string(c.RunID), Discarded: held}, nil
+}
+
+func (s *Service) keep(ctx context.Context, c *domain.ChildReservation) (protocol.ChildKeepResult, error) {
+	const method = protocol.MethodChildKeep
+	if err := s.ended(ctx, c, method); err != nil {
+		return protocol.ChildKeepResult{}, err
+	}
+	// As a discard, it goes on whatever its caller does.
+	branches, err := s.cfg.Runs.KeepForParent(context.WithoutCancel(ctx), c.RunID, c.ParentRunID, s.stillAttached(ctx, c.RunID))
+	if err != nil {
+		return protocol.ChildKeepResult{}, rpcErr(method, err)
+	}
+	return protocol.ChildKeepResult{RunID: string(c.RunID), Branches: branches, NotKept: protocol.ChildNotKept}, nil
 }
 
 func (s *Service) wireOrErr(ctx context.Context, id domain.RunID, method string) (protocol.Child, error) {

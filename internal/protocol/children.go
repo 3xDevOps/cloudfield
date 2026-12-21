@@ -9,6 +9,7 @@ const (
 	MethodChildCancel  = "child.cancel"
 	MethodChildFetch   = "child.fetch"
 	MethodChildDiscard = "child.discard"
+	MethodChildKeep    = "child.keep"
 )
 
 // Child run methods on the control channel.
@@ -181,6 +182,27 @@ type ChildDiscardResult struct {
 	RunID     string      `json:"run_id"`
 	Discarded []ChildKept `json:"discarded"`
 }
+
+// ChildKeepResult is the ended child whose kept checkouts child.keep
+// removed, and the workspace branches that hold what was in them. NotKept
+// says what no branch can hold.
+type ChildKeepResult struct {
+	RunID    string            `json:"run_id"`
+	Branches []ChildKeptBranch `json:"branches"`
+	NotKept  string            `json:"not_kept"`
+}
+
+// ChildKeptBranch is a branch child.keep made. Repository is its
+// repository's name, empty for a child of one repository.
+type ChildKeptBranch struct {
+	Branch     string `json:"branch"`
+	Commit     string `json:"commit"`
+	Holds      string `json:"holds"`
+	Repository string `json:"repository,omitempty"`
+}
+
+// ChildNotKept is ChildKeepResult.NotKept.
+const ChildNotKept = "files git ignores, uncommitted files of a linked worktree outside the checkout, and what was staged apart from the files"
 
 // ChildKept is why the server kept the checkout of a child's branch.
 type ChildKept struct {

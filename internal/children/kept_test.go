@@ -17,7 +17,7 @@ import (
 // one a handoff detached, one never started, and a session that is not its
 // subsession.
 func TestAParentSettlesOnlyItsEndedSubsessionsCheckout(t *testing.T) {
-	for _, method := range []string{"child.discard"} {
+	for _, method := range []string{"child.discard", "child.keep"} {
 		t.Run(method, func(t *testing.T) {
 			h := newHarness(t)
 			h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
@@ -61,8 +61,8 @@ func TestCapabilitiesNameTheKeptCheckoutActions(t *testing.T) {
 	h := newHarness(t)
 	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
 	caps, err := h.svc.Capabilities(context.Background(), parent.ID)
-	if err != nil || !slices.Contains(caps, "child.discard") {
-		t.Fatalf("capabilities = %v, %v; want child.discard", caps, err)
+	if err != nil || !slices.Contains(caps, "child.discard") || !slices.Contains(caps, "child.keep") {
+		t.Fatalf("capabilities = %v, %v; want child.discard and child.keep", caps, err)
 	}
 }
 
@@ -128,7 +128,8 @@ func TestAParentIsToldOnceOfAKeptCheckout(t *testing.T) {
 		t.Fatalf("the parent was told %d times, %d as a notice that starts no sandbox, want once: %q", len(bodies), h.mail.stored-stored, bodies)
 	}
 	for _, want := range []string{
-		"subsession " + string(kept) + " (adversarial review)", "aether-internal subsession discard --run-id " + string(kept),
+		"subsession " + string(kept) + " (adversarial review)", "aether-internal subsession keep --run-id " + string(kept),
+		"cannot save " + protocol.ChildNotKept, "aether-internal subsession discard --run-id " + string(kept),
 		"Branch cloudfield/" + string(kept) + ": " + reason, "Branch cloudfield/" + string(kept) + "-docs: a stash",
 	} {
 		if !strings.Contains(bodies[0], want) {
@@ -144,11 +145,14 @@ func TestAParentIsToldOnceOfAKeptCheckout(t *testing.T) {
 	if err := h.db.DeletePublishRefusal(h.ctx, kept, kept); err != nil {
 		t.Fatal(err)
 	}
+	h.runs.keepRefusal = "no copy of it was made"
 	h.now = h.now.Add(time.Hour)
 	h.end(kept, domain.RunCompleted, "")
 	h.keep(kept, kept, reason)
 	h.settle()
 	if again := told(); len(again) != 2 {
 		t.Fatalf("a checkout kept again told the parent %d times in all, want 2", len(again))
+	} else if strings.Contains(again[1], "subsession keep --run-id") || !strings.Contains(again[1], "cannot put this work on branches (subsession keep): no copy of it was made.") {
+		t.Fatalf("the notice of work that cannot be kept offers keep, or lacks why not:\n%s", again[1])
 	}
 }
