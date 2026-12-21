@@ -85,11 +85,11 @@ names the tools it needs and stops without them.
 The quota test fails, without a verdict, on a machine where the three VMs
 use under 5 cores with no quota: nothing there shows the quota holding.
 
-Both tests put the units in the team slice themselves and remove the slice
-at the end. As in the [VM tests](testing.md#vm-tests), unless
-`shmem_enabled` is `deny`, the host keeps `shmem_enabled` at `advise`
-and `khugepaged/max_ptes_none` at 0 until reboot. Keep the verbose test
-log with the commit it ran on. It holds every figure.
+Both tests remove the team slice at the end. If the host's
+`shmem_enabled` policy is `deny`, the tests leave both huge page settings
+alone. Otherwise they set `khugepaged/max_ptes_none` to 0 and change
+`shmem_enabled` only from `never` to `advise`. These changes last until
+reboot. Keep the verbose test log with the commit it ran on.
 
 ## Measure a quota on a machine that runs sessions
 
