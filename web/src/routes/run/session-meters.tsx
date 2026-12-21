@@ -62,6 +62,10 @@ export function SessionMeters({ run, active, onOpen }: { run: RunRecord; active:
   if (meters.length === 0) return null
   const stale = Boolean(box && error)
   const worst = meters.some((m) => m.tone === 'failed') ? 'failed' : meters.some((m) => m.tone === 'warning') ? 'warning' : 'muted'
+  // The alert mark and its gap take 26px, so the words and bars fold that much sooner while it shows.
+  const [folded, bars, words] = stale
+    ? ['@max-[170px]/meters:px-1.5', '@min-[170px]/meters:flex', '@min-[23.25em]/meters:inline']
+    : ['@max-[144px]/meters:px-1.5', '@min-[144px]/meters:flex', '@min-[21em]/meters:inline']
   return (
     <div data-slot="resource-meters" className="@container/meters col-start-4 row-start-2 flex h-9 min-w-0 items-center justify-end text-ui-sm">
       <Button
@@ -74,15 +78,15 @@ export function SessionMeters({ run, active, onOpen }: { run: RunRecord; active:
             {stale && <span className="block text-state-failed">{error}</span>}
           </>
         }
-        className={cn(trayItem, 'hidden gap-3 @min-[28px]/meters:inline-flex @max-[144px]/meters:px-1.5')}
+        className={cn(trayItem, 'hidden gap-3 @min-[28px]/meters:inline-flex', folded)}
         onClick={onOpen}
       >
         {stale
           ? <CircleAlert aria-hidden className="text-state-failed" />
           : <Gauge aria-hidden className={cn('@min-[144px]/meters:hidden', toneText[worst] ?? 'text-icon-faint')} />}
         {meters.map((m) => (
-          <span key={m.label} className={cn('hidden items-center gap-1.5 @min-[144px]/meters:flex', stale && 'opacity-muted')}>
-            <span className={cn('hidden @min-[21em]/meters:inline', toneText[m.tone])}>{m.label}</span>
+          <span key={m.label} className={cn('hidden items-center gap-1.5', bars, stale && 'opacity-muted')}>
+            <span className={cn('hidden', words, toneText[m.tone])}>{m.label}</span>
             <ProgressBar value={m.used} max={m.limit} className="w-8 bg-seam" fillClassName={cn('transition-none', fill[m.tone])} />
           </span>
         ))}

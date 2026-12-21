@@ -158,6 +158,17 @@ describe('SessionMeters', () => {
     expect(groups.map((group) => group.firstElementChild!.className)).toEqual(groups.map(() => expect.stringContaining('hidden @min-[21em]/meters:inline')))
     expect(groups.map((group) => group.textContent)).toEqual(['Memory', 'CPU'])
   })
+  it('folds the words and the bars 26px sooner while the failed mark shows, so the button stays inside its cell', async () => {
+    render(<SessionMeters run={session('run_1', { state: 'awake' })} active onOpen={() => {}} />)
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    stats.mockRejectedValue(new Error('system.stats: gateway timeout'))
+    await act(() => vi.advanceTimersByTimeAsync(5000))
+    const button = resources()!
+    expect(button.className).toContain('@max-[170px]/meters:px-1.5')
+    const groups = [...button.querySelectorAll(':scope > span')]
+    expect(groups.map((group) => group.className)).toEqual(groups.map(() => expect.stringContaining('hidden items-center gap-1.5 @min-[170px]/meters:flex')))
+    expect(groups.map((group) => group.firstElementChild!.className)).toEqual(groups.map(() => expect.stringContaining('hidden @min-[23.25em]/meters:inline')))
+  })
 })
 
 describe('sessionMeters', () => {
