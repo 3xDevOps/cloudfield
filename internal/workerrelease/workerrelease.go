@@ -106,7 +106,7 @@ func refuse(why string) error { return fmt.Errorf("%w: %s", ErrRefused, why) }
 // standing reports whether a is a complete admission under a serve order
 // or a lease, as the worker writes one.
 func standing(a workercheck.Admission) bool {
-	if a.CreateID == "" || a.CreatedAt.IsZero() {
+	if a.CreateID == "" || a.CreatedAt.IsZero() || a.Epoch < 1 || a.Seq < 1 {
 		return false
 	}
 	switch a.Under {
