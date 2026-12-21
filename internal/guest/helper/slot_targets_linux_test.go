@@ -28,7 +28,7 @@ func TestHelperMountTargetsStayUntilTheLastRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := parkedHelper(t, table, "a", "one")
-	b := parkedHelper(t, table, "b", "one")
+	b := parkedHelper(t, table, "b", "two")
 	if err = table.remove(t.Context(), a); err != nil {
 		t.Fatal(err)
 	}
