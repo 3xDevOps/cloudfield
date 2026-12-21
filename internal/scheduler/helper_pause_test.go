@@ -46,7 +46,7 @@ func frozenBeside(t *testing.T, e *testEnv, rt *acpRuntime, parent, child domain
 // returns the count of the commits that ran.
 func frozenHelpersRefuse(rt *acpRuntime, vms *fakeHelperVMs) *atomic.Int32 {
 	commits := new(atomic.Int32)
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
 		if !slices.Contains(argv, helperCommitScript) {
 			return 0, "", nil
@@ -63,7 +63,7 @@ func frozenHelpersRefuse(rt *acpRuntime, vms *fakeHelperVMs) *atomic.Int32 {
 		commits.Add(1)
 		return 0, "", nil
 	}
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	vms.guest.mu.Lock()
 	vms.guest.fail = func(call string, _ int) error {
 		if call != "thaw" {
@@ -252,9 +252,9 @@ func TestAPauseOfASubsessionEndsAtItsLimitWhenTheGuestDoesNotAnswer(t *testing.T
 				}
 				ask = e.sched.Resume
 			}
-			rt.mu.Lock()
+			rt.fakeRuntime.mu.Lock()
 			rt.pauseBlock, rt.resumeBlock = silent, silent
-			rt.mu.Unlock()
+			rt.fakeRuntime.mu.Unlock()
 			done := make(chan error, 1)
 			go func() { done <- ask(context.WithoutCancel(t.Context()), child.ID, e.member.ID) }()
 			select {
@@ -308,7 +308,7 @@ func TestAResumeOfASubsessionThatTakesItsLimitIsStillPublished(t *testing.T) {
 		t.Fatal(err)
 	}
 	cid := sandboxOf(e, child.ID)
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	rt.resumeBlock = func(ctx context.Context, id runtime.ID) error {
 		if id == cid {
 			// The guest's answer comes as the limit of the steps ends.
@@ -316,7 +316,7 @@ func TestAResumeOfASubsessionThatTakesItsLimitIsStillPublished(t *testing.T) {
 		}
 		return nil
 	}
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	sub := e.subscribe(t)
 	if err = e.sched.Resume(context.WithoutCancel(t.Context()), child.ID, e.member.ID); err != nil {
 		t.Fatalf("the resume: %v", err)

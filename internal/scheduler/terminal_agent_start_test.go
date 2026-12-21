@@ -250,7 +250,7 @@ func TestTerminalReportsDuringAReadStartOneMoreRead(t *testing.T) {
 	supervisor := e.rt.execHandler
 	var reads atomic.Int32
 	release := make(chan struct{})
-	e.rt.mu.Lock()
+	e.rt.fakeRuntime.mu.Lock()
 	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
 		code, out, err := supervisor(id, argv)
 		if len(argv) == 5 && argv[3] == "aether-state" {
@@ -259,7 +259,7 @@ func TestTerminalReportsDuringAReadStartOneMoreRead(t *testing.T) {
 		}
 		return code, out, err
 	}
-	e.rt.mu.Unlock()
+	e.rt.fakeRuntime.mu.Unlock()
 	report := func() {
 		t.Helper()
 		if err := e.sched.TerminalChanged(t.Context(), run); err != nil {

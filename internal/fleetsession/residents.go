@@ -10,6 +10,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/grpc/codes"
@@ -40,15 +41,22 @@ import (
 // repeat of its own call alone. A call with no ID, a save, and a call that
 // makes, starts or removes a VM are not taken. A call on a VM the machine
 // cannot read is neither carried out nor refused.
+//
+// Create and FirstBoot make and first start a VM under the team's serve
+// order. They are no Host calls.
 type Residents struct {
 	hostpb.UnimplementedHostServer
 	sessions *Sessions
 	teams    *hostvm.Teams
+	now      func() time.Time
 
 	mu sync.Mutex
 	// outlets is how to open a stream on each link's connection, from
 	// Linked until that connection's context ends.
 	outlets map[*workercheck.Link]outlet
+	// creating holds, for each session of a team with a create being
+	// carried out, what closes when that create has ended.
+	creating map[string]chan struct{}
 }
 
 // outlet opens a stream on one link's connection, which ends with ctx.
@@ -60,7 +68,7 @@ type outlet struct {
 // Residents is the Host service over teams, which is hostvm.NewTeams with
 // s.Team as its identity.
 func (s *Sessions) Residents(teams *hostvm.Teams) *Residents {
-	return &Residents{sessions: s, teams: teams, outlets: map[*workercheck.Link]outlet{}}
+	return &Residents{sessions: s, teams: teams, now: time.Now, outlets: map[*workercheck.Link]outlet{}, creating: map[string]chan struct{}{}}
 }
 
 var errNoSession = status.Error(codes.NotFound, "no such session")
@@ -114,7 +122,7 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 		OpId: id, RunId: req.GetRunId(), Generation: req.GetGeneration(), Seq: req.GetSeq(), Op: req.GetOp(),
 	})
 	if err != nil {
-		return nil, status.Error(codes.Unavailable, "this machine cannot take the call")
+		return nil, errUntaken
 	}
 	reply.Status, reply.Repeat, reply.State = answer.GetStatus(), answer.GetRepeat(), answer.GetState()
 	// The machine's own words name its paths and its other VMs.

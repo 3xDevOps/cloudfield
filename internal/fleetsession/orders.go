@@ -1,0 +1,369 @@
+package fleetsession
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/hostvm"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
+)
+
+// orderRefusals are the checks' answers to a create they do not admit. Each
+// is about the controller's own documents and team, so it is answered in
+// the checks' words. Any other failure is this machine's own.
+var orderRefusals = []error{
+	workercheck.ErrNoStatements, workercheck.ErrDocument, workercheck.ErrStaleEpoch, workercheck.ErrStale,
+	workercheck.ErrNoReference, workercheck.ErrGrant, workercheck.ErrGrantUsed, workercheck.ErrWithdrawn,
+	workercheck.ErrOverLimits, workercheck.ErrHeld, workercheck.ErrReader, workercheck.ErrLimitsPending,
+}
+
+// Create makes, and does not start, the session VM a controller asks for
+// under the serve order this machine holds for its team: req is a create
+// Call and statement the create statement the controller signed for it. It
+// is not a Host call, and nothing carries one to it yet. A machine whose
+// checks take no statements refuses every create.
+//
+// Nothing in req says who asks. The team and the controller are the
+// link's, the statement is opened with the key of the link's certificate,
+// and it names the session and the generation of req. The checks admit
+// the create with the kind of a session VM, the statement's class, the
+// CPU and memory ceilings of req's own spec and the statement's end, so
+// the VM that is made is the one they checked, and it ends then.
+//
+// The creates of one session of a team are carried out one at a time. A
+// session that has a VM here, whole, half made or of another controller of
+// its team, gets no other until that one is removed: the checks' record
+// of it is not replaced, and it stays its controller's to call.
+//
+// The checks write the create down before anything is made. From then the
+// generation is used, whatever becomes of the VM: a create that was
+// refused, failed or cut short is not made again. Every later create
+// under the same statement carries nothing out. With the same VM,
+// whatever its call ID, it is answered what the first was, while the
+// checks still take the statement. With another VM, or where this machine
+// took no create under the statement, it is refused. This machine admits
+// the start itself, as the call before req's: req's sequence is 2 or
+// more. Just before the VM is made it asks again whether the create still
+// stands, as stands does, and then whether the statement's time to start
+// has passed.
+func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	l, err := r.sessions.link(ctx)
+	if err != nil {
+		return nil, refused(err)
+	}
+	reply := &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused}
+	run, generation, spec := req.GetRunId(), req.GetGeneration(), req.GetSpec()
+	if req.GetOpId() == "" || req.GetOp() != "create" || req.GetSeq() < 2 {
+		reply.Error = "a create under a serve order names its call, and is numbered after the admit this machine makes for it"
+		return reply, nil
+	}
+	if err = r.teams.Takes(run, generation, spec); err != nil {
+		reply.Error = err.Error()
+		return reply, nil
+	}
+	shape := workercheck.Shape{CPUMillis: int64(math.Ceil(spec.GetCpuLimit() * 1000)), MemoryBytes: spec.GetMemoryLimitBytes()}
+	if shape.CPUMillis < 1 || shape.MemoryBytes < 1 {
+		reply.Error = "a VM made under a serve order has a CPU and a memory ceiling"
+		return reply, nil
+	}
+	key, _ := base64.RawURLEncoding.DecodeString(l.Controller)
+	s, err := placementv1.OpenStatement(statement, key)
+	switch {
+	case err != nil:
+		reply.Error = fmt.Sprintf("%v: %v", workercheck.ErrDocument, err)
+		return reply, nil
+	case s.Session != run || s.Generation != generation:
+		reply.Error = fmt.Sprintf("the create statement is for session %q generation %d, not this call's", s.Session, s.Generation)
+		return reply, nil
+	}
+	admit, err := admitOf(spec)
+	if err != nil {
+		reply.Error = "the VM's spec cannot be read"
+		return reply, nil
+	}
+	leave, err := r.turn(ctx, l.Team.String()+"/"+run)
+	if err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
+	defer leave()
+
+	// A create the checks already hold is answered from the record, also
+	// while this machine takes no new VM.
+	record, err := r.sessions.worker.VM(l, run)
+	switch {
+	case err != nil && !errors.Is(err, workercheck.ErrNoSuchSession):
+		return nil, refused(err)
+	case err != nil || record.Grant != s.CreateID || record.Generation != generation:
+		if err = r.sessions.MayStart(l.Team); err != nil {
+			reply.Error = err.Error()
+			return reply, nil
+		}
+		// Asked before the checks replace the session's record, which
+		// they do for any later generation the team states.
+		var has int64
+		if has, err = r.teams.Made(ctx, run); err != nil {
+			return nil, errUnread
+		}
+		if has != 0 {
+			reply.Error = "the session has a VM on this machine, which is removed before another is made for it"
+			return reply, nil
+		}
+	}
+	created, err := r.sessions.worker.CreateUnderOrder(l, statement, workercheck.Request{
+		Session: run, Kind: string(vmkind.Session), Class: s.Class, Shape: shape, EndsAt: s.EndBy.Time,
+	}, r.now())
+	switch {
+	case errors.Is(err, workercheck.ErrLinkClosed):
+		return nil, refused(err)
+	case slices.ContainsFunc(orderRefusals, func(refusal error) bool { return errors.Is(err, refusal) }):
+		reply.Error = err.Error()
+		if errors.Is(err, workercheck.ErrOverLimits) {
+			reply.RefusedClass = string(hostcall.ClassTeam)
+		}
+		return reply, nil
+	case err != nil:
+		// The reason may name this machine's paths. The create may be
+		// written down: asked again, it is answered as a repeat if it is.
+		return nil, status.Error(codes.Unavailable, "this machine cannot record the create")
+	}
+	if record, err = r.sessions.worker.VM(l, run); err != nil && !errors.Is(err, workercheck.ErrNoSuchSession) {
+		return nil, refused(err)
+	}
+	if err != nil || record.Grant != created.ID || record.Generation != generation || record.EndsAt.IsZero() {
+		reply.Error = fmt.Sprintf("the session's record on this machine is no longer of that create of generation %d", generation)
+		return reply, nil
+	}
+
+	if created.Repeat {
+		return r.answered(ctx, record, admit, reply)
+	}
+
+	admitted, err := r.teams.Call(ctx, &hostpb.CallRequest{
+		OpId: orderCallID(record, admit), RunId: run, Generation: generation, Seq: req.GetSeq() - 1, Op: "admit",
+	})
+	if err != nil {
+		return nil, errUntaken
+	}
+	if admitted.GetStatus() != hostcall.StatusDone {
+		relay(reply, admitted, generation)
+		return reply, nil
+	}
+	// The time is read once stands has waited for all it asks.
+	still := func() error {
+		if gone := r.stands(l, record); gone != nil {
+			return gone
+		}
+		if r.now().After(s.CreateBy.Add(signed.ClockTolerance)) {
+			return errors.New("the create statement's time to start has passed")
+		}
+		return nil
+	}
+	answer, err := r.teams.Call(vm.EndingAt(hostvm.Guarded(hostvm.Stated(ctx, created.ID), still), record.EndsAt), &hostpb.CallRequest{
+		OpId: orderCallID(record, "create"), RunId: run, Generation: generation, Seq: req.GetSeq(), Op: "create",
+		Spec: spec, Reservation: admitted.GetReservation(),
+	})
+	if err != nil {
+		return nil, errUntaken
+	}
+	relay(reply, answer, generation)
+	return reply, nil
+}
+
+// FirstBoot starts, for the first time and never again, the VM that a
+// create under a serve order made for the controller of ctx's link: req is
+// a boot Call of the generation the checks and the machine both record. It
+// is not a Host call, and nothing carries one to it yet. The VM is one the
+// checks admitted under a serve order, with an end, that its create was
+// answered as made, whole, to end then, and that has not started: the VM
+// of a create that was cut short is not started, whole or not. Just before
+// it starts, the boot asks whether its create still stands, as stands
+// does. A boot that was refused or cut short has not left a VM a later
+// first boot starts unless the VM is still as it was made.
+func (r *Residents) FirstBoot(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	l, err := r.sessions.link(ctx)
+	if err != nil {
+		return nil, refused(err)
+	}
+	reply := &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused}
+	if req.GetOpId() == "" || req.GetOp() != "boot" {
+		reply.Error = "a first boot names its call, and is a boot"
+		return reply, nil
+	}
+	record, err := r.sessions.worker.VM(l, req.GetRunId())
+	if errors.Is(err, workercheck.ErrNoSuchSession) {
+		reply.Error = "no such session"
+		return reply, nil
+	}
+	if err != nil {
+		return nil, refused(err)
+	}
+	made, err := r.teams.Made(ctx, req.GetRunId())
+	if err != nil {
+		return nil, errUnread
+	}
+	switch {
+	case req.GetGeneration() < 1 || made != req.GetGeneration() || req.GetGeneration() != record.Generation:
+		reply.Error = fmt.Sprintf("the session has no VM of generation %d on this machine", req.GetGeneration())
+		return reply, nil
+	case record.Admission.Under != workercheck.UnderOrder || record.EndsAt.IsZero():
+		reply.Error = "the session's VM was not made under a serve order, to end at a time this machine recorded"
+		return reply, nil
+	}
+	// A call with no operation asks for the answer to an earlier one.
+	create, err := r.teams.Call(ctx, &hostpb.CallRequest{OpId: orderCallID(record, "create"), RunId: record.Session, Generation: record.Generation})
+	if err != nil {
+		return nil, errUntaken
+	}
+	if !create.GetRepeat() || create.GetStatus() != hostcall.StatusDone {
+		reply.Error = "the session's VM is not one that a create under a serve order was answered as made"
+		return reply, nil
+	}
+	ctx = hostvm.FirstBoot(ctx, record.Generation, record.EndsAt, func() error { return r.stands(l, record) })
+	answer, err := r.teams.Call(ctx, &hostpb.CallRequest{
+		OpId: callID(record.Controller, req), RunId: req.GetRunId(), Generation: req.GetGeneration(), Seq: req.GetSeq(), Op: "boot",
+	})
+	if err != nil {
+		return nil, errUntaken
+	}
+	relay(reply, answer, record.Generation)
+	return reply, nil
+}
+
+var errUntaken = status.Error(codes.Unavailable, "this machine cannot take the call")
+
+// stands is nil while the create the checks wrote down as record may still
+// make or first start its VM, asked at the moment it would: this machine
+// takes a new VM for the team, the operator's documents refuse the team
+// no new create, the record is the session's on l still, the order it was
+// admitted under is the one this machine holds for the team, an
+// assignment at the link's epoch, and the VM's end has not come.
+func (r *Residents) stands(l *workercheck.Link, record workercheck.VMRecord) error {
+	if err := r.sessions.MayStart(l.Team); err != nil {
+		return err
+	}
+	if err := r.sessions.worker.Standing(l); err != nil {
+		return err
+	}
+	held, err := r.sessions.worker.VM(l, record.Session)
+	if err != nil || held.Grant != record.Grant || held.Generation != record.Generation {
+		return errors.New("the session's record is no longer of this create on its controller's link")
+	}
+	under := record.Admission
+	if !slices.ContainsFunc(r.sessions.worker.DialTargets(), func(t workercheck.DialTarget) bool {
+		return t.Team == l.Team && !t.Withdrawn && t.Ref == under.GrantID && t.Seq == under.Seq && t.Epoch == under.Epoch && t.Epoch == l.Epoch
+	}) {
+		return errors.New("the team's serve order is not the one the create was admitted under")
+	}
+	if !r.now().Before(record.EndsAt) {
+		return errors.New("the VM's end has come")
+	}
+	return nil
+}
+
+// turn waits for the turn of a create of the session of a team that key
+// names, and returns what gives the turn up. It ends with ctx.
+func (r *Residents) turn(ctx context.Context, key string) (leave func(), err error) {
+	for {
+		r.mu.Lock()
+		earlier := r.creating[key]
+		if earlier == nil {
+			done := make(chan struct{})
+			r.creating[key] = done
+			r.mu.Unlock()
+			return func() {
+				r.mu.Lock()
+				delete(r.creating, key)
+				r.mu.Unlock()
+				close(done)
+			}, nil
+		}
+		r.mu.Unlock()
+		select {
+		case <-earlier:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// admitOf names the admit of a create of the VM that spec asks for, as
+// orderCallID takes it. The name is of the whole spec, so the admit the
+// team's record holds under it is of this VM, and of no other that the
+// same statement is sent with.
+func admitOf(spec *hostpb.HostSpec) (string, error) {
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(spec)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(body)
+	return "admit " + hex.EncodeToString(sum[:]), nil
+}
+
+// answered answers a create the checks held before its call came, the one
+// they wrote down as record, from the team's record of calls and answers.
+// It carries nothing out: a call with no operation asks for the answer to
+// an earlier one. admit is admitOf the call's spec. Where the record holds
+// no admit of that name, the statement was first sent with another VM, or
+// this machine stopped before it took the create, and the call is
+// refused.
+func (r *Residents) answered(ctx context.Context, record workercheck.VMRecord, admit string, reply *hostpb.CallReply) (*hostpb.CallReply, error) {
+	for _, op := range []string{admit, "create"} {
+		answer, err := r.teams.Call(ctx, &hostpb.CallRequest{OpId: orderCallID(record, op), RunId: record.Session, Generation: record.Generation})
+		if err != nil {
+			return nil, errUntaken
+		}
+		if op == admit && !answer.GetRepeat() {
+			reply.Error = "the create statement is used, and this machine took no create of this VM under it"
+			return reply, nil
+		}
+		relay(reply, answer, record.Generation)
+		if answer.GetStatus() != hostcall.StatusDone {
+			break
+		}
+	}
+	return reply, nil
+}
+
+// orderCallID names, in the team's record of calls and answers, the one
+// admit or create this machine makes for the create the checks wrote down
+// as record. It is of the statement's create ID and not of a call's, so a
+// statement makes a VM at most once however often it is sent.
+func orderCallID(record workercheck.VMRecord, op string) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%q %q %d %q %q", record.Controller, record.Session, record.Generation, record.Grant, op))
+	return hex.EncodeToString(sum[:])
+}
+
+// relay answers reply as the machine answered a call made for it, with the
+// class of a want of room and none of the machine's own words: they name
+// its paths and its other VMs. The state of a VM of another generation
+// than the call's is not given.
+func relay(reply, answer *hostpb.CallReply, generation int64) {
+	reply.Status, reply.Repeat, reply.RefusedClass = answer.GetStatus(), answer.GetRepeat(), answer.GetRefusedClass()
+	if answer.GetState().GetGeneration() == generation {
+		reply.State = answer.GetState()
+	}
+	switch answer.GetStatus() {
+	case hostcall.StatusRefused:
+		reply.Error = "this machine refused the call"
+	case hostcall.StatusFailed:
+		reply.Error = "this machine could not carry out the call"
+	case hostcall.StatusInterrupted:
+		reply.Error = "this machine stopped during the call, which may have run"
+	}
+}

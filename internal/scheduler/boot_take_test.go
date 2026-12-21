@@ -455,14 +455,14 @@ func TestAGivenBackMessageWithNoSavedCauseStaysNamedAcrossARestart(t *testing.T)
 func TestAnUnreadableStartKeepsTheMessageOnTheCommandAcrossARestart(t *testing.T) {
 	t.Parallel()
 	e, r, id := startWithMessage(t)
-	e.rt.mu.Lock()
+	e.rt.fakeRuntime.mu.Lock()
 	e.rt.execHandler = func(cid runtime.ID, argv []string) (int, string, error) {
 		if len(argv) == 6 && argv[3] == "aether-started" {
 			return 0, "", errors.New("docker: connection reset")
 		}
 		return e.sup.exec(cid, argv)
 	}
-	e.rt.mu.Unlock()
+	e.rt.fakeRuntime.mu.Unlock()
 	stop := stopAtWatch(e, r.ID, id)
 	resume(t, e, r.ID)
 	pty := restartFrom(t, e, r, stop)
@@ -491,9 +491,9 @@ func TestAFailedStartGivesTheMessageBackOnlyUnderTheSteerPolicy(t *testing.T) {
 					if tighten {
 						restrictSteering(t, e.testEnv)
 					}
-					e.rt.mu.Lock()
+					e.rt.fakeRuntime.mu.Lock()
 					e.rt.createErr = errors.New("fake runtime: no room to create")
-					e.rt.mu.Unlock()
+					e.rt.fakeRuntime.mu.Unlock()
 				})
 			}
 			_ = e.sched.Resume(t.Context(), run, e.member.ID)
@@ -556,9 +556,9 @@ func TestAMessageOnTheStartCommandIsPublishedTakenAndGivenBack(t *testing.T) {
 		once.Do(func() {
 			close(creating)
 			<-release
-			e.rt.mu.Lock()
+			e.rt.fakeRuntime.mu.Lock()
 			e.rt.createErr = errors.New("fake runtime: no room to create")
-			e.rt.mu.Unlock()
+			e.rt.fakeRuntime.mu.Unlock()
 		})
 	}
 	resumed := make(chan error, 1)

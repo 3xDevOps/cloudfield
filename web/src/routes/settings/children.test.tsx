@@ -1,5 +1,6 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { SubsessionAgents } from '@/components/launch/subsession-agents'
 import { ApiError } from '@/lib/api'
 import type { ChildChoice, ChildSettings } from '@/lib/types'
 import { ChildRunsSection, childRunsLabel } from '@/routes/settings/children'
@@ -55,10 +56,29 @@ describe('child run settings', () => {
   it('shows why no agents are listed when every account fails to list them', async () => {
     show(['*'], { childSettings: vi.fn(async () => ({ enabled: true, off: [], choices: [], choices_error: 'list the agents on account mem_bob: decode harness definition: boom' })) })
     expect((await screen.findByRole('alert')).textContent).toBe('list the agents on account mem_bob: decode harness definition: boom')
-    expect(screen.queryByRole('button', { name: /^Subsession agents/ })).toBeNull()
+    expect(screen.queryByRole('group', { name: 'Subsession agents' })).toBeNull()
   })
 
-  it('turns an agent, or one account of it, off for subsessions from the agents menu', async () => {
+  it('opens Agents from Settings for a missing sign-in', async () => {
+    const choices: ChildChoice[] = [{ account_member_id: alice.id, account_name: 'Alice', harness: 'codex', display_name: 'Codex', status: 'not-signed-in' }]
+    show(['*'], { childSettings: vi.fn(async () => ({ enabled: true, choices })) })
+    const navigate = vi.fn()
+    useStore.setState({ navigate })
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Sign in' }))
+    expect(navigate).toHaveBeenCalledWith('agents')
+  })
+
+  it('shows the warning without leaving a draft when no sign-in action is provided', async () => {
+    useStore.setState({ info: serverInfo })
+    render(<SubsessionAgents settings={{ enabled: true, choices: [
+      { account_member_id: alice.id, account_name: 'Alice', harness: 'codex', display_name: 'Codex', status: 'not-signed-in' },
+    ] }} />)
+    await userEvent.setup().click(screen.getByRole('button', { name: /^Subsession agents/ }))
+    expect(await screen.findByText('Not signed in')).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
+  })
+
+  it('turns an agent, or one account of it, off for subsessions inline', async () => {
     const user = userEvent.setup()
     const choices: ChildChoice[] = [
       { account_member_id: alice.id, account_name: 'Alice', harness: 'claude', display_name: 'Claude Code', status: 'ready', detail: "Alice's claude login may be signed out: token expired" },
@@ -67,11 +87,10 @@ describe('child run settings', () => {
       { account_member_id: alice.id, account_name: 'Alice', harness: 'gemini', display_name: 'Gemini', status: 'not-installed' },
     ]
     const client = show(['*'], { childSettings: vi.fn(async () => ({ enabled: true, off: [], choices })) })
-    const trigger = await screen.findByRole('button', { name: 'Subsession agents: All on, 1 needs attention' })
-    await user.click(trigger)
-    const menu = screen.getByRole('menu')
-    const item = (name: RegExp) => within(menu).getByRole('menuitemcheckbox', { name })
-    expect(within(menu).getAllByRole('menuitemcheckbox').map((el) => el.textContent)).toEqual(['Claude Code', 'Your accountSigned out', "Bob's account", 'Codex'])
+    const menu = await screen.findByRole('group', { name: 'Subsession agents' })
+    const item = (name: RegExp) => within(menu).getByRole('switch', { name })
+    expect(within(menu).getAllByRole('switch')).toHaveLength(4)
+    expect(within(menu).getByText('Signed out').getAttribute('aria-description')).toContain('token expired')
 
     vi.mocked(client.childSettings).mockResolvedValueOnce({ enabled: true, off: [{ harness: 'claude', account_member_id: alice.id }], choices })
     await user.click(item(/Your account/))
@@ -82,7 +101,6 @@ describe('child run settings', () => {
     vi.mocked(client.childSettings).mockResolvedValueOnce({ enabled: true, off: [{ harness: 'claude', account_member_id: alice.id }, { harness: 'codex' }], choices })
     await user.click(item(/Codex/))
     expect(client.childSettings).toHaveBeenLastCalledWith({ choice: { harness: 'codex' } })
-    await user.keyboard('{Escape}')
-    expect(await screen.findByRole('button', { name: 'Subsession agents: 2 off' })).toBeDefined()
+    await waitFor(() => expect(item(/Codex/).getAttribute('aria-checked')).toBe('false'))
   })
 })

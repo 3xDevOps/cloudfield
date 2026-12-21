@@ -78,9 +78,9 @@ func TestASessionKeepsItsVMForASubsessionARestartLeft(t *testing.T) {
 	if outcome != usageNoFallback || !strings.Contains(reason, "shares its VM with a subsession, so it cannot change account") {
 		t.Errorf("move = %v, %q; want the refusal that names the subsession", outcome, reason)
 	}
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	created := rt.seq
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	if created != 1 {
 		t.Fatalf("%d sandboxes were created, want the session's alone", created)
 	}
@@ -141,9 +141,9 @@ func TestASubsessionTakesAVMOfItsOwnWhileNoneArePlaced(t *testing.T) {
 	if _, slotErr := e.cfg.HelperSlots.GetHelperSlot(t.Context(), child.ID); !errors.Is(slotErr, store.ErrNotFound) {
 		t.Fatalf("the subsession's place = %v, want none", slotErr)
 	}
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	sandboxes := rt.seq
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	if sandboxes != 2 {
 		t.Fatalf("%d sandboxes, want one of the subsession's own", sandboxes)
 	}
@@ -162,9 +162,9 @@ func TestASubsessionWithAPlaceBesideItsSessionIsNotOpenedAgain(t *testing.T) {
 	if want := "still has a place in the VM of session " + string(parent.ID) + ", which must end first: end that session, or delete this subsession"; !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), want) {
 		t.Fatalf("resume: %v, want the refusal that says %q", err, want)
 	}
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	created := rt.seq
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	if slot := e.slot(t, child.ID); created != 1 || slot.State != store.HelperEnding {
 		t.Fatalf("%d sandboxes and a place %s; want the session's sandbox alone and the place as the restart left it", created, slot.State)
 	}
@@ -251,9 +251,9 @@ func TestAStartThatFailedOutOfTheGuestsReachEndsItsPlaceLater(t *testing.T) {
 		t.Fatal("the run of the failed start is not kept for its place to be ended")
 	}
 	var destroyed atomic.Int32
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	rt.destroyHook = func(runtime.ID) { destroyed.Add(1) }
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 
 	unreachable.Store(false)
 	e.sched.sweepRetained(t.Context())
@@ -625,12 +625,12 @@ func TestARestartClosesThePlaceOfASubsessionWhoseSessionEndedWithNoRecord(t *tes
 			if tc.unknown {
 				// Recovery finds the VM and ends the session; the lookups
 				// after that fail.
-				rt.mu.Lock()
+				rt.fakeRuntime.mu.Lock()
 				rt.findFails = func(key string) bool {
 					host, err := e.db.GetRun(t.Context(), domain.RunID(key))
 					return err == nil && host.Status.Terminal()
 				}
-				rt.mu.Unlock()
+				rt.fakeRuntime.mu.Unlock()
 			}
 
 			next := e.startNextACP(t)

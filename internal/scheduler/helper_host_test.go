@@ -77,13 +77,13 @@ func TestASessionEndsTheSubsessionBesideItBeforeItself(t *testing.T) {
 		}
 		if strings.HasPrefix(call, "park ") {
 			atPark = "removed"
-			rt.mu.Lock()
+			rt.fakeRuntime.mu.Lock()
 			if c := rt.containers["fc-1"]; c != nil {
 				c.mu.Lock()
 				atPark = c.state
 				c.mu.Unlock()
 			}
-			rt.mu.Unlock()
+			rt.fakeRuntime.mu.Unlock()
 		}
 		return nil
 	}
@@ -133,9 +133,9 @@ func TestASubsessionThatCannotBeParkedHoldsItsSessionsEnd(t *testing.T) {
 	if got := vms.guest.made(); slices.Contains(got, "remove") || slices.ContainsFunc(got, func(c string) bool { return strings.HasPrefix(c, "park-discard") }) {
 		t.Fatalf("guest calls = %v, want no removal and no work left behind", got)
 	}
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	_, session := rt.containers["fc-1"]
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	if !session {
 		t.Fatal("the session's sandbox was removed with a subsession's work unparked")
 	}
@@ -175,9 +175,9 @@ func TestASessionWithASubsessionBesideItDoesNotChangeAccount(t *testing.T) {
 	if outcome != usageNoFallback || !strings.Contains(reason, "shares its VM with a subsession, so it cannot change account") {
 		t.Fatalf("move = %v, %q; want the refusal that names the subsession", outcome, reason)
 	}
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	_, session := rt.containers["fc-1"]
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	if !session {
 		t.Fatal("the session's sandbox was removed")
 	}
@@ -191,9 +191,9 @@ func TestASessionWithASubsessionBesideItStartsNoNewSandbox(t *testing.T) {
 	if !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), "shares its VM with a subsession, so it cannot start a new sandbox") {
 		t.Fatalf("build: %v, want the refusal that names the subsession", err)
 	}
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	created := rt.seq
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	if created != 1 {
 		t.Fatalf("%d sandboxes were created, want the session's alone", created)
 	}
@@ -206,14 +206,14 @@ func TestASessionsEndFreesThePlaceOfAHelperTheGuestDoesNotHold(t *testing.T) {
 	t.Parallel()
 	e, rt, vms, parent, child := withHelper(t)
 	unknown := status.Error(codes.NotFound, "helper "+string(child.ID))
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
 		if slices.Contains(argv, helperCommitScript) {
 			return 0, "", unknown
 		}
 		return 0, "", nil
 	}
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	vms.guest.mu.Lock()
 	vms.guest.fail = func(call string, _ int) error {
 		if call == "quiesce" || call == "thaw" {
@@ -295,14 +295,14 @@ func TestASavingEndThawsAHelperAnEarlierEndHeldStill(t *testing.T) {
 			}
 			id := vms.HelperID(parent.ID, guest.HelperRef{Run: string(child.ID), Generation: slot.Generation, Incarnation: slot.Incarnation})
 			var atCommit []string
-			rt.mu.Lock()
+			rt.fakeRuntime.mu.Lock()
 			rt.execHandler = func(got runtime.ID, argv []string) (int, string, error) {
 				if got == id && slices.Contains(argv, helperCommitScript) {
 					atCommit = vms.guest.made()[2:]
 				}
 				return 0, "", nil
 			}
-			rt.mu.Unlock()
+			rt.fakeRuntime.mu.Unlock()
 
 			if err := e.sched.Kill(t.Context(), tc.ends(parent, child), e.member.ID); err != nil {
 				t.Fatal(err)
@@ -329,7 +329,7 @@ func TestASavingEndLeavesNothingBehindUntilItsTriesAreSpent(t *testing.T) {
 	t.Parallel()
 	e, rt, vms, parent, child := withHelper(t)
 	commits := 0
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
 		if slices.Contains(argv, helperCommitScript) {
 			commits++
@@ -337,7 +337,7 @@ func TestASavingEndLeavesNothingBehindUntilItsTriesAreSpent(t *testing.T) {
 		}
 		return 0, "", nil
 	}
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	tree := string(child.ID)
 	var unreachable atomic.Bool
 	vms.guest.mu.Lock()
@@ -405,7 +405,7 @@ func TestACommitThatFailsHoldsASavingEnd(t *testing.T) {
 	t.Parallel()
 	e, rt, vms, parent, child := withHelper(t)
 	var unreachable atomic.Bool
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
 		switch {
 		case !slices.Contains(argv, helperCommitScript):
@@ -415,7 +415,7 @@ func TestACommitThatFailsHoldsASavingEnd(t *testing.T) {
 		}
 		return 128, "fatal: Unable to create index.lock: File exists", nil
 	}
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	calls := len(vms.guest.made())
 	_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
 	if got := vms.guest.made()[calls:]; len(got) != 0 {
@@ -457,14 +457,14 @@ func TestACommitThatFailsHoldsASavingEnd(t *testing.T) {
 func TestACommitTheVMStartsNoProcessForSpendsASavingEndsTries(t *testing.T) {
 	t.Parallel()
 	e, rt, vms, parent, child := withHelper(t)
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
 		if !slices.Contains(argv, helperCommitScript) {
 			return 0, "", nil
 		}
 		return 0, "", fmt.Errorf("vm runtime: exec: %w", runtime.ErrValuesChanged)
 	}
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	calls := len(vms.guest.made())
 	_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
 	// Kill answers at its answer time, which can come before the try ends.
@@ -549,7 +549,7 @@ func TestATryThatDidNotReachTheGuestSpendsNoneOfASavingEndsTries(t *testing.T) {
 			tree := string(child.ID)
 			var refuses atomic.Bool
 			unreachable := status.Error(codes.Unavailable, "the guest does not answer")
-			rt.mu.Lock()
+			rt.fakeRuntime.mu.Lock()
 			rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
 				switch {
 				case !slices.Contains(argv, helperCommitScript) || refuses.Load():
@@ -562,7 +562,7 @@ func TestATryThatDidNotReachTheGuestSpendsNoneOfASavingEndsTries(t *testing.T) {
 				}
 				return 0, "", nil
 			}
-			rt.mu.Unlock()
+			rt.fakeRuntime.mu.Unlock()
 			vms.guest.mu.Lock()
 			vms.guest.fail = func(call string, _ int) error {
 				switch {
@@ -667,7 +667,7 @@ func TestAFailedThawLeavesNothingBehind(t *testing.T) {
 	t.Parallel()
 	e, rt, vms, parent, child := withHelper(t)
 	commits := 0
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
 		if slices.Contains(argv, helperCommitScript) {
 			if commits++; commits == 1 {
@@ -676,7 +676,7 @@ func TestAFailedThawLeavesNothingBehind(t *testing.T) {
 		}
 		return 0, "", nil
 	}
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	tree := string(child.ID)
 	vms.guest.mu.Lock()
 	vms.guest.fail = func(call string, n int) error {
@@ -717,14 +717,14 @@ func TestTheCallsOfAHelpersEndAreBounded(t *testing.T) {
 	t.Parallel()
 	e, rt, vms, parent, _ := withHelper(t)
 	var budget time.Duration
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
 		if slices.Contains(argv, helperCommitScript) {
 			budget = time.Duration(rt.execBudget.Load())
 		}
 		return 0, "", nil
 	}
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	rt.execBudget.Store(0)
 	vms.unbounded.Store(0)
 	if err := e.sched.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
@@ -763,9 +763,9 @@ func TestAPausedSessionsEndResumesItsSandboxToEndItsSubsession(t *testing.T) {
 		t.Fatal(err)
 	}
 	pauses := 0
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	rt.pauseHook = func() { pauses++ }
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 
 	if err := e.sched.Kill(t.Context(), parent.ID, e.member.ID); err != nil {
 		t.Fatal(err)
@@ -834,9 +834,9 @@ func TestAHeldSessionsEndWaitsForTheHoldToLift(t *testing.T) {
 			e.sched.mu.Unlock()
 			hold.hold(t, e.sched, entry)
 			resumes := 0
-			rt.mu.Lock()
+			rt.fakeRuntime.mu.Lock()
 			rt.resumeHook = func() { resumes++ }
-			rt.mu.Unlock()
+			rt.fakeRuntime.mu.Unlock()
 			calls := len(vms.guest.made())
 
 			_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
@@ -884,7 +884,7 @@ func TestASandboxWhoseRecordReadsPausedAfterAFailedPauseIsResumedByTheNextTry(t 
 	}
 	vms.guest.mu.Unlock()
 	// The freeze is recorded, and fails with no thaw that undoes it.
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	rt.pauseErr = errors.New("runtime: the guest did not answer the freeze or the thaw")
 	rt.pauseHook = func() {
 		c := rt.byName(string(parent.ID))
@@ -892,7 +892,7 @@ func TestASandboxWhoseRecordReadsPausedAfterAFailedPauseIsResumedByTheNextTry(t 
 		c.state = "paused"
 		c.mu.Unlock()
 	}
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 
 	_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
 	e.sched.mu.Lock()
@@ -901,9 +901,9 @@ func TestASandboxWhoseRecordReadsPausedAfterAFailedPauseIsResumedByTheNextTry(t 
 	if slot := e.slot(t, child.ID); !paused || slot.State != store.HelperEnding {
 		t.Fatalf("paused = %v and slot = %+v; want the session recorded as paused, as its VM's record reads, with its subsession's end unfinished", paused, slot)
 	}
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	rt.pauseErr, rt.pauseHook = nil, nil
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	if end := e.endAgain(t, parent.ID); end != nil {
 		t.Fatalf("the session's end after its next try = %+v, want the session ended", end)
 	}
@@ -922,9 +922,9 @@ func TestASandboxThatIsNotPausedAgainIsNotRecordedAsPaused(t *testing.T) {
 	if err := e.sched.Pause(t.Context(), parent.ID, e.member.ID); err != nil {
 		t.Fatal(err)
 	}
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	rt.pauseErr = errors.New("runtime: the VM did not answer")
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 
 	_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
 	if slot := e.slot(t, child.ID); slot.State != store.HelperRemoved {
@@ -1152,14 +1152,14 @@ func TestARetriedEndKeepsWhatItsParkLeftBehind(t *testing.T) {
 			e, rt, vms, parent, child := withHelper(t)
 			tree := string(child.ID)
 			var flagged, takes, removeFailed, commitWaited atomic.Bool
-			rt.mu.Lock()
+			rt.fakeRuntime.mu.Lock()
 			rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
 				if c.commitWaits && takes.Load() && slices.Contains(argv, helperCommitScript) && !commitWaited.Swap(true) {
 					return 0, "", status.Error(codes.Unavailable, "the guest does not answer")
 				}
 				return 0, "", nil
 			}
-			rt.mu.Unlock()
+			rt.fakeRuntime.mu.Unlock()
 			vms.guest.mu.Lock()
 			vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
 			vms.guest.fail = func(call string, made int) error {
@@ -1403,7 +1403,7 @@ func TestTheEndOfASessionAtItsDiskLimitLiftsItBeforeAHelperCommits(t *testing.T)
 	sizes.set(parent.ID, 10*gib+1)
 	e.sched.guardVMDisks(t.Context())
 	atCommit := make(chan []budget, 1)
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
 		if slices.Contains(argv, helperCommitScript) {
 			select {
@@ -1413,7 +1413,7 @@ func TestTheEndOfASessionAtItsDiskLimitLiftsItBeforeAHelperCommits(t *testing.T)
 		}
 		return 0, "", nil
 	}
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	e.git.mu.Lock()
 	e.git.vm = true
 	e.git.mu.Unlock()
