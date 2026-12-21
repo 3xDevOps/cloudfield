@@ -305,7 +305,7 @@ describe('style sheets', () => {
     expect(rule).toContain('outline: 1px solid Highlight')
   })
   it('let the focus ring of a pressed toggle win over its forced-colors edge', () => {
-    expect(css.match(/@utility bg-chosen \{([\s\S]*?)\n\}/)?.[1]).toMatch(/&:not\(:focus-visible\) \{\s*outline: 1px solid Highlight/)
+    expect(css.match(/@utility bg-chosen \{([\s\S]*?)\n\}/)?.[1]).toMatch(/&:not\(:focus-visible:where\(\[data-tabbing\] \*\)\) \{\s*outline: 1px solid Highlight/)
   })
 })
 

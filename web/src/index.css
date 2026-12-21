@@ -527,8 +527,8 @@ div.xterm .xterm-viewport {
 
 @utility bg-chosen {
   @media (forced-colors: active) {
-    /* A pressed toggle is focusable; its focus ring must win over this edge. */
-    &:not(:focus-visible) {
+    /* A pressed toggle is focusable; its focus ring, drawn only under data-tabbing, must win over this edge. */
+    &:not(:focus-visible:where([data-tabbing] *)) {
       outline: 1px solid Highlight;
       outline-offset: -1px;
     }
