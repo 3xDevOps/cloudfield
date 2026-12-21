@@ -194,62 +194,76 @@ func (t *Trust) usable(now time.Time) []ed25519.PublicKey {
 }
 
 // Apply takes one set of evidence. What restricts is taken first and
-// stays, whatever else fails: a higher floor, then the deny list, are
-// stored and in force also when the team certificate is refused, and the
-// error then says so. Nothing goes back: a floor, a key or a deny list
-// below the one held is refused, and so is another list under the number
-// held. restricted reports a floor or deny list that changed: the caller
-// reviews its links then, also when err is not nil.
+// stays, whatever else fails. The floor is read before anything beside it:
+// one the anchor signed for this cell is stored and in force also when the
+// key certificate with it is refused, so the keys it retires sign nothing
+// more. Then the deny list is stored also when the team certificate is
+// refused. The error says what was refused. Nothing goes back: a floor, a
+// key or a deny list below the one held is refused, and so is another list
+// under the number held. restricted reports a floor or deny list that
+// changed: the caller reviews its links then, also when err is not nil.
 func (t *Trust) Apply(e Evidence, now time.Time) (restricted bool, err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	c, err := t.keyCertificate(e.KeyCertificate)
-	if err != nil {
-		return false, err
-	}
 	floor, err := t.floor(e.Floor)
 	switch {
 	case err != nil:
 		return false, err
 	case floor < t.st.FloorSeq:
 		return false, fmt.Errorf("%w: floor %d, holding %d", ErrStale, floor, t.st.FloorSeq)
-	case c.Seq < floor || c.Seq < t.key.Seq:
-		return false, fmt.Errorf("%w: identity key %d, floor %d, holding key %d", ErrStale, c.Seq, floor, t.key.Seq)
-	case now.Before(c.IssuedAt.Time) || !now.Before(c.NotAfter.Time):
-		return false, fmt.Errorf("%w: identity key certificate", ErrCertificate)
 	}
-	key, err := provision.ParseKey(c.PublicKey)
-	if err != nil {
-		return false, fmt.Errorf("%w: key certificate: %w", ErrEvidence, err)
-	}
-	next := t.st
-	next.FloorSeq, next.KeyCertificate = floor, e.KeyCertificate
+	next, held := t.st, t.key
+	next.FloorSeq = floor
 	restricted = floor != t.st.FloorSeq
 
-	d, denyErr := t.denyList(e.DenyList, key, now)
-	if denyErr == nil {
-		switch held := t.st.DenyList; {
-		case held != nil && d.Seq < held.Seq:
-			denyErr = fmt.Errorf("%w: deny list %d, holding %d", ErrStale, d.Seq, held.Seq)
-		case held != nil && d.Seq == held.Seq && e.DenyList != t.st.DenyListEnvelope:
-			denyErr = fmt.Errorf("%w: deny list %d is another signed list", ErrConflict, d.Seq)
-		case held == nil || d.Seq > held.Seq:
-			next.DenyList, next.DenyListEnvelope = d, e.DenyList
-			restricted = true
+	c, key, keyErr := t.identity(e.KeyCertificate, floor, now)
+	var denyErr, teamErr error
+	if keyErr == nil {
+		next.KeyCertificate, held = e.KeyCertificate, c
+		var d *fleetv1.DenyList
+		if d, denyErr = t.denyList(e.DenyList, key, now); denyErr == nil {
+			switch has := t.st.DenyList; {
+			case has != nil && d.Seq < has.Seq:
+				denyErr = fmt.Errorf("%w: deny list %d, holding %d", ErrStale, d.Seq, has.Seq)
+			case has != nil && d.Seq == has.Seq && e.DenyList != t.st.DenyListEnvelope:
+				denyErr = fmt.Errorf("%w: deny list %d is another signed list", ErrConflict, d.Seq)
+			case has == nil || d.Seq > has.Seq:
+				next.DenyList, next.DenyListEnvelope = d, e.DenyList
+				restricted = true
+			}
+		}
+		if _, _, teamErr = t.team(e.TeamCertificate, []ed25519.PublicKey{key}); teamErr == nil {
+			next.TeamCertificate = e.TeamCertificate
 		}
 	}
-	_, _, teamErr := t.team(e.TeamCertificate, []ed25519.PublicKey{key})
-	if teamErr == nil {
-		next.TeamCertificate = e.TeamCertificate
-	}
 
-	t.st, t.key = next, c
+	t.st, t.key = next, held
 	if err = t.cfg.Store.Save(next); err != nil {
 		t.unsaved = true
 		return true, fmt.Errorf("save trust state: %w", err)
 	}
 	t.unsaved = false
-	return restricted, errors.Join(denyErr, teamErr)
+	return restricted, errors.Join(keyErr, denyErr, teamErr)
+}
+
+// identity reads doc as the certificate of the identity key to use from
+// now on: at or above floor, not below the key held, inside its own dates.
+// mu is held.
+func (t *Trust) identity(doc string, floor uint64, now time.Time) (fleetv1.KeyCertificate, ed25519.PublicKey, error) {
+	c, err := t.keyCertificate(doc)
+	switch {
+	case err != nil:
+		return c, nil, err
+	case c.Seq < floor || c.Seq < t.key.Seq:
+		return c, nil, fmt.Errorf("%w: identity key %d, floor %d, holding key %d", ErrStale, c.Seq, floor, t.key.Seq)
+	case now.Before(c.IssuedAt.Time) || !now.Before(c.NotAfter.Time):
+		return c, nil, fmt.Errorf("%w: identity key certificate", ErrCertificate)
+	}
+	key, err := provision.ParseKey(c.PublicKey)
+	if err != nil {
+		return c, nil, fmt.Errorf("%w: key certificate: %w", ErrEvidence, err)
+	}
+	return c, key, nil
 }
 
 // team reads doc as this controller's own team certificate at its exact
