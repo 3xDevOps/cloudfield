@@ -164,7 +164,9 @@ func parseLine(data []byte) (*entry, string, error) {
 // compact keeps every call younger than keepAnswers and the last call of
 // each run. When apart it keeps the last call of each generation of each
 // run, and the call that asked for the run's highest generation: no later
-// one may ask for a lower.
+// one may ask for a lower. With it stays the last create of that generation
+// that was answered done: what first starts the VM asks for that answer,
+// and may first ask more than keepAnswers after it was given.
 func compact(entries []*entry, now time.Time, apart bool) []*entry {
 	of := func(e *entry) lane {
 		if apart {
@@ -179,15 +181,23 @@ func compact(entries []*entry, now time.Time, apart bool) []*entry {
 			newest[of(e)] = e
 		}
 	}
-	top := map[string]*entry{}
+	top, made := map[string]*entry{}, map[string]*entry{}
 	for _, e := range entries {
-		if t := top[e.call.GetRunId()]; apart && makes(e.call) && (t == nil || t.call.GetGeneration() < e.call.GetGeneration()) {
-			top[e.call.GetRunId()] = e
+		if !apart || !makes(e.call) {
+			continue
+		}
+		run := e.call.GetRunId()
+		if t := top[run]; t == nil || t.call.GetGeneration() < e.call.GetGeneration() {
+			top[run] = e
+			delete(made, run)
+		}
+		if e.call.GetOp() == "create" && e.reply.GetStatus() == StatusDone && e.call.GetGeneration() == top[run].call.GetGeneration() {
+			made[run] = e
 		}
 	}
 	var kept []*entry
 	for _, e := range entries {
-		if newest[of(e)] == e || top[e.call.GetRunId()] == e || now.Sub(e.at) < keepAnswers {
+		if newest[of(e)] == e || top[e.call.GetRunId()] == e || made[e.call.GetRunId()] == e || now.Sub(e.at) < keepAnswers {
 			kept = append(kept, e)
 		}
 	}
