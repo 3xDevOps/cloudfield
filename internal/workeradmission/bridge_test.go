@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/provision"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
@@ -252,6 +254,39 @@ func (b *bridge) call(ctx context.Context, req bridgeRequest) (bridgeMessage, er
 	}
 }
 
+// omits reports a deny list that verifies, is newer than the one the Trust
+// holds, and names less. A child that started again knows nothing of what
+// an earlier one saw; in this exchange a held denial is lifted by nothing.
+func (b *bridge) omits(e Evidence) error {
+	t := b.trust
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	held := t.st.DenyList
+	if held == nil {
+		return nil
+	}
+	c, err := t.keyCertificate(e.KeyCertificate)
+	if err != nil {
+		return nil
+	}
+	key, err := provision.ParseKey(c.PublicKey)
+	if err != nil {
+		return nil
+	}
+	d, err := t.denyList(e.DenyList, key, b.now())
+	if err != nil || d.Seq <= held.Seq {
+		return nil
+	}
+	for _, names := range [][2][]string{{held.Workers, d.Workers}, {held.Controllers, d.Controllers}, {held.Teams, d.Teams}} {
+		for _, name := range names[0] {
+			if !slices.Contains(names[1], name) {
+				return fmt.Errorf("deny list %d omits %s, which list %d names", d.Seq, name, held.Seq)
+			}
+		}
+	}
+	return nil
+}
+
 func hexOf(s string, size int) bool {
 	b, err := hex.DecodeString(s)
 	return err == nil && len(b) == size && hex.EncodeToString(b) == s
@@ -306,10 +341,18 @@ func (x *bridged) Current(ctx context.Context, q Query) (Answer, error) {
 	}
 	var refused error
 	if e := m.Evidence; e != nil {
-		var restricted bool
-		if restricted, refused = b.trust.Apply(Evidence(*e), b.now()); restricted {
+		// A list that drops what the list held names is kept from the
+		// Trust: the floor and key beside it are still taken.
+		given := Evidence(*e)
+		omitted := b.omits(given)
+		if omitted != nil {
+			given.DenyList = ""
+		}
+		restricted, applyErr := b.trust.Apply(given, b.now())
+		if restricted {
 			b.review()
 		}
+		refused = errors.Join(omitted, applyErr)
 	}
 	ans := Answer{Query: q, Envelope: m.Envelope, MinRevision: m.MinRevision}
 	switch m.Status {

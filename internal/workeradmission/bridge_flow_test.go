@@ -24,11 +24,13 @@ type bridgeBench struct {
 	c        *cell
 	identity ed25519.PrivateKey
 	store    *memStore
-	tr       *Trust
-	r        *Reader
-	links    *Links[*conn]
-	f        *Refresher
-	b        *bridge
+	// trustStore is what tr keeps its state in.
+	trustStore *trustStore
+	tr         *Trust
+	r          *Reader
+	links      *Links[*conn]
+	f          *Refresher
+	b          *bridge
 
 	// read answers the child's next read with the lines to write: a value
 	// is written as JSON and a string as it is. A nil read hangs up.
@@ -44,7 +46,8 @@ type bridgeBench struct {
 func newBridgeBench(t *testing.T) *bridgeBench {
 	t.Helper()
 	k := &bridgeBench{t: t, c: newCell(t), identity: testKey(1), stopped: make(chan struct{})}
-	k.tr = k.c.trust(&trustStore{})
+	k.trustStore = &trustStore{}
+	k.tr = k.c.trust(k.trustStore)
 	h := newHarness(t)
 	k.store = h.store
 	cfg := h.config(k.c.scope)
@@ -241,14 +244,54 @@ func TestBridgeTakesRestrictionsWithoutConfirmation(t *testing.T) {
 	// A view beside evidence that is refused is not confirmed.
 	stale := k.current("view-c", 9, 14, true, 3)
 	wantErr(t, k.refresh(stale), ErrChangePending)
-	if err = k.refresh(k.current("view-c", 9, 14, true, 5)); err != nil {
+	if err = k.refresh(k.current("view-c", 9, 14, true, 5, "w1", "w2", "w3")); err != nil {
 		t.Fatal(err)
 	}
 	if k.f.Held() {
 		t.Fatal("held after a confirmed read with whole evidence")
 	}
-	if _, err = k.open("w1", 11); err != nil {
-		t.Fatalf("w1 after a deny list that names no worker: %v", err)
+	_, err = k.open("w1", 11)
+	wantErr(t, err, ErrDenied)
+}
+
+// A child that started again holds nothing of what the first saw. A newer
+// list from it that leaves out a worker the Trust holds as denied lifts
+// nothing and confirms nothing, here and after this side restarted on its
+// stored state; the higher floor that came with it is kept.
+func TestBridgeKeepsHeldDenialsFromARestartedChild(t *testing.T) {
+	k := newBridgeBench(t)
+	if err := k.refresh(k.current("view-a", 7, 12, true, 2, "w2")); err != nil {
+		t.Fatal(err)
+	}
+	second := testKey(2)
+	rotated := func(deny uint64, denied ...string) func(bridgeRequest) []any {
+		return func(req bridgeRequest) []any {
+			lines := k.current("view-b", 8, 13, true, deny, denied...)(req)
+			e := k.c.evidence(second, 2, 2, deny, denied...)
+			lines[0].(map[string]any)["evidence"] = map[string]any{
+				"key_certificate": e.KeyCertificate, "floor": e.Floor, "team_certificate": e.TeamCertificate, "deny_list": e.DenyList,
+			}
+			return lines
+		}
+	}
+	err := k.refresh(rotated(3))
+	wantErr(t, err, ErrChangePending)
+	for _, tr := range []*Trust{k.tr, k.c.trust(k.trustStore)} {
+		got := tr.Identity(t0)
+		if !tr.Denied("w2") || tr.st.DenyList.Seq != 2 || tr.st.FloorSeq != 2 || len(got) != 1 || !got[0].Equal(public(second)) {
+			t.Fatalf("after a newer list that omits w2: w2 denied %v, list %d, floor %d, %d keys", tr.Denied("w2"), tr.st.DenyList.Seq, tr.st.FloorSeq, len(got))
+		}
+	}
+	if k.store.st.Bound.Revision != 7 || !k.f.Held() {
+		t.Fatalf("bound %+v, held %v", k.store.st.Bound, k.f.Held())
+	}
+
+	// A newer list that still names it is taken, and its view installs.
+	if err = k.refresh(rotated(4, "w2", "w3")); err != nil {
+		t.Fatal(err)
+	}
+	if !k.tr.Denied("w2") || !k.tr.Denied("w3") || k.tr.st.DenyList.Seq != 4 || k.f.Held() {
+		t.Fatalf("w2 denied %v, w3 denied %v, list %d, held %v", k.tr.Denied("w2"), k.tr.Denied("w3"), k.tr.st.DenyList.Seq, k.f.Held())
 	}
 }
 
