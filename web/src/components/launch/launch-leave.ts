@@ -41,14 +41,14 @@ export function next(state: Leave | null, event: LeaveEvent): Leave | null {
 }
 
 /**
- * How the session takes over: a chat once its box and its first message or overview show, a terminal once its rows do.
- * Null while it waits for them; `late`, it takes over with what it has, or the page fades.
+ * How the session takes over once it shows: a chat once its box and its first message or overview do, a terminal once
+ * its rows do, any other session once its card does; under reduced motion the page fades. Null while it waits; `late`,
+ * a chat takes over with its box alone, and the page fades over anything else.
  */
-export function chooseWay(mode: LaunchMode, reduced: boolean, found: { composer: boolean; loaded: boolean; rows: boolean }, late: boolean): Way | null {
-  if (reduced || mode === 'headless') return 'plain'
-  if (mode === 'acp' && found.composer && (found.loaded || late)) return 'chat'
-  if (mode === 'tui' && found.rows) return 'terminal'
-  return late ? 'plain' : null
+export function chooseWay(mode: LaunchMode, reduced: boolean, found: { card: boolean; composer: boolean; loaded: boolean; rows: boolean }, late: boolean): Way | null {
+  const shown = mode === 'acp' ? found.composer && (found.loaded || late) : mode === 'tui' ? found.rows : found.card
+  if (!shown) return late ? 'plain' : null
+  return reduced || mode === 'headless' ? 'plain' : mode === 'acp' ? 'chat' : 'terminal'
 }
 
 /** The page's field surges toward the dock, combs into the terminal, or goes with the page. */
@@ -126,9 +126,10 @@ export function beginLeave(page: HTMLElement, runID: string, mode: LaunchMode) {
   job = current
   send({ type: 'accepted', runID })
   window.addEventListener('keydown', escape, true)
-  const since = performance.now()
+  let since = 0
   const look = (now: number) => {
     current.frame = 0
+    since ||= now
     if (job === current && !claim(current, now - since >= handWait)) current.frame = requestAnimationFrame(look)
   }
   current.frame = requestAnimationFrame(look)
@@ -158,12 +159,12 @@ function keep(current: Job, animation: Animation | null) {
 
 /** Takes the session over once it shows; false while it is not there yet. */
 function claim(current: Job, late: boolean): boolean {
-  const frame = document.querySelector(`[data-run-frame="${CSS.escape(current.runID)}"]`)
+  const frame = [...document.querySelectorAll('[data-run-frame]')].find((el) => el.getAttribute('data-run-frame') === current.runID)
   const card = frame?.querySelector<HTMLElement>('[data-slot=chat-card]')
   const composer = card?.querySelector<HTMLElement>('[data-slot=composer]') ?? null
   const rows = card?.querySelector<HTMLElement>('.xterm-rows')
   const loaded = Boolean(card?.querySelector('[data-slot=first-message], [aria-label="Session overview"]'))
-  const way = chooseWay(current.mode, prefersReducedMotion(), { composer: composer !== null, loaded, rows: Boolean(rows?.firstElementChild) }, late)
+  const way = chooseWay(current.mode, prefersReducedMotion(), { card: card !== undefined, composer: composer !== null, loaded, rows: Boolean(rows?.firstElementChild) }, late)
   if (!way) return false
   if (way === 'plain' || !card) {
     flushSync(() => send({ type: 'claimed', way }))
