@@ -102,6 +102,7 @@ interface Job {
   runID: string
   mode: LaunchMode
   page: HTMLElement
+  shield: HTMLElement
   box: DOMRect
   text: HTMLTextAreaElement | null
   frame: number
@@ -127,14 +128,20 @@ export function beginLeave(page: HTMLElement, runID: string, mode: LaunchMode) {
   endLeave()
   // The page holds no focus, so the session's box or heading takes it as it would from a closed page.
   if (document.activeElement instanceof HTMLElement && page.contains(document.activeElement)) document.activeElement.blur()
-  const current: Job = { runID, mode, page, box: box.getBoundingClientRect(), text: page.querySelector('[data-slot=launch-box] textarea'), frame: 0, timer: 0, animations: [], undo: [] }
+  const shield = document.createElement('div')
+  const current: Job = { runID, mode, page, shield, box: box.getBoundingClientRect(), text: page.querySelector('[data-slot=launch-box] textarea'), frame: 0, timer: 0, animations: [], undo: [] }
   job = current
   // Written here, not rendered, so the hand-off never renders the whole form again; a fresh page follows it.
   page.setAttribute('inert', '')
   page.dataset.leaving = 'handing'
   // Held where it is, so the frame changing around the session, as a phone's tab bar going, never moves it.
   const at = page.getBoundingClientRect()
-  Object.assign(page.style, { position: 'fixed', left: `${at.left}px`, top: `${at.top}px`, width: `${at.width}px`, height: `${at.height}px` })
+  const pin = { position: 'fixed', left: `${at.left}px`, top: `${at.top}px`, width: `${at.width}px`, height: `${at.height}px` }
+  Object.assign(page.style, pin)
+  // Inert, the page lets clicks through to the session it hides; this layer takes them until the session shows.
+  Object.assign(shield.style, pin, { zIndex: getComputedStyle(page).zIndex })
+  page.after(shield)
+  current.undo.push(() => shield.remove())
   send({ type: 'accepted', runID })
   window.addEventListener('keydown', escape, true)
   let since = 0
@@ -177,6 +184,7 @@ function claim(current: Job, late: boolean): boolean {
   const loaded = Boolean(card?.querySelector('[data-slot=first-message], [aria-label="Session overview"]'))
   const way = chooseWay(current.mode, prefersReducedMotion(), { card: card !== undefined, composer: composer !== null, loaded, rows: Boolean(rows?.firstElementChild) }, late)
   if (!way) return false
+  current.shield.remove()
   if (way === 'plain' || !card) {
     current.page.dataset.leaving = 'plain'
     flushSync(() => send({ type: 'claimed', way }))
@@ -223,6 +231,9 @@ function chat(current: Job, card: HTMLElement, composer: HTMLElement) {
   // shortcut: a session whose log is slow to load gets the words aimed at where a one-line message lands; aim at the row once a session shows its task before its log loads.
   const words = rise(current, (copy) => message ?? { left: to.right - 16 - copy.width, top: head + 34 })
   if (words && message) {
+    // The words wrap as the message does, so they land on its own lines.
+    const wrap = blockOf(message.text).getBoundingClientRect()
+    Object.assign(words.copy.style, { maxWidth: `${wrap.width}px`, maxHeight: `${wrap.height}px` })
     // The message's own words show as the copy lands on them.
     let hidden = message.text
     hidden.style.color = 'transparent'
@@ -334,6 +345,11 @@ function textIn(row: Element | null, words: string): { left: number; top: number
     return { left: box.left, top: box.top, text: node.parentElement }
   }
   return null
+}
+
+/** The nearest element that lays out the lines `el` sits in. */
+function blockOf(el: HTMLElement): HTMLElement {
+  return getComputedStyle(el).display === 'inline' && el.parentElement ? blockOf(el.parentElement) : el
 }
 
 function textBox(node: Node): DOMRect {

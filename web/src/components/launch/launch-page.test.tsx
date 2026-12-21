@@ -144,6 +144,20 @@ describe('handing over to the launched session', () => {
     act(() => endLeave())
     expect(page.isConnected).toBe(false)
   })
+
+  it('keeps the Login field it showed while it hands over', async () => {
+    useStore.getState().setCapabilities({ gateway: 'remote', methods: ['*'], ws: [] })
+    useStore.setState({ info: { ...serverInfo, features: ['logins'] } })
+    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: [{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, position: 0 }] })
+    render(<LaunchHost />)
+    await screen.findByRole('combobox', { name: 'Login' })
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    setTask('keep the pills still')
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(useStore.getState().route.name).toBe('run'))
+    expect(screen.getByRole('region', { name: 'New session', hidden: true }).getAttribute('data-leaving')).toBe('handing')
+    expect(screen.getByRole('combobox', { name: 'Login', hidden: true })).toBeTruthy()
+  })
 })
 
 describe('saved launch draft', () => {

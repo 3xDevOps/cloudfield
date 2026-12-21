@@ -86,6 +86,7 @@ describe('a hand-off on the page', () => {
     act(() => endLeave())
     document.body.replaceChildren()
     delete (HTMLCanvasElement.prototype as Partial<HTMLCanvasElement>).transferControlToOffscreen
+    delete (Range.prototype as Partial<Range>).getBoundingClientRect
     vi.unstubAllGlobals()
     vi.useRealTimers()
   })
@@ -129,6 +130,32 @@ describe('a hand-off on the page', () => {
     act(() => beginLeave(page, 'run-2', 'tui'))
     act(() => { vi.advanceTimersByTime(1300) })
     expect(result.current.leave).toMatchObject({ phase: 'leaving', way: 'plain' })
+  })
+
+  it('takes the clicks over the held page until its session shows', () => {
+    vi.useFakeTimers()
+    reduced = true
+    act(() => beginLeave(page, 'run-4', 'acp'))
+    const shield = page.nextElementSibling as HTMLElement
+    expect(shield.style.position).toBe('fixed')
+    expect(shield.closest('[inert]')).toBeNull()
+    session('run-4')
+    act(() => { vi.advanceTimersByTime(20) })
+    expect(shield.isConnected).toBe(false)
+  })
+
+  it('wraps the carried words as the first message does', () => {
+    vi.useFakeTimers()
+    Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect() })
+    act(() => beginLeave(page, 'run-5', 'acp'))
+    const frame = document.createElement('div')
+    frame.dataset.runFrame = 'run-5'
+    frame.innerHTML = '<div data-slot="chat-card"><div data-slot="first-message"><p><span>Round the totals</span></p></div><div data-slot="composer"><div></div></div></div>'
+    frame.querySelector('p')!.getBoundingClientRect = () => new DOMRect(0, 0, 300, 44)
+    document.body.append(frame)
+    act(() => { vi.advanceTimersByTime(20) })
+    const copy = document.querySelector<HTMLElement>('.launch-words')!
+    expect([copy.style.maxWidth, copy.style.maxHeight]).toEqual(['300px', '44px'])
   })
 
   it('ends at once on Esc, leaving no listener or copy behind', () => {

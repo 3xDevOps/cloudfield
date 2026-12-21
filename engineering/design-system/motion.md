@@ -197,10 +197,10 @@ rests in between. Each motion draws every frame from the lines and the flow's tr
 A launch from New session hands the page over to the session it started (`web/src/components/launch/launch-leave.ts`).
 Nothing moves until the server has accepted the launch and the session is on screen under the page: a chat once its
 box and its first message or overview show, so no loading skeleton shows mid-move, and a terminal once its rows do.
-Until then the page holds still, on top and inert, as it does while the launch waits for the server. A refused launch
-never starts the hand-off, so the page keeps its words and shows the server's reason. After 1.2s a chat whose box
-shows takes over without waiting for its first message, and any other session that has not shown gets the page's
-fade.
+Until then the page holds still, on top and inert, as it does while the launch waits for the server, and a plain layer
+over it takes the clicks that would reach the hidden session. A refused launch never starts the hand-off, so the page
+keeps its words and shows the server's reason. After 1.2s a chat whose box shows takes over without waiting for its
+first message, and any other session that has not shown gets the page's fade.
 
 The page then shows only over the session's chat card. The rest of the session is there at once, with its
 [entrance](#session-entrance), except the card's rise, which the hand-off takes the place of.
@@ -211,7 +211,7 @@ The page then shows only over the session's chat card. The rest of the session i
 | Options, notes, More options | Drop 8px and fade over `--duration-220` on `--ease-exit` | The same |
 | Box | The session's own box travels from the page's box to its dock, centre to centre, by `glideFrom` (`web/src/lib/flip.ts`) over `--duration-launch-travel` (540ms) on `--ease-standard`; its contents fade in from 150ms over `--duration-200` | The page's box folds flat (`scale: 1 0.03`) and fades over `--duration-300` on `--ease-exit` |
 | Field | [Surges](#stream-field) | [Combs](#stream-field) onto the terminal's rows, measured from the terminal |
-| Task | A copy rises from the box once the heading has gone, from 100ms over `--duration-launch-rise` (420ms) on `--ease-glide`, onto the first message's own words, which show as it lands | The copy rises to the terminal's prompt line; 30% into its flight it dips to 0.3 and takes the terminal's typeface in one step, then fades as it lands |
+| Task | A copy rises from the box once the heading has gone, from 100ms over `--duration-launch-rise` (420ms) on `--ease-glide`, onto the first message's own words, wrapped as they are, which show as it lands | The copy rises to the terminal's prompt line; 30% into its flight it dips to 0.3 and takes the terminal's typeface in one step, then fades as it lands |
 | Conversation | Fades in from 150ms over `--duration-200`, after the heading has gone, so their words never overlap | None |
 | Page | Sits under the session, showing through the card's fill, and goes at `--duration-launch-handoff` (560ms) | Sits over the session, its fill fading from 200ms over `--duration-200`, and goes at `--duration-field-comb` (620ms) |
 

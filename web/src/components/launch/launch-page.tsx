@@ -203,16 +203,18 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const [launching, setLaunching] = useState(false)
   const late = usePastDeadline(launching)
   const handingOver = useLaunchHeld()
+  // Held over its session after a launch, the page keeps showing what it showed when Launch was accepted.
+  const showing = open || handingOver
 
   const errorCallout = useRef<HTMLDivElement>(null)
   const shown = useRef(true)
   const sharedAccount = account !== '' && account !== ownAccountID
   const codex = useCodexPicker({
-    agent: agents ? choice.agent : undefined, owner: ownAccountID, account, permission, open,
+    agent: agents ? choice.agent : undefined, owner: ownAccountID, account, permission, open: showing,
     initial: restored?.codexLogin, disabled: launching, onChange: () => setError(null),
   })
   const loginsServer = useLoginsServer()
-  const loginsOffered = open && !sharedAccount && harness === loginAgent && loginsServer
+  const loginsOffered = showing && !sharedAccount && harness === loginAgent && loginsServer
   const [loginAttempt, setLoginAttempt] = useState(0)
   const ownRead = useOwnLogins(api, loginsOffered, loginAttempt)
   const ownLogins = ownRead?.logins ?? null
@@ -780,7 +782,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     </>
   )
 
-  if (!open && !handingOver) return null
+  if (!showing) return null
   return (
     <section ref={page} aria-label="New session" aria-describedby={`${summaryID}-page`} tabIndex={-1} className="relative z-10 flex h-full min-h-0 flex-col outline-none" onKeyDown={pageKeyDown}>
       <div aria-hidden data-slot="launch-backdrop" className="absolute inset-0 -z-10 bg-canvas" />
@@ -824,7 +826,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
           </div>
           <div data-slot="launch-notes" className="field-plate-block mt-2 flex flex-col gap-0.5 px-2.5 empty:hidden">{notes}</div>
           {loginChoice && <div data-slot="launch-notes" className="field-plate-block mt-2 flex flex-col gap-1 px-2.5 empty:hidden">{loginChoice}</div>}
-          <Collapsible data-slot="launch-more" open={optionsOpen} onOpenChange={setOptionsOpen} className={cn('mt-3', optionsOpen && 'field-plate-block')}>
+          <Collapsible data-slot="launch-more" open={optionsOpen} onOpenChange={setOptionsOpen} className="field-plate-block mt-3">
             <CollapsibleTrigger className="min-h-9 gap-2 px-2.5 hover:bg-transparent [&:hover>span:first-of-type]:text-text">
               <span className="shrink-0 font-medium text-muted">More options</span>
               {summaryParts.length > 0 && (
