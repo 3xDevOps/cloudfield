@@ -21,6 +21,11 @@ const HelpersCapability = "helpers"
 // keeper in a helper needs.
 const HelperKeepersCapability = "helper-keepers"
 
+// HelperShownCapability is what Info reports, beside HelpersCapability, for
+// a guest that reads HelperSpec.Shown. A guest without it starts the helper
+// and shows it nothing.
+const HelperShownCapability = "helper-shown"
+
 // What a helper beside its session does not get, as Info.HelperLacks
 // lists it. A helper that needs one of them gets a VM of its own.
 const (
@@ -91,6 +96,9 @@ type HelperSpec struct {
 	// helper's agent keeps its conversations in: the helper writes them in
 	// its layer and CopyHelperHome copies their files into the VM's own.
 	Conversations []string
+	// Shown are directories beneath an Overlay directory the helper also
+	// finds inside a Private one, where its agent looks for them.
+	Shown []HelperShown
 	// RootPrivate are directories directly beneath /run the helper gets an
 	// empty one of its own over, root's with mode 0700, for an agent
 	// keeper's socket. The guest makes one the VM lacks with that owner and
@@ -100,6 +108,13 @@ type HelperSpec struct {
 	// Address, when valid, is the address the helper's packets leave the
 	// VM under, which the host routes to the VM.
 	Address netip.Addr
+}
+
+// HelperShown shows a helper the directory Dir of its layer at At as well,
+// directly beneath one of its Private directories: what it writes at At
+// stays in its layer at Dir.
+type HelperShown struct {
+	Dir, At string
 }
 
 // HelperSample is what one helper's cgroup and trees hold.
@@ -130,6 +145,9 @@ func (c *Client) StartHelper(ctx context.Context, spec HelperSpec) error {
 	}
 	for _, l := range spec.Loopbacks {
 		req.Loopbacks = append(req.Loopbacks, &guestpb.HelperLoopback{Port: uint32(l.Port), Path: l.Path})
+	}
+	for _, sh := range spec.Shown {
+		req.Shown = append(req.Shown, &guestpb.HelperShown{Dir: sh.Dir, At: sh.At})
 	}
 	for _, t := range spec.Trees {
 		req.Trees = append(req.Trees, &guestpb.HelperTree{Key: t.Key, ParentKey: t.ParentKey, Commit: t.Commit, Branch: t.Branch})

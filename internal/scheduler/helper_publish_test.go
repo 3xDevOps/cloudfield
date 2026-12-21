@@ -958,10 +958,9 @@ func TestASubsessionsEndForgetsItsEnvironmentBeforeItPublishes(t *testing.T) {
 	}
 }
 
-// A fetch's park that left files behind, in a helper that then did not
-// thaw, is on the helper's row: the session's end, whose plain park the
-// guest answers with that park's answer, says what was not kept. Where the
-// helper thaws at that end, its files are committed and nothing is lost.
+// If the helper never thaws after a fetch, the session's end spends its
+// tries on plain parks before it parks with discard and says what was
+// left behind. If the helper thaws, the commit takes those files.
 func TestASessionsEndSaysWhatAFetchsParkLeftBehind(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct{ thawsAtTheEnd, clearFails bool }{
@@ -1018,6 +1017,28 @@ func TestASessionsEndSaysWhatAFetchsParkLeftBehind(t *testing.T) {
 			slots.armed.Store(tc.clearFails)
 			before := len(vms.guest.made())
 			_ = e.sched.Kill(t.Context(), parent.ID, e.member.ID)
+			if !thawsAtTheEnd {
+				waitFor(t, "the first refused park to count", func() bool {
+					e.sched.mu.Lock()
+					defer e.sched.mu.Unlock()
+					entry := e.sched.runs[parent.ID]
+					return entry != nil && entry.endDone == nil && entry.end != nil && entry.end.Unsaved == 1 && entry.end.UnsavedOf == child.ID
+				})
+				for try := 2; try <= captureTries; try++ {
+					if end := e.endAgain(t, parent.ID); end == nil || end.Unsaved != try || end.UnsavedOf != child.ID {
+						t.Fatalf("session's end after try %d = %+v, want that many refusals for %s", try, end, child.ID)
+					}
+				}
+				if got := vms.guest.made()[before:]; slices.Contains(got, "park-discard "+tree) {
+					t.Fatalf("guest calls before the tries were spent = %v, want no park with discard", got)
+				}
+				before = len(vms.guest.made())
+				e.endAgain(t, parent.ID)
+				got, want := vms.guest.made()[before:], []string{"park " + tree, "park-discard " + tree, "copy", "remove"}
+				if len(got) < len(want) || !slices.Equal(got[len(got)-len(want):], want) {
+					t.Fatalf("guest calls after the tries were spent = %v, want them to end with %v", got, want)
+				}
+			}
 			if tc.clearFails {
 				waitFor(t, "the try whose write failed", func() bool { return !slots.armed.Load() && e.endAgain(t, parent.ID) == nil })
 				if got, want := vms.guest.made()[before:], []string{"thaw", "thaw", "quiesce", "park " + tree, "copy", "remove"}; !slices.Equal(got, want) {
