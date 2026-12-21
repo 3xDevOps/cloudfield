@@ -260,14 +260,14 @@ export function MemoryMap({ items, selected, agents, onOpen }: {
                 onPointerEnter={() => setSource((current) => current ?? origin.key)}
                 onPointerLeave={() => setSource((current) => (current === origin.key && !chosen ? null : current))}
                 className={cn(
-                  'h-auto min-h-15 w-full items-start justify-start gap-2 rounded-control bg-canvas px-2.5 py-2 text-left font-normal whitespace-normal shadow-card hover:not-aria-disabled:bg-canvas hover:shadow-card-hover coarse:h-auto aria-pressed:bg-selection',
+                  'h-auto min-h-15 w-full items-start justify-start gap-2 rounded-control bg-canvas px-2.5 py-2 text-left font-normal whitespace-normal shadow-card hover:not-aria-disabled:bg-canvas hover:shadow-card-hover coarse:h-auto',
                   focusing && source !== origin.key && !origin.items.some((item) => lit(item)) && 'opacity-muted',
                 )}
               >
                 {origin.harness ? <span className="flex h-lh shrink-0 items-center text-ui"><AgentGlyph agent={origin.harness} className="size-3.5 shrink-0 text-muted" /></span> : Icon && <span className="flex h-lh shrink-0 items-center text-ui"><Icon aria-hidden className="size-3.5 shrink-0 text-icon-faint" /></span>}
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="line-clamp-2 text-ui break-words text-text">{origin.title}</span>
-                  {origin.meta && <span className="truncate text-ui-sm text-muted">{origin.meta}</span>}
+                  {origin.meta && <span className="truncate text-ui-sm text-muted in-aria-pressed:text-text">{origin.meta}</span>}
                 </span>
                 <CountBadge>{origin.items.length}</CountBadge>
               </Button>

@@ -104,7 +104,7 @@ export function Consumers({ stats }: { stats: SystemStats }) {
             <>
               <Swatch fill={sliceFill(slice, result.slots)} />
               <span className="max-w-48 min-w-0 truncate text-left">{slice.label}</span>
-              <span className="shrink-0 text-muted tabular-nums">{amount(metric, slice.value)}</span>
+              <span className="shrink-0 text-muted tabular-nums in-aria-pressed:text-text">{amount(metric, slice.value)}</span>
             </>
           )
           return (
@@ -115,7 +115,7 @@ export function Consumers({ stats }: { stats: SystemStats }) {
                   size="sm"
                   aria-pressed={selected?.key === slice.key}
                   onClick={() => toggle(slice)}
-                  className={cn('max-w-full min-w-0 justify-start gap-1.5 px-1.5 font-normal text-text', selected?.key === slice.key && 'bg-selection')}
+                  className="max-w-full min-w-0 justify-start gap-1.5 px-1.5 font-normal text-text"
                 >
                   {content}
                 </Button>

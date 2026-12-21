@@ -284,6 +284,19 @@ test('a segmented control whose segments do not fit on one line shows as a selec
   }
 })
 
+test('a chosen segment draws its muted count in the full text colour, which holds 4.5:1 on the on fill', () => {
+  render(
+    <>
+      <RadioPills value="1h" aria-label="Time window">
+        <RadioPillsItem value="1h">1h <span className="text-muted">3</span></RadioPillsItem>
+      </RadioPills>
+      <ThreeTabs look="segmented" />
+    </>,
+  )
+  expect(screen.getByRole('radio', { name: '1h 3' }).className).toContain('aria-checked:[&_.text-muted]:text-text')
+  expect(screen.getByRole('tab', { name: 'One' }).className).toContain('aria-selected:[&_.text-muted]:text-text')
+})
+
 test('a switch keeps an edge and a thumb in forced colors', () => {
   render(<Switch aria-label="Notify" defaultChecked />)
   const track = screen.getByRole('switch', { name: 'Notify' })

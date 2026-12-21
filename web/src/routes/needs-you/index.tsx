@@ -374,7 +374,7 @@ function NeedsYou() {
         <Tabs value={tab} onValueChange={(value) => navigate('needs-you', value === 'history' ? { tab: 'history' } : {})} className="flex min-h-0 flex-1 flex-col">
           {page(
             <TabsList look="segmented" aria-label="Needs you view" className="self-start">
-              <TabsTrigger value="waiting">Waiting{count > 0 && <>{' '}<CountBadge tone="needs-you">{count}</CountBadge></>}</TabsTrigger>
+              <TabsTrigger value="waiting">Waiting{count > 0 && <>{' '}<span className="rounded-full bg-soft"><CountBadge tone="needs-you">{count}</CountBadge></span></>}</TabsTrigger>
               <TabsTrigger value="history">Past questions</TabsTrigger>
             </TabsList>,
             <>

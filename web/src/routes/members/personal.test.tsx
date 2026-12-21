@@ -39,6 +39,8 @@ describe('profile dialog', () => {
     const dialog = within(screen.getByRole('dialog', { name: 'Profile' }))
     expect(dialog.getByText('Alice')).toBeDefined()
     expect(pressed('Set colour #e6194b')).toBe('true')
+    // The button's on look marks the chosen swatch; a ring of the swatch's own would draw a second outline.
+    expect(dialog.getByRole('button', { name: 'Set colour #e6194b' }).innerHTML).not.toContain('ring-')
     fireEvent.click(dialog.getByRole('button', { name: 'Set colour #3cb44b' }))
     expect(pressed('Set colour #3cb44b')).toBe('true')
     expect(useStore.getState().members[alice.id].color).toBe('#3cb44b')

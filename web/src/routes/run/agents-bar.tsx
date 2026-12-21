@@ -5,7 +5,8 @@ import { StatusMark } from '@/components/ui/status-dot'
 import { AgentEntry } from '@/components/ui/timeline'
 import { chevronTurn, cn } from '@/lib/utils'
 import { useRunParams } from '@/routes/run/agent-context'
-import { toggleSessionBar, trayItem, trayList } from '@/routes/run/session-bars'
+import { shelfFold } from '@/routes/run/composer-fold'
+import { shelfItem, shelfList, toggleSessionBar } from '@/routes/run/session-bars'
 import { AgentDot, AgentElapsed, agentStateWord, openAgent, summary, useAgent } from '@/routes/run/subagent-cards'
 import { useStore } from '@/store'
 import { isTerminal } from '@/store/runs'
@@ -59,17 +60,17 @@ export function AgentsBar({ runID }: { runID: string }) {
   const said = summary(kinds)
   return (
     <section aria-label="Subagents and workflows" data-slot="agents-bar" className="contents">
-      <ul id={listID} hidden={!open} className={cn(trayList, 'pt-1')}>
+      <ul id={listID} hidden={!open} className={cn(shelfList, 'py-1')}>
         {open && kinds.map((kind) => {
           const id = kind.slice(kind.indexOf(':', 2) + 1)
           return <BarRow key={id} runID={runID} id={id} />
         })}
       </ul>
-      <Button variant="ghost" size="card" aria-label={said} aria-expanded={open} aria-controls={listID} className={cn(trayItem, 'col-start-3 max-w-72')} onClick={() => toggleSessionBar(runID, rowID, !open)}>
+      <Button variant="ghost" size="card" aria-label={said} aria-expanded={open} aria-controls={listID} className={cn(shelfItem, 'col-start-2 max-w-72')} onClick={() => toggleSessionBar(runID, rowID, !open)}>
         <StatusMark tone={tone} />
-        <span className="min-w-0 truncate @max-[520px]/composer:hidden">{said}</span>
-        <span className="hidden font-medium text-text tabular-nums @max-[520px]/composer:inline">{kinds.length}</span>
-        <ChevronRight aria-hidden className={cn('size-3 text-icon-faint @max-[420px]/composer:hidden', chevronTurn, open && '-rotate-90')} />
+        <span className={cn('min-w-0 truncate', shelfFold.words)}>{said}</span>
+        <span className={cn('hidden font-medium text-text tabular-nums', shelfFold.count)}>{kinds.length}</span>
+        <ChevronRight aria-hidden className={cn('size-3 text-icon-faint', shelfFold.detail, chevronTurn, open && '-rotate-90')} />
       </Button>
     </section>
   )

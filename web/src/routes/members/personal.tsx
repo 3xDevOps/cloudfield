@@ -175,10 +175,7 @@ function ColorPicker({ client, self, current }: { client: Api; self: string; cur
       <div className="flex flex-wrap items-center gap-1">
         {presetColors.map((color) => (
           <Button key={color} variant="ghost" size="icon" label={`Set colour ${color}`} aria-pressed={current === color} onClick={() => recolor(color)}>
-            <span
-              className={cn('size-4 rounded-full', current === color && 'ring-2 ring-text ring-offset-2 ring-offset-raised')}
-              style={{ backgroundColor: color }}
-            />
+            <span className="size-4 rounded-full" style={{ backgroundColor: color }} />
           </Button>
         ))}
       </div>
@@ -270,7 +267,7 @@ function ColorChoice({ client, self, member, name }: { client: Api; self: string
                 const chosen = Boolean(member.color_chosen) && member.color === color
                 return (
                   <Button key={color} variant="ghost" size="icon" label={`Set colour ${color}`} aria-pressed={chosen} onClick={() => choose(color)}>
-                    <span className={cn('size-4 rounded-full', chosen && 'ring-2 ring-text ring-offset-2 ring-offset-canvas')} style={{ backgroundColor: color }} />
+                    <span className="size-4 rounded-full" style={{ backgroundColor: color }} />
                   </Button>
                 )
               })}

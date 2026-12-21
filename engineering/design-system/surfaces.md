@@ -277,6 +277,35 @@ never "Nothing here."
   ring of `--seam` (`ring-1 ring-inset ring-seam`); it casts no shadow. In a pane: no frame; padding 12px on top, 16px
   at the sides and foot.
 
+## Stream field
+
+`StreamField` (`web/src/components/stream-field.tsx`). Thin lines of a current flow down behind a view and part around
+its message box like water around a stone, with a soft light pooled at the box. It is the one decorative background,
+and it may show in two places only: behind an empty Enhanced conversation
+([chat.md](chat.md#an-empty-conversation)), and behind the message box of New session.
+
+- **Drawing.** `web/src/lib/streamlines.ts` traces the lines once per window: levels of the stream function of a
+  current leaning 0.22 radians off straight down past an ellipse around the box, with two unequal eddies behind it,
+  15px apart far from the box. Each point keeps the flow's travel time to it, which paces the motions. The field is
+  centred on the box (the `around` element) and as wide as 3.5 boxes, so it fits a box of any width; a box narrower
+  than three quarters of 680px draws every other line, 1.4px wide, so the spacing holds on a phone. The rest drawing
+  is a grid of canvases 300px square at the display's density, capped at 2x, drawn by a worker
+  (`web/src/lib/stream-host.ts`).
+- **Colour.** The launch splash's run from tokens: `--series-7` at the top left through `--agent-pi`, `--series-1`
+  and `--accent-mark` to `--series-3` at the bottom right, in each theme's values, as 16 solid bands along the run.
+  Lines are 1px at full, 0.72 or 0.46, so some read as heavier currents.
+- **Strength.** `full` where the field is the page's picture, as on New session; `calm`, at 0.8 of it, behind work. The lines
+  sit at 0.24 in the dark theme and 0.26 in the light one, faded by distance: dimmer where they crowd the box's ends,
+  strongest a little way out, and nothing at the field's edge, so a tall or wide window never shows where they stop.
+- **Light.** One layer, still at rest: an ellipse pooled at the box, `--accent-mark` at `--tone-soft` in the dark theme and a
+  lift toward white in the light one, so dark text near it gains contrast; and a faint `--series-7` wash at
+  `--tone-wash` in the far top left. This and the launch splash are the only gradients and glows in the dashboard.
+- **Words.** No line passes behind a word: text over the field sits on an oval plate of the surface's fill, spread
+  52px past the text's box and soft over 40px more (`field-plate`). It is a shadow, so it never makes a scroller scroll.
+- **The still.** At rest, and always under reduced motion, the field is the rest drawing alone: plain continuous lines.
+- It takes no pointer events, never changes layout, and draws behind everything else in its positioned parent, which
+  isolates. Its motion is in [motion.md](motion.md#stream-field).
+
 ## Loading
 
 - Patterns and timing: [motion.md](motion.md#loading). A fast load shows nothing. Data on screen stays during a refresh

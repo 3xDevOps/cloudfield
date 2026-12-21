@@ -9,9 +9,9 @@ export function toggleSessionBar(runID: string, bar: 'changes' | (typeof rows)[n
   if ((bar === 'changes' && open) !== (s.changesOpen[runID] === true)) s.toggleChanges(runID)
 }
 
-/**
- * A tray item under the composer's box: a 26px ghost button whose words give way to its mark and count in a narrow box.
- * The tray is a grid: open lists in row 1, the items in row 2.
- */
-export const trayItem = 'h-6.5 min-w-0 gap-1.5 px-2 text-ui-sm font-normal text-muted coarse:h-11 row-start-2 @max-[420px]/composer:px-1.5'
-export const trayList = 'col-span-full row-start-1 max-h-48 overflow-y-auto max-md:max-h-[30dvh]'
+/** An item of the composer's shelf or of the strip under its box: a 26px ghost button. */
+export const trayItem = 'h-6.5 min-w-0 gap-1.5 px-2 text-ui-sm font-normal text-muted coarse:h-11'
+
+/** The shelf is a grid: open lists in row 1, the items in row 2, so no item moves when a list opens. */
+export const shelfItem = `${trayItem} row-start-2`
+export const shelfList = 'col-span-full row-start-1 max-h-48 overflow-y-auto max-md:max-h-[30dvh]'

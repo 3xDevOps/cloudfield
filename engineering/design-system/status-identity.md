@@ -48,6 +48,9 @@ drawn in [status-marks.md](status-marks.md#the-twelve-marks).
   and its detail line starts "Wait fault:".
 - The session toolbar may name a sandbox or conversation fault in place of the word (`headerStateName`: "No
   sandbox", "Conversation not restored").
+- While the agent works, the session toolbar and Details' Status row say Working alone. The step it runs ("Running
+  npm test") shows in the thread's live row, and on surfaces away from the session, never beside the session's own
+  badge. Every other reason stays: why the session needs you, failed, waits or stalled.
 - No state is told by colour alone. Its mark and its word say it, in text or in the accessible name. A row's
   accessible name starts with the state word.
 - Do not: add a state, a word, a colour or a mark in one surface. Follow [Adding a state](#adding-a-state).

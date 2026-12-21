@@ -16,6 +16,15 @@ import { diffSnapshot } from '@/store/diff'
 import type { RunRecord } from '@/store/runs'
 import { alice, run, runRecords, serverInfo } from '@/test/fixtures'
 
+it('says Working in the header without the command the agent runs', () => {
+  useStore.setState({ acpSessions: {}, startingRuns: {} })
+  const working = { ...runRecords(run({ id: 'run_1', status: 'running', state: 'working', mode: 'acp', acp: true })).run_1!, toolActivity: { verb: 'Running', target: 'cd /srv/app && git checkout --theirs web', at: '2026-08-14T10:19:00Z' } }
+  render(<StateLine run={working} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
+  expect(screen.getByRole('status').textContent).toBe('Working')
+  expect(document.querySelector('[data-slot="state-reason"]')!.textContent).not.toContain('git checkout')
+  expect(screen.getByRole('status').closest<HTMLElement>('[data-slot=state-badge]')!.title).not.toContain('git checkout')
+})
+
 describe('the header state of a launched Enhanced session', () => {
   const ack = { ok: true as const, seq: 0, replay: 0, epoch: 0, has_control: false }
   const record = runRecords(run({ id: 'run_1', status: 'running', state: undefined, mode: 'acp', acp: true })).run_1!

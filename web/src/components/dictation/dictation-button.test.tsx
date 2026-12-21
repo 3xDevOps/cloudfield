@@ -362,6 +362,19 @@ describe('DictationButton with live text', () => {
     expect(box.value).toBe(left)
   })
 
+  it('shows the pill on at full strength while the microphone starts', async () => {
+    let allow = (_: { getTracks: () => typeof track[] }) => {}
+    getUserMedia.mockImplementationOnce(() => new Promise((resolve) => { allow = resolve }))
+    const box = mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Dictate', pressed: false }))
+    // Button's disabled fade would dim the on fill so the pill reads as unavailable.
+    expect((await screen.findByRole('button', { name: 'Dictate', pressed: true })).className.split(' ')).not.toContain('aria-disabled:not-aria-busy:opacity-muted')
+    await act(async () => allow({ getTracks: () => [track] }))
+    act(() => {
+      fireEvent.keyDown(box, { key: 'Escape' })
+    })
+  })
+
   it('keeps what was typed while the microphone was starting', async () => {
     stream.mockImplementation(words)
     let allow = (_: { getTracks: () => typeof track[] }) => {}

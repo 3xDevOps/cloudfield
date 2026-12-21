@@ -6,7 +6,7 @@ import { needsYou, type StateContext } from '@/lib/needs-you'
 import { isAdminRole } from '@/lib/permissions'
 import { resolveMember } from '@/lib/member-name'
 import { isSudo } from '@/lib/run-requests'
-import { presentRun, type PresentationState, type RunPresentation, type StateCause } from '@/lib/status'
+import { presentRun, type PresentationState, type RunPresentation, type StateCause, type StateSurface } from '@/lib/status'
 import { sandboxFeature, type Member, type Run, type RunWait, type ServerInfo } from '@/lib/types'
 import { unansweredQuestions } from '@/store/collaboration'
 import { commandName } from '@/store/updates'
@@ -68,7 +68,7 @@ export function useNeedsYouByWorkspace(): Record<string, number> {
   return useMemo(() => needsYouByWorkspace(ctx), [ctx])
 }
 
-export function useRunPresentation(run: RunRecord, surface?: 'header'): RunPresentation {
+export function useRunPresentation(run: RunRecord, surface?: StateSurface): RunPresentation {
   const now = useClock()
   const key = useStore((s) => {
     const shown = presentRun(run, stateContextOf(s, now), surface)
