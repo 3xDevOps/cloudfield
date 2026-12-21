@@ -11,7 +11,7 @@ import { Section } from '@/routes/insights/sections'
 import { Kpis } from '@/routes/insights/system/kpis'
 import { inRange, ranges, type RangeID } from '@/routes/insights/system/model'
 import { StorageSection } from '@/routes/insights/system/storage'
-import { useSystemStats, type SystemStatsState } from '@/routes/insights/system/use-system-stats'
+import { useKeptSystemStats, type SystemStatsState } from '@/routes/insights/system/use-system-stats'
 
 const Consumers = lazyChunk(() => import('@/routes/insights/system/consumers').then((m) => m.Consumers), <Skeleton className="h-96 rounded-card" />)
 const Charts = lazyChunk(() => import('@/routes/insights/system/charts').then((m) => m.Charts), <Skeleton className="h-96 rounded-card" />)
@@ -35,7 +35,7 @@ function LiveStatus(state: SystemStatsState) {
 export function SystemTab({ client, range }: { client: Api; range: RangeID }) {
   const connection = useStore((s) => s.connection)
   const disk = useStore((s) => s.info?.disk)
-  const state = useSystemStats(client, connection)
+  const state = useKeptSystemStats(client, connection)
   const { stats } = state
   const reading = useDelayed(!stats && !state.error)
   const rangeMs = ranges.find((r) => r.id === range)!.ms

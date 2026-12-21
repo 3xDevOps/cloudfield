@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils'
  * A fill across a track. With a `role` it is the meter itself and reports
  * `value` of `max`; without one it only draws, for a parent that carries the
  * role and its own value text. Without a `value` the fill sweeps the track:
- * work with no known progress.
+ * work with no known progress. The fill slides rather than resizes, so a new value lays nothing out.
  */
 export function ProgressBar({
   value,
@@ -39,10 +39,10 @@ export function ProgressBar({
         <span
           data-slot="progress-fill"
           className={cn(
-            'block h-full rounded-full bg-accent transition-[width] duration-glide ease-glide motion-reduce:transition-none',
+            'block h-full rounded-full bg-accent transition-transform duration-glide ease-glide motion-reduce:transition-none',
             fillClassName,
           )}
-          style={{ width: `${percent}%` }}
+          style={{ transform: `translateX(${percent - 100}%)` }}
         />
       )}
     </span>
