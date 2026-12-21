@@ -87,7 +87,7 @@ function Picture({ src, alt, run }: { src: string; alt: string; run: ImageRun | 
     }
   }, [run, src, direct, attempt])
 
-  if (!src || (!run && !direct)) return <span className="text-muted">{alt} · Image unavailable</span>
+  if (!src || (!run && !direct)) return <span className="text-muted">{alt} / Image unavailable</span>
   const image = url && (
     <img key={attempt} src={url} alt={alt} loading="lazy" referrerPolicy="no-referrer" className="max-h-[60dvh] max-w-full rounded-control object-contain" onError={() => setError('The image could not be decoded.')} />
   )
@@ -95,7 +95,7 @@ function Picture({ src, alt, run }: { src: string; alt: string; run: ImageRun | 
     <span ref={frame} className="inline-block max-w-full align-middle">
       {error ? (
         <span className="text-ui-sm wrap-anywhere text-muted">
-          {alt} · {error}{' '}
+          {alt} / {error}{' '}
           {!linked && (
             <button type="button" className="cursor-pointer text-accent hover:underline" onClick={() => {
               setError(undefined)
@@ -127,7 +127,7 @@ export function ChatImage({ src, alt }: { src?: unknown; alt?: string }) {
   const source = typeof src === 'string' ? src : ''
   const asleep = useStore((s) => run && !!s.runs[run.id]?.asleep_since)
   if (asleep && source.replace(local, '').startsWith('/tmp/')) {
-    return <span className="text-ui-sm text-muted">{alt || 'Image'} · Resume the session to load this picture.</span>
+    return <span className="text-ui-sm text-muted">{alt || 'Image'} / Resume the session to load this picture.</span>
   }
   return <Picture key={`${reach}:${run?.id}:${run?.linked}:${source}`} src={source} alt={alt || 'Image'} run={run} />
 }

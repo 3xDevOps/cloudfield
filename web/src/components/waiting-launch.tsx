@@ -133,7 +133,7 @@ export function WaitingLaunch({ runId, fallback }: { runId: string; fallback: Re
     <section aria-label={heading[launch.state]} className="flex h-full min-w-0 w-full items-start px-3 py-3 sm:px-4 sm:py-4">
       <div className={`min-w-0 w-full max-w-3xl rounded-card px-3.5 py-3 sm:px-4 ${over ? 'bg-state-failed-soft' : 'bg-state-paused-soft'}`}>
         <div className="flex min-w-0 items-start gap-2.5">
-          <Icon className={`mt-0.5 size-4 shrink-0 ${over ? 'text-state-failed' : 'text-state-paused'}`} aria-hidden />
+          <span className="flex h-5 shrink-0 items-center"><Icon className={`size-4 shrink-0 ${over ? 'text-state-failed' : 'text-state-paused'}`} aria-hidden /></span>
           <div className="min-w-0 flex-1">
             <h1 className="text-title leading-5">{heading[launch.state]}</h1>
             {launch.task && <p className="mt-0.5 break-words text-ui leading-5">{launch.task}</p>}
@@ -318,7 +318,7 @@ export function WaitingLaunches({ narrow }: { narrow?: boolean }) {
             aria-current={narrow && shown === w.id ? 'page' : undefined}
             className={`flex min-w-0 flex-wrap items-start gap-x-2.5 gap-y-1.5 aria-[current]:bg-selection ${narrow ? 'rounded-control px-1.5 py-1.5' : 'border-t border-seam py-2.5 pr-2.5 pl-3.5 first:border-t-0'}`}
           >
-            <Icon className={`mt-0.5 size-4 shrink-0 ${over ? 'text-state-failed' : 'text-state-paused'}`} aria-hidden />
+            <span className="flex h-lh shrink-0 items-center text-ui"><Icon className={`size-4 shrink-0 ${over ? 'text-state-failed' : 'text-state-paused'}`} aria-hidden /></span>
             <Button
               variant="quiet"
               className="block min-w-0 flex-1 shrink text-left font-normal whitespace-normal text-text hover:not-aria-disabled:no-underline"

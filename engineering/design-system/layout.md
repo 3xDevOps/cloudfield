@@ -213,13 +213,13 @@ Pick the template that matches the job, then fill it. Rows, cards and dialogs ar
 
 | Template | Use it for | Shape | Pages |
 | --- | --- | --- | --- |
-| List and detail | Browsing items, one open at a time | The list in a centred column; the open item in the side panel | Memory, Templates, Members, Agents, Review |
-| Single list | One list or table with nothing to open beside it, or a queue worked through from the top | The list in a centred column up to 800px, no side panel | Needs you and its Past questions; any new list page |
+| List and detail | Browsing items, one open at a time | The list in the page column; the open item in the side panel | Memory, Templates, Members, Agents, Review |
+| Single list | One list or table with nothing to open beside it, or a queue worked through from the top | The list in the page column, no side panel; a queue with a view switch and no title in a centred column up to 800px | Activity, Manage workspaces, All workspaces, Linear; Needs you and its Past questions |
 | Board | Everything at a glance, by state | The full panel width; views in the toolbar's view switch | Home |
 | Settings | Many small choices | A 236px nav column, then a centred 658px column of sections | Settings |
 | Form in a dialog | A short task that returns you to where you were | A dialog over the page ([surfaces.md](surfaces.md#dialogs)) | Hand off, Close session, Forward a port |
 | Prompt | Starting work from one message | A centred column as wide as a session's chat: a heading, the composer near the middle of the page and the choices under it | New session |
-| Dashboard of tiles | Numbers and charts | A centred column up to 1120px, tiles 16px apart; the time range as a segmented control at the toolbar's right | Insights |
+| Dashboard of tiles | Numbers and charts | The page column, tiles 16px apart; the time range as a segmented control at the toolbar's right | Insights |
 | Full-bleed tool | A terminal, a browser, a diff, a file tree | The tool fills its panel edge to edge; its own toolbar is the 34px panel head, or one 34px row under it where the controls do not fit there; no page padding | Environment, Files, [workbench](workbench.md) panels |
 
 - **List and detail.** Opening an item fills the side panel and marks its row `bg-selection`. An item that holds a
@@ -249,7 +249,7 @@ Pick the template that matches the job, then fill it. Rows, cards and dialogs ar
 
 | Template | Top of the page |
 | --- | --- |
-| Settings, List and detail, Single list, Dashboard of tiles | The page title 48px below the toolbar, then the controls row |
+| Settings, List and detail, Single list, Dashboard of tiles | The page title 48px below the toolbar, at the left edge of the [page column](#widths), then the controls row |
 | Board | The summary row 12px below the toolbar, the columns 12px below that; no title |
 | Single list with a view switch (Needs you) | The view switch 12px below the toolbar; no title |
 | List and detail with the item beside the list (Review) | The list and the open item start at the toolbar; no title |
@@ -287,13 +287,15 @@ Maximum widths of content columns:
 | --- | --- |
 | A session's chat and its composer | 680px, less 56px of side margin when the card is narrower |
 | Settings sections | 658px; 800px for wide pages |
-| A single list or queue page | 800px |
-| A table page (Members, Manage workspaces, All workspaces, Linear) | 896px |
-| Agents | 940px |
-| The Memory notes list | 980px |
-| Template cards, three columns at most | 1040px |
-| A dashboard of tiles | 1120px |
+| A single list or queue page with no title (Needs you, Review's list) | 800px |
+| The page column of every page with a title (Agents, Memory, Templates, Insights, Activity, Members, Manage workspaces, Workspace settings, All workspaces, Linear) | 1040px |
 | A help line under a heading | 580px |
+
+- **One page column.** Every page with a title, other than Settings, sits in the same centred 1040px column
+  (`PageBody`, `max-w-260`) with 24px of side padding and, from 768px wide, symmetric scrollbar gutters (a phone keeps
+  its content on the edges its bars and action rows use), its title at the column's left edge. The title therefore starts at the same place on every page at a given window width; a page's lists, tables,
+  cards and tiles fill that column rather than setting a width of their own; template cards run three to a row at
+  most. Memory's map drops the cap and fills the panel.
 
 - Long names truncate with an ellipsis or wrap cleanly. Times, counts and buttons never wrap or get pushed out.
 - Never let a capped column sit to one side of a wide panel with the other half empty: centre it, or give the room to a

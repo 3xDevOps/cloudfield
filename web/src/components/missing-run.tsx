@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, CircleAlert } from '@/components/icons'
+import { ArrowLeft } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { useLaunchWait, WaitingLaunch } from '@/components/waiting-launch'
@@ -58,29 +59,21 @@ export function MissingRun({ runId, tiled }: { runId?: string; tiled?: boolean }
         aria-label="Session unavailable"
         className="flex h-full min-w-0 w-full items-start px-3 py-3 sm:px-4 sm:py-4"
       >
-        <div className="min-w-0 w-full max-w-3xl border-l-2 border-state-failed bg-state-failed/10 px-3 py-2.5 sm:px-4">
-          <div className="flex min-w-0 items-start gap-2.5">
-            <CircleAlert className="mt-0.5 size-4 shrink-0 text-state-failed" aria-hidden />
-            <div className="min-w-0">
-              <h1 className="text-title leading-5">Session unavailable</h1>
-              <p
-                role="alert"
-                className="mt-0.5 break-words whitespace-pre-wrap text-ui leading-5 text-muted"
-              >
-                {dead || connectionError === null ? error : 'Cannot reach the server. Retrying.'}
-              </p>
-            </div>
-          </div>
-          <Button
-            variant="secondary"
-            size="sm"
-            className="mt-2"
-            onClick={() => navigate('board')}
-          >
-            <ArrowLeft className="size-3.5" aria-hidden />
-            Back to board
-          </Button>
-        </div>
+        <Callout
+          tone="failed"
+          className="w-full max-w-3xl"
+          actions={(
+            <Button variant="secondary" size="sm" onClick={() => navigate('board')}>
+              <ArrowLeft aria-hidden />
+              Back to board
+            </Button>
+          )}
+        >
+          <h1 className="text-title">Session unavailable</h1>
+          <p role="alert" className="mt-0.5 break-words whitespace-pre-wrap text-ui text-muted">
+            {dead || connectionError === null ? error : 'Cannot reach the server. Retrying.'}
+          </p>
+        </Callout>
       </section>
     )
   }

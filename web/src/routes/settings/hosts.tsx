@@ -38,7 +38,7 @@ const modeMeaning: Record<Chosen, string> = {
 /** Shown above the hosts until they run sessions; the pull request that makes it false removes it. */
 export const noSessionsYet = 'A host runs no sessions in this release. Turning one on does not start sessions there yet.'
 
-const failure = cn(verbatim, 'max-h-48 text-state-failed')
+const failure = cn(verbatim, 'max-h-48')
 
 /** A call that changes a host: busy while it runs, its error kept until the next try. */
 function useChange() {

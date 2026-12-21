@@ -1449,7 +1449,7 @@ describe('onboarding wizard', () => {
     })
     seed({ onboardingFirstRun: { harness: 'claude', task: 'Inspect the repository' } })
     render(<FirstRunStep client={client} workspace={workspace} onBackToAgent={vi.fn()} onBackToRepository={vi.fn()} />)
-    await screen.findByText(/Workspace settings → Repository before launching/)
+    await screen.findByText(/Workspace settings > Repository before launching/)
   })
 
   it('keeps collaborator launch disabled while source status is pending or fails, then allows a confirmed local-only source', async () => {

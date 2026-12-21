@@ -20,7 +20,7 @@ import type { MemberExportParams, MemberExportResult, MemberImportItem, MemberIm
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { insecurePage, useGatewayBinding } from '@/lib/gateway-binding'
-import { insecureWords, LastSignIns, outcomeUnknown, type Passphrase, PassphraseFields, passphraseProblem, passphraseText, SignInsImportDialog, SignInsPreview } from '@/routes/settings/memory-signins'
+import { insecureWords, LastSignIns, outcomeUnknown, type Passphrase, PassphraseFields, passphraseMismatch, passphraseProblem, passphraseText, SignInsImportDialog, SignInsPreview } from '@/routes/settings/memory-signins'
 import { useStore } from '@/store'
 import { useCapability, useCommandName } from '@/store/hooks'
 
@@ -416,7 +416,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
           </Callout>
         )}
         {sealed && (
-          <Callout tone="needs-you" role="status" title="The sign-ins file is ready">
+          <Callout tone="warning" role="status" title="The sign-ins file is ready">
             {sealed.requested
               ? 'Download started. If your browser did not save it, select Save the sign-ins file again; it is kept until this dialog closes.'
               : 'Select Save the sign-ins file. Closing this dialog first discards it; its export is already in your audit history.'}
@@ -429,7 +429,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
           </Callout>
         )}
         <DialogFooter className={stickyFooterClass}>
-          {signInsBlocked && signInsBlocked !== insecureWords && signInsBlocked !== bound.error && !('typed' in passphrase && passphrase.typed !== '' && passphrase.again !== '') && (plan || only.length === 0) && <p className="text-ui-sm text-muted max-sm:order-last sm:mr-auto sm:self-center">{signInsBlocked}</p>}
+          {signInsBlocked && signInsBlocked !== insecureWords && signInsBlocked !== bound.error && signInsBlocked !== passphraseMismatch && (plan || only.length === 0) && <p className="text-ui-sm text-muted max-sm:order-last sm:mr-auto sm:self-center">{signInsBlocked}</p>}
           {sealed ? (
             <>
               <Button variant={sealed.requested ? 'primary' : 'secondary'} onClick={done}>Done</Button>
@@ -466,7 +466,7 @@ type Choice = 'chosen' | 'waiting' | undefined
 
 function Outcome({ outcome, done, choice, gone }: { outcome: MemberImportItem['outcome']; done: boolean; choice: Choice; gone: boolean }) {
   const word = choice === 'waiting' ? 'Needs a workspace' : gone ? 'Skipped' : outcomeWords[done ? 'done' : 'preview'][outcome]
-  if (outcome === 'leave' && choice !== 'chosen') return <span className="inline-flex items-center gap-1 text-ui-sm font-medium whitespace-nowrap text-state-needs-you"><TriangleAlert className="size-3.5" />{word}</span>
+  if (outcome === 'leave' && choice !== 'chosen') return <span className="inline-flex items-center gap-1 text-ui-sm font-medium whitespace-nowrap text-text"><TriangleAlert className="size-3.5 text-state-warning" />{word}</span>
   return <span className={outcome === 'add' ? 'text-ui-sm font-medium whitespace-nowrap text-state-done' : 'text-ui-sm whitespace-nowrap text-muted'}>{word}</span>
 }
 
@@ -720,7 +720,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
         {nothing && items.length > 0 && (
           <p className="text-ui text-text">{nothingWords(items)}</p>
         )}
-        {warnings.length > 0 && <Callout tone="needs-you" role="status" title="Pinned">{warnings.map((warning, n) => <p key={n}>{warning}</p>)}</Callout>}
+        {warnings.length > 0 && <Callout tone="warning" role="status" title="Pinned">{warnings.map((warning, n) => <p key={n}>{warning}</p>)}</Callout>}
         {error && (
           <Callout
             tone="failed"
@@ -742,7 +742,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
             <>
               {(needing > 0 || writesRecipe) && (
                 <div className="flex min-w-0 flex-col gap-1 max-sm:order-last sm:mr-auto sm:self-center">
-                  {needing > 0 && <p className="flex items-center gap-1 text-ui-sm font-medium text-state-needs-you"><TriangleAlert className="size-3.5 shrink-0" />{counted(needing, 'item')} {needing === 1 ? 'needs' : 'need'} a workspace</p>}
+                  {needing > 0 && <p className="flex items-center gap-1 text-ui-sm font-medium text-text"><TriangleAlert className="size-3.5 shrink-0 text-state-warning" />{counted(needing, 'item')} {needing === 1 ? 'needs' : 'need'} a workspace</p>}
                   {writesRecipe && <p className="text-ui-sm text-muted">Writes {recipePath} without running it. When you run it, it runs as you, with sudo.</p>}
                 </div>
               )}

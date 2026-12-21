@@ -179,7 +179,7 @@ function ContextPanel({ runID, usage, model, harness, compact, onCompact }: {
           {active ? (
             <>
               <span className="font-medium text-text">{active.label}</span>
-              <span className="text-muted"> · {formatShare(active.tokens, usage.size)}% of the window</span>
+              <span className="text-muted">, {formatShare(active.tokens, usage.size)}% of the window</span>
             </>
           ) : (
             <span className={warn ? 'text-state-warning' : 'text-muted'}>

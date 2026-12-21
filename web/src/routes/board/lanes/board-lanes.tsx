@@ -290,7 +290,7 @@ export function BoardLanes({ agentNames, merges, notices }: { agentNames: Record
   const showControl = (
     <Menu>
       <MenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="font-normal text-muted">Show</Button>
+        <Button variant="ghost" size="sm" className="font-normal text-muted">Links</Button>
       </MenuTrigger>
       <MenuContent align="start">
         {laneEdgeKinds.map((kind) => (

@@ -613,8 +613,11 @@ func TestTheOperatorsPolicyCapsTheAwakeLimitAndReplacesTheSettingsItSets(t *test
 	}
 
 	// The operator's limit holds a start on a server with no setting stored.
+	slice := &sliceWeightRuntime{weight: 50, fail: errors.New("no systemd")}
 	e := newTestEnv(t, func(c *Config) {
 		c.Operator = operatorPolicy(t, `{"seq":1,"team_id":"tabcdefghijkl","operator-owns":true,"compute":"active","limits":{"awake_sessions":2},"settings":{"spares":3,"session_slice_weight":300}}`)
+		slice.Runtime = c.Runtime
+		c.Runtime = slice
 	})
 	ctx := t.Context()
 	e.launchFake(t, "first")
@@ -625,8 +628,6 @@ func TestTheOperatorsPolicyCapsTheAwakeLimitAndReplacesTheSettingsItSets(t *test
 
 	// A new generation changes the spares and the weight in force. One the
 	// runtime refuses is not marked done, and the next call tries it again.
-	slice := &sliceWeightRuntime{Runtime: e.sched.cfg.Runtime, weight: 50, fail: errors.New("no systemd")}
-	e.sched.cfg.Runtime = slice
 	e.setAwake(t, domain.AwakeSettings{MaxSpares: 5})
 	if changed, err := e.sched.ApplyOperator(ctx); err == nil || changed || slice.weight != 50 {
 		t.Fatalf("apply the runtime refuses = %t, %v, weight %d; want the error and the weight left at 50", changed, err, slice.weight)

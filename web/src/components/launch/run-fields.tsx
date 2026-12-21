@@ -178,7 +178,7 @@ export function AgentField({ choice, onSetUp, onChoice, owner, picked, disabled 
 }
 
 /** The task box of a form that starts a session, such as onboarding's first session. */
-function TaskField({ mode, task, onTask }: {
+export function TaskField({ mode, task, onTask }: {
   mode: LaunchMode
   task: string
   onTask: (task: string) => void
@@ -190,7 +190,10 @@ function TaskField({ mode, task, onTask }: {
     : "The task takes text only. Paste images into the session's message box once it starts."
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
-      <Label htmlFor={id}>Task</Label>
+      <div className="flex items-baseline gap-1.5">
+        <Label htmlFor={id}>Task</Label>
+        {headless && <span id={`${id}-help`} className="text-ui-sm text-muted">Required in Background mode.</span>}
+      </div>
       <TaskBox
         id={id}
         aria-describedby={headless ? `${id}-help` : undefined}
@@ -200,7 +203,6 @@ function TaskField({ mode, task, onTask }: {
         onTask={onTask}
         imageNote={imageNote}
       />
-      {headless && <p id={`${id}-help`} className="text-ui-sm text-muted">Required in Background mode.</p>}
     </div>
   )
 }
@@ -315,10 +317,10 @@ function TaskBox({ onTask, imageNote, className, ...props }: React.ComponentProp
         {...props}
         ref={textarea}
       />
-      <div className="px-3 empty:hidden"><DictationNotice textarea={textarea} /></div>
       <div className="flex min-w-0 justify-end px-1.5 pt-1 pb-1.5">
         <DictationButton textarea={textarea} onInsert={onTask} />
       </div>
+      <div className="px-3 pb-2 empty:hidden"><DictationNotice textarea={textarea} /></div>
     </div>
   )
 }

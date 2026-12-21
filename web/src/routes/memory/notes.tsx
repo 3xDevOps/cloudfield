@@ -35,7 +35,7 @@ const groupings: { value: Grouping; label: string }[] = [
 /** The column every view of Memory sits in, under the page title. */
 export function Column({ wide = false, className, children }: { wide?: boolean; className?: string; children: ReactNode }) {
   return (
-    <div className={cn('mx-auto flex w-full min-w-0 flex-col px-4 pt-4 pb-8 [scrollbar-gutter:stable_both-edges] md:px-6 md:pt-12', !wide && 'max-w-245', className)}>
+    <div className={cn('mx-auto flex w-full min-w-0 flex-col px-4 pt-4 pb-8 md:px-6 md:pt-12', !wide && 'max-w-260', className)}>
       <p aria-hidden className="mb-4 text-page-title text-text max-md:hidden">Memory</p>
       {children}
     </div>

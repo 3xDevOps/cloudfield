@@ -141,7 +141,7 @@ export function TileDragLayer() {
   const target = drag && point && targetAt(drag, point.x, point.y, ctx)
   const run = useStore((s) => (s.tileDrag ? s.runs[s.tileDrag.runId] : undefined))
   const title = run ? runLabel(run) : 'Session'
-  const name = drag?.view ? `${title} · ${runViewLabel[drag.view]}` : title
+  const name = drag?.view ? `${title} / ${runViewLabel[drag.view]}` : title
   const held = drag && (drag.tabId ?? (drag.view && viewHolder(useStore.getState().tiles, drag.runId, drag.view, ctx)?.tab.id))
   const action = (to: DropTarget) => (to.zone !== 'center' ? `Split ${to.zone}` : to.index === undefined ? 'Add as tab' : 'Move tab')
 
@@ -221,7 +221,7 @@ export function TileDragLayer() {
       <span className="min-w-0 truncate">{title}</span>
       {ViewIcon && (
         <span className="flex shrink-0 items-center gap-1 text-muted">
-          <span>·</span>
+          <span>/</span>
           <ViewIcon className="size-3.5" />
           {runViewLabel[drag.view!]}
         </span>

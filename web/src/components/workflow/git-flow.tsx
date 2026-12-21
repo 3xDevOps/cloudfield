@@ -153,7 +153,8 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
         : queued && pr?.state === 'open' ? queued
           : said?.text ?? (logged.reading && !log ? 'Reading the branch…' : summary || (live ? 'Not checked yet' : 'The session is not live; its branch is not read.'))
   const announced = useAnnounced(status)
-  const errors = [reads && logged.error, tracksPR && tracked.error, feedback?.error, direct && log?.conflicts_error].filter((entry): entry is string => !!entry)
+  // The branch read and the pull request read fail with the same words when git itself cannot run: say it once.
+  const errors = [...new Set([reads && logged.error, tracksPR && tracked.error, feedback?.error, direct && log?.conflicts_error])].filter((entry): entry is string => !!entry)
 
   if (!reads && !log && !pr && !errors.length) return null
 

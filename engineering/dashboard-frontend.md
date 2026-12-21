@@ -2442,7 +2442,7 @@ Map's merge-proposal and device strips, and follows the owner filter. The toolba
 - **Time window**: 1h, 6h, 24h or 7d. Without a choice it opens on 1h while
   any session is working, else 6h. Ctrl/Cmd-scroll zooms around the pointer and
   the control then reads **Custom**.
-- **Show**: which relationships to draw (Agent messages, Overlaps).
+- **Links**: which relationships to draw (Agent messages, Overlaps).
 - **Group lanes by**: status or owner.
 - **Show finished**: a switch; off, finished sessions draw no lane at all
   (see Sections). While **Archived** is on, it reads on and is disabled.
@@ -4827,8 +4827,9 @@ which drops those messages from the timeline; the choice is per session, in
 viewport; the next `Esc` is the session's `leave-run`.
 
 The Chat composer is the same height in every [tile](#session-tiles),
-focused or not, so focusing a tile moves nothing in its Chat. A tile on Changes,
-Files or Trace docks a one-line field under a seam: a draft's first line,
+focused or not, so focusing a tile moves nothing in its Chat. Trace keeps
+the whole composer, as Chat does. A tile on Changes or Files docks a
+one-line field under a seam: a draft's first line,
 "+N lines" when it has more, and a **Send** icon, for an
 Enhanced session this tab may steer, while the session's Chat is not on
 screen (a Chat that panels cover all of counts as not on screen), no
@@ -8069,8 +8070,8 @@ no CPU figure. `model.ts` builds the donut slices and keeps each session on its
 colour slot (`--series-1` to `--series-8`) while it is present. Charts are
 Recharts, framed by `components/ui/chart.tsx`. The Storage section there
 replaced the disk rows of Settings › Server. The CPU, Memory and Network
-figures glide between polls (`useTween`, one glide per new sample; they never
-count up on mount and snap under reduced motion); the Disk figure is a meter.
+figures change in place on each poll, with no glide; the Disk figure is a
+meter.
 Storage's container and owner rows are an `InsetList`, a row that names a session
 opening it. So is **Sessions by size**, `server.disk`'s `sessions` in the
 server's order, largest first: a session's name, or its id when it is not
@@ -10368,8 +10369,9 @@ storage or a log. An imported preference reads **Imported** in the list.
 the URL is `?page=settings&id=<id>`. A category id opens that category; a
 section or row id opens its category, scrolls the element to the top, moves
 focus to its first enabled control (or the section heading) and tints it
-with `bg-selection` for 1.5 seconds. An id that is unknown or hidden for this
-member shows `That setting is not available here.` above the default view.
+with `bg-selection` for 1.5 seconds. An id that is hidden for this member
+names it above the default view (`Rules is not available here.`); an unknown
+id shows `That setting is not available here.`
 With no id the desktop shows General and a phone shows the category list;
 `?page=settings` is never rewritten. On first load only, a `#<id>` hash with
 no `id` is read as the id. Choosing a nav item focuses the category's `h2`.

@@ -39,10 +39,10 @@ function TabLabel({ run, tab, background, narrow }: { run: RunRecord; tab: TileT
       {!badge && <StatusMark tone={asks ? 'needs-you' : toneOf(shown)} mark={asks ? undefined : markOf(shown)} />}
       {/* A background tab keeps its floor for the view's name. */}
       {!narrow && !(several && background) && <AgentGlyph agent={run.harness} />}
-      <span className={cn('min-w-[4ch] shrink-[100] truncate', background && 'max-w-60')} title={`${runLabel(run)}\n${stateTitle(shown, since)}`}>{runLabel(run)}</span>
+      <span className={cn('min-w-[4ch] shrink-[100] truncate [unicode-bidi:plaintext]', background && 'max-w-60')} title={`${runLabel(run)}\n${stateTitle(shown, since)}`}>{runLabel(run)}</span>
       {several && (
         <span data-slot="tab-view" className="flex shrink-0 items-center gap-1 text-muted">
-          <span aria-hidden>·</span>
+          <span aria-hidden>/</span>
           <Icon aria-hidden className="size-3" />
           <span className={cn(background && (narrow || asks) && 'sr-only')}>{runViewLabel[view]}</span>
         </span>

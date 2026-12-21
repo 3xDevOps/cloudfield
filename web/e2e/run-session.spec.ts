@@ -219,7 +219,7 @@ test('an Enhanced run holding background work stays working, asks while it waits
   expect(parked.map((event) => event.payload.reason)).toEqual(['turn ended without a report'])
   // An unreported turn end is a quiet Turn ended that asks nothing, and its tooltip says why.
   await expect(runs.getByRole('button', { name: /^Turn ended · / })).toBeVisible()
-  await expect(header.locator('[title^="Turn ended since"]')).toHaveAttribute('title', /^Turn ended since [^—]*\. Why: the turn ended\.$/)
+  await expect(header.locator('[title^="Turn ended since"]')).toHaveAttribute('title', /^Turn ended since [^:]*\. Why: the turn ended\.$/)
   await expect(page.getByText(/send a message to continue/i)).toHaveCount(0)
 
   await box.fill('hold in background')

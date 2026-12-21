@@ -82,7 +82,7 @@ export function SetupScreen({ form: opened, onDone, onBack, onCancel, onForm = s
       {conflict && (
         <Callout ref={conflictRef} role="status" tone="review" className="scroll-mt-2 text-ui-sm">
           <div className="flex items-start gap-2">
-            <RefreshCw aria-hidden className="mt-0.5 size-4 shrink-0 text-accent" />
+            <span className="flex h-lh shrink-0 items-center"><RefreshCw aria-hidden className="size-4 shrink-0 text-accent" /></span>
             <span>{conflict}</span>
           </div>
         </Callout>

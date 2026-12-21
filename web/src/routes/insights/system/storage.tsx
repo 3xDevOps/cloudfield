@@ -1,8 +1,8 @@
-import { memo, type ReactNode } from 'react'
+import { memo } from 'react'
 import { TriangleAlert } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Callout } from '@/components/ui/callout'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger, HowItWorks } from '@/components/ui/collapsible'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import { RelativeTime } from '@/components/ui/relative-time'
@@ -16,17 +16,6 @@ import { useStore } from '@/store'
 
 function known(bytes: number | undefined): string {
   return bytes === undefined ? 'unknown' : formatBytes(bytes)
-}
-
-function HowItWorks({ children }: { children: ReactNode }) {
-  return (
-    <Collapsible>
-      <CollapsibleTrigger className="w-auto text-ui-sm text-muted">How it works</CollapsibleTrigger>
-      <CollapsibleContent>
-        <div className="flex max-w-145 flex-col gap-1.5 pt-1 pb-0.5 pl-5 text-ui-sm text-muted">{children}</div>
-      </CollapsibleContent>
-    </Collapsible>
-  )
 }
 
 const categoryFill = ['bg-series-1', 'bg-series-4', 'bg-series-3', 'bg-series-5', 'bg-series-7']
@@ -54,7 +43,7 @@ function BarList({ items }: { items: { name: string; bytes?: number }[] }) {
         <li key={item.name} className="grid h-7 min-w-0 grid-cols-[auto_minmax(0,1fr)_minmax(3rem,8rem)_4.5rem] items-center gap-2 text-ui-sm">
           <Swatch fill={categoryFill[i] ?? 'bg-series-other'} />
           <span className="truncate text-text">{item.name}</span>
-          <span aria-hidden className="h-1 overflow-hidden rounded-full bg-text/6">
+          <span aria-hidden className="h-1 overflow-hidden rounded-full bg-text/(--tone-wash)">
             <span className={cn('block h-full rounded-full', categoryFill[i] ?? 'bg-series-other')} style={{ width: `${((item.bytes ?? 0) / max) * 100}%` }} />
           </span>
           <span className="text-right text-text tabular-nums">{known(item.bytes)}</span>
@@ -79,7 +68,7 @@ function Docker({ docker }: { docker: DiskUsage['docker'] }) {
         {parts.map(([name, bytes]) => (
           <div key={name} className="grid h-8 grid-cols-[6rem_minmax(0,1fr)_4.5rem] items-center gap-3 text-ui-sm">
             <dt className="text-muted">{name}</dt>
-            <span aria-hidden className="h-1 overflow-hidden rounded-full bg-text/6">
+            <span aria-hidden className="h-1 overflow-hidden rounded-full bg-text/(--tone-wash)">
               <span className="block h-full rounded-full bg-series-1" style={{ width: `${((bytes ?? 0) / max) * 100}%` }} />
             </span>
             <dd className="text-right text-text tabular-nums">{known(bytes)}</dd>

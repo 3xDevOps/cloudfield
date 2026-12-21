@@ -330,6 +330,9 @@ type slots struct {
 
 	mu    sync.Mutex
 	byRun map[string]*slot
+	// targets lives as long as /run's tmpfs. Placement and removal hold
+	// the slot's op before taking mu to change it.
+	targets map[string]*slotTarget
 	// retired are the incarnations that were removed: a start that names
 	// one arrives after its replacement and is refused.
 	retired []string
@@ -912,7 +915,6 @@ func (t *slots) viewOf(s *slot, holder int, exists func(string) bool, mounts map
 			targets = append(targets, coordtransport.CloudfieldMountDir)
 		}
 		for _, target := range targets {
-			// The slot makes a directory the VM lacks in its own view.
 			if target == dir || exists(target) {
 				view.Binds = append(view.Binds, viewBind{Source: source, Target: target, ReadOnly: true})
 			}

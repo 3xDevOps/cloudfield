@@ -335,7 +335,7 @@ function AgentsPage({ client }: { client: Api }) {
       <>
         {agent === claude && loginList && (
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-ui-sm">
-            {automaticOff && <span className="text-state-needs-you">Automatic off</span>}
+            {automaticOff && <span className="inline-flex items-center gap-1"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />Automatic off</span>}
             {first && <span className="min-w-0 wrap-anywhere"><span className="text-muted">Automatic <span aria-hidden className="text-icon-faint">/</span> </span>Tries {first.name} first</span>}
             <Button ref={manage} variant="quiet" size="sm" aria-label={`Manage logins, ${count}`}
               onClick={() => {
@@ -406,9 +406,9 @@ function AgentsPage({ client }: { client: Api }) {
               )}
             </>}
       />
-      <div ref={scroll} className="@container/agents min-h-0 flex-1 overflow-y-auto">
+      <div ref={scroll} className="@container/agents min-h-0 flex-1 overflow-y-auto md:[scrollbar-gutter:stable_both-edges]">
         {screen ? (
-          <PageBody width="lg" className="gap-6">
+          <PageBody className="gap-6">
             {screen === githubScreen ? (
               <GitHubConnect client={client} caps={caps} onConnected={setGithub} onClose={close} />
             ) : screen === addScreen ? (
@@ -442,7 +442,7 @@ function AgentsPage({ client }: { client: Api }) {
             {agents && agents.length > 0 && (
               <Directory
                 notice={loadError}
-                mark={signIn || pending ? 'working' : !issues.length ? 'done' : issues.some(needsSignIn) ? 'needs-you' : 'warning'}
+                mark={signIn || pending ? 'working' : !issues.length ? 'done' : 'warning'}
                 headline={headline}
                 settingsPanel={settingsPanel}
                 summary={(agent) => agent === codex && namedCodex ? null : summary(agent)}

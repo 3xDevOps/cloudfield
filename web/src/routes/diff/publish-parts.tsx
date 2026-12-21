@@ -1,9 +1,10 @@
 import type * as React from 'react'
 import { TriangleAlert } from '@/components/icons'
 import { Checkbox } from '@/components/ui/checkbox'
-import { CodeBlock } from '@/components/ui/code'
+import { CodeBlock, well } from '@/components/ui/code'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import type { RunGitExpected, RunRepoCommandOutput } from '@/lib/types'
+import { cn } from '@/lib/utils'
 
 export function InlineError({ children }: { children?: string }) {
   if (!children) return null
@@ -18,7 +19,7 @@ export function InlineError({ children }: { children?: string }) {
 export function Warning({ role, children }: { role?: 'alert' | 'status'; children: React.ReactNode }) {
   return (
     <p role={role} className="flex min-w-0 gap-1.5 text-ui-sm text-text [overflow-wrap:anywhere]">
-      <TriangleAlert aria-hidden className="mt-px size-3.5 shrink-0 text-state-warning" />
+      <span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" /></span>
       <span className="min-w-0">{children}</span>
     </p>
   )
@@ -62,7 +63,7 @@ export function Diagnostics({ output, error }: { output: RunRepoCommandOutput; e
 
 export function Outcome({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <section aria-label={label} className="grid gap-1 rounded-control bg-soft px-3 py-2.5 text-ui-sm ring-1 ring-seam ring-inset">
+    <section aria-label={label} className={cn(well, 'grid gap-1 px-3 py-2.5 text-ui-sm')}>
       {children}
     </section>
   )

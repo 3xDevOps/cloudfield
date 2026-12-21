@@ -190,12 +190,12 @@ export function RepositoryStep({
         </section>
       )}
       {askAccess && (
-        <Callout tone="needs-you" title="Ask for workspace access">
+        <Callout tone="neutral" title="Ask for workspace access">
           The workspace owner or a super admin can give it. Set up an agent while you wait.
         </Callout>
       )}
       {askAdmin && !needsGrant && (
-        <Callout tone="needs-you" title="Ask an admin to add a workspace">
+        <Callout tone="neutral" title="Ask an admin to add a workspace">
           Only an admin can add a repository to this server. You can set up an agent in the meantime.
         </Callout>
       )}

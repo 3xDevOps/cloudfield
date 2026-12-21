@@ -21,7 +21,7 @@ describe('PageBody', () => {
   it('lets a page tighten its own gap', () => {
     render(<PageBody className="gap-6" data-testid="body" />)
     const cls = screen.getByTestId('body').getAttribute('class')!
-    expect(cls).toContain('max-w-3xl')
+    expect(cls).toContain('max-w-260')
     expect(cls).toContain('gap-6')
     expect(cls).not.toContain('gap-8')
   })

@@ -68,7 +68,7 @@ function ReadError({ fault, error, onRetry }: { fault: Fault; error: string; onR
   const retry = <Button size="sm" variant={fault === 'refused' ? 'secondary' : 'primary'} onClick={onRetry}>Retry</Button>
   return (
     <Callout
-      tone={fault === 'no-key' ? 'needs-you' : 'failed'}
+      tone={fault === 'no-key' ? 'neutral' : 'failed'}
       role="alert"
       title={fault === 'no-key' ? 'Linear is not connected' : fault === 'refused' ? 'Linear refused your API key' : 'Could not load issues'}
       actions={
@@ -134,8 +134,8 @@ function LinearPage({ client }: RouteProps & { client: Api }) {
   return (
     <div className="flex h-full min-w-0 flex-col">
       <ViewHeader title="Linear" />
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <PageBody width="lg" className="@container gap-4 md:pt-12">
+      <div className="min-h-0 flex-1 overflow-y-auto md:[scrollbar-gutter:stable_both-edges]">
+        <PageBody className="@container gap-4 md:pt-12">
           <div className="flex min-w-0 flex-col gap-1.5">
             <p aria-hidden className="text-page-title text-text max-md:hidden">Linear</p>
             {!(read && 'error' in read) && (

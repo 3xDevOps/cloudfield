@@ -4,7 +4,6 @@ import { errorSentence } from '@/lib/format'
 import type { RoomPostResult } from '@/lib/types'
 import { MessageSquarePlus } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { Callout } from '@/components/ui/callout'
 import {
   Dialog,
   DialogContent,
@@ -102,7 +101,7 @@ export function InjectDialog() {
             void send()
           }}
         >
-          <FormField label="Message" help="This message is added to the session transcript and delivered to the agent.">
+          <FormField label="Message" help="This message is added to the session transcript and delivered to the agent." error={error && <span role="alert">{error}</span>}>
             <Textarea
               autoFocus
               rows={5}
@@ -117,7 +116,6 @@ export function InjectDialog() {
               }}
             />
           </FormField>
-          {error && <Callout role="alert" tone="failed">{error}</Callout>}
         </form>
         <DialogFooter className={stickyFooterClass}>
           <Button variant="secondary" onClick={close}>

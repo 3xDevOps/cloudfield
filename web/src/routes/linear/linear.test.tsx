@@ -176,6 +176,7 @@ describe('linear page', () => {
     await screen.findByText('Linear is not connected')
 
     expect(screen.getByRole('alert').textContent).toContain('Save a personal API key in Settings > Connections > Linear.')
+    expect(screen.getByRole('alert').getAttribute('data-tone')).toBe('neutral')
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
     expect(screen.queryByRole('searchbox')).toBeNull()
     expect(screen.getByRole('button', { name: 'Open Linear settings' })).toBeTruthy()

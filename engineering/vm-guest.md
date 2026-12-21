@@ -2155,7 +2155,7 @@ read, then makes:
 | Network | A veth pair, `helper<n>` in the VM and `eth0` in the helper, on `198.18.<n>.0/30`. The VM forwards for it and, in the nftables table `cloudfield_helpers`, drops what one helper sends another and sends the rest out under [the helper's address](#a-helpers-address), or under the VM's own for a helper without one. |
 | `/tmp`, `/dev/shm` | A directory on the data disk and a tmpfs. Every process of the helper shares them; no other helper does. |
 | Private directories | Per directory `StartHelper` lists in `private`, which must exist in the VM and may not be, hold or lie in `/tmp`, `/dev/shm` or a root directory of the helper, an empty one on the data disk, the helper's user's. PID 1 compares where each directory leads once the VM's links are followed, so `/var/run/aether-acp` is `/run/aether-acp`, and checks a layered directory the same way. It checks at the first start, before it records the helper, and again at every placement, also a repeated start and one after a boot, before it changes anything. A caller lists there what an agent or a build must write outside the tree, such as its state and cache directories. |
-| Root directories | Per directory `StartHelper` lists in `root_private`, at most 4, each directly beneath `/run` and apart from every private, layered and socket directory of the helper and from `/run/cloudfield`, an empty one on the data disk, `helpers/<run>.root/<n>`, root's with mode `0700`, which every placement, also after a boot, gives it again. An agent keeper listens there: a process of user 0 in the helper writes it, and the helper's user can neither list nor enter it, nor rename or replace it, since it is a mount point in the read-only view. The start refuses a directory the VM has as anything but a directory, a link too, and every placement, also after a boot, checks again: PID 1 opens `/run` without following a link, makes the directory there with `mkdirat` and refuses what it finds there that is no directory. PID 1 makes one the VM lacks, such as `/run/aether-acp` before the session's first keeper, root's with mode `0700`, as the session's keeper needs its socket root; one the VM has keeps its owner and mode. That directory of the VM stays after the helper is removed. A boot keeps the helper's own directory, as it keeps a private one, and `RemoveHelper` removes it. |
+| Root directories | Each of up to 4 directories in `root_private` lies directly beneath `/run`, apart from every private, layered and socket directory of the helper and from `/run/cloudfield`. The helper gets its own directory on the data disk at `helpers/<run>.root/<n>`. Each placement gives it to root with mode `0700`. An agent keeper runs as root and listens there. The helper's user can neither enter the directory nor replace the mount point. Each placement refuses a link or anything else the VM has there that is no directory. A boot keeps the helper's own directory and `RemoveHelper` removes it. |
 | Seeds | Per file `StartHelper` lists in `seed`, which must lie in a private directory, a copy of the VM's file at that path in the helper's own directory, with the file's owner and mode. PID 1 copies a file the helper's directory lacks and never replaces one, so a repeat and a boot keep the helper's. It writes the whole file beside the helper's directory first, syncs it and links it to its name, so a guest that stops leaves no part of a file under the name. A source that is missing or no regular file is passed over. |
 | Layered directories | Per directory `StartHelper` lists in `overlay`, at most 4 and none inside another, a private directory, the guest's own, `/tmp` or `/dev/shm`, an overlay of it with an upper layer at `helpers/<run>.overlay/<n>` on the data disk, mounted at `/run/aether-guest/helpers/<run>/overlay/<n>` with `metacopy=off,redirect_dir=off`, so the upper layer holds all of every file it holds anything of, under the name the helper sees. A caller lists the home there: the helper reads the session's files and its writes stay in its layer. |
 | Files written through | Per file `StartHelper` lists in `through`, at most 32, each beneath a layered directory and outside every private one: the VM's own file at that path, which the helper writes as the session does. A caller lists an agent's login files there, by name, and nothing else; the list is in the helper's record. PID 1 opens each file from its layered directory without following a link in any component, refuses a start that names a directory, a link, a path that leaves the directory or a file the VM lacks, before it records the helper, and binds the file it opened at `/run/aether-guest/helpers/<run>/through/<n>`, so the helper gets the file that was checked. A file the VM has mounted in place is that mount. The helper cannot rename another file over one: the rename fails with `EBUSY`, as it does in the session for a login mounted in place, and a rewrite of the file reaches every reader. A new file beside it, and everything else the helper writes in the home, such as its agent's conversations, stays in its layer. |
@@ -2239,6 +2239,24 @@ there. They end when the helper is removed. A guest from before the call
 answers `UNIMPLEMENTED`; the server then sends `SIGKILL` to the process
 it started, which ends the command's shell, and on such a guest a process
 under that shell finishes the step it is in.
+
+At placement PID 1 makes missing mount points on the VM's `/run` tmpfs.
+It makes the directories for sockets and files and their missing parents
+as root with mode `0755`. A keeper root such as `/run/aether-acp` gets
+mode `0700`, as the session's keeper requires. Existing directories keep
+their owner and mode. PID 1 also creates and tracks `/run/cloudfield-helpers`
+and `/run/aether-guest/helpers` when missing and removes them after the
+last helper if empty. PID 1 follows no links and crosses no mounts to
+create a directory. A missing mount point elsewhere in the VM fails the
+placement with its path.
+
+A process makes targets inside the helper's mounts only after it makes
+the VM read-only in its view. If the session removed a mount point in
+the meantime, the process fails to start. For example, `Spawn` of
+`/bin/true` reports `start /bin/true: read-only file system` (exit 126).
+To recreate the mount point, remove the helper and start it anew or boot
+the VM again, since a repeated `StartHelper` skips placement for a helper
+already in place.
 
 The view is the VM's filesystem, all of it read-only to the helper, with
 these over it, writable unless noted, each mounted after the one it lies
@@ -2505,6 +2523,15 @@ link, mounts, trees, layers and directories, and lists the incarnation in
 `helpers/retired.json`. A failure keeps the record; a repeat, or the next boot, ends the same
 removal. Nothing removes a helper without that call, and no call removes
 more than one.
+
+PID 1 keeps in memory the path, device and inode of each directory it
+made for mounts on `/run` and which helpers use it. A pause or a restore
+from memory keeps this list. A cold boot starts with a new tmpfs and
+builds the list again as it places helpers. After the processes and
+mounts are gone, `RemoveHelper` releases these directories, children first.
+It removes a directory only for the last helper using it, only if it is
+still the same directory and only if it is empty. A file the session
+added keeps its directory in place.
 
 On the host the VM's monitor finds a vsock port's socket in the VM's own
 directory, and its unit sees little else. `vm.Runtime.LinkHelperSockets`

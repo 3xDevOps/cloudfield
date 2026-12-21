@@ -42,7 +42,7 @@ const metrics: { id: Metric; label: string }[] = [
 
 const slotFill = ['bg-series-1', 'bg-series-2', 'bg-series-3', 'bg-series-4', 'bg-series-5', 'bg-series-7', 'bg-series-8']
 const slotText = ['text-series-1', 'text-series-2', 'text-series-3', 'text-series-4', 'text-series-5', 'text-series-7', 'text-series-8']
-const kindFill = { other: 'bg-series-other', rest: 'bg-series-rest', free: 'bg-text/6' }
+const kindFill = { other: 'bg-series-other', rest: 'bg-series-rest', free: 'bg-text/(--tone-wash)' }
 
 function amount(metric: Metric, value: number): string {
   return metric === 'cpu' ? `${coresText(value)} cores` : formatBytes(value)

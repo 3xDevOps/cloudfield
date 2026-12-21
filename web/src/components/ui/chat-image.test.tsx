@@ -80,7 +80,7 @@ test('a protocol-relative web image never goes through Files', () => {
 test('an unavailable image names the failure and retries without showing a broken image', async () => {
   vi.mocked(api.devArtifactDownload).mockRejectedValueOnce(new Error('file not found'))
   render(preview('![Chart](/tmp/a.png)'))
-  await screen.findByText(/Chart · file not found/)
+  await screen.findByText(/Chart \/ file not found/)
   expect(screen.queryByRole('img')).toBeNull()
   fireEvent.click(screen.getByText('Retry'))
   fireEvent.error(await screen.findByAltText('Chart'))

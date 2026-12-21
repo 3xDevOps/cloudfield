@@ -30,7 +30,7 @@ export function useQueued(key: string) {
 export function Outcome({ children, quiet = false }: { children: React.ReactNode; quiet?: boolean }) {
   return (
     <p role="status" className={cn('flex min-w-0 items-start gap-2 rounded-control px-3 py-2 text-ui-sm text-text', quiet ? 'bg-soft' : 'bg-state-done-soft')}>
-      {!quiet && <CircleCheck aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-done" />}
+      {!quiet && <span className="flex h-lh shrink-0 items-center"><CircleCheck aria-hidden className="size-3.5 shrink-0 text-state-done" /></span>}
       <span className="min-w-0 break-words">{children}</span>
     </p>
   )
@@ -40,7 +40,7 @@ export function Outcome({ children, quiet = false }: { children: React.ReactNode
 export function Held({ children }: { children: React.ReactNode }) {
   return (
     <p className="flex min-w-0 items-start gap-2 rounded-control bg-soft px-3 py-2 text-ui-sm text-muted">
-      <Lock aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+      <span className="flex h-lh shrink-0 items-center"><Lock aria-hidden className="size-3.5 shrink-0" /></span>
       <span className="min-w-0 break-words">{children}</span>
     </p>
   )
