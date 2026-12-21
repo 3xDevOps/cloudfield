@@ -207,7 +207,6 @@ export function TaskField({ mode, task, onTask }: {
   )
 }
 
-/** New session's pickers as pills in the task box's tools row: agent, model, effort and mode. */
 export function LaunchTools({ choice, onSetUp, onChoice, owner, picked, disabled = false }: {
   choice: ReturnType<typeof useAgentChoice>
   onSetUp: () => void
@@ -223,7 +222,7 @@ export function LaunchTools({ choice, onSetUp, onChoice, owner, picked, disabled
       {shown === null ? (
         <p role="status" className="flex h-7.5 items-center px-2 text-ui text-muted coarse:h-11">Loading agents…</p>
       ) : (
-        <span aria-busy={agents === null} className={cn('flex min-w-0', agents === null && 'opacity-muted')}>
+        <span aria-busy={agents === null} className={cn('flex min-w-0 flex-col', agents === null && 'opacity-muted')}>
           <AgentPicker
             look="pill"
             label="Agent"
@@ -239,11 +238,11 @@ export function LaunchTools({ choice, onSetUp, onChoice, owner, picked, disabled
       )}
       {harness && (
         <>
-          <ModelPicker look="pill" aria-label="Model" harness={harness} accountMemberID={choice.accountMemberID} value={choice.model} onChange={(next) => { onChoice(); choice.setModel(next) }} disabled={disabled} />
+          <div className="min-w-0"><ModelPicker look="pill" aria-label="Model" harness={harness} accountMemberID={choice.accountMemberID} value={choice.model} onChange={(next) => { onChoice(); choice.setModel(next) }} disabled={disabled} /></div>
           {choice.effortLevels.length > 0 && (
-            <EffortPicker look="pill" aria-label="Effort" levels={choice.effortLevels} value={choice.effort} onChange={(next) => { onChoice(); choice.setEffort(next) }} disabled={disabled} />
+            <div className="min-w-0"><EffortPicker look="pill" aria-label="Effort" levels={choice.effortLevels} value={choice.effort} onChange={(next) => { onChoice(); choice.setEffort(next) }} disabled={disabled} /></div>
           )}
-          <ModeSelect value={mode} onChange={(next) => { onChoice(); choice.setMode(next) }} refused={refusals(agent, harness)} onSetUp={onSetUp} disabled={disabled} />
+          <div className="min-w-0"><ModeSelect value={mode} onChange={(next) => { onChoice(); choice.setMode(next) }} refused={refusals(agent, harness)} onSetUp={onSetUp} disabled={disabled} /></div>
         </>
       )}
     </>

@@ -22,9 +22,8 @@ test('Add a login… in New session adds one and comes back with it picked', asy
   await page.goto(alice.url)
   await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
   const launch = page.getByRole('region', { name: 'New session' })
-  // Login sits under the options row, in sight with More options shut.
   const picker = launch.getByRole('combobox', { name: 'Login' })
-  await expect(picker).toHaveText('Automatic', { timeout: 60_000 })
+  await expect(picker).toContainText('Automatic', { timeout: 60_000 })
   await picker.click()
   await page.getByRole('option', { name: 'Add a login…' }).click()
 
@@ -39,8 +38,8 @@ test('Add a login… in New session adds one and comes back with it picked', asy
   await dialog.getByRole('button', { name: 'Done' }).click()
   await expect(page.getByRole('heading', { name: 'Added team' })).toBeHidden()
 
-  await expect(launch.getByRole('combobox', { name: 'Login' })).toHaveText('team')
-  await expect(launch.getByRole('combobox', { name: 'Agent' })).toHaveText('Claude Code')
+  await expect(launch.getByRole('combobox', { name: 'Login' })).toContainText('team')
+  await expect(launch.getByRole('combobox', { name: 'Agent' })).toContainText('Claude Code')
   await expect(launch.getByText('Moves to your first other automatic login with usage left when this one runs out.')).toBeVisible()
 })
 

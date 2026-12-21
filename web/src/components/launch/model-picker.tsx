@@ -1,3 +1,5 @@
+import { OptionValue } from './option-value'
+import { Layers2 } from '@/components/icons'
 import { useCallback, useEffect, useState } from 'react'
 import { defaultFilter } from 'cmdk'
 import type * as React from 'react'
@@ -84,11 +86,11 @@ export function ModelPicker({ harness, accountMemberID, value, onChange, disable
   return (
     <Popover modal open={open && !disabled} onOpenChange={(next) => { setOpen(next); if (!next) setSearch('') }}>
       <PopoverFieldTrigger look={look} disabled={disabled} className={className} {...trigger}>
-        <span className={cn('min-w-0 flex-1 truncate', !value && !plainDefault && !result?.default_label && 'text-muted', look === 'pill' && 'font-medium')}>
+        {look === 'pill' ? <OptionValue icon={<Layers2 className="size-4" />} caption="Model">{!value && plainDefault ? 'Agent default' : label}</OptionValue> : <span className={cn('min-w-0 flex-1 truncate', !value && !plainDefault && !result?.default_label && 'text-muted')}>
           {!value && plainDefault ? 'Agent default' : label}
-        </span>
+        </span>}
       </PopoverFieldTrigger>
-      <PopoverContent
+      <PopoverContent data-launch-option={look === 'pill' ? '' : undefined}
         align={align}
         aria-label="Models"
         className="flex w-[min(max(var(--radix-popover-trigger-width),320px),calc(100vw-16px))] flex-col overflow-hidden"

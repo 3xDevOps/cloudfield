@@ -16,7 +16,7 @@
     animation: launch-drop var(--duration-100) var(--ease-exit) forwards;
   }
 
-  :is([data-slot='launch-options'], [data-slot='launch-notes'], [data-slot='launch-more']) {
+  :is([data-slot='launch-options'], [data-slot='launch-notes']) {
     --launch-drop: 8px;
     animation: launch-drop var(--duration-220) var(--ease-exit) forwards;
   }
