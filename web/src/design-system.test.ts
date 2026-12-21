@@ -233,15 +233,30 @@ describe.each([
     const hover = bg === 'canvas' ? colours.hover : over(colours[mixes['hover-chrome'][0]], colours.chrome, mixes['hover-chrome'][1])
     expect(contrast(over(colours[token], colours[bg], share), hover)).toBeGreaterThanOrEqual(1.05)
   })
-  it('text stands apart from muted text', () => {
-    expect(contrast(colours.text, colours['text-muted'])).toBeGreaterThanOrEqual(1.5)
+  it('text stands apart from muted text, as an on label from an off one', () => {
+    expect(contrast(colours.text, colours['text-muted'])).toBeGreaterThanOrEqual(1.7)
+  })
+  // An on control: its fill against the bar or surface it sits on, a ring that marks it without colour (non-text
+  // contrast, 3:1), and hover, which stays weaker than on.
+  it.each(['chrome', 'canvas', 'soft', 'raised'])('an on control stands out on %s', (bg) => {
+    const ring = Number(css.match(/--shadow-chosen:\s*inset 0 0 0 1px color-mix\(in srgb, var\(--text\) (\d+)%, transparent\);/)?.[1]) / 100
+    expect(ring).toBeGreaterThan(0)
+    const [token, share] = mixes.chosen
+    const on = over(colours[token], colours[bg], share)
+    const hover = bg === 'chrome' ? over(colours[mixes['hover-chrome'][0]], colours.chrome, mixes['hover-chrome'][1]) : colours.hover
+    expect(contrast(on, colours[bg])).toBeGreaterThanOrEqual(1.5)
+    expect(contrast(colours.text, on)).toBeGreaterThanOrEqual(4.5)
+    // The muted mark of an agent or a shell inside an on head chip.
+    expect(contrast(colours['text-muted'], on)).toBeGreaterThanOrEqual(3)
+    expect(contrast(over(colours.text, on, ring), colours[bg])).toBeGreaterThanOrEqual(3)
+    expect(contrast(on, hover)).toBeGreaterThanOrEqual(1.2)
   })
   it('an unread sidebar title stands apart from a receding one', () => {
     expect(contrast(colours['text-unread'], colours['text-recede'])).toBeGreaterThanOrEqual(2)
   })
   it.each(
     [...tones.map((tone) => [tone, tone]), ['accent-text', 'accent-mark']].flatMap(([fg, fill]) =>
-      ['canvas', 'chrome'].map((bg) => [fg, fill, bg]),
+      ['canvas', 'chrome', 'soft'].map((bg) => [fg, fill, bg]),
     ),
   )('%s on the soft %s fill over %s', (fg, fill, bg) => {
     const soft = Number(themeBlock(selector).match(/--tone-soft:\s*(\d+)%;/)?.[1]) / 100
@@ -284,8 +299,8 @@ describe('style sheets', () => {
     expect(sheets.match(/(?:^|[\s,{}>+~(*])\:has\(/gm) ?? []).toEqual([])
   })
 
-  it('give the selection fill an edge in forced colors, which paint over every fill', () => {
-    const rule = css.match(/@utility bg-selection \{([\s\S]*?)\n\}/)?.[1] ?? ''
+  it.each(['selection', 'chosen'])('give the %s fill an edge in forced colors, which paint over every fill', (fill) => {
+    const rule = css.match(new RegExp(`@utility bg-${fill} \\{([\\s\\S]*?)\\n\\}`))?.[1] ?? ''
     expect(rule).toContain('@media (forced-colors: active)')
     expect(rule).toContain('outline: 1px solid Highlight')
   })

@@ -373,7 +373,7 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
             return (
               <div
                 key={id}
-                className={cn('group/chip flex min-w-0 shrink-0 items-center rounded-control pr-0.5 transition-colors motion-reduce:transition-none', id === active ? 'bg-selection' : 'hover:bg-hover')}
+                className={cn('group/chip flex min-w-0 shrink-0 items-center rounded-control pr-0.5 transition-colors motion-reduce:transition-none', id === active ? 'bg-chosen shadow-chosen' : 'hover:bg-hover')}
               >
                 <Button
                   {...tab(id, i)}
@@ -382,7 +382,7 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
                   hint={agentStarted(item) ? 'Started by the agent' : undefined}
                   aria-label={agentStarted(item) ? `${shellLabel(item)}, started by the agent` : undefined}
                   aria-keyshortcuts="Delete Backspace"
-                  className={cn(headChip, 'max-w-44 pr-1 hover:bg-transparent aria-selected:bg-transparent coarse:pr-1')}
+                  className={cn(headChip, 'max-w-44 pr-1 hover:bg-transparent aria-selected:bg-transparent aria-selected:shadow-none coarse:pr-1')}
                   onKeyDown={(event) => {
                     const bare = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
                     if (bare && (event.key === 'Delete' || event.key === 'Backspace')) {

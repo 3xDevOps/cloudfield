@@ -82,7 +82,7 @@ From top to bottom, inside 10px of side padding:
 | Sessions | 32px, 6px above | `text-eyebrow` "Sessions" and the owner filter |
 | List | Fills the rest, scrolls without a visible scrollbar | Session groups and rows |
 | Update line | Only while an update needs attention | The short sentence in `text-ui-sm` `--text-muted` and its action: "Server update available / Update" |
-| Account | 34px, after a 1px `--seam` line and 6px | Your account button; **Members** and **Settings** as 28px icon buttons, `bg-selection` while that page is open |
+| Account | 34px, after a 1px `--seam` line and 6px | Your account button; **Members** and **Settings** as 28px icon buttons, `bg-chosen` with `shadow-chosen` while that page is open |
 
 - **Width.** 258px by default. Drag its right edge between 220 and 420px. The handle is a 9px strip centred on the edge;
   under the pointer or with focus it shows a 3px `--accent-mark` line. With focus, Left and Right move it 16px. The
@@ -305,8 +305,9 @@ Under 768px of window width the app takes its phone layout.
 
 - **Tab bar** along the bottom, solid `--chrome` with no blur: **Needs you**, **Sessions**, **New session**,
   **Assistant**, **More**. Each tab is at least 56px tall: a 20px icon in a 56 by 30px box over its 11px label
-  (`text-ui-xs`). The current tab is `--text` with a `--hover` pill behind its icon that glides between tabs; the others
-  are `--text-muted`. New session is always an ink tile. The bar hides inside a session and while the keyboard is up.
+  (`text-ui-xs`). The current tab is `--text` with a `bg-chosen` pill and its `shadow-chosen` ring behind its icon that
+  glides between tabs; the others are `--text-muted`. New session is always an ink tile. The bar hides inside a session
+  and while the keyboard is up.
 - Needs you's [count](status-identity.md#needs-you-count) sits on the top right corner of its icon, over 99
   reading 99+. A tab with something unread (an Assistant reply, an update under More) shows the 8 by 2px unread stroke
   there instead ([status-identity.md](status-identity.md#unread)).
@@ -320,9 +321,9 @@ Under 768px of window width the app takes its phone layout.
   edges (16px, 24px from 640px wide), so their 44px targets keep 4px above and below. The page's large title is left
   out: the bar already names the page. A Settings page is the exception the Settings template describes.
 - **More** is a bottom sheet: the workspace switcher with its counts, Search, every page as a 52px tile in two columns
-  (`bg-soft` with `shadow-button`, the current page `bg-selection`), server pages for admins among them, the update
-  line, then your account button, whose menu holds your servers and your team. A tile's name wraps onto a second line
-  rather than being cut.
+  (`bg-soft` with `shadow-button`, the current page `bg-chosen` with `shadow-chosen`), server pages for admins among
+  them, the update line, then your account button, whose menu holds your servers and your team. A tile's name wraps
+  onto a second line rather than being cut.
 - **Sheets** rise from the bottom over the scrim, at most the screen's height less 52px, and scroll inside themselves;
   a long form pins its footer. They close with **Close**, `Esc` or a tap on the scrim. A dialog opens as a sheet.
 - **A session** has a compact header (back, title, state mark and word, agent and mode, the main action, menu), then its

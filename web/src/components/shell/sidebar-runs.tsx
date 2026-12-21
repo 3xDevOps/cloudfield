@@ -441,7 +441,7 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   const unopened = run.finish_unopened === true && (state === 'ready' || groupOf({ state }) === 'finished')
   const active = state === 'working' || state === 'waiting-agents' || state === 'waiting-ci' || state === 'waiting-tools'
   const recedes = !waiting && !unopened && (!active || run.member_id !== self)
-  const quiet = recedes && !selected && !lifted
+  const quiet = recedes && !selected && !shown && !lifted
   const members = useStore((s) => s.members)
   const mergedInto = useStore((s) => s.mergedInto)
   const people = useRunPeople(run)

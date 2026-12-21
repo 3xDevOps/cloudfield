@@ -81,7 +81,7 @@ const dangerClass = cn(
 const describedClass = 'h-auto min-h-11.5 py-1.5 coarse:h-auto coarse:min-h-11.5'
 
 /** A check item's mark sits at the right end; the room for it stays when it is off, so labels keep one edge. */
-const checkedClass = 'pr-8'
+const checkedClass = 'pr-8 data-[state=checked]:text-text'
 
 function ItemCheck() {
   return (

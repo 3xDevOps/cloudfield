@@ -97,7 +97,6 @@ function KeyButton({
       disabled={disabled}
       className={cn(
         'relative h-11 min-w-0 px-0 font-code text-ui shadow-keycap coarse:h-11 coarse:px-0',
-        (pressed || state === 'once') && 'bg-accent-soft text-text shadow-none',
         className,
       )}
       onPointerDown={keepFocus}

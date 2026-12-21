@@ -396,6 +396,11 @@ describe('run rows', () => {
     act(() => useStore.getState().navigate('run', { runId: 'run_5' }))
     expect(shown('Failed', 'bump the linter')).toEqual({ unopened: false, muted: false, weight: 500, unread: false })
     expect(context()).toEqual({ prefix: 'text-muted', meta: 'text-muted' })
+
+    // Open beside another session it keeps the selection fill, where receding text falls under 4.5:1.
+    act(() => openToSide('run_parent'))
+    expect(shown('Failed', 'bump the linter')).toEqual({ unopened: false, muted: false, weight: 400, unread: false })
+    expect(context()).toEqual({ prefix: 'text-muted', meta: 'text-muted' })
   })
 
   it('folds a session’s subsessions independently and keeps Needs you subsessions visible', () => {

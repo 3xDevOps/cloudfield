@@ -243,6 +243,7 @@ div.xterm .xterm-viewport {
   --focus-ring: #0375a3;
   --on-accent: #eff1f5;
   --selection: color-mix(in srgb, var(--text) 9.5%, transparent);
+  --chosen: color-mix(in srgb, var(--text) 24%, transparent);
 
   --state-working: #7a33d7;
   --state-needs-you: #a44007;
@@ -313,7 +314,7 @@ div.xterm .xterm-viewport {
   --seam: rgb(205 214 244 / 0.1);
   --control-border: #8c91a8;
   --text: #cdd6f4;
-  --text-muted: #a6adc8;
+  --text-muted: #9da4be;
   --text-recede: #9095ad;
   --text-unread: #cdd6f4;
   --icon-faint: #7f849c;
@@ -323,7 +324,8 @@ div.xterm .xterm-viewport {
   --accent-text: #89dceb;
   --focus-ring: #89dceb;
   --on-accent: #11111b;
-  --selection: color-mix(in srgb, var(--text) 12%, transparent);
+  --selection: color-mix(in srgb, var(--text) 18%, transparent);
+  --chosen: color-mix(in srgb, var(--text) 18%, transparent);
 
   --state-working: #cba6f7;
   --state-needs-you: #fab387;
@@ -441,6 +443,7 @@ div.xterm .xterm-viewport {
   --color-on-failed: var(--on-failed);
   --color-on-done: var(--on-done);
   --color-selection: var(--selection);
+  --color-chosen: var(--chosen);
   --color-state-working: var(--state-working);
   --color-state-needs-you: var(--state-needs-you);
   --color-state-failed: var(--state-failed);
@@ -493,6 +496,7 @@ div.xterm .xterm-viewport {
   --shadow-card: var(--card-shadow);
   --shadow-card-hover: var(--card-hover-shadow);
   --shadow-card-chosen: var(--lit-shadow), 0 0 0 1.5px color-mix(in srgb, var(--text) 55%, transparent);
+  --shadow-chosen: inset 0 0 0 1px color-mix(in srgb, var(--text) 55%, transparent);
   --shadow-button: var(--lit-shadow), inset 0 0 0 1px var(--seam);
   --shadow-hairline: inset 0 0 0 1px var(--seam);
   --shadow-composer: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 10%, transparent), var(--composer-drop);
@@ -513,8 +517,15 @@ div.xterm .xterm-viewport {
   --shadow-dialog: var(--dialog-shadow);
 }
 
-/* Forced colours paint over every fill, so the selection fill also draws its edge there, under any variant that sets it. */
+/* Forced colours paint over every fill, so the selection and chosen fills also draw their edge there, under any variant that sets them. */
 @utility bg-selection {
+  @media (forced-colors: active) {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}
+
+@utility bg-chosen {
   @media (forced-colors: active) {
     outline: 1px solid Highlight;
     outline-offset: -1px;

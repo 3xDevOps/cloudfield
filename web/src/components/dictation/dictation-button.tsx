@@ -341,7 +341,7 @@ export function DictationButton({ textarea, onInsert, hints, className }: {
         </Button>
       )}
       {phase.kind === 'recording' ? (
-        <Button type="button" size="sm" variant="secondary" aria-label="Dictate" aria-pressed hint={`Stop dictation, Escape cancels. Stops by itself at ${clock(maxSeconds * 1000)}.`} className={cn(pill, 'touch-none bg-selection select-none hover:not-aria-disabled:bg-selection')} {...handlers}>
+        <Button type="button" size="sm" variant="secondary" aria-label="Dictate" aria-pressed hint={`Stop dictation, Escape cancels. Stops by itself at ${clock(maxSeconds * 1000)}.`} className={cn(pill, 'touch-none select-none')} {...handlers}>
           <Square className="size-3 fill-current" aria-hidden />
           <span aria-hidden className="flex h-4 items-center gap-0.5">
             {Array.from({ length: meterBars }, (_, i) => (

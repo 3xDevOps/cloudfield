@@ -25,7 +25,8 @@ declared by the change that first builds that component.
   the page gives. A percentage two components share becomes a named token.
 - The same test checks the contrast of text and mark colours on the surfaces they sit on, in both themes; the pairs it
   covers are in [checklist.md](checklist.md#what-the-tests-enforce). A colour written as `--text` mixed over
-  transparent (`--hover-chrome`, `--selection`) is measured over `--chrome` and `--canvas`.
+  transparent (`--hover-chrome`, `--selection`, `--chosen`) is measured over `--chrome` and `--canvas`; `--chosen` also
+  over `--soft` and `--raised`, the tracks and menus a control sits on.
 - This page gives dark values, and a light one where the light theme takes its own share or a colour derived for it;
   the rest are in `index.css`. A shadow's theme value is `--<role>-shadow`; its utility is `shadow-<role>`.
 
@@ -53,18 +54,19 @@ theme darkens each colour until the contrast test passes.
 | --- | --- | --- | --- |
 | `--chrome` | `bg-chrome` | `#11111b` | The frame: top bar, sidebar, and the gutter around panels. Inside a panel only where [foundations.md](foundations.md#surfaces) allows it. |
 | `--canvas` | `bg-canvas` | `#181825` | Panels: the main panel and side panels, the cards and fields on them. |
-| `--raised` | `bg-raised` | `#222233` | Floating surfaces: menus, popovers, hover cards, tooltips, toasts, dialogs. Inside a track: a segmented control's chosen segment and a pressed chip in a toggle bar. Never a panel or card. |
+| `--raised` | `bg-raised` | `#222233` | Floating surfaces: menus, popovers, hover cards, tooltips, toasts, dialogs. Never a panel or card. |
 | `--soft` | `bg-soft` | `#1f1f2e` | A quiet fill inside a panel: secondary buttons, chips, keycaps, wells, segmented tracks. Never a hover. |
 | `--hover` | `bg-hover` | `#27283a` | Under the pointer on a panel or floating surface: buttons, icon buttons, menu items, list rows. |
 | `--hover-chrome` | `bg-hover-chrome` | `--text` at 5% (`#1a1b26` on `--chrome`) | Under the pointer on navigation: sidebar rows, page tabs, breadcrumb links, sidebar group headers. |
-| `--selection` | `bg-selection` | `--text` at 12% (`#282935` on `--chrome`, `#2e2f3e` on `--canvas`); light 9.5% (`#d5d8df`, `#dddfe4`) | The current or selected item: the open session's row, the current page tab, a selected list row, a pressed icon button, the line a link opened in the editor. A fill over the whole item. Never selected text, which it is too faint to show: the Files editor paints that `--accent-mark` at `--tone-ring`, the terminal `--accent-mark` at 25%. |
+| `--selection` | `bg-selection` | `--text` at 18% (`#333442` on `--chrome`, `#393a4a` on `--canvas`: 1.53:1 and 1.57:1); light 9.5% (`#d5d8df`, `#dddfe4`: 1.17:1, held there so `--text-muted` on it keeps 4.5:1) | A selected row: the open session's row, a selected list row, the current settings page in its nav, the line a link opened in the editor. A fill over the whole item. Never selected text, which it is too faint to show: the Files editor paints that `--accent-mark` at `--tone-ring`, the terminal `--accent-mark` at 25%. |
+| `--chosen` | `bg-chosen` | `--text` at 18%, as `--selection`; light 24% (`#babdc6` on `--chrome`, `#c1c3cb` on `--canvas`, `#bdbfc8` on `--soft`) | A control that is on, chosen or current: a pressed toggle, a toggle-bar chip, a segmented control's chosen segment, the current page tab or head chip. 1.5:1 or more against every surface it sits on, always with `shadow-chosen` ([controls.md](controls.md#on-chosen-and-current)). |
 
 ### Text
 
 | Token | Utility | Value | For |
 | --- | --- | --- | --- |
 | `--text` | `text-text` | `#cdd6f4` | Titles, labels, values, body. 12:1 on `--canvas`. |
-| `--text-muted` | `text-muted` | `#a6adc8` | Secondary lines, descriptions, resting rows and tabs and their icons. |
+| `--text-muted` | `text-muted` | `#9da4be` | Secondary lines, descriptions, resting rows and tabs and their icons, and the label of a control that is off: 1.71:1 under `--text` (light 1.95:1). |
 | `--icon-faint` | `text-icon-faint` | `#7f849c` | The third level: hints, placeholders, times and meta on `--chrome` (5.1:1) and `--canvas` (4.8:1) only; decorative icons and disabled text anywhere. On `--raised`, `--soft`, `--hover` or `--selection` it falls under 4.5:1, so text there uses `--text-muted`. |
 | `--text-recede` | `text-recede` | `#9095ad` | The title of a read sidebar row. |
 | `--text-unread` | `text-unread` | `#cdd6f4` | The title of an unread sidebar row; see [status-identity.md](status-identity.md#unread). |
@@ -235,11 +237,12 @@ gets its edge back as a forced-colors outline or a transparent 1px border
 | `shadow-card` | lit, `0 0 0 1px` `--text` at 7%, `0 1px 2px rgb(0 0 0 / 30%)` | Cards. |
 | `shadow-card-hover` | lit, `0 0 0 1px` `--text` at 9%, `0 6px 16px -8px rgb(0 0 0 / 60%)` | A card that opens something, under the pointer. |
 | `shadow-card-chosen` | lit, `0 0 0 1.5px` `--text` at 55% | The chosen choice card. |
+| `shadow-chosen` | `inset 0 0 0 1px` `--text` at 55% | The ring of a control that is on, with `bg-chosen`: 5.2:1 to 5.7:1 against the surface around it (light 4.0:1 to 4.2:1). |
 | `shadow-button` | lit, `inset 0 0 0 1px var(--seam)` | Secondary buttons on `bg-soft`. Hover changes the fill to `bg-hover`, not the shadow. |
 | `shadow-hairline` | `inset 0 0 0 1px var(--seam)` | A chip on `bg-soft` that is not a button: an attachment in the composer. |
 | `shadow-composer`, `shadow-composer-focus` | lit, `0 0 0 1px` `--text` at 10% (20% with focus), then `--composer-drop`: `0 8px 24px -14px` black at 70% (20% in the light theme) | The message composer, and the box that stands in for it when the session takes no message. |
 | `shadow-scrim-up`, `shadow-scrim-up-raised` | `0 -1rem 1rem -0.5rem` in `--canvas` or `--raised` | The fade above pinned actions, over the content scrolling under them. |
-| `shadow-thumb` | lit, `0 0 0 1px` `--text` at 9%, `0 1px 2px rgb(0 0 0 / 30%)` | The raised piece in a sunk track: a segmented control's chosen segment, a pressed chip in a toggle bar; the sidebar's search box. |
+| `shadow-thumb` | lit, `0 0 0 1px` `--text` at 9%, `0 1px 2px rgb(0 0 0 / 30%)` | A small raised piece on the frame or a panel: the sidebar's search box, a side panel's title chip. |
 | `shadow-keycap` | lit, `inset 0 0 0 1px` and `inset 0 -2px 0`, both `currentColor` at 24% | Keyboard keys. `currentColor` keeps a keycap right on the primary button. |
 | `shadow-field` | sunk, `0 0 0 1px var(--seam)` | A field, select or time field at rest. |
 | `shadow-field-hover` | sunk, `0 0 0 1px` `--text` at 17% | The same under the pointer. |
