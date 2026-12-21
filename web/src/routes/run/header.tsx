@@ -178,7 +178,7 @@ const reasonFloor = 96
  * else pays truncate, or under 800px folds the per-use badge that stands for it to its coins.
  */
 export function StateLine({ run, agentName, narrow, compact, squeeze, accountFolded = false, controls, chip, people }: { run: RunRecord; agentName: string; narrow: boolean; compact: boolean; squeeze: boolean; accountFolded?: boolean; controls: boolean; chip?: React.ReactNode; people?: React.ReactNode }) {
-  const presented = useRunPresentation(run, 'header')
+  const presented = useRunPresentation(run, 'status')
   const asks = useNeedsYouRuns([run.id]).has(run.id)
   const presentation = run.switching
     ? { state: 'working' as const, reason: `Switching to ${modeLabel[run.switching] ?? run.switching}…` }

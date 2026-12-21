@@ -72,6 +72,12 @@ it('names the wait for open subsessions once in the Status row, as the header do
   expect(row.textContent).toBe('Waiting for 2 subsessions')
 })
 
+it('says Working in the Status row without the command the agent runs', () => {
+  const working = { ...toRecord(run({ status: 'running', state: 'working' })), toolActivity: { verb: 'Running', target: 'cd /srv/app && git checkout --theirs web', at: '2026-08-14T10:19:00Z' } }
+  const { container: row } = render(<Status run={working} />)
+  expect(row.textContent).toBe('Working')
+})
+
 describe('the Sandbox row', () => {
   it('names an open session whose sandbox is starting, did not start or is gone, and not as running', () => {
     const open = (sandbox: RunSandbox) => container(toRecord(run({ status: 'needs-attention', sandbox })))

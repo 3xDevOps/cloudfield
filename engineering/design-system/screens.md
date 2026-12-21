@@ -243,8 +243,9 @@ The session's facts and rarer actions. Minimum 300px wide; `⌘.` opens and clos
   restored, with the real error in a code well) or, while the chat's dock shows the session's requests, one card that
   names the first and goes to it ("1 request, shown below the timeline").
 - Label and value [rows](surfaces.md#rows-and-lists) in `text-ui`, labels 124px wide (84px under a 300px panel):
-  Status (badge and sentence), Owner, Agent (its logo, then agent / mode), Permission prompts, Sandbox and its size,
-  then the account and login, who controls and who watches, Linear, Created, Changed, the last reason and the task.
+  Status (badge and sentence; Working stands alone, without the step the agent runs), Owner, Agent (its logo, then
+  agent / mode), Permission prompts, Sandbox and its size, then the account and login, who controls and who watches,
+  Linear, Created, Changed, the last reason and the task.
   A row's buttons and notes (Permission prompts' Allow, Turn off and Follow) sit on a line of their own under the
   label and value, across the row's whole width, so their labels stay on one line in a narrow panel. Nothing here
   folds: who pays, which login and the current state stay on the surface

@@ -224,9 +224,10 @@ The dock is the area between the log and the composer. It holds the composer plu
 urgent; the rest wait behind one row with a count.
 
 - One live status: a 30px pill (`bg-canvas`, `shadow-card`) with the thinking indicator (the turning Working mark and
-  what runs now, shimmering) and the timer in `text-icon-faint` ([motion.md](motion.md#thinking)), in the same words as
-  the header and Details. Interrupt sits at the trailing end of that row: a 30px `secondary` button with a
-  `--state-failed` stop icon that tints red (`bg-state-failed-soft`) under the pointer, with no key.
+  what runs now, shimmering) and the timer in `text-icon-faint` ([motion.md](motion.md#thinking)). The header and
+  Details say Working without the step ([status-identity.md](status-identity.md#session-states)). Interrupt sits at
+  the trailing end of that row: a 30px `secondary` button with a `--state-failed` stop icon that tints red
+  (`bg-state-failed-soft`) under the pointer, with no key.
 - Jump to latest: a 28px `rounded-full` pill on `bg-raised` with `shadow-overlay`, centred in the dock's row; it never
   covers text. It shows while the reader is scrolled up from the end, scrolls to the end (at once under reduced motion)
   and leaves focus on the log.

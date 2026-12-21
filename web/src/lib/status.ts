@@ -122,7 +122,13 @@ export function subsessionsWaited(open: number): string {
   return open === 1 ? 'Waiting for 1 subsession' : `Waiting for ${open} subsessions`
 }
 
-function liveState(run: RunRecord, ctx: StateContext): Omit<RunPresentation, 'needsYou'> {
+/**
+ * Where a session's own page shows its state: `header` for a surface beside the header's checkout callout, `status`
+ * for the header's and Details' own words, which leave the step the agent runs to the thread.
+ */
+export type StateSurface = 'header' | 'status'
+
+function liveState(run: RunRecord, ctx: StateContext, surface?: StateSurface): Omit<RunPresentation, 'needsYou'> {
   if (run.status === 'queued') return { state: 'working', reason: 'Queued' }
   if (run.status === 'provisioning') return { state: 'working', reason: 'Starting' }
   // The first step, "Starting sandbox", only repeats the state's name.
@@ -135,7 +141,7 @@ function liveState(run: RunRecord, ctx: StateContext): Omit<RunPresentation, 'ne
   if (waiter !== undefined) {
     return { state: state === 'needs-you' || state === 'ended' ? 'waiting' : state, reason: `Waiting for ${memberName(waiter, ctx)}` }
   }
-  if (state === 'working' && run.toolActivity) {
+  if (state === 'working' && run.toolActivity && surface !== 'status') {
     return { state, reason: `${run.toolActivity.verb} ${run.toolActivity.target}`.trimEnd() }
   }
   if (notFinishedYet(run)) return { state: 'answered', reason: 'Not finished yet' }
@@ -175,7 +181,7 @@ export function finishedReason(run: RunRecord): string {
   }
 }
 
-export function presentRun(run: RunRecord, ctx: StateContext, surface?: 'header'): RunPresentation {
+export function presentRun(run: RunRecord, ctx: StateContext, surface?: StateSurface): RunPresentation {
   const shown = presentation(run, ctx, surface)
   // The cause and the wait explain the server's state only: none where the dashboard shows another.
   // A request the viewer answers still shows the wait; one that waits on someone else names them instead.
@@ -192,12 +198,12 @@ export function closedWork(run: Pick<RunRecord, 'status' | 'sandbox' | 'branch' 
   return `Work is on ${run.branch} at ${run.last_commit.slice(0, 8)}.`
 }
 
-function presentation(run: RunRecord, ctx: StateContext, surface?: 'header'): RunPresentation {
+function presentation(run: RunRecord, ctx: StateContext, surface?: StateSurface): RunPresentation {
   // Nothing the session asks of anyone applies once its end has started.
   if (run.sandbox?.state === 'ending') return { state: 'closing', reason: run.sandbox.step || 'Saving work' }
   const condition = needsYou(run, ctx)
   // The header has its own checkout callout, separate from review or the final outcome.
-  if (condition && !(surface === 'header' && condition.id === 'checkout-kept')) {
+  if (condition && !(surface && condition.id === 'checkout-kept')) {
     const state = condition.state(run)
     return { state, reason: condition.reason(run, ctx), next: stateNext[state], needsYou: condition }
   }
@@ -214,7 +220,7 @@ function presentation(run: RunRecord, ctx: StateContext, surface?: 'header'): Ru
     return { state: outcomeState(run.status)!, reason: finishedReason(run), ...(next && { next }) }
   }
   if (isPaused(run, ctx)) return { state: 'paused', reason: run.resume_waiting ? 'Paused, waiting for a free session' : 'Paused' }
-  return liveState(run, ctx)
+  return liveState(run, ctx, surface)
 }
 
 /** The reason worth printing beside the state's label, without the words that restate it. */

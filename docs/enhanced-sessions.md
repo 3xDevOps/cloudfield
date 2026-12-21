@@ -422,8 +422,10 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   short summary of it. The summary shows as the agent's message, not as a
   thought. Claude Code's thoughts appear once each one is complete.
 - While the agent works, the newest header stays open and says what it is
-  doing, with the seconds since it began. While it waits on you it reads
-  "Waiting for your approval: <command>" or "Waiting for your answer". Once
+  doing, with the seconds since it began. The session's toolbar and
+  **Status** in Details say **Working** without the step. While it waits on
+  you it reads "Waiting for your approval: <command>" or "Waiting for your
+  answer". Once
   the agent writes again, or the turn ends, the steps fold away, unless you
   opened or closed them yourself or a subagent still runs. When a turn ends
   with no request, the session says **Waiting for your reply**, and the header's
