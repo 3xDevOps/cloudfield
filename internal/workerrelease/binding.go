@@ -155,8 +155,7 @@ func (w *binder) time(t time.Time) {
 // operationOf reads the operation operationBytes wrote as b. Bytes that
 // operationBytes would not write for what they read as are an error.
 func operationOf(b []byte) (Operation, error) {
-	rest, ok := bytes.CutPrefix(b, []byte(operationDomain))
-	p := parser{b: rest, bad: !ok}
+	p := parser{b: bytes.TrimPrefix(b, []byte(operationDomain))}
 	op := Operation{ID: p.str(), Epoch: p.i64(), Wake: p.u64(), InventoryDigest: p.digest()}
 
 	r := &op.Request
