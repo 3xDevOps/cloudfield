@@ -1381,11 +1381,19 @@ can close it as merged. The server reads that from its own repository: the
 session's base branch holds the last commit, or merging that commit into one
 of the branch's commits since the fork changes nothing, which is how a squash,
 a rebase or a merge queue lands it. It needs no pull request record, so it
-holds for a pull request the agent opened with `gh`. A base branch that does
-not hold the commit is fetched from the workspace's mirror first, at most
-every 30 seconds for a workspace and waiting 3 seconds; a workspace with no
-mirror knows only what members pushed. One session's read of the repository
-takes at most 2 seconds and one call's reads 8 seconds; a read cut short, or
+holds for a pull request the agent opened with `gh`. When the session's own
+base branch does not hold the commit, the server asks the same of the
+branches its recorded merged pull requests merged into and of the base
+branch of each session above it, so a subsession squash-merged into `main`
+counts although its parent's branch never holds it. Such a branch must hold
+every change made since the session started: a subsession that only undid
+its parent's work is not merged because `main` never had that work. The
+session's own branch, and those its pull requests were opened from, are not
+asked. Branches that do not hold the commit are fetched from the
+workspace's mirror first, at most every 30 seconds for a workspace and
+waiting 3 seconds; a workspace with no mirror knows only what members
+pushed. One session's read of the repository takes at most 2 seconds over
+all its branches and one call's reads 8 seconds; a read cut short, or
 one that fails, answers not merged, and the next call goes on from where it
 stopped. Git before 2.38 on the server cannot read a squash. A merged pull request recorded for the session's own
 repository after its last commit counts too. `idle_since` is when a person
@@ -1403,7 +1411,7 @@ closes with the session adds its own `pull_request`, `unmerged_work` and
 | `kind` | When |
 | --- | --- |
 | `protected` | The session is protected (`cfd protect`). |
-| `pull_request` | A pull request recorded for it was neither merged nor closed when Cloudfield last checked it; `url` links it. The check does not wait on GitHub: it starts the search for pull requests the agent opened with `gh`, at most once a minute and otherwise when that minute ends, and a later check reads what it records. |
+| `pull_request` | A pull request recorded for it was neither merged nor closed when Cloudfield last checked it; `url` links it and `observed_at` is when that was. The check first reads such pull requests of the session and of the subsessions that close with it again from GitHub, with the GitHub login of each session's home: those last checked over 30 seconds ago, at most 20 for one call, longest unread first, waiting 3 seconds in all. One it did not read, or could not, still warns with its old `observed_at`. The check does not wait for the search for pull requests the agent opened with `gh`: it starts one, at most once a minute and otherwise when that minute ends, and a later check reads what it records. |
 | `unmerged_work` | Its branch has commits past its base, `merged_pull_request` is false and no open pull request is recorded for its own repository. |
 | `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. While its reported success stands, the reports and notices of its attached subsessions that have ended do not count: they do not wake a finished session, so they wait unread for its next turn. |
 | `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |

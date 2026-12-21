@@ -10,11 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
 	"golang.org/x/time/rate"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	githubservice "github.com/3xDevOps/cloudfield/internal/github"
+	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -30,6 +32,13 @@ const (
 	// branches of, which search results leave out; a session with more
 	// fills them over its next searches.
 	prBranchReadsPerSearch = 10
+	// prRefreshReads bounds the pull requests one run.close_check reads
+	// again, prRefreshAtOnce how many at a time and prRefreshWait how long
+	// it waits for them; one observed within prRefreshEvery is not read.
+	prRefreshReads  = 20
+	prRefreshAtOnce = 5
+	prRefreshWait   = 3 * time.Second
+	prRefreshEvery  = 30 * time.Second
 )
 
 // newPRSearchLimiter allows a login prSearchesPerMinute searches in any
@@ -176,6 +185,74 @@ func (s *Server) searchPullRequests(ctx context.Context, id domain.RunID) error 
 		s.recordRunPR(ctx, *run, found, true)
 	}
 	return errors.Join(errs...)
+}
+
+// refreshPullRequests reads again from GitHub the recorded pull requests of
+// the runs ids and their subsessions that actor reaches and that were neither
+// merged nor closed, longest unread first, each with the login of its run's
+// home. One it does not read in time, or at all, stays as last observed. An
+// error reading a run is left to the check, which reads it again.
+func (s *Server) refreshPullRequests(ctx context.Context, actor permissions.Actor, ids []string) {
+	if s.cfg.Services.GitHub == nil {
+		return
+	}
+	type read struct {
+		run *domain.Run
+		pr  *store.RunPullRequest
+	}
+	var due []read
+	seen := map[domain.RunID]bool{}
+	add := func(run *domain.Run) {
+		if seen[run.ID] {
+			return
+		}
+		seen[run.ID] = true
+		prs, _ := s.cfg.Store.RunPullRequests(ctx, run.ID)
+		for _, pr := range prs {
+			if pr.State != "merged" && pr.State != "closed" && time.Since(pr.ObservedAt) >= prRefreshEvery {
+				due = append(due, read{run, pr})
+			}
+		}
+	}
+	for _, id := range ids {
+		run, deps, perr := s.closeTarget(ctx, actor, domain.RunID(id))
+		if perr != nil {
+			continue
+		}
+		add(run)
+		for _, childID := range deps.Children {
+			if child, err := s.cfg.Store.GetRun(ctx, childID); err == nil && reachesRun(actor, child) {
+				add(child)
+			}
+		}
+	}
+	slices.SortStableFunc(due, func(a, b read) int { return a.pr.ObservedAt.Compare(b.pr.ObservedAt) })
+	bounded, cancel := context.WithTimeout(ctx, prRefreshWait)
+	defer cancel()
+	var reads errgroup.Group
+	reads.SetLimit(prRefreshAtOnce)
+	for _, r := range due[:min(len(due), prRefreshReads)] {
+		reads.Go(func() error {
+			home := r.run.HomeMember()
+			_, observed, err := s.cfg.Services.GitHub.PullRequest(bounded, home, r.pr.Repository, r.pr.Number)
+			if err != nil {
+				if !errors.Is(err, githubservice.ErrNoLogin) {
+					slog.Warn("sshd: read a session's pull request for its close check", "run", r.run.ID, "repository", r.pr.Repository, "number", r.pr.Number, "home", home, "error", err)
+				}
+				return nil
+			}
+			setObserved(r.pr, observed)
+			s.recordRunPR(ctx, *r.run, r.pr, false)
+			return nil
+		})
+	}
+	_ = reads.Wait()
+}
+
+// setObserved puts what GitHub answers now in the recorded pull request pr.
+func setObserved(pr *store.RunPullRequest, observed githubservice.PullRequest) {
+	pr.URL, pr.State, pr.MergedAt, pr.ObservedAt = observed.URL, observed.State, observed.MergedAt, time.Now().UTC()
+	pr.Title, pr.HeadBranch, pr.BaseBranch, pr.Draft = observed.Title, observed.HeadRef, observed.BaseRef, &observed.Draft
 }
 
 // pullRequestRepository is the owner/name, in lower case, of the GitHub

@@ -20,7 +20,7 @@ const landedPathLimit = 500
 // dropped and read again.
 const landedCacheLimit = 4096
 
-type landedKey struct{ repo, base, tip string }
+type landedKey struct{ repo, base, tip, since string }
 
 // landedSeen is how far along the base branch a tip was tried.
 type landedSeen struct {
@@ -55,11 +55,16 @@ func (c *landedCache) put(key landedKey, seen landedSeen) {
 // mirror refresh or push brought. A repository, branch or commit the
 // server does not have is not landed.
 //
+// since, when set, is the commit tip's own work starts at, for a base that
+// work did not fork from. Base must then also hold what changed from since
+// to tip: undoing a change base never had, or has since taken, leaves tip
+// with nothing new to base and is not landed.
+//
 // When ctx ends first the answer is false and the next call goes on from
 // where this one stopped.
-func (e *Engine) Landed(ctx context.Context, ws domain.WorkspaceID, base, tip string) (bool, error) {
+func (e *Engine) Landed(ctx context.Context, ws domain.WorkspaceID, base, tip, since string) (bool, error) {
 	ref, err := workspaceBranchRef(base)
-	if err != nil || !isSHA(tip) {
+	if err != nil || !isSHA(tip) || since != "" && !isSHA(since) {
 		return false, nil
 	}
 	repo, err := e.existingRepoPath(ws)
@@ -73,12 +78,12 @@ func (e *Engine) Landed(ctx context.Context, ws domain.WorkspaceID, base, tip st
 	if baseTip == "" || readRefBestEffort(ctx, e, repo, tip+"^{commit}") == "" {
 		return false, nil
 	}
-	key := landedKey{repo: repo, base: base, tip: tip}
+	key := landedKey{repo: repo, base: base, tip: tip, since: since}
 	seen := e.landed.get(key)
 	if seen.landed || seen.through == baseTip {
 		return seen.landed, nil
 	}
-	landed, through, err := e.landedSince(ctx, repo, baseTip, tip, seen.through)
+	landed, through, err := e.landedSince(ctx, repo, baseTip, tip, since, seen.through)
 	if through != "" {
 		e.landed.put(key, landedSeen{through: through, landed: landed})
 	}
@@ -94,7 +99,7 @@ var errNoMergeTree = errors.New("gitengine: git merge-tree has no --write-tree")
 
 // landedSince tries the tip of the base branch, then its commits after
 // from, oldest first, and returns the last one it tried.
-func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from string) (bool, string, error) {
+func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, since, from string) (bool, string, error) {
 	// A member can push refs/replace. Prove the original commits landed,
 	// never the replacements, including in merge-tree's scratch store.
 	env := append(e.gitEnv(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_LITERAL_PATHSPECS=1")
@@ -115,7 +120,7 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from strin
 		return false, "", err
 	}
 	if changed == "" {
-		return true, baseTip, nil
+		return since == "", baseTip, nil
 	}
 	// A base branch rewritten since from starts over at the fork.
 	if from != "" {
@@ -166,8 +171,8 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from strin
 		return false, "", err
 	}
 	env = append(env, "GIT_OBJECT_DIRECTORY="+scratch)
-	holds := func(commit, tree string) (bool, error) {
-		merged, mergeErr := e.gitIn(ctx, repo, env, "merge-tree", "--write-tree", "--no-messages", commit, tip)
+	unchanged := func(commit, tree string) (bool, error) {
+		merged, mergeErr := git("merge-tree", "--write-tree", "--no-messages", commit, tip)
 		var exit *exec.ExitError
 		switch {
 		case mergeErr == nil:
@@ -180,6 +185,19 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from strin
 			return false, errNoMergeTree
 		}
 		return false, mergeErr
+	}
+	holds := func(commit, tree string) (bool, error) {
+		held, mergeErr := unchanged(commit, tree)
+		if !held || mergeErr != nil || since == "" {
+			return held, mergeErr
+		}
+		// The same files as a child of since make since the merge base;
+		// merge-tree takes one only from Git 2.40.
+		onto, commitErr := git("-c", "user.name=Cloudfield", "-c", "user.email=cloudfield@localhost", "commit-tree", tree, "-p", since, "-m", "landed")
+		if commitErr != nil {
+			return false, commitErr
+		}
+		return unchanged(onto, tree)
 	}
 	// Work merged a moment ago is in the newest commit, the last the walk
 	// would reach.

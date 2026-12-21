@@ -513,8 +513,7 @@ func (s *Server) recordedPRStatus(ctx context.Context, call runRepoCall, p proto
 		}
 		result.Identity = identity.Login
 		recorded := *pr
-		pr.URL, pr.State, pr.MergedAt, pr.ObservedAt = observed.URL, observed.State, observed.MergedAt, time.Now().UTC()
-		pr.Title, pr.HeadBranch, pr.BaseBranch, pr.Draft = observed.Title, observed.HeadRef, observed.BaseRef, &observed.Draft
+		setObserved(pr, observed)
 		if err := s.cfg.Store.ObserveRunPullRequest(ctx, pr); err != nil {
 			return protocol.RunPRStatusResult{}, rpcError(err)
 		}

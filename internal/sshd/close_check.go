@@ -42,6 +42,7 @@ func (s *Server) runCloseCheck(ctx context.Context, member domain.MemberID, para
 	if err != nil {
 		return nil, rpcError(err)
 	}
+	s.refreshPullRequests(ctx, actor, p.RunIDs)
 	ctx = context.WithValue(ctx, landedByKey{}, time.Now().Add(landedRequestBudget))
 	out := protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{}}
 	seen := map[string]bool{}
@@ -84,26 +85,36 @@ func (s *Server) idleSince(ctx context.Context, id domain.RunID) (time.Time, err
 	return s.cfg.Store.RunLastChange(ctx, id)
 }
 
-// closeWarnings also reports whether a merged pull request of the run's
-// own repository holds its last commit.
-func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id domain.RunID, outcome domain.RunStatus) ([]protocol.CloseWarning, bool, *protocol.Error) {
+// closeTarget is the run id and what its close affects, for an actor that
+// may view it.
+func (s *Server) closeTarget(ctx context.Context, actor permissions.Actor, id domain.RunID) (*domain.Run, store.CloseDependents, *protocol.Error) {
+	var deps store.CloseDependents
 	if id == "" {
-		return nil, false, invalidParams("run_id is required")
+		return nil, deps, invalidParams("run_id is required")
 	}
 	target, err := resolveRunTarget(ctx, s.cfg.Store, id)
 	if err != nil {
-		return nil, false, rpcError(err)
+		return nil, deps, rpcError(err)
 	}
 	if cerr := permissions.Check(permissions.View, actor, target); cerr != nil {
-		return nil, false, checkError(protocol.MethodRunCloseCheck, cerr)
+		return nil, deps, checkError(protocol.MethodRunCloseCheck, cerr)
 	}
 	run, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {
-		return nil, false, rpcError(err)
+		return nil, deps, rpcError(err)
 	}
-	deps, err := s.cfg.Store.CloseDependents(ctx, id, time.Now().Add(-recentMail), run.SuccessStands())
-	if err != nil {
-		return nil, false, rpcError(err)
+	if deps, err = s.cfg.Store.CloseDependents(ctx, id, time.Now().Add(-recentMail), run.SuccessStands()); err != nil {
+		return nil, deps, rpcError(err)
+	}
+	return run, deps, nil
+}
+
+// closeWarnings also reports whether a merged pull request of the run's
+// own repository holds its last commit.
+func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id domain.RunID, outcome domain.RunStatus) ([]protocol.CloseWarning, bool, *protocol.Error) {
+	run, deps, perr := s.closeTarget(ctx, actor, id)
+	if perr != nil {
+		return nil, false, perr
 	}
 	known := map[domain.RunID]*domain.Run{id: run}
 	reads := s.cfg.Carry.Reads(carryViewer(ctx, actor.ID))
@@ -168,7 +179,7 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 }
 
 // workWarnings reads recorded pull request states as last observed; it
-// never asks GitHub, so a 50-run check stays fast.
+// never asks GitHub. run.close_check has refreshPullRequests do so first.
 func (s *Server) workWarnings(ctx context.Context, reads *carry.Reads, run *domain.Run, outcome domain.RunStatus) ([]protocol.CloseWarning, bool, error) {
 	prs, err := s.cfg.Store.RunPullRequests(ctx, run.ID)
 	if err != nil {
@@ -199,10 +210,10 @@ func (s *Server) workWarnings(ctx context.Context, reads *carry.Reads, run *doma
 }
 
 // WorkLander is implemented by a GitTransport that can tell from the
-// server's repository whether a branch holds a commit's changes
-// (*gitengine.Engine).
+// server's repository whether a branch holds a commit's changes, and with
+// since those since that commit (*gitengine.Engine).
 type WorkLander interface {
-	Landed(ctx context.Context, ws domain.WorkspaceID, base, tip string) (bool, error)
+	Landed(ctx context.Context, ws domain.WorkspaceID, base, tip, since string) (bool, error)
 }
 
 const (
@@ -223,23 +234,24 @@ type landedByKey struct{}
 // card's does: it fetches no base branch.
 type fetchlessKey struct{}
 
-// workMerged reports that run's base branch holds its last commit's
-// changes, however they got there, or that a pull request for the session's
-// own branch merged after that commit. With refresh, a base
-// branch that does not hold them is fetched and read again. A repository
-// that cannot be read in time, or at all, leaves the work not merged.
+// workMerged reports that run's base branch, or one that work moves on to
+// (onwardBranches), holds its last commit's changes, however they got there,
+// or that a pull request for the session's own branch merged after that
+// commit. With refresh, branches that do not hold them are fetched and read
+// again. A repository that cannot be read in time, or at all, leaves the
+// work not merged.
 func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.RunPullRequest, refresh bool) bool {
 	refresh = refresh && ctx.Value(fetchlessKey{}) == nil
 	// On a shared branch someone else can merge the PR while the session's
 	// latest commit exists only on its backup. The recorded PR has no head
-	// SHA, so require independent evidence from the base branch below.
+	// SHA, so require independent evidence from a base branch below.
 	if run.StartPR == nil && run.WorkingBranch == "" && slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
 		return pr.RepoWorkspace == "" && pr.State == "merged" && (pr.MergedAt == nil || !pr.MergedAt.Before(run.LastCommitAt))
 	}) {
 		return true
 	}
 	git, ok := s.cfg.Git.(WorkLander)
-	if !ok || run.BaseBranch == "" || run.LastCommit == "" || run.LastCommit == run.BaseCommit {
+	if !ok || run.LastCommit == "" || run.LastCommit == run.BaseCommit {
 		return false
 	}
 	by, _ := ctx.Value(landedByKey{}).(time.Time)
@@ -249,17 +261,22 @@ func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.R
 		}
 		return min(landedBudget, time.Until(by))
 	}
+	onward := s.onwardBranches(ctx, run, prs)
 	landed := func() bool {
 		if left() <= 0 {
 			return false
 		}
 		bounded, cancel := context.WithTimeout(ctx, left())
 		defer cancel()
-		merged, err := git.Landed(bounded, run.WorkspaceID, run.BaseBranch, run.LastCommit)
-		if err != nil {
-			slog.Warn("sshd: read whether a session's work is merged", "run", run.ID, "error", err)
+		holds := func(branch, since string) bool {
+			merged, err := git.Landed(bounded, run.WorkspaceID, branch, run.LastCommit, since)
+			if err != nil {
+				slog.Warn("sshd: read whether a session's work is merged", "run", run.ID, "branch", branch, "error", err)
+			}
+			return merged
 		}
-		return merged
+		return run.BaseBranch != "" && holds(run.BaseBranch, "") ||
+			slices.ContainsFunc(onward, func(branch string) bool { return holds(branch, run.BaseCommit) })
 	}
 	if landed() {
 		return true
@@ -280,6 +297,48 @@ func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.R
 	case <-time.After(landedRefreshWait):
 		return false
 	}
+}
+
+// onwardBranches are the branches besides its base that run's work can have
+// landed on: those its merged pull requests merged into, and the base
+// branches of the sessions it was started under. The run's own branches, and
+// those its pull requests were opened from, hold its commits unmerged, so
+// they are no evidence.
+func (s *Server) onwardBranches(ctx context.Context, run *domain.Run, prs []*store.RunPullRequest) []string {
+	if run.BaseCommit == "" {
+		return nil
+	}
+	skip := []string{"", run.BaseBranch, run.Branch, run.WorkingBranch}
+	var bases []string
+	for _, pr := range prs {
+		if pr.RepoWorkspace != "" {
+			continue
+		}
+		skip = append(skip, pr.HeadBranch)
+		if pr.State == "merged" {
+			bases = append(bases, pr.BaseBranch)
+		}
+	}
+	for id := run.ParentRunID; id != ""; {
+		parent, err := s.cfg.Store.GetRun(ctx, id)
+		if err != nil {
+			if !errors.Is(err, store.ErrNotFound) {
+				slog.Warn("sshd: read the session a session was started under", "run", run.ID, "parent", id, "error", err)
+			}
+			break
+		}
+		if parent.WorkspaceID == run.WorkspaceID {
+			bases = append(bases, parent.BaseBranch)
+		}
+		id = parent.ParentRunID
+	}
+	var out []string
+	for _, base := range bases {
+		if !slices.Contains(skip, base) && !slices.Contains(out, base) {
+			out = append(out, base)
+		}
+	}
+	return out
 }
 
 // claimLandedRefresh reports whether ws's base branch is due a fetch, and

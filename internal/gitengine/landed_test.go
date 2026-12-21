@@ -47,7 +47,7 @@ func TestLanded(t *testing.T) {
 	}
 	landed := func(tip string) bool {
 		t.Helper()
-		got, err := e.Landed(ctx, ws, "main", tip)
+		got, err := e.Landed(ctx, ws, "main", tip, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -133,11 +133,88 @@ func TestLanded(t *testing.T) {
 		t.Fatal("a branch with no changes reads as not landed")
 	}
 
-	if got, err := e.Landed(ctx, "ws-none", "main", feature); err != nil || got {
+	if got, err := e.Landed(ctx, "ws-none", "main", feature, ""); err != nil || got {
 		t.Fatalf("Landed in a workspace with no repository = %v, %v", got, err)
 	}
-	if got, err := e.Landed(ctx, ws, "main", "0123456789012345678901234567890123456789"); err != nil || got {
+	if got, err := e.Landed(ctx, ws, "main", "0123456789012345678901234567890123456789", ""); err != nil || got {
 		t.Fatalf("Landed of a commit the server does not have = %v, %v", got, err)
+	}
+}
+
+// A subsession forks from its parent's branch, so asked of main its commit
+// also carries the parent's work. What it undid of that work is nothing new
+// to main, and only since tells that main never took the undo.
+func TestLandedSinceNeedsTheWorksOwnChange(t *testing.T) {
+	t.Parallel()
+	e := newUnitEngine(t)
+	ctx := context.Background()
+	ws := domain.WorkspaceID("ws-since")
+	repo, err := e.InitWorkspaceRepo(ctx, ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		out, gitErr := e.git(ctx, work, args...)
+		if gitErr != nil {
+			t.Fatal(gitErr)
+		}
+		return out
+	}
+	commit := func(message string, files map[string]string) string {
+		t.Helper()
+		for name, body := range files {
+			if writeErr := os.WriteFile(filepath.Join(work, name), []byte(body), 0o644); writeErr != nil {
+				t.Fatal(writeErr)
+			}
+		}
+		git("add", "-A")
+		git("commit", "-q", "-m", message)
+		return git("rev-parse", "HEAD")
+	}
+	git("init", "-q", "-b", "main")
+	git("config", "user.name", "T")
+	git("config", "user.email", "t@example.invalid")
+	commit("base", map[string]string{"a.txt": "one\n", "b.txt": "one\n"})
+	git("switch", "-q", "-c", "parent")
+	parent := commit("parent", map[string]string{"a.txt": "two\n", "b.txt": "two\n"})
+	git("switch", "-q", "-c", "undo-all")
+	undoAll := commit("undo both", map[string]string{"a.txt": "one\n", "b.txt": "one\n"})
+	git("switch", "-q", "-c", "undo-one", parent)
+	undoOne := commit("undo a", map[string]string{"a.txt": "one\n"})
+	git("switch", "-q", "-c", "adds", parent)
+	adds := commit("add c", map[string]string{"c.txt": "new\n"})
+	landed := func(tip string) bool {
+		t.Helper()
+		git("push", "-q", "--force", repo, "refs/heads/*:refs/heads/*")
+		got, landedErr := e.Landed(ctx, ws, "main", tip, parent)
+		if landedErr != nil {
+			t.Fatal(landedErr)
+		}
+		return got
+	}
+	if landed(undoAll) {
+		t.Fatal("undoing work main never had reads as landed")
+	}
+	git("switch", "-q", "main")
+	git("merge", "-q", "--squash", "parent")
+	commit("squash parent", nil)
+	if landed(undoOne) || landed(undoAll) {
+		t.Fatal("main took the parent's change and not its undo, which reads as landed")
+	}
+	if landed(adds) {
+		t.Fatal("a file main does not have reads as landed")
+	}
+	git("merge", "-q", "--squash", "adds")
+	commit("squash adds", nil)
+	commit("main moves on", map[string]string{"a.txt": "three\n", "c.txt": "newer\n"})
+	if !landed(adds) {
+		t.Fatal("squash-merged work over a squash-merged parent reads as not landed")
+	}
+	git("merge", "-q", "-s", "ours", "-m", "take the history", "undo-one")
+	if !landed(undoOne) {
+		t.Fatal("a commit in the base branch's history reads as not landed")
 	}
 }
 
@@ -177,10 +254,10 @@ func TestLandedAnswersNotLandedWhenItsTimeEnds(t *testing.T) {
 	}
 	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	defer cancel()
-	if got, err := e.Landed(short, ws, "main", tip); err != nil || got {
+	if got, err := e.Landed(short, ws, "main", tip, ""); err != nil || got {
 		t.Fatalf("Landed past its time = %v, %v, want not landed and no error", got, err)
 	}
-	if got, err := e.Landed(ctx, ws, "main", tip); err != nil || !got {
+	if got, err := e.Landed(ctx, ws, "main", tip, ""); err != nil || !got {
 		t.Fatalf("Landed with time = %v, %v, want an empty branch landed", got, err)
 	}
 }
