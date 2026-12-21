@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
 import type * as React from 'react'
-import { time } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
 export type Tone =
@@ -117,13 +116,13 @@ const tileRadius: Record<MarkSize, number> = { 12: 0.5, 14: 0.5, 16: 1, 20: 1 }
 /**
  * Working's mark: a 2 by 2 tray with one slot empty, a tile sliding into the gap each step. A tile is a quarter of the
  * box with its square 1px inside, so it moves a whole quarter by `transform` and rests on whole pixels. The three
- * tiles run one loop at different points in it. A mark that starts to move sets its delay from the document clock, so
- * every live mark on a page steps together however late it mounted.
+ * tiles run one loop at different points in it. A mark that starts to move pins its tiles' start to the document
+ * timeline's origin, so every live mark on a page steps in the same frame however late it mounted.
  */
 export function Tiles({ size, live }: { size: MarkSize; live: boolean }) {
   const ref = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
-    if (live) ref.current!.style.setProperty('--mark-phase', `${-(performance.now() % (time('--duration-mark-slide') * 12))}ms`)
+    if (live) for (const animation of ref.current!.getAnimations({ subtree: true })) animation.startTime = 0
   }, [live])
   const quarter = size / 2
   const square = (x: number, y: number) => <rect key={`${x} ${y}`} x={x + 1} y={y + 1} width={quarter - 2} height={quarter - 2} rx={tileRadius[size]} />
@@ -144,7 +143,7 @@ export function Tiles({ size, live }: { size: MarkSize; live: boolean }) {
             transform: `translate(${x * 100}%, ${y * 100}%)`,
             opacity: shades[slot],
             // A tile goes round all four slots in twelve steps; the one resting on slot s is 12 - 4s steps in.
-            animationDelay: `calc(var(--mark-phase) - var(--duration-mark-slide) * ${(12 - 4 * slot) % 12})`,
+            animationDelay: `calc(var(--duration-mark-slide) * -${(12 - 4 * slot) % 12})`,
           }}
           className={cn('absolute top-0 left-0', live && 'motion-safe:animate-mark-slide')}
         >

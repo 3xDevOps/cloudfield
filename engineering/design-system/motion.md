@@ -272,7 +272,8 @@ a plain image). The lockup is `clamp(260px, 38vw, 520px)` wide, 3vh above centre
   shape or group inside it. A status mark splits into one small `<svg>` layer per moving part for this reason.
 - Give a looping layer one animation, with every property it changes in one keyframes rule. React listens for
   animation events, so each running animation wakes the main thread for a style pass at its iterations; two
-  animations on a layer, or a short loop, multiply that.
+  animations on a layer, or a short loop, multiply that. A loop that many elements run together starts them all at
+  the timeline's origin (`startTime = 0`), so their iterations land in the same frame.
 - A one-shot change may animate layout (a fold's height, a workbench panel's rectangle, the sidebar's width) because
   it ends. Never animate layout in a loop, during a drag, on a timer, or inside a virtual list.
 - A blur runs only in a one-shot swap of a small block. Surfaces never use a backdrop blur.
@@ -281,8 +282,9 @@ a plain image). The lockup is `clamp(260px, 38vw, 520px)` wide, 3vh above centre
 
 A page at rest does next to nothing. With motion on, it stays under 60ms of main-thread work a second and at 0 layouts
 a second. With reduced motion it is close to 0ms. An honestly live element may add to that: a ticking clock costs one
-layout a second; forty moving status marks on one page cost 5 to 10ms of main-thread work a second and no layouts,
-measured as [Measuring](#measuring) says; a shimmer costs composited frames. Nothing else may run.
+layout a second; forty moving status marks on one page cost 10 to 20ms of main-thread work and about two style passes a
+second, with no layouts, measured as [Measuring](#measuring) says; a shimmer costs composited frames. Nothing else may
+run.
 
 | Idle cost | Fix |
 | --- | --- |

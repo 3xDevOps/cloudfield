@@ -99,9 +99,9 @@ Three marks move wherever they show ([status-identity.md](status-identity.md#liv
   the compositor runs it. Never animate a path, `stroke-dashoffset`, a filter, a shadow, the stroke width, the size or
   the colour. The cost on a page is in [motion.md](motion.md#idle-budget).
 - Every live Working mark on a page steps at the same moment, so thirty move as one and a row that scrolls in never
-  ticks out of step. A mark that starts to move reads the document clock once (`performance.now()`) and sets a
-  negative `animation-delay` of its place in the loop, so it joins the others however late it mounted. The three
-  tiles share that delay, each further into the loop by its own number of steps.
+  ticks out of step. A mark that starts to move sets its tiles' `startTime` to 0, the origin of the document
+  timeline, so its place in the loop is the document clock's and it joins the others in the same frame however late
+  it mounted. A negative `animation-delay` puts each tile its own number of steps further into the loop.
 - The resting drawing is the one drawn above; Working's is its still frame. Under reduced motion every mark shows it
   and nothing moves: the motion sits behind `motion-safe:`, so no rule can outrank the switch.
 

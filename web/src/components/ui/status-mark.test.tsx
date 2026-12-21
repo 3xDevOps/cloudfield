@@ -5,8 +5,6 @@ import { render, screen } from '@testing-library/react'
 import { Spinner } from '@/components/ui/spinner'
 import { type MarkSize, StatusMark } from '@/components/ui/status-dot'
 
-vi.mock('@/lib/motion', async (original) => ({ ...(await original<typeof import('@/lib/motion')>()), time: () => 500 }))
-
 const motion = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../motion.css'), 'utf8')
 const slots = ['translate(0%, 0%)', 'translate(100%, 0%)', 'translate(100%, 100%)', 'translate(0%, 100%)']
 const levels = ['var(--mark-tile-dim)', 'var(--mark-tile-mid)', '1']
@@ -31,7 +29,7 @@ const slotOf = (transform: string) => slots.indexOf(transform === 'none' ? slots
 const tilesOf = (root: Element) => [...root.querySelectorAll<SVGSVGElement>('[data-slot] > span > svg:not(.opacity-track)')]
 
 test('the working tiles are one loop replayed from motion.css: each step one tile slides into the empty slot beside it, and the loop closes', () => {
-  const lags = tilesOf(render(<StatusMark tone="working" />).container).map((tile) => Number(tile.style.animationDelay.match(/\* (\d+)\)$/)![1]))
+  const lags = tilesOf(render(<StatusMark tone="working" />).container).map((tile) => Number(tile.style.animationDelay.match(/\* -(\d+)\)$/)![1]))
   expect(motion).toContain('mark-slide calc(var(--duration-mark-slide) * 12)')
   const [slide, shade] = [stops('mark-slide', 'transform'), stops('mark-slide', 'opacity')]
   const frame = (step: number) => lags.map((lag) => ({ slot: slotOf(at(slide, step + lag, 12)), level: levels.indexOf(at(shade, step + lag, 12)) }))
@@ -63,25 +61,29 @@ test('at rest, still and under reduced motion the tiles show the frame the loop 
     const tiles = tilesOf(mark.parentElement!).filter((tile) => mark.contains(tile))
     expect(tiles.map((tile) => [slotOf(tile.style.transform), levels.indexOf(tile.style.opacity)])).toEqual([[0, 0], [1, 1], [2, 2]])
     for (const tile of tiles) {
-      const lag = Number(tile.style.animationDelay.match(/\* (\d+)\)$/)![1])
+      const lag = Number(tile.style.animationDelay.match(/\* -(\d+)\)$/)![1])
       expect([at(slide, lag, 12), at(shade, lag, 12)].map((value, i) => (i === 0 ? slotOf(value) : levels.indexOf(value)))).toEqual([slotOf(tile.style.transform), levels.indexOf(tile.style.opacity)])
       expect(tile.getAttribute('class')!.includes('motion-safe:animate-mark-slide')).toBe(index === 0)
     }
   }
 })
 
-test('a live mark takes the document clock\'s place in the loop when it starts, so marks mounted apart step together', () => {
-  const now = vi.spyOn(performance, 'now').mockReturnValue(6700)
-  const phase = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-slot="status-mark"] > span')!.style.getPropertyValue('--mark-phase')
-  const { container, rerender } = render(<StatusMark tone="working" />)
-  expect(phase(container)).toBe('-700ms')
-  now.mockReturnValue(9000)
+test('a live mark pins its tiles to the start of the document timeline, so marks mounted apart step together', () => {
+  const pinned: { startTime: number | null }[] = []
+  const tiles = vi.spyOn(Element.prototype, 'getAnimations').mockImplementation(() => {
+    const animation = { startTime: null }
+    pinned.push(animation)
+    return [animation] as unknown as Animation[]
+  })
+  const { rerender } = render(<StatusMark tone="working" />)
   rerender(<StatusMark tone="working" />)
-  expect(phase(container)).toBe('-700ms')
+  expect(pinned.map((animation) => animation.startTime)).toEqual([0])
+  expect(tiles).toHaveBeenCalledWith({ subtree: true })
   rerender(<StatusMark tone="working" still />)
   rerender(<StatusMark tone="working" />)
-  expect(phase(container)).toBe('-3000ms')
-  now.mockRestore()
+  render(<StatusMark tone="working" still />)
+  expect(pinned.map((animation) => animation.startTime)).toEqual([0, 0])
+  tiles.mockRestore()
 })
 
 test.each([
