@@ -138,10 +138,11 @@ func (s *Scheduler) haltAsleep(ctx context.Context, entry *supervised, cid runti
 // stopForOperator is saveForOperator for a scoped session, no memory of
 // which is written to disk: its VM is stopped with its disks kept, as at
 // its stop mark. One whose agent works, or that staysPausedLocked, would
-// lose that to a stop: a compute pause pauses it in memory, and a reboot,
-// which no paused VM outlives, is refused. One the operator holds is not
-// stopped either: leaveHeld. asleep says the run is marked
-// asleep, its VM still there. Caller holds e.lifecycleMu.
+// lose that to a stop: a compute pause pauses it in memory, one asleep
+// that still runs included, and a reboot, which no paused VM outlives, is
+// refused. One the operator holds is not stopped either: leaveHeld. asleep
+// says the run is marked asleep, its VM still there. Caller holds
+// e.lifecycleMu.
 func (s *Scheduler) stopForOperator(ctx context.Context, e *supervised, asleep bool) error {
 	// A sleeping VM reads as held awake by its own pause.
 	working := s.turnPending(e)
@@ -165,10 +166,28 @@ func (s *Scheduler) stopForOperator(ctx context.Context, e *supervised, asleep b
 	}
 	keep := working || s.staysPausedLocked(e)
 	if keep && (asleep || s.rebooting.Load()) {
+		running := asleep && e.asleepRunning && !e.asleepHalted
 		s.mu.Unlock()
 		if s.rebooting.Load() {
 			return errScopedReboot
 		}
+		if !running {
+			return nil
+		}
+		// A failed wake or a restart whose halt failed left it running: it
+		// holds an awake session until it is halted as it stands.
+		vms, ok := s.cfg.Runtime.(runtime.HaltRuntime)
+		if !ok {
+			return errors.New("runtime cannot pause a session VM in memory")
+		}
+		if !vms.Halted(ctx, cid) {
+			if err := vms.Halt(ctx, cid); err != nil {
+				return fmt.Errorf("pause the VM of a sleeping session, which still runs: %w", err)
+			}
+		}
+		s.mu.Lock()
+		e.asleepHalted = true
+		s.mu.Unlock()
 		return nil
 	}
 	if !asleep {
