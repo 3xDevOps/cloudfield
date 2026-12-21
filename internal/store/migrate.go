@@ -4983,6 +4983,26 @@ CREATE TABLE owner_pictures (
 ALTER TABLE members ADD COLUMN picture TEXT NOT NULL DEFAULT '';
 ALTER TABLE workspaces ADD COLUMN icon_owner TEXT NOT NULL DEFAULT '';
 `,
+	// v211: each time a session's VM was made again on another machine
+	// because the one it was on was lost (store/run_handover.go): the
+	// placement it left, the one it took and the state point it was
+	// restored from. Times are nanoseconds.
+	`
+CREATE TABLE run_handovers (
+	run_id           TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	from_machine     TEXT NOT NULL CHECK (from_machine != ''),
+	from_generation  INTEGER NOT NULL CHECK (from_generation > 0),
+	to_machine       TEXT NOT NULL CHECK (to_machine != '' AND to_machine != from_machine),
+	to_generation    INTEGER NOT NULL CHECK (to_generation > from_generation),
+	point_generation INTEGER NOT NULL CHECK (point_generation > 0 AND point_generation <= from_generation),
+	point_wake       INTEGER NOT NULL CHECK (point_wake > 0),
+	point_at         INTEGER NOT NULL,
+	point_manifest   BLOB NOT NULL CHECK (length(point_manifest) = 32),
+	lost_at          INTEGER NOT NULL,
+	handed_at        INTEGER NOT NULL,
+	PRIMARY KEY (run_id, from_generation)
+);
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the
