@@ -5,7 +5,7 @@
 // before recovery and recheck the reserved generation before handover.
 //
 // Restore supplies either both disks or only state. In the latter case the
-// caller prepares the recorded checkout on a fresh disk and calls RestoreGit
-// with the agent held. These operations never authorize deletion or start
-// the agent.
+// caller fills a fresh disk with the base, calls PrepareGit before guest
+// Setup and RestoreGit after it, all with the agent held. These operations
+// never authorize deletion or start the agent.
 package workerrecovery

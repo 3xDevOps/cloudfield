@@ -1,6 +1,7 @@
 package gitengine
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -54,7 +55,11 @@ func (g recoveryCheckout) Install(_ context.Context, key string, updates []guest
 	if key != "run1" || len(updates) != 0 || index != "" {
 		g.t.Fatal("unexpected snapshot installation")
 	}
-	g.git("", pack, "index-pack", "--stdin", "--strict")
+	data, err := io.ReadAll(pack)
+	if err != nil {
+		return err
+	}
+	g.git("", bytes.NewReader(data), "index-pack", "--stdin", "--strict")
 	return nil
 }
 
@@ -126,9 +131,20 @@ func TestRecoverPublishedFilesAndGitWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	gitOutput(t, store, "update-ref", snapshotPublishedRef, tree)
+	run := &domain.Run{ID: key, WorkspaceID: meta.Workspace, BaseCommit: meta.Base, Branch: meta.Branch, Machine: "first", VMGeneration: 3}
+
+	gitOutput(t, s.repo, "update-ref", "-d", "refs/heads/"+meta.Branch)
 	dir := filepath.Join(t.TempDir(), "replacement")
-	gitOutput(t, s.checkout, "clone", "-q", "--no-local", "--single-branch", "--no-tags", s.checkout, dir)
+	gitOutput(t, s.checkout, "clone", "-q", "-b", "main", "--no-local", "--single-branch", "--no-tags", s.repo, dir)
+	if s.e.hasObject(ctx, s.repo, head) || gitOutput(t, dir, "rev-parse", "HEAD") != meta.Base {
+		t.Fatal("expected only the fork point in the workspace")
+	}
 	g := &recoveryCheckout{t: t, dir: dir}
+	got, err := s.e.PrepareWorkerGit(ctx, run, g)
+	if err != nil || got != head {
+		t.Fatalf("prepare: %q, %v", got, err)
+	}
+	gitOutput(t, dir, "switch", "-q", "-c", meta.Branch, got)
 	apply := func(_ context.Context, id domain.RunID, at, files string) error {
 		if id != key || at != head || files != tree {
 			return fmt.Errorf("apply %s, %s, %s", id, at, files)
@@ -138,7 +154,6 @@ func TestRecoverPublishedFilesAndGitWork(t *testing.T) {
 		g.git(tmp, nil, "read-tree", "--reset", "-u", files)
 		return nil
 	}
-	run := &domain.Run{ID: key, WorkspaceID: meta.Workspace, BaseCommit: meta.Base, Branch: meta.Branch, Machine: "first", VMGeneration: 3}
 	recoverGit := func() error { return s.e.RestoreWorkerGit(ctx, run, g, apply) }
 	if err = s.e.RestoreWorkerGit(ctx, run, g, func(context.Context, domain.RunID, string, string) error { return nil }); err == nil {
 		t.Fatal("accepted missing working files")
@@ -191,5 +206,24 @@ func TestRecoverPublishedFilesAndGitWork(t *testing.T) {
 	}
 	if err = recoverGit(); err == nil {
 		t.Fatal("accepted an absent carry")
+	}
+
+	// The commit and its tree remain readable when a required blob is lost.
+	missing := filepath.Join(t.TempDir(), "file")
+	writeCarryFile(t, missing, "only on the lost worker")
+	blob := gitOutput(t, store, "hash-object", "-w", missing)
+	gitOutput(t, store, "read-tree", "--empty")
+	gitOutput(t, store, "update-index", "--add", "--cacheinfo", "100644", blob, "file")
+	broken := gitOutput(t, store, "write-tree")
+	commit := gitOutput(t, store, append(strings.Fields(testAuthor), "commit-tree", broken, "-p", head, "-m", "unavailable file")...)
+	gitOutput(t, store, "update-ref", "refs/heads/"+meta.Branch, commit)
+	if err = recordVMHead(key, store, commit); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(filepath.Join(store, "objects", blob[:2], blob[2:])); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.e.PrepareWorkerGit(ctx, run, g); err == nil || got != "" {
+		t.Fatalf("accepted incomplete commit: %s, %v", got, err)
 	}
 }

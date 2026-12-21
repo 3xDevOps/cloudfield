@@ -18,6 +18,64 @@ type recoveryGuest interface {
 	Carry(context.Context, string) (guest.CarryListing, error)
 }
 
+// workerHead resolves the session's own staged commit. A workspace branch
+// may have moved or disappeared while the worker was unavailable.
+func (e *Engine) workerHead(ctx context.Context, run *domain.Run) (runMeta, string, string, error) {
+	meta, err := e.readRunMeta(run.ID)
+	if err != nil {
+		return meta, "", "", err
+	}
+	if !meta.VM || meta.Spare || meta.Workspace != run.WorkspaceID || !validObjectID(meta.Base) || meta.Branch == "" ||
+		meta.Base != run.BaseCommit || meta.Branch != run.Branch {
+		return meta, "", "", errors.New("gitengine: inconsistent session checkout metadata")
+	}
+	store, head, reported, err := e.stagedHead(ctx, run.ID, meta)
+	if err != nil {
+		return meta, "", "", err
+	}
+	if !validObjectID(head) || reported != "" && reported != head {
+		return meta, "", "", errors.New("gitengine: missing or unconfirmed session head")
+	}
+	commit, err := e.refTip(ctx, store, head+"^{commit}")
+	if err != nil {
+		return meta, "", "", err
+	}
+	if commit != head {
+		return meta, "", "", errors.New("gitengine: staged head must name a commit")
+	}
+	return meta, store, head, nil
+}
+
+// PrepareWorkerGit installs the staged commit above the replacement's
+// known base, before the guest first sets up its checkout.
+func (e *Engine) PrepareWorkerGit(ctx context.Context, run *domain.Run, g recoveryGuest) (string, error) {
+	lock := e.snapshotLock(run.ID)
+	if err := lock.LockContext(ctx); err != nil {
+		return "", err
+	}
+	defer lock.Unlock()
+	meta, store, head, err := e.workerHead(ctx, run)
+	if err != nil {
+		return "", err
+	}
+	repo, err := e.existingRepoPath(meta.Workspace)
+	if err != nil {
+		return "", err
+	}
+	if !e.hasObject(ctx, repo, meta.Base) {
+		return "", errors.New("gitengine: missing checkout base")
+	}
+	if head != meta.Base {
+		err = e.sendRecoveryPack(ctx, store, []string{head}, []string{meta.Base}, func(pack io.Reader) error {
+			return g.Install(ctx, string(run.ID), nil, "", "", pack)
+		})
+		if err != nil {
+			return "", fmt.Errorf("gitengine: send staged head: %w", vmErr(err))
+		}
+	}
+	return head, nil
+}
+
 // RestoreWorkerGit uses only the supplied replacement guest. The session's
 // usual guest lookup still points at its previous worker during handover.
 func (e *Engine) RestoreWorkerGit(ctx context.Context, run *domain.Run, g recoveryGuest, apply func(context.Context, domain.RunID, string, string) error) error {
@@ -28,20 +86,9 @@ func (e *Engine) RestoreWorkerGit(ctx context.Context, run *domain.Run, g recove
 	}
 	defer lock.Unlock()
 
-	meta, err := e.readRunMeta(key)
+	meta, store, head, err := e.workerHead(ctx, run)
 	if err != nil {
 		return err
-	}
-	if !meta.VM || meta.Spare || meta.Workspace != run.WorkspaceID || !validObjectID(meta.Base) || meta.Branch == "" ||
-		meta.Base != run.BaseCommit || meta.Branch != run.Branch {
-		return errors.New("gitengine: inconsistent session checkout metadata")
-	}
-	store, head, reported, err := e.stagedHead(ctx, key, meta)
-	if err != nil {
-		return err
-	}
-	if !validObjectID(head) || reported != "" && reported != head {
-		return errors.New("gitengine: missing or unconfirmed session head")
 	}
 	clean, err := e.refTip(ctx, store, head+"^{tree}")
 	if err != nil {

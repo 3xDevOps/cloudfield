@@ -292,6 +292,9 @@ func TestStoppedCheckout(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "readable":
+				if head, err := f.controller(t).PrepareGit(t.Context(), f.dst, new(gitengine.Engine), new(guest.Git)); err == nil || head != "" || !strings.Contains(err.Error(), "parked checkout") {
+					t.Fatalf("prepare on park: %q, %v", head, err)
+				}
 				apply := func(context.Context, domain.RunID, string, string) error { t.Fatal("replayed over a park"); return nil }
 				if err := f.controller(t).RestoreGit(t.Context(), f.dst, new(gitengine.Engine), new(guest.Git), apply); err == nil || !strings.Contains(err.Error(), "parked checkout") {
 					t.Fatalf("replay on a park: %v", err)
