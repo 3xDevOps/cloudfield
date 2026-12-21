@@ -1,3 +1,4 @@
+import { Clock } from '@/components/icons'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
@@ -105,7 +106,7 @@ export function StallCallout({ run, agent, rows, nav }: {
 
   return (
     <>
-      <CalloutRow
+      <CalloutRow mark={<Clock />}
         tone="waiting"
         title="Possibly stalled"
         inline={reason}

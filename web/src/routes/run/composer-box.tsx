@@ -19,7 +19,7 @@ import { sessionColumn } from '@/routes/run/session-rows'
 export function ComposerFrame({ docked, children }: { docked?: boolean; children: React.ReactNode }) {
   return (
     <div className={cn('shrink-0 pb-[max(0px,calc(var(--keyboard-inset,0px)-env(safe-area-inset-bottom)))]', docked && 'border-t border-seam bg-canvas')}>
-      <div className={cn('flex flex-col gap-2.5', docked ? 'px-4 pt-2 pb-3.5' : cn(sessionColumn, 'pb-3.5'))}>{children}</div>
+      <div data-slot="composer-frame" className={cn('flex flex-col gap-2.5', docked ? 'px-4 pt-2 pb-3.5' : cn(sessionColumn, 'pb-3.5'))}>{children}</div>
     </div>
   )
 }

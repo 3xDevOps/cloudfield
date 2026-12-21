@@ -272,3 +272,16 @@ urgent; the rest wait behind one row with a count.
   its end. It floats: the thread shows around it right down to the composer, and it comes and goes without resizing
   the log. It shows while the reader is scrolled up from the end, scrolls to the end (at once under reduced motion)
   and leaves focus on the log.
+
+### Session notices
+
+The session composer floats over the log. Use the same column for both.
+Measure the entire footer for the last row’s clearance and the floating
+Jump to latest control. Fade the log itself above the shelf. Leave the
+space beside the composer transparent and selectable.
+
+Show the first applicable notice in this order. Sign-in or agent failure
+comes first, followed by stall recovery, sandbox or conversation state,
+changes, then the finish decision. The count reveals the remaining rows
+above it. Keep the full error in the disclosure and fold secondary actions
+before cutting the summary.

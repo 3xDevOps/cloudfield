@@ -1,3 +1,4 @@
+import { TriangleAlert } from '@/components/icons'
 import { useEffect, useId, useState } from 'react'
 import { toast } from 'sonner'
 import {
@@ -10,7 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Clock } from '@/components/icons'
+import { Clock, Moon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutRow } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
@@ -187,7 +188,7 @@ function StartFailed({ run, failure, maySteer, opensUp }: { run: RunRecord; fail
   }
   const before = run.sandbox?.ended_before
   return (
-    <CalloutRow
+    <CalloutRow mark={<TriangleAlert />}
       tone="failed"
       title={error ? 'Retry failed' : 'Sandbox did not start'}
       inline={error ?? failure}
@@ -295,7 +296,7 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
   )
   if (failed) {
     return (
-      <CalloutRow tone="failed" title="Wake failed" inline={failure.replace(/^wake the session: /, '')} actions={maySteer && <>{wakeButton}<CloseAsBefore run={run} /></>} opensUp={opensUp}>
+      <CalloutRow mark={<TriangleAlert />} tone="failed" title="Wake failed" inline={failure.replace(/^wake the session: /, '')} actions={maySteer && <>{wakeButton}<CloseAsBefore run={run} /></>} opensUp={opensUp}>
         <p>{failure}</p>
         <p className="mt-1 text-muted">
           Asleep since {at}. {about}
@@ -317,7 +318,7 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
           <div className="flex items-center gap-3">
             <div className="min-w-0 flex-1">
               <WorkGroup
-                summary={<>Asleep since {at}{!saved && ', processes stopped'}</>}
+                summary={<><Moon aria-hidden className="mr-2 inline size-4" />Asleep since {at}{!saved && ', processes stopped'}</>}
                 expanded={open}
                 controls={aboutID}
                 wrap
@@ -383,7 +384,7 @@ function ConversationCallout({ run, error: lost, maySteer, opensUp }: { run: Run
   const failure = error ?? lost
   return (
     <>
-      <CalloutRow
+      <CalloutRow mark={<TriangleAlert />}
         tone="failed"
         title={failed ? failedTitle[failed] : 'Conversation not restored'}
         inline={failure.replace(/^(?:open the agent conversation: )?(?:restore conversation \S+: )?/, '')}

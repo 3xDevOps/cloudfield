@@ -1,3 +1,4 @@
+import { TriangleAlert } from '@/components/icons'
 import { useState } from 'react'
 import { create } from 'zustand'
 import {
@@ -202,7 +203,7 @@ export function AgentCallout({ run, maySteer, paused, opensUp, onWake }: { run: 
     : `${ends}${resumable ? `Resume ${since ? 'wakes the session and ' : ''}starts the agent on the conversation it records. ` : ''}${since ? `Open the shell wakes the session to its shell; ${woken}. ` : ''}Start a new conversation starts the agent on a new one.`
   return (
     <>
-      <CalloutRow
+      <CalloutRow mark={<TriangleAlert />}
         tone={maySteer ? 'needs-you' : 'paused'}
         title={failed ? failedTitle[failed] : 'Agent not running'}
         inline={<>{error?.replace(/^invalid session state transition: /, '') ?? why}{at && <> / asleep since {at}</>}</>}
