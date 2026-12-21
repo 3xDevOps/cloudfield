@@ -420,8 +420,33 @@ func TestCreateIsNotStartedLateNorAsAnotherVM(t *testing.T) {
 	if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2)); !errors.Is(err, ErrExpired) {
 		t.Fatalf("Create past its time to start: %v", err)
 	}
-	if len(s.service.asked) != 1 || len(s.machine.stated) != 0 || s.store.saves != 1 {
-		t.Fatalf("the service was asked %d times and the worker %d", len(s.service.asked), len(s.machine.stated))
+	if len(s.service.asked) != 1 || len(s.machine.stated) != 0 || s.store.saves != 2 {
+		t.Fatalf("the service was asked %d times and the worker %d, after %d saves", len(s.service.asked), len(s.machine.stated), s.store.saves)
+	}
+}
+
+// A create asked for past its time to start closes its reservation for
+// good: with the clock back inside the window, and after a create that
+// made its VM, nothing more is asked, sent or first started under it.
+func TestALateCreateClosesItsReservation(t *testing.T) {
+	s := newSite(t)
+	if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2)); err != nil {
+		t.Fatal(err)
+	}
+	s.clock = start.Add(placementv1.Life + time.Second)
+	if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2)); !errors.Is(err, ErrExpired) {
+		t.Fatalf("Create past its time to start: %v", err)
+	}
+	s.clock = start
+	if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-2", 4)); !errors.Is(err, ErrExpired) {
+		t.Fatalf("Create under a closed reservation: %v", err)
+	}
+	if _, err := s.placer(teamA).FirstBoot(t.Context(), "run-1", 1, bootCall("op-3", 5)); !errors.Is(err, ErrExpired) {
+		t.Fatalf("FirstBoot under a closed reservation: %v", err)
+	}
+	kept, _, _ := s.store.Load(s.scope(teamA).key("run-1", 1))
+	if !kept.Closed || kept.Worker != workerX || len(s.service.asked) != 1 || len(s.machine.stated) != 1 || s.machine.booted != 0 || s.store.saves != 3 {
+		t.Fatalf("after %d saves the reservation is %+v; the service was asked %d times and the worker %d", s.store.saves, kept, len(s.service.asked), len(s.machine.stated))
 	}
 }
 

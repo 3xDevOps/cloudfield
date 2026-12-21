@@ -29,6 +29,9 @@ type Reservation struct {
 	Worker   string `json:"worker"`
 	Seq      int64  `json:"seq"`
 	OrderRef string `json:"order_ref"`
+	// Closed is set once the create was asked for past its time to start.
+	// Nothing more is asked or sent under a closed reservation.
+	Closed bool `json:"closed"`
 }
 
 func (r Reservation) selected() bool { return r.Worker != "" }
