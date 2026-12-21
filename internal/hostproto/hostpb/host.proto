@@ -147,6 +147,9 @@ message CallReply {
   // admit: the token create spends, and when it stops being good.
   bytes reservation = 6;
   int64 reservation_expires_unix = 7;
+  // Why the host had no room for a start it refused: cpu | memory | disk |
+  // team. Never a figure or a path. Empty for any other answer.
+  string refused_class = 8;
 }
 
 message VMState {

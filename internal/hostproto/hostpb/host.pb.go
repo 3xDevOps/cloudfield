@@ -781,8 +781,11 @@ type CallReply struct {
 	// admit: the token create spends, and when it stops being good.
 	Reservation            []byte `protobuf:"bytes,6,opt,name=reservation,proto3" json:"reservation,omitempty"`
 	ReservationExpiresUnix int64  `protobuf:"varint,7,opt,name=reservation_expires_unix,json=reservationExpiresUnix,proto3" json:"reservation_expires_unix,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// Why the host had no room for a start it refused: cpu | memory | disk |
+	// team. Never a figure or a path. Empty for any other answer.
+	RefusedClass  string `protobuf:"bytes,8,opt,name=refused_class,json=refusedClass,proto3" json:"refused_class,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CallReply) Reset() {
@@ -862,6 +865,13 @@ func (x *CallReply) GetReservationExpiresUnix() int64 {
 		return x.ReservationExpiresUnix
 	}
 	return 0
+}
+
+func (x *CallReply) GetRefusedClass() string {
+	if x != nil {
+		return x.RefusedClass
+	}
+	return ""
 }
 
 type VMState struct {
@@ -2016,7 +2026,7 @@ const file_host_proto_rawDesc = "" +
 	"\x04spec\x18\x06 \x01(\v2\x1c.cloudfield.host.v1.HostSpecR\x04spec\x12 \n" +
 	"\vreservation\x18\a \x01(\fR\vreservation\x12\x1f\n" +
 	"\vhold_reason\x18\b \x01(\tR\n" +
-	"holdReason\"\xf5\x01\n" +
+	"holdReason\"\x9a\x02\n" +
 	"\tCallReply\x12\x13\n" +
 	"\x05op_id\x18\x01 \x01(\tR\x04opId\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x14\n" +
@@ -2024,7 +2034,8 @@ const file_host_proto_rawDesc = "" +
 	"\x06repeat\x18\x04 \x01(\bR\x06repeat\x121\n" +
 	"\x05state\x18\x05 \x01(\v2\x1b.cloudfield.host.v1.VMStateR\x05state\x12 \n" +
 	"\vreservation\x18\x06 \x01(\fR\vreservation\x128\n" +
-	"\x18reservation_expires_unix\x18\a \x01(\x03R\x16reservationExpiresUnix\"\xba\x04\n" +
+	"\x18reservation_expires_unix\x18\a \x01(\x03R\x16reservationExpiresUnix\x12#\n" +
+	"\rrefused_class\x18\b \x01(\tR\frefusedClass\"\xba\x04\n" +
 	"\aVMState\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1e\n" +
 	"\n" +
