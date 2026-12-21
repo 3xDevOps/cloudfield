@@ -29,6 +29,8 @@ type fakeEngine struct {
 	// halfMake leaves a create's VM half made, as an agent that stopped
 	// in the middle of it does.
 	halfMake bool
+	// createErr, when set, fails every create before it makes anything.
+	createErr error
 	// creating, when set, gets a value when a create begins, and the
 	// create goes on when it gets one back.
 	creating chan struct{}
@@ -43,7 +45,7 @@ func (f *fakeEngine) record(call, key string) *vm.VM {
 	return f.vms[key]
 }
 
-func (f *fakeEngine) Create(_ context.Context, spec runtime.Spec) error {
+func (f *fakeEngine) Create(ctx context.Context, spec runtime.Spec) error {
 	f.record("create", spec.CreationKey)
 	if f.creating != nil {
 		f.creating <- struct{}{}
@@ -51,6 +53,9 @@ func (f *fakeEngine) Create(_ context.Context, spec runtime.Spec) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.createErr != nil {
+		return f.createErr
+	}
 	if f.vms[spec.CreationKey] != nil {
 		return fmt.Errorf("vm runtime: VM %s already exists", spec.CreationKey)
 	}
@@ -62,7 +67,8 @@ func (f *fakeEngine) Create(_ context.Context, spec runtime.Spec) error {
 	for k, v := range spec.Env {
 		env = append(env, k+"="+v)
 	}
-	f.vms[spec.CreationKey] = &vm.VM{Key: spec.CreationKey, Image: spec.Image, User: spec.User, Env: env}
+	slices.Sort(env)
+	f.vms[spec.CreationKey] = &vm.VM{Key: spec.CreationKey, Image: spec.Image, User: spec.User, Env: env, SecretEnv: spec.SecretEnv, EndsAt: vm.End(ctx)}
 	return nil
 }
 
@@ -200,6 +206,8 @@ type fakeHolds struct {
 	held       map[string][]string
 	ops        []string
 	open       int
+	// operating, when set, runs as an operation is let through.
+	operating func()
 }
 
 func newFakeHolds() *fakeHolds {
@@ -207,6 +215,9 @@ func newFakeHolds() *fakeHolds {
 }
 
 func (f *fakeHolds) Operation(kind string, bound time.Duration) (func(), error) {
+	if f.operating != nil {
+		f.operating()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ops = append(f.ops, kind+" "+bound.String())

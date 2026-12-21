@@ -417,7 +417,7 @@ export const stateTone: Record<PresentationState, Tone> = {
 
 /** Each state's mark; states that share a meaning share one, and their words tell them apart. */
 export const stateMark: Record<PresentationState, Mark> = {
-  working: 'turn',
+  working: 'slide',
   'waiting-agents': 'wait',
   'waiting-ci': 'wait',
   'waiting-tools': 'wait',
@@ -434,7 +434,7 @@ export const stateMark: Record<PresentationState, Mark> = {
   closed: 'finish',
   interrupted: 'cross',
   paused: 'pause',
-  running: 'turn',
+  running: 'slide',
   stalled: 'stall',
   'not-running': 'sleep',
   closing: 'finish',

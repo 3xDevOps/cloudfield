@@ -69,7 +69,7 @@ export function AttachButton({ images, disabled, unsupported, textarea }: {
   const [open, setOpen] = useState(false)
   const room = dropRoom(images, disabled)
   const browse = () => picker.current?.click()
-  const icon = images.uploading ? <Spinner className="size-4 text-text" /> : <Plus className="size-4" />
+  const icon = images.uploading ? <Spinner size={16} className="text-text" /> : <Plus className="size-4" />
   return (
     <>
       <input

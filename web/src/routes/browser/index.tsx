@@ -919,9 +919,9 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
           <div className="h-full overflow-y-auto">
             {!status ? (readError
               ? <EmptyState icon={<CircleAlert />} title="Browser unavailable"><span role="alert" className="break-words">{readError}</span></EmptyState>
-              : waiting && <EmptyState icon={<Spinner />} title="Checking the browser" />
+              : waiting && <EmptyState icon={<Spinner size={16} />} title="Checking the browser" />
             ) : loading || status.state === 'creating' ? (
-              <EmptyState icon={<Spinner />} title={stateTitles.creating}>{hosting.current ? 'Opening a shared preview on this computer.' : 'The first page takes longer: the server is starting a browser beside the session.'}</EmptyState>
+              <EmptyState icon={<Spinner size={16} />} title={stateTitles.creating}>{hosting.current ? 'Opening a shared preview on this computer.' : 'The first page takes longer: the server is starting a browser beside the session.'}</EmptyState>
             ) : status.available || (bridge && ports?.forwards?.some((item) => item.scheme)) ? (
               <OpenAPage runID={runID} ports={ports} onOpen={openPort} />
             ) : (

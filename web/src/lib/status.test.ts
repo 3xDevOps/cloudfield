@@ -332,7 +332,7 @@ describe('run presentation', () => {
       closing: 'closed',
     })
     expect(stateMark).toMatchObject({
-      working: 'turn', running: 'turn', 'needs-you': 'ask', stalled: 'stall', 'waiting-agents': 'wait', waiting: 'wait', paused: 'pause',
+      working: 'slide', running: 'slide', 'needs-you': 'ask', stalled: 'stall', 'waiting-agents': 'wait', waiting: 'wait', paused: 'pause',
       disconnected: 'sleep', 'not-running': 'sleep', ended: 'reply', answered: 'reply', ready: 'finish', closed: 'finish', completed: 'check',
       reported: 'check', merged: 'merge', failed: 'cross', interrupted: 'cross',
     })

@@ -84,12 +84,9 @@ func TestAScopedVMIsHaltedAfterAFailedWakeWithoutItsKeepersAnswer(t *testing.T) 
 // the answer reaches the agent once after compute resumes.
 func TestAComputePausePausesAScopedVMAFailedWakeLeftRunning(t *testing.T) {
 	t.Parallel()
-	var git *watchFailGit
 	var paused atomic.Bool
 	e, hr, cid := newScopedStopEnv(t, time.Hour, func(cfg *Config) {
 		cfg.SleepWaiting = true
-		git = &watchFailGit{fakeGit: cfg.Git.(*fakeGit)}
-		cfg.Git = git
 		cfg.Operator = &operator.Policy{VerifiedHold: func() (bool, bool) { return paused.Load(), false }}
 	})
 	recovered(e.sched)
@@ -101,12 +98,12 @@ func TestAComputePausePausesAScopedVMAFailedWakeLeftRunning(t *testing.T) {
 	request := s.PendingInputs(run)[0]
 	e.sleepRun(t, run)
 
-	git.fail.Store(true)
+	attachFails(hr, true)
 	hr.beforeHalt = failingHalt
 	if err := e.answer(t, run, request.ID, "allow"); err == nil {
 		t.Fatal("an answer was taken while the session could not wake")
 	}
-	git.fail.Store(false)
+	attachFails(hr, false)
 	if hr.Halted(ctx, cid) || !holdsTheAwakeSession(t, e, s, run) {
 		t.Fatal("the VM is halted after the failed wake and halt, or holds no awake session; this test wants it left running")
 	}

@@ -249,7 +249,7 @@ A moment card docks above the composer when a turn ends in a way that wants a ch
 The dock is the area between the log and the composer. It holds the composer plus at most one card or strip, the most
 urgent; the rest wait behind one row with a count.
 
-- One live status: a 30px pill (`bg-canvas`, `shadow-card`) with the thinking indicator (the turning Working mark and
+- One live status: a 30px pill (`bg-canvas`, `shadow-card`) with the thinking indicator (the sliding Working mark and
   what runs now, shimmering) and the timer in `text-icon-faint` ([motion.md](motion.md#thinking)). The header and
   Details say Working without the step ([status-identity.md](status-identity.md#session-states)). Interrupt is in
   the composer's shelf ([The composer](#the-composer)).
