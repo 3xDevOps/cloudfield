@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { useDictating } from '@/components/dictation/state'
 import { launchDraftGatewayPending, type BranchStart, type LaunchDraft } from '@/components/launch/draft'
@@ -18,6 +18,7 @@ import { ExtraRepos } from '@/components/launch/extra-repos'
 import { handLaunchImages, useLaunchImages } from '@/components/launch/launch-images'
 import { ClosedDrafts, LinkedIssue, OfferedFollowUp, OfferedIssue } from '@/components/launch/linked-issue'
 import { LaunchBox } from '@/components/launch/launch-box'
+import { beginLeave, endLeave, fieldLeave, type Leave, useLaunchLeave } from '@/components/launch/launch-leave'
 import { LaunchTools, needsTask, useAgentChoice } from '@/components/launch/run-fields'
 import { emptyLimits, limitsText, loweredText, parseLimits, useServerRunLimits } from '@/components/launch/run-limits'
 import { useWarmBase } from '@/components/launch/warm-base'
@@ -25,6 +26,7 @@ import { fallbackFromSaved, fallbackToSaved, SaveAccountDefault, SavedIssues, sa
 import { HoldingSandboxes, holdingSandboxes } from '@/components/launch/holding-sandboxes'
 import { AdoptCommand, adoptCommand, SetupOutput, setupOutput } from '@/components/launch/setup-output'
 import { Coins, TriangleAlert, X } from '@/components/icons'
+import { StreamField } from '@/components/stream-field'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -54,8 +56,9 @@ import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 const signedOutLogin = /\blogin is signed out: login ([^:\s]+): /
 
 /** The New session page. Left with its draft kept, the form stays mounted and shut, so its state is there when it opens again.
- * Esc, Cancel, Delete draft and Close call `onLeave` as they leave. */
-export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?: () => void }) {
+ * Esc, Cancel, Delete draft and Close call `onLeave` as they leave. While `handOff` is set it hands over to the session it launched. */
+export function LaunchPage({ open = true, onLeave, handOff = null }: { open?: boolean; onLeave?: () => void; handOff?: Leave | null }) {
+  const page = useRef<HTMLElement>(null)
   const phone = useIsMobile()
   const [identityKey] = useState(() => useStore.getState().identityKey)
   const [restored] = useState(() => useStore.getState().launchDraft)
@@ -481,6 +484,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     const session = { name: 'run', params: { runId: run?.id ?? waiting?.id ?? '' } }
     // The session takes the page's place in history, so Back from it returns to where New session was opened from.
     if (shown.current) window.history.replaceState({ ...window.history.state, entered: historyDepth() }, '', hrefFor(window.location.href, session))
+    if (run && shown.current && page.current) beginLeave(page.current, run.id, mode)
     navigate(session.name, session.params)
     const lowered = asked && given ? loweredText(asked, given) : ''
     const held = lowered ? `, within the server limit: ${lowered}` : ''
@@ -775,23 +779,37 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     </>
   )
 
-  if (!open) return null
+  if (!open && !handOff) return null
+  const leaving = handOff?.phase === 'leaving' ? handOff : null
   return (
-    <section aria-label="New session" aria-describedby={`${summaryID}-page`} tabIndex={-1} className="relative z-10 flex h-full min-h-0 flex-col bg-canvas outline-none" onKeyDown={pageKeyDown}>
+    <section
+      ref={page}
+      aria-label="New session"
+      aria-describedby={`${summaryID}-page`}
+      tabIndex={-1}
+      inert={handOff !== null}
+      data-leaving={handOff ? leaving?.way ?? 'handing' : undefined}
+      // Leaving for a chat, the page goes under the session, whose card it shows through.
+      style={leaving ? { clipPath: leaving.clip, zIndex: leaving.way === 'chat' ? 'auto' : undefined } : undefined}
+      className="relative z-10 flex h-full min-h-0 flex-col outline-none"
+      onKeyDown={pageKeyDown}
+    >
+      <div aria-hidden data-slot="launch-backdrop" className="absolute inset-0 -z-10 bg-canvas" />
       <p id={`${summaryID}-page`} className="sr-only">Starts an agent in its own sandbox.</p>
       <ViewHeader
         title="New session"
         subtitle={<span className="flex items-center gap-1.5 coarse:hidden"><Kbd>Esc</Kbd>leaves and keeps the draft</span>}
         actions={actions}
       />
-      <div className="@container/chat min-h-0 flex-1 overflow-y-auto pb-[var(--keyboard-inset,0px)] [scrollbar-gutter:stable_both-edges]">
+      <div className="@container/chat relative isolate min-h-0 flex-1 overflow-y-auto pb-[var(--keyboard-inset,0px)] [scrollbar-gutter:stable_both-edges]">
+        <StreamField around={() => page.current?.querySelector<HTMLElement>('[data-slot=launch-box] [data-slot=composer]') ?? null} strength="full" enter leave={fieldLeave(handOff)} />
         <form
           id="launch-form"
           className={cn(sessionColumn, 'flex flex-col pt-[max(3rem,calc(50dvh-12rem))] pb-12 max-md:pt-6')}
           onSubmit={(event) => { event.preventDefault(); submitIfReady() }}
         >
           <h2 data-slot="launch-heading" className="mb-6 text-center text-page-title text-text max-md:mb-4">What should the agent do?</h2>
-          <div className="mb-2.5 flex flex-col gap-2.5 empty:hidden">
+          <div data-slot="launch-notes" className="mb-2.5 flex flex-col gap-2.5 empty:hidden">
             {offers}
             {failure}
           </div>
@@ -815,9 +833,9 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
             {allWorkspaces.length > 0 && <WorkspacePicker workspaces={allWorkspaces} value={workspaceID} onChange={(id) => { setError(null); setPickedWorkspace(id) }} branch={branchName} disabled={launching} />}
             {codex.pill ?? claudePill}
           </div>
-          <div className="mt-2 flex flex-col gap-0.5 px-2.5 empty:hidden">{notes}</div>
-          {loginChoice && <div className="mt-2 flex flex-col gap-1 px-2.5 empty:hidden">{loginChoice}</div>}
-          <Collapsible data-slot="launch-more" open={optionsOpen} onOpenChange={setOptionsOpen} className="mt-3">
+          <div data-slot="launch-notes" className="field-plate-block mt-2 flex flex-col gap-0.5 px-2.5 empty:hidden">{notes}</div>
+          {loginChoice && <div data-slot="launch-notes" className="field-plate-block mt-2 flex flex-col gap-1 px-2.5 empty:hidden">{loginChoice}</div>}
+          <Collapsible data-slot="launch-more" open={optionsOpen} onOpenChange={setOptionsOpen} className={cn('mt-3', optionsOpen && 'field-plate-block')}>
             <CollapsibleTrigger className="min-h-9 gap-2 px-2.5 hover:bg-transparent [&:hover>span:first-of-type]:text-text">
               <span className="shrink-0 font-medium text-muted">More options</span>
               {summaryParts.length > 0 && (
@@ -881,6 +899,13 @@ export function LaunchHost() {
     if (open) setOpener(document.activeElement instanceof HTMLElement ? document.activeElement : null)
   }
   const refocus = useRef(false)
+  const { leave, generation } = useLaunchLeave()
+  const shownRun = useStore((s) => (s.route.name === 'run' ? s.route.params.runId : undefined))
+  // A hand-off ends early when the person goes anywhere else, New session included.
+  useLayoutEffect(() => {
+    if (leave && (open || shownRun !== leave.runID)) endLeave()
+  }, [leave, open, shownRun])
+  useEffect(() => endLeave, [])
   useEffect(() => {
     if (open || !refocus.current) return
     refocus.current = false
@@ -889,6 +914,7 @@ export function LaunchHost() {
     // After the effect of the page left for, which would otherwise move focus to its heading.
     queueMicrotask(() => twin()?.focus())
   }, [open, opener])
-  // A different member's launch starts over from their own accounts and saved choices; a restored draft remounts the form with it.
-  return open || kept ? <LaunchPage key={`${identity ?? ''}:${restores}`} open={open} onLeave={() => { refocus.current = true }} /> : null
+  // A different member's launch starts over from their own accounts and saved choices; a restored draft, or a launch that
+  // has handed over, remounts the form.
+  return open || kept || leave ? <LaunchPage key={`${identity ?? ''}:${restores}:${generation}`} open={open} handOff={open ? null : leave} onLeave={() => { refocus.current = true }} /> : null
 }

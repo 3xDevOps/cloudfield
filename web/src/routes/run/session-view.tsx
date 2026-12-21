@@ -4,6 +4,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { VList, type CacheSnapshot, type VListHandle } from 'virtua'
 import { ArrowDown } from '@/components/icons'
 import { StreamField } from '@/components/stream-field'
+import { useLanding } from '@/components/launch/launch-leave'
 import type { Tone } from '@/components/ui/status-dot'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -261,8 +262,10 @@ function EmptyField({ runID, empty, entering, view }: { runID: string; empty: bo
   const composer = () => view.current?.querySelector<HTMLElement>('[data-slot=composer]') ?? null
   // It ripples out from the caret, where the first letter landed or a first message's reply will be typed.
   const [ripple] = useState(() => ({ ripple: (own: DOMRect) => caretIn(composer()?.querySelector('textarea'), own) }))
-  if (field !== 'on' && field !== 'leaving') return null
-  return <StreamField around={composer} strength="calm" enter={entering} leave={field === 'leaving' ? ripple : undefined} onGone={() => setField('gone')} />
+  // Launched from New session, whose current has just surged past: it waits for the hand-off, then shows at rest.
+  const landing = useLanding(runID)
+  if ((field !== 'on' && field !== 'leaving') || landing === 'landing') return null
+  return <StreamField around={composer} strength="calm" enter={entering && !landing} leave={field === 'leaving' ? ripple : undefined} onGone={() => setField('gone')} />
 }
 
 const replyLines = ['w-full', 'w-11/12', 'w-4/5', 'w-2/3']

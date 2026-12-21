@@ -62,4 +62,11 @@
     background: var(--canvas);
     box-shadow: 0 0 40px 52px var(--canvas);
   }
+
+  /* Controls over a field sit the same way, on a soft-edged block: New session's notes, and its options once open. */
+  .field-plate-block {
+    border-radius: var(--radius-panel);
+    background: var(--canvas);
+    box-shadow: 0 0 24px 16px var(--canvas);
+  }
 }
