@@ -189,6 +189,28 @@ describe('run rows', () => {
     expect(await hintOn(resume)).toBe(`Resume / No sandbox since ${clockTime(released)}`)
   })
 
+  it("dates a row's Resume hint once midnight passes while the row's own age holds", async () => {
+    vi.useFakeTimers({ now: new Date(2026, 7, 14, 23, 50), shouldAdvanceTime: true })
+    try {
+      const released = new Date(2026, 7, 14, 23, 10).toISOString()
+      const lost = run({
+        id: 'run_released', task: 'lost its sandbox', started_at: new Date(2026, 7, 11, 22, 0).toISOString(), status: 'needs-attention', state: 'finished', review: 'ready',
+        sandbox: { state: 'none', released_at: released },
+      })
+      useStore.setState((s) => ({ info: { ...s.info!, features: ['sandbox'] }, runs: { ...s.runs, run_released: toRecord(lost) } }))
+      render(<AppShell />)
+      act(() => {
+        vi.advanceTimersByTime(20 * 60_000)
+      })
+
+      const resume = within(runList().getByText('lost its sandbox').closest('[data-slot="list-row"]') as HTMLElement).getByRole('button', { name: 'Resume' })
+      expect(await hintOn(resume)).toBe(`Resume / No sandbox since ${clockTime(released)}`)
+      expect(clockTime(released)).toContain(',')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('names the answer in words at rest on a coarse pointer, and draws it as an icon under a fine one', () => {
     render(<AppShell />)
     const answer = () => within(runList().getByText('answer the schema question').closest('[data-slot="list-row"]') as HTMLElement).getByRole('button', { name: 'Reply' })
@@ -300,6 +322,29 @@ describe('run rows', () => {
       })
       expect(within(row).getByText('16m')).toBe(age)
       expect(row.getAttribute('aria-label')).toMatch(/ · 16 minutes ago · your session$/)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("ages a wait's last check in a row's name while the row's own age holds", () => {
+    vi.useFakeTimers({ now: new Date('2026-08-14T11:00:00Z') })
+    try {
+      useStore.setState({
+        runs: {
+          run_ci: toRecord(run({
+            id: 'run_ci', task: 'land the fix', started_at: '2026-08-14T08:00:00Z', status: 'needs-attention', state: 'waiting-ci', reason: 'CI on #12', cause: 'report',
+            wait: { kind: 'condition', detail: 'pr:acme/web#12:checks: open', verified_at: '2026-08-14T10:58:00Z' },
+          })),
+        },
+      })
+      render(<AppShell />)
+
+      const row = runList().getByRole('button', { name: /checked 2m ago · 3 hours ago · your session$/ })
+      act(() => {
+        vi.advanceTimersByTime(10 * 60_000)
+      })
+      expect(row.getAttribute('aria-label')).toMatch(/checked 12m ago · 3 hours ago · your session$/)
     } finally {
       vi.useRealTimers()
     }
