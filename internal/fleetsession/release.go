@@ -8,52 +8,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/hostvm"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 )
-
-// held is what the machine holds of one session VM, read with the engine's
-// lock of the VM held.
-type held struct {
-	// Instance names this one VM and its disks. It is fixed when the VM
-	// is made: no VM made later, under the same session and generation
-	// or any other, has it.
-	Instance string
-	Booted   bool
-	// Stopped says the VM's unit is down and its record is of a VM that
-	// exited, whole and not saved.
-	Stopped bool
-	// Wake is the wake count the VM's record stores, and zero where it
-	// stores none.
-	Wake uint64
-	// State is the state disk, open to read from its start, and nil
-	// where the VM has none.
-	State *os.File
-	// Checkouts is the session of every checkout disk the VM has, each
-	// once.
-	Checkouts []string
-}
-
-// remover removes a stopped session VM of ctx's link's team with its
-// disks, its egress list and the machine's record of its generation.
-type remover interface {
-	// Release calls decide once, with the engine's lock of the VM of run
-	// at generation held. Where decide returns no error it writes mark
-	// into the VM's own folder and then removes the VM. It holds the lock
-	// from before it reads the VM until the VM is gone. It changes
-	// nothing where it fails before decide or decide fails.
-	Release(ctx context.Context, run string, generation int64, decide func(held) (mark string, err error)) error
-	// Finish removes what a removal left of the VM it marked with mark.
-	// It is nil once nothing is left and the machine holds its own
-	// record that the removal marked mark was carried out. A whole VM
-	// with no mark, anything with another mark, and nothing at all with
-	// no such record are errors that change nothing.
-	Finish(ctx context.Context, run string, generation int64, mark string) error
-}
 
 // BindRemovals has the machine take a release, whose decisions and
 // removals kept holds. Without it every release is refused.
@@ -76,9 +37,10 @@ var errUnreleased = errors.New("this machine did not release the session's VM, w
 // the link's, the worker is this machine's own ID, and op must name all
 // four as they are. The release waits the turn the session's creates
 // take. The machine then holds its lock of the VM from before it reads it
-// until it is gone. With that lock held the checks' record is read again
-// and must be as it was, the state disk is digested, and the inventory is
-// made of this machine's own readings alone. It must be the inventory and
+// until it is gone, as hostvm.Teams.Release does. With that lock held the
+// checks' record is read again and must be as it was, the state disk is
+// digested, and the inventory is made of this machine's own readings
+// alone. It must be the inventory and
 // the wake op names, and workerrelease.Verify must pass on it: a VM that
 // never booted, one that is not stopped, one with no stored wake, no
 // state disk or no checkout, and one whose receipts do not cover all it
@@ -108,9 +70,9 @@ func (r *Residents) Release(ctx context.Context, op workerrelease.Operation) (wo
 		return none, refused(err)
 	}
 	r.mu.Lock()
-	kept, machine := r.removals, r.machine
+	kept := r.removals
 	r.mu.Unlock()
-	if kept == nil || machine == nil {
+	if kept == nil {
 		return none, errors.New("this machine takes no release of a VM from a team's controller yet")
 	}
 	req := op.Request
@@ -156,7 +118,7 @@ func (r *Residents) Release(ctx context.Context, op workerrelease.Operation) (wo
 		return none, fmt.Errorf("%w: the session's record on this machine is not of the create the operation names", workerrelease.ErrRefused)
 	}
 	var refusal error
-	err = machine.Release(ctx, run, req.Generation, func(h held) (string, error) {
+	err = r.teams.Release(ctx, run, req.Generation, func(h hostvm.Held) (string, error) {
 		refusal = r.decide(ctx, l, kept, record, op, h)
 		return mark, refusal
 	})
@@ -172,7 +134,7 @@ func (r *Residents) Release(ctx context.Context, op workerrelease.Operation) (wo
 			slog.Warn("fleet sessions: a VM is not released", "team", l.Team, "session", run, "generation", req.Generation, "error", errors.Join(err, readErr))
 			return none, errUnreleased
 		}
-		if finishErr := machine.Finish(ctx, run, req.Generation, mark); finishErr != nil {
+		if finishErr := r.teams.Finish(ctx, run, req.Generation, mark); finishErr != nil {
 			err = errors.Join(err, finishErr)
 		} else {
 			err = nil
@@ -200,7 +162,7 @@ func (r *Residents) Release(ctx context.Context, op workerrelease.Operation) (wo
 // decide is nil once the decision to carry out op on the VM the machine
 // holds as h is kept, with the machine's lock of that VM held. record is
 // the checks' record read before the lock was taken.
-func (r *Residents) decide(ctx context.Context, l *workercheck.Link, kept *workerrelease.Removals, record workercheck.VMRecord, op workerrelease.Operation, h held) error {
+func (r *Residents) decide(ctx context.Context, l *workercheck.Link, kept *workerrelease.Removals, record workercheck.VMRecord, op workerrelease.Operation, h hostvm.Held) error {
 	now, err := r.sessions.worker.VM(l, record.Session)
 	if err != nil || now != record {
 		return fmt.Errorf("%w: the session's record changed on its controller's link", workerrelease.ErrRefused)

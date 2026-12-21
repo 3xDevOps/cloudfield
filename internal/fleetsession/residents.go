@@ -58,10 +58,8 @@ type Residents struct {
 	// creating holds, for each session of a team with a create being
 	// carried out, what closes when that create has ended.
 	creating map[string]chan struct{}
-	// removals is set by BindRemovals. machine is what removes a VM for
-	// a release: nothing sets it yet.
+	// removals is set by BindRemovals.
 	removals *workerrelease.Removals
-	machine  remover
 }
 
 // outlet opens a stream on one link's connection, which ends with ctx.

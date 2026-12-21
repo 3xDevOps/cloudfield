@@ -23,16 +23,16 @@ import (
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
-// removing stands for the machine's removal of a VM, over the house's
-// engine: it holds what the machine would read of each VM under its lock.
+// removing is how the house's engine releases a VM: it holds what the
+// engine would read of each VM under its lock.
 type removing struct {
 	h *house
 
 	mu    sync.Mutex
-	vms   map[string]held
+	vms   map[string]vm.Held
 	disks map[string]string
 	// remains is the mark of each VM a removal that began left part of,
-	// and done the mark of each removal the machine carried out.
+	// and done the mark of each removal the engine carried out.
 	remains, done map[string]string
 	calls         []string
 	// before runs with the VM's lock held, before decide.
@@ -40,22 +40,27 @@ type removing struct {
 	// stop fails a removal once decide allowed it and before the VM is
 	// marked: the VM is left whole. cut fails it once the VM is marked,
 	// which leaves the VM as a removal's remains. lost fails it once the
-	// VM is gone. finishErr fails Finish.
+	// VM is gone. finishErr fails FinishRelease.
 	stop, cut, lost, finishErr error
 	// removed is told each VM as it is removed.
 	removed func(key string)
 }
 
-func (m *removing) key(ctx context.Context, run string) (string, error) {
-	team, err := m.h.s.Team(ctx)
-	return team.String() + "-" + run, err
+func (e *engine) Release(_ context.Context, key string, decide func(vm.Held) (string, error), gone func() error) error {
+	if e.removing == nil {
+		return errors.New("this engine releases no VM")
+	}
+	return e.removing.release(key, decide, gone)
 }
 
-func (m *removing) Release(ctx context.Context, run string, _ int64, decide func(held) (string, error)) error {
-	key, err := m.key(ctx, run)
-	if err != nil {
-		return err
+func (e *engine) FinishRelease(_ context.Context, key, mark string, gone func() error) error {
+	if e.removing == nil {
+		return errors.New("this engine releases no VM")
 	}
+	return e.removing.finish(key, mark, gone)
+}
+
+func (m *removing) release(key string, decide func(vm.Held) (string, error), gone func() error) (err error) {
 	m.mu.Lock()
 	m.calls = append(m.calls, "release "+key)
 	h, ok := m.vms[key]
@@ -64,7 +69,7 @@ func (m *removing) Release(ctx context.Context, run string, _ int64, decide func
 	m.mu.Unlock()
 	switch {
 	case remains:
-		return fmt.Errorf("%s is part removed", key)
+		return fmt.Errorf("%w: %s is part removed", vm.ErrReleaseBegun, key)
 	case !ok:
 		return fmt.Errorf("no VM %s", key)
 	}
@@ -81,9 +86,6 @@ func (m *removing) Release(ctx context.Context, run string, _ int64, decide func
 	if err != nil {
 		return fmt.Errorf("the release of %s was not allowed: %w", key, err)
 	}
-	if mark == "" {
-		return fmt.Errorf("the release of %s has no mark", key)
-	}
 	if stop != nil {
 		return stop
 	}
@@ -91,17 +93,18 @@ func (m *removing) Release(ctx context.Context, run string, _ int64, decide func
 		m.mu.Lock()
 		m.remains[key] = mark
 		m.mu.Unlock()
-		return cut
+		return fmt.Errorf("%w: %w", vm.ErrReleaseBegun, cut)
 	}
-	m.remove(key, mark)
-	return lost
+	if err = m.remove(key, mark, gone); err == nil && lost != nil {
+		err = lost
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", vm.ErrReleaseBegun, err)
+	}
+	return nil
 }
 
-func (m *removing) Finish(ctx context.Context, run string, _ int64, mark string) error {
-	key, err := m.key(ctx, run)
-	if err != nil {
-		return err
-	}
+func (m *removing) finish(key, mark string, gone func() error) error {
 	m.mu.Lock()
 	m.calls = append(m.calls, "finish "+key)
 	_, ok := m.vms[key]
@@ -115,14 +118,15 @@ func (m *removing) Finish(ctx context.Context, run string, _ int64, mark string)
 	case !ok && done != mark:
 		return fmt.Errorf("nothing says the removal %s of %s was carried out", mark, key)
 	}
-	if ok {
-		m.remove(key, mark)
+	if !ok {
+		return gone()
 	}
-	return nil
+	return m.remove(key, mark, gone)
 }
 
-// remove takes key's VM off the machine as the removal marked mark does.
-func (m *removing) remove(key, mark string) {
+// remove takes key's VM off the machine as the removal marked mark does,
+// and then has the machine forget the rest of it.
+func (m *removing) remove(key, mark string, gone func() error) error {
 	m.mu.Lock()
 	delete(m.vms, key)
 	delete(m.remains, key)
@@ -135,6 +139,7 @@ func (m *removing) remove(key, mark string) {
 	if removed != nil {
 		removed(key)
 	}
+	return gone()
 }
 
 func (m *removing) called() []string {
@@ -178,10 +183,11 @@ func newReleasing(t *testing.T) *releasing {
 	if err := os.WriteFile(state, releaseState, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r.machine = &removing{h: r.house, vms: map[string]held{}, disks: map[string]string{}, remains: map[string]string{}, done: map[string]string{}}
+	r.machine = &removing{h: r.house, vms: map[string]vm.Held{}, disks: map[string]string{}, remains: map[string]string{}, done: map[string]string{}}
+	r.engine.removing = r.machine
 	for _, team := range []string{teamA, teamB} {
 		key := team + "-" + releaseRun
-		r.machine.vms[key] = held{Instance: "vm-of-" + team, Booted: true, Stopped: true, Wake: 4, Checkouts: []string{releaseRun}}
+		r.machine.vms[key] = vm.Held{Instance: "vm-of-" + team, Booted: true, Stopped: true, Wake: 4, Checkouts: []string{releaseRun}}
 		r.machine.disks[key] = state
 	}
 	r.bind()
@@ -190,8 +196,8 @@ func newReleasing(t *testing.T) *releasing {
 	return r
 }
 
-// bind opens the release records and gives them and the machine to the
-// service, as a start of the machine's agent does.
+// bind opens the release records and gives them to the service, as a
+// start of the machine's agent does.
 func (r *releasing) bind() {
 	r.t.Helper()
 	kept, err := workerrelease.OpenRemovals(filepath.Join(r.dir, "releases"))
@@ -200,7 +206,6 @@ func (r *releasing) bind() {
 	}
 	r.kept = kept
 	r.service.BindRemovals(kept)
-	r.service.machine = r.machine
 }
 
 // operation is what the controller that holds host sends on l once it
@@ -326,11 +331,11 @@ func TestNoReleaseIsTakenUntilItsRecordsAreBound(t *testing.T) {
 		t.Fatalf("Release: %+v", got)
 	}
 	r.service.BindRemovals(r.kept)
-	r.service.machine = nil
+	r.engine.removing = nil
 	if got, err := r.service.Release(r.ctx, r.op); err == nil {
-		t.Fatalf("Release with nothing to remove a VM: %+v", got)
+		t.Fatalf("Release on an engine that releases no VM: %+v", got)
 	}
-	r.service.machine = r.machine
+	r.engine.removing = r.machine
 	if got, err := r.service.Release(context.Background(), r.op); err == nil {
 		t.Fatalf("Release on no link: %+v", got)
 	}
@@ -342,7 +347,7 @@ func TestNoReleaseIsTakenUntilItsRecordsAreBound(t *testing.T) {
 
 func TestAReleaseIsRefusedUnlessItIsOfTheLinkAndTheVMThisMachineHolds(t *testing.T) {
 	key := teamA + "-" + releaseRun
-	vmIs := func(change func(*held)) func(*releasing) {
+	vmIs := func(change func(*vm.Held)) func(*releasing) {
 		return func(r *releasing) {
 			h := r.machine.vms[key]
 			change(&h)
@@ -350,13 +355,13 @@ func TestAReleaseIsRefusedUnlessItIsOfTheLinkAndTheVMThisMachineHolds(t *testing
 		}
 	}
 	cases := map[string]func(*releasing){
-		"never booted":  vmIs(func(h *held) { h.Booted = false }),
-		"not stopped":   vmIs(func(h *held) { h.Stopped = false }),
-		"no wake":       vmIs(func(h *held) { h.Wake = 0 }),
-		"a later wake":  vmIs(func(h *held) { h.Wake = 5 }),
-		"no checkout":   vmIs(func(h *held) { h.Checkouts = nil }),
-		"two checkouts": vmIs(func(h *held) { h.Checkouts = []string{releaseRun, "run-7"} }),
-		"no instance":   vmIs(func(h *held) { h.Instance = "" }),
+		"never booted":  vmIs(func(h *vm.Held) { h.Booted = false }),
+		"not stopped":   vmIs(func(h *vm.Held) { h.Stopped = false }),
+		"no wake":       vmIs(func(h *vm.Held) { h.Wake = 0 }),
+		"a later wake":  vmIs(func(h *vm.Held) { h.Wake = 5 }),
+		"no checkout":   vmIs(func(h *vm.Held) { h.Checkouts = nil }),
+		"two checkouts": vmIs(func(h *vm.Held) { h.Checkouts = []string{releaseRun, "run-7"} }),
+		"no instance":   vmIs(func(h *vm.Held) { h.Instance = "" }),
 		"no state disk": func(r *releasing) { delete(r.machine.disks, key) },
 		"another state disk": func(r *releasing) {
 			other := filepath.Join(r.dir, "other.img")
@@ -634,7 +639,9 @@ func TestAKeptRemovalRetiresTheGenerationItsCutLeftCounted(t *testing.T) {
 	if err := r.kept.Decide(r.op, "vm-of-"+teamA); err != nil {
 		t.Fatal(err)
 	}
-	r.machine.remove(teamA+"-"+releaseRun, "the removal's mark")
+	if err := r.machine.remove(teamA+"-"+releaseRun, "the removal's mark", func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := r.kept.Removed(r.op); err != nil {
 		t.Fatal(err)
 	}
