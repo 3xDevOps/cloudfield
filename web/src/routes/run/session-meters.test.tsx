@@ -100,12 +100,12 @@ describe('SessionMeters', () => {
   })
 
   it('lists Memory and CPU in Details, where a press on the bars lands, while the sandbox is awake', async () => {
-    const { rerender } = render(<dl><SandboxUse run={session('run_1', { state: 'awake', disk })} /></dl>)
+    const { rerender } = render(<dl><SandboxUse run={session('run_1', { state: 'awake', disk })} active /></dl>)
     await act(() => vi.advanceTimersByTimeAsync(0))
     const rows = () => [...document.querySelectorAll('dl > div')].map((row) => row.textContent)
     expect(rows()).toEqual(['Memory4.0 GB of 8.0 GB', 'CPU2.50 of 4 cores'])
 
-    rerender(<dl><SandboxUse run={session('run_1', { state: 'asleep', disk })} /></dl>)
+    rerender(<dl><SandboxUse run={session('run_1', { state: 'asleep', disk })} active /></dl>)
     expect(rows()).toEqual([])
   })
 

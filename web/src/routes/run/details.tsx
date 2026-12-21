@@ -297,8 +297,8 @@ export function SandboxSize({ disk }: { disk: RunDisk }) {
 }
 
 /** Memory and CPU against their limits while the sandbox is awake, the figures the tray's meters hold in their tooltip. */
-export function SandboxUse({ run }: { run: RunRecord }) {
-  const { box, error } = useSandboxReading(run, true)
+export function SandboxUse({ run, active }: { run: RunRecord; active: boolean }) {
+  const { box, error } = useSandboxReading(run, active)
   const meters = sessionMeters(box, undefined)
   return meters.map((m, i) => (
     <Row key={m.label} label={m.label}>
@@ -646,7 +646,7 @@ export function LastInterruption({ run, inset }: { run: RunRecord; inset: boolea
 }
 
 /** `cardReason`: the words the Needs you card above shows, which Last reason does not repeat. */
-function Facts({ run, agent, agentName, inset, cardReason }: { run: RunRecord; agent: AgentTerminal; agentName: string; inset: boolean; cardReason?: string }) {
+function Facts({ run, agent, agentName, inset, covered, cardReason }: { run: RunRecord; agent: AgentTerminal; agentName: string; inset: boolean; covered: boolean; cardReason?: string }) {
   const last = useLastInterruption(run.id)
   const reason = run.reason && plainReason(run.reason)
   const showReason = reason && reason !== cardReason && !(last && run.reason?.includes(last.reason))
@@ -673,7 +673,7 @@ function Facts({ run, agent, agentName, inset, cardReason }: { run: RunRecord; a
         {autoAllow && <Row label="Permission prompts"><AutoAllowStatus run={run} /></Row>}
         <Row label="Sandbox">{container(run, parks)}</Row>
         <Held run={run} />
-        <SandboxUse run={run} />
+        <SandboxUse run={run} active={!covered} />
         {run.sandbox?.disk && (run.sandbox.state === 'awake' || run.sandbox.state === 'asleep') && <SandboxSize disk={run.sandbox.disk} />}
         {run.account_member_id && run.account_member_id !== run.member_id && <Row label="Agent account"><Person id={run.account_member_id} /></Row>}
         {(login || payer) && <Row label="Login">{login || 'default'}{payer && <PerUseBadge className="ml-1.5" title={payer.title} />}</Row>}
@@ -727,8 +727,10 @@ function ConditionCard({ run, shown, agent, nav }: { run: RunRecord; shown: RunV
   )
 }
 
-export function RunDetails({ run, shown, agent, agentName, room, nav, inset, noteFocus, onNoteFocused, notesWide, pullRequest }: {
+export function RunDetails({ run, covered, shown, agent, agentName, room, nav, inset, noteFocus, onNoteFocused, notesWide, pullRequest }: {
   run: RunRecord
+  /** Another panel hides Details, so it reads no live figures. */
+  covered: boolean
   /** The views on screen beside Details. */
   shown: RunView[]
   agentName: string
@@ -767,7 +769,7 @@ export function RunDetails({ run, shown, agent, agentName, room, nav, inset, not
         </Section>
       )}
       {interrupted && <LastInterruption run={run} inset={inset} />}
-      <Facts run={run} agent={agent} agentName={agentName} inset={inset} cardReason={waiting === 0 && condition && condition !== 'conversation' ? presented.reason : undefined} />
+      <Facts run={run} agent={agent} agentName={agentName} inset={inset} covered={covered} cardReason={waiting === 0 && condition && condition !== 'conversation' ? presented.reason : undefined} />
       <WaitConditions run={run} inset={inset} />
       <RunBranches run={run} pullRequest={pullRequest} nav={nav} inset={inset} />
       <ChildRuns run={run} inset={inset} />

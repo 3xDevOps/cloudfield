@@ -586,6 +586,33 @@ describe('run frame', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Expand Changes' }))
   })
 
+  it('reads the sandbox meters only while Chat or Details shows, not behind an expanded panel', async () => {
+    wide()
+    const reads: AbortSignal[] = []
+    vi.spyOn(api, 'systemStats').mockImplementation((_, signal) => {
+      reads.push(signal!)
+      return new Promise(() => {})
+    })
+    useStore.setState({ connection: 'live' })
+    follow({ mode: 'acp', acp: true, sandbox: { state: 'awake' } })
+    await waitFor(() => expect(reads).toHaveLength(1))
+    fireEvent.click(panelSwitch('Changes'))
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Changes' }))
+    expect(reads.map((signal) => signal.aborted)).toEqual([true])
+
+    fireEvent.click(screen.getByRole('button', { name: /^Back to layout/ }))
+    await waitFor(() => expect(reads).toHaveLength(2))
+    fireEvent.click(panelSwitch('Details'))
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Changes' }))
+    expect(reads.map((signal) => signal.aborted)).toEqual([true, true])
+
+    fireEvent.click(screen.getByRole('button', { name: /^Back to layout/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Details' }))
+    await waitFor(() => expect(reads).toHaveLength(3))
+    expect(reads[2]!.aborted).toBe(false)
+    useStore.setState({ connection: 'connecting' })
+  })
+
   it('leaves a panel expanded when Escape is for a field in it', async () => {
     wide()
     follow({ mode: 'acp', acp: true })
