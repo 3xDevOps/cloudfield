@@ -1,4 +1,4 @@
-import { Cpu, Gauge } from 'lucide-react'
+import { Layers2, Gauge } from '@/components/icons'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import { DictationButton } from '@/components/dictation/dictation-button'
@@ -241,7 +241,7 @@ export function LaunchTools({ choice, onSetUp, onChoice, owner, picked, disabled
       )}
       {harness && (
         <>
-          <div className="min-w-0"><span className="flex items-center gap-1.5 px-2 text-ui-sm text-muted"><Cpu aria-hidden className="size-3.5" />Model</span><ModelPicker look="pill" aria-label="Model" harness={harness} accountMemberID={choice.accountMemberID} value={choice.model} onChange={(next) => { onChoice(); choice.setModel(next) }} disabled={disabled} /></div>
+          <div className="min-w-0"><span className="flex items-center gap-1.5 px-2 text-ui-sm text-muted"><Layers2 aria-hidden className="size-3.5" />Model</span><ModelPicker look="pill" aria-label="Model" harness={harness} accountMemberID={choice.accountMemberID} value={choice.model} onChange={(next) => { onChoice(); choice.setModel(next) }} disabled={disabled} /></div>
           {choice.effortLevels.length > 0 && (
             <div className="min-w-0"><span className="flex items-center gap-1.5 px-2 text-ui-sm text-muted"><Gauge aria-hidden className="size-3.5" />Effort</span><EffortPicker look="pill" aria-label="Effort" levels={choice.effortLevels} value={choice.effort} onChange={(next) => { onChoice(); choice.setEffort(next) }} disabled={disabled} /></div>
           )}

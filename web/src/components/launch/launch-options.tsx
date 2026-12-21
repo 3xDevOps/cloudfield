@@ -1,6 +1,5 @@
-import { Gauge, GitBranchPlus } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { ChevronDown, ChevronUp, GitBranch } from '@/components/icons'
+import { ChevronDown, ChevronUp, Gauge, GitBranch } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -10,8 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { WorkspaceIcon } from '@/components/ui/workspace-icon'
 import { accessLabel, asFallback, type Readiness, ReadinessText } from '@/components/launch/account-picker'
 import { heldLimits, limitsText, type LimitsDraft, loweredText, parseLimits, RunLimitsFields } from '@/components/launch/run-limits'
-import { AgentsError, offersAgents, SubsessionAgents } from '@/components/launch/subsession-agents'
-import { type ChildSettings, launchLimitsFeature, type Member, type RunLimits, type Workspace } from '@/lib/types'
+import { launchLimitsFeature, type Member, type RunLimits, type Workspace } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { useIsSuperAdmin } from '@/store/hooks'
@@ -166,13 +164,11 @@ export function FallbackOptions({
 export type ChildRunsChoice = '' | 'on' | 'off'
 
 /** Whether this run may start child runs; it follows the member setting until changed, and only a change is sent. */
-export function ChildRunsOption({ value, onChange, enabled, settings, readError, unavailable, disabled }: {
+export function ChildRunsOption({ value, onChange, enabled, readError, unavailable, disabled }: {
   value: ChildRunsChoice
   onChange: (value: ChildRunsChoice) => void
   /** The member setting, unknown until read. */
   enabled: boolean | undefined
-  /** The member's whole setting, whose agents the option offers while on. */
-  settings?: ChildSettings | null
   /** Why the setting could not be read; the box then sets this run alone. */
   readError?: string | null
   /** Why this run cannot start child runs whatever the setting says. */
@@ -198,15 +194,7 @@ export function ChildRunsOption({ value, onChange, enabled, settings, readError,
       <p id="launch-child-runs-help" className="pl-6.5 text-ui-sm text-muted">
         {unavailable ?? (enabled === undefined ? (readError ? `Could not read your setting: ${readError}` : 'Reading your subsessions setting…') : value ? 'Lets the agent start other agents. This session only.' : 'Lets the agent start other agents.')}
       </p>
-      {on && settings && offersAgents(settings) && (
-        <>
-          <div className="flex min-h-7 items-center gap-3 pl-6.5 coarse:min-h-11">
-            <Label htmlFor="launch-child-agents" className="text-muted">Subsession agents</Label>
-            <SubsessionAgents id="launch-child-agents" settings={settings} disabled={disabled} />
-          </div>
-          <div className="pl-6.5"><AgentsError settings={settings} /></div>
-        </>
-      )}
+
     </div>
   )
 }
@@ -226,7 +214,7 @@ export function BranchField({ value, onChange, base, extras, refused, disabled }
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-baseline gap-1.5">
-        <Label htmlFor="launch-branch" className="flex items-center gap-1.5 text-ui-sm text-muted"><GitBranchPlus aria-hidden className="size-3.5" />New branch name</Label>
+        <Label htmlFor="launch-branch" className="flex items-center gap-1.5 text-ui-sm text-muted"><GitBranch aria-hidden className="size-3.5" />New branch name</Label>
 
       </div>
       <Input

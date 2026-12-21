@@ -746,7 +746,6 @@ describe('child runs option', () => {
       { account_member_id: alice.id, account_name: 'Alice', harness: 'codex', display_name: 'Codex', status: 'ready' },
     ] })
     await open()
-    fireEvent.click(await screen.findByRole('button', { name: /^Subsessions:/ }))
     expect(await screen.findByRole('button', { name: 'Subsession agents: 1 off' })).toBeDefined()
     fireEvent.click(childSwitch())
     expect(screen.queryByRole('button', { name: /^Subsession agents/ })).toBeNull()

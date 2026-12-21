@@ -25,12 +25,12 @@ import { useWarmBase } from '@/components/launch/warm-base'
 import { fallbackFromSaved, fallbackToSaved, SaveAccountDefault, SavedIssues, savedOwnLogins } from '@/components/launch/saved-defaults'
 import { HoldingSandboxes, holdingSandboxes } from '@/components/launch/holding-sandboxes'
 import { AdoptCommand, adoptCommand, SetupOutput, setupOutput } from '@/components/launch/setup-output'
-import { Coins, TriangleAlert, X } from '@/components/icons'
+import { Coins, MessagesSquare, Network, Shield, TriangleAlert, User, X } from '@/components/icons'
 import { StreamField } from '@/components/stream-field'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { Shield, UserRound, MessagesSquare, Network } from 'lucide-react'
+import { AgentsError, offersAgents, SubsessionAgents } from '@/components/launch/subsession-agents'
 import { Kbd } from '@/components/ui/kbd'
 import { ViewHeader } from '@/components/view-header'
 import { api, ApiError, codeUnavailable, type RunLaunchParams } from '@/lib/api'
@@ -674,7 +674,9 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     </Callout>
   )
   const permissionChoice = permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />
-  const childRunsChoice = childRunsOffered && <ChildRunsOption value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />
+  const childrenOn = childRunsOffered && mode !== 'headless' && (childRuns ? childRuns === 'on' : childSettings?.enabled)
+  const showAgents = childrenOn && childSettings && offersAgents(childSettings)
+  const childRunsChoice = childRunsOffered && <ChildRunsOption value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />
   const branchStart = startOffered && workspace && (
     <BranchPicker key={workspaceID} phone={phone} workspaceID={workspaceID} defaultBranch={defaultBranch} start={start} branch={branch.trim()} disabled={launching}
       onChange={(next) => { setError(null); setSelectedStart(next) }} />
@@ -804,15 +806,17 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
             <div className={group}>
               {permissionChoice && <Setting label="Sandbox" icon={permission === 'root' ? <TriangleAlert className="text-state-warning" /> : <Shield />} value={permissionLabel(permission)} warning={permission === 'root'}>{permissionChoice}</Setting>}
               {promptsChoice && <Setting label="Permission prompts" icon={<MessagesSquare />} value={promptSelection.label}>{promptsChoice}</Setting>}
-              {accountChoice && <Setting label="Account" icon={<UserRound />} value={sharedAccount ? accountName : 'Your account'}>{accountChoice}</Setting>}
+              {accountChoice && <Setting label="Account" icon={<User />} value={sharedAccount ? accountName : 'Your account'}>{accountChoice}</Setting>}
               {codex.pill ?? claudePill}
             </div>
             <div className="flex items-center gap-3 bg-chrome px-2 py-1.5 empty:hidden">
-              {childRunsChoice && <Setting label="Subsessions" icon={<Network />} value={mode !== 'headless' && (childRuns ? childRuns === 'on' : childSettings?.enabled) ? 'On' : 'Off'}>{childRunsChoice}</Setting>}
+              {childRunsChoice && <Setting label="Subsessions" icon={<Network />} value={childrenOn ? 'On' : 'Off'}>{childRunsChoice}</Setting>}
+              {showAgents && <SubsessionAgents id="launch-child-agents" settings={childSettings} disabled={launching} />}
               {limitsChoice}
             </div>
             <div data-slot="launch-notes" className="flex flex-col gap-1 px-3 py-2 text-ui-sm text-muted empty:hidden">
               {notes}
+              {showAgents && <AgentsError settings={childSettings} />}
               {loginChoice}
               {loginsOffered && ownLogins && billedPerUse(ownLogins, login?.id ?? '', moves) && <span className="inline-flex items-center gap-1"><Coins aria-hidden className="size-3.5" />Billed per use</span>}
             </div>
