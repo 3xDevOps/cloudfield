@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	githubservice "github.com/3xDevOps/cloudfield/internal/github"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // prAnswers answers each pull request by number, one without an answer only
@@ -200,5 +201,90 @@ func TestCloseCheckReadsNoPullRequestOutOfReach(t *testing.T) {
 	}
 	if got := gh.taken(); len(got) != 2 {
 		t.Fatalf("S reaches both and their check read %q, want 2 reads", got)
+	}
+}
+
+// Pull requests that keep failing to read do not hold the cap: one not yet
+// tried goes before them.
+func TestCloseCheckReadsPastFailingPullRequests(t *testing.T) {
+	t.Parallel()
+	failing := make([]int, prRefreshReads)
+	for i := range failing {
+		failing[i] = i + 1
+	}
+	last := prRefreshReads + 1
+	gh := newPRAnswers(map[int]string{last: "merged"}, failing...)
+	e := newTestEnv(t, func(c *Config) { c.Services.GitHub = gh })
+	lead := leadSession(t, e, "lead")
+	for n := 1; n <= last; n++ {
+		recordPR(t, e, lead, n, "open", lead.Branch, "main", time.Now().Add(-48*time.Hour+time.Duration(n)*time.Minute))
+	}
+	for i, want := range []int{last, last - 1, last - 1} {
+		if check := closeCheckOf(t, e, lead); len(check.Warnings) != want {
+			t.Errorf("check %d has %d warnings, want %d", i+1, len(check.Warnings), want)
+		}
+		if got := len(gh.taken()); got != prRefreshReads {
+			t.Errorf("check %d read %d pull requests, want %d", i+1, got, prRefreshReads)
+		}
+	}
+}
+
+// stuckWrites is a store whose observations wait for release.
+type stuckWrites struct {
+	store.Store
+	store.IdentityStore
+	writing, release chan struct{}
+}
+
+func (s stuckWrites) ObserveRunPullRequest(ctx context.Context, pr *store.RunPullRequest) error {
+	close(s.writing)
+	<-s.release
+	return s.Store.ObserveRunPullRequest(ctx, pr)
+}
+
+// A database that is slow to write holds a check no longer than GitHub
+// does; the write ends behind it, before the server has closed.
+func TestCloseCheckDoesNotWaitForASlowPullRequestWrite(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, func(c *Config) { c.Services.GitHub = newPRAnswers(map[int]string{1: "merged"}) })
+	lead := leadSession(t, e, "lead")
+	recordPR(t, e, lead, 1, "open", lead.Branch, "main", time.Now().Add(-time.Hour))
+	stuck := stuckWrites{Store: e.store, IdentityStore: e.db, writing: make(chan struct{}), release: make(chan struct{})}
+	e.srv.cfg.Store = stuck
+	actor, err := resolveActor(t.Context(), e.store, e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	returned := make(chan struct{})
+	started := time.Now()
+	go func() {
+		defer close(returned)
+		e.srv.refreshPullRequests(t.Context(), actor, []string{string(lead.ID)})
+	}()
+	<-stuck.writing
+	select {
+	case <-returned:
+		if took := time.Since(started); took < prRefreshWait/2 {
+			t.Errorf("the refresh returned after %s, before its write or its wait ended", took)
+		}
+	case <-time.After(prRefreshWait + 2*time.Second):
+		t.Error("the refresh still waits for its write")
+	}
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		_ = e.srv.Close()
+	}()
+	select {
+	case <-closed:
+		t.Error("the server closed over a write still running")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(stuck.release)
+	<-closed
+	<-returned
+	prs, err := e.db.RunPullRequests(t.Context(), lead.ID)
+	if err != nil || len(prs) != 1 || prs[0].State != "merged" {
+		t.Errorf("recorded = %+v (%v), want the write done", prs, err)
 	}
 }

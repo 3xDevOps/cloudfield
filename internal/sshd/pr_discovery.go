@@ -39,6 +39,7 @@ const (
 	prRefreshAtOnce = 5
 	prRefreshWait   = 3 * time.Second
 	prRefreshEvery  = 30 * time.Second
+	prFailedLimit   = 1024
 )
 
 // newPRSearchLimiter allows a login prSearchesPerMinute searches in any
@@ -187,18 +188,47 @@ func (s *Server) searchPullRequests(ctx context.Context, id domain.RunID) error 
 	return errors.Join(errs...)
 }
 
+type prKey struct {
+	run        domain.RunID
+	repository string
+	number     int
+}
+
+func keyOf(pr *store.RunPullRequest) prKey { return prKey{pr.RunID, pr.Repository, pr.Number} }
+
+// prTried is when a close check last read pr, or failed to.
+func (s *Server) prTried(pr *store.RunPullRequest) time.Time {
+	s.prMu.Lock()
+	defer s.prMu.Unlock()
+	if at := s.prFailed[keyOf(pr)]; at.After(pr.ObservedAt) {
+		return at
+	}
+	return pr.ObservedAt
+}
+
+func (s *Server) notePRFailed(pr *store.RunPullRequest) {
+	s.prMu.Lock()
+	defer s.prMu.Unlock()
+	if s.prFailed == nil || len(s.prFailed) >= prFailedLimit {
+		s.prFailed = make(map[prKey]time.Time)
+	}
+	s.prFailed[keyOf(pr)] = time.Now()
+}
+
 // refreshPullRequests reads again from GitHub the recorded pull requests of
 // the runs ids and their subsessions that actor reaches and that were neither
-// merged nor closed, longest unread first, each with the login of its run's
-// home. One it does not read in time, or at all, stays as last observed. An
-// error reading a run is left to the check, which reads it again.
+// merged nor closed, longest untried first, each with the login of its run's
+// home. One it does not read in time, or at all, stays as last observed; a
+// write still running then ends behind the caller. An error reading a run is
+// left to the check, which reads it again.
 func (s *Server) refreshPullRequests(ctx context.Context, actor permissions.Actor, ids []string) {
 	if s.cfg.Services.GitHub == nil {
 		return
 	}
 	type read struct {
-		run *domain.Run
-		pr  *store.RunPullRequest
+		run   *domain.Run
+		pr    *store.RunPullRequest
+		tried time.Time
 	}
 	var due []read
 	seen := map[domain.RunID]bool{}
@@ -210,7 +240,7 @@ func (s *Server) refreshPullRequests(ctx context.Context, actor permissions.Acto
 		prs, _ := s.cfg.Store.RunPullRequests(ctx, run.ID)
 		for _, pr := range prs {
 			if pr.State != "merged" && pr.State != "closed" && time.Since(pr.ObservedAt) >= prRefreshEvery {
-				due = append(due, read{run, pr})
+				due = append(due, read{run, pr, s.prTried(pr)})
 			}
 		}
 	}
@@ -226,27 +256,43 @@ func (s *Server) refreshPullRequests(ctx context.Context, actor permissions.Acto
 			}
 		}
 	}
-	slices.SortStableFunc(due, func(a, b read) int { return a.pr.ObservedAt.Compare(b.pr.ObservedAt) })
+	slices.SortStableFunc(due, func(a, b read) int { return a.tried.Compare(b.tried) })
 	bounded, cancel := context.WithTimeout(ctx, prRefreshWait)
 	defer cancel()
-	var reads errgroup.Group
-	reads.SetLimit(prRefreshAtOnce)
-	for _, r := range due[:min(len(due), prRefreshReads)] {
-		reads.Go(func() error {
-			home := r.run.HomeMember()
-			_, observed, err := s.cfg.Services.GitHub.PullRequest(bounded, home, r.pr.Repository, r.pr.Number)
-			if err != nil {
-				if !errors.Is(err, githubservice.ErrNoLogin) {
-					slog.Warn("sshd: read a session's pull request for its close check", "run", r.run.ID, "repository", r.pr.Repository, "number", r.pr.Number, "home", home, "error", err)
-				}
-				return nil
-			}
-			setObserved(r.pr, observed)
-			s.recordRunPR(ctx, *r.run, r.pr, false)
-			return nil
-		})
+	if len(due) == 0 || !s.beginHandler() {
+		return
 	}
-	_ = reads.Wait()
+	done := make(chan struct{})
+	go func() {
+		defer s.wg.Done()
+		defer close(done)
+		var reads errgroup.Group
+		reads.SetLimit(prRefreshAtOnce)
+		for _, r := range due[:min(len(due), prRefreshReads)] {
+			reads.Go(func() error {
+				if bounded.Err() != nil {
+					return nil
+				}
+				home := r.run.HomeMember()
+				_, observed, err := s.cfg.Services.GitHub.PullRequest(bounded, home, r.pr.Repository, r.pr.Number)
+				if err != nil {
+					s.notePRFailed(r.pr)
+					if !errors.Is(err, githubservice.ErrNoLogin) {
+						slog.Warn("sshd: read a session's pull request for its close check", "run", r.run.ID, "repository", r.pr.Repository, "number", r.pr.Number, "home", home, "error", err)
+					}
+					return nil
+				}
+				setObserved(r.pr, observed)
+				s.recordRunPR(ctx, *r.run, r.pr, false)
+				return nil
+			})
+		}
+		_ = reads.Wait()
+	}()
+	select {
+	case <-done:
+	case <-bounded.Done():
+	}
 }
 
 // setObserved puts what GitHub answers now in the recorded pull request pr.
