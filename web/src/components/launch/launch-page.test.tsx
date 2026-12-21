@@ -6,6 +6,7 @@ import { setDictationState } from '@/components/dictation/state'
 import { readClosedLaunchDrafts, readLaunchDraft, saveLaunchDraft, type LaunchDraft } from '@/components/launch/draft'
 import { takeLaunchImages } from '@/components/launch/launch-images'
 import { LaunchHost, LaunchPage } from '@/components/launch/launch-page'
+import { endLeave } from '@/components/launch/launch-leave'
 import { ResumeDraftButton } from '@/components/shell/new-run-button'
 import { DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
@@ -109,6 +110,53 @@ describe('reopening', () => {
     act(() => useStore.getState().openLaunch())
     expect(((await screen.findAllByLabelText('Task')).at(-1) as HTMLTextAreaElement).value).toBe('')
     expect(screen.getAllByRole('region', { name: 'New session' })).toHaveLength(1)
+  })
+})
+
+describe('handing over to the launched session', () => {
+  beforeEach(() => {
+    vi.stubGlobal('Worker', class { postMessage() {} terminate() {} })
+    Object.defineProperty(HTMLCanvasElement.prototype, 'transferControlToOffscreen', { configurable: true, value: () => ({}) })
+  })
+  afterEach(() => {
+    act(() => endLeave())
+    delete (HTMLCanvasElement.prototype as Partial<HTMLCanvasElement>).transferControlToOffscreen
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps the page as it was with the server\'s words after a refusal, and hands over only an accepted launch', async () => {
+    vi.mocked(api.runLaunch).mockRejectedValueOnce(new Error('run.launch: workspace is being deleted'))
+    render(<LaunchHost />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    setTask('round the totals')
+    fireEvent.click(launchButton())
+    expect((await screen.findAllByText(/workspace is being deleted/)).length).toBeGreaterThan(0)
+    const page = screen.getByRole('region', { name: 'New session' })
+    expect(page.hasAttribute('data-leaving')).toBe(false)
+    expect(page.hasAttribute('inert')).toBe(false)
+    expect(useStore.getState().route.name).toBe('launch')
+
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(useStore.getState().route.name).toBe('run'))
+    expect(useStore.getState().route.params.runId).toBe(run().id)
+    expect(page.getAttribute('data-leaving')).toBe('handing')
+    expect(page.hasAttribute('inert')).toBe(true)
+    act(() => endLeave())
+    expect(page.isConnected).toBe(false)
+  })
+
+  it('keeps the Login field it showed while it hands over', async () => {
+    useStore.getState().setCapabilities({ gateway: 'remote', methods: ['*'], ws: [] })
+    useStore.setState({ info: { ...serverInfo, features: ['logins'] } })
+    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: [{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, position: 0 }] })
+    render(<LaunchHost />)
+    await screen.findByRole('combobox', { name: 'Login' })
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    setTask('keep the pills still')
+    fireEvent.click(launchButton())
+    await waitFor(() => expect(useStore.getState().route.name).toBe('run'))
+    expect(screen.getByRole('region', { name: 'New session', hidden: true }).getAttribute('data-leaving')).toBe('handing')
+    expect(screen.getByRole('combobox', { name: 'Login', hidden: true })).toBeTruthy()
   })
 })
 

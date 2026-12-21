@@ -292,7 +292,10 @@ In **First session**, or on the **New session** page, select your workspace,
 **Codex** and **Enhanced** (on the page, they sit under the task box). Keep the
 default [permission](security.md#permission-tiers). In the task box, enter "Add
 a one-sentence project summary to README.md. Leave it for me to review." Click
-**Launch**, or press Enter on the page.
+**Launch**, or press Enter on the page. The page stays until the session is on
+screen, then hands over to it: in Enhanced its box moves to the bottom of the
+chat and your task becomes the first message. A refused launch leaves the page
+as it was, with the server's reason above the box.
 
 Or run this on your computer, replacing `myproject` with your workspace name.
 
