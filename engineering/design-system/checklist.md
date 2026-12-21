@@ -53,7 +53,7 @@ rule and links the page that owns it.
 - [ ] The screen uses its page template, and bars, rows and controls take their named heights
       ([layout.md](layout.md#page-templates), [tokens.md](tokens.md#size)).
 - [ ] Every bordered or filled box has even inner space: top matches bottom and left matches right within 1px,
-      measured to its letters, icons and controls. `boxSpacingProblems` (`web/e2e/layout-scan.ts`) checks every page at
+      measured to its letters, icons and the controls that draw a box. `boxSpacingProblems` (`web/e2e/layout-scan.ts`) checks every page at
       1440px and on a phone; a box that is uneven on purpose is listed there with the page that says why.
 - [ ] Long names truncate or wrap cleanly; times, counts and buttons never wrap or get pushed out
       ([foundations.md](foundations.md#numbers-and-long-text)).

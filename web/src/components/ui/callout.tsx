@@ -57,15 +57,17 @@ export function Callout({
     <div
       data-slot="callout"
       data-tone={tone}
-      className={cn('flex min-h-11.5 items-start gap-2.75 rounded-card py-2.25 pr-2.25 pl-2.5 text-ui text-text shadow-lit ring-1 ring-inset forced-colors:outline-1 forced-colors:outline-solid', looks[tone].box, className)}
+      className={cn('flex min-h-11.5 items-start rounded-card py-2.25 pr-2.25 pl-2.5 text-ui text-text shadow-lit ring-1 ring-inset forced-colors:outline-1 forced-colors:outline-solid', tile && 'pl-12.25', looks[tone].box, className)}
       {...props}
     >
-      {tile && <IconTile aria-hidden className={cn('[&_svg]:size-3.5', looks[tone].tile)}>{looks[tone].icon}</IconTile>}
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
-        {(title || children) && (
+        {(tile || title || children) && (
           // One flow: the detail follows the sentence and wraps under it; block content starts its own line.
-          // The last line's leading is not room: the margin hands it back (Instrument Sans's glyph box is 1.25em tall), so wrapped text ends as far from the edge as the tile starts.
-          <div className={cn('min-w-0 flex-[1_1_12rem] break-words', tile && 'pt-1 mb-[calc(0.625em-0.5lh)]')}>
+          // The tile rides on the text, so it stays level with the first line wherever the actions centre the text.
+          // Under a filled tile the margin hands back the last line's leading (the glyph box is 1.25em), so wrapped text ends as
+          // far from the edge as the tile starts; a neutral tile has no fill of its own, so its text keeps its leading.
+          <div className={cn('relative min-w-0 flex-[1_1_12rem] break-words', tile && (looks[tone] === neutral ? 'min-h-7 py-1' : 'min-h-[calc(1.75rem-0.625em+0.5lh)] pt-1 mb-[calc(0.625em-0.5lh)]'))}>
+            {tile && <IconTile aria-hidden className={cn('absolute top-0 -left-9.75 [&_svg]:size-3.5', looks[tone].tile)}>{looks[tone].icon}</IconTile>}
             {title && <span data-slot="callout-title" className="font-medium">{title}</span>}
             {title && children && ' '}
             {children && (title ? <span className="text-ui-sm text-muted">{children}</span> : children)}
@@ -93,7 +95,7 @@ export function CalloutRow({ tone, title, inline, actions, note, defaultOpen = f
   const { text } = toneClasses(tone)
   const summary = <span className="line-clamp-2 @max-xl:line-clamp-3"><span className={cn('font-medium', text === 'text-muted' ? 'text-text' : text)}>{title}</span>{!open && inline && <> / {inline}</>}</span>
   // A fixed room above the first line, whatever the line count, so the room under the buttons can match it.
-  const line = 'min-h-0 py-1 coarse:min-h-0 coarse:py-3.25'
+  const line = 'min-h-0 py-1 coarse:min-h-0 coarse:py-3.5'
   const panel = children && <div id={panelID} hidden={!open} className={cn('w-full pl-5.5 text-ui-sm', opensUp ? 'pt-1 pointer-fine:mb-2' : 'pb-1 pointer-fine:mt-2')}>{children}</div>
   return (
     <Callout tone={tone} icon={false} className="@container min-h-0 rounded-control px-2 py-1.5">
@@ -107,7 +109,8 @@ export function CalloutRow({ tone, title, inline, actions, note, defaultOpen = f
           )}
         </div>
         {/* Narrow, the buttons come last, under the row, with as much room below them as the row leaves above its letters; wide, the header keeps the folded row's two-line height, so opening the row does not move them. */}
-        {actions && <div className={cn('flex flex-wrap items-center gap-2 text-ui-sm @max-xl:order-last @max-xl:w-full @max-xl:pt-2 @max-xl:pb-1.25 coarse:@max-xl:pb-3.5 @xl:min-h-[calc(2lh+--spacing(1))]', children && '@max-xl:pl-5.5')}>{actions}</div>}
+        {/* On touch a wrapped line of text buttons keeps its 44px targets clear of the buttons above. */}
+        {actions && <div className={cn('flex flex-wrap items-center gap-2 text-ui-sm coarse:gap-y-3.5 @max-xl:order-last @max-xl:w-full @max-xl:pt-2 @max-xl:pb-1.25 coarse:@max-xl:pb-3.5 @xl:min-h-[calc(2lh+--spacing(1))]', children && '@max-xl:pl-5.5')}>{actions}</div>}
         {note && <p className="w-full pb-1 pl-5.5 text-ui-sm text-muted">{note}</p>}
         {!opensUp && panel}
       </div>

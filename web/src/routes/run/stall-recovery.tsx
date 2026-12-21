@@ -121,7 +121,7 @@ export function StallCallout({ run, agent, rows, nav }: {
             {lastPrompt !== undefined && (
               <Button
                 size="sm"
-                variant="ghost"
+                variant="quiet"
                 disabled={busy || Boolean(lastPrompt.images?.length)}
                 hint={lastPrompt.images?.length ? 'Your last prompt had images; send it again from the composer' : 'Sends your last prompt again. Costs tokens.'}
                 onClick={() => setConfirm(lastPrompt)}

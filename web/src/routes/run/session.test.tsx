@@ -1044,6 +1044,29 @@ describe('the Enhanced session view', () => {
     await waitFor(async () => expect(await inControl()).not.toContain(alice.display_name))
   })
 
+  it('shows at once a teammate who took control while the session was away', async () => {
+    const inControl = async () => within(await screen.findByRole('complementary', { name: 'Session details' })).getByText('In control', { selector: 'dt' }).nextElementSibling!.textContent
+    const first = open()
+    acpSocket().open({ has_control: true, control_generation: 4 }, [item('turn_start', 1), item('turn_end', 1, { stop_reason: 'end_turn' })])
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    await waitFor(async () => expect(await inControl()).toContain(alice.display_name))
+    first.unmount()
+    await act(async () => {})
+    open({ controller_member_id: bob.id })
+    expect(await inControl()).toContain(bob.display_name)
+  })
+
+  it('keeps the message box\'s controls while a session opened again reconnects', async () => {
+    const first = open()
+    acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true }) }, [item('turn_start', 1)])
+    expect(await screen.findByRole('button', { name: 'Interrupt the agent' })).toBeDefined()
+    first.unmount()
+    await act(async () => {})
+    open()
+    await act(async () => {})
+    expect(screen.getByRole('button', { name: 'Interrupt the agent' })).toBeDefined()
+  })
+
   it('sends a form answer with its values', async () => {
     const question = { id: 'req_2', kind: 'question' as const, title: 'Which database?', status: 'pending' as const, schema: { type: 'object', properties: { db: { type: 'string', title: 'Database' } } }, options: [{ id: 'accept', name: 'Accept' }, { id: 'decline', name: 'Decline' }] }
     open()
@@ -1556,6 +1579,16 @@ describe('the Enhanced composer draft', () => {
     expect(screen.queryByRole('option')).toBeNull()
     await userEvent.keyboard('{End}')
     expect(screen.getByRole('option', { name: /\/help/ })).toBeDefined()
+  })
+
+  it('says at once why a press while the stream opens does nothing', async () => {
+    vi.mocked(api.runInject).mockClear().mockResolvedValue(sent)
+    open()
+    const field = await box()
+    expect(field.getAttribute('placeholder')).not.toBe('Connecting to the agent…')
+    await userEvent.type(field, 'Hi{Enter}')
+    expect(field.getAttribute('placeholder')).toBe('Connecting to the agent…')
+    expect(api.runInject).not.toHaveBeenCalled()
   })
 
   it.each(['reconnecting', 'offline'] as const)('keeps the message box and its focus while the stream is %s, and sends nothing until it is live', async (down) => {

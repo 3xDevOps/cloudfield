@@ -115,8 +115,9 @@ An entrance is for an item that just arrived, never for content that was already
 - A state that waits on a connection, such as the composer's Connecting to the agent, waits 600ms before it shows,
   the blip the reconnect pill waits out too ([surfaces.md](surfaces.md#banners-and-callouts)), so a session opened
   again keeps its look while its stream reopens. For those 600ms the session also keeps the control its stream last
-  held, so In control, Watching and the buttons that need control do not change and change back while the stream asks
-  for control again.
+  held, unless another member holds it now, so In control, Watching, the message box and the buttons that need control
+  do not change and change back while the stream asks for control again. A press that needs the stream in that time
+  shows Connecting to the agent at once instead of doing nothing.
 - One press changes everything it changes in the same frame: the current tab and the page it opens, a row and the
   session it opens. A callout or a dock that a page shows does not arrive a frame later and push the page down.
 

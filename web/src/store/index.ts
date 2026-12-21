@@ -347,7 +347,8 @@ export type RootStore = ReturnType<typeof createRootStore>
 export const useStore = createRootStore()
 
 useStore.subscribe((state, previous) => {
-  if (state.identityKey !== previous.identityKey) useKeptAnswers.setState({}, true)
+  // The first sign-in of a load is not a change: answers read before it are this member's.
+  if (previous.identityKey !== null && state.identityKey !== previous.identityKey) useKeptAnswers.setState({}, true)
 })
 
 /** Whether the signed-in identity is still the one at this call. A sign-in change clears the old member's state, so an answer for them must not land in the new member's. */

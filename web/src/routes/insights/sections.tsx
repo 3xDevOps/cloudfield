@@ -253,7 +253,8 @@ const rest = 'bg-icon-faint/40'
 function Bars({ title, rows }: { title: string; rows: BreakdownRow[] }) {
   const max = Math.max(1, ...rows.map((r) => Math.max(r.launched, r.finished + r.failed)))
   return (
-    <Panel title={title} className="justify-between">
+    // The key's band closes the panel: the panel's room over the title's letters matches the band's around the key.
+    <Panel title={title} className="justify-between pt-2.75">
       {rows.length === 0 ? <p className="text-ui text-muted">Nothing launched.</p> : (
         <div className="flex min-w-0 flex-1 flex-col">
           <div aria-hidden className={cn(breakdownGrid, 'h-7 text-right text-ui-sm text-icon-faint')}>
@@ -288,8 +289,7 @@ function Bars({ title, rows }: { title: string; rows: BreakdownRow[] }) {
           </ul>
         </div>
       )}
-      {/* The key closes the panel: the room under it matches the room over the title's letters. */}
-      <ul aria-label="Key" className="-mx-4 -mb-4 flex flex-wrap gap-x-4 gap-y-1 border-t border-seam px-4 pt-2.5 pb-4.5 text-ui-sm text-muted">
+      <ul aria-label="Key" className="-mx-4 -mb-4 flex flex-wrap gap-x-4 gap-y-1 border-t border-seam px-4 py-3 text-ui-sm text-muted">
         <li className="flex items-center gap-1.5"><Swatch fill="bg-state-done" />Finished</li>
         <li className="flex items-center gap-1.5"><Swatch fill="bg-state-failed" />Failed</li>
         <li className="flex items-center gap-1.5"><Swatch fill={rest} />Still running or stopped</li>

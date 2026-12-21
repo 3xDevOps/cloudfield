@@ -372,11 +372,16 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   const down = stream !== 'live' && stream !== 'refused'
   const reconnecting = stream === 'reconnecting' || stream === 'offline'
   // The first connect's look waits out a blip, so a session opened again keeps its look while its stream reopens.
-  const opening = useDelayed(down && !reconnecting, reopenGraceMs)
+  // A press while it reopens says why nothing happens, at once.
+  const [pressedEarly, setPressedEarly] = useState(false)
+  useEffect(() => {
+    if (!down) setPressedEarly(false)
+  }, [down])
+  const opening = useDelayed(down && !reconnecting, reopenGraceMs) || (pressedEarly && down && !reconnecting)
   const connecting = reconnecting ? 'Reconnecting to the agent…' : opening ? 'Connecting to the agent…' : undefined
   // Control and the background wait read as off while the stream is down: the composer keeps its last live shape.
   const lastLive = useRef<{ canAct: boolean; waiting: boolean }>(undefined)
-  if (stream === 'live') lastLive.current = { canAct: control.canAct, waiting: backgroundWait(run, session) !== null }
+  if (stream === 'live' || agent.reopening) lastLive.current = { canAct: control.canAct, waiting: backgroundWait(run, session) !== null }
   const shape = lastLive.current
   const ended = isTerminal(run.status)
   const noSandbox = ended || run.sandbox?.state === 'none' || run.sandbox?.state === 'releasing'
@@ -493,7 +498,11 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   }
 
   const act = (chosen: Pill) => {
-    if (down || composerDraft(run.id).busy || images.isUploading()) return
+    if (down) {
+      setPressedEarly(true)
+      return
+    }
+    if (composerDraft(run.id).busy || images.isUploading()) return
     if (chosen === 'ask') ask()
     else control.dispatch(() => perform(chosen))
   }
