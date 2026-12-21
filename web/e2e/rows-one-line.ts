@@ -51,10 +51,11 @@ export async function walkRows(page: Page, aether: Aether, widths: number[], pho
     await scan(where)
   }
 
-  // A real session with a permission waiting, in each view and with each panel open.
+  // A real session with a change made and a permission waiting, in each view and with each panel open.
   if (dockerReachable()) {
     await aether.installACPMock(alice, aliceID)
-    const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspace, harness: 'mock', mode: 'acp', task: 'ask permission' })
+    const task = 'Round invoice totals to cents and keep the tests passing.'
+    const { run } = await alice.api.rpc<{ run: { id: string } }>('run.launch', { workspace_id: workspace, harness: 'mock', mode: 'acp', task })
     await page.goto(`${alice.url}&run=${run.id}&view=session`)
     await expect(page.getByRole('button', { name: /^Allow/ }).first()).toBeVisible({ timeout: 180_000 })
     await scan('session')
