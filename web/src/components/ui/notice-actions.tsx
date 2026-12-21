@@ -19,8 +19,9 @@ export function NoticeActions({ children, label = 'More actions' }: { children: 
       if (trigger) trigger.style.display = 'none'
       const buttons = [...group.querySelectorAll('button')]
       for (const button of buttons) button.removeAttribute('data-compact')
-      const title = summary.querySelector('[data-notice-title]') ?? summary.querySelector('button > span') ?? summary
-      const fits = () => row.scrollWidth <= row.clientWidth && title.getBoundingClientRect().right <= summary.getBoundingClientRect().right && title.scrollWidth <= title.clientWidth
+      const heading = summary.querySelector('[data-notice-title]')
+      const title = heading ?? summary.querySelector('button > span') ?? summary
+      const fits = () => row.scrollWidth <= row.clientWidth && title.getBoundingClientRect().right + (heading ? 16 : 0) <= summary.getBoundingClientRect().right && title.scrollWidth <= title.clientWidth
       for (const button of buttons.reverse()) {
         if (fits()) break
         if (button.querySelector('svg')) button.setAttribute('data-compact', '')
@@ -32,6 +33,8 @@ export function NoticeActions({ children, label = 'More actions' }: { children: 
     }
     const resize = new ResizeObserver(measure)
     resize.observe(row)
+    resize.observe(summary)
+    resize.observe(group)
     const mutations = new MutationObserver(measure)
     mutations.observe(row, { subtree: true, childList: true, characterData: true })
     measure()
