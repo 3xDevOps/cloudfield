@@ -79,7 +79,7 @@ function Presence({ run, agent, watching }: { run: RunRecord; agent: AgentTermin
       )}
       {showConnection && (
         <span className={cn('flex shrink-0 items-center gap-1.5 text-ui-sm', offline ? 'text-state-failed' : 'text-muted')}>
-          {offline ? <WifiOff aria-hidden className="size-3 shrink-0" /> : <Spinner className="size-3" />}
+          {offline ? <WifiOff aria-hidden className="size-3 shrink-0" /> : <Spinner size={12} />}
           {connectionLabel[state.connection]}
         </span>
       )}

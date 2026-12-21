@@ -513,7 +513,7 @@ export function BrowserSurface(props: BrowserSurfaceProps) {
         event.currentTarget.value = inputSentinel
         event.currentTarget.setSelectionRange(1, 1)
       }} />
-    {connecting && <div className="pointer-events-none absolute inset-0 grid place-items-center"><Spinner label="Connecting to the page" className="size-5" /></div>}
+    {connecting && <div className="pointer-events-none absolute inset-0 grid place-items-center"><Spinner label="Connecting to the page" size={20} /></div>}
     {failure && (
       <div role="alert" className="absolute inset-0 grid place-items-center overflow-y-auto bg-scrim p-4">
         <EmptyState
