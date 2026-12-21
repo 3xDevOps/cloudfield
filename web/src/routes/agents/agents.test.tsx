@@ -492,6 +492,38 @@ describe('Claude Code logins', () => {
     expect(within(screen.getByRole('listitem', { name: `Login ${expected}` })).getByText('Tried first')).toBeDefined()
   })
 
+  describe('an agent the server signs in nowhere', () => {
+    const gemini = agentInfo({ name: 'gemini', display_name: 'Gemini CLI', login_found: false, login_command: 'fixture', sign_in_refused: 'test: this server signs gemini in nowhere' })
+    const signedOut = agentInfo({ display_name: 'Claude Code', login_found: false, login_command: 'fixture', sign_in_sandbox: true })
+    const signedIn = agentInfo({ display_name: 'Claude Code', login_found: true })
+
+    it.each([
+      { name: 'alone', agents: [gemini], headline: '1 needs attention' },
+      { name: 'beside an agent that needs sign-in', agents: [signedOut, gemini], headline: '2 need attention' },
+      { name: 'beside an agent that is ready', agents: [signedIn, gemini], headline: '1 ready to run / 1 needs attention' },
+    ])('is counted as needing attention, never sign-in and never ready, $name', async ({ agents, headline }) => {
+      vi.mocked(api.agentList).mockResolvedValue(agents)
+      vi.mocked(api.agentLoginState).mockResolvedValue(listed([]))
+      mount()
+      await flush()
+      expect(screen.getByRole('heading', { name: headline })).toBeDefined()
+      expect(screen.queryByRole('heading', { name: /sign-in/ })).toBeNull()
+    })
+
+    it('has See why in place of Sign in, which opens the reason and starts nothing', async () => {
+      vi.mocked(api.agentList).mockResolvedValue([signedOut, gemini])
+      vi.mocked(api.agentLoginState).mockResolvedValue(listed([]))
+      mount()
+      await flush()
+      expect(screen.getByRole('button', { name: 'Sign in to Claude Code' })).toBeDefined()
+      expect(screen.queryByRole('button', { name: /^Sign in( again)? to Gemini CLI$/ })).toBeNull()
+      const why = screen.getByRole('button', { name: 'See why Gemini CLI sign-in is unavailable' })
+      expect(why.textContent).toBe('See why')
+      fireEvent.click(why)
+      expect(useSignInDialog.getState().target).toMatchObject({ agent: 'gemini' })
+    })
+  })
+
   it('offers sign-in instead of Run on both surfaces when only a refused added login exists', async () => {
     vi.mocked(api.agentList).mockResolvedValue([agentInfo({ display_name: 'Claude Code', login_found: false, login_command: 'fixture' })])
     vi.mocked(api.agentLoginState).mockResolvedValue({ ...listed([{ ...two[0]!, kind: undefined }, two[1]!]), added_refused: 'unsupported' })

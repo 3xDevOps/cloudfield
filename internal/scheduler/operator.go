@@ -18,6 +18,7 @@ func (s *Scheduler) checkCompute() error {
 
 // PrepareReboot keeps admission closed until restart on success. An
 // incomplete save leaves the session recoverable and the caller can retry.
+// With scoped sessions nothing is saved: stopForOperator.
 func (s *Scheduler) PrepareReboot(ctx context.Context) error {
 	if !s.rebooting.CompareAndSwap(false, true) {
 		return errors.New("already preparing to reboot")
@@ -118,6 +119,9 @@ func (s *Scheduler) saveForOperator(ctx context.Context, e *supervised, memory m
 		if err != nil {
 			return err
 		}
+	}
+	if s.cfg.ScopedSessions {
+		return s.stopForOperator(ctx, e, asleep)
 	}
 	saver, ok := s.saver(cid)
 	if !ok {

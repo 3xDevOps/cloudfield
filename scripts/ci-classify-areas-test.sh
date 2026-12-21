@@ -94,6 +94,7 @@ expect vm true internal/acpkeeper/term_linux.go
 expect vm true internal/egress/proxy.go
 expect vm true internal/gitengine/checkout_vm.go
 expect vm true internal/egress/proxy_vm_test.go
+expect vm true internal/repotoken/repotoken.go
 expect vm true docs/testing.md go.sum
 expect vm true vm.mk
 expect vm true .github/workflows/kvm.yml

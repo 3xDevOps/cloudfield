@@ -197,7 +197,7 @@ function AgentsPage({ client }: { client: Api }) {
   const needsSignIn = (agent: AgentInfo) => !usable(agent, agentLogins(agent), refusal(agent))
   const issues = installed?.filter((agent) => needsSignIn(agent) || agent.login_problem || (agent === codex && (codexLimit || privateLogins.error || named.some((item) => item.problem)))
     || (agent === claude && (limits.length || logins.error || logins.addedRefused || automaticOff || loginList && loginList.some((login) => login.problem)))) ?? []
-  const need = issues.every(needsSignIn) ? 'sign-in' : 'attention'
+  const need = issues.every((agent) => needsSignIn(agent) && !agent.sign_in_refused) ? 'sign-in' : 'attention'
   const readyCount = (installed?.length ?? 0) - issues.length
   const readyText = readyCount && caps.hasMethod('run.launch') ? `${readyCount} ready to run` : ''
   const headline = signIn || pending ? 'Sign-in in progress' : issues.length

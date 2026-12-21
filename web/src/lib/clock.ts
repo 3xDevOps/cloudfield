@@ -34,6 +34,12 @@ export function useClock(): number {
   return useSyncExternalStore(halfMinute.subscribe, halfMinute.snapshot, halfMinute.snapshot)
 }
 
+/** Text read from the time, such as an age in an accessible name: the tick re-renders only when the text changes. */
+export function useClockText(text: (now: number) => string): string {
+  const read = () => text(Date.now())
+  return useSyncExternalStore(halfMinute.subscribe, read, read)
+}
+
 /** A once-a-second tick for a live elapsed time; it holds still while inactive. */
 export function useSecondClock(active: boolean): number {
   return useSyncExternalStore(active ? second.subscribe : idle, second.snapshot, second.snapshot)

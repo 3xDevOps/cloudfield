@@ -598,6 +598,9 @@ func (e *engine) loadSaved(ctx context.Context, rec *record) error {
 			err = fmt.Errorf("vm runtime: restore VM %s: its memory is not mapped from the saved memory file: %w%s", key, err, e.logTail(key))
 		}
 	}
+	if err == nil {
+		err = e.routeHelpers(ctx, rec)
+	}
 	if err != nil {
 		e.kill(context.WithoutCancel(ctx), key)
 		return err

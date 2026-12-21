@@ -111,16 +111,18 @@ export function AgentList({
         const signInWords = agent.login_problem ? 'Sign in again' : 'Sign in'
         const problem = installed && agent.login_problem
         const recover = runnable && signIn && problem
-        const action = runnable ? 'Run' : signIn ? signInWords : installed ? 'Log in' : 'Set up'
+        // The server signs this agent in nowhere: the action gives its reason, and is no main action.
+        const refused = !runnable && !!signIn && !!agent.sign_in_refused
+        const action = runnable ? 'Run' : refused ? 'See why' : signIn ? signInWords : installed ? 'Log in' : 'Set up'
         const button = (runnable || signIn || setup) && (
           <Button
             size="sm"
-            variant={agent.name === primary && !recover ? 'primary' : 'secondary'}
+            variant={agent.name === primary && !recover && !refused ? 'primary' : 'secondary'}
             data-agent-action={agent.name}
-            aria-label={!runnable && signIn ? `${signInWords} to ${name}` : `${action} ${name}`}
+            aria-label={refused ? `See why ${name} sign-in is unavailable` : !runnable && signIn ? `${signInWords} to ${name}` : `${action} ${name}`}
             onClick={() => (runnable ? onRun(agent) : signIn ? signIn(agent) : setup?.(agent))}
           >
-            {settings && (runnable ? <Play /> : installed ? <LogIn /> : <Plus />)}
+            {settings && (runnable ? <Play /> : installed ? !refused && <LogIn /> : <Plus />)}
             {action}
           </Button>
         )

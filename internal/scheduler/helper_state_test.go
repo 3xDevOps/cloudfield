@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/ompbroker"
 )
 
 func TestHelperStateOfEachAgent(t *testing.T) {
@@ -34,12 +36,23 @@ func TestHelperStateOfEachAgent(t *testing.T) {
 			Seed: at(".gemini/antigravity-cli/antigravity-oauth-token", ".gemini/antigravity-cli/settings.json", ".gemini/antigravity-cli/cache/onboarding.json"),
 		},
 		"custom": {Overlay: at(".")},
+		// omp looks for its plugins, session files and blobs in its data
+		// directory, which is the helper's own: there the helper is shown
+		// its layer's. The copy takes the session files and blobs.
+		"omp": {
+			Overlay: at("."), Private: at(".local/share/omp", ".local/state/omp", ".cache/omp"),
+			Loopbacks:     []guest.Loopback{{Port: ompBrokerPort, Path: path.Join(ompBrokerDir, ompbroker.SocketName)}},
+			Conversations: at(".omp/agent/sessions", ".omp/agent/blobs"),
+			Shown: []guest.HelperShown{
+				{Dir: home + "/.omp/plugins", At: home + "/.local/share/omp/plugins"},
+				{Dir: home + "/.omp/agent/sessions", At: home + "/.local/share/omp/sessions"},
+				{Dir: home + "/.omp/agent/blobs", At: home + "/.local/share/omp/blobs"},
+			},
+		},
 	}
 	// The agents that get a VM of their own, each with the login file the
-	// profile does not say the agent rewrites in place, or the place its
-	// conversations are written that no copy reaches.
+	// profile does not say the agent rewrites in place.
 	ownVM := map[string]string{
-		"omp":   ".local/share/omp/sessions",
 		"codex": ".codex/auth.json", "pi": ".pi/agent/auth.json", "opencode": ".local/share/opencode/auth.json",
 		"gemini": ".gemini/.env", "cursor": ".config/cursor/auth.json",
 	}
@@ -59,7 +72,7 @@ func TestHelperStateOfEachAgent(t *testing.T) {
 		}
 		delete(want, profile.Name)
 		if err != nil || !slices.Equal(got.Overlay, w.Overlay) || !slices.Equal(got.Private, w.Private) ||
-			!slices.Equal(got.Seed, w.Seed) || !slices.Equal(got.Through, w.Through) || !slices.Equal(got.Loopbacks, w.Loopbacks) || !slices.Equal(got.Conversations, w.Conversations) {
+			!slices.Equal(got.Seed, w.Seed) || !slices.Equal(got.Through, w.Through) || !slices.Equal(got.Loopbacks, w.Loopbacks) || !slices.Equal(got.Conversations, w.Conversations) || !slices.Equal(got.Shown, w.Shown) {
 			t.Errorf("%s: got %+v, %v, want %+v", profile.Name, got, err, w)
 		}
 		// A helper writes through nothing but a login file the session has

@@ -33,6 +33,7 @@ for it. It never takes either from the document.
 | Limits | `limits`, `settings` |
 | Placement | `placement-grant`, `placement-lease`, `machine-order` |
 | A certified controller | `lease-create` |
+| A worker's own key | `worker-join`, `worker-report` |
 | A certified worker | [`usage-record`](#the-usage-record) |
 
 This module defines the payloads of [team limits](limits.md),

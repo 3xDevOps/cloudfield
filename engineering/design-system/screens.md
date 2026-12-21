@@ -472,9 +472,9 @@ Which agent CLIs are installed and ready, which need a sign-in, and the defaults
   "Installed"), at one size in every state, after its status mark; then one [card](surfaces.md#cards) of rows divided
   by `--seam` lines. A row, left to right: the [logo](status-identity.md#agent-logos) in colour on a 28px
   [icon tile](surfaces.md#icon-tiles-and-wells), the name, the [state badge](status-identity.md#state-badge), the
-  default mode as a quiet select, the main action as a Small button (Run, Sign in, Sign in again, Log in) and `⋯`
-  (Set up again; Remove… in `--state-failed`). A signed-out login's real error sits under the row, indented to the
-  name, in code and in full.
+  default mode as a quiet select, the main action as a Small button (Run, Sign in, Sign in again, Log in; a
+  `secondary` See why where the server signs the agent in nowhere) and `⋯` (Set up again; Remove… in
+  `--state-failed`). A signed-out login's real error sits under the row, indented to the name, in code and in full.
 - **Badges:** Ready, Installed and Login found are Done; No login found, Signed out and Sign-in refused are Needs you;
   Sign-in in progress is Working; Needs attention (a limit, Automatic off, a read error) is a warning tag.
 - **Under a row**, indented to the name: Claude Code's logins line ("Automatic / Tries work first", **N logins**),
@@ -501,7 +501,9 @@ Which agent CLIs are installed and ready, which need a sign-in, and the defaults
   the Check mark in place of its number. The mode choice is two [choice cards](forms.md#radios-and-choice-cards) with a
   still preview each.
 - **Sign-in dialog:** 640px, a [step bar](surfaces.md#steps) (Name, Sign in, Done), a spinner beside every wait, the
-  sign-in link and Paste code in a well over the terminal.
+  sign-in link and Paste code in a well over the terminal. Where the server keeps a default sign-in out of the
+  dashboard, the dialog and Set up show the `cloudfield agent login <agent>` command in a code well with Copy, or the
+  server's reason in a Needs you callout, and nothing starts.
 - **States:** loading is a skeleton of the card; a failed list read is a failed callout with Retry above Agent
   settings, or at the top of the logins while they are open; no agents is the empty state with **Add agent…**.
 

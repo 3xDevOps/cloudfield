@@ -301,8 +301,10 @@ board card, a session list row, a feed entry or the members and
 devices views keeps moving without re-rendering
 the row. `compact` renders `compactAge` instead: the same steps as `timeAgo`
 in a few characters ("now" under a minute, then "15m", "3h", "2d", "1w",
-"2mo", "1y"). A sidebar session row reads the clock itself as well, because its
-accessible name carries the age. A per-second countdown, such as a queued
+"2mo", "1y"). A sidebar session row's accessible name carries the age and a
+wait's "checked" age, so the row builds that name inside `useClockText`: a
+tick re-renders the row only when the name changes, so a list of hundreds of
+sessions does not re-render on every tick. A per-second countdown, such as a queued
 message's delivery (`DeliveryCountdown`), is its own small component and
 re-renders only its text.
 
@@ -1607,7 +1609,11 @@ What gives way first:
   the sidebar carries one notice row. Technical output is bounded, and every
   prompt's actions sit on their own row so long diagnostics never hide them.
 - **The sidebar** keeps the session list scrollable between its fixed header and
-  its navigation rows and footer, from 220px wide up.
+  its navigation rows and footer, from 220px wide up. On a desktop the list
+  paints its own `bg-chrome` fill: at 1x scale Chromium scrolls a list on the
+  compositor only over an opaque fill, and over a clear one paints it again on
+  every frame of a scroll, which with hundreds of sessions costs most of each
+  frame.
 - **A session tile** is never narrower than 420px or shorter than 400px. A
   split with no room for that adds a tab instead, and a stored layout that no
   longer fits shows the focused tile alone
@@ -9018,6 +9024,15 @@ launch access show "Login found" in place of "Ready". A usage limit or
 login warning marks the row that needs attention. "Signed out" and
 "Sign-in refused" keep `login_problem` below unless it repeats the status.
 On older servers the Codex row offers only the default login.
+Where `agent.list` gives `sign_in_sandbox` or `sign_in_refused`,
+`DefaultSignIn` and `AgentSetup` render `SignInElsewhere` (the CLI command,
+or the server's reason) in place of every default sign-in: no terminal tab
+opens and no API key is sent. `DefaultSignIn` keeps that for the open
+dialog whatever a later read says. A running sign-in with
+`replaces: "default"`, in the dialog's target or in `agent.login.list`,
+makes `AddedSignIn` and `NamedCodexSignIn` render `DefaultSignInRuns`:
+the same command, no sign-in socket, no `agent.login.add` and no result
+wait.
 Onboarding and Settings keep the installation status and supported modes
 on each row.
 

@@ -160,6 +160,19 @@ func (s *Scheduler) ensureTerminalLocked(ctx context.Context, member domain.Memb
 		defer func() { _ = s.cfg.Homes.TouchCache(member, "terminal") }()
 	}
 	if existing, cleanupPending := s.terminalSnapshot(member); existing != nil {
+		if !cleanupPending && s.cfg.ScopedSessions {
+			current, err := s.scopedTerminalCurrent(ctx, existing)
+			if err != nil {
+				return nil, err
+			}
+			if !current {
+				// Stopped, it fails the fingerprint check and is made again.
+				if err = s.cfg.Runtime.Stop(ctx, existing.containerID, s.cfg.StopGrace); err != nil && !errors.Is(err, runtime.ErrNotFound) {
+					return nil, fmt.Errorf("scheduler: %w cannot keep a terminal whose home shows a login, and could not stop it: %w", ErrScopedSessions, err)
+				}
+				cleanupPending = true
+			}
+		}
 		if cleanupPending {
 			if err := s.cleanupExitedTerminalLocked(ctx, existing); err != nil {
 				return nil, err
@@ -269,6 +282,15 @@ type terminalStart struct {
 	image       string
 }
 
+// terminalShell is the command of a terminal's shell. With scoped sessions
+// the shell first prints scopedTerminalNotice, at each start.
+func (s *Scheduler) terminalShell() []string {
+	if !s.cfg.ScopedSessions {
+		return []string{"/bin/sh", "-c", terminalLogin}
+	}
+	return []string{"/bin/sh", "-c", "printf '%s\\n' \"$1\"\n" + terminalLogin, "sh", scopedTerminalNotice}
+}
+
 // startTerminalContainer starts m's terminal container from planned's
 // image. On failure it releases what it reserved, except a container it
 // could not destroy, which it retains and returns.
@@ -312,7 +334,7 @@ func (s *Scheduler) startTerminalContainer(ctx context.Context, m, planned *doma
 		Env:        plan.Env,
 		WorkingDir: plan.Home,
 		// Init hides child exec failures from Start, so select the shell inside the container.
-		Command:          []string{"/bin/sh", "-c", terminalLogin},
+		Command:          s.terminalShell(),
 		TTY:              true,
 		Mounts:           plan.Mounts,
 		User:             plan.User,
@@ -324,6 +346,15 @@ func (s *Scheduler) startTerminalContainer(ctx context.Context, m, planned *doma
 		Sudo:             plan.Sudo,
 	}
 	spec.Fingerprint = terminalFingerprint(spec, s.legacyImageName(s.cfg.StandardImage))
+	if s.cfg.ScopedSessions {
+		prefix, prefixErr := s.memberTerminalPrefix(ctx, member)
+		if prefixErr != nil {
+			s.releaseTerminalCoordination(member)
+			s.releaseTerminalReservation(terminalReservation)
+			return terminalStart{plan: plan}, prefixErr
+		}
+		spec.Fingerprint = prefix + spec.Fingerprint
+	}
 	// A container this call creates runs as plan.User; a kept one or a
 	// root one leaves its user to inspection.
 	createdUser := plan.User
@@ -754,7 +785,8 @@ type terminalAdoption struct {
 // exited container is left in place: the caller either starts it again or
 // replaces it, depending on its fingerprint. The probe mirrors
 // recoverSupervised: a short non-destructive Wait whose deadline means
-// "still running".
+// "still running". With scoped sessions a running one planned without them
+// is removed and not adopted.
 func (s *Scheduler) tryAdoptTerminal(ctx context.Context, member *domain.Member, row *domain.Terminal, cid runtime.ID) (*terminalAdoption, bool, error) {
 	probeCtx, cancel := context.WithTimeout(ctx, s.cfg.ExitProbeTimeout)
 	_, waitErr := s.cfg.Runtime.Wait(probeCtx, cid)
@@ -770,7 +802,69 @@ func (s *Scheduler) tryAdoptTerminal(ctx context.Context, member *domain.Member,
 		s.retainTerminalAfterRuntimeError(member, row, cid, terminalUnknownUser)
 		return nil, false, fmt.Errorf("scheduler: probe terminal container: %w", waitErr)
 	}
+	if s.cfg.ScopedSessions {
+		prefix, err := s.memberTerminalPrefix(ctx, member.ID)
+		if err != nil {
+			return nil, false, err
+		}
+		info, err := s.cfg.Runtime.Inspect(ctx, cid)
+		if err != nil {
+			return nil, false, fmt.Errorf("scheduler: inspect terminal container: %w", err)
+		}
+		if !strings.HasPrefix(info.Fingerprint, prefix) {
+			// It was made before scoped sessions were on and shows the
+			// whole home, or before a login it shows was known, so it
+			// does not run on.
+			if err = s.destroyTerminalContainer(ctx, cid); err != nil {
+				return nil, false, fmt.Errorf("scheduler: %w cannot keep a terminal that shows the whole home, and could not remove it: %w", ErrScopedSessions, err)
+			}
+			return nil, false, nil
+		}
+	}
 	return s.pendingTerminalAdoption(member, row, cid, terminalUnknownUser), true, nil
+}
+
+// scopedTerminalPrefix starts the fingerprint of a scoped terminal:
+// scopedTerminalMark, then a hash of every login path in logins
+// (agentLogins), which the terminal's home hides. A terminal made before
+// one of them was known has another prefix.
+func scopedTerminalPrefix(logins map[string][]string) string {
+	var paths []string
+	for _, rels := range logins {
+		paths = append(paths, rels...)
+	}
+	slices.Sort(paths)
+	sum := sha256.Sum256([]byte(strings.Join(paths, "\n")))
+	return scopedTerminalMark + hex.EncodeToString(sum[:8]) + "-"
+}
+
+// memberTerminalPrefix is scopedTerminalPrefix of the login paths known
+// for member now.
+func (s *Scheduler) memberTerminalPrefix(ctx context.Context, member domain.MemberID) (string, error) {
+	logins, err := s.agentLogins(ctx, member)
+	if err != nil {
+		return "", err
+	}
+	return scopedTerminalPrefix(logins), nil
+}
+
+// scopedTerminalCurrent reports whether the registered terminal sup was
+// made with scoped sessions and hides every login path known now. One the
+// server kept after a failed probe was never checked, and one made before
+// an agent was registered shows that agent's login.
+func (s *Scheduler) scopedTerminalCurrent(ctx context.Context, sup *terminalSupervision) (bool, error) {
+	prefix, err := s.memberTerminalPrefix(ctx, sup.member)
+	if err != nil {
+		return false, err
+	}
+	info, err := s.cfg.Runtime.Inspect(ctx, sup.containerID)
+	if errors.Is(err, runtime.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("scheduler: inspect terminal container: %w", err)
+	}
+	return strings.HasPrefix(info.Fingerprint, prefix), nil
 }
 
 // pendingTerminalAdoption captures ownership before runtime metadata, PTY
@@ -972,6 +1066,9 @@ func (s *Scheduler) EnsureTerminalTab(ctx context.Context, member domain.MemberI
 		return fmt.Errorf("scheduler: build terminal tab environment: %w", err)
 	}
 	argv := []string{"/bin/bash", "-l"}
+	if s.cfg.ScopedSessions {
+		argv = s.terminalShell()
+	}
 	att, err := s.cfg.Runtime.ExecTTY(ctx, runtime.ID(terminal.ContainerID), argv, plan.Home, cols, rows)
 	if err != nil {
 		var exitErr *runtime.ExecExitError

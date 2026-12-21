@@ -52,6 +52,11 @@ type LoginSignIns interface {
 	// AddedLoginsRefusal is why no added login of agent can start member's
 	// own sessions here; empty when one can.
 	AddedLoginsRefusal(ctx context.Context, member domain.MemberID, agent string) string
+	// DefaultSignIn says where member signs in the default login of agent
+	// when not in their terminal: in a sandbox of its own, which
+	// BeginLoginReplace of domain.DefaultLogin reserves, or nowhere, with
+	// the reason.
+	DefaultSignIn(ctx context.Context, member domain.MemberID, agent string) (sandbox bool, refusal string)
 	// EndLoginSignIns ends member's running sign-ins before the member is
 	// removed or merged into another.
 	EndLoginSignIns(ctx context.Context, member domain.MemberID) error
@@ -199,7 +204,16 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 	if perr != nil {
 		return nil, perr
 	}
-	if !p.Console && s.cfg.Operator.Current().Settings.KeysOnly(p.Agent, true, false) {
+	// The default login, which a server with scoped sessions signs in in a
+	// sandbox of its own, is no added login.
+	def := false
+	if domain.LoginID(p.Replace) == domain.DefaultLogin && s.cfg.LoginSignIns != nil {
+		var refusal string
+		if def, refusal = s.cfg.LoginSignIns.DefaultSignIn(ctx, member, p.Agent); refusal != "" {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: refusal}
+		}
+	}
+	if !def && !p.Console && s.cfg.Operator.Current().Settings.KeysOnly(p.Agent, true, false) {
 		return nil, &protocol.Error{Code: protocol.CodeDenied, Message: "added logins set by your operator"}
 	}
 	logins, perr := s.agentLoginCaller(ctx, member, p.Agent)
@@ -218,6 +232,9 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 	}
 	var replaced domain.AgentLogin
 	switch {
+	case def && (p.Name != "" || p.Shared != nil):
+		return nil, invalidParams("a sign-in of the default login takes no name and no shared")
+	case def:
 	case domain.LoginID(p.Replace) == domain.DefaultLogin:
 		return nil, invalidParams("the default login is the one in your home; sign it in again with cloudfield agent login " + p.Agent)
 	case p.Replace != "":
@@ -241,7 +258,9 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 	}
 	var id domain.LoginID
 	var err error
-	if replaced.ID != "" {
+	if def {
+		id, err = signIns.BeginLoginReplace(ctx, member, p.Agent, domain.DefaultLogin, p.Console, audit(MethodAgentLoginReplaced))
+	} else if replaced.ID != "" {
 		id, err = signIns.BeginLoginReplace(ctx, member, p.Agent, replaced.ID, p.Console, audit(MethodAgentLoginReplaced))
 	} else if p.Agent == "codex" {
 		id, err = signIns.BeginLoginSignIn(ctx, member, p.Agent, p.Name, false, false, audit(MethodAgentLoginAdded))

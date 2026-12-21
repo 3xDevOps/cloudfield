@@ -74,6 +74,8 @@ Press **Ctrl+K** (**Cmd+K** on macOS) to search for a command.
   Check [what persists in a member's home](environment-home.md).
 - [Choose a network route](networking.md), [configure the edge relay](edge.md)
   or [move off a retiring address](edge-retire.md).
+- [Give sessions less of a member's home, memory and GitHub login](scoped-sessions.md)
+  on a machine people share.
 - [Review isolation and permissions](security.md), [read the privacy policy](privacy.md)
   and [check open source notices](notices.md).
 - **Developer nightly builds for rapid iteration** - [Register another machine](machines.md).

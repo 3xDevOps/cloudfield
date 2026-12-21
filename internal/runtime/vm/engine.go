@@ -144,9 +144,11 @@ type engine struct {
 	hostHasID func(ctx context.Context, id int) (bool, error)
 	netMu     sync.Mutex
 	reserved  map[int]bool
-	dns       *dnsRelay
-	listenDNS func() (*dnsRelay, error)
-	primary   []netip.Addr
+	// helperAddr is the helper address given last, under netMu.
+	helperAddr netip.Addr
+	dns        *dnsRelay
+	listenDNS  func() (*dnsRelay, error)
+	primary    []netip.Addr
 
 	promotions sync.WaitGroup
 	builds     sync.WaitGroup
@@ -550,6 +552,9 @@ func (e *engine) startLocked(ctx context.Context, key string) (err error) {
 		}
 	}()
 	if err = e.boot(ctx, rec); err != nil {
+		return err
+	}
+	if err = e.routeHelpers(ctx, rec); err != nil {
 		return err
 	}
 	// A boot for capture runs no setup script.

@@ -85,7 +85,10 @@ func (s *Scheduler) takeUpHaltedRun(ctx context.Context, entry *supervised, vms 
 	cid := entry.containerID
 	acpDriven, enhanced, card := entry.acp && !entry.appServer, entry.acp && entry.launchMode == domain.LaunchACP, entry.asleepCard
 	if s.runs[entry.runID] != entry || !entry.asleepRunning || !entry.asleepHalted || entry.asleepHeld || entry.sleeping || entry.waking != nil ||
-		entry.memorySaving > 0 || entry.memorySaved > 0 || entry.killRequested || entry.finalizing || s.guestsNeeded[cid] > 0 || s.heldLocked(entry.runID) != nil {
+		entry.memorySaving > 0 || entry.memorySaved > 0 || entry.killRequested || entry.finalizing || s.guestsNeeded[cid] > 0 || s.heldLocked(entry.runID) != nil ||
+		// A sandbox planned with the whole home never runs again once
+		// scoped sessions are on: the sleep sweep releases it.
+		s.cfg.ScopedSessions && !entry.scoped {
 		s.mu.Unlock()
 		return false, nil
 	}

@@ -36,6 +36,9 @@ message Process {
   // 9 is the helper of a session the process runs in, which this file
   // does not define.
   reserved 9;
+  // 10 starts that process in a cgroup of its own, which this file does
+  // not define.
+  reserved 10;
 }
 
 message SpawnRequest {
