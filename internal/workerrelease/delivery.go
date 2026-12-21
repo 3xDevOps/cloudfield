@@ -55,28 +55,48 @@ type Send func(ctx context.Context, op Operation) (Confirmation, error)
 // and it says nothing of a sandbox that appears again under the same
 // names: that takes a new decision and a new operation.
 type Deliveries struct {
-	dir  string
-	mark Mark
+	dir   string
+	mark  Mark
+	flush func(dir string) error
 
 	mu   sync.Mutex
 	busy map[string]chan struct{}
 }
 
-// OpenDeliveries opens the records in dir, which it creates. A new
-// process opens the same directory to find what an earlier one kept.
+// OpenDeliveries opens the records in dir, which it creates and syncs
+// with every directory above it. A new process opens the same directory
+// to find what an earlier one kept.
 func OpenDeliveries(dir string, mark Mark) (*Deliveries, error) {
+	return openDeliveries(dir, mark, syncDir)
+}
+
+// openDeliveries syncs every directory with flush, the way a test sees
+// and fails each sync.
+func openDeliveries(dir string, mark Mark, flush func(dir string) error) (*Deliveries, error) {
 	if dir == "" || mark == nil {
 		return nil, errors.New("workerrelease: no directory or no durability mark")
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("workerrelease: %w", err)
 	}
-	for _, d := range []string{dir, filepath.Dir(dir)} {
-		if err := syncDir(d); err != nil {
+	// A directory's name is kept by its parent. A call that failed earlier
+	// may have made any directory of the path and synced none, so nothing
+	// here tells a new one from an old one: each is synced, up to the root.
+	at, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, fmt.Errorf("workerrelease: %w", err)
+	}
+	for {
+		if err = flush(at); err != nil {
 			return nil, fmt.Errorf("workerrelease: %w", err)
 		}
+		parent := filepath.Dir(at)
+		if parent == at {
+			break
+		}
+		at = parent
 	}
-	return &Deliveries{dir: dir, mark: mark, busy: map[string]chan struct{}{}}, nil
+	return &Deliveries{dir: dir, mark: mark, flush: flush, busy: map[string]chan struct{}{}}, nil
 }
 
 // Deliver sends op with send and returns the worker's confirmation once
@@ -152,9 +172,6 @@ func (d *Deliveries) Deliver(ctx context.Context, op Operation, inventory Invent
 // that differs in any field from the operation kept under its id.
 func (d *Deliveries) Confirmed(op Operation) (Confirmation, error) {
 	want, intent, result, err := records(op)
-	if err == nil {
-		err = syncDir(d.dir)
-	}
 	for _, f := range []struct {
 		kind string
 		data []byte
@@ -166,6 +183,10 @@ func (d *Deliveries) Confirmed(op Operation) (Confirmation, error) {
 		if found, err = holds(d.path(op.ID, f.kind), f.data); err == nil && !found {
 			err = fmt.Errorf("no %s is stored", f.kind[1:])
 		}
+	}
+	if err == nil {
+		// A sync before the reads would not cover a name linked after it.
+		err = d.flush(d.dir)
 	}
 	if err != nil {
 		return Confirmation{}, unconfirmed("read the stored confirmation", err)
@@ -257,7 +278,7 @@ func (d *Deliveries) keep(path string, data []byte) error {
 		err = d.create(path, data)
 	}
 	if err == nil {
-		err = syncDir(d.dir)
+		err = d.flush(d.dir)
 	}
 	if err == nil {
 		if found, err = holds(path, data); err == nil && !found {
