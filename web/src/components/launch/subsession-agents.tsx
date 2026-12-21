@@ -1,5 +1,5 @@
 import { OptionValue } from './option-value'
-import { Network } from '@/components/icons'
+import { Bot } from '@/components/icons'
 import { Tooltip } from '@/components/ui/tooltip'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
@@ -126,7 +126,7 @@ export function SubsessionAgents({ settings, id, inline, disabled, onSignIn, cli
         <Button id={id} type="button" variant="ghost" size="sm" disabled={disabled}
           aria-label={`Subsession agents: ${summary}${attention}`}
           title={warnings.map((c) => `${rowLabel(c)}: ${stateWords(c)}`).join('\n') || undefined}>
-          <OptionValue icon={<Network />} caption="Subsession agents">
+          <OptionValue icon={<Bot />} caption="Subsession agents">
             <span className="flex items-center gap-1">
               {enabled.slice(0, 3).map(([agent]) => <AgentGlyph key={agent} agent={agent} colored className="size-4" />)}
               {enabled.length > 3 && `+${enabled.length - 3}`}

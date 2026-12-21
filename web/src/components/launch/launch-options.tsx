@@ -1,6 +1,6 @@
 import { OptionValue } from './option-value'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { ChevronDown, ChevronUp, Gauge, GitBranch } from '@/components/icons'
+import { ChevronDown, ChevronUp, GitBranch, SlidersHorizontal } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -307,7 +307,7 @@ export function RunLimitsOption({ value, onChange, effective, disabled }: {
     <Popover>
       <PopoverTrigger asChild>
         <Button type="button" variant="ghost" size="sm" title="Session limits" className="min-w-0 @max-[480px]/chat:shrink-0 @max-[480px]/chat:px-2">
-          <OptionValue icon={<Gauge />} caption="Session limits">{summary || 'Default'}</OptionValue>
+          <OptionValue icon={<SlidersHorizontal />} caption="Session limits">{summary || 'Default'}</OptionValue>
           <ChevronDown className="size-3 text-icon-faint" />
         </Button>
       </PopoverTrigger>
