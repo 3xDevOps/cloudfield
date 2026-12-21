@@ -5,9 +5,11 @@ import { ApiError } from '@/lib/api'
 import type { Api } from '@/lib/api'
 import { InsightsRoute } from '@/routes/insights'
 import { useStore } from '@/store'
+import { useKeptAnswers } from '@/store/kept'
 import { alice, fakeApi, run, serverInfo, systemContainer, systemStats, workspace } from '@/test/fixtures'
 
 function renderSystem(over: Partial<Api> = {}) {
+  useKeptAnswers.setState({}, true)
   useStore.setState({
     workspaces: { [workspace.id]: workspace },
     info: { ...serverInfo, member: alice },
@@ -112,6 +114,14 @@ describe('system tab', () => {
     await screen.findByRole('list', { name: 'Sandboxes by usage' })
     fireEvent.click(within(rows()[0]!).getByRole('button'))
     expect(useStore.getState().route).toEqual({ name: 'environment', params: {} })
+  })
+
+  it('opens again on the last numbers while it reads them again', async () => {
+    renderSystem()
+    await screen.findByRole('group', { name: 'CPU' })
+    cleanup()
+    render(<InsightsRoute params={{ tab: 'system' }} client={fakeApi({ systemStats: vi.fn(() => new Promise<never>(() => {})) })} />)
+    expect(screen.getByRole('group', { name: 'CPU' }).textContent).toContain('41%')
   })
 
   it('starts over when the signed-in identity changes', async () => {

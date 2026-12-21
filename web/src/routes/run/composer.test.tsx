@@ -90,6 +90,14 @@ describe('session drop target status', () => {
     expect(screen.queryByRole('button', { name: 'Interrupt the agent' })).toBeNull()
   })
 
+  it('keeps the docked box on screen while a reopened session first connects, and hides it while it reconnects', () => {
+    mount({ id: 'run_docked_open', mode: 'acp', acp: true }, every, { docked: true, collapsed: true })
+    act(() => useStore.getState().acpStream('run_docked_open', 'connecting'))
+    expect(screen.getByRole('combobox', { name: 'Message the agent' })).toBeDefined()
+    act(() => useStore.getState().acpStream('run_docked_open', 'reconnecting'))
+    expect(screen.queryByRole('combobox', { name: 'Message the agent' })).toBeNull()
+  })
+
   it('reports the available attachment room to the session pane', async () => {
     const onDropStatus = vi.fn()
     mount({ mode: 'tui', acp: false }, every, { onDropStatus })

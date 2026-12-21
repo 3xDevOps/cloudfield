@@ -39,6 +39,15 @@ describe('memory page', () => {
     expect(screen.queryByRole('button', { name: 'Assistant memory' })).toBeNull()
   })
 
+  it('opens again with the notes it read last time while it reads them again', async () => {
+    seed()
+    const first = render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(async (params: MemorySearchParams) => search(params)) })} />)
+    await screen.findByRole('list', { name: 'Notes' })
+    first.unmount()
+    render(<MemoryRoute params={{}} client={fakeApi({ memorySearch: vi.fn(() => new Promise<never>(() => {})) })} />)
+    expect(titles()).toEqual([answer.title, workspacePin.title, agentNote.title, myPin.title, outcome.title])
+  })
+
   it('folds notes by kind, pinned first, each with where it came from, its PR and age', async () => {
     seed()
     const client = fakeApi({ memorySearch: vi.fn(async (params: MemorySearchParams) => search(params)) })

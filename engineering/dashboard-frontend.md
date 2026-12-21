@@ -1766,6 +1766,14 @@ Removal also repairs the selection and open route before any refresh awaits.
   store subscription on `gitSeq[runID]`) instead of polling.
   `git.branch.renamed` first re-reads the session's record, which every view
   takes the branch's name from.
+- **A page keeps its last answer.** A page that reads its own data keeps
+  what it read while it is closed, so opening it again draws that at once
+  and the refresh replaces it in place: Memory's notes and brief and
+  Insights' numbers through `useKept` (`src/store/kept.ts`), keyed by what
+  was read; the Activity feed, which keeps the rows inside the window it
+  re-reads; Templates in its own list store; and the Docker offer's status
+  in `sysboxStatus`. Kept answers go when the member or the server changes.
+  Loading shows only for a page that has never had an answer.
 - **A failed hydration retries** on the same backoff, and the affected panes
   say the server is unreachable rather than animating skeletons forever. That
   generic copy never overwrites a more precise error already recorded.
@@ -2313,11 +2321,10 @@ Finished say "No sessions of Bob here." with **Show everyone**, as the
 sidebar does. An unreachable server shows its error in place of the
 columns.
 
-**Motion.** Switching between Board and List glides every card that is in
-both from its old place to its new one (`useCardGlide` in
-`src/routes/board/glide.ts`); switching to or from Map is instant. A live
-update that moves one to eight cards to another column glides them and the
-cards they displace. Each Board column clips its own scroll, so a card that
+**Motion.** Switching between Board, List and Map changes the cards at
+once. A live update that moves one to eight cards to another column glides
+them and the cards they displace (`useMoveGlide` in
+`src/routes/board/glide.ts`). Each Board column clips its own scroll, so a card that
 lands in another column glides only vertically there and fades in.
 Hydration, a reconnect's snapshot,
 a change of workspace, owner filter or archive view, and reorders within a column
@@ -10287,7 +10294,7 @@ an unrelated branch from the original local workspace.
 `src/routes/settings/` is available through either gateway. A nav on the
 left lists categories in three groups, the open one marked by a selection
 that glides between them on desktop; the selected category fills the
-content pane, a `PageBody` that fades in when the category changes. `registry.ts` holds the categories and one entry per setting
+content pane, a `PageBody`. `registry.ts` holds the categories and one entry per setting
 (id, label, help, keywords, and a gate over capabilities, admin, assistant
 availability, onboarding and membership). A category shows in the nav only
 while one of its entries is visible, so the nav and search never disagree.

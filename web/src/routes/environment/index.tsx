@@ -39,7 +39,8 @@ function Environment() {
       <TerminalDock
         containment="fill"
         header={mobile ? undefined : (actions, line) => <ViewHeader title="Environment" subtitle={line} actions={actions || undefined} />}
-        aside={!mobile && <aside aria-label="About this environment" className="hidden w-72 shrink-0 flex-col gap-2 overflow-y-auto border-l border-seam p-3 @4xl/env:flex"><NewSessionsGet /></aside>}
+        // Also on a phone, too narrow to show it: dropping it there rebuilds the terminal, and loses its focus, as the window crosses the phone width.
+        aside={<aside aria-label="About this environment" className="hidden w-72 shrink-0 flex-col gap-2 overflow-y-auto border-l border-seam p-3 @4xl/env:flex"><NewSessionsGet /></aside>}
       />
     </div>
   )

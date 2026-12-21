@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { ApiError, type Api } from '@/lib/api'
 import { useStore } from '@/store'
+import { useKept, useKeptAnswers } from '@/store/kept'
 import { message } from '@/lib/format'
 import type { SystemContainer, SystemHost, SystemOthers, SystemSample, SystemStatsResult } from '@/lib/types'
 import { appendHistory, mergeSamples, type History } from '@/routes/insights/system/model'
@@ -55,6 +56,8 @@ function visible(): boolean {
 
 type Shared = Omit<SystemStatsState, 'paused'>
 
+const keptKey = 'insights:system'
+
 // One reader for the page: every hook shows the same answers, and one loop polls while any of them asks.
 const fresh: Shared = { stats: null, error: '', unsupported: false, intervalMs: defaultIntervalMs }
 let shared = fresh
@@ -102,7 +105,7 @@ function poll(client: Api): () => void {
       if (stopped) return
       newest = Math.max(newest, result.samples.at(-1)?.t_ms ?? 0)
       wait = result.interval_ms || defaultIntervalMs
-      publish({ stats: fold(shared.stats, result), error: '', unsupported: false, intervalMs: wait })
+      publish({ stats: fold(shared.stats ?? (useKeptAnswers.getState()[keptKey] as SystemStats | undefined) ?? null, result), error: '', unsupported: false, intervalMs: wait })
       if (!again && result.containers.some((c) => c.cpu_cores === undefined)) {
         timer = setTimeout(() => void read(true), measuredAgainMs)
         return
@@ -157,4 +160,14 @@ export function useSystemStats(client: Api, connection: string, on = true): Syst
   useEffect(() => (polling ? hold(client) : undefined), [client, polling, identity])
 
   return { stats, error, unsupported, paused: !shown ? 'hidden' : connection === 'live' ? null : 'offline', intervalMs }
+}
+
+/** The System tab's reader: it opens again on the last numbers, and the first answer folds into them. */
+export function useKeptSystemStats(client: Api, connection: string): SystemStatsState {
+  const state = useSystemStats(client, connection)
+  const [kept, keep] = useKept<SystemStats | null>(keptKey, null)
+  useEffect(() => {
+    if (state.stats) keep(state.stats)
+  }, [state.stats, keep])
+  return state.stats ? state : { ...state, stats: kept }
 }

@@ -169,6 +169,15 @@ describe('saved launch draft', () => {
     expect((await screen.findByLabelText('Task') as HTMLTextAreaElement).value).toBe('Escape preserves this')
   })
 
+  it('leaves on Escape with nothing focused, as after a click on an empty part of the window', async () => {
+    render(<LaunchHost />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    act(() => (document.activeElement as HTMLElement | null)?.blur())
+    expect(document.activeElement).toBe(document.body)
+    await userEvent.keyboard('{Escape}')
+    expect(useStore.getState().route.name).toBe('board')
+  })
+
   it('keeps a blank draft collapsed with Escape when the page is clicked after it', async () => {
     render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))

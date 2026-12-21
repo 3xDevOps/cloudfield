@@ -109,11 +109,7 @@ export function Board() {
 
   const captureLayout = useCardGlide(area, layout)
   useMoveGlide(captureLayout, !cardsLaidOut || !hydrated ? [] : [column('needs-you'), ...(listed ? [review] : []), column('working'), finished], [activeWorkspace, owner, showArchived, layout].join(' '))
-  const choose = (value: string) => {
-    const next = value as BoardView
-    if (cardsLaidOut && (next === 'board' || next === 'list')) captureLayout()
-    setView(activeWorkspace, next)
-  }
+  const choose = (value: string) => setView(activeWorkspace, value as BoardView)
 
   const navigate = useStore((s) => s.navigate)
   const pick = (card: BoardCard) => (card.group === 'needs-you' ? openCard(card, navigate) : navigate('run', { runId: card.run.id }))

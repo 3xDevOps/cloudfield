@@ -9,13 +9,13 @@ import { PaneHeader } from '@/components/ui/pane-header'
 import { StatTile } from '@/components/ui/stat-tile'
 
 describe('PageBody', () => {
-  it('centres one column at the named width and fades in', () => {
+  it('centres one column at the named width and shows it at once', () => {
     render(<PageBody width="xl" data-testid="body" />)
     const cls = screen.getByTestId('body').getAttribute('class')!
     expect(cls).toContain('max-w-6xl')
     expect(cls).toContain('gap-8')
-    expect(cls).toContain('animate-fade-in')
-    expect(cls).toContain('motion-reduce:animate-none')
+    // A page the person opens again was already known: no entrance.
+    expect(cls).not.toContain('animate-')
   })
 
   it('lets a page tighten its own gap', () => {

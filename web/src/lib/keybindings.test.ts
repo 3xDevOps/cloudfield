@@ -11,6 +11,8 @@ function overlap(a: KeyScope, b: KeyScope): boolean {
   if (a === 'review' || b === 'review') return false
   if (a === 'needs-you' || b === 'needs-you') return a === 'request' || b === 'request'
   if (a === 'global' || b === 'global') return true
+  // New session covers the page it was opened from, which answers no key until it shows again.
+  if (a === 'launch' || b === 'launch') return a === 'composer' || b === 'composer'
   return a === 'run' || b === 'run'
 }
 

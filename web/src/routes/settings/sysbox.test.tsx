@@ -20,6 +20,7 @@ function seed(member = alice, capabilities: GatewayCapabilities | null = withMet
     capabilities,
     sysboxNudgeDismissed: false,
     sysboxState: null,
+    sysboxStatus: null,
   })
 }
 
@@ -219,6 +220,16 @@ describe('Docker nudge', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Install' }))
     await settle()
     expect(api.sysboxInstall).toHaveBeenCalledTimes(1)
+  })
+
+  test('a page that opens again shows the last answer at once while it reads again', async () => {
+    seed()
+    const first = render(<SysboxNudge client={client([{ state: 'off' }])} />)
+    await settle()
+    first.unmount()
+    const waiting = { ...client([{ state: 'off' }]), sysboxStatus: vi.fn(() => new Promise<SysboxStatus>(() => {})) } as unknown as Api
+    render(<SysboxNudge client={waiting} />)
+    expect(screen.getByText('Let agents use Docker in their sessions')).toBeTruthy()
   })
 
   test('shows unsupported after an install from off, then Dismiss', async () => {

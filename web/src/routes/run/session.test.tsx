@@ -1014,6 +1014,20 @@ describe('the Enhanced session view', () => {
     await waitFor(() => expect(document.activeElement?.id).toBe('session-request-docked-run_1'))
   })
 
+  it('shows no request from an earlier visit until the stream catches up, since it may have been answered elsewhere', async () => {
+    const waiting = () => acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true, pending: [permission] }) }, [item('turn_start', 1), item('request', 1, { request: permission })])
+    const docked = () => document.getElementById('session-request-docked-run_1')
+    const first = open()
+    waiting()
+    await waitFor(() => expect(docked()).not.toBeNull())
+    first.unmount()
+    open()
+    expect(useStore.getState().acpSessions.run_1?.pending).toEqual([permission])
+    expect(docked()).toBeNull()
+    waiting()
+    await waitFor(() => expect(docked()).not.toBeNull())
+  })
+
   it('sends a form answer with its values', async () => {
     const question = { id: 'req_2', kind: 'question' as const, title: 'Which database?', status: 'pending' as const, schema: { type: 'object', properties: { db: { type: 'string', title: 'Database' } } }, options: [{ id: 'accept', name: 'Accept' }, { id: 'decline', name: 'Decline' }] }
     open()
@@ -1531,7 +1545,10 @@ describe('the Enhanced composer draft', () => {
   it.each(['reconnecting', 'offline'] as const)('keeps the message box and its focus while the stream is %s, and sends nothing until it is live', async (down) => {
     vi.mocked(api.runInject).mockClear().mockResolvedValue(sent)
     open()
-    expect((await box()).getAttribute('placeholder')).toBe('Connecting to the agent…')
+    // Like a skeleton, the first connect's look waits 200ms.
+    const opening = await box()
+    expect(opening.getAttribute('placeholder')).not.toBe('Connecting to the agent…')
+    await waitFor(() => expect(opening.getAttribute('placeholder')).toBe('Connecting to the agent…'))
     acpSocket().open(lease)
     const field = await box()
     const placeholder = 'Message the agent, / for commands, @ for files'

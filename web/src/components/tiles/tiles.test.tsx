@@ -881,7 +881,8 @@ describe('focus', () => {
     press(']')
     await settled()
     press('c')
-    expect(state().route.params).toMatchObject({ runId: 'run_2', view: 'session' })
+    expect(state().route.params).toMatchObject({ runId: 'run_2', view: 'trace' })
+    expect(tile(2).getAllByRole('combobox', { name: 'Message the agent' })).toContain(document.activeElement)
     expect(names()[0]).toBe(`${first}, Chat, tile 1 of 2`)
 
     await settled()
