@@ -42,7 +42,8 @@ function fold(previous: SystemStats | null, result: SystemStatsResult): SystemSt
     containers: result.containers,
     containersAt: at,
     containersError: result.containers_error ?? '',
-    containersHeld: sameSnapshot && Boolean(result.containers_error),
+    // The same sample read twice repeats its own error; only a new error means a newer sample failed.
+    containersHeld: sameSnapshot && Boolean(result.containers_error) && (previous.containersHeld || result.containers_error !== previous.containersError),
     others: result.others,
     history: at === 0 || sameSnapshot ? previous?.history ?? new Map() : appendHistory(previous?.history ?? new Map(), result.containers, at),
   }

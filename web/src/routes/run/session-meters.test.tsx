@@ -117,6 +117,15 @@ describe('SessionMeters', () => {
     expect([resources()!.getAttribute('aria-label'), failed(), marked()]).toEqual([figures, undefined, false])
   })
 
+  it('marks nothing when the page reads a fresh sample twice and only another container failed', async () => {
+    const partial = '1 of 3 containers could not be sampled: container stats: No such container: c3'
+    stats.mockImplementation(async () => systemStats({ containers_at_ms: 2, containers: [systemContainer(), systemContainer({ owner_id: 'run_2', cpu_cores: undefined })], containers_error: partial }))
+    render(<SessionMeters run={session('run_1', { state: 'awake' })} active onOpen={() => {}} />)
+    await act(() => vi.advanceTimersByTimeAsync(1500))
+    expect(stats).toHaveBeenCalledTimes(2)
+    expect([resources()!.getAttribute('aria-label'), resources()!.querySelector('svg.text-state-failed')]).toEqual(['Memory 4.0 GB of 8.0 GB, CPU 2.50 of 4 cores', null])
+  })
+
   it('keeps the bars the page already read when another session replaces this one', async () => {
     const { rerender } = render(<SessionMeters key="run_1" run={session('run_1', { state: 'awake' })} active onOpen={() => {}} />)
     await act(() => vi.advanceTimersByTimeAsync(0))
