@@ -49,7 +49,7 @@ function Actions({ issue }: { issue: LinearIssue }) {
           <StatusMark tone="working" still />Open session
         </Button>
       ) : (
-        <Button size="sm" variant="secondary" onClick={() => useStore.getState().openLaunchWithTask(linearTask(issue), { identifier: issue.identifier, url: issue.url })}>Start session</Button>
+        <Button size="sm" variant="secondary" data-launch-opener={`linear:${issue.identifier}`} onClick={() => useStore.getState().openLaunchWithTask(linearTask(issue), { identifier: issue.identifier, url: issue.url })}>Start session</Button>
       )}
       <a className={buttonVariants({ variant: 'ghost', size: 'sm' })} href={issue.url} target="_blank" rel="noreferrer">
         <Linear aria-hidden className="size-3.5" />Open in Linear

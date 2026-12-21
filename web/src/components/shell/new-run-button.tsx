@@ -39,11 +39,11 @@ export function ResumeDraftButton({ compact = false, className }: { compact?: bo
   const openLaunch = useStore((s) => s.openLaunch)
   if (!kept) return null
   return compact ? (
-    <Button variant="secondary" size="icon" label="Resume new session draft" className="size-7" onClick={openLaunch}>
+    <Button variant="secondary" size="icon" label="Resume new session draft" className="size-7" data-launch-opener="resume-draft-compact" onClick={openLaunch}>
       <FilePen />
     </Button>
   ) : (
-    <Button variant="secondary" className={cn('h-(--row-height) w-full justify-start gap-2 pr-1.5 pl-2.25 text-ui-sm', className)} onClick={openLaunch}>
+    <Button variant="secondary" className={cn('h-(--row-height) w-full justify-start gap-2 pr-1.5 pl-2.25 text-ui-sm', className)} data-launch-opener="resume-draft" onClick={openLaunch}>
       <FilePen className="size-3.75" />
       <span className="truncate">Resume new session draft</span>
     </Button>

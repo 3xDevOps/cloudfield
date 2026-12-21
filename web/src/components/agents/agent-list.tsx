@@ -119,6 +119,7 @@ export function AgentList({
             size="sm"
             variant={agent.name === primary && !recover && !refused ? 'primary' : 'secondary'}
             data-agent-action={agent.name}
+            data-launch-opener={runnable ? `agent:${agent.name}` : undefined}
             aria-label={refused ? `See why ${name} sign-in is unavailable` : !runnable && signIn ? `${signInWords} to ${name}` : `${action} ${name}`}
             onClick={() => (runnable ? onRun(agent) : signIn ? signIn(agent) : setup?.(agent))}
           >

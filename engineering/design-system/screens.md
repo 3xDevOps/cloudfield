@@ -415,8 +415,9 @@ Write the task, pick agent, model, mode and workspace, launch.
 - **Keys:** Enter launches whenever Launch is on, with no task too where the mode allows one, and Shift+Enter adds a
   line, as in a session's chat; a held Enter launches nothing. `⌘Enter` launches from anywhere on the page. On a
   touch screen Enter adds a line and the Launch button launches. Esc goes back to the page New session was opened
-  from, keeping the draft. Esc, Cancel, Delete draft and Close give focus back to what opened New session; when
-  that was on the page left, which is drawn anew, the page's heading takes it.
+  from, keeping the draft. Esc, Cancel, Delete draft and Close give focus back to what opened New session. A page
+  left is drawn anew, so its opener carries `data-launch-opener` with the same value each time, and takes focus once
+  the page shows it again; without one, the page's heading takes it.
 - **Options row,** 8px under the box: the pickers as quiet pills ([forms.md](forms.md#selects-and-comboboxes)) that
   wrap on a narrow window:
   - **Agent:** the agent's logo in colour, its name in 500, and its state only when it is not Ready ("Sign in after

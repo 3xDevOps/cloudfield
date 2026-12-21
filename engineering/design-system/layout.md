@@ -377,7 +377,8 @@ Under 768px of window width the app takes its phone layout.
   open menu, then the chat over an expanded panel, then the expanded panel.
 - Dialogs, sheets and the palette trap focus while open and return it to the control that opened them.
 - On the New session page, `Esc` goes back to the page it was opened from and returns focus to the control that
-  opened it, or to that page's heading when the control was on it.
+  opened it. A control on that page, which is drawn anew, carries `data-launch-opener` with a value that names its
+  action and item (`linear:<issue>`, `agent:<name>`), so the new one takes focus; without it, the page's heading does.
 - Menus put focus on their first item, move with the arrow keys, answer to typeahead, and return focus to their trigger
   on `Esc`. Shared primitives keep their props, events, refs and accessibility contracts.
 
