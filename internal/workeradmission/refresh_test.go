@@ -326,6 +326,79 @@ func TestRefreshDeadlinesAndReconnect(t *testing.T) {
 	}
 }
 
+// A known invalidation outlives an older answer that arrives after it.
+func TestAnOlderAnswerCannotLiftAKnownInvalidation(t *testing.T) {
+	b := newRefreshBench(t)
+	if err := b.refresh(b.reader.current("view-7-12")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.refresh(func(q Query) (Answer, error) { return Answer{Query: q, Kind: Superseded, MinRevision: 8}, nil }); err == nil {
+		t.Fatal("Refresh returned nil with no current view installed")
+	}
+	wantErr(t, b.refresh(b.reader.current("view-7-12")), ErrStale)
+	b.wantAdmit("w1", ErrSuperseded)
+	if !b.r.RefreshDue() {
+		t.Fatal("no read is due while the view is superseded")
+	}
+	if err := b.refresh(b.reader.current("view-8-13")); err != nil {
+		t.Fatal(err)
+	}
+	b.wantAdmit("w2", ErrNotAssigned)
+}
+
+// A change that is signalled while a read is outstanding is not answered by
+// that read: Run reads again once it ended.
+func TestAChangeDuringAReadKeepsAFreshReadOwed(t *testing.T) {
+	h := newHarness(t)
+	rd := &reader{peer: pinned, views: map[string]*View{"view-7-12": v712(), "view-8-13": v813()}}
+	outstanding, release := make(chan struct{}), make(chan struct{})
+	reads := 0
+	rd.say = func(q Query) (Answer, error) {
+		reads++
+		if reads == 1 {
+			close(outstanding)
+			<-release
+			return rd.current("view-7-12")(q)
+		}
+		return rd.current("view-8-13")(q)
+	}
+	reviewed := make(chan struct{}, 4)
+	f, err := NewRefresher(RefresherConfig{
+		Reader: h.r, Scope: scope, Dial: rd.dial, Open: rd.open,
+		Review: func() { reviewed <- struct{}{} },
+		Failed: func(failure error) { t.Errorf("a read failed: %v", failure) },
+		Now:    func() time.Time { return t0 }, Every: time.Hour, Timeout: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		f.Run(ctx)
+		close(stopped)
+	}()
+	wait := func(c <-chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-c:
+		case <-time.After(30 * time.Second):
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+	wait(outstanding, "the first read")
+	f.Changed()
+	close(release)
+	wait(reviewed, "the review of the first answer")
+	wait(reviewed, "the review of the read the change owed")
+	h.wantAdmit("w2", ErrNotAssigned)
+	if _, err = h.admit("w1"); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	wait(stopped, "Run to end")
+}
+
 // clock is a time that a test moves while Run reads it.
 type clock struct {
 	mu  sync.Mutex
