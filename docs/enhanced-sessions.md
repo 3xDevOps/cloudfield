@@ -430,6 +430,10 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   opened or closed them yourself or a subagent still runs. When a turn ends
   with no request, the session says **Waiting for your reply**, and the header's
   **Reply** focuses the composer.
+- Session notices sit above the message field. Expand a notice to read the
+  error or recovery steps. When several apply, choose **Show other notices**
+  to see the rest. At narrow widths, look for actions under the three dots.
+  The last message and focused controls scroll clear of the box.
 - Over the message box, a shelf holds the to-dos, the subagents and the
   changed files, and **Interrupt** while a turn runs. Each item opens its list
   upward, above the shelf's items; opening one closes the others. Under the
