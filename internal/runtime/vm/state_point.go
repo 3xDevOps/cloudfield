@@ -3,9 +3,7 @@ package vm
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
-	"path/filepath"
 
 	"golang.org/x/sys/unix"
 
@@ -108,16 +106,9 @@ func (r *Runtime) CloneRunningState(ctx context.Context, id runtime.ID, source s
 		return nil, 0, err
 	}
 	defer func() { _ = disk.Close() }()
-	clone, err := os.CreateTemp(filepath.Dir(source), ".point-*")
+	clone, err := reflinkState(disk)
 	if err != nil {
 		return nil, 0, err
-	}
-	if err = os.Remove(clone.Name()); err == nil {
-		err = unix.IoctlFileClone(int(clone.Fd()), int(disk.Fd()))
-	}
-	if err != nil {
-		_ = clone.Close()
-		return nil, 0, fmt.Errorf("vm runtime: clone state disk: %w", err)
 	}
 	return clone, rec.WakeCount, nil
 }

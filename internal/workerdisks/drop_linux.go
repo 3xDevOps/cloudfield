@@ -115,7 +115,8 @@ func (p *Provider) Drop(ctx context.Context, team teamkey.Key, run string, gener
 		if gitErr != nil {
 			return gitErr
 		}
-		if err = g.DiscardRunCheckout(ctx, domain.RunID(key)); err != nil {
+		// The VM is gone: its remover holds the engine's lock of it.
+		if err = p.whileStopped(domain.RunID(key), func() error { return g.DiscardRunCheckout(ctx, domain.RunID(key)) }); err != nil {
 			return fmt.Errorf("worker disks: remove the checkout of session %s: %w", run, err)
 		}
 		if _, err = os.Lstat(checkoutPath(root, key)); err == nil {
