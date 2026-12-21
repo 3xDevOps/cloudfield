@@ -15,6 +15,8 @@ import (
 	"regexp"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
 // ErrReleaseBegun is every failure of a removal Release or FinishRelease
@@ -30,6 +32,9 @@ const releaseFile = "releasing"
 // markPattern is a mark as a file's whole content: no caller's mark is a
 // path, and none is empty.
 var markPattern = regexp.MustCompile(`^[0-9a-f]{16,128}$`)
+
+// ValidMark reports whether mark is one Release and FinishRelease take.
+func ValidMark(mark string) bool { return markPattern.MatchString(mark) }
 
 // newInstance is a name no other VM has.
 func newInstance() (string, error) {
@@ -66,27 +71,35 @@ type Held struct {
 // until gone, which it calls last, has returned. It starts, stops, thaws
 // and kills nothing.
 //
-// A key with no VM, a VM that is half made, one whose unit is up, one that
-// shares a checkout from this machine, one made before instances were kept
-// and a record or disk it cannot read are errors that change nothing,
-// before decide is asked. decide is asked once, and answers the mark of
+// A key with no VM, which is runtime.ErrNotFound, a VM that is half made,
+// one whose unit is up, one that shares a checkout from this machine, one
+// that was not made on disks of its own and a record or disk it cannot
+// read are errors that change nothing, before decide is asked. decide is asked once, and answers the mark of
 // the removal; its error, or a mark that is not one, is returned wrapped
 // and changes nothing. From then every error wraps ErrReleaseBegun, and so
 // does a Release that finds a removal already begun, which asks nothing.
-func (h *Host) Release(ctx context.Context, key string, decide func(Held) (mark string, err error), gone func() error) error {
-	return h.e.release(ctx, key, decide, gone)
+//
+// Once the mark is in the VM's directory, and will be there after a power
+// loss, the VM never runs again and marked is called, before anything is
+// removed.
+func (h *Host) Release(ctx context.Context, key string, decide func(Held) (mark string, err error), marked, gone func() error) error {
+	return h.e.release(ctx, key, decide, marked, gone)
 }
 
 // FinishRelease goes on with the removal of key's VM that a Release began
-// with mark, and then calls gone, with the VM's lock held throughout. With
-// nothing of the VM left it only calls gone. Whatever is at key that does
-// not hold exactly mark is another VM, or one whose removal never began:
-// it is an error and is left as it is.
-func (h *Host) FinishRelease(ctx context.Context, key, mark string, gone func() error) error {
-	return h.e.finishRelease(ctx, key, mark, gone)
+// with mark, and then calls gone, with the VM's lock held throughout.
+// Whatever is at key that does not hold exactly mark is another VM, or one
+// whose removal never began: it is an error and is left as it is.
+//
+// Where it finds what holds mark it calls marked before it removes
+// anything. With nothing at key it calls gone alone: nothing here tells a
+// VM that this removal took from one that never was, so gone answers an
+// error unless its caller's own record says the mark was once in place.
+func (h *Host) FinishRelease(ctx context.Context, key, mark string, marked, gone func() error) error {
+	return h.e.finishRelease(ctx, key, mark, marked, gone)
 }
 
-func (e *engine) release(ctx context.Context, key string, decide func(Held) (string, error), gone func() error) error {
+func (e *engine) release(ctx context.Context, key string, decide func(Held) (string, error), marked, gone func() error) error {
 	if err := checkKey(key); err != nil {
 		return err
 	}
@@ -95,7 +108,9 @@ func (e *engine) release(ctx context.Context, key string, decide func(Held) (str
 		return err
 	}
 	defer unlock()
-	if _, err = os.Stat(e.dir(key)); err != nil {
+	if _, err = os.Stat(e.dir(key)); errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("vm runtime: VM %q: %w", key, runtime.ErrNotFound)
+	} else if err != nil {
 		return fmt.Errorf("vm runtime: VM %s: %w", key, err)
 	}
 	if _, err = os.Lstat(e.path(key, releaseFile)); err == nil {
@@ -129,7 +144,7 @@ func (e *engine) release(ctx context.Context, key string, decide func(Held) (str
 	case len(rec.Checkouts) > 0:
 		return fmt.Errorf("vm runtime: VM %s shares a checkout from this machine", key)
 	case rec.Instance == "":
-		return fmt.Errorf("vm runtime: VM %s was made before a VM had an instance", key)
+		return fmt.Errorf("vm runtime: VM %s was not made on disks of its own", key)
 	}
 	held := Held{Booted: rec.Booted, Stopped: rec.Exited && !rec.Saved, Wake: stored.WakeCount}
 	outside := []string{rec.State.Path}
@@ -161,6 +176,9 @@ func (e *engine) release(ctx context.Context, key string, decide func(Held) (str
 		return fmt.Errorf("vm runtime: VM %s is kept: %w", key, err)
 	}
 	begun, err := e.beginRelease(key, mark)
+	if err == nil {
+		err = marked()
+	}
 	if err == nil {
 		err = e.removeReleased(ctx, key, rec)
 	}
@@ -247,7 +265,7 @@ func (e *engine) removeReleased(ctx context.Context, key string, rec *record) er
 	return nil
 }
 
-func (e *engine) finishRelease(ctx context.Context, key, mark string, gone func() error) error {
+func (e *engine) finishRelease(ctx context.Context, key, mark string, marked, gone func() error) error {
 	if err := checkKey(key); err != nil {
 		return err
 	}
@@ -284,7 +302,10 @@ func (e *engine) finishRelease(ctx context.Context, key, mark string, gone func(
 			rec = nil
 		}
 	}
-	if err = e.removeReleased(ctx, key, rec); err == nil {
+	if err = marked(); err == nil {
+		err = e.removeReleased(ctx, key, rec)
+	}
+	if err == nil {
 		err = gone()
 	}
 	return begunErr(key, err)

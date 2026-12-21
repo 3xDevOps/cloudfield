@@ -13,6 +13,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
@@ -38,12 +39,13 @@ type releasingEngine struct {
 	// ids names each VM this engine has read, by the VM itself: a later
 	// VM under the same key is another.
 	ids map[*vm.VM]string
-	// cut, when set, ends a removal once the VM is gone and before
-	// anything else is.
-	cut error
+	// cutAtMark, when set, ends a removal once its mark is in the VM's
+	// folder, with the VM whole. cut ends it once the VM is gone and
+	// before anything else is.
+	cutAtMark, cut error
 }
 
-func (e *releasingEngine) Release(_ context.Context, key string, decide func(vm.Held) (string, error), gone func() error) error {
+func (e *releasingEngine) Release(_ context.Context, key string, decide func(vm.Held) (string, error), marked, gone func() error) error {
 	e.mu.Lock()
 	v, begun := e.vms[key], e.remains[key] != ""
 	if v != nil && e.ids[v] == "" {
@@ -55,7 +57,7 @@ func (e *releasingEngine) Release(_ context.Context, key string, decide func(vm.
 	case begun:
 		return vm.ErrReleaseBegun
 	case v == nil:
-		return errors.New("no VM")
+		return fmt.Errorf("no VM: %w", runtime.ErrNotFound)
 	case v.UnitActive && !v.Exited:
 		return errors.New("the VM is running")
 	}
@@ -67,9 +69,18 @@ func (e *releasingEngine) Release(_ context.Context, key string, decide func(vm.
 	if err != nil {
 		return err
 	}
+	// The mark is in the VM's folder first, and the VM is still whole.
+	e.mu.Lock()
+	e.remains[key] = mark
+	e.mu.Unlock()
+	if e.cutAtMark != nil {
+		return fmt.Errorf("%w: %w", vm.ErrReleaseBegun, e.cutAtMark)
+	}
+	if err = marked(); err != nil {
+		return fmt.Errorf("%w: %w", vm.ErrReleaseBegun, err)
+	}
 	e.mu.Lock()
 	delete(e.vms, key)
-	e.remains[key] = mark
 	e.mu.Unlock()
 	if e.cut != nil {
 		return fmt.Errorf("%w: %w", vm.ErrReleaseBegun, e.cut)
@@ -77,12 +88,20 @@ func (e *releasingEngine) Release(_ context.Context, key string, decide func(vm.
 	return e.end(key, gone)
 }
 
-func (e *releasingEngine) FinishRelease(_ context.Context, key, mark string, gone func() error) error {
+func (e *releasingEngine) FinishRelease(_ context.Context, key, mark string, marked, gone func() error) error {
 	e.mu.Lock()
 	began, whole := e.remains[key], e.vms[key] != nil
 	e.mu.Unlock()
-	if mark == "" || whole || began != "" && began != mark {
+	switch {
+	case mark == "", began != "" && began != mark, began == "" && whole:
 		return errors.New("not the VM whose removal began")
+	case began == mark:
+		if err := marked(); err != nil {
+			return fmt.Errorf("%w: %w", vm.ErrReleaseBegun, err)
+		}
+		e.mu.Lock()
+		delete(e.vms, key)
+		e.mu.Unlock()
 	}
 	return e.end(key, gone)
 }
@@ -98,6 +117,7 @@ func (e *releasingEngine) end(key string, gone func() error) error {
 }
 
 // droppingDisks holds disks for whatever was marked, and binds none.
+// markErr and dropErr, when set, fail every Mark and Drop.
 type droppingDisks struct {
 	mu      sync.Mutex
 	marked  map[string]string
@@ -117,11 +137,9 @@ func diskName(team teamkey.Key, run string, generation int64) string {
 func (d *droppingDisks) Mark(_ context.Context, team teamkey.Key, run string, generation int64, mark string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.markErr != nil {
-		return d.markErr
-	}
+	// A mark that failed may have been written all the same.
 	d.marked[diskName(team, run, generation)] = mark
-	return nil
+	return d.markErr
 }
 
 func (d *droppingDisks) Drop(_ context.Context, team teamkey.Key, run string, generation int64, mark string) error {
@@ -245,13 +263,19 @@ func TestReleaseRemovesOneGenerationOfOneTeamAndLeavesItsSuccessor(t *testing.T)
 	if err := f.teams.Release(onLink(t, teamA), "run-1", 1, func(h Held) (string, error) {
 		first = h.Instance
 		return markA, kept
-	}); !errors.Is(err, kept) || errors.Is(err, ErrBegun) || len(d.marked) != 0 {
-		t.Fatalf("a release decide refused = %v, disks marked %v", err, d.marked)
+	}); !errors.Is(err, kept) || errors.Is(err, ErrBegun) {
+		t.Fatalf("a release decide refused = %v", err)
 	}
-	if err := f.teams.Release(onLink(t, teamA), "run-1", 1, func(Held) (string, error) { return "", nil }); err == nil || errors.Is(err, ErrBegun) {
-		t.Fatalf("a release with no mark = %v", err)
+	for _, none := range []string{"", "not a mark"} {
+		if err := f.teams.Release(onLink(t, teamA), "run-1", 1, func(Held) (string, error) { return none, nil }); err == nil || errors.Is(err, ErrBegun) {
+			t.Fatalf("a release with the mark %q = %v", none, err)
+		}
 	}
-	f.whole(teamA, 1, 3, "after four refused releases")
+	// Nothing was let go on: no removal is recorded, and no disk marked.
+	if err := f.teams.Finish(onLink(t, teamA), "run-1", 1, markA); err == nil || len(d.marked) != 0 {
+		t.Fatalf("a finish of a removal that never began = %v, disks marked %v", err, d.marked)
+	}
+	f.whole(teamA, 1, 3, "after every refused release")
 
 	before := f.engine.called()
 	if err := f.teams.Release(onLink(t, teamA), "run-1", 1, let); err != nil {
@@ -281,12 +305,12 @@ func TestReleaseRemovesOneGenerationOfOneTeamAndLeavesItsSuccessor(t *testing.T)
 	}
 	gone("after a repeated finish")
 
-	// The same machine takes the session again at a later generation. What
-	// is left of the removal of generation 1 names nothing of it, and the
-	// VM under the same names is another instance.
+	// The same machine takes the session again at a later generation. The
+	// removal of generation 1 is recorded as ended and names nothing of
+	// it, and the VM under the same names is another instance.
 	f.again(teamA, 2)
-	if err := f.teams.Finish(onLink(t, teamA), "run-1", 1, markA); err == nil {
-		t.Fatal("a finish of generation 1 was taken for the VM of generation 2")
+	if err := f.teams.Finish(onLink(t, teamA), "run-1", 1, markA); err != nil {
+		t.Fatalf("a finish of the ended removal of generation 1 with generation 2 here = %v", err)
 	}
 	if err := f.teams.Finish(onLink(t, teamA), "run-1", 2, markA); err == nil {
 		t.Fatal("the mark of generation 1's removal finished a VM of generation 2 that no release began on")
@@ -332,6 +356,9 @@ func TestAReleaseCutShortIsFinishedByItsMarkAlone(t *testing.T) {
 		t.Fatal("a finish was taken for a whole VM that holds no mark")
 	}
 	f.whole(teamA, 1, 3, "after a release cut before its mark")
+	if d.marked["taaaaaaaaaaaa/run-1/1"] != markA {
+		t.Fatalf("the mark that failed was not written: %v", d.marked)
+	}
 
 	e.cut = errors.New("the machine stopped")
 	if err := f.teams.Release(onLink(t, teamA), "run-1", 1, let); !errors.Is(err, ErrBegun) {
@@ -366,8 +393,71 @@ func TestAReleaseCutShortIsFinishedByItsMarkAlone(t *testing.T) {
 		t.Fatalf("after the finish: recorded %s, dropped %v", f.recorded(teamA), d.dropped)
 	}
 	f.again(teamA, 2)
-	f.whole(teamA, 2, 7, "after the session came back")
 	f.whole(teamB, 1, 3, "after team A's removal")
+
+	// After another restart the ended removal is still the one recorded,
+	// and finishing it again touches nothing of its successor.
+	f.over(e, d)
+	if err := f.teams.Finish(onLink(t, teamA), "run-1", 1, markA); err != nil {
+		t.Fatal(err)
+	}
+	f.whole(teamA, 2, 7, "after the session came back")
+
+	// Team B's caller decided, and the machine stopped before the mark was
+	// in place. The VM then went by another hand: that is no removal of
+	// this mark, and absence alone finishes nothing.
+	d.markErr = errors.New("the machine stopped")
+	letB := func(Held) (string, error) { return markB, nil }
+	if err := f.teams.Release(onLink(t, teamB), "run-1", 1, letB); !errors.Is(err, d.markErr) || errors.Is(err, ErrBegun) {
+		t.Fatalf("team B's release cut before its mark = %v", err)
+	}
+	d.markErr = nil
+	e.mu.Lock()
+	delete(e.vms, keyB)
+	e.mu.Unlock()
+	if err := f.teams.Release(onLink(t, teamB), "run-1", 1, letB); err == nil || errors.Is(err, ErrBegun) {
+		t.Fatalf("a release of a VM that went before its mark = %v", err)
+	}
+	if err := f.teams.Finish(onLink(t, teamB), "run-1", 1, markB); err == nil {
+		t.Fatal("a removal whose mark was never in place was finished from absence")
+	}
+	if !f.egress.has(keyB) || f.recorded(teamB) != `{"run-1":1}` || d.marked["tbbbbbbbbbbbb/run-1/1"] != markB {
+		t.Fatalf("a removal with no mark was finished: list kept %v, recorded %s, disks marked %v", f.egress.has(keyB), f.recorded(teamB), d.marked)
+	}
+}
+
+// The machine stops with the mark in the VM's folder and before its own
+// record says so: the folder's mark is the proof, and the finish goes on.
+func TestAMarkedVMIsFinishedThoughTheMachinesRecordWasCutShort(t *testing.T) {
+	f, e, d := newReleaseFixture(t)
+	f.stopped(teamA)
+	asked := 0
+	let := func(Held) (string, error) {
+		asked++
+		return markA, nil
+	}
+	e.cutAtMark = errors.New("the machine stopped")
+	if err := f.teams.Release(onLink(t, teamA), "run-1", 1, let); !errors.Is(err, ErrBegun) {
+		t.Fatalf("a release cut at its mark = %v", err)
+	}
+	e.cutAtMark = nil
+	f.whole(teamA, 1, 3, "after a release cut at its mark")
+	f.over(e, d)
+	if err := f.teams.Release(onLink(t, teamA), "run-1", 1, let); !errors.Is(err, ErrBegun) || asked != 1 {
+		t.Fatalf("a release of a marked VM = %v, decide asked %d times", err, asked)
+	}
+	if err := f.teams.Finish(onLink(t, teamA), "run-1", 1, markB); err == nil {
+		t.Fatal("a finish with another mark was taken")
+	}
+	f.whole(teamA, 1, 3, "after a finish with another mark")
+	for range 2 {
+		if err := f.teams.Finish(onLink(t, teamA), "run-1", 1, markA); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.engine.State(t.Context(), keyA); err == nil || f.egress.has(keyA) || f.recorded(teamA) != `{}` || !slices.Equal(d.dropped, []string{"taaaaaaaaaaaa/run-1/1"}) {
+		t.Fatalf("after the finish: VM read %v, list kept %v, recorded %s, dropped %v", err, f.egress.has(keyA), f.recorded(teamA), d.dropped)
+	}
 }
 
 func TestAReleaseKeepsWhatItCannotForgetOrDrop(t *testing.T) {
@@ -387,22 +477,28 @@ func TestAReleaseKeepsWhatItCannotForgetOrDrop(t *testing.T) {
 		t.Fatalf("a finish with another mark = %v, dropped %v, recorded %s", err, d.dropped, f.recorded(teamA))
 	}
 
-	dir := f.hostDir(teamA)
-	if err := os.RemoveAll(dir); err != nil {
+	// A directory where the record's file goes: it cannot be replaced.
+	file := filepath.Join(f.hostDir(teamA), "generations.json")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(file, "in the way"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.teams.Finish(onLink(t, teamA), "run-1", 1, markA); !errors.Is(err, ErrBegun) {
-		t.Fatalf("a finish with nowhere to record it = %v", err)
+		t.Fatalf("a finish that cannot record what it forgot = %v", err)
 	}
 	// The generation is still the one an egress list is taken for.
 	if _, err := f.teams.Egress(onLink(t, teamA), &hostpb.EgressRequest{RunId: "run-1", Generation: 1, Version: 4}); err != nil || !f.egress.has(keyA) {
 		t.Fatalf("the generation went though its record could not be written: %v", err)
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.RemoveAll(file); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.teams.Finish(onLink(t, teamA), "run-1", 1, markA); err != nil {
-		t.Fatal(err)
+	for range 2 {
+		if err := f.teams.Finish(onLink(t, teamA), "run-1", 1, markA); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if f.egress.has(keyA) || f.recorded(teamA) != `{}` || len(d.dropped) != 1 {
 		t.Fatalf("after the second finish: list kept %v, recorded %s, dropped %v", f.egress.has(keyA), f.recorded(teamA), d.dropped)

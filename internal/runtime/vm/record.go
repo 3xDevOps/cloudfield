@@ -64,8 +64,8 @@ var keyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 // the spec's, which is what a container reports.
 type record struct {
 	Key string `json:"key"`
-	// Instance is a random name this VM alone has, fixed when it is made.
-	// A record written before it was kept has none.
+	// Instance is a random name this VM alone has, fixed when it is made,
+	// for a VM made on disks of its own (OnOwnDisks). No other VM has one.
 	Instance string `json:"instance,omitempty"`
 	// Kind is the vmkind the VM was made as; empty in a record written
 	// before VMs kept it.
@@ -245,6 +245,13 @@ func decodeRecord(key string, data []byte) (*record, error) {
 // Reserve before the guest can run. A failed attempt may invalidate a
 // capture, but a server restart must never revive a pre-wake receipt.
 func (e *engine) reserveWake(rec *record) error {
+	// A VM whose removal has begun is the VM its remover read: it never
+	// runs again. Only a VM with an instance is one Release removes.
+	if rec.Instance != "" {
+		if _, err := os.Lstat(e.path(rec.Key, releaseFile)); !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("vm runtime: VM %s is being removed and does not run again", rec.Key)
+		}
+	}
 	if rec.WakeCount == ^uint64(0) {
 		return errors.New("vm runtime: wake counter exhausted")
 	}
