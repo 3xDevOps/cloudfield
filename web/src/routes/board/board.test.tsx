@@ -634,6 +634,7 @@ describe('Needs you actions', () => {
     expect(screen.getByRole('heading', { name: 'Needs you 2' })).toBeDefined()
     expect(column('Needs you').getByText('picks a port')).toBeDefined()
     expect(cardOf('picks a port').getByText('Which port?')).toBeDefined()
+    expect(cardOf('picks a port').getByRole('img', { name: '1 subsession: 1 working' })).toBeDefined()
 
     act(() => {
       useAttention.setState({
@@ -645,7 +646,10 @@ describe('Needs you actions', () => {
         ],
       })
     })
-    expect(look()).toEqual(before)
+    // No card, heading or action moves: the lead card's subsession count only marks its one subsession as needing you.
+    expect(cardOf('picks a port').getByRole('img', { name: '1 subsession: 1 needs you' })).toBeDefined()
+    const [[lead, ...waiting], ...others] = before.columns
+    expect(look()).toEqual({ ...before, columns: [[lead.replace('4mo1Answer', '4mo11Answer'), ...waiting], ...others] })
 
     fireEvent.click(cardOf('picks a port').getByRole('button', { name: 'Answer' }))
     expect(useStore.getState().route).toEqual({ name: 'needs-you', params: { question: 'q_first' } })
