@@ -8,6 +8,7 @@ const (
 	MethodChildList    = "child.list"
 	MethodChildCancel  = "child.cancel"
 	MethodChildFetch   = "child.fetch"
+	MethodChildDiscard = "child.discard"
 )
 
 // Child run methods on the control channel.
@@ -172,6 +173,19 @@ type ChildRunParams struct {
 type ChildFetchResult struct {
 	Ref    string `json:"ref"`
 	Commit string `json:"commit"`
+}
+
+// ChildDiscardResult is the ended child whose kept checkouts child.discard
+// deleted, and what each held.
+type ChildDiscardResult struct {
+	RunID     string      `json:"run_id"`
+	Discarded []ChildKept `json:"discarded"`
+}
+
+// ChildKept is why the server kept the checkout of a child's branch.
+type ChildKept struct {
+	Branch string `json:"branch"`
+	Reason string `json:"reason"`
 }
 
 // ChildSettings is a member's child-run setting; child runs are on until

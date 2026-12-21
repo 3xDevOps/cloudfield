@@ -376,7 +376,7 @@ What is repeated depends on whether the request can have reached the server:
   do not lengthen the call beyond N plus the time the server was down.
 - Sent, no key, not a read (`memory.add`, `dev.terminal.start`,
   `dev.terminal.input`, `dev.terminal.screenshot`, `dev.browser.screenshot`,
-  `dev.browser.action`, `child.cancel` and the like): not repeated. Screenshots
+  `dev.browser.action`, `child.cancel`, `child.discard` and the like): not repeated. Screenshots
   write a new capture artifact per call, so they count as writes. The error
   is `-32004` and reads `the request was sent before the connection failed, so
   it may already have applied; check its effect before repeating it`. Inspect
@@ -2525,6 +2525,14 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
   For a live checkout it publishes the branch first. For a subsession
   [released from a saved tree](failure-handling.md#a-kept-checkout), it
   fetches the commit recorded at release even if the branch has moved.
+- `subsession discard` deletes the
+  [checkout Cloudfield keeps](failure-handling.md#a-kept-checkout) for an ended
+  subsession, with the work in it that no branch holds. This cannot be undone.
+  It answers the `branch` and `reason` of each checkout it deleted, and both
+  sessions' timelines note it. It is refused with `-32002` for a subsession
+  that is open or still ending, or keeps no checkout, with `-32001` for a
+  detached one, and with `-32000` for a session that is not this session's
+  subsession.
 
 Parent and subsession may always message each other with `send`, `ask` and
 `reply`, as may any two sessions; `status` lists them with

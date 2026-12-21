@@ -18,7 +18,7 @@ const (
 	maxChildRequestBytes = 60 << 10
 )
 
-const childUsage = `usage: aether-internal subsession <options|start|list|cancel|fetch> [options]
+const childUsage = `usage: aether-internal subsession <options|start|list|cancel|fetch|discard> [options]
 
 Dispatch fresh-context subsessions on other agents and models, within what this
 session's owner allows, and manage them. A subsession cannot start subsessions.
@@ -38,6 +38,9 @@ session's owner allows, and manage them. A subsession cannot start subsessions.
                                 and account
   cancel --run-id <subsession>  stop a subsession, or drop it from the queue
   fetch --run-id <subsession>   copy its branch to refs/remotes/children/<subsession>
+  discard --run-id <subsession> delete the checkout Cloudfield keeps for an ended
+                                subsession, with the work no branch holds: this
+                                cannot be undone
 
 A subsession's report arrives in your inbox and wakes you; do not poll. So does a
 notice that a subsession sat idle or waiting over an hour. Message a
@@ -72,7 +75,7 @@ func childCommand(ctx context.Context, socket string, args []string, in io.Reade
 		var out protocol.ChildListResult
 		err := coordtransport.Call(ctx, socket, protocol.MethodChildList, protocol.ChildListParams{RunID: *runID}, &out)
 		return out, err
-	case "cancel", "fetch":
+	case "cancel", "fetch", "discard":
 		fs := newFlags("subsession " + args[0])
 		runID := fs.String("run-id", "", "the subsession's session ID")
 		if err := parseFlags(fs, args[1:]); err != nil {
@@ -84,14 +87,19 @@ func childCommand(ctx context.Context, socket string, args []string, in io.Reade
 		if *runID == "" {
 			return nil, usageError("subsession " + args[0] + " requires --run-id <subsession>")
 		}
-		method := map[string]string{"cancel": protocol.MethodChildCancel, "fetch": protocol.MethodChildFetch}[args[0]]
-		if args[0] == "fetch" {
+		child := protocol.ChildRunParams{RunID: *runID}
+		switch args[0] {
+		case "fetch":
 			var out protocol.ChildFetchResult
-			err := coordtransport.Call(ctx, socket, method, protocol.ChildRunParams{RunID: *runID}, &out)
+			err := coordtransport.Call(ctx, socket, protocol.MethodChildFetch, child, &out)
+			return out, err
+		case "discard":
+			var out protocol.ChildDiscardResult
+			err := coordtransport.Call(ctx, socket, protocol.MethodChildDiscard, child, &out)
 			return out, err
 		}
 		var out protocol.Child
-		err := coordtransport.Call(ctx, socket, method, protocol.ChildRunParams{RunID: *runID}, &out)
+		err := coordtransport.Call(ctx, socket, protocol.MethodChildCancel, child, &out)
 		return out, err
 	}
 	return nil, usageError("unknown subsession command: " + args[0])
@@ -193,6 +201,10 @@ Steps:
    aether-internal subsession cancel --run-id <id>. A success report is refused
    while any subsession is open, even one that reported; other outcomes are not.
    Nothing refuses a subsession you start after your success: end it too.
+6. Cloudfield keeps an ended subsession's checkout while it holds work no
+   branch has. Settle it: aether-internal subsession discard --run-id <id>
+   deletes the checkout with that work, which cannot be undone. Left alone, it
+   is put to your session's owner once your session ends.
 Accounts: a subsession of this session's agent starts on this session's
 account; any other agent starts on your session owner's own sign-in.
 --account picks the owner's account or one a teammate shared with the owner,

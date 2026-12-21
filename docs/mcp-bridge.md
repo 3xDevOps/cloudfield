@@ -125,6 +125,7 @@ surface.
 | `aether_subsession_start` | `child.start` | `harness`, `purpose`, `task`, `idempotency_key`, optional `model`, `mode`, `account_member_id` | the subsession and `next` |
 | `aether_subsessions` | `child.list` | optional `run_id` | `children` |
 | `aether_subsession_cancel` | `child.cancel` | `run_id` | the subsession |
+| `aether_subsession_discard` | `child.discard` | `run_id` | `run_id`, and in `discarded` the `branch` and `reason` of each checkout it deleted |
 
 The bridge returns the established structured result directly. This
 presentation differs from any CLI envelope, but it does not add operations.

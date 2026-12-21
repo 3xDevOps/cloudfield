@@ -39,6 +39,11 @@ type Runs interface {
 	// completed one accepted; attached is asked where the close commits,
 	// and its error refuses it.
 	CloseForParent(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, attached func() error) error
+	// DiscardKeptForParent deletes the checkouts the server keeps of the
+	// ended child run on its parent's say-so and returns what each held;
+	// attached is asked while nothing can start in them, and its error
+	// refuses it.
+	DiscardKeptForParent(ctx context.Context, run, parent domain.RunID, attached func() error) ([]protocol.ChildKept, error)
 	DefaultMode(ctx context.Context, member, account domain.MemberID, harnessName string) (domain.LaunchMode, error)
 	// ReserveSpare returns the session ID of a spare session of member that
 	// a subsession can start as, for it to be reserved under, or "". launch

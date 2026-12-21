@@ -63,4 +63,14 @@ func registerChildTools(ctx context.Context, srv *mcp.Server, socket string) {
 		}
 		return nil, out, nil
 	})
+	mcp.AddTool(srv, &mcp.Tool{
+		Name:        "aether_subsession_discard",
+		Description: "Delete the checkout Cloudfield keeps for one of your ended subsessions, with the work in it that no branch holds. This cannot be undone.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.ChildRunParams) (*mcp.CallToolResult, protocol.ChildDiscardResult, error) {
+		out := protocol.ChildDiscardResult{Discarded: []protocol.ChildKept{}}
+		if err := coordtransport.Call(ctx, socket, protocol.MethodChildDiscard, in, &out); err != nil {
+			return failed(err), out, nil
+		}
+		return nil, out, nil
+	})
 }

@@ -28,7 +28,7 @@ func (s *Service) Capabilities(ctx context.Context, run domain.RunID) ([]string,
 	if err != nil {
 		return nil, err
 	}
-	caps := []string{protocol.MethodChildOptions, protocol.MethodChildList, protocol.MethodChildCancel, protocol.MethodChildFetch}
+	caps := []string{protocol.MethodChildOptions, protocol.MethodChildList, protocol.MethodChildCancel, protocol.MethodChildFetch, protocol.MethodChildDiscard}
 	if p.refusal == "" {
 		caps = append(caps, protocol.MethodChildStart)
 	}
@@ -63,7 +63,7 @@ func (s *Service) HandleAgent(ctx context.Context, run domain.RunID, method stri
 			return nil, perr
 		}
 		return s.list(ctx, run, p)
-	case protocol.MethodChildCancel, protocol.MethodChildFetch:
+	case protocol.MethodChildCancel, protocol.MethodChildFetch, protocol.MethodChildDiscard:
 		p, perr := decode[protocol.ChildRunParams](raw)
 		if perr != nil {
 			return nil, perr
@@ -75,8 +75,11 @@ func (s *Service) HandleAgent(ctx context.Context, run domain.RunID, method stri
 		if c.Detached {
 			return nil, &protocol.Error{Code: protocol.CodeDenied, Message: fmt.Sprintf("%s: subsession %s is detached from session %s and runs on its own", method, c.RunID, run)}
 		}
-		if method == protocol.MethodChildCancel {
+		switch method {
+		case protocol.MethodChildCancel:
 			return s.cancelChild(ctx, c)
+		case protocol.MethodChildDiscard:
+			return s.discard(ctx, c)
 		}
 		return s.fetch(ctx, c)
 	}
@@ -483,6 +486,39 @@ func (s *Service) fetch(ctx context.Context, c *domain.ChildReservation) (protoc
 		return protocol.ChildFetchResult{}, rpcErr(method, err)
 	}
 	return protocol.ChildFetchResult{Ref: ref, Commit: commit}, nil
+}
+
+// ended refuses method for a child that has not ended: an open one's
+// checkout is its own.
+func (s *Service) ended(ctx context.Context, c *domain.ChildReservation, method string) error {
+	run, err := s.cfg.Store.GetRun(ctx, c.RunID)
+	if errors.Is(err, store.ErrNotFound) {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: subsession %s never started, so it has no checkout", method, c.RunID)}
+	}
+	if err != nil {
+		return rpcErr(method, err)
+	}
+	if run.Machine != "" {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: subsession %s is on machine %q, and this server keeps no checkout of a session on another machine", method, c.RunID, run.Machine)}
+	}
+	if !run.Status.Terminal() {
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("%s: subsession %s has not ended (%s); end it first with %s subsession cancel --run-id %s", method, c.RunID, run.Status, s.cfg.Runs.RunCLI(ctx, c.ParentRunID), c.RunID)}
+	}
+	return nil
+}
+
+func (s *Service) discard(ctx context.Context, c *domain.ChildReservation) (protocol.ChildDiscardResult, error) {
+	const method = protocol.MethodChildDiscard
+	if err := s.ended(ctx, c, method); err != nil {
+		return protocol.ChildDiscardResult{}, err
+	}
+	// Once begun, a discard goes on whatever its caller does: half of one
+	// leaves some of the checkouts gone and their rows standing.
+	held, err := s.cfg.Runs.DiscardKeptForParent(context.WithoutCancel(ctx), c.RunID, c.ParentRunID, s.stillAttached(ctx, c.RunID))
+	if err != nil {
+		return protocol.ChildDiscardResult{}, rpcErr(method, err)
+	}
+	return protocol.ChildDiscardResult{RunID: string(c.RunID), Discarded: held}, nil
 }
 
 func (s *Service) wireOrErr(ctx context.Context, id domain.RunID, method string) (protocol.Child, error) {
