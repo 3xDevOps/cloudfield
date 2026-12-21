@@ -59,9 +59,17 @@ export type ButtonProps = React.ComponentProps<'button'> & {
   hint?: React.ReactNode
   /** Keeps the label, the look and the width; a spinner takes the leading icon's place, and the button reads as unavailable and ignores clicks. */
   busy?: boolean
+  /**
+   * A container query that hides the words, such as `@max-[34rem]/finish:sr-only`: the button keeps its icon, and its
+   * words stay its name and become its tooltip while they are hidden.
+   */
+  fold?: string
 } & ({ size?: 'lg' | 'md' | 'sm' | 'card' | 'header'; label?: undefined } | { size: 'icon' | 'icon-sm'; label: string })
 
-export function Button({ className, variant, size, label, hint, busy, onClick, children, 'aria-disabled': ariaDisabled, ...props }: ButtonProps) {
+export function Button({ className, variant, size, label, hint, busy, fold, onClick, children, 'aria-disabled': ariaDisabled, ...props }: ButtonProps) {
+  const words = React.useRef<HTMLSpanElement>(null)
+  const said = fold ? React.Children.toArray(children).filter((child) => typeof child === 'string').join(' ') : ''
+  const shown = fold ? React.Children.map(children, (child) => (typeof child === 'string' ? <span ref={words} className={fold}>{child}</span> : child)) : children
   const button = (
     <button
       data-slot="button"
@@ -72,11 +80,13 @@ export function Button({ className, variant, size, label, hint, busy, onClick, c
       onClick={(event) => (busy ? event.preventDefault() : onClick?.(event))}
       {...props}
     >
-      {busy ? <Busy>{children}</Busy> : children}
+      {busy ? <Busy>{shown}</Busy> : shown}
     </button>
   )
-  const tip = hint ?? label
-  return tip ? <Tooltip content={tip}>{button}</Tooltip> : button
+  const tip = hint ?? label ?? said
+  // An sr-only span is 1px wide: the words are folded away, so the tooltip says them.
+  const folded = fold && !hint && !label ? () => (words.current?.getBoundingClientRect().width ?? 0) <= 1 : undefined
+  return tip ? <Tooltip content={tip} shows={folded}>{button}</Tooltip> : button
 }
 
 // A leading element with no children of its own (an icon, a logo, a mark) gives its place to the spinner; without one,
