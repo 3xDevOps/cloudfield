@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import { CircleAlert, CircleCheck, CircleX, Info, Pause, TriangleAlert } from '@/components/icons'
 import { IconTile } from '@/components/ui/icon-tile'
@@ -53,6 +53,20 @@ export function Callout({
   icon?: false
 }) {
   const tile = icon !== false
+  // A neutral tile draws no box, so the first line's letters are the top edge the eye reads.
+  const bareTile = tile && looks[tone] === neutral
+  const row = useRef<HTMLDivElement>(null)
+  const [dropped, setDropped] = useState(false)
+  const watchDrop = bareTile && Boolean(actions)
+  useLayoutEffect(() => {
+    const el = row.current
+    if (!watchDrop || !el) return
+    const measure = () => setDropped(el.lastElementChild!.getBoundingClientRect().top >= el.firstElementChild!.getBoundingClientRect().bottom)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [watchDrop])
   return (
     <div
       data-slot="callout"
@@ -60,22 +74,24 @@ export function Callout({
       className={cn('flex min-h-11.5 items-start rounded-card py-2.25 pr-2.25 pl-2.5 text-ui text-text shadow-lit ring-1 ring-inset forced-colors:outline-1 forced-colors:outline-solid', looks[tone].box, className)}
       {...props}
     >
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
+      <div ref={row} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
         {(tile || title || children) && (
-          // The tile and the text are one item, so the tile stays level with the first line wherever the actions centre it.
-          <div className="flex min-w-0 flex-[1_1_12rem] items-start gap-2.75">
+          // The tile and the text are one item, so the tile stays level with the first line wherever the actions centre it;
+          // the actions drop under the text when it would get narrower than 12rem.
+          <div className={cn('flex min-w-0 items-start gap-2.75', tile ? 'flex-[1_1_calc(12rem+--spacing(9.75))]' : 'flex-[1_1_12rem]')}>
             {tile && <IconTile aria-hidden className={cn('[&_svg]:size-3.5', looks[tone].tile)}>{looks[tone].icon}</IconTile>}
             {/* One flow: the detail follows the sentence and wraps under it; block content starts its own line. */}
             {/* Under a filled tile the margin hands back the last line's leading (the glyph box is 1.25em), so wrapped text ends as
-                far from the edge as the tile starts; a neutral tile draws no box, so its text centres a line on it. */}
-            <div className={cn('min-w-0 flex-1 break-words', tile && (looks[tone] === neutral ? 'py-[calc((1.75rem-1lh)/2)]' : 'pt-1 mb-[calc(0.625em-0.5lh)]'))}>
+                far from the edge as the tile starts; beside a neutral tile a line centres on it. */}
+            <div className={cn('min-w-0 flex-1 break-words', tile && (bareTile ? 'py-[calc((1.75rem-1lh)/2)]' : 'pt-1 mb-[calc(0.625em-0.5lh)]'))}>
               {title && <span data-slot="callout-title" className="font-medium">{title}</span>}
               {title && children && ' '}
               {children && (title ? <span className="text-ui-sm text-muted">{children}</span> : children)}
             </div>
           </div>
         )}
-        {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
+        {/* Dropped under the text beside a bare tile, the buttons keep as much room below them as the first line keeps above its letters. */}
+        {actions && <div className={cn('ml-auto flex flex-wrap items-center gap-2', watchDrop && dropped && 'pb-[calc((1.75rem-1.25em)/2)]')}>{actions}</div>}
       </div>
     </div>
   )
