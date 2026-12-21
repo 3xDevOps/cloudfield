@@ -164,17 +164,7 @@ func TestAFailedWakeLeavesAScopedVMHaltedWithItsRequest(t *testing.T) {
 		t.Fatalf("the waiting session is %+v, halted %v, with its request %v; want it halted in memory with it", state, hr.Halted(ctx, cid), e.sched.holdsCard(run))
 	}
 
-	failAttach := func(fail bool) {
-		hr.fakeRuntime.mu.Lock()
-		defer hr.fakeRuntime.mu.Unlock()
-		hr.attachHook = nil
-		if fail {
-			hr.attachHook = func(context.Context, runtime.ID) (runtime.Attachment, error) {
-				return nil, errors.New("attach: made to fail")
-			}
-		}
-	}
-	failAttach(true)
+	attachFails(hr, true)
 	if err := e.answer(t, run, request.ID, "allow"); err == nil {
 		t.Fatal("an answer was taken while the session could not wake")
 	}
@@ -184,7 +174,7 @@ func TestAFailedWakeLeavesAScopedVMHaltedWithItsRequest(t *testing.T) {
 			state, hr.Halted(ctx, cid), hr.saveCount(), containerState(e.container(t, run)), e.sched.holdsCard(run), len(e.sched.PendingInputs(run)))
 	}
 
-	failAttach(false)
+	attachFails(hr, false)
 	if err := e.answer(t, run, request.ID, "allow"); err != nil {
 		t.Fatalf("the retry: %v", err)
 	}
@@ -214,6 +204,19 @@ func holdsTheAwakeSession(t *testing.T, e *testEnv, s *Scheduler, run domain.Run
 }
 
 func failingHalt() error { return errors.New("halt: made to fail") }
+
+// attachFails makes every attach to one of hr's VMs fail while fail is set:
+// a wake fails before it attaches a session to the agent's keeper.
+func attachFails(hr *haltRuntime, fail bool) {
+	hr.fakeRuntime.mu.Lock()
+	defer hr.fakeRuntime.mu.Unlock()
+	hr.attachHook = nil
+	if fail {
+		hr.attachHook = func(context.Context, runtime.ID) (runtime.Attachment, error) {
+			return nil, errors.New("attach: made to fail")
+		}
+	}
+}
 
 // A scoped VM that sleeps with a request, whose wake failed and which
 // could not be halted again, still runs: it holds an awake session until
