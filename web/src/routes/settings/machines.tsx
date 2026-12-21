@@ -243,8 +243,8 @@ function StallRow({ r }: { r: ServerCapacity }) {
   const failed = r.stall_error ? 'the error is below' : ''
   const refuses = r.server_stall !== undefined && r.server_stall >= r.server_stall_limit
   const line = (what: string, value: number | undefined, limit: number, acts: string, missing: string) => (
-    <li className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-      <span className="text-text">{what}</span>
+    <li className="min-w-0">
+      <span className="text-text">{what}</span>{' '}
       {value === undefined
         ? <span className="text-muted">Not measured: {failed || missing}.</span>
         : (
