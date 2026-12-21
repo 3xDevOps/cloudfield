@@ -64,7 +64,8 @@ type Store interface {
 	ListPublishRefusals(ctx context.Context, run domain.RunID) ([]domain.PublishRefusal, error)
 	CheckoutRefusal(ctx context.Context, run domain.RunID) (store.CheckoutRefusal, bool, error)
 	TellCheckoutRefusal(ctx context.Context, run, key domain.RunID, since, at time.Time) error
-	TellKeptCheckouts(ctx context.Context, run domain.RunID, keys []domain.RunID, at time.Time) error
+	KeptSubsessions(ctx context.Context, parent domain.RunID) ([]domain.PublishRefusal, error)
+	TellKeptCheckouts(ctx context.Context, kept []domain.PublishRefusal, at time.Time) error
 	UntoldCheckouts(ctx context.Context) ([]domain.RunID, error)
 	store.PushStore
 }
@@ -428,6 +429,10 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 		var holding time.Duration
 		if err == nil {
 			s.carrySeen(ctx, id, inputs)
+			// What the server keeps of an ended subsession is its parent's need.
+			if run != nil && run.OutcomeHeld() && run.Status.Terminal() {
+				s.changed(ctx, run.ParentRunID)
+			}
 			n, holding = s.pick(ctx, run, needs, announced, pushNow)
 			s.markRefused(id, run, n)
 		}

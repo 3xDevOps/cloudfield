@@ -111,20 +111,20 @@ func (d *DB) TellCheckoutRefusal(ctx context.Context, run, key domain.RunID, sin
 	return nil
 }
 
-// TellKeptCheckouts records that run's owner is told, at at, of the
-// checkouts kept of its repositories keys.
-func (d *DB) TellKeptCheckouts(ctx context.Context, run domain.RunID, keys []domain.RunID, at time.Time) error {
+// TellKeptCheckouts records that the owner is told, at at, of the kept
+// checkouts of the rows kept.
+func (d *DB) TellKeptCheckouts(ctx context.Context, kept []domain.PublishRefusal, at time.Time) error {
 	now, err := encodeTime(at)
 	if err != nil {
 		return fmt.Errorf("store: tell kept checkouts: %w", err)
 	}
-	args := []any{now, run, domain.PublishCheckoutKept}
-	for _, key := range keys {
-		args = append(args, key)
+	args := []any{now, domain.PublishCheckoutKept}
+	for _, k := range kept {
+		args = append(args, k.Run, k.Key)
 	}
 	if _, err = d.db.ExecContext(ctx,
-		`UPDATE run_publish_refusals SET told_at = ? WHERE run_id = ? AND outcome = ? AND told_at IS NULL AND repo_key IN (`+
-			strings.TrimSuffix(strings.Repeat("?, ", len(keys)), ", ")+`)`,
+		`UPDATE run_publish_refusals SET told_at = ? WHERE outcome = ? AND told_at IS NULL AND (run_id, repo_key) IN (VALUES `+
+			strings.TrimSuffix(strings.Repeat("(?, ?), ", len(kept)), ", ")+`)`,
 		args...,
 	); err != nil {
 		return fmt.Errorf("store: tell kept checkouts: %w", err)

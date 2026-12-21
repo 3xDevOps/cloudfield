@@ -99,6 +99,8 @@ type attentionText struct {
 	PickReason string `json:"pick_reason,omitempty"`
 	Default    string `json:"default,omitempty"`
 	Deadline   string `json:"deadline,omitempty"`
+	// Kept are a checkout-kept item's subsessions, at most maxKept.
+	Kept []protocol.AttentionKept `json:"kept,omitempty"`
 }
 
 var attentionLabels = map[string]string{
@@ -113,7 +115,7 @@ var attentionLabels = map[string]string{
 	protocol.AttentionKindReady:           "Finished: review the result. Not blocking; nothing waits on the user",
 	protocol.AttentionKindFailed:          "The agent reported failure",
 	protocol.AttentionKindEnded:           "The server ended the session before it finished; nobody has opened it since",
-	protocol.AttentionKindCheckoutKept:    "The server keeps the ended session's checkout for work its branch lacks: a person resumes the session or discards the checkout on its page",
+	protocol.AttentionKindCheckoutKept:    "The server keeps checkouts of the ended session, or of the subsessions under untrusted.kept, for work no branch holds: a person resumes each session or discards its checkout on its page",
 	protocol.AttentionKindCheckoutRefused: "The server refused part of this session's checkout, so its diff is out of date. The reason says what to do in the session.",
 	protocol.AttentionKindAsk:             "The session asks its owner a question",
 }
@@ -140,6 +142,9 @@ func attentionRowOf(it protocol.AttentionItem, l links, s Surface, actions bool)
 		Harness: it.Harness, Since: it.Since, Stalled: it.Stalled, URL: l.run(it.RunID), Untrusted: text}
 	if it.Stalled != "" {
 		row.Reason = cmp.Or(stalledLabels[it.Stalled], "Stalled: "+it.Stalled)
+	}
+	for _, k := range it.Kept[:min(len(it.Kept), maxKept)] {
+		text.Kept = append(text.Kept, protocol.AttentionKept{RunID: k.RunID, Title: clip(k.Title, maxReport), Branch: clip(k.Branch, maxReport), Reason: clip(k.Reason, maxReport)})
 	}
 	switch {
 	case it.Request != nil:

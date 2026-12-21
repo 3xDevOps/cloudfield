@@ -118,7 +118,7 @@ func TestAKeptCheckoutIsToldOnceInTheStore(t *testing.T) {
 	}
 	keep(run.ID, domain.PublishCheckoutKept)
 	keep(run.ID+"-x", domain.PublishCheckoutKept)
-	if err := db.TellKeptCheckouts(ctx, run.ID, []domain.RunID{run.ID}, time.Now()); err != nil {
+	if err := db.TellKeptCheckouts(ctx, []domain.PublishRefusal{{Run: run.ID, Key: run.ID}}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	keep(run.ID, domain.PublishCheckoutKept)

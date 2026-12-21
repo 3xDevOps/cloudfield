@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -101,5 +102,53 @@ func TestAKeptCheckoutOfASubsessionIsItsOpenParents(t *testing.T) {
 	}
 	if it := items[detached.ID]; it.Kind != protocol.AttentionKindCheckoutKept || it.Reason != "Checkout kept for branch cloudfield/detached: a stash holds work" {
 		t.Errorf("a detached subsession = %+v, want its own checkout-kept row", it)
+	}
+}
+
+// Once the parent ended, the person has one row for it that lists each of
+// its subsessions' kept checkouts, in place of a row for each and of the
+// parent's own; one its member archived is left out.
+func TestAnEndedParentsKeptCheckoutsAreOneRow(t *testing.T) {
+	f := newKeptFamily(t)
+	first, second, shelved := f.child("first"), f.child("second"), f.child("shelved")
+	now := time.Now()
+	if _, err := f.db.SetRunArchived(t.Context(), shelved.ID, &now); err != nil {
+		t.Fatal(err)
+	}
+	f.end(f.parent)
+	want := []protocol.AttentionKept{
+		{RunID: string(first.ID), Title: "first", Branch: "cloudfield/first", Reason: "a stash holds work"},
+		{RunID: string(second.ID), Title: "second", Branch: "cloudfield/second", Reason: "a stash holds work"},
+	}
+	check := func(reason string) {
+		t.Helper()
+		items := f.items()
+		it := items[f.parent.ID]
+		if it.Kind != protocol.AttentionKindCheckoutKept || it.Title != "lead" || it.Reason != reason || it.Since == "" || !slices.Equal(it.Kept, want) {
+			t.Errorf("the ended parent = %+v, want its checkout-kept row %q listing %+v", it, reason, want)
+		}
+		if len(items) != 1 {
+			t.Errorf("items = %+v, want the parent's alone", items)
+		}
+	}
+	check("Checkouts kept for 2 subsessions")
+	f.keep(f.parent)
+	check("Checkout kept for branch cloudfield/lead: a stash holds work, and for 2 subsessions")
+}
+
+// A deleted parent has no page to open, so the oldest of its subsessions
+// carries the one row.
+func TestADeletedParentsKeptCheckoutsAreOneRow(t *testing.T) {
+	f := newKeptFamily(t)
+	first, second := f.child("first"), f.child("second")
+	f.end(f.parent)
+	if err := f.store.DeleteRun(t.Context(), f.parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	items := f.items()
+	it := items[first.ID]
+	if len(items) != 1 || it.Reason != "Checkouts kept for 2 subsessions" || len(it.Kept) != 2 ||
+		it.Kept[0].RunID != string(first.ID) || it.Kept[1].RunID != string(second.ID) {
+		t.Errorf("items = %+v, want one row under the oldest subsession that lists both", items)
 	}
 }

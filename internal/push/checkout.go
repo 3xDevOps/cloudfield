@@ -97,53 +97,101 @@ func lineBody(n *need) string {
 }
 
 // keptOf is the need of the checkouts the server keeps for run, an ended
-// session, named by how many are kept, since the oldest of them its owner
-// was not told of. A subsession's are its open parent's to settle.
+// session, and for its subsessions, since the oldest of them its owner was
+// not told of. A subsession's are its open parent's to settle, and in the
+// need of one that ended, or of the oldest such subsession once the parent
+// is deleted.
 func (s *Service) keptOf(ctx context.Context, run *domain.Run, n *need) (*need, error) {
-	if run.Worktree == "" || run.ArchivedAt != nil {
-		return n, nil
-	}
 	under, err := store.KeptUnder(ctx, s.store, run)
-	if err != nil || !under.Status.Terminal() {
+	if err != nil || under.ID != run.ID {
 		return n, err
 	}
-	rows, err := s.store.ListPublishRefusals(ctx, run.ID)
-	if err != nil {
-		return nil, fmt.Errorf("read session %s's kept checkout: %w", run.ID, err)
+	parent := run.ID
+	var own []domain.PublishRefusal
+	if run.OutcomeHeld() {
+		parent = run.ParentRunID
+	} else if run.Worktree != "" && run.ArchivedAt == nil {
+		if own, err = s.store.ListPublishRefusals(ctx, run.ID); err != nil {
+			return nil, fmt.Errorf("read session %s's kept checkout: %w", run.ID, err)
+		}
+		own = slices.DeleteFunc(own, func(r domain.PublishRefusal) bool { return r.Outcome != domain.PublishCheckoutKept })
 	}
-	var (
-		keys            []domain.RunID
-		names, branches []string
-		since           time.Time
-	)
-	told := true
-	for _, row := range rows {
-		if row.Outcome != domain.PublishCheckoutKept {
+	below, err := s.store.KeptSubsessions(ctx, parent)
+	if err != nil {
+		return nil, fmt.Errorf("read the kept checkouts of session %s's subsessions: %w", parent, err)
+	}
+	if run.OutcomeHeld() && (len(below) == 0 || below[0].Run != run.ID) {
+		return n, nil
+	}
+	kept := slices.Concat(own, below)
+	if len(kept) == 0 {
+		return n, nil
+	}
+	var names []string
+	var untold []domain.PublishRefusal
+	var since time.Time
+	for _, row := range kept {
+		names = append(names, string(row.Key))
+		if row.Told {
 			continue
 		}
-		keys, names = append(keys, row.Key), append(names, string(row.Key))
+		if len(untold) == 0 || row.UpdatedAt.Before(since) {
+			since = row.UpdatedAt
+		}
+		untold = append(untold, row)
+	}
+	told := len(untold) == 0
+	if len(below) > 0 && len(untold) < len(kept) && !told {
+		// One push tells of a session's subsessions: one kept after it is
+		// on the row that push opens.
+		if err = s.store.TellKeptCheckouts(ctx, untold, s.now()); err != nil {
+			return nil, err
+		}
+		told = true
+	}
+	return &need{key: "kept:" + strings.Join(names, ","), urgency: urgencyHigh, body: clip(keptBody(own, below), maxBodyRunes), since: since, told: told,
+		stamp: func(ctx context.Context, at time.Time) error { return s.store.TellKeptCheckouts(ctx, untold, at) },
+	}, nil
+}
+
+// keptBody words the checkouts kept of a session, own, and of its
+// subsessions, below.
+func keptBody(own, below []domain.PublishRefusal) string {
+	if len(below) > 0 {
+		subsessions := map[domain.RunID]bool{}
+		for _, row := range below {
+			subsessions[row.Run] = true
+		}
+		switch {
+		case len(own) > 0:
+			return "Checkouts kept for this session and " + Subsessions(len(subsessions)) + ": Resume or Discard each"
+		case len(below) == 1:
+			return "Checkout kept for 1 subsession: Resume it to work in it, or Discard it"
+		}
+		return "Checkouts kept for " + Subsessions(len(subsessions)) + ": Resume or Discard each"
+	}
+	var branches []string
+	for _, row := range own {
 		if !slices.Contains(branches, row.Branch) {
 			branches = append(branches, row.Branch)
 		}
-		if !row.Told && (told || row.UpdatedAt.Before(since)) {
-			since = row.UpdatedAt
-		}
-		told = told && row.Told
 	}
-	if len(keys) == 0 {
-		return n, nil
+	if len(own) == 1 {
+		return "Checkout kept for branch " + branches[0] + ": Resume the session to work in it, or Discard it"
 	}
-	body := "Checkout kept for branch " + branches[0] + ": Resume the session to work in it, or Discard it"
-	if len(keys) > 1 {
-		named := "branch " + branches[0]
-		if len(branches) > 1 {
-			named = "branches " + strings.Join(branches, ", ")
-		}
-		body = fmt.Sprintf("Checkouts kept in %d repositories for %s: Resume the session to work in them, or Discard them", len(keys), named)
+	named := "branch " + branches[0]
+	if len(branches) > 1 {
+		named = "branches " + strings.Join(branches, ", ")
 	}
-	return &need{key: "kept:" + strings.Join(names, ","), urgency: urgencyHigh, body: clip(body, maxBodyRunes), since: since, told: told,
-		stamp: func(ctx context.Context, at time.Time) error { return s.store.TellKeptCheckouts(ctx, run.ID, keys, at) },
-	}, nil
+	return fmt.Sprintf("Checkouts kept in %d repositories for %s: Resume the session to work in them, or Discard them", len(own), named)
+}
+
+// Subsessions counts n subsessions in words.
+func Subsessions(n int) string {
+	if n == 1 {
+		return "1 subsession"
+	}
+	return fmt.Sprintf("%d subsessions", n)
 }
 
 // untold has each session's watcher read it once, after the scheduler
@@ -164,7 +212,12 @@ func (s *Service) untold(ctx context.Context) {
 		return
 	}
 	for _, id := range runs {
-		if _, n, _, err := s.read(ctx, id); err != nil {
+		run, n, _, err := s.read(ctx, id)
+		if err == nil && n == nil && run != nil && run.OutcomeHeld() {
+			id = run.ParentRunID
+			_, n, _, err = s.read(ctx, id)
+		}
+		if err != nil {
 			slog.Warn("push: read a session whose checkout its owner was not told of", "run", id, "error", err)
 		} else if n != nil && n.stamp != nil {
 			s.changed(ctx, id)

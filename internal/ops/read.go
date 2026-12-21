@@ -22,6 +22,7 @@ const (
 	defaultRows    = 20
 	maxRows        = 100
 	maxAttention   = 30
+	maxKept        = 10
 	maxText        = 600
 	maxReport      = 200
 	maxFeedback    = 300

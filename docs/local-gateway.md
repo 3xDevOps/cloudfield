@@ -1881,7 +1881,11 @@ and its `since` is when the server found the rule to hold. `kind` is one of
 `checkout-refused` or `ask`. `checkout-kept` is an ended, unarchived session
 of the caller's whose checkout the server keeps (reason `Checkout kept for
 branch <branch>: <reason>`), in place of its `ended` or `ready` item;
-`run.resume` takes the checkout up and `run.discard` deletes it.
+`run.resume` takes the checkout up and `run.discard` deletes it. The item of
+a session with subsessions also carries `kept: [{run_id, title, branch,
+reason}]`, one entry for each checkout kept of them; its reason is then
+`Checkouts kept for <n> subsessions`, or ends `, and for <n> subsessions`
+after the session's own. A subsession whose parent is open has no item.
 `checkout-refused` is an open session of the caller's whose diff a refused
 object of its checkout stopped. Its reason is `Diff not current: <error>`,
 and its time is when the refusal began. While the session has a `failed` or

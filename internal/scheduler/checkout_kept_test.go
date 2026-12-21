@@ -104,7 +104,7 @@ func TestAKeptCheckoutStaysToldThroughTheHourlyPass(t *testing.T) {
 	e, row, _ := endedKeeping(t, keptError)
 	ctx := t.Context()
 	e.sched.sweepKept(t, ctx)
-	if err := e.db.TellKeptCheckouts(ctx, row.ID, []domain.RunID{row.ID}, time.Now()); err != nil {
+	if err := e.db.TellKeptCheckouts(ctx, []domain.PublishRefusal{{Run: row.ID, Key: row.ID}}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.db.SetPublishRefusal(ctx, domain.PublishRefusal{Run: row.ID, Key: row.ID + "-x", Workspace: row.WorkspaceID, Branch: row.Branch,
@@ -153,7 +153,7 @@ func TestAKeptCheckoutKeptAgainAfterAResumeIsUntold(t *testing.T) {
 	e, row, _ := endedKeeping(t, keptError)
 	ctx := t.Context()
 	e.sched.sweepKept(t, ctx)
-	if err := e.db.TellKeptCheckouts(ctx, row.ID, []domain.RunID{row.ID}, time.Now()); err != nil {
+	if err := e.db.TellKeptCheckouts(ctx, []domain.PublishRefusal{{Run: row.ID, Key: row.ID}}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.sched.ResumeSession(ctx, row.ID, e.member.ID, ResumeOptions{}); err != nil {

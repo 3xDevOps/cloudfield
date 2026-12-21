@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 
@@ -66,16 +65,25 @@ func KeptUnder(ctx context.Context, st interface {
 // ListPublishRefusals lists run's rows, or every run's when run is "", in
 // run and repository order.
 func (d *DB) ListPublishRefusals(ctx context.Context, run domain.RunID) ([]domain.PublishRefusal, error) {
-	const cols = `SELECT run_id, repo_key, workspace_id, branch, refused_tip, head, size, whole, bound, outcome, error, updated_at, told_at IS NOT NULL FROM run_publish_refusals`
-	var (
-		rows *sql.Rows
-		err  error
-	)
 	if run == "" {
-		rows, err = d.db.QueryContext(ctx, cols+` ORDER BY run_id, repo_key`)
-	} else {
-		rows, err = d.db.QueryContext(ctx, cols+` WHERE run_id = ? ORDER BY repo_key`, run)
+		return d.publishRefusals(ctx, ` ORDER BY p.run_id, p.repo_key`)
 	}
+	return d.publishRefusals(ctx, ` WHERE p.run_id = ? ORDER BY p.repo_key`, run)
+}
+
+// KeptSubsessions lists the checkout-kept rows of the attached, ended and
+// unarchived subsessions of parent, which may be deleted, the oldest
+// subsession first.
+func (d *DB) KeptSubsessions(ctx context.Context, parent domain.RunID) ([]domain.PublishRefusal, error) {
+	return d.publishRefusals(ctx, ` JOIN run_children rc ON rc.run_id = p.run_id JOIN visible_runs r ON r.id = p.run_id
+		WHERE rc.parent_run_id = ? AND rc.detached = 0 AND p.outcome = ? AND r.status IN (`+terminalStatuses+`)
+			AND r.archived_at IS NULL AND r.worktree <> ''
+		ORDER BY rc.created_at, rc.run_id, p.repo_key`, parent, domain.PublishCheckoutKept)
+}
+
+func (d *DB) publishRefusals(ctx context.Context, from string, args ...any) ([]domain.PublishRefusal, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT p.run_id, p.repo_key, p.workspace_id, p.branch, p.refused_tip, p.head, p.size, p.whole, p.bound,
+		p.outcome, p.error, p.updated_at, p.told_at IS NOT NULL FROM run_publish_refusals p`+from, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: list publish refusals: %w", err)
 	}

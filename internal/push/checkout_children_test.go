@@ -2,8 +2,10 @@ package push
 
 import (
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
 )
 
 // child is an ended subsession of parent with a checkout.
@@ -43,4 +45,89 @@ func TestAKeptCheckoutOfAnOpenParentsSubsessionIsNotPushed(t *testing.T) {
 	phone.expectNone(t, testQuiet)
 	h.keep(detached, detached.ID, "a stash holds work")
 	phone.expect(t, notification{Title: "detached", Body: "Checkout kept for branch cloudfield/ship: Resume the session to work in it, or Discard it", Run: string(detached.ID)})
+}
+
+// drop discards run's kept checkout, as the scheduler does.
+func (h *harness) drop(run *domain.Run) {
+	h.t.Helper()
+	if err := h.db.DeletePublishRefusal(h.ctx, run.ID, run.ID); err != nil {
+		h.t.Fatal(err)
+	}
+	h.publish(run, events.TimelinePayload{Kind: events.TimelineNote, Message: "Discarded the checkout Cloudfield kept for this session."})
+}
+
+// When a parent ends, its subsessions' kept checkouts are one push, under
+// the parent: a checkout kept after it is not a second one, nor is what is
+// left once the first is discarded, also after a restart. Discarding the
+// last clears the notification.
+func TestAnEndedParentsKeptCheckoutsAreOnePush(t *testing.T) {
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	parent := h.run(h.ada, "lead", domain.LaunchACP)
+	first, second, late := h.child(parent, "first"), h.child(parent, "second"), h.child(parent, "late")
+	h.keep(first, first.ID, "a stash holds work")
+	h.keep(second, second.ID, "a stash holds work")
+	phone.expectNone(t, testQuiet)
+	h.status(parent, domain.RunInterrupted, "", "server restarted")
+	phone.expect(t, notification{Title: "lead", Body: "Checkouts kept for 2 subsessions: Resume or Discard each", Run: string(parent.ID)})
+	h.keep(late, late.ID, "a stash holds work")
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		rows, err := h.db.ListPublishRefusals(h.ctx, late.ID)
+		if err != nil || time.Now().After(deadline) {
+			t.Fatalf("a checkout kept after its parent's push = %+v, %v; want it told with that push", rows, err)
+		}
+		if rows[0].Told {
+			break
+		}
+	}
+	h.drop(first)
+	h.drop(second)
+	phone.expectNone(t, testQuiet)
+	h.restart()
+	phone.expectNone(t, testQuiet)
+	h.drop(late)
+	phone.expectNone(t, testQuiet)
+}
+
+// The notification of a parent's kept checkouts is cleared once the last
+// of its subsessions' is discarded, which moves the subsession alone.
+func TestAnEndedParentsPushIsClearedByItsSubsessions(t *testing.T) {
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	parent := h.run(h.ada, "lead", domain.LaunchACP)
+	child := h.child(parent, "child")
+	h.status(parent, domain.RunInterrupted, "", "server restarted")
+	h.keep(child, child.ID, "a stash holds work")
+	phone.expect(t, notification{Title: "lead", Body: "Checkout kept for 1 subsession: Resume it to work in it, or Discard it", Run: string(parent.ID)})
+	h.drop(child)
+	phone.expect(t, notification{Title: "lead", Body: clearedBody, Run: string(parent.ID), Clear: true})
+}
+
+// A checkout kept while the server was down is told when it starts, also a
+// subsession's, under its ended parent; a deleted parent's go under the
+// oldest subsession.
+func TestAnEndedParentsKeptCheckoutsAreToldAtStart(t *testing.T) {
+	for _, deleted := range []bool{false, true} {
+		h := newHarness(t)
+		phone := h.subscribe(h.ada)
+		parent := h.run(h.ada, "lead", domain.LaunchACP)
+		first, second := h.child(parent, "first"), h.child(parent, "second")
+		h.keep(first, first.ID, "a stash holds work")
+		h.keep(second, second.ID, "a stash holds work")
+		phone.expectNone(t, testQuiet)
+		if err := h.svc.Close(); err != nil {
+			t.Fatal(err)
+		}
+		h.status(parent, domain.RunInterrupted, "", "server restarted")
+		under := parent
+		if deleted {
+			under = first
+			if err := h.db.DeleteRun(h.ctx, parent.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h.start()
+		phone.expect(t, notification{Title: under.Task, Body: "Checkouts kept for 2 subsessions: Resume or Discard each", Run: string(under.ID)})
+		phone.expectNone(t, testQuiet)
+	}
 }
