@@ -38,7 +38,13 @@ type fakeWorker struct {
 	// refuse, when set, is answered in place of an export.
 	refuse error
 	// twice asks take a second time.
-	twice    bool
+	twice bool
+	// checkout is the flattened checkout a parked export sends.
+	checkout string
+	// taking is set while take runs, and after fails the export once
+	// take has returned.
+	taking   bool
+	after    error
 	requests []fleetsession.ExportRequest
 	// read counts the state bytes take read.
 	read int64
@@ -78,12 +84,20 @@ func (w *fakeWorker) Export(_ context.Context, req fleetsession.ExportRequest, t
 		Instance:  "instance-1", Clean: w.stopped && w.clean, StateName: w.name0, StateTarget: w.target,
 		Size: int64(len(w.data)), State: counted{strings.NewReader(w.data), &w.read},
 	}
+	if req.Kind == fleetsession.ExportParked {
+		e.Checkout, e.CheckoutSize, e.CheckoutDigest = strings.NewReader(w.checkout), int64(len(w.checkout)), sha256.Sum256([]byte(w.checkout))
+	}
 	if w.change != nil {
 		w.change(&e)
 	}
+	w.taking = true
 	err := take(e)
 	if w.twice {
 		err = take(e)
+	}
+	w.taking = false
+	if err == nil {
+		err = w.after
 	}
 	return err
 }
