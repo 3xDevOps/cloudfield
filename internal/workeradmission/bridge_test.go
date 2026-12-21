@@ -208,6 +208,8 @@ func (b *bridge) serve(in io.Reader) {
 	for _, c := range waiting {
 		close(c)
 	}
+	// Whoever waits for a signal is woken again now that the end shows.
+	b.changed()
 }
 
 func (b *bridge) call(ctx context.Context, req bridgeRequest) (bridgeMessage, error) {

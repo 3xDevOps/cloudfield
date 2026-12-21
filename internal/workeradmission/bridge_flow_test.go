@@ -32,10 +32,13 @@ type bridgeBench struct {
 
 	// read answers the child's next read with the lines to write: a value
 	// is written as JSON and a string as it is. A nil read hangs up.
-	read    func(bridgeRequest) []any
-	begins  int
-	hangUp  func()
-	stopped chan struct{}
+	read func(bridgeRequest) []any
+	// afterEnd, when set, gives the lines the child writes after it
+	// answered an end.
+	afterEnd func() []any
+	begins   int
+	hangUp   func()
+	stopped  chan struct{}
 }
 
 func newBridgeBench(t *testing.T) *bridgeBench {
@@ -97,6 +100,9 @@ func (k *bridgeBench) child(requests *bufio.Scanner, replies io.Writer) {
 			lines = []any{map[string]any{"id": req.ID, "ok": true, "channel": fmt.Sprintf("%064x", k.begins), "peer": pinned}}
 		case "end":
 			lines = []any{map[string]any{"id": req.ID, "ok": true}}
+			if k.afterEnd != nil {
+				lines = append(lines, k.afterEnd()...)
+			}
 		case "read":
 			if k.read == nil {
 				k.hangUp()

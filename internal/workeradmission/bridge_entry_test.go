@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -90,78 +91,170 @@ func readExchangeInput(get func(string) string) (in exchangeInput, read, write i
 	return in, read, write, true, nil
 }
 
-// admitOverExchange stands a controller's Trust, Reader, Links and
-// Refresher on the exchange and reads until a confirmed current view is
-// installed. It then requires what a link would be checked with: the
-// identity key in force, this controller's certificate for exactly the
-// pinned scope, and no hold.
-func admitOverExchange(t *testing.T, in exchangeInput, child io.Reader, requests io.Writer, now func() time.Time) {
-	t.Helper()
-	dir := t.TempDir()
-	tr, err := NewTrust(TrustConfig{Anchor: in.anchor, Scope: in.scope, HostKey: in.hostKey, Store: TrustFile{Path: filepath.Join(dir, "trust.json")}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := New(Config{
-		Scope: in.scope, Reader: in.peer, Store: FileStore{Path: filepath.Join(dir, "admission.json")}, Rand: rand.Reader,
-		RequestTimeout: 30 * time.Second, Now: now, Denied: tr.Denied,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := &bridge{scope: in.scope, trust: tr, now: now, out: requests, waiting: map[uint64]chan bridgeMessage{}}
-	var f *Refresher
-	links, err := NewLinks[*conn](LinksConfig{
-		Reader: r, Identity: tr.Identity, Controller: tr.Controller, Now: now, Held: func() bool { return f.Held() },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	f, err = NewRefresher(RefresherConfig{
-		Reader: r, Scope: in.scope, Dial: b.dial, Open: b.open, Confirm: b.confirm, Review: links.Review,
-		Failed: func(error) {}, Now: now, Every: time.Second, Timeout: 30 * time.Second,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	b.review, b.changed = links.Review, f.Invalidate
-	go b.serve(child)
+// exchangeRun is a controller's Trust, Reader, Links and Refresher on one
+// exchange.
+type exchangeRun struct {
+	in    exchangeInput
+	now   func() time.Time
+	state FileStore
+	tr    *Trust
+	r     *Reader
+	f     *Refresher
+	b     *bridge
+	// signalled is sent to, without waiting, after each event and the end
+	// of the exchange.
+	signalled chan struct{}
+	// atReview is the bridge's count of signals when the links were last
+	// reviewed, with b.mu held.
+	atReview uint64
+}
 
-	const limit = time.Minute
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
-	defer cancel()
+func startExchange(dir string, in exchangeInput, child io.Reader, requests io.Writer, now func() time.Time) (*exchangeRun, error) {
+	x := &exchangeRun{in: in, now: now, state: FileStore{Path: filepath.Join(dir, "admission.json")}, signalled: make(chan struct{}, 1)}
+	var err error
+	if x.tr, err = NewTrust(TrustConfig{Anchor: in.anchor, Scope: in.scope, HostKey: in.hostKey, Store: TrustFile{Path: filepath.Join(dir, "trust.json")}}); err != nil {
+		return nil, err
+	}
+	if x.r, err = New(Config{
+		Scope: in.scope, Reader: in.peer, Store: x.state, Rand: rand.Reader,
+		RequestTimeout: 30 * time.Second, Now: now, Denied: x.tr.Denied,
+	}); err != nil {
+		return nil, err
+	}
+	x.b = &bridge{scope: in.scope, trust: x.tr, now: now, out: requests, waiting: map[uint64]chan bridgeMessage{}}
+	links, err := NewLinks[*conn](LinksConfig{
+		Reader: x.r, Identity: x.tr.Identity, Controller: x.tr.Controller, Now: now, Held: func() bool { return x.f.Held() },
+	})
+	if err != nil {
+		return nil, err
+	}
+	x.b.review = func() {
+		links.Review()
+		x.b.mu.Lock()
+		x.atReview = x.b.signals
+		x.b.mu.Unlock()
+	}
+	if x.f, err = NewRefresher(RefresherConfig{
+		Reader: x.r, Scope: in.scope, Dial: x.b.dial, Open: x.b.open, Confirm: x.b.confirm, Review: x.b.review,
+		Failed: func(error) {}, Now: now, Every: time.Second, Timeout: 30 * time.Second,
+	}); err != nil {
+		return nil, err
+	}
+	x.b.changed = func() {
+		x.f.Invalidate()
+		select {
+		case x.signalled <- struct{}{}:
+		default:
+		}
+	}
+	go x.b.serve(child)
+	return x, nil
+}
+
+// signals is how many events the child sent, the end of the exchange
+// counted as one, and why the exchange ended if it has.
+func (x *exchangeRun) signals() (uint64, error) {
+	x.b.mu.Lock()
+	defer x.b.mu.Unlock()
+	return x.b.signals, x.b.ended
+}
+
+// install reads until one read ends with a confirmed current view
+// installed and nothing held, and returns what is stored then. It checks
+// what a link would be checked with: the identity key in force and this
+// controller's certificate for exactly the pinned scope.
+func (x *exchangeRun) install(ctx context.Context, logf func(string, ...any)) (State, error) {
 	for attempt := 1; ; attempt++ {
-		if err = f.Refresh(ctx); err == nil {
+		err := x.f.Refresh(ctx)
+		if err == nil {
 			break
 		}
-		t.Logf("read %d: %v", attempt, err)
-		select {
-		case <-ctx.Done():
-			t.Fatalf("no confirmed current view within %s; the last read: %v", limit, err)
-		case <-time.After(200 * time.Millisecond):
+		logf("read %d: %v", attempt, err)
+		if _, ended := x.signals(); ended != nil {
+			return State{}, ended
+		}
+		if ctx.Err() != nil {
+			return State{}, fmt.Errorf("no confirmed current view in time; the last read: %w", err)
 		}
 	}
-	st, found, err := FileStore{Path: filepath.Join(dir, "admission.json")}.Load()
-	if err != nil || !found || st.View == nil || st.View.Head != st.Bound || st.View.Scope != in.scope {
-		t.Fatalf("the stored state after a confirmed read: %+v, %v", st, err)
+	st, found, err := x.state.Load()
+	if err != nil || !found || st.View == nil || st.View.Head != st.Bound || st.View.Scope != x.in.scope {
+		return State{}, fmt.Errorf("the stored state after a confirmed read: %+v, %v", st, err)
 	}
-	scope, valid, err := tr.Controller(now())
-	if err != nil || scope != in.scope || !valid.covers(now()) {
-		t.Fatalf("this controller's certificate: %+v, %+v, %v", scope, valid, err)
+	now := x.now()
+	scope, valid, err := x.tr.Controller(now)
+	if err != nil || scope != x.in.scope || !valid.covers(now) {
+		return State{}, fmt.Errorf("this controller's certificate: %+v, %+v, %v", scope, valid, err)
 	}
-	if len(tr.Identity(now())) != 1 || f.Held() || r.RefreshDue() {
-		t.Fatalf("%d identity keys in force, held %v, read due %v", len(tr.Identity(now())), f.Held(), r.RefreshDue())
+	if n := len(x.tr.Identity(now)); n != 1 || x.f.Held() || x.r.RefreshDue() {
+		return State{}, fmt.Errorf("%d identity keys in force, held %v, read due %v", n, x.f.Held(), x.r.RefreshDue())
 	}
-	t.Logf("installed revision %d issuance %d sha256 %x with %d workers", st.Bound.Revision, st.Bound.Issuance, st.Bound.Digest, len(st.View.Workers))
+	logf("installed revision %d issuance %d sha256 %x with %d workers", st.Bound.Revision, st.Bound.Issuance, st.Bound.Digest, len(st.View.Workers))
 	for _, e := range st.View.Workers {
-		t.Logf("worker %s action %d epoch %d seq %d resident-only %v denied %v", e.Worker, e.Action, e.OrderEpoch, e.OrderSeq, e.ResidentOnly, tr.Denied(e.Worker))
+		logf("worker %s action %d epoch %d seq %d resident-only %v denied %v", e.Worker, e.Action, e.OrderEpoch, e.OrderSeq, e.ResidentOnly, x.tr.Denied(e.Worker))
+	}
+	return st, nil
+}
+
+// change waits for the child to signal a change after the install that
+// stored first, requires the hold that signal raises, and reads again. It
+// returns once a confirmed view of a strictly newer revision is installed
+// in which a worker that first was assigned and not denied is withdrawn
+// and denied. A signal from before the install, a read that confirms the
+// same revision and the end of the exchange are none of that.
+func (x *exchangeRun) change(ctx context.Context, first State, logf func(string, ...any)) error {
+	x.b.mu.Lock()
+	seen := x.atReview
+	x.b.mu.Unlock()
+	for {
+		for {
+			n, ended := x.signals()
+			if ended != nil {
+				return ended
+			}
+			// The hold follows the count at once; both are waited for.
+			if n > seen && x.f.Held() {
+				seen = n
+				break
+			}
+			select {
+			case <-x.signalled:
+			case <-ctx.Done():
+				if n > seen {
+					return errors.New("a signalled change raised no hold")
+				}
+				return fmt.Errorf("no change was signalled after revision %d was installed", first.Bound.Revision)
+			}
+		}
+		logf("a change was signalled after revision %d; held", first.Bound.Revision)
+		st, err := x.install(ctx, logf)
+		if err != nil {
+			return err
+		}
+		if st.Bound.Revision <= first.Bound.Revision {
+			logf("revision %d is not newer than %d: waiting for another change", st.Bound.Revision, first.Bound.Revision)
+			x.b.mu.Lock()
+			seen = max(seen, x.atReview)
+			x.b.mu.Unlock()
+			continue
+		}
+		for _, was := range first.View.Workers {
+			e, ok := st.View.entry(was.Worker)
+			if ok && was.Action == Assign && e.Action == Withdraw && x.tr.Denied(e.Worker) {
+				logf("worker %s is withdrawn at revision %d and denied", e.Worker, st.Bound.Revision)
+				return nil
+			}
+		}
+		return fmt.Errorf("revision %d withdraws and denies no worker that revision %d assigned", st.Bound.Revision, first.Bound.Revision)
 	}
 }
 
-// TestAdmissionOverAnInheritedExchange runs only for a harness that set
-// every variable above. Its child, on the other end of the two pipes, is
-// outside this repository.
-func TestAdmissionOverAnInheritedExchange(t *testing.T) {
+// exchangeLimit bounds each opt-in test.
+const exchangeLimit = time.Minute
+
+// inherited opens the exchange a harness set up, and skips without one.
+func inherited(t *testing.T) *exchangeRun {
+	t.Helper()
 	in, read, write, found, err := readExchangeInput(os.Getenv)
 	switch {
 	case !found:
@@ -173,8 +266,40 @@ func TestAdmissionOverAnInheritedExchange(t *testing.T) {
 	if child == nil || requests == nil {
 		t.Fatalf("descriptors %d and %d are not open", read, write)
 	}
-	defer func() { _ = requests.Close() }()
-	admitOverExchange(t, in, child, requests, time.Now)
+	t.Cleanup(func() { _ = requests.Close() })
+	x, err := startExchange(t.TempDir(), in, child, requests, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x
+}
+
+// TestAdmissionOverAnInheritedExchange runs only for a harness that set
+// every variable above. Its child, on the other end of the two pipes, is
+// outside this repository.
+func TestAdmissionOverAnInheritedExchange(t *testing.T) {
+	x := inherited(t)
+	ctx, cancel := context.WithTimeout(context.Background(), exchangeLimit)
+	defer cancel()
+	if _, err := x.install(ctx, t.Logf); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestAdmissionChangeOverAnInheritedExchange runs for the same harness
+// input on pipes of its own. Once it logged the installed revision, the
+// harness makes the change; the test passes as change describes.
+func TestAdmissionChangeOverAnInheritedExchange(t *testing.T) {
+	x := inherited(t)
+	ctx, cancel := context.WithTimeout(context.Background(), exchangeLimit)
+	defer cancel()
+	first, err := x.install(ctx, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = x.change(ctx, first, t.Logf); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestExchangeInputIsAllOrNothing(t *testing.T) {
@@ -217,10 +342,10 @@ func TestExchangeInputIsAllOrNothing(t *testing.T) {
 	}
 }
 
-// The entry over two real pipes, with the scripted child of the bridge
-// tests in this process: descriptors and input are as a harness gives
-// them, and only the child is a stand-in.
-func TestAdmissionOverPipesWithAScriptedChild(t *testing.T) {
+// scripted starts the scripted child of the bridge tests on two real pipes
+// and the entry's controller on their other ends.
+func scripted(t *testing.T) (*bridgeBench, *exchangeRun) {
+	t.Helper()
 	k := &bridgeBench{t: t, c: newCell(t), identity: testKey(1), stopped: make(chan struct{})}
 	fromChild, toBridge, err := os.Pipe()
 	if err != nil {
@@ -231,6 +356,27 @@ func TestAdmissionOverPipesWithAScriptedChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	k.hangUp = func() { _ = toBridge.Close() }
+	in := exchangeInput{peer: pinned, scope: k.c.scope, anchor: public(k.c.root), hostKey: public(k.c.host)}
+	x, err := startExchange(t.TempDir(), in, fromChild, toChild, func() time.Time { return t0 })
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = toChild.Close()
+		<-k.stopped
+		k.hangUp()
+		_ = fromChild.Close()
+		_ = fromBridge.Close()
+	})
+	go k.child(bufio.NewScanner(fromBridge), toBridge)
+	return k, x
+}
+
+// The entry over two real pipes: descriptors and input are as a harness
+// gives them, and only the child is a stand-in. Its first answer is not
+// confirmed, so the entry reads again.
+func TestAdmissionOverPipesWithAScriptedChild(t *testing.T) {
+	k, x := scripted(t)
 	first := true
 	k.read = func(req bridgeRequest) []any {
 		if first {
@@ -239,16 +385,106 @@ func TestAdmissionOverPipesWithAScriptedChild(t *testing.T) {
 		}
 		return k.current("view-a", 7, 12, true, 1)(req)
 	}
-	go k.child(bufio.NewScanner(fromBridge), toBridge)
-	t.Cleanup(func() {
-		_ = toChild.Close()
-		<-k.stopped
-		k.hangUp()
-		_ = fromChild.Close()
-		_ = fromBridge.Close()
-	})
-	in := exchangeInput{peer: pinned, scope: k.c.scope, anchor: public(k.c.root), hostKey: public(k.c.host)}
-	admitOverExchange(t, in, fromChild, toChild, func() time.Time { return t0 })
+	ctx, cancel := context.WithTimeout(context.Background(), exchangeLimit)
+	defer cancel()
+	if _, err := x.install(ctx, t.Logf); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// withdrawn is k.current's answer with its first worker withdrawn under a
+// new order.
+func (k *bridgeBench) withdrawn(envelope string, revision, issuance, deny uint64, denied ...string) func(bridgeRequest) []any {
+	return func(req bridgeRequest) []any {
+		lines := k.current(envelope, revision, issuance, true, deny, denied...)(req)
+		rows := lines[0].(map[string]any)["view"].(map[string]any)["workers"].([]any)
+		rows[0] = map[string]any{"worker": "w1", "action": "withdraw", "epoch": k.c.scope.Epoch, "seq": 6, "ref": ref("w1", Withdraw, 6), "resident_only": false}
+		return lines
+	}
+}
+
+// The change the second opt-in test waits for, and what is none: a signal
+// from before the install, the same revision confirmed again, a newer
+// revision that withdraws or denies nothing, and the end of the exchange.
+func TestAdmissionChangeWithAScriptedChild(t *testing.T) {
+	changed := map[string]any{"event": "changed"}
+	for _, tc := range []struct {
+		name string
+		// early is a signal beside the first answer, late one after the
+		// first install, and next the view read after that.
+		early, late bool
+		next        func(k *bridgeBench) func(bridgeRequest) []any
+		want        string
+	}{
+		{"a withdrawal and denial after a signal", false, true, func(k *bridgeBench) func(bridgeRequest) []any {
+			return k.withdrawn("view-b", 8, 13, 2, "w1")
+		}, ""},
+		{"a signal before the install alone", true, false, nil, "no change was signalled"},
+		{"the same revision again", false, true, func(k *bridgeBench) func(bridgeRequest) []any {
+			return k.current("view-a", 7, 12, true, 1)
+		}, "no change was signalled"},
+		{"a newer revision that withdraws nothing", false, true, func(k *bridgeBench) func(bridgeRequest) []any {
+			return k.current("view-b", 8, 13, true, 2, "w1")
+		}, "withdraws and denies no worker"},
+		{"a withdrawal the deny list does not name", false, true, func(k *bridgeBench) func(bridgeRequest) []any {
+			return k.withdrawn("view-b", 8, 13, 1)
+		}, "withdraws and denies no worker"},
+		{"the child gone after the install", false, false, nil, "the exchange ended"},
+	} {
+		k, x := scripted(t)
+		early, installed := tc.early, false
+		k.read = func(req bridgeRequest) []any {
+			switch {
+			case early:
+				early = false
+				return append([]any{changed}, k.current("view-a", 7, 12, true, 1)(req)...)
+			case installed && tc.next != nil:
+				return tc.next(k)(req)
+			}
+			return k.current("view-a", 7, 12, true, 1)(req)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), exchangeLimit)
+		first, err := x.install(ctx, t.Logf)
+		cancel()
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		installed = true
+		switch {
+		case tc.late:
+			// The child writes its event after its next end; one more
+			// read brings that end about, as a harness's change would
+			// bring the event.
+			sent := false
+			k.afterEnd = func() []any {
+				if sent {
+					return nil
+				}
+				sent = true
+				return []any{changed}
+			}
+			k.read = k.current("view-a", 7, 12, true, 1)
+			if err = x.f.Refresh(context.Background()); err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			k.read = tc.next(k)
+		case tc.next == nil && !tc.early:
+			k.hangUp()
+		}
+		limit := 30 * time.Second
+		if tc.want != "" {
+			limit = 2 * time.Second
+		}
+		ctx, cancel = context.WithTimeout(context.Background(), limit)
+		err = x.change(ctx, first, t.Logf)
+		cancel()
+		switch {
+		case tc.want == "" && err != nil:
+			t.Errorf("%s: %v", tc.name, err)
+		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+			t.Errorf("%s: change = %v, want an error with %q", tc.name, err, tc.want)
+		}
+	}
 }
 
 // The entry in a process of its own, as a harness starts it: this test
