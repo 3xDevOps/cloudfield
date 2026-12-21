@@ -29,4 +29,9 @@ test('the field behind an empty session leaves at the first keystroke and stays 
   await box.fill('')
   await expect(overview).toBeVisible()
   await expect(field).toHaveCount(0)
+
+  // The plate under the overview's words never makes it scroll sideways, even on a phone.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(overview).toBeVisible()
+  await expect.poll(() => overview.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
 })

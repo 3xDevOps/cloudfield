@@ -280,7 +280,7 @@ describe.each([
 
 describe('style sheets', () => {
   it('anchor every :has() to an element, so no DOM change restyles the whole page', () => {
-    const sheets = ['index.css', 'motion.css'].map((file) => readFileSync(path.join(src, file), 'utf8')).join('\n')
+    const sheets = ['index.css', 'motion.css', 'stream-field.css'].map((file) => readFileSync(path.join(src, file), 'utf8')).join('\n')
     expect(sheets.match(/(?:^|[\s,{}>+~(*])\:has\(/gm) ?? []).toEqual([])
   })
 
@@ -313,7 +313,7 @@ describe('primitive colour utilities', () => {
 // scale, translate and rotate properties, restyles and repaints on the main
 // thread for as long as the agent works.
 describe('endless animations', () => {
-  const sheets = ['index.css', 'motion.css'].map((file) => readFileSync(path.join(src, file), 'utf8')).join('\n')
+  const sheets = ['index.css', 'motion.css', 'stream-field.css'].map((file) => readFileSync(path.join(src, file), 'utf8')).join('\n')
   const keyframes = new Map(
     [...sheets.matchAll(/@keyframes ([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*[^{}]*)\}/g)].map((m) => [m[1], m[2]]),
   )

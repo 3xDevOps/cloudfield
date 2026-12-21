@@ -1,5 +1,6 @@
 @import 'tailwindcss';
 @import './motion.css';
+@import './stream-field.css';
 
 @custom-variant dark (&:is(.dark *));
 
@@ -814,78 +815,6 @@ div.xterm .xterm-viewport {
     .signin-rise > * {
       animation: none;
     }
-  }
-
-  /* The stream field (components/stream-field.tsx): a light layer, the rest
-     drawing in tiles, and a canvas shown only during an enter or a leave.
-     The light theme's pool lifts the fill toward white, so words near it
-     gain contrast. */
-  .stream-field {
-    --field-level: 0.26;
-    --field-strength: 1;
-    --field-pool: color-mix(in srgb, #fff 70%, transparent);
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    overflow: hidden;
-    pointer-events: none;
-  }
-
-  .dark .stream-field {
-    --field-level: 0.24;
-    --field-pool: color-mix(in srgb, var(--accent-mark) var(--tone-soft), transparent);
-  }
-
-  .stream-field[data-strength='calm'] {
-    --field-strength: 0.8;
-  }
-
-  .stream-field:not([data-ready]) {
-    visibility: hidden;
-  }
-
-  .stream-field > * {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-  }
-
-  .stream-field-light {
-    opacity: var(--field-strength);
-    transform-origin: var(--field-x) var(--field-y);
-    background:
-      radial-gradient(calc(var(--field-w) * 0.62) 180px at var(--field-x) var(--field-y), var(--field-pool), transparent),
-      radial-gradient(55% 45% at 0 0, color-mix(in srgb, var(--series-7) var(--tone-wash), transparent), transparent);
-  }
-
-  .stream-field-rest {
-    opacity: calc(var(--field-level) * var(--field-strength));
-  }
-
-  .stream-field-rest > canvas {
-    position: absolute;
-    top: 0;
-    left: 0;
-  }
-
-  .stream-field-motion {
-    visibility: hidden;
-  }
-
-  /* Words over a field sit on plain canvas: an oval plate, solid under every word, that fades out at its rim. */
-  .field-plate {
-    position: relative;
-    isolation: isolate;
-  }
-
-  .field-plate::before {
-    content: '';
-    position: absolute;
-    inset: -72px;
-    z-index: -1;
-    background: var(--canvas);
-    mask-image: radial-gradient(closest-side, #000 85%, transparent);
   }
 
   /* Sticky note colors derive from accent-mark so dark and light themes

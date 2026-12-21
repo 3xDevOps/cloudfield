@@ -63,10 +63,11 @@ export function serve(post: (message: FromHost) => void) {
   const hosts = new Map<number, Host>()
   let lines: Streamline[] | null = null
   let rehearsed = false
-  const waiting: (() => void)[] = []
+  // Every message waits, in order, until the lines are traced.
+  const waiting: ToHost[] = []
   void streamlines().then((traced) => {
     lines = traced
-    for (const go of waiting.splice(0)) go()
+    for (const message of waiting.splice(0)) handle(message)
   })
 
   /** Paints tiles of the rest drawing until `budget` ms have gone; true once every tile in use is painted. */
@@ -196,7 +197,7 @@ export function serve(post: (message: FromHost) => void) {
     })
   }
 
-  return (message: ToHost) => {
+  const handle = (message: ToHost) => {
     const { id } = message
     if (message.type === 'add') {
       const mask = new OffscreenCanvas(1, 1)
@@ -211,8 +212,7 @@ export function serve(post: (message: FromHost) => void) {
     if (message.type === 'tiles') {
       for (const canvas of message.tiles) h.tiles.push({ ctx: canvas.getContext('2d')!, x: 0, y: 0 })
     } else if (message.type === 'layout') {
-      if (lines) lay(h, id, message)
-      else waiting.push(() => hosts.get(id) === h && lay(h, id, message))
+      lay(h, id, message)
     } else if (message.type === 'point') {
       const box = h.layout && { x0: h.layout.cx - h.layout.box.width / 2, x1: h.layout.cx + h.layout.box.width / 2, y0: h.layout.cy - h.layout.box.height / 2, y1: h.layout.cy + h.layout.box.height / 2 }
       h.px = message.x
@@ -228,5 +228,9 @@ export function serve(post: (message: FromHost) => void) {
       cancel(h.tick)
       hosts.delete(id)
     }
+  }
+  return (message: ToHost) => {
+    if (lines) handle(message)
+    else waiting.push(message)
   }
 }

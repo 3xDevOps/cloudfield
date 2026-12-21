@@ -296,8 +296,8 @@ and it may show in two places only: behind an empty Enhanced conversation
 - **Light.** One layer, still at rest: an ellipse pooled at the box, `--accent-mark` at `--tone-soft` in the dark theme and a
   lift toward white in the light one, so dark text near it gains contrast; and a faint `--series-7` wash at
   `--tone-wash` in the far top left. This and the launch splash are the only gradients and glows in the dashboard.
-- **Words.** No line passes behind a word: text over the field sits on an oval plate of the surface's fill, 72px
-  larger than the text's box on each side, solid to 85% of its radius and fading to its rim (`field-plate`).
+- **Words.** No line passes behind a word: text over the field sits on an oval plate of the surface's fill, spread
+  52px past the text's box and soft over 40px more (`field-plate`). It is a shadow, so it never makes a scroller scroll.
 - **The still.** At rest, and always under reduced motion, the field is the rest drawing alone: plain continuous lines.
 - It takes no pointer events, never changes layout, and draws behind everything else in its positioned parent, which
   isolates. Its motion is in [motion.md](motion.md#stream-field).

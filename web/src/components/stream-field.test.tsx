@@ -2,22 +2,23 @@ import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { StreamField, type FieldLeave } from '@/components/stream-field'
 import { serve, type FromHost, type ToHost } from '@/lib/stream-host'
 
-/** A canvas context that draws nothing. */
+/** A canvas context that draws nothing, and counts the regions it is clipped to for painting. */
 function context(canvas: { width: number; height: number }) {
-  const state: Record<string | symbol, unknown> = { canvas, globalAlpha: 1, lineWidth: 1 }
+  const state: Record<string | symbol, unknown> & { clips: number } = { canvas, globalAlpha: 1, lineWidth: 1, clips: 0 }
   return new Proxy(state, {
-    get: (target, key) => (key in target ? target[key] : () => ({ addColorStop() {} })),
+    get: (target, key) => (key === 'clip' ? () => target.clips++ : key in target ? target[key] : () => ({ addColorStop() {} })),
     set(target, key, value) {
       target[key] = value
       return true
     },
-  }) as unknown as OffscreenCanvasRenderingContext2D
+  }) as unknown as OffscreenCanvasRenderingContext2D & { clips: number }
 }
 
 class FakeOffscreen {
+  ctx?: ReturnType<typeof context>
   constructor(public width = 300, public height = 150) {}
   getContext() {
-    return context(this)
+    return (this.ctx ??= context(this))
   }
 }
 
@@ -74,10 +75,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function Card({ leave, onGone }: { leave?: FieldLeave; onGone: () => void }) {
+function Card({ enter, leave, onGone }: { enter?: boolean; leave?: FieldLeave; onGone: () => void }) {
   return (
     <div style={{ position: 'relative', isolation: 'isolate' }}>
-      <StreamField around={() => document.querySelector<HTMLElement>('[data-box]')} strength="full" leave={leave} onGone={onGone} />
+      <StreamField around={() => document.querySelector<HTMLElement>('[data-box]')} strength="full" enter={enter} leave={leave} onGone={onGone} />
       <div data-box />
     </div>
   )
@@ -130,6 +131,42 @@ describe('the stream field', () => {
     const { field } = await rested(() => {})
     act(() => field.parentElement!.dispatchEvent(Object.assign(new MouseEvent('pointermove', { clientX: 300, clientY: 200 }), { pointerType: 'mouse' })))
     expect(FakeWorker.sent.at(-1)).toMatchObject({ type: 'point', x: 300, y: 200, on: true })
+  })
+
+  it('fades in when its rest drawing is ready, also when it does not enter', async () => {
+    const played = vi.spyOn(Element.prototype, 'animate')
+    const { field } = await rested(() => {})
+    expect(played.mock.contexts.some((el, i) => el === field && JSON.stringify(played.mock.calls[i]![0]) === JSON.stringify([{ opacity: 0 }, { opacity: 1 }]))).toBe(true)
+  })
+
+  it('blooms its light in from nothing as the current is released', async () => {
+    document.documentElement.style.setProperty('--duration-field-enter', '820ms')
+    const played = vi.spyOn(Element.prototype, 'animate')
+    render(<Card enter onGone={() => {}} />)
+    const glow = document.querySelector('.stream-field-light')
+    await waitFor(() => expect(played.mock.contexts).toContain(glow), { timeout: 10_000 })
+    const frames = played.mock.calls[played.mock.contexts.indexOf(glow)]![0] as Keyframe[]
+    expect(frames).toEqual([expect.objectContaining({ opacity: 0, offset: 0 })])
+    document.documentElement.style.removeProperty('--duration-field-enter')
+  })
+
+  it('paints every tile, also those handed over while the lines are still being traced', async () => {
+    const posted: FromHost[] = []
+    const handle = serve((message) => posted.push(message))
+    const layout = (cols: number): ToHost => ({
+      type: 'layout', id: 1, count: cols * 3, enter: false, ms: 0,
+      layout: { width: cols * 300, height: 900, cx: cols * 150, cy: 790, box: { width: 680, height: 136 }, colours: ['', '', '', '', ''], lift: 0, level: 0.24, density: 1, cols },
+    })
+    const first = Array.from({ length: 9 }, () => new FakeOffscreen())
+    const more = Array.from({ length: 3 }, () => new FakeOffscreen())
+    handle({ type: 'add', id: 1, motion: new FakeOffscreen() as unknown as OffscreenCanvas })
+    handle({ type: 'tiles', id: 1, tiles: first as unknown as OffscreenCanvas[] })
+    handle(layout(3))
+    handle({ type: 'tiles', id: 1, tiles: more as unknown as OffscreenCanvas[] })
+    handle(layout(4))
+    await waitFor(() => expect(posted).toContainEqual({ type: 'rest', id: 1 }), { timeout: 10_000 })
+    expect([...first, ...more].map((tile) => tile.ctx!.clips > 0)).toEqual(Array(12).fill(true))
+    handle({ type: 'remove', id: 1 })
   })
 
   it('removes its listeners and observers, and the worker stops with the last field', async () => {

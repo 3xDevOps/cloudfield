@@ -114,13 +114,13 @@ export function StreamField({ around, strength, enter = false, leave, onGone }: 
         // The compositor plays the hand-over; the page does nothing on the enter's frames.
         const motion = { duration: '--duration-field-enter', easing: '--ease-linear' } as const
         fades = [play(layer, [{ opacity: 0 }, { opacity: 0, offset: handOver }], motion, { fill: 'forwards' }), play(moving, [{ opacity: 1, offset: handOver }, { opacity: 0 }], motion, { fill: 'forwards' })]
-        play(glow, [{ opacity: 0, transform: 'scale(0.9)' }], { duration: '--duration-field-enter', easing: '--ease-enter' })
+        play(glow, [{ opacity: 0, transform: 'scale(0.9)', offset: 0 }], { duration: '--duration-field-enter', easing: '--ease-enter' })
       } else if (message.type === 'rest') {
         const fresh = !shown
         node.dataset.ready = ''
         shown = true
         show('rest')
-        if (fresh && latest.current.enter) play(node, [{ opacity: 0 }, { opacity: 1 }], { duration: '--duration-200', easing: '--ease-enter' })
+        if (fresh) play(node, [{ opacity: 0 }, { opacity: 1 }], { duration: '--duration-200', easing: '--ease-enter' })
       } else if (message.type === 'swap') show('motion')
       else gone()
     }
