@@ -131,9 +131,13 @@ func openFolder(dir string, flush func(dir string) error) (folder, error) {
 // it is stored here and read back.
 //
 // The caller takes op.Request from workercapture.Capture, inventory from
-// the snapshot that capture stored, and op.Epoch from the link send uses,
-// and keeps the worker's exclusion of the sandbox until Deliver returns.
-// Deliver authenticates nothing and decides nothing for the worker.
+// the snapshot that capture stored, and op.Epoch from the link send uses.
+// It keeps its own hold of the session until Deliver returns, so that it
+// starts, wakes and stores nothing of it meanwhile. The worker keeps
+// nothing for it: the export that capture read has ended before anything
+// is sent, and the worker reads the sandbox again for the operation, with
+// its own lock held, and refuses one that woke or changed since. Deliver
+// authenticates nothing and decides nothing for the worker.
 //
 // Deliver keeps op before it sends anything and never forgets it: from
 // then on the same id is accepted only with an operation equal in every
@@ -169,7 +173,8 @@ func (d *Deliveries) Deliver(ctx context.Context, op Operation, inventory Invent
 // worker's confirmation. It is for a controller that kept the operation
 // and no longer holds what it was made from: the sandbox may be gone from
 // the worker by then, and only its answer to the same operation says so.
-// The link send uses has the kept operation's epoch.
+// The link send uses has the kept operation's epoch. An id nothing was
+// kept under is an error that wraps fs.ErrNotExist, and nothing is sent.
 func (d *Deliveries) Resume(ctx context.Context, id string, send Send) (Operation, Confirmation, error) {
 	if send == nil {
 		return Operation{}, Confirmation{}, unconfirmed("the operation is refused", errors.New("no way to send"))
