@@ -406,13 +406,15 @@ func (w *vmWatch) recordTree(payload events.RunDiffPayload) error {
 	if err != nil {
 		return err
 	}
-	tree, err := w.e.recordWatchSnapshot(w.ctx, step, w.run, base, func() (string, bool, error) {
+	var earlierHead bool
+	tree, err := w.e.recordWatchSnapshot(w.ctx, step, w.run, base, payload.Head, func() (string, bool, error) {
 		fresh, retainErr := w.e.retainSnapshot(next(), store, payload.Tree)
 		if retainErr != nil {
 			return "", false, retainErr
 		}
 		return payload.Tree, fresh, nil
-	}, func(tree string) error {
+	}, func(tree, observed string) error {
+		earlierHead = observed != payload.Head
 		leftOut := payload.LeftOut
 		if tree != payload.Tree {
 			leftOut = nil
@@ -448,6 +450,9 @@ func (w *vmWatch) recordTree(payload events.RunDiffPayload) error {
 			}
 		}
 		shown := payload
+		if earlierHead {
+			shown.Head, shown.HeadSubject = observed, ""
+		}
 		shown.Base, shown.Tree, shown.ParentTree, shown.HistoryGap = base, tree, w.lastTree, w.historyGap
 		shown.Files, shown.Truncated, shown.LeftOut = files, false, leftOut
 		if publishErr := w.e.publishRunDiff(next(), w.run, shown); publishErr != nil {
@@ -464,7 +469,7 @@ func (w *vmWatch) recordTree(payload events.RunDiffPayload) error {
 		return err
 	}
 	w.lastBase, w.historyGap = base, false
-	if tree != payload.Tree {
+	if tree != payload.Tree || earlierHead {
 		return errors.New("gitengine: an earlier interval was recorded instead; send the snapshot again")
 	}
 	// Only now, so a failure before keeps the first one's time.
