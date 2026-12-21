@@ -983,8 +983,9 @@ accounts shared with you, as [usage fallback](teams.md#usage-fallback) ranks
 them. A login set to
 [spend usage credits](#spend-usage-credits-at-the-plan-limit) counts as having
 usage left at 95% or more: a session that would start there does, and it keeps
-its place in your order, but among accounts ranked by usage it comes after
-every one below 95%. When
+its place in your order and its account's place in a `--fallback` order.
+Without `--fallback`, other accounts are ranked by usage and it comes after
+every login below 95%. When
 no candidate has usage left, the session takes the first whose usage cannot be
 read, and otherwise starts where it was going to. A launch that names no login and would start
 on a login [billed per use](#when-a-login-runs-out) starts on the first
