@@ -2663,7 +2663,7 @@ A session shows one state and one plain-words reason line, derived in
 from a reason string. A live session or stored `run.status` event from before the
 server derived one has no `state`, and a newer server may send a `state`
 this dashboard does not know: a `running` one reads **Running** with the
-Turning arrows still in `icon-faint`, never Working, and a `needs-attention` one reads **Turn
+Sliding tiles still in `icon-faint`, never Working, and a `needs-attention` one reads **Turn
 ended**. The `idle` older servers wrote reads exactly as `waiting`; no
 surface says Idle. The reason line is the server's `status_reason` (`reason` on the
 wire) in plain words, such as an agent's waiting summary, "Turn ended
@@ -2683,8 +2683,8 @@ alone reads Conversation not restored in place of Disconnected while an
 Enhanced run has a `conversation_error` (`headerStateName`). Each state has
 a status mark, a few short strokes that states sharing a meaning share, and a
 text or `aria-label` label, so no state is told by colour alone. Nothing
-glows or pulses: Working's arrows turn, Starting's arrow nudges and Needs
-you's question mark nods, by transform only, and every mark rests under
+glows or pulses: Working's tiles slide, Starting's arrow nudges and Needs
+you's question mark nods, by transform and opacity only, and every mark rests under
 `prefers-reduced-motion`. Waiting states are a muted, still Hourglass; no
 other state takes the needs-you colour.
 
@@ -2747,7 +2747,7 @@ running"; beside the chip, the chip's own count stands.
 
 | State | Mark | Comes from | Group |
 | --- | --- | --- | --- |
-| Working | Turning arrows, turning | `state` `working` (a turn is in progress), or `queued` / `provisioning` ("Queued", "Starting") | Working |
+| Working | Sliding tiles, sliding | `state` `working` (a turn is in progress), or `queued` / `provisioning` ("Queued", "Starting") | Working |
 | Starting | Start line, nudging | A `running` session whose `aether-acp` stream is live in this tab and last acked `starting`: the launch returned before the agent started | Working |
 | Waiting for agents | Hourglass | `waiting-agents`: held background subagents or workflows, ACP Task agents, a session with live subsessions, or a `waiting --for agents` report | Working |
 | Waiting for CI | Hourglass | `waiting-ci`: a `waiting --for ci` report | Working |
@@ -4810,7 +4810,7 @@ session." when the session has no agent terminal; a teammate question offers
 **Reply**, the owner's own question is a plain message), `event`,
 `finished`, and while the session works with no pending input a `live` row (the
 session's `toolActivity`, "Reading src/billing.js", else its state label such as
-"Working" or "Waiting for agents", with that state's mark, which turns only
+"Working" or "Waiting for agents", with that state's mark, which slides only
 while Working) and a
 `terminal-note` row, **Live detail is in the Terminal.** with **Open
 terminal**. An "Agent report" event is dropped while the report's agent
@@ -4901,8 +4901,8 @@ still list them.
 
 The to-dos bar (`plan-bar.tsx`, a `region "To-dos"`) is the tray's item
 in an Enhanced session's Chat and shows the main agent's
-to-do list, `state.plan`. Folded, it shows the Turning arrows (`working` and
-turning while an entry is `in_progress` and a turn runs, else a list icon in `icon-faint`), "To-dos 2 of 5"
+to-do list, `state.plan`. Folded, it shows the Sliding tiles (`working` and
+sliding while an entry is `in_progress` and a turn runs, else a list icon in `icon-faint`), "To-dos 2 of 5"
 (completed of all), and the current entry: the `in_progress` one, else the
 first not completed; under a 520px composer only the count. Open, the item drops the entry and the whole list,
 never folded, opens upward, at most 192px tall (30% of the viewport on a
@@ -5082,7 +5082,7 @@ connection cut off) or **Stopped**, or ends without an answer, gets a
 `finished` row with its mark instead, matching the session reasons `turn
 cancelled` and `turn interrupted`. Rows that arrive while the view is open
 rise in, at most eight at a time, and a streaming answer's new blocks fade
-in from a blur above the turning Working mark; a first load, a replay and a history
+in from a blur above the sliding Working mark; a first load, a replay and a history
 page do not animate. A person's
 message is matched to the room message that carried it for its author. While
 older items remain and the same text was sent more than once, a delivered
@@ -7677,7 +7677,7 @@ virtualized tree the focused row stays mounted while scrolled away. Each
 parent, `aria-expanded`. One polite status region announces rows that come
 to need you, fail, finish awaiting review or complete: transitions are
 gathered for 1.5 seconds from the first, then up to three are read, Needs
-you and Failed first. Only live marks move (Working turns, Needs you nods), and rows added after the first
+you and Failed first. Only live marks move (Working's tiles slide, Needs you nods), and rows added after the first
 render enter with `animate-entrance` (a fade and a 4px rise over 360ms); with
 reduced motion requested, neither animates.
 
@@ -8059,7 +8059,7 @@ instead**, which replaces the task and link; phone and desktop share one compone
 
 The page picks the table or the stacked list from its own width (920px), shows
 the subtitle in the page on a phone, and shows **Open session**, with the
-Turning arrows still, in place of **Start session** for an issue with a live linked session (the run's canonical `linear_issue_url` equals the issue's URL without its slug, so the same ID in another workspace does not match).
+Sliding tiles still, in place of **Start session** for an issue with a live linked session (the run's canonical `linear_issue_url` equals the issue's URL without its slug, so the same ID in another workspace does not match).
 `src/routes/run/linear-issue.tsx` is the link to `run.linear_issue_url`: the
 identifier alone in the session header and the phone header, and in the Details
 panel's **Linear** row with the status from `linear.issue` as muted text beside
@@ -12055,9 +12055,10 @@ coarse pointer at all and the dock offers collapsed, half and full instead
   mark with the reason, and `UnreadMark` is the short stroke that marks
   unread where no status mark leads. The states are described under
   [Session state](#session-state).
-- **Live marks move, nothing pulses.** Working's arrows turn, Starting's arrow
+- **Live marks move, nothing pulses.** Working's tiles slide, Starting's arrow
   nudges off its line and Needs you's question mark nods wherever they show;
-  each moving part is its own small `<svg>` that animates `transform` only.
+  each moving part is its own small `<svg>` that animates `transform`, and a
+  Working tile its `opacity` too.
   Every other mark is still.
 - **Motion is optional.** Every animation and transition stops under
   `prefers-reduced-motion: reduce`: the status marks, the Session live

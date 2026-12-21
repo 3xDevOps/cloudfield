@@ -14,9 +14,9 @@ drawn in [status-marks.md](status-marks.md#the-twelve-marks).
 
 | Word | Colour | Mark | Group | Shown when |
 | --- | --- | --- | --- | --- |
-| Working | `--state-working` | Turning arrows | Working | A turn is in progress (`working`), or the session is queued or provisioning; its reason line then says Queued or Starting. |
+| Working | `--state-working` | Sliding tiles | Working | A turn is in progress (`working`), or the session is queued or provisioning; its reason line then says Queued or Starting. |
 | Starting | `--state-working` | Start line | Working | The session is open but its sandbox or agent has not started yet (`cause` `sandbox-start` or `agent-start`). |
-| Running | `--icon-faint` | Turning arrows, still | Working | The server sent `running`, or a state this dashboard does not know. Never read as Working. |
+| Running | `--icon-faint` | Sliding tiles, still | Working | The server sent `running`, or a state this dashboard does not know. Never read as Working. |
 | Needs you | `--state-needs-you` | Question mark | Needs you | `needs-you`: a question, permission request or blocker waits on a person. |
 | Waiting for agents | `--text-muted` | Hourglass | Working | `waiting-agents`: live subsessions, or background subagents or workflows the agent holds. |
 | Waiting for CI | `--text-muted` | Hourglass | Working | `waiting-ci`: the agent reported it waits for CI. |
@@ -132,13 +132,13 @@ A new state goes through every step here in one pull request; a missing step lea
 
 ## Live states
 
-Working, Starting and Needs you are live, and their marks move: Working's arrows turn, Starting's arrow nudges off its
+Working, Starting and Needs you are live, and their marks move: Working's tiles slide, Starting's arrow nudges off its
 start line, Needs you's question mark nods. Every other mark is still, Running's included.
 
 - A live mark moves wherever it shows: rows, cards, badges, the session toolbar, the palette.
 - A mark in a record of what happened (an Activity entry, a past step in Chat) is still, whatever its state.
 - Something shown in the working colour that is not work going on now, such as an open pull request, a watch that
-  watches or **Open session** on a Linear issue, takes the Turning arrows still (`still`).
+  watches or **Open session** on a Linear issue, takes the Sliding tiles still (`still`).
 - Motion, timing and cost: [status-marks.md](status-marks.md#motion). Under reduced motion every mark rests.
 
 ## State badge
@@ -209,19 +209,21 @@ The motif comes from the launch splash, which draws Cloudfield's field: one shor
 lattice, each turned along four slowly drifting vortices, in hues from mauve to teal. A mark is a tiny piece of such a
 field.
 
-- A mark is a few short strokes with round caps, in the state's colour. No filled discs, no halos, no glow.
+- A mark is a few short strokes with round caps, in the state's colour. No filled discs, no halos, no glow. Working's
+  mark is the one drawn in filled tiles ([status-marks.md](status-marks.md#sliding-tiles)).
 - Shape alone tells every mark from every other. Check the set in greyscale at 12px. States that share a meaning share
   a mark (the four waits share the Hourglass); their words tell them apart.
 - A state has one mark everywhere: row, badge, card, lane, palette. One shared component draws them all
   ([components.md](components.md#status-and-identity)). Do not draw a state glyph of your own.
 - Other status indicators (a check running or failed, a page that polls) use the same marks, never a dot: running work
-  takes the Turning arrows, a failure the Cross, a passed check or a reachable server the Check in a ring, a server the
+  takes the Sliding tiles, a failure the Cross, a passed check or a reachable server the Check in a ring, a server the
   edge cannot see Zz, a queued step the Hourglass, a merged pull request the Joining streams.
 - Something with no state of its own (a plain event, a step not started) shows no mark. In a row, grid or indent it
   keeps the mark's empty box, so columns and indents hold and its label is still read out. Where the box would stand
   alone, as in a button, there is no box and the words stay in sight. On a step rail it keeps the rail's 4px node.
-- The mark is 12px in an 18px badge and 14px in a 30px row or a 26px button, so it starts on a whole pixel. Other
-  sizes and their strokes: [status-marks.md](status-marks.md#sizes). Never set a stroke width on a mark.
+- The mark is 12px in an 18px badge, 14px in a 30px row or a 26px button and 16px on the chat's live line, so it
+  starts on a whole pixel. Sizes and strokes: [status-marks.md](status-marks.md#sizes). Never set a stroke width on a
+  mark.
 - A mark holds 3:1 against every surface it sits on, hover and selection fills included
   ([foundations.md](foundations.md#contrast)).
 - Mark and word sit level, the mark centred on the word's capitals ([foundations.md](foundations.md#alignment),

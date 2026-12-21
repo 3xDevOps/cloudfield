@@ -18,7 +18,7 @@ export type Placeholder = 'skeleton' | 'empty' | 'none'
 
 const heads: Record<BoardColumn['key'], { tone: Tone; mark: Mark; empty: string }> = {
   'needs-you': { tone: 'needs-you', mark: 'ask', empty: 'Nothing needs you' },
-  working: { tone: 'working', mark: 'turn', empty: 'Running sessions show here' },
+  working: { tone: 'working', mark: 'slide', empty: 'Running sessions show here' },
   review: { tone: 'review', mark: 'finish', empty: 'Sessions to review show here' },
   finished: { tone: 'done', mark: 'finish', empty: 'Finished sessions show here' },
 }

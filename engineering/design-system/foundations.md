@@ -344,7 +344,7 @@ thinking dots, online dots, unread dots, control dots and update dots.
 
 - A session's state is shown with Cloudfield's status marks: small drawings made of short strokes, like the field in
   the launch splash. Use the shared mark and badge components ([components.md](components.md)); do not draw your own.
-  The agent thinking is the turning Working mark beside a shimmering word ([motion.md](motion.md#thinking)).
+  The agent thinking is the sliding Working mark beside a shimmering word ([motion.md](motion.md#thinking)).
 - Presence is drawn on the avatar's ring and unread by the title's weight
   ([status-identity.md](status-identity.md#presence-and-unread)).
 - An update that is available is a small count or a word, never a dot.
