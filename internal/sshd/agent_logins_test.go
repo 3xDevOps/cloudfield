@@ -761,6 +761,32 @@ func TestAgentLoginUsageCredits(t *testing.T) {
 	}
 }
 
+// The list says what sessions reported about a login's usage credits: a
+// refusal only while the switch is on, credits in use either way.
+func TestAgentLoginListReportsCredits(t *testing.T) {
+	e := newLoginEnv(t)
+	e.seed(t, e.member.ID, "lgn-work000000", "work", "ada@work.example.test")
+	def, work := domain.AccountOf(e.member.ID), domain.Account{Member: e.member.ID, Login: "lgn-work000000"}
+	installUsageStub(e.testEnv, usageByLogin{def: 100, work: 100})
+	t.Cleanup(func() { fallback.ForgetRunOuts(e.member.ID, "claude") })
+	at := time.Now().Truncate(time.Second)
+	if _, raw := e.list(t, e.member.ID); strings.Contains(raw, "credits_") {
+		t.Fatalf("before any report: %s; want no credits state", raw)
+	}
+	fallback.NoteRunOut(work, "claude", at)
+	fallback.NoteCredits(def, "claude", true, at)
+	out, raw := e.list(t, e.member.ID)
+	if out.Logins[1].CreditsRefusedUntil != nil || out.Logins[0].UsingCreditsAt == nil || !out.Logins[0].UsingCreditsAt.Equal(at) || out.Logins[1].UsingCreditsAt != nil {
+		t.Fatalf("with the switch off: %s; want credits in use on default alone", raw)
+	}
+	if err := e.db.SetAgentLoginUsageCredits(t.Context(), e.member.ID, "claude", work.Login, true); err != nil {
+		t.Fatal(err)
+	}
+	if out, raw = e.list(t, e.member.ID); out.Logins[1].CreditsRefusedUntil == nil || !out.Logins[1].CreditsRefusedUntil.Equal(at.Add(30*time.Minute)) {
+		t.Fatalf("with the switch on: %s; want work refused until 30 minutes after %s", raw, at)
+	}
+}
+
 type unreadableUsage struct{}
 
 func (unreadableUsage) Read(context.Context, domain.MemberID, bool) ([]quota.Provider, error) {

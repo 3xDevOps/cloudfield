@@ -128,6 +128,13 @@ func (s *Scheduler) noteCreditsSpent(ctx context.Context, run *domain.Run, from 
 	}
 }
 
+// UsageCredits records whether a session on account's login of agent
+// reported that it spends the account's usage credits. It decides nothing:
+// a teammate's session can forge it.
+func (s *Scheduler) UsageCredits(account domain.Account, agent string, using bool) {
+	fallback.NoteCredits(account, agent, using, time.Now())
+}
+
 // triedLogins ends the reason of a session that ran out on every login it
 // could use with the logins it left because they were spent, m's included,
 // and when the first of them is usable again: for each, the latest reset

@@ -148,7 +148,19 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 	}
 	out.Logins = make([]protocol.AgentLogin, 0, len(logins))
 	for _, l := range logins {
-		out.Logins = append(out.Logins, s.agentLoginWire(l))
+		wire := s.agentLoginWire(l)
+		account := domain.Account{Member: member}
+		if l.ID.Added() {
+			account.Login = l.ID
+		}
+		credits := fallback.ReadCredits(ctx, s.cfg.Services.Usage, account, p.Agent, l.UsageCredits)
+		if !credits.RefusedUntil.IsZero() {
+			wire.CreditsRefusedUntil = &credits.RefusedUntil
+		}
+		if !credits.UsingAt.IsZero() {
+			wire.UsingCreditsAt = &credits.UsingAt
+		}
+		out.Logins = append(out.Logins, wire)
 		if out.SignIn != nil && string(l.ID) == out.SignIn.LoginID {
 			out.SignIn = nil
 		}
