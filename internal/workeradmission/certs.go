@@ -33,13 +33,13 @@ func openCertificate(doc string, kind signed.Kind, keys []ed25519.PublicKey, dst
 	return nil
 }
 
-// window is a certificate's dates as a Validity, with the tolerance every
-// reader of a signed document allows between its clock and the signer's.
+// window is a certificate's dates as it was signed. Admit allows nothing
+// before the first or from the second on.
 func window(kind signed.Kind, issued, notAfter time.Time) (Validity, error) {
 	if issued.IsZero() || !notAfter.After(issued) || notAfter.Sub(issued) > workercheck.CertificateLife {
 		return Validity{}, fmt.Errorf("%w: a %s lives at most %s", ErrEvidence, kind, workercheck.CertificateLife)
 	}
-	return Validity{NotBefore: issued.Add(-signed.ClockTolerance), NotAfter: notAfter.Add(signed.ClockTolerance)}, nil
+	return Validity{NotBefore: issued, NotAfter: notAfter}, nil
 }
 
 // machine is what a worker's machine certificate says, once it verified

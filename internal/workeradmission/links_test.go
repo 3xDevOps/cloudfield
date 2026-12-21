@@ -312,6 +312,90 @@ func TestCreateNeedsTheCurrentOrderOnALiveView(t *testing.T) {
 	}
 }
 
+// A certificate counts from its own first second to its last, with no
+// allowance either way, when a link opens and again when a create is sent.
+func TestCertificateDatesAreTakenAsSigned(t *testing.T) {
+	b := newBench(t)
+	b.install(v712())
+	dated := func(issued time.Time) Presented {
+		p := b.presents(1, Assign, 5)
+		p.MachineCertificate = b.machine(b.identity, "w1", scope.Cell, testKey(11), issued, 24*time.Hour)
+		return p
+	}
+	c := &conn{}
+	for name, issued := range map[string]time.Time{
+		"issued 2 s ahead":      t0.Add(2 * time.Second),
+		"issued 30 s ahead":     t0.Add(30 * time.Second),
+		"ended 30 s ago":        t0.Add(-24*time.Hour - 30*time.Second),
+		"ending at this second": t0.Add(-24 * time.Hour),
+	} {
+		if _, err := b.links.Open(dated(issued), c, c.shut); !errors.Is(err, ErrCertificate) {
+			t.Errorf("Open with a certificate %s = %v", name, err)
+		}
+	}
+	b.now = t0.Add(2 * time.Second)
+	if _, err := b.links.Open(dated(b.now), c, c.shut); err != nil {
+		t.Fatalf("Open at a certificate's first second: %v", err)
+	}
+
+	// The certificate runs out between the link's opening and a create.
+	b.now = t0
+	last := &conn{}
+	if _, err := b.links.Open(dated(t0.Add(-23*time.Hour)), last, last.shut); err != nil {
+		t.Fatal(err)
+	}
+	e, err := b.links.Assigned(scope, "w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := Creates(b.links, scope, e)
+	b.now = t0.Add(time.Hour - time.Second)
+	if _, err = calls.Create(context.Background(), "statement-1", &hostpb.CallRequest{}); err != nil {
+		t.Fatalf("Create in the certificate's last second: %v", err)
+	}
+	b.now = t0.Add(time.Hour)
+	_, err = calls.Create(context.Background(), "statement-2", &hostpb.CallRequest{})
+	wantErr(t, err, ErrCertificate)
+	_, err = b.links.Assigned(scope, "w1")
+	wantErr(t, err, ErrCertificate)
+	if len(last.sent) != 1 {
+		t.Fatalf("calls sent: %q", last.sent)
+	}
+	if _, _, err = b.links.ForResident(scope, "w1"); err != nil || last.shuts != 0 {
+		t.Fatalf("an expired certificate ended a link: %v, shut %d times", err, last.shuts)
+	}
+}
+
+// A worker's second link takes the first's place only once it is admitted,
+// and closing the first afterwards leaves the second.
+func TestASecondLinkReplacesTheFirstOnlyOnceAdmitted(t *testing.T) {
+	b := newBench(t)
+	b.install(v712())
+	k1, c1 := b.open(1)
+	refused := &conn{}
+	_, err := b.links.Open(b.presents(1, Assign, 4), refused, refused.shut)
+	wantErr(t, err, ErrOrderMismatch)
+	got, _, err := b.links.ForResident(scope, "w1")
+	if err != nil || got != k1 || c1.shuts != 0 {
+		t.Fatalf("a refused second connection touched the first link: %v, %v, shut %d times", got, err, c1.shuts)
+	}
+
+	k2, c2 := b.open(1)
+	if c1.shuts != 1 {
+		t.Fatalf("the first link was shut %d times", c1.shuts)
+	}
+	b.links.Close(k1)
+	got, _, err = b.links.ForResident(scope, "w1")
+	if err != nil || got != k2 || c1.shuts != 1 || c2.shuts != 0 {
+		t.Fatalf("closing the replaced link: %v, %v, first shut %d times, second %d", got, err, c1.shuts, c2.shuts)
+	}
+	b.links.Close(k2)
+	b.links.Close(k2)
+	if _, _, err = b.links.ForResident(scope, "w1"); !errors.Is(err, ErrNoLink) || c2.shuts != 1 {
+		t.Fatalf("after Close: %v, shut %d times", err, c2.shuts)
+	}
+}
+
 // A Reader that takes another's place, as after a restart, knows nothing of
 // the links the first admitted: they end, and the next opens only after a
 // current read.
@@ -450,8 +534,8 @@ func TestControllerCertificate(t *testing.T) {
 	if err != nil || got != want {
 		t.Fatalf("ControllerCertificate = %+v, %v", got, err)
 	}
-	if !valid.covers(t0) || !valid.covers(t0.Add(24*time.Hour)) || valid.covers(t0.Add(24*time.Hour+signed.ClockTolerance)) || valid.covers(t0.Add(-time.Minute)) {
-		t.Fatalf("validity %+v", valid)
+	if !valid.NotBefore.Equal(t0) || !valid.NotAfter.Equal(t0.Add(24*time.Hour)) {
+		t.Fatalf("validity %+v is not the certificate's own dates", valid)
 	}
 
 	for name, doc := range map[string]string{
