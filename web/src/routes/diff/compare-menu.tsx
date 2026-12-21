@@ -79,15 +79,15 @@ export function CompareMenu({ run, comparison, onSelect }: { run: RunRecord; com
         <Button
           variant={comparison.kind === 'all' ? 'ghost' : 'secondary'}
           size="header"
-          className="font-normal"
+          className="min-w-0 shrink font-normal"
           hint={comparison.kind === 'since' && comparison.anchor.kind === 'message' ? comparison.anchor.text.slice(0, 300) : 'Compare against'}
         >
           <History />
           {/* Only the full set folds to the icon: a narrower one must say so. */}
-          {comparison.kind === 'all' && <span className="@max-[640px]:sr-only">All changes</span>}
-          {comparison.kind === 'start' && 'Since the session started'}
+          {comparison.kind === 'all' && <span className="truncate @max-[640px]:sr-only">All changes</span>}
+          {comparison.kind === 'start' && <span className="truncate">Since the session started</span>}
           {comparison.kind === 'since' && (
-            <span className="tabular-nums">
+            <span className="truncate tabular-nums">
               <span className="@max-[640px]:sr-only">Since</span>{' '}
               {comparison.anchor.kind === 'commit' ? <Sha of={comparison.anchor.commit} /> : clockTime(comparison.anchor.time)}
             </span>

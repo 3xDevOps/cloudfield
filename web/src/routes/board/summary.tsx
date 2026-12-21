@@ -30,9 +30,10 @@ export interface ViewFilterSet {
 /**
  * Home's summary row, over every view: what needs you and what failed as chips that list them, how many work and how
  * many are paused, the key to the next that needs you, then the view's own controls at the trailing end. The counts
- * are peers that flow onto a second line before a control moves. `options` show inline while the row is `roomFor`
- * pixels wide and fold into one Filters popover below that; `children` always show. `failedLeft` failed sessions are
- * not loaded yet; `onPick` opens or shows a session picked from a chip's list.
+ * are peers that flow onto a second line before a control moves; the controls move as one, to a line of their own at
+ * the end, only where the counts would keep less than 9rem beside them. `options` show inline while the row is
+ * `roomFor` pixels wide and fold into one Filters popover below that; `children` always show. `failedLeft` failed
+ * sessions are not loaded yet; `onPick` opens or shows a session picked from a chip's list.
  */
 export function SummaryRow({ needsYou, merges = [], failed, failedLeft = 0, working, paused, onPick, options, filters, roomFor = 0, children }: {
   needsYou: BoardCard[]
@@ -53,8 +54,8 @@ export function SummaryRow({ needsYou, merges = [], failed, failedLeft = 0, work
   const folded = filters !== undefined && width > 0 && width < roomFor
   const waiting = needsYou.length + merges.length
   return (
-    <div ref={row} className="@container flex min-h-7 shrink-0 items-start gap-2">
-      <div data-flow className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+    <div ref={row} data-flow className="@container flex min-h-7 shrink-0 flex-wrap items-start gap-2">
+      <div data-flow className="flex grow basis-36 flex-wrap items-center gap-2 empty:hidden">
         <Chip kind="needs-you" cards={needsYou} merges={merges} onPick={onPick} />
         <Chip kind="failed" cards={failed} unread={failedLeft} onPick={onPick} />
         {working + paused > 0 && (
@@ -72,7 +73,7 @@ export function SummaryRow({ needsYou, merges = [], failed, failedLeft = 0, work
           </span>
         )}
       </div>
-      <div className="flex shrink-0 items-center justify-end gap-2 empty:hidden">
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2 empty:hidden">
         {!folded && options}
         {children}
         {folded && <ViewFilters {...filters} />}

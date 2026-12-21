@@ -54,11 +54,10 @@ export function CardControls({ className, ...props }: React.ComponentProps<'span
 }
 
 /**
- * On a fact that gives way first, such as a card's state badge: it counts as at most 80px when the line is laid out
- * and grows back to its full words only into room left over, so its words truncate before another fact moves, and
- * stay readable when the facts flow onto a second line anyway.
+ * On a fact that gives way first, such as a card's state badge: it counts as its 40px least when the line is laid out
+ * and grows back to its full words only into room left over, so its words truncate before another fact moves.
  */
-export const givesWay = 'min-w-10 max-w-max shrink grow basis-20'
+export const givesWay = 'min-w-10 max-w-max shrink grow basis-10'
 
 /**
  * A card's footer. `controls`, the avatar and the action, keep their size at the trailing end of its first line;

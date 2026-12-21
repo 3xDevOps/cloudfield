@@ -376,6 +376,8 @@ describe('board columns', () => {
     expect(card.getByText('Waiting for 2 subsessions')).toBeDefined()
     expect(card.queryByText('2 subsessions')).toBeNull()
     expect(card.getByRole('img', { name: '2 subsessions: 2 working' })).toBeDefined()
+    // Laid out at its 40px least, the badge truncates before a fact moves to a second line.
+    expect(card.getByText('Waiting for 2 subsessions').closest('[data-slot=state-badge]')!.className).toContain('basis-10')
   })
 
   it('renders an overlap count on a card', () => {
@@ -1271,7 +1273,6 @@ describe('map view', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'Map' }))
 
     expect(within(screen.getByRole('region', { name: 'Needs you elsewhere' })).getByRole('button', { name: 'teammate lead' })).toBeDefined()
-    expect(screen.getByRole('heading', { name: 'Sessions 2' })).toBeDefined()
     expect(screen.queryByRole('button', { name: /^Show older/ })).toBeNull()
     expect(read).not.toHaveBeenCalled()
   })

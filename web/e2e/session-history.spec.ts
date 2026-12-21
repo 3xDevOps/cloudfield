@@ -20,9 +20,6 @@ async function setUp(page: Page, aether: Aether, query = ''): Promise<{ data: Hi
   return { data, asked }
 }
 
-/** The number a control names, as in "Show older (961)" or "296 finished". */
-const count = async (control: ReturnType<Page['getByRole']>) => Number(/\d[\d,]*/.exec((await control.textContent()) ?? '')![0].replace(',', ''))
-
 test('the Board counts every finished row and reads older ones on request', async ({ page, aether }) => {
   const { asked } = await setUp(page, aether)
   const finished = page.getByRole('region', { name: 'Finished' })
@@ -77,14 +74,12 @@ test('the Map counts each family\'s subsessions and reads them from the family',
   // Opening the Map reads the newest page of subsessions across the families in view.
   await expect(family.getByRole('button', { name: 'Show older (196)' })).toBeVisible()
   await expect(family.getByRole('article')).toHaveCount(105)
-  await expect(page.getByRole('heading', { name: /^Sessions \d+ shown$/ })).toBeVisible()
   // Every failure in the workspace is counted, and read ahead of the successes: 44 rows and the lead's 6 subsessions.
   await expect(page.getByRole('button', { name: '50 failed' })).toBeVisible()
-  const shown = await count(page.getByRole('heading', { name: /^Sessions \d+ shown$/ }))
 
   await family.getByRole('button', { name: 'Show older (196)' }).click()
   await expect(family.getByRole('button', { name: 'Show older (96)' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: `Sessions ${shown + 100} shown` })).toBeVisible()
+  await expect(family.getByRole('article')).toHaveCount(205)
 })
 
 test('a conflict chip lists every shared file, past the first ones the overlap list names', async ({ page, aether }) => {

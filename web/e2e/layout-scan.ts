@@ -227,9 +227,9 @@ export async function fieldEdgeProblems(page: Page): Promise<string[]> {
  * Rows that break: every visible flex or grid row with two or more children in the flow, where a child starts on a
  * later line than another ends (wraps), two children's boxes cross (overlaps), or a child reaches past the row's own
  * box (spills, or is cut where the row clips it). A row marked `data-flow` is a group of peers that may wrap on
- * purpose; rows inside an `except` selector are skipped too. The chat thread, terminals, editors, charts, hidden
- * children, children a clipping box hides completely and rows of cards are not rows. Each problem names the row's
- * place, its nearest name, its data-slot and its children's words.
+ * purpose, so only its overlaps and spills count; rows inside an `except` selector are skipped. The chat thread,
+ * terminals, editors, charts, hidden children, children a clipping box hides completely and rows of cards are not
+ * rows. Each problem names the row's place, its nearest name, its data-slot and its children's words.
  */
 export async function rowProblems(page: Page, except: string[] = []): Promise<string[]> {
   return page.evaluate((except) => {
@@ -283,7 +283,7 @@ export async function rowProblems(page: Page, except: string[] = []): Promise<st
       return [{ node: k, r, pulled: (parseFloat(style.marginLeft) || 0) < 0 }]
     })
     for (const el of document.body.querySelectorAll<HTMLElement>('*')) {
-      if (el.matches('[data-flow]') || el.closest(ignore) || !visible(el)) continue
+      if (el.closest(ignore) || !visible(el)) continue
       const style = getComputedStyle(el)
       const flexRow = (style.display === 'flex' || style.display === 'inline-flex') && style.flexDirection.startsWith('row')
       const gridRow = (style.display === 'grid' || style.display === 'inline-grid') && style.gridAutoFlow.startsWith('column')
@@ -297,7 +297,7 @@ export async function rowProblems(page: Page, except: string[] = []): Promise<st
       const said = `${place(el)} "${nameOf(el)}" [${el.dataset.slot ?? el.closest('[data-slot]')?.getAttribute('data-slot') ?? ''}]: ${kids.map((k) => words(k.node) || (k.node as Element).getAttribute?.('aria-label') || `<${(k.node as Element).tagName?.toLowerCase()}>`).slice(0, 8).join(' | ')}`
       const lowest = Math.min(...kids.map((k) => k.r.height))
       const wraps = kids.some((a) => kids.some((b) => a !== b && b.r.top >= a.r.bottom - 1 && Math.abs(b.r.top + b.r.height / 2 - a.r.top - a.r.height / 2) > lowest / 2))
-      if (wraps) {
+      if (wraps && !el.matches('[data-flow]')) {
         problems.push(`wraps: ${said}`)
         continue
       }

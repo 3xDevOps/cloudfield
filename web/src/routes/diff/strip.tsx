@@ -75,13 +75,14 @@ export function SummaryStrip({
       role="group"
       aria-label="Changes"
       // A phone's finger-sized tools cannot share a line with the files and the comparison: they take a line of their own.
-      className="flex min-h-(--panel-head-height) min-w-0 shrink-0 items-center gap-x-1 gap-y-1 border-b border-seam bg-canvas py-1 pr-1.5 pl-2 text-ui-sm text-muted max-md:flex-col max-md:items-stretch"
+      // Its folds measure the strip, which the file list narrows; the counts go inline where the pane shows that list.
+      className="@container flex min-h-(--panel-head-height) min-w-0 shrink-0 items-center gap-x-1 gap-y-1 border-b border-seam bg-canvas py-1 pr-1.5 pl-2 text-ui-sm text-muted max-md:flex-col max-md:items-stretch"
     >
       <div className="flex min-w-0 items-center gap-x-1 md:contents">
-      <span className="hidden items-center gap-2 px-1 tabular-nums @min-[780px]:flex">{counts}</span>
+      <span className="hidden items-center gap-2 px-1 tabular-nums @min-[780px]/pane:flex">{counts}</span>
       <Menu>
         <MenuTrigger asChild>
-          <Button variant="ghost" size="header" disabled={files.length === 0} className="gap-2 font-normal tabular-nums @min-[780px]:hidden">
+          <Button variant="ghost" size="header" disabled={files.length === 0} className="gap-2 font-normal tabular-nums @min-[780px]/pane:hidden">
             {counts}
             <ChevronDown className="@max-[26rem]:hidden" />
           </Button>

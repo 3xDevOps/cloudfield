@@ -26,7 +26,9 @@ Every session in the chosen workspace by state, so a person sees what needs them
   `text-muted`, the `U` keycap with "next that needs you" while single-key shortcuts are on, then the view's own
   options at the trailing end: on Map Show older, Show archived and the workspace scope; on Lanes Show archived, Links
   (the agent messages and overlaps drawn between lanes), Show finished, Legend, the grouping, the workspace scope and
-  the time window. The counts are peers that flow onto a second line before a control moves. Under the width where
+  the time window. The counts are peers that flow onto a second line before a control moves; where they would keep
+  less than 9rem beside the controls, as on a phone's Lanes, the controls move as one to a line of their own at the
+  end. Under the width where
   every option fits (1200px of row on Lanes, 720px on Map, so always on a phone) the options fold into one **Filters**
   button whose popover holds them, counts those changed from the defaults ("Filters, 2 changed") and resets them; the
   time window and Now stay in the row. Its controls are 28px tall and its selects fit their value, so the row keeps
@@ -269,9 +271,9 @@ The diff, read and commented on before it is published. Minimum 360px wide.
 - **Toolbar:** a 34px row under the panel head: "4 files +86 -12" (under 780px a button that lists the files), the
   compare picker (All changes; secondary while it shows less), the overlaps chip, then Wrap, Expand all, Collapse all,
   Refresh ("Load new changes" while a large diff waits), `⋯` with Review locally…, and **Publish…** (ink). It keeps
-  one line: as the panel narrows, `+a -d` goes under 640px, the compare picker keeps its icon, the overlaps chip keeps
-  its number under 30rem, the menu chevrons go under 26rem and Load new changes keeps its icon under 30rem; the tools
-  keep their place. On a phone, whose tools are finger-sized, they take a line of their own under the files.
+  one line: as the toolbar narrows (it measures itself, so the file rail narrows it too), `+a -d` goes under 640px, All
+  changes keeps its icon and a narrower comparison truncates its words, the overlaps chip keeps its number under
+  30rem, the menu chevrons go under 26rem and Load new changes keeps its icon under 30rem; the tools keep their place. On a phone, whose tools are finger-sized, they take a line of their own under the files.
 - **File rail:** from 780px wide, the changed files: type icon, name, folder, a letter for added, deleted and binary
   files, `+a -d`. The last file jumped to is selected.
 - **Body:** the [git card](surfaces.md#cards), then the toolbar, then the notices in one
@@ -304,7 +306,9 @@ Where a finished session gets its decision.
   Merge while checks run. The bar is a container and keeps its line and actions on one line: as it narrows, Open pull
   request (under 44rem) and Review later (under 38rem) keep their icon and drop their words, their name and tooltip
   staying; under 34rem the line and the actions stack, every bar alike, and the actions take their words back until
-  the bar is narrower still (31rem, 27rem, and 22rem for Not yet). Mark complete keeps its words.
+  the bar is narrower still (31rem, 27rem, and 22rem for Not yet). Mark complete keeps its words. A touch screen shows
+  no tooltip to name an icon, so there the bar always stacks and every action keeps its words, the actions flowing onto
+  a second line where they must.
 - Closing removes the sandbox, so the check of what closing affects runs again before every close.
 
 ### Trace

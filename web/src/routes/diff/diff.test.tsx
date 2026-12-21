@@ -466,7 +466,11 @@ test('Since the run started appears only once the base has moved past the fork p
 
   expect(await screen.findByRole('region', { name: 'newer.txt' })).toBeTruthy()
   expect(api.runPatch).toHaveBeenCalledWith(active.id, { from: 'forktree' })
-  expect(screen.getByRole('button', { name: 'Since the session started' })).toBeTruthy()
+  // The strip measures itself, and the comparison's words truncate before they push the tools out of it.
+  expect(screen.getByRole('group', { name: 'Changes' }).className).toContain('@container')
+  const compare = screen.getByRole('button', { name: 'Since the session started' })
+  expect(compare.className).toContain('min-w-0')
+  expect(compare.querySelector('span')!.className).toContain('truncate')
 })
 
 test('a comparison that fails shows the server message, keeps the other patch off screen, and Refresh retries it', async () => {
