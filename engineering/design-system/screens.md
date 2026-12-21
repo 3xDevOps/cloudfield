@@ -267,7 +267,8 @@ The diff, read and commented on before it is published. Minimum 360px wide.
   compare picker (All changes; secondary while it shows less), the overlaps chip, then Wrap, Expand all, Collapse all,
   Refresh ("Load new changes" while a large diff waits), `⋯` with Review locally…, and **Publish…** (ink). It keeps
   one line: as the panel narrows, `+a -d` goes under 640px, the compare picker keeps its icon, the overlaps chip keeps
-  its number under 24rem and Load new changes its icon under 30rem; the tools keep their place.
+  its number under 30rem, the menu chevrons go under 26rem and Load new changes keeps its icon under 30rem; the tools
+  keep their place. On a phone, whose tools are finger-sized, they take a line of their own under the files.
 - **File rail:** from 780px wide, the changed files: type icon, name, folder, a letter for added, deleted and binary
   files, `+a -d`. The last file jumped to is selected.
 - **Body:** the [git card](surfaces.md#cards), then the toolbar, then the notices in one

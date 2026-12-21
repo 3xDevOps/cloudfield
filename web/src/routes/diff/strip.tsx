@@ -74,8 +74,10 @@ export function SummaryStrip({
     <div
       role="group"
       aria-label="Changes"
-      className="flex min-h-(--panel-head-height) min-w-0 shrink-0 items-center gap-x-1 border-b border-seam bg-canvas py-1 pr-1.5 pl-2 text-ui-sm text-muted"
+      // A phone's finger-sized tools cannot share a line with the files and the comparison: they take a line of their own.
+      className="flex min-h-(--panel-head-height) min-w-0 shrink-0 items-center gap-x-1 gap-y-1 border-b border-seam bg-canvas py-1 pr-1.5 pl-2 text-ui-sm text-muted max-md:flex-col max-md:items-stretch"
     >
+      <div className="flex min-w-0 items-center gap-x-1 md:contents">
       <span className="hidden items-center gap-2 px-1 tabular-nums @min-[780px]:flex">{counts}</span>
       <Menu>
         <MenuTrigger asChild>
@@ -98,6 +100,7 @@ export function SummaryStrip({
       </Menu>
       <CompareMenu run={run} comparison={comparison} onSelect={onCompare} />
       <ConflictChips run={run} toolbar />
+      </div>
       <span className="ml-auto flex shrink-0 items-center justify-end gap-0.5">
         <Button variant="ghost" size="icon-sm" label="Wrap lines" aria-pressed={wrap} onClick={() => onWrap(!wrap)}>
           <WrapText />

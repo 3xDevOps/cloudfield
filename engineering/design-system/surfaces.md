@@ -29,7 +29,7 @@ diff.
   it is not yours, then the one action as a card-size button ([controls.md](controls.md#buttons)) at the trailing end.
   Its fill follows [One main action per view](controls.md#one-main-action-per-view). A parent's subsessions are one
   fact, the tree mark and the total, then how many need you and how many failed when any do, the whole split in its
-  tooltip and name; the overlaps chip keeps its number and drops its word under 24rem of footer. The footer
+  tooltip and name; the overlaps chip keeps its number and drops its word under 30rem of footer. The footer
   (`CardFooter`) keeps the avatar and the action at the trailing end of its first line; the facts take the room left,
   the badge's words truncating first, and only where a narrow column leaves no other room do they flow as peers onto
   a second line beside the action ([layout.md](layout.md#rows-keep-one-line)).
