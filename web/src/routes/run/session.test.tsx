@@ -1032,7 +1032,7 @@ describe('the Enhanced session view', () => {
     await waitFor(() => expect(docked()).not.toBeNull())
   })
 
-  it('keeps who is in control while a session opened again reconnects, for 200ms', async () => {
+  it('keeps who is in control while a session opened again reconnects, for a blip', async () => {
     const inControl = async () => within(await screen.findByRole('complementary', { name: 'Session details' })).getByText('In control', { selector: 'dt' }).nextElementSibling!.textContent
     const first = open()
     acpSocket().open({ has_control: true, control_generation: 4 }, [item('turn_start', 1), item('turn_end', 1, { stop_reason: 'end_turn' })])
@@ -1563,7 +1563,7 @@ describe('the Enhanced composer draft', () => {
   it.each(['reconnecting', 'offline'] as const)('keeps the message box and its focus while the stream is %s, and sends nothing until it is live', async (down) => {
     vi.mocked(api.runInject).mockClear().mockResolvedValue(sent)
     open()
-    // Like a skeleton, the first connect's look waits 200ms.
+    // The first connect's look waits out a blip.
     const opening = await box()
     expect(opening.getAttribute('placeholder')).not.toBe('Connecting to the agent…')
     await waitFor(() => expect(opening.getAttribute('placeholder')).toBe('Connecting to the agent…'))
