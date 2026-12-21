@@ -25,7 +25,9 @@ type Slice interface {
 // call is for one team and one VM of it, and the runtime checks both again:
 // it refuses a VM that is no longer that team's or no longer as vm says.
 type VMs interface {
-	// List is the team's VMs on this machine now. Grew is not read.
+	// List is the team's VMs on this machine now. Grew is not read. A VM
+	// that Freeze stopped keeps the state it had: Paused is only a VM its
+	// user paused, which the guard may stop.
 	List(ctx context.Context, key teamkey.Key) ([]teamslice.VM, error)
 	// Stop ends a paused VM and keeps its disks.
 	Stop(ctx context.Context, key teamkey.Key, vm teamslice.VM) error
