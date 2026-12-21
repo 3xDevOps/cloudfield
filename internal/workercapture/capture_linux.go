@@ -193,17 +193,36 @@ func save(ctx context.Context, db *store.DB, objects *artifact.Folder, c artifac
 // CaptureState commits whatever it reads to the end, and the newest
 // point is what the session reopens from, so other bytes must fail
 // before that commit, not after it.
+//
+// CaptureState takes io.ErrUnexpectedEOF as the end of the image and
+// drops an error that comes with a full block, so an error of r is
+// never returned as that value, and one that comes with bytes is
+// returned by the next read.
 type whole struct {
 	r    io.Reader
 	h    hash.Hash
 	want artifact.Digest
+	err  error
 }
 
 func (w *whole) Read(p []byte) (int, error) {
+	if w.err != nil {
+		return 0, w.err
+	}
 	n, err := w.r.Read(p)
 	_, _ = w.h.Write(p[:n])
-	if err == io.EOF && artifact.Digest(w.h.Sum(nil)) != w.want {
-		err = errors.New("the state disk is not the one in the inventory")
+	switch {
+	case err == nil:
+		return n, nil
+	case err != io.EOF:
+		w.err = fmt.Errorf("the state disk stopped before its end: %w", err)
+	case artifact.Digest(w.h.Sum(nil)) != w.want:
+		w.err = errors.New("the state disk is not the one in the inventory")
+	default:
+		return n, io.EOF
 	}
-	return n, err
+	if n > 0 {
+		return n, nil
+	}
+	return 0, w.err
 }
