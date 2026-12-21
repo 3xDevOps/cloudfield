@@ -123,10 +123,11 @@ type Candidate struct {
 	OrderSeq       uint64
 }
 
-// Admission records how a link was admitted. It is never authority to
-// create, which takes a grant; a ResidentOnly link serves existing residents
-// only.
+// Admission records how a link was admitted and the controller scope that
+// admitted it. It is never authority to create, which takes a grant; a
+// ResidentOnly link serves existing residents only.
 type Admission struct {
+	Scope        Scope
 	Worker       string
 	OrderRef     string
 	OrderEpoch   uint64
@@ -136,8 +137,12 @@ type Admission struct {
 type Reader struct {
 	cfg Config
 
-	mu      sync.Mutex
-	st      State
+	mu sync.Mutex
+	st State
+	// binding is every view an admitted link must still pass: the one the
+	// last completed install saved, then each installed since whose save
+	// failed. Views with equal rows are held once.
+	binding []*View
 	live    bool
 	pending *Request
 	begun   time.Time
@@ -166,7 +171,7 @@ func New(cfg Config) (*Reader, error) {
 		st.View = nil
 	}
 	st.Scope = cfg.Scope
-	return &Reader{cfg: cfg, st: st}, nil
+	return &Reader{cfg: cfg, st: st, binding: []*View{st.View}}, nil
 }
 
 // Begin starts a read on one authenticated channel and ends any earlier one.
@@ -246,12 +251,18 @@ func (r *Reader) Apply(resp Response) error {
 
 	r.st = next
 	if err := r.cfg.Store.Save(next); err != nil {
+		v := next.View
+		if v != nil && !slices.ContainsFunc(r.binding, func(b *View) bool { return b != nil && slices.Equal(b.Workers, v.Workers) }) {
+			r.binding = append(r.binding, v)
+		}
 		return fmt.Errorf("save admission state: %w", err)
 	}
 	if payloadErr != nil {
 		return payloadErr
 	}
-	r.live = resp.Kind == Current
+	if resp.Kind == Current {
+		r.live, r.binding = true, []*View{next.View}
+	}
 	return nil
 }
 
@@ -315,35 +326,44 @@ func (r *Reader) Admit(c Candidate) (Admission, error) {
 	case e.Action == Withdraw && !e.ResidentOnly:
 		return Admission{}, fmt.Errorf("%w: %s is withdrawn", ErrNotAssigned, c.Worker)
 	}
-	return Admission{Worker: e.Worker, OrderRef: e.OrderRef, OrderEpoch: e.OrderEpoch, ResidentOnly: e.Action == Withdraw}, nil
+	return Admission{Scope: r.cfg.Scope, Worker: e.Worker, OrderRef: e.OrderRef, OrderEpoch: e.OrderEpoch, ResidentOnly: e.Action == Withdraw}, nil
 }
 
 // Review says whether an admitted link may stay and whether it is now for
 // residents only. An error means close it. Expiry, a lost channel and a hold
 // on new admission close nothing; removal, denial, an order epoch that changed
-// or is not this controller's and, for a link opened under a withdrawal,
-// reassignment or lost coverage do.
+// or is not this controller's, admission under another controller scope and,
+// for a link opened under a withdrawal, reassignment or lost coverage do.
+//
+// A view whose save failed removes and restricts at once and lifts nothing:
+// the link must also pass every view held since the last saved install, and
+// is for residents only when any of them says so.
 func (r *Reader) Review(a Admission) (residentOnly bool, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.cfg.Denied(a.Worker) {
 		return false, fmt.Errorf("%w: %s", ErrDenied, a.Worker)
 	}
-	if r.st.View == nil {
-		return false, ErrNoLiveRead
+	for _, v := range r.binding {
+		if v == nil {
+			return false, ErrNoLiveRead
+		}
+		e, ok := v.entry(a.Worker)
+		switch {
+		case !ok:
+			return false, fmt.Errorf("%w: %s is not in the view", ErrNotAssigned, a.Worker)
+		case e.OrderEpoch != a.OrderEpoch:
+			return false, fmt.Errorf("%w: worker %s order epoch changed", ErrOrderMismatch, a.Worker)
+		case e.OrderEpoch != r.cfg.Scope.Epoch:
+			return false, fmt.Errorf("%w: order epoch %d is not controller epoch %d", ErrOrderMismatch, e.OrderEpoch, r.cfg.Scope.Epoch)
+		case a.Scope != r.cfg.Scope:
+			return false, fmt.Errorf("%w: worker %s was admitted under another controller scope", ErrScope, a.Worker)
+		case a.ResidentOnly && (e.Action != Withdraw || !e.ResidentOnly || e.OrderRef != a.OrderRef):
+			return false, fmt.Errorf("%w: resident coverage for %s ended", ErrNotAssigned, a.Worker)
+		}
+		residentOnly = residentOnly || e.Action == Withdraw
 	}
-	e, ok := r.st.View.entry(a.Worker)
-	switch {
-	case !ok:
-		return false, fmt.Errorf("%w: %s is not in the view", ErrNotAssigned, a.Worker)
-	case e.OrderEpoch != a.OrderEpoch:
-		return false, fmt.Errorf("%w: worker %s order epoch changed", ErrOrderMismatch, a.Worker)
-	case e.OrderEpoch != r.cfg.Scope.Epoch:
-		return false, fmt.Errorf("%w: order epoch %d is not controller epoch %d", ErrOrderMismatch, e.OrderEpoch, r.cfg.Scope.Epoch)
-	case a.ResidentOnly && (e.Action != Withdraw || !e.ResidentOnly || e.OrderRef != a.OrderRef):
-		return false, fmt.Errorf("%w: resident coverage for %s ended", ErrNotAssigned, a.Worker)
-	}
-	return e.Action == Withdraw, nil
+	return residentOnly, nil
 }
 
 // RefreshDue reports whether a fresh read is owed: admission is closed or the
