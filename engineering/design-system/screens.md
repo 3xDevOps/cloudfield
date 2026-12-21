@@ -372,8 +372,9 @@ The agent's terminal and the session's shells. Minimum 340px wide.
 - **Environment**, your own long-lived sandbox, is a page on the same terminal frame: its head holds Running (or
   Stopped) with "started 12m ago", **Stop…**, **Save environment** (ink) and a menu with Forward port and Reset to
   standard. The tab chips (`main` and up to six) and the terminal's tools share one head. A side column, from 896px of
-  page, says what new sessions get. Stop is off while a save runs. On a phone the actions take a row of their own
-  under the tabs, and Running or Stopped leads the line under that.
+  page, says what new sessions get. Stop is off while a save runs. The state line ends in an ellipsis rather than cut a
+  word. On a phone the actions share the tabs' row, the tabs giving way and Stop keeping only its icon; Running or
+  Stopped and its age lead the line under that, and the hint until the first save takes a line of its own.
 
 ### Files
 
@@ -552,7 +553,8 @@ How sessions ended, what they cost, where the time went, and whether the server 
 - **Activity:** **My statistics** and **Team statistics**, each three stat tiles over "Sessions ended per day": one
   stacked bar per day (Done, Failed with its stripe, Abandoned), its total on top and each part's count inside it where
   it fits, a dashed scale of three lines and a legend that counts each outcome; the team's chart switches **By
-  outcome** | **By member**, and By member swaps the legend for the members and their counts. Below them, for your
+  outcome** | **By member**, and By member swaps the legend for the members and their counts. Short of room the chart's
+  head stacks on purpose: the legend takes the line under the summary, never beside it by length. Below them, for your
   sessions: **Finished work** as a table (two-line rows when the column is narrow), **Last 26 weeks** beside **Time**,
   **By workspace** and **By agent** (one split bar per row and the Launched, Finished and Failed counts), and the
   **Usage** fold, whose head shows the cost floor ("at least $4.12 / 90K in, 10K out").
