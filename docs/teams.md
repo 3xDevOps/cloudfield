@@ -1559,13 +1559,13 @@ cfd session "fix the login bug" --agent claude --children off   # this session o
 
 Subsessions may use every agent you have installed, on your own account and on
 each account shared with you. To keep them off an agent you do not want, or an
-account whose subscription no longer works, open **Subsession agents** under
-the **Subsessions** box under **More options** in **New session**, or in **Settings →
-Subsessions**, and untick it. An agent available on several accounts lists
-each account under it; unticking the agent turns it off on every account,
-those shared with you later included. An agent on one account is one row:
-unticking it on your own account turns the agent off everywhere, on a
-teammate's only that account. Each change is saved at once and applies to
+account whose subscription no longer works, use **Subsession agents** in
+**Settings → Subsessions** or **New session → More options → Subsessions**.
+New session shows logos for enabled agents. Switch off an agent to block it
+on every account, including future shares. For agents with several accounts,
+use the switches below the agent to block individual accounts. A single row
+for your own account controls the whole agent. A single row for a teammate
+controls only their account. Each change saves immediately and applies to
 every session you own, however it was launched. From the CLI:
 
 ```sh

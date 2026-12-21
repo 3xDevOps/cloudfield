@@ -15,8 +15,8 @@ import { useKept } from '@/store/kept'
 export const childRunsLabel = 'Let my sessions start subsessions'
 
 const scope: [string, string][] = [
-  ['Allows', "An agent in one of your sessions starts another agent as a subsession, on your account or one shared with you, then messages it and receives its result. You own every subsession."],
-  ['Limits', "The workspace budget and the workspace's subsession limits apply to every subsession."],
+  ['Allows', "Your agent can start another agent on your account or a shared one, message it and receive its result."],
+  ['Limits', "Workspace budget and subsession limits apply."],
   ['One session', "Options > Subsessions in New session, or More > Allow subsessions on a session, overrides this for that session."],
 ]
 
@@ -48,7 +48,7 @@ function WorkspaceLimits({ client }: { client: Api }) {
   const workspaceID = useStore((s) => s.activeWorkspace)
   const name = useStore((s) => s.workspaces[s.activeWorkspace]?.name)
   const text = useChildLimitsText(client, workspaceID)
-  return <SettingRow id="child-limits" label={`Limits in ${name ?? workspaceID}`} help={`${text} An admin sets this in workspace settings.`} />
+  return <SettingRow id="child-limits" label={`Limits in ${name ?? workspaceID}`} help={`${text} Admins set this in workspace settings.`} />
 }
 
 export function ChildRunsSection({ client }: { client: Api }) {
@@ -75,8 +75,8 @@ export function ChildRunsSection({ client }: { client: Api }) {
   const help = settings === null
     ? readError ? null : 'Reading the setting…'
     : settings.enabled
-      ? 'On by default. Agents may start other agents as subsessions, which you own.'
-      : 'An agent that tries to start a subsession is refused.'
+      ? 'On by default. You own each subsession.'
+      : 'New subsessions are blocked.'
 
   return (
     <SettingsSection title="Subsessions" id="child-runs">
@@ -111,10 +111,8 @@ export function ChildRunsSection({ client }: { client: Api }) {
       {settings && offersAgents(settings) && (
         <SettingRow
           label="Subsession agents"
-          labelFor="settings-child-agents"
-          help="The agents and accounts subsessions may use."
-          control={<SubsessionAgents id="settings-child-agents" settings={settings} disabled={busy} client={client} />}
         >
+          <SubsessionAgents inline settings={settings} disabled={busy} client={client} />
           <AgentsError settings={settings} />
         </SettingRow>
       )}

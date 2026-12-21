@@ -1,8 +1,11 @@
-import { Fragment } from 'react'
+import { Tooltip } from '@/components/ui/tooltip'
+import { AgentGlyph } from '@/components/ui/agent-glyph'
+import { Avatar } from '@/components/ui/avatar'
+import { Switch } from '@/components/ui/switch'
 import { toast } from 'sonner'
 import { ChevronDown, TriangleAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { Menu, MenuCheckboxItem, MenuContent, MenuLabel, MenuTrigger } from '@/components/ui/menu'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { type Api, api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import type { ChildChoice, ChildChoiceSetting, ChildSettings } from '@/lib/types'
@@ -20,19 +23,7 @@ function stateWords(choice: ChildChoice): string {
   return ''
 }
 
-function ChoiceLabel({ label, choice, on, faint = false }: { label: string; choice: ChildChoice; on: boolean; faint?: boolean }) {
-  const state = stateWords(choice)
-  return (
-    <span className="flex min-w-0 flex-1 items-center gap-3" title={choice.detail}>
-      <span className={cn('min-w-0 truncate', !on && !faint && 'text-muted')}>{label}</span>
-      {state && <span className={cn('ml-auto shrink-0 text-ui-sm', faint ? 'text-icon-faint' : 'text-state-warning')}>{state}</span>}
-    </span>
-  )
-}
-
-const keepOpen = (event: Event) => event.preventDefault()
-
-/** Whether the server lists agents for the menu, or why it could not. */
+/** Whether the server lists agents for subsessions, or why it could not. */
 export function offersAgents(settings: ChildSettings): boolean {
   return Boolean(settings.choices_error) || (settings.choices?.some((c) => c.status !== 'not-installed') ?? false)
 }
@@ -45,12 +36,10 @@ export function AgentsError({ settings }: { settings: ChildSettings }) {
 // Saves run one after another, so the last response is the last change.
 let saving: Promise<unknown> = Promise.resolve()
 
-/**
- * The agents and accounts the member's subsessions may use, as a menu of
- * checkboxes. Every change saves at once; null on a server without choices.
- */
-export function SubsessionAgents({ settings, id, disabled, client = api }: { settings: ChildSettings; id?: string; disabled?: boolean; client?: Api }) {
+export function SubsessionAgents({ settings, id, inline, disabled, client = api }: { settings: ChildSettings; id?: string; inline?: boolean; disabled?: boolean; client?: Api }) {
   const self = useStore((s) => s.info?.member.id)
+  const members = useStore((s) => s.members)
+  const me = useStore((s) => s.info?.member)
   const off = settings.off ?? []
   const agentOff = (harness: string) => off.some((c) => c.harness === harness && !c.account_member_id)
   const accountOff = (harness: string, account: string) => off.some((c) => c.harness === harness && c.account_member_id === account)
@@ -62,7 +51,7 @@ export function SubsessionAgents({ settings, id, disabled, client = api }: { set
   const offRows = [...groups].reduce((n, [harness, list]) => n + (agentOff(harness) ? 1 : list.filter((c) => accountOff(harness, c.account_member_id)).length), 0)
   const warnings = [...groups].flatMap(([harness, list]) => agentOff(harness) ? [] : list.filter((c) => !accountOff(harness, c.account_member_id) && stateWords(c)))
 
-  // A refused change may still have been stored, so the menu then shows what the server holds.
+  // A refused change may still have been stored, so the list then shows what the server holds.
   // A save queued before another server was linked never reaches the new one.
   const turn = (choices: ChildChoiceSetting[]) => {
     const same = sameIdentity()
@@ -77,69 +66,76 @@ export function SubsessionAgents({ settings, id, disabled, client = api }: { set
   const summary = offRows === 0 ? 'All on' : `${offRows} off`
   const attention = warnings.length === 0 ? '' : `, ${warnings.length} ${warnings.length === 1 ? 'needs' : 'need'} attention`
 
+  const enabled = [...groups].filter(([agent, choices]) => !agentOff(agent) && choices.some((c) => !accountOff(agent, c.account_member_id)))
+  const rows = (
+    <div role="group" aria-label="Subsession agents" className="divide-y divide-border">
+      {[...groups].map(([harness, list]) => {
+        const name = list[0].display_name || harness
+        const multiple = list.length > 1
+        const active = !agentOff(harness)
+        const agent = <><AgentGlyph agent={harness} colored={active} className="size-4 shrink-0" /><span className="truncate">{name}</span></>
+        return (
+          <div key={harness} className="py-1">
+            {multiple && (
+              <div className="flex min-h-9 items-center gap-2">
+                {agent}
+                <Switch className="ml-auto" size="compact" aria-label={name} disabled={disabled} checked={active} onCheckedChange={(on) => turn([{ harness, on }])} />
+              </div>
+            )}
+            {list.map((choice) => {
+              const account = choice.account_member_id
+              const own = account === self
+              const on = !accountOff(harness, account) && (multiple || active)
+              const state = stateWords(choice)
+              const change = (next: boolean) => {
+                const entry = { harness, account_member_id: account }
+                if (multiple) turn([{ ...entry, on: next }])
+                else if (next) turn([{ harness, on: true }, { ...entry, on: true }])
+                else turn([own ? { harness } : entry])
+              }
+              return (
+                <div key={account} className={cn('flex min-h-9 items-center gap-2', multiple && 'pl-6', (!active || !on) && 'text-muted')}>
+                  {!multiple && agent}
+                  <Avatar name={choice.account_name} member={members[account] ?? (own ? me : undefined)} className="size-5 shrink-0" />
+                  <span className="min-w-0 truncate text-ui-sm">{own ? 'You' : choice.account_name}</span>
+                  <div className="ml-auto flex shrink-0 items-center gap-2">
+                    {state && (
+                      <Tooltip content={choice.detail}>
+                        <span tabIndex={0} aria-description={choice.detail} className="flex items-center gap-1 whitespace-nowrap text-ui-sm text-state-warning">
+                          <TriangleAlert aria-hidden className="size-3.5" />{state}
+                        </span>
+                      </Tooltip>
+                    )}
+                    {state && own && <button type="button" className="text-ui-sm underline" onClick={() => useStore.getState().navigate('agents')}>Sign in</button>}
+                    <Switch size="compact" aria-label={!multiple && own ? name : rowLabel(choice)} disabled={disabled || (multiple && !active)} checked={on} onCheckedChange={change} />
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )
+      })}
+    </div>
+  )
+  if (inline) return rows
   return (
-    <Menu>
-      <MenuTrigger asChild>
-        <Button
-          id={id}
-          type="button"
-          variant="secondary"
-          size="sm"
-          disabled={disabled}
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button id={id} type="button" variant="secondary" size="sm" disabled={disabled}
           aria-label={`Subsession agents: ${summary}${attention}`}
-          title={warnings.map((c) => `${rowLabel(c)}: ${stateWords(c)}`).join('\n') || undefined}
-        >
+          title={warnings.map((c) => `${rowLabel(c)}: ${stateWords(c)}`).join('\n') || undefined}>
+          {enabled.slice(0, 3).map(([agent]) => <AgentGlyph key={agent} agent={agent} colored className="size-4" />)}
+          {enabled.length > 3 && `+${enabled.length - 3}`}
+          {!enabled.length && 'All off'}
           {warnings.length > 0 && <TriangleAlert aria-hidden className="text-state-warning" />}
-          {summary}
           <ChevronDown />
         </Button>
-      </MenuTrigger>
-      <MenuContent align="end" className="w-80">
-        <MenuLabel className="text-ui-sm">
-          Subsessions may use
-          <span className="block font-normal">Applies to all your sessions</span>
-        </MenuLabel>
-        {[...groups].map(([harness, list]) => {
-          const name = list[0].display_name || harness
-          if (list.length === 1) {
-            const [choice] = list
-            const account = choice.account_member_id
-            const on = !agentOff(harness) && !accountOff(harness, account)
-            // The member's own sole account turns the agent off everywhere; a
-            // teammate's turns off that account alone, as its label says.
-            const off = account === self ? [{ harness }] : [{ harness, account_member_id: account }]
-            return (
-              <MenuCheckboxItem
-                key={harness}
-                checked={on}
-                onSelect={keepOpen}
-                onCheckedChange={(next) => turn(next ? [{ harness, on: true }, { harness, account_member_id: account, on: true }] : off)}
-              >
-                <ChoiceLabel label={choice.account_member_id === self ? name : rowLabel(choice)} choice={choice} on={on} />
-              </MenuCheckboxItem>
-            )
-          }
-          return (
-            <Fragment key={harness}>
-              <MenuCheckboxItem checked={!agentOff(harness)} onSelect={keepOpen} onCheckedChange={(next) => turn([{ harness, on: next }])}>
-                <span className={cn('min-w-0 truncate', agentOff(harness) && 'text-muted')}>{name}</span>
-              </MenuCheckboxItem>
-              {list.map((choice) => (
-                <MenuCheckboxItem
-                  key={choice.account_member_id}
-                  className="pl-12 data-[disabled]:text-icon-faint data-[disabled]:opacity-100 [&>span:first-child]:left-7"
-                  disabled={agentOff(harness)}
-                  checked={!accountOff(harness, choice.account_member_id)}
-                  onSelect={keepOpen}
-                  onCheckedChange={(next) => turn([{ harness, account_member_id: choice.account_member_id, on: next }])}
-                >
-                  <ChoiceLabel label={accountLabel(choice)} choice={choice} on={!accountOff(harness, choice.account_member_id)} faint={agentOff(harness)} />
-                </MenuCheckboxItem>
-              ))}
-            </Fragment>
-          )
-        })}
-      </MenuContent>
-    </Menu>
+      </PopoverTrigger>
+      <PopoverContent align="end" aria-label="Subsession agents">
+        <p className="font-medium">Subsessions may use</p>
+        <p className="text-ui-sm text-muted">Applies to all your sessions</p>
+        {rows}
+      </PopoverContent>
+    </Popover>
   )
 }
