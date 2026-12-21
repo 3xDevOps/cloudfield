@@ -100,7 +100,8 @@ tray the shell draws nothing of its own.
     mode's name, leaving its shield (under 36em of room, 468px); the effort (24.75em, 322px); the context percentage
     (21.5em, 280px); the model's name, leaving the agent's logo (18.75em, 244px). The send slot folds last, by the
     box's own width: the word Queue (under 38.5em, 500px), the Enter keycap (28.5em, 370px), then the button's word,
-    leaving its icon (25em, 325px). Before a fold a long mode or model name truncates.
+    leaving its icon (25em, 325px). Before a fold a long mode or model name truncates. The tools keep the room of
+    two icons, so a longer word in the send slot, as "Still waiting for the server…" beside Cancel, truncates.
   - On a touch screen the row's controls are 44px tall and wider, so each fold comes sooner (39.5em, 28.5em, 25.25em
     and 22.75em of room; the button's word under 29em), and in a box under 30em (390px) the icon controls narrow from
     44 to 36px. That fits a 360px phone with every control showing as an icon.
@@ -108,7 +109,8 @@ tray the shell draws nothing of its own.
     (under 156px of room, 188px on a touch screen), then the mode (94px, 112px), until the room is back.
   - Shelf, by the box's width: the to-do in hand truncates, then hides (under 46em, 598px); the words To-dos and
     files, and the subagents' summary, give way to counts (43em, 559px); the chevrons and `+a -d` go (34em, 442px);
-    Interrupt keeps its stop square (23em, 299px).
+    Interrupt keeps its stop square (23em, 299px). "Still waiting for the server…" on Interrupt truncates before
+    any other item gives way.
   - Tray: the branch truncates to its 96px floor, the meters fold as above, and Review keeps its width.
 
 ## Chat and thread

@@ -32,6 +32,9 @@ export const sendFold = {
 /** An icon control of the tools row: 30px, or a touch screen's 44px, which narrows to 36px in a box under 30em. */
 export const toolSquare = 'size-7.5 coarse:@max-[30em]/composer:w-9'
 
+/** The tools keep the room of two `toolSquare`s, so a long word in the send slot shortens instead of covering them. */
+export const toolsFloor = 'min-w-15.5 coarse:min-w-22.5 coarse:@max-[30em]/composer:min-w-18.5'
+
 /**
  * The shelf's items fold by the box's width: the to-do in hand, then the words (To-dos, the subagents' summary,
  * files), then the chevrons and the changed lines, and last the word on Interrupt.

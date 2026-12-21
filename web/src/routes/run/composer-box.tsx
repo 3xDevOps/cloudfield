@@ -11,7 +11,7 @@ import { Tooltip } from '@/components/ui/tooltip'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { isPress, shortcutLabel, useKeybindings } from '@/lib/keybindings'
 import { cn } from '@/lib/utils'
-import { sendFold, shelfFold, toolSquare } from '@/routes/run/composer-fold'
+import { sendFold, shelfFold, toolsFloor, toolSquare } from '@/routes/run/composer-fold'
 import { pillHint, saveComposerDraft, type Pill } from '@/routes/run/composer-state'
 import { shelfItem } from '@/routes/run/session-bars'
 import { sessionColumn } from '@/routes/run/session-rows'
@@ -34,7 +34,7 @@ function Shell({ shelf, stop, tray, children }: { shelf?: React.ReactNode; stop?
     <div className="@container/composer">
       <div
         data-slot="composer-shelf"
-        className="ml-auto grid w-fit max-w-full min-w-[calc(100%_-_--spacing(5))] grid-cols-[minmax(0,auto)_minmax(0,auto)_max-content_minmax(0,1fr)_max-content] items-center rounded-t-composer bg-soft px-1 pt-0.75 pb-4.25 -mb-3.5 ring-1 ring-seam empty:hidden"
+        className="ml-auto grid w-fit max-w-full min-w-[calc(100%_-_--spacing(5))] grid-cols-[minmax(0,auto)_minmax(0,auto)_max-content_minmax(0,1fr)_minmax(0,max-content)] items-center rounded-t-composer bg-soft px-1 pt-0.75 pb-4.25 -mb-3.5 ring-1 ring-seam empty:hidden"
       >
         {shelf}
         {stop}
@@ -108,7 +108,7 @@ export function StopButton({ pill, label, disabled, shelf, onClick }: { pill: 'i
       onClick={onClick}
     >
       <Square aria-hidden className="size-2.5 fill-current text-state-failed" />
-      <span className={cn(shelf && shelfFold.stop)}>{label ?? (interrupt ? 'Interrupt' : 'Stop waiting')}</span>
+      <span className={cn(shelf && `truncate ${shelfFold.stop}`)}>{label ?? (interrupt ? 'Interrupt' : 'Stop waiting')}</span>
     </Button>
   )
 }
@@ -277,7 +277,7 @@ export function ComposerBox({ textarea, label = 'Message the agent', autoFocus, 
             </>
           ) : (
             <div data-slot="composer-tools" className={cn('mt-1.5 flex min-w-0 items-center gap-0.5', opening && 'pointer-events-none')}>
-              <div className="@container/tools flex min-w-0 flex-1 items-center gap-0.5">{tools}</div>
+              <div className={cn('@container/tools flex flex-1 items-center gap-0.5', toolsFloor)}>{tools}</div>
               {send}
             </div>
           )}
@@ -306,10 +306,10 @@ export const pillLook: Record<Pill, { label: string; Icon: typeof ArrowUp }> = {
 }
 
 // A tooltip on a wrapper, so a disabled button still says what it does.
-export function Tip({ content, children }: { content: string; children: React.ReactNode }) {
+export function Tip({ content, className, children }: { content: string; className?: string; children: React.ReactNode }) {
   return (
     <Tooltip content={content}>
-      <span className="inline-flex">{children}</span>
+      <span className={cn('inline-flex', className)}>{children}</span>
     </Tooltip>
   )
 }
@@ -369,10 +369,10 @@ export function SendActions({ pill, plain, steering, label, hint, description, d
     )
   } else {
     slot = (
-      <Tip content={tip(look.label, hint, description)}>
-        <Button size="sm" variant={plain ? 'secondary' : 'primary'} aria-label={label} hint={false} disabled={disabled} className={cn('ml-1 h-7.5', idle && pill === 'queue' ? sendFold.capped : sendFold.bare)} onClick={() => onAct(pill)}>
+      <Tip content={tip(look.label, hint, description)} className="min-w-0">
+        <Button size="sm" variant={plain ? 'secondary' : 'primary'} aria-label={label} hint={false} disabled={disabled} className={cn('ml-1 h-7.5 min-w-0 shrink', idle && pill === 'queue' ? sendFold.capped : sendFold.bare)} onClick={() => onAct(pill)}>
           <look.Icon />
-          <span className={sendFold.word}>{label}</span>
+          <span className={cn('truncate', sendFold.word)}>{label}</span>
           {idle && pill === 'queue' && enterCap}
         </Button>
       </Tip>

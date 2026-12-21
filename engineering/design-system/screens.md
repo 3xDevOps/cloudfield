@@ -415,10 +415,10 @@ Write the task, pick agent, model, mode and workspace, launch.
   the text, which grows to 320px (120px on a phone) and then scrolls; shared text shows whole until it is edited. The
   tools row holds Attach (+, off outside Enhanced with the reason as its tooltip, so nothing moves), and at the
   trailing end the reason Launch is off ("A Background session needs a task.", "Loading agents…") or "Still waiting
-  for the server…" in `text-ui-sm` `--text-muted`, which truncates, then Dictate and **Launch**: an ink Small button
-  with its Enter keycap, its tooltip naming Enter and `⌘Enter`. Busy, Launch keeps its label and width, with a
-  spinner in its keycap's place, and "Launching…" is only read out. Images dragged over the box show the composer's
-  drop overlay.
+  for the server…" in `text-ui-sm` `--text-muted`, which wraps rather than truncates, as a phone has no tooltip to
+  read the rest, then Dictate and **Launch**: an ink Small button with its Enter keycap, its tooltip naming Enter and
+  `⌘Enter`. Busy, Launch keeps its label and width, with a spinner in its keycap's place, and "Launching…" is only
+  read out. Images dragged over the box show the composer's drop overlay.
 - **Keys:** Enter launches whenever Launch is on, with no task too where the mode allows one, and Shift+Enter adds a
   line, as in a session's chat; a held Enter launches nothing. `⌘Enter` launches from anywhere on the page. On a
   touch screen Enter adds a line and the Launch button launches. Esc goes back to the page New session was opened

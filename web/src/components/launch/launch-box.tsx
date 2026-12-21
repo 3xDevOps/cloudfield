@@ -89,7 +89,7 @@ export function LaunchBox({ mode, task, onTask, shared, images: offered, chips, 
           tools={(
             <>
               {offered && <LaunchImageButton images={offered} refusal={imagesOff ? imageNote : undefined} disabled={disabled} />}
-              <p role="status" className="ml-auto min-w-0 truncate px-1 text-ui-sm text-muted empty:hidden">{status}</p>
+              <p role="status" className="ml-auto min-w-0 px-1 text-right text-ui-sm text-muted empty:hidden">{status}</p>
             </>
           )}
           send={(
