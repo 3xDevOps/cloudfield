@@ -108,7 +108,9 @@ An entrance is for an item that just arrived, never for content that was already
   them fades in.
 - A page that reads its own data keeps its last answer: opening it again draws that answer at once while it reads
   again, and the fresh answer replaces it in place. A word such as Loading shows only when the page has never had an
-  answer, and a skeleton only after 200ms of waiting.
+  answer, and a skeleton only after 200ms of waiting. A kept answer that offers an action waits instead: a session's
+  request dock stays empty until its stream catches up, since a request read on an earlier visit may have been answered
+  elsewhere.
 - A state that waits on a connection, such as the composer's Connecting to the agent, waits 200ms before it shows,
   as a skeleton does, so a session opened again keeps its look while its stream reopens.
 - One press changes everything it changes in the same frame: the current tab and the page it opens, a row and the

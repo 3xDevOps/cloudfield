@@ -452,7 +452,6 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
       run={run}
       requests={session.pending}
       caughtUp={session.stream !== 'connecting' && session.seq >= session.stateSeq}
-      seen={session.stateSeq > 0}
       agent={agent}
       className="max-md:max-h-[70dvh]"
     />

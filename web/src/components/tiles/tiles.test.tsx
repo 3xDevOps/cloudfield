@@ -879,8 +879,7 @@ describe('focus', () => {
     expect(state().route.params.view).toBe('session')
 
     press(']')
-    // The docked box gives way to the connecting look once that shows, 200ms into the connect.
-    await act(() => new Promise((resolve) => setTimeout(resolve, 250)))
+    await settled()
     press('c')
     expect(state().route.params).toMatchObject({ runId: 'run_2', view: 'session' })
     expect(names()[0]).toBe(`${first}, Chat, tile 1 of 2`)

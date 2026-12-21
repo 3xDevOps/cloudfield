@@ -73,10 +73,11 @@ test('a press never blanks the page or moves what it did not change', async ({ p
     const views = page.getByRole('tablist', { name: 'Main view' })
     await press('Trace', views.getByRole('tab', { name: /^Trace/ }))
     await press('Chat', views.getByRole('tab', { name: /^Chat/ }))
-    // The session's cards glide to their new places by design; the rest of the page holds still.
+    // The cards glide to their new places by design, so only the rest of the page is held still: an opened panel's
+    // content still settles over a few frames inside its card.
     const panels = page.getByRole('group', { name: 'Panels' })
     for (const panel of ['Changes', 'Files', 'Details']) {
-      for (const turn of ['toggled', 'toggled back']) await press(`${panel} ${turn}`, panels.getByRole('button', { name: panel, exact: true }), { moving: ['[data-run-frame]'], settle: 1800 })
+      for (const turn of ['toggled', 'toggled back']) await press(`${panel} ${turn}`, panels.getByRole('button', { name: panel, exact: true }), { moving: ['[data-bench-area]'], settle: 1800 })
     }
     await press('Home again', tabs.getByRole('button', { name: new RegExp(`^${pages[0]}`) }))
   }

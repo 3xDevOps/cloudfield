@@ -1000,6 +1000,20 @@ describe('the Enhanced session view', () => {
     await waitFor(() => expect(document.activeElement?.id).toBe('session-request-docked-run_1'))
   })
 
+  it('shows no request from an earlier visit until the stream catches up, since it may have been answered elsewhere', async () => {
+    const waiting = () => acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true, pending: [permission] }) }, [item('turn_start', 1), item('request', 1, { request: permission })])
+    const docked = () => document.getElementById('session-request-docked-run_1')
+    const first = open()
+    waiting()
+    await waitFor(() => expect(docked()).not.toBeNull())
+    first.unmount()
+    open()
+    expect(useStore.getState().acpSessions.run_1?.pending).toEqual([permission])
+    expect(docked()).toBeNull()
+    waiting()
+    await waitFor(() => expect(docked()).not.toBeNull())
+  })
+
   it('sends a form answer with its values', async () => {
     const question = { id: 'req_2', kind: 'question' as const, title: 'Which database?', status: 'pending' as const, schema: { type: 'object', properties: { db: { type: 'string', title: 'Database' } } }, options: [{ id: 'accept', name: 'Accept' }, { id: 'decline', name: 'Decline' }] }
     open()
