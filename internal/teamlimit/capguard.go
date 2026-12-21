@@ -103,6 +103,9 @@ type caps struct {
 // slice still has.
 func (g *CapGuard) BeforeCap(ctx context.Context, key teamkey.Key, capBytes int64) error {
 	prepared := limit{g.Settings, capBytes}
+	if err := prepared.validate(); err != nil {
+		return err
+	}
 	return g.run(ctx, key, func(team *guarded) { team.prepared = prepared }, func(c caps) limit { return c.prepared }, false)
 }
 
@@ -136,7 +139,7 @@ func (g *CapGuard) run(ctx context.Context, key teamkey.Key, record func(*guarde
 	if stepFor != nil {
 		act = stepFor(c)
 	}
-	err := act.validate()
+	var err error
 	guarding := act.on()
 	if release {
 		err = errors.Join(c.applied.validate(), c.prepared.validate())
@@ -202,16 +205,18 @@ func (g *CapGuard) run(ctx context.Context, key teamkey.Key, record func(*guarde
 			return g.step(ctx, key, team, c, usage.MemoryBytes, d)
 		}
 	}
-	if release {
-		for _, l := range []limit{c.applied, c.prepared} {
-			d, guardErr := l.guard(key, usage.MemoryBytes, nil)
-			if guardErr != nil {
-				return guardErr
-			}
-			if d.Over {
-				return nil
-			}
+	for _, l := range []limit{c.applied, c.prepared} {
+		d, guardErr := l.guard(key, usage.MemoryBytes, nil)
+		// Only a call that releases has checked the cap it does not step for.
+		if guardErr != nil && release {
+			return guardErr
 		}
+		if guardErr != nil || d.Over {
+			return nil
+		}
+	}
+	team.owed = nil
+	if release {
 		return g.thaw(ctx, key, team, c)
 	}
 	return nil
@@ -237,21 +242,26 @@ func (g *CapGuard) step(ctx context.Context, key teamkey.Key, team *guarded, c c
 		}
 		return fmt.Errorf("%w: team %s holds %d bytes, at its guard line of %d; stopped its longest paused VM %s", ErrPending, key, used, d.LineBytes, d.Stop[0].ID)
 	}
+	var failed []error
 	for _, v := range d.Freeze {
 		if team.frozen[v.ID] {
 			continue
 		}
 		if err := g.unchanged(key, team, c); err != nil {
-			return err
+			return errors.Join(append(failed, err)...)
 		}
 		if err := g.VMs.Freeze(ctx, key, v); err != nil {
-			return fmt.Errorf("%w: freeze VM %s of team %s: %w", ErrPending, v.ID, key, err)
+			failed = append(failed, fmt.Errorf("%w: freeze VM %s of team %s: %w", ErrPending, v.ID, key, err))
+			continue
 		}
 		if team.frozen == nil {
 			team.frozen = map[string]bool{}
 		}
 		team.frozen[v.ID] = true
 		delete(team.owed, v.ID)
+	}
+	if len(failed) > 0 {
+		return errors.Join(failed...)
 	}
 	return fmt.Errorf("%w: team %s holds %d bytes, at its guard line of %d, with no paused VM to stop; %d of its VMs are frozen", ErrPending, key, used, d.LineBytes, len(team.frozen))
 }

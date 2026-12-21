@@ -24,6 +24,8 @@ type fakeTeam struct {
 	// inAct and inList, when set, run inside every Stop and Freeze and
 	// every List.
 	inAct, inList func()
+	// freezeErr is what Freeze returns for a VM, by its ID.
+	freezeErr map[string]error
 }
 
 func (f *fakeTeam) State(teamkey.Key) (teamslice.State, error) {
@@ -63,6 +65,9 @@ func (f *fakeTeam) Freeze(_ context.Context, key teamkey.Key, vm teamslice.VM) e
 	}
 	if f.actErr != nil {
 		return f.actErr
+	}
+	if err := f.freezeErr[vm.ID]; err != nil {
+		return err
 	}
 	f.acts = append(f.acts, "freeze "+string(key)+" "+vm.ID)
 	return nil
@@ -279,6 +284,77 @@ func TestAFreezeThatFailsIsTriedAgain(t *testing.T) {
 	pending(t, g.Check(ctx, teamA), "frozen and still over")
 	if len(f.acts) != 2 {
 		t.Fatalf("a check with both VMs frozen did %q", f.acts[2:])
+	}
+}
+
+func TestAFreezeThatKeepsFailingDoesNotHoldUpTheOtherVMs(t *testing.T) {
+	f, g := growingTeam(t)
+	ctx := t.Context()
+	boom := errors.New("boom")
+	f.freezeErr = map[string]error{"work": boom}
+	for _, tick := range []string{"the first check", "the next check, with the same freeze still failing"} {
+		if err := g.Check(ctx, teamA); !errors.Is(err, ErrPending) || !errors.Is(err, boom) {
+			t.Fatalf("%s: %v; want ErrPending that wraps the cause", tick, err)
+		}
+		if got := strings.Join(f.acts, ", "); got != "freeze taaaaaaaaaaaa more" {
+			t.Fatalf("%s: the guard did %q; want the other VM that grew frozen, once", tick, got)
+		}
+	}
+	f.freezeErr = nil
+	pending(t, g.Check(ctx, teamA), "the check whose freeze works")
+	want := "freeze taaaaaaaaaaaa more, freeze taaaaaaaaaaaa work"
+	if got := strings.Join(f.acts, ", "); got != want {
+		t.Fatalf("the guard did %q; want %q", got, want)
+	}
+}
+
+func TestACapThatIsRefusedLeavesTheAppliedCapGuarded(t *testing.T) {
+	f := &fakeTeam{vms: []teamslice.VM{{Team: teamA, ID: "work", State: teamslice.AwakeWorking, MemoryBytes: 700 * mib}}}
+	g := newCapGuard(f)
+	ctx := t.Context()
+	if err := g.AfterCap(ctx, teamA, 800*mib); err != nil {
+		t.Fatal(err)
+	}
+	g.Settings.GuardPercent = 100
+	if err := g.BeforeCap(ctx, teamA, 790*mib); err == nil || errors.Is(err, ErrPending) {
+		t.Fatalf("BeforeCap with a guard at 100%%: %v; want an error that is not ErrPending", err)
+	}
+	g.Settings.GuardPercent = 90
+	// 750 MiB: over the 720 MiB line of the cap the slice still has.
+	f.grow("work", 50*mib)
+	pending(t, g.Check(ctx, teamA), "a check over the applied cap's line after a refused cap")
+	if got := strings.Join(f.acts, ", "); got != "freeze taaaaaaaaaaaa work" {
+		t.Fatalf("the guard did %q; want the VM that grew frozen", got)
+	}
+}
+
+func TestAReadingUnderEveryLineForgetsAFreezeThatFailed(t *testing.T) {
+	f := &fakeTeam{vms: []teamslice.VM{
+		{Team: teamA, ID: "work", State: teamslice.AwakeWorking, MemoryBytes: 350 * mib},
+		{Team: teamA, ID: "more", State: teamslice.AwakeWorking, MemoryBytes: 350 * mib},
+	}}
+	g := newCapGuard(f)
+	ctx := t.Context()
+	if err := g.AfterCap(ctx, teamA, 800*mib); err != nil {
+		t.Fatal(err)
+	}
+	boom := errors.New("boom")
+	f.grow("work", 50*mib)
+	f.actErr = boom
+	if err := g.Check(ctx, teamA); !errors.Is(err, ErrPending) || !errors.Is(err, boom) || len(f.acts) != 0 {
+		t.Fatalf("the freeze fails: %v, did %q; want ErrPending that wraps the cause and nothing frozen", err, f.acts)
+	}
+	f.actErr = nil
+	// 700 MiB: under the 720 MiB line of 800 MiB and the 711 MiB line of 790 MiB.
+	f.vms[0].MemoryBytes = 350 * mib
+	if err := g.BeforeCap(ctx, teamA, 790*mib); err != nil || len(f.acts) != 0 {
+		t.Fatalf("BeforeCap under both lines: %v, did %q; want nil and nothing done", err, f.acts)
+	}
+	// The timer runs before the new cap is on the slice.
+	f.grow("more", 50*mib)
+	pending(t, g.Check(ctx, teamA), "a check after only the other VM grew")
+	if got := strings.Join(f.acts, ", "); got != "freeze taaaaaaaaaaaa more" {
+		t.Fatalf("the guard did %q; want only the VM that grew since the reading under both lines frozen", got)
 	}
 }
 
