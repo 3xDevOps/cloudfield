@@ -86,10 +86,11 @@ func (a *applying) write(name, content string) {
 	}
 }
 
-// ignored writes a file the checkout's fork point ignores.
-func (a *applying) ignored(name string) {
+// ignored writes build/out.txt in the checkout, which its fork point
+// ignores.
+func (a *applying) ignored() {
 	a.t.Helper()
-	path := filepath.Join(a.checkout, name)
+	path := filepath.Join(a.checkout, "build", "out.txt")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		a.t.Fatal(err)
 	}
@@ -205,7 +206,7 @@ func TestApplyTreeWritesATreesFilesAndKeepsHeadAndIndex(t *testing.T) {
 func TestApplyTreeGoesThroughTheGuestsGitService(t *testing.T) {
 	a := newApplying(t, nil)
 	// An ignored file the tree has nothing near stays, and is no bar.
-	a.ignored("build/out.txt")
+	a.ignored()
 	client, err := guest.DialGit(a.socket)
 	if err != nil {
 		t.Fatal(err)
@@ -271,21 +272,21 @@ func TestApplyTreeRefusesWhatIsNotTheCheckoutAsItsHeadHasIt(t *testing.T) {
 		"an ignored directory where the tree has a file": {stage: func(a *applying) {
 			a.write("build", "a file of that name\n")
 		}, change: func(a *applying) (string, string) {
-			a.ignored("build/out.txt")
+			a.ignored()
 			return a.head, a.tree
 		}},
 		"an ignored file where the tree has one": {stage: func(a *applying) {
 			a.write("build/out.txt", "tracked in the tree\n")
 			runGit(a.t, a.source, "add", "-f", "build/out.txt")
 		}, change: func(a *applying) (string, string) {
-			a.ignored("build/out.txt")
+			a.ignored()
 			return a.head, a.tree
 		}},
 		"an ignored directory where the tree has files": {stage: func(a *applying) {
 			a.write("build/deep/in.txt", "tracked in the tree\n")
 			runGit(a.t, a.source, "add", "-f", "build/deep/in.txt")
 		}, change: func(a *applying) (string, string) {
-			a.ignored("build/out.txt")
+			a.ignored()
 			return a.head, a.tree
 		}},
 	}
