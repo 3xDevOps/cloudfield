@@ -293,7 +293,7 @@ function LoadingChat() {
   )
 }
 
-export function SessionView({ run, agent, agentName, room, nav, active, covered, textarea, focusComposer, onComposing, shells, switchable, notesWide, changesBeside, entering }: {
+export function SessionView({ run, agent, agentName, room, nav, active, covered, textarea, focusComposer, onComposing, shells, switchable, notesWide, changesBeside, entering, repo }: {
   run: RunRecord
   agent: AgentTerminal
   agentName: string
@@ -313,6 +313,8 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
   changesBeside: boolean
   /** Opened for the first time in this window: its field arrives, and its first messages rise as they land. */
   entering: boolean
+  /** The primary repo's checkout, which the tray's branch names. */
+  repo: { checkout: string; base: string }
 }) {
   useRefuseStrayFileDrops()
   const tileFocused = useContext(FrameFocusContext)
@@ -601,8 +603,9 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
         {notesWide && <NotesRail run={run} room={room} />}
       </div>
       {!following && count > 0 && !loading && (
-        <div className={cn(sessionColumn, 'flex shrink-0 justify-center pb-2')}>
-          <Button variant="secondary" size="sm" className="animate-fade-in rounded-full bg-raised text-ui-sm shadow-overlay motion-reduce:animate-none" onClick={jumpToLatest}>
+        // No height of its own: a row here would resize the list each time the reader reaches or leaves the end, and the list answers a resize by scrolling.
+        <div className={cn(sessionColumn, 'relative z-10 flex h-0 shrink-0 justify-center')}>
+          <Button variant="secondary" size="sm" className="absolute bottom-2 animate-fade-in rounded-full bg-raised text-ui-sm shadow-overlay motion-reduce:animate-none" onClick={jumpToLatest}>
             <ArrowDown />
             Jump to latest
           </Button>
@@ -617,7 +620,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
       {!notesWide && <NotesStrip run={run} room={room} className={cn(sessionColumn, 'pb-2')} />}
       <FinishBox run={run} className={cn(sessionColumn, 'pb-2')} />
       <TypingIndicator runID={run.id} className={cn(sessionColumn, 'pb-2')} />
-      <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} tray={<SessionTray run={run} go={nav.go} changes={!changesBeside} active={active && !covered} openDetails={() => nav.reveal('details-people')} />} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} />
+      <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} tray={<SessionTray run={run} go={nav.go} changes={!changesBeside} active={active && !covered} openDetails={() => nav.reveal('details-people')} repo={repo} onBranch={() => nav.reveal('details-branches')} />} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} />
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{announcement}</span>
       {drop.overlay}
     </div>

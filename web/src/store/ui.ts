@@ -211,6 +211,9 @@ export interface UiSlice {
    * install that finishes while no row shows it still announces itself.
    * Never persisted. */
   sysboxState: SysboxStatus['state'] | null
+  /** The last Docker-inside-runs answer, drawn at once when a page that offers
+   * it opens again. Never persisted. */
+  sysboxStatus: SysboxStatus | null
   /** Keeps the command that starts the daemon while Settings shows another
    * category, until a read finds no daemon. Never persisted. */
   daemonInstalled: DaemonInstallResult | null
@@ -316,6 +319,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   dismissedUpdates: { cli: '', server: '', shell: '' },
   sysboxNudgeDismissed: false,
   sysboxState: null,
+  sysboxStatus: null,
   daemonInstalled: null,
   updatesOpen: false,
   shortcutsOpen: false,

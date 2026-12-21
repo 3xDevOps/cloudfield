@@ -370,7 +370,7 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set, get) => {
     resetConnection,
     reconnect: () => {
       resetConnection()
-      set((s) => ({ connectionEpoch: s.connectionEpoch + 1, sysboxState: null }))
+      set((s) => ({ connectionEpoch: s.connectionEpoch + 1, sysboxState: null, sysboxStatus: null }))
     },
   }
 }

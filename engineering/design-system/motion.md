@@ -13,6 +13,8 @@ is a token in [tokens.md](tokens.md#motion); code names the token, never the num
 - Content does not animate on a first load, hydration, a replay, a history page, a session switch or a scope change.
   The person did not cause those, and they would set the whole screen moving. A session opened for the first time in
   the window enters once ([Session entrance](#session-entrance)); going back to it does not replay that.
+- A press never blanks the screen, even for one frame. What a press opens is drawn complete in the first frame that
+  shows it, and everything the press did not change holds still ([Kept content](#kept-content)).
 - Only something live loops, and the loop stops when the live thing stops.
 - A changing value never shifts its neighbours: counts keep a fixed width and numbers use `tabular-nums`.
 - `prefers-reduced-motion: reduce` stops all of it ([Reduced motion](#reduced-motion)).
@@ -100,7 +102,25 @@ When content is replaced in place (a state word, a button label, a pill's text, 
 - Key a swap by the state it shows, never by a ticking value: a clock would crossfade every second.
 - Blur only text and small blocks. A blur on a list or a panel repaints the whole box on every frame.
 - A confirmation such as Copied holds for 1.4s (`useTimedFlag`), then swaps back.
-- A page body fades in on arrival with `animate-fade-in` (200ms, `--ease-enter`).
+
+## Kept content
+
+An entrance is for an item that just arrived, never for content that was already known.
+
+- A page, a page's view, a settings section, a session and an empty state appear at once, on every visit. None of
+  them fades in.
+- A page that reads its own data keeps its last answer: opening it again draws that answer at once while it reads
+  again, and the fresh answer replaces it in place. A word such as Loading shows only when the page has never had an
+  answer, and a skeleton only after 200ms of waiting. A kept answer that offers an action waits instead: a session's
+  request dock stays empty until its stream catches up, since a request read on an earlier visit may have been answered
+  elsewhere.
+- A state that waits on a connection, such as the composer's Connecting to the agent, waits 200ms before it shows,
+  as a skeleton does, so a session opened again keeps its look while its stream reopens.
+- One press changes everything it changes in the same frame: the current tab and the page it opens, a row and the
+  session it opens. A callout or a dock that a page shows does not arrive a frame later and push the page down.
+
+`web/e2e/no-flicker.spec.ts` records every frame around the common presses with `watchFrames`
+(`web/e2e/harness/frames.ts`) and fails on a frame that blanks or moves what the press did not change.
 
 ## New content
 
@@ -250,7 +270,7 @@ moves a panel's position and size over `--duration-glide` (300ms) on `--ease-gli
 
 | Change | Motion |
 | --- | --- |
-| Open a panel | It grows from the edge it opens on (the right edge for a new column, the bottom for a panel stacked under another) while the others glide to make room; its content fades in over `--duration-250` on `--ease-enter` |
+| Open a panel | It grows from the edge it opens on (the right edge for a new column, the bottom for a panel stacked under another) while the others glide to make room; its content shows from the first frame, clipped by the growing card |
 | Close a panel | It fades out over `--duration-200` while the rest glide into its room |
 | Move, layout preset, Expand, Back to layout | Every panel glides to its new rectangle |
 | Lift a panel to drag it | Scales to `--scale-lift` (0.985) over `--duration-200` on `--ease-enter`, at `--opacity-muted` |

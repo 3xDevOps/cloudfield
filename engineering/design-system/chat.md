@@ -23,13 +23,15 @@ tray the shell draws nothing of its own.
    percentage, Dictate, the send slot. The pills are ghost buttons that open popovers; the model popover has search, a
    check on the pick, and effort as a segmented control. A row that does not fit wraps its leading tools above the
    trailing ones, then the model pill and the context ring above Dictate, never the send slot.
-4. Tray: a 36px strip in the shell under the box: the session's working branch in code font with Copy (never under
-   96px), To-dos `n of m` with the current one in `text-text`, subagents, the sandbox's meters, and at the trailing end
+4. Tray: a 36px strip in the shell under the box: the session's branch, its live checkout, in code font as an item that
+   opens Details on **Branch and pull requests**, with Copy (never under 96px; shortened, it keeps its end; a detached
+   checkout reads Detached HEAD, without Copy), To-dos `n of m` with the current one in `text-text`, subagents, the sandbox's meters, and at the trailing end
    the changed files with `+a -d`, then Review, which keep their whole width while the branch and the to-do truncate. An item is a 26px
    ghost button: its mark or icon, the words in `text-ui-sm` `text-muted`,
    the count in `text-text` 500, and a chevron that turns up while its list is open. Each item opens its list above the items, inside the shell, one at a
    time. A changes note (the diff is not current, or could not be read) is a failed callout above the composer, with
-   Review or Retry, never a line in the tray. The tray shows under Chat only, also under the gate.
+   Review or Retry, never a line in the tray. The tray shows under Chat only, also under the gate. Where Chat is not on
+   screen, the branch is in Details, which every width reaches.
 
 - Meters: in the tray's free width, before the changed files, the session's sandbox against its limits: Memory, CPU
   and Disk, each its word in `text-ui-sm` `text-muted` and a 32 by 4px bar on a `--seam` track, 12px apart. Words, not
@@ -239,6 +241,7 @@ urgent; the rest wait behind one row with a count.
   what runs now, shimmering) and the timer in `text-icon-faint` ([motion.md](motion.md#thinking)), in the same words as
   the header and Details. Interrupt sits at the trailing end of that row: a 30px `secondary` button with a
   `--state-failed` stop icon that tints red (`bg-state-failed-soft`) under the pointer, with no key.
-- Jump to latest: a 28px `rounded-full` pill on `bg-raised` with `shadow-overlay`, centred in the dock's row; it never
-  covers text. It shows while the reader is scrolled up from the end, scrolls to the end (at once under reduced motion)
-  and leaves focus on the log.
+- Jump to latest: a 28px `rounded-full` pill on `bg-raised` with `shadow-overlay`, centred over the foot of the log, 8px
+  above the dock. It takes no room: reaching or leaving the end never resizes the log, which would move the thread
+  under the reader. It shows while the reader is scrolled up from the end, scrolls to the end (at once under reduced
+  motion) and leaves focus on the log.

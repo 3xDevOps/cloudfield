@@ -316,6 +316,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   })
   const covered = Boolean(bench.geo?.covered)
   const hidden = bench.big ? !bench.peek : covered
+  // Covering the chat, the panels leave its head clear; lying over it, they hide the head's end.
+  const headEndHidden = bench.big ? !bench.peek : Boolean(bench.geo?.overlay) && !covered
   // At phone width the frame reports to no tile, so it reports again once it has one back.
   useLayoutEffect(() => onCovered(covered), [covered, onCovered])
   const uncover = () => {
@@ -467,6 +469,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
               notesWide={notesWide}
               changesBeside={open.includes('changes')}
               entering={entering}
+              repo={pullRequest.repos[0]!}
             />
           </TabsContent>
         )}
@@ -553,6 +556,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
         agentEntry={agentEntry}
         controls={controls}
         sideQuestions={side.toggle}
+        headEndHidden={headEndHidden}
         bar={!mobile && <PanelBar bench={bench} onArrow={onArrow} />}
         workflow={(
           <WorkflowChip
@@ -572,7 +576,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
           bare={mobile}
           chat={(
             <>
-              {!mobile && <ChatHead view={view} views={main} covering={covered} elsewhere={elsewhere} uncover={uncover} arrows={arrows} onArrow={onArrow} />}
+              {!mobile && <ChatHead run={run} view={view} views={main} covering={covered} peeking={Boolean(bench.big && bench.peek)} elsewhere={elsewhere} uncover={uncover} arrows={arrows} onArrow={onArrow} />}
               {mainPane}
             </>
           )}

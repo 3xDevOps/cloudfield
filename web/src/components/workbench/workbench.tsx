@@ -553,8 +553,6 @@ export function BenchArea({ bench, chat, body, bare = false }: { bench: Bench; c
       if (!node) continue
       node.getBoundingClientRect()
       for (const [name, value] of Object.entries(vars(rects[id]))) node.style.setProperty(name, value)
-      const content = node.querySelector('[data-bench-body]')
-      if (content) play(content, [{ opacity: 0 }, { opacity: 1 }], { duration: '--duration-250', easing: '--ease-enter' })
     }
   })
   const chatNode = useRef<HTMLElement | null>(null)

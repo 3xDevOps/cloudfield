@@ -38,7 +38,7 @@ import { mobileScreen, useIsMobile } from '@/lib/breakpoints'
 import { message } from '@/lib/format'
 import { multiRepoFeature, multiRepoMethod } from '@/lib/repos'
 import type { AgentLogin, Member, Permission, Run } from '@/lib/types'
-import { isPress, shortcutLabel } from '@/lib/keybindings'
+import { isPress, shortcutLabel, useKeybindings } from '@/lib/keybindings'
 import { historyDepth, hrefFor } from '@/lib/url-state'
 import { cn, randomID } from '@/lib/utils'
 import { Tip } from '@/routes/run/composer-box'
@@ -713,6 +713,8 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const launchDisabled = launching || blocked !== null
 
   const submitIfReady = () => { if (open && !launchDisabled) void submit() }
+  // pageKeyDown hears keys pressed inside the page; Esc with nothing focused, or focus elsewhere, arrives here.
+  useKeybindings('launch', open ? { 'leave-launch': escape } : {})
   const pageKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return
     // A list, menu or popover opened from the page takes its own keys.

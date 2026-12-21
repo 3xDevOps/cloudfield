@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 import { api } from '@/lib/api'
+import '@/routes/environment'
+import { lookupRoute } from '@/routes/registry'
 import { TerminalDock } from '@/routes/environment/terminal-dock'
 import { standardGeometry } from '@/routes/terminal/attach'
 import type { AttachHandlers } from '@/routes/terminal/attach'
@@ -10,6 +12,7 @@ import { initialEnvTerminal } from '@/store/env-terminal'
 import { useStore } from '@/store'
 import type * as apiModule from '@/lib/api'
 import { StubSocket } from '@/test/stub-socket'
+import { atViewport } from '@/test/viewport'
 
 const xterm = vi.hoisted(() => ({
   hostRef: () => {},
@@ -171,6 +174,16 @@ describe('environment terminal dock', () => {
 
     expect(await screen.findByRole('button', { name: 'Save environment' })).toBeDefined()
     expect(screen.getByText('Installs here reach agents after you save.')).toBeDefined()
+  })
+  it('keeps the same terminal as the window crosses the phone width', async () => {
+    const resize = atViewport(1280)
+    const Environment = lookupRoute('environment')!
+    render(<Environment params={{}} />)
+    const dock = await screen.findByRole('region', { name: 'Environment terminal' })
+
+    resize(640)
+
+    expect(screen.getByRole('region', { name: 'Environment terminal' })).toBe(dock)
   })
   it('rebinds a persistent main socket after the dock remounts', async () => {
     vi.mocked(api.terminalStatus).mockResolvedValue({ running: true, tabs: ['main'] })

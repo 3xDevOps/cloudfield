@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { ApiError, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { MemoryBriefResult, MemoryItem } from '@/lib/types'
 import { listLimit, narrowed, reads, type Filter, type Listing } from '@/routes/memory/model'
 import { useStore } from '@/store'
+import { useKept } from '@/store/kept'
 
 const METHOD_NOT_FOUND = -32601
 /** An agent writing many notes at once gets one re-read, this long after its last write. */
@@ -39,9 +40,11 @@ export function useNotes(client: Api, workspaceID: string, words: string, filter
   const connection = useStore((s) => s.connection)
   const reach = useStore((s) => s.reachChanges)
   const identity = useStore((s) => s.identityKey)
-  const [load, setLoad] = useState<Load>({ kind: 'loading' })
-  const [all, setAll] = useState<Listing | null>(null)
-  const [brief, setBrief] = useState<Brief>({ kind: 'loading' })
+  // Another workspace's notes, or notes read before a session or access went, are never shown.
+  const kept = `memory:${identity}:${reach}:${workspaceID}`
+  const [load, setLoad] = useKept<Load>(`${kept}:list`, { kind: 'loading' })
+  const [all, setAll] = useKept<Listing | null>(`${kept}:all`, null)
+  const [brief, setBrief] = useKept<Brief>(`${kept}:brief`, { kind: 'loading' })
   const requests = useRef({ list: 0, all: 0, brief: 0 })
   // The All pair is the list itself on the All filter with no words, so it is read once.
   const listIsAll = !narrowed(filter) && !words
@@ -63,7 +66,7 @@ export function useNotes(client: Api, workspaceID: string, words: string, filter
       const unsupported = error instanceof ApiError && (error.code === METHOD_NOT_FOUND || (error.status === 404 && error.code === undefined))
       setLoad(unsupported ? { kind: 'unsupported' } : { kind: 'failed', message: message(error) })
     }
-  }, [client, workspaceID, words, filter, listIsAll])
+  }, [client, workspaceID, words, filter, listIsAll, setLoad, setAll])
 
   const readAll = useCallback(async () => {
     const id = ++requests.current.all
@@ -73,7 +76,7 @@ export function useNotes(client: Api, workspaceID: string, words: string, filter
     } catch {
       // The list read reports the same failure; the counts only go stale.
     }
-  }, [client, workspaceID])
+  }, [client, workspaceID, setAll])
 
   const readBrief = useCallback(async () => {
     const id = ++requests.current.brief
@@ -83,7 +86,7 @@ export function useNotes(client: Api, workspaceID: string, words: string, filter
     } catch (error) {
       if (id === requests.current.brief) setBrief({ kind: 'failed', message: message(error) })
     }
-  }, [client, workspaceID])
+  }, [client, workspaceID, setBrief])
 
   const refreshNow = useCallback(() => {
     void readList()
@@ -94,16 +97,6 @@ export function useNotes(client: Api, workspaceID: string, words: string, filter
   const latest = useRef(refreshNow)
   latest.current = refreshNow
   const refresh = useCallback(() => latest.current(), [])
-
-  // A new search or filter keeps the list on screen until its answer lands; another workspace's notes do not.
-  useLayoutEffect(() => {
-    requests.current.list++
-    requests.current.all++
-    requests.current.brief++
-    setLoad({ kind: 'loading' })
-    setAll(null)
-    setBrief({ kind: 'loading' })
-  }, [workspaceID, reach, identity])
 
   useEffect(() => {
     if (connection === 'live' && workspaceID) void readList()
@@ -145,7 +138,7 @@ export function useNotes(client: Api, workspaceID: string, words: string, filter
   const patch = useCallback((item: MemoryItem) => {
     setLoad((current) => (current.kind === 'ready' ? { ...current, items: patched(current.items, item) } : current))
     setAll((current) => current && { ...current, items: patched(current.items, item) })
-  }, [])
+  }, [setLoad, setAll])
 
   return { load, all, brief, readList, readBrief, refresh, patch, waiting: load.kind === 'loading' && connection !== 'live' }
 }

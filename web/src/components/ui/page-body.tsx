@@ -13,7 +13,7 @@ export function PageBody({
     <div
       data-slot="page-body"
       className={cn(
-        'mx-auto flex w-full min-w-0 animate-fade-in flex-col gap-8 px-4 py-6 motion-reduce:animate-none sm:px-6',
+        'mx-auto flex w-full min-w-0 flex-col gap-8 px-4 py-6 sm:px-6',
         widths[width],
         className,
       )}

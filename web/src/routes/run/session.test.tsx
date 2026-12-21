@@ -1014,6 +1014,20 @@ describe('the Enhanced session view', () => {
     await waitFor(() => expect(document.activeElement?.id).toBe('session-request-docked-run_1'))
   })
 
+  it('shows no request from an earlier visit until the stream catches up, since it may have been answered elsewhere', async () => {
+    const waiting = () => acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true, pending: [permission] }) }, [item('turn_start', 1), item('request', 1, { request: permission })])
+    const docked = () => document.getElementById('session-request-docked-run_1')
+    const first = open()
+    waiting()
+    await waitFor(() => expect(docked()).not.toBeNull())
+    first.unmount()
+    open()
+    expect(useStore.getState().acpSessions.run_1?.pending).toEqual([permission])
+    expect(docked()).toBeNull()
+    waiting()
+    await waitFor(() => expect(docked()).not.toBeNull())
+  })
+
   it('sends a form answer with its values', async () => {
     const question = { id: 'req_2', kind: 'question' as const, title: 'Which database?', status: 'pending' as const, schema: { type: 'object', properties: { db: { type: 'string', title: 'Database' } } }, options: [{ id: 'accept', name: 'Accept' }, { id: 'decline', name: 'Decline' }] }
     open()
@@ -1531,7 +1545,10 @@ describe('the Enhanced composer draft', () => {
   it.each(['reconnecting', 'offline'] as const)('keeps the message box and its focus while the stream is %s, and sends nothing until it is live', async (down) => {
     vi.mocked(api.runInject).mockClear().mockResolvedValue(sent)
     open()
-    expect((await box()).getAttribute('placeholder')).toBe('Connecting to the agent…')
+    // Like a skeleton, the first connect's look waits 200ms.
+    const opening = await box()
+    expect(opening.getAttribute('placeholder')).not.toBe('Connecting to the agent…')
+    await waitFor(() => expect(opening.getAttribute('placeholder')).toBe('Connecting to the agent…'))
     acpSocket().open(lease)
     const field = await box()
     const placeholder = 'Message the agent, / for commands, @ for files'
@@ -1741,7 +1758,7 @@ describe('Enhanced multiplayer controls', () => {
 
   /**
    * Lays the header row out as Chromium would, 8px a character it shows and 24px an icon button, with the reason taking
-   * what the rest leaves; while the crumb or the branch's full length shows, the row needs the reason's 96px floor too.
+   * what the rest leaves; while the crumb shows, the row needs the reason's 96px floor too.
    * `resize` and `grow` tell the observers of the row, or of one of its parts, as a resize would.
    */
   function laidOut(initial: number) {
@@ -1758,7 +1775,7 @@ describe('Enhanced multiplayer controls', () => {
       return inner === 0 && node.matches('button') ? 24 : inner
     }
     const content = () => shown(header()) + grown
-    const yielding = () => !header().className.includes('[data-fold=crumb]]:hidden') || header().querySelector('[aria-label^="Branch details: "]:not(.max-w-28)') !== null
+    const yielding = () => !header().className.includes('[data-fold=crumb]]:hidden')
     const needs = () => content() + (yielding() ? 96 : 0)
     const row = (node: Element) => node.matches('[data-slot=pane-header]')
     vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) { return row(this) ? width : 0 })
@@ -1806,13 +1823,12 @@ describe('Enhanced multiplayer controls', () => {
   const shownWords = () => screen.getByRole('group', { name: 'Session controller' }).querySelector(':scope > span:not([role=img]):not(.sr-only)')?.textContent ?? ''
   const folds = () => ({
     crumb: document.querySelector('[data-slot=pane-header]')!.className.includes('[data-fold=crumb]]:hidden'),
-    branch: screen.getByRole('button', { name: /^Branch details: / }).classList.contains('max-w-28'),
     pile: !screen.queryByRole('button', { name: /^Watching: / }),
     text: document.querySelector('[data-slot=pane-header]')!.className.includes('[data-fold=text]]:sr-only'),
     words: shownWords(),
   })
 
-  it('folds the parent crumb, the branch, the watchers, the row\'s words, then the controller\'s words a step at a time, and brings each back, last folded first', async () => {
+  it('folds the parent crumb, the watchers, the row\'s words, then the controller\'s words a step at a time, and brings each back, last folded first', async () => {
     const row = laidOut(2000)
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, watchers: [alice.id, bob.id, 'mem_carol'] })
     open({ member_id: bob.id, controller_member_id: bob.id })
@@ -1826,13 +1842,12 @@ describe('Enhanced multiplayer controls', () => {
       needed.push(row.needs())
     }
     expect(steps).toEqual([
-      { crumb: false, branch: false, pile: false, text: false, words: 'Bob controls' },
-      { crumb: true, branch: false, pile: false, text: false, words: 'Bob controls' },
-      { crumb: true, branch: true, pile: false, text: false, words: 'Bob controls' },
-      { crumb: true, branch: true, pile: true, text: false, words: 'Bob controls' },
-      { crumb: true, branch: true, pile: true, text: true, words: 'Bob controls' },
-      { crumb: true, branch: true, pile: true, text: true, words: 'Bob' },
-      { crumb: true, branch: true, pile: true, text: true, words: '' },
+      { crumb: false, pile: false, text: false, words: 'Bob controls' },
+      { crumb: true, pile: false, text: false, words: 'Bob controls' },
+      { crumb: true, pile: true, text: false, words: 'Bob controls' },
+      { crumb: true, pile: true, text: true, words: 'Bob controls' },
+      { crumb: true, pile: true, text: true, words: 'Bob' },
+      { crumb: true, pile: true, text: true, words: '' },
     ])
     // A part comes back once the row has 2px more than it took.
     for (let i = steps.length - 2; i >= 0; i--) {
@@ -1913,9 +1928,13 @@ describe('Enhanced multiplayer controls', () => {
     expect(row.spare()).toBeGreaterThanOrEqual(0)
     expect(folds()).toMatchObject({ pile: true })
     const before = folds()
+    const action = () => within(controls).getByRole('button', { name: 'Take control' })
+    expect(action().classList.contains('hidden')).toBe(false)
     row.grow(controls, row.spare() + 1)
     expect(row.spare()).toBeGreaterThanOrEqual(0)
-    expect(folds()).not.toEqual(before)
+    // The stream being down already hides the pile, so the pile's step takes the action and leaves every word.
+    expect(action().classList.contains('hidden')).toBe(true)
+    expect(folds()).toEqual(before)
   })
 
   it('shows a name whole or not at all, in a group that never narrows', async () => {

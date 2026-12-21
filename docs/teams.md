@@ -772,7 +772,8 @@ and keeps its review target. Choose only code you trust: workspace setup
 scripts run in the checkout. A [carried session](security.md) restricted to
 its own push branch needs a new branch.
 
-Click the current branch in the session header to see its starting commit,
+Click the current branch under the message box in **Chat**, or open
+**Details**, to see its starting commit,
 review base, pull requests and **Cloudfield backup** if the names differ.
 `git switch` changes the working branch. Cloudfield saves the checkout's
 current commit to the session's backup in the workspace, never to a shared

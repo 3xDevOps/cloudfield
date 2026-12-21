@@ -105,14 +105,14 @@ describe('PlanBar', () => {
 
   it('stays out of a Standard session\'s tray, even with a list left from Enhanced', () => {
     seed(plan)
-    render(<SessionTray run={toRecord(run({ id: 'run_1', mode: 'tui', acp: false }))} go={() => {}} changes={false} active openDetails={() => {}} />)
+    render(<SessionTray run={toRecord(run({ id: 'run_1', mode: 'tui', acp: false }))} go={() => {}} changes={false} active openDetails={() => {}} repo={{ checkout: '', base: '' }} onBranch={() => {}} />)
     expect(bar()).toBeNull()
   })
 
   it('keeps the tray\'s last column, Changes and Review, at its whole width beside a long branch and to-do', () => {
     seed(plan)
     for (const branch of ['cloudfield/add-rate-limiting-to-the-public-api-so-e', '']) {
-      const { container, unmount } = render(<SessionTray run={toRecord(run({ id: 'run_1', mode: 'acp', acp: true, branch }))} go={() => {}} changes active openDetails={() => {}} />)
+      const { container, unmount } = render(<SessionTray run={toRecord(run({ id: 'run_1', mode: 'acp', acp: true, branch }))} go={() => {}} changes active openDetails={() => {}} repo={{ checkout: branch, base: '' }} onBranch={() => {}} />)
       // jsdom lays nothing out: an `auto` last column shares space with the truncating ones and Review spills past the box.
       const columns = container.querySelector('[data-slot=composer-tray]')!.className.match(/grid-cols-\[[^\]]*\]/g)!
       expect(columns.map((track) => track.split('_').at(-1))).toEqual(columns.map(() => 'max-content]'))
