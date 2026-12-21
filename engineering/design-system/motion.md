@@ -17,7 +17,8 @@ is a token in [tokens.md](tokens.md#motion); code names the token, never the num
 - A changing value never shifts its neighbours: counts keep a fixed width and numbers use `tabular-nums`.
 - `prefers-reduced-motion: reduce` stops all of it ([Reduced motion](#reduced-motion)).
 - Two motions are decorative: the desktop launch splash, once per launch ([Launch splash](#launch-splash)), and the
-  stream field, which arrives, runs a light a few times and rests ([Stream field](#stream-field)).
+  stream field, which the current draws in and carries off, and which bends under a pointer
+  ([Stream field](#stream-field)).
 
 ## Press and hover
 
@@ -139,22 +140,37 @@ session already shown in this window. `web/src/routes/run/first-open.ts` decides
 
 ## Stream field
 
-The [stream field](surfaces.md#stream-field) is drawn once. Afterwards it changes only through these, and does no work
-at all at rest: no timer, no frame callback, no running animation once its light has stopped.
+The [stream field](surfaces.md#stream-field) belongs to its current: it arrives and leaves the way the flow would, and
+rests in between. Each motion draws every frame from the lines and the flow's travel time along them.
 
 | Moment | Motion |
 | --- | --- |
-| Arrives | The field slides from 56px upstream and fades in over `--duration-field-arrive` (720ms) on `--ease-glide`, only when its session enters; otherwise it shows at rest |
-| Light | Each of the three phase layers swings between 0.62 and 0.94 around its rest of 0.78 over `--duration-field-chase` (4800ms) on `--ease-in-out`, a third of a cycle behind the layer upstream, so a brightening runs down every line at the flow's speed. It runs four times after the arrival, then rests: about 23 seconds |
-| Pointer | Lines within 100px of a mouse pointer bow up to 6px away from it, most at its centre; the bend eases in and out over `--duration-200`. Not on touch |
-| Leaves | The field fades while it slides 28px downstream over `--duration-360` on `--ease-standard`, then unmounts |
+| Enters | The current is released from upstream over `--duration-field-enter` (820ms). Each line is drawn behind a bright head that leaves the upstream edge as the front reaches it, races down its own line at the flow's speed or faster, parts around the box and runs on; a head dims to a third as it passes within 48px of the box, where the lines crowd beside the words. The light blooms from 0.9 of its size on `--ease-enter`. The rest drawing takes over in the last fifth. Only when its session [enters](#session-entrance); otherwise the field shows at rest |
+| Pointer | Lines within 104px of a mouse pointer bow apart along their normals, most 36px from it and by at most 6px, as if the pointer pressed into strings. The bend follows the pointer and eases back when it stops or leaves. Not on touch, and not over the box |
+| First keystroke | At the first keystroke or the first message, one ring leaves the caret and crosses the field, bowing the lines up to 12px as it passes and brightening them at its crest; behind it the current runs out, its lines breaking into streaks that stretch and are carried off downstream. All of it over `--duration-field-run-out` (680ms); the light fades over `--duration-360` |
+| Surges | Leaving New session for an Enhanced session, the current surges: streaks with bright heads on the heaviest lines are carried off downstream over `--duration-field-surge` (520ms), and the whole field slides 140px downstream with them |
+| Combs | Leaving New session for a Standard session, the streaks stop, slide on and lie flat on the terminal's rows, each row fading as its text lands, over `--duration-field-comb` (620ms). Only the terminal's text block takes rows; streaks outside it are gone by 300ms |
 
-- Only the field's body (arrive and leave) and the three phase layers (the light) animate, with `transform` and
-  `opacity`; the light layer is still.
-- The field is a canvas, repainted by script only on a layout or theme change, while the pointer moves over it, and
-  while its bend eases out. A pointer move is coalesced to one repaint a frame and repaints only the region around
-  the pointer, found through an index of the lines by cell.
-- Under reduced motion it is a still: it fades in and out over `--duration-200`, with no slide, light or bend.
+- At rest the field does no work: no timer, no frame callback, no running animation.
+- A worker draws every frame, on canvases the page hands it (`transferControlToOffscreen`), so the page's main thread
+  does no field work during an enter, a leave or a bend. One worker serves every field on the page and stops with
+  the last one. The page measures the field and its box on a layout or theme change, which a `ResizeObserver` on
+  both coalesces to one a frame, and passes the mouse pointer on. A browser without such a worker shows no field.
+- The worker draws only during an enter or a leave, each under a second; while a mouse pointer moves over the field,
+  one repaint a frame of only the region around the pointer, found through an index of the line segments by 32px
+  cell; and on a layout or theme change.
+- The rest drawing is a grid of canvases 300px square at the display's density, capped at 2x, painted a few a frame.
+  A pointer frame repaints and hands the compositor only the one to four tiles it touches, and allocates nothing.
+  Enter and leave frames draw at the same density on one more canvas that shows only while they run, with the
+  field's fade as a CSS mask, so the lines never soften or sharpen at a hand-off. A moving line is one device pixel
+  wide, as much brighter as the line it stands for is wider, because a wider stroke takes the slow path where the
+  browser draws without a GPU; lines that move draw in eight colour bands instead of sixteen. At the end of an enter
+  the compositor cross-fades the motion canvas into the rest drawing.
+- Every motion runs once on a scratch canvas in the worker after its first field rests, so the first real frame does
+  not run cold.
+- The light layer animates `transform` and `opacity` only.
+- Under reduced motion the field is a still that fades in and out over `--duration-200`: no enter, ring, streaks or
+  bend.
 
 ## Numbers
 
@@ -356,7 +372,7 @@ and timers keep their length: a tooltip still waits 250ms, Copied still holds 1.
 | Terminal control bar | The light changes at once; fills become still marks with a countdown |
 | Launch splash | Skipped |
 | Session entrance | The tab and toolbar items brighten in place; the card and rows hold still |
-| Stream field | A still that fades in and out over 200ms; no slide, light or bend |
+| Stream field | A still that fades in and out over 200ms; no enter, ring, streaks or bend |
 
 - On a utility, add `motion-reduce:animate-none`. A state variant such as `data-[state=open]:animate-...` outranks it,
   so put `motion-safe:` in front of a state-driven animation instead.

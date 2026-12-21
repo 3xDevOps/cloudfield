@@ -21,7 +21,7 @@ test('the field behind an empty session leaves at the first keystroke and stays 
   const field = page.locator('[data-slot="stream-field"]')
   const box = page.getByRole('combobox', { name: 'Message the agent' })
   await expect(overview).toBeVisible({ timeout: 60_000 })
-  await expect(field.locator('[data-ready]')).toBeAttached({ timeout: 30_000 })
+  await expect(page.locator('[data-slot="stream-field"][data-ready]')).toBeAttached({ timeout: 30_000 })
 
   await box.click()
   await box.pressSequentially('F')

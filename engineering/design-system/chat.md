@@ -81,8 +81,9 @@ facts (Workspace, Agent, Branch, Owner, Created), centred in the log's place.
 
 - Behind it the calm [stream field](surfaces.md#stream-field) flows down the card and parts around the docked
   composer. The title and facts sit on a plate of `--canvas`, so no line passes behind a word.
-- The field leaves at the first keystroke in the box or the first message from anyone
-  ([motion.md](motion.md#stream-field)), and never comes back for that session, even when the box is emptied.
+- At the first keystroke in the box or the first message from anyone, a ring leaves the caret and the calm current
+  runs out behind it ([motion.md](motion.md#stream-field)). It never comes back for that session, even when the box
+  is emptied.
 - A Standard session shows its terminal, with no field.
 
 ### Messages

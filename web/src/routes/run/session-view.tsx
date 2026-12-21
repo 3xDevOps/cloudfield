@@ -234,26 +234,35 @@ function SessionWelcome({ run, agentName }: { run: RunRecord; agentName: string 
   )
 }
 
+/** About where a text box's caret is, from `own`'s top left: on its line, after the text before it. */
+function caretIn(box: HTMLTextAreaElement | null | undefined, own: DOMRect): [number, number] {
+  if (!box) return [own.width / 2, own.height]
+  const rect = box.getBoundingClientRect()
+  const style = getComputedStyle(box)
+  const size = Number.parseFloat(style.fontSize)
+  const line = Number.parseFloat(style.lineHeight) || size * 1.4
+  const before = box.value.slice(0, box.selectionEnd).split('\n')
+  // shortcut: a glyph is taken as half the font size wide; measure the text if the ripple ever needs to start on the exact pixel.
+  const x = Math.min(rect.right - Number.parseFloat(style.paddingRight), rect.left + Number.parseFloat(style.paddingLeft) + before.at(-1)!.length * size * 0.5)
+  const y = Math.min(rect.bottom, rect.top + Number.parseFloat(style.paddingTop) + (before.length - 0.5) * line - box.scrollTop)
+  return [x - own.left, y - own.top]
+}
+
 /** The field behind an empty Enhanced conversation, until the first keystroke or message. Its own component, so a keystroke renders only it. */
 function EmptyField({ runID, empty, entering, view }: { runID: string; empty: boolean; entering: boolean; view: React.RefObject<HTMLDivElement | null> }) {
   const typed = useDraftTyped(runID)
   const on = empty && !typed && !fieldGone.has(runID)
-  const [field, setField] = useState<'on' | 'draining' | 'gone' | null>(null)
+  const [field, setField] = useState<'on' | 'leaving' | 'gone' | null>(null)
   if (on && field === null) setField('on')
-  else if (!on && field === 'on') setField('draining')
+  else if (!on && field === 'on') setField('leaving')
   useEffect(() => {
-    if (field === 'draining') fieldGone.add(runID)
+    if (field === 'leaving') fieldGone.add(runID)
   }, [field, runID])
-  if (field !== 'on' && field !== 'draining') return null
-  return (
-    <StreamField
-      around={() => view.current?.querySelector<HTMLElement>('[data-slot=composer]') ?? null}
-      strength="calm"
-      enter={entering}
-      draining={field === 'draining'}
-      onGone={() => setField('gone')}
-    />
-  )
+  const composer = () => view.current?.querySelector<HTMLElement>('[data-slot=composer]') ?? null
+  // It ripples out from the caret, where the first letter landed or a first message's reply will be typed.
+  const [ripple] = useState(() => ({ ripple: (own: DOMRect) => caretIn(composer()?.querySelector('textarea'), own) }))
+  if (field !== 'on' && field !== 'leaving') return null
+  return <StreamField around={composer} strength="calm" enter={entering} leave={field === 'leaving' ? ripple : undefined} onGone={() => setField('gone')} />
 }
 
 const replyLines = ['w-full', 'w-11/12', 'w-4/5', 'w-2/3']

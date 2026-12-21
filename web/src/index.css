@@ -786,12 +786,12 @@ div.xterm .xterm-viewport {
     }
   }
 
-  /* The stream field (components/stream-field.tsx). Only the body's
-     transform and opacity and each phase's opacity move; the phases rest
-     once the light has run down the lines four times. The light theme's pool
-     lifts the fill toward white, so words near it gain contrast. */
+  /* The stream field (components/stream-field.tsx): a light layer, the rest
+     drawing in tiles, and a canvas shown only during an enter or a leave.
+     The light theme's pool lifts the fill toward white, so words near it
+     gain contrast. */
   .stream-field {
-    --field-level: 0.34;
+    --field-level: 0.26;
     --field-strength: 1;
     --field-pool: color-mix(in srgb, #fff 70%, transparent);
     position: absolute;
@@ -802,7 +802,7 @@ div.xterm .xterm-viewport {
   }
 
   .dark .stream-field {
-    --field-level: 0.3;
+    --field-level: 0.24;
     --field-pool: color-mix(in srgb, var(--accent-mark) var(--tone-soft), transparent);
   }
 
@@ -810,57 +810,37 @@ div.xterm .xterm-viewport {
     --field-strength: 0.8;
   }
 
-  .stream-field-body,
-  .stream-field-light,
-  .stream-field-lines,
-  .stream-field-lines canvas {
-    position: absolute;
-    inset: 0;
+  .stream-field:not([data-ready]) {
+    visibility: hidden;
   }
 
-  .stream-field-body:not([data-ready]) {
-    visibility: hidden;
+  .stream-field > * {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
   }
 
   .stream-field-light {
     opacity: var(--field-strength);
+    transform-origin: var(--field-x) var(--field-y);
     background:
       radial-gradient(calc(var(--field-w) * 0.62) 180px at var(--field-x) var(--field-y), var(--field-pool), transparent),
       radial-gradient(55% 45% at 0 0, color-mix(in srgb, var(--series-7) var(--tone-wash), transparent), transparent);
   }
 
-  .stream-field-lines {
+  .stream-field-rest {
     opacity: calc(var(--field-level) * var(--field-strength));
   }
 
-  .stream-field-lines canvas {
-    width: 100%;
-    height: 100%;
-    opacity: 0.78;
+  .stream-field-rest > canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
   }
 
-  /* Each phase brightens a third of a cycle after the one upstream, so a light runs down every line at the flow's speed. */
-  .stream-field-body[data-chase] canvas {
-    animation: stream-chase var(--duration-field-chase) var(--ease-in-out) calc(var(--duration-field-arrive) + var(--duration-field-chase) * var(--phase) / 3) 4 backwards;
-  }
-
-  @keyframes stream-chase {
-    0%,
-    100% {
-      opacity: 0.78;
-    }
-    25% {
-      opacity: 0.94;
-    }
-    75% {
-      opacity: 0.62;
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .stream-field-body[data-chase] canvas {
-      animation: none;
-    }
+  .stream-field-motion {
+    visibility: hidden;
   }
 
   /* Words over a field sit on plain canvas: an oval plate, solid under every word, that fades out at its rim. */

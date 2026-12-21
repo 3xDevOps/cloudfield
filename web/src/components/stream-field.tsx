@@ -1,192 +1,52 @@
-import { useEffect, useRef, type CSSProperties } from 'react'
+import { useEffect, useRef } from 'react'
 import { prefersReducedMotion } from '@/lib/hooks'
-import { play, time, type Motion } from '@/lib/motion'
-import { boxWidth, reach, streamlines, type Streamline } from '@/lib/streamlines'
+import { play, time, type DurationToken } from '@/lib/motion'
+import { fadeMask, tileSize, type FieldRows, type Leave } from '@/lib/stream-draw'
+import type { FromHost, ToHost } from '@/lib/stream-host'
+import { boxWidth } from '@/lib/streamlines'
 
 export type FieldStrength = 'full' | 'calm'
-
-/** The current arrives from upstream and drains downstream; under reduced motion it only fades. */
-const arrival: { frames: Keyframe[]; still: Keyframe[]; motion: Motion } = {
-  frames: [{ opacity: 0, transform: 'translateY(-56px)' }, { opacity: 1, transform: 'none' }],
-  still: [{ opacity: 0 }, { opacity: 1 }],
-  motion: { duration: '--duration-field-arrive', easing: '--ease-glide' },
-}
-const drain: { frames: Keyframe[]; still: Keyframe[]; motion: Motion } = {
-  frames: [{ opacity: 0, transform: 'translateY(28px)' }],
-  still: [{ opacity: 0 }],
-  motion: { duration: '--duration-360', easing: '--ease-standard' },
-}
+export type { FieldRows } from '@/lib/stream-draw'
+/**
+ * How the field leaves. `surge`: the current is carried off downstream.
+ * `ripple`: a ring leaves the point it returns and the current runs out behind
+ * it. `comb`: the lines lie flat on the terminal rows it returns. Each function
+ * is called once, as the leave starts, with the field's own rectangle, and
+ * answers in pixels from the field's top left.
+ */
+export type FieldLeave = 'surge' | { ripple: (own: DOMRect) => [x: number, y: number] } | { comb: (own: DOMRect) => FieldRows }
 
 /** The splash's run, mauve at the top left through lavender, blue and sky to teal at the bottom right. */
 const inks = ['--series-7', '--agent-pi', '--series-1', '--accent-mark', '--series-3']
-/** Lines within this many pixels of the pointer bow away from it, by at most `bend`. */
-const lens = 100
-const bend = 6
-/** Narrower than this share of the box the field is drawn for, every other line is left out, so the spacing holds. */
-const thin = 0.75
-const cell = 64
-
-interface Piece {
-  xy: Float32Array
-  alpha: number
-  box: [number, number, number, number]
+const lengths: Record<'ripple' | 'surge' | 'comb', DurationToken> = {
+  ripple: '--duration-field-run-out',
+  surge: '--duration-field-surge',
+  comb: '--duration-field-comb',
 }
+/** A surge carries the whole field this far downstream as it goes. */
+const carried = '0 140px'
+/** The rest drawing fades in under the enter's last fifth, as its heads run out. */
+const handOver = 0.8
 
-interface Layer {
-  pieces: Piece[]
-  grid: Map<number, number[]>
-  /** The pass that last took each piece, so a pointer move collects them without allocating. */
-  seen: Uint32Array
-}
+/** One drawing worker serves every field on the page, and stops when the last one goes. */
+let worker: Worker | null = null
+let nextID = 0
+const answers = new Map<number, (message: FromHost) => void>()
 
-interface Placed {
-  width: number
-  height: number
-  cx: number
-  cy: number
-  scale: number
-  layers: Layer[]
-}
-
-type Rect = [number, number, number, number]
-
-/** The lines around a box centred at (`cx`, `cy`) and `scale` times as wide as the field is drawn for, in pixels from the field's corner, cut by phase and indexed by cell. */
-function place(lines: Streamline[], width: number, height: number, cx: number, cy: number, scale: number): Placed {
-  const narrow = scale < thin
-  const layers: Layer[] = [0, 1, 2].map(() => ({ pieces: [], grid: new Map(), seen: new Uint32Array() }))
-  for (const line of lines) {
-    if (narrow && line.odd) continue
-    const { points, phases } = line
-    let start = 0
-    for (let n = 1; n < phases.length; n++) {
-      if (n < phases.length - 1 && phases[n] === phases[start]) continue
-      const xy = new Float32Array((n - start + 1) * 2)
-      let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity]
-      for (let k = start; k <= n; k++) {
-        const x = cx + points[k * 2]! * scale
-        const y = cy + points[k * 2 + 1]!
-        xy[(k - start) * 2] = x
-        xy[(k - start) * 2 + 1] = y
-        x0 = Math.min(x0, x)
-        y0 = Math.min(y0, y)
-        x1 = Math.max(x1, x)
-        y1 = Math.max(y1, y)
-      }
-      if (x1 >= 0 && y1 >= 0 && x0 <= width && y0 <= height) {
-        const layer = layers[phases[start]!]!
-        const id = layer.pieces.push({ xy, alpha: line.alpha, box: [x0, y0, x1, y1] }) - 1
-        for (let gy = Math.floor(y0 / cell); gy <= Math.floor(y1 / cell); gy++) {
-          for (let gx = Math.floor(x0 / cell); gx <= Math.floor(x1 / cell); gx++) {
-            const key = gy * 4096 + gx
-            const list = layer.grid.get(key)
-            if (list) list.push(id)
-            else layer.grid.set(key, [id])
-          }
-        }
-      }
-      start = n
-    }
+function connect(id: number, answer: (message: FromHost) => void): Worker {
+  if (!worker) {
+    worker = new Worker(new URL('../lib/stream-worker.ts', import.meta.url), { type: 'module' })
+    worker.onmessage = (event: MessageEvent<FromHost>) => answers.get(event.data.id)?.(event.data)
   }
-  for (const layer of layers) layer.seen = new Uint32Array(layer.pieces.length)
-  return { width, height, cx, cy, scale, layers }
+  answers.set(id, answer)
+  return worker
 }
 
-/** The pieces of `layer` that may cross `rect`. */
-let pass = 0
-
-function within(layer: Layer, [x, y, w, h]: Rect): Piece[] {
-  const out: Piece[] = []
-  pass++
-  for (let gy = Math.floor(y / cell); gy <= Math.floor((y + h) / cell); gy++) {
-    for (let gx = Math.floor(x / cell); gx <= Math.floor((x + w) / cell); gx++) {
-      for (const id of layer.grid.get(gy * 4096 + gx) ?? []) {
-        if (layer.seen[id] === pass) continue
-        layer.seen[id] = pass
-        out.push(layer.pieces[id]!)
-      }
-    }
-  }
-  return out
-}
-
-/** A move or a line to (x, y) pushed away from the pointer, most at its centre and not at all at the lens's edge. */
-function bentTo(ctx: CanvasRenderingContext2D, move: boolean, x: number, y: number, px: number, py: number, depth: number) {
-  const dx = x - px
-  const dy = y - py
-  const d = Math.hypot(dx, dy)
-  const push = d >= lens || d === 0 ? 0 : (depth * (1 - d / lens) ** 2) / d
-  if (move) ctx.moveTo(x + dx * push, y + dy * push)
-  else ctx.lineTo(x + dx * push, y + dy * push)
-}
-
-function trace(ctx: CanvasRenderingContext2D, piece: Piece, pointer: [number, number, number] | null) {
-  const { xy } = piece
-  const near = pointer && piece.box[0] < pointer[0] + lens && piece.box[2] > pointer[0] - lens && piece.box[1] < pointer[1] + lens && piece.box[3] > pointer[1] - lens
-  if (!near) {
-    ctx.moveTo(xy[0]!, xy[1]!)
-    for (let k = 2; k < xy.length; k += 2) ctx.lineTo(xy[k]!, xy[k + 1]!)
-    return
-  }
-  const [px, py, depth] = pointer
-  bentTo(ctx, true, xy[0]!, xy[1]!, px, py, depth)
-  for (let k = 2; k < xy.length; k += 2) {
-    const ax = xy[k - 2]!
-    const ay = xy[k - 1]!
-    const bx = xy[k]!
-    const by = xy[k + 1]!
-    // A long straight run bends in the middle, so it is cut into short steps.
-    const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 8))
-    for (let s = 1; s <= steps; s++) bentTo(ctx, false, ax + ((bx - ax) * s) / steps, ay + ((by - ay) * s) / steps, px, py, depth)
-  }
-}
-
-/** Repaints `rect` of one phase: its lines in the splash's colours, then the fade that keeps the field calm at the box and gone at its edge. */
-function paint(canvas: HTMLCanvasElement, layer: Layer, placed: Placed, colours: string[], rect: Rect, pointer: [number, number, number] | null) {
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return
-  const dpr = canvas.width / placed.width
-  const { cx, cy, scale } = placed
-  ctx.save()
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-  ctx.beginPath()
-  ctx.rect(...rect)
-  ctx.clip()
-  ctx.clearRect(...rect)
-  const ink = ctx.createLinearGradient(cx - 700 * scale, cy - 460, cx + 700 * scale, cy + 460)
-  colours.forEach((colour, n) => ink.addColorStop(n / (colours.length - 1), colour))
-  ctx.strokeStyle = ink
-  ctx.lineWidth = 1
-  // Butt ends: a phase's piece meets the next one's without overlapping it, so the joins never brighten.
-  ctx.lineCap = 'butt'
-  ctx.lineJoin = 'round'
-  const pieces = rect[2] >= placed.width && rect[3] >= placed.height ? layer.pieces : within(layer, rect)
-  for (const alpha of [1, 0.72, 0.46]) {
-    ctx.globalAlpha = alpha
-    ctx.beginPath()
-    for (const piece of pieces) if (piece.alpha === alpha) trace(ctx, piece, pointer)
-    ctx.stroke()
-  }
-  // Dimmer where the lines crowd the box's ends, strongest a little way out, and nothing at the field's edge.
-  ctx.globalAlpha = 1
-  ctx.globalCompositeOperation = 'destination-in'
-  ctx.setTransform(dpr * reach.x * scale, 0, 0, dpr * reach.y, dpr * cx, dpr * cy)
-  const fade = ctx.createRadialGradient(0, 0, 0, 0, 0, 1)
-  // Only the stops' alpha counts under destination-in.
-  for (const [at, alpha] of [[0, 0.6], [0.3, 0.65], [0.45, 1], [0.8, 0.55], [1, 0]]) fade.addColorStop(at!, `rgb(0 0 0 / ${alpha})`)
-  ctx.fillStyle = fade
-  ctx.fillRect((rect[0] - cx) / (reach.x * scale), (rect[1] - cy) / reach.y, rect[2] / (reach.x * scale), rect[3] / reach.y)
-  ctx.restore()
-}
-
-const union = (a: Rect | null, b: Rect | null): Rect | null => {
-  if (!a || !b) return a ?? b
-  const x = Math.min(a[0], b[0])
-  const y = Math.min(a[1], b[1])
-  return [x, y, Math.max(a[0] + a[2], b[0] + b[2]) - x, Math.max(a[1] + a[3], b[1] + b[3]) - y]
-}
-const lensRect = (pointer: [number, number, number] | null): Rect | null => {
-  const r = lens + bend + 2
-  return pointer && [pointer[0] - r, pointer[1] - r, r * 2, r * 2]
+function disconnect(id: number) {
+  answers.delete(id)
+  if (answers.size) return
+  worker?.terminate()
+  worker = null
 }
 
 /**
@@ -194,93 +54,129 @@ const lensRect = (pointer: [number, number, number] | null): Rect | null => {
  * around `around` like water around a stone, with a soft light pooled under
  * it. Drawn behind everything else in the parent, which must isolate; it takes
  * no pointer events and never changes layout. The lines bow away from a mouse
- * pointer moving over the parent.
+ * pointer moving over the parent. A worker draws every frame; the page only
+ * measures on a layout or theme change and passes the pointer on.
  */
-export function StreamField({ around, strength, enter = false, draining = false, onGone }: {
+export function StreamField({ around, strength, enter = false, leave, onGone }: {
   /** The element the current parts around: its centre is the field's, and its width sets the field's. */
   around: () => HTMLElement | null
   /** `full` where the field is the page's picture; `calm`, a little quieter, behind work. */
   strength: FieldStrength
-  /** Arrive from upstream, then run a light down the lines a few times; otherwise show at rest. */
+  /** Released from upstream when it first shows, each line drawn behind a bright head; otherwise it shows at rest. */
   enter?: boolean
-  /** Carry the field off downstream, then call `onGone`. */
-  draining?: boolean
+  /** Leave this way, then call `onGone`. */
+  leave?: FieldLeave
   onGone?: () => void
 }) {
   const root = useRef<HTMLDivElement>(null)
-  const body = useRef<HTMLDivElement>(null)
-  const canvases = useRef<(HTMLCanvasElement | null)[]>([])
+  const light = useRef<HTMLDivElement>(null)
+  const restLayer = useRef<HTMLDivElement>(null)
   const latest = useRef({ around, onGone, enter })
   latest.current = { around, onGone, enter }
-  const state = useRef({ painted: false, arriving: null as Animation | null, stop: () => {} })
+  const leaving = useRef<(how: FieldLeave) => void>(() => {})
 
   useEffect(() => {
     const node = root.current!
     const host = node.parentElement!
-    let lines: Streamline[] | null = null
-    let placed: Placed | null = null
-    let colours: string[] = []
+    const layer = restLayer.current!
+    const glow = light.current!
+    // Made here, not rendered: a canvas is handed to the worker once, and a remount needs a fresh one.
+    const moving = document.createElement('canvas')
+    moving.className = 'stream-field-motion'
+    const gone = () => latest.current.onGone?.()
+    // Without a worker that can draw on a handed-over canvas (an old browser, or tests) the field stays unseen.
+    if (typeof Worker === 'undefined' || !('transferControlToOffscreen' in moving)) {
+      leaving.current = gone
+      return
+    }
+    node.append(moving)
+    const id = ++nextID
+    const tiles: HTMLCanvasElement[] = []
+    let key = ''
     let watched: HTMLElement | null = null
-    let frame = 0
-    let pointer: { x: number; y: number } | null = null
-    let depth = 0
-    let target = 0
-    let drawn: [number, number, number] | null = null
-    let tick = 0
-    let last = 0
-    let first = 0
+    let shown = false
+    let left = false
+    let layoutFrame = 0
+    let own = node.getBoundingClientRect()
+    let fades: Animation[] = []
 
-    const repaint = (rect: Rect, lensAt: [number, number, number] | null) => {
-      canvases.current.forEach((canvas, phase) => canvas && placed && paint(canvas, placed.layers[phase]!, placed, colours, rect, lensAt))
+    const show = (which: 'rest' | 'motion') => {
+      for (const fade of fades) fade.cancel()
+      fades = []
+      layer.style.visibility = which === 'rest' ? '' : 'hidden'
+      moving.style.visibility = which === 'motion' ? 'visible' : ''
     }
-    const reveal = () => {
-      state.current.painted = true
-      const el = body.current!
-      el.dataset.ready = ''
-      if (!latest.current.enter) return
-      const still = prefersReducedMotion()
-      state.current.arriving = play(el, still ? arrival.still : arrival.frames, still ? { duration: '--duration-200', easing: '--ease-enter' } : arrival.motion)
-      el.dataset.chase = ''
+    const answer = (message: FromHost) => {
+      if (message.type === 'start') {
+        node.dataset.ready = ''
+        shown = true
+        layer.style.visibility = moving.style.visibility = 'visible'
+        // The compositor plays the hand-over; the page does nothing on the enter's frames.
+        const motion = { duration: '--duration-field-enter', easing: '--ease-linear' } as const
+        fades = [play(layer, [{ opacity: 0 }, { opacity: 0, offset: handOver }], motion, { fill: 'forwards' }), play(moving, [{ opacity: 1, offset: handOver }, { opacity: 0 }], motion, { fill: 'forwards' })]
+        play(glow, [{ opacity: 0, transform: 'scale(0.9)' }], { duration: '--duration-field-enter', easing: '--ease-enter' })
+      } else if (message.type === 'rest') {
+        const fresh = !shown
+        node.dataset.ready = ''
+        shown = true
+        show('rest')
+        if (fresh && latest.current.enter) play(node, [{ opacity: 0 }, { opacity: 1 }], { duration: '--duration-200', easing: '--ease-enter' })
+      } else if (message.type === 'swap') show('motion')
+      else gone()
     }
-    // The first paint, while the field is hidden, takes a frame per phase, so no frame holds the whole field's work.
-    const paintFirst = (phase: number) => {
-      const canvas = canvases.current[phase]
-      if (canvas && placed) paint(canvas, placed.layers[phase]!, placed, colours, [0, 0, placed.width, placed.height], null)
-      if (phase < 2) first = requestAnimationFrame(() => paintFirst(phase + 1))
-      else reveal()
-    }
+    const drawer = connect(id, answer)
+    const post = (message: ToHost, transfer: Transferable[] = []) => drawer.postMessage(message, transfer)
+    const handed = moving.transferControlToOffscreen()
+    post({ type: 'add', id, motion: handed }, [handed])
+
     const lay = () => {
-      frame = 0
+      layoutFrame = 0
       const box = latest.current.around()
       if (box !== watched) {
         if (watched) observer.unobserve(watched)
         if (box) observer.observe(box)
         watched = box
       }
+      // Every rectangle and style is read before anything is written, so the page lays out once.
       const width = node.clientWidth
       const height = node.clientHeight
       const stone = box?.getBoundingClientRect()
-      if (!lines || !stone?.width || !width || !height) return
-      const own = node.getBoundingClientRect()
+      if (!stone?.width || !width || !height) return
+      own = node.getBoundingClientRect()
       const style = getComputedStyle(node)
-      colours = inks.map((name) => style.getPropertyValue(name).trim())
-      placed = place(lines, width, height, stone.left - own.left + stone.width / 2, stone.top - own.top + stone.height / 2, stone.width / boxWidth)
-      const dpr = Math.min(2, window.devicePixelRatio || 1)
-      for (const canvas of canvases.current) {
-        if (!canvas) continue
-        canvas.width = Math.round(width * dpr)
-        canvas.height = Math.round(height * dpr)
+      const colours = inks.map((name) => style.getPropertyValue(name).trim())
+      const level = Number.parseFloat(style.getPropertyValue('--field-level')) * Number.parseFloat(style.getPropertyValue('--field-strength'))
+      const dark = document.documentElement.classList.contains('dark')
+      const cx = stone.left - own.left + stone.width / 2
+      const cy = stone.top - own.top + stone.height / 2
+      const density = Math.min(2, window.devicePixelRatio || 1)
+      const next = [width, height, cx, cy, stone.width, stone.height, density, level, ...colours].join()
+      if (next === key) return
+      key = next
+      const cols = Math.ceil(width / tileSize)
+      const count = cols * Math.ceil(height / tileSize)
+      while (tiles.length > count) tiles.pop()!.remove()
+      const added: OffscreenCanvas[] = []
+      while (tiles.length < count) {
+        const canvas = document.createElement('canvas')
+        canvas.style.width = canvas.style.height = `${tileSize}px`
+        layer.append(canvas)
+        tiles.push(canvas)
+        added.push(canvas.transferControlToOffscreen())
       }
-      node.style.setProperty('--field-x', `${placed.cx}px`)
-      node.style.setProperty('--field-y', `${placed.cy}px`)
+      tiles.forEach((canvas, i) => (canvas.style.translate = `${(i % cols) * tileSize}px ${Math.floor(i / cols) * tileSize}px`))
+      if (added.length) post({ type: 'tiles', id, tiles: added }, added)
+      moving.style.maskImage = fadeMask({ cx, cy, scale: stone.width / boxWidth })
+      node.style.setProperty('--field-x', `${cx}px`)
+      node.style.setProperty('--field-y', `${cy}px`)
       node.style.setProperty('--field-w', `${stone.width}px`)
-      drawn = null
-      cancelAnimationFrame(first)
-      if (state.current.painted) repaint([0, 0, width, height], null)
-      else paintFirst(0)
+      post({
+        type: 'layout', id, count, enter: latest.current.enter && !prefersReducedMotion(), ms: time('--duration-field-enter'),
+        layout: { width, height, cx, cy, box: { width: stone.width, height: stone.height }, colours, lift: dark ? 0.35 : 0, level, density, cols },
+      })
     }
     const relayout = () => {
-      if (!frame) frame = requestAnimationFrame(lay)
+      layoutFrame ||= requestAnimationFrame(lay)
     }
     const observer = new ResizeObserver(relayout)
     observer.observe(node)
@@ -288,84 +184,61 @@ export function StreamField({ around, strength, enter = false, draining = false,
     const theme = new MutationObserver(relayout)
     theme.observe(document.documentElement, { attributeFilter: ['class'] })
 
-    const bendFrame = (now: number) => {
-      const step = (bend * (now - (last || now))) / (time('--duration-200') || 1)
-      last = now
-      depth = target > depth ? Math.min(target, depth + step) : Math.max(target, depth - step)
-      tick = 0
-      const canvas = canvases.current[0]
-      if (!placed || !canvas) return
-      const at = canvas.getBoundingClientRect()
-      const next: [number, number, number] | null = pointer && depth > 0 ? [pointer.x - at.left, pointer.y - at.top, depth] : null
-      const dirty = union(lensRect(drawn), lensRect(next))
-      if (dirty) repaint(dirty, next)
-      drawn = next
-      if (depth !== target) tick = requestAnimationFrame(bendFrame)
-      else last = 0
+    // The field's place is read when the pointer comes in and on every layout, not on each move.
+    const arrive = () => {
+      own = node.getBoundingClientRect()
     }
-    const bendTo = (value: number) => {
-      target = value
-      if (!tick) tick = requestAnimationFrame(bendFrame)
-    }
+    const point = (event: PointerEvent, on: boolean) => post({ type: 'point', id, x: event.clientX - own.left, y: event.clientY - own.top, on })
     const move = (event: PointerEvent) => {
-      if (event.pointerType !== 'mouse' || !state.current.painted || prefersReducedMotion()) return
-      pointer = { x: event.clientX, y: event.clientY }
-      bendTo(bend)
+      if (event.pointerType === 'mouse' && shown && !prefersReducedMotion()) point(event, true)
     }
-    const leave = () => bendTo(0)
+    const out = (event: PointerEvent) => point(event, false)
+    host.addEventListener('pointerenter', arrive)
     host.addEventListener('pointermove', move, { passive: true })
-    host.addEventListener('pointerleave', leave)
+    host.addEventListener('pointerleave', out)
 
-    let live = true
-    void streamlines().then((traced) => {
-      lines = traced
-      if (live) relayout()
-    })
-    state.current.stop = () => {
-      live = false
+    const detach = () => {
+      host.removeEventListener('pointerenter', arrive)
       host.removeEventListener('pointermove', move)
-      host.removeEventListener('pointerleave', leave)
-      cancelAnimationFrame(tick)
-      cancelAnimationFrame(frame)
-      cancelAnimationFrame(first)
+      host.removeEventListener('pointerleave', out)
+      cancelAnimationFrame(layoutFrame)
       observer.disconnect()
       theme.disconnect()
     }
-    return () => state.current.stop()
+    leaving.current = (how) => {
+      if (left) return
+      left = true
+      // The rectangles a leave needs are read before anything is written.
+      const rect = node.getBoundingClientRect()
+      const drawing: Leave = how === 'surge' ? how : 'ripple' in how ? { ripple: how.ripple(rect) } : { comb: how.comb(rect) }
+      detach()
+      if (!shown) return gone()
+      if (prefersReducedMotion()) {
+        play(node, [{ opacity: 0 }], { duration: '--duration-200', easing: '--ease-standard' }, { fill: 'forwards' }).finished.then(gone, () => {})
+        return
+      }
+      const length = lengths[how === 'surge' ? how : 'ripple' in how ? 'ripple' : 'comb']
+      play(glow, [{ opacity: 0 }], { duration: '--duration-360', easing: '--ease-standard' }, { fill: 'forwards' })
+      if (how === 'surge') play(node, [{ translate: '0 0' }, { translate: carried }], { duration: length, easing: '--ease-in-out' }, { fill: 'forwards' })
+      post({ type: 'leave', id, leave: drawing, ms: time(length) })
+    }
+    return () => {
+      detach()
+      post({ type: 'remove', id })
+      disconnect(id)
+      moving.remove()
+      for (const canvas of tiles) canvas.remove()
+    }
   }, [])
 
   useEffect(() => {
-    if (!draining) return
-    const { current } = state
-    current.stop()
-    const el = body.current
-    if (!current.painted || !el) return latest.current.onGone?.()
-    if (current.arriving?.playState === 'running') {
-      current.arriving.commitStyles()
-      current.arriving.cancel()
-    }
-    const still = prefersReducedMotion()
-    const leaving = play(el, still ? drain.still : drain.frames, still ? { duration: '--duration-200', easing: '--ease-standard' } : drain.motion, { fill: 'forwards' })
-    leaving.finished.then(() => latest.current.onGone?.(), () => {})
-    return () => leaving.cancel()
-  }, [draining])
+    if (leave) leaving.current(leave)
+  }, [leave])
 
   return (
     <div ref={root} aria-hidden data-slot="stream-field" data-strength={strength} className="stream-field">
-      <div ref={body} className="stream-field-body">
-        <div className="stream-field-light" />
-        <div className="stream-field-lines">
-          {[0, 1, 2].map((phase) => (
-            <canvas
-              key={phase}
-              ref={(canvas) => {
-                canvases.current[phase] = canvas
-              }}
-              style={{ '--phase': phase } as CSSProperties}
-            />
-          ))}
-        </div>
-      </div>
+      <div ref={light} className="stream-field-light" />
+      <div ref={restLayer} className="stream-field-rest" />
     </div>
   )
 }

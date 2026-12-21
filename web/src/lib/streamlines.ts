@@ -10,8 +10,6 @@ export const stone = { a: 420, b: 140 }
 export const reach = { x: 1200, y: 760 }
 /** The box width the field is drawn for. */
 export const boxWidth = 680
-/** Travel per phase step, in units of far-field flow. */
-const tau = 34
 const spacing = 15
 const step = 6
 const tilt = 0.22
@@ -81,10 +79,10 @@ export function velocityAt(x: number, y: number): C {
 export interface Streamline {
   /** x, y pairs in field units, upstream first. */
   points: Float32Array
-  /** The phase, 0 to 2, of the segment that starts at each point. */
-  phases: Uint8Array
-  /** 1, 0.72 or 0.46, so some lines read as heavier currents. */
-  alpha: number
+  /** The flow's travel time to each point from the line's start, in field units at far-field speed. */
+  times: Float32Array
+  /** 0, 1 or 2, from heaviest to lightest, so some lines read as heavier currents. */
+  weight: number
   /** Every other line, which a narrow field leaves out to keep its spacing. */
   odd: boolean
 }
@@ -111,10 +109,6 @@ export function seeds(): { level: number; k: number; x: number; y: number }[] {
   return out
 }
 
-const hash = (n: number) => {
-  const s = Math.sin(n * 127.1 + 311.7) * 43758.5453
-  return s - Math.floor(s)
-}
 const smooth = (e0: number, e1: number, x: number) => {
   const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)))
   return t * t * (3 - 2 * t)
@@ -147,7 +141,7 @@ function simplify(xs: number[], ys: number[], from: number, to: number, keep: Ui
 }
 
 /** One streamline from its seed downstream to where it leaves the field, or null when it is too short to draw. */
-export function traceLine(seed: { level: number; k: number; x: number; y: number }, index: number): Streamline | null {
+export function traceLine(seed: { level: number; k: number; x: number; y: number }): Streamline | null {
   const xs = [seed.x]
   const ys = [seed.y]
   const ts = [0]
@@ -177,30 +171,23 @@ export function traceLine(seed: { level: number; k: number; x: number; y: number
     const w = smooth(1.15, 2.6, Math.hypot(xs[n]! / stone.a, ys[n]! / stone.b))
     xs[n] = xs[n]! + w * (9 * Math.sin(ys[n]! / 230 + 0.6) + 4 * Math.sin(ys[n]! / 97 + 2.1 + xs[n]! / 400))
   }
-  const offset = hash(seed.k * 7.3 + index) * 3 * tau
-  const phaseOf = (t: number) => ((Math.floor((t + offset) / tau) % 3) + 3) % 3
   const keep = new Uint8Array(xs.length)
-  let start = 0
-  for (let n = 1; n <= xs.length; n++) {
-    if (n < xs.length - 1 && phaseOf(ts[n]!) === phaseOf(ts[start]!)) continue
-    simplify(xs, ys, start, Math.min(n, xs.length - 1), keep, 0.35)
-    start = n
-  }
+  simplify(xs, ys, 0, xs.length - 1, keep, 0.35)
   const kept = [...keep.keys()].filter((n) => keep[n])
   const points = new Float32Array(kept.length * 2)
-  const phases = new Uint8Array(kept.length)
+  const times = new Float32Array(kept.length)
   kept.forEach((n, i) => {
     points[i * 2] = xs[n]!
     points[i * 2 + 1] = ys[n]!
-    phases[i] = phaseOf(ts[n]!)
+    times[i] = ts[n]!
   })
   const weight = 0.5 + 0.5 * Math.sin(seed.level / 61 + 1.3) * Math.sin(seed.level / 23 + 0.4)
-  return { points, phases, alpha: weight > 0.62 ? 1 : weight > 0.32 ? 0.72 : 0.46, odd: seed.k % 2 !== 0 }
+  return { points, times, weight: weight > 0.62 ? 0 : weight > 0.32 ? 1 : 2, odd: seed.k % 2 !== 0 }
 }
 
 /** Every streamline at once, for a check; the dashboard uses `streamlines()`. */
 export function traceField(): Streamline[] {
-  return seeds().flatMap((seed, n) => traceLine(seed, n) ?? [])
+  return seeds().flatMap((seed) => traceLine(seed) ?? [])
 }
 
 let field: Promise<Streamline[]> | null = null
@@ -216,7 +203,7 @@ export function streamlines(): Promise<Streamline[]> {
     const all = seeds()
     let slice = performance.now()
     for (let n = 0; n < all.length; n++) {
-      const line = traceLine(all[n]!, n)
+      const line = traceLine(all[n]!)
       if (line) lines.push(line)
       if (performance.now() - slice > 4) {
         await new Promise((resolve) => setTimeout(resolve))

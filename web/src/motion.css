@@ -43,8 +43,10 @@
   --duration-mail-live: 4500ms;
   --duration-mark-turn: 3000ms;
   --duration-mark-nod: 3200ms;
-  --duration-field-arrive: 720ms;
-  --duration-field-chase: 4800ms;
+  --duration-field-enter: 820ms;
+  --duration-field-run-out: 680ms;
+  --duration-field-surge: 520ms;
+  --duration-field-comb: 620ms;
 
   --default-transition-duration: var(--duration-hover);
   --default-transition-timing-function: var(--ease-hover);

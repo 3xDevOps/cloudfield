@@ -37,14 +37,11 @@ describe('the streamline field', () => {
     expect(gapsAt(0)[0]).toBeGreaterThan(3)
   })
 
-  it('runs every line downstream, in three phases', () => {
-    const phases = new Set<number>()
-    for (const line of lines) {
-      const { points } = line
+  it('runs every line downstream, its travel time rising along it', () => {
+    for (const { points, times } of lines) {
       expect(points.at(-1)! > points[1]! || points.at(-2)! > points[0]!).toBe(true)
-      expect(line.phases.length).toBe(points.length / 2)
-      for (const phase of line.phases) phases.add(phase)
+      expect(times.length).toBe(points.length / 2)
+      for (let n = 1; n < times.length; n++) expect(times[n]!).toBeGreaterThan(times[n - 1]!)
     }
-    expect([...phases].sort()).toEqual([0, 1, 2])
   })
 })

@@ -91,6 +91,7 @@ if (!svgProto.getTotalLength) svgProto.getTotalLength = () => 100
 // jsdom has no idle callbacks; a browser runs one once its queue is empty.
 if (!window.requestIdleCallback) {
   window.requestIdleCallback = (callback) => window.setTimeout(() => callback({ didTimeout: false, timeRemaining: () => 0 }), 0)
+  window.cancelIdleCallback = (handle) => window.clearTimeout(handle)
 }
 globalThis.ResizeObserver = class {
   observe() {}
