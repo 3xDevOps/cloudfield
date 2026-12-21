@@ -190,6 +190,30 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, since, fro
 	if err != nil {
 		return false, "", err
 	}
+	// A commit base had before it merged some of tip's history never held
+	// what tip may have undone, so one counts only if it has every merge base.
+	missing := map[string]bool{}
+	if since != "" {
+		forks, baseErr := git("merge-base", "--all", tip, baseTip)
+		if baseErr != nil {
+			return false, "", baseErr
+		}
+		for _, base := range strings.Fields(forks) {
+			descends, listErr := git("rev-list", "--ancestry-path", base+".."+baseTip)
+			if listErr != nil {
+				return false, "", listErr
+			}
+			after := map[string]bool{}
+			for _, commit := range strings.Fields(descends) {
+				after[commit] = true
+			}
+			for _, line := range strings.Split(commits, "\n") {
+				if commit, _, _ := strings.Cut(line, " "); !after[commit] {
+					missing[commit] = true
+				}
+			}
+		}
+	}
 	baseTree, err := git("rev-parse", baseTip+"^{tree}")
 	if err != nil {
 		return false, "", err
@@ -251,7 +275,7 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, since, fro
 		if held || err != nil {
 			break
 		}
-		if !ok || commit == baseTip {
+		if !ok || commit == baseTip || missing[commit] {
 			continue
 		}
 		if held, err = holds(commit, tree); err == nil {

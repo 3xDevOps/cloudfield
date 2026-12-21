@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -161,6 +163,47 @@ func TestLandedSinceUndoOfWorkMainMerged(t *testing.T) {
 	r.landed(undo, second, false, "main merged the first of the parent's commits")
 	r.git("merge", "-q", "--no-ff", "-m", "merge the parent", "parent")
 	r.landed(undo, second, false, "main merged all of the parent's commits")
+}
+
+// main had the line as the child restores it, but only before it merged the
+// parent's work.
+func TestLandedSinceUndoMainHadBeforeTheMerge(t *testing.T) {
+	t.Parallel()
+	r := newLandedRepo(t, map[string]string{"a.txt": "one\n"})
+	parent := r.branch("parent", "main", map[string]string{"a.txt": "two\n"})
+	child := r.branch("child", parent, map[string]string{"a.txt": "one\n", "c.txt": "new\n"})
+	r.git("switch", "-q", "main")
+	r.commit(map[string]string{"a.txt": "zero\n"})
+	r.commit(map[string]string{"a.txt": "one\n", "c.txt": "new\n"})
+	r.git("merge", "-q", "--no-ff", "-m", "merge the parent", "parent")
+	r.landed(child, parent, false, "main merged the parent's line")
+	r.squash("main", "child")
+	r.landed(child, parent, true, "main then took the child's")
+}
+
+// The child merged main before main merged the parent, so the two have two
+// merge bases, and only one of them is the parent's work.
+func TestLandedSinceUndoWithTwoMergeBases(t *testing.T) {
+	t.Parallel()
+	r := newLandedRepo(t, map[string]string{"a.txt": "one\n"})
+	parent := r.branch("parent", "main", map[string]string{"a.txt": "two\n"})
+	// Git names the newer merge base first, by the second.
+	time.Sleep(1100 * time.Millisecond)
+	r.git("switch", "-q", "main")
+	r.commit(map[string]string{"m.txt": "main\n"})
+	r.git("switch", "-q", "-c", "child", parent)
+	r.git("merge", "-q", "--no-edit", "main")
+	child := r.commit(map[string]string{"a.txt": "one\n", "c.txt": "new\n"})
+	r.git("switch", "-q", "main")
+	r.commit(map[string]string{"a.txt": "zero\n"})
+	r.commit(map[string]string{"a.txt": "one\n", "c.txt": "new\n"})
+	r.git("merge", "-q", "--no-ff", "-m", "merge the parent", "parent")
+	if bases := strings.Fields(r.git("merge-base", "--all", child, "main")); len(bases) != 2 {
+		t.Fatalf("%d merge bases, want 2", len(bases))
+	}
+	r.landed(child, parent, false, "main merged the parent's line")
+	r.commit(map[string]string{"a.txt": "one\n"})
+	r.landed(child, parent, true, "main then took the child's")
 }
 
 // The child takes main's change in and undoes that, which its parent, still
