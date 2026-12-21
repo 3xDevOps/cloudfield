@@ -71,6 +71,9 @@ type fakeFleet struct {
 
 type cutShort struct{}
 
+// whole is a body the service sends as it is, with its length declared.
+type whole []byte
+
 // stalled is a body the service starts and does not go on with until
 // release is closed: the status has arrived by then.
 type stalled struct{ release <-chan struct{} }
@@ -301,6 +304,12 @@ func (f *fakeFleet) report(w http.ResponseWriter, r *http.Request) {
 				"\r\nContent-Type: application/json\r\nContent-Length: 200\r\n\r\n{\"error\":\"den"))
 		}
 		_ = conn.Close()
+		return
+	}
+	if raw, ok := body.(whole); ok {
+		w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
+		w.WriteHeader(status)
+		_, _ = w.Write(raw)
 		return
 	}
 	w.WriteHeader(status)

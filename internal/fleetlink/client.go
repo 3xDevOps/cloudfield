@@ -104,8 +104,9 @@ type unanswered struct{ error }
 
 func (u unanswered) Unwrap() error { return u.error }
 
-// unread is a 200 that arrived whole and does not decode: the fleet
-// service carried the call out, and this machine has none of its answer.
+// unread is a 200 that arrived whole and does not decode, or that is
+// longer than a reply may be: the fleet service carried the call out, and
+// this machine has none of its answer.
 type unread struct{ error }
 
 func (u unread) Unwrap() error { return u.error }
@@ -113,8 +114,9 @@ func (u unread) Unwrap() error { return u.error }
 // post sends req to path and decodes a 200 into reply. Any other status is
 // a *Refusal, also when its body was cut short or is longer than a reply
 // may be. No answer, or a 200 cut short, is unanswered; a whole 200 that
-// does not decode is unread. status, when set, is called with the status
-// once it arrived, before the body is read.
+// does not decode is unread, and so is a 200 once more of it arrived than
+// a reply may hold. status, when set, is called with the status once it
+// arrived, before the body is read.
 func (e Endpoint) post(ctx context.Context, client *http.Client, path string, req, reply any, status func(int)) error {
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -151,7 +153,7 @@ func (e Endpoint) post(ctx context.Context, client *http.Client, path string, re
 		return unanswered{fmt.Errorf("read the fleet service's reply: %w", err)}
 	}
 	if len(raw) > fleet.MaxReply {
-		return fmt.Errorf("the fleet service's reply is over %d bytes", fleet.MaxReply)
+		return unread{fmt.Errorf("the fleet service's reply is over %d bytes", fleet.MaxReply)}
 	}
 	if err := json.Unmarshal(raw, reply); err != nil {
 		return unread{fmt.Errorf("decode the fleet service's reply: %w", err)}

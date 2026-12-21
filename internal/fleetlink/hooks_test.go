@@ -488,7 +488,7 @@ func TestDenyListPendingUntilTheListIsOnDiskAndTaken(t *testing.T) {
 	check(&said, "handed on", "settled")
 
 	// The worker's file cannot be replaced: the list is not on disk, and
-	// that it was taken does not settle it.
+	// is neither handed on nor settled.
 	if err := os.Remove(joinedPath(dir)); err != nil {
 		t.Fatal(err)
 	}
@@ -498,17 +498,7 @@ func TestDenyListPendingUntilTheListIsOnDiskAndTaken(t *testing.T) {
 	if err := take(w, third); err == nil {
 		t.Fatal("a list that could not be written was acknowledged")
 	}
-	check(&said, "pending", "handed on")
-	if err := os.RemoveAll(joinedPath(dir)); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.joined.save(dir); err != nil {
-		t.Fatal(err)
-	}
-	if err := take(w); err != nil {
-		t.Fatal(err)
-	}
-	check(&said, "settled")
+	check(&said, "pending")
 
 	// With nothing to take deny lists, a list that arrives is held and
 	// never settled.
@@ -809,21 +799,29 @@ func (h onLog) Handle(ctx context.Context, r slog.Record) error {
 	return h.Handler.Handle(ctx, r)
 }
 
+// whenAReplyIsNotApplied calls do once, from the log line that says a
+// reply was not applied: the reply has done all it does by then, and the
+// write that follows it has not begun.
+func whenAReplyIsNotApplied(t *testing.T, do func()) {
+	t.Helper()
+	before := slog.Default()
+	slog.SetDefault(slog.New(onLog{slog.NewTextHandler(io.Discard, nil), "fleet report: the reply was not applied", sync.OnceFunc(do)}))
+	t.Cleanup(func() {
+		slog.SetDefault(before)
+		log.SetOutput(os.Stderr)
+		log.SetFlags(log.LstdFlags)
+	})
+}
+
 // writableOnceAReplyIsNotApplied lifts what obstructs the worker's file
 // under dir, once, from the log line that says a reply was not applied:
 // the write of a reply's keys fails and the writes after it hold.
 func writableOnceAReplyIsNotApplied(t *testing.T, dir string) {
 	t.Helper()
-	before := slog.Default()
-	slog.SetDefault(slog.New(onLog{slog.NewTextHandler(io.Discard, nil), "fleet report: the reply was not applied", sync.OnceFunc(func() {
+	whenAReplyIsNotApplied(t, func() {
 		if err := os.RemoveAll(joinedPath(dir)); err != nil {
 			t.Error(err)
 		}
-	})}))
-	t.Cleanup(func() {
-		slog.SetDefault(before)
-		log.SetOutput(os.Stderr)
-		log.SetFlags(log.LstdFlags)
 	})
 }
 

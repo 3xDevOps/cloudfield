@@ -113,6 +113,9 @@ type worker struct {
 	// denyListOwed is true while Options.ApplyDenyList has not taken the
 	// deny list this worker holds.
 	denyListOwed bool
+	// denyListUnsaved is true from a write that did not put the deny list
+	// this worker holds on disk until one that does.
+	denyListUnsaved bool
 	// ready and pending are what Options.LocalReady and
 	// Options.DenyListPending were last told.
 	ready, pending bool
@@ -137,9 +140,9 @@ func (w *worker) setPending(pending bool) {
 }
 
 // settleDenyList lets links open again when the deny list this worker
-// holds is on disk, which saved says, and what takes deny lists took it.
-func (w *worker) settleDenyList(saved bool) {
-	if w.joined.DenyListEnvelope == "" || (saved && !w.denyListOwed && w.opts.ApplyDenyList != nil) {
+// holds is on disk and what takes deny lists took it.
+func (w *worker) settleDenyList() {
+	if w.joined.DenyListEnvelope == "" || (!w.denyListUnsaved && !w.denyListOwed && w.opts.ApplyDenyList != nil) {
 		w.setPending(false)
 	}
 }
@@ -187,7 +190,7 @@ func Serve(ctx context.Context, dataDir string, opts Options) error {
 	if err = w.applyDenyList(ctx, time.Now()); err != nil {
 		slog.Warn("fleet deny list: not applied at start", "error", err)
 	}
-	w.settleDenyList(true)
+	w.settleDenyList()
 	if opts.Observer != nil {
 		// Stop the reader before another process can take the fleet lock.
 		streamCtx, cancel := context.WithCancel(ctx)
@@ -291,8 +294,9 @@ func (w *worker) assess(ctx context.Context) Status {
 // report sends s and applies the reply. It says whether the reply started
 // a drain, which is then reported at once. Only a failure to
 // write this machine's own files is an error: a service that refuses or
-// cannot be reached is tried again. A reply that does not decode is a
-// report the service took and a reply this machine did not apply.
+// cannot be reached is tried again. A reply that does not decode, or is
+// longer than a reply may be, is a report the service took and a reply
+// this machine did not apply.
 func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err error) {
 	j := w.joined
 	if s.State != fleet.StateReady {
@@ -309,13 +313,19 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	}
 	// What was just written holds every key and floor this worker has,
 	// and the deny list of the reply they came with: a list that reply
-	// left owed is handed on before its keys are answered with.
-	if k := w.opts.Keys; k != nil && !k.holds(&j.trust) {
+	// left owed is handed on before its keys are answered with. So is a
+	// list no earlier write put on disk, with no reply to wait for.
+	k := w.opts.Keys
+	rekeyed := k != nil && !k.holds(&j.trust)
+	if rekeyed || w.denyListUnsaved {
+		w.denyListUnsaved = false
 		if owed := w.applyDenyList(ctx, time.Now()); owed != nil {
-			slog.Warn("fleet deny list: not applied with its reply's keys", "error", owed)
+			slog.Warn("fleet deny list: not applied once it was on disk", "error", owed)
 		}
-		k.hold(&j.trust)
-		w.settleDenyList(true)
+		if rekeyed {
+			k.hold(&j.trust)
+		}
+		w.settleDenyList()
 	}
 	// The digest a report carries is read for it, and held to the fleet's
 	// build as the self-test held its own read: a report never says ready
@@ -394,6 +404,11 @@ func (w *worker) report(ctx context.Context, s *Status) (drainStarted bool, err 
 	if postErr == nil {
 		drainStarted, applyErr = w.apply(ctx, reply, time.Now())
 	}
+	// Told before the log and the write below, which may take time, and
+	// brought back only once that write held.
+	if w.unfinished {
+		w.setReady(false)
+	}
 	j.Unsettled = w.unfinished
 	if applyErr != nil {
 		s.Unapplied = applyErr.Error()
@@ -469,24 +484,26 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 	// until a write holds.
 	k := w.opts.Keys
 	rekeyed := k != nil && !k.holds(&j.trust)
-	saved := true
 	if rekeyed || newer {
 		// On disk before it is handed on, so a restart hands on this
-		// list and not the one before it.
+		// list and not the one before it. A list that is not on disk
+		// waits for the write before the next report.
 		if err := j.save(w.dataDir); err != nil {
+			w.denyListUnsaved = newer
 			if rekeyed {
 				k.held.Store(nil)
 				keep(fmt.Errorf("keep the fleet's keys: %w", err))
 				return false, first
 			}
-			saved = false
 			keep(err)
 		} else if rekeyed {
 			k.hold(&j.trust)
 		}
 	}
-	keep(w.applyDenyList(ctx, now))
-	w.settleDenyList(saved)
+	if !w.denyListUnsaved {
+		keep(w.applyDenyList(ctx, now))
+	}
+	w.settleDenyList()
 	for _, kind := range []signed.Kind{signed.Settings, signed.ServeOrder, signed.Limits} {
 		for _, d := range reply.Documents {
 			switch {
@@ -505,7 +522,13 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 			j.MachineCertificate = reply.MachineCertificate
 		}
 	}
+	// A drain that is owed ends LocalReady when it is known, before the
+	// orders after it are read.
 	owed := false
+	owe := func() {
+		owed = true
+		w.setReady(false)
+	}
 	for _, token := range reply.Orders {
 		payload, action, err := j.machineOrder(token, now)
 		if err != nil {
@@ -542,14 +565,17 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 		// another signed order.
 		current := checkWindow("machine order", order.IssuedAt.Time, order.NotAfter.Time, now) == nil
 		if err = w.bind(order.OrderID, token); err != nil {
-			_, another := j.Orders[order.OrderID]
-			owed = owed || (current && !another)
+			if _, another := j.Orders[order.OrderID]; current && !another {
+				owe()
+			}
 			keep(err)
 			continue
 		}
 		mark, err := ReadDrain(w.dataDir)
 		if err != nil {
-			owed = owed || current
+			if current {
+				owe()
+			}
 			keep(err)
 			continue
 		}
@@ -566,7 +592,7 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 		// all, so an order lost to a crash is taken when it comes again.
 		started, err := orderDrain(w.dataDir, Drain{Since: now.UTC().Truncate(time.Second), OrderID: order.OrderID, Deadline: order.Deadline.Time})
 		if err != nil {
-			owed = true
+			owe()
 			keep(err)
 			continue
 		}
