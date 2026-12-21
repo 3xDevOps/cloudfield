@@ -146,10 +146,13 @@ export async function fieldEdgeProblems(page: Page): Promise<string[]> {
       if (!painter || area(painter) > 4 * area(field)) return []
       const { out, painted } = reach(painter)
       const box = painter.getBoundingClientRect()
+      // Up to the nearest box that scrolls: past it, where the field sits is a scroll position.
       const clippers: Element[] = []
-      for (let el = painter.parentElement; el; el = el.parentElement) {
+      let scrolls = false
+      for (let el = painter.parentElement; el && !scrolls; el = el.parentElement) {
         const style = getComputedStyle(el)
         if (style.overflowX !== 'visible' || style.overflowY !== 'visible' || /paint|strict|content/.test(style.contain)) clippers.push(el)
+        scrolls = /auto|scroll/.test(style.overflowX + style.overflowY)
       }
       // A box partly scrolled out of sight is a scroll position, not a cut edge.
       const shows = (el: Element) => {
@@ -193,10 +196,12 @@ export async function fieldEdgeProblems(page: Page): Promise<string[]> {
         }
       }
       const root = document.documentElement
-      cut('left', -edge.left, root)
-      cut('top', -edge.top, root)
-      cut('right', edge.right - root.clientWidth, root)
-      cut('bottom', edge.bottom - root.clientHeight, root)
+      if (!scrolls) {
+        cut('left', -edge.left, root)
+        cut('top', -edge.top, root)
+        cut('right', edge.right - root.clientWidth, root)
+        cut('bottom', edge.bottom - root.clientHeight, root)
+      }
       // A neighbour drawn over the edge: what is on top of the middle of the ring, or of the border, four points a side.
       const mid = out > 0 ? -out / 2 : 0.75
       for (const t of [0.2, 0.4, 0.6, 0.8]) {
