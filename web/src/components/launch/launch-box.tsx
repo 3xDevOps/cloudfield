@@ -11,6 +11,7 @@ import { clipboardFiles } from '@/lib/term-clipboard'
 import type { LaunchMode } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { ComposerBox, ErrorLine } from '@/routes/run/composer-box'
+import { toolSquare } from '@/routes/run/composer-fold'
 import { DropOverlay } from '@/routes/run/composer-dropzone'
 import { maxAttachments } from '@/routes/run/composer-images'
 
@@ -85,16 +86,16 @@ export function LaunchBox({ mode, task, onTask, shared, images: offered, chips, 
               {images && <LaunchImageThumbs images={images} disabled={disabled} />}
             </div>
           )}
-          footer={(
+          tools={(
             <>
-              <div className="flex min-w-0 items-center gap-0.5">
-                {offered && <LaunchImageButton images={offered} refusal={imagesOff ? imageNote : undefined} disabled={disabled} />}
-              </div>
-              <div className="wrap-from-end ml-auto min-w-0 items-center gap-0.5">
-                <p role="status" className="min-w-0 truncate px-1 text-ui-sm text-muted empty:hidden">{status}</p>
-                <DictationButton textarea={textarea} onInsert={onTask} className="size-7.5 rounded-control" />
-                {launch}
-              </div>
+              {offered && <LaunchImageButton images={offered} refusal={imagesOff ? imageNote : undefined} disabled={disabled} />}
+              <p role="status" className="ml-auto min-w-0 px-1 text-right text-ui-sm text-muted empty:hidden">{status}</p>
+            </>
+          )}
+          send={(
+            <>
+              <DictationButton textarea={textarea} onInsert={onTask} className={cn(toolSquare, 'rounded-control')} />
+              {launch}
             </>
           )}
         />

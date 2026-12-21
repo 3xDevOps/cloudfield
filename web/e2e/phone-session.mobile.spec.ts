@@ -19,6 +19,19 @@ const overflowX = (page: Page) =>
 const tabRowHeight = (page: Page) =>
   page.getByRole('tablist', { name: 'Session views' }).locator('..').evaluate((row) => row.getBoundingClientRect().height)
 
+/** The tools under the message box: the lines their buttons take, and how far one reaches past the row or into the next. */
+const toolsRow = (page: Page) =>
+  page.locator('[data-slot=composer-tools]').evaluate((row) => {
+    const edge = row.getBoundingClientRect().right
+    const buttons = [...row.querySelectorAll('button')].map((button) => button.getBoundingClientRect()).filter((rect) => rect.width > 0).sort((a, b) => a.left - b.left)
+    const centres = buttons.map((rect) => rect.top + rect.height / 2)
+    return {
+      lines: Math.max(...centres) - Math.min(...centres) < 2 ? 1 : 2,
+      spill: Math.round(Math.max(0, ...buttons.map((rect) => rect.right - edge))),
+      overlap: Math.round(Math.max(0, ...buttons.slice(1).map((rect, index) => buttons[index]!.right - rect.left))),
+    }
+  })
+
 test('an Enhanced session opens on Chat and takes a message from the pinned composer', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
@@ -40,6 +53,7 @@ test('an Enhanced session opens on Chat and takes a message from the pinned comp
     await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeHidden()
     await expect(log.getByText('pong').first()).toBeVisible({ timeout: 180_000 })
     expect(await overflowX(page)).toBe(0)
+    expect(await toolsRow(page), 'the tools fold to their icons and stay on one line').toEqual({ lines: 1, spill: 0, overlap: 0 })
     // Before this layout a session spent 244px on chrome at 390px wide.
     const chrome = await log.evaluate((element) => element.getBoundingClientRect().top)
     expect(chrome).toBeLessThan(122)

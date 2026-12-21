@@ -13,10 +13,12 @@ import { allowed } from '@/lib/permissions'
 import { useCanResume, useResumeRun } from '@/lib/resume'
 import type { ConfigOption } from '@/lib/session-types'
 import { notFinishedYet } from '@/lib/status'
+import { cn } from '@/lib/utils'
 import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
 import { AttachmentChips } from '@/routes/run/composer-attachments'
 import { Closed, ComposerBox, ComposerFrame, ComposerHint, DraftFailure, ErrorLine, pillLook, SendActions, StopButton } from '@/routes/run/composer-box'
 import { AttachButton, dropRoom, useComposerDrop, type ComposerDropStatus } from '@/routes/run/composer-dropzone'
+import { toolSquare } from '@/routes/run/composer-fold'
 import { hasImages, useComposerImages } from '@/routes/run/composer-images'
 import { ContextWindow } from '@/routes/run/context-window'
 import { usePromptHistory } from '@/routes/run/composer-history'
@@ -48,7 +50,9 @@ interface ComposerProps {
   /** Under a view other than Chat: the frame spans its tile below a seam. */
   docked?: boolean
   dock?: React.ReactNode
-  /** The session's branch, to-dos, subagents and changes, under the box. */
+  /** The session's to-dos, subagents and changed files, in the shelf over the box. */
+  shelf?: React.ReactNode
+  /** The session's branch, its sandbox's meters and Review, under the box. */
   tray?: React.ReactNode
   onEscape: () => void
   onDropStatus?: (status: ComposerDropStatus) => void
@@ -206,7 +210,7 @@ function useSideQuestionDraft(run: RunRecord, draft: ComposerDraft) {
   return { sideQuestions, reserved, side, askDisabled, holdSideQuestion, ask, confirmation, hint, notice, assistant }
 }
 
-function StandardComposer({ run, agent, room, textarea, autoFocus, tray, onFocusChange, onEscape, onDropStatus }: ComposerProps) {
+function StandardComposer({ run, agent, room, textarea, autoFocus, shelf, tray, onFocusChange, onEscape, onDropStatus }: ComposerProps) {
   const self = useSelf(run.workspace_id)
   const cap = useCapability()
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
@@ -265,7 +269,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, tray, onFocus
     control.dispatch(() => void post())
   }
 
-  if (block) return <ComposerFrame><Closed runID={run.id} reason={block} tray={tray} /></ComposerFrame>
+  if (block) return <ComposerFrame><Closed runID={run.id} reason={block} shelf={shelf} tray={tray} /></ComposerFrame>
 
   return (
     <ComposerFrame>
@@ -295,13 +299,17 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, tray, onFocus
         describedBy={hintID}
         onPaste={images.onPaste}
         images={<AttachmentChips images={images} disabled={busy} />}
+        shelf={shelf}
         tray={tray}
-        footer={(
+        tools={(
           <>
-            <div className="flex items-center gap-0.5">
-              <AttachButton images={images} disabled={attachOff} textarea={textarea} />
-              <TemplateInsert run={run} textarea={textarea} disabled={busy} />
-            </div>
+            <AttachButton images={images} disabled={attachOff} textarea={textarea} />
+            <TemplateInsert run={run} textarea={textarea} disabled={busy} />
+          </>
+        )}
+        send={(
+          <>
+            <DictationButton textarea={textarea} onInsert={(next) => saveComposerDraft(run.id, { body: next })} className={cn(toolSquare, 'rounded-control')} />
             <SendActions
               pill={pill}
               plain={noSandbox && pill === 'resume'}
@@ -311,7 +319,6 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, tray, onFocus
               disabled={busy || askDisabled || (pill !== 'resume' && (!body.trim() || !images.ready || dictating))}
               onAct={pill === 'resume' ? () => void resume() : send}
               onCancel={late ? () => saveComposerDraft(run.id, { busy: undefined }) : undefined}
-              tools={<DictationButton textarea={textarea} onInsert={(next) => saveComposerDraft(run.id, { body: next })} className="size-7.5 rounded-control" />}
             />
           </>
         )}
@@ -342,7 +349,7 @@ function useQueueHeld(active: boolean): boolean {
   return held
 }
 
-function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, onFocusChange, dock, tray, onEscape, onDropStatus }: ComposerProps) {
+function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, onFocusChange, dock, shelf, tray, onEscape, onDropStatus }: ComposerProps) {
   const self = useSelf(run.workspace_id)
   const cap = useCapability()
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
@@ -535,6 +542,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
           runID={run.id}
           reason={gate.reason}
           failure={gate.interrupt ? error : undefined}
+          shelf={shelf}
           tray={tray}
           action={gate.interrupt && turnRunning && <StopButton pill="interrupt" label={late && !draft.busyPrompt ? stillWaiting : undefined} disabled={busy || Boolean(connecting)} onClick={() => act('interrupt')} />}
         />
@@ -555,11 +563,6 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
     <ComposerFrame docked={docked}>
       {dock}
       {confirmation}
-      {stop && !collapsed && (
-        <div className="flex justify-end">
-          <StopButton pill={stop} label={late && !draft.busyPrompt ? stillWaiting : undefined} disabled={busy || Boolean(connecting) || images.uploading} onClick={() => act(stop)} />
-        </div>
-      )}
       {images.uploadError && <ErrorLine onDismiss={images.clearError}>{images.uploadError}</ErrorLine>}
       <DraftFailure runID={run.id} failure={error} />
       {docked && <TypingIndicator runID={run.id} />}
@@ -576,19 +579,36 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
         onIntent={control.claimIfFree}
         onPaste={images.onPaste}
         images={<AttachmentChips images={images} disabled={busy} />}
+        shelf={shelf}
+        stop={stop && <StopButton shelf pill={stop} label={late && !draft.busyPrompt ? stillWaiting : undefined} disabled={busy || Boolean(connecting) || images.uploading} onClick={() => act(stop)} />}
         tray={tray}
-        footer={(
+        tools={(
           <>
-            <div className="flex min-w-0 items-center gap-0.5">
-              <AttachButton
-                images={images}
-                disabled={attachOff}
-                textarea={textarea}
-                unsupported={refusedImages ? 'This agent does not support image prompts.' : undefined}
-              />
-              <TemplateInsert run={run} textarea={textarea} disabled={busy} />
-              <OptionPills options={options.filter((option) => option.category === 'mode')} harness={run.harness} disabled={optionsOff} onSet={setOption} />
+            <AttachButton
+              images={images}
+              disabled={attachOff}
+              textarea={textarea}
+              unsupported={refusedImages ? 'This agent does not support image prompts.' : undefined}
+            />
+            <TemplateInsert run={run} textarea={textarea} disabled={busy} />
+            <OptionPills options={options.filter((option) => option.category === 'mode')} harness={run.harness} disabled={optionsOff} onSet={setOption} />
+            <div className="ml-auto flex min-w-0 items-center gap-0.5">
+              <OptionPills options={options.filter((option) => option.category !== 'mode')} harness={run.harness} disabled={optionsOff} onSet={setOption} />
+              {state?.usage && state.usage.size > 0 && (
+                <ContextWindow
+                  runID={run.id}
+                  harness={run.harness}
+                  usage={state.usage}
+                  model={modelName}
+                  compact={canCompact ? { onCompact: compact, blocked: compactBlock } : undefined}
+                />
+              )}
             </div>
+          </>
+        )}
+        send={(
+          <>
+            <DictationButton textarea={textarea} onInsert={setBody} className={cn(toolSquare, 'rounded-control')} />
             <SendActions
               pill={pill}
               plain={noSandbox && pill === 'resume'}
@@ -599,21 +619,6 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
               disabled={pillDisabled}
               onAct={act}
               onCancel={late && draft.busyPrompt ? () => saveComposerDraft(run.id, { busy: undefined }) : undefined}
-              tools={(
-                <>
-                  <OptionPills options={options.filter((option) => option.category !== 'mode')} harness={run.harness} disabled={optionsOff} onSet={setOption} />
-                  {state?.usage && state.usage.size > 0 && (
-                    <ContextWindow
-                      runID={run.id}
-                      harness={run.harness}
-                      usage={state.usage}
-                      model={modelName}
-                      compact={canCompact ? { onCompact: compact, blocked: compactBlock } : undefined}
-                    />
-                  )}
-                  <DictationButton textarea={textarea} onInsert={setBody} className="size-7.5 rounded-control" />
-                </>
-              )}
             />
           </>
         )}

@@ -16,6 +16,7 @@ import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { shortcutLabel } from '@/lib/keybindings'
 import type { ConfigOption, ConfigValue, SessionCommand } from '@/lib/session-types'
 import { cn, focusRingInset, surface } from '@/lib/utils'
+import { toolFold } from '@/routes/run/composer-fold'
 import { btwCommand } from '@/routes/run/side-questions'
 import { useStore } from '@/store'
 import { filesKey } from '@/store/files'
@@ -240,24 +241,28 @@ function OptionPill({ option, harness, effort, disabled, onSet }: OptionPillProp
   }
   // Keep the trigger focusable so Radix can return focus on close, not after the request.
   const model = option.category === 'model'
+  // A pill with a mark folds to it; its name stays in the tooltip.
+  const fold = model ? toolFold.model : option.category === 'mode' ? toolFold.mode : undefined
+  const name = effort ? `${named(option)}, ${named(effort)}` : named(option)
   const trigger = (
     <Button
       variant="ghost"
       size="sm"
-      className={cn('h-7.5 min-w-0 gap-1.5 px-2 aria-expanded:bg-hover aria-expanded:text-text @max-[420px]/composer:px-1.5', model && 'shrink text-text')}
+      className={cn('h-7.5 min-w-0 shrink gap-1.5 px-2 coarse:px-2.75 aria-expanded:bg-hover aria-expanded:text-text', model ? cn('text-text', toolFold.modelGone) : option.category === 'mode' && toolFold.modeGone)}
       aria-disabled={(unavailable && !(open && busy)) || undefined}
       aria-busy={busy || undefined}
-      aria-label={effort ? `${named(option)}, ${named(effort)}` : named(option)}
+      aria-label={name}
+      hint={name}
     >
       {model ? <AgentGlyph agent={harness} colored className="size-3.5" /> : option.category === 'mode' && <Shield />}
       <TextSwap
-        className={model ? 'max-w-[min(12rem,24cqw)]' : 'max-w-32'}
+        className={cn(model ? 'max-w-[min(12rem,24cqw)]' : 'max-w-32', fold)}
         layerClassName="min-w-0 truncate"
       >
         {current?.name ?? option.name}
       </TextSwap>
-      {effort && <TextSwap className="text-icon-faint @max-[520px]/composer:hidden">{currentChoice(effort)?.name ?? effort.name}</TextSwap>}
-      <ChevronDown className="-ml-0.5 size-3 text-icon-faint" />
+      {effort && <TextSwap className={cn('text-icon-faint', toolFold.effort)}>{currentChoice(effort)?.name ?? effort.name}</TextSwap>}
+      <ChevronDown className={cn('-ml-0.5 size-3 text-icon-faint', fold)} />
     </Button>
   )
 

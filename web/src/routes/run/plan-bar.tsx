@@ -5,7 +5,8 @@ import { PlanEntries } from '@/components/ui/session-blocks'
 import { StatusMark } from '@/components/ui/status-dot'
 import { chevronTurn, cn } from '@/lib/utils'
 import { useRunFinished } from '@/routes/run/agents-bar'
-import { toggleSessionBar, trayItem, trayList } from '@/routes/run/session-bars'
+import { shelfFold } from '@/routes/run/composer-fold'
+import { shelfItem, shelfList, toggleSessionBar } from '@/routes/run/session-bars'
 import { useStore } from '@/store'
 
 const rowID = 'plan-bar'
@@ -34,18 +35,18 @@ export function PlanBar({ runID }: { runID: string }) {
   const live = Boolean(current && working)
   return (
     <section aria-label="To-dos" data-slot="plan-bar" className="contents">
-      <div ref={box} id={listID} hidden={!open} className={cn(trayList, 'px-1 pt-2')}>
+      <div ref={box} id={listID} hidden={!open} className={cn(shelfList, 'px-1 pt-1.5 pb-1')}>
         {open && <PlanEntries entries={plan!} live={working} fold={false} />}
       </div>
-      <Button variant="ghost" size="card" aria-expanded={open} aria-controls={listID} className={cn(trayItem, 'col-start-2')} onClick={() => toggleSessionBar(runID, rowID, !open)}>
+      <Button variant="ghost" size="card" aria-expanded={open} aria-controls={listID} className={cn(shelfItem, 'col-start-1')} onClick={() => toggleSessionBar(runID, rowID, !open)}>
         {live ? <StatusMark tone="working" mark="slide" /> : <ListTodo className="text-icon-faint" />}
         <span className="sr-only">To-dos, {done} of {plan!.length} done{!open && `, ${live ? 'now' : 'next'}: ${shown.content}`}</span>
-        <span aria-hidden className="tabular-nums">
-          <span className="@max-[520px]/composer:hidden">To-dos </span>
+        <span aria-hidden className="shrink-0 tabular-nums">
+          <span className={shelfFold.words}>To-dos </span>
           <span className="font-medium text-text">{done}</span> of {plan!.length}
         </span>
-        {!open && <span aria-hidden className="max-w-64 min-w-0 truncate text-text @max-[520px]/composer:hidden">{shown.content}</span>}
-        <ChevronRight aria-hidden className={cn('size-3 text-icon-faint @max-[420px]/composer:hidden', chevronTurn, open && '-rotate-90')} />
+        {!open && <span aria-hidden className={cn('max-w-64 min-w-0 truncate text-text', shelfFold.entry)}>{shown.content}</span>}
+        <ChevronRight aria-hidden className={cn('size-3 text-icon-faint', shelfFold.detail, chevronTurn, open && '-rotate-90')} />
       </Button>
     </section>
   )

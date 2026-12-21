@@ -191,7 +191,7 @@ function AccessBadges({ run }: { run: RunRecord }) {
  * `badges` draws the access badges, which the chat card's head carries while it is on screen.
  */
 export function StateLine({ run, agentName, narrow, compact, squeeze, accountFolded = false, controls, chip, people, badges = false }: { run: RunRecord; agentName: string; narrow: boolean; compact: boolean; squeeze: boolean; accountFolded?: boolean; controls: boolean; chip?: React.ReactNode; people?: React.ReactNode; badges?: boolean }) {
-  const presented = useRunPresentation(run, 'header')
+  const presented = useRunPresentation(run, 'status')
   const asks = useNeedsYouRuns([run.id]).has(run.id)
   const presentation = run.switching
     ? { state: 'working' as const, reason: `Switching to ${modeLabel[run.switching] ?? run.switching}…` }

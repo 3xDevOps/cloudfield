@@ -452,10 +452,10 @@ describe('a session in two tiles', () => {
   }
   const gitCard = () => within(tile(1).getByRole('region', { name: 'Changes' }))
 
-  it('keeps the repo a Changes tile shows when the git card\'s or the header\'s Review opens it', () => {
+  it('keeps the repo a Changes tile shows when the strip\'s or the header\'s Review opens it', () => {
     act(() => state().upsertRun({ ...seeds[0], status: 'needs-attention', state: 'finished' }))
     changesOnDocs()
-    for (const review of [() => within(tiles()[0].querySelector('header')!).getByRole('button', { name: 'Review' }), () => gitCard().getByRole('button', { name: 'Review' })]) {
+    for (const review of [() => within(tiles()[0].querySelector('header')!).getByRole('button', { name: 'Review' }), () => within(tiles()[0].querySelector<HTMLElement>('[data-slot=composer-tray]')!).getByRole('button', { name: 'Review' })]) {
       fireEvent.pointerDown(tiles()[0])
       fireEvent.click(review())
       expect(state().tiles.focused).toBe(tiles()[1].dataset.tile)
@@ -1008,7 +1008,7 @@ describe('the composer', () => {
     expect(document.activeElement).toBe(docked)
     expect(docked.rows).toBe(2)
     expect(state().route).toEqual(route)
-    const footer = tile(1).getByRole('button', { name: 'Attach files' }).closest('.wrap-from-end')!
+    const footer = tile(1).getByRole('button', { name: 'Attach files' }).closest('[data-slot=composer-tools]')!
     expect(footer.className).toContain('pointer-events-none')
     fireEvent.pointerMove(window)
     expect(footer.className).not.toContain('pointer-events-none')
