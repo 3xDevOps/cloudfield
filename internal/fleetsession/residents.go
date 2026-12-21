@@ -23,6 +23,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 )
 
 // Residents answers a controller's Host calls on a machine of a fleet, for
@@ -43,7 +44,7 @@ import (
 // cannot read is neither carried out nor refused.
 //
 // Create and FirstBoot make and first start a VM under the team's serve
-// order. They are no Host calls.
+// order, and Release removes a stopped one. They are no Host calls.
 type Residents struct {
 	hostpb.UnimplementedHostServer
 	sessions *Sessions
@@ -57,6 +58,10 @@ type Residents struct {
 	// creating holds, for each session of a team with a create being
 	// carried out, what closes when that create has ended.
 	creating map[string]chan struct{}
+	// removals is set by BindRemovals. machine is what removes a VM for
+	// a release: nothing sets it yet.
+	removals *workerrelease.Removals
+	machine  remover
 }
 
 // outlet opens a stream on one link's connection, which ends with ctx.

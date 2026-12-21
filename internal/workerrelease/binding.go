@@ -1,6 +1,7 @@
 package workerrelease
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -149,4 +150,77 @@ func (w *binder) flag(v bool) {
 func (w *binder) time(t time.Time) {
 	w.i64(t.Unix())
 	w.i64(int64(t.Nanosecond()))
+}
+
+// operationOf reads the operation operationBytes wrote as b. Bytes that
+// operationBytes would not write for what they read as are an error.
+func operationOf(b []byte) (Operation, error) {
+	rest, ok := bytes.CutPrefix(b, []byte(operationDomain))
+	p := parser{b: rest, bad: !ok}
+	op := Operation{ID: p.str(), Epoch: p.i64(), Wake: p.u64(), InventoryDigest: p.digest()}
+
+	r := &op.Request
+	r.Worker, r.Team, r.Controller, r.CreateID = p.str(), p.str(), p.str(), p.str()
+	r.Run, r.Generation = domain.RunID(p.str()), p.i64()
+
+	a := &r.Admission
+	a.Under, a.GrantID, a.LeaseID = p.str(), p.str(), p.str()
+	a.Epoch, a.Seq, a.CreateID = p.i64(), p.i64(), p.str()
+	a.CreatedAt.Time = p.time()
+
+	// Each receipt is longer than a byte, so a count the bytes cannot hold
+	// reserves nothing.
+	for n := p.u64(); n > 0 && !p.bad; n-- {
+		c := artifact.Receipt{Run: domain.RunID(p.str()), Generation: p.i64(), Wake: p.u64(), Checkout: domain.RunID(p.str()), Kind: p.str()}
+		c.Manifest, c.Size, c.At, c.Clean, c.Disk = p.digest(), p.i64(), p.time(), p.flag(), p.digest()
+		r.Receipts = append(r.Receipts, c)
+	}
+	if again, err := operationBytes(op); p.bad || len(p.b) != 0 || err != nil || !bytes.Equal(again, b) {
+		return Operation{}, errors.New("workerrelease: the stored operation cannot be read")
+	}
+	return op, nil
+}
+
+// parser reads what a binder wrote. bad is set once the bytes ran out,
+// and every read after that is zero.
+type parser struct {
+	b   []byte
+	bad bool
+}
+
+func (p *parser) take(n uint64) []byte {
+	if p.bad || n > uint64(len(p.b)) {
+		p.bad = true
+		return nil
+	}
+	out := p.b[:n]
+	p.b = p.b[n:]
+	return out
+}
+
+func (p *parser) u64() uint64 {
+	b := p.take(8)
+	if b == nil {
+		return 0
+	}
+	return binary.BigEndian.Uint64(b)
+}
+
+func (p *parser) i64() int64 { return int64(p.u64()) }
+
+func (p *parser) str() string { return string(p.take(p.u64())) }
+
+func (p *parser) digest() (d artifact.Digest) {
+	copy(d[:], p.take(uint64(len(d))))
+	return d
+}
+
+func (p *parser) flag() bool {
+	b := p.take(1)
+	return len(b) == 1 && b[0] == 1
+}
+
+func (p *parser) time() time.Time {
+	sec, nsec := p.i64(), p.i64()
+	return time.Unix(sec, nsec).UTC()
 }

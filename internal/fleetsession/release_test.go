@@ -1,0 +1,684 @@
+package fleetsession
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/artifact"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+	"github.com/3xDevOps/cloudfield/wire/signed"
+)
+
+// removing stands for the machine's removal of a VM, over the house's
+// engine: it holds what the machine would read of each VM under its lock.
+type removing struct {
+	h *house
+
+	mu    sync.Mutex
+	vms   map[string]held
+	disks map[string]string
+	// remains is the mark of each VM a removal that began left part of.
+	remains map[string]string
+	calls   []string
+	// before runs with the VM's lock held, before decide.
+	before func()
+	// stop fails a removal once decide allowed it and before the VM is
+	// marked: the VM is left whole. cut fails it once the VM is marked,
+	// which leaves the VM as a removal's remains. finishErr fails Finish.
+	stop, cut, finishErr error
+	// removed is told each VM as it is removed.
+	removed func(key string)
+}
+
+func (m *removing) key(ctx context.Context, run string) (string, error) {
+	team, err := m.h.s.Team(ctx)
+	return team.String() + "-" + run, err
+}
+
+func (m *removing) Release(ctx context.Context, run string, _ int64, decide func(held) (string, error)) error {
+	key, err := m.key(ctx, run)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.calls = append(m.calls, "release "+key)
+	h, ok := m.vms[key]
+	_, remains := m.remains[key]
+	before, stop, cut := m.before, m.stop, m.cut
+	m.mu.Unlock()
+	switch {
+	case remains:
+		return fmt.Errorf("%w: %s is part removed", errBegun, key)
+	case !ok:
+		return fmt.Errorf("no VM %s", key)
+	}
+	if path := m.disks[key]; path != "" {
+		if h.State, err = os.Open(path); err != nil {
+			return err
+		}
+		defer func() { _ = h.State.Close() }()
+	}
+	if before != nil {
+		before()
+	}
+	mark, err := decide(h)
+	if err != nil {
+		return fmt.Errorf("the release of %s was not allowed: %w", key, err)
+	}
+	if mark == "" {
+		return fmt.Errorf("the release of %s has no mark", key)
+	}
+	if stop != nil {
+		return stop
+	}
+	if cut != nil {
+		m.mu.Lock()
+		m.remains[key] = mark
+		m.mu.Unlock()
+		return fmt.Errorf("%w: %w", errBegun, cut)
+	}
+	m.remove(key)
+	return nil
+}
+
+func (m *removing) Finish(ctx context.Context, run string, _ int64, mark string) error {
+	key, err := m.key(ctx, run)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.calls = append(m.calls, "finish "+key)
+	_, ok := m.vms[key]
+	marked, finishErr := m.remains[key], m.finishErr
+	m.mu.Unlock()
+	switch {
+	case finishErr != nil:
+		return finishErr
+	case ok && marked != mark:
+		return fmt.Errorf("%s is not marked %s", key, mark)
+	}
+	m.remove(key)
+	return nil
+}
+
+func (m *removing) remove(key string) {
+	m.mu.Lock()
+	delete(m.vms, key)
+	delete(m.remains, key)
+	removed := m.removed
+	m.mu.Unlock()
+	m.h.engine.mu.Lock()
+	m.h.engine.vms = slices.DeleteFunc(m.h.engine.vms, func(v vm.VM) bool { return v.Key == key })
+	m.h.engine.mu.Unlock()
+	if removed != nil {
+		removed(key)
+	}
+}
+
+func (m *removing) called() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.calls)
+}
+
+// releasing is a house whose session run-1 of team A, of the controller
+// that holds firstOfA, is a stopped VM its controller stored: created
+// under a serve order, booted, with a state disk and its own checkout.
+// Team B's run-1 is the same in every name but the team.
+type releasing struct {
+	*house
+	kept    *workerrelease.Removals
+	machine *removing
+	ctx     context.Context
+	link    *workercheck.Link
+	op      workerrelease.Operation
+}
+
+const releaseRun = "run-1"
+
+var releaseState = []byte("the state disk of run-1")
+
+func admitted(now time.Time) workercheck.Admission {
+	return workercheck.Admission{
+		Under: workercheck.UnderOrder, GrantID: "order-ref", Epoch: 3, Seq: 1, CreateID: "create-1", CreatedAt: signed.At(now),
+	}
+}
+
+func newReleasing(t *testing.T) *releasing {
+	t.Helper()
+	r := &releasing{house: newHouse(t)}
+	r.restart(func(record *workercheck.VMRecord) {
+		if record.Session == releaseRun {
+			record.Kind, record.Grant, record.Admission = string(vmkind.Session), "create-1", admitted(r.now)
+		}
+	})
+	state := filepath.Join(r.dir, "state.img")
+	if err := os.WriteFile(state, releaseState, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.machine = &removing{h: r.house, vms: map[string]held{}, disks: map[string]string{}, remains: map[string]string{}}
+	for _, team := range []string{teamA, teamB} {
+		key := team + "-" + releaseRun
+		r.machine.vms[key] = held{Instance: "vm-of-" + team, Booted: true, Stopped: true, Wake: 4, Checkouts: []string{releaseRun}}
+		r.machine.disks[key] = state
+	}
+	r.bind()
+	r.ctx, r.link = r.on(teamA, firstOfA)
+	r.op = r.operation("operation-1", r.link, firstOfA)
+	return r
+}
+
+// bind opens the release records and gives them and the machine to the
+// service, as a start of the machine's agent does.
+func (r *releasing) bind() {
+	r.t.Helper()
+	kept, err := workerrelease.OpenRemovals(filepath.Join(r.dir, "releases"))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.kept = kept
+	r.service.BindRemovals(kept)
+	r.service.machine = r.machine
+}
+
+// operation is what the controller that holds host sends on l once it
+// stored the VM of releaseRun as the machine holds it.
+func (r *releasing) operation(id string, l *workercheck.Link, host ed25519.PrivateKey) workerrelease.Operation {
+	r.t.Helper()
+	const generation = 2
+	run := domain.RunID(releaseRun)
+	disk := artifact.Digest(sha256.Sum256(releaseState))
+	inventory := workerrelease.Inventory{Worker: testWorker, Booted: true, Stopped: true, Wake: 4, Disk: disk, Checkouts: []domain.RunID{run}}
+	bound, err := workerrelease.InventoryDigest(inventory)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	at := r.now.Add(time.Minute)
+	return workerrelease.Operation{
+		ID: id, Epoch: l.Epoch, Wake: 4, InventoryDigest: bound,
+		Request: workerrelease.Request{
+			Worker: testWorker, Team: l.Team.String(), Controller: encodeKey(host.Public().(ed25519.PublicKey)), CreateID: "create-1",
+			Run: run, Generation: generation, Admission: admitted(r.now),
+			Receipts: []artifact.Receipt{
+				{Run: run, Generation: generation, Wake: 4, Kind: "state", Manifest: artifact.Digest{1}, Size: int64(len(releaseState)), At: at, Clean: true, Disk: disk},
+				{Run: run, Generation: generation, Wake: 4, Checkout: run, Kind: "park", Manifest: artifact.Digest{2}, Size: 50, At: at},
+			},
+		},
+	}
+}
+
+func confirmationOf(t *testing.T, op workerrelease.Operation) workerrelease.Confirmation {
+	t.Helper()
+	digest, err := workerrelease.OperationDigest(op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return workerrelease.Confirmation{ID: op.ID, OperationDigest: digest}
+}
+
+// checks is the worker's checks as their file holds them now.
+func (r *releasing) checks() workercheck.State {
+	r.t.Helper()
+	state, err := workercheck.FileStore{Path: filepath.Join(r.dir, "host", "checks.json")}.Load()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return state
+}
+
+// records is whether the checks' file holds a record of releaseRun for
+// team at generation.
+func (r *releasing) records(team string, generation int64) bool {
+	return slices.ContainsFunc(r.checks().VMs, func(v workercheck.VMRecord) bool {
+		return v.Team == team && v.Session == releaseRun && v.Generation == generation
+	})
+}
+
+func (r *releasing) holds(team string) bool {
+	_, err := r.engine.State(context.Background(), team+"-"+releaseRun)
+	return err == nil
+}
+
+// untouched fails the test unless nothing of the release was carried out:
+// both teams' VMs and records stand, and no decision is kept.
+func (r *releasing) untouched(what string) {
+	r.t.Helper()
+	for _, team := range []string{teamA, teamB} {
+		if !r.holds(team) || !r.records(team, 2) {
+			r.t.Errorf("%s: team %s's VM or its record is gone", what, team)
+		}
+	}
+	entries, err := os.ReadDir(filepath.Join(r.dir, "releases"))
+	if err != nil || len(entries) != 0 {
+		r.t.Errorf("%s: the release records hold %d files (%v)", what, len(entries), err)
+	}
+	for _, call := range r.machine.called() {
+		if strings.HasPrefix(call, "finish ") {
+			r.t.Errorf("%s: the machine was asked to %s", what, call)
+		}
+	}
+}
+
+func TestAReleaseRemovesTheStoredVMAndThenRetiresItsGeneration(t *testing.T) {
+	r := newReleasing(t)
+	r.machine.removed = func(key string) {
+		if instance, decided, err := r.kept.Decided(r.op); instance != "vm-of-"+teamA || !decided || err != nil {
+			t.Errorf("%s was removed with the decision %q, %v, %v", key, instance, decided, err)
+		}
+		if _, removed, err := r.kept.Confirmed(r.op); removed || err != nil {
+			t.Errorf("%s's removal was kept before it was removed: %v, %v", key, removed, err)
+		}
+		if !r.records(teamA, 2) {
+			t.Errorf("the checks retired %s's generation before it was removed", key)
+		}
+	}
+	got, err := r.service.Release(r.ctx, r.op)
+	if want := confirmationOf(t, r.op); err != nil || got != want {
+		t.Fatalf("Release: %+v, %v; want %+v", got, err, want)
+	}
+	if r.holds(teamA) || r.records(teamA, 2) {
+		t.Error("team A's VM or its record is still here")
+	}
+	if !r.holds(teamB) || !r.records(teamB, 2) {
+		t.Error("team B's VM of the same session and generation, or its record, is gone")
+	}
+	if _, removed, err := r.kept.Confirmed(r.op); !removed || err != nil {
+		t.Errorf("the removal is not kept: %v, %v", removed, err)
+	}
+	state := r.checks()
+	if floor := state.Generations[teamA+"/"+releaseRun]; floor < 2 {
+		t.Errorf("the session's generations start again at %d", floor)
+	}
+	if a, err := r.s.worker.Admitted(r.link, releaseRun, 2); err != nil || a.CreateID != "create-1" {
+		t.Errorf("the ended generation's admission: %+v, %v", a, err)
+	}
+	if calls := r.machine.called(); !slices.Equal(calls, []string{"release " + teamA + "-" + releaseRun}) {
+		t.Errorf("the machine was asked %v", calls)
+	}
+}
+
+func TestNoReleaseIsTakenUntilItsRecordsAreBound(t *testing.T) {
+	r := newReleasing(t)
+	r.service.BindRemovals(nil)
+	if got, err := r.service.Release(r.ctx, r.op); err == nil {
+		t.Fatalf("Release: %+v", got)
+	}
+	r.service.BindRemovals(r.kept)
+	r.service.machine = nil
+	if got, err := r.service.Release(r.ctx, r.op); err == nil {
+		t.Fatalf("Release with nothing to remove a VM: %+v", got)
+	}
+	r.service.machine = r.machine
+	if got, err := r.service.Release(context.Background(), r.op); err == nil {
+		t.Fatalf("Release on no link: %+v", got)
+	}
+	if calls := r.machine.called(); len(calls) != 0 {
+		t.Errorf("the machine was asked %v", calls)
+	}
+	r.untouched("unbound")
+}
+
+func TestAReleaseIsRefusedUnlessItIsOfTheLinkAndTheVMThisMachineHolds(t *testing.T) {
+	key := teamA + "-" + releaseRun
+	vmIs := func(change func(*held)) func(*releasing) {
+		return func(r *releasing) {
+			h := r.machine.vms[key]
+			change(&h)
+			r.machine.vms[key] = h
+		}
+	}
+	cases := map[string]func(*releasing){
+		"never booted":  vmIs(func(h *held) { h.Booted = false }),
+		"not stopped":   vmIs(func(h *held) { h.Stopped = false }),
+		"no wake":       vmIs(func(h *held) { h.Wake = 0 }),
+		"a later wake":  vmIs(func(h *held) { h.Wake = 5 }),
+		"no checkout":   vmIs(func(h *held) { h.Checkouts = nil }),
+		"two checkouts": vmIs(func(h *held) { h.Checkouts = []string{releaseRun, "run-7"} }),
+		"no instance":   vmIs(func(h *held) { h.Instance = "" }),
+		"no state disk": func(r *releasing) { delete(r.machine.disks, key) },
+		"another state disk": func(r *releasing) {
+			other := filepath.Join(r.dir, "other.img")
+			if err := os.WriteFile(other, []byte("written since"), 0o600); err != nil {
+				r.t.Fatal(err)
+			}
+			r.machine.disks[key] = other
+		},
+		"no VM":               func(r *releasing) { delete(r.machine.vms, key) },
+		"another epoch":       func(r *releasing) { r.op.Epoch++ },
+		"another worker":      func(r *releasing) { r.op.Request.Worker = "worker-9" },
+		"another team":        func(r *releasing) { r.op.Request.Team = teamB },
+		"another controller":  func(r *releasing) { r.op.Request.Controller = encodeKey(secondOfA.Public().(ed25519.PublicKey)) },
+		"another session":     func(r *releasing) { r.op.Request.Run = "run-4" },
+		"another generation":  func(r *releasing) { r.op.Request.Generation = 3 },
+		"another create":      func(r *releasing) { r.op.Request.CreateID = "create-2" },
+		"another admission":   func(r *releasing) { r.op.Request.Admission.Seq = 2 },
+		"an admission's time": func(r *releasing) { r.op.Request.Admission.CreatedAt = signed.At(r.now.Add(time.Second)) },
+		"no receipt":          func(r *releasing) { r.op.Request.Receipts = nil },
+		"no state receipt":    func(r *releasing) { r.op.Request.Receipts = r.op.Request.Receipts[1:] },
+		"no checkout receipt": func(r *releasing) { r.op.Request.Receipts = r.op.Request.Receipts[:1] },
+		"a receipt of another wake": func(r *releasing) {
+			r.op.Request.Receipts[1].Wake = 3
+		},
+		"no id": func(r *releasing) { r.op.ID = "" },
+		"the other team's link": func(r *releasing) {
+			r.ctx, r.link = r.on(teamB, onlyOfB)
+		},
+		"the team's other controller's link": func(r *releasing) {
+			r.ctx, r.link = r.on(teamA, secondOfA)
+		},
+		"the other team's own operation on team A's link": func(r *releasing) {
+			_, l := r.on(teamB, onlyOfB)
+			r.op = r.operation("operation-1", l, onlyOfB)
+		},
+		"a closed link": func(r *releasing) { r.s.CloseLink(r.link) },
+		"a record that changes as the VM is read": func(r *releasing) {
+			r.machine.before = func() {
+				if err := r.s.worker.Destroy(r.link, releaseRun, 2); err != nil {
+					r.t.Error(err)
+				}
+			}
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newReleasing(t)
+			change(r)
+			got, err := r.service.Release(r.ctx, r.op)
+			if err == nil || got != (workerrelease.Confirmation{}) {
+				t.Fatalf("Release: %+v, %v", got, err)
+			}
+			if name == "a record that changes as the VM is read" {
+				if !r.holds(teamA) {
+					t.Error("the VM was removed under a record that changed")
+				}
+				return
+			}
+			r.untouched(name)
+		})
+	}
+}
+
+func TestAReleaseCutShortIsCarriedOnOnlyByItsOwnOperation(t *testing.T) {
+	r := newReleasing(t)
+	key := teamA + "-" + releaseRun
+	r.machine.cut, r.machine.finishErr = errors.New("the machine stopped"), errors.New("the machine is stopped")
+	if got, err := r.service.Release(r.ctx, r.op); err == nil {
+		t.Fatalf("a release cut short answered %+v", got)
+	}
+	if !r.records(teamA, 2) {
+		t.Fatal("the checks retired a generation whose removal was cut short")
+	}
+	if _, removed, err := r.kept.Confirmed(r.op); removed || err != nil {
+		t.Fatalf("a removal cut short is kept: %v, %v", removed, err)
+	}
+
+	// The agent starts again over what the cut left.
+	r.machine.cut, r.machine.finishErr = nil, nil
+	r.restart(func(*workercheck.VMRecord) {})
+	r.bind()
+	r.ctx, r.link = r.on(teamA, firstOfA)
+
+	asked := len(r.machine.called())
+	other := r.operation("operation-2", r.link, firstOfA)
+	if got, err := r.service.Release(r.ctx, other); err == nil {
+		t.Fatalf("another operation carried the removal on: %+v", got)
+	}
+	changed := r.op
+	changed.Request.Receipts = slices.Clone(changed.Request.Receipts)
+	changed.Request.Receipts[1].Size++
+	if got, err := r.service.Release(r.ctx, changed); err == nil {
+		t.Fatalf("a changed operation carried the removal on: %+v", got)
+	}
+	if !r.holds(teamA) || !r.records(teamA, 2) {
+		t.Fatal("the VM's remains or its record went under another operation")
+	}
+	for _, call := range r.machine.called()[asked:] {
+		if strings.HasPrefix(call, "finish ") {
+			t.Fatalf("the machine was asked to %s", call)
+		}
+	}
+
+	got, err := r.service.Release(r.ctx, r.op)
+	if want := confirmationOf(t, r.op); err != nil || got != want {
+		t.Fatalf("the same operation again: %+v, %v", got, err)
+	}
+	if calls := r.machine.called(); calls[len(calls)-1] != "finish "+key {
+		t.Fatalf("the machine was asked %v", calls)
+	}
+	if r.holds(teamA) || r.records(teamA, 2) || !r.holds(teamB) || !r.records(teamB, 2) {
+		t.Error("the removal carried on did not remove team A's VM alone")
+	}
+}
+
+func TestAReleaseStoppedBeforeItsVMIsMarkedChecksThatVMAgainInFull(t *testing.T) {
+	key := teamA + "-" + releaseRun
+	cases := map[string]struct {
+		change  func(*releasing)
+		removes bool
+	}{
+		"the VM as it was": {func(*releasing) {}, true},
+		"a later wake": {func(r *releasing) {
+			h := r.machine.vms[key]
+			h.Wake = 5
+			r.machine.vms[key] = h
+		}, false},
+		"a state disk written since": {func(r *releasing) {
+			other := filepath.Join(r.dir, "other.img")
+			if err := os.WriteFile(other, []byte("written since"), 0o600); err != nil {
+				r.t.Fatal(err)
+			}
+			r.machine.disks[key] = other
+		}, false},
+		"another VM under the same names, with the same readings": {func(r *releasing) {
+			h := r.machine.vms[key]
+			h.Instance = "another-vm"
+			r.machine.vms[key] = h
+		}, false},
+		"remains another removal marked": {func(r *releasing) {
+			r.machine.remains[key] = "another removal's mark"
+		}, false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newReleasing(t)
+			r.machine.stop = errors.New("the machine stopped")
+			if got, err := r.service.Release(r.ctx, r.op); err == nil {
+				t.Fatalf("a release that stopped answered %+v", got)
+			}
+			if instance, decided, err := r.kept.Decided(r.op); instance != "vm-of-"+teamA || !decided || err != nil {
+				t.Fatalf("the decision: %q, %v, %v", instance, decided, err)
+			}
+			if !r.holds(teamA) || !r.records(teamA, 2) {
+				t.Fatal("the VM or its record went with a release that stopped")
+			}
+
+			r.machine.stop = nil
+			c.change(r)
+			r.restart(func(*workercheck.VMRecord) {})
+			r.bind()
+			r.ctx, r.link = r.on(teamA, firstOfA)
+			got, err := r.service.Release(r.ctx, r.op)
+			if !c.removes {
+				if err == nil {
+					t.Fatalf("Release: %+v", got)
+				}
+				if !r.holds(teamA) || !r.records(teamA, 2) {
+					t.Error("the VM or its record went under a decision made for another")
+				}
+				return
+			}
+			if want := confirmationOf(t, r.op); err != nil || got != want {
+				t.Fatalf("Release: %+v, %v", got, err)
+			}
+			if r.holds(teamA) || r.records(teamA, 2) || !r.holds(teamB) || !r.records(teamB, 2) {
+				t.Error("the release did not remove team A's VM alone")
+			}
+			for _, call := range r.machine.called() {
+				if strings.HasPrefix(call, "finish ") {
+					t.Errorf("the machine was asked to %s for a VM it never marked", call)
+				}
+			}
+		})
+	}
+}
+
+func TestRemainsUnderNoDecisionAreLeft(t *testing.T) {
+	r := newReleasing(t)
+	r.machine.remains[teamA+"-"+releaseRun] = "another removal's mark"
+	if got, err := r.service.Release(r.ctx, r.op); err == nil {
+		t.Fatalf("Release: %+v", got)
+	}
+	r.untouched("remains")
+}
+
+func TestAnAnsweredReleaseIsAnsweredAgainAndRemovesNothing(t *testing.T) {
+	r := newReleasing(t)
+	want := confirmationOf(t, r.op)
+	if got, err := r.service.Release(r.ctx, r.op); err != nil || got != want {
+		t.Fatalf("Release: %+v, %v", got, err)
+	}
+	asked := r.machine.called()
+	if got, err := r.service.Release(r.ctx, r.op); err != nil || got != want {
+		t.Fatalf("the same operation again: %+v, %v", got, err)
+	}
+
+	r.restart(func(*workercheck.VMRecord) {})
+	r.bind()
+	r.ctx, r.link = r.on(teamA, firstOfA)
+	if got, err := r.service.Release(r.ctx, r.op); err != nil || got != want {
+		t.Fatalf("the same operation after a restart: %+v, %v", got, err)
+	}
+	changed := r.op
+	changed.Wake++
+	if got, err := r.service.Release(r.ctx, changed); err == nil {
+		t.Fatalf("a changed operation was answered %+v", got)
+	}
+	if calls := r.machine.called(); !slices.Equal(calls, asked) {
+		t.Errorf("the machine was asked %v after its answer, and %v before", calls, asked)
+	}
+	if !r.holds(teamB) || !r.records(teamB, 2) {
+		t.Error("team B's VM or its record is gone")
+	}
+}
+
+func TestAKeptRemovalRetiresTheGenerationItsCutLeftCounted(t *testing.T) {
+	r := newReleasing(t)
+	// The agent stopped once the removal was kept and before the checks
+	// retired the generation.
+	if err := r.kept.Decide(r.op, "vm-of-"+teamA); err != nil {
+		t.Fatal(err)
+	}
+	r.machine.remove(teamA + "-" + releaseRun)
+	if _, err := r.kept.Removed(r.op); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.service.Release(r.ctx, r.op)
+	if want := confirmationOf(t, r.op); err != nil || got != want {
+		t.Fatalf("Release: %+v, %v", got, err)
+	}
+	if r.records(teamA, 2) || !r.records(teamB, 2) {
+		t.Error("the checks did not retire team A's generation alone")
+	}
+	if calls := r.machine.called(); len(calls) != 0 {
+		t.Errorf("the machine was asked %v", calls)
+	}
+}
+
+func TestAKeptRemovalAnswersNothingOfALaterVM(t *testing.T) {
+	later := vm.VM{Key: teamA + "-" + releaseRun, Booted: true}
+	cases := map[string]func(*releasing){
+		"a VM of the session on the machine again": func(r *releasing) {
+			r.engine.mu.Lock()
+			r.engine.vms = append(r.engine.vms, later)
+			r.engine.mu.Unlock()
+		},
+		"a later generation in the checks": func(r *releasing) {
+			r.s.Close()
+			if err := r.teams.Close(); err != nil {
+				r.t.Fatal(err)
+			}
+			store := workercheck.FileStore{Path: filepath.Join(r.dir, "host", "checks.json")}
+			state := r.checks()
+			state.VMs = append(state.VMs, workercheck.VMRecord{
+				Team: teamA, Session: releaseRun, Controller: r.op.Request.Controller, Kind: string(vmkind.Session),
+				Generation: 3, Grant: "create-2", Admission: admitted(r.now),
+			})
+			if err := store.Save(state); err != nil {
+				r.t.Fatal(err)
+			}
+			r.open()
+			r.bind()
+			r.ctx, r.link = r.on(teamA, firstOfA)
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newReleasing(t)
+			if _, err := r.service.Release(r.ctx, r.op); err != nil {
+				t.Fatal(err)
+			}
+			asked := r.machine.called()
+			change(r)
+			if got, err := r.service.Release(r.ctx, r.op); err == nil {
+				t.Fatalf("Release: %+v", got)
+			}
+			if calls := r.machine.called(); !slices.Equal(calls, asked) {
+				t.Errorf("the machine was asked %v", calls[len(asked):])
+			}
+			if name == "a later generation in the checks" && !r.records(teamA, 3) {
+				t.Error("the later generation's record is gone")
+			}
+		})
+	}
+}
+
+func TestAReleaseWaitsTheTurnOfTheSessionsCreates(t *testing.T) {
+	r := newReleasing(t)
+	leave, err := r.service.turn(r.ctx, teamA+"/"+releaseRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waited, cancel := context.WithCancel(r.ctx)
+	gaveUp := make(chan error, 1)
+	go func() {
+		_, releaseErr := r.service.Release(waited, r.op)
+		gaveUp <- releaseErr
+	}()
+	cancel()
+	if err = <-gaveUp; !errors.Is(err, context.Canceled) {
+		t.Fatalf("a release that gave up its wait: %v", err)
+	}
+	r.untouched("waiting")
+
+	done := make(chan error, 1)
+	go func() {
+		_, releaseErr := r.service.Release(r.ctx, r.op)
+		done <- releaseErr
+	}()
+	select {
+	case err = <-done:
+		t.Fatalf("a release ran during a create's turn: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if calls := r.machine.called(); len(calls) != 0 {
+		t.Fatalf("the machine was asked %v during a create's turn", calls)
+	}
+	leave()
+	if err = <-done; err != nil {
+		t.Fatal(err)
+	}
+}
