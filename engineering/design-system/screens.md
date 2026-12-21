@@ -789,7 +789,8 @@ Under 768px of window ([layout.md](layout.md#phone)). Each screen does one job, 
   menu once it is open.
 - **A session:** a compact header (back, title, state, agent and mode, the main action, menu); the views as one tab row
   that scrolls sideways (Chat, Changes, Terminal, Trace, Files, Browser), Details in the menu; the pinned composer with
-  its tray (branch, to-dos, files) as icon and number, under a request when one waits.
+  its tray (branch, to-dos, files) as icon and number, and the sandbox's meters as one mark where they fit, under a
+  request when one waits.
 - **Needs you:** the same list, full width; the answer rows and buttons grow to 44px, keycaps hide, and the reply
   field stays above the keyboard.
 - **New session:** a bottom sheet: the task box first with its pickers (agent, model, mode, workspace and base) inside

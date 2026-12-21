@@ -570,7 +570,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
       {!notesWide && <NotesStrip run={run} room={room} className={cn(sessionColumn, 'pb-2')} />}
       <FinishBox run={run} className={cn(sessionColumn, 'pb-2')} />
       <TypingIndicator runID={run.id} className={cn(sessionColumn, 'pb-2')} />
-      <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} tray={<SessionTray run={run} go={nav.go} changes={!changesBeside} />} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} />
+      <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} tray={<SessionTray run={run} go={nav.go} changes={!changesBeside} active={active} openDetails={() => nav.reveal('details-people')} />} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} />
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{announcement}</span>
       {drop.overlay}
     </div>

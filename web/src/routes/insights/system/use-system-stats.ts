@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { ApiError, type Api } from '@/lib/api'
 import { useStore } from '@/store'
 import { message } from '@/lib/format'
@@ -49,21 +49,94 @@ function visible(): boolean {
   return document.visibilityState === 'visible'
 }
 
-export function useSystemStats(client: Api, connection: string): SystemStatsState {
-  const [stats, setStats] = useState<SystemStats | null>(null)
-  const [error, setError] = useState('')
-  const [unsupported, setUnsupported] = useState(false)
-  const [intervalMs, setIntervalMs] = useState(defaultIntervalMs)
+type Shared = Omit<SystemStatsState, 'paused'>
+
+// One reader for the page: every hook shows the same answers, and one loop polls while any of them asks.
+const fresh: Shared = { stats: null, error: '', unsupported: false, intervalMs: defaultIntervalMs }
+let shared = fresh
+let owner: string | null | undefined
+let newest = 0
+let readers = 0
+let stopPolling: (() => void) | undefined
+const listeners = new Set<() => void>()
+
+function publish(next: Shared) {
+  shared = next
+  for (const changed of listeners) changed()
+}
+
+function startOver(identity: string | null) {
+  owner = identity
+  newest = 0
+  publish(fresh)
+}
+
+function subscribe(changed: () => void) {
+  listeners.add(changed)
+  return () => {
+    listeners.delete(changed)
+    if (listeners.size > 0) return
+    shared = fresh
+    newest = 0
+  }
+}
+
+function poll(client: Api): () => void {
+  let stopped = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let inFlight: AbortController | undefined
+  const read = async (again: boolean) => {
+    let wait = shared.intervalMs
+    const controller = new AbortController()
+    inFlight = controller
+    const deadline = setTimeout(() => controller.abort(new Error(`system.stats did not answer within ${answerWithinMs / 1000}s`)), answerWithinMs)
+    try {
+      const result = await client.systemStats({ since_ms: newest }, controller.signal)
+      if (stopped) return
+      newest = Math.max(newest, result.samples.at(-1)?.t_ms ?? 0)
+      wait = result.interval_ms || defaultIntervalMs
+      publish({ stats: fold(shared.stats, result), error: '', unsupported: false, intervalMs: wait })
+      if (!again && result.containers.some((c) => c.cpu_cores === undefined)) {
+        timer = setTimeout(() => void read(true), measuredAgainMs)
+        return
+      }
+    } catch (e) {
+      if (stopped) return
+      if (e instanceof ApiError && (e.status === 404 || e.code === METHOD_NOT_FOUND)) {
+        publish({ ...shared, unsupported: true })
+        return
+      }
+      publish({ ...shared, error: message(e) })
+    } finally {
+      clearTimeout(deadline)
+    }
+    timer = setTimeout(() => void read(false), wait)
+  }
+  void read(false)
+  return () => {
+    stopped = true
+    clearTimeout(timer)
+    inFlight?.abort()
+  }
+}
+
+function hold(client: Api): () => void {
+  if (readers++ === 0) stopPolling = poll(client)
+  return () => {
+    if (--readers > 0) return
+    stopPolling?.()
+    stopPolling = undefined
+  }
+}
+
+/** `on` false keeps the last answers on screen and asks for none. */
+export function useSystemStats(client: Api, connection: string, on = true): SystemStatsState {
+  const { stats, error, unsupported, intervalMs } = useSyncExternalStore(subscribe, () => shared)
   const [shown, setShown] = useState(visible)
-  const newest = useRef(0)
-  const every = useRef(defaultIntervalMs)
   const identity = useStore((s) => s.identityKey)
 
   useEffect(() => {
-    setStats(null)
-    setError('')
-    setUnsupported(false)
-    newest.current = 0
+    if (identity !== owner) startOver(identity)
   }, [identity])
 
   useEffect(() => {
@@ -72,50 +145,9 @@ export function useSystemStats(client: Api, connection: string): SystemStatsStat
     return () => document.removeEventListener('visibilitychange', onChange)
   }, [])
 
-  const polling = connection === 'live' && shown && !unsupported
+  const polling = on && connection === 'live' && shown && !unsupported
 
-  useEffect(() => {
-    if (!polling) return
-    let stopped = false
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let inFlight: AbortController | undefined
-    const poll = async (again: boolean) => {
-      let wait = every.current
-      const controller = new AbortController()
-      inFlight = controller
-      const deadline = setTimeout(() => controller.abort(new Error(`system.stats did not answer within ${answerWithinMs / 1000}s`)), answerWithinMs)
-      try {
-        const result = await client.systemStats({ since_ms: newest.current }, controller.signal)
-        if (stopped) return
-        newest.current = Math.max(newest.current, result.samples.at(-1)?.t_ms ?? 0)
-        setStats((previous) => fold(previous, result))
-        setError('')
-        every.current = result.interval_ms || defaultIntervalMs
-        setIntervalMs(every.current)
-        wait = every.current
-        if (!again && result.containers.some((c) => c.cpu_cores === undefined)) {
-          timer = setTimeout(() => void poll(true), measuredAgainMs)
-          return
-        }
-      } catch (e) {
-        if (stopped) return
-        if (e instanceof ApiError && (e.status === 404 || e.code === METHOD_NOT_FOUND)) {
-          setUnsupported(true)
-          return
-        }
-        setError(message(e))
-      } finally {
-        clearTimeout(deadline)
-      }
-      timer = setTimeout(() => void poll(false), wait)
-    }
-    void poll(false)
-    return () => {
-      stopped = true
-      clearTimeout(timer)
-      inFlight?.abort()
-    }
-  }, [client, polling, identity])
+  useEffect(() => (polling ? hold(client) : undefined), [client, polling, identity])
 
   return { stats, error, unsupported, paused: !shown ? 'hidden' : connection === 'live' ? null : 'offline', intervalMs }
 }

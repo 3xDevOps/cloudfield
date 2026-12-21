@@ -3121,7 +3121,9 @@ limit: <size> of <limit>` until a new sandbox starts, and is otherwise a
 session whose sandbox was released: a message, mail or **Resume** starts a
 new one on its branch ([A new sandbox](#a-new-sandbox)).
 
-**Where the size shows.** The session's **Sandbox size** row in Details,
+**Where the size shows.** The **Disk** bar under the session's message box
+in Chat ([Enhanced sessions](enhanced-sessions.md)); the session's
+**Sandbox size** row in Details,
 with the limit, the parts and when it was measured. Where writes fail at
 the limit, it reads `At the limit, writes fail until files are deleted.`
 from 80% and `Writes fail with "No space left on device" until files are
