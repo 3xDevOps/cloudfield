@@ -2,6 +2,7 @@ package teamslice
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -25,10 +26,15 @@ const DiskCheckInterval = 5 * time.Second
 // whole, and the sizes are then partial. It reads names and sizes only,
 // never a file's content.
 func Account(dataDir string, key teamkey.Key) (sizes map[string]int64, uncounted bool, err error) {
+	return AccountContext(context.Background(), dataDir, key)
+}
+
+// AccountContext is Account with a cancellation deadline for the walk.
+func AccountContext(ctx context.Context, dataDir string, key teamkey.Key) (sizes map[string]int64, uncounted bool, err error) {
 	if !key.Valid() {
 		return nil, false, fmt.Errorf("team slice: team key %q is not valid", key)
 	}
-	return disk.MeasureStoredTree(filepath.Join(dataDir, teamsDir), key.String(), quarantineDir)
+	return disk.MeasureStoredTreeContext(ctx, filepath.Join(dataDir, teamsDir), key.String(), quarantineDir)
 }
 
 // MaxWriteRate is the most each of writers VMs may write a second so that
