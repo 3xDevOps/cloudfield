@@ -526,7 +526,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
     }, () => void draftAttempt(run.id, () => Promise.reject(new Error(optionUnsent))).then(resolve))
   })
 
-  if (docked && (gate || down)) return null
+  if (docked && (gate || reconnecting)) return null
   if (gate) {
     return (
       <ComposerFrame>
