@@ -323,8 +323,9 @@ row, a toolbar. Nothing in it breaks onto a second line by its length.
 4. **Stack on purpose, never by luck.** A row that cannot fit stacks as a whole at a width of its own container: the
    control under its label, the actions under the line, for every row of the card or list at once.
 5. **Only peers flow.** A group of equal items with no action inside it (filter chips, a legend, the New session
-   choices, a card's or summary row's facts beside their pinned actions) may wrap like text; mark it `data-flow`.
-   Nothing else wraps.
+   choices, a card's or summary row's facts beside their pinned actions) may wrap like text. So may the few layouts
+   that wrap as a whole by their own rule: a callout's actions under its text, a phone page's view switch under its
+   title, a table's rows stacked by the table's width. Mark each `data-flow`. Nothing else wraps.
 6. **Measure the container, not the window.** Folds and stacks follow the row's own container (a container query, or
    `useOverflowFold` where only the content can tell), because the sidebar, the side panel, the Assistant and the
    workbench change a row's width at any window width. Window breakpoints are for the phone layout only.
