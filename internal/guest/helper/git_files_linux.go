@@ -50,6 +50,11 @@ const gitEndGrace = 5 * time.Second
 
 // ownerGitOutput is ownerGit that returns what git printed.
 func ownerGitOutput(ctx context.Context, dir string, stdin io.Reader, args ...string) (string, error) {
+	return ownerGitEnv(ctx, dir, nil, stdin, args...)
+}
+
+// ownerGitEnv is ownerGitOutput with env added to git's environment.
+func ownerGitEnv(ctx context.Context, dir string, env []string, stdin io.Reader, args ...string) (string, error) {
 	info, err := os.Stat(dir)
 	if err != nil {
 		return "", err
@@ -57,6 +62,7 @@ func ownerGitOutput(ctx context.Context, dir string, stdin io.Reader, args ...st
 	st := info.Sys().(*syscall.Stat_t)
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...)...)
 	cmd.Env = append([]string{"PATH=" + defaultPath, "HOME=/", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "LC_ALL=C"}, gitengine.ConfigEnv(gitLimits)...)
+	cmd.Env = append(cmd.Env, env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: st.Uid, Gid: st.Gid, NoSetGroups: true}}
 	cmd.Stdin = stdin
 	// Git that is told to end removes the lock files it holds; killed, it
