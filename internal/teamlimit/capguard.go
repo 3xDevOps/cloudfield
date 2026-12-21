@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
@@ -157,10 +158,23 @@ func (g *CapGuard) run(ctx context.Context, key teamkey.Key, record func(*guarde
 	defer g.leave(team)
 
 	if !guarding {
-		if release {
-			return g.thaw(ctx, key, team, c)
+		if !release {
+			return nil
 		}
-		return nil
+		if len(team.frozen) > 0 {
+			vms, listErr := g.VMs.List(ctx, key)
+			if listErr != nil {
+				return fmt.Errorf("%w: list the VMs of team %s: %w", ErrPending, key, listErr)
+			}
+			// A VM that is gone has nothing to thaw, and the runtime may
+			// refuse it.
+			for id := range team.frozen {
+				if !slices.ContainsFunc(vms, func(v teamslice.VM) bool { return v.ID == id }) {
+					delete(team.frozen, id)
+				}
+			}
+		}
+		return g.thaw(ctx, key, team, c)
 	}
 	state, err := g.Slice.State(key)
 	if err != nil {
