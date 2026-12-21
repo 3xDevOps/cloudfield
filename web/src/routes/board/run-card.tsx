@@ -5,7 +5,7 @@ import { ProtectedMark } from '@/components/protected-mark'
 import { Slot } from '@/components/slots'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
-import { Card, CardControls, CardFooter, CardTitle } from '@/components/ui/card'
+import { Card, CardControls, CardFooter, CardTitle, givesWay } from '@/components/ui/card'
 import { Popover, PopoverAnchor } from '@/components/ui/popover'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { Shimmer } from '@/components/ui/shimmer'
@@ -140,7 +140,7 @@ export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
             className="mt-0.5 pl-5.25"
             facts={(
               <>
-                {addsToGroup(card, facts.label, repeats) && <StateBadge tone={facts.tone} mark={facts.mark} label={facts.label} title={facts.sentence}>{facts.label}</StateBadge>}
+                {addsToGroup(card, facts.label, repeats) && <StateBadge tone={facts.tone} mark={facts.mark} label={facts.label} title={facts.sentence} className={givesWay}>{facts.label}</StateBadge>}
                 <RelativeTime compact at={facts.since} />
                 {card.workspaceName && <span className="max-w-full min-w-0 truncate">{card.workspaceName}</span>}
                 {card.childRuns && <ChildRunCounts summary={card.childRuns} />}
