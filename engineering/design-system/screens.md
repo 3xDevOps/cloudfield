@@ -480,6 +480,9 @@ Write the task, pick agent, model, mode and workspace, launch.
   New branch name (Optional); "Move to another login when one runs out", Account, Fallback and Save as default; Permission as
   [choice cards](forms.md#radios-and-choice-cards) that keep their consequence, and Permission prompts; Subsessions
   as a checkbox, Extra repos and Session limits.
+- **Subsession agents** shows up to three enabled logos, an overflow count and a warning for sign-in problems.
+  Its popover and Settings → Subsessions share the same compact switches. Multiple accounts sit under the agent,
+  each with a member picture and name. Settings shows the switches inline.
 - **Leaving:** Esc, an action that goes to another page (Set up an agent, Add a workspace, Open workspace settings) or
   a launch in flight keeps the form as the current draft. Leaving by any other way (a tab, the sidebar, Back) keeps a
   form with a task, images, dictation or a launch in flight, and drops a blank one, remembering the agent, mode and
