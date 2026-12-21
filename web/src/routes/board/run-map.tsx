@@ -9,7 +9,7 @@ import { layoutRunMap, mapMetrics, runKey, type RunMapLayout } from '@/routes/bo
 import { MapWorld } from '@/routes/board/map-world'
 import type { MergeProposal } from '@/lib/types'
 import type { MapCard } from '@/routes/board/selectors'
-import { SummaryRow } from '@/routes/board/summary'
+import { SummaryRow, type ViewFilterSet } from '@/routes/board/summary'
 import { useMapMotion } from '@/routes/board/use-map-motion'
 import { useStore } from '@/store'
 import { byChange, byWait } from '@/store/selectors'
@@ -18,16 +18,18 @@ import { maxBoardMapZoom, minBoardMapZoom, normalizeBoardMapViewport, type Board
 const controls = 'button:not([data-card-open]), a, input, select, textarea, [role="button"], [contenteditable], [data-slot="card-controls"]'
 // Below this fit zoom cards are unreadable, so a first visit starts at 100% on the newest runs instead.
 const legibleZoom = 0.5
+/** The summary row with the Map's options inline: the counts, Show older, Show archived and the workspace scope. */
+const mapOptionsWidth = 720
 
 type MapProps = {
   scope: string
   agentNames: Record<string, string>
-  actions?: ReactNode
+  options?: ReactNode
+  filters?: ViewFilterSet
   merges?: MergeProposal[]
   notices?: ReactNode
   empty?: ReactNode
-  /** The server holds sessions in scope that `cards` leave out, `failedLeft` of which ended failed or interrupted. */
-  partial?: boolean
+  /** Sessions in scope that the server holds and `cards` leave out, which ended failed or interrupted. */
   failedLeft?: number
 }
 
@@ -46,7 +48,7 @@ export function RunMap({ cards, ...props }: MapProps & { cards: MapCard[] }) {
   return <MapViewport key={props.scope} layout={layout} cards={cards} {...props} />
 }
 
-function MapViewport({ layout, cards, scope, agentNames, actions, merges, notices, empty, partial, failedLeft }: MapProps & { layout: RunMapLayout; cards: MapCard[] }) {
+function MapViewport({ layout, cards, scope, agentNames, options, filters, merges, notices, empty, failedLeft }: MapProps & { layout: RunMapLayout; cards: MapCard[] }) {
   const setSavedViewport = useStore((s) => s.setBoardMapViewport)
   const setFolded = useStore((s) => s.setBoardMapFolded)
   const [viewport, setViewport] = useState<BoardMapViewport>(() =>
@@ -291,10 +293,10 @@ function MapViewport({ layout, cards, scope, agentNames, actions, merges, notice
         working={cards.filter((card) => card.group === 'working' && card.state !== 'paused').length}
         paused={cards.filter((card) => card.state === 'paused').length}
         onPick={(card) => reveal(runKey(card))}
-      >
-        <h2 className="text-ui-sm text-muted">Sessions <span className="tabular-nums">{cards.length}{partial && ' shown'}</span></h2>
-        {actions}
-      </SummaryRow>
+        roomFor={mapOptionsWidth}
+        options={options}
+        filters={filters}
+      />
       {notices}
       <p id={instructionsId} className="sr-only">
         Drag the canvas or use the arrow keys to pan. Scroll to pan; Control or Command plus scroll zooms around the pointer.
