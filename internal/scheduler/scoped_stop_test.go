@@ -299,8 +299,10 @@ func TestAScopedVMRecoveryLeftRunningHoldsItsAwakeSession(t *testing.T) {
 
 // settlesOnceHalted halts run's VM, which a pause that got no reply left
 // running, and reports through t that the session holds its awake session
-// until the halt is seen and no longer.
-func settlesOnceHalted(t *testing.T, e *testEnv, s *Scheduler, hr *haltRuntime, run domain.RunID, cid runtime.ID) {
+// until the halt is seen and no longer. restarted says s recovered the
+// session: its pass over halted VMs, which starts behind recovery, runs a
+// VM it finds halted for as long as it takes to reattach to its agent.
+func settlesOnceHalted(t *testing.T, e *testEnv, s *Scheduler, hr *haltRuntime, run domain.RunID, cid runtime.ID, restarted bool) {
 	t.Helper()
 	ctx := t.Context()
 	s.mu.Lock()
@@ -321,6 +323,15 @@ func settlesOnceHalted(t *testing.T, e *testEnv, s *Scheduler, hr *haltRuntime, 
 		s.settleUnstopped(ctx)
 		return !slices.ContainsFunc(s.AwakeSessions(), func(h domain.AwakeSession) bool { return h.Run == run })
 	})
+	if restarted {
+		// The pass may read the VM as halted only now. This one returns
+		// with the VM taken up and halted again, by it or by that pass,
+		// which then leaves a VM it holds as it is.
+		s.takeUpHalted(ctx)
+		if takenUp(t, s, run) == nil {
+			t.Fatal("the halted VM was taken up without its agent's session")
+		}
+	}
 	if state := s.Sleep(run); holdsTheAwakeSession(t, e, s, run) || !state.InMemory || hr.saveCount() != 0 || containerState(e.container(t, run)) != "paused" {
 		t.Fatalf("the halted session is %+v in a %s VM after %d saves; want it asleep in memory, holding no awake session", state, containerState(e.container(t, run)), hr.saveCount())
 	}
@@ -353,7 +364,7 @@ func TestAScopedVMThatHaltsLateGivesUpItsAwakeSession(t *testing.T) {
 		}
 		git.fail.Store(false)
 		hr.beforeHalt = nil
-		settlesOnceHalted(t, e, e.sched, hr, run, cid)
+		settlesOnceHalted(t, e, e.sched, hr, run, cid, false)
 
 		if len(e.sched.PendingInputs(run)) != 1 {
 			t.Fatalf("%d requests pending once halted, want the request kept", len(e.sched.PendingInputs(run)))
@@ -383,7 +394,7 @@ func TestAScopedVMThatHaltsLateGivesUpItsAwakeSession(t *testing.T) {
 			return slices.ContainsFunc(s2.AwakeSessions(), func(h domain.AwakeSession) bool { return h.Run == run })
 		})
 		hr.beforeHalt = nil
-		settlesOnceHalted(t, e, s2, hr, run, cid)
+		settlesOnceHalted(t, e, s2, hr, run, cid, true)
 	})
 }
 
