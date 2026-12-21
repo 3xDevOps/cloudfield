@@ -457,7 +457,27 @@ describe('Claude Code logins', () => {
     mount()
     await flush()
     manageLogins()
-    expect(screen.getByRole('switch', { name: 'Use usage credits, default' }).getAttribute('aria-checked')).toBe('true')
+    const credits = screen.getByRole('switch', { name: 'Use usage credits, default' })
+    expect(credits.getAttribute('aria-checked')).toBe('true')
+    // Turned off, the server drops the lone row, and refuses to turn the switch on again without an added login.
+    vi.mocked(api.agentLoginUsageCredits).mockResolvedValue({})
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, position: 0 }]))
+    fireEvent.click(credits)
+    expect(api.agentLoginUsageCredits).toHaveBeenCalledWith('claude', 'default', false)
+    await waitFor(() => expect(screen.queryByRole('switch', { name: 'Use usage credits, default' })).toBeNull())
+    expect(screen.getByRole('listitem', { name: 'Login default' })).toBeDefined()
+  })
+
+  it('lists a lone default login while a session reports usage credits in use, with no switch the server would refuse', async () => {
+    useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-usage-credits'] } })
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, using_credits_at: new Date().toISOString(), position: 0 }]))
+    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
+    mount()
+    await flush()
+    manageLogins()
+    const row = within(screen.getByRole('listitem', { name: 'Login default' }))
+    expect(row.getByText('Using usage credits')).toBeDefined()
+    expect(row.queryAllByRole('switch')).toEqual([])
   })
 
   it('opens Claude Code logins beside the agent list and names the teammates shares reach', async () => {

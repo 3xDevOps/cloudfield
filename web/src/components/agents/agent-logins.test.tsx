@@ -280,6 +280,16 @@ describe('login list', () => {
       expect(credits).toHaveBeenCalledWith('claude', 'lgn-work0000001', false)
     })
 
+    it('lets a login that is no longer a subscription turn a switch left on off, and says it does nothing', async () => {
+      const user = userEvent.setup()
+      const credits = vi.fn<Api['agentLoginUsageCredits']>().mockResolvedValue({})
+      render(<LoginsWithUsage logins={[logins[0]!, { ...logins[2]!, usage_credits: true }]} sharedWith={[]} client={fakeApi({ agentLoginUsageCredits: credits })} onChanged={async () => true} />)
+      const left = screen.getByRole('switch', { name: 'Use usage credits, console', description: 'Does nothing here: only a Claude subscription login spends usage credits.' })
+      expect(left.getAttribute('aria-checked')).toBe('true')
+      await user.click(left)
+      expect(credits).toHaveBeenCalledWith('claude', 'lgn-console0001', false)
+    })
+
     it('offers the switch on subscription logins alone, and on none against a server without it', () => {
       show()
       expect(screen.getAllByRole('switch', { name: /^Use usage credits/ }).map((item) => item.getAttribute('aria-label'))).toEqual(['Use usage credits, default', 'Use usage credits, work'])

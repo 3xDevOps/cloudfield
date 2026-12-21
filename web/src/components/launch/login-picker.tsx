@@ -140,7 +140,7 @@ export function LoginHelp({ logins, value, usage = {}, now, moves }: {
       ? `Stays on this login${never}.`
       : pickedLimit
         ? picked.usage_credits && !creditsRefused(picked, now)
-          ? 'At its limit, but set to use usage credits: the session starts here, and moves to your first other automatic login with usage left if Claude refuses.'
+          ? 'At its limit, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.'
           : 'At its limit, so the session may start on your first other automatic login with usage left.'
         : picked.per_use
           ? "No usage windows: it moves on only if Anthropic reports it out of credit; otherwise it stops with Anthropic's error."

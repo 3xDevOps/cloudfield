@@ -943,21 +943,23 @@ To keep sessions on a login at its plan limit rather than pass it over:
    ```
 
 `cloudfield agent logins` then shows `on` under `CREDITS`. The dashboard shows
-the switch only on a login of kind `subscription`, and only when the server
-lists the `logins-usage-credits` feature. The switch neither
+the switch only when the server lists the `logins-usage-credits` feature, and
+only on a login of kind `subscription`, or of another kind while the switch is
+still on, where it does nothing and you can turn it off. The switch neither
 turns usage credits on for the account nor buys them, and Cloudfield shows no
 balance. When the account has them off, Claude Code refuses the session's
-first turn and the session [moves on](#when-a-login-runs-out).
+first turn and the session [moves on or stops](#when-a-login-runs-out).
 
-The dashboard's list also shows what sessions reported, read when the list
-loads:
+On a subscription login the dashboard also shows what sessions reported, as of
+when the list loaded:
 
 | The login shows | Meaning |
 | --- | --- |
-| `Claude refused at the limit. Passed over until <time>.` | The switch is on, your own session on the login got a usage-limit message, and the login is [counted as spent](#when-a-login-runs-out) until then. |
-| **Using usage credits**, and `A session on this login reported using usage credits at <time>.` | Claude Code said so in an Enhanced or Background session, yours or a teammate's, whether the switch is on or off. It goes once a session there reports otherwise, your own session there gets a usage-limit message, or every usage window reads below 95%. A Standard session reports nothing here. |
+| `Claude refused at the limit. Passed over until <time>.` | The switch is on, your own session on the login got a usage-limit message, and the login is [counted as spent](#when-a-login-runs-out) until then. It goes early once a later usage read shows the login below its limit. |
+| **Using usage credits**, and `A session on this login reported using usage credits at <time>.` | Claude Code said so in an Enhanced or Background session, yours or a teammate's, whether the switch is on or off. It goes once a session there reports otherwise, your own session there gets a usage-limit message, or a later usage read shows every window below 95%, and stays away until a session reports it again. A Standard session reports nothing here. |
 
-The server keeps both in memory, so a restart forgets them. `agent.login.list`
+Loading the list asks Anthropic for nothing: it goes by usage already read, as
+by the dashboard's usage bars or a launch. The server keeps both in memory, so a restart forgets them. `agent.login.list`
 returns them as `credits_refused_until` and `using_credits_at`.
 
 Teammates' sessions spend them too on a login with **Automatic** and **Use for

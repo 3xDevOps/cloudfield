@@ -2659,7 +2659,7 @@ describe('login', () => {
       render(<LoginHelp logins={[{ ...logins[1]!, ...over }]} value="lgn-work0000001" now={Date.parse('2026-12-21T14:00:00Z')} moves
         usage={{ 'lgn-work0000001': { provider: 'claude', status: 'ok', checked_at: '2026-12-21T14:00:00Z', windows: [{ id: 'five_hour', label: '5 hours', used_percent: 100 }] } }} />)
     const { unmount } = help({ usage_credits: true })
-    expect(screen.getByText('At its limit, but set to use usage credits: the session starts here, and moves to your first other automatic login with usage left if Claude refuses.')).toBeDefined()
+    expect(screen.getByText('At its limit, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.')).toBeDefined()
     unmount()
     help({ usage_credits: true, credits_refused_until: '2026-12-21T14:10:00Z' })
     expect(screen.getByText('At its limit, so the session may start on your first other automatic login with usage left.')).toBeDefined()

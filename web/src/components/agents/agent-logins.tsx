@@ -132,6 +132,12 @@ export function reach(login: AgentLogin, sharedWith: Member[] | null): string | 
 
 const creditsLabel = 'Use usage credits'
 const creditsDetail = "When this plan's limit is reached, sessions stay on this login and spend its usage credits. Turn usage credits on for this account at claude.ai first."
+const creditsNoSubscription = 'Does nothing here: only a Claude subscription login spends usage credits.'
+
+/** Whether a switch is not as it starts, which keeps a lone default login's row on the server. */
+export function switchesChanged(login: AgentLogin): boolean {
+  return !login.automatic || !login.shared || !!login.usage_credits
+}
 
 /** Until when the server passes over a login on usage credits, after Claude refused it at its limit. */
 export function creditsRefused(login: AgentLogin, now: number): string | undefined {
@@ -343,7 +349,7 @@ export function AddedSwitches({ login, sharedWith, client, onChanged }: {
 
 type Control = 'automatic' | 'shared' | 'credits'
 
-function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedWith, ordering, moving, pending, onMove, onAutomatic, onShare, onCredits, onRename, onRemove, onSignIn, signInRefusedBy, renaming }: {
+function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedWith, ordering, moving, pending, onMove, onAutomatic, onShare, onCredits, unset, onRename, onRemove, onSignIn, signInRefusedBy, renaming }: {
   login: AgentLogin
   /** Why the login cannot sign its agent in, verbatim. */
   problem?: string
@@ -361,8 +367,10 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
   onMove: (by: number) => void
   onAutomatic: (on: boolean) => void
   onShare: (on: boolean) => void
-  /** Absent where the login or the server has no usage-credits switch. */
+  /** Absent where the server has no usage-credits switch. */
   onCredits?: (on: boolean) => void
+  /** The only login, with every switch as it starts: the server keeps no row for it and refuses to change one. */
+  unset: boolean
   onRename: () => void
   onRemove: () => void
   /** Opens its sign-in, which for a signed-in default login switches its account; absent where no sign-in can run. */
@@ -429,7 +437,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
         {!added && <span className="text-ui-sm text-muted">Your default login, kept in your home. It cannot be renamed or removed.</span>}
         {problem && <span className="font-code text-ui-sm text-state-warning">{problem}</span>}
         {limit && <span className="inline-flex items-center gap-1.5 text-ui-sm text-text"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />{login.name}: {limit}</span>}
-        {onCredits && refusedUntil && <span className="inline-flex items-center gap-1.5 text-ui-sm text-text"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />Claude refused at the limit. Passed over until {clockTime(refusedUntil, now)}.</span>}
+        {refusedUntil && <span className="inline-flex items-center gap-1.5 text-ui-sm text-text"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />Claude refused at the limit. Passed over until {clockTime(refusedUntil, now)}.</span>}
         {login.using_credits_at && <span className="text-ui-sm text-muted">A session on this login reported using usage credits at {clockTime(login.using_credits_at, now)}.</span>}
         {(perUseWindows || usageError || windows.length > 0) && (
           <div className="mt-1 flex min-w-0 flex-col gap-1 text-ui-sm text-muted">
@@ -439,11 +447,15 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
             {windows.length > 0 && <LoginMeters label={`Login ${login.name}`} windows={windows} now={now} compact />}
           </div>
         )}
-        <div className="mt-1 grid items-start gap-x-6 @min-[19rem]:grid-cols-2 [&_[data-slot=switch]]:after:absolute [&_[data-slot=switch]]:after:-inset-x-2.25 [&_[data-slot=switch]]:after:-inset-y-1.5">
-          <SwitchRow label="Automatic" loginName={login.name} detail={automatic ?? undefined} checked={login.automatic} pending={!!pending.automatic} onChange={onAutomatic} />
-          <SwitchRow label="Use for shares" loginName={login.name} detail={shares ?? undefined} checked={login.shared} pending={!!pending.shared} onChange={onShare} />
-          {onCredits && <SwitchRow label={creditsLabel} loginName={login.name} detail={creditsDetail} checked={!!login.usage_credits} pending={!!pending.credits} onChange={onCredits} />}
-        </div>
+        {!(unset && login.using_credits_at) && (
+          <div className="mt-1 grid items-start gap-x-6 @min-[19rem]:grid-cols-2 [&_[data-slot=switch]]:after:absolute [&_[data-slot=switch]]:after:-inset-x-2.25 [&_[data-slot=switch]]:after:-inset-y-1.5">
+            <SwitchRow label="Automatic" loginName={login.name} detail={automatic ?? undefined} checked={login.automatic} pending={!!pending.automatic} onChange={onAutomatic} />
+            <SwitchRow label="Use for shares" loginName={login.name} detail={shares ?? undefined} checked={login.shared} pending={!!pending.shared} onChange={onShare} />
+            {onCredits && !unset && (login.kind === 'subscription' || login.usage_credits) && (
+              <SwitchRow label={creditsLabel} loginName={login.name} detail={login.kind === 'subscription' ? creditsDetail : creditsNoSubscription} checked={!!login.usage_credits} pending={!!pending.credits} onChange={onCredits} />
+            )}
+          </div>
+        )}
         {onSignIn && (
           <Button
             variant="quiet"
@@ -555,7 +567,8 @@ export function LoginList({ headingRef, readError, back, launch, mode, addLogin,
             onMove={(by) => move(index, by)}
             onAutomatic={(on) => act(`automatic:${login.id}`, '', client.agentLoginAutomatic(loginAgent, login.id, on))}
             onShare={(on) => act(`shared:${login.id}`, '', client.agentLoginShare(loginAgent, login.id, on))}
-            onCredits={creditsServer && login.kind === 'subscription' ? (on) => act(`credits:${login.id}`, '', client.agentLoginUsageCredits(loginAgent, login.id, on)) : undefined}
+            onCredits={creditsServer ? (on) => act(`credits:${login.id}`, '', client.agentLoginUsageCredits(loginAgent, login.id, on)) : undefined}
+            unset={!!lone && !switchesChanged(lone)}
             onRename={() => setRenaming(login.id)}
             onRemove={() => setRemoving(login)}
             onSignIn={onSignIn?.(login)}

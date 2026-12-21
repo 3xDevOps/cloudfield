@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { AddAgent } from '@/components/agents/add-agent'
-import { firstAutomaticLogin, LoginList, LoginPanel, loginAgent, useAgentLogins, useLoginEdits } from '@/components/agents/agent-logins'
+import { firstAutomaticLogin, LoginList, LoginPanel, loginAgent, switchesChanged, useAgentLogins, useLoginEdits } from '@/components/agents/agent-logins'
 import { defaultMode, enhancedSupported, label } from '@/components/agents/agent-copy'
 import { AgentExtras } from '@/components/agents/agent-extras'
 import { usable } from '@/components/agents/agent-list'
@@ -118,11 +118,12 @@ function AgentsPage({ client }: { client: Api }) {
   const loginsServer = useLoginsServer()
   const identity = useStore((s) => s.identityKey)
   const logins = useAgentLogins(client, !!claude && loginsServer)
-  // The server keeps a lone default login's row while a switch is not as it starts, and lists it so it can be set back.
-  const listed = (logins.logins?.length ?? 0) > 1 || (logins.logins?.some((login) => !login.automatic || !login.shared || login.usage_credits) ?? false)
+  // A lone default login is listed while a switch is not as it starts, so it can be set back, or its sessions report usage credits in use.
+  const changed = logins.logins?.some(switchesChanged) ?? false
+  const listed = (logins.logins?.length ?? 0) > 1 || changed || (logins.logins?.some((login) => login.using_credits_at) ?? false)
   // Setting that lone row's switch back drops it on the server; it stays until the page is left, so the switch is not pulled from under the pointer.
   const [keptLone, setKeptLone] = useState<string | null | undefined>(undefined)
-  if (listed && logins.logins?.length === 1 && keptLone !== identity) setKeptLone(identity)
+  if (changed && logins.logins?.length === 1 && keptLone !== identity) setKeptLone(identity)
   const shown = listed || keptLone === identity
   const [shared, setShared] = useState<{ identity: string | null; members: Member[] | null; error: string | null }>({ identity: null, members: null, error: null })
   useEffect(() => {
