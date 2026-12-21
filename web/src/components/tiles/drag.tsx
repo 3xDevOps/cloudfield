@@ -5,9 +5,9 @@ import { ArrowRightLeft, Columns2, Plus, Rows2 } from '@/components/icons'
 import { changeTiles, TileAreaContext, tileNode } from '@/components/tiles/area'
 import { dropZone, fits, tileRects, type Rect } from '@/components/tiles/geometry'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { useDrag } from '@/lib/hooks'
-import { runLabel, toneOf } from '@/lib/status'
+import { markOf, runLabel, toneOf } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { runViewIcon } from '@/routes/run/view-icons'
 import { runViewLabel } from '@/routes/run/views'
@@ -115,7 +115,7 @@ function ChipSession({ run }: { run: RunRecord }) {
   const shown = useRunPresentation(run)
   return (
     <>
-      <StatusDot tone={toneOf(shown)} />
+      <StatusMark tone={toneOf(shown)} mark={markOf(shown)} />
       <AgentGlyph agent={run.harness} />
     </>
   )
@@ -141,7 +141,7 @@ export function TileDragLayer() {
   const target = drag && point && targetAt(drag, point.x, point.y, ctx)
   const run = useStore((s) => (s.tileDrag ? s.runs[s.tileDrag.runId] : undefined))
   const title = run ? runLabel(run) : 'Session'
-  const name = drag?.view ? `${title} · ${runViewLabel[drag.view]}` : title
+  const name = drag?.view ? `${title} / ${runViewLabel[drag.view]}` : title
   const held = drag && (drag.tabId ?? (drag.view && viewHolder(useStore.getState().tiles, drag.runId, drag.view, ctx)?.tab.id))
   const action = (to: DropTarget) => (to.zone !== 'center' ? `Split ${to.zone}` : to.index === undefined ? 'Add as tab' : 'Move tab')
 
@@ -221,7 +221,7 @@ export function TileDragLayer() {
       <span className="min-w-0 truncate">{title}</span>
       {ViewIcon && (
         <span className="flex shrink-0 items-center gap-1 text-muted">
-          <span>·</span>
+          <span>/</span>
           <ViewIcon className="size-3.5" />
           {runViewLabel[drag.view!]}
         </span>
@@ -268,7 +268,7 @@ export function TileDragLayer() {
         ref={chip}
         data-slot="drag-chip"
         style={{ maxWidth: (target?.tile.width ?? window.innerWidth) - 8 }}
-        className="fixed flex h-7 items-center gap-2 rounded-control border border-seam bg-raised px-2 text-ui font-medium shadow-overlay"
+        className="fixed flex h-7 items-center gap-2 rounded-control border border-transparent bg-raised px-2 text-ui font-medium shadow-overlay"
       >
         {named}
         {target && ActionIcon && (

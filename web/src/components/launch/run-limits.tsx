@@ -112,7 +112,7 @@ export function RunLimitsFields({ idPrefix, value, onChange, placeholders, disab
   return (
     <div className="grid grid-cols-3 gap-2 max-sm:grid-cols-1">
       {fields.map(([key, label, placeholder]) => (
-        <div key={key} className="flex min-w-0 flex-col gap-1">
+        <div key={key} className="flex min-w-0 flex-col gap-1.5">
           <Label htmlFor={`${idPrefix}-${key}`}>{label}</Label>
           <Input
             id={`${idPrefix}-${key}`}

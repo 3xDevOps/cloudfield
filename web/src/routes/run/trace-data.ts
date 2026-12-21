@@ -24,11 +24,12 @@ function childStatus(status: RunRecord['status']): SpanStatus {
 
 function useWorkers(run: RunRecord): WorkerSource[] | undefined {
   const childKey = useStore((s) => JSON.stringify(descendantRuns(s.runs, [run.id]).filter((child) => !child.detached).map((child) => [
-    child.id, runLabel(child), child.started_at ?? child.created_at, child.finished_at, child.status,
+    child.id, runLabel(child), child.harness, child.started_at ?? child.created_at, child.finished_at, child.status,
   ])))
-  const children = useMemo(() => (JSON.parse(childKey) as [string, string, string, string | null, RunRecord['status']][]).map(([runID, label, start, finished, status]): WorkerSource => ({
+  const children = useMemo(() => (JSON.parse(childKey) as [string, string, string, string, string | null, RunRecord['status']][]).map(([runID, label, harness, start, finished, status]): WorkerSource => ({
     runID,
     label,
+    harness,
     start: Date.parse(start),
     end: finished ? Date.parse(finished) : null,
     status: childStatus(status),
@@ -94,7 +95,8 @@ export function useTraceData(run: RunRecord) {
     statusEvents,
     statusError,
     workers,
-  }), [start, end, run.status, run.state, live, turns, agents, statusEvents, statusError, workers])
+    harness: run.harness,
+  }), [start, end, run.status, run.state, live, turns, agents, statusEvents, statusError, workers, run.harness])
   const stats = useMemo(() => traceStats(root), [root])
   const partial = Boolean(session?.more || session?.truncatedBefore)
   const gaps = idleGaps(root, now, partial)

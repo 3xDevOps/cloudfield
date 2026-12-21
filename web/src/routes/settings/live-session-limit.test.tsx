@@ -32,10 +32,12 @@ describe('Live sessions per member row', () => {
     const input = screen.getByLabelText('Live sessions per member') as HTMLInputElement
     expect(input.value).toBe('')
     expect(input.placeholder).toBe('No limit')
-    expect(screen.getByText(/Now: no limit\. Suggested: 12, the most any member has live now; at 12 that member can start no more until one closes\./)).toBeTruthy()
+    expect(screen.getByText(/Now: no limit\. 12 is the most any member has live now\./)).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Use 12' }))
     expect(input.value).toBe('12')
+    // It stays in place, off, so Save does not jump under the pointer.
+    expect(screen.getByRole('button', { name: 'Use 12' })).toHaveProperty('disabled', true)
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await act(async () => {})
 

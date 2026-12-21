@@ -16,7 +16,7 @@ import { memoryDate } from '@/routes/settings/memory-caption'
 
 const writers: Record<string, string | undefined> & Record<MemoryWriter, string> = { person: 'you', assistant: 'your Assistant', server: 'the server' }
 
-const versionWhen = (v: MemoryVersion) => `${memoryDate(v.created_at, new Date())} · ${writers[v.changed_by] ?? v.changed_by}`
+const versionWhen = (v: MemoryVersion) => `${memoryDate(v.created_at, new Date())} by ${writers[v.changed_by] ?? v.changed_by}`
 
 /** An entry's versions, newest first; choosing one shows what changed from the one before it, as the Changes view draws a patch. */
 export function EntryHistory({ client, entry, version, phone, onVersion, onBack }: {

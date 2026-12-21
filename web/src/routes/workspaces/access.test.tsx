@@ -61,7 +61,7 @@ describe('workspace access', () => {
     expect(await screen.findByRole('button', { name: 'Settings for docs-site' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Access to docs-site' })).toBeNull()
     const dialog = await openAccess('main-repo')
-    expect(await dialog.findByText('Owner · Admin')).toBeTruthy()
+    expect(await dialog.findByText('Owner / Admin')).toBeTruthy()
     expect(dialog.queryByRole('button', { name: 'Change owner…' })).toBeNull()
   })
 
@@ -74,7 +74,7 @@ describe('workspace access', () => {
     expect(box(dialog, 'Vera').getAttribute('aria-checked')).toBe('false')
     expect(box(dialog, 'Root').getAttribute('aria-checked')).toBe('true')
     expect((box(dialog, 'Root') as HTMLButtonElement).disabled).toBe(true)
-    expect(dialog.getByText('Super admin · reaches every workspace')).toBeTruthy()
+    expect(dialog.getByText('Super admin / reaches every workspace')).toBeTruthy()
     expect(dialog.getByText('Granted to 1 of 2 members. The owner and super admins always have access.')).toBeTruthy()
     fireEvent.click(box(dialog, 'Vera'))
     await waitFor(() => expect(api.workspaceAccessGrant).toHaveBeenCalledWith(workspace.id, [vera.id]))
@@ -135,7 +135,7 @@ describe('workspace access', () => {
     render(<WorkspacesRoute params={{}} client={client({ memberList: vi.fn(async () => ({ members: [admin, bob, other, root] })) })} />)
     const dialog = await openAccess('main-repo')
     await waitFor(() => expect((box(dialog, 'Ida') as HTMLButtonElement).disabled).toBe(true))
-    expect(dialog.getByText("Admin · only a super admin changes an admin's access")).toBeTruthy()
+    expect(dialog.getByText("Admin / only a super admin changes an admin's access")).toBeTruthy()
   })
 
   it('shows the server error of a refused revoke verbatim', async () => {
@@ -196,8 +196,8 @@ describe('workspace access', () => {
       workspaceAccessList: vi.fn(async () => ({ workspace_id: workspace.id, owner_member_id: alice.id, grants: [] })),
     })
     render(<WorkspacesRoute params={{}} client={api} />)
-    expect(await screen.findByText(/Owner: you/)).toBeTruthy()
-    expect(screen.getByText(/Owner: Root/)).toBeTruthy()
+    expect(await screen.findByText(/you own it/)).toBeTruthy()
+    expect(screen.getByText(/Root owns it/)).toBeTruthy()
     const dialog = await openAccess('main-repo')
     expect(await dialog.findByText('Granted to 0 of 2 members. The owner and super admins always have access.')).toBeTruthy()
   })

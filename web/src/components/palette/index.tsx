@@ -124,7 +124,7 @@ export function CommandPalette() {
       {confirmation && confirmation.identityKey === identityKey && (
         <RunCommandConfirmation
           run={confirmation.run}
-          confirmation={confirmation.command.confirm}
+          command={confirmation.command}
           onConfirm={() => {
             const command = confirmation.command
             setConfirmation(null)

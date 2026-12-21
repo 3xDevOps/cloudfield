@@ -29,7 +29,8 @@ export function TemplateDialog({ onClose }: { onClose: () => void }) {
       <DialogContent
         {...returnFocus}
         onEscapeKeyDown={keepEscapeForSearch}
-        className="flex h-[min(36rem,calc(100dvh-2rem))] max-w-[min(640px,calc(100%-2rem))] flex-col gap-0 overflow-hidden p-0"
+        size="lg"
+        className="flex h-[min(36rem,calc(100dvh-48px))] flex-col gap-0 overflow-hidden p-0"
       >
         <DialogHeader className="px-4 pt-4 pb-3">
           <DialogTitle>Launch from a template</DialogTitle>

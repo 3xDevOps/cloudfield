@@ -92,5 +92,5 @@ export function memoryCaption(e: MemoryEntry, now = new Date(), title: (id: stri
   parts.push(used(e.use_count ?? 0))
   if (e.kept_at) parts.push(`kept by you on ${memoryDate(e.kept_at, now, false)}`)
   if (e.unreached) parts.push('Scoped to a workspace you no longer reach; not loaded')
-  return parts.join(' · ')
+  return parts.join(' / ')
 }

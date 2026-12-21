@@ -14,7 +14,7 @@ import { closeSignIn, type SignInTarget, useSignInDialog } from '@/store/sign-in
 import { useAgentLogins } from './agent-logins'
 import { codexDevice, codexMethod, serverChanged, useCodexLogin, useNamedCodex } from './codex-login'
 import { CodexSignIn, keyLoginFailure } from './codex-sign-in'
-import { AddedTerminal, DefaultSignInRuns, defaultSignInRuns, LoginName, NothingAdded, RunningSignIn, type SignInOutcome, StepBody, useSignInResult } from './sign-in-parts'
+import { AddedTerminal, DefaultSignInRuns, defaultSignInRuns, LoginName, NothingAdded, RunningSignIn, type SignInOutcome, StepBody, useSignInResult, Waiting } from './sign-in-parts'
 
 export function NamedCodexSignIn({ client, target, onSaving }: { client: Api; target: SignInTarget; onSaving: (pending: boolean) => void }) {
   const enabled = useNamedCodex()
@@ -136,8 +136,8 @@ export function NamedCodexSignIn({ client, target, onSaving }: { client: Api; ta
       </>
     )
   }
-  if (!agent || !logins || busy) return <>{header}<p role="status">{busy ? 'Starting sign-in…' : 'Checking Codex logins…'}</p></>
-  if (returning && !running && !listed) return <>{header}<p role="status">Checking the sign-in result…</p></>
+  if (!agent || !logins || busy) return <>{header}<Waiting>{busy ? 'Starting sign-in…' : 'Checking Codex logins…'}</Waiting></>
+  if (returning && !running && !listed) return <>{header}<Waiting>Checking the sign-in result…</Waiting></>
   if (signIn && !device) {
     return <>{header}<RunningSignIn client={client} agent="codex" signIn={signIn} onReturn={() => setRunning(signIn)} onCancelled={() => void reload()} /></>
   }

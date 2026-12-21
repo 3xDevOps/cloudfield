@@ -18,17 +18,18 @@ import type { RunRecord } from '@/store/runs'
 
 export function RunCommandConfirmation({
   run,
-  confirmation,
+  command,
   onConfirm,
   onClose,
   onCloseAutoFocus,
 }: {
   run: RunRecord
-  confirmation: NonNullable<Command['confirm']>
+  command: Command & { confirm: NonNullable<Command['confirm']> }
   onConfirm: () => void
   onClose: () => void
   onCloseAutoFocus?: (event: Event) => void
 }) {
+  const confirmation = command.confirm
   const runs = useStore((s) => s.runs)
   const children = confirmation.stopsChildren ? unfinishedChildren(runs, run) : []
   const stops = children.length === 1
@@ -37,28 +38,21 @@ export function RunCommandConfirmation({
   const at = run.branch ? confirmation.body.indexOf(run.branch) : -1
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open) onClose() }}>
-      <AlertDialogContent
-        className="max-w-[min(420px,calc(100%-2rem))]"
-        onCloseAutoFocus={onCloseAutoFocus}
-      >
-        <AlertDialogHeader>
+      <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
+        <AlertDialogHeader icon={<command.Icon />} danger={command.id === 'kill' || command.id === 'delete'}>
           <AlertDialogTitle>{confirmation.title}</AlertDialogTitle>
           <AlertDialogDescription className="flex flex-col gap-1">
-            <span className="font-medium text-text">{runLabel(run)}</span>
+            <span className="truncate font-medium text-text">{runLabel(run)}</span>
             <span>
               {at < 0 ? confirmation.body : <>{confirmation.body.slice(0, at)}<Code className="inline-block max-w-full">{run.branch}</Code>{confirmation.body.slice(at + run.branch.length)}</>}
             </span>
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {children.length > 0 && (
-          <div className="flex flex-col gap-2 text-ui-sm">
-            <p>{stops}</p>
-          </div>
-        )}
+        {children.length > 0 && <p className="text-ui text-text">{stops}</p>}
         <AlertDialogFooter>
           {/* Radix AlertDialog focuses Cancel when the confirmation opens. */}
           <AlertDialogCancel className={focusRingShown}>Cancel</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>
+          <AlertDialogAction variant={confirmation.danger && 'danger'} onClick={onConfirm}>
             {confirmation.action}
           </AlertDialogAction>
         </AlertDialogFooter>

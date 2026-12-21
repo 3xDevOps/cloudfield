@@ -59,7 +59,7 @@ export function TemplateInsert({ run, textarea, disabled }: { run: RunRecord; te
     />
   )
   const trigger = (
-    <Button variant="ghost" size="icon-sm" label="Insert a template" disabled={disabled}>
+    <Button variant="ghost" size="icon" label="Insert a template" disabled={disabled} className="size-7.5">
       <ScrollText />
     </Button>
   )

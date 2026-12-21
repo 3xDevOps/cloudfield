@@ -1,13 +1,16 @@
-import type { ReactNode } from 'react'
+import { memo } from 'react'
 import { TriangleAlert } from '@/components/icons'
+import { Badge } from '@/components/ui/badge'
+import { Callout } from '@/components/ui/callout'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger, HowItWorks } from '@/components/ui/collapsible'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { SectionLabel } from '@/components/ui/section-label'
 import { formatBytes, nearDiskLimit } from '@/lib/format'
-import { cn } from '@/lib/utils'
 import type { DiskSession, DiskUsage } from '@/lib/types'
-import { Section } from '@/routes/insights/sections'
+import { cn } from '@/lib/utils'
+import { Swatch } from '@/routes/insights/activity-chart'
+import { Panel, Section } from '@/routes/insights/sections'
 import { useNames } from '@/routes/insights/system/names'
 import { useStore } from '@/store'
 
@@ -15,14 +18,7 @@ function known(bytes: number | undefined): string {
   return bytes === undefined ? 'unknown' : formatBytes(bytes)
 }
 
-function Block({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <SectionLabel as="h3">{title}</SectionLabel>
-      {children}
-    </div>
-  )
-}
+const categoryFill = ['bg-series-1', 'bg-series-4', 'bg-series-3', 'bg-series-5', 'bg-series-7']
 
 function categories(disk: DiskUsage): { name: string; bytes?: number }[] {
   return [
@@ -42,57 +38,61 @@ function categories(disk: DiskUsage): { name: string; bytes?: number }[] {
 function BarList({ items }: { items: { name: string; bytes?: number }[] }) {
   const max = Math.max(1, ...items.map((i) => i.bytes ?? 0))
   return (
-    <ul aria-label="Cloudfield data" className="flex min-w-0 flex-col gap-1">
-      {items.map((item) => (
-        <li key={item.name} className="relative flex h-7 min-w-0 items-center justify-between gap-3 px-2 text-ui-sm">
-          <span aria-hidden className="absolute inset-y-0 left-0 rounded-control bg-series-1 opacity-25" style={{ width: `${((item.bytes ?? 0) / max) * 100}%` }} />
-          <span className="relative truncate text-text">{item.name}</span>
-          <span className="relative shrink-0 text-text tabular-nums">{known(item.bytes)}</span>
+    <ul aria-label="Cloudfield data" className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-1 @min-[40rem]/insights:grid-cols-2">
+      {items.map((item, i) => (
+        <li key={item.name} className="grid h-7 min-w-0 grid-cols-[auto_minmax(0,1fr)_minmax(3rem,8rem)_4.5rem] items-center gap-2 text-ui-sm">
+          <Swatch fill={categoryFill[i] ?? 'bg-series-other'} />
+          <span className="truncate text-text">{item.name}</span>
+          <span aria-hidden className="h-1 overflow-hidden rounded-full bg-text/(--tone-wash)">
+            <span className={cn('block h-full rounded-full', categoryFill[i] ?? 'bg-series-other')} style={{ width: `${((item.bytes ?? 0) / max) * 100}%` }} />
+          </span>
+          <span className="text-right text-text tabular-nums">{known(item.bytes)}</span>
         </li>
       ))}
     </ul>
   )
 }
 
-function Figures({ rows }: { rows: [string, string][] }) {
+function Docker({ docker }: { docker: DiskUsage['docker'] }) {
+  if (!docker) return <p className="text-ui-sm text-muted">Docker accounting unavailable.</p>
+  const parts: [string, number | undefined][] = [
+    ['Images', docker.images_bytes],
+    ['Containers', docker.containers_bytes],
+    ['Volumes', docker.volumes_bytes],
+    ['Build cache', docker.build_cache_bytes],
+  ]
+  const max = Math.max(1, ...parts.map(([, bytes]) => bytes ?? 0))
   return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-0.5 text-ui-sm">
-      {rows.map(([name, value]) => (
-        <div key={name} className="contents">
-          <dt className="text-muted">{name}</dt>
-          <dd className="text-text tabular-nums">{value}</dd>
-        </div>
-      ))}
-    </dl>
+    <div className="flex min-w-0 flex-col gap-3">
+      <dl className="flex min-w-0 flex-col">
+        {parts.map(([name, bytes]) => (
+          <div key={name} className="grid h-8 grid-cols-[6rem_minmax(0,1fr)_4.5rem] items-center gap-3 text-ui-sm">
+            <dt className="text-muted">{name}</dt>
+            <span aria-hidden className="h-1 overflow-hidden rounded-full bg-text/(--tone-wash)">
+              <span className="block h-full rounded-full bg-series-1" style={{ width: `${((bytes ?? 0) / max) * 100}%` }} />
+            </span>
+            <dd className="text-right text-text tabular-nums">{known(bytes)}</dd>
+          </div>
+        ))}
+      </dl>
+      <dl className="flex flex-col gap-1 border-t border-seam pt-3 text-ui-sm">
+        <div className="flex justify-between gap-3"><dt className="text-muted">Reclaimable</dt><dd className="font-medium tabular-nums">{known(docker.reclaimable_bytes)}</dd></div>
+        <div className="flex justify-between gap-3"><dt className="text-muted">Docker filesystem</dt><dd className="text-right tabular-nums">{known(docker.used_bytes)} used, {known(docker.total_bytes)} total, {known(docker.free_bytes)} free</dd></div>
+      </dl>
+      <HowItWorks>
+        <p>
+          These figures cover the whole Docker daemon, including workloads outside Cloudfield; bind-backed homes count under Cloudfield homes. Reclaimable is Docker&apos;s own unused classification, not
+          permission to delete saved images.
+        </p>
+      </HowItWorks>
+      {docker.error && <p className="text-ui-sm whitespace-pre-wrap break-words text-muted">{docker.error}</p>}
+    </div>
   )
 }
 
-function Docker({ docker }: { docker: DiskUsage['docker'] }) {
-  if (!docker) return <p className="text-ui-sm text-muted">Docker accounting unavailable.</p>
-  return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <Figures
-        rows={[
-          ['Images', known(docker.images_bytes)],
-          ['Containers', known(docker.containers_bytes)],
-          ['Volumes', known(docker.volumes_bytes)],
-          ['Build cache', known(docker.build_cache_bytes)],
-          ['Reclaimable', known(docker.reclaimable_bytes)],
-          ['Docker filesystem', `${known(docker.used_bytes)} used · ${known(docker.total_bytes)} total · ${known(docker.free_bytes)} free`],
-        ]}
-      />
-      <p className="text-ui-sm text-muted">
-        These figures cover the whole Docker daemon, including workloads outside Cloudfield; bind-backed homes count under Cloudfield homes. Reclaimable is Docker's own unused classification, not
-        permission to delete saved images.{' '}
-        {docker.shared_filesystem === undefined
-          ? 'Whether Docker shares the data filesystem is unknown.'
-          : docker.shared_filesystem
-            ? 'Docker shares the data filesystem.'
-            : 'Docker uses a separate filesystem.'}
-      </p>
-      {docker.error && <p className="whitespace-pre-wrap break-words text-ui-sm text-muted">{docker.error}</p>}
-    </div>
-  )
+function dockerFilesystem(docker: NonNullable<DiskUsage['docker']>): string {
+  if (docker.shared_filesystem === undefined) return 'Whether Docker shares the data filesystem is unknown.'
+  return docker.shared_filesystem ? 'Docker shares the data filesystem.' : 'Docker uses a separate filesystem.'
 }
 
 function ContainerLayers({ disk }: { disk: DiskUsage }) {
@@ -102,11 +102,14 @@ function ContainerLayers({ disk }: { disk: DiskUsage }) {
   const containers = disk.containers ?? []
   const total = containers.reduce((sum, c) => sum + c.bytes, 0)
   return (
-    <Block title="Container writable layers">
-      <p className="text-ui-sm text-muted">Files a container wrote outside its mounted home, checkout and cache, such as /tmp. They are deleted with the container and are not counted above.</p>
+    <Panel
+      level="h3"
+      title="Container writable layers"
+      note="Files a container wrote outside its mounted home, checkout and cache, such as /tmp. They are deleted with the container and are not counted above."
+    >
       <p className="text-ui-sm text-text">
         {disk.containers_measured_at
-          ? <>{containers.length} {containers.length === 1 ? 'container holds' : 'containers hold'} {formatBytes(total)} · measured <RelativeTime at={disk.containers_measured_at} /></>
+          ? <>{containers.length} {containers.length === 1 ? 'container holds' : 'containers hold'} {formatBytes(total)} <span className="text-muted">/ measured <RelativeTime at={disk.containers_measured_at} /></span></>
           : 'Not measured yet'}
       </p>
       {containers.length > 0 && (
@@ -116,18 +119,22 @@ function ContainerLayers({ disk }: { disk: DiskUsage }) {
             return (
               <InsetListItem
                 key={`${c.owner_kind}:${c.owner_id}`}
-                className="justify-between text-ui-sm text-muted"
+                className="text-ui-sm text-muted"
                 onOpen={c.owner_kind === 'run' ? () => navigate('run', { runId: c.owner_id }) : c.owner_id === selfID ? () => navigate('environment') : undefined}
               >
-                <span className="min-w-0 break-words font-medium text-text">{c.owner_kind === 'run' ? 'session' : 'environment'}{name ? ` ${name}` : ''} ({c.owner_id})</span>
-                <span className="shrink-0 tabular-nums">{formatBytes(c.bytes)}</span>
+                <Badge>{c.owner_kind === 'run' ? 'Session' : 'Environment'}</Badge>
+                <span className="min-w-0 flex-1 break-words">
+                  {name && <span className="text-ui text-text">{name} </span>}
+                  <span className="font-code text-ui-xs">{c.owner_id}</span>
+                </span>
+                <span className="shrink-0 text-text tabular-nums">{formatBytes(c.bytes)}</span>
               </InsetListItem>
             )
           })}
         </InsetList>
       )}
-      {disk.containers_error && <p className="whitespace-pre-wrap break-words text-ui-sm text-muted">{disk.containers_error}</p>}
-    </Block>
+      {disk.containers_error && <p className="text-ui-sm whitespace-pre-wrap break-words text-muted">{disk.containers_error}</p>}
+    </Panel>
   )
 }
 
@@ -135,114 +142,145 @@ function Sessions({ sessions }: { sessions: DiskSession[] }) {
   const names = useNames()
   const navigate = useStore((s) => s.navigate)
   return (
-    <Block title="Sessions by size">
-      <p className="text-ui-sm text-muted">Each session&apos;s sandbox at the last measure, and the checkout kept for a session with no sandbox. A VM sandbox&apos;s writes fail at its limit until files are deleted.</p>
+    <Panel
+      level="h3"
+      title="Sessions by size"
+      note="Each session's sandbox at the last measure, and the checkout kept for a session with no sandbox. A VM sandbox's writes fail at its limit until files are deleted."
+    >
       <InsetList aria-label="Sessions by size">
         {sessions.map((session) => {
           const near = nearDiskLimit(session.bytes, session.limit_bytes)
           return (
-            <InsetListItem key={session.run_id} className="justify-between text-ui-sm text-muted" onOpen={() => navigate('run', { runId: session.run_id })}>
-              <span className="min-w-0 break-words font-medium text-text">{names.owner('run', session.run_id) ?? session.run_id}</span>
-              <span className={cn('flex shrink-0 items-center gap-1.5 tabular-nums', near && 'text-state-needs-you')}>
+            <InsetListItem key={session.run_id} className="text-ui-sm text-muted" onOpen={() => navigate('run', { runId: session.run_id })}>
+              <span className="min-w-0 flex-1 break-words text-ui text-text">{names.owner('run', session.run_id) ?? session.run_id}</span>
+              {session.limit_bytes && !session.kept ? (
+                <ProgressBar value={session.bytes} max={session.limit_bytes} className="hidden w-30 shrink-0 @min-[36rem]/insights:block" fillClassName={near ? 'bg-state-warning' : undefined} />
+              ) : null}
+              <span className={cn('flex shrink-0 items-center gap-1.5 tabular-nums', near ? 'text-state-warning' : 'text-text')}>
                 {near && <TriangleAlert aria-hidden className="size-3.5 shrink-0" />}
                 <span>
                   {formatBytes(session.bytes, true)}
-                  {session.kept ? ' checkout · sandbox removed' : session.limit_bytes ? ` of ${formatBytes(session.limit_bytes, true)}` : ''}
+                  {session.kept ? ' checkout, sandbox removed' : session.limit_bytes ? ` of ${formatBytes(session.limit_bytes, true)}` : ''}
                 </span>
               </span>
             </InsetListItem>
           )
         })}
       </InsetList>
-    </Block>
+    </Panel>
   )
 }
 
 function Owners({ disk }: { disk: DiskUsage }) {
   const names = useNames()
   const navigate = useStore((s) => s.navigate)
+  const count = disk.entries?.length ?? 0
   return (
-    <Block title="Largest storage owners">
-      <p className="text-ui-sm text-muted">Attribution overlaps the categories above; these bytes are not additional totals.</p>
-      <details className="min-w-0 text-ui-sm text-muted">
-        <summary className="cursor-pointer py-1">
-          {(disk.entries?.length ?? 0) === 1 ? '1 owner' : `${disk.entries?.length ?? 0} owners`} shown{disk.truncated ? ' · Truncated to the largest 50 entries' : ''}
-        </summary>
-        <InsetList>
-          {disk.entries?.map((entry, index) => {
-            const id = entry.owner_id
-            const name = id && names.owner(entry.owner_kind, id)
-            return (
-              <InsetListItem
-                key={index}
-                className="flex-col items-stretch gap-0.5 text-ui-sm text-muted"
-                onOpen={entry.owner_kind === 'run' && id ? () => navigate('run', { runId: id }) : undefined}
-              >
-                <span className="min-w-0 break-words font-medium text-text">
-                  {entry.owner_kind}{name ? ` ${name}` : ''}{id ? ` (${id})` : ''} · {entry.kind}{entry.pool ? ` (${entry.pool})` : ''} · {formatBytes(entry.bytes)}
-                </span>
-                <span>{entry.reason}</span>
-                {entry.retained_until && (
-                  <span>
-                    {entry.kind === 'cache' ? 'Age target' : 'Retained until'} <time dateTime={entry.retained_until}>{new Date(entry.retained_until).toLocaleString()}</time>
+    <Panel level="h3" title="Largest storage owners" note="Attribution overlaps the categories above; these bytes are not additional totals.">
+      <Collapsible>
+        <CollapsibleTrigger className="w-auto text-ui-sm">
+          {count === 1 ? '1 owner' : `${count} owners`} shown{disk.truncated ? ' / Truncated to the largest 50 entries' : ''}
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <InsetList className="mt-2">
+            {disk.entries?.map((entry, index) => {
+              const id = entry.owner_id
+              const name = id && names.owner(entry.owner_kind, id)
+              return (
+                <InsetListItem
+                  key={index}
+                  className="flex-col items-stretch gap-0.5 text-ui-sm text-muted"
+                  onOpen={entry.owner_kind === 'run' && id ? () => navigate('run', { runId: id }) : undefined}
+                >
+                  <span className="flex min-w-0 items-baseline gap-3">
+                    <span className="min-w-0 flex-1 break-words text-ui text-text">
+                      {entry.owner_kind}{name ? ` ${name}` : ''}{id ? <span className="font-code text-ui-xs text-muted"> {id}</span> : ''}
+                    </span>
+                    <span className="shrink-0 text-text tabular-nums">{formatBytes(entry.bytes)}</span>
                   </span>
-                )}
-                {entry.error && <span className="whitespace-pre-wrap">{entry.error}</span>}
-              </InsetListItem>
-            )
-          })}
-        </InsetList>
-      </details>
-    </Block>
+                  <span>{entry.kind}{entry.pool ? ` (${entry.pool})` : ''} / {entry.reason}</span>
+                  {entry.retained_until && (
+                    <span>
+                      {entry.kind === 'cache' ? 'Age target' : 'Retained until'} <time dateTime={entry.retained_until}>{new Date(entry.retained_until).toLocaleString()}</time>
+                    </span>
+                  )}
+                  {entry.error && <span className="whitespace-pre-wrap text-state-failed">{entry.error}</span>}
+                </InsetListItem>
+              )
+            })}
+          </InsetList>
+        </CollapsibleContent>
+      </Collapsible>
+    </Panel>
   )
 }
 
-export function StorageSection() {
+/** Storage changes only when the server reads it again, so a 5 s poll does not redraw it. */
+export const StorageSection = memo(function StorageSection() {
   const disk = useStore((s) => s.info?.disk)
   const diskError = useStore((s) => s.info?.diskError)
   if (!disk) {
     return (
       <Section title="Storage">
         <p className="text-ui-sm text-muted">Storage accounting unavailable.</p>
-        {diskError && <p className="whitespace-pre-wrap break-words text-ui-sm text-muted">{diskError}</p>}
+        {diskError && <p className="text-ui-sm whitespace-pre-wrap break-words text-muted">{diskError}</p>}
       </Section>
     )
   }
+  const used = disk.total_bytes > 0 ? (disk.used_bytes / disk.total_bytes) * 100 : undefined
+  const near = used !== undefined && used >= 80
+  const cloudfield = categories(disk).reduce((sum, c) => sum + (c.bytes ?? 0), 0)
   return (
     <Section title="Storage">
-      <div className="flex min-w-0 flex-col gap-6 rounded-panel border border-seam p-3 sm:p-4">
-        <div role="group" aria-label="Disk usage" className="flex min-w-0 flex-col gap-1.5">
-          <p className="text-ui text-text">
-            {disk.total_bytes > 0
-              ? `${formatBytes(disk.used_bytes)} of ${formatBytes(disk.total_bytes)} used on the filesystem holding the data directory, ${formatBytes(disk.free_bytes)} free for an unprivileged writer.`
-              : 'Data filesystem usage unavailable.'}
-          </p>
-          {disk.total_bytes > 0 && (
-            <ProgressBar role="meter" aria-label="Disk used" value={disk.used_bytes} max={disk.total_bytes} fillClassName="bg-icon-faint" />
+      <Panel level="h3" title="Disk" note="The filesystem that holds the data directory">
+        <div role="group" aria-label="Disk usage" className="flex min-w-0 flex-col gap-2">
+          {used === undefined ? (
+            <p className="text-ui text-muted">Data filesystem usage unavailable.</p>
+          ) : (
+            <>
+              <p className="flex flex-wrap items-baseline gap-x-2">
+                <span className={cn('text-stat tabular-nums', near ? 'text-state-warning' : 'text-text')}>{Math.round(used)}%</span>
+                <span className="text-ui text-muted">used</span>
+                <span className="text-ui-sm text-muted tabular-nums">
+                  {formatBytes(disk.used_bytes)} of {formatBytes(disk.total_bytes)}, {formatBytes(disk.free_bytes)} free for an unprivileged writer
+                </span>
+              </p>
+              <ProgressBar role="meter" aria-label="Disk used" value={disk.used_bytes} max={disk.total_bytes} className="h-1.5" fillClassName={near ? 'bg-state-warning' : undefined} />
+            </>
           )}
         </div>
-        <Block title="Cloudfield data">
+        <div className="flex min-w-0 flex-col gap-2 pt-1">
+          <p className="text-ui-sm text-muted">
+            <span className="text-eyebrow">Cloudfield data</span> <span className="tabular-nums">/ {formatBytes(cloudfield)}</span>
+          </p>
           <BarList items={categories(disk)} />
           <p className="text-ui-sm text-muted">
-            Snapshots {known(disk.snapshot_bytes)} (included in worktrees).{disk.vm_state_bytes ? ` Memory files of sleeping and woken VMs ${formatBytes(disk.vm_state_bytes)} (included in VMs).` : ''} These categories attribute Cloudfield data, not the whole filesystem or guaranteed reclaimable space. Session and terminal pools
-            belong to the launching member. Automatic cleanup protects active, retained and uncertain owners.
+            Snapshots <span className="text-text tabular-nums">{known(disk.snapshot_bytes)}</span>, in worktrees
+            {disk.vm_state_bytes ? <>; memory files of sleeping and woken VMs <span className="text-text tabular-nums">{formatBytes(disk.vm_state_bytes)}</span>, in VMs</> : ''}
           </p>
+          <HowItWorks>
+            <p>
+              These categories attribute Cloudfield data, not the whole filesystem or guaranteed reclaimable space. Session and terminal pools belong to the launching member. Automatic cleanup protects
+              active, retained and uncertain owners.
+            </p>
+          </HowItWorks>
           {disk.warnings && disk.warnings.length > 0 && (
-            <div className="text-ui-sm text-muted">
-              <p>Partial measurement; affected categories may be incomplete.</p>
-              <ul className="list-inside list-disc">
+            <Callout tone="warning" title="Partial measurement; affected categories may be incomplete.">
+              <ul className="mt-1 flex flex-col gap-0.5">
                 {disk.warnings.map((warning, index) => <li key={index} className="whitespace-pre-wrap break-words">{warning}</li>)}
               </ul>
-            </div>
+            </Callout>
           )}
-        </Block>
-        {disk.sessions && <Sessions sessions={disk.sessions} />}
-        <Block title="Docker storage">
+        </div>
+      </Panel>
+      {disk.sessions && <Sessions sessions={disk.sessions} />}
+      <div className="grid min-w-0 grid-cols-1 gap-4 @min-[56rem]/insights:grid-cols-2">
+        <Panel level="h3" title="Docker storage" note={disk.docker && dockerFilesystem(disk.docker)}>
           <Docker docker={disk.docker} />
-        </Block>
+        </Panel>
         {(disk.containers_measured_at || disk.containers_error) && <ContainerLayers disk={disk} />}
-        {disk.entries && <Owners disk={disk} />}
       </div>
+      {disk.entries && <Owners disk={disk} />}
     </Section>
   )
-}
+})

@@ -1125,6 +1125,16 @@ export const api = {
     call<unknown>('member.remove', { member_id: memberID }),
   memberColor: (color: string) =>
     call<{ member: Member }>('member.color', { color }).then((r) => r.member),
+  /** A server with `automatic-color` draws the caller's colour again. */
+  memberColorAutomatic: () =>
+    call<{ member: Member }>('member.color', { automatic: true }).then((r) => r.member),
+  /** A server with `member-pictures` asks GitHub for the caller's picture now; GitHub's failure is the error. */
+  memberPictureRefresh: () =>
+    call<{ member: Member }>('member.picture.refresh', {}).then((r) => r.member),
+  memberPicture: (memberID: string) =>
+    getResponse(`/member/${encodeURIComponent(memberID)}/picture`).then((r) => r.blob()),
+  workspaceIcon: (workspaceID: string) =>
+    getResponse(`/workspace/${encodeURIComponent(workspaceID)}/icon`).then((r) => r.blob()),
   memberRename: (displayName: string) =>
     call<{ member: Member }>('member.rename', { display_name: displayName }).then((r) => r.member),
   /** An empty name or email clears that half back to the fallback. */

@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from 'react'
 import { create } from 'zustand'
-import { ArrowRight, ChevronRight, CircleAlert, CircleCheck, FileImage, Lock, Pause } from '@/components/icons'
+import { ArrowRight, ChevronRight, CircleAlert, CircleCheck, CircleHelp, FileImage, Lock, TriangleAlert } from '@/components/icons'
 import { blocks, choices, pictureCount, plural, type DecisionGroup } from '@/components/focus/decisions'
 import { Decision, type Sent } from '@/components/focus/decision'
 import { Picture } from '@/components/focus/picture'
@@ -9,10 +9,13 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { IconTile } from '@/components/ui/icon-tile'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { RequestCard } from '@/components/ui/request-card'
+import { listedRequest, RequestCard } from '@/components/ui/request-card'
+import { StateBadge } from '@/components/ui/status-dot'
 import { clockTime } from '@/lib/format'
 import type { AttentionItem, QuestionPicture } from '@/lib/types'
+import { cn, focusRing } from '@/lib/utils'
 import { onWorkspaceLost } from '@/routes/needs-you/ask-card'
+import { useQueued } from '@/routes/needs-you/queue'
 import { useStore } from '@/store'
 
 /** An answer sent from Focus, with the question as it was answered and every question its batch of the group held. */
@@ -74,8 +77,8 @@ function facts(item: AttentionItem): string {
   const options = plural(q.options?.length ?? 0, 'option')
   const pictures = pictureCount(q)
   const fallback = choices(q).find((choice) => choice.id === q.default)
-  const timing = fallback && q.deadline ? `Default at ${clockTime(q.deadline)} · ${fallback.letter}` : 'No deadline'
-  return pictures > 0 ? `${options} · ${plural(pictures, 'picture')}` : `${options} · ${timing}`
+  const timing = fallback && q.deadline ? `Default ${fallback.letter} at ${clockTime(q.deadline)}` : 'No deadline'
+  return pictures > 0 ? `${options} / ${plural(pictures, 'picture')}` : `${options} / ${timing}`
 }
 
 function proofOf(sent: Sent): string | undefined {
@@ -85,8 +88,8 @@ function proofOf(sent: Sent): string | undefined {
     const known = pictures[0]?.verified && pictures[0].revision
     return known ? known.slice(0, 7) : 'Revision unknown'
   }
-  if (desktop.length && phone.length && revision(desktop) === revision(phone)) return `Desktop and phone · ${revision(desktop)}`
-  return [desktop.length > 0 && `Desktop · ${revision(desktop)}`, phone.length > 0 && `Phone · ${revision(phone)}`].filter(Boolean).join(', ') || undefined
+  if (desktop.length && phone.length && revision(desktop) === revision(phone)) return `Desktop and phone at ${revision(desktop)}`
+  return [desktop.length > 0 && `Desktop at ${revision(desktop)}`, phone.length > 0 && `Phone at ${revision(phone)}`].filter(Boolean).join(', ') || undefined
 }
 
 function ReceiptRow({ receipt, to }: { receipt: Receipt; to: boolean }) {
@@ -94,18 +97,18 @@ function ReceiptRow({ receipt, to }: { receipt: Receipt; to: boolean }) {
   const thumb = sent.kind === 'option' ? sent.choice.pictures.desktop[0] ?? sent.choice.pictures.phone[0] : undefined
   const proof = proofOf(sent)
   return (
-    <li className="flex items-center gap-3 bg-state-done/5 px-3 py-3">
-      <IconTile aria-hidden className="text-state-done"><CircleCheck className="size-4" /></IconTile>
+    <li className="flex items-center gap-3 bg-state-done/(--tone-wash) px-3 py-3">
+      <IconTile aria-hidden className="bg-state-done-soft text-state-done shadow-none"><CircleCheck className="size-4" /></IconTile>
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="break-words text-text">{item.question!.text}</span>
-        <span className="break-words text-ui-sm text-state-done">{sent.kind === 'option' ? `Confirmed ${sent.choice.letter} · ${sent.choice.label}` : 'Answered in words'}</span>
-        {sent.kind === 'option' && sent.outdated && <span className="text-ui-sm text-state-needs-you">{`Pictures were out of date · ${sent.outdated}`}</span>}
+        <span className="break-words text-ui-sm text-state-done">{sent.kind === 'option' ? `Confirmed ${sent.choice.letter}, ${sent.choice.label}` : 'Answered in words'}</span>
+        {sent.kind === 'option' && sent.outdated && <span className="flex items-start gap-1.5 text-ui-sm text-text"><span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" /></span>{`Pictures were out of date: ${sent.outdated}`}</span>}
         {sent.kind === 'words' && <span className="text-ui-sm break-words whitespace-pre-wrap text-muted">{sent.text}</span>}
         {proof && <span className="text-ui-sm text-muted">{proof}</span>}
         {to && <span className="text-ui-sm text-muted">{sentTo[sent.to]}</span>}
       </span>
       {thumb && (
-        <span aria-hidden className="hidden h-14 w-28 shrink-0 overflow-hidden rounded-control border border-seam bg-canvas @2xl:block">
+        <span aria-hidden className="hidden h-14 w-28 shrink-0 overflow-hidden rounded-control border border-seam bg-soft @2xl:block">
           <Picture runID={item.run_id} picture={thumb} thumbnail />
         </span>
       )}
@@ -124,14 +127,14 @@ function Row({ item, onOpen }: { item: AttentionItem; onOpen: (questionID: strin
         onClick={() => onOpen(q.id)}
         className="h-auto min-h-11 w-full items-center justify-start gap-3 rounded-panel px-3 py-3 text-left whitespace-normal text-text coarse:h-auto"
       >
-        <IconTile aria-hidden>{thumbs.length ? <FileImage className="size-4" /> : <Pause className="size-4" />}</IconTile>
+        <IconTile aria-hidden>{thumbs.length ? <FileImage className="size-4" /> : <CircleHelp className="size-4" />}</IconTile>
         <span className="flex min-w-0 flex-1 flex-col gap-1.5">
           <span className="break-words">{q.text}</span>
           <span className="text-ui-sm text-muted">{facts(item)}</span>
           {thumbs.length > 0 && (
             <span aria-hidden className="flex gap-1.5">
               {thumbs.map((picture) => (
-                <span key={`${picture.packet_id}/${picture.artifact_id}`} className="h-12 min-w-0 flex-1 overflow-hidden @2xl:h-16 @2xl:w-32 @2xl:flex-none rounded-control border border-seam bg-canvas">
+                <span key={`${picture.packet_id}/${picture.artifact_id}`} className="h-12 min-w-0 flex-1 overflow-hidden @2xl:h-16 @2xl:w-32 @2xl:flex-none rounded-control border border-seam bg-soft">
                   <Picture runID={item.run_id} picture={picture} thumbnail />
                 </span>
               ))}
@@ -177,17 +180,24 @@ export function DecisionGroupCard({ group, onOpen, onward, lineage }: {
   const workspace = useStore((s) => s.workspaces[group.item.workspace_id]?.name)
   const { sent, receipts, waiting, done, tally } = useGroupTally(group)
   const destinations = new Set(sent.map((receipt) => receipt.sent.to))
+  const queued = useQueued(group.key)
   const lead = waiting[0] && blocks(waiting[0].question!) ? waiting[0] : undefined
   const others = lead ? waiting.slice(1) : waiting
   return (
-    <li data-question={group.item.question!.id}>
+    <li data-question={group.item.question!.id} tabIndex={-1} className={cn(focusRing, 'rounded-card')} {...queued.item}>
       <RequestCard
         aria-label={`Decisions for ${group.item.title}`}
-        avatar={<IconTile aria-hidden><AgentGlyph agent={group.item.harness} className="size-4" /></IconTile>}
+        className={listedRequest(queued.held)}
+        avatar={<IconTile aria-hidden className="size-8"><AgentGlyph agent={group.item.harness} colored className="size-4" /></IconTile>}
         title={group.name ?? group.item.title}
-        source={[group.name && group.item.title, workspace, tally].filter(Boolean).join(' · ')}
+        source={(
+          <span className="min-w-0 break-words">
+            {group.item.since && <><RelativeTime at={group.item.since} />{' / '}</>}
+            {[group.name && group.item.title, workspace, tally].filter(Boolean).join(' / ')}
+          </span>
+        )}
         lineage={lineage}
-        meta={group.item.since && <RelativeTime at={group.item.since} compact />}
+        badge={waiting.length > 0 ? <StateBadge tone="needs-you">Question</StateBadge> : undefined}
         footer={(
           <div className="flex flex-col border-t border-seam">
             {destinations.size === 1 && (
@@ -208,16 +218,17 @@ export function DecisionGroupCard({ group, onOpen, onward, lineage }: {
                   <Badge tone="needs-you"><CircleAlert aria-hidden />Blocks work</Badge>
                   <p className="text-title break-words text-text">{lead.question!.text}</p>
                   {lead.question!.in_person && <p className="flex items-center gap-1.5 text-ui-sm text-muted"><Lock aria-hidden className="size-4" />Only you can answer</p>}
-                  <Button className="h-11 px-3" onClick={() => onOpen(lead.question!.id)}>Review blocker<ArrowRight aria-hidden className="size-4" /></Button>
+                  <Button onClick={() => onOpen(lead.question!.id)}>Review blocker<ArrowRight aria-hidden /></Button>
                 </div>
               )}
               {others.length + receipts.length > 0 && (
-                <ul className="flex flex-col divide-y divide-seam overflow-hidden rounded-panel border border-seam bg-chrome">
+                <ul className="flex flex-col divide-y divide-seam overflow-hidden rounded-panel border border-seam">
                   {receipts.map((receipt) => <ReceiptRow key={receipt.item.question!.id} receipt={receipt} to={destinations.size > 1} />)}
                   {others.map((item) => <Row key={item.question!.id} item={item} onOpen={onOpen} />)}
                 </ul>
               )}
             </div>
+            {queued.later && <div className="flex px-3 pb-3">{queued.later}</div>}
           </div>
         )}
       />

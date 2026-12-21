@@ -30,7 +30,7 @@ async function inviteDialog() {
   return within(await screen.findByRole('dialog', { name: 'Invite a member' }))
 }
 
-const roles = (dialog: ReturnType<typeof within>) => dialog.getAllByRole('radio').map((r: HTMLElement) => r.getAttribute('value'))
+const roles = (dialog: ReturnType<typeof within>) => within(dialog.getByRole('radiogroup', { name: 'Role' })).getAllByRole('radio').map((r: HTMLElement) => r.getAttribute('value'))
 
 describe('invite workspace rules', () => {
   it('lists the workspaces the inviter administers and the roles they may hand out', () => {
@@ -75,13 +75,13 @@ describe('invite workspace rules', () => {
     render(<MembersRoute params={{}} client={client} />)
     const dialog = await inviteDialog()
 
-    const scope = 'They reach only the workspaces you pick. Leave all unchecked to choose later.'
-    const warning = 'No workspaces selected. They can join, but they need access to a workspace to start a session. You can grant access later.'
+    const scope = 'They reach only the workspaces you pick. Pick none to decide later.'
+    const warning = "No workspaces selected. They can join, but can't start a session until you grant one."
     expect(roles(dialog)).toEqual(['viewer', 'collaborator', 'admin', 'super_admin'])
-    expect(dialog.getByText(warning).closest('.text-state-needs-you')).not.toBeNull()
+    expect(dialog.getByText(warning).parentElement!.querySelector('.text-state-warning')).not.toBeNull()
     fireEvent.click(dialog.getByRole('button', { name: 'Select all' }))
     expect(dialog.getAllByRole('checkbox').map((c) => c.getAttribute('aria-checked'))).toEqual(['true', 'true'])
-    expect(dialog.getByText(scope).closest('.text-state-needs-you')).toBeNull()
+    expect(dialog.getByText(scope).querySelector('.text-state-warning')).toBeNull()
     fireEvent.click(dialog.getByRole('button', { name: 'Clear all' }))
     expect(dialog.getAllByRole('checkbox').map((c) => c.getAttribute('aria-checked'))).toEqual(['false', 'false'])
     expect(dialog.getByText(warning)).toBeDefined()

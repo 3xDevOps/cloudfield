@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { openSearchPanel } from '@codemirror/search'
 import type { EditorView } from '@codemirror/view'
-import { ArrowLeft, TextSearch, WrapText, X } from '@/components/icons'
+import { ArrowLeft, Pencil, TextSearch, WrapText, X } from '@/components/icons'
 import { ErrorBoundary } from '@/components/lazy-chunk'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -25,12 +25,11 @@ import { ViewerSlot } from '@/routes/files/viewers/parts'
 import { previewAbove, useHold, viewerFor } from '@/routes/files/viewers/registry'
 import { useStore } from '@/store'
 import { followKey, type FileDocumentState } from '@/store/files'
-import { useHeaderPrimary } from '@/store/hooks'
 
 export type ViewerMode = 'file' | 'diff'
 
 // Small enough for the path, Save, Preview | Source | Changes and Find to share one row in a 320px panel.
-const viewTab = 'text-ui-sm group-data-[look=segmented]/tabs:px-1.5'
+const viewTab = 'px-1.5'
 
 export function FileEditor({
   selection,
@@ -41,7 +40,6 @@ export function FileEditor({
   onClose,
   onBrowse,
   reveal,
-  shown = true,
   client,
   epoch,
 }: {
@@ -53,14 +51,11 @@ export function FileEditor({
   onClose: (selection: Selection) => void
   onBrowse?: () => void
   reveal?: FileTarget | null
-  /** False while the editor stays mounted behind another view. */
-  shown?: boolean
   client: Api
   epoch: number
 }) {
   const key = sourceKey(selection, selection.path)
   const identityEpoch = useStore((s) => s.identityEpoch)
-  useHeaderPrimary(shown)
   const stored = useStore((s) => s.documents[key])
   const draft = useStore((s) => s.drafts[key])
   // A file is reread whenever its run's checkout changes, a save included.
@@ -90,6 +85,7 @@ export function FileEditor({
   const [comparing, setComparing] = useState<string | null>(null)
   const [discarding, setDiscarding] = useState<string | null>(null)
   if (discarding !== null && discarding !== key) setDiscarding(null)
+  const [closing, setClosing] = useState<Selection | null>(null)
   const [chosen, setChosen] = useState<{ key: string; view: string } | null>(null)
   const [editorView, setEditorView] = useState<EditorView | null>(null)
   const wrap = useStore((s) => s.editorWrap)
@@ -205,11 +201,16 @@ export function FileEditor({
   const shownPath = (file: Selection) => (file.kind === 'home' ? tildePath(file.path) : file.path)
   const path = shownPath(selection)
   const folder = path.slice(0, path.lastIndexOf('/') + 1)
+  const close = (tab: Selection) => {
+    const tabDraft = drafts[sourceKey(tab, tab.path)]
+    if (tabDraft && (tabDraft.content !== tabDraft.baseContent || tabDraft.saving)) setClosing(tab)
+    else onClose(tab)
+  }
 
   return (
     <article className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
       <header className="shrink-0 border-b border-seam">
-        <div className="flex min-h-tab-0 min-w-0 items-center gap-2 pr-3 pl-tab-3 coarse:pr-2 coarse:pl-tab-2">
+        <div className="flex min-h-0 min-w-0 items-center gap-2 pr-3 pl-3 coarse:pr-2 coarse:pl-2">
           {onBrowse && (
             <Button variant="ghost" size="sm" onClick={onBrowse}>
               <ArrowLeft />
@@ -231,20 +232,20 @@ export function FileEditor({
                     <TabsTrigger
                       key={tabKey}
                       value={tabKey}
-                      title={`${shownPath(tab)} · ${tab.label}${tab.preview ? ' · preview: the next file opened takes this tab; double-click to keep it' : ''}`}
+                      title={`${shownPath(tab)}, ${tab.label}${tab.preview ? '. Preview: the next file opened takes this tab; double-click to keep it.' : ''}`}
                       aria-keyshortcuts="Delete"
                       className={cn('group/tab', tab.preview && 'italic')}
                       onKeyDown={(event) => {
-                        if (event.key === 'Delete') onClose(tab)
+                        if (event.key === 'Delete') close(tab)
                       }}
                       onAuxClick={(event) => {
-                        if (event.button === 1) onClose(tab)
+                        if (event.button === 1) close(tab)
                       }}
                       onDoubleClick={() => useStore.getState().pinFileTab(tabKey)}
                     >
                       {name}
                       <span className="relative -mr-1 flex items-center gap-1.5">
-                        {dirty && <span role="img" aria-label="Unsaved changes" className="size-1.5 rounded-full bg-text pointer-fine:absolute pointer-fine:inset-0 pointer-fine:m-auto pointer-fine:group-hover/tab:hidden pointer-fine:group-focus-visible/tab:hidden" />}
+                        {dirty && <Pencil role="img" aria-label="Unsaved changes" aria-hidden={false} className="size-3 text-muted pointer-fine:absolute pointer-fine:inset-0 pointer-fine:m-auto pointer-fine:group-hover/tab:hidden pointer-fine:group-focus-visible/tab:hidden" />}
                         <span
                           aria-hidden
                           title={`Close ${shownPath(tab)}`}
@@ -255,7 +256,7 @@ export function FileEditor({
                           }}
                           onClick={(event) => {
                             event.stopPropagation()
-                            onClose(tab)
+                            close(tab)
                           }}
                         >
                           <X />
@@ -268,15 +269,15 @@ export function FileEditor({
             </FadeStrip>
           </Tabs>
         </div>
-        <div className="flex h-8 min-w-0 items-center justify-end gap-1 px-3 coarse:h-11 coarse:px-2">
+        <div className="flex min-h-8 min-w-0 flex-wrap items-center justify-end gap-1 px-3 coarse:min-h-11 coarse:px-2">
           <p title={path} className="@container/path mr-1 min-w-0 flex-1 truncate text-left font-code text-ui-sm text-muted [direction:rtl]">
             {/* A full row leaves a sliver too narrow for even the ellipsis. */}
             <span dir="ltr" className="@max-[2rem]/path:hidden">{folder}<span className="text-text">{path.slice(folder.length)}</span></span>
           </p>
           {text && !canEdit && <Badge title="You can read this file but not change it.">Read-only</Badge>}
           {showSave && (
-            <Button size="sm" disabled={!canSave} hint={base ? `Commit to ${branch}: one commit, not pushed` : undefined} onClick={primary}>
-              {draft?.saving ? (base ? 'Committing…' : 'Saving…') : base ? 'Commit…' : 'Save'}
+            <Button size="sm" busy={draft?.saving} disabled={!canSave && !draft?.saving} hint={base ? `Commit to ${branch}: one commit, not pushed` : undefined} onClick={primary}>
+              {base ? 'Commit…' : 'Save'}
             </Button>
           )}
           {(runFile || previews) && (
@@ -287,7 +288,7 @@ export function FileEditor({
                 onMode(next === 'diff' ? 'diff' : 'file')
               }}
             >
-              <TabsList look="segmented" aria-label="File view" className="h-6">
+              <TabsList look="segmented" aria-label="File view">
                 {previews ? (
                   <>
                     <TabsTrigger value="preview" className={viewTab}>Preview</TabsTrigger>
@@ -303,12 +304,12 @@ export function FileEditor({
           <div ref={setSlot} className="contents" />
           {(editorView || compared) && (
             // Touch has neither Alt+Z nor the menu, so there only the save action beside Preview | Source crowds it out.
-            <Button variant={wrap ? 'secondary' : 'ghost'} size="icon-sm" label="Word wrap" hint={`Word wrap · ${formatKeys(wordWrap)}`} aria-pressed={wrap} className={showSave && previews ? '@max-[22.5rem]:hidden' : 'pointer-fine:@max-[22.5rem]:hidden'} onClick={toggleWrap}>
+            <Button variant={wrap ? 'secondary' : 'ghost'} size="icon-sm" label="Word wrap" hint={`Word wrap / ${formatKeys(wordWrap)}`} aria-pressed={wrap} className={showSave && previews ? '@max-[22.5rem]:hidden' : 'pointer-fine:@max-[22.5rem]:hidden'} onClick={toggleWrap}>
               <WrapText />
             </Button>
           )}
           {editorView && (
-            <Button variant="ghost" size="icon-sm" label="Find and replace" hint={`Find and replace · ${formatKeys('$mod+F')}`} onClick={() => openSearchPanel(editorView)}>
+            <Button variant="ghost" size="icon-sm" label="Find and replace" hint={`Find and replace / ${formatKeys('$mod+F')}`} onClick={() => openSearchPanel(editorView)}>
               <TextSearch />
             </Button>
           )}
@@ -316,9 +317,9 @@ export function FileEditor({
       </header>
       {changedOnDisk && (
         <Callout
-          tone="needs-you"
+          tone="warning"
           role="status"
-          className="m-1.5 px-2"
+          className="m-2"
           title="This file changed on disk since you started editing."
           actions={(
             <>
@@ -383,10 +384,24 @@ export function FileEditor({
           }}
         />
       )}
+      {closing && (
+        <Confirm
+          title="Discard unsaved edits?"
+          description={<>Closing the tab discards your edits to <span className="font-code text-text">{shownPath(closing)}</span>.</>}
+          tone="danger"
+          action="Discard edits"
+          onConfirm={async () => {
+            clearDraft(sourceKey(closing, closing.path))
+            onClose(closing)
+          }}
+          onClose={() => setClosing(null)}
+        />
+      )}
       {discarding === key && (
         <Confirm
           title="Discard your edits?"
           description={<>Your unsaved edits to <span className="font-code text-text">{path}</span> are discarded and the file on disk opens.</>}
+          tone="danger"
           action="Discard edits"
           onConfirm={async () => {
             setComparing(null)

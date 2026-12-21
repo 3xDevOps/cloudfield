@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -218,6 +219,11 @@ type Config struct {
 	// server's own and are ignored here. The E2E suite sets it so an update runs
 	// against a stub release server and never replaces a real binary.
 	SelfUpdate serverupdate.Config
+	// PictureTransport carries the server's requests to GitHub for
+	// members' and workspace owners' pictures. Nil fetches none, so no test
+	// binary asks GitHub about made-up accounts; cmd/aether-server supplies
+	// http.DefaultTransport unless CLOUDFIELD_NO_GITHUB_PICTURES is set.
+	PictureTransport http.RoundTripper
 	// Harnesses are server-owned, administrator-supplied launch definitions.
 	// They are validated before the scheduler starts; ordinary workspace
 	// members have no request field that can alter them.

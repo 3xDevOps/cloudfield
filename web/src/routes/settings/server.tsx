@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Input } from '@/components/ui/input'
 import { CodeBlock } from '@/components/ui/code'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger, HowItWorks } from '@/components/ui/collapsible'
 import { Spinner } from '@/components/ui/spinner'
 import { api, type Api } from '@/lib/api'
 import type { ServerLiveSessionLimit } from '@/lib/types'
@@ -103,22 +104,23 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
                     ? "Could not read the server's update status:"
                     : 'The server could not check for a new release:'}
               </p>
-              <p className={cn(verbatim, 'text-state-failed')}>{failed.error}</p>
+              <p className={verbatim}>{failed.error}</p>
             </div>
           )}
         </SettingRow>
         {info.tailnet_dashboard_error && (
           <SettingRow label="Tailnet dashboard" help="Not serving. The server keeps retrying; restart it after a config change.">
-            <p className={cn(verbatim, 'text-state-failed')}>{info.tailnet_dashboard_error}</p>
+            <p className={verbatim}>{info.tailnet_dashboard_error}</p>
             <CopyableCommand command="sudo systemctl restart aether-server" />
           </SettingRow>
         )}
         {info.staging_git_unconfined && (
           <SettingRow
             label="Staging git"
-            help={<>Not confined: the git that stages session checkouts runs without a view (a filesystem that holds only that checkout). A view needs the server to run as root, outside a container that forbids mounts, on Linux 5.14 or newer; without those, the server does not start with git-view on. If the server does not start after the restart, <code className="font-code">sudo journalctl -u aether-server</code> shows why and the command that turns git-view back off.</>}
+            help="Not confined: the git that stages session checkouts runs without a view, a filesystem that holds only that checkout."
           >
-            <p className={cn(verbatim, 'text-state-needs-you border-state-needs-you/30 bg-state-needs-you/5')}>staging git is not confined: git-view is false</p>
+            <p className={cn(verbatim, 'text-state-warning')}>staging git is not confined: git-view is false</p>
+            <p className="text-ui-sm text-muted">With git-view on, the server starts only as root, outside a container that forbids mounts, on Linux 5.14 or newer. If it does not start after the restart, <code className="font-code">sudo journalctl -u aether-server</code> shows why and the command that turns git-view back off.</p>
             <CopyableCommand command="sudo cloudfield-server config set git-view true" wrap />
             <CopyableCommand command="sudo systemctl restart aether-server" wrap />
           </SettingRow>
@@ -127,12 +129,12 @@ export function ServerSection({ client = api }: { client?: Api } = {}) {
           id="disk"
           label="Disk and performance"
           help="CPU, memory, disk and Docker storage, and which sessions use them."
-          control={<Button size="sm" variant="secondary" onClick={() => navigate('insights', { tab: 'system' })}>Open Insights › System</Button>}
+          control={<Button size="sm" variant="secondary" onClick={() => navigate('insights', { tab: 'system' })}>Open in Insights</Button>}
         />
       </SettingsSection>
       <ReleaseChannelSection client={client} />
       {superAdmin && (caps.hasMethod('server.sysbox.status') || caps.hasMethod('server.run_limits') || caps.hasMethod('server.live_session_limit') || awakeSettings) && (
-        <SettingsSection title="Admin" scope="Server · admins">
+        <SettingsSection title="Admin" scope="Admins only">
           <RunLimitsRow client={client} />
           <LiveSessionLimitRow client={client} />
           {awakeSettings && <AwakeSessionsRow client={client} />}
@@ -186,7 +188,7 @@ function RunLimitsRow({ client }: { client: Api }) {
     <SettingRow
       id="run-limits"
       label="Session limits"
-      help={`Memory, CPU and process ceiling for every session's sandbox, applied to sessions started after you save. A session's launch options can lower them; only a super admin's can raise them. Now: ${limitsText(limits.effective)}.`}
+      help={`For each session's sandbox, from the next session started after you save. Now: ${limitsText(limits.effective)}.`}
       control={(
         <Button size="sm" disabled={draft === null || saving || !parsed.limits} onClick={save}>
           {saving ? 'Saving…' : 'Save'}
@@ -198,6 +200,7 @@ function RunLimitsRow({ client }: { client: Api }) {
         setDraft(next)
       }} placeholders={limits.default} disabled={saving} />
       {(parsed.error ?? saveError) && <p role="alert" className="text-ui-sm text-state-failed">{parsed.error ?? saveError}</p>}
+      <HowItWorks><p>A session&apos;s launch options can lower these; only a super admin&apos;s can raise them.</p></HowItWorks>
     </SettingRow>
   )
 }
@@ -258,9 +261,9 @@ function LiveSessionLimitRow({ client }: { client: Api }) {
       labelFor="live-session-limit-input"
       stackControl
       help={[
-        'How many open sessions, subsessions included, a member may have when they start or reopen one. Past it a launch or relaunch is refused and a subsession waits until one closes; a handoff can still take a member over it. Empty or 0 is no limit.',
+        'Subsessions included. Empty or 0 is no limit.',
         saved ? `Now: ${saved}.` : 'Now: no limit.',
-        suggested > 0 && `Suggested: ${suggested}, the most any member has live now; at ${suggested} that member can start no more until one closes.`,
+        suggested > 0 && `${suggested} is the most any member has live now.`,
       ].filter(Boolean).join(' ')}
       control={(
         <div className="flex items-center gap-2">
@@ -274,8 +277,8 @@ function LiveSessionLimitRow({ client }: { client: Api }) {
             disabled={saving}
             onChange={(event) => setDraft(event.target.value)}
           />
-          {suggested > 0 && String(suggested) !== shown && (
-            <Button size="sm" variant="secondary" disabled={saving} onClick={() => setDraft(String(suggested))}>
+          {suggested > 0 && (
+            <Button size="sm" variant="secondary" disabled={saving || String(suggested) === shown} onClick={() => setDraft(String(suggested))}>
               Use {suggested}
             </Button>
           )}
@@ -286,6 +289,10 @@ function LiveSessionLimitRow({ client }: { client: Api }) {
       )}
     >
       {(invalid ?? saveError) && <p role="alert" className="text-ui-sm text-state-failed">{invalid ?? saveError}</p>}
+      <HowItWorks>
+        <p>A member may have this many open sessions when they start or reopen one. Past it a launch or relaunch is refused and a subsession waits until one closes; a handoff can still take a member over it.</p>
+        {suggested > 0 && <p>At {suggested}, the member with the most live sessions can start no more until one closes.</p>}
+      </HowItWorks>
     </SettingRow>
   )
 }
@@ -336,10 +343,12 @@ function DockerInRunsRow({ client }: { client: Api }) {
       {command && <CopyableCommand command={command} />}
       {error && <p role="alert" className="whitespace-pre-wrap break-words text-ui-sm text-state-failed">{error}</p>}
       {state === 'failed' && log && (
-        <details className="min-w-0 text-ui-sm text-muted">
-          <summary className="cursor-pointer py-1">Show output</summary>
-          <CodeBlock className="max-h-48 overflow-auto whitespace-pre-wrap break-words">{log}</CodeBlock>
-        </details>
+        <Collapsible className="flex min-w-0 flex-col text-ui-sm text-muted">
+          <CollapsibleTrigger className="-ml-1 min-h-6 w-auto self-start pr-1.5 text-ui-sm hover:text-text">Show output</CollapsibleTrigger>
+          <CollapsibleContent className="overflow-hidden pt-1.5">
+            <CodeBlock className="max-h-48 overflow-auto whitespace-pre-wrap break-words">{log}</CodeBlock>
+          </CollapsibleContent>
+        </Collapsible>
       )}
     </SettingRow>
   )

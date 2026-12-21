@@ -357,8 +357,9 @@ A phone can keep the dashboard as an app that opens full screen.
 On iOS, Web Push works only for the installed app, and has these limits:
 
 - iOS 16.4 or later, and the app opened from the home-screen icon. In a Safari
-  tab **Settings → Push notifications** shows install steps instead of the
-  switch; **Dismiss** hides them on that browser.
+  tab **Settings → Push notifications** shows an install note that links to
+  these steps instead of the switch; **Dismiss** hides the note on that
+  browser.
 - The permission prompt appears when you turn the switch on, because iOS asks
   only after a tap.
 - The icon badge shows the **Needs you** count while the app is open and push

@@ -27,7 +27,7 @@ function lines(items: SessionItem[]): Line[] {
 /** Spans only: it sits inside the comparison card's button. */
 export function TerminalMock({ items }: { items: SessionItem[] }) {
   return (
-    <span aria-hidden className="flex min-h-40 flex-col gap-0.5 overflow-hidden rounded-control border border-seam bg-canvas p-3 font-code text-ui-xs">
+    <span aria-hidden className="flex min-h-28 flex-col gap-0.5 overflow-hidden rounded-control bg-soft p-3 font-code text-ui-xs ring-1 ring-seam ring-inset">
       {lines(items).map((line) => (
         <span key={line.key} className={`block whitespace-pre-wrap break-words ${tones[line.tone]}`}>
           {line.text}

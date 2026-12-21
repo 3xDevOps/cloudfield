@@ -1,14 +1,16 @@
 import { useId, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { attachmentIds, attachmentLabel, entryIds, kindWord, pageLabel } from '@/components/assistant/labels'
-import { X } from '@/components/icons'
+import { ChevronRight, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { well } from '@/components/ui/code'
 import type { ViewAttachment, ViewContext, ViewEntry } from '@/lib/assistant-types'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
+import { cn } from '@/lib/utils'
 import { useStore, type RootState } from '@/store'
 import { assistantShareView, draftConflict, nextViewContext, saveShareView, viewContextKey } from '@/store/view-context'
 
@@ -54,7 +56,7 @@ function rows(s: RootState, payload: ViewContext): Row[] {
   const list: Row[] = []
   if (payload.route) list.push({ kind: kindWord.page, label: pageLabel(s, payload.route), ids: entryIds(payload.route) })
   const file = payload.open_file
-  if (file) list.push({ kind: 'Open file', label: file.path, ids: [file.workspace_id, file.run_id].filter(Boolean).join(' · ') })
+  if (file) list.push({ kind: 'Open file', label: file.path, ids: [file.workspace_id, file.run_id].filter(Boolean).join(', ') })
   if (payload.recent?.length) {
     list.push({ kind: 'Recent pages', label: `${payload.recent.length}`, ids: payload.recent.map((entry) => entryIds(entry) || entry.name).join(', ') })
   }
@@ -68,7 +70,7 @@ function attachmentRow(s: RootState, attachment: ViewAttachment, index: number):
   return { kind: kindWord[attachment.kind], label: held ? attachmentLabel(s, held) : attachment.kind, ids: attachmentIds(attachment) }
 }
 
-const chip = 'inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-full border border-seam bg-canvas pl-2 text-ui-sm'
+const chip = 'inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded-chip bg-soft pr-1 pl-2 text-ui-sm text-text'
 
 function Chip({ row, onRemove }: { row: Row; onRemove: () => void }) {
   return (
@@ -80,7 +82,7 @@ function Chip({ row, onRemove }: { row: Row; onRemove: () => void }) {
           variant="ghost"
           size="icon-sm"
           data-chip-remove
-          className="relative size-5 rounded-full coarse:size-5 after:absolute after:-inset-2 coarse:after:-inset-3"
+          className="relative ml-0.5 size-4 rounded-chip text-icon-faint coarse:size-4 after:absolute after:-inset-2 coarse:after:-inset-3.5"
           label={`Remove ${row.kind.toLowerCase()} ${row.label} from the message`}
           onClick={onRemove}
           onKeyDown={(event) => {
@@ -103,11 +105,12 @@ function Inspect({ view, onShare, error }: { view: Model; onShare: (on: boolean)
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm" aria-label={view.share ? 'Inspect what is shared' : 'Page not shared: inspect what is shared'} className="h-6 px-1.5 font-normal text-muted">
+        <Button variant="ghost" size="header" aria-label={view.share ? 'Inspect what is shared' : 'Page not shared: inspect what is shared'} className="font-normal">
           {view.share ? 'Inspect' : 'Page not shared'}
         </Button>
       </PopoverTrigger>
       <PopoverContent aria-label="What is shared" className="flex flex-col gap-3 text-ui-sm">
+        <p className="text-ui font-medium text-text">What is shared</p>
         <label className="flex items-center gap-2">
           <Checkbox checked={view.share} onCheckedChange={(checked) => onShare(checked === true)} />
           Share the page I am on with the assistant
@@ -133,11 +136,12 @@ function Inspect({ view, onShare, error }: { view: Model; onShare: (on: boolean)
           {!view.share && view.rows.length > 0 && <p className="text-muted">Attachments you added are sent even while the page is not shared.</p>}
           {view.payload && (
             <>
-              <Button variant="ghost" size="sm" aria-expanded={raw} aria-controls={raw ? rawID : undefined} className="self-start px-1" onClick={() => setRaw(!raw)}>
+              <Button variant="quiet" size="sm" aria-expanded={raw} aria-controls={raw ? rawID : undefined} className="self-start" onClick={() => setRaw(!raw)}>
+                <ChevronRight aria-hidden className={cn('size-3.5 transition-transform duration-200 ease-standard motion-reduce:transition-none', raw && 'rotate-90')} />
                 {raw ? 'Hide raw JSON' : 'Raw JSON'}
               </Button>
               {raw && (
-                <pre id={rawID} aria-label="Raw JSON" className="max-h-48 overflow-auto font-code whitespace-pre-wrap break-all text-muted">
+                <pre id={rawID} aria-label="Raw JSON" className={cn(well, 'max-h-48 overflow-auto px-3 py-2 font-code whitespace-pre-wrap break-all text-text')}>
                   {JSON.stringify(nextViewContext(useStore.getState()), null, 2)}
                 </pre>
               )}
@@ -173,7 +177,7 @@ export function ContextChips({ textarea }: { textarea: React.RefObject<HTMLTextA
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       {view.moved && (
-        <Callout tone="needs-you" role="group" aria-labelledby={askedID} className="text-ui-sm">
+        <Callout tone="neutral" role="group" aria-labelledby={askedID} className="text-ui-sm">
           <p id={askedID}>You moved to {view.moved.current}. Ask about:</p>
           <div className="mt-1 flex flex-wrap gap-1.5">
             <Button id={conflictChoiceID} size="sm" variant="secondary" className="max-w-full" onClick={() => useStore.getState().chooseAssistantPage(true)}>
@@ -208,7 +212,7 @@ export function ContextChips({ textarea }: { textarea: React.RefObject<HTMLTextA
         ))}
         <li className="flex items-center gap-1">
           {view.share && view.pageRemoved && (
-            <Button variant="ghost" size="sm" className="h-6 px-1.5 font-normal text-muted" onClick={() => useStore.getState().setAssistantPageRemoved(false)}>
+            <Button variant="ghost" size="header" className="font-normal" onClick={() => useStore.getState().setAssistantPageRemoved(false)}>
               Add this page
             </Button>
           )}

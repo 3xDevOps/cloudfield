@@ -37,6 +37,6 @@ export function applyAssistantNotice(store: RootStore, ev: Event): void {
   show(p.title, {
     description: p.body || undefined,
     ...(runId && { action: { label: 'Open session', onClick: () => store.getState().navigate('run', { runId }) } }),
-    ...(unrecorded && { action: { label: 'Open Agents', onClick: () => store.getState().navigate('agents') }, duration: Infinity, closeButton: true }),
+    ...(unrecorded && { action: { label: 'Open Agents', onClick: () => store.getState().navigate('agents') }, duration: Infinity, closeButton: true, classNames: { closeButton: 'opacity-100!' } }),
   })
 }

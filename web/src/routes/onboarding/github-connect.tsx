@@ -5,6 +5,8 @@ import { CopyableCommand } from '@/components/copyable-command'
 import { GitHubConnection } from '@/components/github-connection'
 import { GitHub } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
+import { CodeBlock } from '@/components/ui/code'
 import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { githubLoginCommand, typedLoginCommand } from '@/lib/github'
@@ -14,6 +16,8 @@ import { pane } from '@/routes/onboarding/layout'
 import { useStore } from '@/store'
 import type { Capability } from '@/lib/capability'
 import { useCommandName, useIsAdmin } from '@/store/hooks'
+
+const failedWell = `${pane} text-state-failed`
 
 /** Other sub-screens are named by harness, and no registry name starts with `@`. */
 export const githubSubStep = '@github'
@@ -29,12 +33,11 @@ export function GitHubSection({
   onOpen: () => void
 }) {
   const isAdmin = useIsAdmin()
-  if (isAdmin) return <GitHubConnection client={client} />
+  if (isAdmin) return <GitHubConnection client={client} quiet />
   return (
     <section aria-label="Connect GitHub" className="flex min-w-0 flex-col items-start gap-2">
       <p className="text-ui text-text">
-        Sessions push branches and open pull requests from the server as you. Commits are signed with a key kept in your
-        environment, which never leaves the server.
+        Sessions push and open pull requests as you, signed with a key that never leaves the server.
       </p>
       {connection && <p role="status" className="text-ui text-state-done">Connected as {connection.login}</p>}
       <Button size="sm" variant="secondary" onClick={onOpen}>
@@ -114,20 +117,16 @@ export function GitHubConnect({
 
   if (connection) {
     return (
-      <section
-        aria-label="Connect GitHub"
-        className="min-w-0 space-y-4 border-l-2 border-state-done/60 bg-state-done/5 px-3 py-3"
-      >
-        <div className="space-y-1">
-          <p className="text-title text-state-done">GitHub connected</p>
-          <p className="text-ui leading-6 text-muted">
-            Connected to GitHub as {connection.login}. Signing key{' '}
-            {connection.fingerprint} is registered on your account.
-          </p>
-        </div>
-        <Button size="sm" onClick={onClose}>
-          Close
-        </Button>
+      <section aria-label="Connect GitHub" className="flex min-w-0 flex-col">
+        <Callout
+          tone="done"
+          role="status"
+          title="GitHub connected"
+          actions={<Button size="sm" variant="secondary" onClick={onClose}>Close</Button>}
+        >
+          Connected to GitHub as {connection.login}. Signing key{' '}
+          {connection.fingerprint} is registered on your account.
+        </Callout>
       </section>
     )
   }
@@ -135,47 +134,28 @@ export function GitHubConnect({
   // Without a terminal socket the whole flow, `github.connect` included, is the CLI's.
   if (!hasTerminal) {
     return (
-      <section
-        aria-label="Connect GitHub"
-        className="min-w-0 max-w-2xl space-y-4 border-t border-seam/70 py-3"
-      >
-        <div className="space-y-1">
-          <p className="text-title">Connect GitHub</p>
-          <p className="text-ui leading-6 text-muted">
-            Open your environment terminal and log in to GitHub there:
-          </p>
-        </div>
-        <code className="block min-w-0 overflow-x-auto border border-seam/70 bg-chrome px-3 py-2 font-code text-ui-sm">
-          {cli} terminal
-        </code>
-        <pre className="min-w-0 overflow-x-auto whitespace-pre-wrap border border-seam/70 bg-chrome p-3 font-code text-ui-sm">
-          {githubLoginCommand}
-        </pre>
-        <p className="text-ui leading-6 text-muted">
-          Finish the device login in your browser, then finish the
-          connection from a terminal:
-        </p>
-        <code className="block min-w-0 overflow-x-auto border border-seam/70 bg-chrome px-3 py-2 font-code text-ui-sm">
-          {cli} github connect
-        </code>
+      <section aria-label="Connect GitHub" className="flex min-w-0 max-w-2xl flex-col gap-3">
+        <h2 className="text-page-title text-text">Connect GitHub</h2>
+        <p className="text-ui text-muted">Open your environment terminal and log in to GitHub there:</p>
+        <CodeBlock>{cli} terminal</CodeBlock>
+        <CodeBlock className="whitespace-pre-wrap">{githubLoginCommand}</CodeBlock>
+        <p className="text-ui text-muted">Finish the device login in your browser, then finish the connection from a terminal:</p>
+        <CodeBlock>{cli} github connect</CodeBlock>
       </section>
     )
   }
 
   return (
-    <section
-      aria-label="Connect GitHub"
-      className="min-w-0 space-y-4 border-t border-seam/70 py-3"
-    >
-      <div className="space-y-1">
-        <p className="text-title">Connect GitHub</p>
-        <p className="text-ui leading-6 text-muted" role="status">
+    <section aria-label="Connect GitHub" className="flex min-w-0 flex-col items-start gap-3">
+      <div className="flex flex-col gap-1.5">
+        <h2 className="text-page-title text-text">Connect GitHub</h2>
+        <p className="text-ui text-muted" role="status">
           {screenLine({ ghUsable, ghUnusable, checkFailed, running })}
         </p>
       </div>
       {ghUnusable && <GitHubCliRemedy probe={probe} />}
       {probeError && (
-        <pre className={`border-l-2 border-state-failed/60 bg-state-failed/5 px-3 py-2 text-state-failed ${pane}`}>
+        <pre className={`self-stretch ${failedWell}`}>
           {probeError}
         </pre>
       )}
@@ -184,25 +164,25 @@ export function GitHubConnect({
           Check again
         </Button>
       )}
+      <div className="self-stretch">
       <TerminalDock
         client={client}
         openOnMount
         initialLine={ghUsable ? typedLoginCommand : undefined}
       />
+      </div>
       {(ghUsable || checkFailed) && (
         <>
-          <p className="text-ui leading-6 text-muted">
+          <p className="text-ui text-muted">
             {checkFailed
               ? 'This is the login the check would have made sure your terminal could run; nothing has been typed into it.'
-              : 'gh asks you to press Enter to open the browser, then reports that it could not open one; that is expected on the server: press Enter, ignore the failure, and open the printed URL yourself with the one-time code. Then return here.'}
+              : 'Press Enter when gh asks, ignore that it cannot open a browser on the server, then open the printed URL yourself with its code. Then return here.'}
           </p>
-          <code className="block min-w-0 overflow-x-auto whitespace-pre-wrap border border-seam/70 bg-chrome px-3 py-2 font-code text-ui-sm">
-            {githubLoginCommand}
-          </code>
+          <CodeBlock className="self-stretch whitespace-pre-wrap">{githubLoginCommand}</CodeBlock>
         </>
       )}
       {error && (
-        <pre className={`border-l-2 border-state-failed/60 bg-state-failed/5 px-3 py-2 text-state-failed ${pane}`}>
+        <pre className={`self-stretch ${failedWell}`}>
           {error}
         </pre>
       )}
@@ -276,12 +256,12 @@ function GitHubCliRemedy({ probe }: { probe: GitHubProbeResult }) {
             ? `That file is in your own Environment home, so it comes first on PATH and survives every image. Remove it and the image's own gh takes over, or replace it with ${probe.minimum} or newer. In the terminal below:`
             : savedIsTheProblem
               ? `Install a current gh in the terminal below and press Save environment, or press Reset to standard - which removes your saved ${probe.saved_image}. From your own machine that reset is:`
-              : `${probe.admin_remedy ? 'Then reopen' : 'Reopen'} your Environment with Stop environment below and open it again, because your environment keeps the image it started from. From your own machine that is:`}
+              : `${probe.admin_remedy ? 'Then reopen' : 'Reopen'} your Environment with Stop… below and open it again, because your environment keeps the image it started from. From your own machine that is:`}
         </p>
       )}
       {probe.remedy && <CopyableCommand command={probe.remedy} />}
       {probe.detail && (
-        <pre className={`border-l-2 border-state-failed/60 bg-state-failed/5 ${pane}`}>{probe.detail}</pre>
+        <pre className={failedWell}>{probe.detail}</pre>
       )}
     </>
   )

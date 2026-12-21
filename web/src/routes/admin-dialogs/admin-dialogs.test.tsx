@@ -29,7 +29,7 @@ describe('workspace settings dialog', () => {
     )
 
     const dialog = within(await screen.findByRole('dialog'))
-    await pickOption(dialog.getByLabelText(/Who may message/), 'admins only')
+    await pickOption(dialog.getByLabelText(/Who may message/), 'Admins only')
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
 
     expect(client.workspaceSettings).toHaveBeenCalledWith({
@@ -61,7 +61,7 @@ describe('workspace settings dialog', () => {
   })
 })
 
-describe('workspace settings questions switch', () => {
+describe('workspace settings questions checkbox', () => {
   const withQuestions = { ...workspace, questions: true }
 
   function open(client = fakeApi(), record: typeof workspace = withQuestions) {
@@ -70,19 +70,19 @@ describe('workspace settings questions switch', () => {
     return screen.findByRole('dialog').then(within)
   }
 
-  it('shows the on line beside the switch', async () => {
+  it('shows the on line beside the checkbox', async () => {
     const dialog = await open()
-    expect(dialog.getByRole('switch', { name: 'Questions' }).getAttribute('aria-checked')).toBe('true')
+    expect(dialog.getByRole('checkbox', { name: 'Questions' }).getAttribute('aria-checked')).toBe('true')
     expect(dialog.getByText(/take the default at its deadline if nobody answers\. Off: they report that they need input and wait\./)).toBeDefined()
     expect(
       dialog.getByText((_, el) => el?.id === 'workspace-questions-help' && el.textContent === 'Questions is on. Turn it off here or with cloudfield workspace settings --questions off.'),
     ).toBeDefined()
   })
 
-  it('sends questions false after the switch is turned off', async () => {
+  it('sends questions false after the checkbox is cleared', async () => {
     const client = fakeApi({ workspaceSettings: vi.fn(async () => ({ ...withQuestions, questions: false })) })
     const dialog = await open(client)
-    fireEvent.click(dialog.getByRole('switch', { name: 'Questions' }))
+    fireEvent.click(dialog.getByRole('checkbox', { name: 'Questions' }))
     expect(dialog.getByText(/Questions is off\./)).toBeDefined()
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(client.workspaceSettings).toHaveBeenCalled())
@@ -96,7 +96,7 @@ describe('workspace settings questions switch', () => {
   it('sends no questions key when only steering changed', async () => {
     const client = fakeApi({ workspaceSettings: vi.fn(async () => withQuestions) })
     const dialog = await open(client)
-    await pickOption(dialog.getByLabelText(/Who may message/), 'admins only')
+    await pickOption(dialog.getByLabelText(/Who may message/), 'Admins only')
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(client.workspaceSettings).toHaveBeenCalled())
     expect(client.workspaceSettings).toHaveBeenCalledWith({
@@ -120,7 +120,7 @@ describe('workspace settings questions switch', () => {
     const client = fakeApi({ workspaceSettings: vi.fn(async () => ({ ...withQuestions, questions: false })) })
     const dialog = await open(client)
     act(() => useStore.getState().upsertWorkspace({ ...withQuestions, questions: false }))
-    await pickOption(dialog.getByLabelText(/Who may message/), 'admins only')
+    await pickOption(dialog.getByLabelText(/Who may message/), 'Admins only')
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(client.workspaceSettings).toHaveBeenCalled())
     expect(client.workspaceSettings).toHaveBeenCalledWith({
@@ -129,9 +129,9 @@ describe('workspace settings questions switch', () => {
     })
   })
 
-  it('has no switch when the workspace lacks questions', async () => {
+  it('has no checkbox when the workspace lacks questions', async () => {
     const dialog = await open(fakeApi(), workspace)
-    expect(dialog.queryByRole('switch')).toBeNull()
+    expect(dialog.queryByRole('checkbox')).toBeNull()
   })
 })
 
@@ -148,7 +148,8 @@ describe('workspace settings branch prefix', () => {
     const dialog = await open()
     const field = dialog.getByLabelText('Session branch prefix') as HTMLInputElement
     expect(field.value).toBe('cloudfield/')
-    expect(dialog.getByText('cloudfield/fix-login-redirect')).toBeDefined()
+    // Inline, so the example stays one line as the prefix gains or loses its ending and the dialog does not resize.
+    expect(dialog.getByText('cloudfield/fix-login-redirect').className).not.toMatch(/\bblock\b/)
     fireEvent.change(field, { target: { value: 'team/' } })
     expect(dialog.getByText('team/fix-login-redirect')).toBeDefined()
     expect(
@@ -211,7 +212,7 @@ describe('workspace settings branch prefix', () => {
     const refusal = 'workspace.settings: permission denied'
     const client = fakeApi({ workspaceSettings: vi.fn(async () => { throw new Error(refusal) }) })
     const dialog = await open(client)
-    await pickOption(dialog.getByLabelText(/Who may message/), 'admins only')
+    await pickOption(dialog.getByLabelText(/Who may message/), 'Admins only')
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
     const alert = await dialog.findByRole('alert')
     expect(alert.textContent).toBe(refusal)
@@ -226,6 +227,16 @@ describe('workspace settings branch prefix', () => {
 })
 
 describe('budget dialog', () => {
+  it('opens on the budget it changes', async () => {
+    seed()
+    useStore.setState({ budgets: { [workspace.id]: budget(workspace.id, { budget: { workspace_id: workspace.id, limit_usd: 50, warn_usd: 40 } }) } })
+    render(<BudgetDialog workspaceID={workspace.id} client={fakeApi()} onClose={() => {}} />)
+
+    const dialog = within(await screen.findByRole('dialog'))
+    expect((dialog.getByLabelText(/Limit/) as HTMLInputElement).value).toBe('50')
+    expect((dialog.getByLabelText(/Warn/) as HTMLInputElement).value).toBe('40')
+  })
+
   it('sets a cap on the workspace', async () => {
     const client = fakeApi({
       budgetSet: vi.fn(async () => budget(workspace.id)),
@@ -238,7 +249,7 @@ describe('budget dialog', () => {
     const dialog = within(await screen.findByRole('dialog'))
     fireEvent.change(dialog.getByLabelText(/Limit/), { target: { value: '2' } })
     fireEvent.change(dialog.getByLabelText(/Warn/), { target: { value: '1' } })
-    fireEvent.click(dialog.getByRole('button', { name: 'Set' }))
+    fireEvent.click(dialog.getByRole('button', { name: 'Set budget' }))
 
     expect(client.budgetSet).toHaveBeenCalledWith({
       workspace_id: workspace.id,
@@ -277,7 +288,7 @@ describe('budget dialog', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Clear budget' }))
 
     expect(dialog.getByRole('button', { name: 'Clearing…' })).toHaveProperty('disabled', true)
-    expect(dialog.getByRole('button', { name: 'Set' })).toHaveProperty('disabled', true)
+    expect(dialog.getByRole('button', { name: 'Set budget' })).toHaveProperty('disabled', true)
     expect(dialog.getByRole('button', { name: 'Cancel' })).toHaveProperty('disabled', false)
   })
 })

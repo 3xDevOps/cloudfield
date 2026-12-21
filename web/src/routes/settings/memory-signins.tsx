@@ -55,9 +55,11 @@ export function passphraseProblem(p: Passphrase): string | null {
   if (p.typed === '') return 'Type a passphrase twice, or select Make one for me.'
   if (/[\uD800-\uDFFF]/u.test(p.typed)) return 'The passphrase holds a character that is not valid text, so the file would be sealed with another one; type it again or have one made.'
   if ([...p.typed].length < minPassphrase) return `A passphrase you type needs at least ${minPassphrase} characters, a floor that does not stop guessing on a stolen file.`
-  if (p.again !== p.typed) return 'The two passphrases differ.'
+  if (p.again !== p.typed) return passphraseMismatch
   return null
 }
+
+export const passphraseMismatch = 'The two passphrases differ.'
 
 /** What the sign-ins file would hold, as `cloudfield export --logins` lists it before it asks for a passphrase. */
 export function SignInsPreview({ plan }: { plan: MemberSignInsExportResult }) {
@@ -71,18 +73,18 @@ export function SignInsPreview({ plan }: { plan: MemberSignInsExportResult }) {
               {plan.sign_ins.map((s, n) => (
                 <InsetListItem key={n} className="flex-wrap items-start">
                   <span className="flex min-w-0 flex-[1_1_12rem] flex-col">
-                    <span className="text-ui break-words text-text">{s.agent} · {visible(s.login)}</span>
+                    <span className="text-ui break-words text-text">{s.agent} / {visible(s.login)}</span>
                     <span className="text-ui-sm break-words text-muted">{visible(s.account ? `${s.kind}, ${s.account}` : s.kind)}</span>
                     {(s.dropped ?? 0) > 0 && <span className="text-ui-sm text-muted">{counted(s.dropped!, 'other field')} of its file left out, never copied</span>}
                   </span>
-                  <Badge tone={s.moves ? 'needs-you' : 'neutral'}>{s.moves ? 'Moves' : 'Copy'}</Badge>
+                  <Badge tone={s.moves ? 'warning' : 'neutral'}>{s.moves ? 'Moves' : 'Copy'}</Badge>
                 </InsetListItem>
               ))}
             </InsetList>
           )}
       {plan.left_out.length > 0 && (
         <div className="flex min-w-0 flex-col gap-1">
-          <p className="text-ui font-medium text-text">Left out · {plan.left_out.length}</p>
+          <p className="text-ui font-medium text-text">Left out: {plan.left_out.length}</p>
           <ul aria-label="Left out" className="flex min-w-0 flex-col gap-1 text-ui-sm text-muted">
             {plan.left_out.map((l, n) => <li key={n} className="break-words">{capitalised(escapeInvisible(l.item))}: <Reason text={l.reason} /></li>)}
           </ul>
@@ -152,14 +154,15 @@ export function PassphraseFields({ value, disabled, onChange }: { value: Passphr
       </div>
     )
   }
-  const problem = value.typed !== '' && value.again !== '' ? passphraseProblem(value) : null
+  // Only the mismatch takes Again's line: the length rule is Passphrase's help, and a longer line would move both fields.
+  const mismatch = value.typed !== '' && value.again !== '' && passphraseProblem(value) === passphraseMismatch
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <div className="flex min-w-0 flex-wrap items-end gap-2">
+      <div className="flex min-w-0 flex-wrap items-start gap-2">
         <FormField label="Passphrase" className="min-w-0 flex-[1_1_12rem]" help={`At least ${minPassphrase} characters.`}>
           <Input type="password" autoComplete="off" disabled={disabled} value={value.typed} onChange={(event) => onChange({ ...value, typed: event.target.value })} />
         </FormField>
-        <FormField label="Again" className="min-w-0 flex-[1_1_12rem]" help="The same, to catch a typo." error={problem ?? undefined}>
+        <FormField label="Again" className="min-w-0 flex-[1_1_12rem]" help="The same, to catch a typo." error={mismatch ? passphraseMismatch : undefined}>
           <Input type="password" autoComplete="off" disabled={disabled} value={value.again} onChange={(event) => onChange({ ...value, again: event.target.value })} />
         </FormField>
       </div>
@@ -199,11 +202,11 @@ function SignInRow({ s, done }: { s: MemberSignInImport; done: boolean }) {
   return (
     <InsetListItem className="flex-wrap items-start">
       <span className="flex min-w-0 flex-[1_1_12rem] flex-col">
-        <span className="text-ui break-words text-text">{s.agent} · {visible(s.login)}</span>
+        <span className="text-ui break-words text-text">{s.agent} / {visible(s.login)}</span>
         <span className="text-ui-sm break-words text-muted">{visible(s.kind)}{s.account && <>; the file says {visible(s.account)}</>}</span>
         <span className="text-ui-sm break-words text-muted">{words[done ? 1 : 0]}{s.outcome === 'add' ? ' ' : ': '}{action}</span>
       </span>
-      {s.moves && s.outcome === 'add' && <Badge tone="needs-you">Moves</Badge>}
+      {s.moves && s.outcome === 'add' && <Badge tone="warning">Moves</Badge>}
     </InsetListItem>
   )
 }
@@ -287,8 +290,8 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
     } catch (err) {
       if (!open.current) return
       if (outcomeUnknown(err)) {
-        const where = savesLinear(preview) ? 'your logins in Settings → Agents, your Linear key in Settings → Connections → Linear' : 'your logins in Settings → Agents'
-        setError({ text: `${errorSentence(err)}. No answer arrived, so whether the import went ahead is unknown: check ${where} and the Last sign-ins import line on Settings → Memory before you import again.`, unknown: true })
+        const where = savesLinear(preview) ? 'your logins in Settings > Agents, your Linear key in Settings > Connections > Linear' : 'your logins in Settings > Agents'
+        setError({ text: `${errorSentence(err)}. No answer arrived, so whether the import went ahead is unknown: check ${where} and the Last sign-ins import line on Settings > Memory before you import again.`, unknown: true })
         onImported()
         if (savesLinear(preview)) void loadLinear(useStore, client)
       } else {
@@ -310,7 +313,7 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
   const tooLarge = file.size > maxSignInsBytes
   return (
     <Dialog open onOpenChange={(next) => !next && close()}>
-      <DialogContent className="grid-cols-[minmax(0,1fr)] md:max-w-2xl" showCloseButton={!done && busy !== 'write'}>
+      <DialogContent size="lg" className="grid-cols-[minmax(0,1fr)]" showCloseButton={!done && busy !== 'write'}>
         <DialogHeader>
           <DialogTitle>{done ? 'Imported sign-ins' : 'Import sign-ins'}</DialogTitle>
           <DialogDescription>
@@ -338,7 +341,7 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
         {shown && (shown.sign_in_again?.length ?? 0) > 0 && <p className="text-ui-sm text-muted">Sign in again here: {shown.sign_in_again!.map(visible).join(', ')}.</p>}
         {preview && !done && (
           <p role="status" className="flex gap-2 text-ui text-text">
-            <TriangleAlert aria-hidden className="mt-1 size-3.5 shrink-0 text-state-needs-you" />
+            <span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" /></span>
             Import only a file you made: a sign-in from someone else runs your sessions on their account.
           </p>
         )}

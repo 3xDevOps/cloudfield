@@ -7,7 +7,7 @@ import { api } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { actionSummary, type ActionTarget, type AssistantAction } from '@/lib/assistant-actions'
 import { useStore } from '@/store'
 import { loadOlderAssistant } from '@/store/assistant-stream'
@@ -51,12 +51,12 @@ function Entry({ action, onOpen }: { action: AssistantAction; onOpen: () => void
         }}
         className="h-auto w-full min-w-0 items-start justify-start gap-2 px-2 py-1.5 text-left font-normal whitespace-normal text-text aria-disabled:cursor-default aria-disabled:opacity-100 coarse:h-auto coarse:min-h-11 coarse:px-2"
       >
-        <span className="flex h-5 shrink-0 items-center"><StatusDot tone={background ? 'working' : actionTone[action.state]} /></span>
+        <span className="flex h-5 shrink-0 items-center"><StatusMark tone={background ? 'working' : actionTone[action.state]} /></span>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="break-words text-text">{actionSummary(action, names)}</span>
           <span className="text-ui-sm text-muted">
             {stateLine(action, background)}
-            {gone ? ' · no longer exists' : target ? ` · ${opensWord[target.kind]}` : ''}
+            {gone ? ' / no longer exists' : target ? ` / ${opensWord[target.kind]}` : ''}
           </span>
         </span>
         <span className="flex h-5 shrink-0 items-center text-ui-sm text-muted tabular-nums"><RelativeTime at={action.at} /></span>
@@ -97,9 +97,10 @@ function Actions({ session, onOpen }: { session: AcpSession | undefined; onOpen:
   const actions = [...(view?.actions ?? [])].reverse()
   return (
     <>
-      <p className="px-2 pt-1 text-ui-sm text-muted">
-        {session?.more ? 'Actions in the loaded part of this conversation, newest first' : 'Actions in this conversation, newest first'}
-      </p>
+      <div className="flex flex-col px-2 pt-1">
+        <p className="text-ui font-medium text-text">Actions</p>
+        <p className="text-ui-sm text-muted">{session?.more ? 'In the loaded part of this conversation, newest first' : 'In this conversation, newest first'}</p>
+      </div>
       {actions.length === 0 ? (
         <p className="px-2 pb-1 text-ui-sm">{session?.more ? 'No actions in the loaded messages. Reads are not listed.' : 'No actions yet. Reads are not listed.'}</p>
       ) : (

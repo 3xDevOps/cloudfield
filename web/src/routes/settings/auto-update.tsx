@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
+import { verbatim } from '@/components/update-banner-shared'
 import { Button } from '@/components/ui/button'
-import { Code } from '@/components/ui/code'
+import { Code, well } from '@/components/ui/code'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
   Dialog,
@@ -11,7 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
+import { ChoiceCard, RadioGroup } from '@/components/ui/radio'
 import { api, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { AutoUpdate, ServerAutoUpdateSet, ServerUpdateStatus } from '@/lib/types'
@@ -19,10 +20,9 @@ import { SettingRow } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { useCapability, useCommandName, useIsSuperAdmin } from '@/store/hooks'
 import { readServerStatus } from '@/store/updates'
+import { cn } from '@/lib/utils'
 
 const modes: AutoUpdate[] = ['off', 'idle', 'available']
-
-const failure = 'max-h-28 min-w-0 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-control border border-state-failed/30 bg-state-failed/5 px-2 py-1.5 font-code text-ui-sm leading-5 text-state-failed select-text'
 
 export const autoUpdateLabel: Record<AutoUpdate, string> = {
   off: 'Off',
@@ -31,9 +31,9 @@ export const autoUpdateLabel: Record<AutoUpdate, string> = {
 }
 
 export const autoUpdateMeaning: Record<AutoUpdate, string> = {
-  off: 'The server never updates itself. It looks for a release every 6 hours, and super admins get a notice when it finds one it would have installed.',
-  idle: 'The server looks for a release every 5 minutes and installs it once no session is working, no terminal is attached and no SSH connection into a session is open.',
-  available: 'The server looks for a release every 5 minutes and installs it as soon as it finds one, whatever is running. It waits only for sessions that are still starting.',
+  off: 'Checks every 6 hours and tells super admins.',
+  idle: 'Installs once no session works and no terminal or SSH is open.',
+  available: 'Installs at once, whatever runs. Waits only for sessions still starting.',
 }
 
 /** What a person with a running session meets during an update under "available". */
@@ -114,31 +114,37 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <RadioPills
+    <div className="@container flex min-w-0 flex-col gap-2">
+      <RadioGroup
         ref={pills}
         aria-label="Automatic updates"
         value={status.auto_update_note ? '' : current}
         aria-busy={busy}
-        className="max-w-full flex-wrap"
+        className="@min-[34rem]:grid-cols-3"
         onKeyDownCapture={(e) => {
           if (e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') arrowing.current = true
         }}
         onValueChange={(v) => choose(v as AutoUpdate)}
       >
         {modes.map((m) => (
-          // aria-disabled rather than disabled, so a save keeps focus on the pill it came from.
-          <RadioPillsItem key={m} value={m} aria-disabled={busy} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50">
-            {autoUpdateLabel[m]}
-          </RadioPillsItem>
+          // aria-disabled rather than disabled, so a save keeps focus on the card it came from.
+          <ChoiceCard
+            key={m}
+            value={m}
+            data-choice={m}
+            aria-disabled={busy}
+            label={autoUpdateLabel[m]}
+            description={autoUpdateMeaning[m]}
+            className="aria-disabled:cursor-not-allowed aria-disabled:opacity-muted"
+          />
         ))}
-      </RadioPills>
+      </RadioGroup>
       {retired && <p role="status" className="text-ui-sm text-muted">The update to {retired} the server had scheduled itself was cancelled.</p>}
-      {error && <p role="alert" className={failure}>{error}</p>}
+      {error && <p role="alert" className={verbatim}>{error}</p>}
       {unread && (
         <>
           <p className="text-ui-sm text-muted">Saved. Reading the server&apos;s update status again failed:</p>
-          <p role="alert" className={failure}>{unread}</p>
+          <p role="alert" className={verbatim}>{unread}</p>
         </>
       )}
       <Dialog open={asking} onOpenChange={setAsking}>
@@ -147,7 +153,7 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
           onCloseAutoFocus={(e) => {
             // The dialog has no trigger to return to: the choice that opened it is.
             e.preventDefault()
-            pills.current?.querySelector<HTMLElement>('[data-indicator-key="available"]')?.focus()
+            pills.current?.querySelector<HTMLElement>('[data-choice="available"]')?.focus()
           }}
         >
           <DialogHeader>
@@ -192,14 +198,14 @@ export function AutoUpdateRow({ client = api }: { client?: Api } = {}) {
     <SettingRow
       id="auto-update"
       label="Automatic updates"
-      stackControl
-      help={status.auto_update_note && superAdmin ? undefined : autoUpdateMeaning[current]}
-      control={superAdmin ? <AutoUpdateChoice status={status} client={client} /> : <Badge>{autoUpdateLabel[current]}</Badge>}
+      help={superAdmin ? undefined : autoUpdateMeaning[current]}
+      control={!superAdmin && <Badge>{autoUpdateLabel[current]}</Badge>}
     >
+      {superAdmin && <AutoUpdateChoice status={status} client={client} />}
       {superAdmin && status.auto_update_note && <AutoUpdateNoteText dropped={status.auto_update_note === 'dropped'} />}
       {current === 'available' && (
-        <Collapsible className="text-ui-sm text-muted">
-          <CollapsibleTrigger className="font-medium hover:text-text">What an update interrupts</CollapsibleTrigger>
+        <Collapsible className="flex min-w-0 flex-col text-ui-sm text-muted">
+          <CollapsibleTrigger className="-ml-1 min-h-6 w-auto self-start pr-1.5 text-ui-sm hover:text-text">What an update interrupts</CollapsibleTrigger>
           <CollapsibleContent>
             <ul className="mt-1.5 list-disc space-y-1 pl-5 leading-5">
               {duringUpdate.map((line) => (
@@ -218,7 +224,7 @@ export function AutoUpdateRow({ client = api }: { client?: Api } = {}) {
 export function AutoUpdateNoteText({ dropped }: { dropped: boolean }) {
   const cli = useCommandName()
   return (
-    <p role="status" className="border-l-2 border-action pl-3 text-ui-sm text-muted">
+    <p role="status" className={cn(well, 'px-3 py-2.5 text-ui-sm text-muted')}>
       Automatic updates are now off: this server no longer updates itself when idle.
       {dropped && ' The update this server had scheduled was cancelled.'} Pick one to dismiss this note. From a shell:{' '}
       <Code className="whitespace-nowrap">{cli} server update --auto idle</Code>, or <Code>off</Code>, or{' '}

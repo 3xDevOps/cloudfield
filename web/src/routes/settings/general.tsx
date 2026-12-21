@@ -1,17 +1,19 @@
+import type { ComponentType } from 'react'
+import { Monitor, Moon, Sun } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Kbd } from '@/components/ui/kbd'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
+import { Switch } from '@/components/ui/switch'
 import { surfaces } from '@/lib/surfaces'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 import type { TextSize, Theme } from '@/store/ui'
 
-const themes: { value: Theme; label: string }[] = [
-  { value: 'dark', label: 'Dark' },
-  { value: 'light', label: 'Light' },
-  { value: 'system', label: 'System' },
+const themes: { value: Theme; label: string; Icon: ComponentType }[] = [
+  { value: 'system', label: 'System', Icon: Monitor },
+  { value: 'light', label: 'Light', Icon: Sun },
+  { value: 'dark', label: 'Dark', Icon: Moon },
 ]
 
 const textSizes: { value: TextSize; label: string }[] = [
@@ -37,32 +39,20 @@ export function GeneralSections() {
         <SettingRow
           id="theme"
           label="Theme"
-          labelFor="settings-theme"
           control={(
-            <Select value={theme} onValueChange={(value) => setTheme(value as Theme)}>
-              <SelectTrigger id="settings-theme" className="w-full sm:w-36">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {themes.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
-              </SelectContent>
-            </Select>
+            <RadioPills aria-label="Theme" value={theme} onValueChange={(value) => setTheme(value as Theme)}>
+              {themes.map(({ value, label, Icon }) => <RadioPillsItem key={value} value={value}><Icon />{label}</RadioPillsItem>)}
+            </RadioPills>
           )}
         />
         <SettingRow
           id="text-size"
           label="Text size"
-          labelFor="settings-text-size"
           help="Interface text. Terminals keep their own zoom."
           control={(
-            <Select value={textSize} onValueChange={(value) => setTextSize(value as TextSize)}>
-              <SelectTrigger id="settings-text-size" className="w-full sm:w-36">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {textSizes.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
-              </SelectContent>
-            </Select>
+            <RadioPills aria-label="Text size" value={textSize} onValueChange={(value) => setTextSize(value as TextSize)}>
+              {textSizes.map(({ value, label }) => <RadioPillsItem key={value} value={value}>{label}</RadioPillsItem>)}
+            </RadioPills>
           )}
         />
       </SettingsSection>
@@ -70,15 +60,15 @@ export function GeneralSections() {
         <SettingRow
           label="Single-key shortcuts"
           labelFor="settings-single-keys"
-          help={<>Keys such as <Kbd>n</Kbd>, <Kbd>?</Kbd> and <Kbd>g</Kbd> <Kbd>b</Kbd>. Turn off if speech input or a stray key triggers them.</>}
-          control={<Checkbox id="settings-single-keys" checked={singleKeys} onCheckedChange={(checked) => setSingleKeys(checked === true)} />}
+          help={<>Keys such as <Kbd>N</Kbd>, <Kbd>?</Kbd> and <Kbd>G</Kbd> then <Kbd>B</Kbd>. Turn off if they fire by accident.</>}
+          control={<Switch id="settings-single-keys" checked={singleKeys} onCheckedChange={setSingleKeys} />}
         />
       </SettingsSection>
       {member && (
-        <SettingsSection title="Profile" id="profile" scope="Your account">
+        <SettingsSection title="Profile" id="profile">
           <SettingRow
             label="Name, colour and git identity"
-            help="How other members see you, and the author of your sessions' commits."
+            help="How members see you, and your commit author."
             control={<Button size="sm" variant="secondary" onClick={() => openProfile(true)}>Open profile</Button>}
           />
         </SettingsSection>
@@ -86,8 +76,8 @@ export function GeneralSections() {
       {onboarding && (
         <SettingsSection title="Setup guide" id="setup-guide">
           <SettingRow
-            label="Setup guide"
-            help="Add a repository, set up an agent and start a first session. It resumes where you left it."
+            label="Set up Cloudfield step by step"
+            help="Add a repository, set up an agent and start a session."
             control={<Button size="sm" variant="secondary" onClick={() => navigate('onboarding')}>Open guide</Button>}
           />
         </SettingsSection>

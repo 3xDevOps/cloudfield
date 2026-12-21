@@ -27,7 +27,7 @@ function show(state: PushState, slack?: SlackStatusResult) {
   return client
 }
 
-const toggle = () => screen.getByRole('checkbox', { name: label })
+const toggle = () => screen.getByRole('switch', { name: label })
 
 describe('notification settings', () => {
   beforeEach(() => vi.resetAllMocks())
@@ -47,13 +47,13 @@ describe('notification settings', () => {
     [{ kind: 'blocked' }, 'This browser blocks notifications from this dashboard.', undefined],
     [{ kind: 'unsupported', why: 'desktop' }, 'The desktop app notifies you itself while it is open.', '#the-dashboard'],
     [{ kind: 'unsupported', why: 'gateway' }, 'serves this dashboard from your computer', '#the-dashboard'],
-    [{ kind: 'unsupported', why: 'home-screen' }, 'On iPhone and iPad, only the home-screen app gets notifications.', undefined],
+    [{ kind: 'unsupported', why: 'home-screen' }, 'On iPhone and iPad, only the home-screen app gets notifications.', '#add-it-to-your-home-screen'],
     [{ kind: 'unsupported', why: 'browser' }, 'This browser cannot receive push notifications.', '#add-it-to-your-home-screen'],
   ] as [PushState, string, string | undefined][])('says why it cannot be turned on: %j', async (state, reason, anchor) => {
     show(state)
     expect(await screen.findByText(reason, { exact: false })).toBeDefined()
     if (state.kind === 'unsupported' && state.why === 'home-screen') {
-      expect(screen.queryByRole('checkbox', { name: label })).toBeNull()
+      expect(screen.queryByRole('switch', { name: label })).toBeNull()
       expect(screen.getByText('Install Cloudfield to get notifications')).toBeDefined()
     } else {
       expect(toggle()).toHaveProperty('disabled', true)
@@ -87,7 +87,7 @@ describe('notification settings', () => {
     await waitFor(() => expect(toggle().getAttribute('aria-checked')).toBe('true'))
 
     await user.click(screen.getByRole('button', { name: 'Send test notification' }))
-    expect((await screen.findByRole('status')).textContent).toBe('Sent. It should appear on this device in a few seconds.')
+    expect((await screen.findByRole('status')).textContent).toBe('Sent. It appears in a few seconds.')
 
     await user.click(toggle())
     expect(disablePush).toHaveBeenCalledWith(client)

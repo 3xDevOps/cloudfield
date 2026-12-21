@@ -1,12 +1,14 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { onTestFinished } from 'vitest'
 import { AppShell } from '@/components/shell/app-shell'
+import { openToSide } from '@/components/tiles/area'
 import { SidebarRuns } from '@/components/shell/sidebar-runs'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Toaster } from '@/components/ui/toast'
 import type * as agentGlyph from '@/components/ui/agent-glyph'
 import { api } from '@/lib/api'
+import { clockTime } from '@/lib/format'
 import { useAttention } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
@@ -14,6 +16,7 @@ import { applyEvent, hydrate } from '@/store/sync'
 import type { Event, ServerUpdateStatus } from '@/lib/types'
 import { alice, bob, fakeApi, otherWorkspace, ownerCounts, run, runHistory, serverInfo, serverUpdateStatus, updateStatus, vera, workspace } from '@/test/fixtures'
 import { openSelect, pickOption } from '@/test/select'
+import { hintOn } from '@/test/tooltip'
 import { atViewport } from '@/test/viewport'
 
 vi.mock('@/components/ui/agent-glyph', async (importOriginal) => {
@@ -48,6 +51,7 @@ beforeEach(async () => {
     dismissedUpdates: { cli: '', server: '', shell: '' },
     updatesOpen: false,
     shortcutsOpen: false,
+    singleKeyShortcuts: true,
   })
   useStore.getState().setOnboarded(true)
   await hydrate(useStore, fakeApi({ workspaceListFull: vi.fn(async () => [workspace, otherWorkspace]) }))
@@ -87,6 +91,16 @@ describe('shell landmarks', () => {
     expect(useStore.getState().paletteDialog).toBeNull()
     const footer = screen.getByRole('button', { name: /^Not connected/ })
     expect(within(footer).queryByText('NI')).toBeNull()
+  })
+
+  it('shows the New session keycap only while single-key shortcuts are on', () => {
+    const view = render(<AppShell />)
+    expect(nav().getByRole('button', { name: 'New session' }).querySelector('kbd')?.textContent).toBe('N')
+    view.unmount()
+
+    useStore.setState({ singleKeyShortcuts: false })
+    render(<AppShell />)
+    expect(nav().getByRole('button', { name: 'New session' }).querySelector('kbd')).toBeNull()
   })
 
   it('groups runs under an h2 each, every group expanded until its header is pressed', () => {
@@ -165,13 +179,59 @@ describe('run rows', () => {
     expect(resume).toHaveBeenCalledWith('run_5')
   })
 
-  it('shows a light Resume in place of the indicators on a coarse pointer, where it shows at rest', () => {
+  it("says on a row's Resume since when its sandbox is gone", async () => {
+    const released = '2026-08-14T10:40:00Z'
+    const lost = run({ id: 'run_released', task: 'lost its sandbox', status: 'needs-attention', state: 'finished', review: 'ready', sandbox: { state: 'none', released_at: released } })
+    useStore.setState((s) => ({ info: { ...s.info!, features: ['sandbox'] }, runs: { ...s.runs, run_released: toRecord(lost) } }))
+    render(<AppShell />)
+
+    const resume = within(runList().getByText('lost its sandbox').closest('[data-slot="list-row"]') as HTMLElement).getByRole('button', { name: 'Resume' })
+    expect(await hintOn(resume)).toBe(`Resume / No sandbox since ${clockTime(released)}`)
+  })
+
+  it("dates a row's Resume hint once midnight passes while the row's own age holds", async () => {
+    vi.useFakeTimers({ now: new Date(2026, 7, 14, 23, 50), shouldAdvanceTime: true })
+    try {
+      const released = new Date(2026, 7, 14, 23, 10).toISOString()
+      const lost = run({
+        id: 'run_released', task: 'lost its sandbox', started_at: new Date(2026, 7, 11, 22, 0).toISOString(), status: 'needs-attention', state: 'finished', review: 'ready',
+        sandbox: { state: 'none', released_at: released },
+      })
+      useStore.setState((s) => ({ info: { ...s.info!, features: ['sandbox'] }, runs: { ...s.runs, run_released: toRecord(lost) } }))
+      render(<AppShell />)
+      act(() => {
+        vi.advanceTimersByTime(20 * 60_000)
+      })
+
+      const resume = within(runList().getByText('lost its sandbox').closest('[data-slot="list-row"]') as HTMLElement).getByRole('button', { name: 'Resume' })
+      expect(await hintOn(resume)).toBe(`Resume / No sandbox since ${clockTime(released)}`)
+      expect(clockTime(released)).toContain(',')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('names the answer in words at rest on a coarse pointer, and draws it as an icon under a fine one', () => {
+    render(<AppShell />)
+    const answer = () => within(runList().getByText('answer the schema question').closest('[data-slot="list-row"]') as HTMLElement).getByRole('button', { name: 'Reply' })
+    expect(answer().textContent).toBe('')
+    cleanup()
+
+    atViewport(1024, { pointer: 'coarse' })
+    render(<AppShell />)
+    expect(answer().textContent).toBe('Reply')
+    // Drawn shorter than its 44px target, so the ink buttons of neighbouring rows stay apart.
+    expect(answer().className).toContain('coarse:h-8')
+    expect(answer().className).toContain('coarse:after:h-11')
+  })
+
+  it('shows Resume in place of the meta at rest on a coarse pointer', () => {
     atViewport(1024, { pointer: 'coarse' })
     useStore.setState((s) => ({ info: { ...s.info!, features: ['sandbox'] } }))
     render(<AppShell />)
     const rowOf = (task: string) => runList().getByText(task).closest('[data-slot="list-row"]') as HTMLElement
 
-    expect(within(rowOf('tidy the readme')).getByRole('button', { name: 'Resume' }).className).toContain('text-accent')
+    expect(within(rowOf('tidy the readme')).getByRole('button', { name: 'Resume' })).toBeDefined()
     expect(rowOf('tidy the readme').querySelector('time')!.closest('.coarse\\:hidden')).not.toBeNull()
     expect(rowOf('rewrite the checkout flow').querySelector('time')!.closest('.coarse\\:hidden')).toBeNull()
   })
@@ -208,6 +268,34 @@ describe('run rows', () => {
     expect(row.getAttribute('aria-current')).toBe('page')
   })
 
+  it('lights a row under the pointer with the frame hover, and glides one fill to the open run, which takes no hover', () => {
+    render(<AppShell />)
+    const row = (name: RegExp) => runList().getByRole('button', { name }).closest('[data-slot=list-row]')!.className
+
+    fireEvent.click(runList().getByRole('button', { name: /^Working · rewrite the checkout flow/ }))
+
+    expect(row(/^Working · rewrite the checkout flow/)).toContain('hover:bg-transparent')
+    expect(row(/^Working · rewrite the checkout flow/)).not.toContain('bg-selection')
+    expect(row(/answer the schema question/)).toContain('hover:bg-hover-chrome')
+    expect(row(/answer the schema question/)).not.toMatch(/hover:bg-hover(?!-chrome)/)
+    const indicator = runList().getByRole('button', { name: /^Working · rewrite/ }).closest('[data-indicator-key]')!
+    expect(indicator.getAttribute('data-indicator-key')).toBe('run_1')
+    expect(document.querySelector('#sidebar-runs [data-slot=sliding-indicator]')!.className).toContain('bg-selection')
+  })
+
+  it('keeps the selection fill under the pointer on a session open beside the open one', () => {
+    render(<AppShell />)
+    const row = (name: RegExp) => runList().getByRole('button', { name }).closest('[data-slot=list-row]')!.className
+
+    fireEvent.click(runList().getByRole('button', { name: /^Working · rewrite the checkout flow/ }))
+    act(() => openToSide('run_2'))
+
+    expect(useStore.getState().route.params.runId).toBe('run_2')
+    expect(row(/answer the schema question/)).toContain('hover:bg-transparent')
+    expect(row(/^Working · rewrite the checkout flow/)).toContain('bg-selection')
+    expect(row(/^Working · rewrite the checkout flow/)).not.toContain('hover:bg-transparent')
+  })
+
   it('shows how long ago each row last changed and says it in full in its name', () => {
     vi.useFakeTimers({ now: new Date('2026-08-14T10:17:00Z') })
     try {
@@ -242,6 +330,29 @@ describe('run rows', () => {
     }
   })
 
+  it("ages a wait's last check in a row's name while the row's own age holds", () => {
+    vi.useFakeTimers({ now: new Date('2026-08-14T11:00:00Z') })
+    try {
+      useStore.setState({
+        runs: {
+          run_ci: toRecord(run({
+            id: 'run_ci', task: 'land the fix', started_at: '2026-08-14T08:00:00Z', status: 'needs-attention', state: 'waiting-ci', reason: 'CI on #12', cause: 'report',
+            wait: { kind: 'condition', detail: 'pr:acme/web#12:checks: open', verified_at: '2026-08-14T10:58:00Z' },
+          })),
+        },
+      })
+      render(<AppShell />)
+
+      const row = runList().getByRole('button', { name: /checked 2m ago · 3 hours ago · your session$/ })
+      act(() => {
+        vi.advanceTimersByTime(10 * 60_000)
+      })
+      expect(row.getAttribute('aria-label')).toMatch(/checked 12m ago · 3 hours ago · your session$/)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps a finish nobody has opened at full strength, nested child runs too, and says so in its name', () => {
     const repos = [workspace, otherWorkspace].map((w, i) => ({ workspace_id: w.id, name: w.name, path: w.name, branch: 'main', primary: i === 0 }))
     useStore.setState((s) => ({
@@ -260,31 +371,31 @@ describe('run rows', () => {
       return {
         unopened: row.getAttribute('aria-label')!.includes(' · Not opened yet · '),
         muted: within(row).getByText(task).className.includes('text-recede'),
-        medium: within(row).getByText(task).className.includes('font-medium'),
+        weight: within(row).getByText(task).className.includes('font-semibold') ? 600 : within(row).getByText(task).className.includes('font-medium') ? 500 : 400,
         unread: within(row).getByText(task).className.includes('text-unread'),
       }
     }
 
     const context = () => {
       const row = runList().getByRole('button', { name: /^Failed · .* · bump the linter · / })
-      const tone = (el: Element) => ['text-text', 'text-muted', 'text-recede'].find((c) => el.classList.contains(c))
-      return { prefix: tone(within(row).getByText(/\+1 ·$/)), meta: tone(row.querySelector('time')!.parentElement!) }
+      const tone = (el: Element) => ['text-text', 'text-muted', 'text-recede', 'text-icon-faint'].find((c) => el.classList.contains(c))
+      return { prefix: tone(within(row).getByText(/\+1$/)), meta: tone(row.querySelector('time')!.parentElement!) }
     }
 
     fireEvent.click(runList().getByRole('button', { name: '1 finished' }))
-    expect(shown('Failed', 'bump the linter')).toEqual({ unopened: true, muted: false, medium: true, unread: true })
-    expect(context()).toEqual({ prefix: 'text-muted', meta: 'text-muted' })
-    expect(shown('Completed', 'port the parser')).toEqual({ unopened: true, muted: false, medium: true, unread: true })
-    expect(shown('Merged', 'tidy the readme')).toEqual({ unopened: false, muted: true, medium: false, unread: false })
+    expect(shown('Failed', 'bump the linter')).toEqual({ unopened: true, muted: false, weight: 600, unread: true })
+    expect(context()).toEqual({ prefix: 'text-muted', meta: 'text-icon-faint' })
+    expect(shown('Completed', 'port the parser')).toEqual({ unopened: true, muted: false, weight: 600, unread: true })
+    expect(shown('Merged', 'tidy the readme')).toEqual({ unopened: false, muted: true, weight: 400, unread: false })
 
     act(() => useStore.getState().applyFinishOpened('run_5'))
 
-    expect(shown('Failed', 'bump the linter')).toEqual({ unopened: false, muted: true, medium: false, unread: false })
+    expect(shown('Failed', 'bump the linter')).toEqual({ unopened: false, muted: true, weight: 400, unread: false })
     expect(context()).toEqual({ prefix: 'text-recede', meta: 'text-recede' })
 
     act(() => useStore.getState().navigate('run', { runId: 'run_5' }))
-    expect(shown('Failed', 'bump the linter')).toEqual({ unopened: false, muted: false, medium: false, unread: false })
-    expect(context()).toEqual({ prefix: 'text-muted', meta: 'text-text' })
+    expect(shown('Failed', 'bump the linter')).toEqual({ unopened: false, muted: false, weight: 500, unread: false })
+    expect(context()).toEqual({ prefix: 'text-muted', meta: 'text-muted' })
   })
 
   it('folds a session’s subsessions independently and keeps Needs you subsessions visible', () => {
@@ -300,7 +411,7 @@ describe('run rows', () => {
 
     const disclosure = runList().getByRole('button', { name: 'Collapse 1 subsession' })
     expect(disclosure.getAttribute('aria-expanded')).toBe('true')
-    expect(disclosure.querySelector('[data-slot=owner-mark]')?.getAttribute('class')).toContain('rotate-90')
+    expect(disclosure.querySelector('[data-slot=chevron]')?.getAttribute('class')).toContain('rotate-90')
     fireEvent.click(disclosure)
     expect(disclosure.getAttribute('aria-expanded')).toBe('false')
     expect(runList().queryByText('running check')).toBeNull()
@@ -341,7 +452,7 @@ describe('run rows', () => {
     const read = vi.spyOn(api, 'runList').mockImplementation(async (params = {}) => (params.before ? page(10) : page(0, '3.run_child_9')))
     render(<AppShell />)
 
-    expect(runList().getByRole('button', { name: /^Working · coordinate · 299 subsessions · 1 working · 2 failed · 296 done · / })).toBeDefined()
+    expect(runList().getByRole('button', { name: /^Working · coordinate · 299 subsessions \/ 1 working \/ 2 failed \/ 296 done · / })).toBeDefined()
     // The Finished group counts the rows not read yet, and offers them.
     expect(runList().getByRole('button', { name: /^Finished\s*140$/ })).toBeDefined()
     expect(runList().getByRole('button', { name: 'Show older (139)' })).toBeDefined()
@@ -353,7 +464,7 @@ describe('run rows', () => {
     expect(await runList().findByText('check 19')).toBeDefined()
     expect(read).toHaveBeenLastCalledWith({ parents: ['run_lead'], ancestors: true, before: '3.run_child_9' })
     expect(runList().getByRole('button', { name: 'Show older (278)' })).toBeDefined()
-    expect(runList().getByRole('button', { name: /^Working · coordinate · 299 subsessions · 1 working · 2 failed · 296 done · / })).toBeDefined()
+    expect(runList().getByRole('button', { name: /^Working · coordinate · 299 subsessions \/ 1 working \/ 2 failed \/ 296 done · / })).toBeDefined()
   })
 
   it('keeps Finished, and the way to its older rows, when the owner filter hides every row it holds', () => {
@@ -380,7 +491,7 @@ describe('run rows', () => {
     }))
     render(<AppShell />)
 
-    expect(runList().getByRole('button', { name: /^Working · coordinate · 3 subsessions · 1 failed · 2 done · / })).toBeDefined()
+    expect(runList().getByRole('button', { name: /^Working · coordinate · 3 subsessions \/ 1 failed \/ 2 done · / })).toBeDefined()
     expect(runList().getByText('failed check')).toBeDefined()
     expect(runList().queryByText('reported check')).toBeNull()
     expect(runList().queryByText('stopped check')).toBeNull()
@@ -416,7 +527,7 @@ describe('run rows', () => {
 
     const disclosure = await runList().findByRole('button', { name: 'Collapse 1 subsession' })
     expect(disclosure.getAttribute('aria-expanded')).toBe('true')
-    expect(disclosure.querySelector('[data-slot=owner-mark]')?.getAttribute('class')).toContain('rotate-90')
+    expect(disclosure.querySelector('[data-slot=chevron]')?.getAttribute('class')).toContain('rotate-90')
     expect(runList().getByText('new check')).toBeDefined()
   })
 
@@ -432,64 +543,27 @@ describe('run rows', () => {
         runs: { ...s.runs, run_1: toRecord(run(over)) },
       }))
     const row = () => runList().getByRole('button', { name: /^Working · rewrite the checkout flow/ })
-    const faces = () => [...row().querySelectorAll('[data-slot=run-people] [data-slot=avatar]')].map((face) => face.getAttribute('aria-label'))
     const details = () => document.querySelector<HTMLElement>('[data-slot=run-details]')
 
-    it("fills the owner mark with the owner's colour, whoever backs or controls the run", () => {
+    it("shows the owner's avatar in their colour on someone else's session, and none on yours", () => {
       seed({ member_id: bob.id, account_member_id: alice.id, controller_member_id: vera.id })
       render(<AppShell />)
 
-      expect(row().querySelector<HTMLElement>('[data-slot=owner-mark]')?.style.backgroundColor).toBe('rgb(60, 180, 75)')
+      const owner = within(row()).getByRole('img', { name: 'Bob' })
+      expect(owner.style.getPropertyValue('--member')).toBe('#3cb44b')
       expect(row().getAttribute('aria-label')).toContain(" · Bob's session · Vera controls")
+      expect(within(runList().getByRole('button', { name: /answer the schema question/ })).queryByRole('img', { name: 'Alice' })).toBeNull()
     })
 
-    it("folds a parent's subsessions with its owner mark", () => {
-      seed({ member_id: bob.id })
-      useStore.setState((s) => ({ runs: { ...s.runs, run_child: toRecord(run({ id: 'run_child', task: 'running check', parent_run_id: 'run_1' })) } }))
-      render(<AppShell />)
-
-      const marks = row().closest('[data-slot=list-row]')?.querySelectorAll<HTMLElement>('[data-slot=owner-mark]')
-      expect(marks).toHaveLength(1)
-      expect(marks?.[0].closest('button')?.getAttribute('aria-label')).toBe('Collapse 1 subsession')
-      expect(marks?.[0].style.backgroundColor).toBe('rgb(60, 180, 75)')
-    })
-
-    it('stacks who is on the run with its controller in front, and counts past three', () => {
+    it('names who is on the run, its controller first, and the last controller while nobody controls', () => {
       seed({ controller_member_id: vera.id }, bob, alice, vera)
-      render(<AppShell />)
-
-      expect(faces()).toEqual(['Bob', 'Alice', 'Vera'])
+      const { unmount } = render(<AppShell />)
       expect(row().getAttribute('aria-label')).toMatch(/ · your session · Vera controls · you and Bob watching$/)
+      unmount()
 
-      act(() => useStore.getState().setPresence(on(bob, alice, vera, dan)))
-      expect(faces()).toEqual(['Alice', 'Vera'])
-      expect(within(row()).getByText('+2')).toBeDefined()
-    })
-
-    it('puts the last controller in front while nobody controls, and draws nothing for an empty run', () => {
       seed({ controller_member_id: '', last_controller_member_id: bob.id }, alice, bob)
       render(<AppShell />)
-
-      expect(faces()).toEqual(['Alice', 'Bob'])
       expect(row().getAttribute('aria-label')).toMatch(/ · nobody controls · Bob and you watching$/)
-
-      act(() => useStore.getState().setPresence([]))
-      expect(row().querySelector('[data-slot=run-people]')).toBeNull()
-    })
-
-    it('steps the stack aside while a Needs you row shows its action', () => {
-      seed({}, alice)
-      useStore.getState().setPresence([
-        { member_id: alice.id, state: 'watching', watching: ['run_1', 'run_2'], last_seen: '2026-08-14T10:10:00Z' },
-      ])
-      render(<AppShell />)
-      const waiting = runList().getByRole('button', { name: /^Needs you · answer the schema question/ })
-      const yielding = ['group-hover/row:hidden', 'group-focus-within/row:hidden']
-
-      for (const token of yielding) {
-        expect(waiting.querySelector('[data-slot=run-people]')?.className).toContain(token)
-        expect(row().querySelector('[data-slot=run-people]')?.className).not.toContain(token)
-      }
     })
 
     it('holds the run details while a row menu is open, until the menu closes or its session is gone', () => {
@@ -538,7 +612,7 @@ describe('run rows', () => {
         })
         const shown = within(details()!)
         expect(shown.getByText('rewrite the checkout flow')).toBeDefined()
-        expect(shown.getByText(/^Working since [^—]*\.$/)).toBeDefined()
+        expect(shown.getByText(/^Working since [^:]*\.$/)).toBeDefined()
         expect(shown.getByText('main-repo')).toBeDefined()
         expect(shown.getByText('aether/run-1-checkout')).toBeDefined()
         expect(shown.getByText('Started').nextElementSibling?.textContent).toBe(
@@ -575,8 +649,8 @@ describe('run rows', () => {
         expect(state.textContent).not.toContain('Codex dismissed')
         const line = within(details()!).getByText(warning).parentElement!
         expect(line.previousElementSibling).toBe(state.parentElement)
-        expect(line.className).toContain('text-state-needs-you')
-        expect(line.querySelector('svg')).not.toBeNull()
+        expect(line.className).not.toContain('text-state-needs-you')
+        expect(line.querySelector('svg')?.getAttribute('class')).toContain('text-state-warning')
       } finally {
         vi.useRealTimers()
       }
@@ -895,8 +969,8 @@ describe('run rows', () => {
   })
 })
 
-describe('navigation rows', () => {
-  it('marks the open page and keeps Manage workspaces, Members and Settings at the foot for every role', () => {
+describe('navigation', () => {
+  it('marks the open page tab, keeps Members and Settings beside the account for every role, and Manage workspaces in the switcher', async () => {
     useStore.setState((s) => ({ info: s.info && { ...s.info, member: { ...s.info.member, role: 'collaborator' } } }))
     render(<AppShell />)
 
@@ -905,29 +979,25 @@ describe('navigation rows', () => {
     expect(useStore.getState().route.name).toBe('environment')
     expect(navigation.getByRole('button', { name: 'Environment' }).getAttribute('aria-current')).toBe('page')
     expect(navigation.getByRole('button', { name: 'Home' }).getAttribute('aria-current')).toBeNull()
-    const foot = ['Manage workspaces', 'Members', 'Settings']
-    expect(foot.map((name) => nav().getByRole('button', { name }).textContent)).toEqual(foot)
 
-    act(() => useStore.getState().navigate('workspace', { workspaceId: useStore.getState().activeWorkspace }))
-    expect(nav().getByRole('button', { name: 'Manage workspaces' }).getAttribute('aria-current')).toBe('page')
-  })
-
-  it('draws the selection beside the list, so the overflow measuring still counts only items', () => {
-    render(<AppShell />)
-
-    const navigation = screen.getByRole('navigation', { name: 'Main navigation' })
-    const list = navigation.querySelector('ul')!
-    expect(navigation.querySelector(':scope > [data-slot="sliding-indicator"]')).not.toBeNull()
-    expect(list.querySelector('[data-slot="sliding-indicator"]')).toBeNull()
-    expect([...list.children].slice(0, -1).every((item) => item.hasAttribute('data-indicator-key'))).toBe(true)
+    for (const name of ['Members', 'Settings']) {
+      const button = nav().getByRole('button', { name })
+      expect(button.getAttribute('aria-current')).toBeNull()
+      fireEvent.click(button)
+      expect(useStore.getState().route.name).toBe(name.toLowerCase())
+      expect(button.getAttribute('aria-current')).toBe('page')
+    }
+    fireEvent.keyDown(nav().getByRole('button', { name: /^Workspace:/ }), { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Manage workspaces' }))
+    expect(useStore.getState().route.name).toBe('workspaces')
   })
 })
 
 describe('workspace switcher', () => {
-  it('shows the Needs you total closed and each workspace its own count', async () => {
+  it('shows the open workspace its own Needs you count closed, and each workspace its own in the menu', async () => {
     render(<AppShell />)
 
-    const trigger = nav().getByRole('button', { name: 'Workspace: main-repo, 2 sessions need you' })
+    const trigger = nav().getByRole('button', { name: 'Workspace: main-repo, 1 session needs you' })
     fireEvent.keyDown(trigger, { key: 'Enter' })
 
     expect(await screen.findByRole('menuitemradio', { name: 'main-repo, 1 session needs you' })).toBeDefined()
@@ -951,7 +1021,7 @@ describe('workspace switcher', () => {
 })
 
 describe('sidebar visibility', () => {
-  it('hides on Mod+B, leaves a terminal its keys, and reopens from the pane header', () => {
+  it('hides on Mod+B, leaves a terminal its keys, and reopens from the toolbar', async () => {
     render(<AppShell />)
     const terminal = document.createElement('div')
     terminal.className = 'xterm'
@@ -962,9 +1032,10 @@ describe('sidebar visibility', () => {
     expect(useStore.getState().sidebarCollapsed).toBe(false)
 
     fireEvent.keyDown(window, { key: 'b', ctrlKey: true })
-    expect(screen.queryByRole('navigation', { name: 'Cloudfield' })).toBeNull()
+    // It glides shut, then leaves.
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Cloudfield' })).toBeNull())
 
-    fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'Open sidebar' }))
+    fireEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'Show sidebar' }))
     expect(screen.getByRole('navigation', { name: 'Cloudfield' })).toBeDefined()
   })
 })
@@ -1031,7 +1102,7 @@ describe('update notice and footer', () => {
     const pending = { version: 'v1.3.0', requested_by: 'server', requested_at: '2026-11-29T10:00:00Z', by_server: true, rule: 'available' as const }
     useStore.setState({ info: serverInfo, serverUpdate: serverUpdateStatus({ update_available: true, auto_update: 'available', pending }) })
     render(<AppShell />)
-    expect(nav().getByRole('status').textContent).toBe('Server update scheduled· Details')
+    expect(nav().getByRole('status').textContent).toBe('Server update scheduled/ Details')
     expect(nav().queryByText(/in progress/)).toBeNull()
   })
 
@@ -1121,7 +1192,7 @@ describe('update notice and footer', () => {
   it('keeps the line of a server from before the setting for members too', () => {
     useStore.setState({ info: { ...serverInfo, member: bob }, serverUpdate: serverUpdateStatus({ update_available: true, auto_update: undefined }) })
     render(<AppShell />)
-    expect(nav().getByRole('status').textContent).toBe('Server 1.3.0 is available, ask an admin· Update')
+    expect(nav().getByRole('status').textContent).toBe('Server 1.3.0 is available, ask an admin/ Update')
   })
 
   it('leaves a packaged CLI to its app, with no row', () => {
@@ -1168,6 +1239,11 @@ describe('update notice and footer', () => {
       fireEvent.keyDown(nav().getByRole('button', { name: 'Alice, server lab, Connecting' }), { key: 'Enter' })
       return within(await screen.findByRole('menu'))
     }
+
+    it('names the server in use on the account button', () => {
+      render(<AppShell />)
+      expect(nav().getByRole('button', { name: 'Alice, server lab, Connecting' }).textContent).toBe('AAlicelab')
+    })
 
     it('lists each saved server once, checks the one in use, and switches to another', async () => {
       const spy = vi.spyOn(api, 'localLinkSwitch').mockResolvedValue({ active: 'home' })
@@ -1240,6 +1316,15 @@ describe('phone shell', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Settings' })))
   })
 
+  it('counts the sessions waiting in Review on its tile in More', async () => {
+    atViewport(390, { pointer: 'coarse' })
+    useStore.getState().upsertRun(run({ id: 'run_done', task: 'add retry to the export', status: 'needs-attention', state: 'finished', review: 'ready' }))
+    render(<AppShell />)
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: 'More pages' }))
+    const tile = within(await screen.findByRole('dialog', { name: 'More' })).getByRole('button', { name: 'Review, 1 to review' })
+    expect(tile.querySelector('[data-slot="count-badge"]')!.className).toContain('text-state-done')
+  })
+
   it("narrows the Sessions page to one person's sessions from its header", async () => {
     atViewport(390, { pointer: 'coarse' })
     useStore.getState().upsertRun(run({ id: 'run_bob', task: "bob's migration", member_id: bob.id }))
@@ -1305,7 +1390,9 @@ describe('merge proposals', () => {
     useStore.setState({ sidebarCollapsed: true, mergeProposals: [proposal], profileOpen: false })
     render(<AppShell />)
 
-    const card = (await screen.findByText('Bob proposes merging their sign-ins into your member')).closest('[data-merge-proposal-id]') as HTMLElement
+    const card = (await screen.findByText((_, el) => el?.tagName === 'H3' && el.textContent === 'Bob proposes merging their sign-ins into your member')).closest('[data-merge-proposal-id]') as HTMLElement
+    // A right-to-left name keeps its own direction and does not pull the words after it along.
+    expect(card.querySelector('h3 bdi')?.textContent).toBe('Bob')
     fireEvent.click(within(card).getByRole('button', { name: 'Review' }))
     const profile = await screen.findByRole('dialog', { name: 'Profile' })
     expect(within(profile).getByRole('region', { name: 'Sign-ins' })).toBeDefined()

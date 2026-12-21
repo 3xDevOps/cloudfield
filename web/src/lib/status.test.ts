@@ -1,7 +1,7 @@
 import { awaitingReview } from '@/lib/needs-you'
 import { plainReason } from '@/lib/reasons'
 import { resumeLabel } from '@/lib/resume'
-import { backgroundReason, clipLabel, groupLabel, groupOf, headerStateName, liveStateOf, presentRun, runLabel, stateDetail, stateLabel, stateName, stateTitle, stateTone, stateWords, toneOf } from '@/lib/status'
+import { backgroundReason, clipLabel, groupLabel, groupOf, headerStateName, liveStateOf, markOf, presentRun, runLabel, stateDetail, stateLabel, stateMark, stateName, stateTitle, stateTone, stateWords, toneOf } from '@/lib/status'
 import { clockTime } from '@/lib/format'
 import type { RunActivity, RunWait } from '@/lib/types'
 import { isTerminal, toRecord } from '@/store/runs'
@@ -167,7 +167,7 @@ describe('run presentation', () => {
     expect(stateTitle({ state: 'ended', reason: 'Turn ended without a report' }, '2026-08-14T10:15:00Z', now))
       .toBe('Turn ended since 5 minutes ago.')
     expect(stateTitle({ state: 'waiting-ci', reason: 'PR 12 checks', next: 'It resumes on its next message.', cause: 'report' }, '2026-08-14T10:15:00Z', now))
-      .toBe('Waiting for CI since 5 minutes ago — PR 12 checks. It resumes on its next message. Why: the agent reported it.')
+      .toBe('Waiting for CI since 5 minutes ago: PR 12 checks. It resumes on its next message. Why: the agent reported it.')
     expect(stateTitle({ state: 'working', reason: 'Working' }, '2026-08-14T10:15:00Z', now)).toBe('Working since 5 minutes ago.')
   })
 
@@ -311,7 +311,7 @@ describe('run presentation', () => {
     expect(awaitingReview({ status: 'running', state: 'working', outcome_unseen: true })).toBe(false)
   })
 
-  it('labels every state in words and gives each its own dot, so no state is told by colour alone', () => {
+  it('labels every state in words and gives each a colour and a mark, so no state is told by colour alone', () => {
     expect(Object.values(stateLabel)).toEqual([
       'Working', 'Waiting for agents', 'Waiting for CI', 'Waiting for process', 'Turn ended', 'Waiting', 'Answered', 'Needs you', 'Finished: review',
       'Failed', 'Disconnected', 'Completed', 'Finished: reported to its parent', 'Merged', 'Closed', 'Interrupted', 'Paused', 'Running', 'Possibly stalled',
@@ -322,6 +322,18 @@ describe('run presentation', () => {
       'needs-you': 'needs-you', ready: 'review', completed: 'done', reported: 'held', failed: 'failed', disconnected: 'disconnected', stalled: 'waiting', 'not-running': 'disconnected',
       closing: 'closed',
     })
+    expect(stateMark).toMatchObject({
+      working: 'turn', running: 'turn', 'needs-you': 'ask', stalled: 'stall', 'waiting-agents': 'wait', waiting: 'wait', paused: 'pause',
+      disconnected: 'sleep', 'not-running': 'sleep', ended: 'reply', answered: 'reply', ready: 'finish', closed: 'finish', completed: 'check',
+      reported: 'check', merged: 'merge', failed: 'cross', interrupted: 'cross',
+    })
+  })
+
+  it('marks Starting and a stale wait by their words, not their state', () => {
+    expect(markOf({ state: 'working', cause: 'sandbox-start' })).toBe('start')
+    expect(markOf({ state: 'working', cause: 'agent-start' })).toBe('start')
+    expect(markOf({ state: 'ended', cause: 'wait-expired' })).toBe('stall')
+    expect(markOf({ state: 'ended' })).toBe('reply')
   })
 
   it("reads Closing with the end's step, open or ended, asks nothing of anyone and lists under Finished", () => {
@@ -403,7 +415,7 @@ describe('state words', () => {
 
   it('says how long a CI wait has run where nothing else prints its age', () => {
     const ci = shown({ status: 'needs-attention', state: 'waiting-ci', reason: 'PR 12 checks', cause: 'report' })
-    expect(stateWords(ci, since, now)).toEqual({ label: 'Waiting for CI', detail: '42m · PR 12 checks' })
+    expect(stateWords(ci, since, now)).toEqual({ label: 'Waiting for CI', detail: '42m / PR 12 checks' })
     expect(stateLine(ci)).toBe('Waiting for CI · PR 12 checks')
     const stale = shown({ status: 'needs-attention', state: 'waiting-ci', reason: 'no update for 30m: PR 12 checks', cause: 'wait-expired' })
     expect(stateWords(stale, since, now)).toEqual({ label: 'Waiting for CI', detail: 'Reported waiting on PR 12 checks, no update for 30m' })
@@ -427,7 +439,7 @@ describe('state words', () => {
     expect(toneOf(stalled)).toBe('waiting')
     expect(stateLine(stalled)).toBe("Possibly stalled · No progress for 6m while awaiting the model's first reply; connection open")
     expect(stateTitle(stalled, since, now)).toBe(
-      "Possibly stalled since 42 minutes ago — No progress for 6m while awaiting the model's first reply; connection open. It returns to Working with the agent's next update. Why: the stall check found no progress.",
+      "Possibly stalled since 42 minutes ago: No progress for 6m while awaiting the model's first reply; connection open. It returns to Working with the agent's next update. Why: the stall check found no progress.",
     )
     // A stall with no phase is not judged on progress and keeps its words.
     expect(shown({ status: 'needs-attention', state: 'waiting', reason: 'stalled: no output or file changes for 10m0s', cause: 'stall' }).state).toBe('ended')
@@ -474,10 +486,10 @@ describe('checked waits', () => {
     const wait: RunWait = { kind: 'condition', detail: `${spec}: open, 3 checks running`, verified_at: '2026-08-14T10:58:00Z' }
     const ci = shown(wait)
     expect(ci.wait).toEqual(wait)
-    expect(stateWords(ci, undefined, now)).toEqual({ label: 'Waiting for CI', detail: `Waiting on ${spec}: open, 3 checks running · checked 2m ago` })
-    expect(stateWords(ci, undefined, Date.parse('2026-08-14T10:58:20Z')).detail).toBe(`Waiting on ${spec}: open, 3 checks running · checked just now`)
+    expect(stateWords(ci, undefined, now)).toEqual({ label: 'Waiting for CI', detail: `Waiting on ${spec}: open, 3 checks running / checked 2m ago` })
+    expect(stateWords(ci, undefined, Date.parse('2026-08-14T10:58:20Z')).detail).toBe(`Waiting on ${spec}: open, 3 checks running / checked just now`)
     expect(stateTitle(ci, since, now)).toBe(
-      `Waiting for CI since 42 minutes ago — Waiting on ${spec}: open, 3 checks running · checked 2m ago. ` +
+      `Waiting for CI since 42 minutes ago: Waiting on ${spec}: open, 3 checks running / checked 2m ago. ` +
         `Last read ${new Date('2026-08-14T10:58:00Z').toLocaleString()}. The agent reported: CI on #582. It resumes on its next message. Why: the agent reported it.`,
     )
     expect(toneOf(ci)).toBe('waiting')
@@ -489,20 +501,20 @@ describe('checked waits', () => {
     const error = 'gh: HTTP 502: Bad Gateway (https://api.github.com/graphql)'
     const unknown = shown({ kind: 'source_unknown', detail: `${spec}: status unknown`, verified_at: '2026-08-14T10:10:00Z', error })
     expect(stateWords(unknown, undefined, now).detail).toBe(
-      `Waiting on ${spec}: status unknown since ${clockTime('2026-08-14T10:10:00Z', now)} — ${error}`,
+      `Waiting on ${spec}: status unknown since ${clockTime('2026-08-14T10:10:00Z', now)}: ${error}`,
     )
     expect(stateWords(unknown, undefined, now).detail).not.toMatch(/checked|running/)
     expect(toneOf(unknown)).toBe('wait-unknown')
     expect(unknown.needsYou).toBeUndefined()
     const never = shown({ kind: 'source_unknown', detail: `${spec}: status never read`, error: 'gh: Could not resolve to a PullRequest' })
-    expect(stateWords(never, undefined, now).detail).toBe(`Waiting on ${spec}: status never read — gh: Could not resolve to a PullRequest`)
+    expect(stateWords(never, undefined, now).detail).toBe(`Waiting on ${spec}: status never read: gh: Could not resolve to a PullRequest`)
   })
 
   it('shows a fault the agent is being told about in the fault tone, without asking for you', () => {
     const fault = shown({ kind: 'system_fault', detail: `${spec}: error, waking the agent`, error: 'pull request acme/web#582 not found' })
     expect(stateWords(fault, undefined, now)).toEqual({
       label: 'Waiting for CI',
-      detail: `Wait fault: ${spec}: error, waking the agent — pull request acme/web#582 not found`,
+      detail: `Wait fault: ${spec}: error, waking the agent: pull request acme/web#582 not found`,
     })
     expect(toneOf(fault)).toBe('wait-fault')
     expect(groupOf(fault)).toBe('working')
@@ -516,7 +528,7 @@ describe('checked waits', () => {
     expect(groupOf(broken)).toBe('needs-you')
     expect(toneOf(broken)).toBe('needs-you')
     expect(stateWords(broken, undefined, now).detail).toBe(
-      `Wait broken: ${spec} resolved, but the agent was not woken · reply to continue — deliver wake: session closed`,
+      `Wait broken: ${spec} resolved, but the agent was not woken · reply to continue / deliver wake: session closed`,
     )
     expect(stateTitle({ state: 'needs-you', reason: 'Wait broken', cause: 'wait-fault' }, since, now))
       .toContain('Why: a condition it waits on resolved or broke, and the agent was not woken.')
@@ -525,7 +537,7 @@ describe('checked waits', () => {
   it('shows the evidence of a wait whose summary names what it waits for', () => {
     const error = 'gh: HTTP 502: Bad Gateway (https://api.github.com/graphql)'
     const agents = shown({ kind: 'source_unknown', detail: `${spec}: status unknown`, error }, { state: 'waiting-agents', reason: 'Waiting for PR #582' })
-    expect(stateWords(agents, undefined, now)).toEqual({ label: 'Waiting for agents', detail: `Waiting on ${spec}: status unknown — ${error}` })
+    expect(stateWords(agents, undefined, now)).toEqual({ label: 'Waiting for agents', detail: `Waiting on ${spec}: status unknown: ${error}` })
     expect(stateTitle(agents, since, now)).toContain(error)
   })
 

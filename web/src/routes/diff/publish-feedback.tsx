@@ -5,13 +5,12 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { InsetList } from '@/components/ui/inset-list'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { SectionLabel } from '@/components/ui/section-label'
-import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { StatusMark, type Tone } from '@/components/ui/status-dot'
 import { message } from '@/lib/format'
 import type { RoomMessage, RunPRCheck, RunPRFeedbackResult } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { receipt, refusal, useAgentSend } from '@/routes/diff/agent-send'
-import { Diagnostics, InlineError } from '@/routes/diff/publish-parts'
+import { Diagnostics, InlineError, Warning } from '@/routes/diff/publish-parts'
 import { checkState, countChecks, refreshPullRequest, stateLabel, type CheckState, type TrackedPR } from '@/routes/diff/publish-pr'
 import { implicitControlWindowMs, type AgentTerminal } from '@/routes/run/agent-terminal'
 import { useStore } from '@/store'
@@ -29,7 +28,7 @@ function checkSummary(checks: RunPRCheck[]): string {
     counts.failing && `${counts.failing} failing`,
     counts.running && `${counts.running} running`,
     counts.passing && `${counts.passing} passed`,
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(' / ')
 }
 
 interface Comment {
@@ -149,10 +148,10 @@ export function PRFeedback({
     const key = `check:${pr.head_oid}:${check.name}:${check.url ?? ''}`
     return (
       <li key={key} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2 py-1.5">
-        <StatusDot tone={checkTone[state]} label={checkWord[state]} />
+        <StatusMark tone={checkTone[state]} label={checkWord[state]} />
         <span className="min-w-0 flex-1 basis-40 break-words">
           {check.url ? <a className="text-text underline-offset-2 hover:underline" href={check.url} target="_blank" rel="noreferrer">{check.name}</a> : check.name}
-          <span className="text-muted"> · {words(check.conclusion || check.status)}</span>
+          <span className="text-muted">: {words(check.conclusion || check.status)}</span>
         </span>
         {state === 'failing' && sender(key, '1 check', checkText(check))}
       </li>
@@ -161,7 +160,7 @@ export function PRFeedback({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="md:max-w-2xl">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>Pull request #{pr.number}</DialogTitle>
           <DialogDescription className="break-words">
@@ -170,7 +169,7 @@ export function PRFeedback({
               <ExternalLink aria-hidden className="size-3 shrink-0 self-center" />
             </a>
             <span className="block text-ui-sm">
-              {stateLabel(pr)} · <span className="font-code">{pr.head_repository}:{pr.head_branch}</span> into{' '}
+              {stateLabel(pr)}, <span className="font-code">{pr.head_repository}:{pr.head_branch}</span> into{' '}
               <span className="font-code">{pr.repository}:{pr.base_branch}</span>
             </span>
           </DialogDescription>
@@ -178,7 +177,7 @@ export function PRFeedback({
         <InlineError>{tracked.error}</InlineError>
         <Diagnostics output={feedback.output} error={feedback.error} />
         {feedback.truncated && (
-          <p role="alert" className="text-ui-sm text-state-needs-you">GitHub returned more than is shown here. Open the pull request for the rest.</p>
+          <Warning role="alert">GitHub returned more than is shown here. Open the pull request for the rest.</Warning>
         )}
         {sendable && (agentSend.blocked ?? agentSend.waits) && (
           <p className="text-ui-sm text-muted">
@@ -187,7 +186,7 @@ export function PRFeedback({
         )}
         <section aria-label="Checks" className="grid min-w-0 gap-1.5 text-ui-sm">
           <div className="flex min-h-6 items-center gap-2">
-            <SectionLabel as="h3">Checks</SectionLabel>
+            <h3 className="text-ui-sm font-medium text-muted">Checks</h3>
             <span className="min-w-0 flex-1 truncate text-muted tabular-nums">{checkSummary(checks)}</span>
             <Button
               variant="ghost"
@@ -216,7 +215,7 @@ export function PRFeedback({
           )}
         </section>
         <section aria-label="Review comments" className="grid min-w-0 gap-1.5 text-ui-sm">
-          <SectionLabel as="h3">Review comments</SectionLabel>
+          <h3 className="text-ui-sm font-medium text-muted">Review comments</h3>
           {comments.length === 0 ? (
             <p className="text-muted">No review comments.</p>
           ) : (
@@ -229,7 +228,7 @@ export function PRFeedback({
                         <span className="font-medium text-text">{comment.author}</span>
                         {comment.verdict && <span className="text-muted"> {comment.verdict}</span>}
                         {comment.lines && <span className="font-code text-muted"> {comment.lines}</span>}
-                        <span className="text-muted"> · <RelativeTime at={comment.at} /></span>
+                        <span className="text-muted">, <RelativeTime at={comment.at} /></span>
                       </span>
                       {sender(comment.key, '1 comment', comment.text)}
                     </div>

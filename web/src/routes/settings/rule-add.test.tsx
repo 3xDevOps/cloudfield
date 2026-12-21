@@ -72,7 +72,7 @@ describe('Add a rule', () => {
   it('on a phone the docked bar takes up the page body\'s bottom padding, so it rests on the bottom edge', () => {
     render(<RuleAdd client={fakeApi()} phone onAdded={() => {}} />)
     const dock = document.getElementById('rule-add')!
-    expect(dock.className.split(' ')).toEqual(expect.arrayContaining(['sticky', 'bottom-0', '-mb-6']))
+    expect(dock.className.split(' ')).toEqual(expect.arrayContaining(['sticky', 'bottom-0', '-mb-16']))
   })
 
   it('on a phone Add a rule… opens the add sheet', async () => {

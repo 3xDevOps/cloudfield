@@ -88,7 +88,7 @@ describe('App', () => {
     fireEvent.click(launch)
 
     expect(await screen.findByRole('dialog', { name: 'New session' })).toBeDefined()
-    expect(await screen.findByLabelText('Target workspace')).toBeDefined()
+    expect(await screen.findByRole('combobox', { name: 'Workspace' })).toBeDefined()
     expect(useStore.getState().paletteOpen).toBe(false)
   })
 

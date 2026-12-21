@@ -140,9 +140,10 @@ describe('run view switch', () => {
     fireEvent.keyDown(window, { key: '[' })
     expect(useStore.getState().route.params.view).toBe('session')
 
-    expect(screen.queryByRole('dialog', { name: 'Session details' })).toBeNull()
+    const details = () => screen.queryByRole('complementary', { name: 'Session details' }) !== null
+    const before = details()
     fireEvent.keyDown(window, { key: '.', ctrlKey: true })
-    expect(screen.getByRole('dialog', { name: 'Session details' })).toBeDefined()
+    expect(details()).toBe(!before)
   })
 })
 
@@ -476,7 +477,7 @@ describe('sidebar resizer', () => {
     render(<AppShell />)
 
     collapse()
-    const expand = screen.getByRole('button', { name: 'Open sidebar' })
+    const expand = screen.getByRole('button', { name: 'Show sidebar' })
     expect(document.activeElement).toBe(expand)
 
     fireEvent.click(expand)

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Info, RefreshCw } from '@/components/icons'
+import { RefreshCw } from '@/components/icons'
 import { exampleLines, primaryLabel } from '@/components/assistant/setup/examples'
 import { SetupQuestions } from '@/components/assistant/setup/questions'
 import { Button } from '@/components/ui/button'
@@ -67,7 +67,7 @@ export function SetupScreen({ form: opened, onDone, onBack, onCancel, onForm = s
       }
       if (res.state === 'form_changed') setProblem('What your team allows here changed since this opened. Check the answers and save again.')
     }, (err: unknown) => {
-      if (useStore.getState().identityKey === identity) setProblem(`Not saved · ${errorSentence(err)}. Nothing changed.`)
+      if (useStore.getState().identityKey === identity) setProblem(`Not saved: ${errorSentence(err)}. Nothing changed.`)
     }).finally(() => setBusy(null))
   }
 
@@ -82,7 +82,7 @@ export function SetupScreen({ form: opened, onDone, onBack, onCancel, onForm = s
       {conflict && (
         <Callout ref={conflictRef} role="status" tone="review" className="scroll-mt-2 text-ui-sm">
           <div className="flex items-start gap-2">
-            <RefreshCw aria-hidden className="mt-0.5 size-4 shrink-0 text-accent" />
+            <span className="flex h-lh shrink-0 items-center"><RefreshCw aria-hidden className="size-4 shrink-0 text-accent" /></span>
             <span>{conflict}</span>
           </div>
         </Callout>
@@ -120,7 +120,7 @@ export function SetupScreen({ form: opened, onDone, onBack, onCancel, onForm = s
           {onCancel && <Button variant="secondary" disabled={busy !== null} onClick={onCancel}>Cancel</Button>}
         </div>
         {firstUse && (
-          <p className="text-muted">Until you choose, I work as {levelName(form, form.prefill.level)}. Change this any time in Settings → Assistant → How I work.</p>
+          <p className="text-muted">Until you choose, I work as {levelName(form, form.prefill.level)}. Change this any time in {'Settings > Assistant > How I work'}.</p>
         )}
       </div>
     </section>
@@ -132,17 +132,14 @@ export function OrdinaryLines({ lines, className }: { lines: SetupAgentLine[]; c
   if (lines.length === 0) return null
   return (
     <Callout tone="neutral" className={cn('text-ui-sm', className)}>
-      <div className="flex items-start gap-2">
-        <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-muted" />
-        <ul aria-label="Ordinary sessions" className="flex min-w-0 flex-col gap-1">
-          {lines.map((l) => (
-            <li key={l.agent}>
-              {l.line}
-              {l.detail && <> <DetailText text={l.detail} /></>}
-            </li>
-          ))}
-        </ul>
-      </div>
+      <ul aria-label="Ordinary sessions" className="flex min-w-0 flex-col gap-1">
+        {lines.map((l) => (
+          <li key={l.agent}>
+            {l.line}
+            {l.detail && <> <DetailText text={l.detail} /></>}
+          </li>
+        ))}
+      </ul>
     </Callout>
   )
 }

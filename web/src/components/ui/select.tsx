@@ -1,7 +1,7 @@
 import { Select as SelectPrimitive } from 'radix-ui'
 import type * as React from 'react'
 import { Check, ChevronDown, ChevronUp } from '@/components/icons'
-import { cn, field, focusRingInset, surface } from '@/lib/utils'
+import { cn, field, focusRing, pill, surface } from '@/lib/utils'
 
 export function Select({
   onValueChange,
@@ -26,25 +26,32 @@ export function SelectValue({
   return <SelectPrimitive.Value data-slot="select-value" {...props} />
 }
 
+/**
+ * `look="pill"` draws the trigger as a ghost pill in a composer's tools row, sized to its value. `look="quiet"` is for a
+ * value in a table cell: no field fill or edge until the pointer is on it or its list is open.
+ */
 export function SelectTrigger({
   className,
   children,
+  look = 'field',
   ...props
-}: React.ComponentProps<typeof SelectPrimitive.Trigger>) {
+}: React.ComponentProps<typeof SelectPrimitive.Trigger> & { look?: 'field' | 'pill' | 'quiet' }) {
   return (
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
       className={cn(
-        field,
-        'flex items-center justify-between gap-2 text-left',
-        '[&>span]:min-w-0 [&>span]:flex-1 [&>span]:truncate data-[placeholder]:text-muted',
+        look === 'pill' ? pill : cn(field, 'flex justify-between gap-2 data-[state=open]:shadow-field-focus'),
+        focusRing,
+        'items-center text-left',
+        '[&>span]:min-w-0 [&>span]:flex-1 [&>span]:truncate data-[placeholder]:text-icon-faint',
+        look === 'quiet' && 'h-7 bg-transparent px-2 shadow-none hover:bg-hover hover:shadow-none data-[state=open]:bg-hover data-[state=open]:shadow-none',
         className,
       )}
       {...props}
     >
       {children}
       <SelectPrimitive.Icon asChild>
-        <ChevronDown className="size-3.5 shrink-0 text-muted" />
+        <ChevronDown className={cn('shrink-0 text-icon-faint', look === 'pill' ? 'size-3' : 'size-3.5')} />
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   )
@@ -63,7 +70,7 @@ function SelectScrollButton({
       : SelectPrimitive.ScrollDownButton
   const Icon = direction === 'up' ? ChevronUp : ChevronDown
   return (
-    <Button className="flex h-6 cursor-default items-center justify-center text-muted coarse:h-11" {...props}>
+    <Button className="flex h-6 cursor-default items-center justify-center text-icon-faint coarse:h-11" {...props}>
       <Icon className="size-3.5" />
     </Button>
   )
@@ -72,6 +79,7 @@ function SelectScrollButton({
 export function SelectContent({
   className,
   children,
+  sideOffset = 6,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {
   return (
@@ -79,16 +87,17 @@ export function SelectContent({
       <SelectPrimitive.Content
         data-slot="select-content"
         position="popper"
+        sideOffset={sideOffset}
+        collisionPadding={8}
         className={cn(
           surface,
-          'relative z-50 max-h-[min(320px,calc(var(--radix-select-content-available-height,100dvh)-4px),calc(100dvh-16px))] min-w-32 origin-(--radix-select-content-transform-origin) animate-overlay-in overflow-hidden outline-none motion-reduce:animate-none',
-          'data-[side=bottom]:translate-y-1 data-[side=top]:-translate-y-1',
+          'relative z-50 max-h-[min(320px,var(--radix-select-content-available-height,100dvh),calc(100dvh-16px))] min-w-(--radix-select-trigger-width) origin-(--radix-select-content-transform-origin) animate-overlay-in overflow-hidden outline-none motion-reduce:animate-none',
           className,
         )}
         {...props}
       >
         <SelectScrollButton direction="up" />
-        <SelectPrimitive.Viewport className="w-full min-w-[var(--radix-select-trigger-width)] p-1">
+        <SelectPrimitive.Viewport className="w-full p-1">
           {children}
         </SelectPrimitive.Viewport>
         <SelectScrollButton direction="down" />
@@ -112,9 +121,9 @@ export function SelectItem({
     <SelectPrimitive.Item
       data-slot="select-item"
       className={cn(
-        focusRingInset,
-        'relative flex h-7 cursor-default items-center gap-2 rounded-control pr-8 pl-2 text-ui text-text transition-colors duration-100 select-none motion-reduce:transition-none coarse:h-11 data-[highlighted]:bg-hover-chrome data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
-        description !== undefined && 'h-auto min-h-7 py-1 coarse:h-auto coarse:min-h-11',
+        'relative flex h-(--menu-item-height) cursor-default items-center gap-2.25 rounded-control pr-8 pl-2.25 text-ui text-muted outline-none select-none coarse:h-11',
+        'data-[highlighted]:bg-hover data-[highlighted]:text-text data-[state=checked]:text-text data-[disabled]:pointer-events-none data-[disabled]:text-icon-faint',
+        description !== undefined && 'h-auto min-h-11.5 py-1.5 coarse:h-auto coarse:min-h-11.5',
         className,
       )}
       {...props}
@@ -128,8 +137,8 @@ export function SelectItem({
         </span>
       )}
       {detail !== undefined && <span className="ml-auto text-ui-sm text-muted">{detail}</span>}
-      <SelectPrimitive.ItemIndicator className="absolute right-2 flex items-center">
-        <Check className="size-3.5" />
+      <SelectPrimitive.ItemIndicator className="absolute right-2.25 flex items-center">
+        <Check className="size-3.5 text-text" />
       </SelectPrimitive.ItemIndicator>
     </SelectPrimitive.Item>
   )

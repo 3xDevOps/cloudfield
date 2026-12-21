@@ -38,8 +38,8 @@ mouse reporting when the prompt returns, even if a program was killed.
 If moving the mouse still prints text in an older environment or with a
 custom prompt, run `reset`.
 
-To stop the environment and every tab process, select **Stop environment…**
-or run `cloudfield terminal stop` on your computer.
+To stop the environment and every tab process, select **Stop…** in the page's
+toolbar or run `cloudfield terminal stop` on your computer.
 
 Your home,
 saved image and unsaved changes remain. Saving, resetting and installing tools
@@ -75,7 +75,7 @@ Interrupting `cfd` does not stop the command.
 ## Session control
 
 Open a session from the sidebar, the board or the palette and pick **Terminal** in
-the Main view tab under the header (`[` and `]` cycle Terminal and Chat). A Standard session
+the Main view tab at the top of the chat card (`[` and `]` cycle Terminal and Chat). A Standard session
 opens on it. The **Chat** view lists messages, notes and tool calls, and while
 the agent works it shows what the agent is doing with **Open terminal**.
 
@@ -161,12 +161,13 @@ typed there. A subsession's mail gets no notice and waits as above
 ### The Terminal toolbar
 
 The toolbar shows who controls the agent terminal (**You control**, **Alice
-controls**, **Nobody controls**) with **Take control**, **Request control** or
-**Release**. A name
+controls**, **Nobody controls**), with the controller's avatar ringed twice,
+and **Take control**, **Request control** or **Release**. In a session's side
+panel the toolbar is the panel's header. A name
 marked **(last known)** is stale. The connection word (**Connecting**,
 **Reconnecting**, **Offline**) shows while the attach is down. A session whose
-end is under way reads **Closing · read-only**, and a finished one **Sandbox
-removed · read-only**. An open session with no sandbox reads **No
+end is under way reads **Closing / read-only**, and a finished one **Sandbox
+removed / read-only**. An open session with no sandbox reads **No
 sandbox**, or **Sandbox starting** while one is built, alone: no
 controller and no control button. Above the terminal, a session with no
 sandbox shows the row **No sandbox since <time>** with **Resume**, which
@@ -177,9 +178,14 @@ server [kept the checkout](failure-handling.md#a-kept-checkout), choose
 instead of a fresh copy of the branch. Without permission to steer, the
 line under the toolbar reads **You can watch this session but not type in it.**
 
-The **Tools** menu has **Find**, **Smaller text**, **Larger text**, **Reset
-text size** (on a phone, **Fit to width** in its place), **Copy selection**, **Copy screen**, **Paste** and **Upload
-image…**. Sessions add **Captures…**. **Copy screen** copies the visible rows, which
+**Find**, **Copy selection**, **Paste**, **Upload image** and the text size
+sit on the toolbar; a narrow toolbar moves them into **Terminal tools**,
+**Find** last. That menu has all of them: **Find**, **Smaller
+text**, **Larger text**, **Reset text size** (on a phone, **Fit to width** in
+its place), **Copy selection**, **Copy screen**, **Paste** and **Upload
+image…**. Sessions add **Captures…**. Find floats over the top of the output
+and never resizes the terminal. While you read older output, **Back to live**
+(`End`) returns to the live screen. **Copy screen** copies the visible rows, which
 is how to copy on a touch screen. It, and any copy while reading older output,
 gives one line per terminal line: wrapped rows are joined and trailing padding
 is trimmed.
@@ -515,8 +521,8 @@ keep their number until they end. A shell the agent started carries the agent's
 glyph, and its tab says **Started by the agent**.
 
 At most four shells started by people and four started by the agent run at
-once. At the limit, **+ Shell** is dimmed and reads **At most 4 shells**, and
-the server refuses with:
+once. At the limit, **+ Shell** is dimmed and says why: in its tooltip, or on
+a touch screen in words beside it. The server refuses with:
 
 ```
 shell limit reached: people have 4 shells running in this session; stop one to start another
@@ -552,7 +558,7 @@ shell asks:
 - **Stop shell** ends the process and removes the tab. If someone else controls
   it, **Stop Shell 1?** names them and asks first.
 
-A shell that ends while open stays as **Shell 1 · exited**, with its exit code
+A shell that ends while open stays as **Shell 1 exited**, with its exit code
 under the toolbar.
 
 ## SSH and editors

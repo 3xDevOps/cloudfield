@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Play } from '@/components/icons'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -75,8 +76,8 @@ export function ResumeChoice() {
   }
   return (
     <AlertDialog open onOpenChange={(open) => !open && close()}>
-      <AlertDialogContent {...returnFocus}>
-        <AlertDialogHeader>
+      <AlertDialogContent {...returnFocus} size="md">
+        <AlertDialogHeader icon={<Play />}>
           <AlertDialogTitle>Resume this subsession?</AlertDialogTitle>
           <AlertDialogDescription className="whitespace-pre-line">{choice.alone.confirm?.body}</AlertDialogDescription>
         </AlertDialogHeader>

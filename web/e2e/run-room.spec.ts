@@ -132,8 +132,9 @@ test('two members share notes, moderated messages, and explicit control transfer
       const detailsBox = await details.boundingBox()
       if (!terminalBox || !detailsBox) throw new Error('the terminal and Session details must have visible geometry')
       expect(terminalBox.x + terminalBox.width).toBeLessThanOrEqual(detailsBox.x + 1)
-      expect(Math.round(detailsBox.width)).toBe(320)
-      for (const name of ['Hide details', 'More']) {
+      // Details opens at its 300px minimum or wider.
+      expect(Math.round(detailsBox.width)).toBeGreaterThanOrEqual(300)
+      for (const name of ['Details', 'More']) {
         await expectHitTarget(viewerPage.getByRole('button', { name, exact: true }))
       }
       const toolbar = viewerPage.getByRole('toolbar', { name: 'Terminal toolbar', exact: true })

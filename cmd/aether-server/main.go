@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -552,6 +553,17 @@ var (
 	hostRoot    = "/"
 )
 
+// noPicturesEnv set to any value stops the server asking GitHub for
+// members' and workspace owners' pictures.
+const noPicturesEnv = "CLOUDFIELD_NO_GITHUB_PICTURES"
+
+func pictureTransport() http.RoundTripper {
+	if os.Getenv(noPicturesEnv) != "" {
+		return nil
+	}
+	return http.DefaultTransport
+}
+
 func serve(args []string) error {
 	logRing := serverlog.Install()
 	host := hostProcess()
@@ -573,7 +585,8 @@ func serve(args []string) error {
 	fs.Usage = func() {
 		_, _ = fmt.Fprintf(fs.Output(), "Usage of %s:\n", fs.Name())
 		fs.PrintDefaults()
-		_, _ = fmt.Fprintf(fs.Output(), "Environment:\n  %s\n    \tany non-empty value turns off release checks\n", envname.New(selfupdate.OptOutEnv))
+		_, _ = fmt.Fprintf(fs.Output(), "Environment:\n  %s\n    \tany non-empty value turns off release checks\n"+
+			"  %s\n    \tany non-empty value turns off asking GitHub for pictures\n", envname.New(selfupdate.OptOutEnv), noPicturesEnv)
 	}
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -695,7 +708,8 @@ func serve(args []string) error {
 		// The one place a process is granted the right to replace itself
 		// and to ask systemd for a restart. Nothing else supplies it, so
 		// no test binary can reach the host's service manager.
-		SelfUpdate: serverupdate.Config{Host: host, Drain: drain, NewHostNames: trial.NewHostNames},
+		SelfUpdate:       serverupdate.Config{Host: host, Drain: drain, NewHostNames: trial.NewHostNames},
+		PictureTransport: pictureTransport(),
 
 		StallThreshold:       *o.stallThreshold,
 		FirstEventGrace:      *o.firstEventGrace,

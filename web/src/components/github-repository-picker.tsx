@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { GitHubConnection } from '@/components/github-connection'
-import { Check, Globe, Lock, RefreshCw, Search } from '@/components/icons'
+import { Check, Globe, Lock, RefreshCw } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
@@ -66,7 +66,7 @@ export function GitHubRepositoryPicker({ client, choice, onChange, children }: {
     <GitHubConnection client={client} onConnected={() => { setConnected(true); void load() }} onDisconnected={() => { clear(); setConnected(false) }} />
     {connected && <>
       <div className="flex items-end gap-1.5">
-        <FormField className="min-w-0 flex-1" label={<><Search aria-hidden className="mr-1.5 inline size-3.5" />Find a repository</>}>
+        <FormField className="min-w-0 flex-1" label="Find a repository">
           <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Filter by owner or name" autoComplete="off" />
         </FormField>
         <Button type="button" size="icon" label="Reload repositories" variant="ghost" disabled={loading} onClick={() => void load()}><RefreshCw /></Button>

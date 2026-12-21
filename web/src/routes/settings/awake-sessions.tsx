@@ -183,7 +183,6 @@ export function AwakeSessionsRow({ client }: { client: Api }) {
               <div className="flex min-w-0 items-start gap-2.5">
                 <Switch
                   id="awake-start-brakes"
-                  className="mt-0.5"
                   checked={shown.start_brakes}
                   disabled={saving || managed}
                   aria-labelledby="awake-start-brakes-label"

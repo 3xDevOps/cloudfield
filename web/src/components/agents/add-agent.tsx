@@ -12,6 +12,8 @@ export function splitArgv(template: string): string[] {
   return template.split(' ').filter((w) => w !== '')
 }
 
+const code = 'font-code text-ui-sm'
+
 export function AddAgent({
   client,
   onAdded,
@@ -70,29 +72,29 @@ export function AddAgent({
       }}
     >
       <h2 className="text-title text-text">Add agent</h2>
-      <p className="text-ui text-muted">Any coding CLI you install in your environment can run as an agent.</p>
-      <FormField label="Name" help="How the agent is listed and chosen when a session starts.">
+      <p className="text-ui text-muted">Any coding CLI you install in your Environment can run as an agent.</p>
+      <FormField label="Name" help="Shown in New session.">
         <Input autoFocus required placeholder="myagent" value={name} onChange={(event) => setName(event.target.value)} />
       </FormField>
-      <FormField label="Standard command" help="The first word is the executable, installed in ~/.local/bin. {task} is replaced with the session's task.">
-        <Input required value={standardValue} onChange={(event) => setStandard(event.target.value)} />
+      <FormField label="Standard command" help="First word: the executable in ~/.local/bin. {task} becomes the session's task.">
+        <Input required className={code} value={standardValue} onChange={(event) => setStandard(event.target.value)} />
       </FormField>
       <FormField label="Background command" help="Runs the task once with no terminal.">
-        <Input required value={backgroundValue} onChange={(event) => setBackground(event.target.value)} />
+        <Input required className={code} value={backgroundValue} onChange={(event) => setBackground(event.target.value)} />
       </FormField>
-      <FormField label="Enhanced command" help="Optional. The command that serves the Agent Client Protocol on stdio, such as myagent acp.">
-        <Input value={enhanced} onChange={(event) => setEnhanced(event.target.value)} />
+      <FormField label="Enhanced command" optional help="Serves the Agent Client Protocol on stdio, such as myagent acp.">
+        <Input className={code} value={enhanced} onChange={(event) => setEnhanced(event.target.value)} />
       </FormField>
-      <FormField label="Enhanced start mode" help="Optional. The ACP mode an Enhanced session starts in, such as agent. Pick the one that does not ask before each tool, or agents stall on prompts.">
-        <Input value={mode} onChange={(event) => setMode(event.target.value)} />
+      <FormField label="Enhanced start mode" optional help="Use a mode that does not ask before each tool, or the agent stalls on prompts.">
+        <Input className={code} value={mode} onChange={(event) => setMode(event.target.value)} />
       </FormField>
-      <FormField label="Login file" help="Optional. A file or folder that exists once the agent is signed in, such as ~/.cursor/auth.json. Without one the agent shows as installed, never as logged in.">
-        <Input value={login} onChange={(event) => setLogin(event.target.value)} />
+      <FormField label="Login file" optional help="Exists once the agent signs in, such as ~/.cursor/auth.json. Without one the agent shows Installed, never Ready.">
+        <Input className={code} value={login} onChange={(event) => setLogin(event.target.value)} />
       </FormField>
       {error && <Callout tone="failed" role="alert" title="Agent not added">{error}</Callout>}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={busy || !trimmed || tui.length === 0}>
-          {busy ? 'Adding…' : 'Add agent'}
+        <Button type="submit" busy={busy} disabled={!trimmed || tui.length === 0}>
+          Add agent
         </Button>
         <Button type="button" variant="secondary" onClick={onCancel}>
           Cancel

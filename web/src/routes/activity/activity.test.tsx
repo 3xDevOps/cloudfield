@@ -139,7 +139,7 @@ describe('activity feed', () => {
     useStore.setState({ feedLoading: true })
     render(<EventFeed client={feedApi()} raw={false} />)
 
-    expect((await screen.findByRole('status', { name: 'Loading activity' })).querySelectorAll('[data-slot="skeleton"]')).toHaveLength(40)
+    expect((await screen.findByRole('status', { name: 'Loading activity' })).querySelectorAll('[data-slot="skeleton"]')).toHaveLength(32)
   })
 
   it('reserves a session-link line in placeholders only for event types published with a run, or when a session is chosen', async () => {
@@ -151,14 +151,14 @@ describe('activity feed', () => {
       return count
     }
     seed()
-    expect(await placeholders('server.update', false)).toBe(32)
-    expect(await placeholders('server.update', true)).toBe(32)
-    expect(await placeholders('run.status', false)).toBe(40)
-    expect(await placeholders('run.status', true)).toBe(40)
-    expect(await placeholders('coord.message', false)).toBe(32)
-    expect(await placeholders('coord.message', true)).toBe(40)
-    expect(await placeholders('workspace.presence', false)).toBe(32)
-    expect(await placeholders('workspace.presence', false, 'run_1')).toBe(40)
+    expect(await placeholders('server.update', false)).toBe(24)
+    expect(await placeholders('server.update', true)).toBe(24)
+    expect(await placeholders('run.status', false)).toBe(32)
+    expect(await placeholders('run.status', true)).toBe(32)
+    expect(await placeholders('coord.message', false)).toBe(24)
+    expect(await placeholders('coord.message', true)).toBe(32)
+    expect(await placeholders('workspace.presence', false)).toBe(24)
+    expect(await placeholders('workspace.presence', false, 'run_1')).toBe(32)
   }, 30_000)
 
   it('claims no count before there is a workspace to read', () => {
@@ -211,17 +211,17 @@ describe('activity feed', () => {
     const rows = screen.getAllByRole('listitem')
     expect(rows[0].textContent).toContain('Needs you: waiting on a question')
     expect(rows[1].textContent).toContain('pause')
-    expect(within(rows[0]).getByRole('img', { name: bob.display_name }).getAttribute('style')).toContain('border-color')
+    expect(within(rows[0]).getByRole('img', { name: bob.display_name }).style.getPropertyValue('--member')).toBe(bob.color)
     expect(windowsAsked(client)).toEqual([head - window])
   })
 
-  it('marks a state change with a dot and leaves other rows without one', async () => {
+  it('marks a state change with its status mark and leaves other rows without one', async () => {
     seed()
     render(<ActivityRoute params={{}} client={feedApi()} />)
     await screen.findByText(/waiting on a question/)
     const [status, pause] = screen.getAllByRole('listitem')
-    expect(status.querySelector('[data-slot="status-dot"]')?.getAttribute('data-tone')).toBe('needs-you')
-    expect(pause.querySelector('[data-slot="status-dot"]')).toBeNull()
+    expect(status.querySelector('[data-slot="status-mark"]')?.getAttribute('data-tone')).toBe('needs-you')
+    expect(pause.querySelector('[data-slot="status-mark"]')).toBeNull()
   })
 
   it('labels a stored event without a state by its status alone', async () => {
@@ -229,10 +229,10 @@ describe('activity feed', () => {
     seed()
     render(<ActivityRoute params={{}} client={feedApi([old])} />)
     const row = (await screen.findByText('Running')).closest('li')
-    expect(row?.querySelector('[data-slot="status-dot"]')?.getAttribute('data-tone')).toBe('neutral')
+    expect(row?.querySelector('[data-slot="status-mark"]')?.getAttribute('data-tone')).toBe('neutral')
   })
 
-  it('renders retention metadata without a business-state dot and clears stale metadata', async () => {
+  it('renders retention metadata without a business-state mark and clears stale metadata', async () => {
     const deadline = '2026-08-21T10:04:00Z'
     const cause = 'Evidence preservation failed; cleanup will retry'
     const retention: Event = {
@@ -243,8 +243,9 @@ describe('activity feed', () => {
     render(<ActivityRoute params={{}} client={feedApi([retention])} />)
     const row = (await screen.findByText(cause, { exact: false })).closest('li')
     expect(row).not.toBeNull()
-    expect(row?.querySelector('[data-slot="status-dot"]')).toBeNull()
+    expect(row?.querySelector('[data-slot="status-mark"]')).toBeNull()
     expect(row?.querySelector(`time[datetime="${deadline}"]`)).not.toBeNull()
+    expect(row?.querySelector('[data-slot="agent-glyph"]')).not.toBeNull()
     const record = useStore.getState().runs.run_1
     act(() => useStore.setState({ feed: [{ ...retention, payload: {} }] }))
     expect(screen.queryByText(cause, { exact: false })).toBeNull()
@@ -256,7 +257,9 @@ describe('activity feed', () => {
     seed()
     render(<ActivityRoute params={{}} client={feedApi()} />)
     const row = (await screen.findByText(/waiting on a question/)).closest('li') as HTMLElement
-    fireEvent.click(within(row).getByRole('button', { name: 'rewrite the checkout flow' }))
+    const link = within(row).getByRole('button', { name: 'rewrite the checkout flow' })
+    expect(link.getAttribute('title')).toBe('rewrite the checkout flow')
+    fireEvent.click(link)
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_1' } })
   })
 
@@ -433,7 +436,7 @@ describe('activity filter', () => {
   it('offers no workspace choice when there is only one', async () => {
     seed()
     render(<ActivityRoute params={{}} client={feedApi()} />)
-    await openFilter()
+    expect((await openFilter()).getAttribute('data-align')).toBe('start')
     expect(screen.queryByLabelText('Workspace')).toBeNull()
     expect(screen.getByLabelText('Show')).toBeDefined()
   })
@@ -493,9 +496,25 @@ describe('agent message history', () => {
     render(<ActivityRoute params={{}} client={mailApi()} />)
     await showMessages()
     await vi.waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(3))
+    expect(screen.getByRole('searchbox', { name: 'Search agent messages' }).className).toContain('h-7')
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search agent messages' }), { target: { value: 'cents' } })
     await vi.waitFor(() => expect(screen.getAllByRole('article')).toHaveLength(2))
     expect(screen.getByText('2 of 3')).toBeDefined()
+  })
+
+  it('opens the messages with an empty search after leaving them', async () => {
+    seed()
+    render(<ActivityRoute params={{}} client={mailApi()} />)
+    const search = () => screen.getByRole<HTMLInputElement>('searchbox', { name: 'Search agent messages' })
+    await showMessages()
+    fireEvent.change(search(), { target: { value: 'cents' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    await pickOption(screen.getByLabelText('Show'), 'Agent messages')
+    expect(search().value).toBe('')
+    fireEvent.change(search(), { target: { value: 'cents' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Agent messages' }))
+    await pickOption(screen.getByLabelText('Show'), 'Agent messages')
+    expect(search().value).toBe('')
   })
 
   function threadApi(workspacePage: RunMessage[]) {

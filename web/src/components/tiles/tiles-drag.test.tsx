@@ -43,8 +43,8 @@ function Page() {
 /**
  * Lays the page out as a browser would, which jsdom never does: the area fills
  * the window, each tile takes its percentages of it, a strip is 32px tall and
- * its tabs are 100px wide. A sidebar row, a panel switch and a panel's drag
- * handle are 10px squares.
+ * its tabs are 100px wide. A sidebar row, a panel's chip and a panel's head
+ * are 10px squares.
  */
 function show(width = 1600, height = 900) {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
@@ -55,7 +55,7 @@ function show(width = 1600, height = 900) {
     const tile = box(share(node.style.left, width), share(node.style.top, height), share(node.style.width, width), share(node.style.height, height))
     const tab = this.closest<HTMLElement>('[data-tab]')
     if (tab) return box(tile.left + [...node.querySelectorAll('[data-tab]')].indexOf(tab) * 100, tile.top, 100, 32)
-    if (this.closest('[role=group][aria-label=Panels], [title="Drag to a tile to open it there"]')) return box(tile.left, tile.top + 32, 10, 10)
+    if (this.closest('[role=group][aria-label=Panels], [data-bench-head]')) return box(tile.left, tile.top + 32, 10, 10)
     return this === node.firstElementChild ? box(tile.left, tile.top, tile.width, 32) : tile
   })
   act(() => useStore.getState().navigate('run', { runId: 'run_1' }))
@@ -275,7 +275,7 @@ describe('dragging a tab', () => {
     release(400, 850)
     expect(tree()).toEqual(['column', ['run_1'], ['run_2']])
     expect(tabIds()).toEqual(before)
-    expect(said(`${second} · Chat: Split down`)).toBeDefined()
+    expect(said(`${second} / Chat: Split down`)).toBeDefined()
   })
 
   it('moves it into another strip where the line shows', async () => {
@@ -306,7 +306,7 @@ describe('dragging a tab', () => {
     lift(sessionTab(1, first))
     over(1500, 450)
     expect(preview()).toBeNull()
-    expect(chip()).toBe(`${first}·Chat`)
+    expect(chip()).toBe(`${first}/Chat`)
     release(1500, 450)
     expect(tree()).toEqual(['run_1'])
 
@@ -321,23 +321,48 @@ describe('dragging a tab', () => {
 })
 
 describe('dragging a view', () => {
-  it('tears a view off to the side, leaving a dashed slot while it is lifted', () => {
+  it('tears a view off to the edge of a lone tile into a tile of its own', () => {
     show()
     lift(panelSwitch(1, 'Changes'))
-    expect(panelSwitch(1, 'Changes').className).toContain('outline-dashed')
-    over(1500, 450)
-    expect(chip()).toBe(`${first}·ChangesSplit right`)
+    expect(state().tileDrag).toBeNull()
+    over(1590, 450)
+    expect(chip()).toBe(`${first}/ChangesSplit right`)
     expect(document.querySelector('[data-slot=drop-stays]')!.textContent).toBe(first)
-    release(1500, 450)
+    release(1590, 450)
     expect(names()).toEqual([`${first}, Chat`, `${first}, Changes`])
-    expect(panelSwitch(1, 'Changes').className).not.toContain('outline-dashed')
+  })
+
+  it('drags an open panel by its head to the edge of its tile into a tile of its own', () => {
+    show()
+    fireEvent.click(panelSwitch(1, 'Changes'))
+    const panel = () => within(tiles()[0]).queryByRole('region', { name: 'Changes' })
+    lift(panel()!.querySelector('[data-bench-head]')!)
+    over(1590, 450)
+    expect(chip()).toBe(`${first}/ChangesSplit right`)
+    release(1590, 450)
+    expect(names()).toEqual([`${first}, Chat`, `${first}, Changes`])
+    expect(panel()).toBeNull()
+    expect(panelSwitch(1, 'Changes').getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('moves the tab that already holds the view and never makes a second one', async () => {
+    show()
+    await beside('run_1', 'changes')
+    act(() => changeTiles((layout) => ({ ...layout, focused: tileList(layout.root)[0].id })))
+    const before = tabIds()
+    lift(panelSwitch(1, 'Changes'))
+    over(400, 890)
+    release(400, 890)
+    expect(names()).toEqual([`${first}, Chat`, `${first}, Changes`])
+    expect(state().tiles.root).toMatchObject({ dir: 'column' })
+    expect(tabIds()).toEqual(before)
   })
 
   it('opens the panel when a shaky click travels 4px and ends on its switch', () => {
     show()
     fireEvent.pointerDown(panelSwitch(1, 'Changes'), { button: 0, pointerType: 'mouse', clientX: 5, clientY: 37 })
     over(9, 41)
-    expect(state().tileDrag).not.toBeNull()
+    expect(state().tileDrag).toBeNull()
     expect(preview()).toBeNull()
     release(9, 41)
     fireEvent.click(panelSwitch(1, 'Changes'))
@@ -369,30 +394,17 @@ describe('dragging a view', () => {
     expect(state().tileDrag).toBeNull()
   })
 
-  it('drags an open panel out of its column into a tile of its own', () => {
+  it('hands a panel dragged by its head onto another tile to the tile drag, which opens its view there', async () => {
     show()
+    await beside('run_2')
     fireEvent.click(panelSwitch(1, 'Changes'))
-    const panel = () => within(tiles()[0]).queryByRole('region', { name: 'Changes' })
-    lift(within(panel()!).getByTitle('Drag to a tile to open it there'))
-    over(1500, 450)
-    expect(chip()).toBe(`${first}·ChangesSplit right`)
-    release(1500, 450)
+    lift(within(tiles()[0]).getByRole('region', { name: 'Changes' }).querySelector('[data-bench-head]')!)
+    expect(state().tileDrag).toBeNull()
+    over(1200, 450)
+    expect(state().tileDrag).toMatchObject({ runId: 'run_1', view: 'changes' })
+    release(1200, 450)
+    expect(tree()).toEqual(['row', ['run_1'], ['run_2', 'run_1']])
     expect(names()).toEqual([`${first}, Chat`, `${first}, Changes`])
-    expect(panel()).toBeNull()
-    expect(panelSwitch(1, 'Changes').getAttribute('aria-pressed')).toBe('false')
-  })
-
-  it('moves the tab that already holds the view and never makes a second one', async () => {
-    show()
-    await beside('run_1', 'changes')
-    act(() => changeTiles((layout) => ({ ...layout, focused: tileList(layout.root)[0].id })))
-    const before = tabIds()
-    lift(panelSwitch(1, 'Changes'))
-    over(400, 850)
-    release(400, 850)
-    expect(names()).toEqual([`${first}, Chat`, `${first}, Changes`])
-    expect(state().tiles.root).toMatchObject({ dir: 'column' })
-    expect(tabIds()).toEqual(before)
   })
 
   it('adds the view as a tab on the middle of another tile', async () => {

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { api } from '@/lib/api'
 import type { FileDiffStat } from '@/lib/types'
-import { ChangesBar } from '@/routes/run/changes-bar'
+import { ChangesBar, ChangesNote } from '@/routes/run/changes-bar'
 import { useStore } from '@/store'
 import { diffSnapshot, initialDiff } from '@/store/diff'
 import { toRecord } from '@/store/runs'
@@ -33,6 +33,11 @@ function seed(opts: { files?: FileDiffStat[]; truncated?: boolean; status?: 'run
 
 const go = vi.fn()
 
+/** As in Chat: the note above the composer, the bar in its tray. */
+function Changes({ run }: { run: ReturnType<typeof seed> }) {
+  return <><ChangesNote run={run} go={go} /><ChangesBar run={run} go={go} /></>
+}
+
 beforeEach(() => {
   vi.mocked(api.workspaceTimeline).mockClear()
   go.mockClear()
@@ -41,7 +46,7 @@ beforeEach(() => {
 describe('ChangesBar', () => {
   it('shows totals collapsed, then lists the files when the toggle opens', () => {
     render(<ChangesBar run={seed({ files })} go={go} />)
-    const toggle = screen.getByRole('button', { name: /2 files changed/ })
+    const toggle = screen.getByRole('button', { name: '2 files changed +15 −5' })
     expect(toggle.textContent).toContain('+15')
     expect(toggle.textContent).toContain('−5')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
@@ -83,7 +88,7 @@ describe('ChangesBar', () => {
     merged.unmount()
 
     render(<ChangesBar run={seed({ files, status: 'failed' })} go={go} />)
-    expect(screen.getByText('2 files changed')).not.toBeNull()
+    expect(screen.getByRole('button', { name: /^2 files changed/ })).not.toBeNull()
   })
 
   it('reads again after a read that was in flight when the connection returned', async () => {
@@ -99,21 +104,21 @@ describe('ChangesBar', () => {
     act(() => useStore.setState({ connection: 'live' }))
     expect(timeline).toHaveBeenCalledTimes(1)
     await act(async () => answer({ events: [{ time: '2026-08-14T10:05:00Z', payload: { files: files.slice(1) } }] } as Awaited<ReturnType<typeof api.workspaceTimeline>>))
-    expect(await screen.findByText('2 files changed')).not.toBeNull()
+    expect(await screen.findByRole('button', { name: /^2 files changed/ })).not.toBeNull()
     expect(timeline).toHaveBeenCalledTimes(2)
   })
 
   it('updates the count when a live snapshot arrives', () => {
     render(<ChangesBar run={seed({ files })} go={go} />)
-    expect(screen.getByText('2 files changed')).not.toBeNull()
+    expect(screen.getByRole('button', { name: /^2 files changed/ })).not.toBeNull()
     act(() => {
       useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:06:00Z', { files: [...files, { path: 'README.md', additions: 1, deletions: 0, status: 'added' }] }))
     })
-    expect(screen.getByText('3 files changed')).not.toBeNull()
+    expect(screen.getByRole('button', { name: /^3 files changed/ })).not.toBeNull()
   })
 
   it("shows a session's own report of its failed snapshot as plain text, labelled as the session's", () => {
-    render(<ChangesBar run={seed({ files })} go={go} />)
+    render(<Changes run={seed({ files })} />)
     act(() => {
       useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:06:00Z', {
         files: [],
@@ -129,7 +134,7 @@ describe('ChangesBar', () => {
   })
 
   it('says the diff is not current in place of the last counts, and clears once a snapshot succeeds', () => {
-    render(<ChangesBar run={seed({ files })} go={go} />)
+    render(<Changes run={seed({ files })} />)
     act(() => {
       useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:06:00Z', {
         files: [], not_current: { since: '2026-08-14T10:06:00Z', error: 'git diff: exit status 128' },
@@ -144,14 +149,14 @@ describe('ChangesBar', () => {
       useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:07:00Z', { files }))
     })
     expect(screen.queryByRole('status')).toBeNull()
-    expect(screen.getByText('2 files changed')).not.toBeNull()
+    expect(screen.getByRole('button', { name: /^2 files changed/ })).not.toBeNull()
   })
 
   it('reads the newest persisted snapshot once when none is known, and retries a failure', async () => {
     const timeline = vi.mocked(api.workspaceTimeline)
     const record = seed()
     timeline.mockRejectedValueOnce(new Error('timeline unavailable'))
-    render(<ChangesBar run={record} go={go} />)
+    render(<Changes run={record} />)
     expect((await screen.findByRole('alert')).textContent).toContain('Changes could not be read: timeline unavailable')
     expect(timeline).toHaveBeenCalledTimes(1)
     expect(timeline).toHaveBeenCalledWith({ workspace_id: record.workspace_id, run_id: 'run_1', types: ['run.diff'], newest: true, limit: 50 })
@@ -160,7 +165,7 @@ describe('ChangesBar', () => {
       events: [{ time: '2026-08-14T10:05:00Z', payload: { files } }],
     } as Awaited<ReturnType<typeof api.workspaceTimeline>>)
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByText('2 files changed')).not.toBeNull()
+    expect(await screen.findByRole('button', { name: /^2 files changed/ })).not.toBeNull()
     await waitFor(() => expect(timeline).toHaveBeenCalledTimes(2))
     expect(screen.queryByRole('alert')).toBeNull()
   })
@@ -169,7 +174,7 @@ describe('ChangesBar', () => {
     const timeline = vi.mocked(api.workspaceTimeline)
     const record = seed()
     timeline.mockRejectedValueOnce(new Error('timeline unavailable'))
-    const both = render(<><ChangesBar run={record} go={go} /><ChangesBar run={record} go={go} /></>)
+    const both = render(<><Changes run={record} /><ChangesBar run={record} go={go} /></>)
     await screen.findAllByRole('alert')
     expect(timeline).toHaveBeenCalledTimes(1)
     both.rerender(<ChangesBar run={record} go={go} />)
@@ -180,7 +185,7 @@ describe('ChangesBar', () => {
     act(() => useStore.setState({ connection: 'reconnecting' }))
     expect(timeline).toHaveBeenCalledTimes(1)
     act(() => useStore.setState({ connection: 'live' }))
-    expect(await screen.findByText('2 files changed')).not.toBeNull()
+    expect(await screen.findByRole('button', { name: /^2 files changed/ })).not.toBeNull()
     expect(timeline).toHaveBeenCalledTimes(2)
 
     timeline.mockResolvedValueOnce({
@@ -188,7 +193,7 @@ describe('ChangesBar', () => {
     } as Awaited<ReturnType<typeof api.workspaceTimeline>>)
     act(() => useStore.setState({ connection: 'reconnecting' }))
     act(() => useStore.setState({ connection: 'live' }))
-    expect(await screen.findByText('1 file changed')).not.toBeNull()
+    expect(await screen.findByRole('button', { name: /^1 file changed/ })).not.toBeNull()
     expect(timeline).toHaveBeenCalledTimes(3)
   })
 

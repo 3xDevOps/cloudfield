@@ -4,10 +4,11 @@ import { conflictChoiceID, ContextChips } from '@/components/assistant/context-c
 import { DictationButton } from '@/components/dictation/dictation-button'
 import { DictationNotice } from '@/components/dictation/dictation-notice'
 import { useDictationState } from '@/components/dictation/state'
-import { ArrowUp, Square } from '@/components/icons'
+import { ArrowUp, ListPlus, Square } from '@/components/icons'
 import { TemporaryBanner } from '@/components/assistant/temporary'
 import { desktopBridge } from '@/components/shell/window-bar'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
 import { noteTextOnlyPaste } from '@/lib/clipboard'
@@ -156,15 +157,22 @@ export function AssistantComposer({ textarea, running, dock }: {
     },
   } : {})
 
+  const keys = shortcutLabel('composer-send')
+  const sendLabel = busy ? 'Sending…' : running ? 'Queue' : 'Send'
   return (
-    <div className="shrink-0 border-t border-seam bg-canvas pb-[var(--keyboard-inset,0px)]">
-      <div className="flex flex-col gap-2 px-3 py-3">
+    <div className="shrink-0 bg-canvas pb-[var(--keyboard-inset,0px)]">
+      <div className="flex flex-col gap-2 px-3 pt-2 pb-3">
         {dock}
-        <TemporaryBanner />
-        {error && <p role="alert" className="text-ui-sm break-words text-state-failed">{error}</p>}
+        {error && <Callout tone="failed" role="alert">{error}</Callout>}
         <DictationNotice textarea={textarea} />
-        <ContextChips textarea={textarea} />
-        <div className={cn('relative overflow-hidden rounded-control border border-control bg-canvas', focused && 'outline-1 -outline-offset-1 outline-accent shadow-field-focus')}>
+        <TemporaryBanner />
+        <div
+          className={cn(
+            'flex min-w-0 flex-col gap-1.5 rounded-composer bg-canvas px-2.5 pt-2.5 pb-2 shadow-card transition-shadow duration-hover ease-hover motion-reduce:transition-none forced-colors:outline-1 forced-colors:outline-solid',
+            focused && 'ring-1 ring-text/(--field-focus-ring)',
+          )}
+        >
+          <ContextChips textarea={textarea} />
           <Textarea
             variant="embedded"
             ref={textarea}
@@ -173,7 +181,7 @@ export function AssistantComposer({ textarea, running, dock }: {
             value={draft}
             readOnly={busy}
             placeholder={running ? 'Queue a prompt for after this turn' : 'Ask Cloudfield'}
-            className="resize-none [field-sizing:content] max-md:[--composer-lines:6.5rem]"
+            className="min-h-11 resize-none px-1.5 pt-0.5 pb-0 text-prose [field-sizing:content] max-md:[--composer-lines:6.5rem]"
             style={{ maxHeight: 'var(--composer-lines, 10rem)' }}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
@@ -185,19 +193,26 @@ export function AssistantComposer({ textarea, running, dock }: {
               void send()
             }}
           />
-        </div>
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          <DictationButton textarea={textarea} onInsert={setDraft} />
-          {running && (
-            <Button size="sm" variant="secondary" disabled={stopping} onClick={() => void stop()}>
-              <Square className="fill-current" />
-              {stopping ? 'Stopping…' : 'Stop'}
+          <div className="wrap-from-end min-w-0 items-center justify-start gap-0.5">
+            <DictationButton textarea={textarea} onInsert={setDraft} />
+            {running && (
+              <Button size="sm" variant="secondary" className="mx-1" disabled={stopping} onClick={() => void stop()}>
+                <Square className="fill-current text-state-failed" />
+                {stopping ? 'Stopping…' : 'Stop'}
+              </Button>
+            )}
+            <Button
+              size="icon"
+              label={sendLabel}
+              hint={coarse ? undefined : `${sendLabel} / ${keys === 'Enter' ? keys : `${keys} or Enter`}`}
+              busy={busy}
+              disabled={busy || !draft.trim() || dictating}
+              className="size-7.5"
+              onClick={() => void send()}
+            >
+              {running && !busy ? <ListPlus /> : <ArrowUp />}
             </Button>
-          )}
-          <Button size="sm" disabled={busy || !draft.trim() || dictating} hint={coarse ? undefined : `${running ? 'Queue' : 'Send'} (${shortcutLabel('composer-send')} or Enter)`} onClick={() => void send()}>
-            <ArrowUp />
-            {busy ? 'Sending…' : running ? 'Queue' : 'Send'}
-          </Button>
+          </div>
         </div>
       </div>
     </div>

@@ -176,7 +176,7 @@ describe('Docker inside runs row', () => {
     await settle()
     expect(screen.getByText('Install failed')).toBeTruthy()
     expect(screen.getByText('apt exited 100')).toBeTruthy()
-    expect(screen.getByText('Show output')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Show output' }))
     expect(screen.getByText('E: unable to locate package')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await settle()

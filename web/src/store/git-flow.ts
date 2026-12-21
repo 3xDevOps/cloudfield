@@ -151,7 +151,7 @@ export interface Readiness {
 const notChecked = 'Not checked yet'
 
 const labels: Record<ReadinessItem['key'], string> = { draft: 'Draft', checks: 'Checks', conflicts: 'Conflicts', review: 'Review', base: 'Base' }
-const tones: Record<ItemState, Tone> = { ok: 'done', pending: 'needs-you', blocked: 'failed', unknown: 'neutral' }
+const tones: Record<ItemState, Tone> = { ok: 'done', pending: 'waiting', blocked: 'failed', unknown: 'neutral' }
 
 function item(key: ReadinessItem['key'], state: ItemState, text = notChecked, short = text, tone = tones[state]): ReadinessItem {
   return { key, label: labels[key], state, text, short, tone }
@@ -220,7 +220,7 @@ function predicted(log: RunGitLogResult): [ReadinessItem, ReadinessItem] {
     log.conflicts_error
       ? item('conflicts', 'unknown', log.conflicts_error, notChecked)
       : count
-        ? item('conflicts', 'blocked', `${plural(count, 'file')} ${count === 1 ? 'conflicts' : 'conflict'} with ${ref}`, plural(count, 'conflict'), 'needs-you')
+        ? item('conflicts', 'blocked', `${plural(count, 'file')} ${count === 1 ? 'conflicts' : 'conflict'} with ${ref}`, plural(count, 'conflict'))
         : item('conflicts', 'unknown', `None against ${ref}`, notChecked),
     log.behind > 0
       ? item('base', 'pending', `${plural(log.behind, 'commit')} behind ${ref}`, `${log.behind} behind`)
@@ -235,7 +235,7 @@ function reported(feedback: RunPRFeedbackResult, pr: RunPullRequest, read: RunGi
   const count = read?.conflicts_error ? 0 : read?.conflicts?.length ?? 0
   const conflicts =
     feedback.mergeable === 'CONFLICTING'
-      ? item('conflicts', 'blocked', `GitHub reports conflicts with ${pr.base_branch}${count ? ` · ${plural(count, 'file')} as last fetched` : ''}`, count ? plural(count, 'conflict') : 'conflicts', 'needs-you')
+      ? item('conflicts', 'blocked', `GitHub reports conflicts with ${pr.base_branch}${count ? `, ${plural(count, 'file')} as last fetched` : ''}`, count ? plural(count, 'conflict') : 'conflicts')
       : feedback.mergeable === 'MERGEABLE'
         ? item('conflicts', 'ok', `None with ${pr.base_branch}`)
         : item('conflicts', 'unknown')
@@ -374,7 +374,7 @@ export function checkPills(checks: RunPRCheck[]): CheckPill[] {
     .sort((a, b) => pillOrder.indexOf(a.state) - pillOrder.indexOf(b.state))
 }
 
-/** "7 of 9 checks passed · 1 running". */
+/** "7 of 9 checks passed / 1 running". */
 export function checkCounts(checks: RunPRCheck[]): string {
   if (!checks.length) return 'No checks yet'
   const counts = countChecks(checks)
@@ -382,5 +382,5 @@ export function checkCounts(checks: RunPRCheck[]): string {
     `${counts.passing} of ${checks.length} ${checks.length === 1 ? 'check' : 'checks'} passed`,
     counts.failing && `${counts.failing} failing`,
     counts.running && `${counts.running} running`,
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(' / ')
 }

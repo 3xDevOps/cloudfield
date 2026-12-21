@@ -95,7 +95,7 @@ test('a release found by the half-hourly check surfaces in the sidebar', async (
   // RECHECK_MS is 30 minutes, jittered by up to 10% either way.
   await page.clock.fastForward('34:00')
 
-  await expect(notice).toHaveText(/^Cloudfield 0\.8\.0 is available\s*· Update$/)
+  await expect(notice).toHaveText(/^Cloudfield 0\.8\.0 is available\s*\/ Update$/)
   await notice.getByRole('button', { name: 'Update' }).click()
   await expect(updates(page).getByText('Cloudfield v0.8.0 is available.')).toBeVisible()
 })
@@ -119,7 +119,7 @@ test('Check for updates says up to date, then shows a failed lookup verbatim', a
   // presence.roster and budget.get, pushes every item up; a click aimed
   // before it arrives lands on the Team line.
   const menu = page.getByRole('menu')
-  await expect(menu.getByText('1 online · no spend yet', { exact: true })).toBeVisible()
+  await expect(menu.getByText('1 online / no spend yet', { exact: true })).toBeVisible()
   await menu.getByRole('menuitem', { name: 'Check for updates…' }).click()
 
   const dialog = updates(page)
@@ -217,7 +217,7 @@ test('the server updates before its clients, and only an admin can start it', as
   await open(page, alice.url, true)
   const adminNotice = shell(page).getByRole('status').filter({ hasText: /^Server update available/ })
   // The short line shows; the whole sentence is the tooltip and what a screen reader reads.
-  await expect(adminNotice).toHaveText(/^Server update available\s*Server 0\.8\.0 is available\s*· Update$/)
+  await expect(adminNotice).toHaveText(/^Server update available\s*Server 0\.8\.0 is available\s*\/ Update$/)
   await expect(adminNotice).toHaveAttribute('title', 'Server 0.8.0 is available')
   await adminNotice.getByRole('button', { name: 'Update' }).click()
 
@@ -240,7 +240,7 @@ test('the server updates before its clients, and only an admin can start it', as
     await open(bobPage, bob.url, false)
     // A server from before the automatic-updates setting tells members too.
     const memberNotice = shell(bobPage).getByRole('status').filter({ hasText: /is available/ })
-    await expect(memberNotice).toHaveText(/^Server 0\.8\.0 is available, ask an admin\s*· Update$/)
+    await expect(memberNotice).toHaveText(/^Server 0\.8\.0 is available, ask an admin\s*\/ Update$/)
     await memberNotice.getByRole('button', { name: 'Update' }).click()
 
     const memberRow = updates(bobPage).getByRole('status').filter({ hasText: 'Server v0.8.0 is available.' })

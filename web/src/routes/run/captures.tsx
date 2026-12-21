@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
+import { Camera } from '@/components/icons'
 import { Annotate } from '@/components/focus/annotate'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Label } from '@/components/ui/label'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Textarea } from '@/components/ui/textarea'
 import { api, type Api } from '@/lib/api'
 import { runLabel } from '@/lib/status'
 import type { DevArtifact, EvidencePacket, EvidencePatchResult, EvidenceTranscriptResult } from '@/lib/types'
@@ -180,6 +186,12 @@ function CapturesSession({ runID, workspaceID, client = api, open, onOpenChange:
     }
   }
 
+  // Radix ignores a press on the shown tab; pressing it again retries a load that failed.
+  const again = (load: () => Promise<void>) => ({
+    onMouseDown: ({ button }: { button: number }) => button === 0 && void load(),
+    onKeyDown: ({ key }: { key: string }) => (key === 'Enter' || key === ' ') && void load(),
+  })
+
   const onCloseAutoFocus = (event: Event) => {
     if (!answering.current) {
       if (!returnTo?.isConnected) return
@@ -192,7 +204,7 @@ function CapturesSession({ runID, workspaceID, client = api, open, onOpenChange:
   }
   const content = (
     <>
-          <DialogHeader>
+          <DialogHeader icon={<Camera />}>
             <DialogTitle>Captures</DialogTitle>
             <DialogDescription>Screenshots and retained captures for this session. They record what was seen, not that it was verified.</DialogDescription>
           </DialogHeader>
@@ -202,7 +214,7 @@ function CapturesSession({ runID, workspaceID, client = api, open, onOpenChange:
               Retained copies use capture access and expiry, not private live-session permissions. Nothing is automatically retained or attached to a public PR.
             </div>
             {captureRetention}
-            {error && <div role="alert" className="flex items-start justify-between gap-2 border-b border-state-failed/30 bg-state-failed/10 px-3 py-2 text-ui-sm text-state-failed"><span>{error}</span>{!selectedID && <Button type="button" size="sm" variant="ghost" disabled={loading} onClick={() => void loadList()}>Retry captures</Button>}</div>}
+            {error && <div role="alert" className="flex items-start justify-between gap-2 border-b border-state-failed/(--tone-ring) bg-state-failed/(--tone-wash) px-3 py-2 text-ui-sm text-state-failed"><span>{error}</span>{!selectedID && <Button type="button" size="sm" variant="ghost" disabled={loading} onClick={() => void loadList()}>Retry captures</Button>}</div>}
             {!selectedID ? (
               <div className="p-3">
                 {loading && <p className="text-ui-sm text-muted">Loading captures…</p>}
@@ -216,7 +228,7 @@ function CapturesSession({ runID, workspaceID, client = api, open, onOpenChange:
                           <time className="text-ui-xs text-muted">{when(item.captured_at)}</time>
                         </div>
                         <p className="truncate text-ui-sm text-muted">{item.objective || 'Objective not recorded'}</p>
-                        <p className="text-ui-xs text-muted">{item.changed_files?.length ?? 0} changed files · {sourceSummary(item)}</p>
+                        <p className="text-ui-xs text-muted">{item.changed_files?.length ?? 0} changed files / {sourceSummary(item)}</p>
                       </div>
                       <Button size="sm" variant="secondary" aria-label={`Open ${item.trigger} capture`} onClick={() => openPacket(item.id)}>Open</Button>
                     </div>
@@ -245,15 +257,18 @@ function CapturesSession({ runID, workspaceID, client = api, open, onOpenChange:
                       {packet.expires_at && <p className="mt-1 text-ui-xs text-muted">Capture expires {when(packet.expires_at)}.</p>}
                       {packet.availability === 'expired' && <p role="status" className="mt-1 text-ui-sm text-state-failed">This packet has expired. Retained bytes are no longer available.</p>}
                     </div>
-                    <div className="mt-2 flex flex-wrap gap-1" role="tablist" aria-label="Capture views">
-                      <Button type="button" size="sm" variant={view === 'summary' ? 'secondary' : 'ghost'} role="tab" aria-selected={view === 'summary'} onClick={() => setView('summary')}>Summary</Button>
-                      <Button type="button" size="sm" variant={view === 'patch' ? 'secondary' : 'ghost'} role="tab" aria-selected={view === 'patch'} onClick={() => void loadPatch()}>Patch</Button>
-                      <Button type="button" size="sm" variant={view === 'transcript' ? 'secondary' : 'ghost'} role="tab" aria-selected={view === 'transcript'} onClick={() => void loadTranscript()}>Transcript</Button>
-                    </div>
+                    <Tabs value={view} onValueChange={(next) => (next === 'patch' ? void loadPatch() : next === 'transcript' ? void loadTranscript() : setView('summary'))} className="mt-2">
+                      <TabsList look="segmented" aria-label="Capture views">
+                        <TabsTrigger value="summary">Summary</TabsTrigger>
+                        <TabsTrigger value="patch" {...(view === 'patch' && again(loadPatch))}>Patch</TabsTrigger>
+                        <TabsTrigger value="transcript" {...(view === 'transcript' && again(loadTranscript))}>Transcript</TabsTrigger>
+                      </TabsList>
+                    </Tabs>
                     {view === 'summary' && (
                       <>
-                        <EvidenceSummary packet={packet} onAnswer={onAnswer ? answerFact : undefined} />
+                        {/* The captures lead, so a capture's Annotate is in view as the packet opens on a desktop. */}
                         <RetainedCaptures key={packet.id} packet={packet} client={client} onOpenSession={() => setOpen(false)} />
+                        <EvidenceSummary packet={packet} onAnswer={onAnswer ? answerFact : undefined} />
                       </>
                     )}
                     {view === 'patch' && <EvidenceText value={patch?.packet.id === packet.id ? patch.patch : undefined} truncated={patch?.packet.id === packet.id ? patch.truncated : undefined} empty="Patch unavailable" />}
@@ -268,7 +283,7 @@ function CapturesSession({ runID, workspaceID, client = api, open, onOpenChange:
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent onCloseAutoFocus={onCloseAutoFocus} className="flex max-w-2xl flex-col">
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus} size="lg" className="flex flex-col">
         {content}
       </DialogContent>
     </Dialog>
@@ -416,52 +431,53 @@ function useCaptureRetention({ runID, client, onRetained }: CaptureRetentionProp
   }
 
   return (
-    <details open={expanded} className="border-b border-seam px-3 py-2">
-      <summary onClick={(event) => { event.preventDefault(); setExpanded((value) => !value) }} className="cursor-pointer text-ui-sm font-medium">Select transient captures to retain</summary>
-      <p className="mt-2 text-ui-xs text-muted">Verify first, then deliberately retain before report or cleanup. A transient capture ID alone is not a durable record.</p>
-      <div className="mt-2 flex items-center justify-between gap-2">
-        <span className="text-ui-xs text-muted">{selected.length}/64 selected</span>
-        <Button type="button" size="sm" variant="ghost" disabled={loading || retaining} onClick={() => void loadCaptures()}>Refresh captures</Button>
-      </div>
-      {loading && <p role="status" className="text-ui-sm text-muted">Loading transient captures…</p>}
-      {listError && <p role="alert" className="my-2 break-words text-ui-sm text-state-failed">{listError}</p>}
-      {!loading && !listError && !captures.length && <p className="text-ui-sm text-muted">No transient captures available.</p>}
-      <div className="max-h-80 space-y-2 overflow-y-auto">
-        {captures.map((capture) => (
-          <div key={capture.id} className="rounded border border-seam p-2">
-            <label className="flex items-center gap-2 text-ui-sm">
-              <input
-                type="checkbox"
-                checked={selected.includes(capture.id)}
-                disabled={retaining || (!selected.includes(capture.id) && selected.length >= 64)}
-                onChange={(event) => setSelected((current) => event.target.checked ? [...current, capture.id] : current.filter((id) => id !== capture.id))}
-              />
-              Select {capture.source} capture <span className="break-all font-code text-ui-xs">{capture.id}</span>
-            </label>
-            <CaptureMetadata capture={capture} />
-            <CaptureImage capture={capture} client={client} />
-          </div>
-        ))}
-      </div>
-      {truncated && <p className="mt-2 text-ui-xs text-muted">The capture list is truncated; only the listed captures can be selected here.</p>}
-      {next && <Button type="button" size="sm" variant="ghost" disabled={loading || retaining} onClick={() => void loadCaptures(next)}>Load more captures</Button>}
-      <label className="mt-3 block text-ui-sm">
-        Verification notes
-        <textarea
-          className="mt-1 min-h-20 w-full rounded border border-control bg-canvas px-2 py-1 text-ui-sm"
-          value={notes}
-          disabled={retaining}
-          maxLength={4096}
-          onChange={(event) => setNotes(event.target.value)}
-          placeholder="What you actually checked, the result, and any limits or missing observations."
-        />
-      </label>
-      <p className={`text-ui-xs ${noteBytes > 4096 ? 'text-state-failed' : 'text-muted'}`}>{noteBytes}/4096 UTF-8 bytes. Notes are observations, not an automatic verification claim.</p>
-      <Button type="button" size="sm" className="mt-2" disabled={retaining || !selected.length || noteBytes > 4096} onClick={() => void retain()}>{retaining ? 'Retaining…' : 'Retain selected captures'}</Button>
-      {idempotencyKey && <p className="mt-2 break-all text-ui-xs text-muted">Idempotency key: {idempotencyKey}</p>}
-      {retainError && <div role="alert" className="mt-2 text-ui-sm text-state-failed"><p className="break-words">{retainError}</p><p>No automatic retry was made. Retrying the unchanged selection and notes reuses this key; inspect retained captures if the outcome is uncertain.</p></div>}
-      {retainedID && <p role="status" className="mt-2 break-words text-ui-sm">Retained packet <code>{retainedID}</code>. Use this packet ID with the existing report <code>--evidence-ref</code>; retaining does not report an outcome.</p>}
-    </details>
+    <Collapsible open={expanded} onOpenChange={setExpanded} className="border-b border-seam px-3 py-2">
+      <CollapsibleTrigger className="-ml-1 text-ui-sm font-medium">Select transient captures to retain</CollapsibleTrigger>
+      <CollapsibleContent>
+        <p className="mt-2 text-ui-xs text-muted">Verify first, then deliberately retain before report or cleanup. A transient capture ID alone is not a durable record.</p>
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <span className="text-ui-xs text-muted">{selected.length}/64 selected</span>
+          <Button type="button" size="sm" variant="ghost" disabled={loading || retaining} onClick={() => void loadCaptures()}>Refresh captures</Button>
+        </div>
+        {loading && <p role="status" className="text-ui-sm text-muted">Loading transient captures…</p>}
+        {listError && <p role="alert" className="my-2 break-words text-ui-sm text-state-failed">{listError}</p>}
+        {!loading && !listError && !captures.length && <p className="text-ui-sm text-muted">No transient captures available.</p>}
+        <div className="max-h-80 space-y-2 overflow-y-auto">
+          {captures.map((capture) => (
+            <div key={capture.id} className="rounded border border-seam p-2">
+              <label className="flex items-center gap-2.5 text-ui-sm">
+                <Checkbox
+                  checked={selected.includes(capture.id)}
+                  disabled={retaining || (!selected.includes(capture.id) && selected.length >= 64)}
+                  onCheckedChange={(checked) => setSelected((current) => checked === true ? [...current, capture.id] : current.filter((id) => id !== capture.id))}
+                />
+                Select {capture.source} capture <span className="break-all font-code text-ui-xs">{capture.id}</span>
+              </label>
+              <CaptureMetadata capture={capture} />
+              <CaptureImage capture={capture} client={client} />
+            </div>
+          ))}
+        </div>
+        {truncated && <p className="mt-2 text-ui-xs text-muted">The capture list is truncated; only the listed captures can be selected here.</p>}
+        {next && <Button type="button" size="sm" variant="ghost" disabled={loading || retaining} onClick={() => void loadCaptures(next)}>Load more captures</Button>}
+        <Label className="mt-3">
+          Verification notes
+          <Textarea
+            className="min-h-20"
+            value={notes}
+            disabled={retaining}
+            maxLength={4096}
+            onChange={(event) => setNotes(event.target.value)}
+            placeholder="What you actually checked, the result, and any limits or missing observations."
+          />
+        </Label>
+        <p className={`text-ui-xs ${noteBytes > 4096 ? 'text-state-failed' : 'text-muted'}`}>{noteBytes}/4096 UTF-8 bytes. Notes are observations, not an automatic verification claim.</p>
+        <Button type="button" size="sm" className="mt-2" disabled={retaining || !selected.length || noteBytes > 4096} onClick={() => void retain()}>{retaining ? 'Retaining…' : 'Retain selected captures'}</Button>
+        {idempotencyKey && <p className="mt-2 break-all text-ui-xs text-muted">Idempotency key: {idempotencyKey}</p>}
+        {retainError && <div role="alert" className="mt-2 text-ui-sm text-state-failed"><p className="break-words">{retainError}</p><p>No automatic retry was made. Retrying the unchanged selection and notes reuses this key; inspect retained captures if the outcome is uncertain.</p></div>}
+        {retainedID && <p role="status" className="mt-2 break-words text-ui-sm">Retained packet <code>{retainedID}</code>. Use this packet ID with the existing report <code>--evidence-ref</code>; retaining does not report an outcome.</p>}
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 
@@ -499,7 +515,7 @@ function RetainedCapture({ capture, client, packetID, expired, onOpenSession }: 
       <div data-slot="capture-header" className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <p className="font-medium">{capture.source} capture</p>
-          <p className="text-ui-xs text-muted">{`Captured ${when(capture.captured_at)}`} · <span className="break-all font-code">{capture.id}</span></p>
+          <p className="text-ui-xs text-muted">{`Captured ${when(capture.captured_at)}`} / <span className="break-all font-code">{capture.id}</span></p>
         </div>
         {annotatable && (
           <>
@@ -530,16 +546,16 @@ function RetainedCapture({ capture, client, packetID, expired, onOpenSession }: 
 function CaptureMetadata({ capture, retained }: { capture: DevArtifact; retained?: boolean }) {
   return (
     <dl className="mt-2 space-y-1 break-words text-ui-xs text-muted">
-      {!retained && <div><dt className="inline font-medium">Original source: </dt><dd className="inline">{capture.source} · {capture.id}</dd></div>}
+      {!retained && <div><dt className="inline font-medium">Original source: </dt><dd className="inline">{capture.source} / {capture.id}</dd></div>}
       {!retained && <div><dt className="inline font-medium">Captured: </dt><dd className="inline">{when(capture.captured_at)}</dd></div>}
       <div><dt className="inline font-medium">Conversation / incarnation: </dt><dd className="inline break-all">{capture.incarnation || 'Not recorded'}</dd></div>
-      {capture.terminal_id && <div><dt className="inline font-medium">Terminal: </dt><dd className="inline">{capture.terminal_id} · screen revision {capture.screen_revision ?? 'unknown'}</dd></div>}
-      {capture.page_id && <div><dt className="inline font-medium">Page: </dt><dd className="inline">{capture.page_id} · revision {capture.page_revision ?? 'unknown'}</dd></div>}
-      <div><dt className="inline font-medium">Original geometry: </dt><dd className="inline">{capture.width} × {capture.height} pixels{capture.cols !== undefined && capture.rows !== undefined ? ` · ${capture.cols} × ${capture.rows} cells` : ''} · geometry revision {capture.geometry_revision ?? 'unknown'}{capture.viewport_id ? ` · viewport ${capture.viewport_id}` : ''}</dd></div>
+      {capture.terminal_id && <div><dt className="inline font-medium">Terminal: </dt><dd className="inline">{capture.terminal_id} / screen revision {capture.screen_revision ?? 'unknown'}</dd></div>}
+      {capture.page_id && <div><dt className="inline font-medium">Page: </dt><dd className="inline">{capture.page_id} / revision {capture.page_revision ?? 'unknown'}</dd></div>}
+      <div><dt className="inline font-medium">Original geometry: </dt><dd className="inline">{capture.width} × {capture.height} pixels{capture.cols !== undefined && capture.rows !== undefined ? ` / ${capture.cols} × ${capture.rows} cells` : ''} / geometry revision {capture.geometry_revision ?? 'unknown'}{capture.viewport_id ? ` / viewport ${capture.viewport_id}` : ''}</dd></div>
       {capture.url && <div><dt className="inline font-medium">Original URL: </dt><dd className="inline break-all">{capture.url}</dd></div>}
       <div><dt className="inline font-medium">Capture Git HEAD: </dt><dd className="inline break-all">{capture.git_head || 'Unknown - not observed at capture time'}</dd></div>
       <div><dt className="inline font-medium">Capture checkout: </dt><dd className="inline">{capture.dirty === undefined ? 'Unknown - cleanliness was not observed' : capture.dirty ? 'Observed dirty' : 'Observed clean'}</dd></div>
-      <div><dt className="inline font-medium">Bytes: </dt><dd className="inline">{capture.bytes} · {capture.content_type}</dd></div>
+      <div><dt className="inline font-medium">Bytes: </dt><dd className="inline">{capture.bytes} / {capture.content_type}</dd></div>
       {capture.truncated && <div className="text-state-failed"><dt className="inline font-medium">Truncated: </dt><dd className="inline">This capture omits some source content.</dd></div>}
     </dl>
   )

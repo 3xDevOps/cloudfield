@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { X } from '@/components/icons'
+import { CircleX, X } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -79,7 +79,7 @@ export function LogStrip({ runID, logs, onClose }: { runID: string; logs: Browse
   const chosen = entries.filter((entry) => selected.has(logKey(entry))).length
   return (
     <section aria-label="Console and network" className="flex max-h-[40%] min-h-24 shrink-0 flex-col border-t border-seam bg-canvas text-ui-sm">
-      <header className="flex min-h-8 shrink-0 items-center gap-2 border-b border-seam bg-chrome px-3">
+      <header className="flex min-h-9 shrink-0 items-center gap-2 border-b border-seam pr-1.5 pl-3">
         <Checkbox
           aria-label="Select every row"
           disabled={entries.length === 0}
@@ -90,20 +90,25 @@ export function LogStrip({ runID, logs, onClose }: { runID: string; logs: Browse
         <p className="min-w-0 flex-1 truncate text-muted">Errors, warnings and failed requests. Tick rows to send them to the agent.</p>
         <Button variant="ghost" size="icon-sm" label="Close" onClick={onClose}><X /></Button>
       </header>
-      {error && <p role="alert" className="shrink-0 break-words px-3 py-1 text-state-failed">{error}</p>}
+      {error && (
+        <p role="alert" className="flex shrink-0 items-start gap-2 bg-state-failed/(--tone-wash) px-3 py-1.5 text-text">
+          <span className="flex h-lh shrink-0 items-center"><CircleX aria-hidden className="size-3.5 shrink-0 text-state-failed" /></span>
+          <span className="min-w-0 break-words">{error}</span>
+        </p>
+      )}
       {entries.length === 0 ? (
-        <p className="px-3 py-2 text-muted">Nothing recorded for this page. Only errors, warnings and failed requests are: not console.log, and not requests that succeeded.</p>
+        <p className="px-3 py-3 text-muted">Nothing recorded for this page. Only errors, warnings and failed requests are: not console.log, and not requests that succeeded.</p>
       ) : (
-        <ul className="min-h-0 flex-1 overflow-y-auto py-0.5">
+        <ul className="min-h-0 flex-1 overflow-y-auto p-1">
           {entries.map((entry) => {
             const key = logKey(entry)
             const failed = entry.kind === 'network' || entry.level === 'error'
             return (
               <li key={key}>
-                <label className="flex min-w-0 items-start gap-2 px-3 py-0.5">
+                <label className="flex min-h-7 min-w-0 cursor-pointer items-start gap-2 rounded-control px-2 py-1 hover:bg-hover has-[[data-state=checked]]:bg-selection">
                   <Checkbox className="mt-0.5" checked={selected.has(key)} onCheckedChange={(next) => selectLogs(runID, [entry], next === true)} />
                   <time className="shrink-0 text-muted tabular-nums">{new Date(entry.time).toLocaleTimeString([], { hour12: false })}</time>
-                  <Badge tone={failed ? 'failed' : 'needs-you'}>{entry.kind === 'console' ? entry.level : entry.status || 'failed'}</Badge>
+                  <Badge tone={failed ? 'failed' : 'warning'}>{entry.kind === 'console' ? entry.level : entry.status || 'failed'}</Badge>
                   <span className="min-w-0 flex-1 break-words font-code">{entry.kind === 'console' ? entry.text : `${entry.method} ${entry.url}${entry.failure ? `: ${entry.failure}` : ''}`}</span>
                 </label>
               </li>

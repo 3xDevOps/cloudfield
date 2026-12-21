@@ -50,17 +50,24 @@ export function ApprovalRulesSection({ client }: { client: Api }) {
   }
 
   return (
-    <SettingsSection title="Approval rules" id="approval-rules" scope="Your account">
-      <p className="px-4 py-3 text-ui-sm text-muted">Each rule lets one kind of action run without a card. Rules matter only while Let the assistant act without asking is off; with it on, every action it covers runs without a card.</p>
-      {memory && (
-        <p className="px-4 py-3 text-ui-sm text-muted">
-          Rules in your own words are on the Rules page.{' '}
-          <Button variant="link" className="text-ui-sm" onClick={() => useStore.getState().navigate('settings', { section: 'rules' })}>Open</Button>
-        </p>
+    <SettingsSection
+      title="Approval rules"
+      id="approval-rules"
+      description={(
+        <>
+          Actions that skip their card while Let the assistant act without asking is off. Add one with Always approve on a card.
+          {memory && (
+            <>
+              {' '}Rules in your own words are in Rules.{' '}
+              <Button variant="link" onClick={() => useStore.getState().navigate('settings', { section: 'rules' })}>Open</Button>
+            </>
+          )}
+        </>
       )}
+    >
       {rules === null && !error && <SettingRow label="Reading your rules…" />}
       {rules?.length === 0 && (
-        <SettingRow label="No rules yet" help="Approve a card with Always approve to let the assistant do that kind of action without asking." />
+        <SettingRow label="No rules yet" help="Choose Always approve on a card to add one." />
       )}
       {rules?.map((rule) => (
         <SettingRow
@@ -72,7 +79,7 @@ export function ApprovalRulesSection({ client }: { client: Api }) {
               <p className="break-words">From: {rule.summary}</p>
               <p>
                 Created <RelativeTime at={rule.created_at} />
-                {' · '}
+                <span className="text-icon-faint"> / </span>
                 {rule.last_used_at ? <>last used <RelativeTime at={rule.last_used_at} />, {rule.uses === 1 ? 'once' : `${rule.uses} times`}</> : 'never used'}
               </p>
             </>

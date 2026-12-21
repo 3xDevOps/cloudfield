@@ -95,7 +95,7 @@ function Trailing({ count, lock, opens }: { count: number; lock?: boolean; opens
   return (
     <span className="flex items-center gap-1">
       {count}
-      {lock && <Lock aria-hidden className="size-3" />}
+      {lock && <Lock aria-hidden />}
       {opens && <ChevronRight aria-hidden className="size-3" />}
     </span>
   )
@@ -116,7 +116,7 @@ export function FolderColumn({ folders, quarantined, review, selected, onSelect,
   return (
     <nav aria-label="Memory folders" className="flex min-h-0 min-w-0 flex-col gap-px overflow-y-auto border-r border-seam bg-chrome p-2">
       {quarantined > 0 && (
-        <ListRow selected={selected === quarantinedKey} leading={<ShieldOff className="!text-state-needs-you" />} trailing={quarantined} aria-label={`Quarantined, ${entries(quarantined)}`} onClick={() => onSelect(quarantinedKey)}>Quarantined</ListRow>
+        <ListRow selected={selected === quarantinedKey} leading={<ShieldOff className="!text-state-warning" />} trailing={quarantined} aria-label={`Quarantined, ${entries(quarantined)}`} onClick={() => onSelect(quarantinedKey)}>Quarantined</ListRow>
       )}
       {review > 0 && (
         <ListRow selected={selected === reviewKey} leading={<Archive />} trailing={review} aria-label={`Keep or remove, ${entries(review)}`} onClick={() => onSelect(reviewKey)}>Keep or remove</ListRow>
@@ -143,12 +143,12 @@ export function FolderColumn({ folders, quarantined, review, selected, onSelect,
 export function FolderStrip({ folders, quarantined, review, selected, onSelect, onRules, onTeam }: Props) {
   return (
     <FadeStrip className="flex items-center gap-2 border-b border-seam p-2">
-      <RadioPills aria-label="Memory folders" value={selected} onValueChange={(key) => (key === 'rules/' ? onRules() : onSelect(key))}>
-        {quarantined > 0 && <RadioPillsItem value={quarantinedKey}><ShieldOff className="size-3.5 text-state-needs-you" />Quarantined<span className="text-muted tabular-nums">{quarantined}</span></RadioPillsItem>}
-        {review > 0 && <RadioPillsItem value={reviewKey}><Archive className="size-3.5" />Keep or remove<span className="text-muted tabular-nums">{review}</span></RadioPillsItem>}
+      <RadioPills aria-label="Memory folders" className="max-w-none flex-nowrap" value={selected} onValueChange={(key) => (key === 'rules/' ? onRules() : onSelect(key))}>
+        {quarantined > 0 && <RadioPillsItem value={quarantinedKey}><ShieldOff className="text-state-warning" />Quarantined<span className="text-muted tabular-nums">{quarantined}</span></RadioPillsItem>}
+        {review > 0 && <RadioPillsItem value={reviewKey}><Archive />Keep or remove<span className="text-muted tabular-nums">{review}</span></RadioPillsItem>}
         {folders.map((f) => (
           <RadioPillsItem key={f.folder} value={f.folder} aria-label={folderName(f)}>
-            <f.Icon className="size-3.5" />{f.label}<span className="text-muted tabular-nums">{f.count}</span>{readOnly(f) && <Lock aria-hidden className="size-3" />}
+            <f.Icon />{f.label}<span className="text-muted tabular-nums">{f.count}</span>{readOnly(f) && <Lock aria-hidden />}
           </RadioPillsItem>
         ))}
       </RadioPills>
@@ -169,22 +169,22 @@ function PhoneRow({ name, onOpen, children }: { name: string; onOpen: () => void
 
 const entries = (n: number) => `${n} ${n === 1 ? 'entry' : 'entries'}`
 
-/** A phone: Quarantined and Keep or remove in the needs-you tone, then every folder as a 44 px row. */
+/** A phone: Quarantined and Keep or remove in the warning tone, then every folder as a 44 px row. */
 export function PhoneFolderList({ folders, quarantined, review, onSelect, onRules, onTeam }: Omit<Props, 'selected'>) {
   return (
     <div className="flex flex-col gap-3">
       {(quarantined > 0 || review > 0) && (
-        <InsetList className="border-state-needs-you/40 bg-state-needs-you-soft">
+        <InsetList className="border-state-warning/(--tone-ring) bg-state-warning/(--tone-wash)">
           {quarantined > 0 && (
             <PhoneRow name={`Quarantined, ${entries(quarantined)}`} onOpen={() => onSelect(quarantinedKey)}>
-              <ShieldOff className="size-4 shrink-0 text-state-needs-you" />
-              <span className="min-w-0 flex-1 text-ui text-text">{`Quarantined · ${quarantined}`}</span>
+              <ShieldOff className="size-4 shrink-0 text-state-warning" />
+              <span className="min-w-0 flex-1 text-ui text-text">Quarantined <span className="text-muted tabular-nums">{quarantined}</span></span>
             </PhoneRow>
           )}
           {review > 0 && (
             <PhoneRow name={`Keep or remove, ${entries(review)}`} onOpen={() => onSelect(reviewKey)}>
               <Archive className="size-4 shrink-0 text-muted" />
-              <span className="min-w-0 flex-1 text-ui text-text">{`Keep or remove · ${review}`}</span>
+              <span className="min-w-0 flex-1 text-ui text-text">Keep or remove <span className="text-muted tabular-nums">{review}</span></span>
             </PhoneRow>
           )}
         </InsetList>

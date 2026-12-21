@@ -33,7 +33,7 @@ test('a phone exports its memory and pushes a zip with an edit and a new file', 
   }))
   await section.getByTestId('memory-folder-picker').setInputFiles(zip)
   const dialog = page.getByRole('dialog', { name: 'Push a folder' })
-  await expect(dialog.getByText('0 unchanged · 1 edit · 1 new · 0 refused')).toBeVisible()
+  await expect(dialog.getByText('0 unchanged / 1 edit / 1 new / 0 refused')).toBeVisible()
   await expect(dialog.getByText('Tag after three green runs.')).toBeAttached()
   const push = dialog.getByRole('button', { name: 'Push' })
   await expect(push).toBeInViewport()

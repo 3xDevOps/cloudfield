@@ -3,13 +3,14 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConnectionFailure } from './connection-failure'
 import { Callout } from '@/components/ui/callout'
+import { well } from '@/components/ui/code'
 import type { Api } from '@/lib/api'
 import {
   type Catalog, type ConnectionTarget, type Connection, type ConnectionPage, type ConnectionRequest, type Tool,
   ConnectionError, connectionMessage, openConnections,
 } from '@/lib/connection'
 import { insecurePage, useGatewayBinding } from '@/lib/gateway-binding'
-import { field } from '@/lib/utils'
+import { cn, field, focusRing } from '@/lib/utils'
 import { useStore } from '@/store'
 import { ConnectionEditor } from './connection-editor'
 import { ConnectionSignIn } from './connection-signin'
@@ -106,7 +107,7 @@ function Connections({ page, removalOnly, onEmpty, entry, reopen }: {
             {alternatives && <div ref={list} className="flex flex-wrap gap-2">
               {!rows?.some((row) => !row.disabled && !row.configuration_required && row.id !== alternatives) && <p>No other connection is enabled.</p>}
               {rows?.filter((row) => !row.disabled && !row.configuration_required && row.id !== alternatives).map((row) =>
-                <Button key={row.id} size="sm" variant="secondary" onClick={() => document.getElementById('connection-' + row.id)?.scrollIntoView({ block: 'start' })}>{row.label} · Open connection</Button>)}
+                <Button key={row.id} size="sm" variant="secondary" onClick={() => document.getElementById('connection-' + row.id)?.scrollIntoView({ block: 'start' })}>Open {row.label}</Button>)}
             </div>}
           </SettingRow>}
           {rows?.map((row) => <ConnectionRow key={JSON.stringify([row.id, row.generation, row.epoch, catalog.admin])} page={page}
@@ -227,7 +228,7 @@ function ConnectionRow({ page, row, admin, images, imageError, removalOnly, targ
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => setDisable(false)}>Cancel</Button>
       </>}>Disable {row.label} for everyone? Members will need to sign in again and tools will need review.</Callout>}
       {edit && <ConnectionEditor page={page} row={row} images={images} imageError={imageError} enable={edit === 'enable'} cancel={() => setEdit(undefined)} done={() => { setEdit(undefined); refresh() }} />}
-      {detail && <p className="text-ui-sm text-muted">{row.reviewed} reviewed · {row.awaiting_review} awaiting review{admin && row.requests > 0 && ` · ${row.requests} shared`}</p>}
+      {detail && <p className="text-ui-sm text-muted">{row.reviewed} reviewed / {row.awaiting_review} awaiting review{admin && row.requests > 0 && ` / ${row.requests} shared`}</p>}
       {error && <Callout role="alert" tone="failed" actions={<Button variant="secondary" size="sm" onClick={() => { setError(undefined); refresh() }}>Review changes</Button>}><ConnectionFailure error={error} /></Callout>}
       {expanded && detail && !error && (pending || tools === undefined ? <p>Loading…</p> : tools.length === 0 ? <p>Refresh tools to check this connection.</p> :
         tools.map((tool) => <ToolDecision key={JSON.stringify([tool.pin, tool.tool_revision, tool.review_revision, tool.request_id])} tool={tool} admin={admin}
@@ -278,8 +279,8 @@ function ToolDecision({ tool, admin, page, row, focused, choose, refresh, confli
   }
 
   return (
-    <article className="flex min-w-0 flex-col gap-2 rounded-panel border border-seam bg-chrome p-3 text-ui-sm [overflow-wrap:anywhere]">
-      <h4 className="font-medium text-text">{tool.name} · {tool.reviewed ? tool.class === 'read' ? 'Read' : 'Write' : 'Awaiting review'}</h4>
+    <article className={cn(well, 'flex min-w-0 flex-col gap-2 px-3 py-2.5 text-ui-sm [overflow-wrap:anywhere]')}>
+      <h4 className="flex min-w-0 flex-wrap items-center gap-2 font-medium text-text">{tool.name}{' '}<Badge>{tool.reviewed ? tool.class === 'read' ? 'Read' : 'Write' : 'Awaiting review'}</Badge></h4>
       {tool.title && <p>{tool.title}</p>}
       {tool.description && <p className="whitespace-pre-wrap">{tool.description}</p>}
       <pre className="max-h-64 min-w-0 overflow-y-auto whitespace-pre-wrap rounded-control bg-raised p-2 select-text">{[
@@ -292,7 +293,7 @@ function ToolDecision({ tool, admin, page, row, focused, choose, refresh, confli
       {tool.expires_at && <p>Shared until {new Date(tool.expires_at).toLocaleString()}.</p>}
       <div ref={decision} className="flex flex-wrap items-end gap-2">
         {admin ? <>
-          <label>Classification<select className={field} value={classification} onChange={(e) => setClassification(e.target.value)}>
+          <label>Classification<select className={cn(field, focusRing)} value={classification} onChange={(e) => setClassification(e.target.value)}>
             <option value="write">Write</option><option value="read">Read</option>
           </select></label>
           <Button size="sm" variant="secondary" disabled={busy || (tool.reviewed && !tool.request_id && classification === tool.class)} onClick={() => save('review')}>Save review</Button>

@@ -1,4 +1,4 @@
-import type { Tone } from '@/components/ui/status-dot'
+import type { NoticeTone } from '@/components/ui/status-dot'
 import type { SessionRequest, SessionScreen } from '@/lib/session-types'
 import type { ReplyImage, SessionRow } from '@/store/session-rows'
 
@@ -30,7 +30,7 @@ export interface WorkItem {
 export type PlanEntry = { content: string; status?: string }
 
 export type Step =
-  | { kind: 'thought'; id: string; at: string; text: string; streaming: boolean }
+  | { kind: 'thought'; id: string; at: string; text: string; streaming: boolean; durationMs?: number }
   | { kind: 'narration'; id: string; at: string; text: string; pictures?: ReplyImage[]; streaming: boolean }
   | { kind: 'tool'; id: string; at: string; entry: WorkItem }
   | { kind: 'lookup'; id: string; at: string; entries: WorkItem[] }
@@ -38,7 +38,7 @@ export type Step =
   | { kind: 'subagents'; id: string; at: string; ids: string[] }
   | { kind: 'answered'; id: string; at: string; request: SessionRequest; command?: string }
   // plain: a notice quoting the agent's own text, shown whole as plain text on its own row.
-  | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: Tone; full?: true; plain?: true }
+  | { kind: 'event'; id: string; at: string; text: string; detail?: string; tone?: NoticeTone; full?: true; plain?: true }
   | { kind: 'screen'; id: string; at: string; seq: number; screen: SessionScreen }
 
 export type StepsRow = Extract<SessionRow, { kind: 'steps' }>
@@ -100,18 +100,25 @@ export function stepsBlock(id: string, steps: Step[], start: string, current = f
   let failed = 0
   let running = 0
   let plan: { done: number; total: number } | undefined
+  let end = Date.parse(start)
+  const reach = (at: string, ms = 0) => {
+    end = Math.max(end, Date.parse(at) + ms)
+  }
   const icon = (kind: string) => {
     if (!icons.includes(kind)) icons.push(kind)
   }
   const count = (entry: WorkItem) => {
+    reach(entry.at, entry.durationMs)
     kinds.push(entry.tool)
     icon(entry.tool)
     if (entry.status === 'failed') failed++
     if (entry.status === 'running') running++
   }
   for (const step of grouped) {
+    reach(step.at)
     switch (step.kind) {
       case 'thought':
+        reach(step.at, step.durationMs)
         icon('think')
         break
       case 'tool':
@@ -134,7 +141,8 @@ export function stepsBlock(id: string, steps: Step[], start: string, current = f
     }
   }
   const summary = workSummary(kinds) || (grouped.map((step) => fallbackSummary[step.kind]).find(Boolean) ?? 'Worked')
-  return { kind: 'steps', id, at: grouped[0]!.at, start, steps: grouped, summary, icons: icons.slice(0, 3), failed, running, plan, agents, current }
+  const took = end - Date.parse(start)
+  return { kind: 'steps', id, at: grouped[0]!.at, start, steps: grouped, summary, icons: icons.slice(0, 3), failed, running, plan, agents, current, ...(took >= 1000 ? { took } : {}) }
 }
 
 export function asRow(step: Step): SessionRow {

@@ -49,7 +49,7 @@ export type Entrance = {
   motion: Motion
   /** Rise from this many px below. */
   rise?: number
-  /** Start from a blur of `--blur-fade`; for text, never rows. */
+  /** Start from a blur of `--blur-swap`; for text, never rows. */
   blur?: boolean
   /** Position in a burst: each step waits `--stagger-row`, up to the eighth. */
   index?: number
@@ -71,7 +71,7 @@ export function playEntrance(el: Element, entrance: Entrance): Animation[] {
     )
   }
   if (entrance.blur) {
-    animations.push(play(el, [{ filter: `blur(${readToken('--blur-fade')})` }, { filter: 'blur(0px)' }], entrance.motion, timing))
+    animations.push(play(el, [{ filter: `blur(${readToken('--blur-swap')})` }, { filter: 'blur(0px)' }], entrance.motion, timing))
   }
   return animations
 }

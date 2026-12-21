@@ -1,4 +1,5 @@
 import { clampDockHeight } from '@/components/dock'
+import { defaultLayout, type BenchLayout } from '@/components/workbench/layout'
 import { clampTerminalFontSize, defaultTerminalFontSize } from '@/lib/term-font'
 import { hrefFor, initialRoute } from '@/lib/url-state'
 import { isRunRoute, isRunView, type RunView } from '@/routes/run/views'
@@ -17,7 +18,9 @@ import type { RootState } from '@/store'
 export type Theme = 'light' | 'dark' | 'system'
 export type TextSize = 'default' | 'large' | 'larger'
 export type UpdateKind = 'cli' | 'server' | 'shell'
-export type BoardView = 'board' | 'list' | 'map' | 'lanes'
+export type BoardView = 'board' | 'list' | 'map' | 'lanes' | 'overlaps'
+
+const boardViewNames = new Set<unknown>(['board', 'list', 'map', 'lanes', 'overlaps'])
 
 export interface BoardMapViewport {
   x: number
@@ -56,7 +59,7 @@ export function normalizeBoardMapFolded(value: unknown): Record<string, true> {
 
 export function normalizeBoardViews(value: unknown): Record<string, BoardView> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
-  return Object.fromEntries(Object.entries(value).filter((entry) => entry[1] === 'board' || entry[1] === 'list' || entry[1] === 'map' || entry[1] === 'lanes'))
+  return Object.fromEntries(Object.entries(value).filter((entry) => boardViewNames.has(entry[1])))
 }
 
 export interface Route {
@@ -109,22 +112,11 @@ export function onboardingStepIndex(step: OnboardingStep): number {
 }
 
 export const minSidebarWidth = 220
-export const maxSidebarWidth = 400
-const defaultSidebarWidth = 260
-export const minLaunchWidth = 360
-export const maxLaunchWidth = 720
-const defaultLaunchWidth = 416
-export const minRunDetailsWidth = 320
-export const maxRunDetailsWidth = 560
-const defaultRunDetailsWidth = 320
-export const minRunPanelWidth = 320
-const defaultRunPanelWidth = 480
-
-/** Each stored share a positive number of a view the session page knows; the rest dropped. */
-export function normalizeRunPanelShares(value: unknown): Partial<Record<RunView, number>> {
-  if (!value || typeof value !== 'object') return {}
-  return Object.fromEntries(Object.entries(value).filter(([view, share]) => isRunView(view) && typeof share === 'number' && share > 0 && Number.isFinite(share)))
-}
+export const maxSidebarWidth = 420
+const defaultSidebarWidth = 258
+export const minSidePanelWidth = 280
+export const maxSidePanelWidth = 640
+const defaultSidePanelWidth = 340
 
 export type LaunchDefaults = Record<string, { mode: LaunchMode; model?: string; at: number }>
 
@@ -150,16 +142,15 @@ export interface UiSlice {
   theme: Theme
   textSize: TextSize
   sidebarWidth: number
-  launchWidth: number
-  runDetailsWidth: number
-  /** The session page's column of panels, beside its main view. */
-  runPanelWidth: number
-  /** How the column's height is shared between the panels open in it, by view. */
-  runPanelShares: Partial<Record<RunView, number>>
+  /** Where a session's panels sit beside its chat, the same in every session on this device. */
+  runBench: BenchLayout
+  /** The layouts a person saved from the workbench's Layout menu. */
+  savedBenches: BenchLayout[]
+  /** A page's side panel, beside the main panel on every page but a session. */
+  sidePanelWidth: number
+  sidePanelOpen: boolean
   sidebarCollapsed: boolean
   sidebarDrawerOpen: boolean
-  /** Mounted pages showing their own filled action in their header. */
-  headerPrimaries: number
   terminalDockHeight: number
   /** Zoom level shared by every terminal, in pixels. */
   terminalFontSize: number
@@ -189,6 +180,8 @@ export interface UiSlice {
   /** The member whose sessions the lists show; empty for everyone. Read it through ownerFilterOf. */
   ownerFilter: string
   boardViews: Record<string, BoardView>
+  /** The shared file open in Home's Overlaps view. */
+  overlapFile: string
   boardMapAllWorkspaces: boolean
   boardMapViewports: Record<string, BoardMapViewport>
   /** Folded families on the Map, keyed by the parent run's map key. */
@@ -227,12 +220,11 @@ export interface UiSlice {
   setTheme: (theme: Theme) => void
   setTextSize: (size: TextSize) => void
   setSidebarWidth: (width: number) => void
-  setLaunchWidth: (width: number) => void
-  setRunDetailsWidth: (width: number) => void
-  setRunPanelWidth: (width: number) => void
-  setRunPanelShares: (shares: Partial<Record<RunView, number>>) => void
+  setRunBench: (layout: BenchLayout) => void
+  setSavedBenches: (layouts: BenchLayout[]) => void
+  setSidePanelWidth: (width: number) => void
+  setSidePanelOpen: (open: boolean) => void
   setSidebarDrawerOpen: (open: boolean) => void
-  holdHeaderPrimary: () => () => void
   setTerminalDockHeight: (height: number) => void
   setTerminalFontSize: (size: number) => void
   fitTerminalWidth: () => void
@@ -250,6 +242,9 @@ export interface UiSlice {
   setActiveWorkspace: (workspaceID: string) => void
   setOwnerFilter: (memberID: string) => void
   setBoardView: (scope: string, view: BoardView) => void
+  setOverlapFile: (path: string) => void
+  /** Home's Overlaps view of `workspace`, with `path` open when given. */
+  openOverlaps: (workspace: string, path?: string) => void
   setBoardMapAllWorkspaces: (all: boolean) => void
   setBoardMapViewport: (scope: string, viewport: BoardMapViewport) => void
   setBoardMapFolded: (runKey: string, folded: boolean) => void
@@ -282,13 +277,12 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   theme: 'dark',
   textSize: 'default',
   sidebarWidth: defaultSidebarWidth,
-  launchWidth: defaultLaunchWidth,
-  runDetailsWidth: defaultRunDetailsWidth,
-  runPanelWidth: defaultRunPanelWidth,
-  runPanelShares: {},
+  runBench: defaultLayout,
+  savedBenches: [],
+  sidePanelWidth: defaultSidePanelWidth,
+  sidePanelOpen: true,
   sidebarCollapsed: false,
   sidebarDrawerOpen: false,
-  headerPrimaries: 0,
   terminalDockHeight: 280,
   terminalFontSize: defaultTerminalFontSize,
   terminalFitWidth: true,
@@ -306,6 +300,7 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   activeWorkspace: '',
   ownerFilter: '',
   boardViews: {},
+  overlapFile: '',
   boardMapAllWorkspaces: false,
   boardMapViewports: {},
   boardMapFolded: {},
@@ -331,10 +326,10 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
     set({
       sidebarWidth: Math.min(maxSidebarWidth, Math.max(minSidebarWidth, width)),
     }),
-  setLaunchWidth: (width) => set({ launchWidth: Math.min(maxLaunchWidth, Math.max(minLaunchWidth, width)) }),
-  setRunDetailsWidth: (width) => set({ runDetailsWidth: Math.min(maxRunDetailsWidth, Math.max(minRunDetailsWidth, width)) }),
-  setRunPanelWidth: (width) => set({ runPanelWidth: Math.max(minRunPanelWidth, Math.round(width)) }),
-  setRunPanelShares: (shares) => set((s) => ({ runPanelShares: { ...s.runPanelShares, ...shares } })),
+  setRunBench: (runBench) => set({ runBench }),
+  setSavedBenches: (savedBenches) => set({ savedBenches }),
+  setSidePanelWidth: (width) => set({ sidePanelWidth: Math.min(maxSidePanelWidth, Math.max(minSidePanelWidth, Math.round(width))) }),
+  setSidePanelOpen: (sidePanelOpen) => set({ sidePanelOpen }),
   setTerminalDockHeight: (height) => set({ terminalDockHeight: clampDockHeight(height) }),
   setTerminalFontSize: (size) => set({ terminalFontSize: clampTerminalFontSize(size), terminalFitWidth: false }),
   fitTerminalWidth: () => set({ terminalFitWidth: true }),
@@ -343,10 +338,6 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
   toggleEditorWrap: () => set((s) => ({ editorWrap: !s.editorWrap })),
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   setSidebarDrawerOpen: (sidebarDrawerOpen) => set({ sidebarDrawerOpen }),
-  holdHeaderPrimary: () => {
-    set((s) => ({ headerPrimaries: s.headerPrimaries + 1 }))
-    return () => set((s) => ({ headerPrimaries: s.headerPrimaries - 1 }))
-  },
   setOnboarded: (onboarded) =>
     set(
       onboarded ? { onboarded: true, ...wizardReset } : { onboarded: false },
@@ -376,6 +367,13 @@ export const createUiSlice: SliceCreator<UiSlice> = (set, get) => ({
     })),
   setOwnerFilter: (ownerFilter) => set({ ownerFilter }),
   setBoardView: (scope, view) => set((s) => ({ boardViews: { ...s.boardViews, [scope]: view } })),
+  setOverlapFile: (path) => set(path ? { overlapFile: path, sidePanelOpen: true } : { overlapFile: path }),
+  openOverlaps: (workspace, path) => {
+    const s = get()
+    if (workspace && workspace !== s.activeWorkspace) s.setActiveWorkspace(workspace)
+    set((state) => ({ boardViews: { ...state.boardViews, [workspace]: 'overlaps' }, ...(path && { overlapFile: path, sidePanelOpen: true }) }))
+    get().navigate('board')
+  },
   setBoardMapAllWorkspaces: (boardMapAllWorkspaces) => set({ boardMapAllWorkspaces }),
   setBoardMapViewport: (scope, value) => {
     const viewport = normalizeBoardMapViewport(value)

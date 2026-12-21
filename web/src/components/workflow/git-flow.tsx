@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Confirm } from '@/components/confirm'
 import { ChevronDown, ChevronRight, ExternalLink, GitBranch } from '@/components/icons'
 import { Button, buttonVariants } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
 import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from '@/components/ui/menu'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Spinner } from '@/components/ui/spinner'
-import { StatusDot, toneClasses } from '@/components/ui/status-dot'
+import { StatusMark, toneClasses } from '@/components/ui/status-dot'
 import { CheckPills, ReadinessList, Reviews } from '@/components/workflow/git-checks'
-import { refreshGitLog, useGitLog, useOfferPrimary } from '@/components/workflow/git-data'
+import { PrimaryElsewhere, refreshGitLog, useGitLog, useOfferPrimary } from '@/components/workflow/git-data'
 import { GitGraphView } from '@/components/workflow/git-graph'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
@@ -72,8 +73,8 @@ function Conflicts({ log, head }: { log: RunGitLogResult; head: HeadRow }) {
       <PopoverTrigger className={cn(focusRing, 'ml-auto shrink-0 rounded-control pl-2 text-ui-sm tabular-nums underline-offset-2 hover:underline', toneClasses(head.tone).text)}>
         {head.state}
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-72 max-w-[90vw] p-2 text-ui-sm">
-        <p className="mb-1 font-code text-balance wrap-anywhere">{log.branch || 'HEAD'} @ {log.head.slice(0, 7)} vs {log.base_ref} @ {log.base.slice(0, 7)}</p>
+      <PopoverContent align="end" className="w-72 max-w-[90vw] px-3.5 py-3 text-ui-sm">
+        <p className="mb-1 font-code text-balance wrap-anywhere text-text">{log.branch || 'HEAD'} @ {log.head.slice(0, 7)} vs {log.base_ref} @ {log.base.slice(0, 7)}</p>
         <p className="mb-2 text-muted">Git found conflicts between these commits as last fetched. Uncommitted edits aren’t included.</p>
         <ul className="grid gap-0.5">
           {(log.conflicts ?? []).map((conflict) => <li key={conflict.path} className="font-code break-all text-text">{conflict.path}</li>)}
@@ -144,15 +145,16 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
   const base = log?.base_ref || pr?.base_branch || run.base_branch
   const summary = [
     pr && feedback ? checkCounts(feedback.checks ?? []) : '',
-    log ? `${log.ahead} ahead · ${log.behind} behind ${log.base_ref || 'the starting commit'}` : '',
-  ].filter(Boolean).join(' · ')
+    log ? `${log.ahead} ahead, ${log.behind} behind ${log.base_ref || 'the starting commit'}` : '',
+  ].filter(Boolean).join(' / ')
   const status =
     acting === 'merge' ? `Merging #${pr?.number} into ${base}…`
       : acting === 'resolve' ? `Sending the conflict list to ${agentName}…`
         : queued && pr?.state === 'open' ? queued
           : said?.text ?? (logged.reading && !log ? 'Reading the branch…' : summary || (live ? 'Not checked yet' : 'The session is not live; its branch is not read.'))
   const announced = useAnnounced(status)
-  const errors = [reads && logged.error, tracksPR && tracked.error, feedback?.error, direct && log?.conflicts_error].filter((entry): entry is string => !!entry)
+  // The branch read and the pull request read fail with the same words when git itself cannot run: say it once.
+  const errors = [...new Set([reads && logged.error, tracksPR && tracked.error, feedback?.error, direct && log?.conflicts_error])].filter((entry): entry is string => !!entry)
 
   if (!reads && !log && !pr && !errors.length) return null
 
@@ -202,33 +204,34 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
   }
 
   const spinner = (kind: ActionKind) => acting === kind && <Spinner className="text-current" />
+  const main = useContext(PrimaryElsewhere) ? 'secondary' : 'primary'
   const primary = (() => {
     switch (action) {
       case 'review':
-        return <Button size="sm" onClick={() => go('changes')}>Review changes</Button>
+        return <Button size="sm" variant={main} onClick={() => go('changes')}>Review changes</Button>
       case 'open-pr':
         return (
-          <Button size="sm" onClick={() => { go('changes'); openPublish(run.id) }}>
+          <Button size="sm" variant={main} onClick={() => { if (!onChanges) go('changes'); openPublish(run.id) }}>
             Open pull request
           </Button>
         )
       case 'resolve':
         return (
-          <Button size="sm" disabled={acting !== null} onClick={resolve}>
+          <Button size="sm" variant={main} disabled={acting !== null} onClick={resolve}>
             {spinner('resolve')}
             Ask agent to resolve conflicts
           </Button>
         )
       case 'merge':
         return (
-          <span className="inline-flex">
-            <Button size="sm" className="rounded-r-none pointer-fine:active:not-aria-disabled:scale-none" disabled={acting !== null} onClick={() => pr && setConfirming({ pr, login: feedback?.identity, ready })}>
+          <span className="inline-flex gap-px">
+            <Button size="sm" variant={main} className="rounded-r-xs pointer-fine:active:not-aria-disabled:scale-none coarse:active:not-aria-disabled:brightness-100" disabled={acting !== null} onClick={() => pr && setConfirming({ pr, login: feedback?.identity, ready })}>
               {spinner('merge')}
               {methodLabel[method]}
             </Button>
             <Menu>
               <MenuTrigger asChild>
-                <Button size="sm" className="rounded-l-none border-l border-on-accent/30 px-1.5 pointer-fine:active:not-aria-disabled:scale-none" disabled={acting !== null} aria-label="Merge method">
+                <Button size="sm" variant={main} className="rounded-l-xs px-1.5 pointer-fine:active:not-aria-disabled:scale-none coarse:active:not-aria-disabled:brightness-100" disabled={acting !== null} aria-label="Merge method">
                   <ChevronDown aria-hidden />
                 </Button>
               </MenuTrigger>
@@ -271,7 +274,7 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
     <section
       aria-label="Branch and pull request"
       className={cn(
-        '@container/git flex min-h-0 min-w-0 flex-col overflow-y-auto rounded-panel border border-seam bg-canvas p-3 [&>*:not([data-commits])]:shrink-0',
+        '@container/git flex min-h-0 min-w-0 flex-col overflow-y-auto rounded-card bg-canvas p-3 shadow-card [&>*:not([data-commits])]:shrink-0',
         compact ? 'gap-1' : 'gap-2',
       )}
     >
@@ -288,7 +291,7 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
         )}
         {word && (
           <span className="ml-auto flex shrink-0 items-center gap-1.5 text-ui-sm text-muted">
-            <StatusDot tone={prTone[word]} />
+            <StatusMark tone={prTone[word]} mark={word === 'Merged' ? 'merge' : undefined} still />
             {word}
           </span>
         )}
@@ -297,14 +300,14 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
         <GitGraphView graph={graph} head={headContent} onExpand={() => setExpanded(true)} />
       </div>
       {compact && log && commits > 0 && (
-        <Button variant="ghost" size="sm" aria-expanded={open} onClick={() => setOpen(!open)} className="h-6 self-start text-muted coarse:h-8">
+        <Button variant="ghost" size="header" aria-expanded={open} onClick={() => setOpen(!open)} className="self-start">
           <ChevronRight aria-hidden className={cn('size-3 transition-transform motion-reduce:transition-none', open && 'rotate-90')} />
           {open ? 'Hide commits' : `Show ${commits} ${commits === 1 ? 'commit' : 'commits'}`}
         </Button>
       )}
       {pr && feedback && (compact ? (
         <p className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
-          <StatusDot tone={ready.items[0]!.tone} label={ready.items[0]!.label} />
+          <StatusMark tone={ready.items[0]!.tone} label={ready.items[0]!.label} />
           <span className="min-w-0 truncate">{checkCounts(feedback.checks ?? [])}</span>
         </p>
       ) : (
@@ -315,7 +318,7 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
       ))}
       {!compact && !direct && (pr || log) && <ReadinessList ready={ready} />}
       {[...errors, ...(failure ? [failure] : [])].map((error, index) => (
-        <p key={index} role="alert" className="min-w-0 break-words whitespace-pre-wrap text-ui-sm text-state-failed">{error}</p>
+        <Callout key={index} role="alert" tone="failed" className="whitespace-pre-wrap">{error}</Callout>
       ))}
       <footer className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         <p className={cn('min-w-0 flex-1 basis-40 break-words text-ui-sm @max-[400px]/git:basis-full', said?.tone === 'failed' ? 'text-state-failed' : 'text-muted')}>{status}</p>

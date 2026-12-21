@@ -1,19 +1,20 @@
 import { useContext, useRef, type RefObject } from 'react'
 import { ChevronDown, Columns2, LayoutGrid, Maximize2, Minimize2, PanelLeft, Plus, Rows2, X } from '@/components/icons'
 import { ProtectedMark } from '@/components/protected-mark'
+import { StatusPill } from '@/components/shell/status-pill'
 import { changeTiles, focusInTile, TileAreaContext } from '@/components/tiles/area'
 import { useTileDrag } from '@/components/tiles/drag'
 import { Picker } from '@/components/tiles/picker'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
 import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StateBadge, StatusMark } from '@/components/ui/status-dot'
 import { TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useElementSize } from '@/lib/hooks'
-import { runLabel, stateName, stateTitle, toneOf } from '@/lib/status'
+import { markOf, runLabel, stateName, stateTitle, toneOf } from '@/lib/status'
 import { redirectRoute } from '@/lib/url-state'
+import { shortcutLabel } from '@/lib/keybindings'
 import { cn } from '@/lib/utils'
 import { runViewIcon } from '@/routes/run/view-icons'
 import { runViewLabel } from '@/routes/run/views'
@@ -35,19 +36,19 @@ function TabLabel({ run, tab, background, narrow }: { run: RunRecord; tab: TileT
   return (
     <>
       <span className="sr-only">{asks ? 'Needs you' : stateName(shown)}: </span>
-      {!badge && <StatusDot tone={asks ? 'needs-you' : toneOf(shown)} />}
+      {!badge && <StatusMark tone={asks ? 'needs-you' : toneOf(shown)} mark={asks ? undefined : markOf(shown)} />}
       {/* A background tab keeps its floor for the view's name. */}
       {!narrow && !(several && background) && <AgentGlyph agent={run.harness} />}
-      <span className={cn('min-w-[4ch] shrink-[100] truncate', background && 'max-w-60')} title={`${runLabel(run)}\n${stateTitle(shown, since)}`}>{runLabel(run)}</span>
+      <span className={cn('min-w-[4ch] shrink-[100] truncate [unicode-bidi:plaintext]', background && 'max-w-60')} title={`${runLabel(run)}\n${stateTitle(shown, since)}`}>{runLabel(run)}</span>
       {several && (
         <span data-slot="tab-view" className="flex shrink-0 items-center gap-1 text-muted">
-          <span aria-hidden>·</span>
+          <span aria-hidden>/</span>
           <Icon aria-hidden className="size-3" />
           <span className={cn(background && (narrow || asks) && 'sr-only')}>{runViewLabel[view]}</span>
         </span>
       )}
       {run.protected && <ProtectedMark />}
-      {badge && <Badge tone="needs-you"><StatusDot tone="needs-you" />Needs you</Badge>}
+      {badge && <StateBadge tone="needs-you">Needs you</StateBadge>}
     </>
   )
 }
@@ -87,7 +88,7 @@ function SessionTab({ tile, tab, active, width, narrow, pressed, onClose }: {
       <TabsTrigger
         value={tab.id}
         onPointerDown={dragFrom({ tabId: tab.id, runId: tab.runId, view: run && resolveView(tab, run, ctx.cap, ctx.memory) })}
-        className="min-w-0 flex-1 group-data-[look=underline]/tabs:pt-0.5 group-data-[look=underline]/tabs:pr-7 group-data-[look=underline]/tabs:pl-3 [&_[data-slot=status-dot]]:size-2.5"
+        className="min-w-0 flex-1 group-data-[look=underline]/tabs:pt-0.5 group-data-[look=underline]/tabs:pr-7 group-data-[look=underline]/tabs:pl-3"
         onDoubleClick={() => {
           // A close moves the next tab under the pointer: a double click maximizes only when both presses were on this tab.
           if (pressed.current !== tab.id || cramped || tileList(layout.root).length < 2) return
@@ -143,7 +144,7 @@ function ParkedPill({ tile }: { tile: Tile }) {
           <MenuTrigger asChild>
             <Button variant="ghost" size="sm" className={cn(pill, 'shrink-0')}>
               <LayoutGrid aria-hidden className="text-muted" />
-              {asking.size > 0 && <StatusDot tone="needs-you" />}
+              {asking.size > 0 && <StatusMark tone="needs-you" />}
               {chips.length} parked
               <ChevronDown aria-hidden />
             </Button>
@@ -166,8 +167,11 @@ function ParkedPill({ tile }: { tile: Tile }) {
   )
 }
 
-/** A tile's top row: its session tabs, "+", and on the right the split and maximize controls or the parked tiles. */
-export function TabStrip({ tile, opening, narrow, room }: {
+/**
+ * A tile's top row: its session tabs, "+", and on the right the split and maximize controls or the parked tiles, then
+ * the status pill in the tile at the area's top right corner.
+ */
+export function TabStrip({ tile, opening, narrow, room, corner }: {
   tile: Tile
   /** The tile is growing in: the row is drawn bare, so the edge it grows from cuts no tab or control. */
   opening: boolean
@@ -175,6 +179,7 @@ export function TabStrip({ tile, opening, narrow, room }: {
   narrow: boolean
   /** Whether the area has room for a tile on each side of this one. */
   room: { right: boolean; down: boolean }
+  corner: boolean
 }) {
   const { layout, cramped, ctx, say, picking, noRoom, pick, resting, split } = useContext(TileAreaContext)!
   const sidebarCollapsed = useStore((s) => s.sidebarCollapsed)
@@ -223,9 +228,9 @@ export function TabStrip({ tile, opening, narrow, room }: {
 
   return (
     <Popover open={picking === tile.id} onOpenChange={(open) => pick(open ? tile.id : null)}>
-    <div className={cn('flex h-8 shrink-0 items-center gap-1 border-b border-seam pr-1 coarse:h-11', focused ? 'bg-canvas' : 'bg-chrome', opening && '*:invisible')}>
+    <div className={cn('flex h-8 shrink-0 items-center gap-1 pr-1 coarse:h-11', opening && '*:invisible')}>
       {sidebarCollapsed && visibleTiles(layout)[0] === tile && (
-        <Button variant="ghost" size="icon-sm" label="Open sidebar" onClick={toggleSidebar} className="ml-1">
+        <Button variant="ghost" size="icon-sm" label="Show sidebar" hint={`Show sidebar / ${shortcutLabel('sidebar')}`} onClick={toggleSidebar} className="ml-1">
           <PanelLeft />
         </Button>
       )}
@@ -238,14 +243,14 @@ export function TabStrip({ tile, opening, narrow, room }: {
       >
         {tile.tabs.length > 0 ? (
           <>
-            <TabsList aria-label="Sessions in this tile" data-tight={tight || undefined} className={cn('h-full gap-0 overflow-hidden coarse:h-full', (!focused || lifted) && '[&>[data-slot=sliding-indicator]]:hidden')}>
+            <TabsList aria-label="Sessions in this tile" data-tight={tight || undefined} className={cn('h-full gap-0 overflow-hidden coarse:h-full [&>[data-slot=sliding-indicator]]:after:bg-accent', (!focused || lifted) && '[&>[data-slot=sliding-indicator]]:hidden')}>
               {tile.tabs.filter((tab) => !folded.includes(tab)).map((tab) => <SessionTab key={tab.id} tile={tile} tab={tab} active={tab.id === (kept ?? tile).active} width={kept?.widths[tab.id]} narrow={narrow || tight} pressed={pressed} onClose={() => close(tab)} />)}
             </TabsList>
             {folded.length > 0 && (
               <Menu>
                 <MenuTrigger asChild>
-                  <Button variant="ghost" size="sm" className="h-6 shrink-0 border border-seam px-1.5">
-                    {folded.some((tab) => asking.has(tab.runId)) && <StatusDot tone="needs-you" />}
+                  <Button variant="ghost" size="header" className="shrink-0 border border-seam">
+                    {folded.some((tab) => asking.has(tab.runId)) && <StatusMark tone="needs-you" />}
                     {folded.length} more
                     <ChevronDown aria-hidden />
                   </Button>
@@ -315,6 +320,7 @@ export function TabStrip({ tile, opening, narrow, room }: {
           )}
         </>
       )}
+      {corner && <StatusPill compact urgent />}
     </div>
     </Popover>
   )

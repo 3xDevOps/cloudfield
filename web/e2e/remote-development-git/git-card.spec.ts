@@ -48,7 +48,10 @@ test('the git card draws the run branch against a base that moved, names the con
   ])
 
   await page.goto(`${admin.url}&run=${run.id}`)
-  await new SessionViews(page).show('Changes')
+  const views = new SessionViews(page)
+  // Under Details, Changes is a panel too short for the full card and shows its one-row form.
+  await views.hide('Details')
+  await views.show('Changes')
   const card = page.getByRole('region', { name: 'Branch and pull request' })
   const commits = card.getByRole('list', { name: 'Commits' })
   await expect(commits.getByRole('listitem')).toHaveCount(5)
@@ -58,7 +61,7 @@ test('the git card draws the run branch against a base that moved, names the con
   await expect(commits).toContainText('Retitle the README')
   await expect(commits.getByRole('listitem').filter({ hasText: 'Rename the project upstream' })).toContainText('1 conflict')
   await expect(commits).toContainText('Merge base with origin/main')
-  await expect(card).toContainText('2 ahead · 1 behind origin/main')
+  await expect(card).toContainText('2 ahead, 1 behind origin/main')
   const readiness = card.getByRole('region', { name: 'Merge readiness' })
   await expect(readiness).toContainText('1 file conflicts with origin/main as last fetched')
   await expect(readiness).toContainText('1 commit behind origin/main as last fetched')
@@ -72,5 +75,5 @@ test('the git card draws the run branch against a base that moved, names the con
   // A commit the agent makes reaches the card through git.branch, without a reload.
   await sh(['printf "more\\n" >> notes.txt', 'git commit -qam "Extend the release notes"'])
   await expect(commits).toContainText('Extend the release notes', { timeout: 60_000 })
-  await expect(card).toContainText('3 ahead · 1 behind origin/main')
+  await expect(card).toContainText('3 ahead, 1 behind origin/main')
 })

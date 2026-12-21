@@ -55,7 +55,7 @@ test("the page sends lift_hold for a scripted kept restriction only after Lift",
   await expect(hold).toBeVisible()
 
   await hold.getByRole('button', { name: /^Lift restriction/ }).click()
-  await confirm.getByRole('button', { name: 'Lift', exact: true }).click()
+  await confirm.getByRole('button', { name: 'Lift restriction', exact: true }).click()
   await expect.poll(() => agent.sent.filter((s) => s.method === 'assistant.memory.rules.lift_hold').map((s) => s.params)).toEqual([{ id: 'rul-agent-hold' }])
   await expect(hold).toHaveCount(0)
 })
@@ -78,7 +78,7 @@ test("the page links a scripted card from its rule's row and drops the line once
   await rules.open()
 
   const row = rules.rule(said.words)
-  await expect(row).toContainText('Waiting on you: 1 · oldest 1 h 20 min')
+  await expect(row).toContainText('Waiting on you: 1 / oldest 1 h 20 min')
   await row.getByRole('button', { name: 'Card on run-scripted' }).click()
   const assistant = page.getByRole('complementary', { name: 'Assistant' })
   const pending = assistant.getByRole('group', { name: /^Approve this action\?/ })

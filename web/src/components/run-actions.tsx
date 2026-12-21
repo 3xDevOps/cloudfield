@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import type * as React from 'react'
 import { Ellipsis, LoaderCircle, User } from '@/components/icons'
 import { RunCommandConfirmation } from '@/components/run-command-confirmation'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
 import { handoffCommands, runCommands, useCommandRunner } from '@/lib/commands'
 import type { Command, RunCommandContext } from '@/lib/commands'
@@ -12,6 +13,7 @@ import { useStore } from '@/store'
 import { useCapability, useSelf, useStale } from '@/store/hooks'
 import { stillWaiting } from '@/store/optimistic'
 import type { RunRecord } from '@/store/runs'
+import { UnreadMark } from '@/components/ui/status-dot'
 
 const replaced = new Set(['inject'])
 const closing = new Set(['release', 'close', 'kill', 'delete'])
@@ -24,6 +26,8 @@ export interface ExtraItem {
   Icon: React.ComponentType<{ className?: string }>
   onSelect: (returnTo: HTMLElement | null) => void
   description?: string
+  /** A muted line above the item. */
+  heading?: string
   disabled?: boolean
   /** Words for an accent dot on the item and the More button, such as `new answer`. */
   dot?: string
@@ -96,22 +100,24 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
   }
 
   const extraItem = (entry: ExtraItem) => (
-    <MenuItem
-      key={entry.id}
-      disabled={entry.disabled}
-      description={entry.description}
-      icon={<entry.Icon aria-hidden />}
-      onSelect={() => entry.onSelect(trigger.current)}
-    >
-      {entry.label}
-      {entry.dot && <span role="img" aria-label={entry.dot} className="ml-auto size-1.5 shrink-0 rounded-full bg-accent" />}
-    </MenuItem>
+    <Fragment key={entry.id}>
+      {entry.heading && <MenuLabel className="text-ui-sm font-normal">{entry.heading}</MenuLabel>}
+      <MenuItem
+        disabled={entry.disabled}
+        description={entry.description}
+        icon={<entry.Icon aria-hidden />}
+        onSelect={() => entry.onSelect(trigger.current)}
+      >
+        {entry.label}
+        {entry.dot && <UnreadMark label={entry.dot} className="ml-auto" />}
+      </MenuItem>
+    </Fragment>
   )
 
   const item = (command: Command) => (
     <MenuItem
       key={command.id}
-      tone={command.confirm && command.id !== 'release' ? 'danger' : undefined}
+      tone={command.confirm?.danger && command.id !== 'release' ? 'danger' : undefined}
       disabled={running !== null || command.disabled}
       onSelect={() => {
         if (inFlight.current || command.disabled) return
@@ -142,7 +148,7 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
         </MenuItem>
       )}
       {stale && <MenuItem disabled>Reconnect to act</MenuItem>}
-      {row && <MenuLabel className="max-w-64 truncate">{runLabel(run)}</MenuLabel>}
+      {row && <MenuLabel className="max-w-64 truncate text-ui-sm">{runLabel(run)}</MenuLabel>}
       {row && ending.map(item)}
       {row && ending.length > 0 && <MenuSeparator />}
       {views.length > 0 && (
@@ -188,7 +194,7 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
           {compact ? (
             <Button ref={trigger} variant="ghost" size="icon" label={dot ? `More, ${dot}` : 'More'} aria-disabled={(running !== null && views.length === 0) || undefined}>
               {running !== null ? <LoaderCircle className="animate-spin motion-reduce:animate-none" /> : <Ellipsis />}
-              {dot && <span aria-hidden className="pointer-events-none absolute top-0.5 right-0.5 size-1.5 rounded-full bg-accent coarse:top-2.5 coarse:right-2.5" />}
+              {dot && <UnreadMark className="pointer-events-none absolute top-1 right-0.5 coarse:top-3 coarse:right-2" />}
             </Button>
           ) : (
             <Button ref={trigger} variant="ghost" size="sm" aria-disabled={running !== null || undefined}>
@@ -230,7 +236,7 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
       {asking?.confirm && (
         <RunCommandConfirmation
           run={run}
-          confirmation={asking.confirm}
+          command={{ ...asking, confirm: asking.confirm }}
           onConfirm={() => start(asking)}
           onClose={() => setAsking(null)}
           onCloseAutoFocus={restoreFocus}
@@ -240,29 +246,28 @@ export function RunActions({ run, views = [], extra = [], compact = false, at, o
       {handoff && (
         <Dialog open onOpenChange={() => setHandoff(false)}>
           <DialogContent onCloseAutoFocus={restoreFocus}>
-            <DialogHeader>
+            <DialogHeader icon={<User />}>
               <DialogTitle>Hand off this session</DialogTitle>
-              <DialogDescription>
-                Whoever you pick owns &quot;{runLabel(run)}&quot; from here on.
-              </DialogDescription>
+              <p className="truncate text-ui font-medium text-text" title={runLabel(run)}>{runLabel(run)}</p>
+              <DialogDescription>Whoever you pick owns it from here on.</DialogDescription>
             </DialogHeader>
-            <div className="flex flex-col items-stretch gap-1">
+            <InsetList aria-label="Hand off to">
               {handoffs.map((command) => (
-                <Button
+                <InsetListItem
                   key={command.id}
-                  variant="secondary"
                   aria-disabled={running !== null || undefined}
-                  onClick={() => {
+                  className="min-h-10 py-2 text-ui coarse:min-h-11"
+                  onOpen={() => {
                     if (inFlight.current) return
                     setHandoff(false)
                     start(command)
                   }}
                 >
-                  <command.Icon aria-hidden />
-                  {command.label}
-                </Button>
+                  <command.Icon aria-hidden className="size-3.5 shrink-0 text-icon-faint" />
+                  <span className="min-w-0 break-words">{command.label}</span>
+                </InsetListItem>
               ))}
-            </div>
+            </InsetList>
           </DialogContent>
         </Dialog>
       )}

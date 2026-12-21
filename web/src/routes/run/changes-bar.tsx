@@ -1,15 +1,38 @@
 import { useEffect, useId, useRef } from 'react'
+import { ChevronRight, FileDiff } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { WorkGroup } from '@/components/ui/timeline'
+import { Callout } from '@/components/ui/callout'
 import { api } from '@/lib/api'
+import { chevronTurn, cn } from '@/lib/utils'
 import { ChangedFileRow } from '@/routes/diff/file-list'
 import { Counts } from '@/routes/diff/patch-view'
 import { SessionReported } from '@/routes/diff/session-reported'
 import type { RunNavigation } from '@/routes/run/header'
-import { toggleSessionBar } from '@/routes/run/session-bars'
+import { toggleSessionBar, trayItem, trayList } from '@/routes/run/session-bars'
 import { useStore } from '@/store'
 import { diffTotals, notCurrentLine, readPersistedDiff } from '@/store/diff'
 import type { RunRecord } from '@/store/runs'
+
+/** Above the composer, so the box under it never moves: the diff is not current, or could not be read. */
+export function ChangesNote({ run, go }: { run: RunRecord; go: RunNavigation['go'] }) {
+  const snapshot = useStore((s) => s.diffs[run.id]?.snapshots[0] ?? s.diffs[run.id]?.persisted)
+  const error = useStore((s) => s.diffs[run.id]?.persistedError)
+  if (run.status === 'merged' || run.status === 'abandoned') return null
+  if (!snapshot && error) {
+    return (
+      <Callout role="alert" tone="failed" actions={<Button size="sm" variant="secondary" onClick={() => void readPersistedDiff(useStore, api, run)}>Retry</Button>}>
+        Changes could not be read: {error}
+      </Callout>
+    )
+  }
+  if (!snapshot?.notCurrent) return null
+  return (
+    <Callout role="status" tone="failed" actions={<Button size="sm" variant="secondary" onClick={() => go('changes', undefined, { diff: 'current' })}>Review</Button>}>
+      <span className="[text-wrap:pretty]">{notCurrentLine(snapshot.notCurrent)}</span>
+      <SessionReported text={snapshot.notCurrent.reported} />
+    </Callout>
+  )
+}
 
 export function ChangesBar({ run, go }: { run: RunRecord; go: RunNavigation['go'] }) {
   const latest = useStore((s) => s.diffs[run.id]?.snapshots[0])
@@ -29,29 +52,9 @@ export function ChangesBar({ run, go }: { run: RunRecord; go: RunNavigation['go'
     if (checkout && connected && !latest && (back || (persisted === undefined && !error))) void readPersistedDiff(useStore, api, run, back)
   }, [checkout, connected, latest, persisted, error, run])
 
-  if (!checkout) return null
   const snapshot = latest ?? persisted
-  if (!snapshot && error) {
-    return (
-      <div role="alert" className="flex items-center gap-2 py-1 text-ui-sm text-state-failed">
-        <span className="min-w-0 flex-1 break-words">Changes could not be read: {error}</span>
-        <Button variant="quiet" onClick={() => void readPersistedDiff(useStore, api, run)}>Retry</Button>
-      </div>
-    )
-  }
+  if (!checkout || snapshot?.notCurrent || !snapshot?.files.length) return null
   const open = (params: Record<string, string>) => go('changes', undefined, params)
-  if (snapshot?.notCurrent) {
-    return (
-      <div role="status" className="flex items-center gap-2 py-1 text-ui-sm text-state-failed">
-        <div className="min-w-0 flex-1 break-words [text-wrap:pretty]">
-          <span>{notCurrentLine(snapshot.notCurrent)}</span>
-          <SessionReported text={snapshot.notCurrent.reported} />
-        </div>
-        <Button variant="link" size="sm" onClick={() => open({ diff: 'current' })}>Review</Button>
-      </div>
-    )
-  }
-  if (!snapshot?.files.length) return null
   const { files, truncated } = snapshot
   const totals = diffTotals(files)!
   return (
@@ -61,30 +64,32 @@ export function ChangesBar({ run, go }: { run: RunRecord; go: RunNavigation['go'
       data-slot="changes-bar"
       className="contents"
     >
-      <ul id={listID} hidden={!expanded} className="order-first max-h-48 overflow-y-auto border-b border-seam py-1 max-md:max-h-[30dvh]">
+      <ul id={listID} hidden={!expanded} className={cn(trayList, 'py-1')}>
         {expanded && files.map((file) => (
           <li key={file.path}>
             <ChangedFileRow inset file={file} counts={!truncated} onOpen={(path) => open({ file: path })} />
           </li>
         ))}
       </ul>
-      <div data-bar-row className="flex min-w-0 items-center gap-3">
-        <div className="min-w-0 flex-1">
-          <WorkGroup
-            summary={(
-              <span className="flex min-w-0 items-center gap-2">
-                <span aria-hidden="true" className="size-2.5 shrink-0" />
-                <span className="truncate">{`${files.length} ${files.length === 1 ? 'file' : 'files'} changed`}</span>
-              </span>
-            )}
-            trailing={truncated ? undefined : <Counts {...totals} />}
-            expanded={expanded}
-            controls={listID}
-            opensUp
-            onToggle={() => toggleSessionBar(run.id, 'changes', !expanded)}
-          />
-        </div>
-        <Button variant="link" size="sm" onClick={() => open({ diff: 'current' })}>Review</Button>
+      <div className="col-start-5 row-start-2 flex min-w-0 items-center">
+        <Button
+          variant="ghost"
+          size="card"
+          aria-label={`${files.length} ${files.length === 1 ? 'file' : 'files'} changed${truncated ? '' : ` +${totals.additions} −${totals.deletions}`}`}
+          aria-expanded={expanded}
+          aria-controls={listID}
+          className={trayItem}
+          onClick={() => toggleSessionBar(run.id, 'changes', !expanded)}
+        >
+          <FileDiff className="text-icon-faint" />
+          <span className="tabular-nums">
+            <span className="font-medium text-text">{files.length}</span>
+            <span className="@max-[520px]/composer:hidden"> {files.length === 1 ? 'file' : 'files'}</span>
+          </span>
+          {!truncated && <span className="@max-[420px]/composer:hidden"><Counts {...totals} /></span>}
+          <ChevronRight aria-hidden className={cn('size-3 text-icon-faint @max-[420px]/composer:hidden', chevronTurn, expanded && '-rotate-90')} />
+        </Button>
+        <Button variant="ghost" size="card" className="h-6.5 px-2 text-text coarse:h-11" onClick={() => open({ diff: 'current' })}>Review</Button>
       </div>
     </section>
   )

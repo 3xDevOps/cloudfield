@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { FolderGit2 } from '@/components/icons'
+import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
-import { StatusDot } from '@/components/ui/status-dot'
+import { IconTile } from '@/components/ui/icon-tile'
+import { RelativeTime } from '@/components/ui/relative-time'
+import { StateBadge } from '@/components/ui/status-dot'
+import { WorkspaceIcon } from '@/components/ui/workspace-icon'
 import {
   CommandEmpty,
   CommandGroup,
@@ -21,7 +24,7 @@ import {
 import { api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import { branchLabel } from '@/lib/repos'
-import { presentRun, runLabel, stateLabel, stateTone } from '@/lib/status'
+import { presentRun, runLabel, stateLabel, stateMark, stateTone } from '@/lib/status'
 import { surfaces } from '@/lib/surfaces'
 import { useStore } from '@/store'
 import { useCapability, useSelf, useStale, useStateContext } from '@/store/hooks'
@@ -36,6 +39,7 @@ const personRunLimit = 8
 const destinationCommandIDs: Record<string, true> = {
   board: true,
   overview: true,
+  overlaps: true,
   connectors: true,
   assistant: true,
   launch: true,
@@ -45,7 +49,7 @@ const destinationCommandIDs: Record<string, true> = {
   close: true,
 }
 
-const navigationCommandIDs = new Set(['board', 'overview', 'connectors'])
+const navigationCommandIDs = new Set(['board', 'overview', 'overlaps', 'connectors'])
 
 // The label leads so a canonical match outscores an alias.
 const searchValue = (command: Command) => (command.value ? `${command.label} ${command.value}` : command.label)
@@ -143,7 +147,7 @@ export function PaletteBody({
     const pr = run.start_pr ? ` ${run.start_pr.repository}#${run.start_pr.number}` : ''
     return `${runLabel(run)} ${branchLabel(run)}${backup}${pr} ${run.harness} ${workspaces[run.workspace_id]?.name ?? ''} ${run.id}`
   }
-  const runItems = (search ? runs : runs.slice(0, browseRunLimit)).map(({ run, state }) => ({ run, state, value: runValue(run) }))
+  const runItems = (search ? runs : runs.slice(0, browseRunLimit)).map(({ run, state, since }) => ({ run, state, since, value: runValue(run) }))
   const query = search.trim().toLowerCase()
   const people = query.length < 2 ? [] : Object.values(members)
     .filter((member) => !member.pending && member.display_name.toLowerCase().includes(query))
@@ -159,23 +163,23 @@ export function PaletteBody({
     navigate(name, params)
   }
 
-  const runItem = ({ run, state }: Pick<RunRow, 'run' | 'state'>, value: string) => (
+  // A branch holds a slash, so the second line joins its facts with commas.
+  const runItem = ({ run, state, since }: Pick<RunRow, 'run' | 'state'> & { since?: string }, value: string) => (
     <CommandItem
       key={value}
       value={value}
       onSelect={() => go('run', { runId: run.id })}
-      className="items-start py-1"
+      className="min-h-11.5 gap-2.5 py-1"
     >
-      <StatusDot tone={stateTone[state]} className="mx-1 mt-1 shrink-0" />
+      <IconTile aria-hidden className="size-6 rounded-control-sm"><AgentGlyph agent={run.harness} /></IconTile>
       <span className="min-w-0 flex-1">
-        <span className="block truncate">{runLabel(run)}</span>
+        <span className="block truncate font-medium text-text">{runLabel(run)}</span>
         <span className="block truncate text-ui-sm text-muted">
-          {workspaces[run.workspace_id]?.name ?? 'Workspace'} · {run.start_pr && `#${run.start_pr.number} · `}{branchLabel(run) || 'No branch'}
+          {[workspaces[run.workspace_id]?.name ?? 'Workspace', run.start_pr && `#${run.start_pr.number}`, branchLabel(run) || 'No branch'].filter(Boolean).join(', ')}
         </span>
       </span>
-      <span className="shrink-0 text-ui-sm font-medium text-muted">
-        {stateLabel[state]}
-      </span>
+      <RelativeTime at={since ?? run.stateChangedAt} compact className="shrink-0 text-ui-sm text-muted tabular-nums" />
+      <StateBadge tone={stateTone[state]} mark={stateMark[state]}>{stateLabel[state]}</StateBadge>
     </CommandItem>
   )
 
@@ -231,7 +235,7 @@ export function PaletteBody({
         placeholder="Search commands, sessions, people, workspaces…"
       />
       <CommandList browseOrder={browseOrder} className="min-h-0 px-1 pb-1">
-        <CommandEmpty className="py-4">No commands, sessions, people, or workspaces match.</CommandEmpty>
+        <CommandEmpty>No commands, sessions, people, or workspaces match.</CommandEmpty>
 
         <CommandGroup heading="Navigate">
           {navigationCommands.map(item)}
@@ -258,7 +262,7 @@ export function PaletteBody({
                   go('board')
                 }}
               >
-                <span aria-hidden className="flex shrink-0"><Avatar name={member.display_name} color={member.color} /></span>
+                <span aria-hidden className="flex shrink-0"><Avatar name={member.display_name} member={member} /></span>
                 <span className="min-w-0 flex-1 truncate">{you ? 'Show only your sessions' : `Show only ${member.display_name}'s sessions`}</span>
               </CommandItem>
               {runs.filter(({ run }) => ownedBy(ctx, run, member.id)).slice(0, personRunLimit).map((row) => runItem(row, `${member.display_name} ${runLabel(row.run)} ${row.run.id}`))}
@@ -283,7 +287,7 @@ export function PaletteBody({
               value={value}
               onSelect={() => go('workspace', { workspaceId: w.id })}
             >
-              <FolderGit2 />
+              <WorkspaceIcon workspace={w} className="size-4" />
               <span className="min-w-0 flex-1 truncate">{w.name}</span>
               <span className="max-w-32 truncate text-ui-sm text-muted">{w.base_branch}</span>
             </CommandItem>
@@ -293,7 +297,7 @@ export function PaletteBody({
         {focusedContext && (
           <>
             <CommandSeparator />
-            <CommandGroup heading={`Focused session · ${runLabel(focusedContext.run)}`}>
+            <CommandGroup heading={`Focused session / ${runLabel(focusedContext.run)}`}>
               {focusedCommands.map(item)}
             </CommandGroup>
           </>

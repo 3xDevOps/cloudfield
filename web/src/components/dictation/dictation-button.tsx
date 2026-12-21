@@ -6,8 +6,9 @@ import { setDictationState, type DictationState } from '@/components/dictation/s
 import { dictationHints, insertTranscript, withoutTranscript } from '@/components/dictation/text'
 import { DictationVeil } from '@/components/dictation/veil'
 import { base64, encodeWav, maxSeconds, resampler } from '@/components/dictation/wav'
-import { LoaderCircle, Mic, Square, X } from '@/components/icons'
+import { Mic, Square, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { Spinner } from '@/components/ui/spinner'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -61,10 +62,12 @@ function clock(ms: number): string {
  * streams dictation, the words appear greyed in the box while the person speaks; otherwise, and whenever streaming
  * fails, `dictation.transcribe` turns the whole recording into text after it stops.
  */
-export function DictationButton({ textarea, onInsert, hints }: {
+export function DictationButton({ textarea, onInsert, hints, className }: {
   textarea: RefObject<HTMLTextAreaElement | null>
   onInsert: (next: string) => void
   hints?: string[]
+  /** The idle mic's size, to match the tools beside it. */
+  className?: string
 }) {
   const { offered, live: streams } = useDictation()
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
@@ -319,7 +322,7 @@ export function DictationButton({ textarea, onInsert, hints }: {
     onContextMenu: (event: React.MouseEvent) => event.preventDefault(),
   }
 
-  const pill = 'mr-2 min-w-28 justify-center gap-2 px-3 tabular-nums coarse:min-w-32'
+  const pill = 'min-w-28 justify-center gap-2 px-3 tabular-nums pointer-fine:mr-2'
   return (
     <span ref={mine} data-dictation className="inline-flex shrink-0">
       {phase.kind !== 'idle' && (
@@ -329,7 +332,7 @@ export function DictationButton({ textarea, onInsert, hints }: {
           size="icon-sm"
           variant="ghost"
           label="Cancel dictation"
-          hint="Cancel dictation (Escape)"
+          hint="Cancel dictation / Esc"
           className="self-center pointer-fine:mr-0.5 coarse:justify-end coarse:pr-px coarse:after:inset-0"
           onMouseDown={(event) => event.preventDefault()}
           onClick={cancel}
@@ -338,14 +341,14 @@ export function DictationButton({ textarea, onInsert, hints }: {
         </Button>
       )}
       {phase.kind === 'recording' ? (
-        <Button type="button" size="pill" variant="danger" aria-label="Dictate" aria-pressed hint={`Stop dictation, Escape cancels. Stops by itself at ${clock(maxSeconds * 1000)}.`} className={cn(pill, 'touch-none select-none')} {...handlers}>
-          <Square className="fill-current" aria-hidden />
+        <Button type="button" size="sm" variant="secondary" aria-label="Dictate" aria-pressed hint={`Stop dictation, Escape cancels. Stops by itself at ${clock(maxSeconds * 1000)}.`} className={cn(pill, 'touch-none bg-selection select-none hover:not-aria-disabled:bg-selection')} {...handlers}>
+          <Square className="size-3 fill-current" aria-hidden />
           <span aria-hidden className="flex h-4 items-center gap-0.5">
             {Array.from({ length: meterBars }, (_, i) => (
               <span
                 key={i}
                 data-slot="dictation-meter"
-                className="h-full w-[3px] rounded-full bg-current transition-transform duration-75 motion-reduce:transition-none"
+                className="h-full w-0.75 rounded-full bg-current transition-transform duration-100 motion-reduce:transition-none"
                 style={{ transform: `scaleY(${0.35 + 0.65 * (meter.levels[i] ?? 0)})` }}
               />
             ))}
@@ -353,16 +356,16 @@ export function DictationButton({ textarea, onInsert, hints }: {
           <span aria-hidden>{clock(meter.elapsed)}</span>
         </Button>
       ) : phase.kind !== 'idle' ? (
-        <Button type="button" size="pill" variant="secondary" aria-label="Dictate" aria-pressed={phase.kind === 'starting'} aria-disabled hint="Escape cancels" className={cn(pill, 'aria-disabled:cursor-default aria-disabled:opacity-100')} {...handlers}>
-          <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />
+        <Button type="button" size="sm" variant="secondary" aria-label="Dictate" aria-pressed={phase.kind === 'starting'} aria-disabled hint="Escape cancels" className={cn(pill, 'aria-disabled:cursor-default aria-disabled:opacity-100')} {...handlers}>
+          <Spinner className="text-current" />
           <span aria-hidden>{waiting[phase.kind]}</span>
         </Button>
       ) : (
-        <Button type="button" size="icon-sm" variant="ghost" label="Dictate" aria-pressed={false} hint="Dictate: tap to start and stop, or hold to talk" className="touch-none text-text select-none" {...handlers}>
+        <Button type="button" size="icon-sm" variant="ghost" label="Dictate" aria-pressed={false} hint="Dictate: tap to start and stop, or hold to talk" className={cn('touch-none select-none', className)} {...handlers}>
           <Mic />
         </Button>
       )}
-      <span role="status" aria-live="polite" className="sr-only">{status}</span>
+      <span role="status" className="sr-only">{status}</span>
       {veil && <DictationVeil {...veil} />}
     </span>
   )

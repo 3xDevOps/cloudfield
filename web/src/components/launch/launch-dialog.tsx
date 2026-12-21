@@ -1,35 +1,34 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Dialog as DialogPrimitive } from 'radix-ui'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { toast } from 'sonner'
 import { useDictating } from '@/components/dictation/state'
 import { launchDraftGatewayPending, type BranchStart, type LaunchDraft } from '@/components/launch/draft'
-import { BranchPicker } from '@/components/launch/branch-picker'
+import { BranchPicker, startLabel } from '@/components/launch/branch-picker'
 import { RefusalNotes, SignedOutNote } from '@/components/launch/agent-picker'
 import { AccountPicker, readiness, useAccountStatus } from '@/components/launch/account-picker'
 import { agentLabel } from '@/components/launch/modes'
 import { loginAgent } from '@/components/agents/agent-logins'
 import { useCodexPicker } from '@/components/launch/codex-login-picker'
-import { LoginPicker, MoveSwitch, useOwnLogins } from '@/components/launch/login-picker'
-import { automaticFallback, BranchField, ChildRunsSwitch, type ChildRunsChoice, fallbackParams, FallbackOptions, ownLoginsOnly, RunLimitsOption, WorkspaceLine } from '@/components/launch/launch-options'
+import { billedPerUse, LoginPicker, MoveChoice, useOwnLogins } from '@/components/launch/login-picker'
+import { automaticFallback, BranchField, ChildRunsOption, type ChildRunsChoice, fallbackParams, FallbackOptions, ownLoginsOnly, RunLimitsOption, WorkspacePicker } from '@/components/launch/launch-options'
 import { useModelSelection } from '@/components/launch/model-picker'
+import { LaunchNote } from '@/components/launch/launch-note'
 import { PermissionControl, permissionFeature, permissionLabel } from '@/components/launch/permission-control'
 import { PermissionPromptsControl, permissionPromptSelection } from '@/components/launch/permission-prompts-control'
 import { ExtraRepos } from '@/components/launch/extra-repos'
 import { handLaunchImages, useLaunchImages } from '@/components/launch/launch-images'
-import { PhoneLaunchSheet } from '@/components/launch/phone-launch'
 import { ClosedDrafts, LinkedIssue, OfferedFollowUp, OfferedIssue } from '@/components/launch/linked-issue'
-import { AgentField, AgentOptions, needsTask, TaskField, useAgentChoice } from '@/components/launch/run-fields'
-import { emptyLimits, loweredText, parseLimits, useServerRunLimits } from '@/components/launch/run-limits'
+import { LaunchTools, needsTask, TaskField, useAgentChoice } from '@/components/launch/run-fields'
+import { emptyLimits, limitsText, loweredText, parseLimits, useServerRunLimits } from '@/components/launch/run-limits'
 import { useWarmBase } from '@/components/launch/warm-base'
 import { fallbackFromSaved, fallbackToSaved, SaveAccountDefault, SavedIssues, savedOwnLogins } from '@/components/launch/saved-defaults'
 import { HoldingSandboxes, holdingSandboxes } from '@/components/launch/holding-sandboxes'
 import { AdoptCommand, adoptCommand, SetupOutput, setupOutput } from '@/components/launch/setup-output'
-import { LoaderCircle, X } from '@/components/icons'
+import { Coins, TriangleAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Kbd } from '@/components/ui/kbd'
-import { SlideOut } from '@/components/ui/slide-out'
 import { api, ApiError, codeUnavailable, type RunLaunchParams } from '@/lib/api'
 import { launchWaitFeature, type PermissionPrompts } from '@/lib/types'
 import { autoAllowFeature, permissionPromptDefaultsFeature } from '@/routes/run/auto-allow'
@@ -38,35 +37,27 @@ import { mobileScreen, useIsMobile } from '@/lib/breakpoints'
 import { message } from '@/lib/format'
 import { multiRepoFeature, multiRepoMethod } from '@/lib/repos'
 import type { AgentLogin, Member, Permission, Run } from '@/lib/types'
-import { useDrag, useReturnFocus } from '@/lib/hooks'
+import { useReturnFocus } from '@/lib/hooks'
 import { isPress, shortcutLabel } from '@/lib/keybindings'
-import { splitterTarget } from '@/lib/keys'
-import { cn, focusRing, randomID, surface } from '@/lib/utils'
+import { cn, randomID } from '@/lib/utils'
 import { type RootState, sameIdentity, useStore } from '@/store'
 import { useChildSettings, useChildSettingsRead } from '@/store/children'
 import { rememberChoice, saveLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
-import { useCapability, useCommandName, useIsWorkspaceAdmin, useLoginsServer, useMainWidth, useSelf } from '@/store/hooks'
+import { useCapability, useCommandName, useIsWorkspaceAdmin, useLoginsServer, useSelf } from '@/store/hooks'
 import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
-import { maxLaunchWidth, minLaunchWidth } from '@/store/ui'
 
 // A launch refused because an added login is signed out names it (internal/scheduler/agent_logins_launch.go).
 const signedOutLogin = /\blogin is signed out: login ([^:\s]+): /
 
-/** A collapsed draft stays mounted; `visible` keeps its surface only through the closing slide. */
-export function LaunchDialog({ open = true, visible = true }: { open?: boolean; visible?: boolean }) {
+/** A collapsed draft stays mounted with its form shut, so its state is there when it opens again. */
+export function LaunchDialog({ open = true }: { open?: boolean }) {
   const returnFocus = useReturnFocus()
   const phone = useIsMobile()
-  const launchWidth = useStore((s) => s.launchWidth)
-  const setLaunchWidth = useStore((s) => s.setLaunchWidth)
-  const launchMaxWidth = Math.min(maxLaunchWidth, useMainWidth())
-  const visibleLaunchWidth = Math.min(launchWidth, launchMaxWidth)
-  const beginDrag = useDrag()
   const [identityKey] = useState(() => useStore.getState().identityKey)
   const [restored] = useState(() => useStore.getState().launchDraft)
   const [draftID] = useState(() => restored?.id ?? randomID('launch-draft'))
   const ended = useRef(false)
-  const outsideClick = useRef(false)
   const [reopened, setReopened] = useState(restored?.reopened ?? false)
   const storageFailed = useRef(false)
   const choiceEdited = useRef(false)
@@ -173,11 +164,9 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   // Text from the Linear page is the member's own pick, not text shared from another app.
   const [handed, setHanded] = useState(() => (offered || !prefill ? null : { text: prefill, title: offeredFollowUp ? followUpNotice : sharedNotice }))
   const shared = handed && task === handed.text ? handed.title : undefined
-  const closedOffer = closedDrafts.length > 0 && <ClosedDrafts drafts={closedDrafts} onRestore={(id) => restoreClosed(id)} onDiscard={(id) => discardClosed(id)} />
-  const linked = (
+  const offers = (
     <>
-      {phone && closedOffer}
-      {link && <LinkedIssue link={link} onUnlink={() => setLink(null)} />}
+      {closedDrafts.length > 0 && <ClosedDrafts drafts={closedDrafts} onRestore={(id) => restoreClosed(id)} onDiscard={(id) => discardClosed(id)} />}
       {pending && <OfferedIssue draft={link} offered={pending} onUse={() => { setTask(offeredTask); setLink(pending); setTaken(pending); setFollowUp(null) }} />}
       {pendingFollowUp && (
         <OfferedFollowUp
@@ -197,6 +186,8 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const [error, setError] = useState<string | null>(null)
   const [setup, setSetup] = useState<string | null>(null)
   const [branchRefused, setBranchRefused] = useState(false)
+  // A draft that starts from a branch or pull request opens with its starting point and its warnings in view.
+  const [optionsOpen, setOptionsOpen] = useState(() => Boolean(restored?.start))
   const [holding, setHolding] = useState<ReturnType<typeof holdingSandboxes>>(null)
   const [holdingFreed, setHoldingFreed] = useState(false)
   const [unadopted, setUnadopted] = useState<{ workspace: string; command: string } | null>(null)
@@ -337,21 +328,6 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     setPickedWorkspace(workspaceID)
     if (task.trim()) setReopened(true)
     close()
-  }
-
-  const startResize = (event: React.PointerEvent) => {
-    event.preventDefault()
-    const startX = event.clientX
-    const drag = beginDrag()
-    window.addEventListener('pointermove', (ev) => setLaunchWidth(Math.min(launchMaxWidth, Math.max(minLaunchWidth, visibleLaunchWidth + ev.clientX - startX))), { signal: drag.signal })
-    for (const end of ['pointerup', 'pointercancel']) window.addEventListener(end, () => drag.abort(), { signal: drag.signal })
-  }
-
-  const resizeKey = (event: React.KeyboardEvent) => {
-    const next = splitterTarget(event.key, { value: visibleLaunchWidth, min: minLaunchWidth, max: launchMaxWidth, grow: 'ArrowRight', shrink: 'ArrowLeft' })
-    if (next === null) return
-    event.preventDefault()
-    setLaunchWidth(Math.min(launchMaxWidth, Math.max(minLaunchWidth, next)))
   }
 
   /** Ends the form; `keep` adds a form with a task to the closed drafts New session offers to restore, or collapses one with images, which a closed draft cannot hold. */
@@ -508,93 +484,93 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       setLaunching(false)
       setError(message(err))
       setSetup(setupOutput(err))
-      setBranchRefused(err instanceof ApiError && err.data?.reason === 'invalid_branch_name')
+      const refusedName = err instanceof ApiError && err.data?.reason === 'invalid_branch_name'
+      setBranchRefused(refusedName)
+      if (refusedName) setOptionsOpen(true)
       setHolding(holdingSandboxes(err))
       const command = adoptCommand(err)
       setUnadopted(command ? { workspace: workspaceID, command } : null)
     }
   }
 
+  const lastSessionNote = !last || pickedWorkspace !== null || workspaceID !== last.workspace_id ? null
+    : harness === last.harness ? 'Same workspace and agent as your last session.' : 'Workspace from your last session.'
   const notes = (
     <>
       {launchDraftError && (
-        <Callout
+        <LaunchNote
           tone="failed"
-          role="alert"
           title={launchDraftError === launchDraftGatewayPending ? 'Draft recovery is waiting for the gateway.' : 'Your saved launch draft could not be read or saved.'}
-          actions={<Button type="button" size="sm" variant="secondary" onClick={clearLaunchDraftError}>{launchDraftError === launchDraftGatewayPending ? 'Continue in memory' : 'Start a new draft'}</Button>}
+          action={<Button type="button" size="card" variant="secondary" onClick={clearLaunchDraftError}>{launchDraftError === launchDraftGatewayPending ? 'Continue in memory' : 'Start a new draft'}</Button>}
         >
           {launchDraftError}
-          {launchDraftError === launchDraftGatewayPending
-            ? ' A reload would lose this form until it answers.'
-            : ' Start a new draft to replace the unreadable saved data.'}
-        </Callout>
+          {launchDraftError === launchDraftGatewayPending ? ' A reload would lose this form until it answers.' : ''}
+        </LaunchNote>
       )}
       {accountsReadError && (
-        <Callout
+        <LaunchNote
           tone="failed"
-          role="alert"
           title="Accounts could not be read."
-          actions={<Button type="button" size="sm" variant="secondary" onClick={() => setAccountAttempt((attempt) => attempt + 1)}>Retry account read</Button>}
+          action={<Button type="button" size="card" variant="secondary" onClick={() => setAccountAttempt((attempt) => attempt + 1)}>Retry account read</Button>}
         >
-          {accountsReadError} Retry before launching to confirm the selected account is still available.
-        </Callout>
+          {accountsReadError}
+        </LaunchNote>
       )}
-      {workspaceID && !workspace && (
-        <Callout tone="failed" role="alert" title="This workspace no longer exists.">
-          {phone ? 'Choose another repository; your task is kept.' : 'Pick another workspace in the sidebar; your task is kept.'}
-        </Callout>
-      )}
-      {agentError && <Callout tone="failed" role="alert">{agentError}</Callout>}
+      {workspaceID && !workspace && <LaunchNote tone="failed" title="This workspace no longer exists.">Pick another workspace; your task is kept.</LaunchNote>}
+      {agentError && <LaunchNote tone="failed" title={agentError} />}
       {listMatters && ownRead?.error && (
-        <Callout
+        <LaunchNote
           tone="failed"
-          role="alert"
           title="Your logins could not be read."
-          actions={<Button type="button" size="sm" variant="secondary" onClick={() => setLoginAttempt((n) => n + 1)}>Retry login read</Button>}
+          action={<Button type="button" size="card" variant="secondary" onClick={() => setLoginAttempt((n) => n + 1)}>Retry login read</Button>}
         >
           {ownRead.error}{login && ` Launch waits for them, since you picked ${login.name}.`}
-        </Callout>
-      )}
-      {loginsOffered && ownLogins?.length === 1 && !ownLogins[0]!.automatic && (
-        <p className="text-ui-sm text-state-needs-you">
-          Your only login has Automatic off, so a session that names no login is refused until you turn Automatic on, on Agents or with <span className="font-code">{cli} agent logins auto {ownLogins[0]!.name} on</span>.
-        </p>
-      )}
-      {noAgents && (
-        <Callout
-          tone="neutral"
-          title={sharedAccount ? `Neither you nor ${accountName} has an agent installed.` : 'No agent is installed in your environment.'}
-          actions={<Button type="button" size="sm" onClick={setUp}>Set up an agent</Button>}
-        >
-          {sharedAccount && `A session on ${accountName}'s account uses ${accountName}'s login and your installation of the agent, or ${accountName}'s when you have none.`}
-        </Callout>
-      )}
-      {agents && agentError === null && <RefusalNotes agents={agents} accountName={accountName} accountPlace={phone ? 'More options → Account' : 'Account'} />}
-      {agents && agentError === null && !codex.selected && <SignedOutNote agent={choice.agent} owner={sharedAccount ? accountName : undefined} signedIn={!!pickedAdded && !pickedAdded.problem} />}
-      {pickedAdded?.problem && (
-        <Callout
-          tone="needs-you"
-          role="status"
-          title={`Your login ${pickedAdded.name} is signed out`}
-          actions={addedRefused
-            ? <span className="font-code text-ui-sm break-words">{addedRefused}</span>
-            : canSignIn && <Button type="button" size="sm" variant="secondary" onClick={() => openSignIn({ agent: loginAgent, mode: 'again', login: pickedAdded.id, name: pickedAdded.name })}>Sign in to {pickedAdded.name} again</Button>}
-        >
-          <p className="font-code text-ui-sm">{pickedAdded.problem}</p>
-        </Callout>
+        </LaunchNote>
       )}
       {savedRead.error && (
-        <Callout
+        <LaunchNote
           tone="failed"
-          role="alert"
           title="Your saved launch choices could not be read."
-          actions={<Button type="button" size="sm" variant="secondary" onClick={() => setSavedAttempt((n) => n + 1)}>Try again</Button>}
+          action={<Button type="button" size="card" variant="secondary" onClick={() => setSavedAttempt((n) => n + 1)}>Try again</Button>}
         >
-          {savedRead.error} {saved ? 'The choices shown are the ones last read from the server.' : 'The choices shown are this browser\'s last launch.'}
-        </Callout>
+          {savedRead.error} {saved ? 'Showing the choices last read from the server.' : 'Showing this browser\'s last launch.'}
+        </LaunchNote>
       )}
+      {agents && agentError === null && !codex.selected && <SignedOutNote agent={choice.agent} owner={sharedAccount ? accountName : undefined} signedIn={!!pickedAdded && !pickedAdded.problem} />}
+      {pickedAdded?.problem && (
+        <LaunchNote
+          tone="warning"
+          title={`Your login ${pickedAdded.name} is signed out`}
+          action={addedRefused
+            ? undefined
+            : canSignIn && <Button type="button" size="card" variant="secondary" onClick={() => openSignIn({ agent: loginAgent, mode: 'again', login: pickedAdded.id, name: pickedAdded.name })}>Sign in to {pickedAdded.name} again</Button>}
+        >
+          <p className="font-code">{pickedAdded.problem}</p>
+          {addedRefused && <p className="font-code">{addedRefused}</p>}
+        </LaunchNote>
+      )}
+      {loginsOffered && ownLogins?.length === 1 && !ownLogins[0]!.automatic && (
+        <LaunchNote tone="warning" title="Your only login has Automatic off, so a launch that names no login is refused.">
+          Turn Automatic on, on Agents or with <code className="font-code">{cli} agent logins auto {ownLogins[0]!.name} on</code>.
+        </LaunchNote>
+      )}
+      {agents && agentError === null && <RefusalNotes agents={agents} accountName={accountName} accountPlace="More options > Account" />}
       {saved && <SavedIssues title="Saved defaults not used" issues={(saved.invalid ?? []).filter((issue) => !issue.field.startsWith('agents.') || issue.field.split('.')[1] === harness)} />}
+      {noAgents && (
+        <LaunchNote
+          tone="neutral"
+          title={sharedAccount ? `Neither you nor ${accountName} has an agent installed.` : 'No agent is installed in your environment.'}
+          action={<Button type="button" size="card" variant="secondary" onClick={setUp}>Set up an agent</Button>}
+        >
+          {sharedAccount && `A session on ${accountName}'s account uses ${accountName}'s login and your installation of the agent, or ${accountName}'s when you have none.`}
+        </LaunchNote>
+      )}
+      {allWorkspaces.length === 0 && (
+        <LaunchNote tone="neutral" title="No workspace to launch in yet." action={<Button type="button" size="card" variant="secondary" onClick={() => { close(); navigate('workspaces') }}>Add a workspace</Button>}>
+          A session runs on a workspace&apos;s repository.
+        </LaunchNote>
+      )}
+      {lastSessionNote && <LaunchNote tone="neutral" title={lastSessionNote} />}
     </>
   )
   // Ticks while open, so a usage window that resets drops out.
@@ -606,11 +582,11 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const loginUsage = { default: accountStatus[ownAccountID]?.usage?.find((provider) => provider.provider === loginAgent) }
   const moves = !fallbackParams(fallback, accounts, account, ownForm).no_fallback
   const setMoves = (on: boolean) => { fallbackPicked.current = true; setFallback({ ...fallback, off: !on }) }
-  const moveSwitch = severalLogins && <MoveSwitch accounts={accounts.length > 1} moves={moves} onMoves={setMoves} disabled={launching} />
+  const moveChoice = severalLogins && <MoveChoice accounts={accounts.length > 1} moves={moves} onMoves={setMoves} disabled={launching} />
   const claudeChoice = loginsOffered && (ownLogins
     ? (
       <div className="flex flex-col gap-1">
-        <LoginPicker logins={ownLogins} value={login?.id ?? ''} onChange={(id) => setLogin(id ? { id, name: ownLogins.find((item) => item.id === id)?.name ?? id } : null)} onAdd={canSignIn ? () => openSignIn({ agent: loginAgent, mode: 'add', onAdded: pickAdded }) : undefined} addRefused={addedRefused} usage={loginUsage} now={now} moves={moves} move={moveSwitch} disabled={launching} />
+        <LoginPicker logins={ownLogins} value={login?.id ?? ''} onChange={(id) => setLogin(id ? { id, name: ownLogins.find((item) => item.id === id)?.name ?? id } : null)} onAdd={canSignIn ? () => openSignIn({ agent: loginAgent, mode: 'add', onAdded: pickAdded }) : undefined} addRefused={addedRefused} usage={loginUsage} now={now} moves={moves} move={moveChoice} disabled={launching} />
         {loginWait === 'gone' && login && <p role="alert" className="text-ui-sm text-state-failed">You have no login {login.name} any more. Pick another to launch.</p>}
       </div>
     )
@@ -630,9 +606,9 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
       ))
   const loginChoice = codex.field ?? claudeChoice
   const fallbackOffered = accounts.length > 1 || severalLogins
-  // A phone keeps the login and its switch above More options, in sight with it shut.
+  // A phone keeps the login and its box above More options, in sight with it shut.
   const accountChoice = (fallbackOffered || (!phone && loginChoice)) && (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
       {accounts.length > 1 && <AccountPicker accounts={accounts} ownAccountID={ownAccountID} value={account} onChange={(next) => { accountPicked.current = true; setError(null); setAccount(next) }} agentName={harness ? agentLabel(choice.agent, harness) : ''} status={accountReadiness} disabled={launching} />}
       {!phone && loginChoice}
       {fallbackOffered && !codex.pick && (
@@ -656,7 +632,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         <Button type="button" size="sm" variant="secondary" onClick={() => openSignIn({ agent: loginAgent, mode: 'again', login: signedOut.id, name: signedOut.name })}>Sign in to {signedOut.name} again</Button>
       )) : unadopted && (isAdmin
         ? <Button type="button" size="sm" variant="secondary" onClick={() => { close(); navigate('workspace', { workspaceId: unadopted.workspace }) }}>Open workspace settings</Button>
-        : <span className="text-ui-sm text-text">Ask a workspace admin to open Workspace settings → Repository → Review commit.</span>)}
+        : <span className="text-ui-sm text-text">Ask a workspace admin to open Workspace settings &gt; Repository &gt; Review commit.</span>)}
     >
       {unadopted && error.endsWith(' ' + unadopted.command) ? error.slice(0, -unadopted.command.length - 1) : error}
       {setup && <SetupOutput output={setup} />}{unadopted && <AdoptCommand command={unadopted.command} />}
@@ -664,7 +640,7 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
     </Callout>
   )
   const permissionChoice = permissionOffered && <PermissionControl value={permission} onChange={choosePermission} disabled={launching} />
-  const childRunsChoice = childRunsOffered && <ChildRunsSwitch value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />
+  const childRunsChoice = childRunsOffered && <ChildRunsOption value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} settings={childSettings} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />
   const branchStart = startOffered && workspace && (
     <BranchPicker key={workspaceID} phone={phone} workspaceID={workspaceID} defaultBranch={defaultBranch} start={start} branch={branch.trim()} disabled={launching}
       onChange={(next) => { setError(null); setSelectedStart(next) }} />
@@ -672,14 +648,41 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   const branchChoice = !continuing && <BranchField value={branch} onChange={(next) => { setError(null); setBranch(next) }} base={start && 'name' in start ? start.name : defaultBranch} extras={reposOffered && pickedExtras.length > 0} refused={branchRefused && error !== null} disabled={launching} />
   const reposChoice = reposOffered && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />
   const limitsChoice = limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />
-  const launchLabel = (
-    <>
-      {launching && <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />}
-      {late ? stillWaiting : launching ? 'Launching…' : 'Launch'}
-    </>
-  )
+  const branchName = start ? ('number' in start ? `#${start.number}` : start.name) : defaultBranch
+  const summaryParts = [
+    permissionOffered && (
+      <span key="permission" className={cn('inline-flex items-center gap-1 align-top', permission === 'root' && 'text-state-warning')}>
+        {permission === 'root' && <TriangleAlert aria-hidden className="size-3.5" />}
+        {permission === 'default' ? 'Default access' : permissionLabel(permission)}
+      </span>
+    ),
+    promptSelection && promptSelection.label !== 'Default' && <span key="prompts">{promptSelection.label}</span>,
+    (accounts.length > 1 || sharedAccount) && <span key="account">{sharedAccount ? `${accountName}'s account` : 'Your account'}</span>,
+    loginsOffered && login && <span key="login">{login.name}</span>,
+    loginsOffered && ownLogins && billedPerUse(ownLogins, login?.id ?? '', moves) && (
+      <span key="billing" className="inline-flex items-center gap-1 align-top"><Coins aria-hidden className="size-3.5" />Billed per use</span>
+    ),
+    codex.pick && <span key="codex">{codex.pick.name}</span>,
+    start && <span key="start">{startLabel(start, defaultBranch)}</span>,
+    !continuing && branch.trim() && <code key="branch" className="font-code">{branch.trim()}</code>,
+    reposOffered && pickedExtras.length > 0 && <span key="repos">+{pickedExtras.length} {pickedExtras.length === 1 ? 'repo' : 'repos'}</span>,
+    limitsOffered && parseLimits(limits).limits && limitsText(parseLimits(limits).limits ?? {}) && <span key="limits">{limitsText(parseLimits(limits).limits ?? {})}</span>,
+    childRunsOffered && childRuns && mode !== 'headless' && <span key="children">{childRuns === 'on' ? 'Subsessions on' : 'Subsessions off'}</span>,
+  ].filter(Boolean)
   // agents is null while the chosen account's list is read, and harness may still be the last account's.
-  const launchDisabled = launching || codex.blocked || !accountsRead || accountsReadError !== null || !workspace || !account || !harness || !agents || taskMissing || dictating || loginWait !== null || (listMatters && ownRead === null)
+  const blocked = !workspace ? (allWorkspaces.length ? 'Pick a workspace to launch in.' : 'Add a workspace to launch in.')
+    : !accountsRead ? 'Reading accounts…'
+    : accountsReadError !== null ? 'Read the accounts again to launch.'
+    : !account ? 'Pick an account to launch on.'
+    : !agents ? 'Loading agents…'
+    : !harness ? 'Pick an agent to launch.'
+    : taskMissing ? 'A Background session needs a task.'
+    : dictating ? 'Stop dictating to launch.'
+    : listMatters && ownRead === null ? 'Waiting for your logins…'
+    : loginWait === 'unread' ? 'Read your logins again to launch.'
+    : loginWait === 'gone' || codex.blocked ? (phone ? 'Pick another login.' : 'Pick another login under More options.')
+    : null
+  const launchDisabled = launching || blocked !== null
 
   const submitIfReady = () => { if (open && !launchDisabled) void submit() }
   const launchKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -690,73 +693,27 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
   }
 
   const summaryID = useId()
-  if (!visible) return null
-
   const summary = harness && agents && !agentError && (
     <LaunchSummary id={summaryID} choice={choice} permission={permissionOffered ? permission : undefined} prompts={promptSelection?.label} />
   )
-
-  if (phone) {
-    return (
-      <PhoneLaunchSheet
-        open={open}
-        onClose={() => discard(true)}
-        onDelete={reopened ? () => discard(false) : undefined}
-        onSubmit={submitIfReady}
-        onKeyDown={launchKeyDown}
-        task={task}
-        onTask={setTask}
-        images={imagesOffered ? pictures : undefined}
-        shared={shared}
-        linked={linked}
-        choice={choice}
-        onAgent={(name) => { setError(null); choice.choose(name) }}
-        workspaces={allWorkspaces}
-        workspace={workspace}
-        branchStart={branchStart && <div className="grid min-w-0 gap-2">{branchStart}{branchChoice}</div>}
-        onWorkspace={(id) => { setError(null); setPickedWorkspace(id) }}
-        accountName={sharedAccount ? accountName : undefined}
-        login={loginChoice || undefined}
-        lastSession={!last || pickedWorkspace !== null || workspaceID !== last.workspace_id ? 'none' : harness === last.harness ? 'repository and agent' : 'repository'}
-        onAddWorkspace={() => { close(); navigate('workspaces') }}
-        options={
-          <>
-            <AgentOptions choice={choice} onSetUp={setUp} onChoice={() => setError(null)} disabled={launching} />
-            {accountChoice}
-            {permissionChoice}
-            {promptsChoice}
-            {childRunsChoice}
-            {reposChoice}
-            {limitsChoice}
-            {!branchStart && <div className={group}>{branchChoice}</div>}
-          </>
-        }
-        notes={notes}
-        failure={failure}
-        disabled={launching}
-        onSetUp={setUp}
-        returnFocus={returnFocus}
-        summary={summary}
-        launch={<Button type="submit" form="launch-form" aria-describedby={summary ? summaryID : undefined} className="w-full" disabled={launchDisabled}>{launchLabel}</Button>}
-      />
-    )
-  }
+  const footnote = launching ? (late ? stillWaiting : 'Launching…') : blocked
+  const options = (
+    <>
+      {(branchStart || branchChoice) && <div className={group}>{branchStart}{branchChoice}</div>}
+      {accountChoice && <div className={group}>{accountChoice}</div>}
+      {(permissionChoice || promptsChoice) && <div className={group}>{permissionChoice}{promptsChoice}</div>}
+      {(childRunsChoice || reposChoice || limitsChoice) && <div className={group}>{childRunsChoice}{reposChoice}{limitsChoice}</div>}
+    </>
+  )
 
   return (
-    <Dialog open={open} modal={false} onOpenChange={(next) => { if (!next) discard(true) }}>
-      <SlideOut open={open} width={`${visibleLaunchWidth}px`}>
-      <DialogPrimitive.Content
+    <Dialog open={open} onOpenChange={(next) => { if (!next) discard(true) }}>
+      <DialogContent
         {...returnFocus}
-        forceMount
+        size="lg"
         onKeyDown={launchKeyDown}
-        onCloseAutoFocus={(event) => {
-          if (outsideClick.current) { event.preventDefault(); outsideClick.current = false }
-          else returnFocus.onCloseAutoFocus(event)
-        }}
         onPointerDownOutside={(event) => {
           event.preventDefault()
-          if (!open) return
-          outsideClick.current = true
           if (launching || dictating || task.trim() || pictures.images.length) {
             collapse()
             return
@@ -768,75 +725,76 @@ export function LaunchDialog({ open = true, visible = true }: { open?: boolean; 
         }}
         onEscapeKeyDown={(event) => { event.preventDefault(); collapse() }}
         onInteractOutside={(event) => event.preventDefault()}
-        className={cn(surface, 'relative grid h-full w-full grid-cols-1 grid-rows-[auto_minmax(0,1fr)] gap-3 overflow-clip rounded-none border-y-0 border-l-0 p-4 pt-[calc(1rem+var(--safe-top))] shadow-dialog outline-none')}
+        className={cn(
+          'grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0',
+          // The top edge stays put while notes and More options open under the task.
+          'md:top-21 md:max-h-[calc(100dvh-108px)] md:translate-y-0',
+          'max-md:max-h-[calc(100dvh-var(--keyboard-inset,0px)-var(--safe-top))] max-md:pb-0',
+        )}
       >
-        <DialogHeader>
+        <DialogHeader className="mb-0 px-4 pt-3.75 pb-3">
           <DialogTitle>New session</DialogTitle>
           <DialogDescription className="sr-only">Starts an agent in its own sandbox.</DialogDescription>
         </DialogHeader>
         <form
           id="launch-form"
-          className="-mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto px-1 py-1 [&>*]:shrink-0"
+          className="flex min-h-0 flex-col gap-3.5 overflow-y-auto px-4 pb-4 [&>*]:shrink-0"
           onSubmit={(event) => { event.preventDefault(); submitIfReady() }}
         >
-          {closedOffer}
-          <TaskField mode={mode} task={task} onTask={setTask} autoFocus shared={shared} linked={linked} images={imagesOffered ? pictures : undefined} />
-          <div className={group}>
-            <AgentField choice={choice} onSetUp={setUp} onChoice={edited} owner={sharedAccount ? accountName : undefined} picked={codex.selected ? { agent: 'codex', problem: codex.selected.problem } : pickedAdded && { agent: loginAgent, problem: pickedAdded.problem }} disabled={launching} />
-            <AgentOptions choice={choice} onSetUp={setUp} onChoice={edited} disabled={launching} />
-            {notes}
+          {offers}
+          <div className="flex min-w-0 flex-col rounded-composer bg-soft ring-1 ring-seam">
+            <TaskField
+              mode={mode}
+              task={task}
+              onTask={setTask}
+              autoFocus
+              shared={shared}
+              disabled={launching}
+              images={imagesOffered ? pictures : undefined}
+              chips={link && <LinkedIssue link={link} onUnlink={() => setLink(null)} />}
+              tools={(
+                <>
+                  <LaunchTools choice={choice} onSetUp={setUp} onChoice={edited} owner={sharedAccount ? accountName : undefined} picked={codex.selected ? { agent: 'codex', problem: codex.selected.problem } : pickedAdded && { agent: loginAgent, problem: pickedAdded.problem }} disabled={launching} />
+                  {allWorkspaces.length > 0 && <WorkspacePicker workspaces={allWorkspaces} value={workspaceID} onChange={(id) => { setError(null); setPickedWorkspace(id) }} branch={branchName} disabled={launching} />}
+                </>
+              )}
+            />
+            <div className="flex flex-col gap-0.5 px-3 pt-1.5 empty:hidden">{notes}</div>
+            {phone && loginChoice && <div className="px-3 pt-2">{loginChoice}</div>}
+            <Collapsible open={optionsOpen} onOpenChange={setOptionsOpen}>
+              <CollapsibleTrigger className="min-h-10 gap-2 rounded-t-none rounded-b-composer px-3 hover:bg-transparent [&:hover>span:first-of-type]:text-text">
+                <span className="shrink-0 font-medium text-muted">More options</span>
+                {summaryParts.length > 0 && (
+                  <span className="min-w-0 truncate text-ui-sm text-muted">
+                    {summaryParts.flatMap((part, index) => index ? [<span key={`/${index}`} aria-hidden className="mx-1.75 text-icon-faint">/</span>, part] : [part])}
+                  </span>
+                )}
+              </CollapsibleTrigger>
+              <CollapsibleContent className="flex flex-col gap-4 px-3 pb-3">{options}</CollapsibleContent>
+            </Collapsible>
           </div>
-          {branchStart && <div className={group}>{branchStart}{branchChoice}</div>}
-          <div className={group}>{accountChoice}</div>
-          <div className={group}>
-            {permissionChoice}
-            {promptsChoice}
-          </div>
-          <div className={group}>
-            {childRunsChoice}
-            {reposChoice}
-            {limitsChoice}
-          </div>
-          {!branchStart && <div className={group}>{branchChoice}</div>}
           {failure}
+          {summary}
         </form>
-        {summary}
-        <DialogFooter className="sm:items-center">
-          <div className="min-w-0 max-sm:order-last sm:mr-auto">
-            {branchStart ? <p aria-label="Target workspace" title={workspace.name} className="truncate text-ui-sm text-muted">In <span className="text-text">{workspace.name}</span></p> : <WorkspaceLine workspace={workspace} />}
-          </div>
+        <div className="flex min-w-0 items-center gap-2 border-t border-seam px-4 py-3 max-md:pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+          {/* A phone's full-width Launch shows its own spinner, so the word is only read out and Launch keeps its width. */}
+          <p className={cn('mr-auto flex min-w-0 items-center gap-1.75 text-ui-sm text-muted', !footnote && 'coarse:hidden max-md:hidden', launching && !late && 'max-md:sr-only')} role="status">
+            {footnote ?? <><Kbd>Esc</Kbd><span className="truncate">closes and keeps the draft</span></>}
+          </p>
           {reopened
-            ? <Button variant="ghost" className="text-state-failed hover:not-aria-disabled:text-state-failed" onClick={() => discard(false)}>Delete draft</Button>
-            : <Button variant="secondary" onClick={() => discard(false)}>Cancel</Button>}
-          <Button type="submit" form="launch-form" aria-describedby={summary ? summaryID : undefined} disabled={launchDisabled}>
-            {launchLabel}
-            <Kbd size="sm" aria-hidden className="border-current/35 text-current coarse:hidden">{shortcutLabel('launch-submit')}</Kbd>
+            ? <Button type="button" variant="danger" onClick={() => discard(false)} disabled={launching}>Delete draft</Button>
+            : <Button type="button" variant="secondary" className="max-md:hidden" onClick={() => discard(false)}>Cancel</Button>}
+          <Button type="submit" form="launch-form" aria-describedby={summary ? summaryID : undefined} className="max-md:flex-1" busy={launching} disabled={launchDisabled && !launching}>
+            Launch
+            <Kbd aria-hidden className="coarse:hidden">{shortcutLabel('launch-submit')}</Kbd>
           </Button>
-        </DialogFooter>
-        <DialogPrimitive.Close asChild>
-          <Button variant="ghost" size="icon-sm" label="Close" hint="Close, keeping a task as a draft" className="absolute top-2 right-2 z-20">
-            <X />
-          </Button>
-        </DialogPrimitive.Close>
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize launch panel"
-          aria-controls="launch-form"
-          aria-valuenow={Math.round(visibleLaunchWidth)}
-          aria-valuemin={minLaunchWidth}
-          aria-valuemax={launchMaxWidth}
-          tabIndex={0}
-          onPointerDown={startResize}
-          onKeyDown={resizeKey}
-          className={cn(focusRing, 'absolute inset-y-0 right-0 z-10 w-2 cursor-col-resize touch-none hover:bg-hover-chrome coarse:w-4')}
-        />
-      </DialogPrimitive.Content>
-      </SlideOut>
+        </div>
+      </DialogContent>
     </Dialog>
   )
 }
 
+/** What Launch starts with, read out as its description. */
 function LaunchSummary({ id, choice, permission, prompts }: {
   id: string
   choice: ReturnType<typeof useAgentChoice>
@@ -845,18 +803,15 @@ function LaunchSummary({ id, choice, permission, prompts }: {
 }) {
   const { label } = useModelSelection(choice.harness, choice.model.trim(), choice.accountMemberID)
   return (
-    <div id={id} className="flex flex-col gap-1 border-t border-seam pt-2 text-ui-sm text-muted">
-      <p tabIndex={0} className={cn(focusRing, 'max-h-[2lh] overflow-y-auto [overflow-wrap:anywhere]')}>Model <span className="text-text">{label}</span></p>
-      <div className="flex flex-wrap gap-x-4 gap-y-1 empty:hidden">
-        {permission && <p>Sandbox <span className={permission === 'root' ? 'text-state-needs-you' : 'text-text'}>{permissionLabel(permission)}</span></p>}
-        {prompts && <p>Prompts <span className="text-text">{prompts}</span></p>}
-      </div>
+    <div id={id} className="sr-only">
+      <p>Model {label}</p>
+      {permission && <p>Sandbox {permissionLabel(permission)}</p>}
+      {prompts && <p>Prompts {prompts}</p>}
     </div>
   )
 }
 
-// A group that renders nothing draws no seam.
-const group = 'flex flex-col gap-3 border-t border-seam pt-4 empty:hidden'
+const group = 'flex flex-col gap-4 border-t border-seam pt-4 first:border-t-0 first:pt-0'
 const sharedNotice = 'Shared from another app: review it before launching'
 const followUpNotice = 'Your answer from Needs you: review it before launching'
 

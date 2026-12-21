@@ -145,7 +145,7 @@ describe('daily card', () => {
     const input = screen.getByRole('region', { name: /The whole change/ })
     expect(within(input).getByText('line 1')).toBeTruthy()
     expect(within(input).getByText('line 1000')).toBeTruthy()
-    expect(within(input).getByText(`+1000 −0 · 1001 lines · ${formatBytes(new TextEncoder().encode(text).length)}`)).toBeTruthy()
+    expect(within(input).getByText(`+1000 −0 / 1001 lines / ${formatBytes(new TextEncoder().encode(text).length)}`)).toBeTruthy()
     expect(input.querySelector('.bg-diff-add-bg')).not.toBeNull()
     // The buttons sit outside the box that scrolls.
     const scroller = input.querySelector('[data-slot="daily-input"]')!
@@ -388,7 +388,7 @@ describe('a daily card that no longer waits', () => {
   it('done card says where and when it ran', () => {
     const at = '2026-12-15T10:42:00Z'
     render(<DailyEndedCard card={card()} end={{ state: 'done', where: 'your phone', at, result: 'origin/cloudfield/fix-login-redirect is at 7c41e0d.' }} onDismiss={vi.fn()} />)
-    expect(screen.getByText(`Done on your phone · ${clockTime(at)}`)).toBeTruthy()
+    expect(screen.getByText(`Done on your phone at ${clockTime(at)}`)).toBeTruthy()
     expect(screen.getByText('origin/cloudfield/fix-login-redirect is at 7c41e0d.')).toBeTruthy()
     expect(screen.queryByText(asOf)).toBeNull()
   })
@@ -600,7 +600,7 @@ describe('a waiting card in Needs you', () => {
     const cards = within(await screen.findByRole('list', { name: 'Needs you' }))
     const row = cards.getByRole('group', { name: 'Push 2 commits to cloudfield/fix-login-redirect' })
     expect(within(row).getByText('fix-login-redirect · atlas')).toBeTruthy()
-    expect(within(row).getAllByRole('button').map((button) => button.textContent)).toEqual(['Open card'])
+    expect(within(row).getAllByRole('button', { name: 'Open card' })).toHaveLength(1)
     // A kind this dashboard does not know keeps today's row.
     expect(cards.getByRole('group', { name: 'A later kind' })).toBeTruthy()
     act(() => fireEvent.click(within(row).getByRole('button', { name: 'Open card' })))

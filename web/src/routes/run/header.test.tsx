@@ -13,6 +13,7 @@ import { ResumeChoice } from '@/routes/run/resume-action'
 import { WorkflowChip } from '@/routes/run/workflow-panel'
 import { useStore } from '@/store'
 import { diffSnapshot } from '@/store/diff'
+import type { RunRecord } from '@/store/runs'
 import { alice, run, runRecords, serverInfo } from '@/test/fixtures'
 
 describe('the header state of a launched Enhanced session', () => {
@@ -28,7 +29,8 @@ describe('the header state of a launched Enhanced session', () => {
     act(() => useStore.getState().acpAck('run_1', { ...ack, live: false, starting: true }))
     render(<StateLine run={record} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
     expect(screen.getByRole('status').textContent).toBe('Starting')
-    expect(screen.getByRole('status').parentElement!.title).toMatch(/^Starting since .* A message you send now is delivered when the agent is ready\./)
+    expect(screen.getByRole('status').closest<HTMLElement>('[data-slot=state-badge]')!.title).toMatch(/^Starting since .* A message you send now is delivered when the agent is ready\./)
+    expect(screen.getByRole('status').closest('[data-slot=state-badge]')!.querySelector('[data-slot=status-mark]')!.getAttribute('data-mark')).toBe('start')
 
     act(() => useStore.getState().acpAck('run_1', { ...ack, live: true }))
     expect(screen.getByRole('status').textContent).toBe('Running')
@@ -75,7 +77,7 @@ describe('the header state of a session whose conversation the agent did not res
   it('names what is missing in place of Disconnected, once', () => {
     render(<StateLine run={record} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
     expect(screen.getByRole('status').textContent).toBe('Conversation not restored')
-    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('·restore conversation sess-1: Session not found·Claude Code · Enhanced')
+    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('/restore conversation sess-1: Session not found/Claude Code · Enhanced')
   })
 
   describe('for its owner, whom it asks', () => {
@@ -90,7 +92,7 @@ describe('the header state of a session whose conversation the agent did not res
     it('follows it with the agent\'s error alone', () => {
       render(<StateLine run={record} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls chip={<WorkflowChip run={record} open={false} onToggle={vi.fn()} />} />)
       expect(screen.getByRole('status').textContent).toBe('Conversation not restored')
-      expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('·restore conversation sess-1: Session not found·Claude Code · Enhanced')
+      expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('/restore conversation sess-1: Session not found/Claude Code · Enhanced')
     })
   })
 
@@ -156,7 +158,7 @@ describe('the header state of an open session with no sandbox', () => {
     const failed = runRecords(run({ ...open, sandbox: { state: 'none', error: 'setup script exited with code 1' } })).run_1!
     render(<StateLine run={failed} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
     expect(screen.getByRole('status').textContent).toBe('Sandbox did not start')
-    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('·setup script exited with code 1·Claude Code · Standard')
+    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('/setup script exited with code 1/Claude Code · Standard')
   })
 
   it('names a session an older server parked at its disk limit as having no sandbox, followed by its reason as written', () => {
@@ -166,7 +168,7 @@ describe('the header state of an open session with no sandbox', () => {
     const parked = runRecords(run({ ...open, state: 'needs-you', reason: 'disk limit: 33.1 GB of 32.0 GB', sandbox: { state: 'none', released_at: released } })).run_1!
     render(<StateLine run={parked} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
     expect(screen.getByRole('status').textContent).toBe(`No sandbox since ${clockTime(released)}`)
-    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('·disk limit: 33.1 GB of 32.0 GB·Claude Code · Standard')
+    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('/disk limit: 33.1 GB of 32.0 GB/Claude Code · Standard')
   })
 })
 
@@ -175,7 +177,7 @@ describe('the header state of a session marked complete', () => {
     const done = runRecords(run({ id: 'run_1', status: 'completed', state: 'finished', review: 'accepted', mode: 'acp', acp: true })).run_1!
     render(<StateLine run={done} agentName="Claude Code" narrow={false} compact={false} squeeze={false} controls />)
     expect(screen.getByRole('status').textContent).toBe('Completed')
-    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('·Claude Code · Enhanced')
+    expect(document.querySelector('[data-slot="state-reason"]')!.textContent).toBe('/Claude Code · Enhanced')
   })
 })
 
@@ -201,6 +203,66 @@ describe('the phone Changes tab', () => {
     act(() => useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:07:00Z', { files: [{ path: 'a.ts', additions: 4, deletions: 1 }] })))
     expect(tab.textContent).not.toContain('not current')
     expect(tab.textContent).toContain('+4')
+  })
+})
+
+describe('the phone view tabs', () => {
+  const every = ['session', 'trace', 'terminal', 'changes', 'files', 'browser'] as const
+  const nav = { go: vi.fn(), reveal: vi.fn(), focusComposer: vi.fn(), focusRequest: vi.fn() }
+  const header = (record: RunRecord, view: (typeof every)[number], views: (typeof every)[number][]) => {
+    useStore.setState({ diffs: {} })
+    render(
+      <Tabs value={view}>
+        <PhoneRunHeader run={record} view={view} views={views} nav={nav} agentName="Claude Code" keyboard={false} primary={null} detailsOpen={false} onDetails={vi.fn()} onWorkflow={vi.fn()} extra={[]} pullRequest={null} />
+      </Tabs>,
+    )
+  }
+  const tabs = () => screen.getAllByRole('tab').map((tab) => tab.textContent)
+  const enhanced = runRecords(run({ id: 'run_1', status: 'running', mode: 'acp', acp: true })).run_1!
+
+  it('offers every view the session has, Chat first and Changes beside it', () => {
+    header(enhanced, 'session', [...every])
+    expect(tabs()).toEqual(['Chat', 'Changes', 'Terminal', 'Trace', 'Files', 'Browser'])
+  })
+
+  it('leads a Standard session with Terminal and keeps a view the link named', () => {
+    header(runRecords(run({ id: 'run_1', status: 'running' })).run_1!, 'files', ['terminal', 'session', 'changes'])
+    expect(tabs()).toEqual(['Terminal', 'Chat', 'Changes', 'Files'])
+  })
+
+  it('offers the views past the first two tabs in the menu too', async () => {
+    header(enhanced, 'session', [...every])
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
+    const menu = await screen.findByRole('menu')
+    const items = within(menu).getAllByRole('menuitem').map((item) => item.textContent)
+    expect(items).toEqual(expect.arrayContaining(['Terminal', 'Trace', 'Files', 'Browser']))
+    expect(items).not.toContain('Changes')
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Browser' }))
+    expect(nav.go).toHaveBeenCalledWith('browser')
+  })
+
+  const resized = (slot: string) => {
+    const observers = new Map<Element, ResizeObserverCallback[]>()
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: Element) { observers.set(target, [...(observers.get(target) ?? []), this.callback]) }
+      disconnect() {}
+    })
+    onTestFinished(() => void vi.unstubAllGlobals())
+    header(enhanced, 'browser', [...every])
+    const chosen = screen.getByRole('tab', { name: 'Browser' })
+    chosen.scrollIntoView = vi.fn()
+    const target = document.querySelector(slot)!
+    act(() => observers.get(target)?.forEach((callback) => callback([], {} as ResizeObserver)))
+    return chosen.scrollIntoView
+  }
+
+  it('brings the chosen tab back in sight when a rotate narrows the strip', () => {
+    expect(resized('[data-slot=fade-strip]')).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
+  })
+
+  it('brings the chosen tab back in sight when the Changes counts widen the list', () => {
+    expect(resized('[role=tablist]')).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
   })
 })
 

@@ -138,7 +138,7 @@ session's own `127.0.0.1` or `::1` too. You don't have to bind to `0.0.0.0`.
 On the desktop, pick a forwarded site in a fresh **Browser** pane to open a
 local preview shared with the agent. If a server browser is already open,
 **Desktop** opens the site afresh; it doesn't copy logins or form
-entries. **Annotate** picks elements on the shared page. **Take over** gives
+entries. **Annotate** picks elements on the shared page. **Take control** gives
 you control. Click outside the pane to give it back. **Server browser**, closing
 the pane or disconnecting ends the local preview. The server browser has its
 own tabs and cookies. Use it for sites outside the session.
@@ -1282,7 +1282,50 @@ restore) and a matching timeline note. Explicit Delete remains separate.
 only, to rename someone else) and returns `{"member":Member}`. The name is
 trimmed and must be 1 to 64 characters with no control characters; a bad
 name is `-32602` with the reason. Each rename publishes `member.changed`
-(`{"member_id":"...","display_name":"..."}`) in every workspace.
+(`{"member_id":"...","display_name":"...","color":"#rrggbb","color_dark":"#rrggbb","color_chosen":false}`)
+in every workspace.
+
+A `Member` carries `color` (readable on both themes: the light theme's, the
+terminal's and the one to show where a client knows no other), `color_dark`
+(a brighter one for the dark theme) and `color_chosen` (`true` when the member
+picked the color; both fields then hold it). An older server sends neither of
+the last two and shows `color` on both themes. `member.color` accepts `{"color":"#rrggbb"}`, the
+member's choice for both themes, or `{"automatic":true}`, which has the server
+draw the member's colors again, and `member_id`, super admin only, for someone
+else. It returns `{"member":Member}`. A color with `automatic` is `-32602`.
+Every member whose colors changed gets a `member.changed` under the workspace
+id `server`, which reaches each member who sees them: the member the call
+named, with the caller as actor, and each one whose drawn color was too close
+to the chosen one and was drawn again, with no actor. `server.info` lists
+`automatic-color` in `features` when the server takes `automatic`.
+
+A `Member` carries `picture`, the version of their GitHub picture (the first
+12 hex digits of its sha256), and a `Workspace` carries `icon`, the version
+of its GitHub owner's picture; each is absent without one, and from an older
+server. `GET /api/v1/member/{id}/picture` serves the member's picture to a
+caller who sees the member, and `GET /api/v1/workspace/{id}/icon` the
+workspace's icon to a caller who reaches the workspace; to anyone else either
+is `404`, as for one that does not exist. Both take the bearer token as every
+`/api/v1` call does and answer the bytes GitHub sent, as `image/png`,
+`image/jpeg`, `image/gif` or `image/webp`, with `ETag` (the full sha256 in
+quotes; a matching `If-None-Match` gets `304`), `Cache-Control: private`,
+`X-Content-Type-Options: nosniff` and `Content-Security-Policy: sandbox`.
+Over JSON, `member.picture` (`{"member_id":"..."}`) and `workspace.icon`
+(`{"workspace_id":"..."}`) return `{"content_type":"...","bytes":"<base64>","sha256":"..."}`.
+`member.picture.refresh` accepts `{"member_id":"..."}`, empty for the caller
+and super admin only for someone else, asks GitHub for the picture at once,
+at most once a minute per member, and returns `{"member":Member}`; GitHub's
+failure, or a refresh within the minute, is `-32004` with its reason. A
+picture that changed publishes `member.changed`, with `picture`, under the
+workspace id `server`. An icon that changed publishes `workspace.icon.changed`,
+`{"icon":"..."}` with `icon` absent for none, under the workspace's id.
+After `workspace.origin`, `workspace.import` or `workspace.mirror.configure`
+names a GitHub owner, the server asks GitHub about the owner before it sets
+the icon, even when it already has the owner's picture, so the new icon
+arrives as `workspace.icon.changed`, not in their answer. One that names no
+GitHub owner clears the icon before it answers.
+`server.info` lists `member-pictures` in `features` when the server fetches
+pictures.
 
 `run.seen` accepts `{"run_id":"..."}` and returns a `RunResult`. It records
 that the caller opened the session, which clears up to two flags on it:

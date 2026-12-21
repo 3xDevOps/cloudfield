@@ -10,6 +10,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { PackageX } from '@/components/icons'
+import { Callout } from '@/components/ui/callout'
 import { Code, CodeBlock } from '@/components/ui/code'
 import { Spinner } from '@/components/ui/spinner'
 import { keptReason } from '@/components/unpublished-branches'
@@ -74,18 +76,18 @@ export function DiscardDialog() {
 
   return (
     <AlertDialog open onOpenChange={(open) => !open && !busy && close()}>
-      <AlertDialogContent {...returnFocus} className="max-h-[calc(100dvh-2rem)] max-w-[min(520px,calc(100%-2rem))] grid-rows-[auto_minmax(0,1fr)_auto]">
-        <AlertDialogHeader className="min-w-0">
+      <AlertDialogContent {...returnFocus} size="md" className="grid-rows-[auto_minmax(0,1fr)_auto]">
+        <AlertDialogHeader className="min-w-0" icon={<PackageX />}>
           <AlertDialogTitle>Discard this session’s kept checkout?</AlertDialogTitle>
-          {run && <p className="truncate text-ui-sm font-medium" title={runLabel(run)}>{runLabel(run)}</p>}
+          {run && <p className="truncate text-ui font-medium text-text" title={runLabel(run)}>{runLabel(run)}</p>}
           <AlertDialogDescription>
             Discard deletes every kept checkout for this session. Any work saved only there will be lost. Workspace branches and session history stay.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="flex min-h-0 min-w-0 flex-col gap-2 overflow-y-auto text-ui-sm">
-          {!held && !readError && <p className="flex items-center gap-2 text-muted"><Spinner className="size-3" />Reading what the checkout holds…</p>}
-          {readError && <p role="alert" className="break-words text-state-failed">Could not read what the checkout holds: {readError}</p>}
-          {held?.length === 0 && <p>Cloudfield keeps no checkout for this session now, so there is nothing to discard.</p>}
+          {!held && !readError && <p className="flex items-center gap-2 text-muted"><Spinner />Reading what the checkout holds…</p>}
+          {readError && <Callout role="alert" tone="failed">Could not read what the checkout holds: {readError}</Callout>}
+          {held?.length === 0 && <p className="text-ui text-text">Cloudfield keeps no checkout for this session now, so there is nothing to discard.</p>}
           {held && held.length > 0 && (
             <ul aria-label="What discarding deletes" className="flex flex-col gap-2">
               {held.map((refusal, index) => (
@@ -100,20 +102,23 @@ export function DiscardDialog() {
               ))}
             </ul>
           )}
-          {error && <p role="alert" className="break-words text-state-failed">{error}</p>}
+          {error && <Callout role="alert" tone="failed">{error}</Callout>}
         </div>
-        <AlertDialogFooter>
+        <AlertDialogFooter escapeHint={!busy}>
           {/* Radix AlertDialog focuses Cancel when the confirmation opens. */}
           <AlertDialogCancel className={focusRingShown} disabled={busy}>Cancel</AlertDialogCancel>
           <AlertDialogAction
-            disabled={busy || !held?.length}
+            variant="danger"
+            aria-busy={busy || undefined}
+            aria-disabled={busy || undefined}
+            disabled={!held?.length}
             onClick={(event) => {
               event.preventDefault()
-              void discard()
+              if (!busy) void discard()
             }}
           >
-            {busy && <Spinner className="size-3 text-current" />}
-            {busy ? 'Discarding…' : 'Discard'}
+            {busy && <Spinner className="text-current" />}
+            Discard
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

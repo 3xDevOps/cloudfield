@@ -3,17 +3,17 @@ import { flushSync } from 'react-dom'
 import { toast } from 'sonner'
 import { CopyableCommand } from '@/components/copyable-command'
 import { Confirm } from '@/components/confirm'
-import { Check, CircleCheck, Copy, TriangleAlert } from '@/components/icons'
+import { Check, CircleCheck, Copy, Link2, Mail, TriangleAlert } from '@/components/icons'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { CountBadge } from '@/components/ui/count-badge'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, stickyFooterClass } from '@/components/ui/dialog'
 import { FailureCallout } from '@/components/ui/failure-callout'
 import { FormField } from '@/components/ui/form-field'
+import { IconTile } from '@/components/ui/icon-tile'
 import { Input } from '@/components/ui/input'
-import { InsetList, InsetListItem } from '@/components/ui/inset-list'
-import { Radio, RadioGroup } from '@/components/ui/radio'
-import { SectionLabel } from '@/components/ui/section-label'
+import { ChoiceCard, RadioGroup } from '@/components/ui/radio'
+import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { IconSwap } from '@/components/ui/text-swap'
 import { ApiError, codeNotFound, type Api } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
@@ -23,7 +23,8 @@ import { memberName } from '@/lib/member-name'
 import type { Invitation, InvitationResult, Member, ServerEdge } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { draftKey, useFailure } from '@/components/failure'
-import { roleDescription, roleLabel } from '@/routes/members/roster'
+import { roleDescription, roleLabel, RoleText } from '@/routes/members/roster'
+import { cell, Group, roleIcon, tableRow, Who } from '@/routes/members/table'
 import { administered, invitableRoles, WorkspacePicker, workspacesValid } from '@/routes/members/workspace-picker'
 import { sameIdentity, useStore } from '@/store'
 import { useIsSuperAdmin, useSelfRole, useWorkspaceAccessServer } from '@/store/hooks'
@@ -127,13 +128,14 @@ function Creating() {
 const invitationsID = 'invitations'
 const copyLinkID = (invitation: Invitation) => `copy-link-${invitation.id}`
 
-function CopyLink({ id, text, label = 'Copy link', variant }: { id?: string; text: string; label?: string; variant?: 'secondary' }) {
+function CopyLink({ id, text, label = 'Copy link', size }: { id?: string; text: string; label?: string; size?: 'sm' }) {
   const [copied, confirm] = useTimedFlag(1800)
   return (
     <Button
       id={id}
       type="button"
-      variant={variant}
+      variant="secondary"
+      size={size}
       aria-label={copied ? 'Copied' : label}
       onClick={() => void copyText(text, null, { quiet: true }).then((done) => done && confirm())}
     >
@@ -203,49 +205,57 @@ export function InvitationsSection({ client, onNewLink }: { client: Api; onNewLi
   if (!error && failures.length === 0 && shown.length === 0) return null
 
   return (
-    <section aria-label="Invitations" className="flex min-w-0 flex-col gap-2">
-      <SectionLabel as="h2" id={invitationsID} tabIndex={-1} className="flex items-center gap-1.5 outline-none">Invitations <CountBadge>{shown.length}</CountBadge></SectionLabel>
-      {error && <Callout tone="failed" role="alert">{error}</Callout>}
-      {failures.map((failure) => <FailureCallout key={failure.id} error={failure.error} onRetry={failure.retry} />)}
+    <Group aria-label="Invitations" headingID={invitationsID} label="Invited" count={shown.length}>
+      {(error || failures.length > 0) && (
+        <div className="flex min-w-0 flex-col gap-2 px-3.5 pb-2">
+          {error && <Callout tone="failed" role="alert">{error}</Callout>}
+          {failures.map((failure) => <FailureCallout key={failure.id} error={failure.error} onRetry={failure.retry} />)}
+        </div>
+      )}
       {shown.length > 0 && (
-        <InsetList aria-label="Open invitations">
+        <ul aria-label="Open invitations" className="flex min-w-0 flex-col">
           {shown.map((invitation) => {
-            const details = [
-              invitation.member_id ? `Links to ${nameOf(invitation.member_id)}` : invitation.role && roleLabel[invitation.role],
-              invitation.workspace_ids?.length ? invitation.workspace_ids.map((id) => workspaces[id]?.name ?? id).join(', ') : null,
+            const who = invitee(invitation)
+            const line = [
+              invitation.member_id && `Links to ${nameOf(invitation.member_id)}`,
+              !invitation.provisional && `expires ${expiresIn(invitation.expires_at)}`,
               `invited by ${invitation.created_by === self ? 'you' : nameOf(invitation.created_by)}`,
-            ].filter(Boolean).join(' · ')
+            ].filter(Boolean).join(' / ')
+            const names = invitation.workspace_ids?.map((id) => workspaces[id]?.name ?? id).join(', ')
             return (
-              <InsetListItem key={invitation.id} className="flex-wrap gap-y-2">
-                <span className="flex min-w-0 flex-[1_1_14rem] flex-col">
-                  <span className="truncate text-ui font-medium text-text">{invitee(invitation)}</span>
-                  <span className="text-ui-sm break-words text-muted">
-                    {details}
-                    {' · '}
-                    {invitation.provisional ? <Creating /> : `expires ${expiresIn(invitation.expires_at)}`}
+              <li key={invitation.id} aria-label={who} className={tableRow}>
+                <Who
+                  face={<IconTile className="size-7.5 rounded-full"><Mail className="size-3.5" /></IconTile>}
+                  name={who}
+                  line={<span className="min-w-0 break-words @min-[50rem]:truncate" title={line}>{line}{invitation.provisional && <> / <Creating /></>}</span>}
+                />
+                <span className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2 pl-10.5 @min-[50rem]:contents">
+                  <span className={cn(cell, 'empty:@max-[50rem]:hidden')}>{invitation.role && !invitation.member_id && <RoleText role={invitation.role} />}</span>
+                  <span className={cn(cell, 'empty:@max-[50rem]:hidden')}>{names && <span className="min-w-0 break-words @min-[50rem]:px-2">{names}</span>}</span>
+                  <span className="flex min-w-0 items-center justify-end gap-2 @max-[50rem]:ml-auto @min-[50rem]:col-span-3">
+                    {!invitation.provisional && (
+                      <>
+                        {invitation.link
+                          ? <CopyLink id={copyLinkID(invitation)} size="sm" text={invitation.link} label={`Copy link for ${who}`} />
+                          : !invitation.member_id && (
+                            <Button size="sm" variant="secondary" aria-label={`New link for ${who}`}
+                              hint="Makes a new link; the old one stops working."
+                              onClick={() => onNewLink(invitation)}>
+                              <Link2 aria-hidden />
+                              New link
+                            </Button>
+                          )}
+                        <Button size="sm" variant="ghost" aria-label={`Revoke invitation for ${who}`} onClick={() => setRevoking(invitation)}>
+                          Revoke
+                        </Button>
+                      </>
+                    )}
                   </span>
                 </span>
-                {!invitation.provisional && (
-                  <span className="ml-auto flex shrink-0 items-center gap-2">
-                    {invitation.link
-                      ? <CopyLink id={copyLinkID(invitation)} variant="secondary" text={invitation.link} label={`Copy link for ${invitee(invitation)}`} />
-                      : !invitation.member_id && (
-                        <Button variant="secondary" aria-label={`Copy link for ${invitee(invitation)}`}
-                          hint="Makes a new link; the old one stops working."
-                          onClick={() => onNewLink(invitation)}>
-                          <Copy aria-hidden />
-                          Copy link
-                        </Button>
-                      )}
-                    <Button variant="ghost" aria-label={`Revoke invitation for ${invitee(invitation)}`} onClick={() => setRevoking(invitation)}>
-                      Revoke
-                    </Button>
-                  </span>
-                )}
-              </InsetListItem>
+              </li>
             )
           })}
-        </InsetList>
+        </ul>
       )}
       {revoking && (
         <Confirm
@@ -253,13 +263,14 @@ export function InvitationsSection({ client, onNewLink }: { client: Api; onNewLi
           description={revoking.member_id
             ? `${invitee(revoking)} can no longer sign in as ${nameOf(revoking.member_id)} with this link.`
             : `${invitee(revoking)} can no longer join this server.`}
+          tone="danger"
           action="Revoke"
           onConfirm={async () => revoke(revoking)}
           onDone={() => {}}
           onClose={() => setRevoking(null)}
         />
       )}
-    </section>
+    </Group>
   )
 }
 
@@ -284,7 +295,7 @@ export function InviteDialog({ draft, error, pending = false, created, onClose, 
   return (
     <Dialog open onOpenChange={onClose}>
       <DialogContent
-        className="sm:max-w-md"
+        size={created || reason ? 'md' : 'lg'}
         {...returnFocus}
         onCloseAutoFocus={(event) => {
           returnFocus.onCloseAutoFocus(event)
@@ -322,17 +333,17 @@ function CannotInvite({ reason, onClose }: { reason: 'off' | 'unclaimed'; onClos
       </DialogHeader>
       {!superAdmin ? (
         <p className="text-ui text-text">
-          {reason === 'off' ? 'A super admin turns it on first.' : 'A super admin connects their GitHub account in Settings › Remote access first.'}
+          {reason === 'off' ? 'A super admin turns it on first.' : 'A super admin connects their GitHub account in Settings > Remote access first.'}
         </p>
       ) : reason === 'off' ? (
         <div className="flex min-w-0 flex-col gap-2 text-ui text-text">
           <p>Run on the server:</p>
           <CopyableCommand command="sudo cloudfield-server config set edge-url https://edge.cloudfield.ai" wrap />
           <CopyableCommand command="sudo systemctl restart cloudfield-server" wrap />
-          <p>Then connect your GitHub account in Settings › Remote access.</p>
+          <p>Then connect your GitHub account in Settings &gt; Remote access.</p>
         </div>
       ) : (
-        <p className="text-ui text-text">Connect your GitHub account in Settings › Remote access, then invite.</p>
+        <p className="text-ui text-text">Connect your GitHub account in Settings &gt; Remote access, then invite.</p>
       )}
       <DialogFooter>
         <Button variant="secondary" onClick={onClose}>Close</Button>
@@ -372,9 +383,9 @@ function InviteForm({ draft, error, pending, onClose, onInvite, onNewLink }: {
   })
   const workspacesOK = role === 'super_admin' || workspacesValid(selfRole, picked, scoped)
 
-  const switchBy = () => {
+  const switchBy = (next: InviteDraft['by']) => {
     flushSync(() => {
-      setBy(by === 'login' ? 'email' : 'login')
+      setBy(next)
       setWho('')
       setTouched(false)
     })
@@ -397,39 +408,42 @@ function InviteForm({ draft, error, pending, onClose, onInvite, onNewLink }: {
         <DialogTitle>Invite a member</DialogTitle>
         <DialogDescription>They join by signing in with GitHub. You also get a link to send them.</DialogDescription>
       </DialogHeader>
-      <div className="flex min-w-0 flex-col gap-2">
-        <FormField
-          label={by === 'login' ? 'GitHub username' : 'Email of their GitHub account'}
-          error={invalid ? (by === 'login' ? 'Enter a GitHub username, such as octocat, or paste their profile link.' : 'Enter an email address.') : undefined}
-          help={held && (
-            <>
-              {invitee(held)} already has an invitation.{' '}
-              <Button type="button" variant="link" className="text-ui-sm" disabled={pending} onClick={() => onNewLink(held)}>Copy a new link</Button>
-            </>
-          )}
-        >
-          {by === 'login' ? (
-            <AtInput ref={field} value={who} onChange={setWho} onBlur={() => setTouched(true)} />
-          ) : (
-            <Input ref={field} type="email" autoComplete="off" placeholder="dana@example.com" value={who} onChange={(e) => setWho(e.target.value)} onBlur={() => setTouched(true)} />
-          )}
-        </FormField>
-        <Button type="button" variant="link" className="self-start text-ui-sm" onClick={switchBy}>
-          {by === 'login' ? 'Invite by email instead' : 'Invite by GitHub username instead'}
-        </Button>
-      </div>
-      <div className="flex min-w-0 flex-col gap-1">
+      <FormField
+        label={by === 'login' ? 'GitHub username' : 'Email of their GitHub account'}
+        action={(
+          <RadioPills aria-label="Invite by" value={by} onValueChange={(value) => switchBy(value as InviteDraft['by'])}>
+            <RadioPillsItem value="login">Username</RadioPillsItem>
+            <RadioPillsItem value="email">Email</RadioPillsItem>
+          </RadioPills>
+        )}
+        error={invalid ? (by === 'login' ? 'Enter a GitHub username, such as octocat, or paste their profile link.' : 'Enter an email address.') : undefined}
+        help={held ? (
+          <>
+            {invitee(held)} already has an invitation.{' '}
+            <Button type="button" variant="link" className="text-ui-sm" disabled={pending} onClick={() => onNewLink(held)}>Copy a new link</Button>
+          </>
+        ) : by === 'login' ? 'Such as octocat, or paste their profile link.' : 'The email their GitHub account uses.'}
+      >
+        {by === 'login' ? (
+          <AtInput ref={field} autoFocus value={who} onChange={setWho} onBlur={() => setTouched(true)} />
+        ) : (
+          <Input ref={field} autoFocus type="email" autoComplete="off" placeholder="dana@example.com" value={who} onChange={(e) => setWho(e.target.value)} onBlur={() => setTouched(true)} />
+        )}
+      </FormField>
+      <div className="@container flex min-w-0 flex-col gap-1.5">
         <span id={roleID} className="text-ui font-medium text-text">Role</span>
-        <RadioGroup aria-labelledby={roleID} value={role} onValueChange={(value) => setRole(value as Member['role'])} className="gap-0">
-          {invitableRoles(selfRole, scoped).map((r) => (
-            <label key={r} htmlFor={`${roleID}-${r}`} className="flex min-w-0 cursor-pointer items-start gap-2.5 py-1 coarse:py-2">
-              <Radio id={`${roleID}-${r}`} value={r} className="mt-0.5" />
-              <span className="flex min-w-0 flex-col">
-                <span className="text-ui text-text">{roleLabel[r]}</span>
-                <span className="text-ui-sm text-muted">{roleDescription[r]}</span>
-              </span>
-            </label>
-          ))}
+        <RadioGroup aria-labelledby={roleID} value={role} onValueChange={(value) => setRole(value as Member['role'])} className="gap-2 @min-[26rem]:grid-cols-2">
+          {invitableRoles(selfRole, scoped).map((r) => {
+            const Icon = roleIcon[r]
+            return (
+              <ChoiceCard
+                key={r}
+                value={r}
+                label={<><Icon aria-hidden className="size-3.5 shrink-0 text-icon-faint" />{roleLabel[r]}</>}
+                description={roleDescription[r]}
+              />
+            )
+          })}
         </RadioGroup>
       </div>
       {!scoped ? null : role === 'super_admin'
@@ -444,12 +458,12 @@ function InviteForm({ draft, error, pending, onClose, onInvite, onNewLink }: {
                 ? 'Pick at least one: you invite people into workspaces you own.'
                 : role === 'collaborator' && picked.length === 0
                   ? (
-                      <span className="inline-flex gap-1.5 text-state-needs-you">
-                        <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-                        <span>No workspaces selected. They can join, but they need access to a workspace to start a session. You can grant access later.</span>
+                      <span className="inline-flex gap-1.5 text-text">
+                        <span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" /></span>
+                        <span>No workspaces selected. They can join, but can&apos;t start a session until you grant one.</span>
                       </span>
                     )
-                  : 'They reach only the workspaces you pick. Leave all unchecked to choose later.'}
+                  : 'They reach only the workspaces you pick. Pick none to decide later.'}
             onChange={setPicked}
           />
         )}
@@ -468,7 +482,7 @@ function InviteForm({ draft, error, pending, onClose, onInvite, onNewLink }: {
 export function AtInput({ ref, value, onChange, onBlur, ...props }: Omit<ComponentProps<'input'>, 'onChange' | 'value'> & { value: string; onChange: (value: string) => void }) {
   return (
     <span className="relative flex min-w-0">
-      <span aria-hidden className="pointer-events-none absolute inset-y-0 left-2 flex items-center text-ui text-muted">@</span>
+      <span aria-hidden className="pointer-events-none absolute inset-y-0 left-2.5 flex items-center text-ui text-muted">@</span>
       <Input
         ref={ref}
         {...props}
@@ -476,7 +490,7 @@ export function AtInput({ ref, value, onChange, onBlur, ...props }: Omit<Compone
         autoCapitalize="none"
         spellCheck={false}
         placeholder="octocat"
-        className="pl-5"
+        className="pl-6"
         value={value}
         onBlur={onBlur}
         onChange={(e) => onChange(/^@|github\.com\//i.test(e.target.value.trim()) ? githubLoginOf(e.target.value) ?? e.target.value : e.target.value)}
@@ -492,25 +506,23 @@ function Invited({ created, onClose, onAnother }: { created: InvitationResult; o
   const who = invitee(invitation)
   const granted = [
     invitation.role && roleLabel[invitation.role],
-    invitation.workspace_ids?.map((id) => workspaces[id]?.name ?? id).join(', '),
-  ].filter(Boolean).join(' · ')
+    ...(invitation.workspace_ids?.map((id) => workspaces[id]?.name ?? id) ?? []),
+  ].filter(Boolean)
   return (
     <>
       <DialogHeader className="gap-2">
-        <CircleCheck aria-hidden className="size-6 text-state-done" />
+        <CircleCheck aria-hidden className="size-6 animate-fade-in text-state-done motion-reduce:animate-none" />
         <DialogTitle>{who} is invited</DialogTitle>
-        {granted && <p className="text-ui-sm text-muted">{granted}</p>}
-        <DialogDescription className="text-text">
-          Tell {who} to sign in to Cloudfield with GitHub and select Join. Or send them this link: it opens this server directly, with no ID to check.
-        </DialogDescription>
+        {granted.length > 0 && <p className="flex min-w-0 flex-wrap gap-1.5">{granted.map((g) => <Badge key={g}>{g}</Badge>)}</p>}
+        <DialogDescription>Send them this link, or ask them to sign in to Cloudfield with GitHub and select Join.</DialogDescription>
       </DialogHeader>
-      <div className="flex min-w-0 flex-col gap-1">
-        <label htmlFor={linkID} className="sr-only">Invite link</label>
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <label htmlFor={linkID} className="text-ui font-medium text-text">Invite link</label>
         <div className="flex min-w-0 flex-col gap-2 sm:flex-row">
           <Input id={linkID} readOnly value={created.link} className="min-w-0 font-code text-ui-sm sm:flex-1" onFocus={(e) => e.currentTarget.select()} />
-          <CopyLink text={created.link} variant="secondary" />
+          <CopyLink text={created.link} />
         </div>
-        <p className="text-ui-sm text-muted">The invitation expires {expiresIn(invitation.expires_at)}. It stays under Invitations until they join.</p>
+        <p className="text-ui-sm text-muted">It opens this server directly, with no ID to check. The invitation expires {expiresIn(invitation.expires_at)} and stays under Invited until they join.</p>
       </div>
       <DialogFooter>
         <Button variant="secondary" onClick={onAnother}>Invite another</Button>

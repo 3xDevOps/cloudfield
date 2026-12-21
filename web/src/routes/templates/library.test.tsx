@@ -26,7 +26,7 @@ describe('template library', () => {
 
     const shown = within(await screen.findByRole('region', { name: 'dep-audit' }))
     expect(shown.getByText('1 of 2 filled')).toBeDefined()
-    expect(shown.getByText('$2.00 budget hint')).toBeDefined()
+    expect(shown.getByText('a hint, not a cap').parentElement!.textContent).toBe('$2.00 a hint, not a cap')
     const launch = shown.getByRole('button', { name: 'Launch dep-audit' })
     expect(launch.getAttribute('aria-disabled')).toBe('true')
     fireEvent.pointerEnter(launch)
@@ -130,6 +130,28 @@ describe('template library', () => {
     expect(screen.getByText('No templates match')).toBeDefined()
   })
 
+  it('shows only scheduled templates or only the ones launched by hand, and clears both narrowings at once', async () => {
+    const client = fakeApi({
+      scheduleList: vi.fn(async () => [{ id: 'sch_1', workspace_id: workspace.id, template: audit.name, cron: '0 3 * * *', member_id: 'mem_1', created_at: audit.created_at }]),
+      templateList: vi.fn(async () => [audit, template]),
+    })
+    seed()
+    render(<Templates client={client} />)
+
+    const shown = () => screen.getAllByRole('option').map((o) => o.getAttribute('aria-label'))
+    await screen.findByRole('option', { name: 'Template dep-audit' })
+    fireEvent.click(await screen.findByRole('radio', { name: 'Scheduled, 1' }))
+    expect(shown()).toEqual(['Template dep-audit'])
+    expect(screen.getByText('1 of 2')).toBeDefined()
+    fireEvent.click(screen.getByRole('radio', { name: 'By hand, 1' }))
+    expect(shown()).toEqual([`Template ${template.name}`])
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search templates' }), { target: { value: 'advisories' } })
+    expect(screen.getByText('No templates match')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+    expect(shown()).toEqual(['Template dep-audit', `Template ${template.name}`])
+    expect(screen.getByRole('searchbox', { name: 'Search templates' })).toHaveProperty('value', '')
+  })
+
   it('selects the next template after deleting the selected one', async () => {
     const client = fakeApi({ scheduleList: vi.fn(async () => []), templateList: vi.fn(async () => [audit, template]) })
     seed({ route: { name: 'templates', params: { template: 'dep-audit' } } })
@@ -139,7 +161,7 @@ describe('template library', () => {
     const trigger = screen.getByRole('button', { name: 'More for dep-audit' })
     trigger.focus()
     await userEvent.keyboard('{Enter}')
-    const item = within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Delete' })
+    const item = within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Delete…' })
     item.focus()
     await userEvent.keyboard('{Enter}')
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }))
@@ -169,5 +191,16 @@ describe('template library', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('option', { name: `Template ${template.name}` })).toBeDefined()
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('wraps a long model name in the panel rather than cutting off its end', async () => {
+    const model = 'us.anthropic.claude-sonnet-4-5-20250929-v1:0'
+    const client = fakeApi({ scheduleList: vi.fn(async () => []), templateList: vi.fn(async () => [{ ...template, model }]) })
+    seed()
+    render(<Templates client={client} />)
+
+    const value = await within(await screen.findByRole('region', { name: template.name })).findByText(model)
+    expect(value.classList.contains('truncate')).toBe(false)
+    expect(value.classList.contains('break-words')).toBe(true)
   })
 })

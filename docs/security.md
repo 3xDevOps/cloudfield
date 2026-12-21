@@ -612,8 +612,9 @@ that loses that permission drops to read-only.
 ## Account sharing
 
 Sharing your agent account lets another member session tasks on your agent
-subscription. Turn on **Can use my agent logins** on their row in **Members**, or
-run `cfd account share <member-id>`; turn it off again, or run `cfd
+subscription. Turn on their switch under **Uses my logins** in **Members**
+(**Can use my agent logins** in a narrow window), or run `cfd account share
+<member-id>`; turn it off again, or run `cfd
 account revoke <member-id>`, to revoke. The other member picks your account in
 the launch dialog's **Account** picker, or with `cfd session --account
 <your-member-id>`. They stay the session's owner; usage and cost count against your

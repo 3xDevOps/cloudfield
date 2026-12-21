@@ -177,6 +177,7 @@ func init() {
 		},
 		"members, the server and workspaces; names no session's text": {
 			"MemberDevicePayload", "MemberChangedPayload", "MemberMergedPayload", "BudgetPayload", "ServerUpdatePayload",
+			"WorkspaceIconChangedPayload",
 		},
 		"team memory, which a carried session cannot write (RefuseMemory); never the note's text": {"MemoryChangePayload"},
 	} {

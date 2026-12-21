@@ -26,7 +26,7 @@ export function RunInputIndicator({ run, compact = false }: { run: Run; compact?
         type="button"
         aria-label={description}
         onClick={() => navigate('run', { runId: run.id })}
-        className={`${focusRing} inline-flex shrink-0 items-center rounded-control coarse:min-h-11`}
+        className={`${focusRing} relative inline-flex shrink-0 items-center rounded-control coarse:after:absolute coarse:after:inset-x-0 coarse:after:-inset-y-3.25`}
       >
         <Badge tone="needs-you">
           <MessageCircleQuestion className="size-3" aria-hidden />

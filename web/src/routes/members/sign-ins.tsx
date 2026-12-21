@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Copy, GitHub } from '@/components/icons'
+import { GitHub } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { CopyButton } from '@/components/ui/copy-button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Code } from '@/components/ui/code'
@@ -14,7 +15,6 @@ import { RelativeTime } from '@/components/ui/relative-time'
 import { SectionLabel } from '@/components/ui/section-label'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { Api } from '@/lib/api'
-import { copyText } from '@/lib/clipboard'
 import { useCountdown } from '@/lib/hooks'
 import { toastFailure } from '@/components/failure'
 import { message, providerName } from '@/lib/format'
@@ -58,7 +58,7 @@ function OpenProposals({ client, onMerged, onFailed }: { client: Api; onMerged: 
       ))}
       {unplanned.map((proposal) => (
         <Callout key={proposal.id} tone="needs-you" role="region" aria-label={`Merge proposal from ${names.member(proposal.proposer_id)}`}
-          title={`${names.member(proposal.proposer_id)} proposes merging into your member`}
+          title={<><bdi>{names.member(proposal.proposer_id)}</bdi> proposes merging into your member</>}
           actions={<CancelProposal client={client} proposal={proposal} onFailed={onFailed} />}
         >
           <p role="alert" className="text-state-failed">{proposal.refusal}</p>
@@ -162,7 +162,7 @@ export function SignInsSection({ client, self, focus }: { client: Api; self: Mem
 
   return (
     <section ref={ref} aria-label="Sign-ins" className="flex min-w-0 flex-col gap-2">
-      <SectionLabel as="h3">Sign-ins</SectionLabel>
+      <h3 className="text-title">Sign-ins</h3>
       <p className="text-ui-sm text-muted">Every way you reach this server as this member.</p>
       <ProposalsReadError />
       <OpenProposals client={client} onMerged={onMerged} onFailed={setError} />
@@ -218,10 +218,7 @@ function CopyField({ label, value }: { label: string; value: string }) {
         <code ref={codeRef} tabIndex={0} title={value} className="min-w-0 flex-1 overflow-x-auto whitespace-pre px-1 font-code text-ui-sm leading-5 text-text select-text">
           {value}
         </code>
-        <Button size="sm" variant="ghost" onClick={() => void copyText(value, codeRef.current)}>
-          <Copy aria-hidden />
-          Copy
-        </Button>
+        <CopyButton text={value} source={codeRef} variant="ghost" size="sm">Copy</CopyButton>
       </div>
     </div>
   )
@@ -295,7 +292,7 @@ function MergeDialog({ client, self, onMerged, onClose }: { client: Api; self: M
   const [tab, setTab] = useState('code')
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>Merge with another member</DialogTitle>
           <DialogDescription>
@@ -349,7 +346,7 @@ function GetCode({ client, self, onMerged }: { client: Api; self: Member; onMerg
           <CopyField label="Merge code" value={code.code} />
           <p role="timer" aria-live="off" className="text-ui-sm tabular-nums text-muted">This code {countdown}. It works once.</p>
           <p className="text-ui text-text">
-            On your other sign-in, open Profile › Sign-ins › Merge with another member › I have a merge code, or run{' '}
+            On your other sign-in, open Profile &gt; Sign-ins &gt; Merge with another member &gt; I have a merge code, or run{' '}
             <Code>cloudfield member merge {code.code}</Code>.
           </p>
           <p className="text-ui-sm text-muted">
@@ -456,7 +453,7 @@ function Proposed({ proposal, minted }: { proposal: MergeProposal; minted: Merge
   const cli = useCommandName()
   return (
     <Callout tone="done" role="status" title="Merge proposed">
-      {minted.display_name} must accept it on the other sign-in: Profile › Sign-ins, or <Code>cloudfield member merge accept</Code>. Until then nothing
+      {minted.display_name} must accept it on the other sign-in: Profile &gt; Sign-ins, or <Code>cloudfield member merge accept</Code>. Until then nothing
       changes. The proposal is open until <RelativeTime at={proposal.expires_at} />; <Code>{cli} member merge cancel</Code> drops it.
     </Callout>
   )
@@ -635,7 +632,7 @@ function Side({ title, member }: { title: string; member: MergeMember }) {
     ...(member.logins?.length ? [['Added logins', (
       <ul aria-label="Added logins">
         {member.logins.map((login) => (
-          <li key={login.id}>{login.name} <span className="text-muted">· {agentName(login.agent)} · <span className="font-code whitespace-nowrap">{login.id}</span></span></li>
+          <li key={login.id}>{login.name} <span className="text-muted">/ {agentName(login.agent)} / <span className="font-code whitespace-nowrap">{login.id}</span></span></li>
         ))}
       </ul>
     )] as [string, ReactNode]] : []),
@@ -643,7 +640,7 @@ function Side({ title, member }: { title: string; member: MergeMember }) {
   ]
   return (
     <section aria-label={title} className="flex min-w-0 flex-col gap-1 rounded-panel border border-seam p-3">
-      <SectionLabel as="h3">{title}</SectionLabel>
+      <h3 className="text-ui-sm font-medium text-muted">{title}</h3>
       <p className="break-words text-ui font-medium text-text">{member.display_name} <span className="font-code text-ui-sm text-muted">{member.id}</span></p>
       <dl className="grid min-w-0 grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 text-ui-sm">
         {rows.map(([label, value]) => (
@@ -696,7 +693,7 @@ function ProposalToAccept({ client, proposal, onMerged, onFailed }: {
   }
 
   return (
-    <Callout tone="needs-you" role="region" aria-label={`Merge proposal from ${plan.proposer.display_name}`} title={`${plan.proposer.display_name} proposes merging into your member`}>
+    <Callout tone="needs-you" role="region" aria-label={`Merge proposal from ${plan.proposer.display_name}`} title={<><bdi>{plan.proposer.display_name}</bdi> proposes merging into your member</>}>
       <div className="flex min-w-0 flex-col gap-2 pt-1">
         <p>
           Their sign-ins: {[
@@ -786,7 +783,7 @@ function MergeHistory({ client }: { client: Api }) {
 
   return (
     <section aria-label="Merge history" className="flex min-w-0 flex-col gap-2 pt-2">
-      <SectionLabel as="h3">Merge history</SectionLabel>
+      <h3 className="text-title">Merge history</h3>
       {error && <Callout tone="failed" role="alert">{error}</Callout>}
       {merges?.length === 0 && <p className="text-ui-sm text-muted">No merges.</p>}
       {merges && merges.length > 0 && (

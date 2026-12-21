@@ -69,7 +69,7 @@ function SavedTip({ saved, runID, repo }: { saved: SavedBranch; runID: string; r
       {restored && <p role="status" className="break-all text-muted">Created <Code>{restored}</Code> in this workspace.</p>}
       {name !== undefined && (
         <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); void restore() }}>
-          <label className="block space-y-1">New workspace branch
+          <label className="block space-y-1.5">New workspace branch
             <Input value={name} disabled={busy} autoCapitalize="off" spellCheck={false} onChange={(event) => setName(event.target.value)} />
           </label>
           <p className="text-muted">Workspace members will be able to read these commits. Nothing is pushed upstream.</p>

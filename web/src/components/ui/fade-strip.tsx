@@ -15,13 +15,22 @@ export function FadeStrip({ className, children, ...props }: React.HTMLAttribute
       const next = { left: el.scrollLeft > 1, right: el.scrollLeft < el.scrollWidth - el.clientWidth - 1 }
       setEdges((prev) => (prev.left === next.left && prev.right === next.right ? prev : next))
     }
+    // With no scrollbar to drag, a mouse's upright wheel scrolls the strip sideways until it reaches an end.
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return
+      const before = el.scrollLeft
+      el.scrollLeft += event.deltaY
+      if (el.scrollLeft !== before) event.preventDefault()
+    }
     measure()
     el.addEventListener('scroll', measure, { passive: true })
+    el.addEventListener('wheel', wheel, { passive: false })
     const observer = new ResizeObserver(measure)
     observer.observe(el)
     if (el.firstElementChild) observer.observe(el.firstElementChild)
     return () => {
       el.removeEventListener('scroll', measure)
+      el.removeEventListener('wheel', wheel)
       observer.disconnect()
     }
   }, [])

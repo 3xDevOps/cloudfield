@@ -13,7 +13,7 @@ import { api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { prefersReducedMotion } from '@/lib/hooks'
 import { useKeybindings } from '@/lib/keybindings'
-import { memberName, resolveMember } from '@/lib/member-name'
+import { memberColor, memberName, resolveMember } from '@/lib/member-name'
 import { play } from '@/lib/motion'
 import type { SessionCommand } from '@/lib/session-types'
 import { clipLabel } from '@/lib/status'
@@ -89,7 +89,7 @@ function Answer({ text, enters }: { text: string; enters: boolean }) {
 function Entry({ question, enters }: { question: SideQuestion; enters: boolean }) {
   const other = useStore((s) => s.info?.member.id !== question.asker_member_id)
   const name = useStore((s) => memberName(s, question.asker_member_id))
-  const color = useStore((s) => resolveMember(s, question.asker_member_id).member?.color)
+  const color = useStore((s) => memberColor(resolveMember(s, question.asker_member_id).member))
   // An answer that lands while the panel shows its question enters; one read with the list is already there.
   const [waited] = useState(question.state === 'pending')
   return (
@@ -99,7 +99,7 @@ function Entry({ question, enters }: { question: SideQuestion; enters: boolean }
         border={other ? { color } : undefined}
         meta={(
           <>
-            {other && <span aria-hidden>·</span>}
+            {other && <span aria-hidden>/</span>}
             <span className="shrink-0 whitespace-nowrap"><RelativeTime at={question.created_at} /></span>
           </>
         )}
@@ -242,7 +242,7 @@ export function SideQuestionsPanel({ runID, inline, mobile, fallback }: {
   )
   if (inline) {
     return (
-      <aside ref={aside} id={sideQuestionsID} aria-label="Side questions" className="flex w-[28rem] shrink-0 flex-col border-l border-seam bg-canvas">
+      <aside ref={aside} id={sideQuestionsID} aria-label="Side questions" className="flex w-[28rem] shrink-0 flex-col overflow-hidden rounded-panel bg-canvas shadow-panel">
         {body}
       </aside>
     )

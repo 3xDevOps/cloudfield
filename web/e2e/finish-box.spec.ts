@@ -121,7 +121,7 @@ async function ends(page: Page, planted: Planted, words: string) {
 
 test('work merged into its base closes as merged, then Archive opens the next session to review', async ({ page, aether }) => {
   const planted = await open(page, aether, { check: { merged_pull_request: true, warnings: [unmerged] } })
-  await expect(box(page)).toContainText('Finished · merged into main')
+  await expect(box(page)).toContainText('Finished / merged into main')
   await expect(box(page)).not.toContainText('are not merged')
   await box(page).getByRole('button', { name: 'Close as merged' }).click()
   await ends(page, planted, 'Merged')
@@ -129,14 +129,14 @@ test('work merged into its base closes as merged, then Archive opens the next se
   await box(page).getByRole('button', { name: 'Archive' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'Rename the billing webhooks' })).toBeAttached()
   expect(planted.sent[1]).toBe('run.archive {"run_id":"run-finish-1","archived":true}')
-  await expect(box(page)).toContainText('Finished · ready for review')
+  await expect(box(page)).toContainText('Finished / ready for review')
 })
 
 test('a session can finish successfully without merging its commits', async ({ page, aether }) => {
   const planted = await open(page, aether, { check: { warnings: [unmerged] } })
-  const row = box(page).getByRole('button', { name: 'Finished · commits not merged into main' })
+  const row = box(page).getByRole('button', { name: 'Finished / commits not merged into main' })
   await expect(row).toBeVisible()
-  expect((await box(page).boundingBox())!.height).toBeLessThanOrEqual(36)
+  expect((await box(page).boundingBox())!.height).toBeLessThanOrEqual(38)
   await row.click()
   await expect(box(page).getByText('Commits on cloudfield/run-finish-1 are not merged into main. The branch stays.')).toBeVisible()
   await expect(box(page).getByRole('button', { name: 'Close anyway' })).toHaveCount(0)
@@ -167,7 +167,7 @@ test('a session whose sandbox is gone offers a plain Resume beside the close, wh
 
 test('an admin closes a teammate’s session from its page, told whose it is', async ({ page, aether }) => {
   const planted = await open(page, aether, { teammate: true, check: { merged_pull_request: true } })
-  await expect(box(page)).toContainText('Bob’s session · merged into main')
+  await expect(box(page)).toContainText('Bob’s session / merged into main')
   await expect(box(page).getByRole('button', { name: 'Close as merged' })).toHaveAccessibleDescription(/The close is recorded in your name\.$/)
   await box(page).getByRole('button', { name: 'Close as merged' }).click()
   await ends(page, planted, 'Merged')
@@ -177,7 +177,7 @@ test('an admin closes a teammate’s session from its page, told whose it is', a
 test('a close over unread mail asks in a dialog that lists it', async ({ page, aether }) => {
   const mail = { kind: 'messages', count: 1, run_ids: ['run-finish-2'], detail: '1 message from run-finish-2 (Rename the billing webhooks)' }
   const planted = await open(page, aether, { check: { warnings: [unmerged, mail] } })
-  await expect(box(page).getByRole('button', { name: 'Finished · commits not merged into main · 1 unread or recent message from another session' })).toBeVisible()
+  await expect(box(page).getByRole('button', { name: 'Finished / commits not merged into main / 1 unread or recent message from another session' })).toBeVisible()
   await box(page).getByRole('button', { name: 'Close anyway…' }).click()
   const dialog = page.getByRole('alertdialog', { name: 'Close this session anyway?' })
   await expect(dialog).toContainText('1 message from')

@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Check, MessageSquare, X } from '@/components/icons'
+import { useId, useState } from 'react'
+import { Check, CircleX, MessageSquare, X } from '@/components/icons'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,7 +17,7 @@ import { cn } from '@/lib/utils'
 import { receipt, refusal, useAgentSend } from '@/routes/diff/agent-send'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { useStore } from '@/store'
-import { useCapability, useHeaderPrimary } from '@/store/hooks'
+import { useCapability } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import { feedback, feedbackMessage, logKey, noteText, patchFeedback, summary, updateNote, useFeedback, written, type Feedback, type Note } from './feedback'
 
@@ -35,10 +35,10 @@ export function FeedbackBar({ run, agent, agentName }: { run: RunRecord; agent: 
   // The store's copy is the live one: a queued message is later sent, denied or refused.
   const delivered = useStore((s) => (sent ? s.roomMessages[run.id]?.find((entry) => entry.id === sent.message.id) : undefined))
   const agentSend = useAgentSend(run, agent)
+  const noteID = useId()
   const cap = useCapability()
   const [discarding, setDiscarding] = useState(false)
   const confirmed = notes.filter((note) => note.kind === 'screenshot' || note.body).length + logs.length
-  useHeaderPrimary(confirmed > 0)
 
   const deliver = async () => {
     const taken = feedback(run.id)
@@ -90,7 +90,7 @@ export function FeedbackBar({ run, agent, agentName }: { run: RunRecord; agent: 
     }
   }
 
-  const bar = 'flex min-h-8 min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-seam bg-chrome px-3 py-0.5 text-ui-sm'
+  const bar = 'flex min-h-10 min-w-0 shrink-0 animate-fade-in flex-wrap items-center gap-x-2 gap-y-1 border-b border-seam py-1.5 pr-1.5 pl-3 text-ui-sm motion-reduce:animate-none'
   if (confirmed === 0) {
     if (!sent) return null
     const { text, tone } = receipt(delivered ?? sent.message, sent.what, agentName)
@@ -117,13 +117,24 @@ export function FeedbackBar({ run, agent, agentName }: { run: RunRecord; agent: 
         <MessageSquare aria-hidden className="size-3.5 shrink-0 text-muted" />
         <span className="min-w-0 break-words">{what}</span>
       </span>
-      {error && <p role="alert" className="min-w-0 flex-1 basis-40 break-words text-state-failed">{error}</p>}
-      {agentSend.note && <p className="min-w-0 flex-1 basis-40 text-muted">{agentSend.note}</p>}
+      {error && (
+        <p role="alert" className="flex min-w-0 flex-1 basis-40 items-start gap-1.5 break-words text-state-failed">
+          <span className="flex h-lh shrink-0 items-center"><CircleX aria-hidden className="size-3.5 shrink-0" /></span>
+          <span className="min-w-0">{error}</span>
+        </p>
+      )}
+      {agentSend.note && <p id={noteID} className="min-w-0 flex-1 basis-40 text-muted">{agentSend.note}</p>}
       <span className="ml-auto flex shrink-0 items-center gap-1">
         <Button variant="ghost" size="sm" disabled={Boolean(sending)} onClick={() => setDiscarding(true)}>
           Discard
         </Button>
-        <Button size="sm" disabled={Boolean(sending) || agentSend.blocked !== null} onClick={() => agentSend.dispatch(() => void deliver())}>
+        <Button
+          size="sm"
+          busy={Boolean(sending)}
+          aria-disabled={agentSend.blocked !== null || undefined}
+          aria-describedby={agentSend.note ? noteID : undefined}
+          onClick={() => agentSend.blocked === null && agentSend.dispatch(() => void deliver())}
+        >
           {sending ? 'Sending…' : 'Send to agent'}
         </Button>
       </span>
@@ -135,7 +146,7 @@ export function FeedbackBar({ run, agent, agentName }: { run: RunRecord; agent: 
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Keep</AlertDialogCancel>
-            <AlertDialogAction onClick={() => patchFeedback(run.id, { notes: [], logs: [], error: undefined })}>Discard</AlertDialogAction>
+            <AlertDialogAction variant="danger" onClick={() => patchFeedback(run.id, { notes: [], logs: [], error: undefined })}>Discard</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

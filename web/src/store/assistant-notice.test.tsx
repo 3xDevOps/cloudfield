@@ -75,7 +75,8 @@ describe('assistant.notice', () => {
     const toast = (await screen.findByText('Your sign-ins were exported')).closest<HTMLElement>('[data-sonner-toast]')!
     expect(within(toast).getByText('At 2026-10-15 12:00 UTC.')).toBeTruthy()
     expect(within(toast).queryByRole('button', { name: 'Open session' })).toBeNull()
-    expect(toast.querySelector('[data-close-button]')).toBeTruthy()
+    // It never times out, so its Dismiss shows at rest rather than on hover only.
+    expect(toast.querySelector('[data-close-button]')!.className).toContain('opacity-100!')
     expect(useStore.getState().assistantNotices).toBe(0)
     expect(warning).toHaveBeenCalledWith('Your sign-ins were exported', expect.objectContaining({ duration: Infinity, closeButton: true }))
     await userEvent.click(within(toast).getByRole('button', { name: 'Open Agents' }))
@@ -142,6 +143,15 @@ describe('assistant.notice', () => {
     await userEvent.click(button)
     expect(useStore.getState().assistantNotices).toBe(0)
     expect(screen.getByRole('button', { name: 'Assistant, 1 request waiting' })).toBeTruthy()
+  })
+
+  it('marks updates in the accent and only a waiting request in peach', async () => {
+    await deliver(notice())
+    const mark = () => screen.getByRole('button', { name: /^Assistant/ }).parentElement!.querySelector('span.h-0\\.5')!
+    expect(mark().className).toContain('bg-accent')
+    act(() => useStore.setState({ assistantConfirmations: [{ id: 'c1', method: 'run.kill', summary: 's', params: {}, created_at: '', expires_at: '' }] }))
+    expect(mark().className).toContain('bg-state-needs-you')
+    expect(mark().className).not.toContain('bg-accent')
   })
 
   it('does not badge while the panel is open', async () => {

@@ -648,7 +648,7 @@ describe('the server update banner', () => {
     expect(await screen.findByText("Saved. Reading the server's update status again failed:")).toBeTruthy()
     expect(screen.getAllByText(refusal).length).toBeGreaterThan(0)
     expect(screen.getByRole('radio', { name: 'When idle' }).getAttribute('aria-checked')).toBe('true')
-    expect(screen.getByText(/once no session is working/)).toBeTruthy()
+    expect(screen.getByText(/Installs once no session works/)).toBeTruthy()
   })
 
   test('names a failed attempt at another release under the release the server prompts for', async () => {

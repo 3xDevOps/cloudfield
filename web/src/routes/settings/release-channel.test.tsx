@@ -143,7 +143,7 @@ describe('release channel context', () => {
     try {
       seed({ channel: 'beta', channel_pointers: { beta: { version: 'v0.9.0-beta.1', published_at: '2026-11-08T12:00:00Z' } } }, bob)
       render(<ReleaseChannelSection client={fakeApi()} />)
-      expect(screen.getByText(/Builds promoted from nightly\. Beta last published 12 days ago\./)).toBeDefined()
+      expect(screen.getByText(/Builds promoted from nightly\. Last published 12 days ago\./)).toBeDefined()
     } finally {
       vi.useRealTimers()
     }
@@ -152,7 +152,7 @@ describe('release channel context', () => {
   it('hides the age when the server did not verify the pointer', () => {
     seed({ channel: 'nightly' })
     render(<ReleaseChannelSection client={fakeApi()} />)
-    expect(screen.getByText(/Built from main, at most about once an hour\./).textContent).not.toContain('last published')
+    expect(screen.getByText(/Built from main, at most about once an hour\./).textContent).not.toContain('Last published')
   })
 
   it('shows a spinner line while the dry run is out', async () => {

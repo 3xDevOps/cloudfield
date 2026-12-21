@@ -7,27 +7,27 @@ import type { CodexMethod } from '@/components/agents/codex-sign-in'
 import { DefaultSignIn } from '@/components/agents/sign-in-default'
 import { SignInSheet } from '@/components/agents/sign-in-dialog'
 import { LoginAlternative, SignInElsewhere, type SignInKind, SignInKindChoice, signInCommand, signsInElsewhere } from '@/components/agents/sign-in-parts'
-import { ArrowDown, KeyRound, MonitorSmartphone } from '@/components/icons'
+import { ArrowDown, KeyRound, MonitorSmartphone, TriangleAlert } from '@/components/icons'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
+import { CopyButton } from '@/components/ui/copy-button'
 import { Callout } from '@/components/ui/callout'
 import { Code, CodeBlock } from '@/components/ui/code'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { Spinner } from '@/components/ui/spinner'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
-import { copyText } from '@/lib/clipboard'
 import type { AgentInfo, AgentInstallResult } from '@/lib/types'
 import { cn, focusRing } from '@/lib/utils'
 import { TerminalDock } from '@/routes/environment/terminal-dock'
 import { useStore } from '@/store'
 import { rememberChoice } from '@/store/launch-defaults'
-import { useCapability, useCommandName, useHeaderPrimary } from '@/store/hooks'
+import { useCapability, useCommandName } from '@/store/hooks'
 
-function SetupStep({ number, title, headingRef, children }: {
+function SetupStep({ number, title, done = false, headingRef, children }: {
   number: number
   title: string
+  done?: boolean
   headingRef?: Ref<HTMLHeadingElement>
   children: ReactNode
 }) {
@@ -38,12 +38,13 @@ function SetupStep({ number, title, headingRef, children }: {
         tabIndex={headingRef ? -1 : undefined}
         className={cn('flex items-center gap-2 text-ui font-medium text-text', headingRef && ['scroll-mt-4', focusRing])}
       >
-        <span aria-hidden className="grid size-5 shrink-0 place-items-center rounded-full bg-chrome text-ui-xs text-muted tabular-nums">
-          {number}
-        </span>
+        {done
+          ? <StatusMark tone="done" />
+          : <span aria-hidden className="grid size-3.5 shrink-0 place-items-center text-ui-xs text-icon-faint tabular-nums">{number}</span>}
         {title}
+        {done && <span className="sr-only">, done</span>}
       </h3>
-      <div className="flex min-w-0 flex-col gap-3 pl-7 max-sm:pl-0">{children}</div>
+      <div className="flex min-w-0 flex-col gap-3 pl-5.5 max-sm:pl-0">{children}</div>
     </section>
   )
 }
@@ -51,7 +52,7 @@ function SetupStep({ number, title, headingRef, children }: {
 function Fact({ ok, children }: { ok: boolean; children: ReactNode }) {
   return (
     <li className="flex items-center gap-1.5 text-ui text-text">
-      <StatusDot tone={ok ? 'done' : 'needs-you'} />
+      {ok ? <StatusMark tone="done" /> : <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />}
       {children}
     </li>
   )
@@ -209,9 +210,8 @@ export function AgentSetup({
     const read = await check()
     if (read && !wasReady && runnable(read)) finish(read)
   }
-  useHeaderPrimary(!changed && ((canInstall && needsInstall) || done))
 
-  if (changed) return <Callout tone="needs-you" role="alert">{serverChanged}</Callout>
+  if (changed) return <Callout tone="warning" role="alert">{serverChanged}</Callout>
 
   const manual = (
     <>
@@ -228,13 +228,7 @@ export function AgentSetup({
             {setupCommand && (
               <>
                 <p className="text-ui text-text">Paste the command at a shell prompt, review it, then press Enter.</p>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  onClick={() => void copyText(setupCommand, commandSource.current)}
-                >
-                  {showLogin ? 'Copy login command' : 'Copy install command'}
-                </Button>
+                <CopyButton text={setupCommand} source={commandSource}>{showLogin ? 'Copy login command' : 'Copy install command'}</CopyButton>
               </>
             )}
             <TerminalDock client={client} openOnMount />
@@ -280,6 +274,7 @@ export function AgentSetup({
 
       <SetupStep
         number={first}
+        done={checked && agent.installed === true && ready(agent)}
         title={codex ? 'Codex sign-in' : canInstall ? 'Install and log in' : 'Install and log in in your environment'}
         headingRef={showStepJump ? nextStep : undefined}
       >
@@ -287,19 +282,14 @@ export function AgentSetup({
           <>
             <p className="text-ui text-text">
               {needsInstall
-                ? `Installs ${name}${enhanced && agent.enhanced === 'adapter' ? ' and its Enhanced adapter' : ''} in your environment, the sandbox (a container or virtual machine) Cloudfield keeps for you on the server. Every workspace uses it.`
+                ? `Installs ${name}${enhanced && agent.enhanced === 'adapter' ? ' and its Enhanced adapter' : ''} in your Environment, your sandbox on the server. Every workspace can use it.`
                 : `${name} is installed in your environment${enhanced ? ' with Enhanced' : ''}.`}
             </p>
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant={needsInstall ? 'primary' : 'secondary'} disabled={installing} onClick={() => void install()}>
+              <Button variant={needsInstall ? 'primary' : 'secondary'} busy={installing} onClick={() => void install()}>
                 {needsInstall ? `Install ${name}` : 'Install again'}
               </Button>
-              {installing && (
-                <span className="flex items-center gap-1.5 text-ui-sm text-muted">
-                  <Spinner label="Installing" />
-                  Installing, this can take a few minutes…
-                </span>
-              )}
+              {installing && <span role="status" className="text-ui-sm text-muted">Installing, this can take a few minutes…</span>}
             </div>
           </>
         ) : !showLogin && (
@@ -347,7 +337,7 @@ export function AgentSetup({
         )}
       </SetupStep>
 
-      <SetupStep number={first + 1} title="Check">
+      <SetupStep number={first + 1} title="Check" done={done}>
         {checked && (
           <ul aria-label={`${name} status`} className="flex flex-col gap-1">
             <Fact ok={agent.installed === true}>{agent.installed === true ? 'Installed' : 'Not installed'}</Fact>
@@ -358,14 +348,14 @@ export function AgentSetup({
           </ul>
         )}
         {checked && agent.installed === true && (agent.login_found === false || agent.login_problem) && (
-          <p className="text-ui-sm text-muted">{agent.login_problem ? 'This login cannot sign the agent in' : "Cloudfield looks for the agent's login in your environment"}; log in above, then check again.</p>
+          <p className="text-ui-sm text-muted">{agent.login_problem ? 'This login cannot sign the agent in' : "Cloudfield looks for the agent's login in your Environment"}. Sign in, then check again.</p>
         )}
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
         <div className="flex flex-wrap items-center gap-2">
           {done ? (
             <Button onClick={() => finish()}>Done</Button>
           ) : (
-            <Button variant="secondary" disabled={checking} onClick={() => void check()}>
+            <Button variant="secondary" busy={checking} onClick={() => void check()}>
               {checking ? 'Checking…' : checked ? 'Check again' : 'Check'}
             </Button>
           )}

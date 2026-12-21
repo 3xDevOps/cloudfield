@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { toast } from 'sonner'
 import { GitHubConnection } from '@/components/github-connection'
 import { GitHubRepositoryPicker, type RepositoryChoice } from '@/components/github-repository-picker'
-import { Check, Download, ExternalLink, GitBranch, GitCommitHorizontal, GitHub, KeyRound, Pencil, RefreshCw, Unplug } from '@/components/icons'
+import { Check, Download, ExternalLink, GitCommitHorizontal, GitHub, KeyRound, Pencil, RefreshCw, Unplug } from '@/components/icons'
 import { RepositorySource, sourceState } from '@/components/repository-source'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -19,7 +19,6 @@ import { Input } from '@/components/ui/input'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { Textarea } from '@/components/ui/textarea'
 import { api, type Api } from '@/lib/api'
-import { copyText } from '@/lib/clipboard'
 import { message } from '@/lib/format'
 import type { WorkspaceMirrorAuth, WorkspaceMirrorResult } from '@/lib/types'
 import { githubRepository } from '@/routes/diff/publish-target'
@@ -200,7 +199,7 @@ export function WorkspaceMirrorDialog({
 
   return <>
     <Dialog open onOpenChange={(open) => { if (!open && !writing) onClose() }}>
-      <DialogContent showCloseButton={!writing} className="max-w-xl grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
+      <DialogContent showCloseButton={!writing} size="lg" className="grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
         <DialogHeader>
           <DialogTitle>{editing ? 'Change source' : form ? 'Connect repository' : candidate ? 'Review commit' : 'Repository source'}</DialogTitle>
           <DialogDescription className="break-words">Workspace: {workspace?.name ?? workspaceID}</DialogDescription>
@@ -209,8 +208,8 @@ export function WorkspaceMirrorDialog({
           {error && <Callout tone="failed" role="alert" className="whitespace-pre-wrap break-words">{error}</Callout>}
           {!result && <p role="status" className="text-ui-sm text-muted">{busy ? 'Checking repository…' : 'Check the source status before making changes.'}</p>}
           {form && <form id="workspace-mirror" onSubmit={(event) => { event.preventDefault(); void run('configure') }}>
-            <fieldset disabled={busy} className="min-w-0 space-y-3">
-              {!choice && (canGitHub || canInstallKey) && <RadioPills className="max-w-full flex-wrap" aria-label="Authentication" value={auth} onValueChange={(value) => {
+            <fieldset disabled={busy} className="min-w-0 space-y-4">
+              {!choice && (canGitHub || canInstallKey) && <RadioPills aria-label="Authentication" value={auth} onValueChange={(value) => {
                 setAuth(value as WorkspaceMirrorAuth); setError(null); setChoice(null); setBranch(result.branch ?? workspace?.base_branch ?? 'main')
               }}>
                 {canGitHub && <RadioPillsItem value="github">GitHub</RadioPillsItem>}
@@ -221,7 +220,7 @@ export function WorkspaceMirrorDialog({
                 <GitHub aria-hidden className="size-5 shrink-0" />
                 <div className="min-w-0 flex-1 break-all">
                   <p className="font-medium">{choice.repo.full_name}</p>
-                  <p className="text-ui-sm text-muted">{choice.repo.private ? 'Private' : 'Public'} · @{choice.account.login}</p>
+                  <p className="text-ui-sm text-muted">{choice.repo.private ? 'Private' : 'Public'} / @{choice.account.login}</p>
                 </div>
                 <Button type="button" size="sm" variant="secondary" onClick={() => setChoice(null)}>Change</Button>
               </div> : <GitHubRepositoryPicker client={client} choice={choice} onChange={(next) => {
@@ -233,14 +232,14 @@ export function WorkspaceMirrorDialog({
                 <Input value={source} onChange={(event) => setSource(event.target.value)} placeholder="https://github.com/org/repository.git" autoComplete="off" required />
               </FormField>}
               {choice && !choice.repo.default_branch && <p role="status">Add an initial commit on GitHub, then click Change to reload repositories.</p>}
-              {(auth !== 'github' || choice?.repo.default_branch) && <FormField label={<><GitBranch aria-hidden className="mr-1.5 inline size-3.5" />Source branch</>} help={choice && <>Default: <Code>{choice.repo.default_branch}</Code></>}>
+              {(auth !== 'github' || choice?.repo.default_branch) && <FormField label="Source branch" help={choice && <>Default: <Code>{choice.repo.default_branch}</Code></>}>
                 <Input value={branch} onChange={(event) => setBranch(event.target.value)} required />
               </FormField>}
               {workspace && branch.trim() && branch.trim() !== workspace.base_branch && <p className="text-ui-sm text-muted">New sessions use this branch. Workspace files still show <Code>{workspace.base_branch}</Code>.</p>}
               {needsHostKey && <FormField label="Pinned known_hosts" help="Verify the host key with the host administrator before pasting it here.">
-                <Textarea value={knownHosts} onChange={(event) => setKnownHosts(event.target.value)} placeholder="git.example.com ssh-ed25519 …" rows={3} required />
+                <Textarea value={knownHosts} onChange={(event) => setKnownHosts(event.target.value)} placeholder="git.example.com ssh-ed25519 …" rows={3} className="max-h-80" required />
               </FormField>}
-              {editing && <Callout tone="needs-you">Replacing the source resets commit approval.{result.auth === 'deploy-key' && ' The existing key will stop working. Revoke it at the Git host.'}</Callout>}
+              {editing && <Callout tone="warning">Replacing the source resets commit approval.{result.auth === 'deploy-key' && ' The existing key will stop working. Revoke it at the Git host.'}</Callout>}
               {(auth !== 'github' || choice) && <p className="text-ui-sm text-muted">Members get the code, not your credentials. This won't change where sessions push.</p>}
             </fieldset>
           </form>}
@@ -248,7 +247,7 @@ export function WorkspaceMirrorDialog({
             <RepositorySource source={result} />
             {disabling ? <p role="status">Disconnect in progress. Retry to finish cleanup.</p> : <>
               {result.last_error && !error?.includes(result.last_error) && <Callout tone="failed" role="status" className="break-words">{result.last_error}</Callout>}
-              {result.warning && <Callout tone="needs-you">{result.warning}</Callout>}
+              {result.warning && <Callout tone="warning">{result.warning}</Callout>}
               {candidate && <div className="space-y-2 rounded-panel border border-seam bg-canvas p-3">
                 <div className="flex items-center justify-between gap-2">
                   <p className="flex items-center gap-1.5 font-medium"><GitCommitHorizontal aria-hidden className="size-4 shrink-0" />Start new sessions from this commit?</p>
@@ -272,7 +271,7 @@ export function WorkspaceMirrorDialog({
                 {result.public_key && <>
                   <pre ref={publicKeyRef} className="whitespace-pre-wrap break-all rounded-control bg-chrome p-2 font-code">{result.public_key}</pre>
                   <div className="flex flex-wrap items-center gap-3">
-                    <Button type="button" variant="secondary" size="sm" onClick={() => void copyText(result.public_key!, publicKeyRef.current)}>Copy public key</Button>
+                    <CopyButton text={result.public_key} source={publicKeyRef} size="sm">Copy public key</CopyButton>
                     {repository && <a className="text-accent hover:underline" href={`https://github.com/${repository}/settings/keys`} target="_blank" rel="noreferrer">Open GitHub deploy keys</a>}
                   </div>
                 </>}
@@ -281,7 +280,7 @@ export function WorkspaceMirrorDialog({
                 <CollapsibleTrigger>{candidate ? 'Source details and settings' : 'Source details'}</CollapsibleTrigger>
                 <CollapsibleContent className="space-y-1 text-ui-sm text-muted">
                   <p className="break-all">Source: {result.source_url}</p>
-                  {result.auth === 'github' && <p className="break-words">Authorized by {result.github_member_id === memberID ? 'you' : authorizer || result.github_member_id} · GitHub account ID {result.github_user_id}</p>}
+                  {result.auth === 'github' && <p className="break-words">Authorized by {result.github_member_id === memberID ? 'you' : authorizer || result.github_member_id} / GitHub account ID {result.github_user_id}</p>}
                   {result.last_attempt_at && <p>Last checked: <time>{result.last_attempt_at}</time></p>}
                   {candidate && manage}
                 </CollapsibleContent>

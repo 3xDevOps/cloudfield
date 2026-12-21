@@ -207,3 +207,21 @@ test('authoritative browse order follows live values and data reordering without
   expect(screen.getByText('No matches')).toBeDefined()
   expect(input.hasAttribute('aria-activedescendant')).toBe(false)
 })
+
+test('an empty line keeps its centred, muted look beside a caller\'s class, and the chosen item shows in forced colours', () => {
+  render(
+    <Command>
+      <CommandInput />
+      <CommandList>
+        <CommandEmpty className="py-6">No matches</CommandEmpty>
+        <CommandItem>Alpha</CommandItem>
+      </CommandList>
+    </Command>,
+  )
+  expect(screen.getByRole('option', { name: 'Alpha' }).className).toContain('forced-colors:data-[selected=true]:outline-solid')
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'zzz' } })
+  const empty = screen.getByText('No matches')
+  expect(empty.className).toContain('text-center')
+  expect(empty.className).toContain('text-muted')
+  expect(empty.className).toContain('py-6')
+})

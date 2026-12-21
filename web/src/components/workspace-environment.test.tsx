@@ -170,7 +170,7 @@ describe('workspace environment', () => {
     fireEvent.change(await screen.findByRole('textbox', { name: 'Setup script' }), { target: { value: 'make deps' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
-    expect((await screen.findByRole('status')).textContent).toBe(`Saved${warning}`)
+    expect((await screen.findByRole('status')).textContent).toBe(`Saved ${warning}`)
     expect(screen.queryByText('Unsaved changes.')).toBeNull()
   })
 
@@ -200,7 +200,7 @@ describe('workspace environment', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
 
     const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toBe('Not savedworkspace.environment.set: workspace administration requires the admin role')
+    expect(alert.textContent).toBe('Not saved workspace.environment.set: workspace administration requires the admin role')
     expect(screen.getByRole('textbox', { name: 'Setup script' })).toHaveProperty('value', 'make deps')
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
     expect(screen.getByRole('textbox', { name: 'Setup script' })).toHaveProperty('value', 'npm ci\n')

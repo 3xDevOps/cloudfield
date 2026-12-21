@@ -310,11 +310,11 @@ describe('with a page open', () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Remote browser keyboard')))
   })
 
-  it('keeps the count in a pane narrower than 480px, where Forward moves into Browser actions', async () => {
+  it('keeps the count in a pane narrower than 380px, where Forward moves into Browser actions', async () => {
     vi.stubGlobal('ResizeObserver', class {
       constructor(private readonly report: ResizeObserverCallback) {}
       observe(target: Element) {
-        this.report([{ target, contentRect: { width: 456, height: 600 } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver)
+        this.report([{ target, contentRect: { width: 356, height: 600 } } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver)
       }
       unobserve() {}
       disconnect() {}

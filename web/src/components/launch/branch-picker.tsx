@@ -40,7 +40,7 @@ export function BranchPicker({ workspaceID, defaultBranch, start, branch, disabl
   const choose = (item: Branch, keep: boolean) => {
     onChange({ name: item.name, workspace: item.workspace, continue: keep })
   }
-  const label = pr ? `Continue #${pr.number}` : `${continuing ? 'on' : 'from'} ${name ?? 'workspace default'}`
+  const label = startLabel(start, defaultBranch)
   const head = pr?.head_branch && `${pr.head_repository ? `${pr.head_repository}:` : ''}${pr.head_branch}`
   const target = pr?.repository ? `${pr.repository}:${pr.base_branch}` : pr?.base_branch
   const preview = pr ? `${label}${head ? ` ${head} → ${target}` : ''}` : `${label}${source?.workspace ? ' (workspace)' : ''}`
@@ -64,8 +64,8 @@ export function BranchPicker({ workspaceID, defaultBranch, start, branch, disabl
             if (pr) onChange(undefined)
             else if (name) choose(source ?? { name }, mode === 'continue')
           }}>
-          <RadioPillsItem className="data-[state=checked]:border-accent/60" value="new">New branch</RadioPillsItem>
-          <RadioPillsItem className="data-[state=checked]:border-accent/60" disabled={!name && !pr} value="continue">Continue</RadioPillsItem>
+          <RadioPillsItem value="new">New branch</RadioPillsItem>
+          <RadioPillsItem disabled={!name && !pr} value="continue">Continue</RadioPillsItem>
         </RadioPills>
         {phone ? (
           <Dialog open={open && !disabled} onOpenChange={setOpen}>
@@ -86,14 +86,23 @@ export function BranchPicker({ workspaceID, defaultBranch, start, branch, disabl
       </div>
       {pr && head && <p className="font-code text-ui-sm text-muted [overflow-wrap:anywhere]">{head} → {target}</p>}
       {(shared || continuing || source?.workspace) && (
-        <p className="text-ui-sm text-muted">
-          {shared && <><Users className="mr-1 inline size-3.5 text-accent" aria-hidden />Another live session uses this branch. </>}
-          {source?.workspace && 'Uses the copy saved in this workspace. '}
-          {pr && pr.head_repository !== pr.repository ? 'From a fork. Only launch code you trust: setup scripts can run.' : continuing && 'Separate checkout. No automatic push.'}
+        <p className="flex items-start gap-1 text-ui-sm text-muted">
+          {shared && <span className="flex h-lh shrink-0 items-center"><Users className="size-3.5 text-accent" aria-hidden /></span>}
+          <span className="min-w-0">
+            {shared && 'Another live session uses this branch. '}
+            {source?.workspace && 'Uses the copy saved in this workspace. '}
+            {pr && pr.head_repository !== pr.repository ? 'From a fork. Only launch code you trust: setup scripts can run.' : continuing && 'Separate checkout. No automatic push.'}
+          </span>
         </p>
       )}
     </div>
   )
+}
+
+/** The starting point in words: "from main", "on orders" or "Continue #12". */
+export function startLabel(start: BranchStart | undefined, defaultBranch?: string): string {
+  if (start && 'number' in start) return `Continue #${start.number}`
+  return `${start?.continue ? 'on' : 'from'} ${start?.name ?? defaultBranch ?? 'workspace default'}`
 }
 
 function BranchSearch({ workspaceID, defaultBranch, onBranch, onPR }: {

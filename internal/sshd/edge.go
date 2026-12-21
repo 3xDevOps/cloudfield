@@ -14,7 +14,6 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/attribution"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeproto "github.com/3xDevOps/cloudfield/internal/edge/proto"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
@@ -511,11 +510,7 @@ var errKeyOfAnotherAccount = refusal(errors.New("sshd: device key registered to 
 func (s *Server) acceptInvitation(ctx context.Context, ids store.IdentityStore, inv *domain.Invitation, account edgeproto.Account) (*domain.Member, error) {
 	s.registerMu.Lock()
 	defer s.registerMu.Unlock()
-	members, err := s.cfg.Store.ListMembers(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("sshd: accept invitation: %w", err)
-	}
-	fresh := &domain.Member{DisplayName: displayNameOf(account), Color: attribution.NextColor(memberColorsOf(members))}
+	fresh := &domain.Member{DisplayName: displayNameOf(account)}
 	m, err := ids.AcceptInvitation(ctx, inv.ID, identityOf(account), fresh, time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("sshd: accept invitation %s: %w", inv.ID, err)
@@ -573,6 +568,7 @@ func (s *Server) edgeDevice(ctx context.Context, ids store.IdentityStore, member
 			slog.Info("sshd: edge device registered", "member", member, "device", dev.ID,
 				"status", dev.Status, "key", fingerprintOf(keyLine))
 			s.publishDevice(ctx, "", dev.ID, dev.Status)
+			s.fetchPicture(member)
 		}
 	}
 	if err != nil {
@@ -618,16 +614,6 @@ func displayNameFromLogin(login string) string {
 		return login[:at]
 	}
 	return login
-}
-
-// memberColorsOf collects the attribution colors already assigned, so
-// attribution.NextColor can pick the least-used one.
-func memberColorsOf(members []*domain.Member) []string {
-	colors := make([]string, 0, len(members))
-	for _, m := range members {
-		colors = append(colors, m.Color)
-	}
-	return colors
 }
 
 // claimServer makes the grant's account this server's admin after the claim
@@ -738,7 +724,7 @@ func (s *Server) claimMember(ctx context.Context, ids store.IdentityStore, accou
 	if !errors.Is(err, store.ErrNotFound) {
 		return m, err
 	}
-	owner := &domain.Member{DisplayName: displayNameOf(account), Color: attribution.NextColor(nil), Role: domain.RoleSuperAdmin}
+	owner := &domain.Member{DisplayName: displayNameOf(account), Role: domain.RoleSuperAdmin}
 	err = ids.ClaimMember(ctx, owner, identityOf(account))
 	if !errors.Is(err, store.ErrConflict) {
 		return owner, err
@@ -780,6 +766,7 @@ func (s *Server) claimDevice(ctx context.Context, ids store.IdentityStore, membe
 		if err = ids.RegisterDevice(ctx, dev); err != nil {
 			return nil, fmt.Errorf("sshd: claim: register device: %w", err)
 		}
+		s.fetchPicture(member)
 		return dev, nil
 	}
 	if err != nil {

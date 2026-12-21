@@ -1,10 +1,12 @@
 // Mirrors sync.status into the store so the board badge and this panel agree.
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { CircleAlert, CircleCheck, RefreshCw } from '@/components/icons'
+import { RefreshCw } from '@/components/icons'
 import { message } from '@/lib/format'
 import type { CardSlotProps } from '@/components/slots'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
+import { StatusMark } from '@/components/ui/status-dot'
 import { api, type Api } from '@/lib/api'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
@@ -99,14 +101,11 @@ export function SyncPanel({
   const active = session?.state === 'running' || session?.state === 'conflict'
 
   return (
-    <section aria-label="Sync" className="min-w-0 space-y-3">
+    <section aria-label="Sync" className="flex min-w-0 flex-col gap-2.5">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-        <span className="inline-flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
-          {active ? (
-            <RefreshCw className="size-3.5 shrink-0 text-state-working" aria-hidden />
-          ) : (
-            <CircleCheck className="size-3.5 shrink-0" aria-hidden />
-          )}
+        <span className="inline-flex min-w-0 items-center gap-2 text-ui-sm text-muted">
+          {session?.state === 'running' && <StatusMark tone="working" />}
+          {session?.state === 'conflict' && <StatusMark tone="paused" />}
           {!session ? 'Not mirroring' : session.state === 'running' ? 'Mirroring' : `Mirror ${session.state}`}
         </span>
         {active ? (
@@ -120,32 +119,22 @@ export function SyncPanel({
         )}
       </div>
       {session?.state === 'conflict' && session.conflict && (
-        <div className="border-l-2 border-state-needs-you/60 bg-state-needs-you/10 px-3 py-2">
-          <p className="flex items-start gap-2 text-ui-sm font-medium text-state-needs-you">
-            <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-            <span>{session.conflict}</span>
-          </p>
-          <p className="mt-1 pl-5 text-ui-sm leading-5 text-muted">
-            The conflict was reported to the server; syncing is paused until
-            it is resolved.
-          </p>
-        </div>
+        <Callout tone="warning" role="status" title={session.conflict}>
+          The conflict was reported to the server; syncing is paused until it is resolved.
+        </Callout>
       )}
       {error && (
-        <div role="alert" className="border-l-2 border-state-failed/60 bg-state-failed/10 px-3 py-2">
-          <p className="text-ui-sm text-state-failed">{error.text}</p>
-          {error.verb === 'start' && (
-            <Button
-              size="sm"
-              variant="secondary"
-              className="mt-2"
-              disabled={busy}
-              onClick={() => void start(true)}
-            >
+        <Callout
+          tone="failed"
+          role="alert"
+          actions={error.verb === 'start' && (
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => void start(true)}>
               Force
             </Button>
           )}
-        </div>
+        >
+          {error.text}
+        </Callout>
       )}
     </section>
   )

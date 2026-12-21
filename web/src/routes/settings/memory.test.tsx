@@ -52,7 +52,7 @@ describe('memory in settings', () => {
     const client = show([pref()])
     expect(await screen.findByText('Prefer table output')).toBeDefined()
     expect(screen.getByText('Add a preference')).toBeDefined()
-    expect(screen.queryByText('Assistant memory · only you can read it.')).toBeNull()
+    expect(screen.queryByText('Assistant memory. Only you can read it.')).toBeNull()
     expect(client.assistantMemoryList).not.toHaveBeenCalled()
   })
 
@@ -60,7 +60,7 @@ describe('memory in settings', () => {
     useStore.setState({ capabilities: { gateway: 'remote', methods: ['preference.list'], ws: [] } })
     const client = fakeApi({ preferenceList: vi.fn(async () => ({ preferences: [pref()], enabled: true })) })
     render(<SettingsRoute params={{ section: 'memory' }} client={client} />)
-    expect(await screen.findByRole('heading', { name: 'Memory' })).toBeDefined()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Memory' })).toBeDefined()
     expect(await screen.findByText('Prefer table output')).toBeDefined()
   })
 
@@ -68,7 +68,7 @@ describe('memory in settings', () => {
     useStore.setState({ capabilities: { gateway: 'remote', methods: ['preference.list'], ws: [] } })
     render(<SettingsRoute params={{ section: 'memory' }} client={fakeApi({ preferenceList: vi.fn(async () => ({ preferences: [pref()], enabled: true })) })} />)
     await screen.findByText('Prefer table output')
-    expect(screen.queryByRole('checkbox', { name: preferencesLabel })).toBeNull()
+    expect(screen.queryByRole('switch', { name: preferencesLabel })).toBeNull()
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search settings' }), { target: { value: preferencesLabel } })
     expect(screen.getByRole('status').textContent).toBe(`No settings match “${preferencesLabel}”`)
   })
@@ -78,13 +78,12 @@ describe('memory in settings', () => {
       pref({ last_used_at: '2026-10-27T11:00:00Z' }),
       pref({ id: 'pref-2', text: 'Use pnpm here', workspace_id: workspace.id, source: 'settings', updated_at: '2026-10-26T10:00:00Z' }),
     ])
-    expect(screen.getByText(/Only you can see these\. Teammates, admins, your sessions and connected apps can't\. Server operators can read the server database\./)).toBeDefined()
-    expect(screen.getByText('The assistant uses them when they fit; what you say in a message always wins.')).toBeDefined()
+    expect(within(screen.getByRole('region', { name: 'Add a preference' })).getByText('Only you can see these. Server operators can read the server database.')).toBeDefined()
     const rows = within(await screen.findByRole('list', { name: 'Preferences' })).getAllByRole('listitem')
     expect(rows).toHaveLength(2)
     expect(rows[0]!.textContent).toContain('Prefer table output')
     expect(rows[0]!.textContent).toContain('All my workspaces')
-    expect(rows[0]!.textContent).toMatch(/You said in the assistant · [A-Z][a-z]{2} \d+/)
+    expect(rows[0]!.textContent).toMatch(/You said in the Assistant on [A-Z][a-z]{2} \d+/)
     expect(rows[0]!.textContent).toContain('Last used')
     expect(rows[1]!.textContent).toContain(workspace.name)
     expect(rows[1]!.textContent).toContain('Added in Settings')
@@ -285,13 +284,13 @@ describe('memory in settings', () => {
     const client = show([pref()], {
       assistantSettings: vi.fn(async () => ({ auto_approve: false, suggest_auto_approve: false, suggestion_off: false, share_view: true, preferences_enabled: false })),
     })
-    const toggle = await screen.findByRole('checkbox', { name: preferencesLabel })
+    const toggle = await screen.findByRole('switch', { name: preferencesLabel })
     await waitFor(() => expect(toggle).toHaveProperty('disabled', false))
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     await user.click(toggle)
     expect(client.assistantSettings).toHaveBeenCalledWith({ preferences_enabled: false })
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
-    expect(screen.getByText(/Off\. The assistant doesn't read or save your preferences/)).toBeDefined()
+    expect(screen.getByText(/The Assistant doesn't read or save your preferences/)).toBeDefined()
   })
 
   it('highlights the entry in the address and says when it is gone', async () => {
@@ -445,7 +444,7 @@ describe('memory in settings', () => {
     const user = userEvent.setup()
     let finish: (value: AssistantSettings) => void = () => {}
     show([pref()], { assistantSettings: vi.fn(() => new Promise<AssistantSettings>((resolve) => { finish = resolve })) })
-    const toggle = await screen.findByRole('checkbox', { name: preferencesLabel })
+    const toggle = await screen.findByRole('switch', { name: preferencesLabel })
     await waitFor(() => expect(toggle).toHaveProperty('disabled', false))
     await user.click(toggle)
     await waitFor(() => expect(toggle).toHaveProperty('disabled', true))
@@ -458,7 +457,7 @@ describe('memory in settings', () => {
     let finish: (value: AssistantSettings) => void = () => {}
     useStore.getState().setAssistantStatus({ state: 'idle', agents: [], confirmations: [], auto_approve: false, suggest_auto_approve: false, share_view: true })
     show([pref()], { assistantSettings: vi.fn(() => new Promise<AssistantSettings>((resolve) => { finish = resolve })) })
-    const toggle = await screen.findByRole('checkbox', { name: preferencesLabel })
+    const toggle = await screen.findByRole('switch', { name: preferencesLabel })
     await waitFor(() => expect(toggle).toHaveProperty('disabled', false))
     await user.click(toggle)
     act(() => useStore.setState({ identityKey: 'someone-else' }))
@@ -505,7 +504,7 @@ describe('memory in settings', () => {
       preferenceList,
       assistantSettings: vi.fn(async () => ({ auto_approve: false, suggest_auto_approve: false, suggestion_off: false, share_view: true, preferences_enabled: false })),
     })
-    const toggle = await screen.findByRole('checkbox', { name: preferencesLabel })
+    const toggle = await screen.findByRole('switch', { name: preferencesLabel })
     await waitFor(() => expect(toggle).toHaveProperty('disabled', false))
     act(() => useStore.getState().notePreferenceUndo())
     await waitFor(() => expect(preferenceList).toHaveBeenCalledTimes(2))
@@ -539,7 +538,7 @@ describe('memory in settings', () => {
     let finish: (value: AssistantSettings) => void = () => {}
     useStore.getState().setAssistantStatus({ state: 'idle', agents: [], confirmations: [], auto_approve: false, suggest_auto_approve: false, share_view: true, temporary: false })
     show([pref()], { assistantSettings: vi.fn(() => new Promise<AssistantSettings>((resolve) => { finish = resolve })) })
-    const toggle = await screen.findByRole('checkbox', { name: preferencesLabel })
+    const toggle = await screen.findByRole('switch', { name: preferencesLabel })
     await waitFor(() => expect(toggle).toHaveProperty('disabled', false))
     await user.click(toggle)
     act(() => useStore.getState().setAssistantStatus({ ...useStore.getState().assistantStatus!, temporary: true }))

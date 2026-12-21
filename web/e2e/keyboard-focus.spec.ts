@@ -66,22 +66,26 @@ interface Indicator {
 
 async function indicator(el: Locator): Promise<Indicator> {
   return el.evaluate((node: HTMLElement) => {
-    const paint = (color: string): number[] => {
+    /** The colours painted over one another, first one at the bottom. */
+    const paint = (...colors: string[]): number[] => {
       const canvas = document.createElement('canvas')
       canvas.width = canvas.height = 1
       const ctx = canvas.getContext('2d')!
-      ctx.clearRect(0, 0, 1, 1)
-      ctx.fillStyle = color
-      ctx.fillRect(0, 0, 1, 1)
+      for (const color of colors) {
+        ctx.fillStyle = color
+        ctx.fillRect(0, 0, 1, 1)
+      }
       return Array.from(ctx.getImageData(0, 0, 1, 1).data)
     }
 
-    let behind: HTMLElement | null = node
-    let background = [0, 0, 0, 0]
-    while (behind && background[3] === 0) {
-      background = paint(getComputedStyle(behind).backgroundColor)
-      behind = behind.parentElement
+    // A translucent fill, such as a selected row's, shows what lies under it: stack the fills up to the first opaque one.
+    const fills: string[] = []
+    for (let behind: HTMLElement | null = node; behind; behind = behind.parentElement) {
+      const fill = getComputedStyle(behind).backgroundColor
+      fills.unshift(fill)
+      if (paint(fill)[3] === 255) break
     }
+    const background = paint(...fills)
 
     const style = getComputedStyle(node)
     return {
@@ -200,7 +204,7 @@ test('keyboard focus paints a visible outline on the shell controls', async ({
 
   const surfaces = page.getByRole('navigation', { name: 'Main navigation' })
   const home = surfaces.getByRole('button', { name: 'Home', exact: true })
-  await home.focus()
+  await surfaces.getByRole('button', { name: /^Review/ }).focus()
   await page.keyboard.press('Tab')
   const agents = surfaces.getByRole('button', { name: 'Agents', exact: true })
   await expect(agents).toBeFocused()

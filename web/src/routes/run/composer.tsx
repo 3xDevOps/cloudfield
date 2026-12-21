@@ -3,17 +3,10 @@ import type * as React from 'react'
 import { flushSync } from 'react-dom'
 import { Confirm } from '@/components/confirm'
 import { DictationButton } from '@/components/dictation/dictation-button'
-import { DictationNotice } from '@/components/dictation/dictation-notice'
 import { useDictationState } from '@/components/dictation/state'
-import { ArrowUp, CornerUpRight, ListPlus, MessagesSquare, Play, Square } from '@/components/icons'
-import { Button } from '@/components/ui/button'
-import { CalloutRow } from '@/components/ui/callout'
-import { Textarea } from '@/components/ui/textarea'
-import { Tooltip } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
-import { useIsMobile } from '@/lib/breakpoints'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
-import { isPress, shortcutLabel, useKeybindings } from '@/lib/keybindings'
+import { shortcutLabel } from '@/lib/keybindings'
 import { message } from '@/lib/format'
 import { agentNotRunning, keptCheckout } from '@/lib/needs-you'
 import { allowed } from '@/lib/permissions'
@@ -22,6 +15,7 @@ import type { ConfigOption } from '@/lib/session-types'
 import { notFinishedYet } from '@/lib/status'
 import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
 import { AttachmentChips } from '@/routes/run/composer-attachments'
+import { Closed, ComposerBox, ComposerFrame, ComposerHint, DraftFailure, ErrorLine, pillLook, SendActions, StopButton } from '@/routes/run/composer-box'
 import { AttachButton, dropRoom, useComposerDrop, type ComposerDropStatus } from '@/routes/run/composer-dropzone'
 import { hasImages, useComposerImages } from '@/routes/run/composer-images'
 import { ContextWindow } from '@/routes/run/context-window'
@@ -32,7 +26,6 @@ import { TemplateInsert } from '@/routes/run/composer-templates'
 import { assistantQuestionContext, btwCommand, sideQuestionOf, useSideQuestionMode } from '@/routes/run/side-questions'
 import type { RunRoom } from '@/routes/run/room'
 import { DraftNotice, TypingIndicator, typingWakes, useWakeOnTyping } from '@/routes/run/typing'
-import { sessionColumn } from '@/routes/run/session-rows'
 import { useStore } from '@/store'
 import { assistantSwitchOn } from '@/store/assistant'
 import { useCapability, useSelf } from '@/store/hooks'
@@ -41,7 +34,6 @@ import { useParks } from '@/store/parks'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import { sessionLease } from '@/store/session-stream'
 import { backgroundWait } from '@/store/sessions'
-import { cn } from '@/lib/utils'
 
 interface ComposerProps {
   run: RunRecord
@@ -56,53 +48,10 @@ interface ComposerProps {
   /** Under a view other than Chat: the frame spans its tile below a seam. */
   docked?: boolean
   dock?: React.ReactNode
+  /** The session's branch, to-dos, subagents and changes, under the box. */
+  tray?: React.ReactNode
   onEscape: () => void
   onDropStatus?: (status: ComposerDropStatus) => void
-}
-
-function ComposerFrame({ docked, children }: { docked?: boolean; children: React.ReactNode }) {
-  return (
-    <div className={cn('shrink-0 bg-canvas pb-[max(0px,calc(var(--keyboard-inset,0px)-env(safe-area-inset-bottom)))]', docked && 'border-t border-seam')}>
-      <div className={cn('flex flex-col gap-2', docked ? 'px-4 pt-2 pb-4' : cn(sessionColumn, 'pb-4'))}>{children}</div>
-    </div>
-  )
-}
-
-// useResumeRun's refusal: `Resume failed: <the server's words>`, or `Retry failed: ...` after a failed start.
-const resumeRefusal = /^(Resume|Retry) failed: ([\s\S]+)$/
-
-/** The draft's refusal, kept until Dismiss or the next press; a refused resume gets the row a failed wake has. */
-/** `compact` keeps the reason at four lines on a phone too, as above a terminal. */
-export function DraftFailure({ runID, failure, compact = false, onDismiss = () => saveComposerDraft(runID, { error: undefined }) }: { runID: string; failure: string | undefined; compact?: boolean; onDismiss?: () => void }) {
-  if (!failure) return null
-  const [, verb, reason] = resumeRefusal.exec(failure) ?? []
-  if (reason) {
-    return (
-      <div role="alert">
-        <CalloutRow tone="failed" title={`${verb} failed`} inline={reason} actions={<Button size="sm" variant="secondary" onClick={onDismiss}>Dismiss</Button>}>
-          <p className={cn('max-h-[4lh] overflow-y-auto break-words', !compact && 'max-sm:max-h-[12lh]')}>{reason}</p>
-        </CalloutRow>
-      </div>
-    )
-  }
-  return (
-    <div role="alert" className="flex items-start gap-2 text-ui-sm text-state-failed">
-      <span className="min-w-0 flex-1 break-words">{failure}</span>
-      <Button size="sm" variant="ghost" onClick={onDismiss}>Dismiss</Button>
-    </div>
-  )
-}
-
-function Closed({ runID, reason, action, failure }: { runID: string; reason: string; action?: React.ReactNode; failure?: string }) {
-  return (
-    <>
-      <DraftFailure runID={runID} failure={failure} />
-      <div className="flex min-h-14 min-w-0 items-center gap-2 rounded-composer border border-seam bg-chrome py-2 pl-4 pr-2">
-        <p role="status" className="min-w-0 flex-1 text-ui-sm text-muted">{reason}</p>
-        {action}
-      </div>
-    </>
-  )
 }
 
 const endedPlaceholder = 'Write a message to send when it resumes'
@@ -133,218 +82,6 @@ function useComposerControl(run: RunRecord, agent: AgentTerminal) {
   }
   const hint = control.claiming ? claimingHint : control.waits ? suggestionHint : undefined
   return { ...control, hint, dispatch }
-}
-
-const pillLook: Record<Pill, { label: string; Icon: typeof ArrowUp; variant: 'primary' | 'danger' }> = {
-  send: { label: 'Send', Icon: ArrowUp, variant: 'primary' },
-  steer: { label: 'Steer', Icon: CornerUpRight, variant: 'primary' },
-  queue: { label: 'Queue', Icon: ListPlus, variant: 'primary' },
-  interrupt: { label: 'Interrupt', Icon: Square, variant: 'danger' },
-  'stop-waiting': { label: 'Stop waiting', Icon: Square, variant: 'danger' },
-  resume: { label: 'Resume', Icon: Play, variant: 'primary' },
-  'resume-send': { label: 'Resume and send', Icon: Play, variant: 'primary' },
-  ask: { label: 'Ask', Icon: MessagesSquare, variant: 'primary' },
-}
-
-function ComposerBox({ textarea, autoFocus, collapsed, value, onIntent, onChange, onCaret, onFocusChange, onSend, onQueue, onEscape, placeholder, describedBy, menu, onKeyDown, combobox, onPaste, readOnly, askDisabled, images, footer }: {
-  textarea: React.RefObject<HTMLTextAreaElement | null>
-  autoFocus?: boolean
-  collapsed?: boolean
-  value: string
-  onIntent?: () => void
-  onChange: (value: string, caret: number) => void
-  onCaret?: (caret: number) => void
-  onFocusChange: (focused: boolean) => void
-  onSend: () => void
-  onQueue?: () => void
-  onEscape: () => void
-  placeholder: string
-  describedBy: string
-  menu?: React.ReactNode
-  onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void
-  combobox?: { expanded: boolean; controls: string; active?: string }
-  onPaste?: (event: React.ClipboardEvent<HTMLTextAreaElement>) => void
-  readOnly?: boolean
-  askDisabled?: boolean
-  images?: React.ReactNode
-  footer: React.ReactNode
-}) {
-  const coarse = useMediaQuery(coarsePointer)
-  const [focused, setFocused] = useState(false)
-  const caretPlaced = useRef(false)
-  // Focus can be automatic. Only a click or the first edit asks; a refusal isn't retried on every key.
-  const asked = useRef(false)
-  const intent = () => {
-    if (readOnly || !onIntent) return
-    asked.current = true
-    onIntent()
-  }
-  const dictating = useDictationState(textarea).active
-  const more = value.trimEnd().split('\n').length - 1
-  useEffect(() => {
-    if (autoFocus) textarea.current?.focus()
-  }, [autoFocus, textarea])
-  // A draft shows its first line.
-  useLayoutEffect(() => {
-    if (collapsed) textarea.current?.scrollTo(0, 0)
-  }, [collapsed, textarea])
-  // The box opens with its footer where the one line was pressed: for 400ms or until the pointer moves the footer takes no press, or a double-click would open a menu.
-  const [was, setWas] = useState(collapsed)
-  const [opening, setOpening] = useState(false)
-  if (was !== collapsed) {
-    setWas(collapsed)
-    setOpening(!collapsed)
-  }
-  useEffect(() => {
-    if (!opening) return
-    const done = () => setOpening(false)
-    const timer = setTimeout(done, 400)
-    window.addEventListener('pointermove', done, { once: true })
-    return () => {
-      clearTimeout(timer)
-      window.removeEventListener('pointermove', done)
-    }
-  }, [opening])
-  // The table stands plain keys down inside a field, so the textarea answers
-  // Enter itself; this registration keeps Send listed in the shortcuts reference.
-  useKeybindings('composer', focused && !coarse && !dictating ? {
-    'composer-send': (event) => {
-      event.preventDefault()
-      onSend()
-    },
-    ...(onQueue ? {
-      'composer-queue': (event: KeyboardEvent) => {
-        event.preventDefault()
-        onQueue()
-      },
-    } : {}),
-  } : {})
-  return (
-    <div className="relative">
-      <DictationNotice textarea={textarea} className="mb-2" />
-      {menu}
-      <div
-        className={cn('@container relative overflow-hidden rounded-composer border border-seam bg-chrome', focused && 'border-control', collapsed && 'flex items-center pr-1')}
-        onMouseDown={(event) => {
-          if (opening && event.target === event.currentTarget) event.preventDefault()
-        }}
-      >
-      {!collapsed && images}
-      <Textarea
-        variant="embedded"
-        ref={textarea}
-        aria-label="Message the agent"
-        aria-describedby={describedBy}
-        role={combobox ? 'combobox' : undefined}
-        aria-expanded={combobox?.expanded}
-        aria-controls={combobox?.expanded ? combobox.controls : undefined}
-        aria-activedescendant={combobox?.active}
-        aria-autocomplete={combobox ? 'list' : undefined}
-        rows={collapsed ? 1 : 2}
-        value={value}
-        readOnly={readOnly}
-        onPaste={onPaste}
-        placeholder={collapsed ? 'Message the agent' : placeholder}
-        className={cn('resize-none', collapsed ? 'my-2 h-5 min-h-0 flex-1 overflow-hidden py-0 whitespace-pre [mask-image:linear-gradient(to_right,black_calc(100%-1.5rem),transparent)] coarse:h-5' : '[field-sizing:content] max-md:[--composer-lines:7.5rem]')}
-        style={{ maxHeight: 'var(--composer-lines, 12rem)' }}
-        onFocus={(event) => {
-          // A textarea that mounts with a draft starts its caret before the text.
-          if (!caretPlaced.current) {
-            caretPlaced.current = true
-            event.target.setSelectionRange(value.length, value.length)
-            onCaret?.(value.length)
-          }
-          setFocused(true)
-          onFocusChange(true)
-        }}
-        onClick={intent}
-        onSelect={(event) => onCaret?.(event.currentTarget.selectionStart)}
-        onBlur={() => {
-          asked.current = false
-          setFocused(false)
-          onFocusChange(false)
-        }}
-        onChange={(event) => {
-          if (!asked.current) intent()
-          onChange(event.target.value, event.target.selectionStart)
-        }}
-        onKeyDown={(event) => {
-          onKeyDown?.(event)
-          if (event.defaultPrevented || event.nativeEvent.isComposing) return
-          if (!coarse && isPress(event.nativeEvent, 'composer-send')) {
-            event.preventDefault()
-            if (!dictating) onSend()
-          } else if (event.key === 'Escape' && !value.trim()) {
-            event.preventDefault()
-            onEscape()
-          }
-        }}
-      />
-      {collapsed ? (
-        <>
-          {more > 0 && <span className="shrink-0 px-1 text-ui-sm text-muted">+{more} {more === 1 ? 'line' : 'lines'}</span>}
-          <Button variant="ghost" size="icon-sm" label="Send" disabled={!value.trim() || readOnly || askDisabled} onClick={onSend}>
-            <ArrowUp />
-          </Button>
-        </>
-      ) : (
-        <div className={cn('wrap-from-end min-w-0 items-center gap-1 px-2 pb-2', opening && 'pointer-events-none')}>{footer}</div>
-      )}
-      </div>
-    </div>
-  )
-}
-
-function ComposerHint({ id, uploading, shown, description }: { id: string; uploading: boolean; shown?: boolean; description: string }) {
-  return uploading
-    ? <p id={id} role="status" className="line-clamp-2 px-4 text-ui-sm text-muted">Uploading…</p>
-    : <p id={id} className={shown ? 'px-4 text-ui-sm text-muted' : 'sr-only'}>{description}</p>
-}
-
-function SendActions({ pill, plain, label, hint, description, disabled, onClick, onCancel, dictation }: {
-  pill: Pill
-  /** The header holds the filled button for this state. */
-  plain?: boolean
-  label: string
-  hint?: string
-  description: string
-  disabled: boolean
-  onClick: () => void
-  onCancel?: () => void
-  dictation: React.ReactNode
-}) {
-  const look = pillLook[pill]
-  const variant = plain ? 'secondary' : look.variant
-  const tip = [hint ? `${look.label} (${hint})` : look.label, description].filter(Boolean).join('. ')
-  const stop = pill === 'interrupt' ? 'Interrupt the agent' : pill === 'stop-waiting' ? 'Stop waiting for background work' : undefined
-  const icon = <look.Icon className={cn(stop && 'size-3 fill-current coarse:size-4')} />
-  return (
-    <div className="ml-auto flex shrink-0 items-center gap-1">
-      {dictation}
-      {onCancel && <Button size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>}
-      <Tooltip content={tip}>
-        <span className="inline-flex">
-          {(pill === 'send' || stop) && label === look.label ? (
-            <Button size="round" variant={variant} label={stop ?? look.label} hint={false} disabled={disabled} onClick={onClick}>
-              {icon}
-            </Button>
-          ) : (
-            <Button
-              size="pill"
-              variant={variant}
-              hint={false}
-              aria-label={stop}
-              disabled={disabled}
-              onClick={onClick}
-            >
-              {icon}
-              {label}
-            </Button>
-          )}
-        </span>
-      </Tooltip>
-    </div>
-  )
 }
 
 /** Runs a call other than a send under the draft's busy mark; its refusal stays on the draft. */
@@ -464,10 +201,12 @@ function useSideQuestionDraft(run: RunRecord, draft: ComposerDraft) {
     : assistant ? 'Review what to share with your Claude Code Assistant before asking.'
     : run.mode === 'tui' ? 'Uses the model the session started with, not changes made in the terminal.'
     : pillHint.ask
-  return { sideQuestions, reserved, side, askDisabled, holdSideQuestion, ask, confirmation, hint, assistant }
+  // Shown above the box: a disabled Ask's tooltip never reaches touch or the keyboard.
+  const notice = askDisabled ? <p className="px-3 text-ui-sm text-muted">{hint}</p> : null
+  return { sideQuestions, reserved, side, askDisabled, holdSideQuestion, ask, confirmation, hint, notice, assistant }
 }
 
-function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange, onEscape, onDropStatus }: ComposerProps) {
+function StandardComposer({ run, agent, room, textarea, autoFocus, tray, onFocusChange, onEscape, onDropStatus }: ComposerProps) {
   const self = useSelf(run.workspace_id)
   const cap = useCapability()
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
@@ -482,7 +221,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
   const wakeOnTyping = useWakeOnTyping(run, maySteer)
   const block = composerBlock(run, maySteer, useCanResume(run))
   const ended = isTerminal(run.status)
-  const { sideQuestions, reserved, side, askDisabled, holdSideQuestion, ask, confirmation, hint: askHint, assistant } = useSideQuestionDraft(run, draft)
+  const { sideQuestions, reserved, side, askDisabled, holdSideQuestion, ask, confirmation, hint: askHint, notice: askNotice, assistant } = useSideQuestionDraft(run, draft)
   // An ended session has no sandbox to take a file until it resumes.
   const images = useComposerImages(run.id, !block && !ended && side === null && cap.hasMethod('terminal.file'))
   const attachOff = busy || ended || side !== null || !cap.hasMethod('terminal.file')
@@ -526,7 +265,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
     control.dispatch(() => void post())
   }
 
-  if (block) return <ComposerFrame><Closed runID={run.id} reason={block} /></ComposerFrame>
+  if (block) return <ComposerFrame><Closed runID={run.id} reason={block} tray={tray} /></ComposerFrame>
 
   return (
     <ComposerFrame>
@@ -536,6 +275,8 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
         saveComposerDraft(run.id, { error: undefined })
         if (room.errorFromComposer) room.clearError()
       }} />
+      <DraftNotice runID={run.id} side={side !== null} />
+      {askNotice}
       <ComposerBox
         textarea={textarea}
         autoFocus={autoFocus}
@@ -554,9 +295,10 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
         describedBy={hintID}
         onPaste={images.onPaste}
         images={<AttachmentChips images={images} disabled={busy} />}
+        tray={tray}
         footer={(
           <>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-0.5">
               <AttachButton images={images} disabled={attachOff} textarea={textarea} />
               <TemplateInsert run={run} textarea={textarea} disabled={busy} />
             </div>
@@ -567,15 +309,14 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, onFocusChange
               hint={coarse ? undefined : shortcutLabel('composer-send')}
               description={hint}
               disabled={busy || askDisabled || (pill !== 'resume' && (!body.trim() || !images.ready || dictating))}
-              onClick={pill === 'resume' ? () => void resume() : send}
+              onAct={pill === 'resume' ? () => void resume() : send}
               onCancel={late ? () => saveComposerDraft(run.id, { busy: undefined }) : undefined}
-              dictation={<DictationButton textarea={textarea} onInsert={(next) => saveComposerDraft(run.id, { body: next })} />}
+              tools={<DictationButton textarea={textarea} onInsert={(next) => saveComposerDraft(run.id, { body: next })} className="size-7.5 rounded-control" />}
             />
           </>
         )}
       />
-      <DraftNotice runID={run.id} side={side !== null} />
-      <ComposerHint id={hintID} uploading={uploading} shown={side !== null || (noSandbox ? !startFailed && !kept : Boolean(control.hint))} description={hint} />
+      <ComposerHint id={hintID} uploading={uploading} description={hint} />
     </ComposerFrame>
   )
 }
@@ -601,8 +342,7 @@ function useQueueHeld(active: boolean): boolean {
   return held
 }
 
-function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, onFocusChange, dock, onEscape, onDropStatus }: ComposerProps) {
-  const mobile = useIsMobile()
+function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, onFocusChange, dock, tray, onEscape, onDropStatus }: ComposerProps) {
   const self = useSelf(run.workspace_id)
   const cap = useCapability()
   const steerOthers = useStore((s) => s.workspaces[run.workspace_id]?.steer_others)
@@ -654,7 +394,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   const blocked = Boolean(gate || connecting)
   // Only a live agent has reported its prompt types; the server refuses the rest.
   const supportsImages = !state || state.prompt_images === true || starting
-  const { sideQuestions, reserved, side, askDisabled, holdSideQuestion, ask, confirmation, hint: askHint, assistant } = useSideQuestionDraft(run, draft)
+  const { sideQuestions, reserved, side, askDisabled, holdSideQuestion, ask, confirmation, hint: askHint, notice: askNotice, assistant } = useSideQuestionDraft(run, draft)
   const images = useComposerImages(run.id, !blocked && !ended && side === null && cap.hasMethod('terminal.file'))
   const attachOff = busy || blocked || ended || side !== null || !cap.hasMethod('terminal.file')
   const drop = dropRoom(images, attachOff)
@@ -694,6 +434,8 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
     textarea.current?.setSelectionRange(at, at)
   }
 
+  const options = state?.config_options ?? []
+  const optionsOff = busy || moderated || Boolean(connecting)
   const modelOption = state?.config_options?.find((option) => option.category === 'model' && option.type === 'select')
   const modelName = (modelOption && currentChoice(modelOption)?.name) ?? run.model
   const canCompact = state?.commands?.some((command) => command.name === 'compact') ?? false
@@ -789,49 +531,51 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
           runID={run.id}
           reason={gate.reason}
           failure={gate.interrupt ? error : undefined}
-          action={gate.interrupt && turnRunning && (
-            <Button size="sm" variant={mobile ? 'secondary' : 'danger'} aria-label="Interrupt the agent" hint={pillHint.interrupt} disabled={busy || Boolean(connecting)} onClick={() => act('interrupt')}>
-              <Square className="fill-current" />
-              Interrupt
-            </Button>
-          )}
+          tray={tray}
+          action={gate.interrupt && turnRunning && <StopButton pill="interrupt" label={late && !draft.busyPrompt ? stillWaiting : undefined} disabled={busy || Boolean(connecting)} onClick={() => act('interrupt')} />}
         />
         {gate.interrupt && <p role="status" className="sr-only">{connecting}</p>}
       </ComposerFrame>
     )
   }
 
-  const stops = pill === 'interrupt' || pill === 'stop-waiting'
-  const pillDisabled = busy || askDisabled || Boolean(connecting) || images.uploading || (!stops && pill !== 'resume' && (!images.ready || !hasContent || refusedImages || dictating))
-  const hintText = connecting ?? (pill === 'ask' ? askHint : ended ? endedHint(run, parks) : noSandbox ? (pill === 'resume' ? noSandboxHint(run, !docked && typingWakes(run, paused) !== undefined, parks) : pillHint['resume-send']) : control.hint ?? (moderated ? '' : turnRunning || pill === 'stop-waiting' || pill === 'resume' ? pillHint[pill] : starting ? startingHint : ''))
-  const showHint = connecting ? hasContent : pill === 'ask' ? askDisabled : noSandbox ? !startFailed && !kept && !docked : !collapsed && Boolean(control.hint)
-  const keyHint = coarse || stops ? undefined : pill === 'steer' ? `${shortcutLabel('composer-send')}; ${shortcutLabel('composer-queue')} queues` : shortcutLabel(pill === 'queue' && state?.steering ? 'composer-queue' : 'composer-send')
+  // Stopping does not depend on the draft, so it stays in reach while the box holds text.
+  const stop = moderated || noSandbox || paused ? null : turnRunning ? 'interrupt' : waiting ? 'stop-waiting' : null
+  const pillDisabled = busy || askDisabled || Boolean(connecting) || images.uploading || (pill !== 'resume' && (!images.ready || !hasContent || refusedImages || dictating))
+  // The box describes what Enter does; Interrupt and Stop waiting carry their own hint.
+  const enter: Pill = pill === 'interrupt' ? (state?.steering ? 'steer' : 'queue') : pill === 'stop-waiting' ? 'send' : pill
+  const hintText = connecting ?? (pill === 'ask' ? askHint : ended ? endedHint(run, parks) : noSandbox ? (pill === 'resume' ? noSandboxHint(run, !docked && typingWakes(run, paused) !== undefined, parks) : pillHint['resume-send']) : control.hint ?? (moderated ? '' : turnRunning || pill === 'stop-waiting' || pill === 'resume' ? pillHint[enter] : starting ? startingHint : ''))
+  const keyHint = coarse ? undefined : shortcutLabel(pill === 'queue' && state?.steering ? 'composer-queue' : 'composer-send')
 
   return (
     <ComposerFrame docked={docked}>
       {dock}
       {confirmation}
-      {images.uploadError && (
-        <div role="alert" className="flex items-start gap-2 text-ui-sm text-state-failed">
-          <span className="min-w-0 flex-1 break-words">{images.uploadError}</span>
-          <Button size="sm" variant="ghost" onClick={images.clearError}>Dismiss</Button>
+      {stop && !collapsed && (
+        <div className="flex justify-end">
+          <StopButton pill={stop} label={late && !draft.busyPrompt ? stillWaiting : undefined} disabled={busy || Boolean(connecting) || images.uploading} onClick={() => act(stop)} />
         </div>
       )}
+      {images.uploadError && <ErrorLine onDismiss={images.clearError}>{images.uploadError}</ErrorLine>}
       <DraftFailure runID={run.id} failure={error} />
       {docked && <TypingIndicator runID={run.id} />}
+      <DraftNotice runID={run.id} side={side !== null} />
+      {askNotice}
       <ComposerBox
         textarea={textarea}
         autoFocus={autoFocus}
         collapsed={collapsed}
         askDisabled={askDisabled}
+        uploading={images.uploading}
         value={body}
         readOnly={busy}
         onIntent={control.claimIfFree}
         onPaste={images.onPaste}
         images={<AttachmentChips images={images} disabled={busy} />}
+        tray={tray}
         footer={(
           <>
-            <div className="flex items-center gap-1">
+            <div className="flex min-w-0 items-center gap-0.5">
               <AttachButton
                 images={images}
                 disabled={attachOff}
@@ -839,27 +583,33 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
                 unsupported={refusedImages ? 'This agent does not support image prompts.' : undefined}
               />
               <TemplateInsert run={run} textarea={textarea} disabled={busy} />
+              <OptionPills options={options.filter((option) => option.category === 'mode')} harness={run.harness} disabled={optionsOff} onSet={setOption} />
             </div>
-            <OptionPills options={state?.config_options ?? []} disabled={busy || moderated || Boolean(connecting)} onSet={setOption} />
-            {state?.usage && state.usage.size > 0 && (
-              <ContextWindow
-                runID={run.id}
-                harness={run.harness}
-                usage={state.usage}
-                model={modelName}
-                compact={canCompact ? { onCompact: compact, blocked: compactBlock } : undefined}
-              />
-            )}
             <SendActions
               pill={pill}
               plain={noSandbox && pill === 'resume'}
-              label={late ? stillWaiting : busy && draft.busyPrompt ? 'Sending…' : pillLook[pill].label}
+              steering={state?.steering}
+              label={late && (draft.busyPrompt || !stop) ? stillWaiting : busy && draft.busyPrompt ? 'Sending…' : pillLook[pill].label}
               hint={keyHint}
               description={hintText}
               disabled={pillDisabled}
-              onClick={() => act(pill)}
+              onAct={act}
               onCancel={late && draft.busyPrompt ? () => saveComposerDraft(run.id, { busy: undefined }) : undefined}
-              dictation={<DictationButton textarea={textarea} onInsert={setBody} />}
+              tools={(
+                <>
+                  <OptionPills options={options.filter((option) => option.category !== 'mode')} harness={run.harness} disabled={optionsOff} onSet={setOption} />
+                  {state?.usage && state.usage.size > 0 && (
+                    <ContextWindow
+                      runID={run.id}
+                      harness={run.harness}
+                      usage={state.usage}
+                      model={modelName}
+                      compact={canCompact ? { onCompact: compact, blocked: compactBlock } : undefined}
+                    />
+                  )}
+                  <DictationButton textarea={textarea} onInsert={setBody} className="size-7.5 rounded-control" />
+                </>
+              )}
             />
           </>
         )}
@@ -905,8 +655,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
           }
         }}
       />
-      <DraftNotice runID={run.id} side={side !== null} />
-      <ComposerHint id={hintID} uploading={images.uploading} shown={showHint} description={hintText} />
+      <ComposerHint id={hintID} uploading={images.uploading} description={hintText} />
       <p role="status" className="sr-only">{connecting}</p>
     </ComposerFrame>
   )

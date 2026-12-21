@@ -61,7 +61,7 @@ function LockNote({ lock, name, id }: { lock: SetupLock; name: string; id: strin
   const link = kept ? 'Review or lift in Rules' : 'Open Rules'
   return (
     <span id={id} className="text-ui-sm text-muted">
-      {kept ? 'Restriction kept' : 'Edited in Rules'} ·{' '}
+      {kept ? 'Restriction kept' : 'Edited in Rules'} /{' '}
       <Button variant="link" aria-label={`${link}: ${name}`}
         onClick={() => useStore.getState().navigate('settings', { section: 'rules' })}>
         {link}

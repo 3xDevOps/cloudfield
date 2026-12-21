@@ -52,7 +52,7 @@ describe('Find in files', () => {
     filesRead: vi.fn(async ({ path }) => ({ content: files[path] ?? '', truncated: false, binary: false, size: 10, revision: 'r1', writable: true })),
     filesSearch: vi.fn(filesSearch),
   })
-  const field = () => screen.getByRole('textbox', { name: 'Search in files' })
+  const field = () => screen.getByRole('searchbox', { name: 'Search in files' })
 
   it('runs on Enter, groups lines by file, and opens a match selected in the editor', async () => {
     const client = searchApi(async () => ({

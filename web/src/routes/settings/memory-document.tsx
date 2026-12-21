@@ -22,7 +22,7 @@ export const maxBytes = 8192
 const stale = /changed since you saw it/
 
 const bodyOverrides: Components = {
-  img: ({ alt, src }) => <span className="text-muted">{`Image: ${alt ?? ''} · ${typeof src === 'string' ? src : ''}`}</span>,
+  img: ({ alt, src }) => <span className="text-muted">{`Image: ${alt ?? ''} at ${typeof src === 'string' ? src : ''}`}</span>,
   a: ({ href, children }) => <Link href={href}>{children}</Link>,
 }
 
@@ -78,7 +78,7 @@ export function EntryEditor({ initial, phone, onSave, onCancel, onShowNew, nameF
     <form className="flex min-w-0 flex-col gap-2" onSubmit={(event) => { event.preventDefault(); void save() }}>
       {nameField}
       <label htmlFor={id} className="sr-only">Body</label>
-      <Textarea id={id} value={body} onChange={(event) => setBody(event.target.value)} className="max-h-[calc(24lh+1rem)] min-h-40 font-code field-sizing-content" />
+      <Textarea id={id} value={body} onChange={(event) => setBody(event.target.value)} className="max-h-[calc(24lh+1rem)] min-h-40 font-code" />
       {bytes >= maxBytes * 0.75 && <p className={cn('text-ui-sm tabular-nums', over ? 'text-state-failed' : 'text-muted')}>{`${kib(bytes)} of 8 KiB`}</p>}
       {over && <p className="text-ui-sm text-state-failed">Entries are at most 8 KiB.</p>}
       {error && (
@@ -118,7 +118,7 @@ export function PathHeading({ entry, heading }: { entry: MemoryEntry; heading: R
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       <h3 ref={heading} tabIndex={-1} data-path-heading className="min-w-0 font-code text-ui font-medium break-all text-text outline-none">{entry.path}</h3>
       <CopyButton text={entry.path} label="Copy path" source={heading} />
-      {entryBadges(entry).map((b) => <Badge key={b} tone={b === 'Quarantined' ? 'needs-you' : 'neutral'}>{b}</Badge>)}
+      {entryBadges(entry).map((b) => <Badge key={b} tone={b === 'Quarantined' ? 'warning' : 'neutral'}>{b}</Badge>)}
     </div>
   )
 }
@@ -243,7 +243,7 @@ export function MemoryDocument({ entry, folder, phone, assistantOn, workspace, l
               {canEdit && <Button ref={editButton} size="sm" variant="secondary" onClick={() => setEditing(true)}><Pencil />Edit</Button>}
               {hasHistory && <Button size="sm" variant="secondary" aria-label={historyLabel} onClick={actions.onHistory} data-history><History />{`History ${entry.version}`}</Button>}
               {source && <Button size="sm" variant="ghost" onClick={() => actions.onOpen(source)}>Open the source</Button>}
-              {canForget && <Button size="sm" variant="ghost" className="ml-auto hover:text-state-failed" aria-label={forgetLabel} onClick={actions.onForget} data-forget><Trash2 />Forget</Button>}
+              {canForget && <Button size="sm" variant="danger" className="ml-auto" aria-label={forgetLabel} onClick={actions.onForget} data-forget><Trash2 />Forget</Button>}
             </div>
           )}
           {changed && (

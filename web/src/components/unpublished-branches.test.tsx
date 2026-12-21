@@ -46,6 +46,7 @@ const expand = () => fireEvent.click(screen.getByRole('button', { name: /^Branch
 describe('UnpublishedBranches', () => {
   it('says a refusal in readable sizes, with the command on its own line to copy', () => {
     show([refused])
+    expect(screen.getByRole('status').getAttribute('data-tone')).toBe('warning')
     expect(screen.getByRole('button', { name: /Branch not published.*over 512 MiB limit/ }).getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByRole('button', { name: 'Copy command' })).toBeNull()
     expand()

@@ -1,4 +1,4 @@
-import type { Tone } from '@/components/ui/status-dot'
+import type { NoticeTone, Tone } from '@/components/ui/status-dot'
 import type { AssistantActionRecord, AssistantConfirmation } from '@/lib/assistant-types'
 import type { DailyCard } from '@/lib/daily-card'
 import { phrases, readTools, toolMethods, toolRows } from '@/lib/assistant-tools'
@@ -414,7 +414,7 @@ const recordTone: Partial<Record<AssistantActionRecord['outcome'], Tone>> = {
  * Approved one. Cards placed after a dropped record move to the kept one.
  */
 function latestRecords(rows: SessionRow[], records: Map<string, AssistantActionRecord>, groups: Map<string, ActionGroup[]>): SessionRow[] {
-  const latest = new Map<string, { id: string; text: string; detail?: string; tone?: Tone; failed: boolean }>()
+  const latest = new Map<string, { id: string; text: string; detail?: string; tone?: NoticeTone; failed: boolean }>()
   const visit = (item: Step | SessionRow) => {
     const saved = item.kind === 'event' ? records.get(item.id) : undefined
     if (saved && item.kind === 'event') latest.set(saved.id, { id: item.id, text: item.text, detail: item.detail, tone: recordTone[saved.outcome] ?? item.tone, failed: saved.outcome === 'failed' })
@@ -657,7 +657,7 @@ export function launchLine(action: AssistantAction, names: ActionNames): string 
     accountWords(record(launch.account), names),
     Object.keys(requested).length > 0 && `fell back from ${accountWords(requested, names)}`,
     fallbackWords(record(launch.fallback), names),
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(' / ')
 }
 
 /** A receipt's account: `access` is own, shared (with the member) or other (a teammate's run on their own account). */
@@ -688,7 +688,7 @@ function askedLaunch(action: AssistantAction, result: Record<string, unknown>, n
     harness && [names.agent(harness) ?? harness, text(input.model)].filter(Boolean).join(' '),
     account && (sharer ? `${sharer}'s account, shared` : 'your account'),
     input.no_fallback === true ? 'no fallback' : undefined,
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(' / ')
 }
 
 export function watchLine(action: AssistantAction): string | undefined {
@@ -701,6 +701,6 @@ export function watchLine(action: AssistantAction): string | undefined {
     ? deliveries.map((d) => [text(record(d).channel), text(record(d).status)?.replace(/_/g, ' ')].filter(Boolean).join(' ')).filter(Boolean)
     : []
   const line = [text(watch.state), conditions.length > 0 && `on ${conditions.join(', ').replace(/_/g, ' ')}`, last.length > 0 && `last notice: ${last.join(', ')}`]
-    .filter(Boolean).join(' · ')
+    .filter(Boolean).join(' / ')
   return line || undefined
 }

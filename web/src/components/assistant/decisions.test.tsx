@@ -122,7 +122,7 @@ describe('Focus in the Assistant', () => {
     expect(vi.mocked(api.questionAnswer).mock.calls[0]).toEqual(['q-chart', { option_id: 'b' }, { version: 2, idempotency_key: expect.any(String) }])
     expect(await view.findByText('Answer sent to the session')).toBeDefined()
     expect(await view.findByText('1 decision left. 1 blocks work.')).toBeDefined()
-    expect(view.getByText('Confirmed B · Hourly map')).toBeDefined()
+    expect(view.getByText('Confirmed B, Hourly map')).toBeDefined()
     expect(api.assistantPrompt).not.toHaveBeenCalled()
   })
 
@@ -222,7 +222,7 @@ describe('Focus in the Assistant, round 1', () => {
     fireEvent.click(panel.getByRole('button', { name: 'Sending…' }))
     items = [ask(week)]
     await act(async () => land({ state: 'answered', version: 2 }))
-    expect((await screen.findAllByText('Confirmed A · Daily bars')).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText('Confirmed A, Daily bars')).length).toBeGreaterThan(0)
     expect(vi.mocked(api.questionAnswer).mock.calls).toEqual([['q-chart', { option_id: 'a' }, { version: 2, idempotency_key: expect.any(String) }]])
   })
 
@@ -294,9 +294,9 @@ describe('Focus in the Assistant, round 1', () => {
     useStore.setState({ runs: runRecords(run({ id: 'run_a', member_id: bob.id })), members: { [alice.id]: alice, [bob.id]: bob } })
     const view = await openDecisions()
     expect(view.getByText('weekly insights')).toBeDefined()
-    expect(view.getByText(`${workspace.name} · Asked by Bob · 2 decisions`)).toBeDefined()
+    expect(view.getByText(`${workspace.name} / Asked by Bob / 2 decisions`)).toBeDefined()
     expect(view.getByRole('button', { name: 'Back to session run_a' })).toBeDefined()
-    expect(view.queryByText(/session run_a ·/)).toBeNull()
+    expect(view.queryByText(/session run_a \//)).toBeNull()
     expect(view.getByText('2 decisions on weekly insights. 1 blocks work.').className).toBe('sr-only')
   })
 
@@ -334,7 +334,7 @@ describe('Focus in the Assistant, round 1', () => {
     const sheet = await onPhone()
     const region = await sheet.findByRole('region', { name: 'Decisions' })
     expect(region.className).toContain('min-h-[min(34rem,60%)]')
-    expect(region.className).toContain('[&_[data-actions]]:shadow-[0_-1rem_1rem_-0.5rem_var(--color-raised)]')
+    expect(region.className).toContain('[&_[data-actions]]:shadow-scrim-up-raised')
     expect(region.className).not.toContain('min-h-[min(6rem,20%)]')
   })
 

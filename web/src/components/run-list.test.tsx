@@ -21,7 +21,7 @@ describe('run list', () => {
     const rows = listedRuns('', stateContext({ runs: runRecords(run()) }))
     const { container } = render(<RunList runs={rows} empty="No sessions yet" />)
 
-    expect(within(container).getByRole('img', { name: 'Working' })).toBeDefined()
+    expect(within(container).getByText('Working').closest('[data-slot="state-badge"]')?.getAttribute('data-tone')).toBe('working')
 
     fireEvent.click(screen.getByText('rewrite the checkout flow'))
 
@@ -29,6 +29,45 @@ describe('run list', () => {
       name: 'run',
       params: { runId: listed.id },
     })
+  })
+
+  it('shows the whole state detail and a two-line title, with the detail above the open overlay', () => {
+    useStore.setState({ hydrated: true, hydrationError: null, streamDead: false })
+    const asking = run({ task: 'ask about the schema', mode: 'headless', status: 'needs-attention', state: 'needs-you', reason: 'blocked: no database access' })
+    render(<RunList runs={listedRuns('', stateContext({ runs: runRecords(asking) }))} empty="No sessions yet" />)
+    const detail = screen.getByText('Blocked: no database access')
+
+    // jsdom has no layout: the detail wraps rather than truncates, and only its own text sits above the overlay, so
+    // its tooltip shows and a click beside it still opens the session.
+    expect(detail.closest('[data-slot="card-controls"]')).not.toBeNull()
+    expect(detail.className).not.toMatch(/(^|\s)truncate(\s|$)/)
+    expect(detail.className).toContain('w-fit')
+    expect(screen.getByRole('button', { name: 'ask about the schema' }).className).toContain('line-clamp-2')
+  })
+
+  it('opens the session from its state, detail, time and missing branch, but not from a branch', () => {
+    const away = { name: 'overview', params: {} } as const
+    useStore.setState({ hydrated: true, hydrationError: null, streamDead: false, route: away })
+    const asking = run({ task: 'ask about the schema', mode: 'headless', status: 'needs-attention', state: 'needs-you', reason: 'blocked: no database access' })
+    const branchless = run({ id: 'run_branchless', task: 'sketch a plan', branch: '' })
+    const { container } = render(<RunList runs={listedRuns('', stateContext({ runs: runRecords(asking, branchless) }))} empty="No sessions yet" />)
+
+    fireEvent.click(screen.getByText(asking.branch))
+    expect(useStore.getState().route).toEqual(away)
+
+    const row = screen.getByText('ask about the schema').closest('li')!
+    for (const target of [
+      screen.getByText('Blocked: no database access'),
+      within(row).getByText('Needs you'),
+      row.querySelector('time')!,
+    ]) {
+      useStore.setState({ route: away })
+      fireEvent.click(target)
+      expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: asking.id } })
+    }
+    useStore.setState({ route: away })
+    fireEvent.click(within(container).getByText('No branch assigned'))
+    expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: branchless.id } })
   })
 })
 
@@ -169,6 +208,13 @@ describe('run list empty states', () => {
     render(<RunList runs={[]} empty="No sessions yet" />)
     expect(screen.getByText(/cloudfield gui/)).toBeDefined()
     expect(screen.queryByText(/Retrying/)).toBeNull()
+  })
+
+  it('offers no launch of its own when there are no sessions', () => {
+    useStore.setState({ hydrated: true, hydrationError: null, streamDead: false })
+    render(<RunList runs={[]} empty="No sessions yet" />)
+    expect(screen.getByRole('heading', { name: 'No sessions yet' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'New session' })).toBeNull()
   })
 
   it('gives a taskless TUI run a placeholder title', () => {

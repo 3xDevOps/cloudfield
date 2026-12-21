@@ -23,6 +23,7 @@ import { stillWaiting, usePastDeadline } from '@/store/optimistic'
  * After a confirmed action the opener may be gone, so `focusAfter`, when
  * given, picks where focus goes. Without `action`, as after a refusal that
  * retrying cannot change, only Close is left, beside `secondary` when given.
+ * `tone="danger"` marks an action that loses something.
  */
 export function Confirm({
   title,
@@ -34,6 +35,7 @@ export function Confirm({
   focusAfter,
   onClose,
   secondary,
+  tone,
   children,
 }: {
   title: string
@@ -45,6 +47,7 @@ export function Confirm({
   focusAfter?: () => void
   onClose: () => void
   secondary?: ReactNode
+  tone?: 'danger'
   children?: ReactNode
 }) {
   const [busy, setBusy] = useState(false)
@@ -79,6 +82,7 @@ export function Confirm({
     <AlertDialog open onOpenChange={() => (!busy || late) && close()}>
       <AlertDialogContent
         {...returnFocus}
+        size={secondary ? 'md' : undefined}
         onCloseAutoFocus={(event) => {
           if (!confirmed.current || !focusAfter) return returnFocus.onCloseAutoFocus(event)
           event.preventDefault()
@@ -91,11 +95,12 @@ export function Confirm({
         </AlertDialogHeader>
         {children}
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
-        <AlertDialogFooter>
+        <AlertDialogFooter escapeHint={!busy}>
           {secondary}
           <AlertDialogCancel ref={cancel} className={focusRingShown} disabled={busy && !late}>{late || !action ? 'Close' : 'Cancel'}</AlertDialogCancel>
           {action && (
             <AlertDialogAction
+              variant={tone}
               disabled={busy}
               onClick={(event) => {
                 event.preventDefault()

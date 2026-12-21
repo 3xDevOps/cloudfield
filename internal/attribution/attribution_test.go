@@ -6,49 +6,6 @@ import (
 	"testing"
 )
 
-func TestNextColor(t *testing.T) {
-	tests := []struct {
-		name  string
-		taken []string
-		want  string
-	}{
-		{"empty", nil, Palette[0]},
-		{"skips taken", []string{Palette[0]}, Palette[1]},
-		{"least used wins", []string{
-			Palette[0], Palette[0],
-			Palette[1], Palette[2], Palette[3],
-			Palette[4], Palette[5], Palette[6], Palette[7],
-		}, Palette[1]},
-		{"tie-break by palette index", []string{Palette[0], Palette[1]}, Palette[2]},
-		{"case-insensitive", []string{strings.ToUpper(Palette[0])}, Palette[1]},
-		{"unknown colors ignored", []string{"#123456", "not-a-color"}, Palette[0]},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := NextColor(tt.taken); got != tt.want {
-				t.Errorf("NextColor(%v) = %q, want %q", tt.taken, got, tt.want)
-			}
-		})
-	}
-}
-
-func TestNextColorWraparound(t *testing.T) {
-	// All palette colors taken once: assignment starts over at index 0.
-	if got := NextColor(Palette); got != Palette[0] {
-		t.Errorf("NextColor(all taken) = %q, want %q", got, Palette[0])
-	}
-	// Simulate churn: every color used once except index 3, freed by removal.
-	taken := make([]string, 0, len(Palette)-1)
-	for i, c := range Palette {
-		if i != 3 {
-			taken = append(taken, c)
-		}
-	}
-	if got := NextColor(taken); got != Palette[3] {
-		t.Errorf("NextColor(churned) = %q, want %q", got, Palette[3])
-	}
-}
-
 func TestNormalize(t *testing.T) {
 	tests := []struct {
 		in   string

@@ -2,7 +2,7 @@ import type * as React from 'react'
 import { Users } from '@/components/icons'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tooltip } from '@/components/ui/tooltip'
 import { memberName } from '@/lib/member-name'
 import { cn } from '@/lib/utils'
@@ -34,13 +34,20 @@ export function OwnerFilter({ className }: { className?: string }) {
 
   return (
     <Select value={owner || everyone} onValueChange={(value) => setOwnerFilter(value === everyone ? '' : value)}>
-      <Tooltip content="Show one person's sessions. Needs you always lists what needs you.">
-        <SelectTrigger aria-label="Session owner" className={cn('w-auto min-w-0', owner && 'border-accent bg-accent-soft', className)}>
+      <Tooltip content="Show one person's sessions">
+        <SelectTrigger
+          aria-label="Session owner"
+          className={cn(
+            'h-6 w-auto min-w-0 gap-1.25 rounded-control-sm bg-transparent px-1.5 text-ui-sm text-muted shadow-none coarse:h-11',
+            'hover:bg-hover-chrome hover:text-text hover:shadow-none data-[state=open]:bg-hover-chrome data-[state=open]:text-text data-[state=open]:shadow-none [&>svg]:size-3 [&>svg]:text-icon-faint',
+            className,
+          )}
+        >
           <SelectValue>
             {chosen ? (
-              <Choice icon={<Avatar name={chosen.display_name} color={chosen.color} />} label={chosen.display_name} />
+              <Choice icon={<Avatar name={chosen.display_name} member={chosen} />} label={chosen.display_name} />
             ) : (
-              <Choice icon={<Users className="size-4 text-muted" />} label={owner ? '' : 'Everyone'} />
+              <Choice icon={<Users className="size-3.5 text-muted" />} label={owner ? '' : 'Everyone'} />
             )}
           </SelectValue>
         </SelectTrigger>
@@ -53,10 +60,12 @@ export function OwnerFilter({ className }: { className?: string }) {
           const label = member === viewer ? `${member.display_name} (you)` : member.display_name
           return (
             <SelectItem key={member.id} value={member.id} textValue={label}>
-              <Choice icon={<Avatar name={member.display_name} color={member.color} />} label={label} />
+              <Choice icon={<Avatar name={member.display_name} member={member} />} label={label} />
             </SelectItem>
           )
         })}
+        <SelectSeparator />
+        <p className="px-2.25 pt-1 pb-1.5 text-ui-sm text-muted">Needs you ignores this filter.</p>
       </SelectContent>
     </Select>
   )

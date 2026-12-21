@@ -1,9 +1,9 @@
 import { signedOutState, signedOutTitle } from '@/components/agents/agent-copy'
 import { Plus } from '@/components/icons'
+import { LaunchNote } from '@/components/launch/launch-note'
 import { agentLabel } from '@/components/launch/modes'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
-import { Callout } from '@/components/ui/callout'
 import { FormField } from '@/components/ui/form-field'
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { AgentInfo } from '@/lib/types'
@@ -41,7 +41,8 @@ function status(agent: AgentInfo, owner: string | undefined, picked: PickedLogin
 
 export const installMore = '@install'
 
-/** `onSetUp` makes the last entry Install more agents…, which calls it and picks nothing. */
+/** `onSetUp` makes the last entry Install more agents…, which calls it and picks nothing. `look="pill"` names it with
+ * `label` alone and shows the status only when it says more than Ready. */
 export function AgentPicker({
   label,
   agents,
@@ -50,6 +51,7 @@ export function AgentPicker({
   onSetUp,
   owner,
   picked,
+  look = 'field',
   disabled = false,
 }: {
   label: string
@@ -59,6 +61,7 @@ export function AgentPicker({
   onSetUp?: () => void
   owner?: string
   picked?: PickedLogin
+  look?: 'field' | 'pill'
   disabled?: boolean
 }) {
   const sorted = agents.filter((agent) => agent.installed).sort((a, b) => rank(a) - rank(b))
@@ -70,24 +73,27 @@ export function AgentPicker({
     { name: customAgent, glyph: customAgent, label: customAgent, status: 'Server-defined', title: 'Server-defined', warns: false, enabled: true },
   ]
   const chosen = rows.find((row) => row.name === value)
+  const pill = look === 'pill'
+  const word = chosen && (!pill || (chosen.status !== 'Ready' && chosen.status !== 'Server-defined')) && chosen.status
+  const trigger = (
+    <SelectTrigger look={look} aria-label={pill ? label : undefined} className={pill ? undefined : 'w-full min-w-0'}>
+      <SelectValue placeholder="Pick an agent">
+        {chosen && (
+          <span className="flex min-w-0 items-center gap-2">
+            <AgentGlyph agent={chosen.glyph} colored={chosen.enabled} className={pill ? 'size-3.5' : 'size-4'} />
+            <span className={cn('min-w-0 truncate', pill && 'font-medium')}>{chosen.label}</span>
+            {word && <span title={chosen.title} className={cn('max-w-[60%] shrink-0 truncate text-ui-sm', !pill && 'ml-auto', chosen.warns ? 'text-state-warning' : 'text-muted')}>{word}</span>}
+          </span>
+        )}
+      </SelectValue>
+    </SelectTrigger>
+  )
   return (
     <Select value={value} onValueChange={(next) => (next === installMore ? onSetUp?.() : onChange(next))} disabled={disabled}>
-      <FormField label={label}>
-        <SelectTrigger className="w-full min-w-0">
-          <SelectValue placeholder="Pick an agent">
-            {chosen && (
-              <span className="flex min-w-0 items-center gap-2">
-                <AgentGlyph agent={chosen.glyph} colored={chosen.enabled} className="size-4" />
-                <span className="min-w-0 truncate">{chosen.label}</span>
-                <span title={chosen.title} className={cn('ml-auto max-w-[60%] shrink-0 truncate text-ui-sm', chosen.warns ? 'text-state-needs-you' : 'text-muted')}>{chosen.status}</span>
-              </span>
-            )}
-          </SelectValue>
-        </SelectTrigger>
-      </FormField>
-      <SelectContent className="max-w-(--radix-select-trigger-width)">
+      {pill ? trigger : <FormField label={label}>{trigger}</FormField>}
+      <SelectContent className={pill ? 'w-80 max-w-[calc(100vw-16px)]' : 'max-w-(--radix-select-trigger-width)'}>
         {rows.map((row) => (
-          <SelectItem key={row.name} value={row.name} disabled={!row.enabled} detail={row.status ? <span title={row.title} className={cn(row.warns && 'text-state-needs-you')}>{row.status}</span> : undefined}>
+          <SelectItem key={row.name} value={row.name} disabled={!row.enabled} detail={row.status ? <span title={row.title} className={cn(row.warns && 'text-state-warning')}>{row.status}</span> : undefined}>
             <span className="inline-flex items-center gap-2">
               <AgentGlyph agent={row.glyph} colored={row.enabled} className="size-4" />
               {row.label}
@@ -115,26 +121,23 @@ export function RefusalNotes({ agents, accountName, accountPlace }: { agents: Ag
   const loggedOut = agents.filter((agent) => agent.installed && agent.login_missing)
   const ownOnly = agents.filter((agent) => agent.installed && agent.own_account_only)
   const unavailable = agents.filter((agent) => agent.installed && agent.unavailable)
-  if (!loggedOut.length && !ownOnly.length && !unavailable.length) return null
   const names = (list: AgentInfo[]) => list.map((agent) => agentLabel(agent, agent.name)).join(', ')
   return (
-    <Callout tone="needs-you" role="status">
+    <>
       {loggedOut.length > 0 && (
-        <p>
-          {accountName} is not logged in to {names(loggedOut)}, so {loggedOut.length === 1 ? 'it' : 'they'} cannot launch on this account. {accountName} logs in from their own Environment terminal; then open this dialog again.
-        </p>
+        <LaunchNote tone="warning" title={`${accountName} is not signed in to ${names(loggedOut)} on this account.`}>
+          {accountName} signs in from their own Environment terminal; then open New session again.
+        </LaunchNote>
       )}
       {ownOnly.length > 0 && (
-        <p>
-          Your own agent definitions run only on your own account: {names(ownOnly)}. To launch one, choose your own account under {accountPlace}.
-        </p>
+        <LaunchNote tone="warning" title={`Your own agent definitions run only on your own account: ${names(ownOnly)}.`}>
+          Pick your own account under {accountPlace}.
+        </LaunchNote>
       )}
       {unavailable.map((agent) => (
-        <p key={agent.name}>
-          {agentLabel(agent, agent.name)} cannot launch on this account: {agent.unavailable}
-        </p>
+        <LaunchNote key={agent.name} tone="warning" title={`${agentLabel(agent, agent.name)} cannot launch on this account: ${agent.unavailable}`} />
       ))}
-    </Callout>
+    </>
   )
 }
 
@@ -144,19 +147,14 @@ export function SignedOutNote({ agent, owner, signedIn = false }: { agent: Agent
   if (!agent?.installed || !agent.login_problem) return null
   const blocks = agent.login_blocks_launch && !signedIn
   return (
-    <Callout
-      tone="needs-you"
-      role="status"
+    <LaunchNote
+      tone="warning"
       title={signedOutTitle(agent, owner)}
-      actions={!owner && canSignIn && <Button type="button" size="sm" variant="secondary" aria-label={`Sign in to ${agentLabel(agent, agent.name)} again`} hint={`Sign in to ${agentLabel(agent, agent.name)} again`} onClick={() => openSignIn({ agent: agent.name, mode: 'again' })}>Sign in again</Button>}
+      action={!owner && canSignIn && <Button type="button" size="card" variant="secondary" aria-label={`Sign in to ${agentLabel(agent, agent.name)} again`} hint={`Sign in to ${agentLabel(agent, agent.name)} again`} onClick={() => openSignIn({ agent: agent.name, mode: 'again' })}>Sign in again</Button>}
     >
-      <p className="font-code text-ui-sm">{agent.login_problem}</p>
-      {(owner || blocks) && (
-        <p className="mt-1">
-          {owner && <>{owner} signs in again on their Agents page or with <code className="font-code">cloudfield agent login {agent.name}</code>.</>}
-          {blocks && (owner ? ' Until then a launch here is refused' : 'Until you sign in again, a launch on your default login is refused') + ', unless a workspace variable signs the agent in.'}
-        </p>
-      )}
-    </Callout>
+      <p className="font-code">{agent.login_problem}</p>
+      {owner && <p className="mt-0.5">{owner} signs in again on their Agents page or with <code className="font-code">cloudfield agent login {agent.name}</code>.</p>}
+      {blocks && <p className="mt-0.5">{owner ? 'Until then a launch here is refused' : 'Until you sign in again, a launch on your default login is refused'}, unless a workspace variable signs the agent in.</p>}
+    </LaunchNote>
   )
 }

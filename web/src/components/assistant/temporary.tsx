@@ -11,7 +11,7 @@ export function TemporaryChatToggle({ temporary }: { temporary: boolean }) {
   const [busy, setBusy] = useState(false)
   return (
     <Button
-      variant={temporary ? 'secondary' : 'ghost'}
+      variant="ghost"
       size="icon-sm"
       label="Temporary chat"
       aria-pressed={temporary}
@@ -39,5 +39,10 @@ export function TemporaryChatToggle({ temporary }: { temporary: boolean }) {
 
 export function TemporaryBanner() {
   const temporary = useStore((s) => s.assistantStatus?.temporary === true)
-  return temporary ? <p role="status" className="text-ui-sm text-muted">{temporaryBanner}</p> : null
+  return temporary ? (
+    <p role="status" className="flex items-start gap-1.5 px-1 text-ui-sm text-muted">
+      <span className="flex h-lh shrink-0 items-center"><EyeOff aria-hidden className="size-3.5 shrink-0 text-icon-faint" /></span>
+      <span className="min-w-0">{temporaryBanner}</span>
+    </p>
+  ) : null
 }

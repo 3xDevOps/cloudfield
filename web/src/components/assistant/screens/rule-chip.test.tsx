@@ -44,7 +44,7 @@ const rule = (over: Partial<MemberRule> = {}): MemberRule => ({
 describe('rule chip', () => {
   it('says an enforced rule was saved, with the person\'s words and the server\'s sentence', () => {
     render(<RuleChip screen={shown()} />)
-    expect(screen.getByText('Rule saved · Enforced')).toBeTruthy()
+    expect(screen.getByText('Rule saved / Enforced')).toBeTruthy()
     expect(screen.getByText(words)).toBeTruthy()
     expect(screen.getByText('**/migrations/**').tagName).toBe('CODE')
     expect(screen.queryByRole('button', { name: 'Enforce this' })).toBeNull()
@@ -54,11 +54,11 @@ describe('rule chip', () => {
     vi.mocked(api.assistantMemoryRule).mockResolvedValueOnce({ rule: rule({ id: 'rul-1', enforcement: 'judged', changed_at: '2026-12-15T10:00:01Z' }), chain: [], events: [] })
     vi.mocked(api.assistantMemoryRuleEdit).mockResolvedValueOnce({ rule: rule() })
     render(<RuleChip screen={shown({ rule: { words, sentence, enforcement: 'judged' } })} />)
-    expect(screen.getByText('Rule saved · I apply this myself and can miss it')).toBeTruthy()
+    expect(screen.getByText('Rule saved / I apply this myself and can miss it')).toBeTruthy()
     expect(screen.getByText(/^Enforce instead:/)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Enforce this' }))
     expect(api.assistantMemoryRuleEdit).toHaveBeenCalledWith({ id: 'rul-1', expected_changed_at: '2026-12-15T10:00:01Z', nearest_of: 'prs-1' })
-    expect(await screen.findByText('Rule saved · Enforced')).toBeTruthy()
+    expect(await screen.findByText('Rule saved / Enforced')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Enforce this' })).toBeNull()
   })
 
@@ -122,7 +122,7 @@ describe('rule chip', () => {
     await screen.findByText(words)
     await userEvent.click(screen.getByRole('button', { name: 'Save rule' }))
     expect(api.assistantMemoryRuleAdd).toHaveBeenCalledWith({ request_id: 'prs-1', payload_hash: 'hash-1' })
-    expect(await screen.findByText('Rule saved · Enforced')).toBeTruthy()
+    expect(await screen.findByText('Rule saved / Enforced')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
     expect(api.assistantMemoryRuleUndo).toHaveBeenLastCalledWith('rul-2')
   })

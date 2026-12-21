@@ -16,9 +16,9 @@ export function useNames() {
     owner: (kind: string, id: string): string | undefined =>
       kind === 'run' ? runs[id] && runLabel(runs[id]) : kind === 'workspace' ? workspaces[id]?.name : kind === 'member' && resolveMember(names, id).member ? member(id) : undefined,
     container: (c: SystemContainer) => {
-      if (c.owner_kind === 'member') return `Environment · ${member(c.owner_id)}`
+      if (c.owner_kind === 'member') return `Environment of ${member(c.owner_id)}`
       const run = runs[c.owner_id] ? runLabel(runs[c.owner_id]) : c.title || c.owner_id
-      return c.owner_kind === 'browser' ? `Browser · ${run}` : run
+      return c.owner_kind === 'browser' ? `Browser for ${run}` : run
     },
   }
 }

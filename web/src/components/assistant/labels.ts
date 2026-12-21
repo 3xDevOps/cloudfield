@@ -58,9 +58,9 @@ export function attachmentIds(attachment: ViewAttachment): string {
     attachment.repository && attachment.pr ? `${attachment.repository}#${attachment.pr}` : attachment.pr && `#${attachment.pr}`,
     attachment.check && `check ${attachment.check}`,
     attachment.failure && `failure ${attachment.failure}${attachment.seq ? ` at ${attachment.seq}` : ''}`,
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(', ')
 }
 
 export function entryIds(entry: ViewEntry): string {
-  return [entry.workspace_id, entry.run_id, entry.subagent, entry.view].filter(Boolean).join(' · ')
+  return [entry.workspace_id, entry.run_id, entry.subagent, entry.view].filter(Boolean).join(', ')
 }

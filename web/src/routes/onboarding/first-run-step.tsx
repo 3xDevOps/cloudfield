@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useState } from 'react'
 import { useDictating } from '@/components/dictation/state'
 import { needsTask, RunFields, useAgentChoice } from '@/components/launch/run-fields'
+import { Rocket } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
@@ -15,6 +16,8 @@ import { sameIdentity, useStore } from '@/store'
 import { rememberChoice, useLaunchDefaultsRead } from '@/store/launch-defaults'
 import { useCapability, useSelfRole, useWaitingForGrant } from '@/store/hooks'
 import { useSourceCheck } from '@/components/use-source-check'
+
+const sessionLead = 'A session is one agent on its own branch, in its own sandbox on the server'
 
 export function FirstRunStep({
   client,
@@ -72,13 +75,20 @@ export function FirstRunStep({
       <Step
         label="First session"
         title="Start your first session"
-        lead={`A session is one agent working on its own branch in its own sandbox, a container or virtual machine on the server. ${waitingForGrant ? 'Ask the workspace owner or a super admin for access before you start a session.' : "It starts from a workspace's base branch, so choose a workspace first."}`}
-        actions={<><Button onClick={onBackToRepository}>{waitingForGrant ? 'Check workspace access' : 'Choose a repository'}</Button><Button variant="secondary" onClick={goToBoard}>Go to board</Button>{back}</>}
+        lead={`${sessionLead}. ${waitingForGrant ? 'Ask the workspace owner or a super admin for access before you start a session.' : "It starts from a workspace's base branch, so choose a workspace first."}`}
+        actions={<><Button variant="quiet" className="mr-auto" onClick={goToBoard}>Go to board</Button>{back}<Button onClick={onBackToRepository}>{waitingForGrant ? 'Check workspace access' : 'Choose a repository'}</Button></>}
       />
     )
   }
 
   const ready = launchable && source.checked && source.error === null && harness !== '' && !needsTask(mode, draft.task) && !dictating
+  const why = !launchable ? 'You cannot launch sessions here'
+    : !source.checked ? 'Checking the base branch'
+    : source.error !== null ? 'The base branch is not ready'
+    : harness === '' ? 'Choose an agent'
+    : dictating ? 'Stop dictating first'
+    : needsTask(mode, draft.task) ? 'Write a task first'
+    : undefined
 
   const launch = async () => {
     if (!ready) return
@@ -111,21 +121,24 @@ export function FirstRunStep({
     <Step
       label="First session"
       title="Start your first session"
-      lead={<>A session is one agent working on its own branch in its own sandbox, a container or virtual machine on the server, starting from <Code>{source.branch ?? workspace.base_branch}</Code> in {workspace.name}.</>}
+      lead={<>{sessionLead}, starting from <Code>{source.branch ?? workspace.base_branch}</Code> in {workspace.name}.</>}
       actions={
         <>
-          {noAgents ? (
-            <Button onClick={onBackToAgent}>Set up an agent</Button>
-          ) : (
-            <Button disabled={busy || !ready} onClick={() => void launch()}>Launch</Button>
-          )}
-          <Button variant="secondary" onClick={goToBoard}>Go to board</Button>
-          {back}
+          <Button variant="quiet" className="mr-auto" onClick={goToBoard}>Go to board</Button>
           {busy && (
-            <span className="flex items-center gap-1.5 text-ui-sm text-muted">
+            <span role="status" className="flex items-center gap-1.5 text-ui-sm text-muted">
               <Spinner label="Starting" />
               Starting the sandbox…
             </span>
+          )}
+          {back}
+          {noAgents ? (
+            <Button onClick={onBackToAgent}>Set up an agent</Button>
+          ) : (
+            <Button busy={busy} aria-disabled={!ready || undefined} hint={busy ? undefined : why} onClick={() => void launch()}>
+              <Rocket aria-hidden />
+              Launch
+            </Button>
           )}
         </>
       }
@@ -143,7 +156,12 @@ export function FirstRunStep({
           <span className="whitespace-pre-wrap">{source.error}</span>
         </Callout>
       )}
-      {!source.checked && <p className="text-ui-sm text-muted">Checking the workspace base branch…</p>}
+      {!source.checked && (
+        <p role="status" className="flex items-center gap-1.5 text-ui-sm text-muted">
+          <Spinner />
+          Checking the workspace base branch…
+        </p>
+      )}
       {agentError && (
         <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={choice.reload}>Retry</Button>}>
           {agentError}
@@ -151,7 +169,7 @@ export function FirstRunStep({
       )}
       {noAgents ? (
         <Callout tone="neutral" title="No agent is installed yet">
-          A session starts an agent, and your environment has none. Set one up, then come back here.
+          A session starts an agent. Set one up, then come back here.
         </Callout>
       ) : (
         <div className="flex min-w-0 flex-col gap-4">
@@ -161,14 +179,14 @@ export function FirstRunStep({
       {error && <Callout tone="failed" role="alert" title="Launch failed" className="whitespace-pre-wrap">{error}</Callout>}
       {!noAgents && (
         <p className="text-ui-sm text-muted">
-          After Launch the session starts its sandbox, pulls the image the first time this server uses it, then starts the agent (about 5 s in Enhanced).
+          The first launch on this server pulls the sandbox image, then starts the agent (about 5 s in Enhanced).
         </p>
       )}
       {caps.hasMethod('connector.list') && (
         <p className="text-ui-sm text-muted">
           Optional:{' '}
           <Button variant="link" size="sm" onClick={() => navigate('settings', { section: CONNECTORS_SECTION_ID })}>Open connector settings for ChatGPT or Claude</Button>
-          {' '}to launch sessions and answer agents from a chat, on your phone too. Settings has it any time.
+          {' '}to launch sessions and answer agents from a chat, on your phone too.
         </p>
       )}
     </Step>

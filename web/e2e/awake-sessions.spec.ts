@@ -97,7 +97,7 @@ test('a launch that waits at the limit lists the awake sessions with who owns ea
   await expect(page.getByText('Waiting for a free session. 2 of 2 awake.')).toBeVisible()
   const list = page.getByRole('list', { name: 'Awake sessions' })
   await expect(list.getByRole('listitem')).toHaveText([/fix the login page.*Working.*bob/, /update the changelog.*Idle.*dana/])
-  await expect(page.getByText('Awake now on this server · 2 of 2')).toBeVisible()
+  await expect(page.getByText('Awake now on this server: 2 of 2')).toBeVisible()
   await expect(list.getByRole('button', { name: 'Sleep now', exact: true })).toHaveCount(1)
 
   // A session at work is asked about before it is interrupted.

@@ -2,12 +2,15 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import type { Terminal } from '@xterm/xterm'
 import type { XtermController } from '@/components/xterm-host'
-import type { TerminalReadSurface } from '@/components/terminal-pane'
+import { type TerminalReadSurface, TerminalSpinner } from '@/components/terminal-pane'
 import { captureTerminalPresentation, type FrozenTerminal } from '@/components/terminal-presentation'
+import { ArrowDown, CircleX } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { Kbd } from '@/components/ui/kbd'
 import { copyTerminalText } from '@/lib/term-clipboard'
 import { defaultTerminalFontSize, terminalZoomKey } from '@/lib/term-font'
 import type { TerminalHistoryLine } from '@/lib/types'
+import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { phoneScreen, useMediaQuery } from '@/lib/hooks'
 import type { HistoryAnchor, HistoryCache, SavedHistoryView } from './history-cache'
@@ -599,16 +602,17 @@ export function TerminalHistory({
   if (restoring) {
     if (restoreError) {
       return (
-        <div role="alert" aria-label="Saved terminal view unavailable" className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-canvas text-ui text-muted">
-          {restoreError}
-          <Button size="sm" variant="ghost" onClick={() => {
+        <div role="alert" aria-label="Saved terminal view unavailable" className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-canvas p-4 text-ui text-text">
+          <CircleX aria-hidden className="size-4 shrink-0 text-state-failed" />
+          <span className="min-w-0 break-words">{restoreError}</span>
+          <Button size="sm" variant="secondary" onClick={() => {
             setRestoreError(null)
             setRestoreAttempt((attempt) => attempt + 1)
           }}>Retry</Button>
         </div>
       )
     }
-    return <div role="status" aria-label="Restoring saved terminal view" className="absolute inset-0 z-10 flex items-center justify-center bg-canvas text-ui text-muted">Restoring saved terminal view</div>
+    return <TerminalSpinner label="Restoring saved terminal view" className="z-10" />
   }
   if (!frozen) return null
 
@@ -702,7 +706,7 @@ export function TerminalHistory({
         }
       }}
     >
-      <div style={{ position: 'relative', height: totalHeight, minHeight: '100%', width, minWidth: '100%', fontFamily: frozen.fontFamily, fontSize, letterSpacing: frozen.letterSpacing * scale, lineHeight: `${cellHeight}px` }}>
+      <div style={{ position: 'relative', height: totalHeight, minHeight: '100%', width, minWidth: '100%', fontFamily: frozen.fontFamily, fontSize, letterSpacing: frozen.letterSpacing * scale, wordSpacing: 'normal', lineHeight: `${cellHeight}px` }}>
         {rows.filter((row) => row.index >= archiveStart && row.index < archiveEnd).map(({ index, line }) => (
           <div key={index} data-history-row={index} data-history-cursor={line.cursor}
             className={match === index ? 'bg-selection' : undefined}
@@ -711,8 +715,8 @@ export function TerminalHistory({
           </div>
         ))}
         {startLine <= 0 && endLine > 0 && (
-          <div role="separator" aria-label="Recorded output and live screen boundary" className="absolute select-none border-t border-seam text-muted" style={{ top: lineTop(0, origin, cellHeight), left: padding, right: padding, height: lineTop(1, origin, cellHeight) - lineTop(0, origin, cellHeight), fontSize: Math.min(fontSize, 11), whiteSpace: 'nowrap' }}>
-            {frozen.rows.length ? 'Recorded output above · captured terminal screen below' : 'Recorded output above · live terminal below'}
+          <div role="separator" aria-label="Recorded output and live screen boundary" className="absolute flex select-none items-center gap-2 font-sans text-ui-xs text-muted before:h-px before:w-4 before:shrink-0 before:bg-seam after:h-px after:min-w-4 after:flex-1 after:bg-seam" style={{ top: lineTop(0, origin, cellHeight), left: padding, right: padding, height: lineTop(1, origin, cellHeight) - lineTop(0, origin, cellHeight), whiteSpace: 'nowrap' }}>
+            <span className="min-w-0 truncate">{frozen.rows.length ? 'Recorded output above, captured screen below' : 'Recorded output above, live terminal below'}</span>
           </div>
         )}
         {frozen.rows.slice(frozenStart, frozenEnd).map((html, offset) => {
@@ -723,16 +727,23 @@ export function TerminalHistory({
             dangerouslySetInnerHTML={{ __html: html }} />
         })}
       </div>
-      {(snapshot.loading || snapshot.error || readError || snapshot.truncatedBefore) && (
-        <div role="status" className="sticky left-0 -mt-6 w-fit max-w-full bg-canvas/95 px-2 text-ui-sm text-muted" style={{ bottom: 0 }}>
-          {snapshot.error ?? readError ?? (snapshot.loading ? 'Loading older recorded output…' : 'Earlier recorded output has expired. Retained history and live output remain available.')}
-          {(snapshot.error || readError) && <Button size="sm" variant="ghost" onClick={() => {
-            if (!episodeReady) startArchive()
-            else if (readError) setReadAttempt((attempt) => attempt + 1)
-            else void cache.loadOlder()
-          }}>Retry</Button>}
-        </div>
-      )}
+      <div className="pointer-events-none sticky left-0 -mt-10 flex h-10 w-full items-center gap-2 px-2 font-sans" style={{ bottom: 0, maxWidth: viewport.width || undefined }}>
+        {(snapshot.loading || snapshot.error || readError || snapshot.truncatedBefore) && (
+          <div role="status" className={cn('pointer-events-auto flex min-h-7 min-w-0 items-center gap-2 rounded-full bg-raised py-0.5 pr-1 pl-3 text-ui-sm shadow-overlay', snapshot.error || readError ? 'text-state-failed' : 'text-muted')}>
+            <span className="min-w-0 py-0.5">{snapshot.error ?? readError ?? (snapshot.loading ? 'Loading older recorded output…' : 'Earlier recorded output has expired. Retained history and live output remain available.')}</span>
+            {(snapshot.error || readError) && <Button size="sm" variant="ghost" className="h-6" onClick={() => {
+              if (!episodeReady) startArchive()
+              else if (readError) setReadAttempt((attempt) => attempt + 1)
+              else void cache.loadOlder()
+            }}>Retry</Button>}
+          </div>
+        )}
+        <Button variant="secondary" size="sm" className="pointer-events-auto ml-auto h-7 shrink-0 rounded-full shadow-overlay" onClick={returnLive}>
+          <ArrowDown aria-hidden />
+          Back to live
+          <Kbd aria-hidden className="coarse:hidden">End</Kbd>
+        </Button>
+      </div>
     </div>
   )
 }

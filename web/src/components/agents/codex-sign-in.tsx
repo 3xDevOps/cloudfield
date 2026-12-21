@@ -2,7 +2,7 @@ import { useCallback, useId, useRef, useState } from 'react'
 import { codexBusy, codexDevice, loginInUse, savedCodexKind, useNamedCodex } from '@/components/agents/codex-login'
 import { loginFor } from '@/components/agents/agent-copy'
 import { SignInChoices, StepBody } from '@/components/agents/sign-in-parts'
-import { Shield, TriangleAlert } from '@/components/icons'
+import { TriangleAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -90,12 +90,12 @@ export function CodexSignIn({ agent, named, missingLink, initial = 'device', opt
     }}>
       <StepBody>
         {optionsChanged && method === initial && (
-          <Callout tone="needs-you" role="alert">
+          <Callout tone="warning" role="alert">
             Your login or sign-in options changed. {key ? 'No key was sent.' : 'Device sign-in did not start.'}{' '}
             {key && here ? 'Review the options and enter your key again.' : 'Review the options before continuing.'}
           </Callout>
         )}
-        {named?.replacing ? <p className="text-ui font-medium">{key ? 'OpenAI API key · billed per use' : 'ChatGPT device code'}</p> : <SignInChoices options={choices} value={method} onChange={(next) => {
+        {named?.replacing ? <p className="text-ui font-medium">{key ? 'OpenAI API key, billed per use' : 'ChatGPT device code'}</p> : <SignInChoices options={choices} value={method} onChange={(next) => {
           setMethod(next)
           setHasValue(false)
           setInvalid(false)
@@ -103,7 +103,7 @@ export function CodexSignIn({ agent, named, missingLink, initial = 'device', opt
         }} />}
         {key && here && (
           <>
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col gap-1.5">
               <Label htmlFor={`${id}-key`}>OpenAI API key</Label>
               <Input
                 ref={bindInput}
@@ -124,7 +124,7 @@ export function CodexSignIn({ agent, named, missingLink, initial = 'device', opt
               />
               {invalid && <p role="alert" className="text-ui-sm text-state-failed">Enter one key of up to 4096 printable ASCII characters without spaces.</p>}
               <p id={id} className="flex items-start gap-1.5 text-ui-sm text-text">
-                <Shield className="size-4 shrink-0 text-state-needs-you" />
+                <span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" /></span>
                 Masked here. {named ? 'Only use this login with trusted code. The session can read the saved key.' : 'Anyone with access to your Cloudfield home can read the saved key.'}
               </p>
             </div>
@@ -146,9 +146,7 @@ export function CodexSignIn({ agent, named, missingLink, initial = 'device', opt
           </p>
         ))}
         {!supported ? (
-          <Callout tone="needs-you">
-            <p className="flex items-start gap-2"><TriangleAlert className="size-4 shrink-0" />This server does not offer API key sign-in. Choose ChatGPT device code or ask an admin to update Cloudfield.</p>
-          </Callout>
+          <Callout tone="warning">This server does not offer API key sign-in. Choose ChatGPT device code or ask an admin to update Cloudfield.</Callout>
         ) : !here ? (
           <p className="text-ui-sm text-muted">
             {blocked || 'This gateway cannot start this sign-in.'} On your computer, run <Code>{cli} agent login codex{named && ` --as ${named.name}`}{key && ' --with-api-key'}{replace && (named || key) && ' --replace'}</Code>.

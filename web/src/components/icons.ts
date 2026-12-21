@@ -1,5 +1,6 @@
 import { createElement, forwardRef } from 'react'
 import {
+  Activity as LucideActivity,
   ArrowLeft as LucideArrowLeft,
   ArrowUp as LucideArrowUp,
   Bot as LucideBot,
@@ -11,6 +12,7 @@ import {
   Clock as LucideClock,
   Copy as LucideCopy,
   Ellipsis as LucideEllipsis,
+  FilePen as LucideFilePen,
   FileText as LucideFileText,
   Folder as LucideFolder,
   FolderGit2 as LucideFolderGit2,
@@ -32,7 +34,13 @@ import {
   Search as LucideSearch,
   Settings as LucideSettings,
   Shield as LucideShield,
+  Slash as LucideSlash,
+  ShieldCheck as LucideShieldCheck,
+  Mail as LucideMail,
+  Laptop as LucideLaptop,
+  Link2 as LucideLink2,
   Sparkles as LucideSparkles,
+  Save as LucideSave,
   Square as LucideSquare,
   SquareTerminal as LucideSquareTerminal,
   Terminal as LucideTerminal,
@@ -41,6 +49,7 @@ import {
   Wrench as LucideWrench,
   X as LucideX,
   LayoutGrid as LucideLayoutGrid,
+  Layers2 as LucideLayers2,
   Compass as LucideCompass,
   FolderTree as LucideFolderTree,
   MonitorSmartphone as LucideMonitorSmartphone,
@@ -90,12 +99,14 @@ import {
   CornerDownLeft as LucideCornerDownLeft,
   Download as LucideDownload,
   GitMerge as LucideGitMerge,
+  Hand as LucideHand,
   Hourglass as LucideHourglass,
   House as LucideHouse,
   KeyRound as LucideKeyRound,
   List as LucideList,
   LogIn as LucideLogIn,
   MessageCircleQuestion as LucideMessageCircleQuestion,
+  Snail as LucideSnail,
   MessageSquarePlus as LucideMessageSquarePlus,
   MessagesSquare as LucideMessagesSquare,
   Monitor as LucideMonitor,
@@ -125,6 +136,7 @@ import {
   MousePointer2 as LucideMousePointer2,
   RotateCw as LucideRotateCw,
   Smartphone as LucideSmartphone,
+  AppWindow as LucideAppWindow,
   Tablet as LucideTablet,
   Bug as LucideBug,
   FileSymlink as LucideFileSymlink,
@@ -155,6 +167,8 @@ import {
   FolderPlus as LucideFolderPlus,
   FolderOpen as LucideFolderOpen,
   ChevronsDownUp as LucideChevronsDownUp,
+  GripVertical as LucideGripVertical,
+  Move as LucideMove,
   type LucideIcon,
   type LucideProps,
 } from 'lucide-react'
@@ -193,6 +207,7 @@ export const Cursor = mark('Cursor', '0 0 466.73 532.09', ['M457.43,125.94L244.4
 export const Gemini = mark('Gemini', '0 0 512 512', ['M419.776 0.00781248C470.82 0.654592 512 42.2332 512 93.4296V418.572L511.992 419.776C511.344 470.82 469.768 512 418.572 512H93.4296C41.83 512 0.00052574 470.168 0 418.572V93.4296C0.000523248 42.2332 41.1792 0.654596 92.2228 0.00781248L93.4296 0H418.572L419.776 0.00781248ZM93.4296 29.8984C58.3424 29.899 29.899 58.3424 29.8984 93.4296V418.572C29.899 453.656 58.3424 482.1 93.4296 482.1H418.572C453.656 482.1 482.1 453.656 482.1 418.572V93.4296C482.1 58.3424 453.656 29.899 418.572 29.8984H93.4296ZM357.926 223.129V301.274L154.754 398.949V342.297L321.199 262.199L154.754 182.106V125.453L357.926 223.129Z'])
 export const Antigravity = mark('Antigravity', '0 0 180 180', ['M144.248 149.062C151.748 154.688 162.998 150.938 152.685 140.625C121.748 110.625 128.31 28.125 89.8727 28.125C51.4352 28.125 57.9977 110.625 27.0602 140.625C15.8102 151.875 27.9977 154.688 35.4977 149.062C64.5602 129.375 62.6852 94.6875 89.8727 94.6875C117.06 94.6875 115.185 129.375 144.248 149.062Z'])
 
+export const Activity = icon(LucideActivity)
 export const ArrowLeft = icon(LucideArrowLeft)
 export const ArrowUp = icon(LucideArrowUp)
 export const Bot = icon(LucideBot)
@@ -203,6 +218,7 @@ export const ChevronUp = icon(LucideChevronUp)
 export const Clock = icon(LucideClock)
 export const Copy = icon(LucideCopy)
 export const Ellipsis = icon(LucideEllipsis)
+export const FilePen = icon(LucideFilePen)
 export const FileText = icon(LucideFileText)
 export const FolderGit2 = icon(LucideFolderGit2)
 export const GitBranch = icon(LucideGitBranch)
@@ -236,6 +252,7 @@ export const FilePlus = icon(LucideFilePlus)
 export const FolderPlus = icon(LucideFolderPlus)
 export const FolderOpen = icon(LucideFolderOpen)
 export const ChevronsDownUp = icon(LucideChevronsDownUp)
+export const Layers2 = icon(LucideLayers2)
 export const Keyboard = icon(LucideKeyboard)
 export const ListTodo = icon(LucideListTodo)
 export const LoaderCircle = icon(LucideLoaderCircle)
@@ -250,8 +267,14 @@ export const RefreshCw = icon(LucideRefreshCw)
 export const Search = icon(LucideSearch)
 export const Settings = icon(LucideSettings)
 export const Shield = icon(LucideShield)
+export const Slash = icon(LucideSlash)
+export const ShieldCheck = icon(LucideShieldCheck)
+export const Mail = icon(LucideMail)
+export const Laptop = icon(LucideLaptop)
+export const Link2 = icon(LucideLink2)
 /** Interrupt. */
 export const Sparkles = icon(LucideSparkles)
+export const Save = icon(LucideSave)
 export const Square = icon(LucideSquare)
 export const SquareTerminal = icon(LucideSquareTerminal)
 export const Terminal = icon(LucideTerminal)
@@ -311,12 +334,14 @@ export const CloudOff = icon(LucideCloudOff)
 export const CornerDownLeft = icon(LucideCornerDownLeft)
 export const Download = icon(LucideDownload)
 export const GitMerge = icon(LucideGitMerge)
+export const Hand = icon(LucideHand)
 export const Hourglass = icon(LucideHourglass)
 export const House = icon(LucideHouse)
 export const KeyRound = icon(LucideKeyRound)
 export const List = icon(LucideList)
 export const LogIn = icon(LucideLogIn)
 export const MessageCircleQuestion = icon(LucideMessageCircleQuestion)
+export const Snail = icon(LucideSnail)
 export const MessageSquarePlus = icon(LucideMessageSquarePlus)
 export const MessagesSquare = icon(LucideMessagesSquare)
 export const Monitor = icon(LucideMonitor)
@@ -337,6 +362,8 @@ export const WifiOff = icon(LucideWifiOff)
 export const Columns2 = icon(LucideColumns2)
 export const Rows2 = icon(LucideRows2)
 export const Maximize2 = icon(LucideMaximize2)
+export const GripVertical = icon(LucideGripVertical)
+export const Move = icon(LucideMove)
 export const Minimize2 = icon(LucideMinimize2)
 export const ArrowUpRight = icon(LucideArrowUpRight)
 export const FileDiff = icon(LucideFileDiff)
@@ -346,6 +373,7 @@ export const ChartGantt = icon(LucideChartGantt)
 export const MousePointer2 = icon(LucideMousePointer2)
 export const RotateCw = icon(LucideRotateCw)
 export const Smartphone = icon(LucideSmartphone)
+export const AppWindow = icon(LucideAppWindow)
 export const Tablet = icon(LucideTablet)
 export const Bug = icon(LucideBug)
 export const FileSymlink = icon(LucideFileSymlink)

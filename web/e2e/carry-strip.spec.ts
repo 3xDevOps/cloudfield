@@ -70,7 +70,7 @@ test('a fallback session says why, and offers no Let this one merge', async ({ p
     { mode: 'fallback', reason: 'a repository uses Git LFS' })
   await page.goto(url)
   const bar = strip(page)
-  await expect(bar.getByText(`${lines.fallback} · a repository uses Git LFS`)).toBeVisible()
+  await expect(bar.getByText(`${lines.fallback} / a repository uses Git LFS`)).toBeVisible()
   await expect(bar.getByRole('button')).toHaveText(['Ask me first on this one', 'Take over'])
   await page.mouse.move(0, 0)
   await page.screenshot({ path: testInfo.outputPath('carry-strip-fallback-1280.png'), animations: 'disabled' })
@@ -134,7 +134,7 @@ test('the strip says a carried session\'s Assistant is paused, and counts the tr
   const { url, plant } = await plantCarried(page, aether, { mode: 'confined', mark: 'carried', version: 1, liftable: true, subsessions: 2, paused: true, paused_by: ['own'] })
   await page.goto(url)
   const bar = strip(page)
-  await expect(bar.getByText(`${lines.paused}: it answers nothing · cannot merge · with 2 subsessions · resume it with cloudfield grant resume`)).toBeVisible()
+  await expect(bar.getByText(`${lines.paused}: it answers nothing / cannot merge / with 2 subsessions / resume it with cloudfield grant resume`)).toBeVisible()
   const command = bar.getByRole('button', { name: 'Copy cloudfield grant resume' })
   expect((await command.boundingBox())!.height, 'the command on one line').toBeLessThan(28)
   await expect(bar.getByRole('button', { name: /^(?!Copy )/ })).toHaveText(['Ask me first on this one', 'Let this one merge', 'Take over'])
@@ -144,7 +144,7 @@ test('the strip says a carried session\'s Assistant is paused, and counts the tr
 
   plant.carry = { ...plant.carry!, paused: undefined, paused_by: undefined, subsessions: 1 }
   await page.reload()
-  await expect(bar.getByText(`${lines.confined} · with 1 subsession`)).toBeVisible()
+  await expect(bar.getByText(`${lines.confined} / with 1 subsession`)).toBeVisible()
   await page.mouse.move(0, 0)
   await page.screenshot({ path: testInfo.outputPath('carry-strip-subsession-1280.png'), animations: 'disabled' })
 })
@@ -155,7 +155,7 @@ test('a fallback session that runs unconfined says it runs with the owner\'s Git
     { mode: 'fallback', reason: 'a repository uses Git LFS' })
   await page.goto(url)
   const bar = strip(page)
-  await expect(bar.getByText(`${lines.unconfined} · a repository uses Git LFS`)).toBeVisible()
+  await expect(bar.getByText(`${lines.unconfined} / a repository uses Git LFS`)).toBeVisible()
   await expect(bar.getByText('cannot merge')).toHaveCount(0)
   await page.mouse.move(0, 0)
   await page.screenshot({ path: testInfo.outputPath('carry-strip-unconfined-1280.png'), animations: 'disabled' })
@@ -166,19 +166,19 @@ test('the strip names each Pause that holds and who resumes it', async ({ page, 
     { mode: 'confined', mark: 'carried', version: 1, liftable: true, paused: true, paused_by: ['workspace'], paused_workspace: 'shop' })
   await page.goto(url)
   const bar = strip(page)
-  await expect(bar.getByText(`${lines.pausedWorkspace}: it answers nothing · cannot merge · a workspace admin resumes them with cloudfield grant resume --workspace shop`)).toBeVisible()
+  await expect(bar.getByText(`${lines.pausedWorkspace}: it answers nothing / cannot merge / a workspace admin resumes them with cloudfield grant resume --workspace shop`)).toBeVisible()
   await page.mouse.move(0, 0)
   await page.screenshot({ path: testInfo.outputPath('carry-strip-paused-workspace-1280.png'), animations: 'disabled' })
 
   plant.carry = { ...plant.carry!, paused_by: ['server'], paused_workspace: undefined }
   await page.reload()
-  await expect(bar.getByText(`${lines.pausedServer}: it answers nothing · cannot merge · a super admin resumes them with cloudfield grant resume --server`)).toBeVisible()
+  await expect(bar.getByText(`${lines.pausedServer}: it answers nothing / cannot merge / a super admin resumes them with cloudfield grant resume --server`)).toBeVisible()
   await page.mouse.move(0, 0)
   await page.screenshot({ path: testInfo.outputPath('carry-strip-paused-server-1280.png'), animations: 'disabled' })
 
   plant.carry = { ...plant.carry!, paused_by: ['own', 'workspace', 'server'], paused_workspace: 'shop' }
   await page.reload()
-  await expect(bar.getByText(`${lines.paused}: it answers nothing · cannot merge`)).toBeVisible()
+  await expect(bar.getByText(`${lines.paused}: it answers nothing / cannot merge`)).toBeVisible()
   const tops = []
   for (const [text, command] of [['Resume it with', 'cloudfield grant resume'], ['A workspace admin resumes them with', 'cloudfield grant resume --workspace shop'],
     ['A super admin resumes them with', 'cloudfield grant resume --server']]) {

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { automaticFallback, type Fallback, fallbackParams } from '@/components/launch/launch-options'
+import { LaunchNote } from '@/components/launch/launch-note'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { errorSentence } from '@/lib/format'
@@ -38,15 +39,15 @@ function issueField(field: string): string {
 export function SavedIssues({ issues, title }: { issues: LaunchDefaultIssue[]; title: string }) {
   if (!issues.length) return null
   return (
-    <Callout tone="needs-you" role="status" title={title}>
-      <ul className="flex flex-col gap-1">
+    <LaunchNote tone="warning" title={title}>
+      <ul className="flex flex-col gap-0.5">
         {issues.map((issue) => (
           <li key={`${issue.field}:${issue.value}`}>
             {issueField(issue.field)} <code className="font-code">{issue.value}</code>: {issue.reason}
           </li>
         ))}
       </ul>
-    </Callout>
+    </LaunchNote>
   )
 }
 
@@ -61,9 +62,9 @@ export function SaveAccountDefault({ choice, onSave, saves }: { choice: string; 
     )
   }
   return (
-    <div className="flex flex-col gap-1 pt-2">
+    <div className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" variant="secondary" disabled={state.busy} onClick={save}>Save as default</Button>
+        <Button type="button" size="sm" variant="secondary" busy={state.busy} onClick={save}>Save as default</Button>
         {state.savedFor === choice
           ? <span role="status" className="text-ui-sm text-muted">Saved for every device.</span>
           : <span className="text-ui-sm text-muted">{saves}</span>}

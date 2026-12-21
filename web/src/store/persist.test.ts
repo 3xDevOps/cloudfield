@@ -31,7 +31,15 @@ describe('aether.ui persistence', () => {
     const store = createRootStore()
     expect(store.getState()).toMatchObject({ ownerFilter: '', activeWorkspace: 'wsp_1' })
     expect(store.getState()).not.toHaveProperty('mineOnly')
-    expect(stored()).toMatchObject({ version: 15 })
+    expect(stored()).toMatchObject({ version: 16 })
     expect(stored().state).not.toHaveProperty('mineOnly')
+  })
+
+  it('drops the panel column widths a version 15 stored, for the workbench layout that replaces them', () => {
+    localStorage.setItem('aether.ui', JSON.stringify({ state: { runPanelWidth: 600, runPanelShares: { changes: 2 }, runDetailsWidth: 400 }, version: 15 }))
+    const store = createRootStore()
+    expect(store.getState()).not.toHaveProperty('runPanelWidth')
+    expect(store.getState().runBench.columns).toEqual([['details']])
+    expect(stored().state).not.toHaveProperty('runPanelShares')
   })
 })

@@ -2,7 +2,8 @@ import { Area, AreaChart, CartesianGrid, Line, LineChart, ReferenceLine, Tooltip
 import { ChartContainer, ChartLegend, ChartTooltipContent, type ChartSeries } from '@/components/ui/chart'
 import { formatBytes } from '@/lib/format'
 import type { SystemSample } from '@/lib/types'
-import { Section } from '@/routes/insights/sections'
+import { cn } from '@/lib/utils'
+import { card, Section } from '@/routes/insights/sections'
 import { clock, percentText, rateText } from '@/routes/insights/system/model'
 
 interface Trace extends ChartSeries {
@@ -19,7 +20,7 @@ interface Spec {
   reference?: { value: number; label: string }
 }
 
-const gridProps = { vertical: false, strokeWidth: 1 }
+const gridProps = { vertical: false, strokeWidth: 1, strokeDasharray: '3 3' }
 
 function TimeChart({ spec, domain }: { spec: Spec; domain: [number, number] }) {
   const { kind, lines, data, format, max, reference } = spec
@@ -30,7 +31,7 @@ function TimeChart({ spec, domain }: { spec: Spec; domain: [number, number] }) {
       <YAxis domain={[0, max ?? 'auto']} tickFormatter={format} width={56} tickLine={false} axisLine={false} tickCount={4} />
       <Tooltip
         isAnimationActive={false}
-        cursor={{ stroke: 'var(--control-border)', strokeWidth: 1 }}
+        cursor={{ stroke: 'var(--icon-faint)', strokeWidth: 1 }}
         content={<ChartTooltipContent formatLabel={clock} formatValue={format} />}
       />
       {reference && (
@@ -44,14 +45,14 @@ function TimeChart({ spec, domain }: { spec: Spec; domain: [number, number] }) {
         <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
           {axes}
           {lines.map((l) => (
-            <Area key={l.key} type="monotone" dataKey={l.key} name={l.name} stackId="stack" stroke={l.color} strokeWidth={2} fill={l.color} fillOpacity={0.3} isAnimationActive={false} dot={false} activeDot={{ r: 3 }} />
+            <Area key={l.key} type="monotone" dataKey={l.key} name={l.name} stackId="stack" stroke={l.color} strokeWidth={1.5} fill={l.color} fillOpacity="var(--tone-soft)" isAnimationActive={false} dot={false} activeDot={{ r: 3, strokeWidth: 0 }} />
           ))}
         </AreaChart>
       ) : (
         <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
           {axes}
           {lines.map((l) => (
-            <Line key={l.key} type="monotone" dataKey={l.key} name={l.name} stroke={l.color} strokeWidth={2} isAnimationActive={false} dot={false} activeDot={{ r: 3 }} />
+            <Line key={l.key} type="monotone" dataKey={l.key} name={l.name} stroke={l.color} strokeWidth={1.5} isAnimationActive={false} dot={false} activeDot={{ r: 3, strokeWidth: 0 }} />
           ))}
         </LineChart>
       )}
@@ -145,11 +146,12 @@ function specs(samples: SystemSample[], cores: number, memoryTotal: number): Spe
 export function Charts({ samples, cores, memoryTotal, rangeMs }: { samples: SystemSample[]; cores: number; memoryTotal: number; rangeMs: number }) {
   const newest = samples.at(-1)?.t_ms ?? 0
   const domain: [number, number] = [newest - rangeMs, newest]
+  const list = specs(samples, cores, memoryTotal)
   return (
     <Section title="History">
-      <div className="grid min-w-0 grid-cols-1 gap-3 lg:grid-cols-2">
-        {specs(samples, cores, memoryTotal).map((spec) => (
-          <figure key={spec.title} aria-label={spec.title} className="m-0 flex min-w-0 flex-col gap-2 rounded-panel border border-seam p-3">
+      <div className="grid min-w-0 grid-cols-1 gap-4 @min-[56rem]/insights:grid-cols-2">
+        {list.map((spec, i) => (
+          <figure key={spec.title} aria-label={spec.title} className={cn(card, 'm-0', list.length % 2 === 1 && i === list.length - 1 && '@min-[56rem]/insights:col-span-2')}>
             <figcaption className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
               <h3 className="text-ui font-medium text-text">{spec.title}</h3>
               <ChartLegend series={spec.lines} />

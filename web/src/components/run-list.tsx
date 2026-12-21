@@ -1,20 +1,42 @@
-import { useMemo, useState, type MouseEvent } from 'react'
-import { Button } from '@/components/ui/button'
-import { ChevronDown, ChevronRight } from '@/components/icons'
-import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { type ComponentProps, useMemo, useState } from 'react'
+import { ChevronRight, LayoutGrid } from '@/components/icons'
 import { RunInputIndicator } from '@/components/run-input-indicator'
-import { Skeleton } from '@/components/ui/skeleton'
+import { AgentGlyph } from '@/components/ui/agent-glyph'
+import { Avatar } from '@/components/ui/avatar'
+import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
+import { CardControls, CardTitle } from '@/components/ui/card'
+import { EmptyState } from '@/components/ui/empty-state'
 import { RelativeTime } from '@/components/ui/relative-time'
+import { Skeleton } from '@/components/ui/skeleton'
+import { StateBadge } from '@/components/ui/status-dot'
 import { useClock } from '@/lib/clock'
 import { useDelayed } from '@/lib/hooks'
 import { branchLabel } from '@/lib/repos'
-import { runLabel, stateLabel, stateName, stateTitle, stateTone, stateWords, toneOf, type PresentationState } from '@/lib/status'
-import { cn, focusRing } from '@/lib/utils'
+import { markOf, runLabel, stateTitle, stateWords, toneOf } from '@/lib/status'
+import { chevronTurn, cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import type { RunRow } from '@/store/selectors'
 import { rootKey, runKey, runParents } from '@/routes/board/map-layout'
 import { connectors } from '@/components/shell/sidebar-runs'
 import { ResumeIfAllowed } from '@/routes/board/card-action'
+
+/** Session, owner, status and changed; a table narrower than 48rem wraps each row, its cells on a line under the title. */
+const columns = '@min-[48rem]:grid @min-[48rem]:grid-cols-[minmax(0,1fr)_144px_176px_96px] @min-[48rem]:items-center @min-[48rem]:gap-x-2.5'
+
+function Table({ children, ...props }: ComponentProps<'div'>) {
+  return (
+    <div className="@container flex min-w-0 flex-col overflow-hidden rounded-card bg-canvas shadow-card" {...props}>
+      <div aria-hidden className={cn(columns, 'hidden h-9 border-b border-seam pr-2.5 pl-3.5 text-ui-sm text-icon-faint')}>
+        <span>Session</span>
+        <span>Owner</span>
+        <span>Status</span>
+        <span className="text-right">Changed</span>
+      </div>
+      {children}
+    </div>
+  )
+}
 
 export function RunList({ runs, empty }: { runs: RunRow[]; empty: string }) {
   const hydrated = useStore((s) => s.hydrated)
@@ -31,83 +53,66 @@ export function RunList({ runs, empty }: { runs: RunRow[]; empty: string }) {
     if (unreachable) {
       // A dead token is not an unreachable server: nothing retries, only a fresh token helps.
       return (
-        <div
-          role="alert"
-          className="border-y border-state-failed/35 bg-state-failed/10 px-3 py-2 text-ui leading-5 text-state-failed sm:px-4"
-        >
-          <span className="break-words whitespace-pre-wrap">
-            {dead ? error : 'Cannot reach the server. Retrying.'}
-          </span>
-        </div>
+        <Callout tone="failed" role="alert">
+          <span className="break-words whitespace-pre-wrap">{dead ? error : 'Cannot reach the server. Retrying.'}</span>
+        </Callout>
       )
     }
     if (loading) {
       return (
-        <div className="grid gap-0 border-y border-seam px-3 py-2 sm:px-4">
-          <div className="h-7"><Skeleton className="size-full" /></div>
-          <div className="h-7"><Skeleton className="size-full" /></div>
-          <div className="h-7"><Skeleton className="size-full" /></div>
-        </div>
+        <Table role="status" aria-label="Loading sessions">
+          {[0, 1, 2].map((row) => (
+            <div key={row} className="flex h-13.5 flex-col justify-center gap-2 pr-2.5 pl-3.5">
+              <Skeleton className="h-2.5 w-3/5 rounded-full" />
+              <Skeleton className="h-2.5 w-2/5 rounded-full" />
+            </div>
+          ))}
+        </Table>
       )
     }
     return hydrated ? (
-      <div className="w-full px-3 py-4 sm:px-4 sm:py-5">
-        <div className="border-y border-seam px-3 py-3">
-          <p className="text-ui font-medium">{empty}</p>
-          <p className="mt-1 text-ui-sm leading-4 text-muted">
-            New sessions will appear here as soon as they are launched.
-          </p>
-        </div>
-      </div>
+      <EmptyState framed icon={<LayoutGrid />} title={empty}>
+        New sessions will appear here as soon as they are launched.
+      </EmptyState>
     ) : null
   }
 
   return (
-    <div className="w-full px-3 py-2 sm:px-4 sm:py-3">
-      <div className="border-y border-seam">
-        <div className="hidden grid-cols-[minmax(0,1fr)_10rem_8rem_7rem] gap-4 border-b bg-chrome/30 px-3 py-1.5 text-ui-sm font-medium text-muted md:grid">
-          <span>Session</span>
-          <span>Owner</span>
-          <span>Status</span>
-          <span className="text-right">Changed</span>
-        </div>
-        <ul>
-          {tree.map(({ row, workers }) => (
-            <li key={row.run.id} className="border-b last:border-b-0">
-              <Row
-                row={row}
-                toggle={
-                  foldable(workers) > 0
-                    ? {
-                        count: foldable(workers),
-                        expanded: open(row),
-                        onToggle: () => setExpanded((prev) => ({ ...prev, [row.run.id]: !open(row) })),
-                      }
-                    : undefined
-                }
-              />
-              {workers.length > 0 && (
-                <ul
-                  id={workersID(row.run.id)}
-                  hidden={shown(row, workers).length === 0}
-                  aria-label={`Subsessions of ${runLabel(row.run)}`}
-                  className={cn(
-                    '[--wire:--spacing(4.75)]',
-                    foldable(workers) > 0 ? '[--trunk:--spacing(12.75)] coarse:[--trunk:--spacing(17.75)]' : '[--trunk:--spacing(4.75)]',
-                  )}
-                >
-                  {shown(row, workers).map((worker) => (
-                    <li key={worker.run.id} className={cn(connectors, 'pl-0')}>
-                      <Row row={worker} nested />
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </li>
-          ))}
-        </ul>
-      </div>
-    </div>
+    <Table>
+      <ul className="flex min-w-0 flex-col">
+        {tree.map(({ row, workers }) => (
+          <li key={row.run.id} className="border-t border-seam first:border-t-0">
+            <Row
+              row={row}
+              parent={workers.length > 0}
+              toggle={
+                foldable(workers) > 0
+                  ? {
+                      count: foldable(workers),
+                      expanded: open(row),
+                      onToggle: () => setExpanded((prev) => ({ ...prev, [row.run.id]: !open(row) })),
+                    }
+                  : undefined
+              }
+            />
+            {workers.length > 0 && (
+              <ul
+                id={workersID(row.run.id)}
+                hidden={shown(row, workers).length === 0}
+                aria-label={`Subsessions of ${runLabel(row.run)}`}
+                className="[--trunk:--spacing(6.5)] [--wire:--spacing(4.5)] coarse:[--trunk:--spacing(9)]"
+              >
+                {shown(row, workers).map((worker) => (
+                  <li key={worker.run.id} className={cn(connectors, 'pl-0')}>
+                    <Row row={worker} nested />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Table>
   )
 }
 
@@ -131,10 +136,12 @@ const workersID = (runID: string) => `workers-${runID}`
 
 function Row({
   row: { run, state, reason, next, cause, wait, since, owner },
+  parent,
   toggle,
   nested,
 }: {
   row: RunRow
+  parent?: boolean
   nested?: boolean
   toggle?: { count: number; expanded: boolean; onToggle: () => void }
 }) {
@@ -143,113 +150,66 @@ function Row({
   const words = stateWords({ state, reason, cause, wait }, undefined, now)
   const branch = branchLabel(run)
   const title = stateTitle({ state, reason, next, cause, wait }, since, now)
+  const ownerName = owner?.display_name ?? run.member_id
   return (
     <div
-      onClick={(event: MouseEvent<HTMLDivElement>) => {
-        const target = event.target
-        if (
-          target instanceof Element &&
-          target.closest('button, a, input, select, textarea, [data-run-navigation-exempt]')
-        ) {
-          return
-        }
-        navigate('run', { runId: run.id })
+      // The state, detail and time sit above the title's overlay for their tooltips and still open the session.
+      onClick={(event) => {
+        if (!(event.target as Element).closest('button, [data-run-navigation-exempt]')) navigate('run', { runId: run.id })
       }}
-      style={{ borderLeftColor: owner?.color }}
       className={cn(
-        focusRing,
-        'grid w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1 border-l-2 border-l-transparent px-3 py-2 text-left transition-colors hover:bg-hover-chrome md:grid-cols-[minmax(0,1fr)_10rem_8rem_7rem] md:items-center',
-        nested && 'pl-[calc(var(--trunk)+--spacing(3.25)+--spacing(3))]',
+        columns,
+        'relative flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 py-2 pr-2.5 pl-3.5 transition-colors hover:bg-hover motion-reduce:transition-none @min-[48rem]:min-h-13.5',
+        // The tree lines stay in the indent, outside the row's hover fill.
+        nested && 'ml-[calc(var(--trunk)+--spacing(2.75))] pl-1.5',
       )}
     >
-      <div className="col-start-1 row-start-1 flex min-w-0 items-start gap-2 md:col-auto md:row-auto">
-        {toggle && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            label={`${toggle.expanded ? 'Hide' : 'Show'} ${toggle.count} subsession${toggle.count === 1 ? '' : 's'}`}
-            aria-expanded={toggle.expanded}
-            aria-controls={workersID(run.id)}
-            onClick={toggle.onToggle}
-          >
-            {toggle.expanded ? <ChevronDown /> : <ChevronRight />}
-          </Button>
-        )}
-        <StatusDot tone={toneOf({ state, wait })} label={stateName({ state, cause })} className="mt-1.5" />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-start justify-between gap-2">
-            <button
-              type="button"
-              aria-label={runLabel(run)}
-              onClick={(event) => {
-                event.stopPropagation()
-                navigate('run', { runId: run.id })
-              }}
-              className={cn(
-                focusRing,
-                'block min-h-[22px] coarse:min-h-11 min-w-0 rounded-chip text-left',
-              )}
+      <div className="flex min-w-0 flex-[1_1_100%] items-center gap-2 @min-[48rem]:flex-auto">
+        {toggle ? (
+          <CardControls>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              label={`${toggle.expanded ? 'Hide' : 'Show'} ${toggle.count} subsession${toggle.count === 1 ? '' : 's'}`}
+              aria-expanded={toggle.expanded}
+              aria-controls={workersID(run.id)}
+              onClick={toggle.onToggle}
             >
-              <span className="block line-clamp-2 break-words text-ui font-medium leading-5">
-                {runLabel(run)}
-              </span>
-            </button>
-            <ResumeIfAllowed run={run} />
-          </div>
-          <span className="mt-0.5 block break-words text-ui-sm leading-4 text-muted">
-            <span>{run.model ? `${run.harness} · ${run.model}` : run.harness}</span>
-            <span aria-hidden> · </span>
-            <span
-              data-run-navigation-exempt={branch ? 'true' : undefined}
-              className={branch ? 'select-text font-code' : undefined}
-              title={branch || undefined}
-              onMouseDown={
-                branch
-                  ? (event) => event.stopPropagation()
-                  : undefined
-              }
-              onClick={
-                branch
-                  ? (event) => event.stopPropagation()
-                  : undefined
-              }
-            >
+              <ChevronRight className={cn(chevronTurn, toggle.expanded && 'rotate-90')} />
+            </Button>
+          </CardControls>
+        ) : parent && <span aria-hidden className="size-6 shrink-0 coarse:size-11" />}
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <CardTitle onOpen={() => navigate('run', { runId: run.id })} className="leading-5 after:rounded-none">
+            {runLabel(run)}
+          </CardTitle>
+          <span className="flex min-w-0 items-center gap-2 text-ui-sm text-icon-faint">
+            <span className="flex shrink-0 items-center gap-1.5">
+              <AgentGlyph agent={run.harness} className="size-3.25 text-muted" />
+              {run.model ? `${run.harness} / ${run.model}` : run.harness}
+            </span>{' '}
+            {/* Above the title's overlay, so the branch can be selected and copied. */}
+            <CardControls className={cn('block shrink truncate', branch && 'font-code select-text')} title={branch || undefined} data-run-navigation-exempt={branch ? '' : undefined}>
               {branch || 'No branch assigned'}
-            </span>
-            {words.detail && (
-              <>
-                <span aria-hidden> · </span>
-                <span title={title}>{words.detail}</span>
-              </>
-            )}
+            </CardControls>
           </span>
-          <span className="mt-0.5 block break-words text-ui-sm leading-4 text-muted md:hidden">
-            {owner?.display_name ?? run.member_id}
-          </span>
+          {words.detail && <CardControls className="block w-fit max-w-full text-ui-sm break-words text-muted" title={title}>{words.detail}</CardControls>}
         </div>
+        <CardControls className="empty:hidden">
+          <ResumeIfAllowed run={run} />
+        </CardControls>
       </div>
-      <span className="hidden min-w-0 items-center gap-2 break-words text-ui-sm leading-4 text-muted md:flex">
-        {owner?.display_name ?? run.member_id}
+      <span className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
+        <Avatar name={ownerName} member={owner} size="header" />
+        <span aria-hidden className="truncate">{ownerName}</span>
       </span>
-      <span className="col-start-1 row-start-2 flex min-w-0 flex-wrap items-center gap-1.5 text-ui-sm text-muted md:col-auto md:row-auto">
-        <span className="md:hidden">Status</span>
-        <StatusChip state={state} tone={toneOf({ state, wait })} label={words.label} title={title} />
+      <CardControls className="flex-wrap justify-self-start">
+        <StateBadge tone={toneOf({ state, wait })} mark={markOf({ state, cause })} title={title}>{words.label}</StateBadge>
         <RunInputIndicator run={run} />
-      </span>
-      <RelativeTime
-        at={since}
-        className="col-start-2 row-start-1 whitespace-nowrap text-right text-ui-sm tabular-nums text-muted md:col-auto md:row-auto"
-        title={since}
-      />
+      </CardControls>
+      <CardControls className="ml-auto justify-self-end @min-[48rem]:ml-0">
+        <RelativeTime at={since} className="text-ui-sm whitespace-nowrap text-muted tabular-nums" />
+      </CardControls>
     </div>
-  )
-}
-
-function StatusChip({ state, tone = stateTone[state], label = stateLabel[state], title }: { state: PresentationState; tone?: Tone; label?: string; title?: string }) {
-  return (
-    <span title={title} className="inline-flex min-h-5 items-center gap-1.5 rounded-chip border border-seam/80 px-1.5 py-px text-ui-sm leading-4 text-text">
-      <StatusDot tone={tone} />
-      <span>{label}</span>
-    </span>
   )
 }

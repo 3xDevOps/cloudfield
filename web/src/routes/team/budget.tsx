@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { TriangleAlert } from '@/components/icons'
 import { budgetStateLabel, money } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import { useStore } from '@/store'
@@ -13,9 +14,11 @@ export function TeamSummary({ heading }: { heading?: ReactNode }) {
   const budgets = useStore((s) => s.budgets)
   const online = onlineMembers(presence)
   const parts: string[] = []
+  let warn = false
   if (online.length > 0) parts.push(`${online.length} online`)
   if (Object.keys(budgets).length > 0) {
     const totals = costTotals(budgets)
+    warn = totals.state !== 'ok'
     const spend = totals.costUSD === 0
       ? totals.advisory ? 'no spend reported' : 'no spend yet'
       : `${totals.advisory ? 'at least ' : ''}${money.format(totals.costUSD)} spent`
@@ -26,7 +29,10 @@ export function TeamSummary({ heading }: { heading?: ReactNode }) {
   return (
     <div className="pb-1 text-ui-sm text-muted">
       {heading}
-      {parts.length > 0 && <p className="px-2" title={names.length ? `Online: ${names.join(', ')}` : undefined}>{parts.join(' · ')}</p>}
+      <p className="flex items-start gap-1.5 px-2.25">
+        {warn && <span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3 shrink-0 text-state-warning" /></span>}
+        <span title={names.length ? `Online: ${names.join(', ')}` : undefined}>{parts.join(' / ')}</span>
+      </p>
     </div>
   )
 }

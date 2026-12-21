@@ -3,8 +3,8 @@ import { RefreshCw } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { Code } from '@/components/ui/code'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Code, well } from '@/components/ui/code'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger, HowItWorks } from '@/components/ui/collapsible'
 import { CopyButton } from '@/components/ui/copy-button'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { verbatim } from '@/components/update-banner-shared'
@@ -149,7 +149,7 @@ function Machine({ title, result: r, readAt, failed, reading, refresh, live }: {
       <SettingRow
         label="Can a session launch now?"
         help={live
-          ? <>Read <RelativeTime at={readAt} />, and again every {readEveryMs / 1000} seconds while this page is open, less often after a read fails. The lines below are the least a launch needs, and the server can free room for one.</>
+          ? <>Read <RelativeTime at={readAt} />, again every {readEveryMs / 1000} seconds. The lines below are the least a launch needs.</>
           : <>Last read <RelativeTime at={readAt} />. Not connected to the server, so this is not read again until it is.</>}
         control={<Button size="sm" variant="secondary" disabled={reading || !live} onClick={refresh}><RefreshCw />Refresh</Button>}
       >
@@ -166,7 +166,7 @@ function Machine({ title, result: r, readAt, failed, reading, refresh, live }: {
       {r.disk_unchecked && <SettingRow label="Disk" help={<>Not checked: the server was started with <Code className="whitespace-nowrap">--min-free-disk</Code> negative, so no launch is refused for disk.</>} />}
       {r.disk_error && (
         <SettingRow label={r.disk_unchecked ? 'Container or VM runtime' : 'Disk and runtime'} help={r.disk_unchecked ? 'Could not be asked, so a launch is refused:' : 'A disk could not be measured or the container or VM runtime could not be asked, so a launch is refused:'} control={<Badge tone="failed">Launch refused</Badge>}>
-          <p className={cn(verbatim, 'max-h-48 text-state-failed')}>{r.disk_error}</p>
+          <p className={cn(verbatim, 'max-h-48')}>{r.disk_error}</p>
         </SettingRow>
       )}
       {r.disks.map((d) => <DiskRow key={d.name} disk={d} need={r.start_disk_bytes} />)}
@@ -221,7 +221,7 @@ function MemoryRow({ r }: { r: ServerCapacity }) {
   if (r.memory_error) {
     return (
       <SettingRow label="Memory" help="Not measured, so a launch is refused:" control={<Badge tone="failed">Launch refused</Badge>}>
-        <p className={cn(verbatim, 'max-h-48 text-state-failed')}>{r.memory_error}</p>
+        <p className={cn(verbatim, 'max-h-48')}>{r.memory_error}</p>
       </SettingRow>
     )
   }
@@ -250,7 +250,7 @@ function StallRow({ r }: { r: ServerCapacity }) {
         : (
             <span className={cn('tabular-nums', value >= limit ? 'text-state-failed' : 'text-muted')}>
               {/* Rounded down, so a figure under its limit never reads as at it. */}
-              {(Math.floor(value * 10) / 10).toFixed(1)}% · {acts}
+              {(Math.floor(value * 10) / 10).toFixed(1)}%, {acts}
             </span>
           )}
     </li>
@@ -265,7 +265,7 @@ function StallRow({ r }: { r: ServerCapacity }) {
         {line('Server, last 60 s:', r.server_stall, r.server_stall_limit, `at ${r.server_stall_limit.toFixed(0)}%, launches are refused`, "the server's own cgroup reports no memory pressure")}
         {line('Host, last 10 s:', r.host_stall, r.host_stall_limit, `at ${r.host_stall_limit.toFixed(0)}% for 30 s, the server saves session VMs to disk`, 'the kernel reports no memory pressure')}
       </ul>
-      {r.stall_error && <p className={cn(verbatim, 'max-h-48 text-state-failed')}>{r.stall_error}</p>}
+      {r.stall_error && <p className={cn(verbatim, 'max-h-48')}>{r.stall_error}</p>}
     </SettingRow>
   )
 }
@@ -295,16 +295,19 @@ function VMsRow({ vms }: { vms: ServerCapacity['vms'] }) {
     [vms.stopped, 'Asleep with nothing kept'],
   ]
   return (
-    <SettingRow label="Session VMs" help="The VMs of open sessions. Awake includes VMs a member paused, which still hold their memory. The memory brake freezes awake VMs when memory runs short. Nothing kept means stopped, or still being saved.">
+    <SettingRow label="Session VMs" help="The VMs of open sessions.">
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {cells.map(([count, what]) => (
-          <div key={what} className="flex min-w-0 flex-col rounded-control border border-seam px-3 py-2">
+          <div key={what} className={cn(well, 'flex min-w-0 flex-col px-3 py-2')}>
             <dt className="order-last text-ui-sm text-muted">{what}</dt>
             <dd className="text-prose font-medium tabular-nums">{count}</dd>
           </div>
         ))}
       </dl>
       {vms.closed > 0 && <p className="text-ui-sm text-muted">{vms.closed} {vms.closed === 1 ? 'VM of a closed session still holds' : 'VMs of closed sessions still hold'} memory.</p>}
+      <HowItWorks>
+        <p>Awake includes VMs a member paused, which still hold their memory. The memory brake freezes awake VMs when memory runs short. Nothing kept means stopped, or still being saved.</p>
+      </HowItWorks>
     </SettingRow>
   )
 }
@@ -341,7 +344,7 @@ function RefusalRow({ what, refusal }: { what: 'launch' | 'wake'; refusal?: Serv
         <p className="flex min-w-0 items-center gap-1 text-ui-sm text-muted">
           Session
           {known ? (
-            <Button variant="link" size="sm" className="h-auto min-w-0 p-0" onClick={() => navigate('run', { runId: refusal.run_id! })}>
+            <Button variant="link" size="sm" className="min-w-0" onClick={() => navigate('run', { runId: refusal.run_id! })}>
               <span className="truncate">{session}</span>
             </Button>
           ) : (

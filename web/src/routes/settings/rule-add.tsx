@@ -5,12 +5,12 @@ import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { SectionLabel } from '@/components/ui/section-label'
 import { Textarea } from '@/components/ui/textarea'
 import type { Api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import type { MemberRule } from '@/lib/member-rule-types'
 import { cn } from '@/lib/utils'
+import { settingsCard } from '@/routes/settings/layout'
 import { type Scope, ScopePills } from '@/routes/settings/memory-row'
 import { type UntilChoice, UntilField, untilFor } from '@/routes/settings/rule-row'
 import { useStore } from '@/store'
@@ -110,15 +110,15 @@ export function RuleAdd({ client, phone, onAdded }: { client: Api; phone: boolea
 
   if (!phone) {
     return (
-      <section id="rule-add" aria-label="Add a rule" className="flex scroll-mt-4 flex-col gap-3 rounded-panel border border-seam p-3">
-        <SectionLabel as="h3">Add a rule</SectionLabel>
+      <section id="rule-add" aria-label="Add a rule" className={cn(settingsCard, 'scroll-mt-4 gap-3 divide-y-0 py-3 pr-3 pl-3.5')}>
+        <h3 className="text-title">Add a rule</h3>
         {fields}
       </section>
     )
   }
   return (
     <>
-      <div id="rule-add" className="sticky bottom-0 z-10 -mx-4 mt-auto -mb-6 border-t border-seam bg-chrome px-4 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))]">
+      <div id="rule-add" className="sticky bottom-0 z-10 -mx-4 mt-auto -mb-16 border-t border-seam bg-chrome px-4 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))]">
         <Button variant="secondary" className="h-11 w-full justify-start" onClick={() => setOpen(true)}><Plus />Add a rule…</Button>
       </div>
       <Dialog open={open} onOpenChange={setOpen}>

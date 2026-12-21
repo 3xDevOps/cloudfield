@@ -69,11 +69,11 @@ export function RunPopover({ lane, at, agentName, now, onReply, onAgents }: {
   const words = stateWords(card, undefined, now)
   return (
     <>
-      <Header>{[agentName ?? run.harness, stateName(card)].join(' · ')}</Header>
+      <Header>{[agentName ?? run.harness, stateName(card)].join(' / ')}</Header>
       <p className="mt-0.5 text-ui font-medium break-words">{lane.title}</p>
       <Facts
         items={[
-          `Created ${clockTime(run.created_at, now)} · ${run.finished_at ? `lasted ${elapsed(run.created_at, lane.end)}` : `${elapsed(run.created_at, lane.end)} old`}`,
+          `Created ${clockTime(run.created_at, now)} / ${run.finished_at ? `lasted ${elapsed(run.created_at, lane.end)}` : `${elapsed(run.created_at, lane.end)} old`}`,
           words.label !== stateName(card) && words.label,
           words.detail,
           card.next,
@@ -100,7 +100,7 @@ export function FamilyPopover({ lane }: { lane: FamilyLane }) {
   const navigate = useStore((s) => s.navigate)
   return (
     <>
-      <Header>Session · {lane.detail}</Header>
+      <Header>Session / {lane.detail}</Header>
       <p className="mt-0.5 text-ui font-medium break-words">{lane.title}</p>
       <Actions>
         <HeldResume runID={lane.parentID} />
@@ -144,7 +144,7 @@ function edgeHead(edge: LaneEdge, now: number): string {
   return [
     edge.kind === 'message' && count > 1 ? `${count} agent messages` : kindWord[edge.kind],
     clockTime(iso(edge.from.t), now),
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(' / ')
 }
 
 /** A lane's links, so the keyboard reaches what a pointer opens by clicking a link. */
@@ -243,12 +243,12 @@ export function LaneConversations({ conversations, lane, nameOf, now, onPick, on
             {c.lane
               ? <Button variant="link" size="sm" className="max-w-full truncate" onClick={() => onJump(c.lane)}>{nameOf(c)}</Button>
               : <p className="truncate text-ui-sm">{nameOf(c)} <span className="text-muted">(outside this view)</span></p>}
-            <p className="text-ui-xs text-muted tabular-nums">{[c.sent > 0 && `→ sent ${c.sent}`, c.received > 0 && `← received ${c.received}`].filter(Boolean).join(' · ')}</p>
+            <p className="text-ui-xs text-muted tabular-nums">{[c.sent > 0 && `→ sent ${c.sent}`, c.received > 0 && `← received ${c.received}`].filter(Boolean).join(' / ')}</p>
             <ul className="flex flex-col">
               {c.edges.map((edge) => (
                 <li key={edge.key}>
                   <Button variant="link" size="sm" className="text-muted" onClick={() => onPick(edge)}>
-                    {edge.from.lane === lane ? '→' : '←'} {edgeHead(edge, now)}{!edge.messages?.acked && ' · not acknowledged'}
+                    {edge.from.lane === lane ? '→' : '←'} {edgeHead(edge, now)}{!edge.messages?.acked && ' / not acknowledged'}
                   </Button>
                 </li>
               ))}

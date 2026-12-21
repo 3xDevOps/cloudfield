@@ -8,7 +8,7 @@ export function Label({ className, ...props }: React.ComponentProps<typeof Label
     <LabelPrimitive.Root
       data-slot="label"
       className={cn(
-        'block text-ui font-medium text-text [&>span]:block [&>input:first-child:not([type=checkbox]):not([type=radio])]:mt-1 [&>select:first-child]:mt-1 [&>textarea:first-child]:mt-1',
+        'block text-ui font-medium text-text [&>span]:block [&>input:first-child:not([type=checkbox]):not([type=radio])]:mt-1.5 [&>select:first-child]:mt-1.5 [&>textarea:first-child]:mt-1.5',
         className,
       )}
       {...props}

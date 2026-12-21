@@ -78,7 +78,7 @@ describe('How I work', () => {
     expect(await screen.findByText('web: Answer the routine, the most your team allows there')).toBeDefined()
     expect(screen.getByText('api: paused')).toBeDefined()
     expect(screen.queryByText(/^docs:/)).toBeNull()
-    expect(screen.getByText(/ · Level set to Carry it end to end · from the dashboard$/)).toBeDefined()
+    expect(screen.getByText(/ \/ Level set to Carry it end to end from the dashboard$/)).toBeDefined()
     expect(screen.getByText('“How much should I do without asking? Carry it end to end”')).toBeDefined()
   })
 
@@ -87,7 +87,7 @@ describe('How I work', () => {
     vi.mocked(setupApi.get).mockResolvedValue({ ...form, questions: [{ ...form.questions[0], options: [{ ...form.questions[0].options[0], cap }, form.questions[0].options[1]] }] })
     vi.mocked(levelApi.get).mockResolvedValue({ ...level, workspaces: [level.workspaces[0], { ...level.workspaces[2], effective: 'answer_routine', max: 'answer_routine' }] })
     show(['assistant-carry-answers'])
-    expect(await screen.findByText('Saved: Carry it end to end · Applies: Answer the routine, the most your team allows')).toBeDefined()
+    expect(await screen.findByText('Saved: Carry it end to end / Applies: Answer the routine, the most your team allows')).toBeDefined()
     expect(screen.getAllByText(cap.reason)).toHaveLength(1)
     expect(screen.getByRole('button', { name: 'Ask an admin' })).toBeDefined()
   })

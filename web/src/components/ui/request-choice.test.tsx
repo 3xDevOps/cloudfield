@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
 import { DecisionButtons } from '@/components/decision-buttons'
-import { RequestAction, RequestActions } from '@/components/ui/request-choice'
+import { RequestAction, RequestActions, RequestPills } from '@/components/ui/request-choice'
 import { useStore } from '@/store'
 
 afterEach(() => useStore.setState({ staleSince: null }))
@@ -31,4 +31,19 @@ it('leaves an action live once the state is live', () => {
   render(<RequestAction label="Approve" />)
 
   expect((screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement).disabled).toBe(false)
+})
+
+it('raises only the chosen pill, on a sunk track the others sit in', () => {
+  render(
+    <RequestPills
+      value="once"
+      onValueChange={() => {}}
+      items={[{ value: 'once', label: 'Just once' }, { value: 'rule', label: "Agent's own rule" }]}
+    />,
+  )
+
+  expect(screen.getByRole('radiogroup', { name: 'How long' }).className).toMatch(/\bbg-soft\b.*\bshadow-sunk\b/)
+  expect(screen.getByRole('radio', { name: 'Just once' }).getAttribute('aria-checked')).toBe('true')
+  // One highlight glides under the chosen pill; a fill on a pill would match it under the pointer, leaving no way to tell which holds.
+  for (const name of ['Just once', "Agent's own rule"]) expect(screen.getByRole('radio', { name }).className).not.toMatch(/(?<![:\w-])bg-/)
 })

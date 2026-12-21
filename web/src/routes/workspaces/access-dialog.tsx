@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { Search } from '@/components/icons'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
+import { SearchField } from '@/components/ui/input'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -66,13 +65,13 @@ function ownerChoice(member: Member, selfID: string | undefined, current: string
 }
 
 function grantedRole(member: Member) {
-  return member.role === 'admin' ? 'Admin · joins as a collaborator' : roleLabel[member.role]
+  return member.role === 'admin' ? 'Admin / joins as a collaborator' : roleLabel[member.role]
 }
 
 function MemberLine({ member, id, detail, selfID }: { member?: Member; id: string; detail: string; selfID: string | undefined }) {
   return (
     <>
-      <span aria-hidden className="contents"><Avatar name={member?.display_name ?? id} color={member?.color} size="header" /></span>
+      <span aria-hidden className="contents"><Avatar name={member?.display_name ?? id} member={member} size="header" /></span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="truncate text-ui font-medium text-text">{member ? <PickerName member={member} selfID={selfID} /> : id}</span>
         <span className="truncate text-ui-sm text-muted">{detail}</span>
@@ -142,7 +141,6 @@ export function WorkspaceAccessDialog({ workspaceID, client, onClose, canChangeO
   return (
     <Dialog open onOpenChange={onClose}>
       <DialogContent
-        className="sm:max-w-lg"
         {...returnFocus}
         onEscapeKeyDown={(event) => {
           if (query === '') return
@@ -168,21 +166,16 @@ export function WorkspaceAccessDialog({ workspaceID, client, onClose, canChangeO
             <>
               <InsetList aria-label="Owner">
                 <InsetListItem>
-                  <MemberLine member={owner} id={access.owner_member_id} detail={owner ? `Owner · ${roleLabel[owner.role]}` : 'Owner'} selfID={selfID} />
+                  <MemberLine member={owner} id={access.owner_member_id} detail={owner ? `Owner / ${roleLabel[owner.role]}` : 'Owner'} selfID={selfID} />
                   {canChangeOwner && <Button size="sm" variant="secondary" onClick={() => setChangingOwner(true)}>Change owner…</Button>}
                 </InsetListItem>
               </InsetList>
-              <div className="relative flex items-center">
-                <Search aria-hidden className="pointer-events-none absolute left-2 size-3.5 text-muted" />
-                <Input
-                  type="search"
-                  aria-label="Search members"
-                  placeholder="Search members"
-                  className="pl-7"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                />
-              </div>
+              <SearchField
+                aria-label="Search members"
+                placeholder="Search members"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
               <p className="text-ui-sm text-muted">
                 {grantable.length === 0
                   ? 'No other members to grant yet. The owner and super admins always have access.'
@@ -198,8 +191,8 @@ export function WorkspaceAccessDialog({ workspaceID, client, onClose, canChangeO
                     const detail = unknown.has(member.id)
                       ? 'Granted'
                       : everywhere
-                        ? 'Super admin · reaches every workspace'
-                        : locked ? `${roleLabel[member.role]} · only a super admin changes an admin's access` : grantedRole(member)
+                        ? 'Super admin / reaches every workspace'
+                        : locked ? `${roleLabel[member.role]} / only a super admin changes an admin's access` : grantedRole(member)
                     return (
                       <InsetListItem key={member.id}>
                         <Checkbox
@@ -272,13 +265,13 @@ export function WorkspaceOwnerDialog({ workspaceID, client, onClose }: { workspa
 
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-md" {...returnFocus}>
+      <DialogContent {...returnFocus}>
         <DialogHeader>
           <DialogTitle>Change owner of {workspace?.name ?? 'this workspace'}</DialogTitle>
           <DialogDescription>The owner administers the workspace. Only an admin or super admin can own one.</DialogDescription>
         </DialogHeader>
         <div className="flex min-w-0 flex-col gap-3">
-          <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex min-w-0 flex-col gap-1.5">
             <Label htmlFor="workspace-owner">Owner</Label>
             <Select value={owner} onValueChange={setOwner}>
               <SelectTrigger id="workspace-owner"><SelectValue placeholder="Choose an admin" /></SelectTrigger>

@@ -1,4 +1,4 @@
-import type { Tone } from '@/components/ui/status-dot'
+import type { Mark, Tone } from '@/components/ui/status-dot'
 import {
   agentNotRunning,
   awaitsCompletion,
@@ -227,12 +227,12 @@ export function stateDetail({ state, reason }: Pick<RunPresentation, 'state' | '
 /** A broken wait that needs the viewer already names what broke in its reason, so it adds only the error. */
 export function waitLine(wait: RunWait | undefined, state: PresentationState, now = Date.now()): string | undefined {
   if (!wait?.detail || wait.kind === 'unverified') return undefined
-  const error = wait.error ? ` — ${wait.error}` : ''
+  const error = wait.error ? `: ${wait.error}` : ''
   if (wait.kind === 'system_fault') return state === 'needs-you' ? wait.error || undefined : `Wait fault: ${wait.detail}${error}`
   const at = wait.verified_at
   if (wait.kind === 'source_unknown') return `Waiting on ${wait.detail}${at ? ` since ${clockTime(at, now)}` : ''}${error}`
   const age = at && compactAge(at, now)
-  return `Waiting on ${wait.detail}${age ? ` · checked ${age === 'now' ? 'just now' : `${age} ago`}` : ''}${error}`
+  return `Waiting on ${wait.detail}${age ? ` / checked ${age === 'now' ? 'just now' : `${age} ago`}` : ''}${error}`
 }
 
 const staleWait = /^No update for ([^\s:]+)(?:: (.*))?$/s
@@ -256,11 +256,11 @@ export function stateWords(
     const [, span, summary] = stale
     reason = `Reported waiting${summary ? ` on ${summary}` : ''}, no update for ${span}`
   }
-  if (waited) reason = shown.state === 'needs-you' ? `${reason ?? shown.reason} — ${waited}` : waited
+  if (waited) reason = shown.state === 'needs-you' ? `${reason ?? shown.reason} / ${waited}` : waited
   const label = stateName(shown)
   // A stale wait's reason already says how long nothing happened.
   const ran = since && shown.state === 'waiting-ci' && !stale ? compactAge(since, now) : undefined
-  return { label, detail: [ran, reason !== label && reason].filter(Boolean).join(' · ') || undefined }
+  return { label, detail: [ran, reason !== label && reason].filter(Boolean).join(' / ') || undefined }
 }
 
 export function stateName({ state, cause }: Pick<RunPresentation, 'state' | 'cause'>): string {
@@ -314,7 +314,7 @@ export function stateTitle(shown: Pick<RunPresentation, 'state' | 'reason' | 'ne
   const { label, detail } = stateWords(shown, undefined, now)
   const ago = timeAgo(since, now)
   const head = ago ? `${label} since ${ago}` : label
-  const said = detail ? ` — ${detail.replace(/\.$/, '')}.` : '.'
+  const said = detail ? `: ${detail.replace(/\.$/, '')}.` : '.'
   const { wait } = shown
   const read = wait?.verified_at && wait.kind !== 'unverified' ? `Last read ${new Date(wait.verified_at).toLocaleString()}.` : undefined
   const summary = waitLine(wait, shown.state, now) && shown.state !== 'needs-you' ? stateDetail(shown) : undefined
@@ -384,7 +384,7 @@ export const stateLabel: Record<PresentationState, string> = {
   closing: 'Closing',
 }
 
-/** Each state's dot: the tone picks both its colour and its shape. */
+/** Each state's colour. */
 export const stateTone: Record<PresentationState, Tone> = {
   working: 'working',
   'waiting-agents': 'waiting',
@@ -407,6 +407,37 @@ export const stateTone: Record<PresentationState, Tone> = {
   stalled: 'waiting',
   'not-running': 'disconnected',
   closing: 'closed',
+}
+
+/** Each state's mark; states that share a meaning share one, and their words tell them apart. */
+export const stateMark: Record<PresentationState, Mark> = {
+  working: 'turn',
+  'waiting-agents': 'wait',
+  'waiting-ci': 'wait',
+  'waiting-tools': 'wait',
+  ended: 'reply',
+  waiting: 'wait',
+  answered: 'reply',
+  'needs-you': 'ask',
+  ready: 'finish',
+  failed: 'cross',
+  disconnected: 'sleep',
+  completed: 'check',
+  reported: 'check',
+  merged: 'merge',
+  closed: 'finish',
+  interrupted: 'cross',
+  paused: 'pause',
+  running: 'turn',
+  stalled: 'stall',
+  'not-running': 'sleep',
+  closing: 'finish',
+}
+
+/** The mark of the word `stateName` gives: Starting and Stale wait have their own. */
+export function markOf({ state, cause }: Pick<RunPresentation, 'state' | 'cause'>): Mark {
+  if (cause === 'agent-start' || cause === 'sandbox-start') return 'start'
+  return state === 'ended' && cause === 'wait-expired' ? 'stall' : stateMark[state]
 }
 
 export const groupLabel: Record<RunGroup, string> = {

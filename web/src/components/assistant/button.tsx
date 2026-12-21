@@ -5,6 +5,8 @@ import { useStore } from '@/store'
 import { assistantSwitchOn, assistantWaiting } from '@/store/assistant'
 import { canLaunch } from '@/lib/commands'
 import { useCapability, useSelfRole } from '@/store/hooks'
+import { UnreadMark } from '@/components/ui/status-dot'
+import { cn } from '@/lib/utils'
 
 export const assistantTriggerID = 'assistant-trigger'
 
@@ -29,8 +31,8 @@ export function useAssistantAvailable(): boolean {
   return allowed && on
 }
 
-/** Mounted in exactly one place at a time: the sidebar header, or the top bar when the sidebar is hidden. A phone has its Assistant tab instead. */
-export function AssistantButton({ variant = 'ghost' }: { variant?: 'ghost' | 'secondary' }) {
+/** Mounted in exactly one place at a time: the sidebar's action row, or the top bar when the sidebar is hidden. A phone has its Assistant tab instead. */
+export function AssistantButton({ variant = 'ghost', className }: { variant?: 'ghost' | 'secondary'; className?: string }) {
   const supported = useAssistantAvailable()
   const open = useStore((s) => s.assistantOpen)
   const setOpen = useStore((s) => s.setAssistantOpen)
@@ -44,14 +46,15 @@ export function AssistantButton({ variant = 'ghost' }: { variant?: 'ghost' | 'se
         variant={variant}
         size="icon"
         label={assistantLabel(waiting, updates)}
-        hint={`Assistant · ${shortcutLabel('assistant')}`}
+        hint={`Assistant / ${shortcutLabel('assistant')}`}
         aria-expanded={open}
         aria-controls="assistant"
         onClick={() => setOpen(!open)}
+        className={className}
       >
         <Sparkles />
       </Button>
-      {waiting + updates > 0 && <span aria-hidden className="pointer-events-none absolute top-2 right-2 size-2 rounded-full bg-state-needs-you" />}
+      {waiting + updates > 0 && <UnreadMark className={cn('pointer-events-none absolute top-2 right-1.5', waiting > 0 && 'bg-state-needs-you')} />}
     </span>
   )
 }

@@ -280,13 +280,13 @@ export function MemoryBrowser({ client }: { client: Api }) {
       {phone
         ? (
           <div className="flex min-w-0 flex-col gap-0.5 text-ui-sm text-muted">
-            <p>Assistant memory · only you can read it.</p>
+            <p>Assistant memory. Only you can read it.</p>
             <p>Teammates and admins cannot read it. Server operators can read the server database.</p>
           </div>
         )
         : (
           <p className="flex min-w-0 items-center gap-1 text-ui-sm text-muted">
-            Assistant memory · only you can read it.
+            Assistant memory. Only you can read it.
             <Button variant="ghost" size="icon-sm" label="Teammates and admins cannot read it. Server operators can read the server database." className="text-muted"><CircleHelp /></Button>
           </p>
         )}
@@ -296,8 +296,8 @@ export function MemoryBrowser({ client }: { client: Api }) {
           <Switch checked={enabled !== false} disabled={enabled === null} aria-describedby={helpID} onCheckedChange={(checked) => void setUse(checked)} />
           <span id={helpID} className="sr-only">
             {enabled === false
-              ? 'Off. Your Assistant does not read or write memory. Your rules still apply. This setting applies only while Use the Assistant (Settings → Assistant) is on.'
-              : 'On. Your Assistant reads memory when it fits and writes what you ask it to keep. This setting applies only while Use the Assistant (Settings → Assistant) is on.'}
+              ? 'Off. Your Assistant does not read or write memory. Your rules still apply. This setting applies only while Use the Assistant (Settings > Assistant) is on.'
+              : 'On. Your Assistant reads memory when it fits and writes what you ask it to keep. This setting applies only while Use the Assistant (Settings > Assistant) is on.'}
           </span>
         </label>
       )}
@@ -307,7 +307,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
   const limits = overview.kind === 'ready' ? overview.value.limits : undefined
   const atLimit = limits && (limits.active >= limits.active_limit || limits.bytes >= limits.bytes_limit)
   const nearLimit = limits && !atLimit && (limits.active >= limits.active_limit * 0.9 || limits.bytes >= limits.bytes_limit * 0.9)
-  const reviewLink = <Button variant="link" className="text-ui" onClick={() => go(reviewKey)}>Keep or remove</Button>
+ const reviewLink = <Button variant="link" onClick={() => go(reviewKey)}>Keep or remove</Button>
   const number = (n: number) => n.toLocaleString('en-US')
   const notices: ReactNode[] = [
     switchError && <Callout key="switch" tone="failed" role="alert">{switchError}</Callout>,
@@ -316,8 +316,8 @@ export function MemoryBrowser({ client }: { client: Api }) {
     enabled === false && <Callout key="off" tone="neutral">Memory is off. Your Assistant does not read or write memory. Your rules still apply. You can still read, edit and forget everything here.</Callout>,
     assistantOn && status?.temporary && <Callout key="temporary" tone="neutral">Your current conversation is temporary: your Assistant does not read or write memory in it until New conversation. Rules still apply.</Callout>,
     assistantAllowed && status?.use_assistant === false && <Callout key="assistant-off" tone="neutral">The Assistant is off. Everything here stays readable, and Edit and Forget work.</Callout>,
-    atLimit && <Callout key="limit" tone="needs-you">{`${number(limits.active_limit)} of ${number(limits.active_limit)} entries. New entries are refused until you remove some. `}{reviewLink}</Callout>,
-    nearLimit && <Callout key="limit" tone="neutral">{`${number(limits.active)} of ${number(limits.active_limit)} entries. At the limit your Assistant cannot write new ones. `}{reviewLink}</Callout>,
+    atLimit && <Callout key="limit" tone="warning">{`${number(limits.active_limit)} of ${number(limits.active_limit)} entries. New entries are refused until you remove some. `}{reviewLink}</Callout>,
+    nearLimit && <Callout key="limit" tone="warning">{`${number(limits.active)} of ${number(limits.active_limit)} entries. At the limit your Assistant cannot write new ones. `}{reviewLink}</Callout>,
   ].filter(Boolean)
 
   if (overview.kind === 'failed') {
@@ -485,7 +485,7 @@ export function MemoryBrowser({ client }: { client: Api }) {
           {back('Memory')}
           {listKey === quarantinedKey || listKey === reviewKey
             ? <h2 tabIndex={-1} className="text-title text-text outline-none">{folder?.label}</h2>
-            : <h2 tabIndex={-1} data-list-heading className="text-title text-text outline-none">{`${folder?.label} · ${folderCount}`}</h2>}
+            : <h2 tabIndex={-1} data-list-heading className="text-title text-text outline-none">{folder?.label} <span className="text-muted tabular-nums">{folderCount}</span></h2>}
           {forgot && <p className="text-ui-sm text-muted">{forgot}</p>}
           {newEntry || <div className="-mx-4 flex flex-col">{listPane}</div>}
           {forgetDialog}
@@ -542,7 +542,7 @@ function NewEntry({ folder, phone, onSave, onCancel }: { folder: Folder; phone: 
       onCancel={onCancel}
       onSave={(body) => onSave(name, body)}
       nameField={(
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1.5">
           <label htmlFor={id} className="text-ui font-medium text-text">Name</label>
           <div className="flex min-w-0 items-center gap-1 font-code text-ui">
             <span className="text-muted">{folder.folder}</span>

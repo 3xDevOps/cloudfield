@@ -3,9 +3,14 @@ import type { KeyScope } from '@/lib/key-scope'
 import { formatKeys, isSingleKey, keybindings, type Keybinding } from '@/lib/keybindings'
 
 // Global keys are live everywhere; a request card and the composer sit
-// inside a run, never inside each other.
+// inside a run, never inside each other. Needs you is a page of request
+// cards outside any run, and takes J and K over from the sidebar while shown;
+// Review does the same with no request cards on it.
 function overlap(a: KeyScope, b: KeyScope): boolean {
-  if (a === b || a === 'global' || b === 'global') return true
+  if (a === b) return true
+  if (a === 'review' || b === 'review') return false
+  if (a === 'needs-you' || b === 'needs-you') return a === 'request' || b === 'request'
+  if (a === 'global' || b === 'global') return true
   return a === 'run' || b === 'run'
 }
 
@@ -42,7 +47,8 @@ describe('keybinding table', () => {
   it('writes keys the way this platform reads them', () => {
     expect(formatKeys('$mod+K')).toBe('Ctrl+K')
     expect(formatKeys('$mod+Shift+M')).toBe('Ctrl+Shift+M')
-    expect(formatKeys('g b')).toBe('g then b')
+    expect(formatKeys('g b')).toBe('G then B')
+    expect(formatKeys('n')).toBe('N')
     expect(formatKeys('[Shift]+?')).toBe('?')
     expect(formatKeys('Escape')).toBe('Esc')
     expect(formatKeys('$mod+Enter')).toBe('Ctrl+Enter')

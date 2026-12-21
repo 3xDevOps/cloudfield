@@ -11,6 +11,7 @@ import { errorSentence } from '@/lib/format'
 import type { MemberRule, MemberRuleRead } from '@/lib/member-rule-types'
 import { useRunTitle } from '@/routes/settings/memory-caption'
 import { ForgetDialog, type ForgetTarget } from '@/routes/settings/memory-forget'
+import { settingsCard } from '@/routes/settings/layout'
 import { day, endDay, ruleCaption, WaitingLine } from '@/routes/settings/rule-row'
 
 const stateWord = { active: 'Active', superseded: 'Superseded', retired: 'Retired', off: 'Off' } as const
@@ -22,10 +23,10 @@ function Versions({ rule, chain }: { rule: MemberRule; chain: MemberRule[] }) {
       {rule.from_preference && !rule.keeps_history && chain.length <= 1 && (
         <p className="text-ui-sm text-muted">Earlier changes to this rule replaced it in place. Turn on Keep versions below to keep them from now on.</p>
       )}
-      <ol className="flex min-w-0 flex-col divide-y divide-seam rounded-panel border border-seam">
+      <ol className={settingsCard}>
         {chain.map((version, index) => ({ version, index })).reverse().map(({ version, index }) => (
           <li key={version.id} className="flex min-w-0 flex-col gap-0.5 px-3 py-2">
-            <p className="text-ui-sm text-muted">{`Version ${index + 1} · ${day(version.created_at)} · ${stateWord[version.state]}`}</p>
+            <p className="text-ui-sm text-muted">{`Version ${index + 1}, ${day(version.created_at)}, ${stateWord[version.state].toLowerCase()}`}</p>
             <p className="text-ui break-words whitespace-pre-wrap text-text">{version.words}</p>
           </li>
         ))}
@@ -73,7 +74,7 @@ function DetailBody({ client, id, onForgotten }: { client: Api; id: string; onFo
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex min-w-0 flex-col gap-1.5">
-        <p className="text-ui font-medium break-words whitespace-pre-wrap text-text">{rule.held ? 'Restriction kept · Review or lift' : `“${rule.words}”`}</p>
+        <p className="text-ui font-medium break-words whitespace-pre-wrap text-text">{rule.held ? 'Restriction kept' : `“${rule.words}”`}</p>
         <span className="flex flex-wrap gap-1.5">
           {rule.lapsed ? <Badge>Ended {rule.until_at ? endDay(rule.until_at) : day(rule.changed_at)}</Badge> : <Badge tone={rule.enforcement === 'enforced' ? 'done' : 'neutral'}>{rule.enforcement === 'enforced' ? 'Enforced' : 'Judged'}</Badge>}
           <Badge>{rule.workspace_id ? rule.workspace_name ?? rule.workspace_id : 'All my workspaces'}</Badge>
@@ -86,7 +87,7 @@ function DetailBody({ client, id, onForgotten }: { client: Api; id: string; onFo
       </div>
       {!rule.held && <Versions rule={rule} chain={chain} />}
       {!rule.held && rule.words !== '' && entry && name && (
-        <Button size="sm" variant="ghost" className="-ml-2 self-start text-state-failed coarse:h-11" onClick={askForget} data-forget>
+        <Button size="sm" variant="danger" className="self-start" onClick={askForget} data-forget>
           <Trash2 />Forget the words…
         </Button>
       )}

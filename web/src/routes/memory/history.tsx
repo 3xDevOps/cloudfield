@@ -1,30 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Callout } from '@/components/ui/callout'
 import { FailureCallout } from '@/components/ui/failure-callout'
+import { Skeleton } from '@/components/ui/skeleton'
 import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
-import type { MemoryItem, MemoryKind } from '@/lib/types'
-import { Atlas } from '@/routes/memory/atlas'
+import type { MemoryItem } from '@/lib/types'
 import { listLimit, type Listing } from '@/routes/memory/model'
-import { MemoryTimeline } from '@/routes/memory/timeline'
+import { MemoryMap } from '@/routes/memory/map'
 
 type Snapshot = { items: MemoryItem[]; partial: boolean }
 
-// Mounted only for Map and Timeline, keyed by workspace. Finish a pass before
-// starting another so frequent memory.change events cannot starve the view.
-export function MemoryHistory({ client, workspaceID, revision, hidden, view, agents, initialKind, onOpen }: {
-  client: Api
-  workspaceID: string
-  revision: Listing | null
-  hidden: ReadonlySet<string>
-  view: 'map' | 'timeline'
-  agents: Record<string, string>
-  initialKind?: MemoryKind
-  onOpen: (item: MemoryItem) => void
-}) {
+export const partialHistory = `This server only returned the newest ${listLimit} notes. Update the server to explore the full history.`
+
+/**
+ * Every note, replaced ones too, read again for each new `revision`; none
+ * while `revision` is null. Finish a pass before starting another so
+ * frequent memory.change events cannot starve the view.
+ */
+export function useHistory(client: Api, workspaceID: string, revision: Listing | null, hidden: ReadonlySet<string>) {
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const [error, setError] = useState('')
-  const [retry, setRetry] = useState(0)
+  const [retries, setRetries] = useState(0)
   const refresh = useRef<() => void>(undefined)
   const checking = !revision
 
@@ -72,18 +68,37 @@ export function MemoryHistory({ client, workspaceID, revision, hidden, view, age
 
   useEffect(() => {
     if (revision) refresh.current?.()
-  }, [client, workspaceID, revision, retry])
+  }, [client, workspaceID, revision, retries])
   const items = useMemo(() => checking ? undefined : snapshot?.items.filter((note) => !hidden.has(note.id)), [checking, snapshot, hidden])
-  if (error) return <FailureCallout error={error} onRetry={() => setRetry((n) => n + 1)} />
+  return { items, partial: Boolean(snapshot?.partial), error, retry: () => setRetries((n) => n + 1) }
+}
+
+/** The Map over every note, keyed by workspace. */
+export function MemoryHistory({ client, workspaceID, revision, hidden, selected, agents, onOpen, onItems }: {
+  client: Api
+  workspaceID: string
+  revision: Listing | null
+  hidden: ReadonlySet<string>
+  selected: string | null
+  agents: Record<string, string>
+  onOpen: (item: MemoryItem) => void
+  /** Every note the map holds, for the open note's Related. */
+  onItems: (items: MemoryItem[]) => void
+}) {
+  const { items, partial, error, retry } = useHistory(client, workspaceID, revision, hidden)
+  useEffect(() => onItems(items ?? []), [items, onItems])
+  if (error) return <FailureCallout error={error} onRetry={retry} />
+  if (!items) {
+    return (
+      <div role="status" aria-label="Reading workspace notes" className="grid grid-cols-3 gap-6 pt-4">
+        {[0, 1, 2].map((n) => <Skeleton key={n} className="h-64 rounded-card" />)}
+      </div>
+    )
+  }
   return (
     <>
-      {!items && <p role="status" className="py-6 text-center text-ui text-muted">Reading workspace notes…</p>}
-      <div hidden={!items}>
-        {snapshot?.partial && <Callout tone="neutral" className="my-3">This server only returned the newest {listLimit} notes. Update the server to explore the full history.</Callout>}
-        {view === 'map'
-          ? <Atlas items={items ?? []} initialKind={initialKind} onOpen={onOpen} />
-          : <MemoryTimeline items={items ?? []} agents={agents} onOpen={onOpen} />}
-      </div>
+      {partial && <Callout tone="neutral" className="mb-3">{partialHistory}</Callout>}
+      <MemoryMap items={items} selected={selected} agents={agents} onOpen={onOpen} />
     </>
   )
 }

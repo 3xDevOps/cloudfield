@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -79,53 +80,63 @@ export function WriteRule({ workspaceID, workspaceName, actor, runOwner, client,
   }
 
   return (
-    <section aria-label="Write a rule" className="flex shrink-0 flex-col gap-3 border-b border-seam px-4 py-3">
-      <p className="text-ui-sm text-muted">In workspace <span className="font-medium text-text">{workspaceName}</span></p>
-      <FormField label="Rule">
-        <Textarea className="font-code" aria-invalid={error ? true : undefined} value={text} rows={4} disabled={busy} placeholder="What every session in this scope must or must not do." onChange={(e) => setText(e.target.value)} />
-      </FormField>
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="flex flex-col gap-1">
-          <Label>Applies to</Label>
-          <Select value={scope} onValueChange={(next) => { setScope(next as KnowledgeScope); setRef('') }} disabled={busy}>
-            <SelectTrigger aria-label="Applies to" className="w-44">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {scopes.map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        </div>
-        {refLabel && scope !== 'path' && (
-          <FormField label={refLabel} className="min-w-44 flex-1">
-            <Input value={ref} disabled={busy} onChange={(e) => setRef(e.target.value)} />
+    <Dialog open onOpenChange={(next) => !next && !busy && onCancel()}>
+      <DialogContent size="lg" onInteractOutside={(event) => event.preventDefault()}>
+        <DialogHeader>
+          <DialogTitle>{writes ? 'Write a rule' : 'Propose a rule'}</DialogTitle>
+          <DialogDescription>
+            In workspace <span className="font-medium text-text">{workspaceName}</span>
+            {!writes && '. A workspace admin approves it before sessions follow it.'}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex min-w-0 flex-col gap-4">
+          <FormField label="Rule">
+            <Textarea aria-invalid={error ? true : undefined} value={text} rows={4} disabled={busy} placeholder="What every session in this scope must or must not do." onChange={(e) => setText(e.target.value)} />
           </FormField>
-        )}
-      </div>
-      {scope === 'path' && (
-        <FormField label="Globs, one per line">
-          <Textarea value={ref} rows={2} disabled={busy} placeholder="internal/scheduler/**" onChange={(e) => setRef(e.target.value)} />
-        </FormField>
-      )}
-      <div className="flex flex-wrap items-center gap-3">
-        <Label className="flex items-center gap-2 font-normal">
-          <Checkbox checked={directive} disabled={busy} onCheckedChange={(next) => setDirective(next === true)} />
-          Make it a directive that expires
-        </Label>
-        <Select value={hours} onValueChange={setHours} disabled={busy || !directive}>
-          <SelectTrigger aria-label="Expires in" className="w-28">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {directiveHours.map((h) => <SelectItem key={h} value={String(h)}>in {h} {h === 1 ? 'hour' : 'hours'}</SelectItem>)}
-          </SelectContent>
-        </Select>
-      </div>
-      {error && <Refusal text={error} />}
-      <div className="flex flex-wrap gap-2">
-        <Button disabled={busy || text.trim() === ''} onClick={write}>{busy ? 'Sending…' : verb}</Button>
-        <Button variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
-      </div>
-    </section>
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="flex flex-col gap-1.5">
+              <Label>Applies to</Label>
+              <Select value={scope} onValueChange={(next) => { setScope(next as KnowledgeScope); setRef('') }} disabled={busy}>
+                <SelectTrigger aria-label="Applies to" className="w-44">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {scopes.map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            {refLabel && scope !== 'path' && (
+              <FormField label={refLabel} className="min-w-44 flex-1">
+                <Input value={ref} disabled={busy} onChange={(e) => setRef(e.target.value)} />
+              </FormField>
+            )}
+          </div>
+          {scope === 'path' && (
+            <FormField label="Globs, one per line">
+              <Textarea value={ref} rows={2} disabled={busy} placeholder="internal/scheduler/**" onChange={(e) => setRef(e.target.value)} />
+            </FormField>
+          )}
+          <div className="flex flex-wrap items-center gap-3">
+            <Label className="flex items-center gap-2 font-normal">
+              <Checkbox checked={directive} disabled={busy} onCheckedChange={(next) => setDirective(next === true)} />
+              Make it a directive that expires
+            </Label>
+            <Select value={hours} onValueChange={setHours} disabled={busy || !directive}>
+              <SelectTrigger aria-label="Expires in" className="w-28">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {directiveHours.map((h) => <SelectItem key={h} value={String(h)}>in {h} {h === 1 ? 'hour' : 'hours'}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          {error && <Refusal text={error} />}
+        </div>
+        <DialogFooter>
+          <Button variant="secondary" disabled={busy} onClick={onCancel}>Cancel</Button>
+          <Button busy={busy} disabled={text.trim() === ''} onClick={write}>{verb}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }

@@ -30,8 +30,8 @@ test('the Board counts every finished row and reads older ones on request', asyn
   await expect(older).toBeVisible()
   expect(asked[0]).toEqual({ top_level: true, ancestors: true })
 
-  // 1,160 finished rows and the success awaiting review: the header counts them all, the footer the ones not read.
-  await expect(finished.getByRole('heading', { name: /^Finished\s*1161$/ })).toBeVisible()
+  // 1,160 finished rows and the success awaiting review: the header counts them all, past 99 as 99+, the footer the ones not read.
+  await expect(finished.getByRole('heading', { name: /^Finished\s*99\+$/ })).toBeVisible()
   await expect(older).toHaveText('Show older (961)')
   // A subsession is counted on its lead's card, never a card of its own.
   await expect(finished.getByText(/^Port .* batch \d+$/)).toHaveCount(0)
@@ -43,9 +43,9 @@ test('the Board counts every finished row and reads older ones on request', asyn
 
   await older.click()
   await expect(older).toHaveText('Show older (861)')
-  await expect(finished.getByRole('heading', { name: /^Finished\s*1161$/ })).toBeVisible()
+  await expect(finished.getByRole('heading', { name: /^Finished\s*99\+$/ })).toBeVisible()
 
-  await finished.getByRole('button', { name: 'Archived (60)' }).click()
+  await finished.getByRole('button', { name: 'Show archived (60)' }).click()
   await expect(finished.getByRole('heading', { name: /^Archived\s*60$/ })).toBeVisible()
   await expect(finished.getByRole('article').filter({ hasText: 'Retire the ledger export shim v60' })).toBeVisible()
   await expect(finished.getByRole('button', { name: 'Back to Finished' })).toBeVisible()
@@ -59,7 +59,7 @@ test('the sidebar lists a lead\'s finished subsessions a page at a time', async 
   await expect(sessions.getByRole('button', { name: 'Show older (961)' })).toBeVisible()
 
   const lead = sessions.getByRole('list', { name: 'Sessions in Lead the billing migration' })
-  await expect(sessions.getByRole('button', { name: /Lead the billing migration · .*300 subsessions · 4 working · 6 failed · 290 done/ })).toBeVisible()
+  await expect(sessions.getByRole('button', { name: /Lead the billing migration · .*300 subsessions \/ 4 working \/ 6 failed \/ 290 done/ })).toBeVisible()
   await lead.getByRole('button', { name: '296 finished' }).click()
   await expect(lead.getByRole('button', { name: 'Show older (196)' })).toBeVisible()
   await expect(lead.getByRole('button', { name: /Port ledger export batch 1 / })).toBeVisible()
@@ -89,15 +89,20 @@ test('the Map counts each family\'s subsessions and reads them from the family',
   await expect(page.getByRole('heading', { name: `Sessions ${shown + 100} shown` })).toBeVisible()
 })
 
-test('a conflict chip names the first shared files and counts them all', async ({ page, aether }) => {
+test('a conflict chip lists every shared file, past the first ones the overlap list names', async ({ page, aether }) => {
   await setUp(page, aether)
   const card = page.getByRole('region', { name: 'Working' }).getByRole('article').filter({ hasText: 'Cache the pricing table per region' })
   await card.getByRole('button', { name: '1 overlap' }).click()
   const shared = page.getByRole('dialog', { name: 'Shared files' })
-  await expect(shared.getByRole('button')).toHaveCount(3)
-  await expect(shared.getByRole('button', { name: /export_00000.go/ })).toBeVisible()
-  await expect(shared.getByText('Showing 3 of 400 shared files')).toBeVisible()
+  const table = shared.getByRole('region', { name: 'Shared files by session' })
+  const path = 'internal/billing/ledger/export_00000.go'
+  await expect(table.getByRole('button', { name: `Open ${path} in this session’s changes` })).toBeVisible()
+  await expect(table.getByRole('button', { name: `Open ${path} in admin’s changes` })).toBeVisible()
+  // The pair's own read names all 400 shared files; the overlap list names 3.
+  await expect(table.getByRole('button', { name: /in admin’s changes$/ })).toHaveCount(400)
+  await expect(shared.getByText(/^Showing \d+ of 400 shared files$/)).toHaveCount(0)
   await expect(shared.getByText('aether/run-lead')).toBeVisible()
+  await expect(shared.getByRole('button', { name: 'Open in Overlaps' })).toBeVisible()
 })
 
 test('search and a link reach a finished session the load left out', async ({ page, aether }) => {

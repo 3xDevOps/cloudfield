@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useSyncExternalStore } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { capability, type Capability } from '@/lib/capability'
 import { useClock } from '@/lib/clock'
@@ -274,12 +274,6 @@ export function useWorkspaceRole(workspaceID: string | null | undefined): Member
 /** Whether the caller administers this workspace: its owner, or a super admin. */
 export function useIsWorkspaceAdmin(workspaceID: string | null | undefined): boolean {
   return isAdminRole(useWorkspaceRole(workspaceID))
-}
-
-/** While `shown`, the phone top bar shrinks New run to an icon, so the page's own action stays the one filled button. */
-export function useHeaderPrimary(shown: boolean) {
-  const hold = useStore((s) => s.holdHeaderPrimary)
-  useEffect(() => (shown ? hold() : undefined), [shown, hold])
 }
 
 /** A saved snapshot is on screen: what it shows may be answered already, so nothing may act on it. */

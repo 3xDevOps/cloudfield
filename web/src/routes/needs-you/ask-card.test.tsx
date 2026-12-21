@@ -59,10 +59,10 @@ describe('a session\'s question in Needs you', () => {
   it('shows what the viewer’s own Assistant recommends beside the session’s pick, by label or none', async () => {
     const { cards } = await showNeedsYou([ask('run_a', question({ recommends: 'wait' })), ask('run_b', question({ id: 'q-2', recommends: 'none' }))])
     const first = within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' }))
-    expect(first.getByText('Your Assistant recommends:').textContent).toBe('Your Assistant recommends: Wait for the review')
+    expect(within(first.getByRole('button', { name: 'Answer: Wait for the review' })).getByText('Assistant’s pick')).toBeDefined()
+    expect(within(first.getByRole('button', { name: 'Answer: Merge now' })).queryByText('Assistant’s pick')).toBeNull()
     const second = within(cards.getByRole('group', { name: 'session run_b: Merge #12 now?' }))
     expect(second.getByText('Your Assistant recommends none of the options')).toBeDefined()
-    expect(first.getByRole('button', { name: 'Answer: Wait for the review Assistant’s pick' })).toBeDefined()
     expect(second.queryByText('Assistant’s pick')).toBeNull()
   })
 
@@ -70,24 +70,40 @@ describe('a session\'s question in Needs you', () => {
     const options = [{ id: 'none', label: 'Leave unchanged' }, { id: 'merge', label: 'Merge now' }]
     const { cards } = await showNeedsYou([ask('run_a', question({ options, recommends: 'none' }))])
     const card = within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' }))
-    expect(card.getByText('Your Assistant recommends:').textContent).toBe('Your Assistant recommends: Leave unchanged')
-    expect(card.getByRole('button', { name: 'Answer: Leave unchanged Assistant’s pick' })).toBeDefined()
+    expect(within(card.getByRole('button', { name: 'Answer: Leave unchanged' })).getByText('Assistant’s pick')).toBeDefined()
+    expect(card.queryByText('Your Assistant recommends none of the options')).toBeNull()
   })
 
-  it('shows the question, its pick, default and deadline, and answers with one button per option', async () => {
+  it('shows the question, its pick first with its reason, the default on its option, and answers with one row per option', async () => {
     const answer = vi.spyOn(api, 'questionAnswer').mockResolvedValue({ state: 'answered' })
     onTestFinished(() => answer.mockRestore())
     const { cards } = await showNeedsYou([ask('run_a', question({}))])
     const card = within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' }))
     expect(card.getByText('Merge #12 now?')).toBeDefined()
-    expect(card.getByText(/checks are green/)).toBeDefined()
-    expect(card.getByText(/if nobody answers/)).toBeDefined()
     const answers = within(card.getByRole('group', { name: 'Answers to session run_a' }))
-    expect(answers.getByRole('button', { name: 'Answer: Merge now' }).className).toMatch(/ bg-action /)
-    expect(answers.getByRole('button', { name: 'Answer: Wait for the review' }).className).not.toMatch(/ bg-action /)
+    const [pick, fallback] = answers.getAllByRole('button')
+    expect(pick!.getAttribute('aria-label')).toBe('Answer: Merge now')
+    expect(within(pick!).getByText('Its pick')).toBeDefined()
+    expect(pick!.getAttribute('aria-keyshortcuts')).toBe('1')
+    const described = (row: HTMLElement) => row.getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)!.textContent).join(' ')
+    expect(described(pick!)).toBe('Its pick checks are green')
+    expect(described(fallback!)).toBe('Default')
+    expect(within(fallback!).getByText(/^Default/).getAttribute('title')).toBe(new Date('2026-12-04T15:00:00Z').toLocaleString())
     fireEvent.click(answers.getByRole('button', { name: 'Answer: Wait for the review' }))
     await waitFor(() => expect(answer).toHaveBeenCalledWith('q-1', { option_id: 'wait' }))
     expect(await card.findByText('Answered')).toBeDefined()
+  })
+
+  it('keeps its height once answered, and no longer says the default is coming', async () => {
+    const answer = vi.spyOn(api, 'questionAnswer').mockResolvedValue({ state: 'answered' })
+    onTestFinished(() => answer.mockRestore())
+    const { cards } = await showNeedsYou([ask('run_a', question({ recommends: 'wait' }))])
+    const card = within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' }))
+    fireEvent.click(card.getByRole('button', { name: 'Answer: Merge now' }))
+    expect(await card.findByText('Answered')).toBeDefined()
+    expect(card.queryByText(/^Its pick:/)).toBeNull()
+    expect(card.queryByText(/^Your Assistant recommends:/)).toBeNull()
+    expect(card.queryByText(/^Default:/)).toBeNull()
   })
 
   it('says above its answers why the viewer\'s Assistant did not answer it alone', async () => {
@@ -100,7 +116,7 @@ describe('a session\'s question in Needs you', () => {
     expect(cards.getAllByText(reason)).toHaveLength(1)
   })
 
-  it('names each answer apart from the app\'s own buttons, and wraps a long one whole on a phone', async () => {
+  it('names each answer apart from the app\'s own buttons, and wraps a long one on a phone', async () => {
     const long = 'Rebase onto main, rerun the whole integration suite, and merge only if every shard passes on the first try'
     const { cards } = await showNeedsYou([ask('run_a', question({ options: [{ id: 'open', label: 'Open session' }, { id: 'long', label: long }], pick: 'open', default: 'open' }))], [], 390)
     const card = within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' }))
@@ -109,9 +125,8 @@ describe('a session\'s question in Needs you', () => {
     expect(answers.queryByRole('button', { name: 'Open session' })).toBeNull()
     expect(card.getAllByRole('button', { name: 'Open session' })).toHaveLength(1)
     const wrapped = answers.getByRole('button', { name: `Answer: ${long}` })
-    expect(wrapped.className).toMatch(/\bwhitespace-normal\b/)
-    expect(wrapped.className).toMatch(/\bh-auto\b/)
-    expect(wrapped.className).not.toMatch(/\bwhitespace-nowrap\b/)
+    expect(within(wrapped).getByText(long).className).toMatch(/\bbreak-words\b/)
+    expect(wrapped.className).not.toMatch(/\bwhitespace-nowrap\b|(^| )h-\d/)
   })
 
   it('answers in words, and shows the server\'s refusal as it is', async () => {
@@ -121,7 +136,6 @@ describe('a session\'s question in Needs you', () => {
     const { cards } = await showNeedsYou([ask('run_a', question({ in_person: true }))])
     const card = within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' }))
     expect(card.getByText(/Only you can answer/)).toBeDefined()
-    fireEvent.click(card.getByRole('button', { name: 'Answer in words' }))
     fireEvent.change(card.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'rebase first' } })
     fireEvent.click(card.getByRole('button', { name: 'Send' }))
     await waitFor(() => expect(answer).toHaveBeenCalledWith('q-1', { text: 'rebase first' }))
@@ -143,13 +157,16 @@ describe('a session\'s question in Needs you', () => {
     expect(shown?.textContent).toContain(uncertain)
   })
 
-  it('offers no answer while another member controls the session', async () => {
-    const { cards } = await showNeedsYou([ask('run_a', question({}))])
+  it('offers no answer while another member controls the session, and still says its pick, the Assistant\'s and the default', async () => {
+    const { cards } = await showNeedsYou([ask('run_a', question({ recommends: 'wait' }))])
     useStore.getState().upsertRun(run({ id: 'run_a', controller_member_id: bob.id }))
     const card = within(cards.getByRole('group', { name: 'session run_a: Merge #12 now?' }))
     expect(await card.findByText(/controls this session, so the question is theirs to answer/)).toBeDefined()
     expect(card.queryByRole('button', { name: 'Answer: Merge now' })).toBeNull()
     expect(card.getByRole('button', { name: 'Open session' })).toBeDefined()
+    expect(card.getByText(/^Its pick:/).textContent).toBe('Its pick: Merge now / checks are green')
+    expect(card.getByText(/^Your Assistant recommends:/).textContent).toBe('Your Assistant recommends: Wait for the review')
+    expect(card.getByText(/^Default:/).textContent).toMatch(/^Default: Wait for the review, taken at .+ if nobody answers$/)
   })
 
   it('launches a follow-up with the answer, or dismisses, a question nothing reads since its session ended', async () => {
@@ -172,7 +189,7 @@ describe('a session\'s question in Needs you', () => {
     expect(paletteLaunchTask).toContain('My answer: option merge, "Merge now"')
     expect(paletteLaunchFollowUp).toEqual({ question: 'q-1', workspace: workspace.id })
     expect(dismiss).not.toHaveBeenCalled()
-    useStore.getState().closePaletteDialog()
+    act(() => useStore.getState().closePaletteDialog())
     fireEvent.click(card.getByRole('button', { name: 'Dismiss' }))
     await waitFor(() => expect(dismiss).toHaveBeenCalledWith('q-1'))
     expect(await card.findByText('Dismissed')).toBeDefined()
@@ -200,7 +217,7 @@ describe('a session\'s question in Needs you', () => {
     const went = { ...ask('run_d', question({ id: 'q-2', state: 'defaulted', answers: false })), since: new Date().toISOString() }
     await showNeedsYou([ask('run_a', question({}))], [went])
     act(() => useAnswerRefusals.setState({ 'q-2': { title: 'session run_d', text: refusal, workspace: workspace.id } }, true))
-    const card = within(within(screen.getByRole('region', { name: /Went ahead on their default · 1/ })).getByRole('group', { name: 'session run_d: Merge #12 now?' }))
+    const card = within(within(screen.getByRole('region', { name: /^Went ahead on their default\s*1$/ })).getByRole('group', { name: 'session run_d: Merge #12 now?' }))
     expect((await card.findByRole('alert')).textContent).toBe(refusal)
     expect(screen.queryByText('Your answer to session run_d')).toBeNull()
   })
@@ -253,7 +270,7 @@ describe('went ahead on their default', () => {
     const ended = { ...ask('run_x', question({ id: 'q-3', state: 'defaulted', ended: true }), 'Went ahead on its default: Wait for the review'), since: new Date().toISOString() }
     const refused = { ...ask('run_y', question({ id: 'q-4', state: 'defaulted' }), 'Went ahead on its default: Wait for the review'), since: new Date().toISOString() }
     await showNeedsYou([ask('run_a', question({}))], [went, ended, refused], 390)
-    const section = within(screen.getByRole('region', { name: /Went ahead on their default · 3/ }))
+    const section = within(screen.getByRole('region', { name: /^Went ahead on their default\s*3$/ }))
     const over = within(section.getByRole('group', { name: 'session run_x: Merge #12 now?' }))
     expect(over.getByText(/takes no other answer now/)).toBeDefined()
     expect(over.queryByRole('button', { name: 'Send a different answer' })).toBeNull()
@@ -261,6 +278,8 @@ describe('went ahead on their default', () => {
     expect(live.queryByRole('button', { name: 'Send a different answer' })).toBeNull()
     const card = within(section.getByRole('group', { name: 'session run_d: Merge #12 now?' }))
     expect(card.getByText(/Went ahead with:/)).toBeDefined()
+    expect(card.queryByText(/Went ahead on its default/)).toBeNull()
+    expect(card.getByText(/^Its pick:/).textContent).toBe('Its pick: Merge now / checks are green')
     expect(card.queryByRole('button', { name: 'Answer: Merge now' })).toBeNull()
     fireEvent.click(card.getByRole('button', { name: 'Send a different answer' }))
     expect(card.queryByRole('button', { name: 'Answer: Wait for the review' })).toBeNull()
@@ -269,11 +288,21 @@ describe('went ahead on their default', () => {
     expect(await card.findByText('Sent: the session reads it after its default')).toBeDefined()
   })
 
+  it('keeps its pick and the Assistant\'s on a different answer when both are the default it went ahead with', async () => {
+    const went = { ...ask('run_d', question({ id: 'q-2', state: 'defaulted', answers: true, pick: 'wait', recommends: 'wait' })), since: new Date().toISOString() }
+    await showNeedsYou([ask('run_a', question({}))], [went])
+    const card = within(within(screen.getByRole('region', { name: /^Went ahead on their default\s*1$/ })).getByRole('group', { name: 'session run_d: Merge #12 now?' }))
+    fireEvent.click(card.getByRole('button', { name: 'Send a different answer' }))
+    expect(card.getByRole('button', { name: 'Answer: Merge now' }).getAttribute('aria-keyshortcuts')).toBeNull()
+    expect(card.getByText(/^Its pick:/).textContent).toBe('Its pick: Wait for the review / checks are green')
+    expect(card.getByText(/^Your Assistant recommends:/).textContent).toBe('Your Assistant recommends: Wait for the review')
+  })
+
   it('reads the defaults since the last look, and records the look only from a read it showed', async () => {
     const went = { ...ask('run_d', question({ id: 'q-2', state: 'defaulted' })), since: '2026-12-01T09:00:00Z' }
     const { list } = await showNeedsYou([ask('run_a', question({}))], [went], 1280, { looked: '2026-11-27T18:00:00Z', readAt: '2026-12-04T13:30:00.123456789Z' })
     await waitFor(() => expect(list).toHaveBeenCalledWith({ defaulted_since: '2026-11-27T18:00:00Z' }))
-    await screen.findByRole('region', { name: /Went ahead on their default · 1/ })
+    await screen.findByRole('region', { name: /^Went ahead on their default\s*1$/ })
     await waitFor(() => expect(localStorage.getItem(lookedKey())).toBe('2026-12-04T13:30:00.123456789Z'))
   })
 

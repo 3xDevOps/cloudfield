@@ -29,6 +29,7 @@ var memberRefs = map[string]bool{
 	"connectors.member_id":                     true,
 	"member_devices.member_id":                 true,
 	"member_identities.member_id":              true,
+	"member_pictures.member_id":                false,
 	"member_merges.survivor_id":                true,
 	"members.merged_into":                      true,
 	"knowledge_items.owner_member_id":          true,
@@ -170,6 +171,8 @@ var memberRefs = map[string]bool{
 // that hold no member id.
 var notMemberRefs = map[string]string{
 	"peer_request.answered_by":             "the kind of answer provider",
+	"owner_pictures.owner":                 "a GitHub login, not a member",
+	"workspaces.icon_owner":                "a GitHub login, not a member",
 	"member_merges.confirmed_by":           "describes the accepting connection",
 	"evidence_packets.publication_owner":   "an enum, not a member",
 	"knowledge_items.superseded_by":        "an item id, not a member",

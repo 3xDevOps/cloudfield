@@ -594,7 +594,7 @@ describe('command palette', () => {
     open()
 
     fireEvent.click(await screen.findByText('New session…'))
-    const target = await screen.findByLabelText('Target workspace')
+    const target = await screen.findByRole('combobox', { name: 'Workspace' })
     expect(target.textContent).toContain(workspace.name)
     expect(target.textContent).toContain(workspace.base_branch)
 
@@ -637,7 +637,7 @@ describe('command palette', () => {
     arrowTo(search, 'New session…')
     fireEvent.keyDown(search, { key: 'Enter' })
 
-    expect(await screen.findByLabelText('Target workspace')).toBeTruthy()
+    expect(await screen.findByRole('combobox', { name: 'Workspace' })).toBeTruthy()
     expect(api.runLaunch).not.toHaveBeenCalled()
   })
 
@@ -750,6 +750,7 @@ describe('command palette', () => {
     open()
 
     fireEvent.click(await screen.findByText('New session…'))
+    fireEvent.click(await screen.findByRole('button', { name: /^More options/ }))
     await pickOption(await screen.findByRole('combobox', { name: 'Account' }), 'Bob')
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Agent' }).textContent).toMatch(/^bob-agent/))
     await launchReady()

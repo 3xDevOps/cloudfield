@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import type { RefObject } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import { flushSync } from 'react-dom'
+import { Cable } from '@/components/icons'
 import { Input } from '@/components/ui/input'
 import { portAddress } from '@/lib/ports'
 import type { DevPort } from '@/lib/types'
@@ -10,7 +11,7 @@ import { cn, surface } from '@/lib/utils'
  * until it is submitted, dropped with Escape, or the page moves on while the
  * field is not focused. While it has focus it offers the run's listening
  * ports that match what is typed. */
-export function AddressBar({ url, going, disabled, ports, input, onSubmit, onOpened }: {
+export function AddressBar({ url, going, disabled, ports, input, onSubmit, onOpened, place, trailing, loading, compact = false }: {
   /** The page's address. */
   url: string
   /** The address being opened, shown in its place until it is open or refused. */
@@ -23,6 +24,14 @@ export function AddressBar({ url, going, disabled, ports, input, onSubmit, onOpe
   onSubmit: (address: string) => Promise<boolean>
   /** The address submitted here is open and nothing was typed since. */
   onOpened: () => void
+  /** Where the page runs, at the leading end. */
+  place?: ReactNode
+  /** A control at the trailing end, inside the field. */
+  trailing?: ReactNode
+  /** A line sweeps along the field's foot while the page loads. */
+  loading?: boolean
+  /** The field is too narrow for the example address; Chromium drops the ellipsis of a focused field's placeholder. */
+  compact?: boolean
 }) {
   const [draft, setDraft] = useState<string | null>(null)
   const [offering, setOffering] = useState(false)
@@ -56,12 +65,14 @@ export function AddressBar({ url, going, disabled, ports, input, onSubmit, onOpe
 
   return (
     <form
-      className="min-w-24 flex-1 @md:relative"
+      className="min-w-10 flex-1 @md:relative"
       onSubmit={(event) => {
         event.preventDefault()
         submit(draft ?? shown)
       }}
     >
+      <div className="relative flex min-w-0 items-center">
+      {place && <span className="pointer-events-none absolute left-2.5 z-[1] flex text-icon-faint [&_svg]:size-3.5">{place}</span>}
       <Input
         ref={input}
         role="combobox"
@@ -76,9 +87,10 @@ export function AddressBar({ url, going, disabled, ports, input, onSubmit, onOpe
         autoCapitalize="off"
         autoCorrect="off"
         spellCheck={false}
-        placeholder="localhost:3000"
+        placeholder={compact ? 'Address' : 'localhost:3000'}
         value={draft ?? shown}
         disabled={disabled}
+        className={cn('h-7 rounded-full coarse:h-11', place && 'pl-8', trailing && 'pr-22')}
         onChange={(event) => {
           setDraft(event.target.value)
           setOffering(true)
@@ -122,8 +134,15 @@ export function AddressBar({ url, going, disabled, ports, input, onSubmit, onOpe
           }
         }}
       />
+      {trailing && <span className="absolute right-0.75 flex items-center">{trailing}</span>}
+      {loading && (
+        <span aria-hidden className="pointer-events-none absolute inset-x-3 bottom-0 h-0.5 overflow-hidden rounded-full">
+          <span className="block h-full w-1/3 animate-progress-sweep rounded-full bg-accent motion-reduce:animate-none" />
+        </span>
+      )}
+      </div>
       {offers.length > 0 && (
-        <ul id={list} role="listbox" aria-label="Listening ports" className={cn(surface, 'absolute inset-x-2 top-full z-10 mt-1 max-h-56 overflow-y-auto p-1 @md:inset-x-0 @md:max-w-md')}>
+        <ul id={list} role="listbox" aria-label="Listening ports" className={cn(surface, 'absolute inset-x-2 top-full z-30 mt-1 max-h-56 animate-overlay-in overflow-y-auto p-1 motion-reduce:animate-none @md:inset-x-0 @md:max-w-md')}>
           {offers.map((port, index) => (
             <li
               key={port.port}
@@ -135,8 +154,9 @@ export function AddressBar({ url, going, disabled, ports, input, onSubmit, onOpe
                 event.preventDefault()
                 pick(port)
               }}
-              className={cn('flex h-7 min-w-0 cursor-pointer items-center gap-2 rounded-control px-2 text-ui-sm text-text hover:bg-hover-chrome coarse:h-11', index === active && 'bg-hover-chrome')}
+              className={cn('flex h-8 min-w-0 cursor-pointer items-center gap-2 rounded-control px-1.5 text-ui-sm text-text hover:bg-hover coarse:h-11', index === active && 'bg-hover')}
             >
+              <Cable aria-hidden className="size-3.5 shrink-0 text-icon-faint" />
               <span className="shrink-0 font-code">{portAddress(port)}</span>
               {port.process && <span className="min-w-0 truncate text-muted">{port.process}</span>}
             </li>

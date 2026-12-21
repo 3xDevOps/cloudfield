@@ -34,14 +34,19 @@ iterating quickly. Some reference sections describe those newer builds.
 2. [Launch a session](quickstart.md#6-launch-a-session). A session is
    one agent working on one task in its own sandbox and Git checkout.
 3. Open the session on the **Board**. **Needs you** shows work waiting
-   for your input. Read the agent's question in **Chat** or **Terminal**.
+   for your input, and the [status pill](quickstart.md#the-status-pill)
+   lets you answer it from any page. Read the agent's question in **Chat** or **Terminal**.
    You can [dictate a reply](dictation.md) or [set a watch](watches.md)
    to hear when the session needs you.
 4. Inspect the diff in **Changes**. Open **Files** to read the checkout.
    In **Browser**, open the address your app printed. Here `localhost`
-   reaches the session's app on the server.
+   reaches the session's app on the server. Each opens as a panel beside
+   the chat; open several at once, drag a panel by its header to place
+   it, or pick an arrangement from **Layout**.
 5. [Review and publish](quickstart.md#8-review-and-publish-the-result).
-   Confirm what you want to keep before closing the session.
+   Confirm what you want to keep before closing the session. The
+   [Review](failure-handling.md#the-review-page) tab lists every finished
+   session that waits for your decision.
 
 For keyboard shortcuts, open **Keyboard shortcuts** from the sidebar menu.
 Press **Ctrl+K** (**Cmd+K** on macOS) to search for a command.
@@ -50,7 +55,7 @@ Press **Ctrl+K** (**Cmd+K** on macOS) to search for a command.
 
 - [Invite people and choose roles](teams.md). A workspace groups a
   repository, its base branch and the sessions started from it.
-- [Coordinate agents](coordination.md), see which files overlap and
+- [Coordinate agents](coordination.md), see [which files overlap](teams.md#conflict-radar) and
   [share decisions in team memory](memory.md).
 - **Developer nightly** - [Check which workspace rules reached a session](knowledge.md).
 - [Ask the assistant](assistant.md) about your work. It has its own sandbox

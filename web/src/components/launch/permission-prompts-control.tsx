@@ -57,7 +57,7 @@ export function PermissionPromptsControl({ selection, onChange, disabled }: {
   const id = useId()
   const { memberChoice, selected, defaultLabel, detail } = selection
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5">
       <Label asChild>
         <p id={`${id}-label`}>Permission prompts</p>
       </Label>
@@ -67,7 +67,6 @@ export function PermissionPromptsControl({ selection, onChange, disabled }: {
         value={selected ?? 'default'}
         onValueChange={(next) => onChange(next === 'default' ? null : next as State)}
         disabled={disabled}
-        className="w-full flex-wrap"
       >
         {!memberChoice && <RadioPillsItem value="default">{defaultLabel}</RadioPillsItem>}
         {choices.map((choice) => (
@@ -76,7 +75,6 @@ export function PermissionPromptsControl({ selection, onChange, disabled }: {
             value={choice.value}
             // A click on the choice already shown is a pick too, which the group's change event does not report.
             onClick={() => onChange(choice.value)}
-            className="disabled:cursor-not-allowed disabled:opacity-50"
           >
             {choice.label}
             {choice.value === memberChoice && <span className="text-ui-sm font-normal text-muted">Your setting</span>}

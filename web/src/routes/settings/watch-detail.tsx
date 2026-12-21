@@ -10,9 +10,8 @@ import { FailureCallout } from '@/components/ui/failure-callout'
 import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { SectionLabel } from '@/components/ui/section-label'
 import { Skeleton } from '@/components/ui/skeleton'
-import { StateLine, StatusDot } from '@/components/ui/status-dot'
+import { StateLine, StatusMark } from '@/components/ui/status-dot'
 import type { Api } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { errorSentence } from '@/lib/format'
@@ -74,7 +73,7 @@ function Observed({ watch }: { watch: Watch }) {
   if (watch.next_check_at && isLive(watch)) rows.push(['Next check', <RelativeTime key="next" at={watch.next_check_at} />])
   return (
     <section aria-label="What the server sees" className="flex min-w-0 flex-col gap-2">
-      <SectionLabel as="h3">What the server sees</SectionLabel>
+      <h3 className="text-ui-sm font-medium text-muted">What the server sees</h3>
       {o.summary && <p className="text-ui text-text">{o.summary}</p>}
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-ui-sm [&_dt]:text-muted">
         {rows.map(([term, value]) => (
@@ -91,7 +90,7 @@ function Observed({ watch }: { watch: Watch }) {
 function Notices({ notices }: { notices: WatchNotification[] | undefined }) {
   return (
     <section aria-label="Notifications" className="flex min-w-0 flex-col gap-2">
-      <SectionLabel as="h3">Notifications</SectionLabel>
+      <h3 className="text-ui-sm font-medium text-muted">Notifications</h3>
       {!notices && <Skeleton className="h-12" />}
       {notices?.length === 0 && <p className="text-ui-sm text-muted">None yet. Each notice lists where it was delivered.</p>}
       {notices && notices.length > 0 && (
@@ -106,7 +105,7 @@ function Notices({ notices }: { notices: WatchNotification[] | undefined }) {
               <ul aria-label="Delivery" className="flex min-w-0 flex-col gap-0.5">
                 {notice.deliveries.map((delivery) => (
                   <li key={`${delivery.channel}-${delivery.run_id ?? ''}-${delivery.at}`} className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
-                    <StatusDot tone={deliveryTone(delivery)} />
+                    <StatusMark tone={deliveryTone(delivery)} />
                     <span className="min-w-0 break-words">{deliveryText(delivery)}</span>
                   </li>
                 ))}
@@ -203,7 +202,7 @@ function Edit({ watch, client }: { watch: Watch; client: Api }) {
           </div>
         ))}
       </fieldset>
-      <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+      <div className="grid min-w-0 gap-4 sm:grid-cols-2">
         <FormField label="Label" help="Shown instead of the target's title.">
           <Input value={form.label} maxLength={120} disabled={busy} placeholder={watch.target_title} onChange={(event) => setForm({ ...form, label: event.target.value })} />
         </FormField>
@@ -269,7 +268,8 @@ export function WatchDetail({ watchID, client, onClose }: { watchID: string; cli
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         variant={phone ? 'side' : 'center'}
-        className={phone ? 'w-full gap-4 overflow-y-auto p-4' : 'max-w-2xl'}
+        size="lg"
+        className={phone ? 'w-full gap-4 overflow-y-auto p-4' : undefined}
       >
         <DialogHeader>
           <DialogTitle>{watch ? watch.label || watch.target_title : 'Watch'}</DialogTitle>
@@ -278,10 +278,9 @@ export function WatchDetail({ watchID, client, onClose }: { watchID: string; cli
             <DialogDescription asChild>
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                 <span>{targetKindLabel(watch.target)}</span>
-                <span aria-hidden>·</span>
-                {sourceLabel(watch) && <><span>{sourceLabel(watch)}</span><span aria-hidden>·</span></>}
+                {sourceLabel(watch) && <span>{sourceLabel(watch)}</span>}
                 <span>{watch.conditions.map((c) => conditionLabel(watch.target.kind, c)).join(', ')}</span>
-                <span aria-hidden>·</span><LinkTo link={targetLink(watch.target)}>Open {watch.target.kind === 'pr' ? 'pull request' : 'session'}</LinkTo>
+                <LinkTo link={targetLink(watch.target)}>Open {watch.target.kind === 'pr' ? 'pull request' : 'session'}</LinkTo>
               </div>
             </DialogDescription>
           )}
@@ -291,7 +290,7 @@ export function WatchDetail({ watchID, client, onClose }: { watchID: string; cli
         {!watch && !failed && !missing && <Skeleton className="h-24" />}
         {watch && state && (
           <>
-            <StateLine tone={state.tone} strong>{state.label}</StateLine>
+            <StateLine tone={state.tone} still strong>{state.label}</StateLine>
             {watch.state === 'error' && (
               <Callout tone="failed" title="The server cannot check this target">
                 {watch.error || 'No reason given.'} It keeps retrying{watch.next_check_at ? <>; next check <RelativeTime at={watch.next_check_at} /></> : null}.
@@ -311,6 +310,7 @@ export function WatchDetail({ watchID, client, onClose }: { watchID: string; cli
           <Confirm
             title="Delete this watch?"
             description="The server stops checking it and forgets its notifications. The target itself is not touched."
+            tone="danger"
             action="Delete watch"
             pending="Deleting…"
             onConfirm={() => deleteWatch(useStore, client, watch.id)}

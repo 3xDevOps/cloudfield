@@ -49,7 +49,8 @@ your own account without a request ([What an edge stores](#what-an-edge-stores))
   mode, which turns it off), and the
   dashboard's own local record of how you use it. That record holds how the
   dashboard looks (theme, text size, sidebar width and whether it is
-  collapsed, whether a session's Details panel is open, the embedded
+  collapsed, whether a session's Details panel is open, where a session's
+  panels sit and their sizes, the panel layouts you saved, the embedded
   Environment terminal's height, terminal font size, line wrapping in
   Changes, whether single-key shortcuts are on); where you were (the
   workspace you last opened, whether the sidebar lists only your own sessions,
@@ -245,6 +246,45 @@ source revision. Disabling or deleting a source mirror does not delete the
 native login or revoke authorization at GitHub. To remove the native login
 and revoke GitHub authorization, see
 [GitHub credentials and signing keys](security.md#github-credentials-and-signing-keys).
+
+## Member pictures and workspace icons
+
+Your server, never a browser, asks GitHub for the pictures the dashboard
+shows ([teams.md](teams.md#attribution)):
+
+- **A member's picture.** For each member who signs in with GitHub, the
+  server asks `https://avatars.githubusercontent.com/u/<id>?s=96&v=4`, where
+  `<id>` is the member's numeric GitHub user id: after the member signs in on
+  a new device, when they or a super admin refresh it (at most once a minute),
+  and again once a day with the ETag GitHub last sent, so an unchanged picture
+  is not sent again.
+- **A workspace's icon.** For each workspace whose origin, or else whose
+  mirror's source, is a `github.com` repository, the server asks
+  `https://api.github.com/users/<owner>` for the owner's numeric id, then that
+  account's picture as above: when the workspace's repository is set, and
+  once a day.
+
+These requests carry no credential and no cookie, and the server follows no
+redirect. GitHub sees your server's IP address and which accounts it looks
+up. When GitHub answers `429`, `5xx` or `403` with
+`X-RateLimit-Remaining: 0`, or not in full within 5 seconds, the server asks
+nothing until GitHub's `Retry-After` or `X-RateLimit-Reset`, or for a minute
+doubling up to an hour. It keeps only a PNG, JPEG, GIF or WebP picture of at
+most 1 MiB and 4096x4096 pixels, by its content. To stop these requests, set
+`CLOUDFIELD_NO_GITHUB_PICTURES=1` in `/etc/aether/aether-server.env` and
+restart the server. It then leaves `member-pictures` out of `server.info`,
+no longer changes a workspace's icon when its repository changes, and no
+longer deletes owners' pictures. The pictures it already has stay in its
+database, and members' colors stay drawn from them.
+
+The server's database keeps, for each member, their GitHub id, the picture
+GitHub sent with its type, sha256 and ETag, the hues the member's colors are
+drawn from, when it arrived and when GitHub last answered, and the last
+failure; for each repository owner the same without the hues. Every member
+sees the pictures of the members they see, as they see names, and the icon of
+each workspace they reach. A member's picture is deleted with the member, or
+when a merge absorbs them; an owner's within an hour after no workspace's
+repository is theirs.
 
 ## Push notifications
 
@@ -458,9 +498,9 @@ per page.
 URLs and logged messages can still reveal sensitive information.
 
 To preserve a reviewed capture before cleanup, open **Captures…** from the
-session's **More** menu or a terminal's **Tools**, select it under **Select
-transient captures to retain**, optionally enter verification notes, and
-choose **Retain selected captures**. An agent with the advertised capability uses
+session's **More** menu or a terminal's **Terminal tools**, select it under
+**Select transient captures to retain**, optionally enter verification notes,
+and choose **Retain selected captures**. An agent with the advertised capability uses
 `cloudfield-internal artifact retain` with selected `artifact_ids`, optional
 `verification_notes`, and an `idempotency_key`. This copies only the selected
 PNGs into the existing retained packet storage and returns a

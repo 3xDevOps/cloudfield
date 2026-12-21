@@ -1,8 +1,8 @@
 import { useId } from 'react'
+import { TriangleAlert } from '@/components/icons'
 import { Label } from '@/components/ui/label'
-import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
+import { ChoiceCard, RadioGroup } from '@/components/ui/radio'
 import type { Permission } from '@/lib/types'
-import { cn } from '@/lib/utils'
 
 export const permissionFeature = 'permission'
 
@@ -30,33 +30,23 @@ export function permissionLabel(permission: Permission): string {
 
 export function PermissionControl({ value, onChange, disabled = false }: { value: Permission; onChange: (permission: Permission) => void; disabled?: boolean }) {
   const id = useId()
-  const detail = permissions.find((p) => p.value === value)?.detail
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5">
       <Label asChild>
         <p id={`${id}-label`}>Permission</p>
       </Label>
-      <RadioPills
-        aria-labelledby={`${id}-label`}
-        aria-describedby={`${id}-detail`}
-        value={value}
-        onValueChange={(next) => onChange(next as Permission)}
-        disabled={disabled}
-        className="w-full flex-wrap"
-      >
+      <RadioGroup aria-labelledby={`${id}-label`} value={value} onValueChange={(next) => onChange(next as Permission)} disabled={disabled}>
         {permissions.map((permission) => (
-          <RadioPillsItem
+          <ChoiceCard
             key={permission.value}
             value={permission.value}
-            className={cn('disabled:cursor-not-allowed disabled:opacity-50', permission.value === 'root' && 'data-[state=checked]:border-state-needs-you')}
-          >
-            {permission.label}
-          </RadioPillsItem>
+            label={permission.value === 'root'
+              ? <span className="inline-flex items-center gap-1.5">{permission.label}<TriangleAlert aria-hidden className="size-3.5 text-state-warning" /></span>
+              : permission.label}
+            description={permission.detail}
+          />
         ))}
-      </RadioPills>
-      <p id={`${id}-detail`} className="text-ui-sm text-muted">
-        {detail}
-      </p>
+      </RadioGroup>
     </div>
   )
 }

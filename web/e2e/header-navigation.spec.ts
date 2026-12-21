@@ -1,16 +1,10 @@
 import { expect, test } from './fixtures'
 import { seedWorkspace } from './harness/setup'
 
-test('header navigation preserves destinations and focus across resize and text-size changes', async ({ page, aether }) => {
+test('page tabs that do not fit scroll into view, never into a menu, across resize and text-size changes', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
   await seedWorkspace(alice, aether.server, repo)
-  // The release tag beside the mark takes its own width, and CI's tagless
-  // clone shows dev where a tagged one shows its tag, so the version is pinned.
-  await page.route('**/api/v1/server.info', async (route) => {
-    const info = await (await route.fetch()).json()
-    await route.fulfill({ json: { ...info, server_version: 'v1.2.3' } })
-  })
   await page.setViewportSize({ width: 1280, height: 900 })
   await page.goto(alice.url)
   await page.evaluate(() => document.fonts.ready)
@@ -18,46 +12,29 @@ test('header navigation preserves destinations and focus across resize and text-
   const navigation = page.getByRole('navigation', { name: 'Main navigation' })
   const home = navigation.getByRole('button', { name: 'Home', exact: true })
   const activity = navigation.getByRole('button', { name: 'Activity', exact: true })
-  const more = navigation.getByRole('button', { name: 'More navigation' })
-  const menu = page.getByRole('menu', { name: 'More navigation' })
-  const textSize = async (name: string) => {
-    await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'Settings', exact: true }).click()
-    await page.getByLabel('Text size', { exact: true }).click()
-    await page.getByRole('option', { name, exact: true }).click()
+  const inView = async () => {
+    const strip = await navigation.evaluate((nav) => nav.closest('[data-slot=fade-strip]')!.getBoundingClientRect())
+    const tab = (await activity.boundingBox())!
+    return tab.x >= strip.left && tab.x + tab.width <= strip.right
   }
+  await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('radiogroup', { name: 'Text size' }).getByRole('radio', { name: 'Larger', exact: true }).click()
 
-  // 840px holds every destination at the default text size and not at Larger.
-  await textSize('Larger')
-  await activity.focus()
   await page.setViewportSize({ width: 800, height: 844 })
-  await expect(more).toBeFocused()
-  await expect(home).toBeVisible()
-  await expect(activity).toBeHidden()
+  await expect(home).toBeInViewport()
+  await expect.poll(inView).toBe(false)
+  await expect(navigation.getByRole('button', { name: 'More navigation' })).toHaveCount(0)
 
-  await more.press('Enter')
-  await menu.getByRole('menuitem', { name: 'Activity', exact: true }).click()
-  await expect(menu).toBeHidden()
-  await expect(page.getByRole('heading', { level: 1, name: 'Activity', exact: true })).toBeFocused()
-
-  await more.press('Enter')
-  await menu.getByRole('menuitem', { name: 'Activity', exact: true }).focus()
-  await page.setViewportSize({ width: 1280, height: 900 })
-  await expect(menu).toBeHidden()
+  // Keyboard focus scrolls the strip to the tab, and the tab opens its page.
+  await home.focus()
+  for (let i = 0; i < 20 && !(await activity.evaluate((tab) => tab === document.activeElement)); i++) await page.keyboard.press('Tab')
   await expect(activity).toBeFocused()
-  await expect(more).toBeHidden()
+  await expect.poll(inView).toBe(true)
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { level: 1, name: 'Activity', exact: true })).toBeFocused()
+  await expect(activity).toHaveAttribute('aria-current', 'page')
 
-  await page.setViewportSize({ width: 840, height: 900 })
-  await expect(activity).toBeHidden()
-  await textSize('Default')
-  await expect(activity).toBeVisible()
-  await expect(more).toBeHidden()
-
-  await page.getByLabel('Text size', { exact: true }).click()
-  await page.getByRole('option', { name: 'Larger', exact: true }).click()
-  await expect(activity).toBeHidden()
-  await expect(home).toBeVisible()
-  await more.press('Enter')
-  await expect(menu.getByRole('menuitem', { name: 'Activity', exact: true })).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(more).toBeFocused()
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await expect(home).toBeInViewport()
+  await expect.poll(inView).toBe(true)
 })

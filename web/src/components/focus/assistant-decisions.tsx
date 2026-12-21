@@ -32,7 +32,7 @@ function Heading({ group }: { group: DecisionGroup }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
       <p className="text-balance break-words text-text">{group.name ?? group.item.title}</p>
-      <p className="text-pretty break-words text-ui-sm text-muted">{[workspace, asker && `Asked by ${asker}`, tally].filter(Boolean).join(' · ')}</p>
+      <p className="text-pretty break-words text-ui-sm text-muted">{[workspace, asker && `Asked by ${asker}`, tally].filter(Boolean).join(' / ')}</p>
     </div>
   )
 }
@@ -101,8 +101,8 @@ export function AssistantDecisions() {
         'flex max-h-[70%] shrink flex-col gap-4 overflow-y-auto px-3 pt-3',
         pinnedActions,
         sheet
-          ? 'min-h-[min(34rem,60%)] [&_[data-actions]]:bg-raised [&_[data-actions]]:shadow-[0_-1rem_1rem_-0.5rem_var(--color-raised)]'
-          : 'min-h-[min(6rem,20%)] [&_[data-actions]]:bg-canvas [&_[data-actions]]:shadow-[0_-1rem_1rem_-0.5rem_var(--color-canvas)]',
+          ? 'min-h-[min(34rem,60%)] [&_[data-actions]]:bg-raised [&_[data-actions]]:shadow-scrim-up-raised'
+          : 'min-h-[min(6rem,20%)] [&_[data-actions]]:bg-canvas [&_[data-actions]]:shadow-scrim-up',
       )}
     >
       <AnswerRefusals listed={listed} decisions surface="assistant" onHistory={() => go({ tab: 'history' })} />
@@ -129,7 +129,7 @@ export function AssistantDecisions() {
           <DecisionGroupCard
             group={group}
             onOpen={() => undefined}
-            onward={<Button variant="secondary" className="h-11 px-3" onClick={() => go({})}>Back to Needs you</Button>}
+            onward={<Button variant="secondary" size="sm" onClick={() => go({})}>Back to Needs you</Button>}
           />
         </ul>
       ))}

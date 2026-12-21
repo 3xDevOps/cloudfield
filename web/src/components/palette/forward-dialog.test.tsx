@@ -78,6 +78,12 @@ describe('forward dialog', () => {
     )
   })
 
+  it('keeps Forward in view while the list of forwards scrolls the sheet', async () => {
+    render(<ForwardDialog />)
+    await screen.findByRole('link', { name: 'http://localhost:1455' })
+    expect(screen.getByRole('button', { name: 'Forward' }).closest('[data-slot="dialog-footer"]')!.className).toMatch(/\bsticky\b/)
+  })
+
   it('forwards raw TCP independently of the mapped websites already shown', async () => {
     useStore.setState({ capabilities: { gateway: 'local', methods: ['*'], ws: [], local: ['forward.start', 'forward.site', 'forward.status', 'forward.stop'] } })
     forwardMocks.devPortList.mockResolvedValue({ ports: [{ port: 5432, address: '127.0.0.1', process: 'postgres' }] })

@@ -117,7 +117,7 @@ it('lists the tracked pull request with its checks, then the other open ones, th
   const list = await screen.findByRole('list', { name: 'Pull requests' })
   await waitFor(() => expect(titles(list)).toEqual(['Retry uploads', 'Change 9', 'Change 8', 'Change 6', 'Change 5']))
   expect(within(list).getByRole('link', { name: 'Pull request #7 on GitHub: Retry uploads' })).toHaveProperty('href', 'https://github.com/acme/app/pull/7')
-  expect(within(list).getAllByRole('listitem')[1]!.textContent).toMatch(/^Change 9#9fix\/docs into release · Draft · checked .+ ago$/)
+  expect(within(list).getAllByRole('listitem')[1]!.textContent).toMatch(/^Change 9#9fix\/docs into release \/ Draft \/ checked .+ ago$/)
   expect(within(list).getByRole('img', { name: 'Closed' })).toBeTruthy()
 
   fireEvent.click(screen.getByRole('button', { name: 'Show 2 earlier' }))

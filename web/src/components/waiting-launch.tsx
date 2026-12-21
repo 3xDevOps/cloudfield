@@ -12,7 +12,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { api, ApiError } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
 import { errorSentence, formatDuration, timeAgo } from '@/lib/format'
@@ -131,9 +131,9 @@ export function WaitingLaunch({ runId, fallback }: { runId: string; fallback: Re
   const Icon = over ? CircleX : Hourglass
   return (
     <section aria-label={heading[launch.state]} className="flex h-full min-w-0 w-full items-start px-3 py-3 sm:px-4 sm:py-4">
-      <div className={`min-w-0 w-full max-w-3xl border-l-2 px-3 py-2.5 sm:px-4 ${over ? 'border-state-failed bg-state-failed/10' : 'border-state-paused bg-state-paused/10'}`}>
+      <div className={`min-w-0 w-full max-w-3xl rounded-card px-3.5 py-3 sm:px-4 ${over ? 'bg-state-failed-soft' : 'bg-state-paused-soft'}`}>
         <div className="flex min-w-0 items-start gap-2.5">
-          <Icon className={`mt-0.5 size-4 shrink-0 ${over ? 'text-state-failed' : 'text-state-paused'}`} aria-hidden />
+          <span className="flex h-5 shrink-0 items-center"><Icon className={`size-4 shrink-0 ${over ? 'text-state-failed' : 'text-state-paused'}`} aria-hidden /></span>
           <div className="min-w-0 flex-1">
             <h1 className="text-title leading-5">{heading[launch.state]}</h1>
             {launch.task && <p className="mt-0.5 break-words text-ui leading-5">{launch.task}</p>}
@@ -228,7 +228,7 @@ function AwakeHolders() {
   return (
     <>
       <p className="mt-1.5 text-ui-sm leading-5">
-        <span className="text-muted">Awake now on this server · </span>
+        <span className="text-muted">Awake now on this server: </span>
         {awake.awake} of {awake.limit}
       </p>
       <p className="text-ui-sm leading-5 text-muted">
@@ -244,9 +244,10 @@ function AwakeHolders() {
             >
               <span className="block truncate text-ui leading-5">{h.title || h.run_id}</span>
               <span className="flex items-center gap-1.5 text-ui-sm leading-5 text-muted">
-                <StatusDot tone={h.working ? 'working' : 'neutral'} />
+                <StatusMark tone={h.working ? 'working' : 'neutral'} />
                 <span className={h.working ? 'text-state-working' : undefined}>{h.working ? 'Working' : 'Idle'}</span>
-                <span>· {h.owner}</span>
+                <span aria-hidden className="text-icon-faint">/</span>
+                <span>{h.owner}</span>
               </span>
             </Button>
             {h.may_pause && (
@@ -307,7 +308,7 @@ export function WaitingLaunches({ narrow }: { narrow?: boolean }) {
   const list = own.flatMap((id) => launches[id] ?? [])
   if (list.length === 0) return null
   return (
-    <ul aria-label="Launches waiting for room" className={`border-b border-seam/80 ${narrow ? '' : 'mx-3 sm:mx-4'}`}>
+    <ul aria-label="Launches waiting for room" className={narrow ? 'flex flex-col gap-px' : 'flex min-w-0 flex-col overflow-hidden rounded-card bg-canvas shadow-card'}>
       {list.map((w) => {
         const over = !launchOpen(w)
         const Icon = over ? CircleX : Hourglass
@@ -315,22 +316,22 @@ export function WaitingLaunches({ narrow }: { narrow?: boolean }) {
           <li
             key={w.id}
             aria-current={narrow && shown === w.id ? 'page' : undefined}
-            className={`flex min-w-0 flex-wrap items-start gap-x-2.5 gap-y-1.5 border-t border-seam/60 px-3 py-2 first:border-t-0 aria-[current]:bg-hover-chrome border-l-2 ${over ? 'border-l-state-failed' : 'border-l-transparent'}`}
+            className={`flex min-w-0 flex-wrap items-start gap-x-2.5 gap-y-1.5 aria-[current]:bg-selection ${narrow ? 'rounded-control px-1.5 py-1.5' : 'border-t border-seam py-2.5 pr-2.5 pl-3.5 first:border-t-0'}`}
           >
-            <Icon className={`mt-0.5 size-4 shrink-0 ${over ? 'text-state-failed' : 'text-state-paused'}`} aria-hidden />
+            <span className="flex h-lh shrink-0 items-center text-ui"><Icon className={`size-4 shrink-0 ${over ? 'text-state-failed' : 'text-state-paused'}`} aria-hidden /></span>
             <Button
               variant="quiet"
               className="block min-w-0 flex-1 shrink text-left font-normal whitespace-normal text-text hover:not-aria-disabled:no-underline"
               onClick={() => navigate('run', { runId: w.id })}
             >
-              <span className="block truncate text-ui leading-5">{w.task || `${w.harness} session`}</span>
+              <span className={`block truncate text-ui leading-5 ${narrow ? '' : 'font-medium'}`}>{w.task || `${w.harness} session`}</span>
               <span className={`block text-ui-sm leading-5 text-muted ${narrow ? 'truncate' : ''}`}>
                 <span className={over ? 'text-state-failed' : undefined}>{heading[w.state]}</span>
-                {!narrow && <> <span className="whitespace-nowrap">· asked {timeAgo(w.created_at)}</span></>}
-                {!narrow && !over && <> <span className="whitespace-nowrap">· gives up in {left(w)}</span></>}
+                {!narrow && <> <span aria-hidden className="text-icon-faint">/</span> <span className="whitespace-nowrap">asked {timeAgo(w.created_at)}</span></>}
+                {!narrow && !over && <> <span aria-hidden className="text-icon-faint">/</span> <span className="whitespace-nowrap">gives up in {left(w)}</span></>}
               </span>
               {/* The launch's page has the refusal in full. */}
-              {!narrow && <span className="line-clamp-2 break-words font-mono text-ui-sm leading-5 text-muted">{w.refusal}</span>}
+              {!narrow && w.refusal && <span className="line-clamp-2 break-words text-ui-sm leading-5 text-muted">{w.refusal}</span>}
             </Button>
             {!narrow && !over && (
               // Under the text on a phone, where beside it the button takes a third of the row.

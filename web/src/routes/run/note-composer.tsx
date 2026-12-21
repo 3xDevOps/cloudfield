@@ -27,7 +27,7 @@ export function NoteComposer({ runID, room, focus, onFocused }: { runID: string;
       }}
     >
       <Input ref={input} aria-label="Add a note" placeholder="Add a note for people on this session" value={body} onChange={(event) => useStore.getState().setNoteDraft(runID, event.target.value)} />
-      <Button type="submit" size="round" variant="primary" label="Add note" disabled={!body.trim()}>
+      <Button type="submit" size="icon" variant="primary" label="Add note" disabled={!body.trim()}>
         <ArrowUp />
       </Button>
     </form>

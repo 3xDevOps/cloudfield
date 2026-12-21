@@ -49,6 +49,13 @@ async function expectWholeTargetOnScreen(cancel: Locator) {
   for (const corner of corners) expect(corner, 'a corner of the Cancel dictation hit box').toMatchObject({ onScreen: true, hits: true })
 }
 
+/** Every word in the pill shows whole, and the turn's own buttons stay on screen beside it. */
+async function expectWholePill(mic: Locator, beside: Locator[]) {
+  const cut = await mic.evaluate((button) => [...button.querySelectorAll('span')].filter((span) => span.scrollWidth > span.clientWidth).map((span) => span.textContent))
+  expect(cut, 'words cut in the dictation pill').toEqual([])
+  for (const button of beside) await expect(button).toBeInViewport({ ratio: 1 })
+}
+
 async function cancelWhileRecordingAndTranscribing(page: Page) {
   const assistant = page.locator('#assistant')
   await expect(assistant.getByRole('textbox', { name: 'Message the assistant' })).toBeVisible()
@@ -68,6 +75,7 @@ async function cancelWhileRecordingAndTranscribing(page: Page) {
   await page.waitForTimeout(1_000)
   await mic.tap()
   await expect(mic).toContainText('Transcribing…')
+  await expectWholePill(mic, [assistant.getByRole('button', { name: 'Stop', exact: true }), assistant.getByRole('button', { name: 'Queue', exact: true })])
   await expectWholeTargetOnScreen(cancel)
   await cancel.tap()
   await expect(mic).toHaveAttribute('aria-pressed', 'false')

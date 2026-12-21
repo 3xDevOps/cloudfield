@@ -14,6 +14,6 @@ test('members connect independently and a super admin classifies a tool by revis
   for (const choice of ['Read', 'Write']) {
     await decision.getByLabel('Classification').selectOption({ label: choice })
     await decision.getByText('Save review').click()
-    await expect(decision.getByRole('heading', { name: `find_book · ${choice}` })).toBeVisible()
+    await expect(decision.getByRole('heading', { name: `find_book ${choice}` })).toBeVisible()
   }
 })

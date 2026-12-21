@@ -58,6 +58,7 @@ test('a member shares their agent account and a teammate launches on it', async 
       await bobPage.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
       const dialog = bobPage.getByRole('dialog', { name: 'New session' })
       await expect(dialog).toBeVisible()
+      await dialog.getByRole('button', { name: /^More options/ }).click()
       return dialog
     }
     const chooseAliceAccount = async (dialog: Locator) => {
@@ -105,9 +106,9 @@ test('a member shares their agent account and a teammate launches on it', async 
     // in her home, both refused until Alice has a login.
     dialog = await openLaunch()
     await chooseAliceAccount(dialog)
-    await expect(dialog.getByRole('status')).toHaveText(
-      `${aliceName} is not logged in to Claude Code, Codex, so they cannot launch on this account. ${aliceName} logs in from their own Environment terminal; then open this dialog again.`,
-    )
+    const refusal = dialog.getByRole('status').filter({ hasText: 'is not signed in to' })
+    await expect(refusal).toContainText(`${aliceName} is not signed in to Claude Code, Codex on this account.`)
+    await expect(refusal).toContainText(`${aliceName} signs in from their own Environment terminal; then open New session again.`)
     await dialog.getByRole('combobox', { name: 'Agent' }).click()
     for (const agent of [/^Claude Code/, /^Codex/]) {
       await expect(bobPage.getByRole('option', { name: agent })).toBeDisabled()
@@ -124,9 +125,7 @@ test('a member shares their agent account and a teammate launches on it', async 
     dialog = await openLaunch()
     await chooseAliceAccount(dialog)
     await expect(dialog.getByRole('combobox', { name: 'Agent' })).toContainText('Claude Code')
-    await expect(dialog.getByRole('status')).toHaveText(
-      `${aliceName} is not logged in to Codex, so it cannot launch on this account. ${aliceName} logs in from their own Environment terminal; then open this dialog again.`,
-    )
+    await expect(dialog.getByRole('status').filter({ hasText: 'is not signed in to' })).toContainText(`${aliceName} is not signed in to Codex on this account.`)
     await dialog.getByLabel('Task').fill(task)
     await dialog.getByRole('button', { name: 'Launch', exact: true }).click()
 

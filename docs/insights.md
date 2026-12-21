@@ -28,11 +28,11 @@ and pay those providers directly.
 ## What the page shows
 
 The page opens on your active workspace. With two or more workspaces, a
-selector at the top switches workspace or shows **All workspaces**. It has two
-blocks of tiles, each with a daily chart:
+selector in the toolbar switches workspace or shows **All workspaces**. It has
+two blocks of tiles, each with a daily chart of how sessions ended:
 **My statistics** counts sessions you own, and
-**Team statistics** counts every member's, with each member's color in the
-chart. Below them:
+**Team statistics** counts every member's; **By member** stacks its chart by
+member instead. Below them:
 
 | Section | What it shows |
 | --- | --- |
@@ -130,24 +130,26 @@ provider's records before relying on these totals.
 The **System** tab shows how busy the server is right now and which sessions use
 it. The Activity tab is the 7-day history above; System is live.
 
-- **Time range.** 5m, 15m or 1h scopes the charts. The line beside it reads
-  `Live · every 5s`, `Paused while this tab is hidden`, or the error of the
-  last failed poll; the last data stays on screen, dimmed.
+- **Time range.** 5m, 15m or 1h in the toolbar scopes the tiles' trends and
+  the charts. Beside **Server**, the status reads `Live / every 5 s`,
+  `Paused while this tab is hidden`, or the error of the last failed poll; the
+  last data stays on screen, dimmed.
 - **Tiles.** CPU busy (user, system, I/O wait and steal), memory used,
   the data filesystem, network, running sandboxes, and pressure when the
   kernel reports it. Pressure is the share of the last 10 seconds some task
   waited for CPU, memory or I/O.
-- **Resources by session.** A donut of CPU or memory use. Each of up to five
-  sandboxes using at least 2% of the host gets a slice; the rest are one
-  **Other sessions** slice. **Everything else** is host use outside the listed
+- **Resources by session.** One bar splits CPU or memory use. Each of up to
+  five sandboxes using at least 2% of the host gets a part; the rest are one
+  **Other sessions** part. **Everything else** is host use outside the listed
   sandboxes: the Cloudfield server, Docker, host processes and sandboxes you
-  cannot see. Click a slice or its legend entry to filter the ranked list to
-  it; click again or **Show all** to clear. The list ranks every sandbox
-  by use, with its limit, **near limit** from 80% of that limit, **throttled**
-  when CPU is capped, and a 15-minute trend. A session's browser is its own row,
-  with its own limits. A row opens its session, or your own Environment.
-  With `session-runtime vm`, a sandbox's memory is two figures. The donut,
-  the ranking, the trend and the row's first line (`4.8 GB · 30% of host`)
+  cannot see. Click a sandbox or **Other sessions** in the key under the bar to
+  filter the ranked list to it; click again or **Show all** to clear. The list
+  ranks every sandbox by use, with its limit, **Near limit** from 80% of that
+  limit, **Throttled** when CPU is capped, and a 15-minute trend. A session's
+  browser is its own row, with its own limits. A row opens its session, or your
+  own Environment.
+  With `session-runtime vm`, a sandbox's memory is two figures. The bar,
+  the ranking, the trend and the row's first line (`4.8 GB / 30% of host`)
   are what its VM holds of the host's memory, which includes the VM's own
   kernel and file cache. The second line (`2.0 GB of 8.0 GB limit`)
   and the bar are what runs inside the VM, against the limit a process
