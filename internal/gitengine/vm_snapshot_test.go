@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -187,9 +188,9 @@ func TestARecordGivesUpOnAHeldSnapshotLock(t *testing.T) {
 	defer cancel()
 	recorded := make(chan error, 1)
 	go func() {
-		_, err := e.recordWatchSnapshot(ctx, 0, run, "",
+		_, err := e.recordWatchSnapshot(ctx, 0, run, "", "",
 			func() (string, bool, error) { return "", false, errors.New("staged while another held the lock") },
-			func(string) error { return nil })
+			func(string, string) error { return nil })
 		recorded <- err
 	}()
 	select {
@@ -381,4 +382,27 @@ func TestAVMWatchsOnDemandSnapshotsStayWithinTheServersRate(t *testing.T) {
 	if sent, refused := relay.sent.Load(), relay.refused.Load(); refused != 0 || sent < 2 {
 		t.Fatalf("the server's rate refused %d of the %d snapshots 8 messages 300 ms apart asked for", refused, sent)
 	}
+}
+
+func TestVMRecordsHeadWhenFilesStayTheSame(t *testing.T) {
+	r := newBaseReceive(t)
+	w := r.watch(t)
+	store := r.store(t)
+	tree := gitOutput(t, r.checkout, "rev-parse", "HEAD^{tree}")
+	record := func() {
+		t.Helper()
+		_, data := r.reportedSnapshot(t)
+		if err := w.record(data); err != nil {
+			t.Fatal(err)
+		}
+		if got := gitOutput(t, store, "rev-parse", snapshotPublishedRef); got != tree {
+			t.Fatalf("published tree = %s, want %s", got, tree)
+		}
+		if got, want := gitOutput(t, store, "rev-parse", snapshotPublishedHeadRef), gitOutput(t, r.checkout, "rev-parse", "HEAD"); got != want {
+			t.Fatalf("published HEAD = %s, want %s", got, want)
+		}
+	}
+	record()
+	gitOutput(t, r.checkout, append(strings.Fields(testAuthor), "commit", "-q", "--allow-empty", "-m", "same files")...)
+	record()
 }

@@ -646,22 +646,22 @@ func (e *Engine) lastSnapshotTree(run domain.RunID) string {
 // the same transaction that publishes the tree, so the two never split.
 // publish is given the largest files staging left out of the tree; none for
 // a recovered inflight tree, which no staging made this time.
-func (e *Engine) writeWatchSnapshot(ctx context.Context, run domain.RunID, checkout, base string, publish func(string, []events.DiffLeftOut) error) (string, error) {
+func (e *Engine) writeWatchSnapshot(ctx context.Context, run domain.RunID, checkout, base, head string, publish func(string, string, []events.DiffLeftOut) error) (string, error) {
 	var leftOut []events.DiffLeftOut
-	return e.recordWatchSnapshot(ctx, 0, run, base, func() (string, bool, error) {
+	return e.recordWatchSnapshot(ctx, 0, run, base, head, func() (string, bool, error) {
 		tree, fresh, files, err := e.stageSnapshotTreeLocked(ctx, run, checkout, MaxSnapshotInputBytes, ErrSnapshotStorageLimit)
 		for _, file := range largest(files) {
 			leftOut = append(leftOut, events.DiffLeftOut{Path: file.path, Size: int64(file.size)})
 		}
 		return tree, fresh, err
-	}, func(tree string) error { return publish(tree, leftOut) })
+	}, func(tree, observed string) error { return publish(tree, observed, leftOut) })
 }
 
 // recordWatchSnapshot is writeWatchSnapshot with the tree of the interval
 // coming from stage, which runs under the run's snapshot lock and reports
 // whether it gave the tree its history ref. Its own steps, the lock wait and
 // each ref update among them, each run within step unless it is zero.
-func (e *Engine) recordWatchSnapshot(ctx context.Context, step time.Duration, run domain.RunID, base string, stage func() (string, bool, error), publish func(string) error) (string, error) {
+func (e *Engine) recordWatchSnapshot(ctx context.Context, step time.Duration, run domain.RunID, base, head string, stage func() (string, bool, error), publish func(string, string) error) (string, error) {
 	next, end := recordSteps(ctx, step)
 	defer end()
 	lock := e.snapshotLock(run)
@@ -680,7 +680,7 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, step time.Duration, ru
 	if err = os.WriteFile(filepath.Join(store, "history-gap"), []byte("1\n"), 0o600); err != nil {
 		return "", err
 	}
-	var tree, previous, upstream, freshTree string
+	var tree, previous, upstream, freshTree, observed string
 	if _, err = os.Stat(filepath.Join(store, "HEAD")); err == nil {
 		refs, _, refsErr := e.gitBareBounded(ctx, store, -1, "for-each-ref", "--format=%(refname) %(objectname)", "refs/aether/inflight/")
 		if refsErr != nil {
@@ -692,6 +692,8 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, step time.Duration, ru
 				continue
 			}
 			switch fields[0] {
+			case snapshotInflightHeadRef:
+				observed = fields[1]
 			case snapshotInflightParentRef:
 				previous = fields[1]
 			case snapshotInflightTreeRef:
@@ -710,6 +712,7 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, step time.Duration, ru
 	}
 	fresh := tree != "" && freshTree == tree
 	if tree == "" {
+		observed = head
 		tree, fresh, err = stage()
 		if err != nil {
 			return "", err
@@ -738,6 +741,9 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, step time.Duration, ru
 		// a ref-lock failure retries exactly the same interval after restart.
 		transaction := "start\nupdate " + snapshotInflightParentRef + " " + previous +
 			"\nupdate " + snapshotInflightTreeRef + " " + tree + "\n"
+		if observed != "" {
+			transaction += "update " + snapshotInflightHeadRef + " " + observed + "\n"
+		}
 		if upstream != "" {
 			transaction += "update " + snapshotInflightUpstreamRef + " " + upstream + "\n"
 		}
@@ -750,13 +756,13 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, step time.Duration, ru
 		}
 	}
 	if publish != nil {
-		if publishErr := vmErr(publish(tree)); publishErr != nil {
+		if publishErr := vmErr(publish(tree, observed)); publishErr != nil {
 			if errors.Is(publishErr, ErrSnapshotStorageLimit) {
 				// The server refused the tree for its size, so retrying it
 				// cannot succeed: the next change stages a tree afresh. The
 				// history ref this staging gave it goes too; one an earlier,
 				// accepted interval gave it stays.
-				unpin := "start\ndelete " + snapshotInflightParentRef + "\ndelete " + snapshotInflightTreeRef +
+				unpin := "start\ndelete " + snapshotInflightHeadRef + "\ndelete " + snapshotInflightParentRef + "\ndelete " + snapshotInflightTreeRef +
 					"\ndelete " + snapshotInflightUpstreamRef + "\ndelete " + snapshotInflightFreshRef + "\n"
 				if fresh {
 					unpin += "delete " + snapshotHistoryRoot + tree + "\n"
@@ -787,6 +793,13 @@ func (e *Engine) recordWatchSnapshot(ctx context.Context, step time.Duration, ru
 	if upstream != "" {
 		transaction += "update " + snapshotUpstreamRef + " " + upstream +
 			"\ndelete " + snapshotInflightUpstreamRef + "\n"
+	}
+	// The staged branch can advance independently of the file watcher.
+	// A retried interval must keep the HEAD seen when its tree was staged.
+	if observed != "" {
+		transaction += "update " + snapshotPublishedHeadRef + " " + observed + "\ndelete " + snapshotInflightHeadRef + "\n"
+	} else {
+		transaction += "delete " + snapshotPublishedHeadRef + "\n"
 	}
 	transaction += "update " + snapshotPublishedRef + " " + tree +
 		"\ndelete " + snapshotInflightParentRef + "\ndelete " + snapshotInflightTreeRef +

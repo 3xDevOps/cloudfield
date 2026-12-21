@@ -322,10 +322,9 @@ func TestAStoppedVMKeepsAResetTheWatchSaw(t *testing.T) {
 	runGit(t, p.checkout, "add", "big.bin")
 	runGit(t, p.checkout, "commit", "--quiet", "-m", "big")
 	big := runGit(t, p.checkout, "rev-parse", "HEAD")
-	var staged string
+	staged := "refs/heads/" + p.branch
 	waitUntil(t, "the refused HEAD staged", func() bool {
-		staged = runGitQuiet(p.sessionStore(), "for-each-ref", "--format=%(refname)", "--points-at", big)
-		return staged != "" && len(p.toldBodies()) == 1
+		return runGitQuiet(p.sessionStore(), "rev-parse", staged) == big && len(p.toldBodies()) == 1
 	})
 	runGit(t, p.checkout, "reset", "--quiet", "--hard", published)
 	waitUntil(t, "the reset staged", func() bool {
@@ -494,10 +493,9 @@ func TestAStoppedVMKeepsAResetToTheForkPointMadeWhileItsServiceWasDown(t *testin
 	runGit(t, p.checkout, "add", "big.bin")
 	runGit(t, p.checkout, "commit", "--quiet", "-m", "big")
 	big := runGit(t, p.checkout, "rev-parse", "HEAD")
-	var staged string
+	staged := "refs/heads/" + p.branch
 	waitUntil(t, "the refused HEAD staged", func() bool {
-		staged = runGitQuiet(p.sessionStore(), "for-each-ref", "--format=%(refname)", "--points-at", big)
-		return staged != "" && len(p.toldBodies()) == 1
+		return runGitQuiet(p.sessionStore(), "rev-parse", staged) == big && len(p.toldBodies()) == 1
 	})
 	p.stop()
 	runGit(t, p.checkout, "reset", "--quiet", "--hard", p.base)
