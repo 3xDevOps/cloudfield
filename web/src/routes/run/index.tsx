@@ -40,7 +40,7 @@ import { TraceView } from '@/routes/run/trace-view'
 import { runViewIcon } from '@/routes/run/view-icons'
 import { defaultView, isPanelView, isRunView, mainViews, offeredViews, runViewLabel, type RunView } from '@/routes/run/views'
 import { useStore } from '@/store'
-import { useCapability, usePageRoute } from '@/store/hooks'
+import { CoveredRoute, useCapability, usePageRoute } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import { activeTab, resolveView, routeTiles, tileList, tilesAfter, viewContext, viewHolder, withMain, withoutPanel, withTabPanels } from '@/store/tiles'
 import type { NavigateOptions } from '@/store/ui'
@@ -206,11 +206,14 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const resized = rowBefore.current.width !== row.width
   const squeezed = inspecting && resized && !agentInline && assistantDocked && !rowBefore.current.docked
     && rowBefore.current.width >= agentWidth + readable
+  // Under New session the address is New session's; the inspector reopens as a sheet once the session shows.
+  const underLaunch = useContext(CoveredRoute) !== null
   useEffect(() => {
     if (resized) rowBefore.current = { width: row.width, docked: assistantDocked }
-    if (squeezed && agentID) replaceRouteKeepingFocus({ name: 'run', params: { runId: run.id, view } })
-    else if (squeezed) useStore.getState().closeSideQuestions(run.id)
-  }, [resized, squeezed, row.width, assistantDocked, run.id, view])
+    if (squeezed && agentID) {
+      if (!underLaunch) replaceRouteKeepingFocus({ name: 'run', params: { runId: run.id, view } })
+    } else if (squeezed) useStore.getState().closeSideQuestions(run.id)
+  }, [resized, squeezed, row.width, assistantDocked, run.id, view, underLaunch])
 
   // The Session tree rail sits beside the workbench when it fits; otherwise it opens as a sheet.
   const workflowInline = alone && row.width >= workflowWidth + readable
