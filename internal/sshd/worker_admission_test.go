@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"testing"
@@ -64,6 +65,24 @@ func (h *hostEnd) arrivals() []arrival {
 	defer h.mu.Unlock()
 	return append([]arrival(nil), h.seen...)
 }
+
+// hostTunnel answers each guest stream with its own payload and then with
+// whatever is written to it.
+type hostTunnel struct{}
+
+func (hostTunnel) Guest(_ context.Context, nc ssh.NewChannel) {
+	ch, reqs, err := nc.Accept()
+	if err != nil {
+		return
+	}
+	go ssh.DiscardRequests(reqs)
+	defer func() { _ = ch.Close() }()
+	if _, err = ch.Write(nc.ExtraData()); err == nil {
+		_, _ = io.Copy(ch, ch)
+	}
+}
+
+func (hostTunnel) Linked(context.Context, func([]byte) (ssh.Channel, error)) {}
 
 var errStaleConnection = errors.New("the connection this link was admitted on is no longer the host's")
 
@@ -145,7 +164,7 @@ func TestWorkerAdmissionOnAPinnedLink(t *testing.T) {
 	end := &hostEnd{}
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
-	go func() { served <- hostlink.Serve(ctx, dir, 0, hostlink.ServeOptions{Calls: end}) }()
+	go func() { served <- hostlink.Serve(ctx, dir, 0, hostlink.ServeOptions{Calls: end, Tunnel: hostTunnel{}}) }()
 	t.Cleanup(func() {
 		cancel()
 		if serveErr := <-served; serveErr != nil {
@@ -303,6 +322,25 @@ func TestWorkerAdmissionOnAPinnedLink(t *testing.T) {
 		}
 	}
 
+	// A stream goes out on the admitted link's own connection and comes
+	// back from the host end.
+	admitted, _, err := links.ForResident(scope, row.Worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := admitted.Conn.on.OpenGuest([]byte("stream-1 "))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = stream.Write([]byte("bytes")); err != nil {
+		t.Fatal(err)
+	}
+	echoed := make([]byte, len("stream-1 bytes"))
+	if _, err = io.ReadFull(stream, echoed); err != nil || string(echoed) != "stream-1 bytes" {
+		t.Fatalf("the stream brought back %q, %v", echoed, err)
+	}
+	_ = stream.Close()
+
 	// The host links again with the same key. The link admitted on the
 	// earlier connection carries nothing to the new one.
 	fourth.Abort()
@@ -312,6 +350,9 @@ func TestWorkerAdmissionOnAPinnedLink(t *testing.T) {
 	}
 	if n := len(end.arrivals()); n != 9 {
 		t.Fatalf("the host received %d calls after one was refused", n)
+	}
+	if _, err = fourth.OpenGuest([]byte("stream-2")); !errors.Is(err, sshd.ErrHostNotLinked) {
+		t.Fatalf("a stream on an earlier connection = %v", err)
 	}
 	if err = admit(fifth, presented); err != nil {
 		t.Fatal(err)

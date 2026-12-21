@@ -96,5 +96,19 @@ func (g *Greeted) Current() bool { return g.s.hosts.isCurrent(g.id, g.c) }
 // Same reports whether o is the same connection.
 func (g *Greeted) Same(o *Greeted) bool { return o != nil && g.c == o.c }
 
+// OpenGuest opens a guest stream on this very connection, with extra as its
+// payload, and on none after it stopped being its host's.
+func (g *Greeted) OpenGuest(extra []byte) (ssh.Channel, error) {
+	if !g.Current() {
+		return nil, ErrHostNotLinked
+	}
+	ch, reqs, err := g.c.sconn.OpenChannel(hostproto.ChannelGuest, extra)
+	if err != nil {
+		return nil, err
+	}
+	go ssh.DiscardRequests(reqs)
+	return ch, nil
+}
+
 // Abort closes the connection.
 func (g *Greeted) Abort() { g.c.abort() }
