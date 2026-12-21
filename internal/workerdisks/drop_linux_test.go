@@ -70,7 +70,7 @@ func left(t *testing.T, root string, generation int64) (binding, state, tie bool
 }
 
 func TestDropRemovesOnlyTheDisksTiedToItsRemoval(t *testing.T) {
-	p := New(t.TempDir(), nil, "/var/lib/state")
+	p := New(t.TempDir(), nil, "var/lib/state", "/var/lib/state")
 	ctx := t.Context()
 	// With nothing bound there is nothing to tie or to drop.
 	if err := errors.Join(p.Mark(ctx, teamA, "run-1", 1, markA), p.Drop(ctx, teamA, "run-1", 1, markA)); err != nil {
@@ -131,7 +131,7 @@ func TestDropRemovesOnlyTheDisksTiedToItsRemoval(t *testing.T) {
 }
 
 func TestDropGoesOnFromWhatAStopLeft(t *testing.T) {
-	p := New(t.TempDir(), nil, "/var/lib/state")
+	p := New(t.TempDir(), nil, "var/lib/state", "/var/lib/state")
 	ctx := t.Context()
 	root := bind(t, p, bindingOf(teamA, 3))
 	if err := p.Mark(ctx, teamA, "run-1", 3, markA); err != nil {
@@ -158,7 +158,7 @@ func TestDropGoesOnFromWhatAStopLeft(t *testing.T) {
 // A mark that went no further is in nobody's way: the create still finds
 // its disks.
 func TestAMarkLeavesTheDisksBound(t *testing.T) {
-	p := New(t.TempDir(), nil, "/var/lib/state")
+	p := New(t.TempDir(), nil, "var/lib/state", "/var/lib/state")
 	b := bindingOf(teamA, 1)
 	root := bind(t, p, b)
 	disk := filepath.Join(checkoutPath(root, checkoutKey(teamA, "run-1")), checkoutDisk)
@@ -178,7 +178,7 @@ func TestAMarkLeavesTheDisksBound(t *testing.T) {
 }
 
 func TestStageStateKeepsOnlyTheBytesItWasSent(t *testing.T) {
-	p := New(t.TempDir(), nil, "/var/lib/state")
+	p := New(t.TempDir(), nil, "var/lib/state", "/var/lib/state")
 	ctx := t.Context()
 	b := bindingOf(teamA, 2)
 	root, err := p.root(teamA)
@@ -190,23 +190,30 @@ func TestStageStateKeepsOnlyTheBytesItWasSent(t *testing.T) {
 		return Image{Data: bytes.NewReader(sent), Size: int64(len(data)), Digest: sha256.Sum256(data)}
 	}
 	dir := statePath(root, "run-1", 2)
+	dirs := []string{"var/lib/state"}
+	// Only this machine's own name for the state directory is taken.
+	for _, other := range [][]string{nil, {"home"}, {"var/lib/state", "home"}, {"/var/lib/state"}} {
+		if err = p.StageState(ctx, b, other, image(data)); err == nil {
+			t.Fatalf("a state image of the directories %q was kept", other)
+		}
+	}
 	for name, sent := range map[string][]byte{
 		"changed": bytes.Repeat([]byte("other "), 1000), "cut short": data[:len(data)-1], "too long": append(bytes.Clone(data), 0),
 	} {
-		if err = p.StageState(ctx, b, image(sent)); err == nil {
+		if err = p.StageState(ctx, b, dirs, image(sent)); err == nil {
 			t.Fatalf("a state image that was %s was kept", name)
 		}
 		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
 			t.Fatalf("a state image that was %s left %v", name, entries)
 		}
 	}
-	if err = p.StageState(ctx, b, image(data)); err != nil {
+	if err = p.StageState(ctx, b, dirs, image(data)); err != nil {
 		t.Fatal(err)
 	}
 	if kept, readErr := os.ReadFile(filepath.Join(dir, stateDisk)); readErr != nil || !bytes.Equal(kept, data) {
 		t.Fatalf("the staged state disk: %d bytes, %v", len(kept), readErr)
 	}
-	if err = p.StageState(ctx, b, image(data)); err == nil {
+	if err = p.StageState(ctx, b, dirs, image(data)); err == nil {
 		t.Fatal("a second state image took the place of the first")
 	}
 
@@ -219,7 +226,7 @@ func TestStageStateKeepsOnlyTheBytesItWasSent(t *testing.T) {
 		t.Fatalf("the staged state disk after a discard: %v", err)
 	}
 	bind(t, p, b)
-	if err = p.StageState(ctx, b, image(data)); err == nil {
+	if err = p.StageState(ctx, b, dirs, image(data)); err == nil {
 		t.Fatal("a state image was staged over disks that are bound")
 	}
 	other := b

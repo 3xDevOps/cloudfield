@@ -56,17 +56,54 @@ var (
 type Provider struct {
 	dataDir     string
 	disks       gitengine.VMDisks
+	stateName   string
 	stateTarget string
+	// stopped counts, for each checkout key, the callers that say its VM
+	// is not running now.
+	stopped map[domain.RunID]int
 
 	mu   sync.Mutex
 	gits map[teamkey.Key]*gitengine.Engine
 }
 
 // New returns the provider of the machine whose data directory is dataDir
-// and whose image store is disks. Every state disk appears in its VM at
-// stateTarget.
-func New(dataDir string, disks gitengine.VMDisks, stateTarget string) *Provider {
-	return &Provider{dataDir: dataDir, disks: disks, stateTarget: stateTarget, gits: map[teamkey.Key]*gitengine.Engine{}}
+// and whose image store is disks. Every state disk holds the one directory
+// a controller names stateName, which appears in its VM at stateTarget:
+// the pair is this machine's own configuration.
+func New(dataDir string, disks gitengine.VMDisks, stateName, stateTarget string) *Provider {
+	return &Provider{
+		dataDir: dataDir, disks: disks, stateName: stateName, stateTarget: stateTarget,
+		gits: map[teamkey.Key]*gitengine.Engine{}, stopped: map[domain.RunID]int{},
+	}
+}
+
+// guest is what a team's git engine learns of a checkout's VM: that it is
+// not running, for a checkout whose caller says so (whileStopped), and
+// nothing of any other.
+func (p *Provider) guest(_ context.Context, key domain.RunID) (*guest.Git, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.stopped[key] > 0 {
+		return nil, guest.ErrVMNotRunning
+	}
+	return nil, errors.New("worker disks: the provider reaches no VM's git service")
+}
+
+// whileStopped runs do with the git engine told that the VM of checkout
+// key is not running. Its caller holds the engine's lock of that VM with
+// its unit down, or knows that no VM of the checkout's create exists.
+func (p *Provider) whileStopped(key domain.RunID, do func() error) error {
+	p.mu.Lock()
+	p.stopped[key]++
+	p.mu.Unlock()
+	defer func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.stopped[key]--; p.stopped[key] == 0 {
+			delete(p.stopped, key)
+		}
+	}()
+	return do()
 }
 
 // Close closes every team's git engine.
@@ -176,9 +213,7 @@ func (p *Provider) git(team teamkey.Key) (*gitengine.Engine, string, error) {
 	}
 	g, err := gitengine.New(gitengine.Config{
 		ReposDir: filepath.Join(root, "repos"), CheckoutsDir: filepath.Join(root, "checkouts"),
-		VM: &gitengine.VM{Disks: p.disks, Guest: func(context.Context, domain.RunID) (*guest.Git, error) {
-			return nil, errors.New("worker disks: the provider reaches no VM's git service")
-		}},
+		VM: &gitengine.VM{Disks: p.disks, Guest: p.guest},
 	})
 	if err != nil {
 		return nil, "", err

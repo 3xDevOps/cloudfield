@@ -60,12 +60,16 @@ func receive(dir string, image Image) (path string, err error) {
 // StageState keeps state as the state disk a create of exactly b finds,
 // before that create's disks are bound: it refuses a session that has
 // disks bound, at any generation, and a state disk that is there already.
-// Nothing is kept of an image whose bytes are not the ones it names.
-func (p *Provider) StageState(_ context.Context, b hostvm.Binding, state Image) error {
+// dirs is the directories the controller says the image holds, which are
+// this machine's one configured name and no other. Nothing is kept of an
+// image whose bytes are not the ones it names.
+func (p *Provider) StageState(_ context.Context, b hostvm.Binding, dirs []string, state Image) error {
 	_, root, bound, err := p.binding(b.Team, b.Run)
 	switch {
 	case err != nil:
 		return err
+	case p.stateName == "" || len(dirs) != 1 || dirs[0] != p.stateName:
+		return errors.New("worker disks: the state image does not hold this machine's one state directory")
 	case bound:
 		return fmt.Errorf("worker disks: session %s of team %s has disks bound already", b.Run, b.Team)
 	case b.Generation < 1:
@@ -132,7 +136,10 @@ func (p *Provider) StageCheckout(ctx context.Context, b hostvm.Binding, image Im
 	if branch != c.GetBranch() || checkout != checkoutPath(root, key) {
 		return fmt.Errorf("worker disks: the checkout of session %s was made on %q at %s", b.Run, branch, checkout)
 	}
-	if err = g.RestoreVMCheckoutDisk(ctx, domain.RunID(key), received, hex.EncodeToString(image.Digest[:]), "", ""); err != nil {
+	// No VM of this create exists: its disks are not bound yet.
+	if err = p.whileStopped(domain.RunID(key), func() error {
+		return g.RestoreVMCheckoutDisk(ctx, domain.RunID(key), received, hex.EncodeToString(image.Digest[:]), "", "")
+	}); err != nil {
 		return fmt.Errorf("worker disks: install the checkout of session %s: %w", b.Run, err)
 	}
 	return bindRecord(root, b)
@@ -155,7 +162,7 @@ func (p *Provider) Discard(ctx context.Context, b hostvm.Binding) error {
 			if gitErr != nil {
 				return gitErr
 			}
-			if err = g.DiscardRunCheckout(ctx, domain.RunID(key)); err != nil {
+			if err = p.whileStopped(domain.RunID(key), func() error { return g.DiscardRunCheckout(ctx, domain.RunID(key)) }); err != nil {
 				return fmt.Errorf("worker disks: remove the checkout of session %s: %w", b.Run, err)
 			}
 		} else if !errors.Is(err, fs.ErrNotExist) {
