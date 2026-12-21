@@ -36,10 +36,8 @@ test('the Board counts every finished row and reads older ones on request', asyn
   // A subsession is counted on its lead's card, never a card of its own.
   await expect(finished.getByText(/^Port .* batch \d+$/)).toHaveCount(0)
   const lead = page.getByRole('region', { name: 'Working' }).getByRole('article').filter({ hasText: 'Lead the billing migration' })
-  await expect(lead.getByText('300 subsessions')).toBeVisible()
-  await expect(lead.getByRole('img', { name: '4 working' })).toBeVisible()
-  await expect(lead.getByRole('img', { name: '6 failed' })).toBeVisible()
-  await expect(lead.getByRole('img', { name: '290 done' })).toBeVisible()
+  // The tree mark and the total, with the split by state in its name.
+  await expect(lead.getByRole('img', { name: '300 subsessions: 4 working, 290 done, 6 failed' })).toBeVisible()
 
   await older.click()
   await expect(older).toHaveText('Show older (861)')
