@@ -333,6 +333,10 @@ func signInEnded(out io.Writer, agent, id string, login *protocol.AgentLogin, er
 		}
 		return mayStillRun(err, agent, id)
 	}
+	if login.ID == string(domain.DefaultLogin) {
+		_, err = fmt.Fprintf(out, "signed in the default login of %s: %s\n", agent, strings.TrimPrefix(describeLogin(*login), login.Name+": "))
+		return err
+	}
 	if agent == "codex" {
 		_, err = fmt.Fprintf(out, "Saved Codex login %s. Start a session with %s session --agent codex --login %s\n", describeLogin(*login), cli.SelfCommand(), shellquote.Quote(login.Name))
 		return err

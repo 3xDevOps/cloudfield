@@ -352,6 +352,10 @@ type RunController interface {
 	// exit code.
 	InstallAgent(ctx context.Context, member domain.MemberID, command string) (string, int, error)
 	RemoveAgent(ctx context.Context, member domain.MemberID, executables []string) ([]string, error)
+	// DefineAgent runs store, which saves member's definition of the agent
+	// name that keeps its login at credentialPaths, once nothing of
+	// member's still running was made without those paths.
+	DefineAgent(ctx context.Context, member domain.MemberID, name string, credentialPaths []string, store func() error) error
 	// SaveTerminalImage writes validated image bytes to the target account's
 	// persistent home and returns its absolute container-visible path.
 	SaveTerminalImage(ctx context.Context, actor domain.MemberID, run domain.RunID, extension string, data []byte) (string, error)

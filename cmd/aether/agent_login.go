@@ -97,6 +97,8 @@ func agentLogin(args []string) error {
 	switch {
 	case !found:
 		return fmt.Errorf(named("no agent %q; cloudfield agent list shows yours"), name)
+	case added == "" && agent.SignInRefused != "":
+		return errors.New(agent.SignInRefused)
 	case agent.LoginCommand == "":
 		return fmt.Errorf(named("agent %s has no sign-in command Cloudfield knows; run its own login in cloudfield terminal"), agent.Name)
 	case !agent.Installed:
@@ -140,6 +142,15 @@ func agentLogin(args []string) error {
 		}
 		return signInOnTerminal(os.Stdout, agent, *as, *console)
 	}
+	if agent.SignInSandbox {
+		if !term.IsTerminal(int(os.Stdin.Fd())) {
+			if agent.Name == "codex" {
+				return errors.New("to see the Codex device code, run this command in a terminal\n  cloudfield agent login codex")
+			}
+			return fmt.Errorf("%s signs in with %s in a sandbox of its own, which needs a terminal. The human runs this in their own terminal:\n  cloudfield agent login %s%s", agent.Name, command, shellquote.Quote(agent.Name), flags)
+		}
+		return signInDefault(os.Stdout, agent, *console)
+	}
 	if term.IsTerminal(int(os.Stdin.Fd())) {
 		return signInOnTerminal(os.Stdout, agent, "", *console)
 	}
@@ -178,6 +189,24 @@ func signInOnTerminal(out io.Writer, agent protocol.AgentInfo, as string, consol
 	// exec makes the sign-in the tab's own process, so the tab closes when it
 	// ends, Ctrl-C included; env runs a command that starts with VAR=value.
 	return runInOwnTab(out, newAgentTab("login", agent.Name), "sign-in", command, "exec env "+command, ", and the tab closes when it ends", again)
+}
+
+// signInDefault signs in the default login of agent in a sandbox of its
+// own, as a server with scoped sessions (agent.list's sign_in_sandbox)
+// has it: no terminal there holds a login.
+func signInDefault(out io.Writer, agent protocol.AgentInfo, console bool) error {
+	return withSignIn(agent.Name, func(cfg cli.Config, conn *cli.Conn, c *protocol.Client) error {
+		var added protocol.AgentLoginAddResult
+		if err := c.Call(protocol.MethodAgentLoginAdd, protocol.AgentLoginAddParams{Agent: agent.Name, Replace: string(domain.DefaultLogin), Console: console}, &added); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(out, "signing in the default login of %s: %s runs in a sandbox of its own; follow its prompts\n"+
+			"if this terminal goes before the sign-in ends, return to it with: %s\n",
+			agent.Name, agent.LoginCommand, attachCommand(cli.SelfCommand(), agent.Name, added.LoginID)); err != nil {
+			return err
+		}
+		return signIn(out, cfg, conn, c, agent.Name, added.LoginID)
+	})
 }
 
 // tabLimitRefusal is the server's scheduler.ErrTerminalTabLimit, whose code

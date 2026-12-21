@@ -413,6 +413,16 @@ from this or any other device. Opening **Add private login** for Codex or
 A default login's sign-in keeps running in the Environment terminal tab the
 dialog names. Opening **Sign in** again starts a new one. **Done** shows the login Cloudfield found.
 
+On a server with [scoped sessions](scoped-sessions.md#what-a-scoped-session-sees-of-the-home),
+`cloudfield agent login claude` and `cloudfield agent login codex` run the
+default login's sign-in in a sandbox of its own, and every other agent's
+sign-in is refused. The dashboard starts no default sign-in there: **Sign
+in** and setup show `Run this command in your terminal to sign in.` above
+`cloudfield agent login <agent>`, with a copy button. For an agent the
+server does not sign in, **Agents** has **See why** in place of **Sign
+in**, which shows the server's reason. Added logins sign in from the
+dashboard as before.
+
 The CLI does the same:
 
 ```sh

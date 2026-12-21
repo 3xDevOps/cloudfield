@@ -312,6 +312,10 @@ func (f *fakeLoginSignIns) RunningLoginSignIn(domain.MemberID, string) *protocol
 	return nil
 }
 
+func (f *fakeLoginSignIns) DefaultSignIn(context.Context, domain.MemberID, string) (bool, string) {
+	return false, ""
+}
+
 func (f *fakeLoginSignIns) AddedLoginsRefusal(context.Context, domain.MemberID, string) string {
 	return f.addedRefused
 }

@@ -7,6 +7,8 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -55,7 +57,14 @@ type loginSignIn struct {
 	shared bool
 	// replaces is the added login this sign-in signs in again, read only
 	// when it succeeds: everything the sign-in makes and removes is id's.
+	// domain.DefaultLogin makes it a sign-in of the default login
+	// (signsInDefault), and previous the login file the member's home held
+	// when it was reserved.
 	replaces domain.LoginID
+	previous []byte
+	// homeGone removes a default sign-in's home before the sign-in reads
+	// as ended, so the member's next one cannot lose its own.
+	homeGone sync.Once
 	// console: it runs the profile's ConsoleLoginCommand.
 	console bool
 	apiKey  bool
@@ -207,6 +216,9 @@ func (s *Scheduler) checkNewLoginName(ctx context.Context, member domain.MemberI
 // the agent's Anthropic Console sign-in. replaced, when set, is called with
 // the login once that happened.
 func (s *Scheduler) BeginLoginReplace(ctx context.Context, member domain.MemberID, agent string, replaces domain.LoginID, console bool, replaced func(domain.AgentLogin)) (domain.LoginID, error) {
+	if replaces == domain.DefaultLogin && s.cfg.ScopedSessions {
+		return s.beginDefaultSignIn(ctx, member, agent, console, replaced)
+	}
 	if err := s.refuseAddedLogins(ctx, member, agent); err != nil {
 		return "", err
 	}
@@ -349,7 +361,7 @@ func (s *Scheduler) StartLoginSignIn(ctx context.Context, member domain.MemberID
 	s.mu.Lock()
 	sign.endsAt = time.Now().Add(loginSignInTimeout)
 	sign.timer = time.AfterFunc(loginSignInTimeout, func() {
-		if removeErr := s.removeByCreationKey(context.Background(), loginSignInCreationKey(id)); removeErr != nil {
+		if removeErr := s.removeByCreationKey(context.Background(), sign.creationKey()); removeErr != nil {
 			slog.Warn("scheduler: end a sign-in that ran too long", "login", id, "error", removeErr)
 		}
 	})
@@ -363,7 +375,13 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 	}
 	ctx, cancel := context.WithTimeout(ctx, loginSignInProvision)
 	defer cancel()
-	profile, err := s.addedLoginProfile(ctx, sign.member, sign.member, sign.agent)
+	var profile harness.Profile
+	var err error
+	if sign.signsInDefault() {
+		profile, err = s.defaultSignInProfile(ctx, sign.member, sign.agent)
+	} else {
+		profile, err = s.addedLoginProfile(ctx, sign.member, sign.member, sign.agent)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -380,18 +398,21 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 		return nil, err
 	}
 	defer release()
-	if _, err = s.cfg.Logins.Add(sign.member, sign.agent, sign.id); err != nil {
-		return nil, err
+	run := &domain.Run{MemberID: member.ID, AccountMemberID: member.ID, Harness: sign.agent}
+	if !sign.signsInDefault() {
+		if _, err = s.cfg.Logins.Add(sign.member, sign.agent, sign.id); err != nil {
+			return nil, err
+		}
+		s.mu.Lock()
+		sign.created = true
+		s.mu.Unlock()
+		run.AccountLogin = sign.id
 	}
-	s.mu.Lock()
-	sign.created = true
-	s.mu.Unlock()
 	// A removal that finished while the directory was made must not leave a
 	// home or login recreated for a member who is gone.
 	if err = s.signInGoes(ctx, sign); err != nil {
 		return nil, err
 	}
-	run := &domain.Run{MemberID: member.ID, AccountMemberID: member.ID, AccountLogin: sign.id, Harness: sign.agent}
 	plan, err := s.BuildEnvironmentPlan(ctx, run, nil, member, profile, EnvironmentPurposeLogin)
 	if err != nil {
 		return nil, err
@@ -431,6 +452,11 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 		}
 		plan.Mounts = append(plan.Mounts, mounts...)
 	}
+	if sign.signsInDefault() {
+		if err = s.removeLeftDefaultSignIn(ctx, sign.member); err != nil {
+			return nil, err
+		}
+	}
 	cid, err := s.createContainer(ctx, runtime.Spec{
 		Name:             "login-" + string(sign.id),
 		Image:            plan.Image,
@@ -439,7 +465,7 @@ func (s *Scheduler) startSignInContainer(ctx context.Context, sign *loginSignIn,
 		Command:          assistantIdle,
 		Mounts:           plan.Mounts,
 		User:             plan.User,
-		CreationKey:      loginSignInCreationKey(sign.id),
+		CreationKey:      sign.creationKey(),
 		CPULimit:         limits.CPUs,
 		MemoryLimitBytes: limits.MemoryBytes,
 		PidsLimit:        limits.Pids,
@@ -491,7 +517,7 @@ func (s *Scheduler) cleanUpSignIn(ctx context.Context, sign *loginSignIn) error 
 	var err error
 retry:
 	for wait := time.Second; ; wait *= 2 {
-		if err = s.removeByCreationKey(ctx, loginSignInCreationKey(sign.id)); err == nil || wait > 4*time.Second {
+		if err = s.removeByCreationKey(ctx, sign.creationKey()); err == nil || wait > 4*time.Second {
 			break
 		}
 		select {
@@ -505,6 +531,11 @@ retry:
 		err = fmt.Errorf("its container could not be removed, so nothing was added; the server removes it at its next start: %w", err)
 	} else {
 		s.releaseTerminalReservation(sign.holder)
+		// A sign-in of the default login keeps its home until it is
+		// settled, and endLoginSignIn removes it.
+		if s.cfg.ScopedSessions && !sign.signsInDefault() {
+			s.removeScratch(signInScratchTag + string(sign.id))
+		}
 		if err = s.cfg.PTY.RemoveSessionTranscript(ctx, ptyhost.LoginSignInSession(sign.member, sign.id)); err != nil {
 			err = fmt.Errorf("its terminal transcript could not be removed, so nothing was added; the server removes it at its next start: %w", err)
 		}
@@ -545,6 +576,24 @@ func (s *Scheduler) finishLoginSignIn(sign *loginSignIn) {
 // login's directory when this attempt created it, and forgets the sign-in
 // once the result has waited long enough to be collected.
 func (s *Scheduler) endLoginSignIn(sign *loginSignIn, login domain.AgentLogin, err error) {
+	if sign.signsInDefault() {
+		sign.homeGone.Do(func() {
+			name := signInScratchTag + string(sign.member)
+			s.removeScratch(name)
+			s.mu.Lock()
+			left := sign.left
+			s.mu.Unlock()
+			if left == nil {
+				return
+			}
+			// Its sandbox or transcript is still there, and no login
+			// directory names them: the emptied home stays for the
+			// scratch sweep to find them by.
+			if mkErr := os.Mkdir(filepath.Join(s.scratchRoot(), name), 0o700); mkErr != nil {
+				slog.Warn("scheduler: keep the home of a sign-in that left its transcript", "member", sign.member, "error", mkErr)
+			}
+		})
+	}
 	s.mu.Lock()
 	ended, created := sign.ended, sign.created
 	sign.ended = true
@@ -626,7 +675,7 @@ func (s *Scheduler) cancelLoginSignIn(ctx context.Context, sign *loginSignIn, re
 		s.endLoginSignIn(sign, domain.AgentLogin{}, reason)
 		return nil
 	}
-	return s.removeByCreationKey(ctx, loginSignInCreationKey(sign.id))
+	return s.removeByCreationKey(ctx, sign.creationKey())
 }
 
 // CancelLoginSignIn ends member's sign-in id, unless it is ending already,
@@ -645,7 +694,7 @@ func (s *Scheduler) CancelLoginSignIn(ctx context.Context, member domain.MemberI
 	}
 	if !ending {
 		reason := errors.New("the sign-in was cancelled; nothing was added")
-		if sign.agent == "codex" && !sign.apiKey {
+		if sign.agent == "codex" && !sign.apiKey && !sign.signsInDefault() {
 			reason = fmt.Errorf("the Codex device sign-in was cancelled. Retry with %s", sign.codexDeviceCommand())
 		}
 		if err := s.cancelLoginSignIn(ctx, sign, reason); err != nil {
@@ -691,6 +740,9 @@ func (s *Scheduler) RunningLoginSignIn(member domain.MemberID, agent string) *pr
 // it signs in again. It refuses a Console API key, a login that never
 // signed in and one of an account the member already has another login of.
 func (s *Scheduler) settleLoginSignIn(ctx context.Context, sign *loginSignIn) (domain.AgentLogin, error) {
+	if sign.signsInDefault() {
+		return s.settleDefaultSignIn(sign)
+	}
 	identity, err := s.cfg.Logins.Inspect(sign.member, sign.agent, sign.id)
 	if err != nil {
 		return domain.AgentLogin{}, err
