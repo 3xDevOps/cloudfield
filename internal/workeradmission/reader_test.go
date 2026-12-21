@@ -1071,6 +1071,170 @@ func TestEarlierEpochRowsAreHistory(t *testing.T) {
 	})
 }
 
+// A controller that changes its key keeps its team and epoch, so the rows a
+// link was admitted on can reappear unchanged in the view for the new scope.
+func TestControllerKeyChangeEndsCarriedLinks(t *testing.T) {
+	rekeyed := scope
+	rekeyed.ControllerKey = "ctl-key-2"
+	rows := []Entry{entry("w1", Assign, 5), resident("w2", 6)}
+	claims := map[string]Candidate{
+		"ordinary link": candidate("w1", Assign, 5),
+		"resident link": candidate("w2", Withdraw, 6),
+	}
+
+	h := newHarness(t)
+	h.install(view(h712, rows...))
+	carried := map[string]Admission{}
+	for name, c := range claims {
+		a, err := h.r.Admit(c)
+		if err != nil {
+			t.Fatalf("Admit %s under the first key: %v", name, err)
+		}
+		carried[name] = a
+	}
+
+	r, err := New(h.config(rekeyed))
+	if err != nil {
+		t.Fatalf("New under the second key: %v", err)
+	}
+	h.r = r
+	install := func(hd Head, entries ...Entry) {
+		t.Helper()
+		v := view(hd, entries...)
+		v.Scope = rekeyed
+		resp := answer(h.begin(), Current)
+		resp.Scope, resp.Head, resp.View = rekeyed, hd, v
+		if applyErr := h.r.Apply(resp); applyErr != nil {
+			t.Fatalf("install %d/%d under the second key: %v", hd.Revision, hd.Issuance, applyErr)
+		}
+	}
+	install(h813, rows...)
+	fresh := map[string]Admission{}
+	for name, c := range claims {
+		c.Controller = rekeyed
+		a, admitErr := h.r.Admit(c)
+		if admitErr != nil {
+			t.Fatalf("Admit %s under the second key: %v", name, admitErr)
+		}
+		fresh[name] = a
+	}
+
+	check := func(when string) {
+		t.Helper()
+		for name, a := range fresh {
+			only, reviewErr := h.r.Review(a)
+			if reviewErr != nil || only != a.ResidentOnly {
+				t.Fatalf("Review of the new %s %s = %v, %v", name, when, only, reviewErr)
+			}
+		}
+		for name, a := range carried {
+			if _, reviewErr := h.r.Review(a); !errors.Is(reviewErr, ErrScope) {
+				t.Fatalf("Review of the carried %s %s = %v, want %v", name, when, reviewErr, ErrScope)
+			}
+		}
+	}
+	check("on unchanged rows")
+	install(head(9, 14, 7), entry("w1", Assign, 6), resident("w2", 6))
+	check("after a reassignment in the same scope")
+	h.now = t0.Add(MaxLife)
+	check("after expiry")
+}
+
+// A view whose write failed cannot return a link to ordinary service, also
+// not across a recovery hold, until a retry saves it.
+func TestFailedSaveLiftsNoRestriction(t *testing.T) {
+	h9 := head(9, 14, 7)
+	withdrawn := func() *View { return view(h813, resident("w1", 6), entry("w2", Assign, 5)) }
+	reassigned := func() *View { return view(h9, entry("w1", Assign, 7), entry("w2", Assign, 5)) }
+
+	h := newHarness(t)
+	h.install(v712())
+	full, err := h.admit("w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.install(withdrawn())
+	residentOnly := func(when string) {
+		t.Helper()
+		if only, reviewErr := h.r.Review(full); reviewErr != nil || !only {
+			t.Fatalf("Review %s = %v, %v; want kept for residents only", when, only, reviewErr)
+		}
+	}
+	residentOnly("after the saved withdrawal")
+
+	h.store.failSave = true
+	if h.current(h9, reassigned()) == nil {
+		t.Fatal("a failed write must be reported")
+	}
+	residentOnly("after the reassignment's failed write")
+	h.wantAdmit("w1", ErrNoLiveRead)
+	wantErr(t, h.current(h813, withdrawn()), ErrStale)
+
+	if h.unconfirmed() == nil {
+		t.Fatal("a failed write must be reported")
+	}
+	residentOnly("under a recovery hold whose write failed")
+	h.wantAdmit("w1", ErrRecoveryUnconfirmed)
+	h.store.failSave = false
+	if err = h.unconfirmed(); err != nil {
+		t.Fatalf("unconfirmed: %v", err)
+	}
+	residentOnly("under a saved recovery hold")
+	h.wantAdmit("w1", ErrRecoveryUnconfirmed)
+
+	h.install(reassigned())
+	if only, reviewErr := h.r.Review(full); reviewErr != nil || only {
+		t.Fatalf("Review after the saved retry = %v, %v; want ordinary service", only, reviewErr)
+	}
+	if _, err = h.r.Admit(candidate("w1", Assign, 7)); err != nil {
+		t.Fatalf("Admit after the saved retry: %v", err)
+	}
+}
+
+// A withdrawal and a removal learned on a failed write apply at once, and a
+// later view that also fails to save undoes neither.
+func TestFailedSaveStillRestrictsAndRemoves(t *testing.T) {
+	h9 := head(9, 14, 7)
+	restored := func() *View { return view(h9, entry("w1", Assign, 7), entry("w2", Assign, 7)) }
+
+	h := newHarness(t)
+	h.install(v712())
+	w1, err := h.admit("w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w2, err := h.admit("w2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stricter := func(when string) {
+		t.Helper()
+		if only, reviewErr := h.r.Review(w1); reviewErr != nil || !only {
+			t.Fatalf("Review(w1) %s = %v, %v; want kept for residents only", when, only, reviewErr)
+		}
+		if _, reviewErr := h.r.Review(w2); !errors.Is(reviewErr, ErrNotAssigned) {
+			t.Fatalf("Review(w2) %s = %v, want %v", when, reviewErr, ErrNotAssigned)
+		}
+		h.wantAdmit("w2", ErrNoLiveRead)
+	}
+
+	h.store.failSave = true
+	if h.current(h813, view(h813, resident("w1", 6))) == nil {
+		t.Fatal("a failed write must be reported")
+	}
+	stricter("after the withdrawal's failed write")
+	if h.current(h9, restored()) == nil {
+		t.Fatal("a failed write must be reported")
+	}
+	stricter("after a later view's failed write")
+
+	h.store.failSave = false
+	h.install(restored())
+	if only, reviewErr := h.r.Review(w1); reviewErr != nil || only {
+		t.Fatalf("Review(w1) after the saved retry = %v, %v; want ordinary service", only, reviewErr)
+	}
+}
+
 func TestStoredScope(t *testing.T) {
 	h := newHarness(t)
 	h.install(v712())
