@@ -27,8 +27,12 @@ diff.
 - Footer, 6px below, in `text-ui-sm` `text-icon-faint` with `tabular-nums` and 8px gaps: the state badge only when the
   column does not already say it, the age, the change size (`+a -d`, a zero count hidden), the owner's 20px avatar when
   it is not yours, then the one action as a card-size button ([controls.md](controls.md#buttons)) at the trailing end.
-  Its fill follows [One main action per view](controls.md#one-main-action-per-view). Meta that does not fit wraps to
-  a second line, never hidden; the badge, avatar and action keep their size.
+  Its fill follows [One main action per view](controls.md#one-main-action-per-view). A parent's subsessions are one
+  fact, the tree mark and the total, then how many need you and how many failed when any do, the whole split in its
+  tooltip and name; the overlaps chip keeps its number and drops its word under 30rem of footer. The footer
+  (`CardFooter`) keeps the avatar and the action at the trailing end of its first line; the facts take the room left,
+  the badge's words truncating first, and only where a narrow column leaves no other room do they flow as peers onto
+  a second line beside the action ([layout.md](layout.md#rows-keep-one-line)).
 - The whole card is one focus stop and opens its object; the action button is the only other target. Name the one action
   the object needs ([status-identity.md](status-identity.md#actions-by-state)); the rest goes in its hover card or menu.
 - Hover, when the card opens something: `shadow-card-hover`. Selected, while its popover is open (a reply to its
@@ -298,6 +302,9 @@ and it may show in two places only: behind an empty Enhanced conversation
   `--tone-wash` in the far top left. This and the launch splash are the only gradients and glows in the dashboard.
 - **Words.** No line passes behind a word: text over the field sits on an oval plate of the surface's fill, spread
   52px past the text's box and soft over 40px more (`field-plate`). It is a shadow, so it never makes a scroller scroll.
+  On New session the heading and the options row sit inside the calm ellipse around the box, which no line crosses;
+  its notes and More options sit on a rounded plate spread 16px and soft over 24px more
+  (`field-plate-block`).
 - **The still.** At rest, and always under reduced motion, the field is the rest drawing alone: plain continuous lines.
 - It takes no pointer events, never changes layout, and draws behind everything else in its positioned parent, which
   isolates. Its motion is in [motion.md](motion.md#stream-field).

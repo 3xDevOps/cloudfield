@@ -31,13 +31,10 @@ export function StaleReason() {
   return stale && !shown ? <span className="self-center text-ui-sm text-muted">Reconnect to act</span> : null
 }
 
-/** `keys`: the answers carry digits, so a fine pointer gets the hint that a number answers, seen while the card has
- * focus, as only then does a digit answer. It keeps its room meanwhile, so focusing the card moves no button. */
-export function RequestActions({ extras, keys = false, className, children }: { extras?: React.ReactNode; keys?: boolean; className?: string; children: React.ReactNode }) {
-  const stale = useStale()
+/** A request's answers at the trailing end, halves of a narrow card; each answer shows the digit that picks it. */
+export function RequestActions({ extras, className, children }: { extras?: React.ReactNode; className?: string; children: React.ReactNode }) {
   return (
     <div className={cn('flex min-w-0 flex-wrap items-center gap-2 coarse:gap-3', className)}>
-      {keys && !extras && !stale && <span aria-hidden className="invisible text-ui-sm text-icon-faint group-focus-within/request:visible coarse:hidden">Press a number to answer</span>}
       {extras}
       <StaleReason />
       <div className="ml-auto flex min-w-0 flex-1 flex-wrap justify-end gap-2 coarse:gap-3 @min-[21rem]:flex-none [&>*]:flex-1 @min-[21rem]:[&>*]:flex-none max-md:@min-[21rem]:flex-1 max-md:@min-[21rem]:[&>*]:flex-1">
@@ -121,9 +118,10 @@ export function AnswerRows({ label, answers, keys = false, className }: { label:
             >
               <Kbd aria-hidden className={cn('w-5 coarse:hidden', digit === undefined && 'invisible')}>{digit}</Kbd>
               <span className="flex min-w-0 flex-1 flex-col gap-px">
-                <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-ui font-medium text-text">
-                  <TextSwap mode="crossfade" layerClassName="break-words">{answer.label}</TextSwap>
-                  {answer.tags && <span id={`${id}-${index}-tags`} className="contents">{answer.tags}</span>}
+                {/* The tags keep the trailing top corner; the label wraps as text beside them. */}
+                <span className="flex min-w-0 items-start gap-x-2 text-ui font-medium text-text">
+                  <TextSwap mode="crossfade" className="min-w-0 flex-1" layerClassName="break-words">{answer.label}</TextSwap>
+                  {answer.tags && <span id={`${id}-${index}-tags`} className="flex shrink-0 items-center gap-1">{answer.tags}</span>}
                 </span>
                 {answer.note && <span id={`${id}-${index}`} className="text-ui-sm break-words text-muted">{answer.note}</span>}
               </span>
@@ -136,7 +134,7 @@ export function AnswerRows({ label, answers, keys = false, className }: { label:
   )
 }
 
-/** How long an answer holds: one full-width segmented control. */
+/** How long an answer holds: one full-width segmented control, a select where its four choices do not fit one line. */
 export function RequestPills({ value, onValueChange, items, disabled }: {
   value: string
   onValueChange: (value: string) => void
@@ -145,8 +143,7 @@ export function RequestPills({ value, onValueChange, items, disabled }: {
 }) {
   return (
     <RadioPills aria-label="How long" value={value} onValueChange={onValueChange} disabled={disabled} className="w-full">
-      {/* Two to a row in a narrow card, where four words in one row would run together. */}
-      {items.map((item) => <RadioPillsItem key={item.value} value={item.value} className="grow basis-2/5 @min-[28rem]:basis-0">{item.label}</RadioPillsItem>)}
+      {items.map((item) => <RadioPillsItem key={item.value} value={item.value} className="grow">{item.label}</RadioPillsItem>)}
     </RadioPills>
   )
 }

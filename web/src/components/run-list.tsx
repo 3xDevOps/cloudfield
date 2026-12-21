@@ -159,12 +159,12 @@ function Row({
       }}
       className={cn(
         columns,
-        'relative flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 py-2 pr-2.5 pl-3.5 transition-colors hover:bg-hover motion-reduce:transition-none @min-[48rem]:min-h-13.5',
+        'relative flex min-w-0 flex-col gap-1.5 py-2 pr-2.5 pl-3.5 transition-colors hover:bg-hover motion-reduce:transition-none @min-[48rem]:min-h-13.5',
         // The tree lines stay in the indent, outside the row's hover fill.
         nested && 'ml-[calc(var(--trunk)+--spacing(2.75))] pl-1.5',
       )}
     >
-      <div className="flex min-w-0 flex-[1_1_100%] items-center gap-2 @min-[48rem]:flex-auto">
+      <div className="flex min-w-0 items-center gap-2">
         {toggle ? (
           <CardControls>
             <Button
@@ -199,17 +199,20 @@ function Row({
           <ResumeIfAllowed run={run} />
         </CardControls>
       </div>
-      <span className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
-        <Avatar name={ownerName} member={owner} size="header" />
-        <span aria-hidden className="truncate">{ownerName}</span>
-      </span>
-      <CardControls className="flex-wrap justify-self-start">
-        <StateBadge tone={toneOf({ state, wait })} mark={markOf({ state, cause })} title={title}>{words.label}</StateBadge>
-        <RunInputIndicator run={run} />
-      </CardControls>
-      <CardControls className="ml-auto justify-self-end @min-[48rem]:ml-0">
-        <RelativeTime at={since} className="text-ui-sm whitespace-nowrap text-muted tabular-nums" />
-      </CardControls>
+      {/* Stacked, the facts share the line under the title; in the table each is a column of its own. */}
+      <div className="flex min-w-0 items-center gap-3 @min-[48rem]:contents">
+        <span className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
+          <Avatar name={ownerName} member={owner} size="header" />
+          <span aria-hidden className="truncate">{ownerName}</span>
+        </span>
+        <CardControls className="shrink-0 justify-self-start">
+          <StateBadge tone={toneOf({ state, wait })} mark={markOf({ state, cause })} title={title}>{words.label}</StateBadge>
+          <RunInputIndicator run={run} />
+        </CardControls>
+        <CardControls className="ml-auto shrink-0 justify-self-end @min-[48rem]:ml-0">
+          <RelativeTime compact at={since} aria-label={new Date(since).toLocaleString()} className="text-ui-sm whitespace-nowrap text-muted tabular-nums" />
+        </CardControls>
+      </div>
     </div>
   )
 }

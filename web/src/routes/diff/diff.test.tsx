@@ -466,7 +466,11 @@ test('Since the run started appears only once the base has moved past the fork p
 
   expect(await screen.findByRole('region', { name: 'newer.txt' })).toBeTruthy()
   expect(api.runPatch).toHaveBeenCalledWith(active.id, { from: 'forktree' })
-  expect(screen.getByRole('button', { name: 'Since the session started' })).toBeTruthy()
+  // The strip measures itself, and the comparison's words truncate before they push the tools out of it.
+  expect(screen.getByRole('group', { name: 'Changes' }).className).toContain('@container')
+  const compare = screen.getByRole('button', { name: 'Since the session started' })
+  expect(compare.className).toContain('min-w-0')
+  expect(compare.querySelector('span')!.className).toContain('truncate')
 })
 
 test('a comparison that fails shows the server message, keeps the other patch off screen, and Refresh retries it', async () => {
@@ -1247,8 +1251,9 @@ test('a large patch is not refetched on a new snapshot; the strip offers New cha
 
   act(() => useStore.getState().noteDiffSnapshot(active.id, { time: '2026-08-14T10:03:00Z', files: [{ path: 'newer.txt', additions: 1, deletions: 0 }] }))
   const refresh = await screen.findByRole('button', { name: 'Load new changes' })
-  // A phone-wide toolbar wraps its actions instead of pushing Publish past the edge.
-  expect(refresh.parentElement!.className).toContain('flex-wrap')
+  // A phone gives the strip's tools a line of their own, and a narrow one folds this button to its icon, so Publish stays in reach.
+  expect(screen.getByRole('group', { name: 'Changes' }).className).toContain('max-md:flex-col')
+  expect(within(refresh).getByText('Load new changes').className).toContain('@max-[30rem]:sr-only')
   expect(api.runPatch).not.toHaveBeenCalled()
   expect(screen.queryByRole('region', { name: 'newer.txt' })).toBeNull()
 

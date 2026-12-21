@@ -320,8 +320,9 @@ function Card({ run, compact, onChanges, go, send, agentName }: { run: RunRecord
       {[...errors, ...(failure ? [failure] : [])].map((error, index) => (
         <Callout key={index} role="alert" tone="failed" className="whitespace-pre-wrap">{error}</Callout>
       ))}
-      <footer className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-        <p className={cn('min-w-0 flex-1 basis-40 break-words text-ui-sm @max-[400px]/git:basis-full', said?.tone === 'failed' ? 'text-state-failed' : 'text-muted')}>{status}</p>
+      {/* The action keeps its place at the end; the status, which may say why a send failed, wraps beside it as text. */}
+      <footer className="flex min-w-0 items-center gap-x-3">
+        <p className={cn('min-w-0 flex-1 break-words text-ui-sm', said?.tone === 'failed' ? 'text-state-failed' : 'text-muted')}>{status}</p>
         {primary}
       </footer>
       <p aria-live="polite" className="sr-only">{announced}</p>

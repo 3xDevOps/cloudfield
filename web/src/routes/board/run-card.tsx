@@ -1,16 +1,16 @@
 import { memo, useMemo, useRef } from 'react'
+import { Network } from '@/components/icons'
 import { modeLabel } from '@/components/launch/modes'
 import { ProtectedMark } from '@/components/protected-mark'
 import { Slot } from '@/components/slots'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
-import { Card, CardControls, CardTitle } from '@/components/ui/card'
+import { Card, CardControls, CardFooter, CardTitle, givesWay } from '@/components/ui/card'
 import { Popover, PopoverAnchor } from '@/components/ui/popover'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { Shimmer } from '@/components/ui/shimmer'
 import { StateBadge, StatusMark, type Tone } from '@/components/ui/status-dot'
 import { Tooltip } from '@/components/ui/tooltip'
-import { waitsForSubsessions } from '@/lib/needs-you'
 import { useCanResume } from '@/lib/resume'
 import { groupLabel, markOf, runLabel, stateLabel, stateTitle, stateWords, toneOf } from '@/lib/status'
 import { useClock } from '@/lib/clock'
@@ -19,7 +19,7 @@ import { CardActionButton, homeAction, ReplyComposer, ResumeButton, setReplying,
 import type { BoardCard } from '@/routes/board/selectors'
 import { useStore } from '@/store'
 import { diffTotals, notCurrentLine } from '@/store/diff'
-import { childRunsText, type TreeSummary } from '@/store/selectors'
+import { childRunCount, childRunsText, type TreeSummary } from '@/store/selectors'
 
 /** Indents a wide card's description and footer under its title, past the 14px glyph and 12px gap. */
 export const wideIndent = '@min-[365px]:pl-6.5'
@@ -50,8 +50,6 @@ export function useSessionFacts(card: BoardCard) {
     sentence: stateTitle({ state, reason, next: card.next, cause: card.cause, wait }, since, now),
     action: homeAction(card, resumes),
     resumes,
-    /** False where the label already counts the open subsessions. */
-    countsChildren: !(state === 'waiting-agents' && waitsForSubsessions(run)),
     owner: mine ? undefined : { name: card.owner?.display_name ?? run.member_id, member: card.owner },
   }
 }
@@ -137,22 +135,28 @@ export const RunCard = memo(function RunCard({ card, agentName, repeats }: {
           {facts.description && (facts.live ? <Shimmer text={facts.description} className="block truncate pl-5.25 text-ui-sm" /> : (
             <p className={cn('pl-5.25 text-ui-sm break-words', needsYou ? 'line-clamp-2 text-text' : 'truncate text-muted')}>{facts.description}</p>
           ))}
-          <div className="mt-0.5 flex min-h-6.5 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pl-5.25 text-ui-sm text-icon-faint">
-            {addsToGroup(card, facts.label, repeats) && <StateBadge tone={facts.tone} mark={facts.mark} label={facts.label} title={facts.sentence}>{facts.label}</StateBadge>}
-            <span title={facts.sentence} className="flex min-w-0 flex-auto flex-wrap items-center gap-x-2 tabular-nums">
-              <RelativeTime compact at={facts.since} />
-              {card.workspaceName && <span className="max-w-full truncate">{card.workspaceName}</span>}
-              {card.childRuns && <ChildRunCounts summary={card.childRuns} counted={facts.countsChildren} />}
-              <SessionChanges runId={run.id} />
-              <CardControls className="empty:hidden">
-                <Slot name="card:meta" run={run} />
-              </CardControls>
-            </span>
-            <span className="ml-auto flex shrink-0 items-center gap-2 empty:hidden">
-              {facts.owner && <Avatar name={facts.owner.name} member={facts.owner.member} size="header" />}
-              <SessionActions card={card} facts={facts} onReply={() => setReplying(run.id, true)} />
-            </span>
-          </div>
+          <CardFooter
+            title={facts.sentence}
+            className="mt-0.5 pl-5.25"
+            facts={(
+              <>
+                {addsToGroup(card, facts.label, repeats) && <StateBadge tone={facts.tone} mark={facts.mark} label={facts.label} title={facts.sentence} className={givesWay}>{facts.label}</StateBadge>}
+                <RelativeTime compact at={facts.since} />
+                {card.workspaceName && <span className="max-w-full min-w-0 truncate">{card.workspaceName}</span>}
+                {card.childRuns && <ChildRunCounts summary={card.childRuns} />}
+                <SessionChanges runId={run.id} />
+                <CardControls className="empty:hidden">
+                  <Slot name="card:meta" run={run} />
+                </CardControls>
+              </>
+            )}
+            controls={(
+              <>
+                {facts.owner && <Avatar name={facts.owner.name} member={facts.owner.member} size="header" />}
+                <SessionActions card={card} facts={facts} onReply={() => setReplying(run.id, true)} />
+              </>
+            )}
+          />
         </Card>
       </PopoverAnchor>
       {replying && (
@@ -174,14 +178,22 @@ const childStates: { key: keyof TreeSummary['counts']; tone: Tone; words: string
   { key: 'failed', tone: 'failed', words: 'failed' },
 ]
 
-export function ChildRunCounts({ summary, counted }: { summary: TreeSummary; counted: boolean }) {
+/**
+ * A session's subsessions as its sidebar row draws them: the tree mark and the total, then how many need you and how
+ * many failed. The split by every state is its name and tooltip; the Session tree and Details show it in full.
+ */
+export function ChildRunCounts({ summary }: { summary: TreeSummary }) {
   const { counts } = summary
-  const shown = childStates.filter(({ key }) => counts[key] > 0)
+  const states = childStates.filter(({ key }) => counts[key] > 0)
+  const name = `${childRunsText(summary)}: ${states.map(({ key, words }) => `${counts[key]} ${words}`).join(', ')}`
   return (
-    <span className="flex shrink-0 items-center gap-2 tabular-nums">
-      {counted && <span>{childRunsText(summary)}</span>}
-      {shown.map(({ key, tone, words }) => (
-        <span key={key} role="img" aria-label={`${counts[key]} ${words}`} title={`${counts[key]} ${words}`} className="flex items-center gap-1">
+    <span role="img" aria-label={name} title={name} className="flex shrink-0 items-center gap-2 tabular-nums">
+      <span className="flex items-center gap-0.5">
+        <Network aria-hidden className="size-3" />
+        {childRunCount(summary)}
+      </span>
+      {states.filter(({ key }) => key === 'needsYou' || key === 'failed').map(({ key, tone }) => (
+        <span key={key} className="flex items-center gap-1">
           <StatusMark tone={tone} size={12} />
           {counts[key]}
         </span>

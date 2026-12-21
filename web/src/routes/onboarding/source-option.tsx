@@ -92,7 +92,7 @@ export function OnboardingSourceOption({
               ? 'Start sessions from a remote branch. No local clone needed.'
               : 'No remote repository connected. A workspace admin can connect one.'}</p>}
       </div>
-      {canManageSource && !error && <div className="flex flex-wrap gap-2">
+      {canManageSource && !error && <div data-flow className="flex flex-wrap gap-2">
         {status?.enabled ? <>
           {ready && <Button size="sm" variant="secondary" disabled={fetching} onClick={() => void fetchLatest()}><RefreshCw aria-hidden />{fetching ? 'Fetching…' : 'Fetch latest'}</Button>}
           <Button size="sm" variant={ready ? 'secondary' : 'primary'} disabled={fetching} onClick={() => setDialog('public')}>

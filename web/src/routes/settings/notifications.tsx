@@ -349,7 +349,8 @@ export function WatchNotifySection({ client, subscriptions = 0 }: { client: Api;
             <ChoiceCard
               key={l.level}
               value={l.level}
-              label={<>{l.label}{l.level === 'batched' && <Badge>Default</Badge>}</>}
+              label={l.label}
+              tag={l.level === 'batched' && <Badge>Default</Badge>}
               description={l.help}
             />
           ))}

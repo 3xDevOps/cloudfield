@@ -239,7 +239,6 @@ function ModelSection({ client, settings, used, onSaved }: { client: Api; settin
         label="Model the assistant uses"
         labelFor="settings-assistant-model"
         help={help}
-        stackControl
         control={agent && settings && (used === false ? (
           // Listing the models can start the member's environment, which nothing does for the assistant while it is off.
           <span id="settings-assistant-model" className="text-ui-sm text-muted">{`Model: ${value ? (listed?.find((model) => model.id === value)?.name ?? value) : 'Agent default'}`}</span>

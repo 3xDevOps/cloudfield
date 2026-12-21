@@ -268,7 +268,7 @@ export function Roster({ client, invited, alone }: { client: Api; invited?: Reac
       : <span>{seen ? <>seen <RelativeTime at={seen} /></> : 'Offline'}</span>
     return (
       <Collapsible key={member.id} asChild open={expanded}>
-        <li id={rowID(member)} tabIndex={-1} aria-label={member.display_name} className={cn(tableRow, expanded && 'bg-hover')}>
+        <li id={rowID(member)} tabIndex={-1} aria-label={member.display_name} data-flow className={cn(tableRow, expanded && 'bg-hover')}>
           <Who
             face={<Face member={member} presence={online.has(member.id) ? undefined : 'offline'} />}
             name={member.display_name}
@@ -285,7 +285,7 @@ export function Roster({ client, invited, alone }: { client: Api; invited?: Reac
               )
               : <>{github && <><span className="min-w-0 truncate">@{github}</span><span aria-hidden>/</span></>}<span className="shrink-0">{presenceWord}</span></>}
           />
-          <span className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2 pl-10.5 @min-[50rem]:contents">
+          <span data-flow className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2 pl-10.5 @min-[50rem]:contents">
             <span className={cn(cell, 'empty:@max-[50rem]:hidden')}>
               {canRole
                 ? (
@@ -399,7 +399,7 @@ export function Roster({ client, invited, alone }: { client: Api; invited?: Reac
               {pending.map((member) => {
                 const login = signIns[member.id]?.tailnet_login
                 return (
-                  <li key={member.id} aria-label={member.display_name} className={tableRow}>
+                  <li key={member.id} aria-label={member.display_name} data-flow className={tableRow}>
                     <Who
                       face={<Face member={member} />}
                       name={member.display_name}

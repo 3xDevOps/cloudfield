@@ -74,14 +74,17 @@ export function SummaryStrip({
     <div
       role="group"
       aria-label="Changes"
-      className="flex min-h-(--panel-head-height) min-w-0 shrink-0 flex-wrap items-center gap-x-1 gap-y-0.5 border-b border-seam bg-canvas py-1 pr-1.5 pl-2 text-ui-sm text-muted"
+      // A phone's finger-sized tools cannot share a line with the files and the comparison: they take a line of their own.
+      // Its folds measure the strip, which the file list narrows; the counts go inline where the pane shows that list.
+      className="@container flex min-h-(--panel-head-height) min-w-0 shrink-0 items-center gap-x-1 gap-y-1 border-b border-seam bg-canvas py-1 pr-1.5 pl-2 text-ui-sm text-muted max-md:flex-col max-md:items-stretch"
     >
-      <span className="hidden items-center gap-2 px-1 tabular-nums @min-[780px]:flex">{counts}</span>
+      <div className="flex min-w-0 items-center gap-x-1 md:contents">
+      <span className="hidden items-center gap-2 px-1 tabular-nums @min-[780px]/pane:flex">{counts}</span>
       <Menu>
         <MenuTrigger asChild>
-          <Button variant="ghost" size="header" disabled={files.length === 0} className="gap-2 font-normal tabular-nums @min-[780px]:hidden">
+          <Button variant="ghost" size="header" disabled={files.length === 0} className="gap-2 font-normal tabular-nums @min-[780px]/pane:hidden">
             {counts}
-            <ChevronDown />
+            <ChevronDown className="@max-[26rem]:hidden" />
           </Button>
         </MenuTrigger>
         <MenuContent align="start" className="max-w-[min(32rem,calc(100vw-1rem))]">
@@ -98,7 +101,8 @@ export function SummaryStrip({
       </Menu>
       <CompareMenu run={run} comparison={comparison} onSelect={onCompare} />
       <ConflictChips run={run} toolbar />
-      <span className="ml-auto flex flex-wrap items-center justify-end gap-0.5">
+      </div>
+      <span className="ml-auto flex shrink-0 items-center justify-end gap-0.5">
         <Button variant="ghost" size="icon-sm" label="Wrap lines" aria-pressed={wrap} onClick={() => onWrap(!wrap)}>
           <WrapText />
         </Button>
@@ -109,7 +113,7 @@ export function SummaryStrip({
           <ChevronsDownUp />
         </Button>
         {behind ? (
-          <Button variant="secondary" size="header" className="mx-0.5" onClick={onRefresh}>
+          <Button variant="secondary" size="header" className="mx-0.5" fold="@max-[30rem]:sr-only" onClick={onRefresh}>
             <RefreshCw className={cn(loading && 'animate-spin motion-reduce:animate-none')} />
             Load new changes
           </Button>

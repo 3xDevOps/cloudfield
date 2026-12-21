@@ -123,6 +123,7 @@ A control nobody can see is a control nobody uses.
 | Pressed | Scales to `--scale-press`; `primary` also takes `bg-action-pressed`. |
 | Busy | `busy`: the label stays and a 14px `Spinner` takes the leading icon's place, so the width stays too; without one, a trailing keycap gives its place and keeps its width under the spinner, and a button with neither gets the spinner before its label. The button keeps its look, sets `aria-busy` and `aria-disabled`, so it reads as unavailable, and ignores further clicks. |
 | Disabled | Every variant fades to `--opacity-muted`, with no hover or press; its tooltip says why ([Every control](#every-control)). |
+| Folded | `fold` takes a container query that hides the words, such as `@max-[34rem]/finish:sr-only`: short of room the button keeps its icon, its words stay its accessible name, and its tooltip says them while they are hidden ([layout.md](layout.md#rows-keep-one-line)). |
 | Confirmed | A button that reports its result in place keeps its width: Copy branch name becomes Copied with a `text-state-done` check, swapped through `TextSwap` and `IconSwap` ([motion.md](motion.md#content-swap)). `CopyButton` does this for 1.4s and shows no toast: with words as its `children` it is a text button that keeps the width of the longer of its words and Copied; without, a 24px ghost icon button named by `label`. |
 
 ### One main action per view
@@ -204,7 +205,8 @@ Standard, Background), how often something repeats, how long an answer holds. It
 confirmed by a button, where it is a draft like every field ([forms.md](forms.md#form-layout)).
 
 - Track: 28px (`h-7`), `bg-soft`, `shadow-sunk`, `rounded-control`, 3px padding, as wide as its segments and never
-  wider than its container; segments that do not fit wrap inside it. Segment: 22px (`h-5.5`), 8px side padding,
+  wider than its container; its segments never wrap. Where they do not fit on one line the control shows as a
+  [select](forms.md#selects-and-comboboxes) with the same name, value and choices, and turns back once its container has room. Segment: 22px (`h-5.5`), 8px side padding,
   `text-ui-sm` 500 `text-muted`, a 13px icon 6px from the word; hover `text-text`. On a coarse pointer the track is
   44px; each segment is 38px tall and at least 44px wide, and its hit area spans the track's full height.
 - A track inside a strip that scrolls sideways (`FadeStrip`) stays one row (`max-w-none flex-nowrap`) and scrolls.

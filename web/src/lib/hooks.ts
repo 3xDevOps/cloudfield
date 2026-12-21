@@ -90,6 +90,34 @@ export function useElementSize<T extends HTMLElement>(beforePaint = false): [(no
   return [setNode, size]
 }
 
+/**
+ * Whether a control that keeps one line has folded to its narrow form: true once its content overflows its box, false
+ * again whenever the box's parent grows, which renders it unfolded to measure once more. A box that measures nothing,
+ * as in jsdom, never folds; a `null` node never folds.
+ */
+export function useOverflowFold(node: HTMLElement | null): boolean {
+  const [folded, setFolded] = useState(false)
+  const overflows = (el: HTMLElement) => el.scrollWidth > el.clientWidth + 1
+  useLayoutEffect(() => {
+    if (!folded && node && overflows(node)) setFolded(true)
+  })
+  useLayoutEffect(() => {
+    const parent = node?.parentElement
+    if (!node || !parent) return
+    let width = parent.clientWidth
+    const observer = new ResizeObserver(() => {
+      const next = parent.clientWidth
+      // Before paint, so the control never shows a frame in the wrong form.
+      if (next > width) flushSync(() => setFolded(false))
+      else if (overflows(node)) flushSync(() => setFolded(true))
+      width = next
+    })
+    observer.observe(parent)
+    return () => observer.disconnect()
+  }, [node])
+  return folded
+}
+
 export const coarsePointer = '(pointer: coarse)'
 
 const belowSm = '(max-width: 639px)'

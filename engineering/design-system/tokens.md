@@ -355,6 +355,9 @@ and `easing()` in `web/src/lib/motion.ts`; code names a token, never a literal t
 | `--duration-field-run-out` | 680ms | The stream field's ring from the caret and its current running out, at a first keystroke or message. |
 | `--duration-field-surge` | 520ms | The stream field carried off downstream into an Enhanced session. |
 | `--duration-field-comb` | 620ms | The stream field combed flat into a Standard session's rows. |
+| `--duration-launch-travel` | 540ms | The session's message box travelling from New session's box to its dock. |
+| `--duration-launch-rise` | 420ms | The task rising from New session's box to the session's first message or prompt line. |
+| `--duration-launch-handoff` | 560ms | New session handing over to an Enhanced session, from the session showing to the page going. |
 
 Each role has a `duration-<role>` utility that also sets `--tw-duration`, so a later `transition-*` class cannot reset
 it. Raw steps cover the rest: `--duration-100`, `-130`, `-150`, `-200`, `-220`, `-250`, `-300`, `-360`, `-450`, `-500`,

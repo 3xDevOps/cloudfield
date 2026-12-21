@@ -50,7 +50,7 @@ export function ViewHeader({
           </Button>
           {actions}
         </div>
-        <div className="flex flex-wrap items-center gap-2 pr-3 pb-2 pl-3.5">
+        <div data-flow className="flex flex-wrap items-center gap-2 pr-3 pb-2 pl-3.5">
           <h1 tabIndex={-1} className="min-w-0 flex-auto truncate text-page-title text-text outline-none">
             {title}
           </h1>

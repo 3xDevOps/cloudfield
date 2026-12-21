@@ -82,7 +82,6 @@ function LinearBody({ client }: { client: Api }) {
         <SettingRow
           label={status.refused ? 'Linear refused your saved key' : 'Could not reach Linear'}
           labelFor="linear-api-key"
-          stackControl
           help={status.refused ? 'Paste a new key to replace it, or Disconnect to remove it.' : 'Your key is saved. Retry, paste a new key to replace it, or Disconnect to remove it.'}
           control={
             <span className="flex items-center gap-2">
@@ -109,7 +108,6 @@ function LinearBody({ client }: { client: Api }) {
       ) : status.error ? (
         <SettingRow
           label="Could not read your Linear connection"
-          stackControl
           help="Cloudfield could not check the connection. Your key is unchanged."
           control={<Button size="sm" variant="secondary" onClick={() => void loadLinear(useStore, client)}>Retry</Button>}
         >
