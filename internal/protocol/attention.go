@@ -134,12 +134,14 @@ type AttentionItem struct {
 
 // AttentionKept is a checkout the server keeps of subsession RunID, for the
 // Reason its record's publish_refusals give: run.resume of RunID takes it
-// up and run.discard deletes it.
+// up and run.discard deletes it. Repository is the name of the checkout's
+// repository, as RunRepo.Name, empty for a run of one repository.
 type AttentionKept struct {
-	RunID  string `json:"run_id"`
-	Title  string `json:"title"`
-	Branch string `json:"branch"`
-	Reason string `json:"reason"`
+	RunID      string `json:"run_id"`
+	Title      string `json:"title"`
+	Repository string `json:"repository,omitempty"`
+	Branch     string `json:"branch"`
+	Reason     string `json:"reason"`
 }
 
 // AttentionHold is the push of the caller's own item while it waits on

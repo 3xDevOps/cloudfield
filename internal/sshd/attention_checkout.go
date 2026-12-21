@@ -29,7 +29,12 @@ func (s *Server) checkoutRefused(ctx context.Context, run domain.RunID) *protoco
 
 // keptRun is an ended session with a checkout-kept row a person settles,
 // and the ended session its row stands under (store.KeptUnder).
-type keptRun struct{ run, under *domain.Run }
+// repository names run's own repository, when it has others too.
+type keptRun struct {
+	run, under *domain.Run
+	rows       []domain.PublishRefusal
+	repository string
+}
 
 // keptRuns are the keptRuns, the oldest session first.
 func (s *Server) keptRuns(ctx context.Context) ([]keptRun, error) {
@@ -39,7 +44,11 @@ func (s *Server) keptRuns(ctx context.Context) ([]keptRun, error) {
 	}
 	var runs []keptRun
 	for _, row := range rows {
-		if row.Outcome != domain.PublishCheckoutKept || slices.ContainsFunc(runs, func(k keptRun) bool { return k.run.ID == row.Run }) {
+		if row.Outcome != domain.PublishCheckoutKept {
+			continue
+		}
+		if n := len(runs); n > 0 && runs[n-1].run.ID == row.Run {
+			runs[n-1].rows = append(runs[n-1].rows, row)
 			continue
 		}
 		run, getErr := s.cfg.Store.GetRun(ctx, row.Run)
@@ -56,9 +65,18 @@ func (s *Server) keptRuns(ctx context.Context) ([]keptRun, error) {
 		if underErr != nil {
 			return nil, underErr
 		}
-		if under.Status.Terminal() {
-			runs = append(runs, keptRun{run, under})
+		if !under.Status.Terminal() {
+			continue
 		}
+		k := keptRun{run: run, under: under, rows: []domain.PublishRefusal{row}}
+		if len(run.Extras) > 0 {
+			ws, wsErr := s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID)
+			if wsErr != nil {
+				return nil, wsErr
+			}
+			k.repository = ws.Name
+		}
+		runs = append(runs, k)
 	}
 	slices.SortStableFunc(runs, func(a, b keptRun) int { return a.run.CreatedAt.Compare(b.run.CreatedAt) })
 	return runs, nil
@@ -105,8 +123,12 @@ func (s *Server) keptItems(ctx context.Context, ws domain.WorkspaceID, actor per
 			}
 			continue
 		}
-		for _, r := range refusals {
-			g.below = append(g.below, protocol.AttentionKept{RunID: string(run.ID), Title: push.RunTitle(run), Branch: r.Branch, Reason: r.Error})
+		for _, row := range k.rows {
+			name := k.repository
+			if i := slices.IndexFunc(run.Extras, func(r domain.RunRepo) bool { return r.Key == row.Key }); i >= 0 {
+				name = run.Extras[i].Name
+			}
+			g.below = append(g.below, protocol.AttentionKept{RunID: string(run.ID), Title: push.RunTitle(run), Repository: name, Branch: row.Branch, Reason: row.Failure})
 		}
 	}
 	for _, g := range order {

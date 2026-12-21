@@ -144,7 +144,7 @@ func attentionRowOf(it protocol.AttentionItem, l links, s Surface, actions bool)
 		row.Reason = cmp.Or(stalledLabels[it.Stalled], "Stalled: "+it.Stalled)
 	}
 	for _, k := range it.Kept[:min(len(it.Kept), maxKept)] {
-		text.Kept = append(text.Kept, protocol.AttentionKept{RunID: k.RunID, Title: clip(k.Title, maxReport), Branch: clip(k.Branch, maxReport), Reason: clip(k.Reason, maxReport)})
+		text.Kept = append(text.Kept, protocol.AttentionKept{RunID: k.RunID, Title: clip(k.Title, maxReport), Repository: clip(k.Repository, maxReport), Branch: clip(k.Branch, maxReport), Reason: clip(k.Reason, maxReport)})
 	}
 	switch {
 	case it.Request != nil:

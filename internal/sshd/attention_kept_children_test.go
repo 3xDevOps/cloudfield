@@ -152,3 +152,30 @@ func TestADeletedParentsKeptCheckoutsAreOneRow(t *testing.T) {
 		t.Errorf("items = %+v, want one row under the oldest subsession that lists both", items)
 	}
 }
+
+// Two repositories of one subsession can have the same branch name, so
+// each of its entries names its repository.
+func TestAKeptRepositoryIsNamed(t *testing.T) {
+	f := newKeptFamily(t)
+	docs := &domain.Workspace{Name: "docs", BaseBranch: "main"}
+	if err := f.store.CreateWorkspace(t.Context(), docs); err != nil {
+		t.Fatal(err)
+	}
+	run := f.child("both")
+	key := domain.RepoKey(run.ID, 1)
+	if err := f.db.SetRunRepos(t.Context(), run.ID, []domain.RunRepo{{WorkspaceID: docs.ID, Name: "docs", Path: "/repos/docs", Branch: run.Branch, BaseBranch: "main"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.SetPublishRefusal(t.Context(), domain.PublishRefusal{Run: run.ID, Key: key, Workspace: docs.ID, Branch: run.Branch,
+		Outcome: domain.PublishCheckoutKept, Failure: "a dirty worktree", UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	f.end(f.parent)
+	want := []protocol.AttentionKept{
+		{RunID: string(run.ID), Title: "both", Repository: f.ws.Name, Branch: run.Branch, Reason: "a stash holds work"},
+		{RunID: string(run.ID), Title: "both", Repository: "docs", Branch: run.Branch, Reason: "a dirty worktree"},
+	}
+	if it := f.items()[f.parent.ID]; !slices.Equal(it.Kept, want) || it.Reason != "Checkouts kept for 1 subsession" {
+		t.Fatalf("item = %+v, want both repositories of the one subsession named: %+v", it, want)
+	}
+}
