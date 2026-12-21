@@ -391,6 +391,108 @@ func TestIntegrationSeveralLoginsEndToEnd(t *testing.T) {
 	}
 }
 
+// TestIntegrationSeveralLoginsUsageCredits: Ada's default login is at its
+// plan limit. A launch passes it over until she sets it to spend usage
+// credits, then starts and stays there; once that session reports its limit
+// it moves to her second login, and the next launch passes the default over
+// though the switch is still on.
+func TestIntegrationSeveralLoginsUsageCredits(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	rt := newCountedRuntime()
+	usage := &stubLoginUsage{used: map[domain.Account]float64{}}
+	e := &coordEnv{rt: rt, image: "e2e/fake", usage: usage}
+	srv := e.seed(ctx, t, false)
+	signInDefault(t, e.dataDir, e.ada.id)
+	second := domain.LoginID("lgn-second0000")
+	addLogin(ctx, t, srv, e.dataDir, e.ada.id, second, "second")
+	usage.set(domain.AccountOf(e.ada.id), 100)
+	usage.set(domain.Account{Member: e.ada.id, Login: second}, 20)
+	ada := newCLIUser(t, buildCLIBinary(t), srv.addr, e.keyPath)
+	cli := func(args ...string) string {
+		t.Helper()
+		out, stderr, code := ada.cli(args...)
+		t.Logf("$ cloudfield %s\n%s%s", strings.Join(args, " "), out, stderr)
+		if code != 0 {
+			t.Fatalf("cloudfield %v exited %d: %s", args, code, stderr)
+		}
+		return out
+	}
+	ctrl, client := srv.control(t, e.ada.key)
+	defer func() { _ = client.Close() }()
+	agent := newCuedClaude(t)
+	launches := 0
+	launch := func(task string) protocol.Run {
+		t.Helper()
+		rt.script(task, agent.run)
+		id := strings.Fields(cli("session", task, "--agent", "claude", "--mode", "background"))[1]
+		launches++
+		agent.started(t, launches)
+		return waitLoginRun(t, ctrl, id, func(r protocol.Run) bool { return r.Status == string(domain.RunRunning) })
+	}
+	credits := func() (onDefault, onSecond bool) {
+		t.Helper()
+		var logins []protocol.AgentLogin
+		if err := json.Unmarshal([]byte(cli("agent", "logins", "--json")), &logins); err != nil {
+			t.Fatal(err)
+		}
+		if len(logins) != 2 || logins[0].Name != "default" || logins[0].Kind != memberhome.LoginSubscription || logins[1].Name != "second" {
+			t.Fatalf("agent logins = %+v; want the default subscription login, then second", logins)
+		}
+		return logins[0].UsageCredits, logins[1].UsageCredits
+	}
+
+	// 1. Switch off: the default login at its limit is passed over.
+	if run := launch("work with usage credits off"); run.AccountLogin != string(second) {
+		t.Fatalf("with usage credits off the launch started on login %q; want second", run.AccountLogin)
+	}
+
+	// 2. Switch on: the launch starts on the default login and stays.
+	if out := cli("agent", "logins", "credits", "default", "on"); !strings.HasPrefix(out, "login default: at its plan limit Cloudfield keeps choosing it") {
+		t.Fatalf("agent logins credits default on printed %q", out)
+	}
+	if onDefault, onSecond := credits(); !onDefault || onSecond {
+		t.Fatalf("usage credits on default %v, second %v; want on for the default login only", onDefault, onSecond)
+	}
+	onCredits := launch("work on usage credits")
+	if onCredits.AccountLogin != "" {
+		t.Fatalf("with usage credits on the launch started on login %q; want the default login", onCredits.AccountLogin)
+	}
+	time.Sleep(2 * time.Second)
+	if run := waitLoginRun(t, ctrl, onCredits.ID, func(protocol.Run) bool { return true }); run.Status != string(domain.RunRunning) || run.AccountLogin != "" || rt.runStarts(run.ID) != 1 {
+		t.Fatalf("the session is %s on login %q after %d containers; want it still running in its first, on the default login", run.Status, run.AccountLogin, rt.runStarts(run.ID))
+	}
+
+	// 3. Credits gone: the session moves, and the next launch passes the
+	// default login over.
+	rt.script("Your previous turn stopped because Ada's usage ran out. The session continues on Ada (second)'s account. Continue the task where you stopped.", agent.run)
+	agent.cue(t)
+	launches++
+	agent.started(t, launches)
+	waitLoginRun(t, ctrl, onCredits.ID, func(r protocol.Run) bool {
+		return r.Status == string(domain.RunRunning) && r.AccountLogin == string(second)
+	})
+	const note = "Continued on Ada (second)'s account because Ada's usage ran out."
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(50 * time.Millisecond) {
+		page, err := srv.srv.Store().ListRoomMessages(ctx, e.ws.ID, domain.RunID(onCredits.ID), "", 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.ContainsFunc(page.Items, func(m *store.RoomMessage) bool { return m.Kind == store.RoomMessageSystem && m.Body == note }) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the room has no note %q", note)
+		}
+	}
+	if run := launch("work after the credits ran out"); run.AccountLogin != string(second) {
+		t.Fatalf("after the credits ran out the launch started on login %q; want second", run.AccountLogin)
+	}
+	if onDefault, _ := credits(); !onDefault {
+		t.Fatal("the default login's usage credits went off with the run-out; want the switch as Ada set it")
+	}
+}
+
 // TestIntegrationSeveralLoginsOneLoginControl: a member who never added a
 // login launches and runs out as before logins existed: no row, no login
 // directory, one start, and the reason of a session with nowhere to go.

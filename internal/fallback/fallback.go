@@ -123,7 +123,8 @@ func ResolveLaunchAccountIn(ctx context.Context, st store.Store, actor domain.Me
 // Measured is the highest used share of each account's quota windows, for
 // the accounts whose usage could be read, Unknown for a candidate whose
 // usage could not be read but may still be chosen, and OnCredits for a login
-// with only usage credits left.
+// with only usage credits left. Select writes to it, so one Measured serves
+// one choice at a time.
 type Measured map[domain.Account]float64
 
 // Unknown is the Measured value of a candidate whose usage could not be read.
@@ -282,7 +283,8 @@ type Launchable func(ctx context.Context, account domain.Account) (bool, error)
 // scheduler's durable launch boundary, so each candidate needs only its
 // account authorization checked here; a login Measure could not read, or
 // launchable refuses, is never chosen, and one measured OnCredits that may
-// no longer spend them counts as exhausted. A requested login Measure recorded
+// no longer spend them counts as exhausted, which Select records in measured
+// for the caller. A requested login Measure recorded
 // as Unknown is the first Unknown candidate. Candidates come in three groups: the
 // requested account's other logins in its owner's order; the launcher's own
 // logins when the account is a teammate's and the launcher added logins;
@@ -305,7 +307,7 @@ func Select(ctx context.Context, st store.Store, measured Measured, launcher dom
 			return requested, fmt.Errorf("read the requested login's usage credits: %w", err)
 		}
 		if !credits || ranOutRecently(requested, harness, time.Now()) {
-			used = ExhaustedPercent
+			used, measured[requested] = 100, 100
 		}
 	}
 	if !ok || (used != Unknown && used < ExhaustedPercent) {
@@ -341,6 +343,7 @@ func Select(ctx context.Context, st store.Store, measured Measured, launcher dom
 			continue
 		}
 		if used == OnCredits && (!c.credits || ranOutRecently(c.account, harness, time.Now())) {
+			measured[c.account] = 100
 			continue
 		}
 		if launchable != nil {

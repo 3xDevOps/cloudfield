@@ -253,6 +253,30 @@ func TestSelectChecksCreditsAgain(t *testing.T) {
 	}
 }
 
+// Callers say from measured why a launch or a move stayed, so Select records
+// there that a login it found off usage credits is exhausted.
+func TestSelectRecordsCreditsGone(t *testing.T) {
+	for _, credits := range []string{"Lena/default", "Lena/work"} {
+		t.Run(credits, func(t *testing.T) {
+			w := newLoginWorld(t, "Lena/work")
+			w.spendCredits(t, credits)
+			lena, requested, login := w.ids["Lena"], w.logins["Lena/default"], w.logins[credits]
+			usage := usageByLogin{requested: 100, w.logins["Lena/work"]: 100, w.logins["Ada/default"]: 100, w.logins["Bo/default"]: 100}
+			measured, err := Measure(t.Context(), w.db, usage, lena, requested, "claude", domain.AccountFallback{})
+			if err != nil || measured[login] != OnCredits {
+				t.Fatalf("measured %v, %v; want %s on credits", measured, err, credits)
+			}
+			if err := w.db.SetAgentLoginUsageCredits(t.Context(), lena, "claude", cmp.Or(login.Login, domain.DefaultLogin), false); err != nil {
+				t.Fatal(err)
+			}
+			got, excluded := Select(t.Context(), w.db, measured, lena, requested, "claude", []domain.WorkspaceID{w.ws}, domain.AccountFallback{}, nil)
+			if excluded != nil || got != requested || measured[login] < ExhaustedPercent {
+				t.Fatalf("chose %s, %v, with %s measured %v; want Lena/default, with it exhausted", w.name(got), excluded, credits, measured[login])
+			}
+		})
+	}
+}
+
 // Usage credits open no login to a teammate that its owner keeps out of
 // shares or automatic use.
 func TestCreditsShareNothing(t *testing.T) {

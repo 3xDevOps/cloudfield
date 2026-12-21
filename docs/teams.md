@@ -1356,8 +1356,12 @@ unless a launch that names no login chose a login billed per use, which yields
 to one with usage left ([agents.md](agents.md#when-a-login-runs-out)). A Claude
 Code login set to [spend usage
 credits](agents.md#spend-usage-credits-at-the-plan-limit) counts as having usage
-left. It keeps its account's place in a `--fallback` order; without one, it
-ranks after every account with a login below 95%.
+left. On your own account, your own login on credits is used before any
+teammate's account, whatever the `--fallback` order; on a teammate's account,
+their other logins come first, then yours ([shares and several
+logins](#shares-and-several-logins)). Only the other accounts are ranked by usage, and only
+without `--fallback`: among them a login on credits comes after every account
+with a login below 95%. With `--fallback` it keeps its account's place.
 
 Candidates are your own account and every account shared with you whose owner is
 logged in to the agent. The one with the most usage left wins. Where members keep
