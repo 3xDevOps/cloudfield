@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -166,19 +167,51 @@ func (b *teamBench) background(t *testing.T, key, script string) {
 	}()
 }
 
+const checkTeamLoad = `check_load() {
+	for pid do
+		read -r _ _ state parent rest <"/proc/$pid/stat" || return 1
+		[ "$state" = R ] && [ "$parent" = "$$" ] || return 1
+	done
+}`
+
+func TestTeamLoadRejectsAStoppedWorker(t *testing.T) {
+	script := checkTeamLoad + `
+set -e
+while :; do :; done &
+first=$!
+while :; do :; done &
+second=$!
+trap 'kill -KILL "$first" "$second"' EXIT
+check_load "$first" "$second"
+kill -STOP "$second"
+while read -r _ _ state rest <"/proc/$second/stat"; do
+	[ "$state" = T ] && break
+done
+[ "$state" = T ]
+if check_load "$first" "$second"; then
+	echo "accepted a stopped worker"
+	exit 1
+fi`
+	out, err := exec.CommandContext(t.Context(), "timeout", "5", "sh", "-c", script).CombinedOutput()
+	if err != nil {
+		t.Fatalf("check guest load: %v: %s", err, out)
+	}
+}
+
 // busy starts one spin loop per guest CPU and returns a check that the
 // same processes are still running after the measurement.
 func (b *teamBench) busy(t *testing.T, key string, vcpus int) func() {
 	t.Helper()
-	script := fmt.Sprintf(`set -e
+	script := fmt.Sprintf(checkTeamLoad+`
+set -e
 while [ "$#" -lt %d ]; do
 	while :; do :; done &
 	set -- "$@" "$!"
 done
-kill -0 "$@"
+check_load "$@"
 echo load-ready
 read -r line
-kill -0 "$@"
+check_load "$@"
 echo load-alive
 wait`, vcpus)
 	att, err := b.e.execTTY(t.Context(), key, []string{"/bin/sh", "-c", script}, "", 80, 24)
