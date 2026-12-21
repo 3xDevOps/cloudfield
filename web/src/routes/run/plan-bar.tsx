@@ -38,7 +38,7 @@ export function PlanBar({ runID }: { runID: string }) {
         {open && <PlanEntries entries={plan!} live={working} fold={false} />}
       </div>
       <Button variant="ghost" size="card" aria-expanded={open} aria-controls={listID} className={cn(trayItem, 'col-start-2')} onClick={() => toggleSessionBar(runID, rowID, !open)}>
-        {live ? <StatusMark tone="working" mark="turn" /> : <ListTodo className="text-icon-faint" />}
+        {live ? <StatusMark tone="working" mark="slide" /> : <ListTodo className="text-icon-faint" />}
         <span className="sr-only">To-dos, {done} of {plan!.length} done{!open && `, ${live ? 'now' : 'next'}: ${shown.content}`}</span>
         <span aria-hidden className="tabular-nums">
           <span className="@max-[520px]/composer:hidden">To-dos </span>

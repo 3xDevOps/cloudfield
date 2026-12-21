@@ -1,12 +1,13 @@
 # Status marks
 
-A status mark is the small drawing that names a session's state. This page draws each mark: its strokes, its motion,
-its sizes and how it lines up with its word. Which state takes which mark, and the rules for using marks, are in
+A status mark is the small drawing that names a session's state. This page draws each mark: its strokes or tiles, its
+motion, its sizes and how it lines up with its word. Which state takes which mark, and the rules for using marks, are in
 [status-identity.md](status-identity.md#status-marks).
 
 ## The drawing
 
-Every mark follows the same drawing rules, so the twelve read as one family.
+Every mark but Working's follows the same drawing rules, so the set reads as one family. Working's mark is the one
+exception: filled square tiles instead of strokes, drawn for each size ([Sliding tiles](#sliding-tiles)).
 
 | Part | Value |
 | --- | --- |
@@ -16,14 +17,14 @@ Every mark follows the same drawing rules, so the twelve read as one family.
 | Colour | One colour, the state's ([status-identity.md](status-identity.md#session-states)). No fill. |
 | Effects | None: no glow, shadow, halo or filled disc. |
 
-The shapes are ones people already know (circular arrows, pause bars, a check, a cross, an hourglass, "Zz"), drawn in
-the round strokes of the launch splash's field.
+The shapes are ones people already know (pause bars, a check, a cross, an hourglass, "Zz"), drawn in the round strokes
+of the launch splash's field.
 
 ## The twelve marks
 
 | Mark | Means | Strokes | Moves |
 | --- | --- | --- | --- |
-| Turning arrows | In progress: the agent works now | 4 | Turns |
+| Sliding tiles | In progress: the agent works now | None: 3 tiles in a tray of 4 slots | Slides |
 | Start line | Setting off: a sandbox or agent is starting | 3 | Nudges forward |
 | Question mark | Asks you something | 2 | Nods |
 | Fading pulse | No progress: the beat died out | 3 | No |
@@ -40,10 +41,7 @@ Start line and Finish line are a pair: one leaves the start line, the other reac
 
 ### Drawings
 
-1. **Turning arrows.** Two arcs on a circle of radius 5 round the centre, each 125 degrees long, with 55 degrees
-   between them. One runs from 200 degrees (2.3, 5.29) over the top to 325 degrees (11.1, 4.13); the other from 20
-   degrees (11.7, 8.71) under the bottom to 145 degrees (2.9, 9.87). Each arc ends in an arrowhead of two 2.6px
-   strokes, each 42 degrees off the arc's line, pointing back along it.
+1. **Sliding tiles.** A 2 by 2 tray of square slots with three tiles in it; see [Sliding tiles](#sliding-tiles).
 2. **Start line.** A bar at x 2.25 from y 3.5 to 10.5 (7px). A shaft along y 7 from x 4.75 to 12 (7.25px). A head of
    two 3.9px strokes at 45 degrees, from (9.25, 4.25) and (9.25, 9.75) to the tip (12, 7).
 3. **Question mark.** A hook from (4.1, 4.75) up over a crown at (7, 1.9), down the right side through (9.9, 4.5),
@@ -67,36 +65,64 @@ Start line and Finish line are a pair: one leaves the start line, the other reac
     straight on to x 11.5. A lower stream mirrors it from (2.5, 10.5), bending up into the same join.
 12. **Cross.** Diagonals from (3.5, 3.5) to (10.5, 10.5) and from (10.5, 3.5) to (3.5, 10.5).
 
+### Sliding tiles
+
+Working's mark is a small sliding-tile puzzle: a 2 by 2 tray with one slot always empty. Each step the tile clockwise
+of the gap slides into it and lands brightest, so the gap and the newest tile walk clockwise round the tray, one slot a
+step, without end. Its outline never changes while it moves.
+
+| Part | Value |
+| --- | --- |
+| Slots | The box in quarters. Each slot is a square 1px inside its quarter, so slots sit 2px apart and 1px from the box's edge: 4px at 12px, 5px at 14px, 6px at 16px, 8px at 20px. Every edge at rest falls on a whole pixel at 1x and 2x. |
+| Corners | 0.5px at 12 and 14px, 1px at 16 and 20px: square enough that a tile never reads as a dot. |
+| Tray | All four slots at `--opacity-track` (0.2), drawn once, so the empty slot always shows. |
+| Tiles | Three, in `currentColor`, over the slots: the newest at full colour, the one before at `--mark-tile-mid`, the oldest at `--mark-tile-dim` ([tokens.md](tokens.md#tints)). At the dim step a tile over its slot holds 3:1 on every surface a mark sits on, in both themes. |
+| Still frame | The frame the loop starts on: the top-left tile dimmest, the top-right in the middle, the bottom-right brightest and the bottom-left slot empty, a tray three-quarters filled clockwise with the next slot open. Under reduced motion and with `still` (Running, and work shown in the working colour that is not live) the mark shows this frame. A mark that turns live joins the page's shared place in the loop rather than starting from it. |
+| Colour | One colour, the state's. No stroke, glow or outline. |
+
+`Tiles` in `status-dot.tsx` draws the tray and places each tile from the list of slots; `motion.css` holds the motion.
+A unit test replays the motion from `motion.css` step by step: three tiles on three slots, each step one tile sliding
+into the empty slot beside it and landing brightest, the others dimming one level, and the loop closing.
+
 ## Motion
 
 Three marks move wherever they show ([status-identity.md](status-identity.md#live-states)); the other nine are still.
 
 | Mark | What moves | How | Loop | Easing |
 | --- | --- | --- | --- | --- |
-| Turning arrows | The whole mark | One full clockwise turn | 3s (`--duration-mark-turn`), forever | `--ease-linear` |
+| Sliding tiles | Each tile; the tray stays | The tile clockwise of the gap slides one slot into it over the first 60% of a step and brightens as it lands, while the others dim one level. A tile moves every third step and goes round all four slots in twelve | 2s, four steps of 500ms (`--duration-mark-slide`); a tile's own loop is twelve steps | `--ease-standard` |
 | Start line | The shaft and head; the bar stays | Right by 14% of the box (2px at 14px), then back: out over 0.72s, back over 0.88s | 1.6s (`--duration-pulse`) | Out `--ease-enter`, back `--ease-in-out` |
 | Question mark | The whole mark, about a point halfway across and 85% down the box, near its point | Still for the first 64% of the loop, then turns to -12 degrees at 74%, +7 at 84%, -2 at 92% and 0 at 100% | 3.2s (`--duration-mark-nod`) | `--ease-glide` |
 
 - Each moving part is its own small `<svg>` layer, placed over the box, and only its `transform` animates
-  (`animate-mark-turn`, `animate-mark-nudge`, `animate-mark-nod`), so the compositor runs it. Never animate a path, `stroke-dashoffset`, a filter, a shadow, the stroke width, the size or the
-  colour. The cost on a page is in [motion.md](motion.md#idle-budget).
+  (`animate-mark-nudge`, `animate-mark-nod`), or for a tile its `transform` and `opacity` (`animate-mark-slide`), so
+  the compositor runs it. Never animate a path, `stroke-dashoffset`, a filter, a shadow, the stroke width, the size or
+  the colour. The cost on a page is in [motion.md](motion.md#idle-budget).
+- Every live Working mark on a page steps at the same moment, so thirty move as one and a row that scrolls in never
+  ticks out of step. A mark that starts to move sets its tiles' `startTime` to 0, the origin of the document
+  timeline, so its place in the loop is the document clock's and it joins the others in the same frame however late
+  it mounted. A negative `animation-delay` puts each tile its own number of steps further into the loop.
 - A moving mark's box clips its layers (`overflow: clip` with a 2px clip margin, so no stroke is cut). Unclipped, a
   moving layer counts as overlapping everything painted after it, and each later item needs a compositor layer of its
   own. The margin is a plain length: Chromium drops a `calc()` there. An engine without `overflow-clip-margin` leaves
   the mark unclipped.
-- A mark that does not move is one `<svg>` in the flow, with no positioned layers: a long list draws hundreds of
-  them.
-- The resting drawing is the one drawn above. Under reduced motion every mark shows it and nothing moves.
+- A stroke mark that does not move is one `<svg>` in the flow, with no positioned layers: a long list draws
+  hundreds of them. Working's tray keeps its layers at rest, so its still frame is the frame the loop starts on.
+- The resting drawing is the one drawn above; Working's is its still frame. Under reduced motion every mark shows it
+  and nothing moves: the motion sits behind `motion-safe:`, so no rule can outrank the switch.
 
 ## Sizes
 
-A mark keeps its drawing at every size; only the stroke changes, as 0.9 + 0.05 x size px, at most 2.6px.
+A stroke mark keeps its drawing at every size; only the stroke changes, as 0.9 + 0.05 x size px, at most 2.6px.
+Working's tiles are drawn for each size instead ([Sliding tiles](#sliding-tiles)). `StatusMark` and `Spinner` take
+`size` 12, 14, 16 or 20.
 
-| Mark | Stroke | Sits in | Where |
-| --- | --- | --- | --- |
-| 12px | 1.5px | An 18px state badge: 3px above and below | The [state badge](status-identity.md#state-badge) |
-| 14px | 1.6px | A 30px row (8px above and below) or a 26px button (6px) | Rows, lanes, board columns, palette results, filter chips |
-| 16px, 20px, 32px | 1.7px, 1.9px, 2.5px | A box of even height | Larger surfaces |
+| Mark | Stroke | Tile | Sits in | Where |
+| --- | --- | --- | --- | --- |
+| 12px | 1.5px | 4px | An 18px state badge: 3px above and below | The [state badge](status-identity.md#state-badge), the status pill's counts among them |
+| 14px | 1.6px | 5px | A 30px row (8px above and below) or a 26px button (6px) | Rows, lanes, board columns, palette results, filter chips |
+| 16px | 1.7px | 6px | A 28px row (6px above and below) or a 20px lead | The chat's live line: the thinking indicator and the lead of a live block of steps |
+| 20px | 1.9px | 8px | A box of even height | Larger surfaces |
 
 - The mark's size has the same evenness as the height of the box it sits in, so its top lands on a whole pixel and its
   strokes stay crisp.
@@ -123,6 +149,19 @@ to the pixel. With Instrument Sans this needs no nudges, only whole-pixel boxes.
   [foundations.md](foundations.md#alignment) says.
 - Measured in Chromium: in a sidebar row the mark sits 0.22px above the middle of the title's capitals; in a state badge
   it sits 0.04px below the word's.
+
+## Adding a mark that moves in steps
+
+A mark whose motion is a few distinct moves, like the sliding tiles, is a set of layers on one shared loop:
+
+1. Draw the resting frame from a small description in code, such as a list of slots, never as pasted path data.
+2. Give every moving layer the same keyframes, each layer further into the loop by a whole number of steps, so the
+   layers cannot drift apart and the loop has no seam.
+3. Animate only `transform` and `opacity`, in one keyframes rule per layer, behind `motion-safe:`, with a duration
+   token for one step ([motion.md](motion.md#what-may-animate)).
+4. Make the first frame of the loop the one that says the state best: reduced motion and `still` show it.
+5. Add a unit test that replays the keyframes from `motion.css` step by step and checks the rules the motion depends
+   on, and lock the phase to the document clock as [Motion](#motion) says.
 
 ## Adding a mark
 

@@ -16,7 +16,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
 import { type Mark, StateBadge, StateLine, StatusMark, toneClasses } from '@/components/ui/status-dot'
 
-const marks: Mark[] = ['turn', 'start', 'ask', 'stall', 'wait', 'pause', 'sleep', 'reply', 'finish', 'check', 'merge', 'cross']
+const marks: Mark[] = ['slide', 'start', 'ask', 'stall', 'wait', 'pause', 'sleep', 'reply', 'finish', 'check', 'merge', 'cross']
 
 test('every mark draws a shape of its own', () => {
   const { container } = render(marks.map((mark) => <StatusMark key={mark} tone="paused" mark={mark} />))
@@ -42,21 +42,22 @@ test('a mark is an image only when it is the one copy of the state', () => {
   expect(screen.getAllByRole('img')).toHaveLength(1)
 })
 
-test('only a live mark moves, one layer by its transform, and only when motion is allowed', () => {
+test('only a live mark moves, by its layers, and only when motion is allowed', () => {
   const { container } = render(
     <>
       <StatusMark tone="working" />
       <StatusMark tone="working" mark="start" />
       <StatusMark tone="needs-you" />
       <StatusMark tone="working" still />
-      <StatusMark tone="neutral" mark="turn" />
+      <StatusMark tone="neutral" mark="slide" />
       <StatusMark tone="done" />
     </>,
   )
   const moving = [...container.querySelectorAll('[data-slot="status-mark"]')].map((mark) =>
     [...mark.querySelectorAll('svg')].map((layer) => layer.getAttribute('class')!.match(/motion-safe:animate-[\w-]+/)?.[0] ?? '-').join(' '),
   )
-  expect(moving).toEqual(['motion-safe:animate-mark-turn', '- motion-safe:animate-mark-nudge', 'motion-safe:animate-mark-nod', '-', '-', '-'])
+  const tiles = '- motion-safe:animate-mark-slide motion-safe:animate-mark-slide motion-safe:animate-mark-slide'
+  expect(moving).toEqual([tiles, '- motion-safe:animate-mark-nudge', 'motion-safe:animate-mark-nod', '- - - -', '- - - -', '-'])
 })
 
 test('a state badge holds the 12px mark and the word in the state colour', () => {
