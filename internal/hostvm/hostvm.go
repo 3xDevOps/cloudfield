@@ -85,6 +85,8 @@ type Service struct {
 	// it names: an end, a destroy or an egress list of another generation
 	// changes nothing.
 	exact bool
+	// removed is the removal last begun of each run's VM.
+	removed removals
 	// disks finds the disks bound to a create of a VM on disks; nil where
 	// the machine binds none, and every such VM is refused.
 	disks func(ctx context.Context, run string, generation int64, stage *hostpb.CheckoutStage) (Bound, error)
@@ -137,6 +139,7 @@ func newService(engine Engine, egress Egress, holds Holds, admit room, budget *a
 		return nil, errors.Join(err, runner.Close())
 	}
 	s.runner = runner
+	s.removed.path = filepath.Join(filepath.Dir(journal), "removals.json")
 	return s, nil
 }
 

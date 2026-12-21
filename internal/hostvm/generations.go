@@ -107,28 +107,36 @@ func (g *generations) forget(run string) error {
 }
 
 func (g *generations) write(of map[string]int64) error {
-	data, err := json.Marshal(of)
+	if err := writeWhole(g.path, of); err != nil {
+		return fmt.Errorf("record the VMs' generations: %w", err)
+	}
+	return nil
+}
+
+// writeWhole replaces the file at path with v as JSON, temp file then
+// rename, and has it survive a power loss.
+func writeWhole(path string, v any) error {
+	data, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(g.path), ".generations.*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
-		return fmt.Errorf("record the VMs' generations: %w", err)
+		return err
 	}
 	_, werr := tmp.Write(data)
 	serr := tmp.Sync()
 	cerr := tmp.Close()
 	if err = errors.Join(werr, serr, cerr); err == nil {
-		err = os.Rename(tmp.Name(), g.path)
+		err = os.Rename(tmp.Name(), path)
 	}
 	if err == nil {
-		err = syncDir(filepath.Dir(g.path))
+		err = syncDir(filepath.Dir(path))
 	}
 	if err != nil {
 		_ = os.Remove(tmp.Name())
-		return fmt.Errorf("record the VMs' generations: %w", err)
 	}
-	return nil
+	return err
 }
 
 // syncDir makes a rename in dir survive a power loss.

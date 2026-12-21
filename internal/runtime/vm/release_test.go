@@ -14,7 +14,8 @@ import (
 const testMark = "0123456789abcdef0123456789abcdef"
 
 // stoppedWithState makes key's VM with a state disk in a directory of its
-// own, starts it and stops it, and returns that directory.
+// own, starts it and stops it, and returns that directory. The VM is named
+// as a create on disks of its own names one.
 func (h *harness) stoppedWithState(key string) string {
 	h.t.Helper()
 	spec := sessionSpec(key)
@@ -22,6 +23,16 @@ func (h *harness) stoppedWithState(key string) string {
 	spec.Mounts = []runtime.Mount{{HostPath: state, Subpath: "0", ContainerPath: "/root/.agent/state", Kind: runtime.MountState}}
 	h.createStarted(key, spec)
 	if err := h.engine.stop(h.t.Context(), key, 0); err != nil {
+		h.t.Fatal(err)
+	}
+	rec, err := h.engine.load(key)
+	if err == nil {
+		rec.Instance, err = newInstance()
+	}
+	if err == nil {
+		err = h.engine.store(rec)
+	}
+	if err != nil {
 		h.t.Fatal(err)
 	}
 	return state
@@ -71,7 +82,7 @@ func TestReleaseRemovesAStoppedVMOnlyOnceDecideLetsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err = host.Release(t.Context(), "run-a", let, gone); err == nil || errors.Is(err, ErrReleaseBegun) || asked != 0 {
-		t.Fatalf("a release of a VM with no instance = %v, decide asked %d times", err, asked)
+		t.Fatalf("a release of a VM that was not made on disks of its own = %v, decide asked %d times", err, asked)
 	}
 	rec.Instance = made
 	if err = h.engine.store(rec); err != nil {

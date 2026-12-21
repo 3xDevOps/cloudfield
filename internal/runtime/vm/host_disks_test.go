@@ -53,7 +53,7 @@ func TestHostOnOwnDisksSharesNoCheckout(t *testing.T) {
 	if err := host.Create(OnOwnDisks(t.Context()), onDisks("run-d")); err != nil {
 		t.Fatal(err)
 	}
-	if rec := mustLoad(t, h.engine, "run-d"); len(rec.CheckoutDisks) != 1 || len(rec.Checkouts) != 0 || !slices.Equal(rec.OwnedDirs, []string{"/var/lib/state"}) || rec.State.Path == "" {
+	if rec := mustLoad(t, h.engine, "run-d"); len(rec.CheckoutDisks) != 1 || len(rec.Checkouts) != 0 || !slices.Equal(rec.OwnedDirs, []string{"/var/lib/state"}) || rec.State.Path == "" || len(rec.Instance) != 32 {
 		t.Errorf("record on own disks = %+v", rec)
 	}
 
@@ -61,7 +61,7 @@ func TestHostOnOwnDisksSharesNoCheckout(t *testing.T) {
 	if err := host.Create(t.Context(), onDisks("run-e")); err != nil {
 		t.Fatal(err)
 	}
-	if rec := mustLoad(t, h.engine, "run-e"); len(rec.Checkouts) != 1 || len(rec.CheckoutDisks) != 0 || len(rec.OwnedDirs) != 0 {
+	if rec := mustLoad(t, h.engine, "run-e"); len(rec.Checkouts) != 1 || len(rec.CheckoutDisks) != 0 || len(rec.OwnedDirs) != 0 || rec.Instance != "" {
 		t.Errorf("record of a create as before = %+v", rec)
 	}
 }

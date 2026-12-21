@@ -64,8 +64,8 @@ var keyPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 // the spec's, which is what a container reports.
 type record struct {
 	Key string `json:"key"`
-	// Instance is a random name this VM alone has, fixed when it is made.
-	// A record written before it was kept has none.
+	// Instance is a random name this VM alone has, fixed when it is made,
+	// for a VM made on disks of its own (OnOwnDisks). No other VM has one.
 	Instance string `json:"instance,omitempty"`
 	// Kind is the vmkind the VM was made as; empty in a record written
 	// before VMs kept it.

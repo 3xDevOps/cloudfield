@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 )
@@ -100,28 +101,57 @@ func (t *Teams) Release(ctx context.Context, run string, generation int64, decid
 			return "", left
 		}
 		decided, kept := decide(Held{Instance: h.Instance, Booted: h.Booted, Stopped: h.Stopped, Wake: h.Wake, State: h.State, Checkouts: h.Checkouts})
+		if kept == nil && !vm.ValidMark(decided) {
+			kept = errors.New("the removal has no mark")
+		}
+		// Written before anything is marked or removed: it is what lets
+		// Finish go on with this removal, and with no other.
+		if kept == nil {
+			kept = s.removed.begin(run, removal{Generation: generation, Mark: decided, Instance: h.Instance})
+		}
+		if kept == nil && disks != nil {
+			kept = disks.Mark(ctx, sc.team, run, generation, decided)
+		}
 		if kept != nil {
 			return "", kept
 		}
 		mark = decided
-		if disks != nil {
-			return mark, disks.Mark(ctx, sc.team, run, generation, mark)
-		}
 		return mark, nil
 	}, func() error { return s.gone(ctx, disks, sc.team, run, generation, mark) })
+	// The VM is gone and its removal is not recorded as ended: what is
+	// left of it is Finish's.
+	if errors.Is(err, runtime.ErrNotFound) {
+		if last, ok, readErr := s.removed.of(run); readErr == nil && ok && last.Generation == generation && !last.Done {
+			return fmt.Errorf("%w: %w", ErrBegun, err)
+		}
+	}
 	return begun(err)
 }
 
 // Finish goes on with the removal that a Release of session run at
-// generation began with mark, and answers nil only once all that Release
-// removes is gone. Asked again, it changes nothing. Whatever the session
-// has here that does not hold exactly mark, a VM made since or one whose
-// removal never began, is an error and is left as it is: a whole VM with
-// no mark is removed only by a Release that asks decide again.
+// generation was let go on with under mark, and answers nil only once
+// this machine has recorded that all that Release removes is gone. Asked
+// again, it changes nothing.
+//
+// It acts only on this machine's own record of that removal: a session
+// with no removal recorded of exactly that generation and mark is an
+// error and is left as it is, whatever it has here and though it has
+// nothing. So is whatever the session has here that does not hold exactly
+// mark, a VM made since or one whose removal never reached it: a whole VM
+// with no mark is removed only by a Release that asks decide again.
 func (t *Teams) Finish(ctx context.Context, run string, generation int64, mark string) error {
 	s, sc, engine, disks, err := t.releasing(ctx, run, generation)
 	if err != nil {
 		return err
+	}
+	last, ok, err := s.removed.of(run)
+	switch {
+	case err != nil:
+		return err
+	case !ok || last.Generation != generation || last.Mark != mark:
+		return fmt.Errorf("session %s generation %d has no removal of that mark on this machine", run, generation)
+	case last.Done:
+		return nil
 	}
 	return begun(engine.FinishRelease(ctx, sc.key(run), mark, func() error { return s.gone(ctx, disks, sc.team, run, generation, mark) }))
 }
@@ -158,7 +188,8 @@ func (t *Teams) releasing(ctx context.Context, run string, generation int64) (s 
 }
 
 // gone forgets what this machine keeps of generation of team's session
-// run beside the VM, which the engine has removed and still locks.
+// run beside the VM, which the engine has removed and still locks, and
+// then records the removal under mark as ended.
 func (s *Service) gone(ctx context.Context, disks Dropper, team teamkey.Key, run string, generation int64, mark string) error {
 	if disks != nil {
 		if err := disks.Drop(ctx, team, run, generation, mark); err != nil {
@@ -169,13 +200,12 @@ func (s *Service) gone(ctx context.Context, disks Dropper, team teamkey.Key, run
 	defer s.mu.Unlock()
 	// A later create that recorded its own generation keeps its record
 	// and its list.
-	if s.gens.get(run) != generation || s.making[run] {
-		return nil
+	if s.gens.get(run) == generation && !s.making[run] {
+		if err := s.gens.forget(run); err != nil {
+			return err
+		}
+		s.admit.release(s.start(&hostpb.CallRequest{RunId: run, Generation: generation}))
+		s.egress.Remove(run)
 	}
-	if err := s.gens.forget(run); err != nil {
-		return err
-	}
-	s.admit.release(s.start(&hostpb.CallRequest{RunId: run, Generation: generation}))
-	s.egress.Remove(run)
-	return nil
+	return s.removed.done(run, generation, mark)
 }
