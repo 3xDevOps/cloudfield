@@ -45,11 +45,11 @@ func TestAScopedVMIsHaltedAfterAFailedWakeWithoutItsKeepersAnswer(t *testing.T) 
 	case <-time.After(waitTimeout):
 		t.Error("the halt still waits for the keeper's answer")
 		// Ends that wait, for the test's cleanup.
-		hr.acpRuntime.mu.Lock()
+		hr.mu.Lock()
 		for _, b := range hr.attached {
 			_ = b.conn.Close()
 		}
-		hr.acpRuntime.mu.Unlock()
+		hr.mu.Unlock()
 		haltErr = <-halted
 	}
 	entry.lifecycleMu.Unlock()
