@@ -520,19 +520,14 @@ func spendsCredits(ctx context.Context, st store.Store, account domain.Account, 
 }
 
 // withCredits is the Measured value of a login whose windows read used:
-// used itself unless its owner lets sessions spend its usage credits. Such
-// a login that ran out is exhausted whatever its windows read, since they do
-// not show its credits.
+// used itself below its plan limit or where its owner does not let sessions
+// spend its usage credits. At the limit it is OnCredits, until it ran out:
+// no read shows its credits.
 func withCredits(used float64, credits bool, account domain.Account, harness string) float64 {
-	switch {
-	case !credits:
+	if !credits || used < ExhaustedPercent || ranOutRecently(account, harness, time.Now()) {
 		return used
-	case ranOutRecently(account, harness, time.Now()):
-		return 100
-	case used >= ExhaustedPercent:
-		return OnCredits
 	}
-	return used
+	return OnCredits
 }
 
 // usedPercent reports the highest used share of account's quota windows in

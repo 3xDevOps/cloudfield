@@ -54,8 +54,8 @@ func TestCreditsSpentInTheOwnersSessionAreNoted(t *testing.T) {
 	if got := e.waitSpent(t, run.ID); got.Account() != second || len(rt.all()) != 2 {
 		t.Fatalf("run on %s with %q after %d agents; want it left on second", got.Account(), got.Reason, len(rt.all()))
 	}
-	if got := e.measureLogin(t, usage, second); got != 100 {
-		t.Fatalf("second measured %v after it ran out; want it passed over at 100", got)
+	if got := e.measureLogin(t, usage, second); got < fallback.ExhaustedPercent {
+		t.Fatalf("second measured %v after it ran out; want it passed over as exhausted", got)
 	}
 }
 

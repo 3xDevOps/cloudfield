@@ -1060,7 +1060,7 @@ removing one of your logins, forgets it.
 A login set to [spend usage
 credits](#spend-usage-credits-at-the-plan-limit) is a candidate at its plan
 limit. After a usage-limit message from your own session on it, Cloudfield
-counts it as spent for the same 30 minutes, whatever its windows read, and
+counts it as spent for the same 30 minutes while it stays at its limit, and
 the session moves on. A teammate's session moves on too, but does not mark
 your login.
 
