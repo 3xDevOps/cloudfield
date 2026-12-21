@@ -227,7 +227,8 @@ export async function fieldEdgeProblems(page: Page): Promise<string[]> {
  * Boxes whose inner space is uneven. A box is an element that paints its own
  * edge: a border, a ring or shadow, or a fill that differs from what lies
  * behind it. Top and bottom are measured from its inner edge to what it
- * paints: text by its glyph box (the font's ascent to descent, so a line's
+ * paints in its flow (not a hit area or a turning mark's drawing placed over
+ * it): text by its glyph box (the font's ascent to descent, so a line's
  * leading counts as space, as the eye reads it); an icon, a control or a
  * picture by its box, a quiet button's included. Left and right are measured
  * to what its own children lay out in, and only where they reach the trailing
@@ -284,7 +285,7 @@ export async function boxSpacingProblems(page: Page): Promise<string[]> {
         for (const node of el.childNodes) {
           if (node.nodeType === Node.TEXT_NODE) {
             if (node.textContent?.trim()) textRects(node).forEach(add)
-          } else if (node instanceof Element && !hidden(node)) {
+          } else if (node instanceof Element && !hidden(node) && !['absolute', 'fixed'].includes(getComputedStyle(node).position)) {
             if (node.matches(replaced) || node.matches(controls) || paints(node)) add(node.getBoundingClientRect())
             else walk(node)
           }
