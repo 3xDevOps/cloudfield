@@ -55,15 +55,14 @@ test('a held message or interrupt shortens its words and keeps the tools and the
     ws.onMessage(() => {
       if (opened) return
       opened = true
+      const plan = [
+        { content: 'Read the header', status: 'completed', priority: 'medium' },
+        { content: 'Fix the header', status: 'in_progress', priority: 'medium' },
+        { content: 'Run the tests', status: 'pending', priority: 'medium' },
+      ]
       const items = [
         { seq: 1, epoch: 0, time: now, turn: 1, kind: 'turn_start' },
-        {
-          seq: 2, epoch: 0, time: now, turn: 1, kind: 'plan', plan: [
-            { content: 'Read the header', status: 'completed', priority: 'medium' },
-            { content: 'Fix the header', status: 'in_progress', priority: 'medium' },
-            { content: 'Run the tests', status: 'pending', priority: 'medium' },
-          ],
-        },
+        { seq: 2, epoch: 0, time: now, turn: 1, kind: 'plan', plan },
         {
           seq: 3, epoch: 0, time: now, turn: 1, kind: 'tool_call',
           tool_call: { id: 'call-agent', title: 'Check the styles', tool_kind: 'think', tool_name: 'Task', status: 'in_progress', raw_input: { description: 'Check the styles', prompt: 'Check the styles', subagent_type: 'general-purpose' } },
@@ -71,7 +70,7 @@ test('a held message or interrupt shortens its words and keeps the tools and the
       ]
       const head = {
         ok: true, seq: 3, replay: items.length, epoch: 0, live: true, has_control: true, control_generation: 1,
-        state: { turn_in_flight: true, queued: 0, pending: [], last_activity: now, prompt_images: true },
+        state: { turn_in_flight: true, queued: 0, pending: [], last_activity: now, prompt_images: true, plan },
       }
       ws.send([head, ...items.map((item) => ({ seq: item.seq, item }))].map((frame) => JSON.stringify(frame)).join('\n'))
     })
@@ -107,7 +106,7 @@ test('New session on a narrow phone shows why Launch is off in full', async ({ p
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'New session' }).tap()
   const launch = page.getByRole('region', { name: 'New session' })
   await expect(launch.getByRole('button', { name: 'Dictate' })).toBeVisible()
-  const reason = launch.locator('[data-slot=composer-tools] [role=status]')
+  const reason = launch.locator('[data-slot=composer-tools] p[role=status]')
   await expect(reason).toHaveText('Add a workspace to launch in.')
   expect(await reason.evaluate((line) => line.scrollWidth - line.clientWidth), 'the part of the reason cut off').toBeLessThanOrEqual(0)
 })
