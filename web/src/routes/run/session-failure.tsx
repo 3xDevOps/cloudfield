@@ -173,6 +173,7 @@ function OpenInStandard({ run, switchable, nav, codexLogin }: { run: RunRecord; 
   return (
     <>
       <Button
+        fold={noticeFold}
         size="sm"
         variant="secondary"
         disabled={busy}

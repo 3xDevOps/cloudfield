@@ -42,7 +42,7 @@ export function NoticeActions({ children, label = 'More actions' }: { children: 
   }, [])
   return (
     <>
-      <div ref={ref} data-flow className="relative flex shrink-0 items-center gap-1 py-1 empty:hidden">{children}</div>
+      <div ref={ref} data-flow className="relative flex shrink-0 items-center gap-1 empty:hidden">{children}</div>
       {menu && (
         <Popover>
           <PopoverTrigger asChild>
