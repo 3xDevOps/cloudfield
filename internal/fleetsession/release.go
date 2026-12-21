@@ -38,9 +38,6 @@ type held struct {
 	Checkouts []string
 }
 
-// errBegun is what a removal that may have removed something wraps.
-var errBegun = errors.New("the removal began")
-
 // remover removes a stopped session VM of ctx's link's team with its
 // disks, its egress list and the machine's record of its generation.
 type remover interface {
@@ -48,11 +45,13 @@ type remover interface {
 	// at generation held. Where decide returns no error it writes mark
 	// into the VM's own folder and then removes the VM. It holds the lock
 	// from before it reads the VM until the VM is gone. It changes
-	// nothing where it fails before decide or decide fails, and wraps
-	// errBegun where it fails after or finds a removal's remains.
+	// nothing where it fails before decide or decide fails.
 	Release(ctx context.Context, run string, generation int64, decide func(held) (mark string, err error)) error
-	// Finish removes what a removal that began left of the VM that
-	// holds mark, and nothing of a VM that does not.
+	// Finish removes what a removal left of the VM it marked with mark.
+	// It is nil once nothing is left and the machine holds its own
+	// record that the removal marked mark was carried out. A whole VM
+	// with no mark, anything with another mark, and nothing at all with
+	// no such record are errors that change nothing.
 	Finish(ctx context.Context, run string, generation int64, mark string) error
 }
 
@@ -95,10 +94,11 @@ var errUnreleased = errors.New("this machine did not release the session's VM, w
 // controller asks again with the same operation. An operation whose
 // decision was kept and whose VM is still whole is checked again in
 // full, and goes on only for the VM the decision names. What a removal
-// left is removed only where the machine marked it with this operation.
-// One whose removal was kept removes
-// nothing: where the checks still record the generation as it was
-// created, they retire it, and the kept confirmation is answered. A
+// left is removed only where the machine marked it with this operation,
+// and a VM that is gone counts as removed only where the machine's own
+// record says this operation's removal took it. One whose removal was
+// kept removes nothing: where the checks still record the generation as
+// it was created, they retire it, and the kept confirmation is answered. A
 // session that has another generation by then, or a VM on this machine
 // again, is answered an error and left alone.
 func (r *Residents) Release(ctx context.Context, op workerrelease.Operation) (workerrelease.Confirmation, error) {
@@ -163,15 +163,20 @@ func (r *Residents) Release(ctx context.Context, op workerrelease.Operation) (wo
 	if refusal != nil {
 		return none, refusal
 	}
-	if errors.Is(err, errBegun) {
-		// Remains are removed only under a kept decision of this
-		// operation, and only those the machine marked with it.
+	if err != nil {
+		// What the machine could not read as a whole VM may be what a
+		// removal left. It is removed only under a kept decision of this
+		// operation, and the machine removes only what it marked with it.
 		_, decided, readErr := kept.Decided(op)
 		if readErr != nil || !decided {
-			slog.Warn("fleet sessions: a VM is part removed under no decision of this release", "team", l.Team, "session", run, "error", errors.Join(err, readErr))
+			slog.Warn("fleet sessions: a VM is not released", "team", l.Team, "session", run, "generation", req.Generation, "error", errors.Join(err, readErr))
 			return none, errUnreleased
 		}
-		err = machine.Finish(ctx, run, req.Generation, mark)
+		if finishErr := machine.Finish(ctx, run, req.Generation, mark); finishErr != nil {
+			err = errors.Join(err, finishErr)
+		} else {
+			err = nil
+		}
 	}
 	if err == nil {
 		var made int64
