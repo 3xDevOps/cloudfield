@@ -238,21 +238,21 @@ func (f *Fence) tick(team teamkey.Key, t *teamFence, now time.Time) (freeze bool
 		grace = f.times.PlannedGap
 	}
 	if t.state == FenceOpen && silent >= f.times.BlockAfter {
-		if err := f.taps.BlockNew(team); err != nil {
-			return false, err
+		if err = f.taps.BlockNew(team); err == nil {
+			t.state = FenceBlocked
 		}
-		t.state = FenceBlocked
 	}
-	if t.state == FenceBlocked && silent >= grace {
+	// A team whose taps did not take the block is held all the same.
+	if t.state != FenceHeld && silent >= grace {
 		t.state = FenceHeld
 	}
 	if t.state != FenceHeld || t.frozen || t.freezing {
-		return false, nil
+		return false, err
 	}
 	if t.ops > 0 {
-		return false, f.taps.Cut(team)
+		return false, errors.Join(err, f.taps.Cut(team))
 	}
-	return true, nil
+	return true, err
 }
 
 // Thaw lifts the fence of l's team, for a thaw that arrived on l. Only a
@@ -272,6 +272,8 @@ func (f *Fence) Thaw(w *Worker, l *Link, now time.Time) error {
 	if err := f.slices.Thaw(team); err != nil {
 		return err
 	}
+	// The slice runs again: a team the taps leave held owes its freeze.
+	t.frozen = false
 	if err := f.taps.Restore(team); err != nil {
 		return err
 	}

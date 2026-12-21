@@ -249,8 +249,9 @@ func (w *Worker) policyFor(team teamkey.Key, checked int64) (operator.Limits, er
 // records the order before it returns nil. The team's links are then
 // closed: every later call on them is refused. The same order again
 // returns nil and does nothing, also after its end, after a restart and
-// after the team was assigned anew. The team's serve order number, epoch
-// and limits number are kept, so nothing older is taken later.
+// after the team was assigned anew. The team's serve order number, epoch,
+// limits number and highest lease are kept, so nothing older is taken
+// later.
 func (w *Worker) RemoveTeam(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error {
 	if err := w.here(kind, operator, cellID); err != nil {
 		return err
@@ -296,6 +297,11 @@ func (w *Worker) RemoveTeam(ctx context.Context, operator, cellID, kind, envelop
 	case slices.ContainsFunc(w.state.VMs, func(v VMRecord) bool { return v.Team == o.TeamID }):
 		err = fmt.Errorf("%w: %s", ErrResident, team)
 	}
+	if err == nil && !seen {
+		// From here the slice may change, so the team's limits are not
+		// known to be in force until the Enforcer takes them again.
+		delete(w.inForce, o.TeamID)
+	}
 	w.mu.Unlock()
 	if err != nil || seen {
 		return err
@@ -308,7 +314,6 @@ func (w *Worker) RemoveTeam(ctx context.Context, operator, cellID, kind, envelop
 		put(&s.Orders, o.OrderID, digest)
 		put(&s.Removed, o.TeamID, o.OrderID)
 		delete(s.Routes, o.TeamID)
-		delete(s.Leases, o.TeamID)
 	})
 	var cut []*Link
 	if err == nil {

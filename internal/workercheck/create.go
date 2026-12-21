@@ -389,7 +389,13 @@ func (w *Worker) Destroy(l *Link, session string, generation int64) error {
 	if generation < 1 || w.state.VMs[at].Generation != generation {
 		return fmt.Errorf("%w: %s is at generation %d, not %d", ErrGeneration, session, w.state.VMs[at].Generation, generation)
 	}
+	// A record of a journal written before Generations was kept is its
+	// session's only floor, so the floor is written as the record goes.
+	floor := l.Team.String() + "/" + session
 	return w.update(func(s *State) {
+		if s.Generations[floor] < generation {
+			put(&s.Generations, floor, generation)
+		}
 		s.Ended = append(s.Ended, s.VMs[at])
 		s.VMs = slices.Delete(s.VMs, at, at+1)
 	})
