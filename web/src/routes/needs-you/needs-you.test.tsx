@@ -41,6 +41,96 @@ describe('Needs you cards', () => {
     expect(cards.getByText(error).tagName).toBe('PRE')
   })
 
+  describe('checkouts kept for the subsessions of an ended session', () => {
+    const refusal = (branch: string, error: string) => ({ branch, error, outcome: 'checkout-kept', head: '', size: 0, whole: true, bound: 0, note: '', kept: true }) as const
+    const ended = { status: 'completed', state: '', finished_at: '2026-08-14T10:20:00Z', sandbox: { state: 'none' } } as const
+    const lead: AttentionItem = {
+      ...base, kind: 'checkout-kept', run_id: 'run_lead', title: 'Ship the parser', reason: 'Checkouts kept for 2 subsessions',
+      kept: [
+        { run_id: 'run_a', title: 'Fix the lexer', branch: 'cloudfield/lexer', reason: 'gitengine: keep the checkout of session run_a: a stash holds work' },
+        { run_id: 'run_b', title: 'Write the docs', branch: 'cloudfield/docs', reason: 'an untracked file holds work' },
+        { run_id: 'run_a', title: 'Fix the lexer', branch: 'cloudfield/lexer-tools', reason: 'a rebase is under way' },
+      ],
+    }
+    const load = (own?: ReturnType<typeof refusal>) => act(() => {
+      useStore.setState((s) => ({ info: { ...s.info!, features: ['sandbox', 'discard'] } }))
+      const { upsertRun } = useStore.getState()
+      upsertRun(run({ ...ended, id: 'run_lead', task: 'Ship the parser', publish_refusals: own && [own] }))
+      upsertRun(run({ ...ended, id: 'run_a', task: 'Fix the lexer', parent_run_id: 'run_lead', publish_refusals: [refusal('cloudfield/lexer', 'a stash holds work')] }))
+      upsertRun(run({ ...ended, id: 'run_b', task: 'Write the docs', parent_run_id: 'run_lead', publish_refusals: [refusal('cloudfield/docs', 'an untracked file holds work')] }))
+    })
+    const buttons = (scope: HTMLElement) => within(scope).queryAllByRole('button').map((button) => button.textContent)
+
+    it('lists each subsession once under its parent, with its branches and reasons, and counts them', async () => {
+      const cards = await showNeedsYou([lead])
+      load()
+      expect(cards.getAllByRole('group')).toHaveLength(1)
+      const [lexer, docs, ...rest] = within(cards.getByRole('region', { name: /^Subsessions\s*2$/ })).getAllByRole('listitem')
+      expect(rest).toEqual([])
+      for (const text of ['cloudfield/lexer', 'a stash holds work', 'cloudfield/lexer-tools', 'a rebase is under way']) expect(within(lexer!).getByText(text)).toBeDefined()
+      for (const text of ['cloudfield/docs', 'an untracked file holds work']) expect(within(docs!).getByText(text)).toBeDefined()
+      fireEvent.click(within(docs!).getByRole('button', { name: 'Write the docs' }))
+      expect(useStore.getState().route).toMatchObject({ name: 'run', params: { runId: 'run_b' } })
+    })
+
+    it('resumes and discards the subsession whose row it is, and resumes the parent from the foot', async () => {
+      const resume = vi.spyOn(api, 'runResume').mockResolvedValue({})
+      const get = vi.spyOn(api, 'runGet').mockReturnValue(new Promise(() => {}))
+      onTestFinished(() => {
+        resume.mockRestore()
+        get.mockRestore()
+        useStore.getState().closePaletteDialog()
+      })
+      const cards = await showNeedsYou([lead])
+      load()
+      const docs = cards.getByRole('listitem', { name: 'Write the docs' })
+      expect(buttons(docs)).toEqual(['Write the docs', 'Resume', 'Discard…'])
+      expect(buttons(cards.getByLabelText('Ship the parser')).slice(-2)).toEqual(['Resume', expect.stringMatching(/^Later/)])
+      fireEvent.click(within(docs).getByRole('button', { name: 'Discard…' }))
+      expect(useStore.getState()).toMatchObject({ paletteDialog: 'discard', paletteRunID: 'run_b' })
+      act(() => useStore.getState().closePaletteDialog())
+      fireEvent.click(within(docs).getByRole('button', { name: 'Resume' }))
+      const { alone, choose } = useStore.getState().resumeChoice!
+      await act(async () => {
+        useStore.getState().setResumeChoice(null)
+        choose(alone)
+      })
+      await waitFor(() => expect(resume).toHaveBeenCalledWith('run_b', { detach: true }))
+    })
+
+    it("puts the parent's own kept checkout first, with its own Resume and Discard", async () => {
+      const cards = await showNeedsYou([lead])
+      load(refusal('cloudfield/parser', 'a merge is under way'))
+      const card = cards.getByLabelText('Ship the parser')
+      const [own, subsessions] = within(card).getAllByRole('region')
+      expect(within(own!).getByRole('heading').textContent).toBe('This session')
+      expect(within(own!).getByText('cloudfield/parser')).toBeDefined()
+      expect(within(own!).getByText('a merge is under way')).toBeDefined()
+      expect(buttons(own!)).toEqual(['Resume', 'Discard…'])
+      expect(within(subsessions!).getAllByRole('listitem')).toHaveLength(2)
+      expect(buttons(card).slice(-2)).toEqual(['Open', expect.stringMatching(/^Later/)])
+    })
+
+    it('lists every subsession of a deleted parent, the one the item names included, and names no parent', async () => {
+      const cards = await showNeedsYou([{ ...lead, run_id: 'run_a', title: 'Fix the lexer' }])
+      load()
+      act(() => useStore.setState((s) => ({ runs: { run_a: s.runs.run_a!, run_b: s.runs.run_b! } })))
+      const card = cards.getByRole('group')
+      expect(within(card).getAllByRole('region')).toHaveLength(1)
+      expect(within(card).getAllByRole('listitem')).toHaveLength(2)
+      expect(within(card).queryByText('Subsession of')).toBeNull()
+      expect(buttons(card).slice(-2)).toEqual(['Open', expect.stringMatching(/^Later/)])
+    })
+
+    it("says what is kept in the server's words until the parent loads", async () => {
+      const cards = await showNeedsYou([lead])
+      expect(cards.getByText('Checkouts kept for 2 subsessions')).toBeDefined()
+      expect(buttons(cards.getByRole('listitem', { name: 'Write the docs' }))).toEqual(['Write the docs'])
+      load()
+      expect(cards.queryByText('Checkouts kept for 2 subsessions')).toBeNull()
+    })
+  })
+
   it('opens a session title on its last chosen tab', async () => {
     const cards = await showNeedsYou([{
       ...base, kind: 'disconnected', run_id: 'run_q', title: 'lost connection', reason: 'Agent disconnected',
