@@ -210,3 +210,59 @@ func TestApartTheHighestGenerationAskedForOutlivesItsAnswers(t *testing.T) {
 		t.Fatalf("create of generation 4 after an end of generation 9 = %v", got)
 	}
 }
+
+// The create that was answered done for the highest generation a run was
+// asked for outlives its age beside the admit, at every start: what first
+// starts the VM asks for that answer. A create answered anything else, and
+// one of a lower generation, is dropped with its age.
+func TestApartTheHighestGenerationsCreateOutlivesItsAge(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "journal.jsonl")
+	ctx := context.Background()
+	start := time.Now()
+	do := func(ctx context.Context, q *hostpb.CallRequest) *hostpb.CallReply {
+		if q.GetOpId() == "failed-create" {
+			return &hostpb.CallReply{Status: StatusFailed, Error: "no disk"}
+		}
+		return done(ctx, q)
+	}
+	r := openApart(t, path, do, start)
+	for _, q := range []*hostpb.CallRequest{
+		req("made-admit", "run-a", 1, 1, "admit"), req("made-create", "run-a", 1, 2, "create"), req("made-boot", "run-a", 1, 3, "boot"),
+		req("failed-admit", "run-b", 1, 1, "admit"), req("failed-create", "run-b", 1, 2, "create"), req("failed-boot", "run-b", 1, 3, "boot"),
+		req("lower-create", "run-c", 1, 1, "create"), req("lower-boot", "run-c", 1, 2, "boot"),
+		req("higher-admit", "run-c", 2, 1, "admit"), req("higher-create", "run-c", 2, 2, "create"), req("higher-boot", "run-c", 2, 3, "boot"),
+	} {
+		r.Call(ctx, q)
+	}
+	// A call with no operation asks for the answer to an earlier one.
+	asked := func(id, run string, generation int64) *hostpb.CallReply {
+		return r.Call(ctx, &hostpb.CallRequest{OpId: id, RunId: run, Generation: generation})
+	}
+	for n := 1; n <= 2; n++ {
+		if err := r.Close(); err != nil {
+			t.Fatal(err)
+		}
+		r = openApart(t, path, do, start.Add(time.Duration(2*n)*keepAnswers))
+		for _, kept := range []struct {
+			id, run    string
+			generation int64
+		}{{"made-admit", "run-a", 1}, {"made-create", "run-a", 1}, {"made-boot", "run-a", 1}, {"higher-admit", "run-c", 2}, {"higher-create", "run-c", 2}} {
+			if got := asked(kept.id, kept.run, kept.generation); !got.GetRepeat() || got.GetStatus() != StatusDone {
+				t.Errorf("start %d: the answer to %s = %v, want it kept", n, kept.id, got)
+			}
+		}
+		for _, dropped := range []struct {
+			id, run    string
+			generation int64
+		}{{"failed-create", "run-b", 1}, {"lower-create", "run-c", 1}} {
+			if got := asked(dropped.id, dropped.run, dropped.generation); got.GetRepeat() {
+				t.Errorf("start %d: the answer to %s = %v, want it dropped with its age", n, dropped.id, got)
+			}
+		}
+		// Asking moved no generation on.
+		if seq := r.LastOf("run-a", 1); seq != 3 {
+			t.Errorf("start %d: LastOf run-a generation 1 = %d, want 3", n, seq)
+		}
+	}
+}

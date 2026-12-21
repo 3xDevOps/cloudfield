@@ -242,6 +242,20 @@ func (w *Worker) policyFor(team teamkey.Key, checked int64) (operator.Limits, er
 	return doc.Limits, nil
 }
 
+// Standing is the refusal the operator's documents mean now for a new
+// create on l, as policyFor answers one checked against no limits
+// document, and nil when they mean none. What made a VM for l's team asks
+// again before it makes or first starts it.
+func (w *Worker) Standing(l *Link) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := w.live(l); err != nil {
+		return err
+	}
+	_, err := w.policyFor(l.Team, 0)
+	return err
+}
+
 // RemoveTeam takes, from the fleet link, the machine order that ends what
 // this machine holds of a team. keys are the placement keys in force for
 // operator at now; cellID is the cell the link is for. It acts only on the
