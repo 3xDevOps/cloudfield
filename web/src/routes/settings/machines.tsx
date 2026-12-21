@@ -289,14 +289,14 @@ function DiskRow({ disk: d, need }: { disk: ServerCapacityDisk; need: number }) 
 function VMsRow({ vms }: { vms: ServerCapacity['vms'] }) {
   const cells: [number, string][] = [
     [vms.awake, 'Awake'],
-    [vms.frozen, 'Frozen by the memory brake'],
+    [vms.frozen, 'Frozen'],
     [vms.paused, 'Asleep in memory'],
     [vms.saved, 'Asleep on disk'],
-    [vms.stopped, 'Asleep with nothing kept'],
+    [vms.stopped, 'Nothing kept'],
   ]
   return (
     <SettingRow label="Session VMs" help="The VMs of open sessions.">
-      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+      <dl className="grid grid-cols-2 gap-2 @min-[36rem]/settings-card:grid-cols-5">
         {cells.map(([count, what]) => (
           <div key={what} className={cn(well, 'flex min-w-0 flex-col px-3 py-2')}>
             <dt className="order-last text-ui-sm text-muted">{what}</dt>

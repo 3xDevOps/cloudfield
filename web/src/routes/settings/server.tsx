@@ -259,7 +259,6 @@ function LiveSessionLimitRow({ client }: { client: Api }) {
       id="live-session-limit"
       label="Live sessions per member"
       labelFor="live-session-limit-input"
-      stackControl
       help={[
         'Subsessions included. Empty or 0 is no limit.',
         saved ? `Now: ${saved}.` : 'Now: no limit.',
