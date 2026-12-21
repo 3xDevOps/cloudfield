@@ -47,9 +47,9 @@ describe('Needs you cards', () => {
     const lead: AttentionItem = {
       ...base, kind: 'checkout-kept', run_id: 'run_lead', title: 'Ship the parser', reason: 'Checkouts kept for 2 subsessions',
       kept: [
-        { run_id: 'run_a', title: 'Fix the lexer', branch: 'cloudfield/lexer', reason: 'gitengine: keep the checkout of session run_a: a stash holds work' },
+        { run_id: 'run_a', title: 'Fix the lexer', branch: 'cloudfield/lexer', repository: 'parser', reason: 'gitengine: keep the checkout of session run_a: a stash holds work' },
         { run_id: 'run_b', title: 'Write the docs', branch: 'cloudfield/docs', reason: 'an untracked file holds work' },
-        { run_id: 'run_a', title: 'Fix the lexer', branch: 'cloudfield/lexer-tools', reason: 'a rebase is under way' },
+        { run_id: 'run_a', title: 'Fix the lexer', branch: 'cloudfield/lexer', repository: 'parser-tools', reason: 'a rebase is under way' },
       ],
     }
     const load = (own?: ReturnType<typeof refusal>) => act(() => {
@@ -67,7 +67,9 @@ describe('Needs you cards', () => {
       expect(cards.getAllByRole('group')).toHaveLength(1)
       const [lexer, docs, ...rest] = within(cards.getByRole('region', { name: /^Subsessions\s*2$/ })).getAllByRole('listitem')
       expect(rest).toEqual([])
-      for (const text of ['cloudfield/lexer', 'a stash holds work', 'cloudfield/lexer-tools', 'a rebase is under way']) expect(within(lexer!).getByText(text)).toBeDefined()
+      expect(within(lexer!).getAllByText('cloudfield/lexer').map((branch) => branch.parentElement!.textContent)).toEqual(['cloudfield/lexer in parser', 'cloudfield/lexer in parser-tools'])
+      for (const text of ['a stash holds work', 'a rebase is under way']) expect(within(lexer!).getByText(text)).toBeDefined()
+      expect(within(docs!).getByText('cloudfield/docs').parentElement!.textContent).toBe('cloudfield/docs')
       for (const text of ['cloudfield/docs', 'an untracked file holds work']) expect(within(docs!).getByText(text)).toBeDefined()
       fireEvent.click(within(docs!).getByRole('button', { name: 'Write the docs' }))
       expect(useStore.getState().route).toMatchObject({ name: 'run', params: { runId: 'run_b' } })

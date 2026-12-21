@@ -522,7 +522,7 @@ function DiscardKept({ run }: { run: RunRecord }) {
 type Kept = NonNullable<AttentionItem['kept']>[number]
 
 /** One session's kept checkouts, with the Resume and Discard that act on that session once its record loads. */
-function KeptRow({ runID, title, checkouts }: { runID: string; title?: string; checkouts: Pick<Kept, 'branch' | 'reason'>[] }) {
+function KeptRow({ runID, title, checkouts }: { runID: string; title?: string; checkouts: Pick<Kept, 'branch' | 'reason' | 'repository'>[] }) {
   const run = useStore((s) => s.runs[runID])
   const navigate = useStore((s) => s.navigate)
   return (
@@ -533,9 +533,9 @@ function KeptRow({ runID, title, checkouts }: { runID: string; title?: string; c
             <span className="line-clamp-2">{title}</span>
           </Button>
         )}
-        {checkouts.map(({ branch, reason }, index) => (
+        {checkouts.map(({ branch, reason, repository }, index) => (
           <div key={index} className="flex min-w-0 flex-col items-start gap-0.5 text-ui-sm text-muted">
-            <Code className="max-w-full wrap-anywhere">{branch}</Code>
+            <p className="max-w-full wrap-anywhere"><Code>{branch}</Code>{repository && ` in ${repository}`}</p>
             {reason && <Clamped className="max-h-[2lh]"><p className="wrap-anywhere">{keptReason(reason)}</p></Clamped>}
           </div>
         ))}
