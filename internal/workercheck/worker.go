@@ -52,6 +52,10 @@ type Config struct {
 	// its connection ends, before that document is acknowledged. Nil
 	// leaves them to be refused call by call.
 	Closed func(*Link)
+	// InventoryClock, when set, has the worker keep the journal its
+	// inventory is read from, and is the clock an end is journaled at.
+	// Nil stores nothing more than before.
+	InventoryClock func() time.Time
 }
 
 // Worker answers the checks of one machine. Its methods are safe for
@@ -109,6 +113,11 @@ func (w *Worker) update(change func(*State)) error {
 	next.Routes = maps.Clone(next.Routes)
 	next.VMs, next.Ended = slices.Clone(next.VMs), slices.Clone(next.Ended)
 	next.Leases, next.Limits, next.Generations = maps.Clone(next.Leases), maps.Clone(next.Limits), maps.Clone(next.Generations)
+	next.Inventory = next.Inventory.clone()
+	// Before change: a VM that change admits is one the journal watched.
+	if w.cfg.InventoryClock != nil && next.Inventory == nil {
+		next.Inventory = begun(&next)
+	}
 	change(&next)
 	if err := w.cfg.Store.Save(next); err != nil {
 		return err
@@ -223,13 +232,21 @@ func (w *Worker) OpenLink(certificate string, hostKey []byte, now time.Time) (li
 	if l.Epoch < highest {
 		return nil, nil, fmt.Errorf("%w: certificate at epoch %d, team %s is at %d", ErrStaleEpoch, l.Epoch, l.Team, highest)
 	}
-	if l.Epoch > highest {
+	raised, unseen := l.Epoch > highest, w.unseen(l)
+	if raised || unseen {
 		if err := w.update(func(s *State) {
-			put(&s.Epochs, id, l.Epoch)
-			delete(s.Routes, id)
+			if raised {
+				put(&s.Epochs, id, l.Epoch)
+				delete(s.Routes, id)
+			}
+			if unseen {
+				saw(s, l)
+			}
 		}); err != nil {
 			return nil, nil, err
 		}
+	}
+	if raised {
 		cut = w.cut(func(o *Link) bool { return o.Team == l.Team })
 	}
 	w.links[l] = struct{}{}

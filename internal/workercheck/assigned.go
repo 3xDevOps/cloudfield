@@ -117,6 +117,11 @@ func (w *Worker) OpenLinkFor(target DialTarget, certificate string, hostKey []by
 	case w.denied(l):
 		return nil, nil, fmt.Errorf("%w: team %s, controller %s", ErrDenied, l.Team, l.Controller)
 	}
+	if w.unseen(l) {
+		if err = w.update(func(s *State) { saw(s, l) }); err != nil {
+			return nil, nil, err
+		}
+	}
 	l.withdrawn = target.Withdrawn
 	w.links[l] = struct{}{}
 	return l, nil, nil

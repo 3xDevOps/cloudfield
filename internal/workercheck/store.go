@@ -56,6 +56,8 @@ type State struct {
 	// team, and Settings the cell's.
 	Limits   map[string]limitsv1.Document `json:"limits,omitempty"`
 	Settings *SettingsDocument            `json:"settings,omitempty"`
+	// Inventory is nil on a worker that never kept the journal.
+	Inventory *InventoryJournal `json:"inventory,omitempty"`
 }
 
 // WithdrawnRoute is the address of the last assignment a team had before
