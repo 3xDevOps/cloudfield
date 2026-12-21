@@ -458,7 +458,9 @@ own row work as before.
 Pick a session to read its task, the agent's success report and its
 **Changes** beside the list, then decide in the bar under them: **Mark
 complete**, **Not yet**, **Review later**, **Open pull request** or
-**Close…**, with the same checks as the session page. Opening a session in
+**Close…**, with the same checks as the session page. In a narrow bar
+**Open pull request**, **Review later** and **Not yet** show only their icon;
+pointing at one names it. Opening a session in
 Review counts as opening its result, so **Mark complete** is offered at once.
 **Open session** opens its page. A decided session leaves the list and stays
 open with its outcome.
