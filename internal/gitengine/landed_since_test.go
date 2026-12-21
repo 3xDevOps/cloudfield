@@ -2,6 +2,7 @@ package gitengine
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -14,6 +15,7 @@ type landedRepo struct {
 	t          *testing.T
 	e          *Engine
 	repo, work string
+	commits    int
 }
 
 const landedWS = domain.WorkspaceID("ws-since")
@@ -50,7 +52,10 @@ func (r *landedRepo) commit(files map[string]string) string {
 		}
 	}
 	r.git("add", "-A")
-	r.git("commit", "-q", "-m", "change")
+	// Without a message of its own, a squash made in the same second as the
+	// commit it squashes is that commit.
+	r.commits++
+	r.git("commit", "-q", "-m", fmt.Sprintf("change %d", r.commits))
 	return r.git("rev-parse", "HEAD")
 }
 
@@ -114,7 +119,8 @@ func TestLandedSinceNeedsTheWorksOwnChange(t *testing.T) {
 }
 
 // main takes the parent's work piece by piece, so it at one time reads as
-// the undo does.
+// the undo does. An undo of a whole file is never told from it, even once
+// main takes the undo.
 func TestLandedSinceUndoOfWorkMainTakesInParts(t *testing.T) {
 	t.Parallel()
 	r := newLandedRepo(t, map[string]string{"a.txt": "one\n", "b.txt": "one\n"})
@@ -126,25 +132,21 @@ func TestLandedSinceUndoOfWorkMainTakesInParts(t *testing.T) {
 	r.commit(map[string]string{"a.txt": "two\n"})
 	r.landed(undo, parent, false, "main then took the change it undid")
 	r.commit(map[string]string{"a.txt": "one\n"})
-	r.landed(undo, parent, true, "main then took the undo")
+	r.landed(undo, parent, false, "main then took the undo")
 }
 
 func TestLandedSinceUndoOfPartOfAFile(t *testing.T) {
 	t.Parallel()
-	r := newLandedRepo(t, map[string]string{"a.txt": "1\n1\n"})
-	parent := r.branch("parent", "main", map[string]string{"a.txt": "2\n2\n"})
-	undo := r.branch("undo", parent, map[string]string{"a.txt": "1\n2\n"})
-	r.git("switch", "-q", "main")
-	r.commit(map[string]string{"a.txt": "2\n2\n"})
-	r.landed(undo, parent, false, "main took both lines")
-	r.git("reset", "-q", "--hard", "HEAD~1")
-	r.commit(map[string]string{"a.txt": "1\n2\n"})
-	r.commit(map[string]string{"a.txt": "2\n2\n"})
-	r.landed(undo, parent, false, "main took one line and then the other")
+	for _, between := range []string{"", "x\nx\nx\nx\n"} {
+		r := newLandedRepo(t, map[string]string{"a.txt": "1\n" + between + "1\n"})
+		parent := r.branch("parent", "main", map[string]string{"a.txt": "2\n" + between + "2\n"})
+		undo := r.branch("undo", parent, map[string]string{"a.txt": "1\n" + between + "2\n"})
+		r.git("switch", "-q", "main")
+		r.commit(map[string]string{"a.txt": "2\n" + between + "2\n"})
+		r.landed(undo, parent, false, "main took both lines")
+	}
 }
 
-// The parent's branch reaches main by a merge commit, so main's commits
-// before it, which never had the parent's work, are not since's.
 func TestLandedSinceUndoOfWorkMainMerged(t *testing.T) {
 	t.Parallel()
 	r := newLandedRepo(t, map[string]string{"a.txt": "one\n", "b.txt": "one\n"})
@@ -161,9 +163,48 @@ func TestLandedSinceUndoOfWorkMainMerged(t *testing.T) {
 	r.landed(undo, second, false, "main merged all of the parent's commits")
 }
 
-// The parent squash-merges the child, revises its own part and squash-merges
-// into main, which so never holds the parent's work as the child forked from
-// it.
+// The child takes main's change in and undoes that, which its parent, still
+// at the old line, does not show.
+func TestLandedSinceUndoOfMainsOwnChange(t *testing.T) {
+	t.Parallel()
+	for _, update := range []string{"merge", "rebase"} {
+		t.Run(update, func(t *testing.T) {
+			t.Parallel()
+			r := newLandedRepo(t, map[string]string{"a.txt": "one\n", "b.txt": "one\n"})
+			parent := r.branch("parent", "main", map[string]string{"b.txt": "two\n"})
+			r.git("switch", "-q", "main")
+			r.commit(map[string]string{"a.txt": "two\n", "c.txt": "main\n"})
+			r.git("switch", "-q", "-c", "child", parent)
+			if update == "merge" {
+				r.git("merge", "-q", "--no-edit", "main")
+			} else {
+				r.git("rebase", "-q", "--onto", "main", parent)
+			}
+			child := r.commit(map[string]string{"a.txt": "one\n"})
+			r.landed(child, parent, false, "main still has the line the child undid")
+		})
+	}
+}
+
+// main's history gains a branch that never had the parent's work after it
+// took that work, so what an earlier check saw says nothing of its commits.
+func TestLandedSinceUndoWithASiblingMergedLater(t *testing.T) {
+	t.Parallel()
+	r := newLandedRepo(t, map[string]string{"a.txt": "one\n", "b.txt": "one\n"})
+	r.branch("side", "main", map[string]string{"b.txt": "two\n"})
+	parent := r.branch("parent", "main", map[string]string{"a.txt": "two\n", "b.txt": "two\n", "d.txt": "new\n"})
+	child := r.branch("child", parent, map[string]string{"a.txt": "one\n"})
+	r.squash("main", "parent")
+	r.landed(child, parent, false, "main took the parent's work")
+	r.git("switch", "-q", "side")
+	r.git("merge", "-q", "--no-edit", "main")
+	r.git("switch", "-q", "main")
+	r.git("merge", "-q", "--ff-only", "side")
+	r.landed(child, parent, false, "main moved to a branch that merged it")
+}
+
+// main never held the parent's own line as the child has it, so the child's
+// merged work still warns.
 func TestLandedSinceUnderAParentRevisedLater(t *testing.T) {
 	t.Parallel()
 	r := newLandedRepo(t, map[string]string{"a.txt": "one\n"})
@@ -173,7 +214,41 @@ func TestLandedSinceUnderAParentRevisedLater(t *testing.T) {
 	r.commit(map[string]string{"a.txt": "three\n"})
 	r.squash("main", "parent")
 	r.git("branch", "-f", "parent", parent)
-	r.landed(child, parent, true, "main holds all the child added")
+	r.landed(child, parent, false, "the parent revised its line before main took it")
+}
+
+func TestLandedSinceUnderAParentAtMain(t *testing.T) {
+	t.Parallel()
+	r := newLandedRepo(t, map[string]string{"a.txt": "one\n"})
+	parent := r.git("rev-parse", "main")
+	child := r.branch("child", parent, map[string]string{"a.txt": "two\n", "c.txt": "new\n"})
+	r.landed(child, parent, false, "nothing merged")
+	r.squash("main", "child")
+	r.commit(map[string]string{"a.txt": "three\n"})
+	r.landed(child, parent, true, "squash-merged, then main moved on")
+}
+
+// The child takes its parent's later work and then main, so it has the lines
+// the parent revised when main takes both.
+func TestLandedSinceKeptUpWithItsParentAndMain(t *testing.T) {
+	t.Parallel()
+	r := newLandedRepo(t, map[string]string{"a.txt": "one\n"})
+	parent := r.branch("parent", "main", map[string]string{"a.txt": "two\n"})
+	r.branch("child", parent, map[string]string{"c.txt": "new\n"})
+	for _, change := range []map[string]string{{"b.txt": "parent\n"}, {"a.txt": "three\n"}} {
+		r.git("switch", "-q", "parent")
+		r.commit(change)
+		r.git("switch", "-q", "child")
+		r.git("merge", "-q", "--no-edit", "parent")
+	}
+	r.squash("main", "parent")
+	r.git("switch", "-q", "child")
+	r.git("merge", "-q", "--no-edit", "main")
+	child := r.commit(map[string]string{"c.txt": "newer\n"})
+	r.landed(child, parent, false, "only the parent merged")
+	r.squash("main", "child")
+	r.commit(map[string]string{"a.txt": "four\n", "c.txt": "newest\n"})
+	r.landed(child, parent, true, "both squash-merged, then main moved on")
 }
 
 func TestLandedSinceStackedOnTheSameFile(t *testing.T) {
@@ -184,7 +259,6 @@ func TestLandedSinceStackedOnTheSameFile(t *testing.T) {
 	r.landed(child, parent, false, "nothing merged")
 	r.squash("main", "parent")
 	r.landed(child, parent, false, "only the parent merged")
-	// Remembered as tried, the parent's squash must still count as proof.
 	r.git("switch", "-q", "main")
 	r.commit(map[string]string{"a.txt": "three\n"})
 	r.commit(map[string]string{"a.txt": "four\n"})

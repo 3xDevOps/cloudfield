@@ -23,12 +23,10 @@ const landedCacheLimit = 4096
 
 type landedKey struct{ repo, base, tip, since string }
 
-// landedSeen is how far along the base branch a tip was tried, and whether
-// the branch held the work tip started from by then.
+// landedSeen is how far along the base branch a tip was tried.
 type landedSeen struct {
 	through string
 	landed  bool
-	proven  bool
 }
 
 type landedCache struct {
@@ -59,10 +57,9 @@ func (c *landedCache) put(key landedKey, seen landedSeen) {
 // server does not have is not landed.
 //
 // since, when set, is the commit tip's own work starts at, for a base that
-// work did not fork from. Only what changed from since to tip counts then,
-// and work that changes nothing is not landed. Where it changes a file that
-// since had changed before it, base must have held since's work first: until
-// then it can read as tip does because it never had what tip undid.
+// work did not fork from. One commit of base must then hold both all tip
+// changed and what it changed from since, and tip may have put no file since
+// had changed back to what base forked from: nothing on base would show it.
 //
 // When ctx ends first the answer is false and the next call goes on from
 // where this one stopped.
@@ -87,14 +84,14 @@ func (e *Engine) Landed(ctx context.Context, ws domain.WorkspaceID, base, tip, s
 	if seen.landed || seen.through == baseTip {
 		return seen.landed, nil
 	}
-	seen, err = e.landedSince(ctx, repo, baseTip, tip, since, seen)
-	if seen.through != "" {
-		e.landed.put(key, seen)
+	landed, through, err := e.landedSince(ctx, repo, baseTip, tip, since, seen.through)
+	if through != "" {
+		e.landed.put(key, landedSeen{through: through, landed: landed})
 	}
 	if err != nil && ctx.Err() != nil {
 		return false, nil
 	}
-	return seen.landed, err
+	return landed, err
 }
 
 // errNoMergeTree is Git before 2.38, which has no merge-tree --write-tree
@@ -102,87 +99,88 @@ func (e *Engine) Landed(ctx context.Context, ws domain.WorkspaceID, base, tip, s
 var errNoMergeTree = errors.New("gitengine: git merge-tree has no --write-tree")
 
 // landedSince tries the tip of the base branch, then its commits after
-// seen.through, oldest first, and returns how far it got.
-func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, since string, seen landedSeen) (landedSeen, error) {
-	none := landedSeen{}
+// from, oldest first, and returns the last one it tried.
+func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, since, from string) (bool, string, error) {
 	// A member can push refs/replace. Prove the original commits landed,
 	// never the replacements, including in merge-tree's scratch store.
 	env := append(e.gitEnv(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_LITERAL_PATHSPECS=1")
 	git := func(args ...string) (string, error) { return e.gitIn(ctx, repo, env, args...) }
 	if _, ancestorErr := git("merge-base", "--is-ancestor", tip, baseTip); ancestorErr == nil {
-		return landedSeen{through: baseTip, landed: true}, nil
+		return true, baseTip, nil
 	}
-	mergeBases := func(a, b string) ([]string, error) {
-		out, err := git("merge-base", "--all", a, b)
+	// mergeBase is "" for no common history, or more than one merge base.
+	mergeBase := func(a, b string) (string, error) {
+		bases, err := git("merge-base", "--all", a, b)
 		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() == 1 {
-			return nil, nil
+		if errors.As(err, &exit) && exit.ExitCode() == 1 || strings.Contains(bases, "\n") {
+			return "", nil
 		}
-		return strings.Fields(out), err
+		return bases, err
 	}
-	changes := func(from, to string) ([]string, error) {
-		out, err := git("diff", "--no-renames", "--name-only", "-z", from, to)
+	changes := func(a, b string) ([]string, error) {
+		out, err := git("diff", "--no-renames", "--name-only", "-z", a, b)
 		return strings.FieldsFunc(out, func(r rune) bool { return r == 0 }), err
 	}
-	started := tip
+	// A refusal here is not remembered: what base forked from moves with it.
 	if since != "" {
-		// tip rebased off since starts where the two part.
-		bases, err := mergeBases(since, tip)
+		var err error
+		if since, err = mergeBase(since, tip); err != nil {
+			return false, "", err
+		}
+		if since == "" {
+			return false, "", nil
+		}
+		forked, err := mergeBase(since, baseTip)
 		if err != nil {
-			return none, err
+			return false, "", err
 		}
-		if len(bases) == 0 {
-			return landedSeen{through: baseTip}, nil
+		if forked == "" {
+			return false, "", nil
 		}
-		since = bases[0]
-		started = since
+		own, err := changes(since, tip)
+		if err != nil {
+			return false, "", err
+		}
+		all, err := changes(forked, tip)
+		if err != nil {
+			return false, "", err
+		}
+		undone := func(path string) bool { return !slices.Contains(all, path) }
+		if len(own) == 0 || slices.ContainsFunc(own, undone) {
+			return false, "", nil
+		}
 	}
-	forks, err := mergeBases(started, baseTip)
+	fork, err := git("merge-base", tip, baseTip)
 	if err != nil {
-		return none, err
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			return false, baseTip, nil
+		}
+		return false, "", err
 	}
-	if len(forks) == 0 {
-		return landedSeen{through: baseTip}, nil
-	}
-	fork := forks[0]
-	work := fork
-	if since != "" {
-		work = since
-	}
-	paths, err := changes(work, tip)
+	paths, err := changes(fork, tip)
 	if err != nil {
-		return none, err
+		return false, "", err
 	}
 	if len(paths) == 0 {
-		return landedSeen{through: baseTip, landed: since == ""}, nil
+		return since == "", baseTip, nil
 	}
-	guarded := false
-	if since != "" {
-		before, changesErr := changes(fork, since)
-		if changesErr != nil {
-			return none, changesErr
-		}
-		guarded = len(forks) > 1 || slices.ContainsFunc(paths, func(p string) bool { return slices.Contains(before, p) })
-		if guarded {
-			paths = append(paths, before...)
+	// A base branch rewritten since from starts over at the fork.
+	if from != "" {
+		if _, ancestorErr := git("merge-base", "--is-ancestor", from, baseTip); ancestorErr != nil {
+			from = ""
 		}
 	}
-	// A base branch rewritten since then starts over at the fork.
-	if seen.through != "" {
-		if _, ancestorErr := git("merge-base", "--is-ancestor", seen.through, baseTip); ancestorErr != nil {
-			seen = none
-		}
+	if from == "" {
+		from = fork
 	}
-	if seen.through == "" {
-		seen.through = fork
-	}
-	args := []string{"log", "--first-parent", "--reverse", "--format=%H %T", seen.through + ".." + baseTip}
+	args := []string{"log", "--first-parent", "--reverse", "--format=%H %T", from + ".." + baseTip}
 	if len(paths) <= landedPathLimit {
 		// A squash after a rename may touch only the new path. Limit the
 		// walk to the original paths only if none disappeared since the fork.
 		removed, logErr := git(append([]string{"log", "--first-parent", "--no-renames", "--diff-filter=D", "-1", "--format=%H", fork + ".." + baseTip, "--"}, paths...)...)
 		if logErr != nil {
-			return none, logErr
+			return false, "", logErr
 		}
 		if removed == "" {
 			args = append(append(args, "--"), paths...)
@@ -190,47 +188,34 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, since stri
 	}
 	commits, err := git(args...)
 	if err != nil {
-		return none, err
-	}
-	// A commit from before the base branch merged part of since's history
-	// never had that part, which nothing here would tell from its undo.
-	var after map[string]bool
-	if since != "" && commits != "" {
-		descends, listErr := git("rev-list", "--ancestry-path", fork+".."+baseTip)
-		if listErr != nil {
-			return none, listErr
-		}
-		after = make(map[string]bool)
-		for _, commit := range strings.Fields(descends) {
-			after[commit] = true
-		}
+		return false, "", err
 	}
 	baseTree, err := git("rev-parse", baseTip+"^{tree}")
 	if err != nil {
-		return none, err
+		return false, "", err
 	}
 	// The merges are written to a store of their own, so the repository
 	// keeps none of them.
 	scratch, err := os.MkdirTemp("", "cloudfield-landed-")
 	if err != nil {
-		return none, err
+		return false, "", err
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
 	objects, err := filepath.Abs(filepath.Join(repo, "objects"))
 	if err != nil {
-		return none, err
+		return false, "", err
 	}
 	// An alternates file, not GIT_ALTERNATE_OBJECT_DIRECTORIES, which git
 	// splits on ':', a character a data directory may hold.
 	if err = os.Mkdir(filepath.Join(scratch, "info"), 0o700); err != nil {
-		return none, err
+		return false, "", err
 	}
 	if err = os.WriteFile(filepath.Join(scratch, "info", "alternates"), []byte(objects+"\n"), 0o600); err != nil {
-		return none, err
+		return false, "", err
 	}
 	env = append(env, "GIT_OBJECT_DIRECTORY="+scratch)
-	unchanged := func(commit, tree, by string) (bool, error) {
-		merged, mergeErr := git("merge-tree", "--write-tree", "--no-messages", commit, by)
+	unchanged := func(commit, tree string) (bool, error) {
+		merged, mergeErr := git("merge-tree", "--write-tree", "--no-messages", commit, tip)
 		var exit *exec.ExitError
 		switch {
 		case mergeErr == nil:
@@ -245,8 +230,9 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, since stri
 		return false, mergeErr
 	}
 	holds := func(commit, tree string) (bool, error) {
-		if since == "" {
-			return unchanged(commit, tree, tip)
+		held, mergeErr := unchanged(commit, tree)
+		if !held || mergeErr != nil || since == "" {
+			return held, mergeErr
 		}
 		// The same files as a child of since make since the merge base;
 		// merge-tree takes one only from Git 2.40.
@@ -254,44 +240,29 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, since stri
 		if commitErr != nil {
 			return false, commitErr
 		}
-		return unchanged(onto, tree, tip)
-	}
-	// try reports whether commit holds the work, and then or before it that
-	// of since where that has to come first.
-	try := func(commit, tree string, proven bool) (held, nowProven bool, err error) {
-		if guarded && !proven {
-			if proven, err = unchanged(commit, tree, since); err != nil {
-				return false, false, err
-			}
-		}
-		held, err = holds(commit, tree)
-		return held, proven, err
+		return unchanged(onto, tree)
 	}
 	// Work merged a moment ago is in the newest commit, the last the walk
-	// would reach. It may hold the work with only an earlier commit to prove
-	// that since's came first.
-	tipHeld, tipProven, err := try(baseTip, baseTree, seen.proven)
-	seen.landed = tipHeld && (tipProven || !guarded)
+	// would reach.
+	through := from
+	held, err := holds(baseTip, baseTree)
 	for _, line := range strings.Split(commits, "\n") {
 		commit, tree, ok := strings.Cut(line, " ")
-		if seen.landed || err != nil {
+		if held || err != nil {
 			break
 		}
-		if !ok || commit == baseTip || after != nil && !after[commit] {
+		if !ok || commit == baseTip {
 			continue
 		}
-		var held, proven bool
-		if held, proven, err = try(commit, tree, seen.proven); err == nil {
-			seen.through, seen.proven = commit, proven
-			seen.landed = (held || tipHeld) && (proven || !guarded)
+		if held, err = holds(commit, tree); err == nil {
+			through = commit
 		}
 	}
 	switch {
-	case seen.landed, errors.Is(err, errNoMergeTree):
-		seen.through = baseTip
-		return seen, nil
+	case held, errors.Is(err, errNoMergeTree):
+		return held, baseTip, nil
 	case err != nil:
-		return seen, err
+		return false, through, err
 	}
-	return landedSeen{through: baseTip, proven: seen.proven || tipProven}, nil
+	return false, baseTip, nil
 }

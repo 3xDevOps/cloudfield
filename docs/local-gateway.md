@@ -1385,13 +1385,15 @@ holds for a pull request the agent opened with `gh`. When the session's own
 base branch does not hold the commit, the server asks the same of the
 branches its recorded merged pull requests merged into and of the base
 branch of each session above it, so a subsession squash-merged into `main`
-counts although its parent's branch never holds it. Of such a branch only what
-the session changed since it started is asked, whatever became of its
-parent's work. Where it changed a file its parent had changed before it, the
-branch must have held the parent's work first: a subsession that undid a
-change `main` never had is not merged. The session's own branch, and those
-its pull requests were opened from, are not asked. Branches that do not hold the commit are fetched from the
-workspace's mirror first, at most every 30 seconds for a workspace and
+counts although its parent's branch never holds it. One commit of such a
+branch must hold both everything the session's last commit adds to the
+branch and what the session changed since it started. Work that put a file
+its parent had changed back to how it was where the two branches parted is
+never counted, since nothing on the branch can show it. Merged work also
+still warns when the parent changed its own lines again before the branch
+took them. The session's own branch, and those its pull requests were opened
+from, are not asked. Branches that do not hold the commit are fetched from
+the workspace's mirror first, at most every 30 seconds for a workspace and
 waiting 3 seconds; a workspace with no mirror knows only what members
 pushed. One session's read of the repository takes at most 2 seconds over
 all its branches and one call's reads 8 seconds; a read cut short, or
