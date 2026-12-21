@@ -323,11 +323,11 @@ function MoreContent() {
                 aria-current={selected ? 'page' : undefined}
                 aria-label={count > 0 ? `${label}, ${count} to review` : undefined}
                 onClick={() => navigate(name)}
-                className="h-13 w-full justify-start gap-2.5 px-3 aria-[current=page]:bg-selection coarse:h-13 [&>svg]:size-4 [&>svg]:text-muted"
+                className="h-13 w-full justify-start gap-2.5 px-3 aria-[current=page]:bg-chosen aria-[current=page]:shadow-chosen aria-[current=page]:hover:not-aria-disabled:bg-chosen coarse:h-13 [&>svg]:size-4 [&>svg]:text-muted"
               >
                 <Icon />
                 <span className="line-clamp-2 text-left whitespace-normal">{label}</span>
-                {count > 0 && <CountBadge tone="done" aria-hidden className="ml-auto">{count}</CountBadge>}
+                {count > 0 && <span className="ml-auto flex rounded-full bg-soft"><CountBadge tone="done" aria-hidden>{count}</CountBadge></span>}
               </Button>
             </li>
           )

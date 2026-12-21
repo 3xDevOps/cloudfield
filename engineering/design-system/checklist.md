@@ -42,6 +42,8 @@ rule and links the page that owns it.
       ([foundations.md](foundations.md#no-glowing-dots), [status-identity.md](status-identity.md#status-marks)).
 - [ ] Selected is `--selection` over the whole item with its text at weight 500; hover changes only the fill; no ring
       on a selected row ([foundations.md](foundations.md#surfaces)).
+- [ ] A control that is on, chosen or current takes `bg-chosen` and `shadow-chosen` through its shared component, with
+      its label and icon in `--text`; hover leaves it as it is ([controls.md](controls.md#on-chosen-and-current)).
 - [ ] No state told by colour alone; a new state went through [Adding a state](status-identity.md#adding-a-state).
       Anything that is not a session shows its state as [other objects](status-identity.md#other-objects) do.
 
@@ -141,16 +143,19 @@ rule and links the page that owns it.
 
 The colour rule reads class names only: a hex value in a style prop, a constant or plain CSS passes the test and is a
 review rule ([tokens.md](tokens.md#where-tokens-live)). It also fails when a `:has()` in `index.css` or `motion.css` is
-not anchored to an element, when `bg-selection` there loses its forced-colors edge, when a looping keyframe there
-animates anything but `transform` and `opacity`, when an icon is not drawn at stroke 1.75, or when a `text-*` or
-`bg-*` class in `components/ui/` names no token.
+not anchored to an element, when `bg-selection` or `bg-chosen` there loses its forced-colors edge or `bg-chosen`'s
+edge would hide a focus ring, when a looping keyframe there animates anything but `transform` and `opacity`, when an
+icon is not drawn at stroke 1.75, or when a `text-*` or `bg-*` class in `components/ui/` names no token.
 
-In both themes it checks these contrast pairs: `--text` and `--text-muted` on every surface and on `--selection`;
+In both themes it checks these contrast pairs: `--text` and `--text-muted` on every surface and on `--selection` over
+`--chrome`, `--canvas`, `--soft` and `--raised`;
 `--text-recede` and `--text-unread` on `--chrome` and `--hover-chrome`; `--icon-faint` on `--chrome` and `--canvas`;
 `--accent-text` on `--canvas` and `--chrome`; each state colour, the warning and the diff colours as text on `--canvas`;
 each state colour, the warning and the accent on its own soft fill; `--accent-mark`, `--control-border`, `--focus-ring`,
 the agent tints, the chart series and a focused field's ring at 3:1 on the surfaces they sit on; `--text-muted` and
 `--state-failed` on a neutral Trace span over `--chrome`; `--text` on a lane bar, on the sticky note and
 over the control bar's dots. A selected row stands apart from one under the pointer (1.05:1) on `--canvas` and
-`--chrome`. Member colours are data and are not checked. No agent tint may equal a state, accent or action colour, and no series a line chart uses (1 to 5
+`--chrome`. An on control's fill stands 1.5:1 from `--chrome`, `--canvas`, `--soft` and `--raised` and 1.2:1 from
+the hover fill there, its ring 3:1, `--text` on it 4.5:1 and `--text-muted` 3:1; `--text` and `--text-muted` stand
+1.7:1 apart. Member colours are data and are not checked. No agent tint may equal a state, accent or action colour, and no series a line chart uses (1 to 5
 and 8) the action colour. A rule may list files that predate it; it fails when a listed file complies, so lists shrink.

@@ -116,7 +116,7 @@ export function PhoneTabBar() {
 
   return (
     <nav ref={bar} aria-label="Main navigation" hidden={hidden || route === 'run'} className="relative shrink-0 border-t border-seam bg-chrome pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]">
-      <SlidingIndicator activeKey={current} className="rounded-full bg-hover" />
+      <SlidingIndicator activeKey={current} className="rounded-full bg-chosen shadow-chosen" />
       <ul
         className="relative flex items-stretch px-1"
         // Tabs come and go as the member loads, and a touch's click goes to the tab under the finger when it lifts, not the one it pressed.

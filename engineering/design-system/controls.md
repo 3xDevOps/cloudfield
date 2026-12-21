@@ -15,13 +15,54 @@ tokens from [tokens.md](tokens.md); when to use each colour is in [foundations.m
 - Keyboard focus shows `focusRing` (`lib/utils.ts`): a 2px `--focus-ring` (sky) outline at a 2px offset;
   `focusRingInset` inside a box that clips. One ring per control: a field with buttons inside shows its ring on the
   outside only. A text field shows focus with its own ring and the caret instead ([forms.md](forms.md#fields)).
-- Hover changes fill and colour, never position or size, over `--duration-hover` (150ms) on `--ease-hover`. Under a fine
-  pointer, buttons, icon buttons, tabs and chips press in to `--scale-press` (0.97); a finger darkens them instead
-  ([motion.md](motion.md#press-and-hover)).
+- Hover changes fill and colour, never position or size, over `--duration-hover` (150ms) on `--ease-hover`. A control
+  that is on keeps its look under the pointer. Under a fine pointer, buttons, icon buttons, tabs and chips press in to
+  `--scale-press` (0.97); a finger darkens them instead ([motion.md](motion.md#press-and-hover)).
 - Quiet text in `--icon-faint` sits only on `--chrome` and `--canvas`; elsewhere it is `--text-muted`
   ([foundations.md](foundations.md#contrast)).
 - A control that cannot act fades to `--opacity-muted` and takes no hover and no press. Where there is a reason, its
   tooltip says why (Reconnect to act); `aria-disabled` keeps it focusable so the tooltip can be reached.
+
+## On, chosen and current
+
+A control that is on (a pressed toggle, a toggle-bar chip, a filter chip), chosen (a segment) or current (the page tab,
+a head chip, the phone tab bar's tab) reads as on at a glance in both themes, never by a faint tint alone.
+
+| Part | On | Off |
+| --- | --- | --- |
+| Fill | `bg-chosen` over the whole control: `--text` at 18% (light 24%) | None, or the track's own fill |
+| Ring | `shadow-chosen`: 1px inside the edge, `--text` at 55% | None |
+| Label and icon | `--text` | Label `--text-muted`; icon `--text-muted` or `--icon-faint` |
+| Under the pointer | Unchanged | The hover fill; label and icon turn `--text` |
+
+`web/src/design-system.test.ts` measures these in both themes and fails below each floor:
+
+| Pair | Floor | Dark | Light |
+| --- | --- | --- | --- |
+| On fill against the bar or surface under it (`--chrome`, `--canvas`, `--soft`, `--raised`) | 1.5:1 | 1.53 to 1.59 | 1.54 to 1.56 |
+| Ring against the same surfaces | 3:1 | 5.15 to 5.71 | 3.98 to 4.15 |
+| On label (`--text`) against off label (`--text-muted`) | 1.7:1 | 1.71 | 1.95 |
+| On fill against the hover fill on the same surface | 1.2:1 | 1.29 to 1.47 | 1.40 to 1.45 |
+| `--text` on the on fill | 4.5:1 | 6.79 to 8.49 | 6.69 to 7.15 |
+
+The hover fill itself stays at 1.08:1 to 1.21:1 against its surface (light 1.06:1 to 1.12:1), so hover never reads as on.
+
+- Text inside an on control is `--text`; a chosen segment turns a `text-muted` count inside it to `--text` itself.
+  `--text-muted` there is for an icon only (3:1 or more), such as an agent's mark
+  in a head chip. A count with a tone (Needs you, Review) keeps the surface its tint is measured on under it:
+  `bg-chrome` in a page tab, `bg-soft` in a segment or a page tile.
+- `Button` draws on for `aria-pressed` on `secondary` and `ghost` at every size, and for `aria-current="page"` on icon
+  buttons. The segmented highlight (`segmented.thumb`), the toggle bar, page tabs, head chips (`headChip`), the phone
+  tab bar and the phone's page tiles take the same fill and ring. Never restyle on at a call site.
+- Focus keeps its sky ring. On a segment, a page tab or a head chip the ring sits inside the box: its outer edge holds
+  3:1 against the track; in the light theme its inner edge measures 2.7:1 to 2.9:1 against the chosen fill.
+- On is never peach, which is Needs you only, and never sky.
+- A selected row in a list is not a control: it takes `--selection` and weight 500
+  ([foundations.md](foundations.md#surfaces)). Its fill stays fainter (1.17:1 in light, 1.30:1 in dark), the most its
+  `--text-muted` lines allow at 4.5:1 in a dialog or menu, and its weight marks it.
+- A chosen choice card keeps its own look: `shadow-card-chosen` (1.5px, `--text` at 55%) and its filled radio or check
+  ([forms.md](forms.md#radios-and-choice-cards)).
+- A checked menu item shows its check and its label in `--text` ([Menus](#menus)).
 
 ## Surface the common actions
 
@@ -137,7 +178,7 @@ neighbours 2px apart never overlap.
 | --- | --- | --- | --- |
 | Ghost | No fill, icon `text-muted` | `bg-hover`, icon `text-text` | The default. An open menu's trigger keeps the hover look. |
 | Secondary | `bg-soft`, `shadow-button`, icon `text-muted` | `bg-hover`, icon `text-text` | A standing action in the top bar or beside a field, such as Assistant. |
-| Pressed | `bg-selection`, icon `text-text` | The same | A toggle that is on (`aria-pressed`), the current item (`aria-current`). |
+| Pressed | `bg-chosen`, `shadow-chosen`, icon `text-text` | The same | A toggle that is on (`aria-pressed`), the current item (`aria-current`) ([On, chosen and current](#on-chosen-and-current)). |
 | Solid | `bg-action`, icon `text-on-accent` | `bg-action-hover` | Send in the composer. |
 
 Do not: rely on an icon button for a common action whose icon is not obvious; use a button with words.
@@ -165,8 +206,9 @@ confirmed by a button, where it is a draft like every field ([forms.md](forms.md
   `text-ui-sm` 500 `text-muted`, a 13px icon 6px from the word; hover `text-text`. On a coarse pointer the track is
   44px; each segment is 38px tall and at least 44px wide, and its hit area spans the track's full height.
 - A track inside a strip that scrolls sideways (`FadeStrip`) stays one row (`max-w-none flex-nowrap`) and scrolls.
-- The chosen segment is `text-text` on a raised highlight (`bg-raised`, `shadow-thumb`, `rounded-chip`) that glides to a
-  new choice over `--duration-glide` (300ms) on `--ease-glide`, through `SlidingIndicator`.
+- The chosen segment is `text-text` on the chosen highlight (`bg-chosen`, `shadow-chosen`, `rounded-chip`) that glides
+  to a new choice over `--duration-glide` (300ms) on `--ease-glide`, through `SlidingIndicator`
+  ([On, chosen and current](#on-chosen-and-current)).
 - A segment may carry a [count](#counts-and-tags). The chosen option's help sits under the control in `text-ui-sm`.
 - One tab stop (`role="radiogroup"`): arrow keys move and choose, Home and End choose the ends; the highlight can be
   dragged across. In the composer a choice is a request to the agent, so arrows only move focus there and Space, Enter
@@ -180,8 +222,9 @@ Page tabs move between pages; in-panel tabs switch views inside a panel or a car
 
 **Page tabs** sit in the top bar, which sets their order and overflow ([layout.md](layout.md#top-bar)): 28px, 10px
 side padding, 7px gap, `rounded-control`, `text-ui` `text-muted`, a 14px `--icon-faint` icon. Hover:
-`bg-hover-chrome`, label and icon `text-text`. Current (`aria-current="page"`): a `bg-selection` highlight that glides
-between tabs, label and icon `text-text`. A count follows the label; Needs you carries its peach count.
+`bg-hover-chrome`, label and icon `text-text`. Current (`aria-current="page"`): a `bg-chosen` highlight with
+`shadow-chosen` that glides between tabs, label and icon `text-text`. A count follows the label; Needs you carries its
+peach count, on `bg-chrome` while its tab is current.
 
 **In-panel tabs** come in two looks, set by `TabsList` `look`:
 
@@ -195,8 +238,8 @@ between tabs, label and icon `text-text`. A count follows the label; Needs you c
 
 **Head chips** switch what a tool's head shows: a terminal or shell, or a browser page (`headChip` in
 `head-tools.tsx`). 26px, `rounded-control`, 8px side padding, a 14px icon or agent logo 6px from the label, `text-ui`
-`text-muted`; hover `bg-hover`. The current one is `bg-selection` with `text-text` at 500 and shows its 20px Close;
-the others show Close on hover. A chip truncates its label; the row scrolls sideways.
+`text-muted`; hover `bg-hover`. The current one is `bg-chosen` with `shadow-chosen` and `text-text` at 500 and shows its
+20px Close; the others show Close on hover. A chip truncates its label; the row scrolls sideways.
 
 Both: a count follows the label; one tab stop, arrow keys move, Enter or Space shows the tab (a tab can mount a heavy
 panel, such as a terminal, so moving alone never does), Home and End go to the ends; the indicator follows the shown
@@ -211,8 +254,8 @@ use the [toggle bar](#toggle-bar).
 
 Toggle buttons where several can be on, such as the board's Needs you, Working, Finished and Failed: 28px,
 `rounded-control`, 7px padding left and 10px right, 6px gap, a status mark or icon first. Off: no fill, a `--seam` ring,
-`--icon-faint` text, the mark at `--opacity-muted`; hover `text-muted`. On (`aria-pressed="true"`): `bg-soft`,
-`shadow-button`, `text-text`, the mark at full strength. A chip that also opens a menu of what it counts ends in a 12px
+`--icon-faint` text, the mark at `--opacity-muted`; hover `text-muted`. On (`aria-pressed="true"`): `bg-chosen`,
+`shadow-chosen`, `text-text`, the mark at full strength. A chip that also opens a menu of what it counts ends in a 12px
 chevron-down ("4 need you").
 
 ### Toggle bar
@@ -220,7 +263,7 @@ chevron-down ("4 need you").
 Toggles in one sunk track, for panels or layers that can be on together, such as the workbench's panel toggles
 ([workbench.md](workbench.md#panels)). Track: `bg-soft`, `shadow-sunk`, 2px padding, 2px between chips. Chip: 26px
 (`h-6.5`), 8px padding left and 9px right, 6px gap, a 14px `--icon-faint` icon, `text-muted`; hover: label and icon
-`text-text`. On (`aria-pressed="true"`): `bg-raised`, `shadow-thumb`, label and icon `text-text`.
+`text-text`. On (`aria-pressed="true"`): `bg-chosen`, `shadow-chosen`, label, icon and count `text-text`.
 
 ### Input chips
 
@@ -299,8 +342,8 @@ symbols on macOS (⌘ ⇧ ⌥ ⌃) and as words elsewhere. Detect the platform: 
   Forced-colors mode paints over the fill, so there the highlighted item also takes a 2px inset outline.
   With a second line it is 46px, the line `text-ui-sm` `text-muted`.
 - At the right end: the shortcut as keycaps, a 13px chevron for a submenu, or a 14px `text-text` check for an item that
-  is on (`menuitemcheckbox`, `menuitemradio`). The room for the check stays when the item is off, so the labels of a
-  group keep one edge.
+  is on (`menuitemcheckbox`, `menuitemradio`), whose label turns `text-text` too. The room for the check stays when the
+  item is off, so the labels of a group keep one edge.
 - Disabled: stays in place, label `--icon-faint`, icon at half strength, its reason in the second line (No commit to
   pull yet). Arrow keys skip it.
 - Destructive: last, after a separator; label and icon `text-state-failed`; highlighted `bg-state-failed-soft`.
