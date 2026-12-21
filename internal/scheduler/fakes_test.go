@@ -55,7 +55,9 @@ type fakeRuntime struct {
 	startErr    error
 	waitErr     error
 	// waitHook runs at the start of every Wait.
-	waitHook    func()
+	waitHook func()
+	// waiting counts the Waits under way by container.
+	waiting     map[runtime.ID]int
 	inspectWait time.Duration
 	// inspectHook runs at the start of every Inspect.
 	inspectHook func(id runtime.ID)
@@ -552,8 +554,17 @@ func (r *fakeRuntime) execTTYCalls() []fakeExecTTYCall {
 func (r *fakeRuntime) Wait(ctx context.Context, id runtime.ID) (runtime.ExitStatus, error) {
 	r.mu.Lock()
 	r.waitCalls++
+	if r.waiting == nil {
+		r.waiting = map[runtime.ID]int{}
+	}
+	r.waiting[id]++
 	waitErr, hook := r.waitErr, r.waitHook
 	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		r.waiting[id]--
+		r.mu.Unlock()
+	}()
 	if hook != nil {
 		hook()
 	}
@@ -586,6 +597,12 @@ func (r *fakeRuntime) Wait(ctx context.Context, id runtime.ID) (runtime.ExitStat
 		return c.prevExit, nil
 	}
 	return *c.exit, nil
+}
+
+func (r *fakeRuntime) waits(id runtime.ID) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.waiting[id]
 }
 
 func (r *fakeRuntime) Inspect(_ context.Context, id runtime.ID) (runtime.ContainerInfo, error) {

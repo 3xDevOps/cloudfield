@@ -634,10 +634,8 @@ func (s *Scheduler) superviseWoken(entry *supervised) {
 	entry.asleepSaved, entry.asleepRunning, entry.asleepHeld = false, false, false
 	entry.sleepGen++
 	entry.waitStarted = true
-	cid, gen := entry.containerID, entry.sleepGen
-	s.wg.Add(1)
+	s.goWaitLocked(entry)
 	s.mu.Unlock()
-	go s.superviseWait(entry, cid, gen)
 }
 
 // recordSaved records whether entry's sleeping VM holds its saved memory,

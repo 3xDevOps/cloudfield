@@ -2,10 +2,13 @@ package scheduler
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // A scoped VM halted in memory that a stop would lose something from stays
@@ -50,9 +53,17 @@ func TestAFailedWakeLeavesAScopedVMHaltedWhereAStopWouldLoseSomething(t *testing
 					t.Fatalf("before the wake the session stays paused %v, is held %v, holds a card %v; this test wants %v, %v, false", stays, held, card, lose != nil, !restarted)
 				}
 
-				if err := s.WakeRun(ctx, run, ""); err == nil {
-					t.Fatal("the wake succeeded while every attach fails")
+				unhalts := hr.unhalts.Load()
+				if err := s.WakeRun(ctx, run, ""); err == nil || !strings.Contains(err.Error(), "attach: made to fail") {
+					t.Fatalf("the wake while every attach fails: %v; want it failed at the attach", err)
 				}
+				if !restarted && hr.unhalts.Load() == unhalts {
+					t.Fatal("the failed wake did not run the halted VM again")
+				}
+				// The restarted server's take-up of halted VMs can find this
+				// one only now, and runs it under the lifecycle lock.
+				entry.lifecycleMu.Lock()
+				defer entry.lifecycleMu.Unlock()
 				state, vm := s.Sleep(run), containerState(e.container(t, run))
 				if lose == nil {
 					if vm != "stopped" || state.InMemory || hr.saveCount() != 0 {
@@ -66,5 +77,113 @@ func TestAFailedWakeLeavesAScopedVMHaltedWhereAStopWouldLoseSomething(t *testing
 				}
 			})
 		}
+	}
+}
+
+// A hold leaves no guest running: a held session's VM that an admin's
+// failed wake ran and could not pause again is stopped with its disks
+// kept. One not held is left as the failed pause leaves it.
+func TestAHeldScopedVMAFailedWakeCannotPauseAgainIsStopped(t *testing.T) {
+	t.Parallel()
+	for _, held := range []bool{true, false} {
+		t.Run(fmt.Sprintf("held %v", held), func(t *testing.T) {
+			t.Parallel()
+			e, hr, cid := newScopedStopEnv(t, time.Hour, func(cfg *Config) { cfg.sleepAnyAgent = true }, withHolds)
+			recovered(e.sched)
+			ctx := t.Context()
+			run := e.runOf(t, cid)
+			e.sleepRun(t, run)
+			wake := ctx
+			if held {
+				if err := e.sched.HoldForOperator(ctx, run, store.HoldDetector, "review"); err != nil {
+					t.Fatalf("hold: %v", err)
+				}
+				wake, _ = asAdmin(ctx, e, run)
+			}
+			attachFails(hr, true)
+			hr.beforeHalt = failingHalt
+			e.sched.mu.Lock()
+			e.sched.runs[run].pendingInputs = []domain.RunInputRequest{{}}
+			e.sched.mu.Unlock()
+
+			err := e.sched.WakeRun(wake, run, "")
+			if err == nil || !strings.Contains(err.Error(), "attach: made to fail") || !strings.Contains(err.Error(), "halt: made to fail") {
+				t.Fatalf("the wake while every attach and halt fails: %v; want both failures named", err)
+			}
+			state, vm := e.sched.Sleep(run), containerState(e.container(t, run))
+			if held {
+				if _, still := e.sched.OperatorHold(run); vm != "stopped" || state.InMemory || state.AsleepSince == nil || hr.saveCount() != 0 || !still {
+					t.Fatalf("after the failed wake the session reads %+v with its VM %s after %d saves, held %v; want it asleep and stopped with its disks kept, still held",
+						state, vm, hr.saveCount(), still)
+				}
+				return
+			}
+			if vm == "stopped" || hr.Halted(ctx, cid) || !state.InMemory || state.AsleepSince == nil {
+				t.Fatalf("after the failed wake the session reads %+v with its VM %s, halted %v; want it asleep in memory and left running",
+					state, vm, hr.Halted(ctx, cid))
+			}
+		})
+	}
+}
+
+// Each failed wake of a VM kept in memory waits on it anew: the wait it
+// replaces ends, so one wait is left, and the guest's exit once awake is
+// still taken as the session's end once.
+func TestFailedWakesOfAScopedVMLeaveOneWaitOnIt(t *testing.T) {
+	t.Parallel()
+	e, hr, cid := newScopedStopEnv(t, time.Hour, func(cfg *Config) { cfg.sleepAnyAgent = true })
+	ctx := t.Context()
+	run := e.runOf(t, cid)
+	e.sleepRun(t, run)
+	attachFails(hr, true)
+	e.sched.mu.Lock()
+	e.sched.runs[run].pendingInputs = []domain.RunInputRequest{{}}
+	e.sched.mu.Unlock()
+	for range 3 {
+		if err := e.sched.WakeRun(ctx, run, e.member.ID); err == nil || !strings.Contains(err.Error(), "attach: made to fail") {
+			t.Fatalf("the wake while every attach fails: %v; want it failed at the attach", err)
+		}
+	}
+	waits := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(waitTimeout)
+		for hr.waits(cid) != want && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if n := hr.waits(cid); n != want {
+			t.Fatalf("%d waits on the VM; want %d", n, want)
+		}
+	}
+	waits(1)
+
+	attachFails(hr, false)
+	e.sched.mu.Lock()
+	e.sched.runs[run].pendingInputs = nil
+	e.sched.mu.Unlock()
+	if err := e.sched.WakeRun(ctx, run, e.member.ID); err != nil {
+		t.Fatalf("the wake: %v", err)
+	}
+	waits(1)
+	sub := e.subscribe(t)
+	e.container(t, run).exitNow(0)
+	waits(0)
+	waitFor(t, "the session's end", func() bool {
+		r, err := e.db.GetRun(ctx, run)
+		return err == nil && r.Status.Terminal()
+	})
+	ends := 0
+	for {
+		select {
+		case ev := <-sub.Events():
+			if p, ok := ev.Payload.(events.RunStatusPayload); ok && ev.RunID == run && p.To.Terminal() {
+				ends++
+			}
+			continue
+		case <-time.After(200 * time.Millisecond):
+		}
+		break
+	}
+	if ends != 1 {
+		t.Fatalf("the guest's exit ended the session %d times; want once", ends)
 	}
 }

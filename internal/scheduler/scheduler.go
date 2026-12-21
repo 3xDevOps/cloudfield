@@ -815,6 +815,9 @@ type supervised struct {
 	done         chan struct{}
 	doneOnce     sync.Once
 	waitStarted  bool
+	// endWait ends the latest wait on the container, which goWaitLocked
+	// replaces.
+	endWait context.CancelFunc
 	// lifecycleMu serializes close, relaunch, expiry and steering admission for
 	// this container. It is separate from Scheduler.mu: runtime and git calls
 	// must not run under the scheduler lock.
@@ -1250,10 +1253,8 @@ func (s *Scheduler) startSupervision(entry *supervised) {
 		return
 	}
 	entry.waitStarted = true
-	cid, gen := entry.containerID, entry.sleepGen
-	s.wg.Add(1)
+	s.goWaitLocked(entry)
 	s.mu.Unlock()
-	go s.superviseWait(entry, cid, gen)
 }
 
 func (s *Scheduler) closeDone(entry *supervised) {

@@ -838,10 +838,23 @@ func (s *Scheduler) stopAsleep(ctx context.Context, entry *supervised) error {
 	if saver, saving := s.saver(cid); saving {
 		if s.cfg.ScopedSessions {
 			s.mu.Lock()
-			keep := holdsCardLocked(entry) || s.staysPausedLocked(entry)
+			card := holdsCardLocked(entry)
+			keep := card || s.staysPausedLocked(entry)
 			s.mu.Unlock()
 			if keep {
-				return s.haltAsleep(ctx, entry, cid)
+				err := s.haltAsleep(ctx, entry, cid)
+				s.mu.Lock()
+				// A hold leaves no guest running: one the pause left running
+				// is stopped, as it was before a failed wake paused any.
+				stop := err != nil && !card && !entry.asleepHalted && s.heldLocked(entry.runID) != nil
+				if stop {
+					entry.asleepRunning = false
+				}
+				s.mu.Unlock()
+				if stop {
+					return errors.Join(err, s.stopVMKeepingDisks(ctx, entry, "whose wake failed", stoppedFailedWakeNote))
+				}
+				return err
 			}
 			return s.stopVMKeepingDisks(ctx, entry, "whose wake failed", stoppedFailedWakeNote)
 		}
