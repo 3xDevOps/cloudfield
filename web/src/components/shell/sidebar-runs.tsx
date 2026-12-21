@@ -574,8 +574,9 @@ function ResumeAction({ run }: { run: RunRecord }) {
   const { label, busy, act } = useRowResume(run)
   const stale = useStale()
   const released = !isTerminal(run.status) && run.sandbox?.released_at
+  const since = useClockText((now) => (released ? clockTime(released, now) : ''))
   return (
-    <Button variant="ghost" size="icon-sm" tabIndex={-1} label={label} hint={released ? `${label} / No sandbox since ${clockTime(released)}` : undefined} busy={busy} disabled={stale} onClick={act}>
+    <Button variant="ghost" size="icon-sm" tabIndex={-1} label={label} hint={since ? `${label} / No sandbox since ${since}` : undefined} busy={busy} disabled={stale} onClick={act}>
       <Play />
     </Button>
   )

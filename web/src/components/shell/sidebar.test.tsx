@@ -189,6 +189,28 @@ describe('run rows', () => {
     expect(await hintOn(resume)).toBe(`Resume / No sandbox since ${clockTime(released)}`)
   })
 
+  it("dates a row's Resume hint once midnight passes while the row's own age holds", async () => {
+    vi.useFakeTimers({ now: new Date(2026, 7, 14, 23, 50), shouldAdvanceTime: true })
+    try {
+      const released = new Date(2026, 7, 14, 23, 10).toISOString()
+      const lost = run({
+        id: 'run_released', task: 'lost its sandbox', started_at: new Date(2026, 7, 11, 22, 0).toISOString(), status: 'needs-attention', state: 'finished', review: 'ready',
+        sandbox: { state: 'none', released_at: released },
+      })
+      useStore.setState((s) => ({ info: { ...s.info!, features: ['sandbox'] }, runs: { ...s.runs, run_released: toRecord(lost) } }))
+      render(<AppShell />)
+      act(() => {
+        vi.advanceTimersByTime(20 * 60_000)
+      })
+
+      const resume = within(runList().getByText('lost its sandbox').closest('[data-slot="list-row"]') as HTMLElement).getByRole('button', { name: 'Resume' })
+      expect(await hintOn(resume)).toBe(`Resume / No sandbox since ${clockTime(released)}`)
+      expect(clockTime(released)).toContain(',')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('names the answer in words at rest on a coarse pointer, and draws it as an icon under a fine one', () => {
     render(<AppShell />)
     const answer = () => within(runList().getByText('answer the schema question').closest('[data-slot="list-row"]') as HTMLElement).getByRole('button', { name: 'Reply' })
