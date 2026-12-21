@@ -123,6 +123,7 @@ export function FeedbackBar({ run, agent, agentName }: { run: RunRecord; agent: 
           <span className="min-w-0">{error}</span>
         </p>
       )}
+      {agentSend.note && <p id={noteID} className="min-w-0 flex-1 basis-40 text-muted">{agentSend.note}</p>}
       <span className="ml-auto flex shrink-0 items-center gap-1">
         <Button variant="ghost" size="sm" disabled={Boolean(sending)} onClick={() => setDiscarding(true)}>
           Discard
@@ -131,14 +132,12 @@ export function FeedbackBar({ run, agent, agentName }: { run: RunRecord; agent: 
           size="sm"
           busy={Boolean(sending)}
           aria-disabled={agentSend.blocked !== null || undefined}
-          hint={agentSend.note || undefined}
           aria-describedby={agentSend.note ? noteID : undefined}
           onClick={() => agentSend.blocked === null && agentSend.dispatch(() => void deliver())}
         >
           {sending ? 'Sending…' : 'Send to agent'}
         </Button>
       </span>
-      {agentSend.note && <p id={noteID} className="sr-only">{agentSend.note}</p>}
       <AlertDialog open={discarding} onOpenChange={setDiscarding}>
         <AlertDialogContent>
           <AlertDialogHeader>

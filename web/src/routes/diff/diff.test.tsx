@@ -1022,7 +1022,12 @@ test('an emptied editor sends its pinned text, and an editor nobody typed into s
   expect(editor().getAttribute('aria-label')).toBe('Comment on cmd/main.go:10')
 })
 
-const sendNote = (button: HTMLElement) => document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent
+// A tooltip never opens under a finger, so the sentence Send names as its description is on screen.
+const sendNote = (button: HTMLElement) => {
+  const note = document.getElementById(button.getAttribute('aria-describedby') ?? '')
+  expect(note?.classList.contains('sr-only')).toBe(false)
+  return note?.textContent
+}
 
 test('a send error stays in the bar when the run stops taking messages', async () => {
   seed(ready)
@@ -1060,9 +1065,7 @@ test('when a teammate controls the session the bar explains the wait before and 
   renderDiff({ localControl: false, roomControl: undefined, controlUnavailable: true })
   comment('cmd/main.go', '+new line', 'use the helper')
   const bar = within(screen.getByRole('group', { name: 'Review' }))
-  // In Send's tooltip and description, not a line that comes and goes beside it.
   expect(sendNote(bar.getByRole('button', { name: 'Send to agent' }))).toBe('Delivers in 45 s unless the controller decides sooner.')
-  expect(bar.queryByText('Delivers in 45 s unless the controller decides sooner.')?.className).toBe('sr-only')
   vi.mocked(api.runRoomPost).mockResolvedValueOnce({ message: roomMessage({ id: 'msg_queued', run_id: active.id, kind: 'steer_request', state: 'queued' }) })
 
   fireEvent.click(bar.getByRole('button', { name: 'Send to agent' }))

@@ -110,6 +110,7 @@ export function ReviewBar({
         {plural(count)}
       </span>
       {error && <p role="alert" className="min-w-0 flex-1 basis-40 break-words text-ui-sm text-state-failed">{error}</p>}
+      {agentSend.note && <p id={noteID} className="min-w-0 flex-1 basis-40 text-ui-sm text-muted">{agentSend.note}</p>}
       <span className="ml-auto flex shrink-0 items-center gap-2">
         <Button variant="ghost" size="sm" disabled={Boolean(sending)} onClick={() => setDiscarding(true)}>
           Discard
@@ -119,14 +120,12 @@ export function ReviewBar({
           variant={elsewhere ? 'secondary' : 'primary'}
           busy={Boolean(sending)}
           aria-disabled={agentSend.blocked !== null || undefined}
-          hint={agentSend.note || undefined}
           aria-describedby={agentSend.note ? noteID : undefined}
           onClick={() => agentSend.blocked === null && agentSend.dispatch(() => void deliver())}
         >
           Send to agent
         </Button>
       </span>
-      {agentSend.note && <p id={noteID} className="sr-only">{agentSend.note}</p>}
       <AlertDialog open={discarding} onOpenChange={setDiscarding}>
         <AlertDialogContent>
           <AlertDialogHeader>

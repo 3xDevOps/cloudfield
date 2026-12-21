@@ -274,8 +274,8 @@ The diff, read and commented on before it is published. Minimum 360px wide.
   its one action. In the session tree it is compact: the head row, Show 5 commits, and one line of checks.
 - **Comments:** hover a line for `+`, Comment with `⌘Enter`. The review tray ("3 comments") floats at the foot of the
   list with Discard and **Send to agent**, which takes the ink while comments wait; the 45 s wait for a controller, or
-  why nothing can be sent, is Send's tooltip and description, never a line in the tray. Once sent it holds the receipt
-  and Open the chat.
+  why nothing can be sent, is a muted line beside Send that describes it, never only a tooltip, which a finger never
+  opens. Once sent it holds the receipt and Open the chat.
 - **Publish** is a 640px [dialog](surfaces.md#dialogs) with Commit (its path count) and Push as tabs, each with its own
   action and error; warnings show the warning icon beside the sentence. A pull request's checks and review comments
   open from its status beside the repository.
