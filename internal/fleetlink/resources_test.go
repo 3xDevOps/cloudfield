@@ -842,6 +842,55 @@ func TestADeniedSampleEndsTheSubscription(t *testing.T) {
 	}
 }
 
+func TestATeamOnTheDenyListIsLeftOutOfTheSignedObservation(t *testing.T) {
+	shortResources(t)
+	v, dir := newFakeViewer(t)
+	o := serveResources(t, dir)
+	sub := v.subscription(0)
+	joined, err := ReadJoined(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared := testSample()
+	denied, allowed := shared.Teams[0].TeamID, shared.Teams[1].TeamID
+	deny := func(seq uint64, teams ...string) {
+		t.Helper()
+		list := mustSign(t, v.identity, signed.DenyList, fleet.DenyList{Version: 1, Operator: testOperator, CellID: testCell, Seq: seq,
+			IssuedAt: signed.At(time.Now()), Controllers: []string{}, Workers: []string{}, Teams: teams})
+		if _, denyErr := joined.addDenyList(list, time.Now()); denyErr != nil {
+			t.Fatal(denyErr)
+		}
+	}
+	// The list reaches this machine while the reading is taken.
+	o.reads(func(context.Context) (resources.Sample, error) {
+		return shared, joined.save(dir)
+	})
+
+	deny(1, denied)
+	d := sub.demand(t, 'a', 1, nil)
+	got := v.posted(0)
+	if len(got.sample.Teams) != 1 || got.sample.Teams[0].TeamID != allowed || bytes.Contains(got.raw, []byte(denied)) {
+		t.Fatalf("the sample is %s, want team %s alone", got.raw, allowed)
+	}
+	if got.proof.Challenge != d.Challenge || got.proof.SampleSHA256 != digestOf(got.raw) {
+		t.Fatalf("the sample's proof is %+v, want challenge %s over the sample sent", got.proof, d.Challenge)
+	}
+
+	deny(2, denied, allowed)
+	d = sub.demand(t, 'a', 2, nil)
+	got = v.posted(1)
+	if !bytes.Contains(got.raw, []byte(`"teams":[]`)) || got.proof.Challenge != d.Challenge || got.proof.SampleSHA256 != digestOf(got.raw) {
+		t.Fatalf("the sample is %s with proof %+v, want an empty list of teams", got.raw, got.proof)
+	}
+
+	if len(shared.Teams) != 2 || shared.Teams[0].TeamID != denied || shared.Teams[1].TeamID != allowed {
+		t.Errorf("the observer's own list of teams is now %+v", shared.Teams)
+	}
+	if subs, samples, _, strays := v.count(); subs != 1 || samples != 2 || strays != 0 {
+		t.Errorf("%d subscriptions, %d samples and %d other requests, want 1, 2 and 0", subs, samples, strays)
+	}
+}
+
 func TestServeDoesNotSubscribeWithoutAnObserver(t *testing.T) {
 	v, dir := newFakeViewer(t)
 	serveTest(t, dir, testMachine(t, dir, time.Millisecond), 0)
