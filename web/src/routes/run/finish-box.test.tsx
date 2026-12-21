@@ -451,6 +451,17 @@ describe('FinishBox', () => {
     expect(api.runReview).toHaveBeenCalledOnce()
   })
 
+  it('folds its actions to icons only under a fine pointer: a touch screen shows no tooltip to name one', async () => {
+    seed()
+    render(<Box />)
+    for (const name of ['Not yet', 'Review later']) {
+      const words = (await screen.findByRole('button', { name })).querySelector('span')!
+      expect(words.className.split(' ').every((fold) => fold.startsWith('pointer-fine:'))).toBe(true)
+    }
+    expect(button('Not yet').closest('[class*="coarse:flex-wrap"]')).not.toBeNull()
+    expect(button('Not yet').closest('[class*="coarse:flex-col"]')).not.toBeNull()
+  })
+
   describe('after the session ended', () => {
     const ended = { status: 'completed', state: '', review: 'accepted', finished_at: '2026-08-14T10:20:00Z' } as const
 

@@ -196,7 +196,6 @@ export function MemoryFilesSection({ client, phone, onPushed, onReview }: { clie
     <SettingsSection title={filesTitle} id="memory-files">
       <SettingRow
         label={exportWords}
-        stackControl
         control={(
           <div className="flex flex-wrap items-center gap-3">
             <span className="flex min-h-11 items-center gap-2">
@@ -209,7 +208,6 @@ export function MemoryFilesSection({ client, phone, onPushed, onReview }: { clie
       />
       <SettingRow
         label={pushWords}
-        stackControl
         control={<Button variant="secondary" size="sm" onClick={() => picker.current?.click()}>Push a folder…</Button>}
       >
         {/* A phone browser picks files, not folders: it takes the downloaded .zip. */}

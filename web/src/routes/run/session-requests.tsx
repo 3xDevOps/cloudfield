@@ -179,7 +179,6 @@ function Choices({ request, call, who, answering, canAnswer, incomplete, values,
     )}
     <RequestFooter>
       <RequestActions
-        keys={canAnswer && shown.some((choice) => choice.digit !== undefined)}
         extras={(aside || (plan.kind === 'pills' && plan.extras.length > 0)) && (
           <>
             {plan.kind === 'pills' && plan.extras.map((choice) => action(choice, 'quiet'))}

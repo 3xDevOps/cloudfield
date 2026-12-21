@@ -686,8 +686,9 @@ refuses `bypassPermissions` when its settings or managed policy set
   allow always, **How long** chooses between **Just once** (the default),
   **Agent's own rule**, the agent's rule for requests like this one, and, on a
   request Always allow can answer, **This session** and, on a session you
-  launched and own, **All my sessions** ([Always allow](#always-allow)). A line
-  under it says what the chosen one does. The allow button takes the choice's
+  launched and own, **All my sessions** ([Always allow](#always-allow)). Where
+  the four do not fit on one line, as in a narrow Details panel, they show as
+  a **How long** list. A line under it says what the chosen one does. The allow button takes the choice's
   name: the agent's own words for its two, **Always allow in this session** or
   **Always allow in all my sessions** for Cloudfield's. Reject once sits
   beside it if offered.

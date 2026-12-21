@@ -178,14 +178,16 @@ export function TemplateList({
   return (
     <div className={cn('flex min-h-0 flex-col', page ? 'gap-4' : 'gap-2')}>
       {page ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2 max-md:flex-col max-md:items-stretch">
           {search}
-          <RadioPills aria-label="Show" value={show} onValueChange={(value) => setShow(value as Show)}>
-            {segment('all', 'All', templates.length)}
-            {segment('scheduled', 'Scheduled', scheduledCount)}
-            {segment('manual', 'By hand', templates.length - scheduledCount)}
-          </RadioPills>
-          {narrowed && <span className="ml-auto text-ui-sm text-icon-faint tabular-nums">{visible.length} of {templates.length}</span>}
+          <div className="flex min-w-0 flex-auto items-center gap-2">
+            <RadioPills aria-label="Show" value={show} onValueChange={(value) => setShow(value as Show)} className="min-w-0">
+              {segment('all', 'All', templates.length)}
+              {segment('scheduled', 'Scheduled', scheduledCount)}
+              {segment('manual', 'By hand', templates.length - scheduledCount)}
+            </RadioPills>
+            {narrowed && <span className="ml-auto shrink-0 text-ui-sm text-icon-faint tabular-nums">{visible.length} of {templates.length}</span>}
+          </div>
         </div>
       ) : search}
       <span id={scheduledID} hidden>Scheduled</span>

@@ -46,11 +46,14 @@ export function Tooltip({
   content,
   side = 'top',
   disabled = false,
+  shows,
   children,
 }: {
   content: React.ReactNode
   side?: React.ComponentProps<typeof TooltipPrimitive.Content>['side']
   disabled?: boolean
+  /** Asked as the tooltip would open: it opens only if this says so. */
+  shows?: () => boolean
   children: React.ReactElement
 }) {
   const [open, setOpen] = React.useState(false)
@@ -71,6 +74,7 @@ export function Tooltip({
 
   const request = (next: boolean) => {
     cancel()
+    if (next && shows && !shows()) return
     // A focus Radix lets through came from a navigation key; it shows at once.
     if (!next || navigating || performance.now() < warmUntil) setOpen(next)
     else pending.current = setTimeout(() => setOpen(true), openDelay)

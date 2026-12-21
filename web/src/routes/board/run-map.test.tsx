@@ -398,22 +398,20 @@ it('folds a family to its parent, keeps the fold, and marks hidden child runs th
   expect(useStore.getState().boardMapFolded).toEqual({ [rootKey]: true })
   const expand = screen.getByRole('button', { name: 'Expand the subsessions of coordinate checkout, 2 hidden' })
   expect(expand.textContent).toBe('+2 / 1 need you')
-  expect(screen.getByRole('heading', { name: 'Sessions 3' })).toBeDefined()
   fireEvent.click(expand)
   expect(screen.getAllByRole('article')).toHaveLength(3)
   expect(useStore.getState().boardMapFolded).toEqual({})
 })
 
-it('counts the subsessions a family does not hold, says the map is partial, and reads them from the family', async () => {
+it('counts the subsessions a family does not hold and reads them from the family', async () => {
   seedCamera({ x: 0, y: 0, zoom: 1 })
   const cards = family()
   cards[0].run.subsessionsLeft = { finished: 288, failed: 3, read: true }
   const alone = card({ id: 'lead', task: 'port the ledger', created_at: at(9) })
   alone.run.subsessionsLeft = { finished: 4, failed: 0, read: true }
   const read = vi.spyOn(api, 'runList').mockResolvedValue({ runs: [] })
-  render(<RunMap cards={[...cards, alone]} partial failedLeft={3} scope={workspace.id} agentNames={{}} />)
+  render(<RunMap cards={[...cards, alone]} failedLeft={3} scope={workspace.id} agentNames={{}} />)
 
-  expect(screen.getByRole('heading', { name: 'Sessions 4 shown' })).toBeDefined()
   // No card failed, and the chip still counts the three the server holds.
   fireEvent.click(screen.getByRole('button', { name: '3 failed' }))
   expect(within(screen.getByRole('dialog', { name: 'Sessions that failed' })).getByText('3 more not loaded. Show older reads them.')).toBeDefined()

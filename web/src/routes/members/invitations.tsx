@@ -223,13 +223,13 @@ export function InvitationsSection({ client, onNewLink }: { client: Api; onNewLi
             ].filter(Boolean).join(' / ')
             const names = invitation.workspace_ids?.map((id) => workspaces[id]?.name ?? id).join(', ')
             return (
-              <li key={invitation.id} aria-label={who} className={tableRow}>
+              <li key={invitation.id} aria-label={who} data-flow className={tableRow}>
                 <Who
                   face={<IconTile className="size-7.5 rounded-full"><Mail className="size-3.5" /></IconTile>}
                   name={who}
                   line={<span className="min-w-0 break-words @min-[50rem]:truncate" title={line}>{line}{invitation.provisional && <> / <Creating /></>}</span>}
                 />
-                <span className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2 pl-10.5 @min-[50rem]:contents">
+                <span data-flow className="flex w-full min-w-0 flex-wrap items-center gap-x-3 gap-y-2 pl-10.5 @min-[50rem]:contents">
                   <span className={cn(cell, 'empty:@max-[50rem]:hidden')}>{invitation.role && !invitation.member_id && <RoleText role={invitation.role} />}</span>
                   <span className={cn(cell, 'empty:@max-[50rem]:hidden')}>{names && <span className="min-w-0 break-words @min-[50rem]:px-2">{names}</span>}</span>
                   <span className="flex min-w-0 items-center justify-end gap-2 @max-[50rem]:ml-auto @min-[50rem]:col-span-3">

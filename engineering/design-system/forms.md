@@ -158,8 +158,9 @@ Use checkboxes for several of a list, or for a yes-or-no choice in a form confir
 - The radio mark is a 16px circle with a 1.5px `--control-border` ring. Chosen, it fills with `bg-action` and a 6px
   `--on-accent` dot fades and scales in (200ms, `--ease-enter`).
 - A group whose options each need a sentence is a stack of choice cards (`ChoiceCard`), 8px apart. A card is
-  `rounded-card`, `bg-canvas`, `shadow-card`, 12px by 14px padding: the mark, 12px gap, the name in 500 (a tag such as
-  Default or Team limit may follow it) and one `text-ui-sm` `text-muted` line. A card that holds more, such as a
+  `rounded-card`, `bg-canvas`, `shadow-card`, 12px by 14px padding: the mark, 12px gap, the name in 500 and one
+  `text-ui-sm` `text-muted` line. A tag such as Default or Team limit (`tag`) keeps the card's trailing top corner
+  while a long name wraps as text beside it, never dropping under it alone. A card that holds more, such as a
   preview of a mode, puts it in the card's children. Three cards whose lines are short sit side by side once their own
   column is 34rem wide (`@container` on the group's parent, `@min-[34rem]:grid-cols-3`), so every meaning shows before
   the choice; the window's width does not decide, since the same group sits in a page column and in a dialog. Hover
