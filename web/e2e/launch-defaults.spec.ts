@@ -23,7 +23,7 @@ async function openLaunch(page: Page, onPhone: boolean): Promise<Locator> {
   const dialog = page.getByRole('region', { name: 'New session' })
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('combobox', { name: 'Agent' })).toBeVisible()
-  await dialog.getByRole('button', { name: /^More options/ }).click()
+  await dialog.getByRole('button', { name: /^Account:/ }).click()
   return dialog
 }
 
@@ -48,12 +48,12 @@ test('saved launch choices follow a member to every device, and each member keep
 
   const bobDesktop = await contextPage(browser, desktop, bob.url)
   let dialog = await openLaunch(bobDesktop, false)
-  await dialog.getByRole('combobox', { name: 'Account' }).click()
+  await dialog.page().getByRole('combobox', { name: 'Account' }).click()
   await bobDesktop.getByRole('option', { name: aliceName, exact: true }).click()
-  await dialog.getByRole('button', { name: /^Fallback/ }).click()
-  await dialog.getByRole('checkbox', { name: 'Fall back to another account' }).click()
-  await dialog.getByRole('button', { name: 'Save as default' }).click()
-  await expect(dialog.getByText('Saved for every device.')).toBeVisible()
+  await dialog.page().getByRole('button', { name: /^Fallback/ }).click()
+  await dialog.page().getByRole('checkbox', { name: 'Fall back to another account' }).click()
+  await dialog.page().getByRole('button', { name: 'Save as default' }).click()
+  await expect(dialog.page().getByText('Saved for every device.')).toBeVisible()
   if (shots) await bobDesktop.screenshot({ path: `${shots}/dialog-saved-desktop.png` })
   await dialog.getByRole('button', { name: 'Cancel' }).click()
 
@@ -64,10 +64,10 @@ test('saved launch choices follow a member to every device, and each member keep
   if (shots) await bobPhone.screenshot({ path: `${shots}/settings-phone.png`, fullPage: true })
   await bobPhone.goto(bob.url)
   dialog = await openLaunch(bobPhone, true)
-  await expect(dialog.getByRole('combobox', { name: 'Account' })).toContainText(aliceName)
-  await expect(dialog.getByRole('button', { name: /^More options/ })).toContainText(`${aliceName}'s account`)
-  await expect(dialog.getByRole('button', { name: /^Fallback/ })).toContainText('Off')
-  await dialog.getByRole('button', { name: /^Fallback/ }).scrollIntoViewIfNeeded()
+  await expect(dialog.page().getByRole('combobox', { name: 'Account' })).toContainText(aliceName)
+  await expect(dialog.getByRole('button', { name: /^Account:/ })).toContainText(aliceName)
+  await expect(dialog.page().getByRole('button', { name: /^Fallback/ })).toContainText('Off')
+  await dialog.page().getByRole('button', { name: /^Fallback/ }).scrollIntoViewIfNeeded()
   if (shots) await bobPhone.screenshot({ path: `${shots}/dialog-phone.png` })
 
   await page.goto(`${alice.url}&page=settings&id=saved-launch-defaults`)

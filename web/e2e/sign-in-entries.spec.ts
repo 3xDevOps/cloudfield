@@ -22,7 +22,6 @@ test('Add a login… in New session adds one and comes back with it picked', asy
   await page.goto(alice.url)
   await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
   const launch = page.getByRole('region', { name: 'New session' })
-  // Login sits under the options row, in sight with More options shut.
   const picker = launch.getByRole('combobox', { name: 'Login' })
   await expect(picker).toHaveText('Automatic', { timeout: 60_000 })
   await picker.click()

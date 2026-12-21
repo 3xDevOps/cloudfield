@@ -1,5 +1,4 @@
 // Every text box on every page, settings section, session view, New session
-// (with More options open) and the palette, at rest and focused, in both
 // themes at a wide and a narrow desktop window: its whole edge and its
 // rounded corners show. At 1440px every bordered or filled box there also has
 // even inner space. phone-layout.mobile.spec.ts runs the same scans on a
@@ -69,9 +68,9 @@ test('no text box loses an edge or a corner', async ({ page, aether }) => {
       await expect(launch).toBeVisible()
       await page.waitForTimeout(500)
       await expectEdges(page, `New session ${at}`, boxes)
-      await launch.getByRole('button', { name: /^More options/ }).click()
+      await launch.getByLabel('New branch name').focus()
       await page.waitForTimeout(500)
-      await expectEdges(page, `New session's More options ${at}`, boxes)
+      await expectEdges(page, `New session's branch name ${at}`, boxes)
       await page.keyboard.press('Escape')
       await expect(launch).toBeHidden()
 

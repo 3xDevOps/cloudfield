@@ -417,11 +417,7 @@ Write the task, pick agent, model, mode and workspace, launch.
   its quiet line on a fine pointer. Its actions are Cancel (Delete draft, `danger`, for a reopened draft) and Close
   (`X`); Close keeps a form with a task as a closed draft, which New session offers next time. A phone shows only
   Delete draft and Close, on their own row.
-- **Column:** one centred column as wide as a session's chat (680px of text, [layout.md](layout.md#widths)). Its top
-  sits half the window's height less 192px under the toolbar (48px at least, 24px on a phone), so the box sits near
-  the middle of an empty page; what opens under it scrolls the page and never moves the box. In order, with stable
-  `data-slot` names for later motion: the heading (`launch-heading`), offers and errors, the box (`launch-box`), the
-  options row (`launch-options`), notes, the login's lines, and More options (`launch-more`).
+- **Panel:** The centred panel keeps the task box above the options. Offers and failures sit above it.
 - **Heading:** "What should the agent do?" in `text-page-title`, centred, 24px above the box (16px on a phone). It is
   the page's second heading: the toolbar's New session is the `h1`.
 - **Field:** the [stream field](surfaces.md#stream-field) at full strength behind the column, parting around the box,
@@ -449,8 +445,7 @@ Write the task, pick agent, model, mode and workspace, launch.
   the box. Esc goes back to the page New session was opened
   from, keeping the draft. Esc, Cancel, Delete draft and Close give focus back to what opened New session; the Resume
   new session draft row, which hides while the page shows, comes back as a new button that `data-launch-opener` finds.
-- **Options row,** 8px under the box: the pickers as quiet pills ([forms.md](forms.md#selects-and-comboboxes)) that
-  wrap on a narrow window:
+- **Pickers** use four columns on wide panels and two on phones.
   - **Agent:** the agent's logo in colour, its name in 500, and its state only when it is not Ready ("Sign in after
     launch", "Signed out" in `--state-warning`). The list shows every installed agent with its state at the right,
     those that cannot launch off, then custom (Server-defined) and Install more agents….
@@ -468,18 +463,9 @@ Write the task, pick agent, model, mode and workspace, launch.
   `--text-muted` (a login's problem in code font), and its one action as a card-size secondary button at the trailing
   end: Retry account read, Sign in again, Set up an agent, Add a workspace. The parts are `LaunchNote`
   (`web/src/components/launch/launch-note.tsx`).
-- **The login's lines,** under the notes, in sight with More options shut: what the picked login does and what it
+- **The login's lines,** under the notes, inside the panel: what the picked login does and what it
   can cost ("Can move to console, billed per use to Acme."), or why it cannot be used and its Retry.
-- **More options,** a disclosure row with a live summary of what differs from a plain launch, joined by ` / `: the
-  access level ("Default access", Root access in `--state-warning` with its triangle), permission prompts other than
-  Default, whose account, the picked login, "Billed per use" with `Coins` when the launch can start on or move to a
-  login billed per use, a starting point other than the default ("on orders", "Continue #12"), a typed branch name,
-  extra repos ("+1 repo"), session limits and a changed Subsessions, on one line that ends in an ellipsis when it runs
-  out of room. Folded by default; it opens itself when the server refuses the branch name and for a restored draft
-  with a starting point. It opens in place, under its row, in groups split by a `--seam` line: the starting point and
-  New branch name (Optional); "Move to another login when one runs out", Account, Fallback and Save as default; Permission as
-  [choice cards](forms.md#radios-and-choice-cards) that keep their consequence, and Permission prompts; Subsessions
-  as a checkbox, Extra repos and Session limits.
+- **Options:** Workspace, starting point, new branch name and extra repos come first. Agent, model, effort and mode share the next row. Sandbox access, permission prompts, account and login follow. Subsessions and limits sit last.
 - **Leaving:** Esc, an action that goes to another page (Set up an agent, Add a workspace, Open workspace settings) or
   a launch in flight keeps the form as the current draft. Leaving by any other way (a tab, the sidebar, Back) keeps a
   form with a task, images, dictation or a launch in flight, and drops a blank one, remembering the agent, mode and
@@ -858,5 +844,5 @@ Under 768px of window ([layout.md](layout.md#phone)). Each screen does one job, 
   needs: bars without words, then one mark, then none; Review).
 - **Needs you:** the same list, full width; the answer rows and buttons grow to 44px, keycaps hide, and the reply
   field stays above the keyboard.
-- **New session:** the same page: the box first, the options row wrapping under it, More options opening in place;
+- **New session:** the same page: the box first, two columns of options scrolling below it;
   the tab bar hides while the keyboard is up, so the box and Launch stay in sight.

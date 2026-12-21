@@ -1,3 +1,5 @@
+import { Gauge, GitBranchPlus } from 'lucide-react'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ChevronDown, ChevronUp, GitBranch } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -224,15 +226,15 @@ export function BranchField({ value, onChange, base, extras, refused, disabled }
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-baseline gap-1.5">
-        <Label htmlFor="launch-branch">New branch name</Label>
-        <span className="text-ui-sm text-muted">Optional</span>
+        <Label htmlFor="launch-branch" className="flex items-center gap-1.5 text-ui-sm text-muted"><GitBranchPlus aria-hidden className="size-3.5" />New branch name</Label>
+
       </div>
       <Input
         id="launch-branch"
         aria-describedby="launch-branch-help"
         aria-invalid={refused || undefined}
         className="font-code placeholder:font-sans"
-        placeholder="Leave blank to let the agent name it"
+        placeholder="Automatic"
         autoComplete="off"
         autoCapitalize="off"
         spellCheck={false}
@@ -240,7 +242,7 @@ export function BranchField({ value, onChange, base, extras, refused, disabled }
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
       />
-      <p id="launch-branch-help" className="text-ui-sm text-muted [overflow-wrap:anywhere]">
+      <p id="launch-branch-help" className="sr-only">
         {value.trim() ? 'Uses this name without adding a prefix.' : base ? <>The agent will name a new branch off <code className="font-code">{base}</code>.</> : 'The agent will name the branch.'}
         {extras && ' Extra repos keep automatic names.'}
       </p>
@@ -326,17 +328,19 @@ export function RunLimitsOption({ value, onChange, effective, disabled }: {
       ? 'Empty fields use the server limit, shown in grey. As a super admin you may go above it.'
       : 'Up to the server limit, shown in grey. Empty fields use it.'
   return (
-    <Collapsible defaultOpen={summary !== ''}>
-      <CollapsibleTrigger>
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button type="button" variant="ghost" size="sm" className="min-w-0"><Gauge aria-hidden />
         <span className="font-medium">Session limits</span>
         {summary && <span className="min-w-0 truncate text-muted">{summary}</span>}
-      </CollapsibleTrigger>
-      <CollapsibleContent className="flex flex-col gap-2 pt-2 pl-5">
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent aria-label="Session limits" className="flex flex-col gap-2">
         <RunLimitsFields idPrefix="launch-limit" value={value} onChange={onChange} placeholders={effective} disabled={disabled} />
         <p className={parsed.error ? 'text-ui-sm text-state-failed' : lowered ? 'text-ui-sm text-state-warning' : 'text-ui-sm text-muted'} role={parsed.error ? 'alert' : 'status'}>
           {parsed.error ?? help}
         </p>
-      </CollapsibleContent>
-    </Collapsible>
+      </PopoverContent>
+    </Popover>
   )
 }

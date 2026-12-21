@@ -752,7 +752,7 @@ workspace, the agents that ran in it, and anything that read its timeline.
 ### Working on branches
 
 A workspace's base is a default, not a merge requirement. In **New session**,
-open **More options** and select the starting point to search branches and
+select the starting point to search branches and
 open GitHub pull requests. For a
 mirrored repository, **Workspace** identifies a branch stored on Cloudfield,
 not a branch fetched from the source. Two branches can have the same name.
@@ -1358,7 +1358,7 @@ logins](#shares-and-several-logins)), each account is scored by its first
 automatic login with usage left, after the requested account's own logins and,
 when your account is among the fallback accounts, your own. `--fallback` lists
 the other accounts; the requested account's own logins stay candidates. In
-**New session**, **More options → Fallback → Fall back to another account** (with several logins
+**New session**, **Account → Fallback → Fall back to another account** (with several logins
 of your own, the **Move to another login or account when one runs out** box)
 turns it off and lists
 **Fallback accounts**, which you untick or reorder; an account a launch could
@@ -1560,7 +1560,7 @@ cfd session "fix the login bug" --agent claude --children off   # this session o
 Subsessions may use every agent you have installed, on your own account and on
 each account shared with you. To keep them off an agent you do not want, or an
 account whose subscription no longer works, open **Subsession agents** under
-the **Subsessions** box under **More options** in **New session**, or in **Settings →
+the **Subsessions** box in **New session**, or in **Settings →
 Subsessions**, and untick it. An agent available on several accounts lists
 each account under it; unticking the agent turns it off on every account,
 those shared with you later included. An agent on one account is one row:
@@ -1595,7 +1595,7 @@ unless the parent was launched with `--no-fallback`. The agent and model never
 change.
 
 **Allow subsessions** in a session's **More** menu, or the **Subsessions**
-box under **More options** in **New session**, allows or stops them for that one session without changing your
+box in **New session**, allows or stops them for that one session without changing your
 setting. Only the session's owner allows it, and a handoff to another member voids
 it. An admin can turn it off. Handing a session to another member detaches it from
 its parent and from its subsessions, so no lineage spans two owners;
