@@ -17,6 +17,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 )
 
+const snapshotPublishedHeadRef = "refs/aether/published-head"
+const snapshotInflightHeadRef = "refs/aether/inflight/head"
 const snapshotPublishedRef = "refs/aether/published"
 const snapshotHistoryRoot = "refs/aether/history/"
 const snapshotInflightParentRef = "refs/aether/inflight/parent"

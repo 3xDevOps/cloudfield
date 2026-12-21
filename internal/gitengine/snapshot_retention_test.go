@@ -359,7 +359,7 @@ func TestSnapshotOversizedInputLeavesCurrentFilesAndRecovery(t *testing.T) {
 	}
 	// A snapshot leaves out an untracked file over the limit, not a tracked one.
 	gitOutput(t, checkout, "add", "large.bin")
-	if _, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", publishNothing); !errors.Is(err, ErrSnapshotStorageLimit) {
+	if _, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", "", publishNothing); !errors.Is(err, ErrSnapshotStorageLimit) {
 		t.Fatalf("snapshot bound: %v", err)
 	}
 	if _, err := e.RunPatch(ctx, "run1", PatchRequest{}); !errors.Is(err, ErrSnapshotStorageLimit) {
@@ -378,7 +378,7 @@ func TestSnapshotOversizedInputLeavesCurrentFilesAndRecovery(t *testing.T) {
 	if err := os.WriteFile(path, []byte("latest useful content\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", publishNothing); err != nil {
+	if _, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", "", publishNothing); err != nil {
 		t.Fatal(err)
 	}
 	patch, err := e.RunPatch(ctx, "run1", PatchRequest{})
@@ -398,7 +398,7 @@ func TestEvidenceCopyAndRangeReadersSurviveConcurrentSnapshots(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(checkout, "notes.txt"), []byte("valuable evidence\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tree, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", publishNothing)
+	tree, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", "", publishNothing)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +423,7 @@ func TestEvidenceCopyAndRangeReadersSurviveConcurrentSnapshots(t *testing.T) {
 						return
 					}
 				case 1:
-					_, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", publishNothing)
+					_, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", "", publishNothing)
 					if err != nil {
 						t.Error(err)
 						return
@@ -571,7 +571,7 @@ func TestSnapshotHistorySurvivesFormerCountAndAgeLimits(t *testing.T) {
 			if _, err := e.gitInput(ctx, store, e.gitEnv(), []byte(refs.String()), "update-ref", "--stdin"); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", publishNothing); err != nil {
+			if _, err := e.writeWatchSnapshot(ctx, "run1", checkout, "", "", publishNothing); err != nil {
 				t.Fatal(err)
 			}
 			if err := e.RemoveRunCheckout(ctx, "run1"); err != nil {

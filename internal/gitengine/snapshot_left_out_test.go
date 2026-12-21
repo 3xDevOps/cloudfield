@@ -16,7 +16,7 @@ import (
 )
 
 // publishNothing is a writeWatchSnapshot publish that delivers nothing.
-func publishNothing(string, []events.DiffLeftOut) error { return nil }
+func publishNothing(string, string, []events.DiffLeftOut) error { return nil }
 
 // runDiffs subscribes to run.diff on a bus the engine publishes to and
 // returns the next one, or false after wait.
