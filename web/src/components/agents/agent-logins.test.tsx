@@ -113,6 +113,22 @@ describe('login list', () => {
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(3))
   })
 
+  it('corrects spaces and capitals in a new name as typed, and leaves the rest for the server to refuse', async () => {
+    const user = userEvent.setup()
+    const refusal = `login name "my_work": use lowercase letters, digits and '-', starting with a letter or digit`
+    const { client } = show({ agentLoginRename: vi.fn(async () => { throw new Error(refusal) }) })
+    await choose(user, 'work', 'Rename')
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'New name for work' })
+    for (const [typed, corrected] of [['My Work', 'my-work'], [' personal', 'personal'], ['Personal', 'personal'], ['My_Work', 'my_work']]) {
+      await user.clear(field)
+      await user.type(field, typed)
+      expect(field.value).toBe(corrected)
+    }
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    expect(client.agentLoginRename).toHaveBeenCalledWith('claude', 'lgn-work0000001', 'my_work')
+    expect((await screen.findByRole('alert')).textContent).toBe(refusal)
+  })
+
   it('shows a refused rename and a refused order verbatim', async () => {
     const user = userEvent.setup()
     show({

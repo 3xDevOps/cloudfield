@@ -22,6 +22,7 @@ import type { Api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { clockTime, message } from '@/lib/format'
 import { handOverFocus, useReturnFocus } from '@/lib/hooks'
+import { typedLoginName } from '@/lib/login-name'
 import type { AgentLogin, AgentLoginListResult, Member } from '@/lib/types'
 import { currentWindows, limitWords } from '@/routes/settings/usage'
 import { cn, focusRing } from '@/lib/utils'
@@ -175,7 +176,7 @@ function RenameForm({ login, client, onDone, onFailed, onCancel }: { login: Agen
     >
       <label htmlFor={id} className="sr-only">New name for {login.name}</label>
       <span className="flex flex-wrap items-center gap-2">
-        <Input id={id} value={name} autoFocus autoComplete="off" spellCheck={false} className="min-w-28 flex-1" onChange={(event) => setName(event.target.value)} />
+        <Input id={id} value={name} autoFocus autoComplete="off" spellCheck={false} className="min-w-28 flex-1" onChange={(event) => setName(typedLoginName(event.target))} />
         <Button size="sm" type="submit" variant="secondary" disabled={busy || !name.trim()}>{late ? stillWaiting : busy ? 'Saving…' : 'Save'}</Button>
         <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
       </span>

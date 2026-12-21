@@ -667,7 +667,8 @@ member whose role may not launch sessions sees the server's refusal under
 **Sign-in not started** when they choose **Start sign-in**.
 
 In the dashboard, **Name** takes the login's name and shows the rule below as
-you type; **Sign in with** picks **Claude subscription** or **Anthropic
+you type. Here and in **Rename**, a typed space becomes `-` and capitals become
+lowercase. **Sign in with** picks **Claude subscription** or **Anthropic
 Console**; **Use for shares** is set there, but it is disabled, with "Your account is not shared with anyone, so this has no effect until you share it.", while your account is shared with nobody, and **Start sign-in** starts it. The
 sign-in step is described in [Sign in from the
 dashboard](#sign-in-from-the-dashboard). **Done** shows the kind, email and
