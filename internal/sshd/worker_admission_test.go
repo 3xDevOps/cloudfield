@@ -363,4 +363,33 @@ func TestWorkerAdmissionOnAPinnedLink(t *testing.T) {
 	if got = end.arrivals(); len(got) != 10 || got[9] != (arrival{op: "again", statement: "statement-again"}) {
 		t.Fatalf("after admission on the new connection: %+v", got)
 	}
+
+	// Withdrawn with cover for what it holds, the worker takes no create
+	// and nothing that prepares one, and its link stays for what it holds.
+	withdrawn := row
+	withdrawn.Action, withdrawn.OrderSeq, withdrawn.OrderRef, withdrawn.ResidentOnly = workeradmission.Withdraw, 2, strings.Repeat("cd", 32), true
+	if req, err = reader.Begin("channel-2"); err != nil {
+		t.Fatal(err)
+	}
+	view = &workeradmission.View{
+		Scope: scope, Head: workeradmission.Head{Revision: 2, Issuance: 2, Digest: [32]byte{2}},
+		IssuedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Hour), Complete: true, Workers: []workeradmission.Entry{withdrawn},
+	}
+	err = reader.Apply(workeradmission.Response{
+		Channel: req.Channel, Peer: "reader-1", Nonce: req.Nonce, Scope: scope, Kind: workeradmission.Current, Head: view.Head, View: view,
+	})
+	links.Review()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = send("late", "statement-late"); !errors.Is(err, workeradmission.ErrOrderMismatch) {
+		t.Fatalf("a create for a withdrawn worker = %v", err)
+	}
+	if _, err = links.ForCreate(scope, row); !errors.Is(err, workeradmission.ErrOrderMismatch) {
+		t.Fatalf("the gate of a new placement for a withdrawn worker = %v", err)
+	}
+	admitted, residentOnly, err := links.ForResident(scope, row.Worker)
+	if err != nil || !residentOnly || !admitted.Conn.on.Same(fifth) || len(end.arrivals()) != 10 {
+		t.Fatalf("the link of a withdrawn worker: %v, resident-only %v, %d calls at the host", err, residentOnly, len(end.arrivals()))
+	}
 }

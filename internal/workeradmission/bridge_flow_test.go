@@ -145,7 +145,7 @@ func (k *bridgeBench) current(envelope string, revision, issuance uint64, confir
 		}
 		more := map[string]any{
 			"status": "current", "revision": revision, "issuance": issuance, "sha256": hex.EncodeToString(sum[:]), "envelope": envelope,
-			"view":     map[string]any{"issued_at": signed.At(t0), "not_after": signed.At(t0.Add(MaxLife)), "workers": []any{row("w1"), row("w2")}},
+			"view":     map[string]any{"issued_at": signed.At(k.c.at), "not_after": signed.At(k.c.at.Add(MaxLife)), "workers": []any{row("w1"), row("w2")}},
 			"evidence": k.evidence(deny, denied...),
 		}
 		if confirmed {

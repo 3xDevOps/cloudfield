@@ -19,11 +19,13 @@ type cell struct {
 	t          *testing.T
 	root, host ed25519.PrivateKey
 	scope      Scope
+	// at is the time its documents are dated around.
+	at time.Time
 }
 
 func newCell(t *testing.T) *cell {
 	host := testKey(3)
-	return &cell{t: t, root: testKey(5), host: host, scope: Scope{
+	return &cell{t: t, root: testKey(5), host: host, at: t0, scope: Scope{
 		Operator: "op", Cell: "cell-1", Team: "taaaaaaaaaaaa", ControllerKey: placementv1.ControllerName(public(host)), Epoch: 3,
 	}}
 }
@@ -31,7 +33,7 @@ func newCell(t *testing.T) *cell {
 func (c *cell) keyCertificate(signer ed25519.PrivateKey, seq uint64, key ed25519.PrivateKey, change func(*fleetv1.KeyCertificate)) string {
 	k := fleetv1.KeyCertificate{
 		Version: fleetv1.Version, Operator: c.scope.Operator, Purpose: fleetv1.PurposeIdentity, CellID: c.scope.Cell, Seq: seq,
-		PublicKey: placementv1.ControllerName(public(key)), IssuedAt: signed.At(t0.Add(-time.Hour)), NotAfter: signed.At(t0.Add(48 * time.Hour)),
+		PublicKey: placementv1.ControllerName(public(key)), IssuedAt: signed.At(c.at.Add(-time.Hour)), NotAfter: signed.At(c.at.Add(48 * time.Hour)),
 	}
 	if change != nil {
 		change(&k)
@@ -48,13 +50,13 @@ func (c *cell) floor(min uint64) string {
 func (c *cell) team(identity ed25519.PrivateKey, epoch int64) string {
 	return seal(c.t, identity, signed.TeamCertificate, workercheck.TeamCertificate{
 		Version: workercheck.Version, Operator: c.scope.Operator, CellID: c.scope.Cell, TeamID: c.scope.Team, Epoch: epoch,
-		PublicKey: c.scope.ControllerKey, IssuedAt: signed.At(t0.Add(-time.Hour)), NotAfter: signed.At(t0.Add(23 * time.Hour)),
+		PublicKey: c.scope.ControllerKey, IssuedAt: signed.At(c.at.Add(-time.Hour)), NotAfter: signed.At(c.at.Add(23 * time.Hour)),
 	})
 }
 
 func (c *cell) deny(identity ed25519.PrivateKey, seq uint64, change func(*fleetv1.DenyList)) string {
 	d := fleetv1.DenyList{
-		Version: fleetv1.Version, Operator: c.scope.Operator, CellID: c.scope.Cell, Seq: seq, IssuedAt: signed.At(t0.Add(-time.Minute)),
+		Version: fleetv1.Version, Operator: c.scope.Operator, CellID: c.scope.Cell, Seq: seq, IssuedAt: signed.At(c.at.Add(-time.Minute)),
 		Controllers: []string{}, Workers: []string{}, Teams: []string{},
 	}
 	if change != nil {
