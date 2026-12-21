@@ -35,14 +35,14 @@ func TestASubsessionsReportPublishesItsBranchAndItRunsOn(t *testing.T) {
 	vms.guest.parked = guest.Parked{Head: "0a1b2c3"}
 	vms.guest.mu.Unlock()
 	var commits []string
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
 		if len(argv) > 2 && argv[2] == helperCommitScript {
 			commits = append(commits, argv[len(argv)-1])
 		}
 		return 0, "", nil
 	}
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	before := len(vms.guest.made())
 
 	if err := e.sched.FinishReported(t.Context(), child.ID, "report-1", domain.RunCompleted, time.Now().UTC()); err != nil {
@@ -140,13 +140,20 @@ func TestAFetchOfASubsessionAtWorkPublishesItsCommitsAndMakesNone(t *testing.T) 
 		return nil
 	}
 	vms.guest.mu.Unlock()
+	// The first turns' ends name the branches with git in both trees; that
+	// is over before the fetch's commands are recorded.
+	e.waitBranchSettled(t, parent.ID)
+	e.waitBranchSettled(t, child.ID)
+	var startedMu sync.Mutex
 	var started [][]string
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
+		startedMu.Lock()
+		defer startedMu.Unlock()
 		started = append(started, argv)
 		return 0, "", nil
 	}
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	before := len(vms.guest.made())
 
 	beside, err := e.sched.PublishHelper(t.Context(), child.ID)
@@ -159,8 +166,8 @@ func TestAFetchOfASubsessionAtWorkPublishesItsCommitsAndMakesNone(t *testing.T) 
 	if got, want := vms.guest.made()[before:], []string{"quiesce", "park " + tree, "park-discard " + tree, "thaw"}; !slices.Equal(got, want) {
 		t.Fatalf("guest calls of the fetch = %v, want %v", got, want)
 	}
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
+	startedMu.Lock()
+	defer startedMu.Unlock()
 	if len(started) != 0 {
 		t.Fatalf("commands started in the subsession's tree = %q, want none", started)
 	}
@@ -397,14 +404,14 @@ func (e *testEnv) runsOn(run domain.RunID) bool {
 // helper's tree.
 func commitsIn(rt *acpRuntime) func() []string {
 	var commits []string
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
 		if len(argv) > 2 && argv[2] == helperCommitScript {
 			commits = append(commits, argv[len(argv)-1])
 		}
 		return 0, "", nil
 	}
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	return func() []string {
 		rt.mu.Lock()
 		defer rt.mu.Unlock()
@@ -993,14 +1000,14 @@ func TestASessionsEndSaysWhatAFetchsParkLeftBehind(t *testing.T) {
 				return nil
 			}
 			vms.guest.mu.Unlock()
-			rt.mu.Lock()
+			rt.fakeRuntime.mu.Lock()
 			rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
 				if slices.Contains(argv, helperCommitScript) && held.Load() {
 					return 0, "", status.Error(codes.FailedPrecondition, "the helper is held still")
 				}
 				return 0, "", nil
 			}
-			rt.mu.Unlock()
+			rt.fakeRuntime.mu.Unlock()
 			if _, err := e.sched.PublishHelper(t.Context(), child.ID); err == nil {
 				t.Fatal("a fetch whose helper did not thaw succeeded")
 			}

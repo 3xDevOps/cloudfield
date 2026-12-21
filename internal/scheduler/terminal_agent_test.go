@@ -473,7 +473,7 @@ func TestARefusedStartQuotesNoControlBytesFromTheSandbox(t *testing.T) {
 	e.sup.job = ""
 	e.sup.mu.Unlock()
 	supervisor := e.rt.execHandler
-	e.rt.mu.Lock()
+	e.rt.fakeRuntime.mu.Lock()
 	e.rt.execStderr = "kill: Illegal number: \x1b]52;c;aGk=\x07\n"
 	e.rt.execHandler = func(id runtime.ID, argv []string) (int, string, error) {
 		if len(argv) > 3 && argv[3] == "aether-swap" {
@@ -481,7 +481,7 @@ func TestARefusedStartQuotesNoControlBytesFromTheSandbox(t *testing.T) {
 		}
 		return supervisor(id, argv)
 	}
-	e.rt.mu.Unlock()
+	e.rt.fakeRuntime.mu.Unlock()
 	err = e.sched.Resume(t.Context(), run, e.member.ID)
 	if err == nil || strings.ContainsFunc(err.Error(), unicode.IsControl) || !strings.Contains(err.Error(), "exit 1: kill: Illegal number: ]52;c;aGk=") {
 		t.Fatalf("Resume whose swap failed on a hostile process id = %q, want the error without the control bytes", err)

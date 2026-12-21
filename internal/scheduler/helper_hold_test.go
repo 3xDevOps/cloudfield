@@ -76,9 +76,9 @@ func TestALaunchBesideAClaimedSessionTakesAVMOfItsOwn(t *testing.T) {
 			if _, slotErr := e.sched.cfg.HelperSlots.GetHelperSlot(t.Context(), child.ID); !errors.Is(slotErr, store.ErrNotFound) {
 				t.Fatalf("the subsession's place = %v, want none", slotErr)
 			}
-			rt.mu.Lock()
+			rt.fakeRuntime.mu.Lock()
 			sandboxes := rt.seq
-			rt.mu.Unlock()
+			rt.fakeRuntime.mu.Unlock()
 			if helpers, held := e.holds(parent.ID); sandboxes != 2 || helpers != 0 || held != 0 {
 				t.Fatalf("%d sandboxes, %d helpers and %d held places; want a sandbox of the subsession's own and nothing held", sandboxes, helpers, held)
 			}
@@ -110,9 +110,9 @@ func TestTheSecondLaunchForAVMsLastPlaceTakesAVMOfItsOwn(t *testing.T) {
 	if _, slotErr := e.sched.cfg.HelperSlots.GetHelperSlot(t.Context(), second.ID); !errors.Is(slotErr, store.ErrNotFound) {
 		t.Fatalf("the second launch's place = %v, want none", slotErr)
 	}
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	sandboxes := rt.seq
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	if sandboxes != 2 {
 		t.Fatalf("%d sandboxes, want the session's and the second subsession's", sandboxes)
 	}

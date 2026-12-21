@@ -410,14 +410,14 @@ func TestAClaimedSpareThatThenFailsCountsItsStart(t *testing.T) {
 	if starts, people := counted(); starts != 1 || people != 1 {
 		t.Fatalf("after the first launch: %d starts, %d people counted; want 1 and 1", starts, people)
 	}
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	rt.execHandler = func(_ runtime.ID, argv []string) (int, string, error) {
 		if argv[0] == "git" {
 			return 128, "", nil
 		}
 		return 0, "", nil
 	}
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	_, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong again", "claude", domain.LaunchACP, domain.LaunchOptions{})
 	if err == nil || !strings.Contains(err.Error(), "session "+string(spare)+" failed") {
 		t.Fatalf("the launch = %v; want the claimed session's failure", err)
@@ -441,9 +441,9 @@ func TestASessionWhoseSandboxDidNotStopKeepsItsAwakeSession(t *testing.T) {
 	lingering := e.launchACP(t, "lingers")
 	waitItems(t, e.sched, lingering.ID, "the task's turn", turnEnded("end_turn", 1))
 	e.setAwake(t, domain.AwakeSettings{MaxAwakeSessions: 1})
-	rt.mu.Lock()
+	rt.fakeRuntime.mu.Lock()
 	rt.stopErr = errors.New("fake runtime: the stop timed out")
-	rt.mu.Unlock()
+	rt.fakeRuntime.mu.Unlock()
 	// Finish the sleep before either check tries the lifecycle lock.
 	candidate := sleepCandidate{e: e.entryOf(lingering.ID), enhanced: true}
 	waitFor(t, "the lingering session to be put to sleep", func() bool {
