@@ -1355,6 +1355,12 @@ func (f *fakeRuns) InstallAgent(_ context.Context, member domain.MemberID, comma
 	}
 	return "installed", 0, nil
 }
+func (f *fakeRuns) DefineAgent(_ context.Context, member domain.MemberID, name string, credentialPaths []string, store func() error) error {
+	if err := f.record(fmt.Sprintf("agent-define:%s:%s:%s", member, name, strings.Join(credentialPaths, ","))); err != nil {
+		return err
+	}
+	return store()
+}
 func (f *fakeRuns) RemoveAgent(_ context.Context, member domain.MemberID, executables []string) ([]string, error) {
 	if err := f.record(fmt.Sprintf("agent-remove:%s:%s", member, strings.Join(executables, ","))); err != nil {
 		return nil, err

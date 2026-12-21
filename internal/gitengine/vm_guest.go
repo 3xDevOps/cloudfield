@@ -42,6 +42,18 @@ func (e *Engine) CheckoutHead(ctx context.Context, key domain.RunID) (string, er
 	return e.checkoutHead(ctx, key, checkout)
 }
 
+// RefreshCheckoutObjects brings the checked copy of the objects of key's
+// checkout, which PackObjects packs from, up to date with the object files
+// the checkout holds now, whatever its HEAD names.
+func (e *Engine) RefreshCheckoutObjects(ctx context.Context, key domain.RunID) error {
+	checkout, err := e.existingCheckoutPath(key)
+	if err != nil {
+		return err
+	}
+	_, err = e.refreshedStore(ctx, key, checkout)
+	return err
+}
+
 // WatchCheckout starts the diff watch of key's checkout alone, unless it
 // runs. A watch it starts records what changed while none ran, as while the
 // git service was down, without waiting for another change.

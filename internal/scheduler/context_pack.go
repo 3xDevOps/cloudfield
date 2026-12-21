@@ -394,10 +394,10 @@ func (s *Scheduler) lockPackFiles(run domain.RunID) func() {
 // instruction argument's value, which holds an earlier pack.
 func (s *Scheduler) writeContext(run domain.RunID, pack *contextPack) error {
 	c := s.coordinationSeam()
-	if err := c.svc.WriteFiles(run, contextFiles(nil, pack)); err != nil {
+	if err := c.writeFiles(run, contextFiles(nil, pack)); err != nil {
 		return fmt.Errorf("write the session's context file: %w", err)
 	}
-	if err := c.svc.RemoveFile(run, coordtransport.InstructionArgName); err != nil {
+	if err := c.removeFile(run, coordtransport.InstructionArgName); err != nil {
 		return fmt.Errorf("%w: %w", errContextStayed, err)
 	}
 	return nil
@@ -455,7 +455,7 @@ func (s *Scheduler) removeContextLocked(run domain.RunID) error {
 		return nil
 	}
 	for _, name := range []string{coordtransport.ContextName, coordtransport.InstructionArgName} {
-		if err := c.svc.RemoveFile(run, name); err != nil {
+		if err := c.removeFile(run, name); err != nil {
 			return fmt.Errorf("%w: %w", errContextStayed, err)
 		}
 	}
@@ -693,7 +693,7 @@ func (s *Scheduler) writeInstructionsFile(ctx context.Context, entry *supervised
 	} else {
 		contextFiles(files, pack)
 	}
-	if err = s.coordinationSeam().svc.WriteFiles(run.ID, files); err != nil {
+	if err = s.coordinationSeam().writeFiles(run.ID, files); err != nil {
 		return fmt.Errorf("write the session's instructions: %w", err)
 	}
 	return nil

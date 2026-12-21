@@ -161,7 +161,9 @@ func TestKVMHelperInATeamsVMGetsNamedValues(t *testing.T) {
 		t.Fatalf("the helper's process does not have the named value and its own variable (exit %d, %v)", code, waitErr)
 	}
 
-	rt.ForgetHelper(id)
+	if forgetErr := rt.ForgetHelper(id); forgetErr != nil {
+		t.Fatal(forgetErr)
+	}
 	rests("once the helper is forgotten")
 	if kept, keptErr := rt.HelperEnvKept(id); keptErr != nil || kept {
 		t.Fatalf("the forgotten helper's environment is kept = %v, %v; want none", kept, keptErr)

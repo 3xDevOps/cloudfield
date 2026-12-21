@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -86,6 +87,9 @@ type slotRecord struct {
 	// Conversations are the directories beneath Overlay whose files a copy
 	// brings from the slot's layer into the VM's own.
 	Conversations []string `json:"conversations,omitempty"`
+	// Shown are the directories beneath Overlay the slot also finds inside
+	// one of Private.
+	Shown []slotShown `json:"shown,omitempty"`
 	// RootPrivate are the directories the slot gets one of its own over
 	// that root owns.
 	RootPrivate []string `json:"root_private,omitempty"`
@@ -93,6 +97,9 @@ type slotRecord struct {
 	// parked marker names the one it was made in and stands for no other:
 	// the slot may have run in between.
 	Quiesces uint64 `json:"quiesces,omitempty"`
+	// Source is the address the slot's packets leave the VM under; the
+	// zero one is the VM's own.
+	Source netip.Addr `json:"source,omitzero"`
 }
 
 // slotTree is one tree of a slot: a linked worktree on Branch, cut from
@@ -144,6 +151,7 @@ func parkedPath(dir, run, key string) string { return filepath.Join(dir, run+".p
 type parkedMark struct {
 	Incarnation string `json:"incarnation"`
 	Quiesces    uint64 `json:"quiesces"`
+	Discard     bool   `json:"discard,omitempty"`
 	Head        string `json:"head,omitempty"`
 	Kept        string `json:"kept,omitempty"`
 	Dropped     bool   `json:"dropped,omitempty"`
@@ -238,10 +246,11 @@ func readSlotRecords(dir string) ([]slotRecord, error) {
 
 const retiredFile = "retired.json"
 
-// slot is one helper the guest holds. rec never changes once the slot is in
-// the table, so it is read without a lock; its State is only what the slot
-// started with, and state the one that stands. op serializes the calls
-// that change the slot, and a spawn holds it shared. A call takes op before
+// slot is one helper the guest holds. But for its Files, rec never changes
+// once the slot is in the table, so it is read without a lock; its State is
+// only what the slot started with, and state the one that stands. op
+// serializes the calls that change the slot, Files among them, and a spawn
+// holds it shared. A call takes op before
 // the table's mu, never after.
 type slot struct {
 	op    sync.RWMutex
@@ -304,6 +313,11 @@ type slotSystem struct {
 	// dialDir is the slot's own directory for dir of its view, one of its
 	// root directories or its /tmp, where Connect dials.
 	dialDir func(s *slot, dir string) string
+	// files writes the files of the slot's session directory, as its
+	// record holds them, where a placed slot reads them.
+	files func(t *slots, s *slot) error
+	// group makes a cgroup of its own for one command of the slot.
+	group func(s *slot) (*commandGroup, error)
 }
 
 // slots are the helpers of the VM's session.
@@ -425,6 +439,13 @@ func (t *slots) record(req *guestpb.StartHelperRequest) (slotRecord, error) {
 	if len(req.GetTrees()) == 0 {
 		return rec, fmt.Errorf("%w: a helper needs a tree", errInvalid)
 	}
+	if address := req.GetAddress(); address != "" {
+		source, err := netip.ParseAddr(address)
+		if err != nil || !source.Is4() {
+			return rec, fmt.Errorf("%w: address %q is no IPv4 address", errInvalid, address)
+		}
+		rec.Source = source
+	}
 	for _, tree := range req.GetTrees() {
 		i := slices.IndexFunc(t.checkouts, func(m guest.CheckoutMount) bool { return m.Key == tree.GetParentKey() })
 		switch {
@@ -520,10 +541,21 @@ func (t *slots) claim(rec slotRecord) (s *slot, repeat bool, err error) {
 		if s.rec.Generation != rec.Generation || s.rec.Incarnation != rec.Incarnation {
 			return nil, false, fmt.Errorf("%w: %s runs as generation %d, incarnation %s; remove it first", errStale, s.rec.Run, s.rec.Generation, s.rec.Incarnation)
 		}
+		// The host counts what leaves under the address it names as the
+		// helper's, so a repeat that names another one is not this start.
+		// A helper started without one keeps the VM's.
+		if s.rec.Source.IsValid() && s.rec.Source != rec.Source {
+			return nil, false, fmt.Errorf("%w: helper %s was started with another address", errInvalid, s.rec.Run)
+		}
 		return s, true, nil
 	}
 	if rec.Index = t.freeIndex(); rec.Index < 0 {
 		return nil, false, fmt.Errorf("%w: the VM already holds %d helpers", errExists, maxSlots)
+	}
+	for _, other := range t.byRun {
+		if rec.Source.IsValid() && other.rec.Source == rec.Source {
+			return nil, false, fmt.Errorf("%w: address %s belongs to helper %s", errInvalid, rec.Source, other.rec.Run)
+		}
 	}
 	for _, tree := range rec.Trees {
 		for _, other := range t.byRun {
@@ -626,7 +658,24 @@ func (t *slots) admit(ref *guestpb.HelperRef) (spawnSpec, func(), error) {
 			return spawnSpec{}, nil, fmt.Errorf("%w: tree %s of helper %s is not cut: %v", errPaused, tree.Key, run, err)
 		}
 	}
-	return spawnSpec{cgroup: s.procs, slot: s.view()}, s.op.RUnlock, nil
+	return spawnSpec{cgroup: s.procs, slot: s.view(), owner: s}, s.op.RUnlock, nil
+}
+
+// stopCommand ends the command id of the helper ref names, also in a
+// frozen or quiesced helper, which is not thawed for it. It holds the
+// slot shared while it waits, so a removal of the helper waits for it and
+// clears no cgroup beneath it.
+func (t *slots) stopCommand(ctx context.Context, ref *guestpb.HelperRef, id string) error {
+	s, err := t.held(ref)
+	if err != nil {
+		return err
+	}
+	s.op.RLock()
+	defer s.op.RUnlock()
+	if s.gone {
+		return fmt.Errorf("%w: helper %s was removed", errStale, s.rec.Run)
+	}
+	return t.procs.stop(ctx, s, id)
 }
 
 // remove ends a quiesced slot whose every tree is parked. The record says
@@ -871,6 +920,9 @@ func (t *slots) viewOf(s *slot, holder int, exists func(string) bool, mounts map
 	}
 	for i, dir := range s.rec.Private {
 		view.Binds = append(view.Binds, viewBind{Source: s.private(i), Target: dir})
+	}
+	for i, sh := range s.rec.Shown {
+		view.Binds = append(view.Binds, viewBind{Source: s.shown(i), Target: sh.At})
 	}
 	for i, dir := range s.rec.RootPrivate {
 		view.Binds = append(view.Binds, viewBind{Source: s.rootPrivate(i), Target: dir})

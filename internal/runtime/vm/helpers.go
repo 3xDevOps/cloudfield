@@ -22,8 +22,9 @@ var ErrNoHelpers = errors.New("vm runtime: the VM runs no helpers beside its ses
 
 // HelperClient returns the guest client of run's VM for the helper calls
 // (engineering/vm-guest.md#helpers): StartHelper, FreezeHelper,
-// QuiesceHelper, CopyHelperHome, RemoveHelper, HelperStats, and Spawn with
-// ProcessSpec.Helper set. Git returns the client for Cut and Park.
+// QuiesceHelper, SetHelperFiles, CopyHelperHome, RemoveHelper, HelperStats,
+// and Spawn with ProcessSpec.Helper set. Git returns the client for Cut and
+// Park.
 func (r *Runtime) HelperClient(ctx context.Context, run domain.RunID) (*guest.Client, error) {
 	key := string(run)
 	if _, ok := r.remote.on(key); ok {

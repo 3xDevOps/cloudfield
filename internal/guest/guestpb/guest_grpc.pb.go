@@ -47,11 +47,13 @@ const (
 	Guest_StartHelper_FullMethodName            = "/aether.guest.v1.Guest/StartHelper"
 	Guest_FreezeHelper_FullMethodName           = "/aether.guest.v1.Guest/FreezeHelper"
 	Guest_QuiesceHelper_FullMethodName          = "/aether.guest.v1.Guest/QuiesceHelper"
+	Guest_SetHelperFiles_FullMethodName         = "/aether.guest.v1.Guest/SetHelperFiles"
 	Guest_CopyHelperHome_FullMethodName         = "/aether.guest.v1.Guest/CopyHelperHome"
 	Guest_ReadHelperConversation_FullMethodName = "/aether.guest.v1.Guest/ReadHelperConversation"
 	Guest_WriteHomeFiles_FullMethodName         = "/aether.guest.v1.Guest/WriteHomeFiles"
 	Guest_RemoveHelper_FullMethodName           = "/aether.guest.v1.Guest/RemoveHelper"
 	Guest_HelperStats_FullMethodName            = "/aether.guest.v1.Guest/HelperStats"
+	Guest_StopHelperProcess_FullMethodName      = "/aether.guest.v1.Guest/StopHelperProcess"
 )
 
 // GuestClient is the client API for Guest service.
@@ -134,6 +136,15 @@ type GuestClient interface {
 	// QuiesceHelper refuses the helper new processes and freezes it, so its
 	// trees hold still while they are preserved.
 	QuiesceHelper(ctx context.Context, in *QuiesceHelperRequest, opts ...grpc.CallOption) (*QuiesceHelperReply, error)
+	// SetHelperFiles replaces the files of a helper's session directory
+	// with the request's: it writes each one whole under its name and
+	// removes a file the request does not name. The helper's sockets and
+	// its other directories stay as they are. A frozen or quiesced helper
+	// takes the files too. INVALID_ARGUMENT reports a file outside the
+	// session directory, one named as a socket of the helper, or files past
+	// the size a start takes; FAILED_PRECONDITION a helper that is being
+	// removed or another incarnation.
+	SetHelperFiles(ctx context.Context, in *SetHelperFilesRequest, opts ...grpc.CallOption) (*SetHelperFilesReply, error)
 	// CopyHelperHome copies the regular files of a quiesced helper's
 	// conversation directories from its layer into the VM's own
 	// directories, following no link on either side. A file goes where the
@@ -160,6 +171,17 @@ type GuestClient interface {
 	// the record and the trees for a repeat.
 	RemoveHelper(ctx context.Context, in *RemoveHelperRequest, opts ...grpc.CallOption) (*RemoveHelperReply, error)
 	HelperStats(ctx context.Context, in *HelperStatsRequest, opts ...grpc.CallOption) (*HelperStatsReply, error)
+	// StopHelperProcess ends every process of a helper's process that was
+	// spawned with own_group and answers once none is left: by SIGTERM,
+	// then by a kill of those that did not end on it. Frozen processes are
+	// sent SIGTERM and not killed; those that handle it end once thawed.
+	// An ID the guest holds no record of is kept as exited, so a Spawn with
+	// it that comes later starts nothing. NOT_FOUND reports a run the guest
+	// does not hold; FAILED_PRECONDITION another generation or incarnation
+	// of it and a process without a cgroup of its own or of another
+	// helper; DEADLINE_EXCEEDED processes that did not end in time after
+	// the kill, or after SIGTERM while frozen.
+	StopHelperProcess(ctx context.Context, in *StopHelperProcessRequest, opts ...grpc.CallOption) (*StopHelperProcessReply, error)
 }
 
 type guestClient struct {
@@ -410,6 +432,16 @@ func (c *guestClient) QuiesceHelper(ctx context.Context, in *QuiesceHelperReques
 	return out, nil
 }
 
+func (c *guestClient) SetHelperFiles(ctx context.Context, in *SetHelperFilesRequest, opts ...grpc.CallOption) (*SetHelperFilesReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetHelperFilesReply)
+	err := c.cc.Invoke(ctx, Guest_SetHelperFiles_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *guestClient) CopyHelperHome(ctx context.Context, in *CopyHelperHomeRequest, opts ...grpc.CallOption) (*CopyHelperHomeReply, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CopyHelperHomeReply)
@@ -466,6 +498,16 @@ func (c *guestClient) HelperStats(ctx context.Context, in *HelperStatsRequest, o
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(HelperStatsReply)
 	err := c.cc.Invoke(ctx, Guest_HelperStats_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *guestClient) StopHelperProcess(ctx context.Context, in *StopHelperProcessRequest, opts ...grpc.CallOption) (*StopHelperProcessReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StopHelperProcessReply)
+	err := c.cc.Invoke(ctx, Guest_StopHelperProcess_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -552,6 +594,15 @@ type GuestServer interface {
 	// QuiesceHelper refuses the helper new processes and freezes it, so its
 	// trees hold still while they are preserved.
 	QuiesceHelper(context.Context, *QuiesceHelperRequest) (*QuiesceHelperReply, error)
+	// SetHelperFiles replaces the files of a helper's session directory
+	// with the request's: it writes each one whole under its name and
+	// removes a file the request does not name. The helper's sockets and
+	// its other directories stay as they are. A frozen or quiesced helper
+	// takes the files too. INVALID_ARGUMENT reports a file outside the
+	// session directory, one named as a socket of the helper, or files past
+	// the size a start takes; FAILED_PRECONDITION a helper that is being
+	// removed or another incarnation.
+	SetHelperFiles(context.Context, *SetHelperFilesRequest) (*SetHelperFilesReply, error)
 	// CopyHelperHome copies the regular files of a quiesced helper's
 	// conversation directories from its layer into the VM's own
 	// directories, following no link on either side. A file goes where the
@@ -578,6 +629,17 @@ type GuestServer interface {
 	// the record and the trees for a repeat.
 	RemoveHelper(context.Context, *RemoveHelperRequest) (*RemoveHelperReply, error)
 	HelperStats(context.Context, *HelperStatsRequest) (*HelperStatsReply, error)
+	// StopHelperProcess ends every process of a helper's process that was
+	// spawned with own_group and answers once none is left: by SIGTERM,
+	// then by a kill of those that did not end on it. Frozen processes are
+	// sent SIGTERM and not killed; those that handle it end once thawed.
+	// An ID the guest holds no record of is kept as exited, so a Spawn with
+	// it that comes later starts nothing. NOT_FOUND reports a run the guest
+	// does not hold; FAILED_PRECONDITION another generation or incarnation
+	// of it and a process without a cgroup of its own or of another
+	// helper; DEADLINE_EXCEEDED processes that did not end in time after
+	// the kill, or after SIGTERM while frozen.
+	StopHelperProcess(context.Context, *StopHelperProcessRequest) (*StopHelperProcessReply, error)
 	mustEmbedUnimplementedGuestServer()
 }
 
@@ -660,6 +722,9 @@ func (UnimplementedGuestServer) FreezeHelper(context.Context, *FreezeHelperReque
 func (UnimplementedGuestServer) QuiesceHelper(context.Context, *QuiesceHelperRequest) (*QuiesceHelperReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method QuiesceHelper not implemented")
 }
+func (UnimplementedGuestServer) SetHelperFiles(context.Context, *SetHelperFilesRequest) (*SetHelperFilesReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetHelperFiles not implemented")
+}
 func (UnimplementedGuestServer) CopyHelperHome(context.Context, *CopyHelperHomeRequest) (*CopyHelperHomeReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method CopyHelperHome not implemented")
 }
@@ -674,6 +739,9 @@ func (UnimplementedGuestServer) RemoveHelper(context.Context, *RemoveHelperReque
 }
 func (UnimplementedGuestServer) HelperStats(context.Context, *HelperStatsRequest) (*HelperStatsReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method HelperStats not implemented")
+}
+func (UnimplementedGuestServer) StopHelperProcess(context.Context, *StopHelperProcessRequest) (*StopHelperProcessReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method StopHelperProcess not implemented")
 }
 func (UnimplementedGuestServer) mustEmbedUnimplementedGuestServer() {}
 func (UnimplementedGuestServer) testEmbeddedByValue()               {}
@@ -1128,6 +1196,24 @@ func _Guest_QuiesceHelper_Handler(srv interface{}, ctx context.Context, dec func
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Guest_SetHelperFiles_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetHelperFilesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServer).SetHelperFiles(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Guest_SetHelperFiles_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServer).SetHelperFiles(ctx, req.(*SetHelperFilesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Guest_CopyHelperHome_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(CopyHelperHomeRequest)
 	if err := dec(in); err != nil {
@@ -1196,6 +1282,24 @@ func _Guest_HelperStats_Handler(srv interface{}, ctx context.Context, dec func(i
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(GuestServer).HelperStats(ctx, req.(*HelperStatsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Guest_StopHelperProcess_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StopHelperProcessRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GuestServer).StopHelperProcess(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Guest_StopHelperProcess_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GuestServer).StopHelperProcess(ctx, req.(*StopHelperProcessRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1304,6 +1408,10 @@ var Guest_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Guest_QuiesceHelper_Handler,
 		},
 		{
+			MethodName: "SetHelperFiles",
+			Handler:    _Guest_SetHelperFiles_Handler,
+		},
+		{
 			MethodName: "CopyHelperHome",
 			Handler:    _Guest_CopyHelperHome_Handler,
 		},
@@ -1314,6 +1422,10 @@ var Guest_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "HelperStats",
 			Handler:    _Guest_HelperStats_Handler,
+		},
+		{
+			MethodName: "StopHelperProcess",
+			Handler:    _Guest_StopHelperProcess_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{
