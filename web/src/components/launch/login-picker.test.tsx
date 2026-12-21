@@ -15,7 +15,7 @@ describe('the Login field of New session', () => {
     field.focus()
     await userEvent.keyboard('aa')
     expect(onAdd).not.toHaveBeenCalled()
-    expect(field.textContent).toBe('LoginAutomatic')
+    expect(field.textContent).toBe('Automatic')
 
     await pickOption(field, 'Add a login…')
     expect(onAdd).toHaveBeenCalledTimes(1)

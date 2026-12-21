@@ -358,6 +358,7 @@ and `easing()` in `web/src/lib/motion.ts`; code names a token, never a literal t
 | `--duration-launch-travel` | 540ms | The session's message box travelling from New session's box to its dock. |
 | `--duration-launch-rise` | 420ms | The task rising from New session's box to the session's first message or prompt line. |
 | `--duration-launch-handoff` | 560ms | New session handing over to an Enhanced session, from the session showing to the page going. |
+| `--duration-route-draw` | 620ms | New session's route line drawn in with the page's entrance; stop i of n shows at i / n of it. |
 
 Each role has a `duration-<role>` utility that also sets `--tw-duration`, so a later `transition-*` class cannot reset
 it. Raw steps cover the rest: `--duration-100`, `-130`, `-150`, `-200`, `-220`, `-250`, `-300`, `-360`, `-450`, `-500`,
@@ -375,6 +376,7 @@ A scale below 1 is one of 0.95, 0.97, 0.98 and 0.985.
 | `--scale-enter` | 0.95 | Dialogs and the command palette start here. |
 | `--scale-lift` | 0.985 | A workbench panel lifted to be dragged, at `--opacity-muted`. |
 | `--scale-count` | 1.15 | A count that changed settles from here. |
+| `--scale-route-stop` | 1.75 | A route line stop pops to this once when its station's value changes. |
 | `--opacity-muted` | 0.45 | Something held back: a disabled control, a lifted panel, rows waiting on a new filter, an offline member's picture. |
 | `--opacity-track` | 0.2 | An empty track behind a fill; the Working mark's slots. |
 | `--blur-swap` | 4px | Content swapped in place starts this blurred. |

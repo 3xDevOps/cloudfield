@@ -1,0 +1,135 @@
+/* New session's route line (components/launch/route-line.tsx) and the stations block it runs along. The line spans
+   the block's tracks as a subgrid, so each stop sits at the start of its station's track: one row of columns, or
+   stacked down the leading edge where the page is narrow. */
+@layer components {
+  .route-stations {
+    --route-lane: --spacing(4);
+    --route-stop: --spacing(2);
+    --route-overhang: --spacing(6);
+    --route-rise: --spacing(6);
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: --spacing(2) --spacing(6);
+  }
+
+  .route-line {
+    position: relative;
+    display: grid;
+    grid-column: 1 / span var(--route-stops);
+    grid-template-columns: subgrid;
+    height: var(--route-lane);
+    pointer-events: none;
+  }
+
+  /* The drawing's box holds the faded overhang and the rise, since a mask clips to it. */
+  .route-line > svg {
+    position: absolute;
+    top: calc(-1 * var(--route-rise));
+    left: calc(-1 * var(--route-overhang));
+    width: calc(100% + var(--route-overhang));
+    height: calc(100% + 2 * var(--route-rise));
+    mask-image: linear-gradient(to right, transparent, #000 var(--route-overhang)), linear-gradient(transparent, #000 var(--route-rise));
+    mask-composite: intersect;
+  }
+
+  .route-trace {
+    stroke-opacity: var(--tone-strong);
+  }
+
+  .route-light {
+    visibility: hidden;
+    stroke-width: 1.5px;
+    stroke-linecap: round;
+  }
+
+  .route-stop {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: var(--route-lane);
+    height: var(--route-lane);
+  }
+
+  .route-stop > span {
+    width: var(--route-stop);
+    height: var(--route-stop);
+    border: 1px solid var(--icon-faint);
+    border-radius: 50%;
+    background: var(--canvas);
+  }
+
+  @container chat (width < 960px) {
+    .route-stations {
+      grid-template-columns: var(--route-lane) minmax(0, 1fr);
+      gap: --spacing(4) --spacing(3);
+    }
+
+    .route-line {
+      grid-column: 1;
+      grid-row: 1 / span var(--route-stops);
+      grid-template-columns: none;
+      grid-template-rows: subgrid;
+      height: auto;
+    }
+
+    .route-line > svg {
+      top: calc(-1 * var(--route-overhang));
+      left: 0;
+      width: 100%;
+      height: calc(100% + 2 * var(--route-overhang));
+      mask-image: linear-gradient(transparent, #000 var(--route-overhang) calc(100% - var(--route-overhang)), transparent);
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .route-line[data-enter] {
+      .route-trace {
+        animation: route-draw var(--duration-route-draw) var(--ease-linear) backwards;
+      }
+
+      .route-stop {
+        animation: var(--animate-pop-in);
+        animation-delay: calc(var(--duration-route-draw) * var(--route-at));
+      }
+    }
+
+    .route-stop > [data-changed] {
+      animation: route-pop var(--duration-300) var(--ease-standard);
+    }
+
+    [data-leaving] .route-light {
+      visibility: visible;
+      animation: route-run var(--duration-300) var(--ease-in-out) both;
+    }
+  }
+
+  /* The paths are one unit long (pathLength), so a dash is a share of the line at any size. */
+  @keyframes route-draw {
+    from {
+      stroke-dasharray: 1;
+      stroke-dashoffset: 1;
+    }
+    to {
+      stroke-dasharray: 1;
+      stroke-dashoffset: 0;
+    }
+  }
+
+  @keyframes route-pop {
+    35% {
+      scale: var(--scale-route-stop);
+      border-color: var(--accent-mark);
+    }
+  }
+
+  @keyframes route-run {
+    from {
+      stroke-dasharray: 0.15 2;
+      stroke-dashoffset: 0.15;
+    }
+    to {
+      stroke-dasharray: 0.15 2;
+      stroke-dashoffset: -1;
+    }
+  }
+}

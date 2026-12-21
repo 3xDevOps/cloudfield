@@ -1,6 +1,5 @@
-import { OptionValue } from './option-value'
 import { signedOutState, signedOutTitle } from '@/components/agents/agent-copy'
-import { Plus } from '@/components/icons'
+import { Ellipsis, Plus } from '@/components/icons'
 import { LaunchNote } from '@/components/launch/launch-note'
 import { agentLabel } from '@/components/launch/modes'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
@@ -42,8 +41,20 @@ function status(agent: AgentInfo, owner: string | undefined, picked: PickedLogin
 
 export const installMore = '@install'
 
-/** `onSetUp` makes the last entry Install more agents…, which calls it and picks nothing. `look="pill"` names it with
- * `label` alone and shows the status only when it says more than Ready. */
+/** The agents a launch can pick: installed ones, those that can launch first, then the server-defined custom agent. */
+export function agentRows(agents: AgentInfo[], owner: string | undefined, picked: PickedLogin | undefined) {
+  const sorted = agents.filter((agent) => agent.installed).sort((a, b) => rank(a) - rank(b))
+  return [
+    ...sorted.map((agent) => {
+      const problem = agent.name === picked?.agent ? picked.problem : agent.login_problem
+      return { name: agent.name, glyph: agent.glyph ?? agent.name, label: agentLabel(agent, agent.name), status: status(agent, owner, picked), title: agent.login_missing ? needsLogin(owner, false) : problem || status(agent, owner, picked), warns: Boolean(problem), enabled: launchable(agent) }
+    }),
+    { name: customAgent, glyph: customAgent, label: customAgent, status: 'Server-defined', title: 'Server-defined', warns: false, enabled: true },
+  ]
+}
+
+/** `onSetUp` makes the last entry Install more agents…, which calls it and picks nothing. `look="more"` draws the trigger
+ * as a small pill with the More icon, named `label`, for a row that shows the chosen agent itself. */
 export function AgentPicker({
   label,
   agents,
@@ -62,29 +73,22 @@ export function AgentPicker({
   onSetUp?: () => void
   owner?: string
   picked?: PickedLogin
-  look?: 'field' | 'pill'
+  look?: 'field' | 'more'
   disabled?: boolean
 }) {
-  const sorted = agents.filter((agent) => agent.installed).sort((a, b) => rank(a) - rank(b))
-  const rows = [
-    ...sorted.map((agent) => {
-      const problem = agent.name === picked?.agent ? picked.problem : agent.login_problem
-      return { name: agent.name, glyph: agent.glyph ?? agent.name, label: agentLabel(agent, agent.name), status: status(agent, owner, picked), title: agent.login_missing ? needsLogin(owner, false) : problem || status(agent, owner, picked), warns: Boolean(problem), enabled: launchable(agent) }
-    }),
-    { name: customAgent, glyph: customAgent, label: customAgent, status: 'Server-defined', title: 'Server-defined', warns: false, enabled: true },
-  ]
+  const rows = agentRows(agents, owner, picked)
   const chosen = rows.find((row) => row.name === value)
-  const pill = look === 'pill'
-  const word = chosen && (!pill || (chosen.status !== 'Ready' && chosen.status !== 'Server-defined')) && chosen.status
-  const trigger = (
-    <SelectTrigger look={look} title={pill ? chosen?.label : undefined} aria-label={pill ? label : undefined} className={pill ? undefined : 'w-full min-w-0'}>
+  const more = look === 'more'
+  const word = chosen?.status
+  const trigger = more ? (
+    // The rail beside it shows the choice, so the pill shows only the More icon, without the list chevron.
+    <SelectTrigger look="pill" aria-label={label} className="coarse:min-w-11 coarse:justify-center [&>svg:last-child]:hidden">
+      <Ellipsis aria-hidden className="size-3.5 text-icon-faint" />
+    </SelectTrigger>
+  ) : (
+    <SelectTrigger className="w-full min-w-0">
       <SelectValue placeholder="Pick an agent">
-        {pill && chosen ? (
-          <OptionValue icon={<AgentGlyph agent={chosen.glyph} colored={chosen.enabled} className="size-4" />} caption="Agent">
-            {chosen.label}
-            {word && <span title={chosen.title} className={cn('ml-1', chosen.warns ? 'text-state-warning' : 'text-muted')}>{word}</span>}
-          </OptionValue>
-        ) : chosen && (
+        {chosen && (
           <span className="flex min-w-0 items-center gap-2">
             <AgentGlyph agent={chosen.glyph} colored={chosen.enabled} className="size-4" />
             <span className="min-w-0 truncate">{chosen.label}</span>
@@ -96,8 +100,8 @@ export function AgentPicker({
   )
   return (
     <Select value={value} onValueChange={(next) => (next === installMore ? onSetUp?.() : onChange(next))} disabled={disabled}>
-      {pill ? trigger : <FormField label={label}>{trigger}</FormField>}
-      <SelectContent className={pill ? 'w-80 max-w-[calc(100vw-16px)]' : 'max-w-(--radix-select-trigger-width)'}>
+      {more ? trigger : <FormField label={label}>{trigger}</FormField>}
+      <SelectContent className={more ? 'w-80 max-w-[calc(100vw-16px)]' : 'max-w-(--radix-select-trigger-width)'}>
         {rows.map((row) => (
           <SelectItem key={row.name} value={row.name} disabled={!row.enabled} detail={row.status ? <span title={row.title} className={cn(row.warns && 'text-state-warning')}>{row.status}</span> : undefined}>
             <span className="inline-flex items-center gap-2">

@@ -1,10 +1,11 @@
-import { ChevronDown, Plus, X } from '@/components/icons'
+import { Plus, X } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { OptionValue } from './option-value'
+import { CountBadge } from '@/components/ui/count-badge'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import type { Workspace } from '@/lib/types'
+import { cn, pill } from '@/lib/utils'
 
 export function ExtraRepos({
   options,
@@ -22,9 +23,10 @@ export function ExtraRepos({
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="sm" aria-label="Add repos" disabled={disabled}>
-          <OptionValue icon={<Plus />} caption="Extra repos">{chosen.map((item) => item.name).join(' / ') || 'None'}</OptionValue>
-          <ChevronDown className="size-3 text-icon-faint" />
+        <Button type="button" variant="ghost" aria-label="Add repos" className={cn(pill, 'font-normal')} hint={chosen.map((item) => item.name).join(' / ') || undefined} disabled={disabled}>
+          <Plus aria-hidden />
+          Add repos
+          {chosen.length > 0 && <CountBadge>{chosen.length}</CountBadge>}
         </Button>
       </PopoverTrigger>
       <PopoverContent className="flex max-h-72 flex-col gap-0.5 p-1" aria-label="Add repos">

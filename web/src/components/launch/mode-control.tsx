@@ -1,45 +1,56 @@
-import { OptionValue } from './option-value'
 import { useId } from 'react'
 import { MessageSquare, Moon, SquareTerminal } from '@/components/icons'
-import { modeLabel, modes, type Refusal } from '@/components/launch/modes'
+import { modes, type Refusal } from '@/components/launch/modes'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
-import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tooltip } from '@/components/ui/tooltip'
 import type { LaunchMode } from '@/lib/types'
 
 const icons = { acp: MessageSquare, tui: SquareTerminal, headless: Moon }
-const setUpItem = '@setup'
 
-/** The mode as a pill in New session's tools row: each option says what it does, or why the agent cannot run it. */
-export function ModeSelect({ value, onChange, refused = {}, onSetUp, disabled = false }: {
+/**
+ * The mode as a segmented switch in New session's Agent station: each segment is its mode's icon, the chosen one also
+ * its name, whose place keeps the width of the longest so the switch never changes width. A mode the agent cannot run
+ * is off with its reason in the tooltip, and Set up follows the switch where setup can fix it.
+ */
+export function ModeSwitch({ value, onChange, refused = {}, onSetUp, disabled = false }: {
   value: LaunchMode
   onChange: (mode: LaunchMode) => void
   refused?: Partial<Record<LaunchMode, Refusal>>
   onSetUp: () => void
   disabled?: boolean
 }) {
-  const setUp = modes.find((mode) => refused[mode.value]?.setUp)
-  const Icon = icons[value]
+  const setUp = Object.values(refused).find((refusal) => refusal.setUp)
   return (
-    <Select value={value} onValueChange={(next) => (next === setUpItem ? onSetUp() : onChange(next as LaunchMode))} disabled={disabled}>
-      <SelectTrigger look="pill" aria-label="Mode">
-        <OptionValue icon={<Icon className="size-4" />} caption="Mode"><SelectValue /></OptionValue>
-      </SelectTrigger>
-      <SelectContent className="w-72 max-w-[calc(100vw-16px)]">
-        {modes.map((mode) => (
-          <SelectItem key={mode.value} value={mode.value} disabled={Boolean(refused[mode.value])} description={refused[mode.value]?.reason ?? mode.description}>{mode.label}</SelectItem>
-        ))}
-        {setUp && (
-          <>
-            <SelectSeparator />
-            {/* An action, not a value: no typed key reaches it. */}
-            <SelectItem value={setUpItem} textValue={'\n'}>Set up {modeLabel(setUp.value)}…</SelectItem>
-          </>
-        )}
-      </SelectContent>
-    </Select>
+    <>
+      <span className="flex min-w-0">
+        <RadioPills aria-label="Mode" value={value} onValueChange={(next) => onChange(next as LaunchMode)} disabled={disabled}>
+          {modes.map((mode) => {
+            const Icon = icons[mode.value]
+            const refusal = refused[mode.value]
+            const item = (
+              <RadioPillsItem value={mode.value} aria-label={mode.label} disabled={Boolean(refusal)}>
+                <Icon aria-hidden />
+                {mode.value === value && (
+                  <span className="grid">
+                    {modes.map((other) => <span key={other.value} aria-hidden className="invisible col-start-1 row-start-1">{other.label}</span>)}
+                    <span className="col-start-1 row-start-1">{mode.label}</span>
+                  </span>
+                )}
+              </RadioPillsItem>
+            )
+            // A disabled button fires no pointer events, so a refused segment's tooltip hangs on a wrapper.
+            return (
+              <Tooltip key={mode.value} content={`${mode.label}\n${refusal?.reason ?? mode.description}`}>
+                {refusal ? <span className="inline-flex">{item}</span> : item}
+              </Tooltip>
+            )
+          })}
+        </RadioPills>
+      </span>
+      {setUp && <Button type="button" variant="link" size="sm" hint={setUp.reason} disabled={disabled} onClick={onSetUp}>Set up</Button>}
+    </>
   )
 }
 

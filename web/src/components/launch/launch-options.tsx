@@ -1,6 +1,6 @@
-import { OptionValue } from './option-value'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { ChevronDown, ChevronUp, GitBranch, SlidersHorizontal } from '@/components/icons'
+import { Tooltip } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
@@ -11,7 +11,7 @@ import { WorkspaceIcon } from '@/components/ui/workspace-icon'
 import { accessLabel, asFallback, type Readiness, ReadinessText } from '@/components/launch/account-picker'
 import { heldLimits, limitsText, type LimitsDraft, loweredText, parseLimits, RunLimitsFields } from '@/components/launch/run-limits'
 import { launchLimitsFeature, type Member, type RunLimits, type Workspace } from '@/lib/types'
-import { cn } from '@/lib/utils'
+import { cn, pill } from '@/lib/utils'
 import { useStore } from '@/store'
 import { useIsSuperAdmin } from '@/store/hooks'
 
@@ -177,9 +177,10 @@ export function ChildRunsOption({ value, onChange, enabled, readError, unavailab
   disabled?: boolean
 }) {
   const on = !unavailable && (value ? value === 'on' : enabled === true)
+  const help = unavailable ?? (enabled === undefined ? (readError ? `Could not read your setting: ${readError}` : 'Reading your subsessions setting…') : value ? 'Lets the agent start other agents. This session only.' : 'Lets the agent start other agents.')
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex min-h-7 items-center gap-2.5 coarse:min-h-11">
+    <Tooltip content={help}>
+      <span className="flex shrink-0 items-center gap-2 px-0.5">
         <Checkbox
           id="launch-child-runs"
           aria-describedby="launch-child-runs-help"
@@ -190,13 +191,10 @@ export function ChildRunsOption({ value, onChange, enabled, readError, unavailab
             onChange(enabled !== undefined && next === enabled ? '' : next ? 'on' : 'off')
           }}
         />
-        <Label htmlFor="launch-child-runs">Subsessions</Label>
-      </div>
-      <p id="launch-child-runs-help" className="pl-6.5 text-ui-sm text-muted">
-        {unavailable ?? (enabled === undefined ? (readError ? `Could not read your setting: ${readError}` : 'Reading your subsessions setting…') : value ? 'Lets the agent start other agents. This session only.' : 'Lets the agent start other agents.')}
-      </p>
-
-    </div>
+        <Label htmlFor="launch-child-runs" className="font-normal whitespace-nowrap">Subsessions</Label>
+        <span id="launch-child-runs-help" className="sr-only">{help}</span>
+      </span>
+    </Tooltip>
   )
 }
 
@@ -213,17 +211,15 @@ export function BranchField({ value, onChange, base, extras, refused, disabled }
   disabled?: boolean
 }) {
   return (
-    <div className="flex flex-col gap-1.5">
-      <div className="flex items-baseline gap-1.5">
-        <Label htmlFor="launch-branch" className="flex items-center gap-1.5 text-ui-sm text-muted"><GitBranch aria-hidden className="size-3.5" />New branch name</Label>
-
-      </div>
+    <>
+      {/* Sized to what is typed, from the placeholder's width up to the line's. */}
       <Input
         id="launch-branch"
+        aria-label="New branch name"
         aria-describedby="launch-branch-help"
         aria-invalid={refused || undefined}
-        className="font-code placeholder:font-sans"
-        placeholder="Automatic"
+        className="h-7 w-auto min-w-28 font-code [field-sizing:content] placeholder:font-sans coarse:h-11"
+        placeholder="auto-named"
         autoComplete="off"
         autoCapitalize="off"
         spellCheck={false}
@@ -235,7 +231,7 @@ export function BranchField({ value, onChange, base, extras, refused, disabled }
         {value.trim() ? 'Uses this name without adding a prefix.' : base ? <>The agent will name a new branch off <code className="font-code">{base}</code>.</> : 'The agent will name the branch.'}
         {extras && ' Extra repos keep automatic names.'}
       </p>
-    </div>
+    </>
   )
 }
 
@@ -246,12 +242,12 @@ export function WorkspacePicker({ workspaces, value, onChange, disabled }: {
   disabled?: boolean
 }) {
   const chosen = workspaces.find((item) => item.id === value)
+  // One workspace is no choice: its name stands as text.
+  if (chosen && workspaces.length === 1) return <span className="min-w-0 truncate px-2 text-ui text-text"><span className="sr-only">Workspace: </span>{chosen.name}</span>
   return (
     <Select value={chosen ? value : ''} onValueChange={onChange} disabled={disabled}>
       <SelectTrigger look="pill" aria-label="Workspace">
-        <SelectValue placeholder="Pick a workspace">
-          {chosen && <OptionValue icon={<WorkspaceIcon workspace={chosen} />} caption="Workspace">{chosen.name}</OptionValue>}
-        </SelectValue>
+        <SelectValue placeholder="Pick a workspace">{chosen?.name}</SelectValue>
       </SelectTrigger>
       <SelectContent className="w-72 max-w-[calc(100vw-16px)]">
         {workspaces.map((item) => (
@@ -306,9 +302,9 @@ export function RunLimitsOption({ value, onChange, effective, disabled }: {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="sm" title="Session limits" className="min-w-0 @max-[480px]/chat:shrink-0 @max-[480px]/chat:px-2">
-          <OptionValue icon={<SlidersHorizontal />} caption="Session limits">{summary || 'Default'}</OptionValue>
-          <ChevronDown className="size-3 text-icon-faint" />
+        <Button type="button" variant="ghost" aria-label={`Session limits: ${summary || 'Default'}`} hint={`Session limits: ${summary || 'Default'}`} className={cn(pill, 'shrink font-normal')}>
+          <SlidersHorizontal aria-hidden />
+          <span className="min-w-0 truncate">{summary || 'Default'}</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent data-launch-option="" aria-label="Session limits" className="flex flex-col gap-2">

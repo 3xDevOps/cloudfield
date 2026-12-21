@@ -1,4 +1,3 @@
-import { OptionValue } from './option-value'
 import { useState } from 'react'
 import { useLoginUsage } from '@/components/agents/agent-usage'
 import { KeyRound } from '@/components/icons'
@@ -75,7 +74,8 @@ export function useCodexPicker({ agent, owner, account, permission, open, initia
       onChange()
     }}>
       <SelectTrigger look="pill" aria-label="Login">
-        <OptionValue icon={<KeyRound className="size-4" />} caption="Login"><SelectValue placeholder="Pick a login" /></OptionValue>
+        <KeyRound aria-hidden className="size-3.5 text-icon-faint" />
+        <SelectValue placeholder="Pick a login" />
       </SelectTrigger>
       <SelectContent className="w-72 max-w-[calc(100vw-16px)]">
         <SelectItem value="default">Default login</SelectItem>

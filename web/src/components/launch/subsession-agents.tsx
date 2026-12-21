@@ -1,5 +1,3 @@
-import { OptionValue } from './option-value'
-import { Bot } from '@/components/icons'
 import { Tooltip } from '@/components/ui/tooltip'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
@@ -11,7 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { type Api, api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import type { ChildChoice, ChildChoiceSetting, ChildSettings } from '@/lib/types'
-import { cn } from '@/lib/utils'
+import { cn, pill } from '@/lib/utils'
 import { sameIdentity, useStore } from '@/store'
 import { saveChildSettings } from '@/store/children'
 
@@ -123,18 +121,14 @@ export function SubsessionAgents({ settings, id, inline, disabled, onSignIn, cli
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button id={id} type="button" variant="ghost" size="sm" disabled={disabled}
+        <Button id={id} type="button" variant="ghost" disabled={disabled} className={cn(pill, 'font-normal')}
           aria-label={`Subsession agents: ${summary}${attention}`}
           title={warnings.map((c) => `${rowLabel(c)}: ${stateWords(c)}`).join('\n') || undefined}>
-          <OptionValue icon={<Bot />} caption="Subsession agents">
-            <span className="flex items-center gap-1">
-              {enabled.slice(0, 3).map(([agent]) => <AgentGlyph key={agent} agent={agent} colored className="size-4" />)}
-              {enabled.length > 3 && `+${enabled.length - 3}`}
-              {!enabled.length && 'All off'}
-              {warnings.length > 0 && <TriangleAlert aria-hidden className="text-state-warning" />}
-            </span>
-          </OptionValue>
-          <ChevronDown />
+          {enabled.slice(0, 3).map(([agent]) => <AgentGlyph key={agent} agent={agent} colored />)}
+          {enabled.length > 3 && `+${enabled.length - 3}`}
+          {!enabled.length && 'All off'}
+          {warnings.length > 0 && <TriangleAlert aria-hidden className="text-state-warning" />}
+          <ChevronDown className="size-3 text-icon-faint" />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" aria-label="Subsession agents">

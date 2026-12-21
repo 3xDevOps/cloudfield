@@ -1,6 +1,6 @@
 import { useId } from 'react'
-import { Label } from '@/components/ui/label'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
+import { Tooltip } from '@/components/ui/tooltip'
 import type { AgentInfo, LaunchMode, PermissionPrompts } from '@/lib/types'
 import { implicitAllow, stillAsked } from '@/routes/run/auto-allow'
 
@@ -49,6 +49,7 @@ export function permissionPromptSelection({ value, setting, mode, agent, default
   return { memberChoice, selected, defaultLabel, label, detail }
 }
 
+/** The choice as a segmented switch; the sentence on what it does is its tooltip and its description. */
 export function PermissionPromptsControl({ selection, onChange, disabled }: {
   selection: ReturnType<typeof permissionPromptSelection>
   onChange: (state: State | null) => void
@@ -57,31 +58,30 @@ export function PermissionPromptsControl({ selection, onChange, disabled }: {
   const id = useId()
   const { memberChoice, selected, defaultLabel, detail } = selection
   return (
-    <div className="flex flex-col gap-1.5">
-      <Label asChild>
-        <p id={`${id}-label`}>Permission prompts</p>
-      </Label>
-      <RadioPills
-        aria-labelledby={`${id}-label`}
-        aria-describedby={detail ? `${id}-detail` : undefined}
-        value={selected ?? 'default'}
-        onValueChange={(next) => onChange(next === 'default' ? null : next as State)}
-        disabled={disabled}
-      >
-        {!memberChoice && <RadioPillsItem value="default">{defaultLabel}</RadioPillsItem>}
-        {choices.map((choice) => (
-          <RadioPillsItem
-            key={choice.value}
-            value={choice.value}
-            // A click on the choice already shown is a pick too, which the group's change event does not report.
-            onClick={() => onChange(choice.value)}
-          >
-            {choice.label}
-            {choice.value === memberChoice && <span className="text-ui-sm font-normal text-muted">Your setting</span>}
-          </RadioPillsItem>
-        ))}
-      </RadioPills>
-      {detail && <p id={`${id}-detail`} className="text-ui-sm text-muted">{detail}</p>}
-    </div>
+    <Tooltip content={detail}>
+      <span className="flex min-w-0">
+        <RadioPills
+          aria-label="Permission prompts"
+          aria-describedby={detail ? `${id}-detail` : undefined}
+          value={selected ?? 'default'}
+          onValueChange={(next) => onChange(next === 'default' ? null : next as State)}
+          disabled={disabled}
+        >
+          {!memberChoice && <RadioPillsItem value="default">{defaultLabel}</RadioPillsItem>}
+          {choices.map((choice) => (
+            <RadioPillsItem
+              key={choice.value}
+              value={choice.value}
+              // A click on the choice already shown is a pick too, which the group's change event does not report.
+              onClick={() => onChange(choice.value)}
+            >
+              {choice.label}
+              {choice.value === memberChoice && <span className="sr-only">Your setting</span>}
+            </RadioPillsItem>
+          ))}
+        </RadioPills>
+        {detail && <span id={`${id}-detail`} className="sr-only">{detail}</span>}
+      </span>
+    </Tooltip>
   )
 }
