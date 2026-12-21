@@ -112,7 +112,7 @@ export function CalloutRow({ mark, tone, title, inline, actions, note, defaultOp
   const [open, setOpen] = useState(defaultOpen)
   const panelID = useId()
   const { text } = toneClasses(tone)
-  if (mark) {
+  if (mark && opensUp) {
     return (
       <Callout tone={tone} role={tone === 'failed' ? 'alert' : undefined} icon={false} className="@container/notice min-h-0 bg-soft px-2 py-1">
         <div id={panelID} hidden={!open} className="max-h-[35dvh] overflow-auto py-2 text-ui-sm wrap-anywhere">

@@ -458,8 +458,7 @@ describe('FinishBox', () => {
       const words = (await screen.findByRole('button', { name })).querySelector('span')!
       expect(words.className.split(' ').every((fold) => fold.startsWith('pointer-fine:'))).toBe(true)
     }
-    expect(button('Not yet').closest('[class*="coarse:flex-wrap"]')).not.toBeNull()
-    expect(button('Not yet').closest('[class*="coarse:flex-col"]')).not.toBeNull()
+    expect(button('Not yet').closest('.overflow-x-auto')).not.toBeNull()
   })
 
   describe('after the session ended', () => {
