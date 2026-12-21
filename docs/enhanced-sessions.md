@@ -410,7 +410,8 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
 - Your messages are bubbles on the right, with **Copy the message** beside
   the time on hover (always shown on a touch screen). Everything the agent
   writes to you renders Markdown under them; its last message is the answer,
-  with the turn's outcome ("Finished in 12s") and **Copy the reply**.
+  closed by the turn's outcome ("Finished in 12s") with **Copy** and **Open in
+  Trace**. An earlier message in the turn has **Copy the reply** on hover.
 - The work between two of its messages, its thoughts, tool calls, to-dos,
   subagents and answered requests, folds into one header ("Read 2 files, ran
   1 command and edited 1 file"). Click it for one step per call, and click a
@@ -427,22 +428,24 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   opened or closed them yourself or a subagent still runs. When a turn ends
   with no request, the session says **Waiting for your reply**, and the header's
   **Reply** focuses the composer.
-- Above the composer, a bar lists every subagent and workflow the agent
-  launched ("3 subagents and 1 workflow · 2 running, 1 failed"). It appears
-  with the first one and starts folded. Click it for one row each, running
-  ones first, opened above it so the bar stays where you clicked, and click a row to open that subagent or workflow beside the
-  chat. Once the session finishes and every subagent and workflow succeeded,
-  open the work header in Chat to see them again.
+- Under the message box, a tray holds the session's branch with **Copy**,
+  the to-dos, the subagents, and the changed files with **Review**. Each item
+  opens its list above the tray; opening one closes the others. The
+  subagents item appears with the first subagent or workflow the agent
+  launches and counts them ("3 subagents and 1 workflow / 2 running, 1
+  failed"). Its list has one row each, running ones first; click a row to
+  open that subagent or workflow beside the chat. Once the session finishes
+  and every subagent and workflow succeeded, open the work header in Chat to
+  see them again.
 - With omp, one `task` call can start several subagents. Each appears when
   it starts, not while it waits for a slot. Open its row for the assignment,
   tool previews and any nested agents omp reported. A background agent’s
   report shows its submitted result or the last lines of its reply, not a
   full transcript.
-- Under it, in the same box, while the agent keeps a to-do list, a folded
-  bar shows how many are done and the one in progress ("To-dos 2/5 Run the
-  tests"). Click it for the whole list, scrolled to the one in progress. It
-  leaves once every to-do is done or the session ends. Opening one of the
-  box's lists closes the others.
+- While the agent keeps a to-do list, the tray shows how many are done and
+  the one in progress ("To-dos 2 of 5 Run the tests"). Click it for the
+  whole list, scrolled to the one in progress. It leaves once every to-do is
+  done or the session ends.
 - A workflow is a script Claude Code runs that launches its own agents. Its
   card and row count them ("3 of 8 agents"). Opened, it lists each agent
   under its phase with its state and what it is doing; click an agent for
@@ -454,7 +457,8 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   show inline. **Hide from Session**, under **Agent messages** in Details,
   turns agent messages off.
 - Scrolling near the top loads older items. A failed load shows the server's
-  error with **Retry**.
+  error with **Retry**. Once you scroll up, **Jump to latest** above the
+  composer takes you back to the end.
 - `Esc` in an empty composer moves focus to the timeline. `Esc` again leaves the
   session.
 
@@ -462,8 +466,8 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
 
 Ask any Enhanced agent to include a screenshot in its reply, for example
 `![Desktop preview](sandbox:/tmp/desktop.png)`. Click or tap a picture to
-open it full size. Click again or pinch to zoom. If it fails, check the
-path in **Copy the reply**, then choose **Retry**.
+open it full size. Click again or pinch to zoom. If it fails, copy the
+reply to check the path, then choose **Retry**.
 
 - Relative paths and `/workspace/…` read the session's current checkout.
   For `/tmp/…`, you need permission to steer the session and use its login.
@@ -518,18 +522,21 @@ and the button sends. The button changes with the turn:
 | Button | When | What the message does |
 | --- | --- | --- |
 | **Send** | no turn is running | starts a turn |
-| **Steer** | a turn runs and the agent supports steering | joins the running turn |
-| **Queue** | a turn runs and you hold `Mod+Shift`, or the agent cannot steer | runs after this turn |
-| **Interrupt**, a round red stop button | a turn runs and the box is empty | stops the turn and cancels its requests |
-| **Stop waiting**, the same stop button | the agent waits on background work and the box is empty | stops the wait; tasks already started keep running |
+| **Steer** | a turn runs, the box holds text and the agent supports steering | joins the running turn |
+| **Queue** | a turn runs and the box holds text: beside **Steer**, or alone when the agent cannot steer | runs after this turn |
 | **Resume** | the session is paused | resumes it |
 | **Ask** | the message starts with `/btw` | asks a [side question](#side-questions); the turn goes on |
+
+While a turn runs, **Interrupt** sits in its own row above the box, whatever
+the box holds: it stops the turn and cancels its requests. While the agent
+only waits on background work, **Stop waiting** takes its place: it stops
+the wait, and tasks already started keep running.
 
 `Enter` never interrupts. `Mod+Shift+Enter` always queues, except a `/btw`
 message. `/` lists the agent's commands, led by `/btw` where the agent answers
 side questions, and `@` completes a path in the session's checkout. Pick a
 suggestion to insert it at the cursor and keep typing after it. The menus under the box
-set the agent's mode, and its model and effort together (**Fable 5.2 / High**). The footer shows context window use, such
+set the agent's mode, and its model and effort together (**Fable 5.2 High**). The footer shows context window use, such
 as **43%**, and turns the needs-you colour from 90%; click it for the breakdown, and for
 **Compact** when the agent has a `/compact` command.
 
@@ -594,7 +601,7 @@ A **Side questions** panel opens on the right with the question and
 it. It lists the session's last 100 side questions, oldest first, naming who asked
 each one that is not yours. `/btw` alone opens it, as does the **Side questions**
 button beside **Details** in the header (under **More** on a phone); `Esc` closes it.
-An answer that lands while the panel is closed puts a dot on that button.
+An answer that lands while the panel is closed puts a short stroke on that button.
 
 Anyone who may message the agent can ask, without control of the session, and
 anyone who can see the session can read the panel. A session answers one side
@@ -659,17 +666,21 @@ refuses `bypassPermissions` when its settings or managed policy set
 - The card names what the agent wants ("Claude Code wants to run a command")
   and shows the command, or the files it changes with their diffs.
 - When a tool call's options have distinct kinds, among them allow once and
-  allow always, **How long** chooses between **Just once** (the default) and
-  **Agent's own rule**, the agent's rule for requests like this one, and the
-  allow button, named as the agent names it, answers with that option, beside
-  reject once if offered. Other option sets keep the agent's own buttons,
-  allow once filled.
-- Under the answers, a request Always allow can answer offers Cloudfield's own
-  **Always allow in this session** and, on a session you launched and own,
-  **Always allow in all my sessions** ([Always allow](#always-allow)).
-- Keys `1` to `4` pick an option while the card has focus, shown on each
-  button, and `1` never picks an allow-always option. The Always allow
-  buttons have no key.
+  allow always, **How long** chooses between **Just once** (the default),
+  **Agent's own rule**, the agent's rule for requests like this one, and, on a
+  request Always allow can answer, **This session** and, on a session you
+  launched and own, **All my sessions** ([Always allow](#always-allow)). A line
+  under it says what the chosen one does. The allow button takes the choice's
+  name: the agent's own words for its two, **Always allow in this session** or
+  **Always allow in all my sessions** for Cloudfield's. Reject once sits
+  beside it if offered.
+- Other option sets keep the agent's own buttons, allow once filled, and a
+  request Always allow can answer offers **Always allow in this session** and,
+  on a session you launched and own, **Always allow in all my sessions** under
+  them.
+- Keys `1` to `4` pick an answer shown on the card while it has focus, the
+  number on each button, and `1` never picks an allow-always option. The
+  Always allow answers have no key.
 - A form question shows its fields. A link request shows the URL with **Copy
   link** and **Open**.
 - An answered request stays in the timeline as one line, such as "Allowed once
@@ -744,23 +755,25 @@ An explicit Always allow choice still applies.
 member setting when you turned it off. After upgrade, new sessions on your
 own or a shared account answer eligible tool requests automatically until
 you choose **Ask me** again. To save Ask for future launches, turn off **Settings →
-Launch → Answer tool requests automatically**. Cloudfield now stores that choice.
+Launch → Always allow tool requests**. Cloudfield now stores that choice.
 The upgrade leaves existing sessions, their recorded agent modes and
 requests already waiting alone.
 
 | Choice | Where | What it covers |
 | --- | --- | --- |
 | **Always allow in this session** | A permission card; `cfd answer <session-id> <request-id> <option-id> --always`; `cfd session set <session-id> --permission-prompts allow`; `always` on a connector's `aether_decide_approval` | Every later request it can answer, of the session and of every [subsession](teams.md#subsessions) under it, replacing their own choices except one the server ended ([below](#when-the-chooser-can-no-longer-steer)) |
-| **Always allow in all my sessions** | A permission card of a session you launched and own, or **Answer tool requests automatically** in **Settings → Launch**; only the dashboard | Your setting, defaulting to allow for new sessions on your own or a shared account, is the fallback for an Enhanced session when you launched and own it and every session above it, and no nearer choice decides. It follows the launcher after account fallback. An explicit Ask is stored. A card answer can also turn that session itself on, which outlives your setting |
+| **Always allow in all my sessions** | A permission card of a session you launched and own, or **Always allow tool requests** in **Settings → Launch**; only the dashboard | Your setting, defaulting to allow for new sessions on your own or a shared account, is the fallback for an Enhanced session when you launched and own it and every session above it, and no nearer choice decides. It follows the launcher after account fallback. An explicit Ask is stored. A card answer can also turn that session itself on, which outlives your setting |
 | **Permission prompts**: **Ask me** or **Always allow** | The launch dialog in every mode; `cfd session "<task>" --agent <name> --mode enhanced --permission-prompts ask\|allow`; `permission_prompts` on a connector's `aether_launch_session` | A launch choice is recorded for the new session. Ask leaves eligible ACP tool requests for a person in Enhanced and ACP Background sessions, including subsessions. Native bypass stays in place. Untouched, the session follows your setting; an explicit pick is its own choice |
 
 On the **Needs you** page, a permission request with one allow once and one
 reject once option, each with an id no other option has, is answered on the
-card: one to run a command whose title the card shows with **No**, **Yes**,
-**Review in session** and, on a running Enhanced session, the Always allow
-choices; any other with **Deny** and **Review**. Any other permission
-request, or one while another member holds control, is answered in the
-session. A `sudo` request offers **Deny** and **Approve**.
+card: one to run a command whose title the card shows with the agent's own
+two answers (such as **Allow** and **Reject**), **Review in session** and, on
+a running Enhanced session, the Always allow choices; any other with
+**Review** and **Deny**. Any other permission request, or one while another
+member holds control, is answered in the session. A `sudo` request offers
+**Approve** and **Deny**. The answers are numbered rows: on the request the
+keys act on, a digit picks one.
 
 A connector needs its `control` scope for `always` and for
 `permission_prompts: allow`, reads a request too long for its list with
@@ -879,7 +892,7 @@ To see it and turn it off:
   holds its control, removes the session's own choice, on or off; the
   dashboard offers it as **Follow my setting** or **Follow its parent
   session** only where it can tell that would stop the session asking.
-- The **Answer tool requests automatically** switch in **Settings → Launch**
+- The **Always allow tool requests** switch in **Settings → Launch**
   saves Ask when you turn it off. Turning it back on has the same effect
   as choosing **Allow in all my sessions** while it says **On by default**.
   Both extend automatic answers to existing Enhanced sessions and custom

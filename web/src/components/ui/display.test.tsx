@@ -14,43 +14,64 @@ import { SectionLabel } from '@/components/ui/section-label'
 import { ToolValue } from '@/components/ui/session-blocks'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
-import { StateLine, StatusDot, type Tone, toneClasses } from '@/components/ui/status-dot'
+import { type Mark, StateBadge, StateLine, StatusMark, toneClasses } from '@/components/ui/status-dot'
 
-const tones: Tone[] = ['working', 'needs-you', 'failed', 'done', 'paused', 'neutral']
+const marks: Mark[] = ['turn', 'start', 'ask', 'stall', 'wait', 'pause', 'sleep', 'reply', 'finish', 'check', 'merge', 'cross']
 
-test('every tone draws a shape of its own', () => {
-  const { container } = render(
-    <>
-      {tones.map((tone) => (
-        <StatusDot key={tone} tone={tone} />
-      ))}
-    </>,
-  )
-  const shapes = [...container.querySelectorAll('[data-slot="status-dot"]')].map((dot) => dot.innerHTML)
-  expect(new Set(shapes).size).toBe(tones.length)
+test('every mark draws a shape of its own', () => {
+  const { container } = render(marks.map((mark) => <StatusMark key={mark} tone="paused" mark={mark} />))
+  const shapes = [...container.querySelectorAll('[data-slot="status-mark"]')].map((mark) => mark.innerHTML)
+  expect(new Set(shapes).size).toBe(marks.length)
 })
 
-test('a dot is an image only when it is the one copy of the state', () => {
+test('a neutral tone draws nothing but keeps its box and its name, so a row\'s columns hold', () => {
+  render(<StatusMark tone="neutral" label="Unknown" />)
+  const empty = screen.getByRole('img', { name: 'Unknown' })
+  expect(empty.className).toContain('size-3.5')
+  expect(empty.querySelector('svg')).toBeNull()
+})
+
+test('a mark is an image only when it is the one copy of the state', () => {
   render(
     <>
-      <StatusDot tone="failed" label="Failed" />
-      <StatusDot tone="done" />
+      <StatusMark tone="failed" label="Failed" />
+      <StatusMark tone="done" />
     </>,
   )
   expect(screen.getByRole('img', { name: 'Failed' })).toBeDefined()
   expect(screen.getAllByRole('img')).toHaveLength(1)
 })
 
-test('only a pulsing dot animates, and the stylesheet stills it under reduced motion', () => {
+test('only a live mark moves, one layer by its transform, and only when motion is allowed', () => {
   const { container } = render(
     <>
-      <StatusDot tone="working" pulse />
-      <StatusDot tone="working" />
+      <StatusMark tone="working" />
+      <StatusMark tone="working" mark="start" />
+      <StatusMark tone="needs-you" />
+      <StatusMark tone="working" still />
+      <StatusMark tone="neutral" mark="turn" />
+      <StatusMark tone="done" />
     </>,
   )
-  const [pulsing, still] = container.querySelectorAll('[data-slot="status-dot"]')
-  expect(pulsing.getAttribute('class')).toContain('state-pulse')
-  expect(still.getAttribute('class')).not.toContain('state-pulse')
+  const moving = [...container.querySelectorAll('[data-slot="status-mark"]')].map((mark) =>
+    [...mark.querySelectorAll('svg')].map((layer) => layer.getAttribute('class')!.match(/motion-safe:animate-[\w-]+/)?.[0] ?? '-').join(' '),
+  )
+  expect(moving).toEqual(['motion-safe:animate-mark-turn', '- motion-safe:animate-mark-nudge', 'motion-safe:animate-mark-nod', '-', '-', '-'])
+})
+
+test('a state badge holds the 12px mark and the word in the state colour', () => {
+  render(<StateBadge tone="needs-you" label="Needs you">Permission</StateBadge>)
+  const badge = screen.getByText('Permission').closest('[data-slot="state-badge"]')!
+  expect(badge.className).toContain(toneClasses('needs-you').text)
+  expect(badge.querySelector('[data-slot="status-mark"]')!.className).toContain('size-3')
+  expect(screen.getByRole('img', { name: 'Needs you' })).toBeDefined()
+})
+
+test('a folded state badge is a circle round the mark and keeps its word for screen readers', () => {
+  render(<StateBadge tone="working" folded>Generating…</StateBadge>)
+  const word = screen.getByText('Generating…')
+  expect(word.className).toBe('sr-only')
+  expect(word.closest('[data-slot="state-badge"]')!.className).toContain('w-4.5')
 })
 
 test('a state line reads its reason in full text only when the run needs you', () => {
@@ -78,11 +99,14 @@ test('callouts and badges share one tone palette', () => {
     </>,
   )
   const { text, soft } = toneClasses('failed')
-  expect(screen.getByText('Push refused').className).toContain(text)
-  expect(screen.getByText('The remote rejected the branch.').closest('[data-slot="callout"]')?.className).toContain(soft)
+  // The tone shows in the icon tile, the wash and the ring; the sentence stays in the text colour.
+  expect(screen.getByText('Push refused').className).not.toContain(text)
+  const tile = screen.getByText('The remote rejected the branch.').closest('[data-slot="callout"]')!.querySelector('[data-slot="icon-tile"]')!
+  expect(tile.className).toContain(soft)
+  expect(tile.className).toContain(text)
   expect(screen.getByRole('button', { name: 'Retry' })).toBeDefined()
   expect(screen.getByText('Failed').className).toContain(soft)
-  expect(screen.getByText('3 sessions').className).toContain(toneClasses('neutral').soft)
+  expect(screen.getByText('3 sessions').className).toContain('bg-soft')
 })
 
 test('a callout row shows its text folded, opens its panel from the arrow, titles a colourless tone in the text colour, sizes nothing on its container by its own width, and has no arrow without a panel', () => {
@@ -91,7 +115,7 @@ test('a callout row shows its text folded, opens its panel from the arrow, title
       <p>disk full: 0 B left on /var/lib/cloudfield</p>
     </CalloutRow>,
   )
-  const row = screen.getByRole('button', { name: 'Wake failed · disk full' })
+  const row = screen.getByRole('button', { name: 'Wake failed / disk full' })
   const panel = document.getElementById(row.getAttribute('aria-controls')!)!
   // A container query never matches the element that declares the container.
   expect(row.closest('[data-slot="callout"]')!.className.split(' ').filter((name) => name.includes('@'))).toEqual(['@container'])
@@ -121,9 +145,9 @@ test('a pane header holds the view heading, its toolbar and the sidebar button',
   const heading = screen.getByRole('heading', { level: 1, name: 'Board' })
   expect(heading.tabIndex).toBe(-1)
   expect(screen.getByRole('toolbar', { name: 'Board actions' })).toBeDefined()
-  fireEvent.click(screen.getByRole('button', { name: 'Open sidebar' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Show sidebar' }))
   expect(onOpenSidebar).toHaveBeenCalled()
-  expect(heading.closest('header')?.className).toContain('h-11')
+  expect(heading.closest('header')?.className).toContain('h-(--toolbar-height)')
 })
 
 test('a list row is a button whose hover action stays focusable, shows on focus and always on a coarse pointer', () => {
@@ -146,14 +170,25 @@ test('an avatar is its member, in initials ringed by their colour', () => {
   expect(initials('  ')).toBe('?')
   render(
     <>
-      <Avatar name="Ada Lovelace" color="#ff0000" />
+      <Avatar name="Ada Lovelace" member={{ id: 'member-ada', color: '#ff0000' }} />
       <Avatar name="Grace Hopper" size="header" />
     </>,
   )
   const row = screen.getByRole('img', { name: 'Ada Lovelace' })
   expect(row.textContent).toBe('A')
-  expect(row.style.borderColor).toBe('rgb(255, 0, 0)')
+  expect(row.style.getPropertyValue('--member')).toBe('#ff0000')
   expect(screen.getByRole('img', { name: 'Grace Hopper' }).textContent).toBe('GH')
+})
+
+test('only an away avatar is positioned, so a stacked avatar\'s ring still cuts the one behind', () => {
+  render(
+    <>
+      <Avatar name="Ada Lovelace" />
+      <Avatar name="Grace Hopper" presence="away" />
+    </>,
+  )
+  expect(screen.getByRole('img', { name: 'Ada Lovelace' }).classList).not.toContain('relative')
+  expect(screen.getByRole('img', { name: 'Grace Hopper' }).classList).toContain('relative')
 })
 
 test('an agent glyph is monochrome unless asked for its colour', () => {
@@ -216,7 +251,7 @@ test('the small text primitives render their elements', () => {
     </>,
   )
   expect(screen.getByRole('heading', { name: 'No sessions yet' })).toBeDefined()
-  expect(screen.getByRole('heading', { level: 2, name: 'Recent' }).className).toContain('text-ui-sm')
+  expect(screen.getByRole('heading', { level: 2, name: 'Recent' }).className).toContain('text-eyebrow')
   expect(screen.getByText('K').tagName).toBe('KBD')
   expect(screen.getByText('main').tagName).toBe('CODE')
   expect(screen.getByText('go test ./...').tagName).toBe('PRE')

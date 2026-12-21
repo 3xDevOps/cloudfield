@@ -56,8 +56,8 @@ async function openMessages(page: Page, phone = false) {
     await page.getByRole('button', { name: 'More' }).click()
     await page.getByRole('menuitem', { name: 'Session details' }).click()
   } else {
-    const toggle = page.getByRole('button', { name: /^(Show|Hide) details$/ })
-    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
+    const toggle = page.getByRole('group', { name: 'Panels' }).getByRole('button', { name: 'Details', exact: true })
+    if ((await toggle.getAttribute('aria-pressed')) !== 'true') await toggle.click()
   }
   const section = page.locator('#run-details').getByRole('region', { name: 'Agent messages' })
   await expect(section.getByRole('article').first()).toBeVisible()
@@ -106,7 +106,8 @@ for (const { where, width, height, phone } of [
     await expect(rows.first()).toBeInViewport({ ratio: 1 })
     await expect(section.getByRole('heading', { name: /Agent messages/ })).toBeInViewport({ ratio: 1 })
     // Only the list's own scroller moved: the page behind it is where it was. The open sheet hides that page from roles.
-    await expect(page.locator(phone ? '[role=tablist][aria-label="Session views"]' : '[role=tablist][aria-label="Main view"]')).toBeInViewport({ ratio: 1 })
+    // A phone's view tabs scroll sideways inside their strip, so the strip is what stays in view.
+    await expect(page.locator(phone ? '[data-slot="fade-strip"]:has([role=tablist][aria-label="Session views"])' : '[role=tablist][aria-label="Main view"]')).toBeInViewport({ ratio: 1 })
 
     // Scrolling back up, not the cue, shows waiting mail too, in view rather than just above it.
     await reading.scrollIntoViewIfNeeded()

@@ -204,7 +204,7 @@ describe('buildLanes', () => {
     ])
     const { lanes, inWindow, drawn } = buildLanes(input(ctx))
     expect(lanes.map((l) => (l.kind === 'run' ? l.card.run.id : l.kind === 'section' || l.kind === 'summary' ? l.label : l.kind))).toEqual([
-      'Working', 'w2', 'w1', 'Finished', '1 finished · 1 failed',
+      'Working', 'w2', 'w1', 'Finished', '1 finished / 1 failed',
     ])
     expect(inWindow).toBe(4)
     expect(lanes.find((l) => l.kind === 'section' && l.label === 'Finished')).toMatchObject({ before: 1, beforeAtLeast: false, open: false })
@@ -240,7 +240,7 @@ describe('buildLanes', () => {
     expect(lanes.at(-1)).toMatchObject({ key: `${header.key}:finished`, label: '1 finished', open: false, level: 3, parentKey: header.key })
     const unfolded = buildLanes(input(ctx, { open: new Map([[`${header.key}:finished`, true]]) })).lanes
     expect(unfolded.slice(-2).map((l) => (l.kind === 'run' ? [l.card.run.id, l.level, l.parentKey] : l.kind === 'summary' ? [l.kind, l.open] : l.kind))).toEqual([['summary', true], ['c2', 4, `${header.key}:finished`]])
-    expect(header).toMatchObject({ open: true, parentID: 'parent', detail: '3 subsessions · 1 needs you · 1 working · 1 finished' })
+    expect(header).toMatchObject({ open: true, parentID: 'parent', detail: '3 subsessions / 1 needs you / 1 working / 1 finished' })
     const folded = buildLanes(input(ctx, { open: new Map([[header.key, false]]) })).lanes
     expect(folded.filter((l) => l.kind === 'run').map((l) => (l as RunLane).card.run.id)).toEqual(['g1'])
   })
@@ -251,7 +251,7 @@ describe('buildLanes', () => {
       run({ id: 'c1', parent_run_id: 'parent', status: 'completed', state: undefined, created_at: at(10), finished_at: at(20) }),
     ])
     const { lanes } = buildLanes(input(ctx))
-    expect(lanes.find((l): l is FamilyLane => l.kind === 'family')).toMatchObject({ open: false, detail: '1 subsession · 1 finished' })
+    expect(lanes.find((l): l is FamilyLane => l.kind === 'family')).toMatchObject({ open: false, detail: '1 subsession / 1 finished' })
     expect(lanes.filter((l): l is RunLane => l.kind === 'run').map((l) => l.card.run.id)).toEqual(['parent'])
   })
 
@@ -332,7 +332,7 @@ describe('buildLanes', () => {
     ])
     const key = 'section:' + alice.id
     const { lanes, drawn } = buildLanes(input(ctx, { group: 'owner' }))
-    expect(lanes.map((l) => (l.kind === 'run' ? l.card.run.id : l.kind === 'summary' ? l.label : l.kind))).toEqual(['section', 'ask', 'a', '1 finished · 1 failed'])
+    expect(lanes.map((l) => (l.kind === 'run' ? l.card.run.id : l.kind === 'summary' ? l.label : l.kind))).toEqual(['section', 'ask', 'a', '1 finished / 1 failed'])
     expect(drawn.get('d1')).toBe(`${key}:finished`)
     const open = buildLanes(input(ctx, { group: 'owner', open: new Map([[`${key}:finished`, true]]) })).lanes
     expect(open.filter((l): l is RunLane => l.kind === 'run' && l.parentKey === `${key}:finished`).map((l) => [l.card.run.id, l.level])).toEqual([['d2', 3], ['d1', 3]])
@@ -481,7 +481,7 @@ describe('mail', () => {
     const talks = conversationsByLane([folded])
     expect(talks.get('a')!.map((c) => [c.lane, c.run, c.sent, c.unacked])).toEqual([['fold', 'run-y', 2, 1], ['fold', 'run-x', 1, 0]])
     expect(talks.get('fold')!.map((c) => [c.run, c.received])).toEqual([['run-a', 3]])
-    expect(bundleWords(folded, (c) => c.run, '11:58')).toBe('3 messages from run-a to run-x, run-y · 11:58 · 1 not acknowledged')
+    expect(bundleWords(folded, (c) => c.run, '11:58')).toBe('3 messages from run-a to run-x, run-y / 11:58 / 1 not acknowledged')
   })
 })
 

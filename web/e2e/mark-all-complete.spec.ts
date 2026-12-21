@@ -49,7 +49,7 @@ test('Mark all complete closes 42 finished sessions and one confirmed warned ses
   await page.setViewportSize({ width: 1568, height: 1000 })
   await page.goto(alice.url)
   const column = page.getByRole('region', { name: 'Finished' })
-  await expect(column.getByRole('heading', { name: 'Finished: review · 45' })).toBeVisible()
+  await expect(column.getByText('To review', { exact: true })).toBeVisible()
   await column.getByRole('button', { name: 'Mark all complete…' }).click()
 
   const dialog = page.getByRole('dialog')

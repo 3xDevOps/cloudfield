@@ -67,7 +67,7 @@ describe('lane label', () => {
     await userEvent.keyboard('{ArrowLeft}')
     expect(family.getAttribute('aria-expanded')).toBe('false')
     // In the line under the title, where every other lane's Resume sits.
-    expect(within(within(family).getByText('1 subsession · 1 working').parentElement!).getByRole('button', { name: 'Resume' })).toBeDefined()
+    expect(within(within(family).getByText('1 subsession / 1 working').parentElement!).getByRole('button', { name: 'Resume' })).toBeDefined()
     await userEvent.click(within(family).getByRole('button', { name: 'Resume' }))
     expect(api.runResume).toHaveBeenCalledWith('run_lead')
     fireEvent.click(family.querySelector('[data-lane-track]')!)

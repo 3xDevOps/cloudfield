@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ApiError, api } from '@/lib/api'
 import { toast } from 'sonner'
@@ -25,12 +25,12 @@ function show(methods = ['*'], over: Parameters<typeof fakeApi>[0] = {}) {
   return client
 }
 
-const toggle = () => screen.getByRole('checkbox', { name: autoApproveLabel })
+const toggle = () => screen.getByRole('switch', { name: autoApproveLabel })
 
 describe('assistant settings', () => {
   it('is hidden where the server has no assistant', () => {
     const client = show(['run.list'])
-    expect(screen.queryByRole('checkbox', { name: autoApproveLabel })).toBeNull()
+    expect(screen.queryByRole('switch', { name: autoApproveLabel })).toBeNull()
     expect(client.assistantSettings).not.toHaveBeenCalled()
   })
 
@@ -136,7 +136,7 @@ describe('assistant settings', () => {
   it('does not ask a server without the account check', async () => {
     const client = show(['assistant.status', 'assistant.settings', 'run.launch'])
     act(() => useStore.getState().setAssistantStatus({ state: 'idle', agent: 'claude', agents: [{ name: 'claude', display_name: 'Claude Code', ready: true }], confirmations: [], auto_approve: false, suggest_auto_approve: false, share_view: true }))
-    expect(await screen.findByText('Signed in for the assistant.')).toBeDefined()
+    expect(await screen.findByText('Signed in for the Assistant.')).toBeDefined()
     expect(client.assistantAccount).not.toHaveBeenCalled()
   })
 
@@ -149,6 +149,7 @@ describe('assistant settings', () => {
 
   it('lists what auto-approval covers', () => {
     show()
+    fireEvent.click(within(screen.getByRole('region', { name: 'Approvals' })).getByRole('button', { name: 'How it works' }))
     const scope = screen.getByLabelText('What auto-approval covers')
     for (const text of ['Without a card', 'Always asks', 'Not affected', 'Messaging or stopping another member’s session.', /shell and file tools/]) {
       expect(within(scope).getByText(text)).toBeDefined()
@@ -239,7 +240,7 @@ describe('approval rules', () => {
     const settings = { auto_approve: false, suggest_auto_approve: false, suggestion_off: false, share_view: true }
     const client = show(['*'], { assistantSettings: vi.fn(async (p: { use_assistant?: boolean } = {}) => ({ ...settings, use_assistant: p.use_assistant ?? true })) })
     act(() => useStore.getState().setAssistantStatus({ state: 'setup', agents: [{ name: 'claude', display_name: 'Claude Code', ready: true }], confirmations: [], auto_approve: false, suggest_auto_approve: false, share_view: true, use_assistant: true }))
-    const use = await screen.findByRole('checkbox', { name: 'Use the Assistant' })
+    const use = await screen.findByRole('switch', { name: 'Use the Assistant' })
     await waitFor(() => expect(use).toHaveProperty('disabled', false))
     expect(use.getAttribute('aria-checked')).toBe('true')
     expect(screen.getByRole('region', { name: 'Sign-in' })).toBeDefined()
@@ -248,7 +249,7 @@ describe('approval rules', () => {
     expect(client.assistantSettings).toHaveBeenLastCalledWith({ use_assistant: false })
     await waitFor(() => expect(use.getAttribute('aria-checked')).toBe('false'))
     expect(useStore.getState().assistantStatus?.use_assistant).toBe(false)
-    expect(screen.getByText(/^Off\. The Assistant button and phone tab, its panel, .+, and the Ask Cloudfield and Fix this buttons are hidden.+the conversation is where you left it\.$/)).toBeDefined()
+    expect(screen.getByText('Hidden everywhere but this page, and nothing runs for it. Your conversation is kept.')).toBeDefined()
     expect(await screen.findByText('Turn on Use the Assistant above to choose its agent and sign in.')).toBeDefined()
     expect(screen.queryByRole('region', { name: 'Sign-in' })).toBeNull()
 
@@ -272,7 +273,7 @@ describe('approval rules', () => {
     expect(screen.getByText('Model: claude-opus-4-1')).toBeDefined()
     expect(listing).not.toHaveBeenCalled()
 
-    await user.click(screen.getByRole('checkbox', { name: 'Use the Assistant' }))
+    await user.click(screen.getByRole('switch', { name: 'Use the Assistant' }))
     expect(client.assistantSettings).toHaveBeenLastCalledWith({ use_assistant: true })
     await waitFor(() => expect(listing).toHaveBeenCalledWith('claude', undefined, false))
     listing.mockRestore()
@@ -282,7 +283,7 @@ describe('approval rules', () => {
     const user = userEvent.setup()
     const client = show(['*'], { assistantStatus: vi.fn(async () => assistantOn) })
     act(() => useStore.getState().setAssistantStatusError('assistant.status: store: database is locked'))
-    expect(await screen.findByText('Could not read the assistant’s status, so its other surfaces stay hidden: assistant.status: store: database is locked')).toBeDefined()
+    expect(await screen.findByText('Could not read the Assistant’s status, so its other surfaces stay hidden: assistant.status: store: database is locked')).toBeDefined()
     expect(assistantSwitchOn(useStore.getState())).toBe(false)
 
     await user.click(screen.getByRole('button', { name: 'Try again' }))
@@ -295,7 +296,7 @@ describe('approval rules', () => {
     const settings = { auto_approve: false, suggest_auto_approve: false, suggestion_off: false, share_view: true }
     let use_assistant = true
     const client = show(['*'], { assistantSettings: vi.fn(async () => ({ ...settings, use_assistant })) })
-    const use = await screen.findByRole('checkbox', { name: 'Use the Assistant' })
+    const use = await screen.findByRole('switch', { name: 'Use the Assistant' })
     await waitFor(() => expect(use.getAttribute('aria-checked')).toBe('true'))
 
     use_assistant = false
@@ -344,7 +345,7 @@ describe('the hold in settings', () => {
       assistantStatus: vi.fn(async () => on),
     })
     act(() => useStore.getState().setAssistantStatus(on))
-    const use = await screen.findByRole('checkbox', { name: 'Use the Assistant' })
+    const use = await screen.findByRole('switch', { name: 'Use the Assistant' })
     await waitFor(() => expect(use).toHaveProperty('disabled', false))
     expect(screen.queryByRole('button', { name: 'Resume these' })).toBeNull()
 
@@ -355,7 +356,7 @@ describe('the hold in settings', () => {
     vi.mocked(client.assistantStatus).mockResolvedValue({ ...on, resume: held })
     await user.click(use)
     expect(await screen.findByRole('button', { name: 'Resume these' })).toBeDefined()
-    expect(screen.getByText('On, held. The assistant asks on a card until you resume.')).toBeDefined()
+    expect(screen.getByText('Held. The Assistant asks on a card until you resume.')).toBeDefined()
 
     vi.mocked(client.assistantStatus).mockReturnValue(new Promise(() => {}))
     await user.click(use)
@@ -365,7 +366,7 @@ describe('the hold in settings', () => {
   it('shows nothing while no hold stands', async () => {
     show()
     act(() => useStore.getState().setAssistantStatus(assistantOn))
-    await screen.findByRole('checkbox', { name: 'Use the Assistant' })
+    await screen.findByRole('switch', { name: 'Use the Assistant' })
     expect(screen.queryByText(/^Held since/)).toBeNull()
     expect(screen.queryByRole('button', { name: 'Resume these' })).toBeNull()
   })

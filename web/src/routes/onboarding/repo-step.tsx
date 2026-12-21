@@ -332,9 +332,9 @@ export function RepoStep({
     return <section aria-label="Local repository" className="flex flex-col gap-3 text-ui">
       <h4 className="font-medium">Link from the computer holding your clone</h4>
       <p>This hosted gateway cannot read your filesystem or use your SSH identity. Open the desktop app or run <code>cloudfield gui</code> on that computer, connected to this server, then open this workspace's repository settings.</p>
-      <p className="text-ui-sm text-muted">Replace <code>&lt;server-id&gt;</code> with the server ID shown in Settings › Remote access, and the clone path below with yours.</p>
+      <p className="text-ui-sm text-muted">Replace <code>&lt;server-id&gt;</code> with the server ID shown in Settings &gt; Remote access, and the clone path below with yours.</p>
       {sourcePending && <p className="text-ui text-muted">Source ownership is unconfirmed. You can link the clone, but base pushes are unavailable until local-only ownership is confirmed.</p>}
-      {workspace && <pre className="overflow-auto whitespace-pre-wrap break-words bg-chrome p-3 text-ui-sm">{`cloudfield link ${shellQuote('<server-id>')} --repo /absolute/path/to/clone --workspace ${shellQuote(workspace.id)}${canWrite && !mirrored && !sourcePending ? ` &&\ngit -C /absolute/path/to/clone push -u aether ${shellQuote(branch)}` : `\n${mirrored ? '# The mirrored base is server-owned; do not push it.' : '# Base pushes require write access and confirmed local-only ownership.'}`}`}</pre>}
+      {workspace && <pre className={pane}>{`cloudfield link ${shellQuote('<server-id>')} --repo /absolute/path/to/clone --workspace ${shellQuote(workspace.id)}${canWrite && !mirrored && !sourcePending ? ` &&\ngit -C /absolute/path/to/clone push -u aether ${shellQuote(branch)}` : `\n${mirrored ? '# The mirrored base is server-owned; do not push it.' : '# Base pushes require write access and confirmed local-only ownership.'}`}`}</pre>}
       {extra}
       {back}
     </section>
@@ -406,9 +406,9 @@ export function RepoStep({
             </p>
           )}
           {error && (
-            <p className="rounded-panel bg-state-failed-soft px-3 py-2 text-ui text-state-failed" aria-live="polite">
+            <Callout tone="failed" role="alert" className="whitespace-pre-wrap">
               {error}
-            </p>
+            </Callout>
           )}
         </>
       )}
@@ -449,8 +449,9 @@ export function RepoStep({
             )}
           </p>
           {pushed?.state === 'behind' && !forwarded && caps.hasLocal('repo.fast-forward') && (
-            <div className="flex flex-col gap-2 rounded-panel bg-state-needs-you-soft px-3 py-2" aria-live="polite">
-              <p className="text-ui">
+            <Callout tone="neutral" aria-live="polite" className="self-stretch">
+              <div className="flex flex-col items-start gap-2">
+              <p className="font-medium">
                 The workspace is {commits(pushed.behind)} ahead of your clone.
               </p>
               <p className="text-ui-sm text-muted">
@@ -464,6 +465,7 @@ export function RepoStep({
               </p>
               <Button
                 size="sm"
+                variant="secondary"
                 disabled={forwarding}
                 onClick={() => void fastForward()}
               >
@@ -474,7 +476,7 @@ export function RepoStep({
                   <p className="text-ui-sm text-state-failed">
                     The fast-forward failed:
                   </p>
-                  <pre className={`rounded-panel bg-state-failed-soft px-3 py-2 ${pane}`}>
+                  <pre className={`${pane} text-state-failed`}>
                     {forwardError}
                   </pre>
                 </div>
@@ -482,11 +484,13 @@ export function RepoStep({
               <p className="text-ui-sm text-muted">
                 Fast-forward only. Your history is never merged or rewritten.
               </p>
-            </div>
+              </div>
+            </Callout>
           )}
           {pushed?.state === 'diverged' && !mirrored && !sourcePending && canWrite && (
-            <div className="flex flex-col gap-2 rounded-panel bg-state-needs-you-soft px-3 py-2" aria-live="polite">
-              <p className="text-ui">
+            <Callout tone="warning" aria-live="polite" className="self-stretch">
+              <div className="flex min-w-0 flex-col items-start gap-2 self-stretch">
+              <p className="font-medium">
                 Your clone and the workspace have both moved on:{' '}
                 {commits(pushed.ahead)} here, {pushed.behind} there. Cloudfield
                 never force-pushes.
@@ -502,7 +506,7 @@ export function RepoStep({
               </p>
               <p className="text-ui">Resolve it by hand, then push again:</p>
               <div className="flex min-w-0 items-start gap-2">
-                <pre className={`min-w-0 flex-1 border border-seam bg-canvas ${pane}`}>
+                <pre className={`${pane} flex-1`}>
                   {resolveCmds}
                 </pre>
                 <Button
@@ -514,10 +518,11 @@ export function RepoStep({
                   {copied === resolveCmds ? 'Copied' : 'Copy'}
                 </Button>
               </div>
-            </div>
+              </div>
+            </Callout>
           )}
           {forwarded && (
-            <p className="rounded-panel bg-state-done-soft px-3 py-2 text-ui text-state-done" aria-live="polite">
+            <Callout tone="done" aria-live="polite" className="self-stretch">
               {forwarded.current ? (
                 <>
                   Fast-forwarded{' '}
@@ -535,7 +540,7 @@ export function RepoStep({
               )}
               {forwarded.dirty &&
                 ' The uncommitted changes you already had are still there.'}
-            </p>
+            </Callout>
           )}
           {settled ? (
             // Open by default: whoever needs git's distinction would not look for it.
@@ -563,7 +568,7 @@ export function RepoStep({
                     <p className="text-ui-sm text-state-failed">
                       The push failed. Git said:
                     </p>
-                    <pre className={`rounded-panel bg-state-failed-soft px-3 py-2 ${pane}`}>
+                    <pre className={`${pane} text-state-failed`}>
                       {pushError}
                     </pre>
                   </div>
@@ -599,7 +604,7 @@ export function RepoStep({
           )}
           {unpushed && (
             <Callout
-              tone="needs-you"
+              tone="warning"
               className="self-stretch"
               actions={onRecheck && (
                 <Button size="sm" variant="secondary" aria-disabled={rechecking || undefined} aria-busy={rechecking || undefined} onClick={rechecking ? undefined : onRecheck}>
@@ -613,16 +618,16 @@ export function RepoStep({
           )}
           {extra}
           <div className={`${actionRow} self-stretch`}>
+            <Button variant="quiet" className="mr-auto" onClick={repoint}>
+              Use a different repository
+            </Button>
+            {back}
             <Button
               variant={canPush && !settled && !baseReady ? 'secondary' : 'primary'}
               onClick={onNext}
             >
               {unpushed ? 'Continue without pushing' : 'Continue'}
             </Button>
-            <Button variant="secondary" onClick={repoint}>
-              Use a different repository
-            </Button>
-            {back}
           </div>
         </div>
       )}

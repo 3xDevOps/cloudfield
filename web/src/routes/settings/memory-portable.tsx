@@ -20,7 +20,7 @@ import type { MemberExportParams, MemberExportResult, MemberImportItem, MemberIm
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { insecurePage, useGatewayBinding } from '@/lib/gateway-binding'
-import { insecureWords, LastSignIns, outcomeUnknown, type Passphrase, PassphraseFields, passphraseProblem, passphraseText, SignInsImportDialog, SignInsPreview } from '@/routes/settings/memory-signins'
+import { insecureWords, LastSignIns, outcomeUnknown, type Passphrase, PassphraseFields, passphraseMismatch, passphraseProblem, passphraseText, SignInsImportDialog, SignInsPreview } from '@/routes/settings/memory-signins'
 import { useStore } from '@/store'
 import { useCapability, useCommandName } from '@/store/hooks'
 
@@ -100,12 +100,12 @@ export function PortableSection({ client, onImported }: { client: Api; onImporte
   const sealed = file !== null && signInsIn && file.name.toLowerCase().endsWith('.age')
   return (
     <>
-      <SettingsSection title="Export and import" id="export-import">
+      <SettingsSection title="Export and import" id="export-import" description="One file with your preferences, the team-memory notes you typed and your environment recipe.">
         <SettingRow
-          label="One file with your preferences, the team-memory notes you typed and your environment recipe"
+          label="Not a full copy of your data"
           help={signInsOut
-            ? 'Not a full copy of your data: no sessions, transcripts or other files. Your sign-ins go in a second, encrypted file only when you tick them.'
-            : 'Not a full copy of your data: no sessions, transcripts, other files or sign-ins.'}
+            ? 'No sessions, transcripts or other files. Your sign-ins go in a second, encrypted file only when you tick them.'
+            : 'No sessions, transcripts, other files or sign-ins.'}
           stackControl
           control={(
             <>
@@ -306,7 +306,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
       } catch (err) {
         if (err instanceof ApiError && err.code === codeConflict) setListed((n) => n + 1)
         throw new Error(outcomeUnknown(err)
-          ? `${errorSentence(err)}; ${started}no answer arrived, so the server may have made the sign-ins file: the Last sign-ins export line on Settings → Memory shows the time and caller of your latest one, which this attempt may or may not be`
+          ? `${errorSentence(err)}; ${started}no answer arrived, so the server may have made the sign-ins file: the Last sign-ins export line on Settings > Memory shows the time and caller of your latest one, which this attempt may or may not be`
           : `${errorSentence(err)}; ${started}no sign-ins file was returned`)
       }
       const bytes = decodeBase64(result.content_base64 ?? '')
@@ -378,7 +378,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
         {!plan && !shownError && only.length > 0 && <Skeleton className="h-10" />}
         {plan && plan.left_out.length > 0 && (
           <div className="flex min-w-0 flex-col gap-1">
-            <p className="text-ui font-medium text-text">Left out · {plan.left_out.length}</p>
+            <p className="text-ui font-medium text-text">Left out: {plan.left_out.length}</p>
             <CodeBlock>{plan.left_out.map((l) => `${escapeInvisible(l.item)}: ${escapeInvisible(l.reason)}`).join('\n')}</CodeBlock>
           </div>
         )}
@@ -386,7 +386,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
           <div className="flex flex-col gap-1 text-ui-sm text-muted">
             <p>Never in the JSON file: {plan.never_included.join(', ')}.</p>
             <p>Secret scan: {`${plan.scan.scanner} ${plan.scan.version}`.trim()}, {counted(secrets, 'item')} left out. It finds what its rules find, not every secret.</p>
-            {!empty && <p className="break-all">{name} · {formatBytes(plan.size)}</p>}
+            {!empty && <p className="break-all">{name}, {formatBytes(plan.size)}</p>}
           </div>
         )}
         {signInsServed && (
@@ -416,7 +416,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
           </Callout>
         )}
         {sealed && (
-          <Callout tone="needs-you" role="status" title="The sign-ins file is ready">
+          <Callout tone="warning" role="status" title="The sign-ins file is ready">
             {sealed.requested
               ? 'Download started. If your browser did not save it, select Save the sign-ins file again; it is kept until this dialog closes.'
               : 'Select Save the sign-ins file. Closing this dialog first discards it; its export is already in your audit history.'}
@@ -429,7 +429,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
           </Callout>
         )}
         <DialogFooter className={stickyFooterClass}>
-          {signInsBlocked && signInsBlocked !== insecureWords && signInsBlocked !== bound.error && !('typed' in passphrase && passphrase.typed !== '' && passphrase.again !== '') && (plan || only.length === 0) && <p className="text-ui-sm text-muted max-sm:order-last sm:mr-auto sm:self-center">{signInsBlocked}</p>}
+          {signInsBlocked && signInsBlocked !== insecureWords && signInsBlocked !== bound.error && signInsBlocked !== passphraseMismatch && (plan || only.length === 0) && <p className="text-ui-sm text-muted max-sm:order-last sm:mr-auto sm:self-center">{signInsBlocked}</p>}
           {sealed ? (
             <>
               <Button variant={sealed.requested ? 'primary' : 'secondary'} onClick={done}>Done</Button>
@@ -466,7 +466,7 @@ type Choice = 'chosen' | 'waiting' | undefined
 
 function Outcome({ outcome, done, choice, gone }: { outcome: MemberImportItem['outcome']; done: boolean; choice: Choice; gone: boolean }) {
   const word = choice === 'waiting' ? 'Needs a workspace' : gone ? 'Skipped' : outcomeWords[done ? 'done' : 'preview'][outcome]
-  if (outcome === 'leave' && choice !== 'chosen') return <span className="inline-flex items-center gap-1 text-ui-sm font-medium whitespace-nowrap text-state-needs-you"><TriangleAlert className="size-3.5" />{word}</span>
+  if (outcome === 'leave' && choice !== 'chosen') return <span className="inline-flex items-center gap-1 text-ui-sm font-medium whitespace-nowrap text-text"><TriangleAlert className="size-3.5 text-state-warning" />{word}</span>
   return <span className={outcome === 'add' ? 'text-ui-sm font-medium whitespace-nowrap text-state-done' : 'text-ui-sm whitespace-nowrap text-muted'}>{word}</span>
 }
 
@@ -488,7 +488,7 @@ function useWorkspaceOptions(): { options: Option[]; named: Map<string, number> 
       return {
         id: w.id,
         name: w.name,
-        suffix: <> <span className="whitespace-nowrap">({w.id})</span>{[visible(w.base_branch), owner && `Owner: ${visible(owner)}`].filter(Boolean).map((part) => ` · ${part}`).join('')}</>,
+        suffix: <> <span className="whitespace-nowrap">({w.id})</span>{[visible(w.base_branch), owner && `Owner: ${visible(owner)}`].filter(Boolean).map((part) => `, ${part}`).join('')}</>,
         description: w.origin ? visible(w.origin) : undefined,
       }
     })
@@ -631,7 +631,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
   }, [shown])
   return (
     <Dialog open onOpenChange={(next) => !next && !busy && onClose()}>
-      <DialogContent className="grid-cols-[minmax(0,1fr)] md:max-w-2xl" showCloseButton={!done && !nothing && !refused && !busy}>
+      <DialogContent size="lg" className="grid-cols-[minmax(0,1fr)]" showCloseButton={!done && !nothing && !refused && !busy}>
         <DialogHeader>
           <DialogTitle>{done ? 'Imported' : 'Import'}</DialogTitle>
           <DialogDescription>
@@ -720,7 +720,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
         {nothing && items.length > 0 && (
           <p className="text-ui text-text">{nothingWords(items)}</p>
         )}
-        {warnings.length > 0 && <Callout tone="needs-you" role="status" title="Pinned">{warnings.map((warning, n) => <p key={n}>{warning}</p>)}</Callout>}
+        {warnings.length > 0 && <Callout tone="warning" role="status" title="Pinned">{warnings.map((warning, n) => <p key={n}>{warning}</p>)}</Callout>}
         {error && (
           <Callout
             tone="failed"
@@ -742,7 +742,7 @@ export function ImportDialog({ client, file, onClose, onImported }: { client: Ap
             <>
               {(needing > 0 || writesRecipe) && (
                 <div className="flex min-w-0 flex-col gap-1 max-sm:order-last sm:mr-auto sm:self-center">
-                  {needing > 0 && <p className="flex items-center gap-1 text-ui-sm font-medium text-state-needs-you"><TriangleAlert className="size-3.5 shrink-0" />{counted(needing, 'item')} {needing === 1 ? 'needs' : 'need'} a workspace</p>}
+                  {needing > 0 && <p className="flex items-center gap-1 text-ui-sm font-medium text-text"><TriangleAlert className="size-3.5 shrink-0 text-state-warning" />{counted(needing, 'item')} {needing === 1 ? 'needs' : 'need'} a workspace</p>}
                   {writesRecipe && <p className="text-ui-sm text-muted">Writes {recipePath} without running it. When you run it, it runs as you, with sudo.</p>}
                 </div>
               )}
@@ -782,7 +782,7 @@ function ImportRow({ it, done, choice, from, shared, pinned, onPin }: {
         {(it.workspace || it.pinned_for_me || it.scope === 'member' || (!note && it.text && !it.enabled)) && (
           <span className="flex flex-wrap gap-1">
             {it.workspace && (
-              <Badge className="h-auto min-h-5 whitespace-normal">
+              <Badge className="h-auto min-h-4.5 whitespace-normal">
                 <span className="min-w-0 break-words">
                   {note && <>{memoryKinds.has(kind) ? kind : <Value text={kind} />} in </>}
                   {from !== undefined && from !== it.workspace && <><Value text={from} /> → </>}
@@ -837,7 +837,7 @@ function WorkspaceChoice({ name, count, options, value, disabled, onChange }: {
         <span className="text-ui-sm text-muted">{count === 0 ? 'No workspace you reach has this name.' : count === 1 ? 'A workspace you reach has this name.' : `${count} workspaces you reach have this name. Choose one.`}</span>
       </label>
       <Select value={value ?? ''} onValueChange={onChange} disabled={disabled}>
-        <SelectTrigger id={id} className="h-auto min-h-7 w-full py-1 coarse:h-auto coarse:min-h-11 md:w-64 [&>span]:whitespace-normal">
+        <SelectTrigger id={id} className="h-auto min-h-8 w-full py-1.5 coarse:h-auto coarse:min-h-11 md:w-64 [&>span]:whitespace-normal">
           <SelectValue placeholder="Choose a workspace" />
         </SelectTrigger>
         <SelectContent>

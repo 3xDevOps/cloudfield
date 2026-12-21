@@ -63,7 +63,7 @@ for (const width of [360, 430]) {
       planted.list(['release', 'migration', 'copy'])
       await page.goto(`${url}&page=needs-you`)
       const migration = page.getByRole('group', { name: 'Checkout redesign: Which migration runs first?' })
-      await expect(migration.getByText('Your Assistant recommends:')).toHaveText('Your Assistant recommends: Payments table first')
+      await expect(migration.getByRole('button', { name: 'Answer: Payments table first' }).getByText('Assistant’s pick')).toBeVisible()
       // The phone draws the list again once its other reads land; the picture waits for that.
       await page.waitForLoadState('networkidle')
       await expect(migration.getByText('Which migration runs first?')).toBeVisible()

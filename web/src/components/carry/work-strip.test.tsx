@@ -40,38 +40,38 @@ afterEach(() => {
 describe('WorkStrip', () => {
   it('says a confined carried session answers and cannot merge, with its buttons', () => {
     show({ mode: 'confined', mark: 'carried', version: 1, liftable: true })
-    expect(line()).toBe('Carried by your Assistant: answers routine questions and one-time permissions · cannot merge')
+    expect(line()).toBe('Carried by your Assistant: answers routine questions and one-time permissions / cannot merge')
     expect(buttons()).toEqual(['Ask me first on this one', 'Let this one merge', 'Take over'])
   })
 
   it('says a fallback session answers only with its own default, and why', () => {
     show({ mode: 'fallback', reason: 'a repository uses Git LFS', mark: 'carried', version: 2 })
-    expect(line()).toBe("Carried by your Assistant: answers only with this session's own default · cannot merge · a repository uses Git LFS")
+    expect(line()).toBe("Carried by your Assistant: answers only with this session's own default / cannot merge / a repository uses Git LFS")
     expect(buttons()).toEqual(['Ask me first on this one', 'Take over'])
   })
 
   it('says a lifted session may merge, and stops it merging', () => {
     show({ mode: 'confined', mark: 'carried', version: 1, lifted_at: '2026-12-15T09:00:00Z' })
-    expect(line()).toBe('Carried by your Assistant · may merge')
+    expect(line()).toBe('Carried by your Assistant / may merge')
     expect(buttons()).toEqual(['Ask me first on this one', 'Stop merging', 'Take over'])
     vi.mocked(api.carryLiftUndo).mockReturnValueOnce(new Promise(() => {}))
     fireEvent.click(screen.getByRole('button', { name: 'Stop merging' }))
     expect(api.carryLiftUndo).toHaveBeenCalledWith('run_1', 1)
     cleanup()
     show({ mode: 'confined', mark: 'ask_first', version: 2, lifted_at: '2026-12-15T09:00:00Z' })
-    expect(line()).toBe('Your Assistant asks you first on this one · may merge')
+    expect(line()).toBe('Your Assistant asks you first on this one / may merge')
     expect(buttons()).toEqual(['Let it answer', 'Stop merging', 'Take over'])
   })
 
-  it('says a carried session\'s Assistant is paused, in the tone of what waits on the owner, and keeps its buttons', () => {
+  it('says a carried session\'s Assistant is paused, as a warning, and keeps its buttons', () => {
     show({ mode: 'confined', mark: 'carried', version: 1, paused: true, paused_by: ['own'], lifted_at: '2026-12-15T09:00:00Z', subsessions: 2 })
-    expect(line()).toBe('Carried, but your Assistant is paused: it answers nothing · may merge · with 2\u00a0subsessions · resume it with cloudfield grant resume')
+    expect(line()).toBe('Carried, but your Assistant is paused: it answers nothing / may merge / with 2\u00a0subsessions / resume it with cloudfield grant resume')
     expect(copies().map((b) => b.parentElement!.className)).toEqual([''])
-    expect(document.querySelector('[data-slot="work-strip"]')!.className).toContain('bg-state-needs-you-soft')
+    expect(document.querySelector('[data-slot="work-strip"]')!.className).toContain('bg-state-warning/(--tone-wash)')
     expect(buttons()).toEqual(['Ask me first on this one', 'Stop merging', 'Take over'])
     cleanup()
     show({ mode: 'confined', mark: 'carried', version: 1, paused: true, paused_by: ['own'] })
-    expect(line()).toBe('Carried, but your Assistant is paused: it answers nothing · cannot merge · resume it with cloudfield grant resume')
+    expect(line()).toBe('Carried, but your Assistant is paused: it answers nothing / cannot merge / resume it with cloudfield grant resume')
     cleanup()
     show({ mode: 'confined', mark: 'ask_first', version: 1, paused: true, paused_by: ['own'] })
     expect(line()).toBe('Your Assistant asks you first on this one')
@@ -80,31 +80,31 @@ describe('WorkStrip', () => {
 
   it('says a fallback session that runs unconfined runs with the owner\'s GitHub login, paused or not', () => {
     show({ mode: 'fallback', reason: 'a repository uses Git LFS', mark: 'carried', version: 2, unconfined: true })
-    expect(line()).toBe("Carried by your Assistant: answers only with this session's own default · runs with your GitHub login · a repository uses Git LFS")
+    expect(line()).toBe("Carried by your Assistant: answers only with this session's own default / runs with your GitHub login / a repository uses Git LFS")
     expect(screen.getByText('runs with your GitHub login').className).toBe('text-text')
     cleanup()
     show({ mode: 'fallback', reason: 'a repository uses Git LFS', mark: 'carried', version: 2, unconfined: true, paused: true, paused_by: ['own'] })
-    expect(line()).toBe('Carried, but your Assistant is paused: it answers nothing · runs with your GitHub login · resume it with cloudfield grant resume')
+    expect(line()).toBe('Carried, but your Assistant is paused: it answers nothing / runs with your GitHub login / resume it with cloudfield grant resume')
   })
 
   it('names the workspace whose Pause holds when it is not the session\'s own', () => {
     show({ mode: 'confined', mark: 'carried', version: 1, paused: true, paused_by: ['workspace'], paused_workspace: 'app' })
-    expect(line()).toBe('Carried, but Assistants are paused in this workspace: it answers nothing · cannot merge · a workspace admin resumes them with cloudfield grant resume --workspace app')
+    expect(line()).toBe('Carried, but Assistants are paused in this workspace: it answers nothing / cannot merge / a workspace admin resumes them with cloudfield grant resume --workspace app')
     cleanup()
     show({ mode: 'confined', mark: 'carried', version: 1, paused: true, paused_by: ['workspace', 'server'], paused_workspace: 'lib', paused_elsewhere: true })
-    expect(line()).toBe('Carried, but Assistants are paused in the workspace lib: it answers nothing · cannot merge' +
+    expect(line()).toBe('Carried, but Assistants are paused in the workspace lib: it answers nothing / cannot merge' +
       'A workspace admin resumes them with cloudfield grant resume --workspace lib' + 'A super admin resumes them with cloudfield grant resume --server')
   })
 
   it('names each Pause that holds and who resumes it, the owner\'s own first', () => {
     show({ mode: 'confined', mark: 'carried', version: 1, paused: true, paused_by: ['workspace'], paused_workspace: 'acme' })
-    expect(line()).toBe('Carried, but Assistants are paused in this workspace: it answers nothing · cannot merge · a workspace admin resumes them with cloudfield grant resume --workspace acme')
+    expect(line()).toBe('Carried, but Assistants are paused in this workspace: it answers nothing / cannot merge / a workspace admin resumes them with cloudfield grant resume --workspace acme')
     cleanup()
     show({ mode: 'confined', mark: 'carried', version: 1, paused: true, paused_by: ['server'] })
-    expect(line()).toBe('Carried, but Assistants are paused on this server: it answers nothing · cannot merge · a super admin resumes them with cloudfield grant resume --server')
+    expect(line()).toBe('Carried, but Assistants are paused on this server: it answers nothing / cannot merge / a super admin resumes them with cloudfield grant resume --server')
     cleanup()
     show({ mode: 'confined', mark: 'carried', version: 1, paused: true, paused_by: ['own', 'workspace', 'server'], paused_workspace: "Ada's team" })
-    expect(line()).toBe("Carried, but your Assistant is paused: it answers nothing · cannot merge" +
+    expect(line()).toBe("Carried, but your Assistant is paused: it answers nothing / cannot merge" +
       "Resume it with cloudfield grant resume" + "A workspace admin resumes them with cloudfield grant resume --workspace 'Ada'\\''s team'" +
       'A super admin resumes them with cloudfield grant resume --server')
     expect(copies().map((b) => b.parentElement!.className)).toEqual(['block', 'block', 'block'])
@@ -124,10 +124,10 @@ describe('WorkStrip', () => {
 
   it('counts the tree\'s subsessions on any line', () => {
     show({ mode: 'confined', mark: 'carried', version: 1, subsessions: 1 })
-    expect(line()).toBe('Carried by your Assistant: answers routine questions and one-time permissions · cannot merge · with 1\u00a0subsession')
+    expect(line()).toBe('Carried by your Assistant: answers routine questions and one-time permissions / cannot merge / with 1\u00a0subsession')
     cleanup()
     show({ mode: 'off', mark: 'taken_over', version: 1, subsessions: 3 })
-    expect(line()).toBe('You took this over. Your Assistant does nothing here. · with 3\u00a0subsessions')
+    expect(line()).toBe('You took this over. Your Assistant does nothing here. / with 3\u00a0subsessions')
   })
 
   it('says an ask-first session asks first, and lets it answer again', async () => {
@@ -138,7 +138,7 @@ describe('WorkStrip', () => {
     vi.mocked(api.runGet).mockResolvedValueOnce(run({ id: 'run_1', member_id: alice.id, carry: { mode: 'confined', mark: 'carried', version: 4 } }))
     fireEvent.click(screen.getByRole('button', { name: 'Let it answer' }))
     expect(api.carrySet).toHaveBeenCalledWith('run_1', 'carried', 3)
-    await waitFor(() => expect(line()).toBe('Carried by your Assistant: answers routine questions and one-time permissions · cannot merge'))
+    await waitFor(() => expect(line()).toBe('Carried by your Assistant: answers routine questions and one-time permissions / cannot merge'))
   })
 
   it('says a taken-over session is the person\'s, and carries it again', () => {
@@ -165,7 +165,7 @@ describe('WorkStrip', () => {
     expect(buttons()).toEqual(['Carry this one'])
     const what = screen.getByText("Until its next start it runs with your GitHub login and your Assistant answers only with this session's own default; from its next start it runs in a restricted sandbox and cannot merge until you allow it.")
     expect(screen.getByRole('button', { name: 'Carry this one' }).compareDocumentPosition(what) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(what.className).toContain('pl-5')
+    expect(what.className).toContain('pl-7')
     expect(what.className).toContain('max-w-[68ch]')
     vi.mocked(api.carryAdopt).mockReturnValueOnce(new Promise(() => {}))
     fireEvent.click(screen.getByRole('button', { name: 'Carry this one' }))
@@ -184,14 +184,14 @@ describe('WorkStrip', () => {
     vi.mocked(api.carrySet).mockRejectedValueOnce(new ApiError(200, refusal, -32004))
     vi.mocked(api.runGet).mockResolvedValueOnce(run({ id: 'run_1', member_id: alice.id, carry: { mode: 'confined', mark: 'carried', version: 2, lifted_at: '2026-12-15T09:00:00Z' } }))
     fireEvent.click(screen.getByRole('button', { name: 'Take over' }))
-    await waitFor(() => expect(line()).toBe('Carried by your Assistant · may merge'))
+    await waitFor(() => expect(line()).toBe('Carried by your Assistant / may merge'))
     expect(screen.getByRole('alert').textContent).toBe(`Could not take over: ${refusal}`)
     expect(api.runGet).toHaveBeenCalledWith('run_1')
   })
 
   it('says a lifted fallback session cannot merge, and why, and stops it merging', () => {
     show({ mode: 'fallback', reason: 'a repository uses Git LFS', mark: 'carried', version: 2, lifted_at: '2026-12-15T09:00:00Z' })
-    expect(line()).toBe("Carried by your Assistant: answers only with this session's own default · cannot merge · a repository uses Git LFS")
+    expect(line()).toBe("Carried by your Assistant: answers only with this session's own default / cannot merge / a repository uses Git LFS")
     expect(buttons()).toEqual(['Ask me first on this one', 'Stop merging', 'Take over'])
   })
 
@@ -244,7 +244,7 @@ describe('WorkStrip', () => {
     vi.mocked(api.runGet).mockRejectedValueOnce(new ApiError(503, lost, -32004))
     fireEvent.click(screen.getByRole('button', { name: 'Let this one merge' }))
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(`Could not let this one merge: ${refusal}`))
-    expect(line()).toBe('Carried by your Assistant: answers routine questions and one-time permissions · cannot merge')
+    expect(line()).toBe('Carried by your Assistant: answers routine questions and one-time permissions / cannot merge')
     expect(buttons()).toEqual(['Ask me first on this one', 'Let this one merge', 'Take over'])
   })
 

@@ -44,14 +44,14 @@ export function outcome(run: Pick<InsightsRun, 'status' | 'reason'>): { label: s
 }
 
 export function agentLabel(harness: string, model: string, names: Record<string, string>): string {
-  return `${names[harness] ?? harness} · ${model || 'default model'}`
+  return `${names[harness] ?? harness} / ${model || 'default model'}`
 }
 
 export function sinceLabel(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
-const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
+export const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
 
 export function tokens(n: number): string {
   return `${compact.format(n)} ${n === 1 ? 'token' : 'tokens'}`
@@ -92,8 +92,11 @@ export interface Slice {
 export interface Day {
   start: string
   counts: InsightsOutcome
+  total: number
   /** Members with at least one outcome that day, per outcome, in member order; empty for a personal chart. */
   members: Record<OutcomeKey, Slice[]>
+  /** Each member's sessions that day, every outcome together, in member order. */
+  byMember: Slice[]
 }
 
 /** One entry per day of the series: the run outcomes, and who they belong to when the result names members. */
@@ -105,12 +108,19 @@ export function chartDays(result: InsightsResult): Day[] {
         const count = m.series[i]?.runs[key] ?? 0
         return count > 0 ? [{ id: m.member_id, name: m.display_name, color: m.color, count }] : []
       })
-    return { start: bucket.start, counts: bucket.runs, members: { done: slices('done'), failed: slices('failed'), abandoned: slices('abandoned') } }
+    const byMember = members.flatMap((m) => {
+      const runs = m.series[i]?.runs
+      const count = runs ? runs.done + runs.failed + runs.abandoned : 0
+      return count > 0 ? [{ id: m.member_id, name: m.display_name, color: m.color, count }] : []
+    })
+    const total = bucket.runs.done + bucket.runs.failed + bucket.runs.abandoned
+    return { start: bucket.start, counts: bucket.runs, total, members: { done: slices('done'), failed: slices('failed'), abandoned: slices('abandoned') }, byMember }
   })
 }
 
-export function chartMax(days: Day[]): number {
-  return Math.max(1, ...days.flatMap((d) => outcomeKeys.map((key) => d.counts[key])))
+/** The top of the stacked chart's scale: even, so its middle gridline is a whole number. */
+export function stackTop(days: Day[]): number {
+  return Math.max(2, Math.ceil(Math.max(0, ...days.map((d) => d.total)) / 2) * 2)
 }
 
 export function dayWords(day: Day): string {

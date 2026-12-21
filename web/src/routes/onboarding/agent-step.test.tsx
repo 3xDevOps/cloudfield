@@ -117,7 +117,7 @@ describe('the agent the step set up', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Install Claude Code' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Done' }))
 
-    expect(await screen.findByText('Installed · Login found')).toBeDefined()
+    expect(await screen.findByText('Installed / Login found')).toBeDefined()
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Run Claude Code' }))
     expect(useStore.getState().launchDefaults.claude?.mode).toBe('tui')
   })

@@ -66,7 +66,7 @@ describe('Settings › Rules', () => {
     const row = (await screen.findByText('“Never merge into the release branch without me.”')).closest('li')!
     expect(within(row).getByText('Enforced')).toBeDefined()
     expect(within(row).getByText('shop')).toBeDefined()
-    expect(within(row).getByText('You said this on 14 Dec in the Assistant · because CI is flaky on the release branch this week · until 21 Dec · applied 12 times')).toBeDefined()
+    expect(within(row).getByText('You said this on 14 Dec in the Assistant / because CI is flaky on the release branch this week / until 21 Dec / applied 12 times')).toBeDefined()
     expect(within(row).getByText("Enforced as: I ask you first before I merge pull requests in shop on branch release/* (the session's branch or the one it merges into), until Mon 21 Dec.")).toBeDefined()
     expect(within(row).getByRole('button', { name: 'Edit' })).toBeDefined()
     expect(within(row).getByRole('button', { name: 'History 2' })).toBeDefined()
@@ -78,8 +78,8 @@ describe('Settings › Rules', () => {
       rule({ id: 'rul-a', words: 'typed', enforcement: 'judged', sentence: undefined, source: 'settings', reason: 'billing bugs cost real money', reason_by: 'assistant', until_at: undefined }),
       rule({ id: 'rul-b', words: 'uncounted', enforcement: 'judged', sentence: undefined, workspace_id: undefined, reason: '', until_at: undefined }),
     ])
-    expect(await screen.findByText('You wrote this on 14 Dec in Settings · because billing bugs cost real money (the Assistant’s summary) · Judged: not counted')).toBeDefined()
-    expect(screen.getByText('You said this on 14 Dec in the Assistant · Judged: not counted')).toBeDefined()
+    expect(await screen.findByText('You wrote this on 14 Dec in Settings / because billing bugs cost real money (the Assistant’s summary) / Judged: not counted')).toBeDefined()
+    expect(screen.getByText('You said this on 14 Dec in the Assistant / Judged: not counted')).toBeDefined()
     expect(within(screen.getByText('“uncounted”').closest('li')!).getByText('All my workspaces')).toBeDefined()
   })
 
@@ -192,10 +192,10 @@ describe('Settings › Rules', () => {
     const hold = rule({ id: 'rul-h', words: '', held: true, sentence: 'I ask you first before I stop, close or archive sessions in shop.', said_at: '2026-11-28T10:00:00Z', held_at: '2026-12-12T10:00:00Z', applied_count: 4, reason: '', until_at: undefined })
     const lift = vi.fn(async () => ({ rule: { ...hold, state: 'retired' as const, ended_reason: 'lifted' as const } }))
     const client = showRules([hold], { assistantMemoryRuleLiftHold: lift })
-    const row = (await screen.findByText('Restriction kept · Review or lift')).closest('li')!
+    const row = (await screen.findByText('Restriction kept')).closest('li')!
     expect(within(row).queryByText(/“/)).toBeNull()
     expect(within(row).getByText('I ask you first before I stop, close or archive sessions in shop.')).toBeDefined()
-    expect(within(row).getByText('Since 28 Nov · words forgotten 12 Dec · applied 4 times')).toBeDefined()
+    expect(within(row).getByText('Since 28 Nov / words forgotten 12 Dec / applied 4 times')).toBeDefined()
     expect(within(row).getByRole('button', { name: 'Review restriction: I ask you first before I stop, close or archive sessions in shop.' })).toBeDefined()
     await userEvent.click(within(row).getByRole('button', { name: 'Lift restriction: I ask you first before I stop, close or archive sessions in shop.' }))
     const dialog = await screen.findByRole('alertdialog', { name: 'Lift this restriction?' })
@@ -205,9 +205,9 @@ describe('Settings › Rules', () => {
     expect(lift).not.toHaveBeenCalled()
     vi.mocked(client.assistantMemoryRules).mockResolvedValue({ rules: [], budget })
     await userEvent.click(within(row).getByRole('button', { name: /^Lift restriction/ }))
-    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Lift' }))
+    await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Lift restriction' }))
     expect(lift).toHaveBeenCalledWith('rul-h')
-    await waitFor(() => expect(screen.queryByText('Restriction kept · Review or lift')).toBeNull())
+    await waitFor(() => expect(screen.queryByText('Restriction kept')).toBeNull())
   })
 
   it.each([
@@ -216,7 +216,7 @@ describe('Settings › Rules', () => {
     "I ask you first before I launch or relaunch sessions on Fix checkout and its subsessions that touch billing, until Fix checkout ends.",
   ])('Lift quotes the server sentence unchanged in its confirmation: %s', async (sentence) => {
     showRules([rule({ id: 'rul-h', words: '', held: true, sentence, until_at: undefined })])
-    const row = (await screen.findByText('Restriction kept · Review or lift')).closest('li')!
+    const row = (await screen.findByText('Restriction kept')).closest('li')!
     await userEvent.click(within(row).getByRole('button', { name: `Lift restriction: ${sentence}` }))
     const dialog = await screen.findByRole('alertdialog', { name: 'Lift this restriction?' })
     const plain = sentence.replaceAll('`', '')
@@ -244,7 +244,7 @@ describe('Settings › Rules', () => {
     expect(within(group).getByText('Enforced: the server checks it every time.')).toBeDefined()
   })
 
-  it('TestNarrowingWaitShownOnRuleAndSession: a rule with two waiting cards reads Waiting on you: 2 · oldest 1 h 20 min with a link to each, a hold the same, a rule with none shows no line', async () => {
+  it('TestNarrowingWaitShownOnRuleAndSession: a rule with two waiting cards reads Waiting on you: 2 / oldest 1 h 20 min with a link to each, a hold the same, a rule with none shows no line', async () => {
     const oldest = new Date(Date.now() - 80 * 60_000).toISOString()
     const newer = new Date(Date.now() - 10 * 60_000).toISOString()
     useStore.setState({ runs: { run_a: run({ id: 'run_a', title: 'Fix checkout' }), run_b: run({ id: 'run_b', title: 'Release notes' }) } as never })
@@ -256,13 +256,13 @@ describe('Settings › Rules', () => {
       rule({ id: 'rul-none', words: 'nothing waits' }),
     ])
     const row = (await screen.findByText('“Never merge into the release branch without me.”')).closest('li')!
-    expect(within(row).getByText('Waiting on you: 2 · oldest 1 h 20 min')).toBeDefined()
+    expect(within(row).getByText('Waiting on you: 2 / oldest 1 h 20 min')).toBeDefined()
     expect(within(row).getByRole('button', { name: 'Card on Fix checkout' })).toBeDefined()
     await userEvent.click(within(row).getByRole('button', { name: 'Card on Release notes' }))
     expect(useStore.getState().assistantCard).toBe('card-b')
     expect(useStore.getState().assistantOpen).toBe(true)
-    const hold = screen.getByText('Restriction kept · Review or lift').closest('li')!
-    expect(within(hold).getByText('Waiting on you: 1 · oldest 1 h 20 min')).toBeDefined()
+    const hold = screen.getByText('Restriction kept').closest('li')!
+    expect(within(hold).getByText('Waiting on you: 1 / oldest 1 h 20 min')).toBeDefined()
     expect(within(hold).getByRole('button', { name: 'Card on Fix checkout' })).toBeDefined()
     const none = screen.getByText('“nothing waits”').closest('li')!
     expect(within(none).queryByText(/Waiting on you/)).toBeNull()
@@ -273,7 +273,7 @@ describe('Settings › Rules', () => {
     const status = (confirmations: unknown[]) => ({ state: 'idle', agents: [], confirmations, auto_approve: false, suggest_auto_approve: false, share_view: true }) as never
     useStore.setState({ assistantStatus: status([{ id: 'card-a', method: 'run.merge', summary: 'merge', params: {}, created_at: at, expires_at: at, asked_by: { rule_id: 'rul-1' } }]) })
     showRules([rule()])
-    expect(await screen.findByText('Waiting on you: 1 · oldest 5 min')).toBeDefined()
+    expect(await screen.findByText('Waiting on you: 1 / oldest 5 min')).toBeDefined()
     act(() => useStore.setState({ assistantStatus: status([]) }))
     await waitFor(() => expect(screen.queryByText(/Waiting on you/)).toBeNull())
   })
@@ -311,8 +311,8 @@ describe('Settings › Rules', () => {
     expect(await screen.findByText('No rules yet')).toBeDefined()
     expect(screen.getByText('Say “ask me before merging anything” to your Assistant, or add one above.')).toBeDefined()
     expect(screen.getByText('Questions with pictures, anything on a teammate’s session, sign-ins and keys, and anything that changes what your Assistant may do.')).toBeDefined()
-    const approval = screen.getByText(/Approval rules from Always approve on a card are in Settings → Assistant\./)
-    expect(approval.textContent).toContain('Settings\u00a0→\u00a0Assistant.')
+    const approval = screen.getByText(/Approval rules from Always approve on a card are in Settings > Assistant\./)
+    expect(approval.textContent).toContain('Settings > Assistant.')
   })
 
   it('a read error shows the server text and tries again', async () => {
@@ -336,7 +336,7 @@ describe('Settings › Rules', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'History 2' }))
     expect(useStore.getState().route.params.entry).toBe('rul-1')
     const sheet = await screen.findByRole('dialog', { name: 'History' })
-    expect(await within(sheet).findByText('Version 2 · 14 Dec · Active')).toBeDefined()
+    expect(await within(sheet).findByText('Version 2, 14 Dec, active')).toBeDefined()
     expect(within(sheet).getByText('Never merge release without me')).toBeDefined()
     expect(within(sheet).queryByText('Active')).toBeNull()
     expect(read).toHaveBeenCalledWith({ id: 'rul-1' })

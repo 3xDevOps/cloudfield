@@ -3,16 +3,20 @@ import { extendTailwindMerge } from 'tailwind-merge'
 
 // Without the custom names, tailwind-merge reads `text-ui` as a text colour
 // and drops it when a colour class follows, and keeps both of
-// `rounded-control rounded-panel` or `animate-overlay-in animate-none`.
+// `rounded-control rounded-panel`, `animate-overlay-in animate-none` or
+// `opacity-muted opacity-100`.
 const twMerge = extendTailwindMerge({
   extend: {
     theme: {
-      radius: ['chip', 'control', 'panel', 'composer'],
-      shadow: ['card', 'card-hover', 'button', 'button-hover', 'overlay', 'dialog', 'field-focus'],
-      ease: ['hover', 'standard', 'enter', 'glide', 'press', 'pop', 'sheet', 'pulse'],
+      radius: ['xs', 'bar', 'chip', 'thumb', 'control-sm', 'control', 'panel', 'card', 'composer', 'dialog', 'column'],
+      shadow: ['lit', 'sunk', 'panel', 'card', 'card-hover', 'card-chosen', 'button', 'hairline', 'composer', 'composer-focus', 'scrim-up', 'scrim-up-raised', 'thumb', 'keycap', 'field', 'field-hover', 'field-focus', 'field-invalid', 'overlay', 'overlay-failed', 'overlay-warning', 'dialog'],
+      ease: ['hover', 'standard', 'enter', 'glide', 'press', 'pop', 'sheet'],
       animate: [
         'overlay-in',
         'fade-in',
+        'swap-in',
+        'toast-in',
+        'count-pop',
         'dialog-in',
         'scrim-in',
         'sheet-up',
@@ -28,11 +32,16 @@ const twMerge = extendTailwindMerge({
         'pop-in',
         'shake',
         'bob',
+        'mark-turn',
+        'mark-nudge',
+        'mark-nod',
       ],
     },
     classGroups: {
-      'font-size': [{ text: ['ui-xs', 'ui-sm', 'ui', 'prose', 'title', 'avatar', 'stat'] }],
+      'font-size': [{ text: ['ui-xs', 'ui-sm', 'ui', 'prose', 'title', 'page-title', 'eyebrow', 'avatar', 'stat'] }],
       duration: [{ duration: ['instant', 'hover', 'press', 'release', 'popover', 'glide', 'expand', 'pulse'] }],
+      opacity: [{ opacity: ['muted', 'track'] }],
+      scale: [{ scale: ['press', 'popover', 'enter', 'lift', 'count'] }],
     },
   },
 })
@@ -55,18 +64,25 @@ export const focusRingInset =
 /** A disclosure marker that turns as its body opens. */
 export const chevronTurn = 'transition-transform duration-200 ease-standard motion-reduce:transition-none'
 
-export const surface = 'rounded-panel border border-seam bg-raised text-text shadow-overlay'
+/** Menus, popovers, select lists and toasts; a dialog swaps in `rounded-dialog` and `shadow-dialog`. Forced-colors
+ * mode drops shadows, so the edge comes back as an outline there, which, unlike a border, moves nothing inside. */
+export const surface = 'rounded-panel bg-raised text-text shadow-overlay forced-colors:outline-1 forced-colors:outline-solid'
 
-export const fieldFocus =
-  'focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent focus-visible:shadow-field-focus focus-visible:transition-none'
+/** A text field shows focus by its ring and the caret, never the sky outline; forced colours paint the hidden one. */
+export const fieldFocus = 'focus-visible:outline-hidden focus-visible:shadow-field-focus focus-visible:transition-none'
 
-/** Composed by `Input`, `Textarea`, `SelectTrigger` and `PopoverFieldTrigger`; only the sidebar's Search bar wears it by hand. */
+/** A text field adds `fieldFocus`; anything else drawn as a field adds `focusRing`. */
 export const field = cn(
-  fieldFocus,
-  'h-7 w-full rounded-control border border-control bg-canvas px-2 py-0 text-ui text-text coarse:h-11',
-  'placeholder:text-muted aria-[invalid=true]:border-state-failed',
-  'disabled:cursor-not-allowed disabled:opacity-50',
-  'read-only:cursor-default read-only:bg-chrome read-only:text-muted',
+  'h-8 w-full rounded-control border border-transparent bg-canvas px-2.5 py-0 text-ui text-text shadow-field transition-shadow hover:shadow-field-hover motion-reduce:transition-none coarse:h-11',
+  'focus-visible:shadow-field-focus focus-visible:transition-none',
+  'placeholder:text-icon-faint aria-[invalid=true]:shadow-field-invalid',
+  'disabled:cursor-not-allowed disabled:opacity-muted disabled:shadow-field read-only:cursor-default',
+)
+
+/** A picker drawn as a ghost pill in a composer's tools row; like a field trigger it adds `focusRing`. */
+export const pill = cn(
+  'inline-flex h-7.5 max-w-64 min-w-0 items-center gap-1.5 rounded-control px-2 text-ui text-text transition-colors hover:bg-hover data-[state=open]:bg-hover motion-reduce:transition-none coarse:h-11',
+  'disabled:cursor-not-allowed disabled:opacity-muted disabled:hover:bg-transparent [&_svg]:shrink-0',
 )
 
 /** A random id. crypto.randomUUID exists only in a secure context; a phone on plain HTTP lacks it. */

@@ -3,7 +3,7 @@ import { codexCheckFailure, codexCheckUnsupported, sameCodexLogin, serverChanged
 import { CodexSignIn, type CodexMethod, keyLoginFailure } from '@/components/agents/codex-sign-in'
 import { label, loginFor } from '@/components/agents/agent-copy'
 import { AddedSwitches, loginAgent, useAgentLogins } from '@/components/agents/agent-logins'
-import { LoginAlternative, LoginFacts, NothingAdded, signInCommand, SignInElsewhere, type SignInKind, SignInKindChoice, signsInElsewhere, StepBody } from '@/components/agents/sign-in-parts'
+import { LoginAlternative, LoginFacts, NothingAdded, signInCommand, SignInElsewhere, type SignInKind, SignInKindChoice, signsInElsewhere, StepBody, Waiting } from '@/components/agents/sign-in-parts'
 import { type SignInInput, SignInTerminal } from '@/components/assistant/sign-in'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -207,7 +207,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
     return (
       <>
         {header}
-        <Callout tone="needs-you" role="alert">{serverChanged}</Callout>
+        <Callout tone="warning" role="alert">{serverChanged}</Callout>
         <div className={dialogFooterClass}><Button variant="secondary" onClick={onClose}>Close</Button></div>
       </>
     )
@@ -217,7 +217,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
     return (
       <>
         {header}
-        <Callout tone="needs-you">{name} is not installed. Choose Set up on the Agents page to install it before signing in.</Callout>
+        <Callout tone="warning">{name} is not installed. Choose Set up on the Agents page to install it before signing in.</Callout>
         <div className={dialogFooterClass}>
           <Button onClick={() => { onClose(); useStore.getState().navigate('agents') }}>Open Agents</Button>
         </div>
@@ -268,7 +268,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
     return (
       <>
         {header}
-        <StepIndicator steps={failure ? [steps[0]!, saving ? 'Save unconfirmed' : 'Not signed in'] : steps} current={1} failed={!!failure} />
+        <StepIndicator steps={failure ? [steps[0]!, saving ? 'Save unconfirmed' : 'Not signed in'] : steps} current={failure ? 1 : steps.length} failed={!!failure} />
         {failure ? (
           saving ? (
             <>
@@ -282,7 +282,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
         ) : (
           <>
             <StepBody>
-              <Callout tone={mismatch || unchanged || uncertain ? 'needs-you' : 'done'} title={<span role="status">{login
+              <Callout tone={mismatch || unchanged || uncertain ? 'warning' : 'done'} title={<span role="status">{login
                 // The account facts come from Claude Code's configuration, which the new sign-in may have written, not from the file read as the kind.
                 ? <LoginFacts login={mismatch ? { ...login, email: undefined, organization_name: undefined } : login} />
                 : saving ? 'API key saved' : uncertain ? 'Account change unconfirmed' : 'Login found'}</span>}>
@@ -321,9 +321,9 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
         <StepIndicator steps={steps} current={0} />
         <StepBody>
           {check === 'checking'
-            ? <p role="status" className="text-ui-sm text-muted">{isCodex ? 'Checking your Codex login…' : 'Checking the sessions on your default login…'}</p>
+            ? <Waiting>{isCodex ? 'Checking your Codex login…' : 'Checking the sessions on your default login…'}</Waiting>
             : isCodex && check === codexCheckUnsupported
-              ? <Callout tone="needs-you" role="alert">{check}</Callout>
+              ? <Callout tone="warning" role="alert">{check}</Callout>
               : (
                 <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={() => runCheck()}>Retry</Button>}>
                   {isCodex ? check : <span className="font-code"><ServerText text={check} /></span>}
@@ -338,7 +338,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
   }
 
   if (saving) {
-    return <>{header}<p role="status" className="text-ui-sm text-muted">Saving and checking the API key…</p></>
+    return <>{header}<Waiting>Saving and checking the API key…</Waiting></>
   }
 
   if (choosing && codex) {
@@ -384,7 +384,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
           {agent?.console_login_command
             ? kindRead || logins.error !== null
               ? <SignInKindChoice value={kind} onChange={setChosen} use="default" />
-              : <p role="status" className="text-ui-sm text-muted">Reading your logins…</p>
+              : <Waiting>Reading your logins…</Waiting>
             : <p className="text-ui text-text">{loginInfo?.hint}</p>}
           {loginInfo?.alternative && <LoginAlternative text={loginInfo.alternative} />}
         </StepBody>
@@ -442,7 +442,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
           )}
         />
       ) : (
-        <p role="status" className="text-ui-sm text-muted">Reading your agents…</p>
+        <Waiting>Reading your agents…</Waiting>
       )}
     </>
   )

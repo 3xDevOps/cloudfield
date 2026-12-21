@@ -3,27 +3,29 @@ import type * as React from 'react'
 import { Check, Minus } from '@/components/icons'
 import { cn, focusRing } from '@/lib/utils'
 
-export const coarseHitArea = "relative coarse:after:absolute coarse:after:-inset-3.5 coarse:after:content-['']"
+// 16px each way: a 16px box with its border reaches 46px, a radio 45px, past the 44px touch target.
+export const coarseHitArea = "relative coarse:after:absolute coarse:after:-inset-4 coarse:after:content-['']"
 
 export function Checkbox({ className, ...props }: React.ComponentProps<typeof CheckboxPrimitive.Root>) {
+  const Mark = props.checked === 'indeterminate' ? Minus : Check
   return (
     <CheckboxPrimitive.Root
       data-slot="checkbox"
       className={cn(
         focusRing,
         coarseHitArea,
-        'size-4 shrink-0 rounded-chip border border-control bg-canvas text-on-accent transition-colors duration-100 motion-reduce:transition-none',
-        'disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-accent data-[state=checked]:bg-accent data-[state=indeterminate]:border-accent data-[state=indeterminate]:bg-accent',
+        'grid size-4 shrink-0 place-items-center rounded-chip border border-control text-on-accent transition-colors motion-reduce:transition-none',
+        'aria-[invalid=true]:border-state-failed disabled:cursor-not-allowed disabled:opacity-muted data-[state=checked]:border-action data-[state=checked]:bg-action data-[state=indeterminate]:border-action data-[state=indeterminate]:bg-action',
         className,
       )}
       {...props}
     >
-      {/* A transition, not a mount animation, so a box that renders checked stays still. */}
+      {/* A transition, not a mount animation, so a box that renders checked stays still. The clip draws the mark from its start. */}
       <CheckboxPrimitive.Indicator
         forceMount
-        className="flex items-center justify-center transition-[scale] duration-200 ease-pop data-[state=unchecked]:invisible data-[state=unchecked]:scale-60 data-[state=unchecked]:duration-instant motion-reduce:transition-none"
+        className="flex transition-[clip-path] duration-200 ease-enter [clip-path:inset(0)] data-[state=unchecked]:duration-instant data-[state=unchecked]:[clip-path:inset(0_100%_0_0)] motion-reduce:transition-none"
       >
-        {props.checked === 'indeterminate' ? <Minus className="size-3" strokeWidth={2.5} /> : <Check className="size-3" strokeWidth={2.5} />}
+        <Mark size={12} strokeWidth={2} absoluteStrokeWidth />
       </CheckboxPrimitive.Indicator>
     </CheckboxPrimitive.Root>
   )

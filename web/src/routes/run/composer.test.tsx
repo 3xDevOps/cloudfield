@@ -3,12 +3,14 @@ import type * as React from 'react'
 import { api } from '@/lib/api'
 import type * as apiModule from '@/lib/api'
 import type { GatewayCapabilities } from '@/lib/types'
-import { Composer, DraftFailure } from '@/routes/run/composer'
+import { Composer } from '@/routes/run/composer'
+import { DraftFailure } from '@/routes/run/composer-box'
 import { saveComposerDraft } from '@/routes/run/composer-state'
 import { ResumeChoice } from '@/routes/run/resume-action'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
-import { alice, run, serverInfo, workspace } from '@/test/fixtures'
+import { state } from '@/test/acp-stream'
+import { alice, bob, run, serverInfo, workspace } from '@/test/fixtures'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof apiModule>()
@@ -19,7 +21,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 const every: GatewayCapabilities = { gateway: 'remote', methods: ['*'], ws: [] }
 const closed = { id: 'run_1', status: 'merged', reason: 'closed', finished_at: '2026-08-14T10:30:00Z' } as const
 
-function mount(over: Partial<ReturnType<typeof run>>, methods = every, props?: Pick<Parameters<typeof Composer>[0], 'docked' | 'collapsed' | 'onDropStatus'>, room = {} as never) {
+function mount(over: Partial<ReturnType<typeof run>>, methods = every, props?: Partial<Pick<Parameters<typeof Composer>[0], 'docked' | 'collapsed' | 'onDropStatus' | 'agent'>>, room = {} as never) {
   const record = toRecord(run({ ...over }))
   useStore.setState({
     workspaces: { [workspace.id]: workspace },
@@ -39,6 +41,13 @@ function mount(over: Partial<ReturnType<typeof run>>, methods = every, props?: P
 
 beforeEach(() => vi.clearAllMocks())
 
+/** The box's description is read by screen readers and never shows as a line under the box, which would move it. */
+function describes(box: HTMLElement, text: string | RegExp) {
+  const hint = screen.getByText(text)
+  expect(hint.className).toBe('sr-only')
+  expect(box.getAttribute('aria-describedby')).toBe(hint.id)
+}
+
 describe('session drop target status', () => {
   it('attaches a file through the collapsed Enhanced docked composer', async () => {
     mount({ id: 'run_docked_drop', mode: 'acp', acp: true }, every, { docked: true, collapsed: true })
@@ -50,10 +59,35 @@ describe('session drop target status', () => {
     fireEvent.dragEnter(field, { dataTransfer })
     const label = screen.getByText('Drop to attach 1 file')
     expect(label.previousElementSibling?.tagName, 'one row: the upload icon beside the label').toBe('svg')
-    expect(label.closest('[data-slot="drop-overlay"]')!.classList.contains('bg-chrome'), 'opaque over the one-line bar').toBe(true)
+    expect(label.closest('[data-slot="drop-overlay"]')!.classList.contains('bg-canvas'), 'opaque over the one-line bar').toBe(true)
     fireEvent.drop(field, { dataTransfer })
     expect(screen.queryByText('Drop to attach 1 file')).toBeNull()
     await waitFor(() => expect(api.uploadTerminalFile).toHaveBeenCalledWith(file, 'run_docked_drop'))
+  })
+
+  it('shows an upload on the collapsed docked box\'s Send, whose chips are hidden', async () => {
+    let uploaded = (_: { path: string }) => {}
+    vi.mocked(api.uploadTerminalFile).mockReturnValueOnce(new Promise((resolve) => { uploaded = resolve }))
+    mount({ id: 'run_docked_upload', mode: 'acp', acp: true }, every, { docked: true, collapsed: true })
+    act(() => useStore.getState().acpStream('run_docked_upload', 'live'))
+    const field = screen.getByRole('combobox', { name: 'Message the agent' })
+    const dataTransfer = { types: ['Files'], items: [{ kind: 'file' }], files: [new File(['notes'], 'notes.txt', { type: 'text/plain' })] }
+    fireEvent.dragEnter(field, { dataTransfer })
+    fireEvent.drop(field, { dataTransfer })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' }).getAttribute('aria-busy')).toBe('true'))
+    describes(field, 'Uploading…')
+    await act(async () => uploaded({ path: '/home/alice/notes.txt' }))
+    expect(screen.getByRole('button', { name: 'Send' }).getAttribute('aria-busy')).toBeNull()
+  })
+
+  it('keeps the collapsed docked box to one line while a turn runs', () => {
+    mount({ id: 'run_docked_turn', mode: 'acp', acp: true }, every, { docked: true, collapsed: true, agent: { localControl: true, steerable: true } as never })
+    act(() => {
+      useStore.getState().acpAck('run_docked_turn', { ok: true, seq: 0, replay: 0, epoch: 0, live: true, has_control: true, control_generation: 4, state: state({ turn_in_flight: true }) })
+      useStore.getState().acpStream('run_docked_turn', 'live')
+    })
+    expect(screen.getByRole('combobox', { name: 'Message the agent' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Interrupt the agent' })).toBeNull()
   })
 
   it('reports the available attachment room to the session pane', async () => {
@@ -86,9 +120,25 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
 
   beforeEach(() => saveComposerDraft('run_1', { body: '', error: undefined }))
 
+  it('keeps every word off the space under the box, so the box never moves', () => {
+    open()
+    act(() => useStore.setState({
+      info: { ...serverInfo, member: alice, features: ['sandbox', 'draft-previews'] },
+      connection: 'live',
+      unreachable: null,
+      presence: [{ member_id: bob.id, watching: ['run_1'], state: 'watching', last_seen: serverInfo.time }],
+    }))
+    const notice = screen.getByText('People watching can see your draft')
+    expect(notice.compareDocumentPosition(box()) & Node.DOCUMENT_POSITION_FOLLOWING, 'the notice sits above the box').toBeTruthy()
+    const under: Element[] = []
+    for (let next = box().closest('[class*="@container/composer"]')!.parentElement!.nextElementSibling; next; next = next.nextElementSibling) under.push(next)
+    expect(under.map((element) => element.textContent)).toContain('This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.')
+    expect(under.map((element) => element.className)).toEqual(under.map(() => 'sr-only'))
+  })
+
   it('keeps a live message box, whose Resume and send resumes, then sends', async () => {
     open()
-    expect(screen.getByText('This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.').className).not.toContain('sr-only')
+    describes(box(), 'This session has finished. Resume starts a new sandbox on its branch; running processes and installed packages do not come back.')
     expect(screen.queryByRole('button', { name: 'Resume' }), 'the header holds Resume').toBeNull()
     expect(box().getAttribute('placeholder')).toBe('Write a message to send when it resumes')
     expect(screen.getByRole('button', { name: /^Send/ })).toHaveProperty('disabled', true)
@@ -104,9 +154,7 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
 
   it.each(['checkout-kept', 'publish-failed'] as const)('keeps the resume description accessible without repeating a %s callout', (outcome) => {
     open({ publish_refusals: [{ branch: 'preview', outcome, kept: true, head: '', size: 0, bound: 0, whole: true, note: '', error: 'local work' }] })
-    const hint = screen.getByText(/Resume starts a new sandbox with the checkout Cloudfield kept/)
-    expect(hint.className).toContain('sr-only')
-    expect(box().getAttribute('aria-describedby')).toContain(hint.id)
+    describes(box(), /Resume starts a new sandbox with the checkout Cloudfield kept/)
   })
 
   it('starts nothing while someone types', () => {
@@ -123,7 +171,7 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
     fireEvent.click(screen.getByRole('button', { name: 'Resume and send' }))
 
     const alert = await screen.findByRole('alert')
-    expect(within(alert).getByRole('button', { name: 'Resume failed · disk is 92% full' })).toBeDefined()
+    expect(within(alert).getByRole('button', { name: 'Resume failed / disk is 92% full' })).toBeDefined()
     expect(sent()).not.toHaveBeenCalled()
     expect(box()).toHaveProperty('value', 'carry on')
     fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }))
@@ -212,10 +260,9 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
     expect(api.runResume).toHaveBeenCalledWith('run_1')
   })
 
-  it('says under the box that the session has no sandbox, and that typing builds one', () => {
+  it('describes the box as having no sandbox, and that typing builds one', () => {
     open()
-    const hint = screen.getByText('The session has no sandbox. Start typing, or press Resume, to build a new one on its branch.')
-    expect(hint.className).not.toContain('sr-only')
+    describes(box(), 'The session has no sandbox. Start typing, or press Resume, to build a new one on its branch.')
   })
 
   it('offers Resume and says the old sandbox is being freed while a release runs or waits after a failed step', () => {
@@ -223,7 +270,7 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
       const view = mount({ ...released, sandbox }, every, undefined, { post, errorFromComposer: false } as never)
       act(() => useStore.getState().acpStream('run_1', 'live'))
       expect(screen.getByRole('button', { name: 'Resume' })).toHaveProperty('disabled', false)
-      expect(screen.getByText('The old sandbox is being freed. Start typing, or press Resume, to build a new one on its branch.').className).not.toContain('sr-only')
+      describes(box(), 'The old sandbox is being freed. Start typing, or press Resume, to build a new one on its branch.')
       view.unmount()
     }
   })
@@ -233,7 +280,7 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
     act(() => useStore.getState().acpStream('run_1', 'live'))
     expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
     expect(screen.getByRole('button', { name: /^Send/ })).toHaveProperty('disabled', true)
-    expect(screen.getByText('Starts a new sandbox for the session, then sends. The agent gets the message once the sandbox is up.').className).toBe('sr-only')
+    describes(box(), 'Starts a new sandbox for the session, then sends. The agent gets the message once the sandbox is up.')
     fireEvent.change(box(), { target: { value: 'carry on' } })
     expect(screen.getByRole('button', { name: 'Resume and send' }).className).toContain('bg-action')
   })
@@ -254,7 +301,7 @@ describe.each([{ mode: 'tui', acp: false }, { mode: 'acp', acp: true }] as const
 
     fireEvent.click(screen.getByRole('button', { name: 'Resume and send' }))
 
-    expect(within(await screen.findByRole('alert')).getByRole('button', { name: 'Resume failed · live session limit reached (3 of 3)' })).toBeDefined()
+    expect(within(await screen.findByRole('alert')).getByRole('button', { name: 'Resume failed / live session limit reached (3 of 3)' })).toBeDefined()
     expect(sent()).not.toHaveBeenCalled()
     expect(box()).toHaveProperty('value', 'carry on')
   })

@@ -48,6 +48,11 @@ func mustMember(t *testing.T, db *DB, name string, role domain.Role) *domain.Mem
 	return m
 }
 
+func setColor(db *DB, id domain.MemberID, color string) error {
+	_, _, err := db.SetMemberColor(context.Background(), id, color)
+	return err
+}
+
 func TestMembershipRevisionFollowsWrites(t *testing.T) {
 	t.Parallel()
 	db := openTestDB(t)
@@ -65,7 +70,7 @@ func TestMembershipRevisionFollowsWrites(t *testing.T) {
 	dev.DisplayName = "dev two"
 	for what, err := range map[string]error{
 		"display name":           db.UpdateMemberDisplayName(ctx, dev.ID, "dev one"),
-		"color":                  db.UpdateMemberColor(ctx, dev.ID, "#ffe119"),
+		"color":                  setColor(db, dev.ID, "#ffe119"),
 		"git identity":           db.UpdateMemberGitIdentity(ctx, dev.ID, "Dev", "dev@example.com"),
 		"same role and approval": db.UpdateMember(ctx, dev),
 	} {

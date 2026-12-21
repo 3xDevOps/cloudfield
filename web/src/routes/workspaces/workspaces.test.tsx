@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { WorkspacesRoute } from '@/routes/workspaces'
 import { useStore, type RootState } from '@/store'
 import { applyEvent } from '@/store/sync'
-import { alice, bob, fakeApi, otherWorkspace, serverInfo, vera, workspace } from '@/test/fixtures'
+import { alice, bob, budget, fakeApi, otherWorkspace, serverInfo, vera, workspace } from '@/test/fixtures'
 
 function seed(extra: Partial<RootState> = {}) {
   useStore.setState({
@@ -43,7 +43,7 @@ describe('workspaces view', () => {
     const dialog = within(await screen.findByRole('dialog'))
     fireEvent.change(dialog.getByLabelText('Workspace name'), { target: { value: 'private-project' } })
     fireEvent.change(dialog.getByLabelText('Source URL'), { target: { value: 'ssh://git@example.test/team/project.git' } })
-    fireEvent.change(dialog.getByLabelText('Source authentication'), { target: { value: 'deploy-key' } })
+    fireEvent.click(dialog.getByRole('radio', { name: 'Read-only deploy key' }))
     fireEvent.click(dialog.getByRole('button', { name: 'Import repository' }))
     await dialog.findByText('source authentication not installed')
     expect(dialog.queryByRole('button', { name: 'Import repository' })).toBeNull()
@@ -51,6 +51,32 @@ describe('workspaces view', () => {
     await waitFor(() => expect(useStore.getState().route).toEqual({ name: 'workspace', params: { workspaceId: otherWorkspace.id, repository: 'remote' } }))
     expect(client.workspaceImport).toHaveBeenCalledTimes(1)
     expect(client.workspaceMirrorAdopt).not.toHaveBeenCalled()
+  })
+
+  it('reads the list again when the signed-in identity changes while the first read is out', async () => {
+    seed({ hydrated: false, identityKey: 'before' })
+    let answer: (list: typeof workspace[]) => void = () => {}
+    const workspaceListFull = vi.fn()
+      .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+      .mockResolvedValue([workspace])
+    render(<WorkspacesRoute params={{}} client={fakeApi({ workspaceListFull })} />)
+
+    act(() => useStore.setState({ identityKey: 'after' }))
+    await act(async () => answer([workspace]))
+
+    expect(await screen.findByRole('list', { name: 'Workspace list' })).toBeDefined()
+    expect(workspaceListFull).toHaveBeenCalledTimes(2)
+  })
+
+  it('says No budget only once the budget read answers without one', async () => {
+    seed({ budgets: {} })
+    render(<WorkspacesRoute params={{}} client={fakeApi()} />)
+    await screen.findByRole('list', { name: 'Workspace list' })
+
+    const row = within(screen.getByText(workspace.name).closest('li')!)
+    expect(row.queryByText('No budget')).toBeNull()
+    act(() => useStore.getState().setBudget(budget(workspace.id)))
+    expect(row.getByText('No budget')).toBeDefined()
   })
 
   it('shows placeholder rows until the workspace list arrives', async () => {

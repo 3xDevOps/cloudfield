@@ -1,7 +1,7 @@
 import { Popover as PopoverPrimitive } from 'radix-ui'
 import type * as React from 'react'
 import { ChevronDown } from '@/components/icons'
-import { cn, field, surface } from '@/lib/utils'
+import { cn, field, focusRing, pill, surface } from '@/lib/utils'
 
 function Popover(props: React.ComponentProps<typeof PopoverPrimitive.Root>) {
   return <PopoverPrimitive.Root data-slot="popover" {...props} />
@@ -11,19 +11,19 @@ function PopoverTrigger(props: React.ComponentProps<typeof PopoverPrimitive.Trig
   return <PopoverPrimitive.Trigger data-slot="popover-trigger" {...props} />
 }
 
-/** A field-shaped trigger, like SelectTrigger, for a popover that picks a value. */
-function PopoverFieldTrigger({ className, children, ...props }: React.ComponentProps<'button'>) {
+/** A field-shaped trigger, like SelectTrigger, for a popover that picks a value; `look="pill"` as there. */
+function PopoverFieldTrigger({ className, children, look = 'field', ...props }: React.ComponentProps<'button'> & { look?: 'field' | 'pill' }) {
   return (
     <PopoverPrimitive.Trigger asChild>
       <button
         type="button"
         role="combobox"
         data-slot="popover-field-trigger"
-        className={cn(field, 'flex items-center justify-between gap-2 text-left', className)}
+        className={cn(look === 'field' ? cn(field, 'flex justify-between gap-2') : pill, focusRing, 'items-center text-left', className)}
         {...props}
       >
         {children}
-        <ChevronDown aria-hidden className="size-3.5 shrink-0 text-muted" />
+        <ChevronDown aria-hidden className={cn('shrink-0', look === 'field' ? 'size-3.5 text-muted' : 'size-3 text-icon-faint')} />
       </button>
     </PopoverPrimitive.Trigger>
   )
@@ -35,7 +35,7 @@ function PopoverAnchor(props: React.ComponentProps<typeof PopoverPrimitive.Ancho
 
 function PopoverContent({
   className,
-  sideOffset = 4,
+  sideOffset = 6,
   align = 'start',
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Content>) {

@@ -91,8 +91,8 @@ test('Needs you denies a permission and replies to a question from their cards',
   const permission = cards.getByRole('group').filter({ hasText: 'Permission requested' })
   await expect(permission.getByRole('button', { name: 'Review in session' })).toBeVisible({ timeout: 180_000 })
   await expect(permission.getByRole('button', { name: 'Approve' })).toHaveCount(0)
-  // A command request is answered on the card, with Cloudfield's Always allow beside No and Yes; never the agent's own rule.
-  await expect(permission.getByRole('button', { name: 'Yes', exact: true })).toBeVisible()
+  // A command request is answered on the card in the agent's words, with Cloudfield's Always allow beside them; never the agent's own rule.
+  await expect(permission.getByRole('button', { name: 'Allow', exact: true })).toBeVisible()
   await expect(permission.getByRole('group', { name: 'Always allow' }).getByRole('button')).toHaveText(['Always allow in this session', 'Always allow in all my sessions'])
   await expect(permission.getByRole('button', { name: /don't ask|agent's rule/i })).toHaveCount(0)
 
@@ -105,7 +105,7 @@ test('Needs you denies a permission and replies to a question from their cards',
   // Requests rank before what only needs the agent's own question answered.
   await expect(cards.getByRole('group').first()).toContainText('Permission requested')
 
-  const deny = permission.getByRole('button', { name: 'No', exact: true })
+  const deny = permission.getByRole('button', { name: 'Reject', exact: true })
   expect((await deny.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44)
   await deny.tap()
   await expect(permission).toHaveCount(0, { timeout: 30_000 })
@@ -115,7 +115,6 @@ test('Needs you denies a permission and replies to a question from their cards',
     return JSON.stringify(history.frames)
   }, { timeout: 30_000 }).toContain('permission: reject')
 
-  await question.getByRole('button', { name: 'Reply…' }).tap()
   await question.getByRole('textbox', { name: /^Reply to / }).fill('carry on with the tests')
   await question.getByRole('button', { name: 'Send', exact: true }).tap()
   await expect(page.getByText(/^Reply (sent|queued)$/)).toBeVisible()

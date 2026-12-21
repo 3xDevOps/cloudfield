@@ -95,7 +95,6 @@ export function TemplatePicker({
                 agentNames={names}
                 selected={phone ? undefined : selected?.name}
                 autoFocus={!phone}
-                raised
                 onSelect={(name) => {
                   setChosen(name)
                   setDetail(true)
@@ -115,12 +114,12 @@ export function TemplatePicker({
               <div className="flex min-w-0 flex-col gap-1">
                 <div className="flex min-w-0 items-center gap-2">
                   <h3 className="min-w-0 truncate font-medium text-text">{selected.name}</h3>
-                  <Badge className="h-4.5 text-ui-xs">{modeLabel(selected.mode)}</Badge>
+                  <Badge>{modeLabel(selected.mode)}</Badge>
                   <span className="ml-auto"><FillProgress template={selected} typed={typed} /></span>
                 </div>
                 <p className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
                   <AgentGlyph agent={selected.harness} />
-                  <span className="truncate">{names[selected.harness] ?? selected.harness} · {selected.model || 'agent default'}{selected.effort && ` · ${selected.effort}`}</span>
+                  <span className="truncate">{names[selected.harness] ?? selected.harness} / {selected.model || 'Agent default'}{selected.effort && ` / ${selected.effort}`}</span>
                 </p>
               </div>
               <PromptFill
@@ -134,7 +133,7 @@ export function TemplatePicker({
           </div>
         )}
       </div>
-      {selected && primary && (!phone || detail) && <PromptFooter template={selected} typed={typed} hint={hint} primary={primary} className="px-3" />}
+      {selected && primary && (!phone || detail) && <PromptFooter template={selected} typed={typed} hint={hint} primary={primary} className="border-t border-seam bg-chrome px-3" />}
     </div>
   )
 }

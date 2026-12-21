@@ -6,30 +6,31 @@ import { RunActions, type MenuPoint } from '@/components/run-actions'
 import { RunDetails, RunDetailsGroup } from '@/components/shell/run-details'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
-import { Button } from '@/components/ui/button'
-import { ChevronRight, Columns2, Copy, Network } from '@/components/icons'
-import { CountBadge } from '@/components/ui/count-badge'
+import { Button, coarseTarget } from '@/components/ui/button'
+import { ArrowUpRight, ChevronRight, Columns2, Copy, MessageSquare, Network, Play } from '@/components/icons'
 import { OwnerHiddenLine } from '@/components/owner-filter'
 import { ProtectedMark } from '@/components/protected-mark'
 import { ListRow } from '@/components/ui/list-row'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { Skeleton } from '@/components/ui/skeleton'
-import { StatusDot } from '@/components/ui/status-dot'
-import { useClock } from '@/lib/clock'
+import { SlidingIndicator } from '@/components/ui/sliding-indicator'
+import { StatusMark } from '@/components/ui/status-dot'
+import { useClockText } from '@/lib/clock'
 import { copyText } from '@/lib/clipboard'
-import { timeAgo } from '@/lib/format'
+import { clockTime, timeAgo } from '@/lib/format'
 import { useIsMobile } from '@/lib/breakpoints'
+import { formatKeys } from '@/lib/keybindings'
 import { coarsePointer, useDelayed, useMediaQuery } from '@/lib/hooks'
 import { memberName, resolveMember } from '@/lib/member-name'
 import { needsYou, type StateContext } from '@/lib/needs-you'
 import { useCanResume } from '@/lib/resume'
-import { groupLabel, groupOf, runLabel, stateWords, toneOf, type PresentationState, type StateCause } from '@/lib/status'
-import { chevronTurn, cn } from '@/lib/utils'
-import { opensOnly, ResumeButton, targetRoute } from '@/routes/board/card-action'
+import { groupLabel, groupOf, markOf, type PresentationState, runLabel, type StateCause, stateWords, toneOf } from '@/lib/status'
+import { chevronTurn, cn, focusRingInset } from '@/lib/utils'
+import { opensOnly, targetRoute, useRowResume } from '@/routes/board/card-action'
 import { useEndedRuns } from '@/routes/needs-you/attention'
 import { isRunRoute } from '@/routes/run/views'
 import { useStore, type RootState } from '@/store'
-import { useOwnerFilter, useRun, useRunPeople, useSidebarGroups, useStateContext } from '@/store/hooks'
+import { useOwnerFilter, useRun, useRunPeople, useSidebarGroups, useStale, useStateContext } from '@/store/hooks'
 import { useOlderRuns, useSubsessions } from '@/store/run-history'
 import { isTerminal, type RunRecord } from '@/store/runs'
 import { childRunCount, childRunsText, hiddenByOwner, ownedBy, type RunTree, type SidebarGroup, type TreeSummary } from '@/store/selectors'
@@ -54,7 +55,7 @@ function childRunCounts({ counts }: TreeSummary): string {
     counts.needsYou > 0 && `${counts.needsYou} needs you`,
     counts.failed > 0 && `${counts.failed} failed`,
     counts.done > 0 && `${counts.done} done`,
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join(' / ')
 }
 
 function useRovingRows(region: React.RefObject<HTMLElement | null>) {
@@ -137,6 +138,8 @@ export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) =>
   const filteredOut = hydrated && hiddenByOwner({ workspace, owner, ctx }) && groups.every((group) =>
     group.key === 'needs-you' && group.runs.every((tree) => [tree, ...tree.children].every((row) => (workspace !== '' && row.run.workspace_id !== workspace) || !ownedBy(ctx, row.run, owner))))
   const loading = useDelayed(!hydrated && error === null && groups.length === 0)
+  const openRun = useStore((s) => (s.route.name === 'run' ? s.route.params.runId : undefined))
+  const mobile = useIsMobile()
   const region = useRef<HTMLElement>(null)
   const roving = useRovingRows(region)
   const [moreBelow, setMoreBelow] = useState(false)
@@ -163,7 +166,10 @@ export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) =>
       id="sidebar-runs"
       aria-label="Sessions"
       className={cn(
-        'min-h-0 flex-1 overflow-y-auto px-2 pb-2',
+        '-mx-1 min-h-0 flex-1 overflow-y-auto px-1 pb-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+        // At 1x scale Chromium scrolls a list on the compositor only over an opaque fill, where its text stays sharp;
+        // over a clear one it paints the list again on every frame of a scroll.
+        !mobile && 'bg-chrome',
         moreBelow && '[mask-image:linear-gradient(to_bottom,black_calc(100%-2rem),transparent)]',
       )}
       onScroll={measure}
@@ -171,21 +177,23 @@ export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) =>
       onKeyDown={roving.onKeyDown}
     >
       <RowMenuContext value={rowMenu}>
-      <RunDetailsGroup>
+      <RunDetailsGroup className="relative">
+        <SlidingIndicator activeKey={openRun} className="rounded-control bg-selection" />
         {groups.length === 0 && (
           error !== null ? (
-            <p className="px-2 py-1 text-ui-sm text-muted">{dead ? error : 'Cannot reach the server. Retrying.'}</p>
+            <p className="px-1.5 py-1 text-ui-sm text-muted">{dead ? error : 'Cannot reach the server. Retrying.'}</p>
           ) : loading ? (
             <LoadingRuns />
           ) : hydrated && !filteredOut && (
-            <p className="px-2 py-1 text-ui-sm text-muted">No sessions yet.</p>
+            <p className="px-1.5 py-1 text-ui-sm text-muted">No sessions yet.</p>
           )
         )}
-        {groups.map((group) => {
+        {groups.map((group, index) => {
           const open = expanded[group.key] ?? true
           return (
             <Group
               key={group.key}
+              first={index === 0}
               group={group}
               expanded={open}
               toggled={group.key in expanded}
@@ -193,7 +201,7 @@ export function SidebarRuns({ regroup }: { regroup?: (groups: SidebarGroup[]) =>
             />
           )
         })}
-        {filteredOut && <OwnerHiddenLine className="px-2 pt-2 pb-1" />}
+        {filteredOut && <OwnerHiddenLine className="px-1.5 pt-2.5 pb-1" />}
       </RunDetailsGroup>
       </RowMenuContext>
       {menu && <RowMenuHost key={menu.runID} menu={menu} onClose={() => setMenu((current) => current && { ...current, at: null })} />}
@@ -208,10 +216,10 @@ const bar = 'bg-hover-chrome after:via-raised'
 
 function LoadingRuns() {
   return (
-    <div role="status" aria-label="Loading sessions" className="flex flex-col pt-2">
+    <div role="status" aria-label="Loading sessions" className="flex flex-col gap-px">
       {loadingWidths.map((width, row) => (
-        <div key={row} className="flex h-7 items-center gap-2 px-2">
-          <Skeleton className={cn(bar, 'size-2.5 shrink-0 rounded-full')} />
+        <div key={row} className="flex h-(--row-height) items-center gap-2 pr-1.5 pl-1">
+          <Skeleton className={cn(bar, 'size-3.5 shrink-0 rounded-full')} />
           <Skeleton className={cn(bar, 'h-3', width)} />
           <Skeleton className={cn(bar, 'ml-auto h-3 w-6 shrink-0')} />
         </div>
@@ -220,19 +228,21 @@ function LoadingRuns() {
   )
 }
 
-// --trunk is the x of the root's status dot centre and --wire the y of the child's. The defaults,
-// --spacing(3.25), are ListRow's dot centre: px-2 plus half of size-2.5, and half the row's height.
+// --trunk is the x of the root's status mark centre and --wire the y of the child's. The defaults are a sidebar
+// row's: its 4px padding plus half the 14px mark, and half the row's height.
 export const connectors = cn(
-  'relative pl-[calc(var(--trunk,--spacing(3.25))+--spacing(3.25))]',
-  'before:absolute before:top-0 before:left-[calc(var(--trunk,--spacing(3.25))-0.5px)] before:h-[calc(var(--wire,50%)+0.5px)] before:w-[calc(--spacing(3.25)+0.5px)] before:border-b before:border-l before:border-icon-faint',
-  'after:absolute after:top-[calc(var(--wire,50%)+0.5px)] after:bottom-0 after:left-[calc(var(--trunk,--spacing(3.25))-0.5px)] after:border-l after:border-icon-faint last:after:hidden',
+  'relative pl-[calc(var(--trunk,--spacing(2.75))+--spacing(2.75))]',
+  'before:absolute before:top-0 before:left-[calc(var(--trunk,--spacing(2.75))-0.5px)] before:h-[calc(var(--wire,50%)+0.5px)] before:w-[calc(--spacing(2.75)+0.5px)] before:border-b before:border-l before:border-icon-faint',
+  'after:absolute after:top-[calc(var(--wire,50%)+0.5px)] after:bottom-0 after:left-[calc(var(--trunk,--spacing(2.75))-0.5px)] after:border-l after:border-icon-faint last:after:hidden',
 )
 
 // Finished: review sits above Working, so it shows a few rows and offers the rest.
 const reviewRows = 3
 
+const quietRow = 'h-6.5 w-full justify-start rounded-control-sm pr-1.5 pl-6.5 text-ui-sm text-icon-faint hover:not-aria-disabled:text-text hover:not-aria-disabled:no-underline'
+
 /** `toggled` is true once the viewer has turned this group, so only their own change fades the list in. */
-function Group({ group, expanded, toggled, onToggle }: { group: SidebarGroup; expanded: boolean; toggled: boolean; onToggle: () => void }) {
+function Group({ group, first, expanded, toggled, onToggle }: { group: SidebarGroup; first: boolean; expanded: boolean; toggled: boolean; onToggle: () => void }) {
   const listID = `sidebar-group-${group.key}`
   const [all, setAll] = useState(false)
   // Finished counts the rows the server has not been asked for too.
@@ -241,7 +251,7 @@ function Group({ group, expanded, toggled, onToggle }: { group: SidebarGroup; ex
   const extra = group.key === 'review' ? group.runs.length - reviewRows : 0
   const runs = extra > 0 && !all ? group.runs.slice(0, reviewRows) : group.runs
   return (
-    <div className="pt-2">
+    <div className={cn(!first && 'mt-1.5')}>
       <h2>
         <Button
           variant="ghost"
@@ -249,26 +259,29 @@ function Group({ group, expanded, toggled, onToggle }: { group: SidebarGroup; ex
           aria-expanded={expanded}
           aria-controls={listID}
           onClick={onToggle}
-          className="w-full justify-start"
+          className={cn(focusRingInset, 'group/head w-full justify-start gap-1 rounded-control-sm px-1.5 text-ui-sm font-normal text-icon-faint hover:not-aria-disabled:bg-transparent hover:not-aria-disabled:text-muted')}
         >
-          <ChevronRight className={cn(chevronTurn, expanded && 'rotate-90')} />
           <span className="truncate">{group.label}</span>
-          <CountBadge className="ml-auto">{count}</CountBadge>
+          <ChevronRight
+            aria-hidden
+            className={cn('size-3', chevronTurn, expanded && 'invisible rotate-90 group-hover/head:visible group-focus-visible/head:visible')}
+          />
+          <span className={cn('ml-auto pr-0.5 tabular-nums', group.key === 'needs-you' && 'font-medium text-state-needs-you')}>{count}</span>
         </Button>
       </h2>
-      <ul id={listID} hidden={!expanded} className={cn(toggled && 'animate-fade-in motion-reduce:animate-none')}>
+      <ul id={listID} hidden={!expanded} className={cn('flex flex-col gap-px', toggled && 'animate-fade-in motion-reduce:animate-none')}>
         {expanded && group.key === 'needs-you' && <MergesRow />}
         {expanded && runs.map((tree) => <li key={tree.run.id}><RunFamily tree={tree} group={group.key} /></li>)}
         {expanded && extra > 0 && (
           <li>
-            <Button variant="quiet" size="sm" className="ml-5.5 text-ui-sm" aria-expanded={all} onClick={() => setAll(!all)}>
+            <Button variant="quiet" className={quietRow} aria-expanded={all} onClick={() => setAll(!all)}>
               {all ? 'Show less' : `${extra} more`}
             </Button>
           </li>
         )}
         {expanded && group.key === 'finished' && older.left > 0 && (
           <li>
-            <Button variant="link" size="sm" className="ml-5.5 text-ui-sm" disabled={older.reading} onClick={older.more}>
+            <Button variant="quiet" className={quietRow} disabled={older.reading} onClick={older.more}>
               Show older ({older.left})
             </Button>
           </li>
@@ -310,16 +323,16 @@ function RunFamily({ tree, group }: { tree: RunTree; group: RunTree['group'] }) 
     <>
       <RunRowItem tree={tree} subsessions={foldable} expanded={expanded} onToggle={toggle} />
       {shown.length + finished.length + older > 0 && (
-        <ul aria-label={`Sessions in ${runLabel(tree.run)}`}>
+        <ul aria-label={`Sessions in ${runLabel(tree.run)}`} className="flex flex-col gap-px">
           {shown.map((child) => (
             <li key={child.run.id} className={connectors}>
               <RunRowItem tree={{ ...child, children: [] }} />
             </li>
           ))}
           {finished.length + older > 0 && (
-            <li className={cn(connectors, 'flex h-7 items-center coarse:h-11')}>
-              <Button variant="quiet" size="sm" className="ml-1 gap-1 text-ui-sm" aria-expanded={settledShown} onClick={() => setSettledShown(!settledShown)}>
-                <ChevronRight className={cn(chevronTurn, settledShown && 'rotate-90')} />
+            <li className={cn(connectors, 'flex h-6.5 items-center coarse:h-11')}>
+              <Button variant="quiet" size="sm" className="ml-1 gap-1 text-ui-sm text-icon-faint hover:not-aria-disabled:no-underline" aria-expanded={settledShown} onClick={() => setSettledShown(!settledShown)}>
+                <ChevronRight className={cn('size-3', chevronTurn, settledShown && 'rotate-90')} />
                 {settledShown ? 'Hide finished' : `${finished.length + older} finished`}
               </Button>
             </li>
@@ -330,8 +343,8 @@ function RunFamily({ tree, group }: { tree: RunTree; group: RunTree['group'] }) 
             </li>
           ))}
           {settledShown && older > 0 && (
-            <li className={cn(connectors, 'flex h-7 items-center coarse:h-11')}>
-              <Button variant="link" size="sm" className="ml-1 text-ui-sm" disabled={subsessions.reading} onClick={() => subsessions.more(tree.run.id)}>
+            <li className={cn(connectors, 'flex h-6.5 items-center coarse:h-11')}>
+              <Button variant="quiet" size="sm" className="ml-1 text-ui-sm text-icon-faint hover:not-aria-disabled:no-underline" disabled={subsessions.reading} onClick={() => subsessions.more(tree.run.id)}>
                 Show older ({older})
               </Button>
             </li>
@@ -347,7 +360,7 @@ function MergesRow() {
   if (waiting === 0) return null
   return (
     <li>
-      <ListRow data-run-row="" leading={<StatusDot tone="needs-you" />} onClick={() => reopen('sign-ins', null)}>
+      <ListRow data-run-row="" leading={<StatusMark tone="needs-you" />} className={rowClass} onClick={() => reopen('sign-ins', null)}>
         {waiting === 1 ? 'A merge proposal' : `${waiting} merge proposals`} waiting for you
       </ListRow>
     </li>
@@ -366,7 +379,7 @@ function RunRowItem({ tree, subsessions = 0, expanded, onToggle }: { tree: RunTr
       wait={tree.wait}
       since={tree.since}
       workspaceName={tree.workspaceName}
-      counts={tree.childRuns ? `${childRunsText(tree.childRuns)} · ${childRunCounts(tree.childRuns)}` : ''}
+      counts={tree.childRuns ? `${childRunsText(tree.childRuns)} / ${childRunCounts(tree.childRuns)}` : ''}
       childCount={tree.childRuns && childRunCount(tree.childRuns)}
       subsessions={subsessions}
       expanded={expanded}
@@ -396,6 +409,8 @@ const RunRow = memo(function RunRow({ runID, ...shown }: {
 })
 
 const names = new Intl.ListFormat(undefined, { type: 'conjunction' })
+
+const rowClass = 'hover:bg-hover-chrome [&>button]:pr-1.5 [&>button]:pl-1'
 
 function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, workspaceName, counts, childCount, subsessions, expanded, onToggle }: {
   run: RunRecord
@@ -437,41 +452,54 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   const name = (id: string) => memberName({ members, mergedInto }, id)
   const controller = run.controller_member_id
   const watching = people.filter((id) => id !== controller).map((id) => (id === self ? 'you' : name(id)))
-  useClock()
-  const words = stateWords({ state, reason, cause, wait })
-  const label = [
-    words.label,
-    workspaceName,
-    title,
-    words.detail,
-    run.warning,
-    counts,
-    unopened && 'Not opened yet',
-    timeAgo(since),
-    run.member_id === self ? 'your session' : `${name(run.member_id)}'s session`,
-    controller
-      ? controller === self ? 'you control' : `${name(controller)} controls`
-      : controller === '' && people.length > 0 && !isTerminal(run.status) && 'nobody controls',
-    watching.length > 0 && `${names.format(watching)} watching`,
-  ].filter(Boolean).join(' · ')
-  const indicators = (
-    // Resume takes the indicators' place while it shows, at rest on a coarse pointer: both leave a narrow sidebar's title no room.
-    <span className={cn('flex items-center gap-2 text-ui-sm tabular-nums', selected ? 'text-text' : quiet ? 'text-recede' : 'text-muted', resumes && 'group-focus-within/row:hidden group-hover/row:hidden coarse:hidden')}>
+  const theirs = run.member_id !== self
+  // The name carries the age and a wait's "checked" age, so it is read from the clock whole.
+  const label = useClockText((now) => {
+    const words = stateWords({ state, reason, cause, wait }, undefined, now)
+    return [
+      words.label,
+      workspaceName,
+      title,
+      words.detail,
+      run.warning,
+      counts,
+      unopened && 'Not opened yet',
+      timeAgo(since, now),
+      run.member_id === self ? 'your session' : `${name(run.member_id)}'s session`,
+      controller
+        ? controller === self ? 'you control' : `${name(controller)} controls`
+        : controller === '' && people.length > 0 && !isTerminal(run.status) && 'nobody controls',
+      watching.length > 0 && `${names.format(watching)} watching`,
+    ].filter(Boolean).join(' · ')
+  })
+  const actions = resumes || waiting || beside
+  const mark = <StatusMark tone={toneOf({ state, wait })} mark={markOf({ state, cause })} />
+  // The row's quick actions take the meta's place under the pointer or the keyboard, and at rest on a coarse pointer.
+  const meta = (
+    <span
+      className={cn(
+        'flex items-center gap-1.75 text-ui-sm tabular-nums',
+        // Faint text fails on the selection fill; a receding row's time recedes with its title.
+        selected || shown ? 'text-muted' : quiet ? 'text-recede' : 'text-icon-faint',
+        actions && 'group-focus-within/row:hidden group-hover/row:hidden',
+        (resumes || waiting) && 'coarse:hidden',
+      )}
+    >
       {run.protected && <ProtectedMark />}
-      <RelativeTime at={since} compact title={undefined} />
       {childCount !== undefined && (
         <span className="flex items-center gap-0.5" title={counts}>
           <Network aria-hidden className="size-3" />
           {childCount}
         </span>
       )}
-      <AgentGlyph agent={run.harness} />
-      {people.length > 0 && <PeopleStack people={people} yields={waiting} />}
+      <RelativeTime at={since} compact title={undefined} />
+      <AgentGlyph agent={run.harness} className="size-3.25" />
+      {theirs && <Avatar name={name(run.member_id)} member={resolveMember({ members, mergedInto }, run.member_id).member} className="size-3.5 bg-transparent" />}
     </span>
   )
   return (
     <div
-      className="contents"
+      data-indicator-key={run.id}
       onContextMenu={mobile ? undefined : (event) => {
         // Shift and a right-click keeps the browser's own menu; Shift+F10 is the keyboard's way to this one.
         if ((event.shiftKey && event.button === 2) || (event.nativeEvent as PointerEvent).pointerType === 'touch') return
@@ -485,8 +513,9 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
         aria-label={label}
         aria-describedby={exactTime}
         aria-current={selected ? 'page' : undefined}
-        selected={selected}
-        className={cn(menuOpen && !selected && 'bg-hover-chrome', shown && !mobile && 'rounded-l-none before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-accent')}
+        selected={shown && !selected}
+        // The open session's fill is the list's one indicator, which glides from row to row.
+        className={cn(rowClass, selected ? 'hover:bg-transparent' : shown && 'hover:bg-selection', menuOpen && !selected && !shown && 'bg-hover-chrome', subsessions > 0 && '[&>button]:pl-2')}
         onClick={() => navigate('run', { runId: run.id })}
         onPointerDown={beside ? dragFrom({ runId: run.id }) : undefined}
         onKeyDown={beside ? (event) => {
@@ -494,20 +523,9 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
           event.preventDefault()
           openToSide(run.id)
         } : undefined}
-        leading={subsessions > 0 ? undefined : (
-          <>
-            <StatusDot tone={toneOf({ state, wait })} />
-            <span
-              data-slot="owner-mark"
-              aria-hidden
-              style={{ backgroundColor: resolveMember({ members, mergedInto }, run.member_id).member?.color }}
-              className="-mx-1 h-1.75 w-1.5 shrink-0 bg-icon-faint [clip-path:polygon(0_0,100%_50%,0_100%)]"
-            />
-          </>
-        )}
+        leading={subsessions > 0 ? undefined : mark}
         leadingAction={subsessions > 0 && (
-          <span className="flex shrink-0 items-center pl-2">
-            <StatusDot tone={toneOf({ state, wait })} />
+          <span className="flex shrink-0 items-center pl-1">
             <Button
               variant="ghost"
               size="icon-sm"
@@ -517,33 +535,34 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
                 event.stopPropagation()
                 onToggle?.()
               }}
-              // The box stays 14px so the mark sits where other rows draw it; the hit area grows back over the dot instead.
-              className="-mr-2 size-3.5 after:-inset-y-1.25 after:-left-2.5 coarse:size-3.5 coarse:after:-inset-y-3.75 coarse:after:-left-4.5"
+              // The box stays 14px so the mark sits where other rows draw it; its chevron takes the mark's place under the pointer.
+              className="group/fold size-3.5 rounded-chip after:-inset-1.5 hover:not-aria-disabled:bg-transparent coarse:size-3.5 coarse:after:-inset-3.75"
             >
-              <span
-                data-slot="owner-mark"
-                aria-hidden
-                style={{ backgroundColor: resolveMember({ members, mergedInto }, run.member_id).member?.color }}
-                className={cn('h-1.75 w-1.5 bg-icon-faint [clip-path:polygon(0_0,100%_50%,0_100%)]', chevronTurn, expanded && 'rotate-90')}
-              />
+              <span className="group-hover/fold:hidden group-focus-visible/fold:hidden">{mark}</span>
+              <ChevronRight aria-hidden data-slot="chevron" className={cn('hidden size-3 text-text group-hover/fold:block group-focus-visible/fold:block', chevronTurn, expanded && 'rotate-90')} />
             </Button>
           </span>
         )}
-        trailing={indicators}
-        hoverAction={(resumes || waiting || beside) && (
+        trailing={meta}
+        hoverAction={actions && (
           <>
-            {resumes && <ResumeButton run={run} tabIndex={-1} variant={coarse ? 'link' : undefined} />}
-            {waiting && <AnswerButton run={run} resumes={resumes} />}
+            {resumes && <ResumeAction run={run} />}
+            {waiting && <AnswerButton run={run} resumes={resumes} labelled={coarse} />}
             {beside && (
-              <Button variant="ghost" size="icon-sm" tabIndex={-1} label="Open to the side" onClick={() => openToSide(run.id)}>
+              <Button variant="ghost" size="icon-sm" tabIndex={-1} label="Open to the side" hint={`Open to the side / ${formatKeys('$mod+Enter')}`} onClick={() => openToSide(run.id)}>
                 <Columns2 />
               </Button>
             )}
           </>
         )}
       >
-        {workspaceName && <span className={quiet ? 'text-recede' : 'text-muted'}>{workspaceName} · </span>}
-        <span className={cn(!recedes && 'font-medium', quiet ? 'text-recede' : lifted ? 'text-muted' : !recedes && !selected && 'text-unread')}>{title}</span>
+        {workspaceName && (
+          <>
+            <span className={cn('inline-block max-w-[45%] truncate align-top', quiet ? 'text-recede' : 'text-muted')}>{workspaceName}</span>
+            <span className={quiet ? 'text-recede' : 'text-muted'}> / </span>
+          </>
+        )}
+        <span className={cn(selected ? 'font-medium' : !recedes && 'font-semibold', quiet ? 'text-recede group-hover/row:text-text' : lifted ? 'text-muted' : !recedes && !selected && 'text-unread')}>{title}</span>
         <span id={exactTime} className="sr-only">{new Date(since).toLocaleString()}</span>
       </ListRow>
     </RunDetails>
@@ -551,58 +570,38 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
   )
 }
 
-const peopleShown = 3
-
-/**
- * The first member sits whole at the right edge; each one after shows from behind it, to its left.
- * `yields` hides the stack while the row's hover action shows, which would otherwise leave the title no room.
- */
-function PeopleStack({ people, yields }: { people: string[]; yields: boolean }) {
-  const members = useStore((s) => s.members)
-  const mergedInto = useStore((s) => s.mergedInto)
-  const faces = people.length > peopleShown ? people.slice(0, peopleShown - 1) : people
+function ResumeAction({ run }: { run: RunRecord }) {
+  const { label, busy, act } = useRowResume(run)
+  const stale = useStale()
+  const released = !isTerminal(run.status) && run.sandbox?.released_at
+  const since = useClockText((now) => (released ? clockTime(released, now) : ''))
   return (
-    <span
-      data-slot="run-people"
-      className={cn('pointer-events-none flex items-center', yields && 'group-focus-within/row:hidden group-hover/row:hidden')}
-    >
-      {people.length > faces.length && <span className="mr-1 text-ui-xs">+{people.length - faces.length}</span>}
-      {[...faces].reverse().map((id, behind) => (
-        <span
-          key={id}
-          className={cn(
-            'flex rounded-full ring-[1.5px] ring-chrome group-hover/row:ring-hover-chrome group-data-[selected]/row:ring-selection',
-            behind > 0 && '-ml-1.5',
-          )}
-        >
-          <Avatar name={memberName({ members, mergedInto }, id)} color={resolveMember({ members, mergedInto }, id).member?.color} />
-        </span>
-      ))}
-    </span>
+    <Button variant="ghost" size="icon-sm" tabIndex={-1} label={label} hint={since ? `${label} / No sandbox since ${since}` : undefined} busy={busy} disabled={stale} onClick={act}>
+      <Play />
+    </Button>
   )
 }
 
-function AnswerButton({ run, resumes }: { run: RunRecord; resumes: boolean }) {
+/** Touch shows no tooltip, so there the action is its word. */
+function AnswerButton({ run, resumes, labelled }: { run: RunRecord; resumes: boolean; labelled: boolean }) {
   const navigate = useStore((s) => s.navigate)
   const ctx = useStateContext()
   const condition = needsYou(run, ctx)
   if (!condition) return null
   const action = condition.action(run)
   if (resumes && opensOnly(action)) return null
-  return (
-    <Button
-      variant="ghost"
-      size="sm"
-      tabIndex={-1}
-      onClick={() => {
-        if (action.kind === 'reply') navigate('run', { runId: run.id, view: 'session', focus: 'composer' }, { remember: false })
-        else {
-          const route = needsYouRoute(run, ctx)
-          navigate(route.name, route.params, { remember: false })
-        }
-      }}
-    >
-      {action.label}
+  const answer = () => {
+    if (action.kind === 'reply') navigate('run', { runId: run.id, view: 'session', focus: 'composer' }, { remember: false })
+    else {
+      const route = needsYouRoute(run, ctx)
+      navigate(route.name, route.params, { remember: false })
+    }
+  }
+  return labelled ? (
+    <Button variant="primary" size="sm" tabIndex={-1} className={cn('relative coarse:h-8', coarseTarget)} onClick={answer}>{action.label}</Button>
+  ) : (
+    <Button variant="ghost" size="icon-sm" tabIndex={-1} label={action.label} onClick={answer}>
+      {action.kind === 'reply' ? <MessageSquare /> : <ArrowUpRight />}
     </Button>
   )
 }

@@ -83,7 +83,7 @@ test('a super admin sets automatic updates on the real server, and is asked befo
 
   await pills.getByRole('radio', { name: 'When idle' }).click()
   await expect(pills.getByRole('radio', { name: 'When idle' })).toBeChecked()
-  await expect(section).toContainText('once no session is working, no terminal is attached and no SSH connection into a session is open')
+  await expect(section).toContainText('Installs once no session works and no terminal or SSH is open.')
 
   await pills.getByRole('radio', { name: 'As soon as released' }).click()
   const ask = page.getByRole('dialog', { name: 'Update as soon as a release is out?' })

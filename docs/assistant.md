@@ -242,8 +242,8 @@ npm registry.
 ## Open it
 
 - Select **Assistant** in the sidebar next to **New session**, in the top bar
-  when the sidebar is hidden, or the **Assistant** tab on a phone. A dot on it
-  means an action waits for your approval.
+  when the sidebar is hidden, or the **Assistant** tab on a phone. A short
+  peach stroke at its corner means an action waits for your approval.
 - Press `Ctrl+Shift+Space` (`⌘Shift+Space` on macOS), even while a text field or
   a terminal has focus.
 - Run **Ask Cloudfield** from the command palette.
@@ -263,7 +263,7 @@ no panel, no Assistant button or phone tab, no `Ctrl+Shift+Space`, no
 **Ask Cloudfield**, **Ask about this page** or **Ask the assistant to fix
 this session** in the palette, no **Fix this** or **Ask the assistant** on a
 failed session, no button beside a failing check or an open pull request,
-no **Ask Cloudfield** on an empty board and no **Ask the Assistant (optional)**
+no **Ask Cloudfield** on an empty board and no **Ask the Assistant**
 during setup. Each of those places keeps its own actions: **Retry
 Enhanced**, **Open in Standard**, **Sign in again** and the terminal login on
 a failed session, the check's link to GitHub, the pull request's number,
@@ -449,23 +449,23 @@ LFS, shows when a session starts there.
 
 While the server carries sessions (`assistant-carry-answers`), a line under
 the header of each of your sessions says what your Assistant does on its tree.
-It ends with `· with N subsessions` when the tree has subsessions, which the
+It ends with `/ with N subsessions` when the tree has subsessions, which the
 line covers too. Only you see it.
 
-- `Carried by your Assistant: answers routine questions and one-time permissions · cannot merge`
-- `Carried by your Assistant: answers only with this session's own default · cannot merge · <reason>`
-- `Carried by your Assistant: answers only with this session's own default · runs with your GitHub login · <reason>`,
+- `Carried by your Assistant: answers routine questions and one-time permissions / cannot merge`
+- `Carried by your Assistant: answers only with this session's own default / cannot merge / <reason>`
+- `Carried by your Assistant: answers only with this session's own default / runs with your GitHub login / <reason>`,
   when its sandbox started unconfined: it holds your GitHub login and
   merges with it
-- `Carried by your Assistant · may merge`, after **Let this one merge**
-- `Carried, but your Assistant is paused: it answers nothing · cannot merge · resume it with cloudfield grant resume`
-  (or `· may merge`, or `· runs with your GitHub login`), while you have
+- `Carried by your Assistant / may merge`, after **Let this one merge**
+- `Carried, but your Assistant is paused: it answers nothing / cannot merge / resume it with cloudfield grant resume`
+  (or `/ may merge`, or `/ runs with your GitHub login`), while you have
   paused it
-- `Carried, but Assistants are paused in this workspace: it answers nothing · cannot merge · a workspace admin resumes them with cloudfield grant resume --workspace <name>`
-- `Carried, but Assistants are paused in the workspace <name>: it answers nothing · …`,
+- `Carried, but Assistants are paused in this workspace: it answers nothing / cannot merge / a workspace admin resumes them with cloudfield grant resume --workspace <name>`
+- `Carried, but Assistants are paused in the workspace <name>: it answers nothing / …`,
   when the paused workspace is another one the session reaches through an
   extra repository
-- `Carried, but Assistants are paused on this server: it answers nothing · cannot merge · a super admin resumes them with cloudfield grant resume --server`
+- `Carried, but Assistants are paused on this server: it answers nothing / cannot merge / a super admin resumes them with cloudfield grant resume --server`
 
   When more than one Pause holds, the line starts with the first of yours,
   the workspace's and the server's, and names who resumes each, one line
@@ -1537,8 +1537,8 @@ most once.
 
 ### The queue
 
-A message sent while a turn runs is queued: the button reads **Queue**, and
-the message shows at the end of the conversation, numbered under **N queued,
+A message sent while a turn runs is queued: **Send** becomes **Queue** (its
+arrow turns into a list with a plus), and the message shows at the end of the conversation, numbered under **N queued,
 run after this turn**, until its turn starts. Queued messages run in that
 order, each when the turn before it ends.
 **Stop** cancels only the running turn; the next queued message then runs.

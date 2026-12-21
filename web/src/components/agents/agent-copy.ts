@@ -83,7 +83,7 @@ export function permissionNote(agent: AgentInfo, promptDefaults: boolean): strin
 }
 
 export function supportWords(agent: AgentInfo): string {
-  return enhancedSupported(agent) ? 'Standard · Enhanced' : 'Standard'
+  return enhancedSupported(agent) ? 'Standard / Enhanced' : 'Standard'
 }
 
 export function loginFor(agent: AgentInfo): Login | null {

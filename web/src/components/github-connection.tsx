@@ -11,10 +11,12 @@ import { useIsAdmin } from '@/store/hooks'
 const verificationURL = 'https://github.com/login/device'
 const pending = (state?: GitHubOAuthResult['state']) => state === 'starting' || state === 'pending' || state === 'finishing'
 
-export function GitHubConnection({ client = api, onConnected, onDisconnected }: {
+/** `quiet` draws Connect GitHub as a secondary button, where connecting is not the page's main action. */
+export function GitHubConnection({ client = api, onConnected, onDisconnected, quiet }: {
   client?: Api
   onConnected?: (login: string) => void
   onDisconnected?: () => void
+  quiet?: boolean
 }) {
   const admin = useIsAdmin()
   const [result, setResult] = useState<GitHubOAuthResult | null>(null)
@@ -108,7 +110,7 @@ export function GitHubConnection({ client = api, onConnected, onDisconnected }: 
             if (version === copyGeneration.current) setError(`${message(cause)}. Select and copy the code above, then use Open GitHub.`)
           })
           if (!navigator.clipboard) setError('Clipboard unavailable. Select and copy the code above, then use Open GitHub.')
-        }}>{copied ? 'Code copied — open GitHub' : 'Copy code and open GitHub'}</Button>
+        }}>{copied ? 'Code copied, open GitHub' : 'Copy code and open GitHub'}</Button>
         <a href={verificationURL} target="_blank" rel="noopener noreferrer" className="text-accent underline">Open GitHub</a>
       </div>
       <p className="text-ui-sm text-muted">This page completes automatically after authorization. If no tab opened, use Open GitHub.</p>
@@ -116,7 +118,7 @@ export function GitHubConnection({ client = api, onConnected, onDisconnected }: 
     {error && <p role="alert" className="whitespace-pre-wrap break-words text-ui-sm text-state-failed">{error}</p>}
     <div className="flex flex-wrap gap-2">
       {waiting ? <Button type="button" size="sm" variant="secondary" disabled={busy || !result?.session_id} onClick={() => command.current('cancel')}>Cancel connection</Button>
-        : result?.state !== 'connected' && <Button type="button" size="sm" disabled={busy} onClick={() => command.current('start')}><GitHub aria-hidden />Connect GitHub</Button>}
+        : result?.state !== 'connected' && <Button type="button" size="sm" variant={quiet ? 'secondary' : 'primary'} disabled={busy} onClick={() => command.current('start')}><GitHub aria-hidden />Connect GitHub</Button>}
       {(error || result?.state === 'connected') && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => command.current('status')}>Check connection</Button>}
     </div>
   </section>

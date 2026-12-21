@@ -71,7 +71,7 @@ async function settings(page: Page, member: Member, id = 'github') {
   url.searchParams.set('page', 'settings')
   url.searchParams.set('id', id)
   await page.goto(url.toString())
-  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Settings', exact: true })).toBeVisible()
 }
 
 async function review(page: Page, member: Member, fullName: string, expectedCount: number, branch = 'main') {

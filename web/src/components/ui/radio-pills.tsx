@@ -3,9 +3,20 @@ import type * as React from 'react'
 import { SlidingIndicator } from '@/components/ui/sliding-indicator'
 import { cn, focusRingInset } from '@/lib/utils'
 
+/** The segmented control's track, segment and gliding highlight; `TabsList look="segmented"` draws the same. */
+export const segmented = {
+  track: 'relative flex min-h-7 w-max max-w-full flex-wrap items-center rounded-control bg-soft p-0.75 shadow-sunk coarse:min-h-11',
+  item: cn(
+    focusRingInset,
+    'relative inline-flex h-5.5 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-chip px-2 text-ui-sm font-medium whitespace-nowrap text-muted transition-colors motion-reduce:transition-none coarse:h-9.5 coarse:min-w-11 coarse:px-3 coarse:after:absolute coarse:after:inset-x-0 coarse:after:-inset-y-0.75',
+    'hover:text-text aria-checked:text-text aria-selected:text-text disabled:cursor-not-allowed disabled:opacity-muted [&_svg]:size-3.25 [&_svg]:shrink-0',
+  ),
+  thumb: 'rounded-chip border border-transparent bg-raised shadow-thumb',
+}
+
 /**
- * A single choice shown as a row of pills, one tab stop: arrows move and
- * select, Home and End select the first and last. The checked pill sits on
+ * A segmented control: one choice among a few, one tab stop. Arrows move and
+ * select, Home and End select the first and last. The chosen segment sits on
  * one `SlidingIndicator` that glides to the next choice.
  */
 export function RadioPills({
@@ -19,10 +30,10 @@ export function RadioPills({
       data-slot="radio-pills"
       orientation="horizontal"
       value={value}
-      className={cn('relative flex w-max items-center gap-1', className)}
+      className={cn(segmented.track, className)}
       {...props}
     >
-      <SlidingIndicator activeKey={value} className="rounded-control bg-hover-chrome ring-1 ring-seam ring-inset" />
+      <SlidingIndicator activeKey={value} className={segmented.thumb} />
       {children}
     </RadioGroupPrimitive.Root>
   )
@@ -43,13 +54,7 @@ export function RadioPillsItem({ className, value, onKeyDown, ...props }: React.
         target?.focus()
         target?.click()
       }}
-      className={cn(
-        focusRingInset,
-        'relative inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-control border border-seam px-2.5 text-ui font-medium whitespace-nowrap text-muted coarse:h-11 coarse:px-3',
-        'transition-colors duration-100 motion-reduce:transition-none hover:data-[state=unchecked]:bg-hover hover:data-[state=unchecked]:text-text',
-        'data-[state=checked]:border-transparent data-[state=checked]:text-text',
-        className,
-      )}
+      className={cn(segmented.item, className)}
       {...props}
     />
   )

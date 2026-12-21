@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Check, GitBranch } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { switchToPull } from '@/lib/commands'
+import { Notice } from '@/routes/diff/notices'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
@@ -21,26 +22,25 @@ export function Land({ run }: { run: RunRecord }) {
   }
 
   return (
-    <section
+    <Notice
+      tone="neutral"
+      role="region"
       aria-label="Pulled branch"
-      className="flex min-h-tab-8 min-w-0 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-seam py-1 pr-3 pl-tab-3 text-ui-sm text-text"
-    >
-      <GitBranch className="size-3.5 shrink-0 text-muted" aria-hidden />
-      <span className="min-w-0 flex-1">
-        Branch <code className="font-code break-all">{pull.branch}</code> is on your machine
-      </span>
-      {pull.current ? (
-        <span className="inline-flex shrink-0 items-center gap-1 text-muted">
+      icon={<GitBranch />}
+      actions={pull.current ? (
+        <span className="inline-flex items-center gap-1 text-ui-sm text-muted">
           <Check className="size-3.5 text-state-done" aria-hidden />
           You're on it
         </span>
       ) : (
         cap.hasLocal('pull.switch') && (
-          <Button size="sm" variant="secondary" disabled={switching} onClick={() => void switchBranch()}>
-            {switching ? 'Switching…' : 'Switch to it'}
+          <Button size="sm" variant="secondary" busy={switching} onClick={() => void switchBranch()}>
+            Switch to it
           </Button>
         )
       )}
-    </section>
+    >
+      Branch <code className="font-code break-all">{pull.branch}</code> is on your machine
+    </Notice>
   )
 }

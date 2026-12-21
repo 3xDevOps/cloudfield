@@ -1,8 +1,6 @@
 import { useRef } from 'react'
-import { Copy } from '@/components/icons'
-import { Button } from '@/components/ui/button'
+import { CopyButton } from '@/components/ui/copy-button'
 import { cn, focusRing } from '@/lib/utils'
-import { copyText } from '@/lib/clipboard'
 
 /** `wrap` breaks a long command over lines instead of scrolling it, so all of it can be read before it is run. */
 export function CopyableCommand({ command, wrap = false }: { command: string; wrap?: boolean }) {
@@ -22,18 +20,7 @@ export function CopyableCommand({ command, wrap = false }: { command: string; wr
       >
         {command}
       </code>
-      <Button
-        hint="Copy command"
-        variant="ghost"
-        size="icon"
-        className="size-[22px] shrink-0 coarse:size-11"
-        label={`Copy ${command}`}
-        onClick={() => {
-          void copyText(command, codeRef.current)
-        }}
-      >
-        <Copy className="size-3.5" aria-hidden />
-      </Button>
+      <CopyButton text={command} label={`Copy ${command}`} hint="Copy command" source={codeRef} />
     </div>
   )
 }

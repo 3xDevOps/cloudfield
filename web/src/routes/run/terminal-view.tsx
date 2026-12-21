@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Eye, LoaderCircle } from '@/components/icons'
+import { CircleX, Eye, Info, LoaderCircle, Lock, SquareTerminal, WifiOff } from '@/components/icons'
 import { connectionLabel } from '@/components/shell/connection'
 import { TerminalPane, TerminalSpinner } from '@/components/terminal-pane'
+import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
+import { HeadTools } from '@/components/ui/head-tools'
+import { Spinner } from '@/components/ui/spinner'
+import { StatusMark } from '@/components/ui/status-dot'
 import { EmptyState } from '@/components/ui/empty-state'
 import { useIsMobile } from '@/lib/breakpoints'
 import { allowed } from '@/lib/permissions'
 import { phoneScreen, useMediaQuery } from '@/lib/hooks'
 import { message } from '@/lib/format'
+import { memberName, resolveMember } from '@/lib/member-name'
 import { endedStatuses, type AgentTerminal } from '@/routes/run/agent-terminal'
-import { DraftFailure } from '@/routes/run/composer'
+import { DraftFailure } from '@/routes/run/composer-box'
 import { useDraftError } from '@/routes/run/composer-state'
 import { usePresenceSummary } from '@/routes/run/multiplayer-controls'
 import { ShellTerminal } from '@/routes/run/shell-terminal'
@@ -26,7 +31,18 @@ import { shellEnded } from '@/store/terminal'
 import type { DevTerminal } from '@/lib/development-types'
 import type { RunRecord } from '@/store/runs'
 
-/** `watching` is the line under a terminal this tab does not control: who does, and the way to take over. */
+/** Who holds this terminal, by identity: a person's avatar in their colour ring, or nobody. */
+function Holder({ agent }: { agent: AgentTerminal }) {
+  const self = useSelf()
+  const members = useStore((s) => s.members)
+  const mergedInto = useStore((s) => s.mergedInto)
+  const id = agent.localControl ? self.id : agent.leaseHolder
+  if (!id) return null
+  const name = memberName({ members, mergedInto }, id)
+  return <span aria-hidden className="grid shrink-0 place-items-center"><Avatar name={name} member={resolveMember({ members, mergedInto }, id).member} control /></span>
+}
+
+/** `watching` is the line under a terminal this tab does not control: who does, and the way to take control. */
 function Presence({ run, agent, watching }: { run: RunRecord; agent: AgentTerminal; watching?: boolean }) {
   const { summary, title } = usePresenceSummary(run, agent)
   // "Nobody controls" would truncate beside Take control at 360px.
@@ -35,9 +51,9 @@ function Presence({ run, agent, watching }: { run: RunRecord; agent: AgentTermin
   const ended = endedStatuses.includes(run.status)
   const parks = useParks(run)
   const sandbox = run.sandbox?.state === 'ending'
-    ? 'Closing · read-only'
+    ? 'Closing / read-only'
     : ended
-      ? 'Sandbox removed · read-only'
+      ? 'Sandbox removed / read-only'
       : run.sandbox?.state === 'starting'
         ? 'Sandbox starting'
         : run.sandbox?.state === 'releasing'
@@ -47,15 +63,27 @@ function Presence({ run, agent, watching }: { run: RunRecord; agent: AgentTermin
   // Without a sandbox there is no terminal to control.
   const steerable = agent.steerable && !sandbox
   if (watching && !sandbox && !showConnection && !steerable) return null
+  const offline = state.connection === 'offline'
   return (
     <div
       role="group"
       aria-label="Session presence"
-      className={cn('flex min-w-0 items-center gap-2', watching ? 'h-10 shrink-0 border-t border-seam bg-chrome px-4 coarse:h-11' : 'control-matrix-clear')}
+      className={cn('flex min-w-0 items-center gap-2', watching ? 'h-10 shrink-0 border-t border-seam bg-chrome px-4 coarse:h-11' : 'shrink pl-1')}
     >
       {watching && <Eye aria-hidden className="size-4 shrink-0 text-muted" />}
-      {sandbox && <span className="min-w-0 truncate pr-1 text-ui-sm text-muted">{sandbox}</span>}
-      {showConnection && <span className="shrink-0 text-ui-sm text-state-needs-you">{connectionLabel[state.connection]}</span>}
+      {sandbox && (
+        <span className="flex min-w-0 items-center gap-1.5 pr-1 text-ui-sm text-muted">
+          {run.sandbox?.state === 'starting' ? <StatusMark tone="working" mark="start" size={12} /> : sandbox.endsWith('read-only') && <Lock aria-hidden className="size-3 shrink-0" />}
+          <span className="min-w-0 truncate">{sandbox}</span>
+        </span>
+      )}
+      {showConnection && (
+        <span className={cn('flex shrink-0 items-center gap-1.5 text-ui-sm', offline ? 'text-state-failed' : 'text-muted')}>
+          {offline ? <WifiOff aria-hidden className="size-3 shrink-0" /> : <Spinner className="size-3" />}
+          {connectionLabel[state.connection]}
+        </span>
+      )}
+      {steerable && <Holder agent={agent} />}
       {steerable && (
         <span className={cn('min-w-0 truncate text-ui-sm text-muted tabular-nums', watching && 'flex-1')} title={title}>
           {narrow ? summary.replace(/^Nobody controls/, 'No one') : summary}
@@ -88,7 +116,8 @@ function Notice({ run, agent }: { run: RunRecord; agent: AgentTerminal }) {
   const canRetry = state.refused && !ended
   if (lines.length === 0 && !canRetry) return null
   return (
-    <div className="flex shrink-0 items-center gap-2 border-b border-seam px-3 py-1 text-ui-sm text-muted">
+    <div className="flex shrink-0 items-center gap-2 border-b border-seam py-1 pr-2 pl-3 text-ui-sm text-muted">
+      <Info aria-hidden className="size-3.5 shrink-0 text-icon-faint" />
       <p role="status" className="flex min-w-0 flex-1 flex-wrap gap-x-2 break-words whitespace-pre-wrap">
         {lines.map((line) => <span key={String(line)}>{line}</span>)}
       </p>
@@ -174,15 +203,16 @@ export function TerminalView({ run, agent, shells, onCaptures }: {
   const wakeOnKey = useWakeOnTyping(run, allowed('steer', self, { owner: run.member_id, protected: run.protected, steerOthers }), true)
 
   return (
-    <div className="tab-room-first relative flex h-full min-h-0 flex-col">
+    <div className="relative flex h-full min-h-0 flex-col">
       {shells.error && (
-        <div className="flex min-h-tab-0 shrink-0 items-center gap-2 border-b border-seam py-1 pr-3 pl-tab-3">
-          <p role="alert" className="min-w-0 flex-1 text-ui-sm text-state-failed">{shells.error}</p>
+        <div className="flex min-h-0 shrink-0 items-center gap-2 border-b border-seam bg-state-failed/(--tone-wash) py-1 pr-2 pl-3">
+          <CircleX aria-hidden className="size-3.5 shrink-0 text-state-failed" />
+          <p role="alert" className="min-w-0 flex-1 text-ui-sm text-text">{shells.error}</p>
           {retryShellList && <Button size="sm" variant="ghost" onClick={retryShellList}>Retry</Button>}
         </div>
       )}
       {/* A Standard session's main view, with no message box to hold a refused Resume or offer one. */}
-      <div className="flex shrink-0 flex-col gap-2 px-3 pt-tab-2 empty:hidden">
+      <div className="flex shrink-0 flex-col gap-2 px-3 pt-2 empty:hidden">
         {!run.acp && <DraftFailure runID={run.id} failure={resumeError} compact />}
         <SleepCallout run={run} noComposer={!run.acp} />
       </div>
@@ -215,6 +245,7 @@ export function TerminalView({ run, agent, shells, onCaptures }: {
           <TerminalPane
             controller={controller}
             tabs={tabs}
+            away={shellShown}
             scaled={watching}
             toolbarEnd={!watching && <Presence run={run} agent={agent} />}
             notice={<Notice run={run} agent={agent} />}
@@ -246,10 +277,11 @@ export function TerminalView({ run, agent, shells, onCaptures }: {
         </div>
       ) : !shellShown && (
         <div className="absolute inset-0 flex flex-col">
-          <div role="toolbar" aria-label="Terminal toolbar" className="flex h-8 shrink-0 items-center gap-1 border-b border-seam bg-chrome pr-1 pl-tab-1 coarse:h-11">
+          <HeadTools label="Terminal toolbar">
             {tabs}
-          </div>
+          </HeadTools>
           <EmptyState
+            icon={<SquareTerminal />}
             title="No agent terminal"
             action={mobile && shells.canOpen && (
               <div className="flex flex-col items-center gap-2">
@@ -261,7 +293,7 @@ export function TerminalView({ run, agent, shells, onCaptures }: {
               </div>
             )}
           >
-            An Enhanced session talks to its agent in the Chat view. Open a shell to work in the session’s sandbox.
+            An Enhanced session talks to its agent in Chat. Open a shell to work in its sandbox.
           </EmptyState>
         </div>
       )}

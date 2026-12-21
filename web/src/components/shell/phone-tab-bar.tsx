@@ -3,6 +3,8 @@ import type * as React from 'react'
 import { assistantLabel, assistantTriggerID, useAssistantAvailable } from '@/components/assistant/button'
 import { Bell, Ellipsis, List, Plus, Sparkles } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { CountBadge } from '@/components/ui/count-badge'
+import { SlidingIndicator } from '@/components/ui/sliding-indicator'
 import { useUpdateNotice } from '@/components/update-banner'
 import { canLaunch, launchBlocked } from '@/lib/commands'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
@@ -12,16 +14,19 @@ import { useAskingCount, useAttentionSupported } from '@/routes/needs-you/attent
 import { useStore } from '@/store'
 import { assistantWaiting } from '@/store/assistant'
 import { useCapability, useSelfRole } from '@/store/hooks'
+import { UnreadMark } from '@/components/ui/status-dot'
 
 const sessionRoutes = new Set(['sessions', 'board', 'run', 'overview'])
 
-function Tab({ label, icon, active, badge, dot, className, ...props }: Omit<React.ComponentProps<'button'>, 'children'> & {
+function Tab({ label, icon, active, badge, unread, ink, className, ...props }: Omit<React.ComponentProps<'button'>, 'children'> & {
   label: string
   icon: React.ReactNode
   hint?: React.ReactNode
   active?: boolean
   badge?: number
-  dot?: boolean
+  /** Something new waits behind the tab: the unread stroke in this colour class. */
+  unread?: string
+  ink?: boolean
 }) {
   return (
     <li className="flex min-w-0 flex-1">
@@ -31,21 +36,23 @@ function Tab({ label, icon, active, badge, dot, className, ...props }: Omit<Reac
         aria-current={active && props['aria-expanded'] === undefined ? 'page' : undefined}
         className={cn(
           focusRingInset,
-          'relative h-auto min-h-14 min-w-0 flex-1 flex-col gap-0.5 px-0 text-ui-xs font-normal coarse:h-auto coarse:px-0 [&_svg:not([class*=size-])]:size-5',
-          active && 'font-medium text-accent hover:not-aria-disabled:text-accent',
+          'relative h-auto min-h-14 min-w-0 flex-1 flex-col gap-0.5 px-0 pt-1.5 pb-1 text-ui-xs font-normal hover:not-aria-disabled:bg-transparent coarse:h-auto coarse:px-0 [&_svg:not([class*=size-])]:size-5',
+          active ? 'text-text hover:not-aria-disabled:text-text' : 'text-muted',
           className,
         )}
         {...props}
       >
-        {active && <span aria-hidden className="absolute inset-x-4 top-0 h-0.5 rounded-full bg-accent" />}
-        <span className="relative flex h-7 w-11 items-center justify-center">
+        <span
+          data-indicator-key={label}
+          className={cn('relative flex h-7.5 w-14 items-center justify-center rounded-full', ink && 'bg-action text-on-accent')}
+        >
           {icon}
           {badge !== undefined && badge > 0 && (
-            <span aria-hidden className="absolute -top-1 left-6 inline-flex h-4 min-w-4 items-center justify-center rounded-chip bg-state-needs-you px-1 text-ui-xs leading-none font-semibold text-canvas tabular-nums">
-              {badge > 99 ? '99+' : badge}
+            <span aria-hidden className="absolute -top-1 left-7.5 rounded-full bg-chrome">
+              <CountBadge tone="needs-you">{badge}</CountBadge>
             </span>
           )}
-          {dot && <span aria-hidden className="absolute top-0.5 right-2.5 size-2 rounded-full bg-state-needs-you" />}
+          {unread && <UnreadMark className={cn('absolute top-1 right-3', unread)} />}
         </span>
         <span className="max-w-full truncate">{label}</span>
       </Button>
@@ -64,7 +71,6 @@ export function PhoneTabBar() {
   const navigate = useStore((s) => s.navigate)
   const openDialog = useStore((s) => s.openPaletteDialog)
   const blocked = useStore((s) => launchBlocked(s.linkStatus))
-  const filledLaunch = useStore((s) => s.headerPrimaries === 0)
   const assistantOpen = useStore((s) => s.assistantOpen)
   const setAssistantOpen = useStore((s) => s.setAssistantOpen)
   const assistantWaitingCount = useStore(assistantWaiting)
@@ -82,6 +88,12 @@ export function PhoneTabBar() {
     navigate(name)
   }
   const page = !assistantOpen && !moreOpen
+  const tabs = {
+    needsYou: page && route === 'needs-you',
+    sessions: page && sessionRoutes.has(route),
+    more: moreOpen || (!assistantOpen && !sessionRoutes.has(route) && route !== 'needs-you'),
+  }
+  const current = tabs.needsYou ? 'Needs you' : tabs.sessions ? 'Sessions' : assistantOpen ? 'Assistant' : tabs.more ? 'More' : undefined
   // A mouse and a hardware keyboard leave the screen alone, so only touch hides the bar.
   const hidden = useKeyboardUp(typingTarget) && coarse
   const bar = useRef<HTMLElement>(null)
@@ -103,9 +115,10 @@ export function PhoneTabBar() {
   }, [])
 
   return (
-    <nav ref={bar} aria-label="Main navigation" hidden={hidden || route === 'run'} className="shrink-0 border-t border-seam bg-chrome pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]">
+    <nav ref={bar} aria-label="Main navigation" hidden={hidden || route === 'run'} className="relative shrink-0 border-t border-seam bg-chrome pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]">
+      <SlidingIndicator activeKey={current} className="rounded-full bg-hover" />
       <ul
-        className="flex items-stretch px-1"
+        className="relative flex items-stretch px-1"
         // Tabs come and go as the member loads, and a touch's click goes to the tab under the finger when it lifts, not the one it pressed.
         onPointerDownCapture={(event) => {
           pressed.current = event.pointerType === 'touch' ? (event.target as Element).closest('button') : null
@@ -128,18 +141,18 @@ export function PhoneTabBar() {
             aria-label={asking > 0 ? `Needs you, ${asking}` : 'Needs you'}
             icon={<Bell />}
             badge={asking}
-            active={page && route === 'needs-you'}
+            active={tabs.needsYou}
             onClick={() => go('needs-you')}
           />
         )}
-        <Tab label="Sessions" icon={<List />} active={page && sessionRoutes.has(route)} onClick={() => go('sessions')} />
+        <Tab label="Sessions" icon={<List />} active={tabs.sessions} onClick={() => go('sessions')} />
         {canLaunch({ cap, role }) && (
           <Tab
-            label="New"
-            aria-label="New session"
+            label="New session"
             hint={blocked}
             aria-disabled={blocked ? true : undefined}
-            icon={<span className={cn('flex size-full items-center justify-center rounded-full', filledLaunch && 'bg-action text-on-accent')}><Plus /></span>}
+            icon={<Plus />}
+            ink
             onClick={() => !blocked && openDialog('launch')}
           />
         )}
@@ -149,7 +162,7 @@ export function PhoneTabBar() {
             label="Assistant"
             icon={<Sparkles />}
             aria-label={assistantLabel(assistantWaitingCount, assistantUpdates)}
-            dot={assistantWaitingCount + assistantUpdates > 0}
+            unread={assistantWaitingCount > 0 ? 'bg-state-needs-you' : assistantUpdates > 0 ? 'bg-accent' : undefined}
             active={assistantOpen}
             aria-expanded={assistantOpen}
             aria-controls="assistant"
@@ -162,9 +175,9 @@ export function PhoneTabBar() {
           id="sidebar-drawer-trigger"
           label="More"
           aria-label={update ? `More pages, ${update.title ?? update.text}` : 'More pages'}
-          dot={update !== null}
+          unread={update !== null ? 'bg-accent' : undefined}
           icon={<Ellipsis />}
-          active={moreOpen || (!assistantOpen && !sessionRoutes.has(route) && route !== 'needs-you')}
+          active={tabs.more}
           aria-expanded={moreOpen}
           aria-controls="sidebar-drawer"
           onClick={() => setMoreOpen(true)}

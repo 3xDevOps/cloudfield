@@ -65,7 +65,7 @@ test('an agent starts a child run that its owner sees, follows and stops', async
   settings.searchParams.set('page', 'settings')
   settings.searchParams.set('id', 'children')
   await page.goto(settings.toString())
-  const toggle = page.getByRole('checkbox', { name: 'Let my sessions start subsessions' })
+  const toggle = page.getByRole('switch', { name: 'Let my sessions start subsessions' })
   await expect(toggle).toBeChecked({ timeout: 30_000 })
   const saved = await alice.api.rpc<{ enabled: boolean; off: unknown[] }>('child.settings', {})
   expect(saved).toMatchObject({ enabled: true, off: [] })
@@ -92,7 +92,7 @@ test('an agent starts a child run that its owner sees, follows and stops', async
   await page.goto(parentURL.toString())
   const section = page.getByRole('region', { name: 'Subsessions' })
   await expect(section.getByText('Adversarial review of the redirect fix')).toBeVisible({ timeout: 60_000 })
-  await expect(section.getByText(/^Working · codex · On \S+'s account · Cost not reported$/)).toBeVisible()
+  await expect(section.getByText(/^Working \/ codex \/ On \S+'s account \/ Cost not reported$/)).toBeVisible()
   if (shots) await page.screenshot({ path: `${shots}/parent.png`, fullPage: true })
 
   await waitForCoordCLI(receipt.run_id, aether.server.dataDir)

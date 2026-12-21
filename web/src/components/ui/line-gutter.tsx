@@ -9,18 +9,19 @@ import { cn, focusRingInset } from '@/lib/utils'
  * Only the `focusable` one is a button: its list keeps one per file and moves
  * it with the arrow keys, so a long file adds one control, not one per line.
  */
-export function LineGutter({ label, focusable, children }: { label: string; focusable: boolean; children: React.ReactNode }) {
-  const className = cn(
+export function LineGutter({ label, focusable, className, children }: { label: string; focusable: boolean; className?: string; children: React.ReactNode }) {
+  const gutter = cn(
     'relative flex shrink-0',
     "after:absolute after:top-0.5 after:right-0.5 after:size-4 after:rounded-chip after:bg-accent after:text-center after:font-sans after:text-ui after:leading-4 after:font-medium after:text-on-accent after:opacity-0 after:content-['+']",
-    'group-hover/line:after:opacity-100',
+    'after:transition-opacity after:duration-hover group-hover/line:after:opacity-100 motion-reduce:after:transition-none',
+    className,
   )
   return focusable ? (
-    <button type="button" data-slot="line-gutter" aria-label={label} className={cn(focusRingInset, 'text-left focus:after:opacity-100', className)}>
+    <button type="button" data-slot="line-gutter" aria-label={label} className={cn(focusRingInset, 'text-left focus:after:opacity-100', gutter)}>
       {children}
     </button>
   ) : (
-    <div data-slot="line-gutter" className={className}>
+    <div data-slot="line-gutter" className={gutter}>
       {children}
     </div>
   )

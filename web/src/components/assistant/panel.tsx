@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
-import { MessageSquarePlus, X } from '@/components/icons'
+import { MessageSquarePlus, Sparkles, WifiOff, X } from '@/components/icons'
 import { AssistantAccountCheck } from '@/components/assistant/account-check'
 import { ActionHistory } from '@/components/assistant/action-history'
 import { assistantTriggerID, useAssistantAllowed, useAssistantAvailable } from '@/components/assistant/button'
@@ -18,20 +18,23 @@ import { AssistantDecisions } from '@/components/focus/assistant-decisions'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { IconTile } from '@/components/ui/icon-tile'
 import { PaneHeader } from '@/components/ui/pane-header'
 import { Skeleton } from '@/components/ui/skeleton'
-import { StateLine } from '@/components/ui/status-dot'
-import type { Tone } from '@/components/ui/status-dot'
+import { Spinner } from '@/components/ui/spinner'
+import { StateBadge } from '@/components/ui/status-dot'
+import { Tooltip } from '@/components/ui/tooltip'
+import type { Mark, Tone } from '@/components/ui/status-dot'
 import { api } from '@/lib/api'
 import { transcriptFacts } from '@/lib/assistant-actions'
 import { carryAnswersFeature } from '@/lib/assistant-setup'
 import { message } from '@/lib/format'
 import type { AssistantActionRecord, AssistantConfirmation, AssistantState } from '@/lib/assistant-types'
 import { minReadableWidth, uncoveredWidth, useIsMobile } from '@/lib/breakpoints'
-import { useDrag } from '@/lib/hooks'
+import { coarsePointer, useDrag, useMediaQuery } from '@/lib/hooks'
 import { useKeybindings } from '@/lib/keybindings'
 import { splitterTarget } from '@/lib/keys'
-import { cn, focusRing } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { requestAnnouncement } from '@/routes/run/session-requests'
 import { useStore } from '@/store'
 import { assistantSessionID, assistantWaiting, cardPending, clampAssistantWidth, maxAssistantWidth, minAssistantWidth } from '@/store/assistant'
@@ -49,12 +52,18 @@ const stateWord: Record<AssistantState, string> = {
 }
 
 const stateTone: Record<AssistantState, Tone> = {
-  setup: 'needs-you',
+  setup: 'neutral',
   idle: 'neutral',
   installing: 'working',
   starting: 'working',
   running: 'working',
   failed: 'failed',
+}
+
+/** Ready has no state colour, so it takes the answered mark: the turn ended and nothing waits. */
+const stateMark: Partial<Record<AssistantState, Mark>> = {
+  idle: 'reply',
+  starting: 'start',
 }
 
 const connectionWord: Record<string, string> = {
@@ -169,10 +178,9 @@ function AutoApproveLine() {
     if (sheet) useStore.getState().setAssistantOpen(false)
   }
   return (
-    <p className="mx-3 mt-3 flex shrink-0 flex-wrap items-center gap-x-2 text-ui-sm text-muted">
-      <span>Acts without asking: launches, saves, and messages or stops your own sessions with no card.</span>
-      <Button variant="link" size="sm" onClick={open}>Change in Settings</Button>
-    </p>
+    <Callout tone="warning" role="status" className="mx-3 mt-3 shrink-0" actions={<Button size="sm" variant="secondary" onClick={open}>Change in Settings</Button>}>
+      Acts without asking: launches, saves, and messages or stops your own sessions with no card.
+    </Callout>
   )
 }
 
@@ -201,11 +209,37 @@ function UnreadableConversation({ sentence }: { sentence: string }) {
     })
   }
   return (
-    <Callout tone="failed" role="alert" className="mx-3 mt-3 shrink-0">
+    <Callout
+      tone="failed"
+      role="alert"
+      className="mx-3 mt-3 shrink-0"
+      actions={<Button size="sm" variant="secondary" className="max-md:w-full" disabled={busy} onClick={start}>{busy ? 'Starting…' : 'New conversation'}</Button>}
+    >
       <p>{sentence}</p>
-      <Button size="sm" className="mt-2 max-md:w-full" disabled={busy} onClick={start}>{busy ? 'Starting…' : 'New conversation'}</Button>
       {error && <p role="alert" className="mt-1 text-ui-sm text-state-failed">{error}</p>}
     </Callout>
+  )
+}
+
+/** Shaped like the conversation it stands for: a message of yours, then an answer. */
+function LoadingConversation() {
+  return (
+    <div aria-hidden className="flex flex-col gap-2.5 px-3 pt-4">
+      <Skeleton className="ml-auto h-9 w-3/5 rounded-composer" />
+      <Skeleton className="mt-2 h-2.5 w-3/5 rounded-full" />
+      <Skeleton className="h-2.5 w-4/5 rounded-full" />
+      <Skeleton className="h-2.5 w-2/5 rounded-full" />
+    </div>
+  )
+}
+
+/** The stream's connection while it is not live, as a pill over the end of the conversation. */
+function ConnectionPill({ stream, word }: { stream: string; word: string }) {
+  return (
+    <p role="status" className="mx-auto mb-2 flex h-7.5 max-w-[calc(100%-1.5rem)] shrink-0 items-center gap-2 rounded-full bg-raised px-3 text-ui-sm text-muted shadow-overlay">
+      {stream === 'offline' ? <WifiOff aria-hidden className="size-3.5 shrink-0 text-state-failed" /> : <Spinner />}
+      <span className="truncate">{word}</span>
+    </p>
   )
 }
 
@@ -224,20 +258,18 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
 
   if (!status) {
     return error ? (
-      <div className="p-4">
+      <div className="p-3">
         <Callout tone="failed" role="alert" title="The assistant could not be reached" actions={<Button size="sm" variant="secondary" onClick={() => void refreshAssistant(useStore, api)}>Retry</Button>}>
           {error}
         </Callout>
       </div>
-    ) : (
-      <div className="p-4"><Skeleton className="h-20 w-full" /></div>
-    )
+    ) : <LoadingConversation />
   }
   // Stored cards need no session: they stay decidable while the assistant needs setup or failed.
   const cards = confirmations.length > 0 && (
     // Grows with its cards, but leaves sign-in or the conversation below it room.
     <div className="flex max-h-[70%] min-h-0 shrink-0 flex-col gap-2 overflow-y-auto px-3 pt-3">
-      <p className="text-ui-xs text-muted">{cardsHeading(confirmations)}</p>
+      <p className="text-ui-sm text-muted">{cardsHeading(confirmations)}</p>
       {confirmations.map((confirmation) => <NotifiedCard key={confirmation.id} confirmation={confirmation} />)}
     </div>
   )
@@ -266,11 +298,11 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
   // On a phone a waiting daily card takes the panel's place, set on its bottom with its buttons pinned below its input.
   const fullCard = phone && !failed && confirmations.some((c) => cardPending(c) && c.daily)
   const connection = session && connectionWord[session.stream]
+  // Before the first message the question stands where the conversation will, not under an empty column.
+  const choiceInBody = unasked && !hasRows && !failed && !unreadable && !fullCard
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <DecidedCard />
-      {failed && <AssistantFailed error={status.error} />}
-      {failed && cards}
       {unreadable ? <UnreadableConversation sentence={unreadable} /> : session?.stream === 'refused' && (
         <Callout tone="failed" role="alert" className="mx-3 mt-3 shrink-0" title="The conversation stream was refused">
           {session.streamError}
@@ -279,7 +311,7 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
       <HeldResume client={api} where="panel" />
       {!status.resume && status.auto_approve && <AutoApproveLine />}
       {session?.truncatedBefore && (
-        <Callout tone="needs-you" role="status" className="mx-3 mt-3 shrink-0">
+        <Callout tone="neutral" role="status" className="mx-3 mt-3 shrink-0">
           Earlier conversation has expired. Retained items remain.
         </Callout>
       )}
@@ -287,36 +319,46 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 pt-3">
           {confirmations.map((confirmation) => <NotifiedCard key={confirmation.id} confirmation={confirmation} fill={confirmations.length === 1} />)}
         </div>
-      ) : !session ? (
-        <p role="status" className="p-4 text-ui-sm text-muted">Connecting…</p>
+      ) : choiceInBody ? null : !session ? (
+        <div className="flex flex-1 flex-col justify-end pt-3"><ConnectionPill stream="connecting" word="Connecting…" /></div>
       ) : setupClaims ? null : hasRows ? (
         <Transcript session={session} />
       ) : waiting || unreadable || unasked ? (
         <div className="flex-1" />
       ) : (
-        <>
-          {status.agent && <AssistantAccountCheck agent={status.agent} client={api} where="panel" className="shrink-0 px-4 pt-3" />}
-          <EmptyConversation autoApprove={status.auto_approve} onPick={(text) => {
+        <EmptyConversation
+          autoApprove={status.auto_approve}
+          account={status.agent && <AssistantAccountCheck agent={status.agent} client={api} where="panel" />}
+          onPick={(text) => {
             setDraft(text)
             textarea.current?.focus()
-          }} />
-        </>
+          }}
+        />
       )}
       <AssistantDecisions />
-      {connection && session?.stream !== 'refused' && hasRows && (
-        <p role="status" className="shrink-0 px-3 pb-1 text-ui-sm text-muted">{connection}</p>
+      {connection && session?.stream !== 'refused' && hasRows && <ConnectionPill stream={session.stream} word={connection} />}
+      {unasked && (
+        // One element in the body and above the composer, so a choice being saved keeps its state when the first message moves it.
+        <div className={choiceInBody ? 'flex min-h-0 flex-1 flex-col overflow-y-auto py-3' : 'contents'}>
+          <ApprovalChoice className={choiceInBody ? 'my-auto' : 'max-h-[40dvh]'} />
+        </div>
       )}
-      <ApprovalChoice />
       <SetupSlot hold={waiting} />
       <AutoApproveConfirm />
       {!unasked && !setupClaims && <AutoApproveSuggestion busy={running || confirmations.length > 0 || (session?.pending.length ?? 0) > 0} hasRows={hasRows} />}
-      {!failed && (
+      {failed ? (
+        // Where the composer was, so the reason it is gone sits where a person looks for it; waiting cards stay above.
+        <>
+          {cards}
+          <AssistantFailed error={status.error} />
+        </>
+      ) : (
         <AssistantComposer
           textarea={textarea}
           running={running}
           dock={waiting && !fullCard && (
             <CardDock className={hasRows ? 'max-h-[40dvh] [@media(min-height:50rem)]:max-h-[50dvh]' : 'max-h-[65dvh]'}>
-              {confirmations.length > 1 && <p className="text-ui-xs text-muted">{cardsHeading(confirmations)}</p>}
+              {confirmations.length > 1 && <p className="text-ui-sm text-muted">{cardsHeading(confirmations)}</p>}
               {confirmations.map((confirmation) => <NotifiedCard key={confirmation.id} confirmation={confirmation} />)}
               {session?.pending.map((request) => <AssistantRequestCard key={request.id} request={request} />)}
             </CardDock>
@@ -327,7 +369,12 @@ function Body({ textarea }: { textarea: React.RefObject<HTMLTextAreaElement | nu
   )
 }
 
-function Content({ textarea, onClose }: { textarea: React.RefObject<HTMLTextAreaElement | null>; onClose: () => void }) {
+/** Under this width the header has no room beside the title and its four buttons for the longest state word, Waiting for you. */
+const foldsBadge = 380
+/** What the four buttons take beyond that under a finger, at 44px each. */
+const fingerRoom = 100
+
+function Content({ textarea, width, onClose }: { textarea: React.RefObject<HTMLTextAreaElement | null>; width: number; onClose: () => void }) {
   const { status, session, waiting } = useAssistantState()
   const [confirming, setConfirming] = useState(false)
   const startFresh = useCallback(() => setConfirming(true), [])
@@ -336,17 +383,32 @@ function Content({ textarea, onClose }: { textarea: React.RefObject<HTMLTextArea
   const ready = status !== null && status.state !== 'setup'
   const onRun = useStore((s) => s.route.name === 'run')
   const sheet = useContext(AssistantSheet)
+  const coarse = useMediaQuery(coarsePointer)
+  const folded = ready && width - (coarse ? fingerRoom : 0) < foldsBadge
+  const word = waiting ? 'Waiting for you' : status && stateWord[status.state]
+  const badge = status && (
+    <StateBadge tone={waiting ? 'needs-you' : stateTone[status.state]} mark={waiting ? undefined : stateMark[status.state]} folded={folded}>
+      {word}
+    </StateBadge>
+  )
   return (
     <>
       <PaneHeader
         // Beside a session the header ends where the tile's two rows do: 32px each, 44px under a finger.
         className={cn(sheet && 'coarse:px-4 coarse:py-2', onRun && (sheet ? 'h-14' : 'h-16 coarse:h-22'))}
-        title="Assistant"
+        title={
+          <span className="flex min-w-0 items-center gap-2">
+            <IconTile aria-hidden className="size-5 rounded-chip [&_svg]:size-3"><Sparkles /></IconTile>
+            <span className="truncate">Assistant</span>
+          </span>
+        }
         level={2}
         stateLine={status && (
-          <StateLine tone={waiting ? 'needs-you' : stateTone[status.state]} pulse={status.state === 'running' && !waiting}>
-            {[agent, waiting ? 'Waiting for you' : stateWord[status.state]].filter(Boolean).join(' · ')}
-          </StateLine>
+          // Zero wide until laid out, so it takes only what the title and buttons leave and never cuts the title.
+          <span className="flex w-0 grow items-center gap-2">
+            {folded ? <Tooltip content={word}><span className="flex">{badge}</span></Tooltip> : badge}
+            {agent && <span className="min-w-0 truncate">{agent}</span>}
+          </span>
         )}
         actionsLabel="Assistant actions"
         actions={
@@ -358,6 +420,7 @@ function Content({ textarea, onClose }: { textarea: React.RefObject<HTMLTextArea
                 <MessageSquarePlus />
               </Button>
             )}
+            {ready && <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-seam" />}
             <Button variant="ghost" size="icon-sm" label="Close assistant" onClick={onClose}>
               <X />
             </Button>
@@ -413,7 +476,7 @@ export function useAssistantFloating(): number {
   return supported && open && !phone && !docks(main) ? floatingWidth(preferred, main) : 0
 }
 
-function DesktopAside({ children, main, onClose }: { children: React.ReactNode; main: number; onClose: () => void }) {
+function DesktopAside({ children, main, onClose }: { children: (width: number) => React.ReactNode; main: number; onClose: () => void }) {
   const floating = !docks(main)
   const session = useStore((s) => s.route.name === 'run')
   const room = main - minReadableWidth
@@ -450,13 +513,15 @@ function DesktopAside({ children, main, onClose }: { children: React.ReactNode; 
         onClose()
       }}
       className={cn(
-        'flex flex-col border-l border-seam bg-canvas pr-[env(safe-area-inset-right)] outline-none',
-        floating ? 'absolute right-0 bottom-0 z-30 shadow-overlay animate-sheet-right motion-reduce:animate-none' : 'relative h-full min-w-0 shrink-0',
+        'flex flex-col overflow-clip rounded-panel bg-canvas outline-none forced-colors:outline-1 forced-colors:outline-solid',
+        floating
+          ? 'absolute right-(--panel-gap) bottom-(--panel-gap) z-30 shadow-overlay animate-sheet-right motion-reduce:animate-none'
+          : 'relative ml-(--panel-gap) h-full min-w-0 shrink-0 shadow-panel',
         // Below a session's tab strip and header, so the header's switches at its right end stay in reach.
         floating && (session ? 'top-16 coarse:top-22' : 'top-0'),
       )}
     >
-      {children}
+      {children(width)}
       {!floating && (
         <div
           role="separator"
@@ -469,7 +534,13 @@ function DesktopAside({ children, main, onClose }: { children: React.ReactNode; 
           tabIndex={0}
           onPointerDown={startResize}
           onKeyDown={resizeKey}
-          className={cn(focusRing, 'absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none hover:bg-hover-chrome coarse:-left-3 coarse:w-6')}
+          className={cn(
+            'absolute inset-y-0 left-0 z-10 w-2.25 cursor-col-resize touch-none outline-none coarse:-left-3 coarse:w-6',
+            'after:absolute after:inset-y-0 after:left-1/2 after:w-0.75 after:-translate-x-1/2 after:rounded-full after:transition-colors after:duration-hover',
+            'hover:after:bg-accent focus-visible:after:bg-accent active:after:bg-accent motion-reduce:after:transition-none',
+            // Forced colours repaint the line's fill, so focus shows as an outline there.
+            'forced-colors:focus-visible:outline-1 forced-colors:focus-visible:-outline-offset-1 forced-colors:focus-visible:outline-solid',
+          )}
         />
       )}
     </aside>
@@ -550,7 +621,6 @@ export function AssistantPanel() {
   }, [shown, phone])
 
   if (!shown) return null
-  const content = <Content textarea={textarea} onClose={close} />
   if (phone) {
     return (
       <Dialog open onOpenChange={setOpen}>
@@ -560,7 +630,7 @@ export function AssistantPanel() {
           side="right"
           showCloseButton={false}
           aria-describedby={undefined}
-          className="w-full rounded-none border-l-0 pl-[env(safe-area-inset-left)]"
+          className="w-full rounded-none pl-[env(safe-area-inset-left)]"
           onOpenAutoFocus={(event) => {
             if (!textarea.current) return
             event.preventDefault()
@@ -568,10 +638,10 @@ export function AssistantPanel() {
           }}
         >
           <DialogTitle className="sr-only">Assistant</DialogTitle>
-          <AssistantSheet.Provider value>{content}</AssistantSheet.Provider>
+          <AssistantSheet.Provider value><Content textarea={textarea} width={window.innerWidth} onClose={close} /></AssistantSheet.Provider>
         </DialogContent>
       </Dialog>
     )
   }
-  return <DesktopAside main={main} onClose={close}>{content}</DesktopAside>
+  return <DesktopAside main={main} onClose={close}>{(width) => <Content textarea={textarea} width={width} onClose={close} />}</DesktopAside>
 }

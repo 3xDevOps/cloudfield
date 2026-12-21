@@ -85,8 +85,8 @@ describe('archive confirmation dialog', () => {
 
     const list = await screen.findByRole('list', { name: 'Idle sessions' })
     expect(screen.getByRole('heading', { name: 'Archive 3 sessions, closing 1 first?' })).toBeTruthy()
-    expect(list.textContent).toContain('Closes as merged · idle 3d, replied')
-    expect(list.textContent).toContain('Closes as abandoned · idle 3d, replied')
+    expect(list.textContent).toContain('Closes as merged / idle 3d, replied')
+    expect(list.textContent).toContain('Closes as abandoned / idle 3d, replied')
     expect(list.textContent).toContain('Check to close anyway.')
     expect(screen.getByRole('checkbox', { name: 'Quiet reply' }).getAttribute('aria-checked')).toBe('true')
     expect(screen.getByRole('checkbox', { name: 'Open PR' }).getAttribute('aria-checked')).toBe('false')

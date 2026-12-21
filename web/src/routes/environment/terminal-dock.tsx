@@ -13,11 +13,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Ellipsis, SquareTerminal } from '@/components/icons'
+import { Cable, CircleCheck, Ellipsis, RotateCcw, Save, Square, SquareTerminal } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { FailureCallout } from '@/components/ui/failure-callout'
+import { RelativeTime } from '@/components/ui/relative-time'
 import { Spinner } from '@/components/ui/spinner'
+import { StateBadge } from '@/components/ui/status-dot'
 import {
   Menu,
   MenuContent,
@@ -39,7 +41,7 @@ import {
 } from '@/routes/terminal/attach'
 import { StopEnvironmentDialog } from '@/routes/environment/stop-environment-dialog'
 import { useStore } from '@/store'
-import { useCapability, useHeaderPrimary } from '@/store/hooks'
+import { useCapability } from '@/store/hooks'
 import {
   emitEnvTerminalSocketData,
   getEnvTerminalSocket,
@@ -69,7 +71,14 @@ interface TerminalDockProps {
   initialLine?: string
   /** Embedded intrinsic sections use the viewport cap; fixed flex layouts opt into 'parent'. */
   containment?: DockContainment
-  header?: (actions: ReactNode, hint?: string) => ReactNode
+  /** The page's head: its actions, and one line with the environment's state and the hint. */
+  header?: (actions: ReactNode, line: ReactNode) => ReactNode
+  /** A column beside the terminal, for the page that owns it. */
+  aside?: ReactNode
+}
+
+function Beside({ aside, children }: { aside: ReactNode; children: ReactNode }) {
+  return aside ? <div className="flex min-h-0 flex-1">{children}{aside}</div> : children
 }
 
 export function TerminalDock({
@@ -78,6 +87,7 @@ export function TerminalDock({
   initialLine,
   containment = 'viewport',
   header,
+  aside,
 }: TerminalDockProps) {
 
   const rpc = client
@@ -105,13 +115,16 @@ export function TerminalDock({
   const [attachedTab, setAttachedTab] = useState<string | null>(null)
   const [replaying, setReplaying] = useState(false)
   const actionsTrigger = useRef<HTMLButtonElement>(null)
+  const stopTrigger = useRef<HTMLButtonElement>(null)
   const openTrigger = useRef<HTMLButtonElement>(null)
-  const returnToActions = useRef(false)
+  /** Which control opened the dialog that is open, so the keyboard goes back to it. */
+  const returnToActions = useRef<'stop' | 'menu' | null>(null)
 
   useEffect(() => {
     if (!returnToActions.current || confirmingStop || confirmingReset || paletteDialog === 'forward') return
-    returnToActions.current = false
-    if (paletteDialog === null) (actionsTrigger.current ?? openTrigger.current)?.focus()
+    const from = returnToActions.current
+    returnToActions.current = null
+    if (paletteDialog === null) ((from === 'stop' ? stopTrigger.current : null) ?? actionsTrigger.current ?? openTrigger.current)?.focus()
   }, [confirmingStop, confirmingReset, paletteDialog])
 
   const activeTab = dock.activeTab
@@ -437,7 +450,6 @@ export function TerminalDock({
 
   const tabs = dock.tabs.map((tab) => ({ id: tab, label: tab, permanent: tab === 'main' }))
   const empty = dock.tabs.length === 0 && dock.status?.running !== true
-  useHeaderPrimary(dock.status?.running === true || (empty && containment === 'fill'))
   const loading = dock.status === null && dock.statusError === null
   const open = () => {
     setCollapsed(false)
@@ -447,71 +459,99 @@ export function TerminalDock({
 
   const actions = (
     (!empty || !!dock.status?.saved_image) && (
-      <div className="flex max-w-full items-center justify-end gap-1">
+      <div className="flex max-w-full items-center justify-end gap-1.5">
+        {savedConfirmation && (
+          <span role="status" className="flex min-w-0 items-center gap-1.5 text-ui-sm text-muted">
+            <CircleCheck aria-hidden className="size-3.5 shrink-0 text-state-done" />
+            <span className="truncate">Saved - new sessions use this environment</span>
+          </span>
+        )}
+        {!empty && (
+          <Button
+            ref={stopTrigger}
+            type="button"
+            size="sm"
+            variant="secondary"
+            hint={saving ? 'Stop waits for the save to finish' : undefined}
+            aria-disabled={saving || undefined}
+            onClick={() => {
+              if (saving) return
+              returnToActions.current = 'stop'
+              setConfirmingStop(true)
+            }}
+          >
+            <Square aria-hidden />
+            Stop…
+          </Button>
+        )}
         {dock.status?.running && (
           <Button
             type="button"
             size="sm"
             variant="primary"
+            busy={saving}
             onClick={() => void save()}
-            disabled={saving}
           >
-            {saving ? 'Saving…' : 'Save environment'}
+            <Save aria-hidden />
+            Save environment
           </Button>
         )}
-        <Menu>
-          <MenuTrigger asChild>
-            <Button ref={actionsTrigger} type="button" size="icon" variant="ghost" label="Environment actions">
-              <Ellipsis />
-            </Button>
-          </MenuTrigger>
-          <MenuContent align="end" onCloseAutoFocus={(event) => {
-            if (returnToActions.current) event.preventDefault()
-          }}>
-            {dock.status?.running && capability.hasLocal('forward.start') && (
-              <MenuItem onSelect={() => {
-                returnToActions.current = true
-                openForwardDialog('terminal')
-              }}>
-                Forward port
-              </MenuItem>
-            )}
-            {!empty && (
-              <MenuItem onSelect={() => {
-                returnToActions.current = true
-                setConfirmingStop(true)
-              }}>
-                Stop environment…
-              </MenuItem>
-            )}
-            {dock.status?.saved_image && (
-              <MenuItem
-                onSelect={() => {
-                  returnToActions.current = true
-                  setResetError(null)
-                  setConfirmingReset(true)
-                }}
-                disabled={resetting}
-              >
-                Reset to standard…
-              </MenuItem>
-            )}
-          </MenuContent>
-        </Menu>
-        {savedConfirmation && (
-          <span role="status" className="text-ui-sm text-muted">
-            Saved - new sessions use this environment
-          </span>
+        {((dock.status?.running && capability.hasLocal('forward.start')) || dock.status?.saved_image) && (
+          <Menu>
+            <MenuTrigger asChild>
+              <Button ref={actionsTrigger} type="button" size="icon" variant="ghost" label="Environment actions">
+                <Ellipsis />
+              </Button>
+            </MenuTrigger>
+            <MenuContent align="end" onCloseAutoFocus={(event) => {
+              if (returnToActions.current) event.preventDefault()
+            }}>
+              {dock.status?.running && capability.hasLocal('forward.start') && (
+                <MenuItem icon={<Cable />} onSelect={() => {
+                  returnToActions.current = 'menu'
+                  openForwardDialog('terminal')
+                }}>
+                  Forward port
+                </MenuItem>
+              )}
+              {dock.status?.saved_image && (
+                <MenuItem
+                  icon={<RotateCcw />}
+                  tone="danger"
+                  onSelect={() => {
+                    returnToActions.current = 'menu'
+                    setResetError(null)
+                    setConfirmingReset(true)
+                  }}
+                  disabled={resetting}
+                >
+                  Reset to standard…
+                </MenuItem>
+              )}
+            </MenuContent>
+          </Menu>
         )}
       </div>
     )
   )
   const hint = dock.status?.running && !dock.status.saved_image ? 'Installs here reach agents after you save.' : undefined
-  const inRow = containment === 'fill' && !header
+  const badge = dock.status?.running ? <StateBadge tone="working" still>Running</StateBadge>
+    : dock.status?.saved_image ? <StateBadge tone="neutral" mark="pause">Stopped</StateBadge> : null
+  const started = dock.status?.running && dock.status.started_at && <span className="shrink-0">started <RelativeTime at={dock.status.started_at} /></span>
+  const line = dock.status && (
+    <span className="flex min-w-0 items-center gap-2">
+      {badge}
+      {started}
+      {hint && <span className="min-w-0 truncate">{hint}</span>}
+    </span>
+  )
+  // A page with no head of its own (the phone's) shows the state in the row under the tabs.
+  const stateInRow = containment === 'fill' && !header
 
   return (
     <>
-      {header?.(actions, hint)}
+      {header?.(actions, line)}
+      <Beside aside={aside}>
       <Dock
         tabs={tabs}
         activeTab={activeTab ?? ''}
@@ -532,12 +572,15 @@ export function TerminalDock({
           setCollapsed(!dock.collapsed)
           if (expanding && activeTab !== null) focusTerminal()
         }}
-        actions={header || inRow ? undefined : actions}
-        persistentActions={inRow ? actions : undefined}
+        actions={header ? undefined : actions}
       >
         <div className="flex h-full min-h-0 flex-col overflow-hidden">
-          {hint && !header && (
-            <p className="shrink-0 border-b border-seam bg-chrome px-3 py-1 text-ui-sm text-muted">{hint}</p>
+          {!header && (hint || (stateInRow && badge)) && (
+            <p className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-seam bg-chrome px-3 py-1 text-ui-sm text-muted">
+              {stateInRow && badge}
+              {stateInRow && started}
+              {hint && <span>{hint}</span>}
+            </p>
           )}
           <div className="min-h-0 flex-1 overflow-hidden">
             {loading ? (
@@ -560,9 +603,9 @@ export function TerminalDock({
                 <EmptyState
                   icon={<SquareTerminal />}
                   title="Your environment starts on first open"
-                  action={<Button ref={openTrigger} type="button" onClick={open}>Open</Button>}
+                  action={<Button ref={openTrigger} type="button" size="sm" onClick={open}>Open</Button>}
                 >
-                  A sandbox with your home directory, for installing tools and logging in to agents. Save it and new sessions start from it.
+                  Your own long-lived sandbox with your home directory, for installing tools and signing in to agents. Save it and new sessions start from it.
                 </EmptyState>
               </div>
             ) : empty ? (
@@ -603,6 +646,7 @@ export function TerminalDock({
           </div>
         </div>
       </Dock>
+      </Beside>
       {confirmingStop && (
         <StopEnvironmentDialog client={rpc} onClose={() => setConfirmingStop(false)} />
       )}
@@ -631,6 +675,7 @@ export function TerminalDock({
             <AlertDialogFooter>
               <AlertDialogCancel disabled={resetting}>Cancel</AlertDialogCancel>
               <AlertDialogAction
+                variant="danger"
                 onClick={(event) => {
                   event.preventDefault()
                   void resetEnvironment()

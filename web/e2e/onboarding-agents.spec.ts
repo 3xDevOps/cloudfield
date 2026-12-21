@@ -65,7 +65,7 @@ test('setting an agent up installs it, opens its login, and checks it', async ({
   await expect(status).toContainText('Login found')
   await agent.done().click()
 
-  await expect(agent.row('Codex')).toContainText('Installed · Login found')
+  await expect(agent.row('Codex')).toContainText('Installed / Login found')
   await expect(agent.section.getByRole('button', { name: 'Run Codex', exact: true })).toBeVisible()
   await agent.continue().click()
   await wizard.expectStep('First session')

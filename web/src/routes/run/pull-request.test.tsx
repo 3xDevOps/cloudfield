@@ -91,8 +91,8 @@ it('shows the pull request with its failing checks, and sends one check or one c
 
   const panel = within(await screen.findByRole('dialog', { name: 'Pull request #7' }))
   const checks = within(panel.getByRole('region', { name: 'Checks' }))
-  expect(checks.getByText('1 failing · 1 running · 2 passed')).toBeTruthy()
-  expect(checks.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['lint · failureSend to agent', 'build · in progress'])
+  expect(checks.getByText('1 failing / 1 running / 2 passed')).toBeTruthy()
+  expect(checks.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['lint: failureSend to agent', 'build: in progress'])
   fireEvent.click(checks.getByRole('button', { name: 'Send to agent' }))
   expect(await checks.findByRole('status')).toHaveProperty('textContent', 'Sent 1 check to Claude Code. Open the chat')
   expect(vi.mocked(api.runRoomPost).mock.calls[0][0]).toMatchObject({
@@ -134,6 +134,14 @@ it.each<[Partial<RunPRFeedbackResult>, string]>([
   vi.mocked(api.runPRFeedback).mockResolvedValue(feedback(over))
   renderFor()
   expect(await screen.findByRole('button', { name: label })).toBeTruthy()
+})
+
+it('keeps the words of a summary with no mark in sight at every width, so the checks button is never blank', async () => {
+  vi.mocked(api.runPRFeedback).mockResolvedValue(feedback({ checks: [] }))
+  renderFor()
+  const button = await screen.findByRole('button', { name: 'No checks' })
+  expect(button.querySelector('[data-slot="status-mark"]')).toBeNull()
+  expect(within(button).getByText('No checks').className).not.toContain('sr-only')
 })
 
 it('keeps the server’s error on the row whose send it refused', async () => {

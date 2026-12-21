@@ -1,4 +1,3 @@
-import { RadioGroup as RadioGroupPrimitive } from 'radix-ui'
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { kindWords, LoginPerUseBadge } from '@/components/agents/agent-logins'
 import { SignInTerminal } from '@/components/assistant/sign-in'
@@ -9,13 +8,15 @@ import { maxLoginNameLength } from '@/lib/login-name'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Label } from '@/components/ui/label'
+import { ChoiceCard, RadioGroup } from '@/components/ui/radio'
 import { ServerText } from '@/components/ui/server-text'
+import { Spinner } from '@/components/ui/spinner'
 import { DialogHeader, DialogTitle, dialogFooterClass } from '@/components/ui/dialog'
 import { ApiError, type Api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { message } from '@/lib/format'
 import type { AgentInfo, AgentLogin, AgentLoginSignIn } from '@/lib/types'
-import { cn, focusRingInset } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { sameIdentity } from '@/store'
 import { useCommandName } from '@/store/hooks'
 import { closeSignIn, type SignInTarget } from '@/store/sign-in-dialog'
@@ -83,8 +84,13 @@ export function LeaveNote({ endsAt }: { endsAt?: string }) {
 
 /** A dialog step's body: on a phone sheet it scrolls, so the actions after it stay at the bottom. */
 export function StepBody({ children, className }: { children: ReactNode; className?: string }) {
-  // The inline margin and padding hold a coarse pointer's hit area (coarseHitArea, 14px) beside the edge, which would otherwise scroll the body sideways.
-  return <div className={cn('flex min-h-0 flex-col gap-3 max-md:-mx-3.5 max-md:flex-1 max-md:overflow-y-auto max-md:px-3.5', className)}>{children}</div>
+  // The inline margin and padding hold a coarse pointer's hit area (coarseHitArea, 16px) beside the edge, which would otherwise scroll the body sideways.
+  return <div className={cn('flex min-h-0 flex-col gap-3 max-md:-mx-4 max-md:flex-1 max-md:overflow-y-auto max-md:px-4', className)}>{children}</div>
+}
+
+/** A step that waits on the server: its words beside a spinner. */
+export function Waiting({ children }: { children: ReactNode }) {
+  return <p role="status" className="flex items-center gap-2 text-ui-sm text-muted"><Spinner />{children}</p>
 }
 
 /** Cancels a running sign-in on the server, showing its refusal verbatim. */
@@ -121,13 +127,13 @@ export function RunningSignIn({ signIn, client, agent, onReturn, onCancelled, cl
   const { busy, error, cancel } = useCancelSignIn(client, agent, onCancelled)
   return (
     <Callout
-      tone="neutral"
+      tone="working"
       role="status"
       className={className}
-      title={<span className="text-text">Sign-in{signIn.replaces && ' again'} for <span className="font-code">{signIn.name}</span> is still running</span>}
+      title={<>Sign-in{signIn.replaces && ' again'} for <span className="font-code">{signIn.name}</span> is still running</>}
       actions={
         <>
-          <Button size="sm" onClick={onReturn}>Return to the sign-in</Button>
+          <Button size="sm" variant="secondary" onClick={onReturn}>Return to the sign-in</Button>
           <Button size="sm" variant="secondary" disabled={busy} onClick={() => cancel(signIn.login_id)}>{busy ? 'Cancelling…' : 'Cancel sign-in'}</Button>
         </>
       }
@@ -142,7 +148,7 @@ export function RunningSignIn({ signIn, client, agent, onReturn, onCancelled, cl
 export function LoginFacts({ login }: { login: AgentLogin }) {
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-      {[kindWords(login), login.email, login.organization_name].filter(Boolean).join(' · ')}
+      {[kindWords(login), login.email, login.organization_name].filter(Boolean).join(' / ')}
       <LoginPerUseBadge login={login} />
     </span>
   )
@@ -185,9 +191,9 @@ export function SignInElsewhere({ agent }: { agent: ElsewhereSignIn }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <p>Run this command in your terminal to sign in.</p>
-      <div className="flex min-w-0 items-center gap-1">
-        <CodeBlock ref={source} aria-label="Sign-in command" className="min-w-0 flex-1 p-2 select-all">{command}</CodeBlock>
-        <CopyButton text={command} label="Copy sign-in command" source={source} />
+      <div className="relative min-w-0">
+        <CodeBlock ref={source} aria-label="Sign-in command" className="pr-10 select-all">{command}</CodeBlock>
+        <CopyButton text={command} label="Copy sign-in command" source={source} className="absolute top-1.75 right-1.75 coarse:-top-0.75 coarse:-right-0.75" />
       </div>
     </div>
   )
@@ -215,7 +221,7 @@ export function DefaultSignInRuns({ agent, name }: { agent: string; name: string
 export function LoginAlternative({ text }: { text: string }) {
   return (
     <p className="text-ui-sm break-words text-muted">
-      <span className="font-medium text-text">Environment alternative</span> · {text} Set the variable on the server or as a workspace secret. Anyone who can start or message a session there can read the secret.
+      <span className="font-medium text-text">Environment alternative:</span> {text} Set the variable on the server or as a workspace secret. Anyone who can start or message a session there can read the secret.
     </p>
   )
 }
@@ -279,37 +285,26 @@ export function SignInChoices<T extends string>({ options, value, onChange, disa
       <Label asChild>
         <p id={`${id}-label`}>Sign in with</p>
       </Label>
-      <RadioGroupPrimitive.Root
+      <RadioGroup
         aria-labelledby={`${id}-label`}
         aria-describedby={describedBy}
         value={value ?? ''}
         onValueChange={(next) => onChange(next as T)}
         disabled={disabled}
-        className="grid gap-2 sm:grid-cols-2"
+        className="sm:grid-cols-2"
       >
         {options.map((kind) => (
-          <RadioGroupPrimitive.Item
+          <ChoiceCard
             key={kind.value}
             value={kind.value}
             aria-labelledby={`${id}-${kind.value}`}
             aria-describedby={`${id}-${kind.value}-description`}
-            className={cn(
-              focusRingInset,
-              'group flex min-w-0 cursor-pointer items-start gap-2 rounded-control border border-seam px-3 py-2 text-left transition-colors duration-100 motion-reduce:transition-none',
-              'hover:enabled:bg-hover data-[state=checked]:border-accent data-[state=checked]:bg-accent-soft',
-              'disabled:cursor-not-allowed disabled:opacity-50',
-            )}
           >
-            <span className="mt-0.5 grid size-4 shrink-0 place-items-center rounded-full border border-control bg-canvas group-data-[state=checked]:border-accent group-disabled:border-seam">
-              <span className="size-2 rounded-full bg-accent opacity-0 group-data-[state=checked]:opacity-100" />
-            </span>
-            <span className="flex min-w-0 flex-col gap-0.5">
-              <span id={`${id}-${kind.value}`} className="text-ui font-medium text-text">{kind.label}</span>
-              <span id={`${id}-${kind.value}-description`} className="text-ui-sm text-muted">{kind.description}</span>
-            </span>
-          </RadioGroupPrimitive.Item>
+            <span id={`${id}-${kind.value}`} className="text-ui font-medium text-text">{kind.label}</span>
+            <span id={`${id}-${kind.value}-description`} className="text-ui-sm text-muted">{kind.description}</span>
+          </ChoiceCard>
         ))}
-      </RadioGroupPrimitive.Root>
+      </RadioGroup>
       {children}
     </div>
   )
@@ -318,7 +313,7 @@ export function SignInChoices<T extends string>({ options, value, onChange, disa
 export function LoginName({ name, problem, onChange }: { name: string; problem: string | null; onChange: (name: string) => void }) {
   const field = useId()
   return (
-    <div className="flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5">
       <Label htmlFor={field}>Name</Label>
       <Input
         id={field}
@@ -328,7 +323,6 @@ export function LoginName({ name, problem, onChange }: { name: string; problem: 
         spellCheck={false}
         aria-invalid={problem ? true : undefined}
         aria-describedby={`${field}-rule`}
-        className="aria-[invalid=true]:focus-visible:outline-state-failed"
         onChange={(event) => onChange(event.target.value)}
       />
       <p id={`${field}-rule`} className={cn('text-ui-sm', problem ? 'text-state-failed' : 'text-muted')}>{problem ?? <>1 to {maxLoginNameLength} lowercase letters, digits and <Code>-</Code>, starting with a letter or digit</>}</p>

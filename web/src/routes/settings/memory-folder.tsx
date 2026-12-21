@@ -70,7 +70,7 @@ const newEntries = (n: number) => (n === 1 ? '1 new entry' : `${n} new entries`)
 
 export function pushCounts(items: MemoryPushItem[]): string {
   const edits = count(items, 'edit')
-  return `${count(items, 'unchanged')} unchanged · ${edits} ${edits === 1 ? 'edit' : 'edits'} · ${count(items, 'new')} new · ${count(items, 'refused')} refused`
+  return `${count(items, 'unchanged')} unchanged / ${edits} ${edits === 1 ? 'edit' : 'edits'} / ${count(items, 'new')} new / ${count(items, 'refused')} refused`
 }
 
 /** The words after a push; nothing written reads as nothing changed. */
@@ -320,7 +320,7 @@ function PushDialog({ client, files, phone, onClose, onPushed }: { client: Api; 
 
   return (
     <Dialog open onOpenChange={(next) => !next && !busy && onClose()}>
-      <DialogContent className="grid-cols-[minmax(0,1fr)] md:max-w-3xl" showCloseButton={!busy} {...(!preview && error ? { 'aria-describedby': undefined } : {})}>
+      <DialogContent size="lg" className="grid-cols-[minmax(0,1fr)]" showCloseButton={!busy} {...(!preview && error ? { 'aria-describedby': undefined } : {})}>
         <DialogHeader>
           <DialogTitle>Push a folder</DialogTitle>
           {(preview || !error) && <DialogDescription>{preview ? pushCounts(items) : `Reading ${files.length} files…`}</DialogDescription>}

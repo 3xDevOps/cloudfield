@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { Cable, Copy, ExternalLink } from '@/components/icons'
+import { Cable, Copy, ExternalLink, Globe } from '@/components/icons'
 import { Button, buttonVariants } from '@/components/ui/button'
-import { Code } from '@/components/ui/code'
+import { Code, well } from '@/components/ui/code'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { SectionLabel } from '@/components/ui/section-label'
@@ -15,6 +15,7 @@ import { forwardCommand, forwardURL, openOnThisComputer, portAddress, refreshFor
 import type { DevPort } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useCapability } from '@/store/hooks'
+import { CopyButton } from '@/components/ui/copy-button'
 
 const pollEvery = 3000
 
@@ -115,12 +116,13 @@ function PortList({ runID, ports, available, onOpen }: {
           return (
             <li key={port.port} className="@container/port flex min-w-0 items-center gap-1">
               <Button
-                variant="secondary"
-                className={cn('min-w-0 flex-1 justify-start px-2 coarse:px-2', forward && 'aria-disabled:opacity-100')}
+                variant="ghost"
+                className={cn('min-w-0 flex-1 justify-start gap-2 px-1.5 font-normal text-text coarse:px-2', forward && 'aria-disabled:opacity-100')}
                 aria-label={port.process ? `Open ${address}, ${port.process}` : `Open ${address}`}
                 aria-disabled={!available || undefined}
                 onClick={() => { if (available) onOpen(forward?.scheme ? `${forward.scheme}://${address}` : address) }}
               >
+                <Cable aria-hidden className="text-icon-faint" />
                 <span className="flex min-w-0 font-code">
                   <span className={cn('truncate', mapped && 'coarse:@max-[344px]/port:hidden')}>{address.slice(0, address.lastIndexOf(':') + 1)}</span>{port.port}
                 </span>
@@ -136,9 +138,9 @@ function PortList({ runID, ports, available, onOpen }: {
                 <>
                   <Tooltip content="Forward to this computer">
                     <span className="inline-flex items-center px-1 coarse:px-2">
-                      <Switch checked={!!forward} aria-label={`Forward to this computer: port ${port.port}`}
+                      <Switch size="compact" checked={!!forward} aria-label={`Forward to this computer: port ${port.port}`}
                         aria-busy={forwarding === port.port || undefined}
-                        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50 coarse:after:-inset-x-2"
+                        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-muted coarse:after:-inset-x-2"
                         disabled={!ports.forwards || (!!forward && !cap.hasLocal('forward.stop'))}
                         aria-disabled={forwarding !== null || undefined}
                         onCheckedChange={(on) => void toggle(port, !on)} />
@@ -186,7 +188,7 @@ function PortList({ runID, ports, available, onOpen }: {
               <span className="mt-1 block">
                 <span className="inline-flex max-w-full items-center gap-1">
                   <Code ref={command}>{forwardCommand(runID, detail.port)}</Code>
-                  <Button variant="ghost" size="icon-sm" label="Copy the command" onClick={() => void copyText(forwardCommand(runID, detail.port), command.current)}><Copy /></Button>
+                  <CopyButton text={forwardCommand(runID, detail.port)} label="Copy the command" source={command} />
                 </span>
               </span>
             </>
@@ -210,10 +212,10 @@ export function PortsControl({ runID, ports, available, onOpen }: {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" aria-label={count ? `Ports, ${count} listening` : 'Ports'} hint="Listening ports">
+        <Button variant="ghost" size="sm" aria-label={count ? `Ports, ${count} listening` : 'Ports'} hint="Listening ports" className="gap-1.5 px-2 font-normal">
           <Cable />
           <span aria-hidden className="hidden @2xl:inline">Ports</span>
-          {count > 0 && <span className="tabular-nums">{count}</span>}
+          {count > 0 && <span className="text-text tabular-nums">{count}</span>}
         </Button>
       </PopoverTrigger>
       <PopoverContent data-browser={runID} align="end" className="flex max-h-[var(--radix-popover-content-available-height)] w-[min(396px,calc(100vw-16px))] flex-col gap-2 overflow-y-auto">
@@ -234,13 +236,25 @@ export function OpenAPage({ runID, ports, onOpen }: { runID: string; ports: Port
     : <>This browser runs on the server beside the session, so <span className="font-code">localhost</span> is the session’s own app, not your machine.</>
   if (ports?.list?.length) {
     return (
-      <EmptyState title="Open a page" className="[&>div]:w-full" action={<PortList key={runID} runID={runID} ports={ports} available onOpen={onOpen} />}>
-        Pick a port the session is listening on, or type an address above. {beside}
+      <EmptyState
+        icon={<Globe />}
+        title="Open a page"
+        className="max-w-md [&>div:last-child]:w-full"
+        action={(
+          <div className="flex w-full flex-col gap-2 text-left">
+            <div className={cn(well, 'rounded-card p-1.5')}>
+              <PortList key={runID} runID={runID} ports={ports} available onOpen={onOpen} />
+            </div>
+            {beside && <p className="text-center text-ui-sm text-muted">{beside}</p>}
+          </div>
+        )}
+      >
+        Pick a port the session is listening on, or type an address above.
       </EmptyState>
     )
   }
   return (
-    <EmptyState title="Open a page">
+    <EmptyState icon={<Globe />} title="Open a page">
       {ports?.list ? `${nothingListening} Any other address goes in the field above.` : <>Type an address above and press Enter. {beside}</>}
       {ports?.error && <span role="alert" className="mt-2 block break-words text-state-failed">{ports.error}</span>}
     </EmptyState>

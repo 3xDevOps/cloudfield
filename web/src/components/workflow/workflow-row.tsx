@@ -1,7 +1,7 @@
 import { memo } from 'react'
 import type * as React from 'react'
 import { ChevronRight } from '@/components/icons'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { useClock } from '@/lib/clock'
 import type { Run } from '@/lib/types'
 import { cn, focusRing, focusRingInset } from '@/lib/utils'
@@ -9,7 +9,7 @@ import { stateLabel as prStateLabel, usePullRequest } from '@/routes/diff/publis
 import { elapsed } from '@/lib/format'
 import type { WorkflowRow } from '@/components/workflow/flatten'
 import { useStore } from '@/store'
-import { countsText, workflowLabel, workflowTone, type WorkflowNode } from '@/store/workflow'
+import { countsText, workflowLabel, workflowMark, workflowTone, type WorkflowNode } from '@/store/workflow'
 
 const step = 16
 
@@ -56,7 +56,7 @@ function GitLine({ branch, runId }: { branch: string; runId?: string }) {
   const run = useStore((s) => (runId ? s.runs[runId] : undefined))
   return (
     <span className="flex min-w-0 items-center gap-1.5 text-ui-xs text-muted">
-      <span className="min-w-0 truncate rounded-chip bg-chrome px-1 font-code" title={branch}>{branch}</span>
+      <span className="min-w-0 truncate rounded-chip bg-soft px-1 font-code text-text" title={branch}>{branch}</span>
       {run && <TrackedPR run={run} />}
     </span>
   )
@@ -86,7 +86,7 @@ function sameRow(a: RowProps, b: RowProps): boolean {
 
 export const WorkflowRowItem = memo(function WorkflowRowItem({ row, active, fresh, onActivate, onToggle, register, extra }: RowProps) {
   const { node, level, expanded, nested } = row
-  const label = nested !== undefined ? `Nested tree · ${nested} ${nested === 1 ? 'agent' : 'agents'}` : node.label
+  const label = nested !== undefined ? `Nested tree / ${nested} ${nested === 1 ? 'agent' : 'agents'}` : node.label
   const state = workflowLabel[node.state]
   const more = nested === undefined ? extra?.(node, expanded) : undefined
   return (
@@ -107,12 +107,12 @@ export const WorkflowRowItem = memo(function WorkflowRowItem({ row, active, fres
       }}
       className={cn(
         focusRingInset,
-        'relative min-w-0 rounded-control [--wire:14px] coarse:[--wire:22px]',
+        'relative min-w-0 rounded-control [--wire:15px] coarse:[--wire:22px]',
         fresh && 'animate-entrance motion-reduce:animate-none',
       )}
     >
       <Guides row={row} />
-      <div className="flex h-7 min-w-0 cursor-default items-center gap-1.5 rounded-control pr-2 hover:bg-hover coarse:h-11" style={{ paddingLeft: (level - 1) * step }}>
+      <div className="flex h-(--row-height) min-w-0 cursor-default items-center gap-2 rounded-control pr-2 hover:bg-hover coarse:h-11" style={{ paddingLeft: (level - 1) * step }}>
         {expanded === undefined ? (
           <span aria-hidden className="w-4 shrink-0" />
         ) : (
@@ -127,13 +127,13 @@ export const WorkflowRowItem = memo(function WorkflowRowItem({ row, active, fres
             <ChevronRight className={cn('size-3.5 transition-transform motion-reduce:transition-none', expanded && 'rotate-90')} />
           </span>
         )}
-        {nested === undefined && <StatusDot tone={workflowTone[node.state]} pulse={node.state === 'working'} label={state} />}
-        <span className="flex min-w-0 flex-1 items-baseline gap-1.5 text-ui-sm">
-          <span className={cn('min-w-0 shrink truncate text-text', row.surfaced && 'font-medium')}>
+        {nested === undefined && <StatusMark tone={workflowTone[node.state]} mark={workflowMark[node.state]} label={state} />}
+        <span className="flex min-w-0 flex-1 items-baseline gap-2">
+          <span className={cn('min-w-0 shrink truncate text-ui text-text', row.surfaced && 'font-medium')}>
             {label}
           </span>
           {nested === undefined && (
-            <span className="min-w-0 flex-1 truncate text-muted">
+            <span className="min-w-0 flex-1 truncate text-ui-sm text-muted">
               {node.detail ?? state}
             </span>
           )}

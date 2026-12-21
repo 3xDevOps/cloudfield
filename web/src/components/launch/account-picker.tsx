@@ -60,19 +60,19 @@ export function readiness(status: AccountStatus | undefined, harness: string, ow
   if (!status.agents) return null
   const agent = status.agents.find((item) => item.name === harness)
   if (!agent?.installed) return { text: 'Not installed', className: 'text-muted', refused: true }
-  if (agent.login_missing) return { text: needsLogin(owner), title: needsLogin(owner, false), className: 'text-state-needs-you', refused: true }
+  if (agent.login_missing) return { text: needsLogin(owner), title: needsLogin(owner, false), className: 'text-state-warning', refused: true }
   if (agent.own_account_only) return { text: 'Your account only', className: 'text-muted', refused: true }
   if (agent.unavailable) return { text: 'Unavailable', className: 'text-state-failed', title: agent.unavailable, refused: true }
-  if (agent.login_problem) return { text: signedOutState(agent), className: 'text-state-needs-you', title: agent.login_problem }
+  if (agent.login_problem) return { text: signedOutState(agent), className: 'text-state-warning', title: agent.login_problem }
   const provider = status.usage?.find((item) => item.provider === harness)
   const windows = currentWindows(provider, now)
   if (windows.length) {
     const fullest = Math.max(...windows.map((window) => window.used_percent))
     const used = Math.round(fullest)
     const meter = tone(fullest)
-    const className = meter === 'done' ? 'text-text' : meter === 'failed' ? 'text-state-failed' : 'text-state-needs-you'
+    const className = meter === 'normal' ? 'text-text' : 'text-state-warning'
     return provider?.status === 'stale'
-      ? { text: `${used}% used · stale`, className, title: provider.error }
+      ? { text: `${used}% used, stale`, className, title: provider.error }
       : { text: `${used}% used`, className }
   }
   const usageError = status.usageError ? `Usage not read: ${status.usageError}` : undefined

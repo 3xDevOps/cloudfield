@@ -24,7 +24,7 @@ export function TableView({ text, delimiter, onDownload }: { text: string; delim
   return (
     <>
       <ViewerBar onDownload={onDownload}>
-        {header.length > 0 && <span className="min-w-0 truncate text-ui-xs text-muted @max-[25rem]:hidden">{body.length.toLocaleString()}{more && '+'} {body.length === 1 ? 'row' : 'rows'} · {header.length} {header.length === 1 ? 'column' : 'columns'}</span>}
+        {header.length > 0 && <span className="min-w-0 truncate text-ui-xs text-muted @max-[25rem]:hidden">{body.length.toLocaleString()}{more && '+'} {body.length === 1 ? 'row' : 'rows'} / {header.length} {header.length === 1 ? 'column' : 'columns'}</span>}
       </ViewerBar>
       {header.length === 0 ? <Notice>No rows.</Notice> : (
         <div className="min-h-0 flex-1 overflow-auto px-3">

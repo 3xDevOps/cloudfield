@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { ScrollText } from '@/components/icons'
 import { FeedEntry } from '@/components/feed-entry'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -68,14 +69,15 @@ export function RawEventsDialog({ run, open, onOpenChange, returnTo, client = ap
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="flex max-w-2xl flex-col"
+        size="lg"
+        className="flex flex-col"
         onCloseAutoFocus={(event) => {
           if (!returnTo?.isConnected) return
           event.preventDefault()
           returnTo.focus()
         }}
       >
-        <DialogHeader>
+        <DialogHeader icon={<ScrollText />}>
           <DialogTitle>Raw events</DialogTitle>
           <DialogDescription>Everything the server recorded about this session, newest first.</DialogDescription>
         </DialogHeader>

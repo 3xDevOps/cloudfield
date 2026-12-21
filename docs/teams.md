@@ -175,10 +175,10 @@ before this one allowed, still signs in with it while `tailnet-sign-in` is on,
 and a later release will require a GitHub account. The server lists both
 when it starts, and `sudo cfd-server edge status` lists them too, under
 `cannot sign in` and `sign in by a tailnet login alone`. A super admin sees
-the first on **Members** under **can't sign in**. Link each a GitHub account
-to keep their member, its sessions and workspaces; a tailnet member can run
-`cfd member link --github <login>` themselves. A super admin does it from any
-sign-in, and **Attach GitHub account** on **Members** gives the command:
+the first at the top of **Members**, each marked **Can't sign in**. Link each
+a GitHub account to keep their member, its sessions and workspaces; a tailnet
+member can run `cfd member link --github <login>` themselves. A super admin
+does it from any sign-in, and **Attach** on the member's row gives the command:
 
 ```sh
 cfd member link --github dana --member <member-id>
@@ -204,9 +204,9 @@ reaches the edge when the running server next reads the database, within about
 a minute; until then the edge refuses it with `not a member of this server`.
 Open it while signed in as `dana`: that sign-in binds the account to the
 member, and admits a member still pending from a release that let a tailnet
-login join. **Members** lists such a member under **Waiting for a GitHub
-account**, where a super admin finds **Attach GitHub account** and
-**Decline**, which removes the member. Nothing is bound before the link is
+login join. **Members** lists such a member under **Needs an admin**, where
+a super admin finds **Attach GitHub account** and **Decline**, which removes
+the member. Nothing is bound before the link is
 opened: the server keeps an account by its GitHub user id, which the login
 does not give, and a login can be renamed and taken by someone else. Both need
 the edge on, and the console command refuses while the edge has not recorded
@@ -752,7 +752,8 @@ workspace, the agents that ran in it, and anything that read its timeline.
 ### Working on branches
 
 A workspace's base is a default, not a merge requirement. In **New session**,
-select the branch to search branches and open GitHub pull requests. For a
+open **More options** and select the starting point to search branches and
+open GitHub pull requests. For a
 mirrored repository, **Workspace** identifies a branch stored on Cloudfield,
 not a branch fetched from the source. Two branches can have the same name.
 
@@ -1044,8 +1045,10 @@ To schedule it daily at 06:00 UTC, use
 
 `--mode` defaults to `background`, and `--budget` is an advisory per-session cost
 hint in USD. Use `{{name}}` in the task for a parameter. The dashboard's
-Templates page fills parameters inline before **Launch** and edits their
-defaults; any session's composer can insert a filled-in template as a draft.
+Templates page shows each template as a card with its schedule, narrows the
+list to **Scheduled** or **By hand**, fills parameters inline before
+**Launch** and edits their defaults; any session's composer can insert a
+filled-in template as a draft.
 
 A schedule is a cron rule: five fields or an `@descriptor`, evaluated in UTC
 unless it starts with `CRON_TZ=<IANA zone> `, as in `cfd schedule set
@@ -1062,10 +1065,38 @@ model`, and an `--effort` it does not take fails with the error in
 
 ### Attribution
 
-Each member has a color, shown on session rows, message banners and timeline dots.
-Change yours with `cfd member color <#rrggbb>` and your display name under
-**Profile → Display name**. Every privileged act (message, stop, approve, hand
-off, change settings) is recorded in the timeline with who did it.
+Each member has a color, shown on session rows, message banners and timeline
+dots. The server draws it when the member joins, in two shades kept apart from
+every other member's: one with at least 3:1 contrast on both themes'
+backgrounds, used in the light theme, in the terminal and by any client that
+knows only one color, and a brighter one for the dark theme, with at least 3:1
+on its background. In a team of more than about a dozen, two colors can come
+close. `cfd member list` shows both (`COLOR` the one for both themes, `DARK`
+the dark theme's) and, under `PICK`, whether the color is `auto` or `chosen`.
+
+A member who signs in with GitHub gets their GitHub profile picture as their
+avatar, and their drawn colors come from it: the server reads the picture's
+main hues and draws each color as close to them as the other members' colors
+allow. A grey picture, or none, keeps the color drawn from the account. A
+workspace whose origin, or else whose mirror's source, is a `github.com`
+repository gets its owner's picture as its icon. The server asks GitHub for
+a picture after you sign in on a new device, for an icon when the workspace's
+repository is set, and for each again once a day; GitHub is never asked from
+your browser. What the server sends and keeps is in
+[privacy.md](privacy.md#member-pictures-and-workspace-icons).
+
+`cfd member color <#rrggbb>`, or **Profile → Colour → Choose your own** in the
+dashboard, chooses your color for both themes. Any member whose drawn color is
+too close to it gets a new one; a chosen color never moves. `cfd member color
+auto`, or **Automatic, from your picture** there, hands the choice back to the
+server. **Profile → Picture** has **Refresh from GitHub**, which asks GitHub
+for your picture now and shows GitHub's error if it fails. On a server updated
+from a release without drawn colors, a color outside the eight that release
+handed out (`#e6194b`, `#3cb44b`, `#ffe119`, `#4363d8`, `#f58231`, `#911eb4`,
+`#46f0f0`, `#f032e6`) counts as chosen; one of the eight is drawn again. Change
+your display name under **Profile → Display name**. Every privileged act
+(message, stop, approve, hand off, change settings) is recorded in the timeline
+with who did it.
 
 Set your git identity under **Profile → Git identity**, or `cfd member git
 --name "Dana Lee" --email dana@example.com`. The agent in a session commits as
@@ -1094,6 +1125,17 @@ Select a path to see the other session's changes. Two edits to the same file
 can merge cleanly. An overlap never blocks work. A failed diff drops stale
 overlaps until the next successful snapshot. Changes merged from the base
 and edits in extra `--repo` repositories do not count.
+
+Home's **Overlaps** view lists every file that more than one live session of
+the workspace changes: one row per file, one column per session grouped by
+owner, and each session's `+a -d` for that file. Open it from Home's view
+switch, **Show overlaps** in the command palette, or **Open in Overlaps** in an
+overlap popover. Select a file to see its sessions side by side: a title opens
+its session, **Open in Changes** opens the file's diff and, where you may steer
+the session, **Message the agent** opens the message dialog. When the sessions start from the same base commit, the view names
+the base lines they both change; on different bases it says their lines do not
+line up. With nothing shared it shows **No overlaps** and the last overlap that
+ended. The owner filter keeps the files your chosen member's sessions share.
 
 The Git card separately checks for conflicts between committed work and the
 last fetched base. It cannot predict an uncommitted edit in another checkout.
@@ -1154,7 +1196,8 @@ and the subscription behind it, plus, for Claude Code, the logins they added
 outside their home ([Shares and several logins](#shares-and-several-logins)).
 One member can let a collaborator launch sessions on theirs.
 
-The owner turns on **Can use my agent logins** on the recipient's row in **Members**. The
+The owner turns on the recipient's switch under **Uses my logins** in **Members**
+(**Can use my agent logins** in a narrow window). The
 recipient picks the owner under **New session → Account**, below the agent.
 Each row there is marked **You** or **Shared** and says what a launch of the
 chosen agent on that account meets:
@@ -1315,7 +1358,7 @@ automatic login with usage left, after the requested account's own logins and,
 when your account is among the fallback accounts, your own. `--fallback` lists
 the other accounts; the requested account's own logins stay candidates. In the
 launch dialog, **Fallback → Fall back to another account** (with several logins
-of your own, the **Move to another login or account when one runs out** switch)
+of your own, the **Move to another login or account when one runs out** box)
 turns it off and lists
 **Fallback accounts**, which you untick or reorder; an account a launch could
 not run on reads **Skipped:** and the reason. Your own account with no login
@@ -1516,7 +1559,7 @@ cfd session "fix the login bug" --agent claude --children off   # this session o
 Subsessions may use every agent you have installed, on your own account and on
 each account shared with you. To keep them off an agent you do not want, or an
 account whose subscription no longer works, open **Subsession agents** under
-the **Subsessions** switch in the launch panel, or in **Settings →
+the **Subsessions** box under **More options** in **New session**, or in **Settings →
 Subsessions**, and untick it. An agent available on several accounts lists
 each account under it; unticking the agent turns it off on every account,
 those shared with you later included. An agent on one account is one row:
@@ -1551,7 +1594,7 @@ unless the parent was launched with `--no-fallback`. The agent and model never
 change.
 
 **Allow subsessions** in a session's **More** menu, or the **Subsessions**
-switch in the launch panel, allows or stops them for that one session without changing your
+box under **More options** in **New session**, allows or stops them for that one session without changing your
 setting. Only the session's owner allows it, and a handoff to another member voids
 it. An admin can turn it off. Handing a session to another member detaches it from
 its parent and from its subsessions, so no lineage spans two owners;

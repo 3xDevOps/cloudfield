@@ -1,8 +1,9 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
+import { Square } from '@/components/icons'
 import { RunCommandConfirmation } from '@/components/run-command-confirmation'
 import { api } from '@/lib/api'
 import type { Child, Run } from '@/lib/types'
-import { ChildRuns, costText } from '@/routes/run/child-runs'
+import { ChildRuns, costText, useChildRunsItems } from '@/routes/run/child-runs'
 import { ResumeChoice } from '@/routes/run/resume-action'
 import { useStore } from '@/store'
 import { useChildSettings } from '@/store/children'
@@ -233,8 +234,28 @@ describe('kill confirmation', () => {
       run({ id: 'run_c2', parent_run_id: 'run_1', status: 'completed' }),
       run({ id: 'run_c3', parent_run_id: 'run_1', detached: true }),
     ])
-    render(<RunCommandConfirmation run={toRecord(parent)} confirmation={confirmation} onConfirm={vi.fn()} onClose={() => {}} />)
+    render(<RunCommandConfirmation run={toRecord(parent)} command={{ id: 'kill', label: 'Kill session', Icon: Square, confirm: confirmation, perform: () => {} }} onConfirm={vi.fn()} onClose={() => {}} />)
     const dialog = screen.getByRole('alertdialog')
     expect(within(dialog).getByText('Its unfinished subsession stops too, with any sessions it started.')).toBeDefined()
+  })
+})
+
+describe('the subsessions items of the More menu', () => {
+  const items = (over: Partial<Run>) => {
+    const parent = run({ status: 'running', ...over })
+    setUp([parent])
+    return renderHook(() => useChildRunsItems(toRecord(parent))).result.current
+  }
+
+  it('offers only the change from the session\'s own setting', () => {
+    expect(items({ children: 'on' }).map((item) => [item.label, item.description])).toEqual([['Turn off subsessions', 'New subsessions are refused; running ones continue.']])
+    expect(items({ children: 'off' }).map((item) => item.label)).toEqual(['Allow subsessions'])
+  })
+
+  it('says once, above both items, that a session with no setting of its own follows Settings', () => {
+    expect(items({}).map((item) => [item.heading, item.label, item.description])).toEqual([
+      ['This session follows Settings > Subsessions', 'Allow subsessions', 'The agent may start other agents as subsessions.'],
+      [undefined, 'Turn off subsessions', 'New subsessions are refused; running ones continue.'],
+    ])
   })
 })

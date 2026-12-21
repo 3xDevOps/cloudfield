@@ -214,7 +214,7 @@ it('shows the universal URL without minting a code when signing in replaces it, 
 it('shows the server’s own URL with how to link GitHub, and still asks for a code', async () => {
   show({ connectorList: vi.fn().mockResolvedValue({ connectors: [], url: own, universal_url: universal }) })
   expect(await screen.findByText(own)).toBeTruthy()
-  expect(screen.getByText(/Profile › Sign-ins › Link a GitHub account/)).toBeTruthy()
+  expect(screen.getByText(/Profile > Sign-ins > Link a GitHub account/)).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Get a code' })).toBeTruthy()
 })
 
@@ -583,6 +583,7 @@ it('shows where to add a connector at a retiring address again, and leaves the r
   const old: Connector = { ...claude, resource: oldUniversal, notice: notice(`{"state":"retiring","url":"${newUniversal}","date":"2027-03-01"}`) }
   const client = show({ connectorList: vi.fn().mockResolvedValue({ connectors: [old], ...movedEdge }) })
   const callout = (await screen.findByText('This address is retiring on 2027-03-01')).closest('[data-slot=callout]')
+  expect(callout?.getAttribute('data-tone')).toBe('warning')
   expect(callout?.textContent).toContain('Add it again in Claude at this URL and check that it works, then remove the old connector in Claude and select Revoke on this row. Its consent page is where you choose its scopes.')
   expect(callout?.textContent).not.toContain('asks for a code')
   expect(within(callout as HTMLElement).getByText(newUniversal)).toBeTruthy()
@@ -614,7 +615,7 @@ it('says to ask the admin while no new address is named', async () => {
   const old: Connector = { ...claude, resource: oldUniversal, notice: notice('{"state":"retiring","date":"2027-03-01"}') }
   show({ connectorList: vi.fn().mockResolvedValue({ connectors: [old], url: oldUniversal, universal_url: oldUniversal, universal_urls: [oldUniversal], sign_in: true }) })
   const callout = (await screen.findByText('This address is retiring on 2027-03-01')).closest('[data-slot=callout]')
-  expect(callout?.textContent).toBe('This address is retiring on 2027-03-01It keeps working until the address is retired. Ask this server’s admin where to add it again.')
+  expect(callout?.textContent).toBe('This address is retiring on 2027-03-01 It keeps working until the address is retired. Ask this server’s admin where to add it again.')
   expect(screen.queryByRole('button', { name: /^(Move|Reconnect) Claude/ })).toBeNull()
 })
 
@@ -622,7 +623,7 @@ it('keeps the code a revoke at the old own URL asks for, with no date', async ()
   const old: Connector = { ...chatgpt, resource: oldOwn, notice: notice('{"state":"retiring"}') }
   show({ connectorList: vi.fn().mockResolvedValue({ connectors: [old], url: oldUniversal, universal_url: oldUniversal, universal_urls: [oldUniversal], sign_in: true }) })
   const callout = (await screen.findByText('This address is retiring')).closest('[data-slot=callout]')
-  expect(callout?.textContent).toBe('This address is retiringIt keeps working until the address is retired. Ask this server’s admin where to add it again.')
+  expect(callout?.textContent).toBe('This address is retiring It keeps working until the address is retired. Ask this server’s admin where to add it again.')
   fireEvent.click(screen.getByRole('button', { name: 'Revoke ChatGPT (chatgpt.com)' }))
   expect((await screen.findByRole('alertdialog')).textContent).toContain('ChatGPT asks you to connect again with a new code.')
 })
@@ -717,7 +718,7 @@ it('tells the member to revoke a connector at a retired address with no new URL'
   const old: Connector = { ...claude, resource: oldUniversal, notice: notice('{"state":"retired"}') }
   show({ connectorList: vi.fn().mockResolvedValue({ connectors: [old], url: oldUniversal, universal_url: oldUniversal, universal_urls: [oldUniversal], sign_in: true }) })
   const callout = (await screen.findByText('This address is retired')).closest('[data-slot=callout]')
-  expect(callout?.textContent).toBe('This address is retiredThis connector no longer works. Revoke it, and remove the old connector in Claude.')
+  expect(callout?.textContent).toBe('This address is retired This connector no longer works. Revoke it, and remove the old connector in Claude.')
 })
 
 it('does not restart a move whose watch stopped on a notice while its new code was on the way', async () => {

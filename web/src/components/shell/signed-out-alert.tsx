@@ -2,10 +2,9 @@ import { useEffect, useState } from 'react'
 import { label, signedOutTitle } from '@/components/agents/agent-copy'
 import { X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { toneClasses } from '@/components/ui/status-dot'
+import { Callout } from '@/components/ui/callout'
 import { showsSummary } from '@/lib/status'
 import type { AgentInfo } from '@/lib/types'
-import { cn } from '@/lib/utils'
 import { useAgentList } from '@/routes/agents/use-agents'
 import { useStore } from '@/store'
 import { isTerminal } from '@/store/runs'
@@ -55,26 +54,31 @@ export function SignedOutAlert() {
   })
   const signedOut = agents?.filter((agent) => agent.installed && agent.login_problem && agent.name !== inChat) ?? []
   if (!signedOut.length || onAgents || dismissed) return null
-  const { text, soft } = toneClasses('needs-you')
   const several = signedOut.length > 1
   const signIn = (agent: AgentInfo, className?: string) => canSignIn && (
     <Button size="sm" variant="secondary" className={className} aria-label={`Sign in to ${label(agent)} again`} hint={`Sign in to ${label(agent)} again`} onClick={() => openSignIn({ agent: agent.name, mode: 'again' })}>Sign in again</Button>
   )
   return (
-    <div role="alert" data-tone="needs-you" className={cn('flex min-w-0 items-start gap-2 border-b border-seam px-3 py-1.5 text-ui text-text md:items-center', soft)}>
-      <ul className="flex min-w-0 flex-1 flex-col gap-1">
+    <Callout
+      tone="warning"
+      role="alert"
+      className="mx-2 mt-2 md:mt-0 md:mb-(--panel-gap)"
+      actions={(
+        <>
+          {!several && signIn(signedOut[0]!)}
+          <Button size="icon-sm" variant="ghost" label="Dismiss notification" onClick={() => setDismissed(true)}><X aria-hidden="true" /></Button>
+        </>
+      )}
+    >
+      <ul className="flex min-w-0 flex-col gap-1">
         {signedOut.map((agent) => (
           <li key={agent.name} className="flex min-w-0 flex-col gap-x-3 md:flex-row md:items-baseline">
-            <span className={cn('shrink-0 font-medium', text)}>{signedOutTitle(agent)}</span>
-            <span className="min-w-0 font-code text-ui-sm break-words">{agent.login_problem}</span>
+            <span className="shrink-0 font-medium">{signedOutTitle(agent)}</span>
+            <span className="min-w-0 font-code text-ui-sm break-words text-muted">{agent.login_problem}</span>
             {several && signIn(agent, 'mt-1 self-start md:mt-0 md:ml-auto md:self-center')}
           </li>
         ))}
       </ul>
-      <div className="flex shrink-0 items-center gap-1 self-start md:self-center">
-        {!several && signIn(signedOut[0]!)}
-        <Button size="icon-sm" variant="ghost" label="Dismiss notification" onClick={() => setDismissed(true)}><X aria-hidden="true" /></Button>
-      </div>
-    </div>
+    </Callout>
   )
 }

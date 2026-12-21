@@ -117,7 +117,7 @@ describe('action cards', () => {
     assistantSocket().send({ status: status({ state: 'running', confirmations: [launch] }) })
     const pending = await card(aside, /^Launching session on main-repo with Claude Code\. Waiting for your approval$/)
     expect(pending.dataset.state).toBe('approval')
-    expect(pending.textContent).toBe('Launching session on main-repo with Claude Code · Waiting for your approval below')
+    expect(pending.textContent).toBe('Launching session on main-repo with Claude Code / Waiting for your approval below')
     expect(within(pending).queryAllByRole('button')).toHaveLength(0)
     expect(aside.querySelector('[data-slot="live-row"]')).toBeNull()
 
@@ -126,7 +126,7 @@ describe('action cards', () => {
       item('notice', 1, { notice: { severity: 'info', title: `Approved: ${launch.summary}`, description: 'run.launch passed after you approved its card.' } }),
       aether(1, 't1', 'aether_launch_session', 'completed', { raw_input: launchInput, raw_output: { run: { id: 'run_9' } } }),
     )
-    const done = await card(aside, /^Launched session on main-repo with Claude Code\. Working in the background · approved by you$/)
+    const done = await card(aside, /^Launched session on main-repo with Claude Code\. Working in the background \/ approved by you$/)
     expect(within(aside).queryByText(`Approved: ${launch.summary}`)).toBeNull()
 
     expect(done.tabIndex).toBe(-1)
@@ -138,7 +138,7 @@ describe('action cards', () => {
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_9' } })
 
     act(() => useStore.getState().upsertRun(run({ id: 'run_9', title: 'login-test', status: 'completed' })))
-    expect(await card(aside, /^Launched session on main-repo with Claude Code\. Done · approved by you$/)).toBeDefined()
+    expect(await card(aside, /^Launched session on main-repo with Claude Code\. Done \/ approved by you$/)).toBeDefined()
   })
 
   it('names a declined mark-reviewed call in the imperative and retries it so', async () => {
@@ -298,7 +298,7 @@ describe('action cards', () => {
       aether(1, 't1', 'aether_save_environment', 'completed', { raw_output: { image: 'img_1' } }),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
-    const saved = await card(aside, /^Saved your environment\. Done · auto-approved$/)
+    const saved = await card(aside, /^Saved your environment\. Done \/ auto-approved$/)
     await userEvent.click(within(saved).getByRole('button', { name: 'Open environment' }))
     expect(useStore.getState().route).toEqual({ name: 'environment', params: {} })
     expect(within(aside).queryByText('Auto-approved: Save your environment')).toBeNull()
@@ -334,9 +334,9 @@ describe('action cards', () => {
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     const launched = await card(aside, /^Launched session on main-repo with Claude Code\./)
-    expect(within(launched).getByText("session · main-repo · Claude Code opus · Bob's account, shared · fell back from your account · then mem_bob, your account")).toBeDefined()
+    expect(within(launched).getByText("session / main-repo / Claude Code opus / Bob's account, shared / fell back from your account / then mem_bob, your account")).toBeDefined()
     const watching = await card(aside, /^Started watching session fix-login\. Done$/)
-    expect(within(watching).getByText('active · on needs you, finished')).toBeDefined()
+    expect(within(watching).getByText('active / on needs you, finished')).toBeDefined()
     await userEvent.click(within(watching).getByRole('button', { name: 'Open watch' }))
     expect(useStore.getState().route).toEqual({ name: 'settings', params: { section: 'watches', watch: 'wat-1' } })
   })
@@ -364,7 +364,7 @@ describe('action cards', () => {
       say(1, 'assistant', 'Two sessions are fine.'),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
-    const line = await within(aside).findByRole('button', { name: /^Read 3 sessions and 1 workspace list\s*· 1 failed$/ })
+    const line = await within(aside).findByRole('button', { name: /^Read 3 sessions and 1 workspace list\s*\/ 1 failed$/ })
     expect(within(aside).queryAllByRole('group', { name: /Done$/ })).toHaveLength(0)
     expect(line.getAttribute('aria-expanded')).toBe('false')
     await userEvent.click(line)
@@ -389,8 +389,8 @@ describe('action history', () => {
     const list = await screen.findByRole('list', { name: 'Actions' })
     const entries = within(list).getAllByRole('button')
     expect(entries.map((entry) => entry.textContent)).toEqual([
-      expect.stringMatching(/^Message session fix-loginYou declined · opens the session/),
-      expect.stringMatching(/^Launched session on main-repo with Claude CodeWorking in the background · opens the session/),
+      expect.stringMatching(/^Message session fix-loginYou declined \/ opens the session/),
+      expect.stringMatching(/^Launched session on main-repo with Claude CodeWorking in the background \/ opens the session/),
     ])
     expect(document.activeElement).toBe(entries[0])
     await userEvent.keyboard('{ArrowDown}')
@@ -551,7 +551,9 @@ describe('status words', () => {
   it("names the assistant's own turn Generating, apart from runs working in the background", async () => {
     const aside = await openPanel([item('turn_start', 1), say(1, 'user', 'hi')])
     assistantSocket().send({ status: status({ state: 'running' }) })
-    expect(await within(aside).findByText('Claude Code · Generating…')).toBeDefined()
+    const header = within(aside.querySelector<HTMLElement>('[data-slot="pane-header"]')!)
+    expect(await header.findByText('Generating…')).toBeDefined()
+    expect(header.getByText('Claude Code')).toBeDefined()
   })
 })
 
@@ -596,7 +598,7 @@ describe('quiet outcomes and names', () => {
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     const launched = await card(aside, /^Launched session on main-repo with Claude Code\. Working in the background$/)
-    expect(within(launched).getByText("session · main-repo · Claude Code opus · Bob's account, shared · no fallback")).toBeDefined()
+    expect(within(launched).getByText("session / main-repo / Claude Code opus / Bob's account, shared / no fallback")).toBeDefined()
     expect(within(launched).getByText(/^Cloudfield notifies you here/)).toBeDefined()
     await userEvent.click(within(launched).getByRole('button', { name: 'Open session' }))
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_9' } })
@@ -764,8 +766,8 @@ describe('preference cards', () => {
     await userEvent.click(within(notice).getByRole('button', { name: 'Show preferences' }))
     const list = within(notice).getByRole('list', { name: 'Preferences used' })
     expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-      'Prefer table output · All my workspaces',
-      'Use pnpm here · This workspace',
+      'Prefer table output / All my workspaces',
+      'Use pnpm here / This workspace',
     ])
   })
 

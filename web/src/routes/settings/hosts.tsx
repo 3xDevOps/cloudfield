@@ -8,7 +8,7 @@ import { Code } from '@/components/ui/code'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
+import { ChoiceCard, RadioGroup } from '@/components/ui/radio'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { Switch } from '@/components/ui/switch'
 import { verbatim } from '@/components/update-banner-shared'
@@ -38,7 +38,7 @@ const modeMeaning: Record<Chosen, string> = {
 /** Shown above the hosts until they run sessions; the pull request that makes it false removes it. */
 export const noSessionsYet = 'A host runs no sessions in this release. Turning one on does not start sessions there yet.'
 
-const failure = cn(verbatim, 'max-h-48 text-state-failed')
+const failure = cn(verbatim, 'max-h-48')
 
 /** A call that changes a host: busy while it runs, its error kept until the next try. */
 function useChange() {
@@ -153,7 +153,7 @@ function FingerprintRow({ host: h, superAdmin }: { host: Host; superAdmin: boole
         : <>Of this machine&apos;s key, as <Code>cloudfield-server host join</Code> printed it.</>}
       control={(
         <>
-          {h.mode === 'joined' && superAdmin && <Badge tone="needs-you" className="bg-transparent ring-1 ring-current ring-inset">Not checked yet</Badge>}
+          {h.mode === 'joined' && superAdmin && <Badge tone="warning">Not checked yet</Badge>}
           <CopyButton text={h.fingerprint} label={`Copy the fingerprint of ${h.name}`} source={text} />
         </>
       )}
@@ -173,22 +173,21 @@ function ModeRow({ host: h, client, saved }: { host: Host; client: HostsClient; 
     else set(mode)
   }
   return (
-    <SettingRow label="Mode" help={h.mode === 'joined' ? 'Pick one once the fingerprint matches.' : undefined} stackControl>
-      <RadioPills aria-label={`Mode of ${h.name}`} value={h.mode === 'joined' ? '' : h.mode} aria-busy={change.busy} className="max-w-full flex-wrap" onValueChange={(v) => choose(v as Chosen)}>
-        {modes.map((m) => (
-          <RadioPillsItem key={m} value={m} aria-disabled={change.busy} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50">
-            {modeLabel[m]}
-          </RadioPillsItem>
-        ))}
-      </RadioPills>
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-ui-sm">
-        {modes.map((m) => (
-          <div key={m} className="contents">
-            <dt className={m === h.mode ? 'font-medium text-text' : 'text-muted'}>{modeLabel[m]}</dt>
-            <dd className="text-muted">{modeMeaning[m]}</dd>
-          </div>
-        ))}
-      </dl>
+    <SettingRow label="Mode" help={h.mode === 'joined' ? 'Pick one once the fingerprint matches.' : undefined}>
+      <div className="@container">
+        <RadioGroup aria-label={`Mode of ${h.name}`} value={h.mode === 'joined' ? '' : h.mode} aria-busy={change.busy} className="@min-[34rem]:grid-cols-3" onValueChange={(v) => choose(v as Chosen)}>
+          {modes.map((m) => (
+            <ChoiceCard
+              key={m}
+              value={m}
+              aria-disabled={change.busy}
+              label={modeLabel[m]}
+              description={modeMeaning[m]}
+              className="aria-disabled:cursor-not-allowed aria-disabled:opacity-muted"
+            />
+          ))}
+        </RadioGroup>
+      </div>
       {change.error && <p role="alert" className={failure}>{change.error}</p>}
       <Dialog open={asking !== null} onOpenChange={(open) => !open && setAsking(null)}>
         <DialogContent>
@@ -352,7 +351,7 @@ function ReleaseRow({ host: h }: { host: Host }) {
     <SettingRow
       label="Release"
       help={h.needs_update ? "Older than this server's release." : undefined}
-      control={h.needs_update ? <Badge tone="needs-you" className="bg-transparent ring-1 ring-current ring-inset">Needs update</Badge> : null}
+      control={h.needs_update ? <Badge tone="warning">Needs update</Badge> : null}
     >
       <Code className="self-start">{h.release}</Code>
     </SettingRow>

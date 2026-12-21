@@ -6,8 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { SectionLabel } from '@/components/ui/section-label'
-import { StatusDot, type Tone } from '@/components/ui/status-dot'
+import { StatusMark, type Tone } from '@/components/ui/status-dot'
 import { Tooltip } from '@/components/ui/tooltip'
 import { api, type Api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
@@ -67,7 +66,7 @@ function Target({ wait, repoName, name }: { wait: WaitCondition; repoName?: stri
   return (
     <span className="line-clamp-2 min-w-0 break-words">
       {wait.run_id
-        ? <Button variant="link" size="sm" className="inline h-auto p-0 text-left text-ui whitespace-normal" onClick={() => navigate('run', { runId: wait.run_id! })}>{name}</Button>
+        ? <Button variant="link" className="inline text-left whitespace-normal" onClick={() => navigate('run', { runId: wait.run_id! })}>{name}</Button>
         : <Code>{name}</Code>}
     </span>
   )
@@ -139,7 +138,7 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
     <Collapsible asChild open={open}>
       <li className="flex min-w-0 flex-col py-2 first:pt-0 last:pb-0" aria-label={wait.spec}>
         <div className="flex min-w-0 items-start gap-2">
-          <StatusDot tone={tone} label={stateLabel[wait.state]} className="mt-1.5" />
+          <StatusMark tone={tone} label={stateLabel[wait.state]} className="mt-0.75" />
           <p className="flex min-w-0 flex-1 items-baseline gap-1 text-ui font-medium">
             <Target wait={wait} repoName={repoName} name={name} />
             {pending && <span className="shrink-0">{verb[wait.kind]}</span>}
@@ -172,7 +171,7 @@ function WaitRow({ wait, runID, mayCancel, client }: { wait: WaitCondition; runI
             {failures > 0 && (
               <Fact term="Failures" tone="failed">
                 {failures} in a row{wait.last_error && `: ${wait.last_error}`}
-                {wait.last_error_at && <span className="text-muted"> · <RelativeTime at={wait.last_error_at} /></span>}
+                {wait.last_error_at && <span className="text-muted"> / <RelativeTime at={wait.last_error_at} /></span>}
               </Fact>
             )}
             {failures === 0 && wait.last_error && <Fact term="Last error" tone="failed">{wait.last_error}</Fact>}
@@ -204,10 +203,10 @@ export function WaitConditions({ run, inset, client = api }: { run: RunRecord; i
     Number(b.state === 'pending') - Number(a.state === 'pending') || b.revision - a.revision || b.created_at.localeCompare(a.created_at))
   return (
     <section id="details-waiting" aria-label="Waiting until" className={cn('flex flex-col gap-2 border-b border-seam py-3 last:border-b-0', inset && 'px-4')}>
-      <SectionLabel as="h2" className="flex items-center gap-1.5">
+      <h2 className="flex items-center gap-1.5 text-ui-sm font-medium text-muted">
         Waiting until
         {pending > 0 && <span className="text-text tabular-nums">{pending}</span>}
-      </SectionLabel>
+      </h2>
       <p className="text-ui-sm text-muted">
         {pending > 0 ? 'The server checks these and wakes the agent when one resolves.' : 'Nothing is pending. The agent last waited on:'}
       </p>

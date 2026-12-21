@@ -3,7 +3,7 @@ import { Copy } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Code } from '@/components/ui/code'
 import { RelativeTime } from '@/components/ui/relative-time'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { Tooltip } from '@/components/ui/tooltip'
 import { copyText } from '@/lib/clipboard'
 import { timeAgo } from '@/lib/format'
@@ -40,18 +40,19 @@ export function RunBranches({ run, pullRequest, nav, inset }: { run: RunRecord; 
   )
 }
 
+/** A branch name in a code well that copies it; the whole well is the button, its icon at the trailing top. */
 function CopyBranch({ branch, backup }: { branch: string; backup?: boolean }) {
   return (
     <Button
-      variant="quiet"
+      variant="ghost"
       size="sm"
       hint="Copy branch name"
       aria-label={`Copy ${backup ? 'Cloudfield backup' : 'branch'} ${branch}`}
-      className="min-w-0 max-w-full shrink items-start whitespace-normal text-left"
+      className="h-auto min-h-7 w-full coarse:h-auto coarse:min-h-11 min-w-0 items-start justify-between gap-2 bg-soft py-1 pr-1.5 pl-2.5 text-left font-normal whitespace-normal text-text ring-1 ring-seam ring-inset"
       onClick={(event) => void copyText(branch, event.currentTarget)}
     >
-      <span className="min-w-0 font-code [overflow-wrap:anywhere]">{branch}</span>
-      <Copy aria-hidden />
+      <span className="min-w-0 font-code text-ui-sm leading-5 [overflow-wrap:anywhere]">{branch}</span>
+      <Copy aria-hidden className="mt-0.75 text-icon-faint" />
     </Button>
   )
 }
@@ -67,10 +68,8 @@ function RepoBranch({ run, group, openChecks }: { run: RunRecord; group: RepoPul
   const commit = group.run.base_commit
   return (
     <>
-      <dl className="text-ui-sm">
-        <Row label={branch === 'HEAD' ? 'Checkout' : 'Branch'}>
-          {branch === 'HEAD' ? <span>Detached HEAD</span> : branch ? <CopyBranch branch={branch} /> : 'No branch assigned'}
-        </Row>
+      {branch === 'HEAD' ? <p>Detached HEAD</p> : branch ? <CopyBranch branch={branch} /> : <p className="text-muted">No branch assigned</p>}
+      <dl>
         {start && (
           <Row label="Started from">
             <a className="break-all text-accent hover:underline" href={targetLink({ kind: 'pr', repo: start.repository, number: start.number })} target="_blank" rel="noreferrer" title={start.title}>{start.repository}#{start.number}</a>
@@ -124,18 +123,18 @@ function OpenRow({ pr, branch, base, openChecks }: { pr: SessionPullRequest; bra
   return (
     <li className="flex min-w-0 flex-col">
       <span className="flex min-w-0 items-center gap-1.5">
-        <StatusDot tone={pr.checks?.tone ?? 'neutral'} pulse={pr.checks?.tone === 'working'} />
+        <StatusMark tone={pr.checks?.tone ?? 'neutral'} />
         <Title pr={pr} className="text-text" />
       </span>
-      <span className="flex min-w-0 items-center pl-4 text-ui-sm text-muted">
+      <span className="flex min-w-0 items-center pl-5 text-ui-sm text-muted">
         {showBranch && <span className="min-w-0 truncate font-code">{pr.head_branch}</span>}
         <span className="shrink-0 whitespace-pre">
           {into && <> into <span className="font-code">{into}</span></>}
-          {(showBranch || into) && ' · '}
+          {(showBranch || into) && ' / '}
         </span>
         {pr.checks && !coarse && <Button variant="quiet" size="sm" hint="Checks and review comments" aria-haspopup="dialog" onClick={openChecks}>{pr.checks.text}</Button>}
         {pr.checks && coarse && <span className="shrink-0 whitespace-nowrap">{pr.checks.text}</span>}
-        {!pr.checks && <span className="shrink-0 whitespace-nowrap">{pr.draft ? 'Draft' : 'Open'}{pr.checked_at && <> · checked <RelativeTime at={pr.checked_at} /></>}</span>}
+        {!pr.checks && <span className="shrink-0 whitespace-nowrap">{pr.draft ? 'Draft' : 'Open'}{pr.checked_at && <> / checked <RelativeTime at={pr.checked_at} /></>}</span>}
       </span>
     </li>
   )
@@ -147,8 +146,8 @@ function FinishedRow({ pr }: { pr: SessionPullRequest }) {
   const branches = pr.head_branch && pr.base_branch ? `${pr.head_branch} into ${pr.base_branch}` : pr.head_branch
   return (
     <li className="flex min-w-0 items-center gap-1.5">
-      <StatusDot tone={merged ? 'done' : 'closed'} label={merged ? 'Merged' : 'Closed'} />
-      <Title pr={pr} tip={[outcome, branches].filter(Boolean).join(' · ')} className="text-muted" />
+      <StatusMark tone={merged ? 'done' : 'closed'} mark={merged ? 'merge' : undefined} label={merged ? 'Merged' : 'Closed'} />
+      <Title pr={pr} tip={[outcome, branches].filter(Boolean).join(' / ')} className="text-muted" />
     </li>
   )
 }

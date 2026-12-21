@@ -29,6 +29,8 @@ import { sessionLease } from '@/store/session-stream'
 // Aether's prompt, not the member's, kept in older sessions' history.
 const reportReminderLeads = ['Report your state with aether_report or aether-internal report', 'Report your state with aether-internal report']
 
+export const isReportReminder = (body: string) => reportReminderLeads.some((lead) => body.startsWith(lead))
+
 function LastProgress({ liveness, now }: { liveness: RunLiveness; now: number }) {
   if (liveness.last_progress_at) {
     return <>{clockTime(liveness.last_progress_at, now)} ({timeAgo(liveness.last_progress_at, now)})</>
@@ -69,7 +71,7 @@ export function StallCallout({ run, agent, rows, nav }: {
   if (!stalled) return null
   const reason = `${plainReason(run.reason!)}.`
   const lastPrompt = [...rows].reverse().find((row): row is Extract<SessionRow, { kind: 'user' }> =>
-    row.kind === 'user' && (row.delivery === undefined || row.delivery === 'Sent') && !reportReminderLeads.some((lead) => row.body.startsWith(lead)))
+    row.kind === 'user' && (row.delivery === undefined || row.delivery === 'Sent') && !isReportReminder(row.body))
 
   const attempt = async (what: string, act: () => Promise<unknown>) => {
     setBusy(true)

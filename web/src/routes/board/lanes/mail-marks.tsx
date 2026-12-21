@@ -139,7 +139,7 @@ export function OffscreenMail({ above, below, outside, g, top, bottom, nameOf, o
     >
       <Icon aria-hidden className="size-3 shrink-0 text-series-5" />
       <span className="min-w-0 truncate">{nameOf(list[0])}{list.length > 1 && ` +${list.length - 1}`}</span>
-      <span className="shrink-0 text-muted tabular-nums">· {messages(total(list))}</span>
+      <span className="shrink-0 text-muted tabular-nums">/ {messages(total(list))}</span>
     </Button>
   )
   const away = total(outside)

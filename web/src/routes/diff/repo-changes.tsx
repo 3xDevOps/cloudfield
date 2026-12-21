@@ -2,7 +2,6 @@ import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 
 import { Virtualizer, type VirtualizerHandle } from 'virtua'
 import { GitBranch, RefreshCw } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { Callout } from '@/components/ui/callout'
 import { EmptyState } from '@/components/ui/empty-state'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { coarsePointer, useElementSize, useMediaQuery } from '@/lib/hooks'
@@ -14,6 +13,7 @@ import { DiffSkeleton } from '@/routes/diff/diff-skeleton'
 import { ChangedFileRow, FileList } from '@/routes/diff/file-list'
 import { isLargeDiff, scrollWithin, useOffsetTop } from '@/routes/diff/large-diff'
 import { LeftOutNotice } from '@/routes/diff/left-out'
+import { Notice, Notices } from '@/routes/diff/notices'
 import { collapsedByDefault, Counts, FilePatch } from '@/routes/diff/patch-view'
 import { PublishDialog } from '@/routes/diff/publish-dialog'
 import { RepoPR } from '@/routes/diff/repo-pr'
@@ -35,8 +35,14 @@ export function useSelectedRepo(): string | undefined {
   return params.view === 'changes' ? params.repo : undefined
 }
 
+/** Shows Changes with these params where they are read: Review keeps the person on Review, anywhere else opens the session's. */
+function showChanges(params: Record<string, string>) {
+  const { route, navigate } = useStore.getState()
+  navigate(route.name === 'review' ? 'review' : 'run', { ...params, view: 'changes' })
+}
+
 function select(runID: string, repo: RunRepo | typeof allRepos) {
-  useStore.getState().navigate('run', { runId: runID, view: 'changes', ...(repo === allRepos ? { repo: allRepos } : repo.primary ? {} : { repo: repo.workspace_id }) })
+  showChanges({ runId: runID, ...(repo === allRepos ? { repo: allRepos } : repo.primary ? {} : { repo: repo.workspace_id }) })
 }
 
 function plural(count: number): string {
@@ -50,9 +56,9 @@ export function RepoTabs({ run, selected }: { run: RunRecord; selected: string }
     return latest?.notCurrent ? undefined : latest?.files.length
   })
   return (
-    <div className="flex h-9 shrink-0 items-center border-b border-seam pr-2 pl-tab-2 coarse:h-12">
+    <div className="flex min-h-(--panel-head-height) shrink-0 items-center border-b border-seam px-2 py-1 coarse:h-12">
       <Tabs value={selected} onValueChange={(value) => select(run.id, value === allRepos ? allRepos : repos.find((entry) => entry.repo.workspace_id === value)!.repo)}>
-        <TabsList look="segmented" aria-label="Repos" className="overflow-x-auto [scrollbar-width:none]">
+        <TabsList look="segmented" aria-label="Repos" className="flex-nowrap overflow-x-auto [scrollbar-width:none]">
           {repos.map(({ repo, run: scoped }) => (
             <RepoTab key={repo.workspace_id} repo={repo} run={scoped} knownCount={repo.primary ? primaryCount : undefined} />
           ))}
@@ -77,7 +83,7 @@ function RepoTab({ repo, run, knownCount }: { repo: RunRepo; run: ScopedRecord; 
 export function AllRepos({ run, agent, agentName }: { run: RunRecord; agent: AgentTerminal; agentName: string }) {
   const repos = useRepoRuns(run)
   return (
-    <div className="h-full min-h-0 overflow-y-auto bg-canvas">
+    <div className="h-full min-h-0 overflow-y-auto bg-canvas pb-2">
       {repos.map(({ repo, run: scoped }) => (
         <RepoSummary key={repo.workspace_id} repo={repo} run={scoped} agent={agent} agentName={agentName} />
       ))}
@@ -90,14 +96,14 @@ const listed = 100
 function RepoSummary({ repo, run, agent, agentName }: { repo: RunRepo; run: ScopedRecord; agent: AgentTerminal; agentName: string }) {
   const patch = useRepoPatch(run.id, repo.primary ? '' : repo.workspace_id)
   const open = (path: string) => {
-    useStore.getState().navigate('run', { runId: run.id, view: 'changes', file: path, ...(repo.primary ? {} : { repo: repo.workspace_id }) })
+    showChanges({ runId: run.id, file: path, ...(repo.primary ? {} : { repo: repo.workspace_id }) })
   }
   const additions = patch.files.reduce((sum, file) => sum + file.additions, 0)
   const deletions = patch.files.reduce((sum, file) => sum + file.deletions, 0)
   return (
-    <section aria-label={repo.name} className="border-b border-seam">
-      <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-0.5 bg-chrome px-3 py-1 text-ui-sm">
-        <h3 className="font-medium text-text">{repo.name}</h3>
+    <section aria-label={repo.name} className="mx-2 mt-2 overflow-clip rounded-card bg-canvas pb-1 shadow-card">
+      <div className="flex min-h-10.5 flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-seam px-3 py-1 text-ui-sm">
+        <h3 className="text-ui font-medium text-text">{repo.name}</h3>
         <span className="min-w-0 truncate font-code text-muted">{branchLabel(run)}</span>
         {!patch.loading && !patch.error && (
           <span className="flex items-center gap-2 tabular-nums text-muted">
@@ -107,13 +113,17 @@ function RepoSummary({ repo, run, agent, agentName }: { repo: RunRepo; run: Scop
         )}
         <span className="ml-auto"><RepoPR run={run} agent={agent} agentName={agentName} /></span>
       </div>
-      {patch.error && <Callout tone="failed" role="alert" className="m-2">{patch.error}</Callout>}
-      <LeftOutNotice files={patch.leftOut} />
-      {patch.loading && !patch.error && <DiffSkeleton className="p-3" />}
+      <div className="divide-y divide-seam border-b border-seam empty:hidden">
+        {patch.error && <Notice tone="failed" role="alert">{patch.error}</Notice>}
+        <LeftOutNotice files={patch.leftOut} />
+      </div>
+      {patch.loading && !patch.error && <DiffSkeleton />}
       {!patch.loading && !patch.error && patch.files.length === 0 && <p className="p-3 text-ui text-muted">No changes yet.</p>}
-      {patch.files.slice(0, listed).map((file) => (
-        <ChangedFileRow key={file.path} file={file} onOpen={open} />
-      ))}
+      <div className="px-1.5 pt-1">
+        {patch.files.slice(0, listed).map((file) => (
+          <ChangedFileRow key={file.path} file={file} onOpen={open} />
+        ))}
+      </div>
       {patch.files.length > listed && <p className="px-3 py-1.5 text-ui-sm text-muted">{patch.files.length - listed} more files are not listed.</p>}
     </section>
   )
@@ -167,6 +177,7 @@ export function RepoChanges({ run, repo, agent, agentName }: { run: ScopedRecord
       file={file}
       wrap={wrap}
       lineNumbers
+      card
       collapsed={collapsed[file.path] ?? collapsedByDefault(file)}
       onCollapsedChange={(path, next) => setCollapsed((all) => ({ ...all, [path]: next }))}
       review={review}
@@ -180,10 +191,10 @@ export function RepoChanges({ run, repo, agent, agentName }: { run: ScopedRecord
         style={{ '--diff-top': `${toolbar.height}px` } as CSSProperties}
         className="min-w-0 flex-1 overflow-x-hidden overflow-y-auto"
       >
-        <div ref={setContent} className="relative">
+        <div ref={setContent} className="relative flex flex-col pb-2">
         <div ref={setToolbar} className="sticky top-0 z-20">
-          <div role="group" aria-label={`${repo.name} changes`} className="flex min-h-8 min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-seam bg-chrome px-2 py-0.5 text-ui-sm text-muted">
-            <span className="tabular-nums">{plural(files.length)}</span>
+          <div role="group" aria-label={`${repo.name} changes`} className="flex min-h-(--panel-head-height) min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-seam bg-canvas py-1 pr-1.5 pl-3 text-ui-sm text-muted">
+            <span className="text-text tabular-nums">{plural(files.length)}</span>
             <span className="min-w-0 truncate font-code">{branchLabel(run)}</span>
             <RepoPR run={run} agent={agent} agentName={agentName} />
             <span className="ml-auto flex items-center gap-1">
@@ -193,14 +204,16 @@ export function RepoChanges({ run, repo, agent, agentName }: { run: ScopedRecord
               {publishable && <PublishDialog key={repo.workspace_id} run={run} repoName={repo.name} quiet />}
             </span>
           </div>
-          <ReviewBar run={run} agent={agent} agentName={agentName} files={files} scope="" repo={{ key, name: repo.name }} />
         </div>
+        <ReviewBar run={run} agent={agent} agentName={agentName} files={files} scope="" repo={{ key, name: repo.name }} />
+        <Notices>
+          {data.error && <Notice tone="failed" role="alert">{data.error}</Notice>}
+          <LeftOutNotice files={data.leftOut} />
+          {data.truncated && (
+            <Notice tone="warning" role="status">The server returned an incomplete diff. Refresh it or fetch the session branch to read the complete change.</Notice>
+          )}
+        </Notices>
         <Unplaced runID={key} files={files} scope="" />
-        {data.error && <Callout tone="failed" role="alert" className="m-2">{data.error}</Callout>}
-        <LeftOutNotice files={data.leftOut} />
-        {data.truncated && (
-          <Callout tone="needs-you" className="m-2">The server returned an incomplete diff. Refresh it or fetch the session branch to read the complete change.</Callout>
-        )}
         {virtual ? (
           <div ref={setStart} onFocus={(event) => {
             const id = (event.target as HTMLElement).closest('section')?.id ?? ''

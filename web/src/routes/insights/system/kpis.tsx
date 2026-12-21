@@ -1,14 +1,18 @@
 import { ProgressBar } from '@/components/ui/progress-bar'
-import { StatTile } from '@/components/ui/stat-tile'
+import { StatTile, StatUnit } from '@/components/ui/stat-tile'
 import { formatBytes } from '@/lib/format'
 import type { DiskUsage, SystemContainer } from '@/lib/types'
-import { useTween } from '@/lib/use-tween'
+import { cn } from '@/lib/utils'
 import { busyPercent, percentText, rateText, uptimeText, type Point } from '@/routes/insights/system/model'
 import { Sparkline } from '@/routes/insights/system/sparkline'
 import type { SystemStats } from '@/routes/insights/system/use-system-stats'
 
-function Spark({ points, max }: { points: Point[]; max?: number }) {
-  return <Sparkline points={points} max={max} className="h-6 w-full text-icon-faint" color="currentColor" />
+const high = (percent: number | undefined) => percent !== undefined && percent >= 80
+/** A reading the host could not give, such as memory of a zero total, shows as none. */
+const finite = (value: number | undefined) => (value !== undefined && Number.isFinite(value) ? value : undefined)
+
+function Spark({ points, max, warning = false }: { points: Point[]; max?: number; warning?: boolean }) {
+  return <Sparkline points={points} max={max} className={cn('h-6 w-full', warning ? 'text-state-warning' : 'text-accent')} />
 }
 
 export function Kpis({ stats, samples, disk }: { stats: SystemStats; samples: SystemStats['samples']; disk: DiskUsage | undefined }) {
@@ -21,40 +25,43 @@ export function Kpis({ stats, samples, disk }: { stats: SystemStats; samples: Sy
   const browsers = count('browser')
   const environments = count('member')
   const diskTotal = disk?.total_bytes ?? 0
-  const cpu = useTween(last && busyPercent(last))
-  const memory = useTween(last && (last.memory_used_bytes / host.memory_total_bytes) * 100)
-  const received = useTween(last?.net_rx_bps)
-  const sent = useTween(last?.net_tx_bps)
+  const diskUsed = disk && diskTotal > 0 ? (disk.used_bytes / diskTotal) * 100 : undefined
+  const cpu = finite(last && busyPercent(last))
+  const memory = finite(last && (last.memory_used_bytes / host.memory_total_bytes) * 100)
   return (
-    <div className="grid grid-cols-1 gap-3 min-[30rem]:grid-cols-2 lg:grid-cols-3">
-      <StatTile role="group" label="CPU" value={cpu === undefined ? '—' : percentText(cpu)} spark={<Spark points={series(busyPercent)} max={100} />}>
-        {last && `${host.cpu_cores} cores · load ${last.load1.toFixed(2)}`}
+    <div className="grid grid-cols-1 gap-4 @min-[30rem]/insights:grid-cols-2 @min-[48rem]/insights:grid-cols-3">
+      <StatTile role="group" label="CPU" value={cpu === undefined ? '-' : percentText(cpu)} warning={high(cpu)} spark={<Spark points={series(busyPercent)} max={100} warning={high(cpu)} />}>
+        {last && `${host.cpu_cores} cores / load ${last.load1.toFixed(2)}`}
       </StatTile>
       <StatTile
         role="group"
         label="Memory"
-        value={memory === undefined ? '—' : percentText(memory)}
-        spark={<Spark points={series((s) => s.memory_used_bytes)} max={host.memory_total_bytes} />}
+        value={memory === undefined ? '-' : percentText(memory)}
+        warning={high(memory)}
+        spark={<Spark points={series((s) => s.memory_used_bytes)} max={host.memory_total_bytes} warning={high(memory)} />}
       >
-        {last && `${formatBytes(last.memory_used_bytes)} of ${formatBytes(host.memory_total_bytes)} · swap ${formatBytes(last.swap_used_bytes)} of ${formatBytes(host.swap_total_bytes)}`}
+        {last && <span className="truncate">{formatBytes(last.memory_used_bytes)} of {formatBytes(host.memory_total_bytes)} / swap {formatBytes(last.swap_used_bytes)} of {formatBytes(host.swap_total_bytes)}</span>}
       </StatTile>
       <StatTile
         role="group"
         label="Disk"
-        value={disk && diskTotal > 0 ? percentText((disk.used_bytes / diskTotal) * 100) : '—'}
-        spark={disk && diskTotal > 0 ? <ProgressBar role="meter" aria-label="Data filesystem used" value={disk.used_bytes} max={diskTotal} fillClassName="bg-icon-faint" /> : undefined}
+        value={diskUsed === undefined ? '-' : percentText(diskUsed)}
+        warning={high(diskUsed)}
+        spark={disk && diskTotal > 0
+          ? <ProgressBar role="meter" aria-label="Data filesystem used" value={disk.used_bytes} max={diskTotal} className="h-1.5" fillClassName={high(diskUsed) ? 'bg-state-warning' : undefined} />
+          : undefined}
       >
-        {disk && diskTotal > 0 ? `${formatBytes(disk.used_bytes)} of ${formatBytes(diskTotal)} · data filesystem` : 'Data filesystem usage unavailable'}
+        {disk && diskTotal > 0 ? `${formatBytes(disk.used_bytes)} of ${formatBytes(diskTotal)} / data filesystem` : 'Data filesystem usage unavailable'}
       </StatTile>
       <StatTile
         role="group"
         label="Network"
-        value={received === undefined || sent === undefined ? '—' : `↓ ${rateText(received)} ↑ ${rateText(sent)}`}
+        value={last ? <>↓ {rateText(last.net_rx_bps)}<StatUnit>↑ {rateText(last.net_tx_bps)}</StatUnit></> : '-'}
         spark={<Spark points={series((s) => s.net_rx_bps + s.net_tx_bps)} />}
       >
         Physical interfaces
       </StatTile>
-      <StatTile role="group" label="Sandboxes" value={stats.containersAt === 0 ? '—' : `${stats.containers.length} running`}>
+      <StatTile role="group" label="Sandboxes" value={stats.containersAt === 0 ? '-' : `${stats.containers.length} running`} className={cn(!pressure && '@min-[48rem]/insights:col-span-2')}>
         {stats.containersAt === 0
           ? 'Measuring sandboxes…'
           : [
@@ -62,17 +69,17 @@ export function Kpis({ stats, samples, disk }: { stats: SystemStats; samples: Sy
               browsers > 0 && `${browsers} ${browsers === 1 ? 'browser' : 'browsers'}`,
               `${environments} ${environments === 1 ? 'environment' : 'environments'}`,
               `up ${uptimeText(host.uptime_seconds)}`,
-            ].filter(Boolean).join(' · ')}
+            ].filter(Boolean).join(' / ')}
       </StatTile>
       {pressure && (
         <StatTile
-        role="group"
+          role="group"
           label="Pressure"
-          compact
-          value={`CPU ${percentText(pressure.pressure_cpu!)} · Memory ${percentText(pressure.pressure_memory!)} · I/O ${percentText(pressure.pressure_io!)}`}
+          value={percentText(Math.max(pressure.pressure_cpu!, pressure.pressure_memory!, pressure.pressure_io!))}
           spark={<Spark points={series((s) => Math.max(s.pressure_cpu ?? 0, s.pressure_memory ?? 0, s.pressure_io ?? 0))} max={100} />}
         >
-          Share of the last 10 s some task waited
+          <span className="truncate">CPU {percentText(pressure.pressure_cpu!)}, memory {percentText(pressure.pressure_memory!)}, I/O {percentText(pressure.pressure_io!)}</span>
+          <span className="truncate">Share of the last 10 s some task waited</span>
         </StatTile>
       )}
     </div>

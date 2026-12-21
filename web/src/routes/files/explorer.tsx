@@ -10,6 +10,7 @@ import { type Entry, useExplorer } from '@/routes/files/explorer-provider'
 import { indent, useExpansion, useListing } from '@/routes/files/explorer-state'
 import { FileIcon } from '@/routes/files/file-icon'
 import { NameRow } from '@/routes/files/name-row'
+import { Counts } from '@/routes/diff/patch-view'
 import { childPath, isBaseBranch, parentPath } from '@/routes/files/sources'
 import { useStore } from '@/store'
 
@@ -18,13 +19,15 @@ const linkHint = 'Symlink. Files does not follow links; use the Environment term
 const pendingHint = 'Empty folder: saved when a file is added'
 const pageSize = 500
 export const dropTargetClass = 'bg-accent-soft outline-1 -outline-offset-1 outline-accent'
-const openRow = 'rounded-l-none font-medium before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-accent'
 const spacer = <span className="w-3.5 shrink-0" />
-const noPaths = new Set<string>()
+const noPaths: Touched = new Map()
+
+/** The files this session changed, with their line counts. */
+export type Touched = Map<string, { additions: number; deletions: number }>
 
 interface View {
   openPath: string | null
-  touched: Set<string>
+  touched: Touched
   /** The one row Tab reaches. Empty: the first row, also when this path has no row. */
   tabStop: string
   coarse: boolean
@@ -32,7 +35,7 @@ interface View {
 
 /** One scope's files as a tree: the toolbar, then every folder read lazily
  * from the store's listings. The provider above owns what changes them. */
-export function Explorer({ openPath, touched = noPaths, actions }: { openPath: string | null; touched?: Set<string>; actions?: ReactNode }) {
+export function Explorer({ openPath, touched = noPaths, actions }: { openPath: string | null; touched?: Touched; actions?: ReactNode }) {
   const explorer = useExplorer()
   const { ops } = explorer
   const expansion = useExpansion()
@@ -210,7 +213,7 @@ function Row({ entry, depth, first, expanded, view }: { entry: Entry; depth: num
   if (naming?.kind === 'rename' && naming.path === path) {
     return <NameRow depth={depth} label={`New name for ${name}`} initial={name} leading={leading} onCommit={explorer.commitName} onCancel={explorer.cancelNaming} />
   }
-  const changed = dir ? [...view.touched].some((file) => file.startsWith(`${path}/`)) : view.touched.has(path)
+  const changed = dir ? folderCounts(view.touched, path) : view.touched.get(path)
   const draggable = !view.coarse && !entry.locked && explorer.renamable(entry)
   return (
     <ListRow
@@ -223,8 +226,8 @@ function Row({ entry, depth, first, expanded, view }: { entry: Entry; depth: num
       aria-current={open || undefined}
       aria-keyshortcuts={[explorer.renamable(entry) && 'F2', (ops.can.remove || entry.pending) && 'Delete'].filter(Boolean).join(' ') || undefined}
       tabIndex={path === view.tabStop || (view.tabStop === '' && first) ? 0 : -1}
-      selected={selected.has(path)}
-      className={cn('pr-4 select-none [-webkit-touch-callout:none]', open && openRow)}
+      selected={selected.has(path) || (open && selected.size === 0)}
+      className={cn('select-none [-webkit-touch-callout:none]', open && 'font-medium')}
       style={indent(depth)}
       title={entry.pending ? pendingHint : name}
       draggable={draggable || undefined}
@@ -245,20 +248,31 @@ function Row({ entry, depth, first, expanded, view }: { entry: Entry; depth: num
       }}
       leading={leading}
       trailing={
-        entry.locked || changed ? (
-          // A column of its own at the row's end, so the … button appearing beside it does not move it.
-          <span className="absolute inset-y-0 right-0 flex w-4 items-center justify-center">
-            {entry.locked ? (
-              <span role="img" aria-label="Credential file" title={lockedHint} className="flex"><Lock /></span>
-            ) : (
-              <span role="img" aria-label="Changed in this session" title="Changed in this session" className="size-1.5 rounded-full bg-accent" />
-            )}
+        entry.locked ? (
+          <span role="img" aria-label="Credential file" title={lockedHint} className="flex"><Lock /></span>
+        ) : changed ? (
+          <span
+            role="img"
+            aria-label={`Changed in this session: ${changed.additions} added, ${changed.deletions} removed`}
+            title="Changed in this session"
+            className={cn(dir && 'text-icon-faint [&_*]:text-current')}
+          >
+            <Counts additions={changed.additions} deletions={changed.deletions} />
           </span>
         ) : undefined
       }
       hoverAction={<EntryMenu entry={entry} open={menu} onOpenChange={setMenu} />}
     >
-      <span className={cn(changed && !dir && 'text-accent', entry.pending && 'text-muted italic')}>{name}</span>
+      <span className={cn(entry.pending && 'text-muted italic')}>{name}</span>
     </ListRow>
   )
+}
+
+function folderCounts(touched: Touched, path: string): { additions: number; deletions: number } | undefined {
+  let sum: { additions: number; deletions: number } | undefined
+  for (const [file, counts] of touched) {
+    if (!file.startsWith(`${path}/`)) continue
+    sum = { additions: (sum?.additions ?? 0) + counts.additions, deletions: (sum?.deletions ?? 0) + counts.deletions }
+  }
+  return sum
 }

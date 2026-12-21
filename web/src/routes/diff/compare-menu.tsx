@@ -18,7 +18,7 @@ function Sha({ of }: { of: string }) {
   return <span className="font-code">{of.slice(0, 7)}</span>
 }
 
-// styles.md: inside a selected row, secondary text uses text-text.
+// engineering/design-system/foundations.md#contrast: inside a selected row, secondary text uses text-text.
 const row = 'data-[selected=true]:[&_.text-muted]:text-text'
 const twoLines = 'flex min-w-0 flex-1 flex-col py-1'
 const detail = 'text-ui-sm text-muted tabular-nums'
@@ -78,7 +78,8 @@ export function CompareMenu({ run, comparison, onSelect }: { run: RunRecord; com
       <PopoverTrigger asChild>
         <Button
           variant={comparison.kind === 'all' ? 'ghost' : 'secondary'}
-          size="sm"
+          size="header"
+          className="font-normal"
           hint={comparison.kind === 'since' && comparison.anchor.kind === 'message' ? comparison.anchor.text.slice(0, 300) : 'Compare against'}
         >
           <History />
@@ -160,7 +161,7 @@ export function CompareMenu({ run, comparison, onSelect }: { run: RunRecord; com
                     <span className={twoLines}>
                       <span className="truncate">{label}</span>
                       <span className={`truncate ${detail}`}>
-                        {anchor.kind === 'commit' ? <Sha of={by} /> : by} · {clockTime(anchor.time)}
+                        {anchor.kind === 'commit' ? <><Sha of={by} /> at</> : <>{by} <span className="text-icon-faint">/</span></>} {clockTime(anchor.time)}
                       </span>
                     </span>
                     {selected === `anchor:${anchor.seq}` && <Check aria-label="Showing" />}

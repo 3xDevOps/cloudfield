@@ -4,13 +4,16 @@ import { useSharedPrompt } from '@/components/launch/shared-prompt'
 import { CommandPalette } from '@/components/palette'
 import { PaletteDialogs } from '@/components/palette/dialogs'
 import { CenterView, focusView } from '@/components/shell/center-view'
-import { ConnectionAnnouncer } from '@/components/shell/connection'
+import { ConnectionAnnouncer, ReconnectPill } from '@/components/shell/connection'
 import { useNavShortcuts } from '@/components/shell/nav-shortcuts'
 import { PhoneTabBar } from '@/components/shell/phone-tab-bar'
+import { SidePanelSlot } from '@/components/shell/side-panel'
 import { Sidebar } from '@/components/shell/sidebar'
 import { SignedOutAlert } from '@/components/shell/signed-out-alert'
 import { StaleBanner } from '@/components/shell/stale-banner'
+import { StatusWatch } from '@/components/shell/status-pill'
 import { TopBar } from '@/components/shell/top-bar'
+import { ServerTooOld } from '@/components/server-too-old-banner'
 import { ShortcutsDialog } from '@/components/shortcuts'
 import { UpdateCenter } from '@/components/update-banner'
 import { AppBadge, useBadging } from '@/lib/app-badge'
@@ -30,8 +33,12 @@ export function AppShell() {
   const mobile = useIsMobile()
   const badge = useBadging()
   const stacked = useStore((s) => mobile && s.route.name === 'run')
+  // A session's workbench draws its own cards on the frame.
+  const bench = useStore((s) => !mobile && s.route.name === 'run')
+  const collapsed = useStore((s) => s.sidebarCollapsed)
   return (
-    <div className={cn('flex h-full min-h-0 flex-col bg-canvas text-ui text-text', stacked && 'pt-[var(--safe-top)]')}>
+    // On a desktop the page is a panel inset on the frame; a phone has no room for the gutter.
+    <div className={cn('flex h-full min-h-0 flex-col text-ui text-text', mobile ? 'bg-canvas' : 'bg-chrome', stacked && 'pt-[var(--safe-top)]')}>
       <a
         href="#main"
         onClick={(event) => {
@@ -45,16 +52,23 @@ export function AppShell() {
       {!stacked && <TopBar />}
       <StaleBanner />
       <SignedOutAlert />
-      <div className="relative flex min-h-0 flex-1 overflow-clip">
+      <ServerTooOld />
+      <div className={cn('relative flex min-h-0 flex-1 overflow-clip', !mobile && 'pr-[calc(var(--panel-gap)+env(safe-area-inset-right))] pb-[calc(var(--panel-gap)+env(safe-area-inset-bottom))]', !mobile && collapsed && 'pl-(--panel-gap)')}>
         <Sidebar />
         <main
           id="main"
           tabIndex={-1}
-          className={cn('min-h-0 min-w-0 flex-1 overflow-clip bg-canvas pr-[env(safe-area-inset-right)] outline-none md:pb-[env(safe-area-inset-bottom)]', stacked && 'pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]')}
+          className={cn(
+            'min-h-0 min-w-0 flex-1 overflow-clip outline-none',
+            mobile ? 'bg-canvas pr-[env(safe-area-inset-right)]' : !bench && 'rounded-panel bg-canvas shadow-panel forced-colors:outline-1 forced-colors:outline-solid',
+            stacked && 'pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]',
+          )}
         >
           <CenterView />
         </main>
+        <SidePanelSlot />
         <AssistantPanel />
+        <ReconnectPill />
       </div>
       {mobile || badge ? <AttentionFeed /> : <QuestionFeed />}
       {mobile && <PhoneTabBar />}
@@ -65,6 +79,7 @@ export function AppShell() {
       <ProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
       <UpdateCenter />
       <ConnectionAnnouncer />
+      <StatusWatch />
       {badge && <AppBadge />}
     </div>
   )

@@ -103,6 +103,8 @@ describe('My files', () => {
     expect(actions()).toEqual(['Upload', 'New file', 'New folder', 'Download', 'Refresh', 'Collapse all'])
     expect(toolbar().getByRole('button', { name: 'Download' }).getAttribute('aria-disabled')).toBe('true')
     expect(row(/^\.netrc ?Credential file$/)).toBeDefined()
+    // The lock stays in sight beside the row's … button, so its tooltip can be reached.
+    expect(screen.getByRole('img', { name: 'Credential file' }).className).not.toMatch(/sr-only/)
     expect(row(/^Symlink ?shortcut$/)).toBeDefined()
 
     expect(await menu('notes')).toEqual(['New file', 'New folder', 'Upload files…', 'Upload folder…', 'Download as zip', 'RenameF2', 'Move to…', 'Copy path', 'DeleteDel'])
@@ -248,9 +250,14 @@ describe('Selection and keyboard', () => {
     fireEvent.click(row('notes'))
     const box = (name: string) => row(name).closest('[data-slot=list-row]')!
     expect(row('todo.md').getAttribute('aria-current')).toBe('true')
-    expect(box('todo.md').className).toContain('before:bg-accent')
+    expect(box('todo.md').className).toContain('font-medium')
     expect(box('todo.md').hasAttribute('data-selected')).toBe(false)
     expect(box('notes').hasAttribute('data-selected')).toBe(true)
+
+    row('notes').focus()
+    await userEvent.keyboard('{Escape}')
+    expect(box('notes').hasAttribute('data-selected')).toBe(false)
+    expect(box('todo.md').hasAttribute('data-selected')).toBe(true)
   })
 
   it('counts a selection of several rows in the toolbar and clears it', async () => {
@@ -513,7 +520,7 @@ describe('Upload', () => {
     await choose('Files…')
     fireEvent.change(screen.getByLabelText('Files to upload'), { target: { files: [named('a.txt'), named('b.txt'), named('c.txt'), big] } })
     const column = within(screen.getByRole('complementary', { name: 'Files' }))
-    await waitFor(() => expect(within(column.getByRole('status')).getByText(/^Uploading 1 of 4 to ~\/notes · a\.txt · 0 B of /)).toBeDefined())
+    await waitFor(() => expect(within(column.getByRole('status')).getByText(/^Uploading 1 of 4 to ~\/notes: a\.txt, 0 B of /)).toBeDefined())
     await waitFor(() => expect(homeUpload).toHaveBeenCalledTimes(1))
     first.resolve({})
 

@@ -6,5 +6,5 @@ export function SectionLabel({
   className,
   ...props
 }: React.ComponentProps<'p'> & { as?: 'p' | 'h2' | 'h3' }) {
-  return <Tag data-slot="section-label" className={cn('text-ui-sm font-medium text-muted', className)} {...props} />
+  return <Tag data-slot="section-label" className={cn('text-eyebrow text-muted', className)} {...props} />
 }

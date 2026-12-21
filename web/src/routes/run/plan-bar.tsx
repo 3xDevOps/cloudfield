@@ -1,9 +1,11 @@
 import { useId, useLayoutEffect, useRef } from 'react'
+import { ChevronRight, ListTodo } from '@/components/icons'
+import { Button } from '@/components/ui/button'
 import { PlanEntries } from '@/components/ui/session-blocks'
-import { StatusDot } from '@/components/ui/status-dot'
-import { WorkGroup } from '@/components/ui/timeline'
+import { StatusMark } from '@/components/ui/status-dot'
+import { chevronTurn, cn } from '@/lib/utils'
 import { useRunFinished } from '@/routes/run/agents-bar'
-import { toggleSessionBar } from '@/routes/run/session-bars'
+import { toggleSessionBar, trayItem, trayList } from '@/routes/run/session-bars'
 import { useStore } from '@/store'
 
 const rowID = 'plan-bar'
@@ -29,27 +31,22 @@ export function PlanBar({ runID }: { runID: string }) {
     box.current!.scrollTop += entry.top - list.top - (list.height - entry.height) / 2
   }, [open, hidden])
   if (hidden) return null
+  const live = Boolean(current && working)
   return (
     <section aria-label="To-dos" data-slot="plan-bar" className="contents">
-      <div ref={box} id={listID} hidden={!open} className="order-first max-h-48 overflow-y-auto border-b border-seam pt-1 pl-5 max-md:max-h-[30dvh]">
+      <div ref={box} id={listID} hidden={!open} className={cn(trayList, 'px-1 pt-2')}>
         {open && <PlanEntries entries={plan!} live={working} fold={false} />}
       </div>
-      <div data-bar-row>
-        <WorkGroup
-          summary={(
-            <span className="flex min-w-0 items-center gap-2">
-              <StatusDot tone={current && working ? 'working' : 'neutral'} pulse={Boolean(current) && working} />
-              <span className="sr-only">To-dos, {done} of {plan!.length} done{!open && `, ${current && working ? 'now' : 'next'}:`}</span>
-              <span aria-hidden="true" className="shrink-0">To-dos <span className="tabular-nums">{done}/{plan!.length}</span></span>
-              {!open && <>{' '}<span className="truncate text-text">{shown.content}</span></>}
-            </span>
-          )}
-          expanded={open}
-          controls={listID}
-          opensUp
-          onToggle={() => toggleSessionBar(runID, rowID, !open)}
-        />
-      </div>
+      <Button variant="ghost" size="card" aria-expanded={open} aria-controls={listID} className={cn(trayItem, 'col-start-2')} onClick={() => toggleSessionBar(runID, rowID, !open)}>
+        {live ? <StatusMark tone="working" mark="turn" /> : <ListTodo className="text-icon-faint" />}
+        <span className="sr-only">To-dos, {done} of {plan!.length} done{!open && `, ${live ? 'now' : 'next'}: ${shown.content}`}</span>
+        <span aria-hidden className="tabular-nums">
+          <span className="@max-[520px]/composer:hidden">To-dos </span>
+          <span className="font-medium text-text">{done}</span> of {plan!.length}
+        </span>
+        {!open && <span aria-hidden className="max-w-64 min-w-0 truncate text-text @max-[520px]/composer:hidden">{shown.content}</span>}
+        <ChevronRight aria-hidden className={cn('size-3 text-icon-faint @max-[420px]/composer:hidden', chevronTurn, open && '-rotate-90')} />
+      </Button>
     </section>
   )
 }

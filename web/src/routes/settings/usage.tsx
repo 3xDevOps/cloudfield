@@ -4,7 +4,6 @@ import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import type { Tone } from '@/components/ui/status-dot'
 import { api, ApiError, type Api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import type { AccountAccess, Member, UsageProvider, UsageProviderName, UsageProviderStatus, UsageWindow } from '@/lib/types'
@@ -67,7 +66,7 @@ const exhaustedPercent = 95
 /** The windows internal/fallback judges a Claude Code login on, and only from a current read; a per-model window shows usage alone. */
 const startWindows = ['five_hour', 'seven_day']
 
-/** "At its limit (7 days) · resets in 1d 16h" while a window the server judges is run out; the one that resets last says when the login serves again. */
+/** "At its limit (7 days), resets in 1d 16h" while a window the server judges is run out; the one that resets last says when the login serves again. */
 export function limitWords(provider: UsageProvider | undefined, now: number): string | null {
   if (provider?.status !== 'ok') return null
   const spent = currentWindows(provider, now).filter((window) => startWindows.includes(window.id) && window.used_percent >= exhaustedPercent)
@@ -75,21 +74,19 @@ export function limitWords(provider: UsageProvider | undefined, now: number): st
   const resets = (window: UsageWindow) => (window.resets_at ? Date.parse(window.resets_at) : Infinity)
   const last = spent.reduce((latest, window) => (resets(window) > resets(latest) ? window : latest))
   const reset = resetsIn(last.resets_at, now, true)
-  return `At its limit (${last.label})${reset ? ` · ${reset}` : ''}`
+  return `At its limit (${last.label})${reset ? `, ${reset}` : ''}`
 }
 
-type MeterTone = Extract<Tone, 'failed' | 'needs-you' | 'done'>
+type MeterTone = 'warning' | 'normal'
 
+/** A limit used to 80% or more is a warning, at the limit included. */
 export function tone(percent: number): MeterTone {
-  if (percent >= 100) return 'failed'
-  if (percent >= 80) return 'needs-you'
-  return 'done'
+  return percent >= 80 ? 'warning' : 'normal'
 }
 
 const fill: Record<MeterTone, string> = {
-  failed: 'bg-state-failed',
-  'needs-you': 'bg-state-needs-you',
-  done: 'bg-state-done',
+  warning: 'bg-state-warning',
+  normal: 'bg-accent',
 }
 
 /** One meter per usage window; `label` names the login or provider in each meter's accessible name. */
@@ -103,7 +100,7 @@ export function UsageMeters({ label, windows, now, days }: { label: string; wind
             <div className="flex min-w-0 items-baseline justify-between gap-2 text-ui-sm">
               <span className="min-w-0 truncate text-text">{window.label}</span>
               <span className="shrink-0 tabular-nums text-muted">
-                {Math.round(window.used_percent)}% used{reset && ` · ${reset}`}
+                {Math.round(window.used_percent)}% used{reset && ` / ${reset}`}
               </span>
             </div>
             <ProgressBar
@@ -232,7 +229,7 @@ export function UsageSection({ client = api }: { client?: UsageClient }) {
   if (!selfID) return null
 
   return (
-    <SettingsSection title="Subscription usage" id="subscription-usage" scope="Your account">
+    <SettingsSection title="Subscription usage" id="subscription-usage">
       <SettingRow
         label="Account"
         labelFor="usage-account"

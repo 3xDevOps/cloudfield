@@ -290,8 +290,8 @@ on their computer and approve the code at github.com/login/device.
 
 In **First session** or **New session**, select your workspace, **Codex**
 and **Enhanced**. Keep the default [permission](security.md#permission-tiers).
-In **Task**, enter "Add a one-sentence project summary to README.md. Leave
-it for me to review." Click **Launch**.
+In the task box ("What should the agent do?"), enter "Add a one-sentence
+project summary to README.md. Leave it for me to review." Click **Launch**.
 
 Or run this on your computer, replacing `myproject` with your workspace name.
 
@@ -389,6 +389,23 @@ view such as **Changes** to an edge of the page. **Split right** and **Split
 down** are at the top right of the focused tile, with **Maximize** once there
 are two tiles. Closing a
 tab never ends its session.
+
+### The status pill
+
+The pill at the right end of every page's toolbar counts what needs you,
+the sessions that failed and the ones working, for example
+`3 need you / 1 failed / 2 working`. Its first number is the count on the
+**Needs you** tab. A failed session waits there until it is opened, so it
+counts in both of the first two numbers. The pill reads **All quiet** when
+nothing works or waits. On a computer, when a session starts needing you,
+fails or finishes, the pill names it for six seconds.
+
+Click the pill, or press **Cmd+J** on macOS or **Alt+J** on Windows and
+Linux, to open the status panel. It lists what needs you, with the same
+answers as the **Needs you** page. It also lists the sessions working, with
+their to-dos where the agent reports them, and those that finished since
+anyone opened them. **Esc** closes it. Inside a terminal on Windows
+and Linux, Alt+J stays with the terminal, so click the pill there.
 
 From the CLI, on your computer:
 

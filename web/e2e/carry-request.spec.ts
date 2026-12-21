@@ -26,7 +26,8 @@ test('a carried session\'s start request waits in Needs you with how long it wai
   await page.goto(url)
   const card = requestCard(page)
   await expect(card).toBeVisible()
-  await expect(card).toContainText(/Start request · Waiting 2\dm/)
+  await expect(card.getByText('Start request', { exact: true })).toBeVisible()
+  await expect(card).toContainText(/Waiting 2\dm/)
   await expect(card.getByText(why)).toBeVisible()
   await expect(card.locator('pre').getByText(failed)).toBeVisible()
   await expect(card.getByText(question)).toBeVisible()
@@ -42,7 +43,7 @@ test('a carried session\'s start request waits in Needs you with how long it wai
   await expect(allow).toBeVisible()
   await expect(deny).toBeVisible()
   const [a, d] = [(await allow.boundingBox())!, (await deny.boundingBox())!]
-  expect(Math.abs(a.y - d.y), 'side by side at 1280').toBeLessThan(1)
+  expect(a.y + a.height, 'Start first, as a row above Keep it stopped, at 1280').toBeLessThanOrEqual(d.y)
   expect(await overflowX(page)).toBe(0)
   await page.mouse.move(0, 0)
   await page.screenshot({ path: testInfo.outputPath('carry-request-1280.png'), animations: 'disabled' })
@@ -52,7 +53,7 @@ test('a carried session\'s start request waits in Needs you with how long it wai
     await expect(card.getByRole('button', { name: 'Keep it stopped' })).toBeInViewport()
     for (const name of ['Start with my GitHub login', 'Keep it stopped']) expect(await clipped(card.getByRole('button', { name })), `${name} at ${width}`).toBe(0)
     const [a, d] = [(await allow.boundingBox())!, (await deny.boundingBox())!]
-    expect(d.y + d.height, `stacked at ${width}`).toBeLessThanOrEqual(a.y)
+    expect(a.y + a.height, `Start first at ${width}`).toBeLessThanOrEqual(d.y)
     expect(Math.abs(a.width - d.width), `as wide at ${width}`).toBeLessThan(1)
     await expect(card.getByRole('button', { name: 'Show more' })).toHaveCount(0)
     const body = (await card.getByText(failed).boundingBox())!
@@ -65,7 +66,7 @@ test('a carried session\'s start request waits in Needs you with how long it wai
   await expect.poll(() => sent).toEqual([expect.objectContaining({ run_id: 'run-ended-1', request_id: 'carry-q8w2', option_id: 'deny-once' })])
 })
 
-test("on the server's own dashboard Start is shown disabled, not as the primary answer, with why directly under it", async ({ page, aether }, testInfo) => {
+test("on the server's own dashboard Start is shown disabled, not as the primary answer, with why directly under the answers", async ({ page, aether }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 800 })
   const { url } = await plantRequest(page, aether, true)
   await page.goto(url)
@@ -75,13 +76,14 @@ test("on the server's own dashboard Start is shown disabled, not as the primary 
   await expect(allow).toHaveAccessibleDescription(noDevice)
   await expect(allow).not.toHaveClass(/bg-action/)
   const why = card.getByText(noDevice)
+  const answers = card.getByRole('group', { name: /^Answers to / })
   for (const width of [1280, 430, 360]) {
     await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 })
     await expect(why).toBeVisible()
-    const [a, w] = [await box(allow), await box(why)]
-    expect(w.y, `why below Start at ${width}`).toBeGreaterThanOrEqual(a.y + a.height)
-    expect(w.y - (a.y + a.height), `why directly under Start at ${width}`).toBeLessThan(16)
-    expect(Math.abs(w.x - a.x), `why aligned with Start at ${width}`).toBeLessThan(1)
+    const [a, w] = [await box(answers), await box(why)]
+    expect(w.y, `why below the answers at ${width}`).toBeGreaterThanOrEqual(a.y + a.height)
+    expect(w.y - (a.y + a.height), `why directly under the answers at ${width}`).toBeLessThan(16)
+    expect(Math.abs(w.x - a.x), `why aligned with the answers at ${width}`).toBeLessThan(1)
   }
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.mouse.move(0, 0)

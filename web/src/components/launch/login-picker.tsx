@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { kindWords, loginAgent } from '@/components/agents/agent-logins'
 import { Coins, Plus } from '@/components/icons'
 import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
@@ -45,14 +45,14 @@ function payers(logins: AgentLogin[]): string {
 function CostLine({ children }: { children: ReactNode }) {
   return (
     <p className="flex items-start gap-1.5 text-ui-sm text-text">
-      <Coins aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted" />
+      <span className="flex h-lh shrink-0 items-center"><Coins aria-hidden className="size-3.5 shrink-0 text-muted" /></span>
       <span className="min-w-0 break-words">{children}</span>
     </p>
   )
 }
 
-/** The one switch for whether the session may move to another login, or account with `accounts`; it sets `no_fallback`. */
-export function MoveSwitch({ accounts, moves, onMoves, disabled }: {
+/** The one box for whether the session may move to another login, or account with `accounts`; it sets `no_fallback`. */
+export function MoveChoice({ accounts, moves, onMoves, disabled }: {
   accounts: boolean
   moves: boolean
   onMoves: (on: boolean) => void
@@ -60,17 +60,29 @@ export function MoveSwitch({ accounts, moves, onMoves, disabled }: {
 }) {
   const id = useId()
   return (
-    <div className="flex min-h-7 items-center justify-between gap-3 coarse:min-h-11">
+    <div className="flex min-h-7 items-center gap-2.5 coarse:min-h-11">
+      <Checkbox id={id} checked={moves} disabled={disabled} onCheckedChange={(on) => onMoves(on === true)} />
       <Label htmlFor={id}>{accounts ? 'Move to another login or account when one runs out' : 'Move to another login when one runs out'}</Label>
-      <Switch id={id} checked={moves} disabled={disabled} onCheckedChange={onMoves} />
     </div>
   )
+}
+
+/** The automatic logins billed per use a move could reach from the login the session starts on. */
+function perUseReach(logins: AgentLogin[], start: AgentLogin | undefined) {
+  return logins.filter((login) => login.automatic && login.per_use && login !== start)
+}
+
+/** Whether a launch with this Login choice can be billed per use, which LoginPicker spells out in its cost lines. */
+export function billedPerUse(logins: AgentLogin[], value: string, moves: boolean) {
+  const start = value ? logins.find((login) => login.id === value) : logins.find((login) => login.automatic)
+  if (value && !start) return false
+  return !!start?.per_use || (moves && perUseReach(logins, start).length > 0)
 }
 
 /**
  * Which of the member's own logins a launch starts on; '' lets the server choose. A `value` the list no longer holds shows no choice.
  * `usage` is any login's usage the dialog already read, by login id, for its limit state; `moves` is whether automatic changes are on.
- * `move` is the MoveSwitch, shown under the help. `onAdd` makes the last entry Add a login…, disabled with `addRefused` when the server refuses added logins.
+ * `move` is the MoveChoice, shown under the help. `onAdd` makes the last entry Add a login…, disabled with `addRefused` when the server refuses added logins.
  */
 export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage = {}, now, moves, move, disabled }: {
   logins: AgentLogin[]
@@ -88,12 +100,10 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
   const picked = logins.find((login) => login.id === value)
   const known = value === '' || picked !== undefined
   const pickedLimit = picked && limitWords(usage[picked.id], now)
-  const detail = (login: AgentLogin) => [kindWords(login), login.per_use && 'billed per use', !login.automatic && 'Automatic off', limitWords(usage[login.id], now)].filter(Boolean).join(' · ')
-  // The automatic logins billed per use a move could reach from the login the session starts on.
+  const detail = (login: AgentLogin) => [kindWords(login), login.per_use && 'billed per use', !login.automatic && 'Automatic off', limitWords(usage[login.id], now)].filter(Boolean).join(' / ')
   // Radix's typeahead on the closed field picks items too, and Add a login… is an action, not a value.
   const listOpen = useRef(false)
-  const start = picked ?? first
-  const reach = logins.filter((login) => login.automatic && login.per_use && login !== start)
+  const reach = perUseReach(logins, picked ?? first)
   const never = reach.length ? `: it never moves to ${orList(reach.map((login) => login.name))}` : ''
   const help = picked
     ? !moves
@@ -107,7 +117,7 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
       ? ''
       : `Starts on your first automatic login, even at its limit, and stays on it${never}.`
   return (
-    <div className="flex min-w-0 flex-col gap-1">
+    <div className="flex min-w-0 flex-col gap-1.5">
       <Label htmlFor="launch-login">Login</Label>
       <Select value={known ? value || automatic : ''} onOpenChange={(open) => { listOpen.current = open }} onValueChange={(next) => next === addLogin ? listOpen.current && onAdd?.() : onChange(next === automatic ? '' : next)} disabled={disabled}>
         <SelectTrigger id="launch-login" className="w-full min-w-0">

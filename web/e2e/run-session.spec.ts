@@ -67,7 +67,7 @@ test('an Enhanced run streams, answers a permission, takes a message and stops o
   await expect(page.getByText('Answer the request above to continue.')).toBeVisible()
   await page.getByRole('toolbar', { name: 'Session actions' }).getByRole('button', { name: 'Answer' }).click()
   await expect(card).toBeFocused()
-  await expect(card.getByRole('radio')).toHaveText(['Just once', "Agent's own rule"])
+  await expect(card.getByRole('radio')).toHaveText(['Just once', "Agent's own rule", 'This session', 'All my sessions'])
   await expect(card.getByRole('button', { name: 'Reject', exact: true })).toHaveAttribute('aria-keyshortcuts', '2')
   await expect(card.getByRole('button', { name: 'Allow', exact: true })).toHaveAttribute('aria-keyshortcuts', '1')
   await expect(page.getByRole('log', { name: 'Chat' }).getByText('Waiting for your approval: rm -rf build')).toBeVisible()
@@ -79,7 +79,7 @@ test('an Enhanced run streams, answers a permission, takes a message and stops o
   // The chat list still scrolls and measures rows after a turn ends or a block opens, and a click whose
   // button moves between mouse down and up never fires, so these disclosures open from the keyboard.
   await asked.press('Enter')
-  await expect(log.getByText(/Allowed once · run/)).toBeVisible()
+  await expect(log.getByText(/Allowed once \/ run/)).toBeVisible()
   await expect.poll(async () => {
     const [row, view] = await Promise.all([log.getByText('permission: allow').boundingBox(), log.boundingBox()])
     return Boolean(row && view && row.y >= view.y && row.y + row.height <= view.y + view.height)
@@ -101,9 +101,9 @@ test('an Enhanced run streams, answers a permission, takes a message and stops o
     // The region is display: contents and has no box of its own, so its row is measured.
     const row = todos.getByRole('button')
     const [bar, composer] = await Promise.all([row.boundingBox({ timeout: 50 }).catch(() => null), box.boundingBox()])
-    if (!bar || !composer || bar.y + bar.height > composer.y) return ''
+    if (!bar || !composer || bar.y < composer.y + composer.height) return ''
     return (await row.textContent({ timeout: 50 }).catch(() => null)) ?? ''
-  }, { message: 'the to-do list is pinned above the composer while the turn runs', intervals: [100], timeout: 30_000 }).toMatch(/To-dos [0-2]\/3/)
+  }, { message: 'the to-dos sit in the tray under the message box while the turn runs', intervals: [100], timeout: 30_000 }).toMatch(/To-dos [0-2] of 3/)
   // The mock advertises steering but does not implement it, so wait for the turn to end and its block to shut.
   const steps = log.getByRole('button', { name: /^Read 2 files, ran 1 command and edited 1 file/ })
   await expect(steps).toHaveAttribute('aria-expanded', 'false', { timeout: 30_000 })
@@ -219,7 +219,7 @@ test('an Enhanced run holding background work stays working, asks while it waits
   expect(parked.map((event) => event.payload.reason)).toEqual(['turn ended without a report'])
   // An unreported turn end is a quiet Turn ended that asks nothing, and its tooltip says why.
   await expect(runs.getByRole('button', { name: /^Turn ended · / })).toBeVisible()
-  await expect(header.locator('[title^="Turn ended since"]')).toHaveAttribute('title', /^Turn ended since [^—]*\. Why: the turn ended\.$/)
+  await expect(header.locator('[title^="Turn ended since"]')).toHaveAttribute('title', /^Turn ended since [^:]*\. Why: the turn ended\.$/)
   await expect(page.getByText(/send a message to continue/i)).toHaveCount(0)
 
   await box.fill('hold in background')

@@ -50,7 +50,7 @@ export function isLive(watch: Pick<Watch, 'state'>): boolean {
 
 /** Who keeps the watch, when it is not the member's own doing in the dashboard. */
 export function sourceLabel(watch: Pick<Watch, 'source'>): string | undefined {
-  return watch.source === 'assistant' ? 'Kept by the assistant' : undefined
+  return watch.source === 'assistant' ? 'Kept by the Assistant' : undefined
 }
 
 export function targetKindLabel(target: WatchTarget): string {
@@ -58,7 +58,7 @@ export function targetKindLabel(target: WatchTarget): string {
     case 'run':
       return 'Session'
     case 'pr':
-      return `PR #${target.number ?? '?'}${target.repo ? ` · ${target.repo}` : ''}`
+      return `PR #${target.number ?? '?'}${target.repo ? ` in ${target.repo}` : ''}`
   }
 }
 

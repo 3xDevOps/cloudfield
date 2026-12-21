@@ -41,7 +41,7 @@ const trigger = () => screen.getByRole('combobox', { name: 'Model the assistant 
 describe('assistant model setting', () => {
   it('waits for the assistant to have an agent', async () => {
     show()
-    expect(await screen.findByText('Choose the assistant’s agent first: open the assistant and sign in.')).toBeDefined()
+    expect(await screen.findByText('Choose the Assistant’s agent first: open the Assistant and sign in.')).toBeDefined()
     expect(screen.queryByRole('combobox', { name: 'Model the assistant uses' })).toBeNull()
   })
 
@@ -91,7 +91,7 @@ describe('assistant model setting', () => {
     show('claude', { model: 'claude-retired-4', model_agent: 'claude' })
     await waitFor(() => expect(trigger()).toHaveProperty('disabled', false))
     expect(trigger().textContent).toBe('claude-retired-4')
-    expect(await screen.findByText('Not in Claude Code’s list now. The assistant still asks for it; pick another model or Agent default to change it.')).toBeDefined()
+    expect(await screen.findByText('Not in Claude Code’s list now. The Assistant still asks for it; pick another model or Agent default to change it.')).toBeDefined()
   })
 
   it('goes back to Agent default while the model list fails', async () => {

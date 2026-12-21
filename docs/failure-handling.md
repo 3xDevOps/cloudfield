@@ -172,7 +172,7 @@ evidence:
 | `system_fault` | Every read of the session's conditions failed for an hour, counted from the first failure or from the wait's report if later. A read that succeeds starts the hour over, and so does a server restart. Before that the wait is `source_unknown`. | `Needs you`, reason `wait broken: cannot read this session's wait conditions for over 1h, so the agent will not be woken`, and the read error. | Yes. |
 | `unverified` | The agent named no condition, or only ones that left pending before its current turn or whose wake was delivered. Once delivered, including a condition that resolved inside the agent's own report, the session waits on its agent, not on the condition. | The state, as described above. It goes stale like a wait with no condition. | No, until the wake has sat unread for 10 minutes: then the session is [stalled](#stalled). |
 
-The dashboard words the same evidence as "Waiting on <condition> · checked
+The dashboard words the same evidence as "Waiting on <condition> / checked
 2m ago", "Waiting on <condition>: status unknown since 01:10" or "Wait
 fault: <condition>".
 `wait` reaches every workspace member, so it never holds what a read found
@@ -385,7 +385,7 @@ woken, which is inexact for unread mail from another session.
 
 A reported success puts the session up for review. A row above the message
 box on the session page says what is true of its work and names what closing
-affects, such as **Finished · merged into main** or **Finished · commits not
+affects, such as **Finished / merged into main** or **Finished / commits not
 merged into main**; its arrow opens the list. It offers the close that fits:
 
 - **Mark complete** closes a live session as `completed`: it commits, publishes
@@ -419,8 +419,8 @@ Any new turn clears the review, and a later success report asks again.
 **Mark all complete…** on the Finished: review header closes every one of
 your own sessions in that group at once, each the same as **Mark complete**
 on its page. It is on the group's header in the board's list and phone views,
-on the `Finished: review · N` sub-header at the top of Finished in the
-three-column board, and on **Finished: review the result** in Needs you,
+beside **To review** inside Finished in the three-column board, and on
+**Finished: review the result** in Needs you,
 where it takes every workspace and exactly the sessions that group lists:
 not those you put off with **Review later**, nor one showing another row,
 such as a teammate's question. Teammates' sessions in the group are
@@ -446,6 +446,31 @@ to the server fails, it lists the sessions whose close is not known and
 those not tried. A connector's
 `aether_mark_reviewed` takes `all: true`
 ([connectors.md](connectors.md#writes)).
+
+### The Review page
+
+The **Review** tab, after **Needs you**, lists every finished session that
+waits for a decision, in all your workspaces: **To review**, newest first,
+then **Kept for later**. Its count is green; **Needs you** stays for work that
+blocks an agent. The sidebar's **Finished: review** group and the session's
+own row work as before.
+
+Pick a session to read its task, the agent's success report and its
+**Changes** beside the list, then decide in the bar under them: **Mark
+complete**, **Not yet**, **Review later**, **Open pull request** or
+**Close…**, with the same checks as the session page. Opening a session in
+Review counts as opening its result, so **Mark complete** is offered at once.
+**Open session** opens its page. A decided session leaves the list and stays
+open with its outcome.
+
+Up and Down move through the list and Enter opens a session. With
+**Single-key shortcuts** on in Settings, `J` and `K` open the next and
+previous one. On a phone, open **Review** from **More**, whose tile shows the
+count: the list comes first, the session on its own screen.
+
+It worked if the session leaves the list and the tab's count falls. If
+**Mark complete** is missing, you may not close that session: the bar names
+its owner, who is asked to mark it complete.
 
 ### Before a close
 
@@ -2308,7 +2333,7 @@ started in Standard and switched to Enhanced, whose container would rerun its
 launch command.
 
 While it sleeps, the Chat view shows a one-row notice, **Asleep since
-&lt;time&gt; · processes stopped**, with **Resume** at its end. Selecting the
+&lt;time&gt;, processes stopped**, with **Resume** at its end. Selecting the
 row unfolds what the sleep kept and what it stopped. A session VM saved to
 disk reads **Asleep since &lt;time&gt;** alone, because its processes are
 saved. While the session wakes, the row reads **Waking…**.

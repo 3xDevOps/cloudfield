@@ -26,7 +26,7 @@ test('a toast clears the tab bar on a phone', async ({ page, aether }) => {
   await page.getByRole('dialog', { name: 'More' }).getByRole('button', { name: 'Templates' }).tap()
   await page.getByRole('option', { name: 'Template nightly' }).tap()
   await page.getByRole('button', { name: 'More for nightly', exact: true }).tap()
-  await page.getByRole('menuitem', { name: 'Delete', exact: true }).tap()
+  await page.getByRole('menuitem', { name: 'Delete…', exact: true }).tap()
   await page
     .getByRole('alertdialog')
     .getByRole('button', { name: 'Delete', exact: true })

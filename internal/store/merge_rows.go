@@ -78,6 +78,7 @@ func mergeRows(ctx context.Context, tx *sql.Tx, survivor, absorbed domain.Member
 			OR (member_id = ?2 AND run_id IN (SELECT id FROM visible_runs WHERE member_id IN (?1, ?2)))`},
 		{"account links", `DELETE FROM identity_invitations WHERE consumed_at IS NULL AND member_id IN (?1, ?2)`},
 		{"identities", `UPDATE member_identities SET member_id = ?2 WHERE member_id = ?1`},
+		{"picture", `DELETE FROM member_pictures WHERE member_id = ?1`},
 		{"devices", `UPDATE member_devices SET member_id = ?2 WHERE member_id = ?1`},
 		// A start request of a tree the absorbed member owned waits on the
 		// survivor once its sessions move, and is pushed to them anew.

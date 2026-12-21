@@ -1,6 +1,6 @@
-import type { Tone } from '@/components/ui/status-dot'
+import type { Mark, Tone } from '@/components/ui/status-dot'
 import { branchLabel } from '@/lib/repos'
-import { stateLabel, stateTone, type PresentationState, type RunPresentation } from '@/lib/status'
+import { type PresentationState, type RunPresentation, stateLabel, stateMark, stateTone } from '@/lib/status'
 import { isLaunch } from '@/store/session-rows'
 import { workSummary } from '@/store/session-steps'
 import { agentLabel, agentState, type AgentIndex, type AgentState, type Subagent } from '@/store/subagents'
@@ -37,6 +37,7 @@ export interface WorkflowNode {
 
 export const workflowLabel: Record<WorkflowState, string> = { ...stateLabel, pending: 'Not started', unknown: 'Not checked yet' }
 export const workflowTone: Record<WorkflowState, Tone> = { ...stateTone, pending: 'neutral', unknown: 'neutral' }
+export const workflowMark: Partial<Record<WorkflowState, Mark>> = stateMark
 
 const settled = new Set<WorkflowState>(['completed', 'merged', 'closed'])
 
@@ -144,7 +145,7 @@ function agentNode(agent: Subagent): Omit<WorkflowNode, 'parentId' | 'children'>
       kind: agent.workflow ? 'workflow' : 'agent',
       state,
       label: agentLabel(agent),
-      detail: [detail, workSummary([...tools.values()])].filter(Boolean).join(' · ') || undefined,
+      detail: [detail, workSummary([...tools.values()])].filter(Boolean).join(' / ') || undefined,
       startedAt: agent.startedAt,
       endedAt: state === 'working' || state === 'running' ? undefined : agent.settledAt,
       agentId: agent.id,

@@ -4,13 +4,14 @@
 on Cloudfield with Knowledge enabled for a workspace. On v0.10.0,
 use [team memory](memory.md) to share decisions.
 
-## The Knowledge page
+## The Knowledge view
 
-Choose **Knowledge** and check the workspace at the top of the page.
-Knowledge is off by default. There is no dashboard or CLI switch.
-If you cannot see the page, use [team memory](memory.md) instead.
+Open **Memory**, choose the **Knowledge** view and check the workspace at
+the start of the toolbar. Knowledge is off by default. There is no dashboard
+or CLI switch. If you cannot see the view, use [team memory](memory.md)
+instead.
 
-Open **Rules** to see the instructions that apply to sessions. Check
+The view lists the instructions that apply to sessions. Check
 each rule's text and scope. A directive is temporary, so check its
 expiry too. Under **Applies to**, choose the whole workspace, one
 repository, paths, your own sessions or a single session.
@@ -55,7 +56,7 @@ repository, paths, your own sessions or a single session.
 - **`permission denied`.** Ask a workspace admin to review a shared
   rule. If you can propose a change, choose **Propose rule**. Withdrawing
   a rule keeps its [version history](privacy.md#team-memory).
-- **`method not found`.** The dashboard's Rules tab uses
+- **`method not found`.** The dashboard's Knowledge view uses
   `knowledge.list`, `knowledge.show`, `knowledge.write`,
   `knowledge.propose`, `knowledge.activate`, `knowledge.supersede` and
   `knowledge.invalidate`. The session's Context section uses

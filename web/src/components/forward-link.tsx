@@ -1,8 +1,7 @@
 import { useRef } from 'react'
-import { Copy, ExternalLink } from '@/components/icons'
-import { Button } from '@/components/ui/button'
+import { ExternalLink } from '@/components/icons'
+import { CopyButton } from '@/components/ui/copy-button'
 import type { LocalForward } from '@/lib/api'
-import { copyText } from '@/lib/clipboard'
 import { forwardURL } from '@/lib/ports'
 
 export function ForwardLink({ forward }: { forward: LocalForward }) {
@@ -14,7 +13,7 @@ export function ForwardLink({ forward }: { forward: LocalForward }) {
         <span className="truncate">{url}</span>
         <ExternalLink aria-hidden className="size-3.5 shrink-0 coarse:size-4" />
       </a>
-      <Button type="button" variant="ghost" size="icon-sm" label={`Copy ${url}`} hint="Copy address" onClick={() => void copyText(url, link.current)}><Copy /></Button>
+      <CopyButton text={url} label={`Copy ${url}`} hint="Copy address" source={link} />
     </span>
   )
 }

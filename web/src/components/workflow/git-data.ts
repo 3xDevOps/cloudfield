@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { createContext, useEffect } from 'react'
 import { create } from 'zustand'
 import { api, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
@@ -74,6 +74,9 @@ export function useAhead(runID: string): number {
 }
 
 const usePrimaries = create<Record<string, true>>(() => ({}))
+
+/** True inside a view whose one filled button sits outside its Changes, as Review's decision does: Changes' own actions are then secondary. */
+export const PrimaryElsewhere = createContext(false)
 
 /** Whether a full card for the run offers a primary action, which then is the view's one filled button. */
 export function useCardPrimary(runID: string): boolean {

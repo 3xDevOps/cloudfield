@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import type * as React from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { VList, type CacheSnapshot, type VListHandle } from 'virtua'
+import { ArrowDown } from '@/components/icons'
 import type { Tone } from '@/components/ui/status-dot'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -9,7 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { api } from '@/lib/api'
 import { useRefuseStrayFileDrops } from '@/lib/file-drag'
-import { useDelayed } from '@/lib/hooks'
+import { prefersReducedMotion, useDelayed } from '@/lib/hooks'
 import { memberName } from '@/lib/member-name'
 import { backgroundReason, liveStateOf, runLabel, stateTone } from '@/lib/status'
 import { RunFileLinks } from '@/routes/files/path-link'
@@ -18,10 +19,8 @@ import type { RoomMessage } from '@/lib/types'
 import { modeLabel } from '@/routes/run/agent-name'
 import { FrameFocusContext } from '@/routes/run/agent-context'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
-import { AgentsBar } from '@/routes/run/agents-bar'
-import { ChangesBar } from '@/routes/run/changes-bar'
 import { FinishBox } from '@/routes/run/finish-box'
-import { PlanBar } from '@/routes/run/plan-bar'
+import { ChangesNote } from '@/routes/run/changes-bar'
 import { Composer } from '@/routes/run/composer'
 import { useComposerDrop } from '@/routes/run/composer-dropzone'
 import type { RunNavigation } from '@/routes/run/header'
@@ -30,6 +29,7 @@ import { SessionFailureCallout } from '@/routes/run/session-failure'
 import { SleepCallout } from '@/routes/run/sleep-callout'
 import { StallCallout } from '@/routes/run/stall-recovery'
 import { RequestDock } from '@/routes/run/request-dock'
+import { SessionTray } from '@/routes/run/session-tray'
 import { requestAnnouncement } from '@/routes/run/session-requests'
 import { EnteringRow, rowGap, sessionColumn, TimelineRow, useArrivals, useFlatRows, useRowContext, type FlatRow, type OpenPolicy } from '@/routes/run/session-rows'
 import { NotesRail, NotesStrip } from '@/routes/run/session-notes'
@@ -210,17 +210,17 @@ function SessionWelcome({ run, agentName }: { run: RunRecord; agentName: string 
   const workspace = useStore((s) => s.workspaces[run.workspace_id]?.name ?? run.workspace_id)
   const owner = useStore((s) => memberName(s, run.member_id))
   return (
-    <section aria-label="Session overview" className="flex min-h-0 flex-1 overflow-y-auto px-4 pt-tab-6 pb-6 [scrollbar-gutter:stable_both-edges]">
+    <section aria-label="Session overview" className="flex min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-6 [scrollbar-gutter:stable_both-edges]">
       <div className="m-auto flex w-full min-w-0 max-w-sm flex-col items-center gap-6">
         <div
           aria-hidden="true"
-          className="h-36 max-h-[24vh] w-52 shrink-0 bg-text/15"
+          className="h-36 max-h-[24vh] w-52 shrink-0 bg-text/(--tone-soft)"
           style={{ mask: 'url(/cloudfield-mark.svg) center / contain no-repeat' }}
         />
         <h2 className="line-clamp-3 max-w-full text-center text-title break-words text-muted">{runLabel(run)}</h2>
         <dl className="flex w-full min-w-0 flex-col gap-2 text-center text-ui-sm text-muted">
           <div className="flex flex-wrap justify-center gap-x-2"><dt>Workspace</dt><dd className="min-w-0 break-words">{workspace}</dd></div>
-          <div className="flex flex-wrap justify-center gap-x-2"><dt>Agent</dt><dd className="min-w-0 break-words">{agentName} · {modeLabel[run.mode] ?? run.mode}</dd></div>
+          <div className="flex flex-wrap justify-center gap-x-2"><dt>Agent</dt><dd className="min-w-0 break-words">{agentName} / {modeLabel[run.mode] ?? run.mode}</dd></div>
           {branch && <div className="flex flex-wrap justify-center gap-x-2"><dt>Branch</dt><dd className="min-w-0 font-code break-all">{branch}</dd></div>}
           <div className="flex flex-wrap justify-center gap-x-2"><dt>Owner</dt><dd className="min-w-0 break-words">{owner}</dd></div>
           <div className="flex flex-wrap justify-center gap-x-2"><dt>Created</dt><dd><RelativeTime at={run.created_at} /></dd></div>
@@ -235,16 +235,22 @@ const replyLines = ['w-full', 'w-11/12', 'w-4/5', 'w-2/3']
 // On canvas a skeleton shows mostly through its sweep, which reduced motion stops.
 const bar = 'motion-reduce:bg-hover-chrome'
 
+/** A person's message, then the agent's turn under its name, as the chat draws them. */
 function LoadingChat() {
   return (
-    <div role="status" className={cn(sessionColumn, 'flex min-h-0 flex-1 flex-col justify-end gap-10 overflow-hidden pb-4 [scrollbar-gutter:stable]')}>
+    <div role="status" className={cn(sessionColumn, 'flex min-h-0 flex-1 flex-col justify-end gap-6 overflow-hidden pb-4 [scrollbar-gutter:stable]')}>
       <span className="sr-only">Loading the conversation…</span>
       {[0, 1, 2].map((exchange) => (
-        <div key={exchange} className="flex shrink-0 flex-col gap-2">
-          <Skeleton className={cn(bar, 'ml-auto h-14 w-3/5 rounded-composer')} />
-          <Skeleton className={cn(bar, 'mb-2 ml-auto h-3 w-24')} />
-          <div className="flex flex-col gap-1.5 pl-6">
-            {replyLines.map((width, line) => <Skeleton key={line} className={cn(bar, 'h-4', width)} />)}
+        <div key={exchange} className="flex shrink-0 flex-col gap-2.5">
+          <Skeleton className={cn(bar, 'ml-auto h-10 w-3/5 rounded-dialog rounded-br-chip')} />
+          <div className="flex h-5 items-center gap-1.75">
+            <Skeleton className={cn(bar, 'size-3.5 rounded-full')} />
+            <Skeleton className={cn(bar, 'h-2.5 w-24 rounded-full')} />
+          </div>
+          <div className="flex flex-col">
+            {replyLines.map((width, line) => (
+              <div key={line} className="flex h-5.5 items-center"><Skeleton className={cn(bar, 'h-2.5 rounded-full', width)} /></div>
+            ))}
           </div>
         </div>
       ))}
@@ -352,6 +358,11 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
   const ctx = useRowContext(run, agent, nav, room)
 
   const count = flat.length + (older ? 1 : 0)
+  const jumpToLatest = () => {
+    pin(true)
+    list.current?.scrollToIndex(count - 1, { align: 'end', smooth: !prefersReducedMotion() })
+    viewport.current?.focus({ preventScroll: true })
+  }
   const focusedIndex = focused === null ? -1 : flat.findIndex((item) => item.key === focused)
   const markInput = () => {
     lastInput.current = performance.now()
@@ -448,12 +459,11 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
   const drop = useComposerDrop()
 
   // The log's first row is the view's top unless a notice sits above it.
-  const logTop = !session?.truncatedBefore && !log?.error && !roomError && !olderError
   return (
-    <div className="relative flex h-full min-h-0 flex-col" {...drop.handlers}>
+    <div className="@container/chat relative flex h-full min-h-0 flex-col" {...drop.handlers}>
       {session?.truncatedBefore && (
-        <div className={cn(sessionColumn, 'shrink-0 pt-tab-2')}>
-          <Callout tone="needs-you" role="status">
+        <div className={cn(sessionColumn, 'shrink-0 pt-2')}>
+          <Callout tone="warning" role="status">
             Earlier Enhanced history has expired. Retained items and the current conversation remain available.
           </Callout>
         </div>
@@ -468,7 +478,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
         onPointerDownCapture={markPointer}
       >
         {(log?.error || roomError || olderError) && (
-          <div className={cn(sessionColumn, 'flex flex-col gap-2', session?.truncatedBefore ? 'pt-3' : 'pt-tab-3')}>
+          <div className={cn(sessionColumn, 'flex flex-col gap-2 pt-3')}>
             {log?.error && (
               <Callout tone="failed" title="The conversation history could not be read" actions={<Button size="sm" variant="secondary" onClick={() => void readSessionLog(useStore, api, run)}>Retry</Button>}>
                 {log.error}
@@ -510,7 +520,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
           onResize={loadEarlier}
         >
           {(item: FlatRow | null, index: number) => item === null ? (
-            <div key="older" className={cn(sessionColumn, 'flex justify-center', logTop ? 'pt-tab-4' : 'pt-4')}>
+            <div key="older" className={cn(sessionColumn, 'flex justify-center pt-4')}>
               {enhanced ? (
                 <span role="status" className="flex h-7 items-center text-ui-sm text-muted">
                   {loadingOlder ? 'Loading earlier…' : ''}
@@ -533,7 +543,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
               onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget)) setFocused(null)
               }}
-              className={cn(sessionColumn, rowGap(item), index === count - 1 && 'pb-4', index === 0 && (logTop ? 'pt-tab-4' : 'pt-4'))}
+              className={cn(sessionColumn, rowGap(item), index === count - 1 && 'pb-4', index === 0 && 'pt-6.5')}
             >
               <RunFileLinks run={run}>
                 <TimelineRow item={item} ctx={ctx} />
@@ -543,22 +553,24 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
         </VList>
         {notesWide && <NotesRail run={run} room={room} />}
       </div>
+      {!following && count > 0 && !loading && (
+        <div className={cn(sessionColumn, 'flex shrink-0 justify-center pb-2')}>
+          <Button variant="secondary" size="sm" className="animate-fade-in rounded-full bg-raised text-ui-sm shadow-overlay motion-reduce:animate-none" onClick={jumpToLatest}>
+            <ArrowDown />
+            Jump to latest
+          </Button>
+        </div>
+      )}
       <div className={cn(sessionColumn, 'flex flex-col gap-2 pb-2 empty:hidden')}>
         {enhanced && <SessionFailureCallout run={run} session={session} switchable={switchable} shells={shells} nav={nav} />}
         {enhanced && <StallCallout run={run} agent={agent} rows={rows} nav={nav} />}
         <SleepCallout run={run} opensUp />
+        {!changesBeside && <ChangesNote run={run} go={nav.go} />}
       </div>
       {!notesWide && <NotesStrip run={run} room={room} className={cn(sessionColumn, 'pb-2')} />}
-      <div className={cn(sessionColumn, 'shrink-0')}>
-        <div data-slot="session-bars" className="mb-2 flex flex-col rounded-control border border-seam bg-chrome px-2 empty:hidden [&>*+section>[data-bar-row]]:border-t [&>*+section>[data-bar-row]]:border-seam">
-          {!changesBeside && <ChangesBar run={run} go={nav.go} />}
-          <AgentsBar runID={run.id} />
-          {enhanced && <PlanBar runID={run.id} />}
-        </div>
-      </div>
       <FinishBox run={run} className={cn(sessionColumn, 'pb-2')} />
       <TypingIndicator runID={run.id} className={cn(sessionColumn, 'pb-2')} />
-      <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} />
+      <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} tray={<SessionTray run={run} go={nav.go} changes={!changesBeside} />} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} />
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{announcement}</span>
       {drop.overlay}
     </div>

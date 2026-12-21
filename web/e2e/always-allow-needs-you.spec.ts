@@ -34,8 +34,8 @@ test('Always allow in this session on Needs you answers the request and the next
   await page.goto(`${alice.url}&page=needs-you`)
   const card = page.getByRole('list', { name: 'Needs you' }).getByRole('listitem').filter({ hasText: 'rm -rf build' })
   await expect(card).toBeVisible()
-  await expect(card.getByRole('button', { name: 'No', exact: true })).toBeVisible()
-  await expect(card.getByRole('button', { name: 'Yes', exact: true })).toBeVisible()
+  await expect(card.getByRole('button', { name: 'Reject', exact: true })).toBeVisible()
+  await expect(card.getByRole('button', { name: 'Allow', exact: true })).toBeVisible()
   await expect(card.getByRole('button', { name: 'Review in session' })).toBeVisible()
   const always = card.getByRole('group', { name: 'Always allow' })
   await expect(always.getByRole('button', { name: 'Always allow in all my sessions' })).toBeVisible()
@@ -89,6 +89,6 @@ test("a teammate's Always allow ends when the owner protects the session, and th
   await expect(page.getByText('Always allow was turned off: bob could no longer steer this session.')).toBeVisible()
 
   await page.getByRole('button', { name: 'Allow in this session', exact: true }).click()
-  await expect(page.getByText(/set on this session · turned on by you/)).toBeVisible()
+  await expect(page.getByText(/set on this session \/ turned on by you/)).toBeVisible()
   await expect(page.getByRole('main').getByText('Always allow on', { exact: true }).first()).toBeVisible()
 })

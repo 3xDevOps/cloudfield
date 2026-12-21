@@ -10,7 +10,6 @@ import { saveSnapshot } from '@/lib/snapshot-cache'
 import { runLabel } from '@/lib/status'
 import { toRecord } from '@/store/runs'
 import { alice, assistantOn, bob, fakeApi, run, serverInfo, serverUpdateStatus, updateStatus, workspace } from '@/test/fixtures'
-import { pickOption } from '@/test/select'
 import { atViewport } from '@/test/viewport'
 
 const active = run({ id: 'run_1', task: 'rewrite the checkout flow' })
@@ -106,25 +105,25 @@ describe('settings view', () => {
       media.matches = dark
       media.dispatchEvent(new Event('change'))
     })
-    const theme = screen.getByLabelText('Theme')
+    const pickTheme = (name: string) => fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Theme' })).getByRole('radio', { name }))
     expect(root.classList.contains('dark')).toBe(false)
     changeSystemTheme(true)
     expect(root.classList.contains('dark')).toBe(true)
 
-    await pickOption(theme, 'Light')
+    pickTheme('Light')
     expect(root.dataset.theme).toBe('light')
     expect(createRootStore().getState().theme).toBe('light')
     changeSystemTheme(false)
     changeSystemTheme(true)
     expect(root.classList.contains('dark')).toBe(false)
 
-    await pickOption(theme, 'Dark')
+    pickTheme('Dark')
     expect(root.dataset.theme).toBe('dark')
     expect(createRootStore().getState().theme).toBe('dark')
     changeSystemTheme(false)
     expect(root.classList.contains('dark')).toBe(true)
 
-    await pickOption(theme, 'System')
+    pickTheme('System')
     expect(root.dataset.theme).toBe('light')
     expect(createRootStore().getState().theme).toBe('system')
     changeSystemTheme(true)
@@ -142,7 +141,7 @@ describe('settings view', () => {
     onTestFinished(() => { useStore.setState({ singleKeyShortcuts: true }) })
     render(<SettingsRoute params={{}} client={fakeApi()} />)
 
-    const toggle = screen.getByRole('checkbox', { name: 'Single-key shortcuts' })
+    const toggle = screen.getByRole('switch', { name: 'Single-key shortcuts' })
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     fireEvent.click(toggle)
 
@@ -164,7 +163,7 @@ describe('settings view', () => {
       </>,
     )
     expect(root.dataset.textSize).toBe('default')
-    await pickOption(screen.getByLabelText('Text size'), 'Larger')
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Text size' })).getByRole('radio', { name: 'Larger' }))
     expect(root.dataset.textSize).toBe('larger')
     expect(createRootStore().getState().textSize).toBe('larger')
   })
@@ -215,6 +214,8 @@ describe('settings view', () => {
     expect(within(server).getByText('staging git is not confined: git-view is false')).toBeDefined()
     expect(within(server).getByText('sudo cloudfield-server config set git-view true')).toBeDefined()
     expect(within(server).getByText('sudo systemctl restart aether-server')).toBeDefined()
+    expect(within(server).getByText(/With git-view on, the server starts only as root, outside a container that forbids mounts, on Linux 5\.14 or newer\./)).toBeDefined()
+    expect(within(server).getByText('sudo journalctl -u aether-server')).toBeDefined()
   })
 
   it('re-reads whether the tailnet dashboard serves, since the server keeps retrying it', async () => {
@@ -289,12 +290,12 @@ describe('settings view', () => {
     seed({ info: { ...serverInfo, features: ['assistant-memory'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: ['events'] }, assistantStatus: assistantOn })
     const view = render(<SettingsRoute params={{ section: 'rules' }} client={fakeApi()} />)
     expect(await screen.findByRole('heading', { name: 'Rules', level: 2 })).toBeDefined()
-    expect(screen.getByText('Your own words that change what your Assistant asks you about.')).toBeDefined()
+    expect(screen.getByText('Your words that make your Assistant ask you first.')).toBeDefined()
     fireEvent.click(await screen.findByRole('button', { name: 'Open' }))
     expect(useStore.getState().route.params.section).toBe('approval-rules')
     view.rerender(<SettingsRoute params={{ section: 'approval-rules' }} client={fakeApi()} />)
     const approval = await screen.findByRole('region', { name: 'Approval rules' })
-    expect(within(approval).getByText(/Rules in your own words are on the Rules page\./)).toBeDefined()
+    expect(within(approval).getByText(/Rules in your own words are in Rules\./)).toBeDefined()
     fireEvent.click(within(approval).getByRole('button', { name: 'Open' }))
     expect(useStore.getState().route.params.section).toBe('rules')
   })
@@ -308,7 +309,7 @@ describe('settings view', () => {
     expect(screen.getByRole('button', { name: 'Rules' })).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull()
     expect(screen.queryByRole('heading', { name: 'Rules', level: 2 })).toBeNull()
-    expect(screen.queryByText('Your own words that change what your Assistant asks you about.')).toBeNull()
+    expect(screen.queryByText('Your words that make your Assistant ask you first.')).toBeNull()
   })
 
   it('on a phone the Rules page keeps room above the docked Add a rule… when it scrolls a control into view', async () => {
@@ -357,7 +358,7 @@ describe('settings view', () => {
     expect(within(server).queryByLabelText('Disk usage')).toBeNull()
     expect(within(server).queryByText('Largest storage owners')).toBeNull()
 
-    fireEvent.click(within(server).getByRole('button', { name: 'Open Insights › System' }))
+    fireEvent.click(within(server).getByRole('button', { name: 'Open in Insights' }))
 
     expect(useStore.getState().route).toEqual({ name: 'insights', params: { tab: 'system' } })
   })
@@ -632,7 +633,7 @@ describe('settings view', () => {
       await act(async () => view.rerender(<SettingsRoute params={{ section: 'connections' }} client={client} />))
       fireEvent.focus(window)
       await act(async () => view.rerender(<SettingsRoute params={{ section }} client={client} />))
-      expect(screen.getByText('That setting is not available here.')).toBeDefined()
+      expect(screen.getByText(`${label} is not available here.`)).toBeDefined()
       expect(document.getElementById(section)).toBeNull()
       expect(client.assistantSettings).not.toHaveBeenCalled()
       expect(client.localLinkStatus).not.toHaveBeenCalled()
@@ -692,7 +693,7 @@ describe('settings view', () => {
       const send = connections(methods)
       const client = fakeApi({ assistantSettings: vi.fn(async () => ({ ...settings, connections_enabled: enabled })) })
       const view = render(<SettingsRoute params={{ section: 'assistant-connections' }} client={client} />)
-      expect(await screen.findByText('That setting is not available here.')).toBeDefined()
+      expect(await screen.findByText('Tools for your Assistant is not available here.')).toBeDefined()
       await act(async () => view.rerender(<SettingsRoute params={{ section: 'connections' }} client={client} />))
       expect(document.getElementById('assistant-connections')).toBeNull()
       fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Tools for your Assistant' } })
@@ -753,6 +754,30 @@ describe('settings view', () => {
       expect(useStore.getState().route).toEqual({ name: 'settings', params: { section: 'server' } })
       rerender(<SettingsRoute params={{ section: 'server' }} client={fakeApi()} />)
       expect(document.activeElement).toBe(screen.getByRole('heading', { level: 2, name: 'Server' }))
+      expect(screen.getByRole('heading', { level: 1, name: 'Server' })).toBeDefined()
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+      expect(useStore.getState().route).toEqual({ name: 'settings', params: {} })
+    })
+
+    it('shows the / keycap only while the search is empty and single keys are on, so typing brings back the clear button', () => {
+      seed()
+      onTestFinished(() => { useStore.setState({ singleKeyShortcuts: true }) })
+      render(<SettingsRoute params={{}} client={fakeApi()} />)
+      const nav = screen.getByRole('navigation', { name: 'Settings' })
+      expect(nav.querySelector('kbd')?.textContent).toBe('/')
+      fireEvent.change(within(nav).getByRole('searchbox', { name: 'Search settings' }), { target: { value: 'quiet' } })
+      expect(nav.querySelector('kbd')).toBeNull()
+      fireEvent.change(within(nav).getByRole('searchbox', { name: 'Search settings' }), { target: { value: '' } })
+      act(() => useStore.setState({ singleKeyShortcuts: false }))
+      expect(nav.querySelector('kbd')).toBeNull()
+    })
+
+    it('shows each search hit with its page under it', () => {
+      seed()
+      render(<SettingsRoute params={{}} client={fakeApi()} />)
+      fireEvent.change(screen.getByRole('searchbox', { name: 'Search settings' }), { target: { value: 'dark' } })
+      const hit = within(screen.getByRole('group', { name: 'Search results' })).getByRole('button', { name: /^Theme/ })
+      expect([...hit.querySelectorAll('span.block')].map((line) => line.textContent)).toEqual(['Theme', 'General'])
     })
 
     it('finds a setting by keyword and opens it at its control', () => {
@@ -775,7 +800,7 @@ describe('settings view', () => {
       seed()
       render(<SettingsRoute params={{ section: 'keyboard' }} client={fakeApi()} />)
       expect(scroll.mock.contexts.at(-1)).toBe(document.getElementById('keyboard'))
-      expect(document.activeElement).toBe(screen.getByRole('checkbox', { name: 'Single-key shortcuts' }))
+      expect(document.activeElement).toBe(screen.getByRole('switch', { name: 'Single-key shortcuts' }))
     })
 
     it('reveals a linked row that mounts once the server info arrives', async () => {
@@ -786,13 +811,13 @@ describe('settings view', () => {
       expect(document.getElementById('disk')).toBeNull()
       act(() => useStore.setState({ info: serverInfo }))
       await waitFor(() => expect(scroll.mock.contexts.at(-1)).toBe(document.getElementById('disk')))
-      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open Insights › System' }))
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open in Insights' }))
     })
 
-    it('says when a linked setting is not available and shows the default', () => {
+    it('names a linked setting that is not available and shows the default', () => {
       seed({ capabilities: { gateway: 'remote', methods: ['*'], ws: ['events'] } })
       render(<SettingsRoute params={{ section: 'danger-zone' }} client={fakeApi()} />)
-      expect(screen.getByText('That setting is not available here.')).toBeDefined()
+      expect(screen.getByText('Clear local state is not available here.')).toBeDefined()
       expect(screen.getByRole('heading', { level: 2, name: 'General' })).toBeDefined()
       expect(within(screen.getByRole('navigation', { name: 'Settings' })).queryByRole('button', { name: 'This computer' })).toBeNull()
     })

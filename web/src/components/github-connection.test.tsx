@@ -47,7 +47,7 @@ describe('GitHub connection', () => {
     await screen.findByText('GitHub is not connected.')
     fireEvent.click(screen.getByRole('button', { name: 'Connect GitHub' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Copy code and open GitHub' }))
-    await screen.findByRole('button', { name: 'Code copied — open GitHub' })
+    await screen.findByRole('button', { name: 'Code copied, open GitHub' })
     expect(open).toHaveBeenCalledExactlyOnceWith('https://github.com/login/device', '_blank', 'noopener,noreferrer')
     fireEvent.click(screen.getByRole('button', { name: 'Cancel connection' }))
     await screen.findByText('GitHub connection cancelled.')

@@ -176,10 +176,29 @@ it('offers no merge on another member’s protected run', async () => {
   expect(card.queryByRole('button', { name: 'Squash and merge' })).toBeNull()
 })
 
+it('opens Publish where the card sits in Changes, without leaving the page', async () => {
+  vi.mocked(api.runPRFeedback).mockResolvedValue(feedback({ pull_request: null }))
+  useStore.setState({ route: { name: 'review', params: { runId: 'run_git_open' } } })
+  renderCard({ id: 'run_git_open', branch: status.branch })
+  const card = within(await screen.findByRole('region', { name: 'Branch and pull request' }))
+  await userEvent.click(await card.findByRole('button', { name: 'Open pull request' }))
+  expect(useStore.getState().route).toEqual({ name: 'review', params: { runId: 'run_git_open' } })
+})
+
 it('shows the server’s error for the branch verbatim', async () => {
   vi.mocked(api.runGitLog).mockRejectedValue(new Error('run.git.log: fatal: ambiguous argument \'main\': unknown revision'))
   renderCard()
   const card = within(await screen.findByRole('region', { name: 'Branch and pull request' }))
   expect((await card.findByRole('alert')).textContent).toBe('run.git.log: fatal: ambiguous argument \'main\': unknown revision')
   expect(card.getAllByText('Not checked yet').length).toBeGreaterThan(0)
+})
+
+it('shows an error the branch and the pull request reads share once', async () => {
+  const error = 'runrepo: git exited 127: env: can\'t execute \'git\': No such file or directory'
+  vi.mocked(api.runGitLog).mockRejectedValue(new Error(error))
+  vi.mocked(api.runGitStatus).mockRejectedValue(new Error(error))
+  renderCard()
+  const card = within(await screen.findByRole('region', { name: 'Branch and pull request' }))
+  await waitFor(() => expect(card.getByRole('alert').textContent).toBe(error))
+  expect(card.getAllByRole('alert')).toHaveLength(1)
 })

@@ -1,11 +1,12 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
-import { FolderGit2 } from '@/components/icons'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
+import { ChevronRight, RefreshCw } from '@/components/icons'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Spinner } from '@/components/ui/spinner'
+import { WorkspaceIcon } from '@/components/ui/workspace-icon'
 import { WorkspaceCreate } from '@/components/workspace-create'
 import { WorkspaceRepository } from '@/components/workspace-repository'
 import type { Api } from '@/lib/api'
@@ -84,16 +85,17 @@ export function RepositoryStep({
   useEffect(() => {
     if (askAccess && granted) void refetch()
   }, [askAccess, granted, refetch])
+  const lead = 'A workspace is a repository and the base branch sessions start from.'
   const choose = (next: Workspace, source?: 'local' | 'remote', accepted?: boolean) => {
     setChoosing(false)
     onChoose(next, source, accepted)
   }
 
   const identity = caps.hasMethod('member.git') && (
-    <section aria-labelledby="repository-git-identity" className="flex flex-col gap-2 self-stretch border-t border-seam pt-4">
-      <div className="flex items-baseline gap-2">
-        <h3 id="repository-git-identity" className="text-ui font-medium text-text">Git identity</h3>
-        <span className="text-ui-sm text-muted">Optional</span>
+    <section aria-labelledby="repository-git-identity" className="flex flex-col gap-3 self-stretch border-t border-seam pt-3">
+      <div className="flex items-center gap-2">
+        <h3 id="repository-git-identity" className="text-title text-text">Git identity</h3>
+        <Badge>Optional</Badge>
       </div>
       <GitIdentityForm key={draftOwner.current.generation} client={client} caps={caps} draft={identityDraft} />
     </section>
@@ -101,19 +103,20 @@ export function RepositoryStep({
 
   if (workspace && !choosing) {
     return (
-      <Step
-        label="Repository"
-        title="Choose a repository"
-        lead="A workspace is one repository and base branch, and the sessions started from it."
-      >
-        <div className="flex min-w-0 items-center gap-2 rounded-panel border border-seam px-3 py-2">
-          <FolderGit2 aria-hidden className="size-4 shrink-0 text-muted" />
-          <span className="min-w-0 truncate text-ui font-medium text-text">{workspace.name}</span>
-          <span className="flex-1" />
-          <Button size="sm" variant="ghost" aria-label="Choose another workspace" onClick={() => setChoosing(true)}>
-            Change
-          </Button>
-        </div>
+      <Step label="Repository" title="Choose a repository" lead={lead}>
+        <InsetList aria-label="Workspace in use">
+          <InsetListItem>
+            <WorkspaceIcon workspace={workspace} className="size-6 rounded-control-sm" />
+            <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="min-w-0 truncate text-ui font-medium text-text">{workspace.name}</span>
+              <Code className="min-w-0 truncate">{workspace.base_branch}</Code>
+            </span>
+            <Badge>In use</Badge>
+            <Button size="sm" variant="ghost" aria-label="Choose another workspace" onClick={() => setChoosing(true)}>
+              Change
+            </Button>
+          </InsetListItem>
+        </InsetList>
         <WorkspaceRepository
           key={workspace.id}
           client={client}
@@ -134,36 +137,50 @@ export function RepositoryStep({
     <Step
       label="Repository"
       title="Choose a repository"
-      lead="A workspace is one repository and base branch, and the sessions started from it."
+      lead={lead}
       actions={(askAdmin || back) && (
         <>
-          {askAdmin && <Button onClick={onNext}>Continue to Agent</Button>}
+          {back}
           {askAccess && (
-            <Button variant="secondary" disabled={checking} aria-busy={checking || undefined} onClick={checkAgain}>
-              {checking && <Spinner className="size-3 text-current" />}
+            <Button variant="secondary" busy={checking} disabled={checking} onClick={checkAgain}>
+              <RefreshCw aria-hidden />
               Check again
             </Button>
           )}
-          {workspace && <Button variant="secondary" onClick={() => setChoosing(false)}>Keep {workspace.name}</Button>}
-          {back}
+          {workspace && <Button variant="secondary" className="max-w-full min-w-0" onClick={() => setChoosing(false)}><span className="truncate">Keep {workspace.name}</span></Button>}
+          {askAdmin && <Button onClick={onNext}>Continue to Agent<ChevronRight aria-hidden /></Button>}
         </>
       )}
     >
-      {loading && <div className="h-16"><Skeleton className="size-full" /></div>}
+      {loading && (
+        <InsetList aria-hidden>
+          {[0, 1].map((n) => (
+            <InsetListItem key={n}>
+              <Skeleton className="size-6 rounded-control-sm" />
+              <Skeleton className="h-2.5 w-2/5 rounded-full" />
+            </InsetListItem>
+          ))}
+        </InsetList>
+      )}
       {error && (
         <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={() => void refetch()}>Retry workspace list</Button>}>
           {error}
         </Callout>
       )}
       {workspaces && workspaces.length > 0 && (
-        <section aria-labelledby="repository-workspaces" className="flex min-w-0 flex-col gap-2">
-          <h3 id="repository-workspaces" className="text-ui font-medium text-text">Your workspaces</h3>
+        <section aria-labelledby="repository-workspaces" className="flex min-w-0 flex-col gap-3">
+          <h3 id="repository-workspaces" className="flex items-baseline gap-2 text-title text-text">
+            Your workspaces
+            <span className="text-ui-sm font-normal text-muted tabular-nums">{workspaces.length}</span>
+          </h3>
           <InsetList>
             {workspaces.map((w) => (
-              <InsetListItem key={w.id} className="gap-2">
-                <FolderGit2 aria-hidden className="size-4 shrink-0 text-muted" />
-                <span className="min-w-0 flex-1 truncate text-ui font-medium text-text">{w.name}</span>
-                <Code>{w.base_branch}</Code>
+              <InsetListItem key={w.id}>
+                <WorkspaceIcon workspace={w} className="size-6 rounded-control-sm" />
+                <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span className="min-w-0 truncate text-ui font-medium text-text">{w.name}</span>
+                  <Code className="min-w-0 truncate">{w.base_branch}</Code>
+                </span>
                 <Button size="sm" variant="secondary" aria-label={`Use ${w.name}`} onClick={() => choose(w)}>
                   Use
                 </Button>
@@ -173,12 +190,12 @@ export function RepositoryStep({
         </section>
       )}
       {askAccess && (
-        <Callout tone="needs-you" title="Ask for workspace access">
-          Ask the workspace owner or a super admin to give you access. If the project is new, ask an admin to add it. You can set up an agent while you wait.
+        <Callout tone="neutral" title="Ask for workspace access">
+          The workspace owner or a super admin can give it. Set up an agent while you wait.
         </Callout>
       )}
       {askAdmin && !needsGrant && (
-        <Callout tone="needs-you" title="Ask an admin to add a workspace">
+        <Callout tone="neutral" title="Ask an admin to add a workspace">
           Only an admin can add a repository to this server. You can set up an agent in the meantime.
         </Callout>
       )}

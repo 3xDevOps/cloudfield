@@ -1,35 +1,53 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ChartGantt, Columns3, Ellipsis, List, Network } from '@/components/icons'
+import { ChartGantt, Columns3, Ellipsis, Layers2, List, Network, type LucideIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { OwnerFilter } from '@/components/owner-filter'
+import { SidePanelToggle } from '@/components/shell/side-panel'
+import { WorkspaceSwitcher } from '@/components/shell/workspace-switcher'
 import { SysboxNudge } from '@/components/sysbox-nudge'
 import { Callout } from '@/components/ui/callout'
 import { useMarkAllComplete } from '@/components/mark-all-complete'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tooltip } from '@/components/ui/tooltip'
 import { ViewHeader } from '@/components/view-header'
 import { clearDonePlan } from '@/lib/commands'
 import { idleArchivePlan } from '@/lib/idle-archive'
+import { useIsMobile } from '@/lib/breakpoints'
 import { useDelayed } from '@/lib/hooks'
 import { useKeybindings } from '@/lib/keybindings'
-import { groupLabel } from '@/lib/status'
+import { cn } from '@/lib/utils'
+import { endedBadly, groupLabel } from '@/lib/status'
 import { BoardMap } from '@/routes/board/board-map'
+import { openCard } from '@/routes/board/card-action'
 import { Column, type Placeholder } from '@/routes/board/column'
 import { useCardGlide, useMoveGlide } from '@/routes/board/glide'
 import { BoardLanes } from '@/routes/board/lanes/board-lanes'
-import { MergeProposalCard } from '@/routes/board/merge-card'
+import { BoardOverlaps } from '@/routes/board/overlaps/overlaps-view'
+import { ListHeader } from '@/routes/board/run-row'
+import { quietToggle, SummaryRow } from '@/routes/board/summary'
 import { ProposalsReadError, useOpenProposals } from '@/routes/members/sign-ins'
 import { agentDisplayNames, useAgentList } from '@/routes/agents/use-agents'
 import { EmptyBoard } from '@/routes/board/empty-board'
 import { registerRoute } from '@/routes/registry'
-import { finishedRuns, useBoard, workspaceRuns, type BoardColumn } from '@/routes/board/selectors'
+import { finishedRuns, useBoard, workspaceRuns, type BoardCard, type BoardColumn } from '@/routes/board/selectors'
 import { useStore } from '@/store'
 import { useCapability, useOwnerFilter, useSelf, useStateContext } from '@/store/hooks'
 import { useOlderRuns } from '@/store/run-history'
 import type { BoardView } from '@/store/ui'
 
+const views: { value: BoardView; label: string; Icon: LucideIcon }[] = [
+  { value: 'board', label: 'Board', Icon: Columns3 },
+  { value: 'list', label: 'List', Icon: List },
+  { value: 'map', label: 'Map', Icon: Network },
+  { value: 'lanes', label: 'Lanes', Icon: ChartGantt },
+  { value: 'overlaps', label: 'Overlaps', Icon: Layers2 },
+]
+
 /** Three 200px columns, their two 8px gaps and the 16px page gutters. */
 const boardMinWidth = 648
+/** The toolbar with every view's word: Show sidebar, the title, the owner filter, the side panel toggle and a status pill of three counts. */
+const wordsMinWidth = 776
 
 export function Board() {
   const { columns, archivedCards, hiddenByOwner } = useBoard()
@@ -47,7 +65,9 @@ export function Board() {
   const [focusedCard, setFocusedCard] = useState<Element | null>(null)
   const area = useRef<HTMLDivElement>(null)
   const listScroll = useRef<HTMLDivElement>(null)
-  const [measure, fits] = useFitsColumns()
+  const [measure, room] = usePanelRoom()
+  const fits = room !== 'narrow'
+  const mobile = useIsMobile()
   const areaRef = useCallback((node: HTMLDivElement | null) => {
     area.current = node
     measure(node)
@@ -73,7 +93,7 @@ export function Board() {
   const agentNames = agentDisplayNames(agents)
 
   const tab: BoardView = view === 'list' && !fits ? 'board' : view
-  const layout: BoardView = view === 'map' || view === 'lanes' ? view : fits && view === 'board' ? 'board' : 'list'
+  const layout: BoardView = view === 'map' || view === 'lanes' || view === 'overlaps' ? view : fits && view === 'board' ? 'board' : 'list'
   const cardsLaidOut = layout === 'board' || layout === 'list'
   const column = (key: BoardColumn['key']) => columns.find((c) => c.key === key)!
   // A list folds Finished, so the sessions awaiting review get a group of their own.
@@ -95,29 +115,50 @@ export function Board() {
     setView(activeWorkspace, next)
   }
 
+  const navigate = useStore((s) => s.navigate)
+  const pick = (card: BoardCard) => (card.group === 'needs-you' ? openCard(card, navigate) : navigate('run', { runId: card.run.id }))
+  const working = column('working').cards
+  const paused = working.filter((card) => card.state === 'paused').length
+  const summary = (
+    <SummaryRow
+      needsYou={column('needs-you').cards}
+      merges={merges}
+      failed={finished.cards.filter((card) => endedBadly(card.state))}
+      failedLeft={(showArchived ? olderArchived : olderFinished).failed}
+      working={working.length - paused}
+      paused={paused}
+      onPick={pick}
+    />
+  )
+  const notices = (
+    <div className="flex shrink-0 flex-col gap-2 empty:hidden">
+      {mergeError && <ProposalsReadError />}
+      <SysboxNudge />
+    </div>
+  )
+  // The first run shows its one way in, with no views to switch between and nobody's sessions to filter.
+  const firstRun = cardsLaidOut && hydrated && total === 0 && !hiddenByOwner
+
   let body: ReactNode
   if (layout === 'map' || layout === 'lanes') {
-    body = (
-      <>
-        {merges.length > 0 && (
-          <div aria-label="Merge proposals waiting for you" role="region" className="grid max-h-[40%] shrink-0 grid-cols-1 gap-2 overflow-y-auto border-b border-seam p-4 md:grid-cols-2 xl:grid-cols-3">
-            {merges.map((proposal) => <MergeProposalCard key={proposal.id} proposal={proposal} />)}
-          </div>
-        )}
-        {layout === 'map' ? <BoardMap agentNames={agentNames} /> : <BoardLanes agentNames={agentNames} />}
-      </>
-    )
+    body = layout === 'map'
+      ? <BoardMap agentNames={agentNames} merges={merges} notices={notices} />
+      : <BoardLanes agentNames={agentNames} merges={merges} notices={notices} />
   } else if (unreachable && total === 0) {
     body = (
-      <div className="p-4">
+      <div className="flex flex-col gap-3 px-4 pt-3">
+        {notices}
         <Callout role="alert" tone="failed" title="Cannot reach the server">
           {dead ? error : 'Retrying.'}
         </Callout>
       </div>
     )
+  } else if (layout === 'overlaps') {
+    body = <BoardOverlaps summary={summary} notices={notices} agentNames={agentNames} />
   } else if (hydrated && total === 0) {
     body = (
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pt-3 pb-4">
+        {notices}
         <EmptyBoard agents={agentsError === null ? agents : 'unknown'} hiddenByOwner={hiddenByOwner} />
       </div>
     )
@@ -133,19 +174,15 @@ export function Board() {
         {(!listed || finished.cards.length > 0 || olderFinished.left > 0 || archivedCount > 0) && <Column
           column={finished}
           label={showArchived ? 'Archived' : undefined}
+          archived={showArchived}
           unread={(showArchived ? olderArchived : olderFinished).left}
           placeholder={placeholder}
           ownerHidden={ownerHidden}
           agentNames={agentNames}
           listScroll={list}
-          collapsible={layout === 'list'}
+          startsFolded={layout === 'list'}
           actions={!showArchived && <FinishedMenu />}
-          subheader={layout === 'board' && !showArchived && review.cards.length > 0 && (
-            <div className="flex h-8 items-center gap-2 pr-0.75 pl-2.25 coarse:h-11">
-              <h3 className="min-w-0 truncate text-ui-sm font-medium text-muted">{groupLabel.review} · {review.cards.length}</h3>
-              {markAllButton && <div className="ml-auto flex">{markAllButton}</div>}
-            </div>
-          )}
+          reviewAction={markAllButton}
           footer={
             <FinishedFooter
               archived={archivedCount}
@@ -158,10 +195,21 @@ export function Board() {
       </>
     )
     body = layout === 'board' ? (
-      <div className="flex min-h-0 flex-1 items-start gap-2 p-4">{groups}</div>
+      <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pt-3 pb-4">
+        {summary}
+        {notices}
+        <div className="flex min-h-0 flex-1 items-start gap-2">{groups}</div>
+      </div>
     ) : (
-      <div ref={listScroll} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4">
-        <div className="flex flex-col gap-2">{groups}</div>
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex shrink-0 flex-col gap-3 px-4 pt-3">
+          {summary}
+          {notices}
+        </div>
+        <div ref={listScroll} className="@container min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-4 pt-1 pb-4">
+          <ListHeader />
+          <div className="flex flex-col gap-1">{groups}</div>
+        </div>
       </div>
     )
   }
@@ -169,15 +217,23 @@ export function Board() {
   return (
     <Tabs value={tab} onValueChange={choose} asChild>
       <div ref={areaRef} className="flex h-full min-w-0 flex-col">
-        {/* A phone's header has room for the owner's avatar beside the view tabs, not their name. */}
-        <ViewHeader title="Home" titleAdornment={
+        <ViewHeader title="Home" parents={[{ node: <WorkspaceSwitcher crumb /> }]} titleAdornment={!firstRun && (
           <TabsList look="segmented" aria-label="Board view">
-            <TabsTrigger value="board"><Columns3 />Board</TabsTrigger>
-            {fits && <TabsTrigger value="list"><List />List</TabsTrigger>}
-            <TabsTrigger value="map"><Network />Map</TabsTrigger>
-            <TabsTrigger value="lanes"><ChartGantt />Lanes</TabsTrigger>
+            {views.filter((choice) => fits || choice.value !== 'list').map(({ value, label, Icon }) => {
+              // Short of room on a desktop only the chosen view keeps its word; a phone wraps the switch onto a row of its own.
+              // The tooltip stays mounted and only empties: disabling it unwraps the tab, which drops keyboard focus.
+              const bare = room !== 'wide' && !mobile && value !== tab
+              return (
+                <Tooltip key={value} content={bare && label} disabled={mobile}>
+                  <TabsTrigger value={value}>
+                    <Icon />
+                    <span className={cn(bare && 'sr-only')}>{label}</span>
+                  </TabsTrigger>
+                </Tooltip>
+              )
+            })}
           </TabsList>
-        } actions={<OwnerFilter className="md:w-40 max-md:[&_[data-slot=owner-name]]:sr-only" />} />
+        )} actions={!firstRun && <><OwnerFilter />{layout === 'overlaps' && <SidePanelToggle />}</>} />
         <TabsContent
           key={tab}
           value={tab}
@@ -187,8 +243,6 @@ export function Board() {
             if (!(event.relatedTarget instanceof Element && event.currentTarget.contains(event.relatedTarget))) setFocusedCard(null)
           }}
         >
-          {mergeError && <div className="shrink-0 px-4 pt-4"><ProposalsReadError /></div>}
-          <div className="shrink-0 px-4 pt-4 empty:hidden"><SysboxNudge /></div>
           {body}
           {focusedCard?.isConnected && <CardKeys card={focusedCard} />}
         </TabsContent>
@@ -201,20 +255,20 @@ export function Board() {
   )
 }
 
-/** Whether three columns fit the board's width; re-renders only when that flips. */
-function useFitsColumns(): [(node: HTMLDivElement | null) => void, boolean] {
+/** Whether the panel fits the board's three columns, and its toolbar every view's word too; re-renders only when that changes. */
+function usePanelRoom(): [(node: HTMLDivElement | null) => void, 'narrow' | 'columns' | 'wide'] {
   const [node, setNode] = useState<HTMLDivElement | null>(null)
-  const [fits, setFits] = useState(true)
+  const [room, setRoom] = useState<'narrow' | 'columns' | 'wide'>('wide')
   useLayoutEffect(() => {
     if (!node) return
-    // Zero until laid out, as in jsdom: assume the columns fit.
-    const measure = (width: number) => setFits(width === 0 || width >= boardMinWidth)
+    // Zero until laid out, as in jsdom: assume everything fits.
+    const measure = (width: number) => setRoom(width === 0 || width >= wordsMinWidth ? 'wide' : width >= boardMinWidth ? 'columns' : 'narrow')
     measure(node.getBoundingClientRect().width)
     const observer = new ResizeObserver(([entry]) => measure(entry.contentRect.width))
     observer.observe(node)
     return () => observer.disconnect()
   }, [node])
-  return [setNode, fits]
+  return [setNode, room]
 }
 
 function CardKeys({ card }: { card: Element }) {
@@ -242,15 +296,15 @@ function FinishedFooter({
   const toggle = archived > 0 || showingArchived
   if (!toggle && older.left === 0) return null
   return (
-    <div className="flex h-8 items-center gap-3 px-3">
+    <div className="flex items-center gap-0.5 pt-0.5">
       {older.left > 0 && (
-        <Button variant="link" size="sm" disabled={older.reading} onClick={older.more}>
+        <Button variant="ghost" size="card" className={quietToggle} busy={older.reading} onClick={older.more}>
           Show older ({older.left})
         </Button>
       )}
       {toggle && (
-        <Button variant="link" size="sm" aria-pressed={showingArchived} onClick={onToggleArchived}>
-          {showingArchived ? 'Back to Finished' : `Archived (${archived})`}
+        <Button variant="ghost" size="card" className={quietToggle} aria-pressed={showingArchived} onClick={onToggleArchived}>
+          {showingArchived ? 'Back to Finished' : `Show archived (${archived})`}
         </Button>
       )}
     </div>

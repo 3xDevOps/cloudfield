@@ -131,7 +131,9 @@ it('shows each checkout instead of its backup in All repos and the extra repo to
   const docsSection = within(screen.getByRole('region', { name: 'docs-site' }))
   expect(docsSection.getByText('docs/preview')).toBeTruthy()
   fireEvent.click(await docsSection.findByRole('button', { name: /guide\.md/ }))
-  expect(within(await screen.findByRole('group', { name: 'docs-site changes' })).getByText('docs/preview')).toBeTruthy()
+  const toolbar = await screen.findByRole('group', { name: 'docs-site changes' })
+  expect(within(toolbar).getByText('docs/preview')).toBeTruthy()
+  expect(toolbar.closest('.overflow-y-auto')!.className).not.toContain('scroll-pb')
 })
 
 it('compares an extra repo against its base at launch', async () => {
@@ -182,6 +184,21 @@ it('groups every repo\'s changes under All repos and opens a file in its repo', 
   expect(useStore.getState().route.params).toEqual({ runId: multi.id, view: 'changes', file: 'guide.md', repo: docs.id, main: 'session' })
 })
 
+it('keeps the repo tabs and All repos on Review when Changes is shown there', async () => {
+  seed()
+  useStore.setState({ route: { name: 'review', params: { runId: multi.id } } })
+  renderDiff()
+
+  fireEvent.mouseDown(within(screen.getByRole('tablist', { name: 'Repos' })).getAllByRole('tab')[1]!)
+  expect(useStore.getState().route).toEqual({ name: 'review', params: { runId: multi.id, view: 'changes', repo: docs.id } })
+  expect(await screen.findByRole('region', { name: 'guide.md' })).toBeTruthy()
+
+  fireEvent.mouseDown(screen.getByRole('tab', { name: 'All repos' }))
+  const docsSection = within(await screen.findByRole('region', { name: 'docs-site' }))
+  fireEvent.click(await docsSection.findByRole('button', { name: /index\.md/ }))
+  expect(useStore.getState().route).toEqual({ name: 'review', params: { runId: multi.id, view: 'changes', file: 'index.md', repo: docs.id } })
+})
+
 const MiB = 1024 * 1024
 const leftOutIn = (scope: HTMLElement) => within(scope).queryByText('Left out of the diff')?.closest('[role=status]')?.textContent
 
@@ -197,7 +214,7 @@ it('names what an extra repo\'s patch left out until a refetched one leaves noth
   seed({ repo: docs.id })
   useStore.setState({ connection: 'live' })
   renderDiff()
-  await waitFor(() => expect(leftOutIn(document.body)).toContain('data/dump.sql\u00a0· 200 MiB'))
+  await waitFor(() => expect(leftOutIn(document.body)).toContain('data/dump.sql, 200 MiB'))
 
   leftOut({})
   act(() => useStore.getState().noteRepoDiff(multi.id))
@@ -211,8 +228,8 @@ it('names under All repos what each repo\'s patch left out', async () => {
   useStore.setState({ connection: 'live' })
   renderDiff()
 
-  await waitFor(() => expect(leftOutIn(screen.getByRole('region', { name: 'main-repo' }))).toBe('Left out of the diffmain.bin\u00a0· 200 MiBUntracked files over 128 MiB stay in the checkout but are not in the diff. Delete them, move them out of the checkout, or add them to .gitignore to remove this notice.'))
-  await waitFor(() => expect(leftOutIn(screen.getByRole('region', { name: 'docs-site' }))).toContain('docs.bin\u00a0· 200 MiB'))
+  await waitFor(() => expect(leftOutIn(screen.getByRole('region', { name: 'main-repo' }))).toBe('Left out of the diff main.bin, 200 MiBUntracked files over 128 MiB stay in the checkout but not in the diff. Delete them, move them, or add them to .gitignore.'))
+  await waitFor(() => expect(leftOutIn(screen.getByRole('region', { name: 'docs-site' }))).toContain('docs.bin, 200 MiB'))
   expect(leftOutIn(screen.getByRole('region', { name: 'docs-site' }))).not.toContain('main.bin')
   expect(api.workspaceTimeline).not.toHaveBeenCalled()
 })

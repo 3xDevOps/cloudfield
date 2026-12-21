@@ -1,9 +1,11 @@
 import { useId } from 'react'
-import { StatusDot } from '@/components/ui/status-dot'
-import { AgentEntry, WorkGroup } from '@/components/ui/timeline'
-import { cn } from '@/lib/utils'
+import { ChevronRight } from '@/components/icons'
+import { Button } from '@/components/ui/button'
+import { StatusMark } from '@/components/ui/status-dot'
+import { AgentEntry } from '@/components/ui/timeline'
+import { chevronTurn, cn } from '@/lib/utils'
 import { useRunParams } from '@/routes/run/agent-context'
-import { toggleSessionBar } from '@/routes/run/session-bars'
+import { toggleSessionBar, trayItem, trayList } from '@/routes/run/session-bars'
 import { AgentDot, AgentElapsed, agentStateWord, openAgent, summary, useAgent } from '@/routes/run/subagent-cards'
 import { useStore } from '@/store'
 import { isTerminal } from '@/store/runs'
@@ -54,23 +56,21 @@ export function AgentsBar({ runID }: { runID: string }) {
   const kinds = agents.split('\n')
   const tone = kinds.some((kind) => kind.includes(':running:')) ? 'working' : kinds.some((kind) => kind.includes(':failed:')) ? 'failed' : kinds.every((kind) => kind.includes(':done:')) ? 'done' : 'neutral'
   if (tone === 'done' && finished) return null
+  const said = summary(kinds)
   return (
     <section aria-label="Subagents and workflows" data-slot="agents-bar" className="contents">
-      <ul id={listID} hidden={!open} className="order-first max-h-48 overflow-y-auto border-b border-seam py-1 max-md:max-h-[30dvh]">
+      <ul id={listID} hidden={!open} className={cn(trayList, 'pt-1')}>
         {open && kinds.map((kind) => {
           const id = kind.slice(kind.indexOf(':', 2) + 1)
           return <BarRow key={id} runID={runID} id={id} />
         })}
       </ul>
-      <div data-bar-row>
-        <WorkGroup
-          summary={<span className="flex min-w-0 items-center gap-2"><StatusDot tone={tone} pulse={tone === 'working'} /><span className="truncate">{summary(kinds)}</span></span>}
-          expanded={open}
-          controls={listID}
-          opensUp
-          onToggle={() => toggleSessionBar(runID, rowID, !open)}
-        />
-      </div>
+      <Button variant="ghost" size="card" aria-label={said} aria-expanded={open} aria-controls={listID} className={cn(trayItem, 'col-start-3 max-w-72')} onClick={() => toggleSessionBar(runID, rowID, !open)}>
+        <StatusMark tone={tone} />
+        <span className="min-w-0 truncate @max-[520px]/composer:hidden">{said}</span>
+        <span className="hidden font-medium text-text tabular-nums @max-[520px]/composer:inline">{kinds.length}</span>
+        <ChevronRight aria-hidden className={cn('size-3 text-icon-faint @max-[420px]/composer:hidden', chevronTurn, open && '-rotate-90')} />
+      </Button>
     </section>
   )
 }

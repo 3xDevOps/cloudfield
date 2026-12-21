@@ -36,7 +36,7 @@ test('an Enhanced session opens on Chat and takes a message from the pinned comp
     await page.getByRole('main').getByRole('region', { name: 'Sessions' }).getByRole('button', { name: /demo/ }).tap()
 
     await expect(views.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true')
-    await expect(views.getByRole('tab')).toHaveText([/^Chat/, /^Terminal/, /^Changes/])
+    await expect(views.getByRole('tab')).toHaveText([/^Chat/, /^Changes/, /^Terminal/, /^Trace/, /^Files/, /^Browser/])
     await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeHidden()
     await expect(log.getByText('pong').first()).toBeVisible({ timeout: 180_000 })
     expect(await overflowX(page)).toBe(0)
@@ -120,7 +120,7 @@ test('a Standard session opens on Terminal', async ({ page, aether }) => {
   await page.goto(`${alice.url}&run=${run.id}`)
   const views = page.getByRole('tablist', { name: 'Session views' })
   await expect(views.getByRole('tab', { name: 'Terminal' })).toHaveAttribute('aria-selected', 'true')
-  await expect(views.getByRole('tab')).toHaveText([/^Terminal/, /^Chat/, /^Changes/])
+  await expect(views.getByRole('tab')).toHaveText([/^Terminal/, /^Chat/, /^Changes/, /^Files/, /^Browser/])
   expect(await overflowX(page)).toBe(0)
   // A link has no page behind it in the app, so Back lands on the session list.
   await page.getByRole('button', { name: 'Back' }).tap()
@@ -205,7 +205,6 @@ test.describe('a session nobody used for a while', () => {
     const card = page.getByRole('list', { name: 'Needs you' }).getByRole('group').filter({ hasText: 'Agent asks: rm -rf build' })
     await expect(card).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath('withdrawn-request-needs-you-phone.png'), animations: 'disabled' })
-    await card.getByRole('button', { name: 'Reply…' }).tap()
     await card.getByRole('textbox', { name: /^Reply to / }).fill('go ahead')
     await card.getByRole('button', { name: 'Send', exact: true }).tap()
     await expect(page.getByText(/^Reply (sent|queued)$/)).toBeVisible()

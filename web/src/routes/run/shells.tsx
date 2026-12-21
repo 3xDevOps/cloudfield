@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, Plus, X } from '@/components/icons'
+import { Check, ChevronDown, Plus, SquareTerminal, X } from '@/components/icons'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { FadeStrip } from '@/components/ui/fade-strip'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
 import { api } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
@@ -11,7 +12,8 @@ import { message } from '@/lib/format'
 import { memberName } from '@/lib/member-name'
 import { shellName } from '@/lib/shell-name'
 import type { DevControlFence, DevController, DevTerminal } from '@/lib/types'
-import { cn, focusRingInset } from '@/lib/utils'
+import { headChip } from '@/components/ui/head-tools'
+import { cn } from '@/lib/utils'
 import { useStore, type RootState } from '@/store'
 import { getShellSocket, initialRunShellDock, shellEnded } from '@/store/terminal'
 
@@ -27,7 +29,7 @@ const shellControlKey = (runID: string, terminal: Pick<DevTerminal, 'terminal_id
 
 function shellLabel(terminal: DevTerminal): string {
   const name = shellName(terminal.name)
-  return terminal.process.state === 'running' ? name : `${name} · ${terminal.process.state}`
+  return terminal.process.state === 'running' ? name : `${name} ${terminal.process.state}`
 }
 
 export function controllerName(controller: DevController, names: Pick<RootState, 'members' | 'mergedInto'>): string {
@@ -258,6 +260,23 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
   const index = Math.max(0, ids.indexOf(active))
   const [focused, setFocused] = useState(index)
   useEffect(() => setFocused(index), [index])
+  // The strip scrolls sideways and keeps the chosen tab in view as it is picked, listed or resized. Only the strip
+  // moves: scrollIntoView would also scroll the panel around it, which clips its overflow.
+  const selectedTab = useRef<HTMLButtonElement>(null)
+  const selectedShown = ids.includes(active)
+  useEffect(() => {
+    const strip = selectedTab.current?.closest<HTMLElement>('[role=tablist]')
+    const chip = selectedTab.current?.closest('[role=tablist] > *')
+    if (!strip || !chip) return
+    const reveal = () => {
+      const box = strip.getBoundingClientRect()
+      const { left, right } = chip.getBoundingClientRect()
+      strip.scrollLeft += Math.min(0, left - box.left) + Math.max(0, right - box.right)
+    }
+    const observer = new ResizeObserver(reveal)
+    observer.observe(strip)
+    return () => observer.disconnect()
+  }, [active, selectedShown])
 
   const agentStarted = (terminal: DevTerminal) => terminal.started_by === 'run_agent'
 
@@ -311,7 +330,7 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
 
   const tab = (id: string, i: number) => ({
     role: 'tab',
-    ...(id === active ? focusTarget(runID) : {}),
+    ...(id === active ? { ...focusTarget(runID), ref: selectedTab } : {}),
     'aria-selected': id === active,
     'aria-controls': terminalPanelID(runID)[id ? 'shell' : 'agent'],
     tabIndex: i === focused ? 0 : -1,
@@ -322,15 +341,16 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
   return (
     <>
       {open.length > 0 && (
-        <div role="tablist" aria-label="Terminals" className="flex min-w-0 items-center gap-0.5 overflow-x-auto">
+        <FadeStrip role="tablist" aria-label="Terminals" className="flex flex-initial touch-pan-x items-center gap-0.5">
           {agent && (
             <Button
               {...tab('', 0)}
-              variant={active === '' ? 'secondary' : 'ghost'}
+              variant="ghost"
               size="sm"
-              className={focusRingInset}
+              className={headChip}
               onKeyDown={(event) => onTabListKeyDown(event, ids.length, focused, setFocused)}
             >
+              <AgentGlyph agent={harness} />
               Agent
             </Button>
           )}
@@ -344,7 +364,7 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
                 size="icon-sm"
                 label={`Close ${shellName(item.name)}`}
                 tabIndex={-1}
-                className="size-5 coarse:size-11 [&_svg]:size-3"
+                className={cn('size-5 opacity-0 group-hover/chip:opacity-100 focus-visible:opacity-100 coarse:size-11 coarse:opacity-100 [&_svg]:size-3', (closing === id || id === active) && 'opacity-100')}
                 onClick={ended ? () => useStore.getState().closeShellTab(runID, id) : undefined}
               >
                 <X />
@@ -353,7 +373,7 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
             return (
               <div
                 key={id}
-                className={cn('flex shrink-0 items-center rounded-control border pr-0.5', id === active ? 'border-seam bg-raised' : 'border-transparent')}
+                className={cn('group/chip flex min-w-0 shrink-0 items-center rounded-control pr-0.5 transition-colors motion-reduce:transition-none', id === active ? 'bg-selection' : 'hover:bg-hover')}
               >
                 <Button
                   {...tab(id, i)}
@@ -362,7 +382,7 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
                   hint={agentStarted(item) ? 'Started by the agent' : undefined}
                   aria-label={agentStarted(item) ? `${shellLabel(item)}, started by the agent` : undefined}
                   aria-keyshortcuts="Delete Backspace"
-                  className={cn(focusRingInset, 'pr-1 coarse:pr-1', id === active && 'text-text')}
+                  className={cn(headChip, 'max-w-44 pr-1 hover:bg-transparent aria-selected:bg-transparent coarse:pr-1')}
                   onKeyDown={(event) => {
                     const bare = !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
                     if (bare && (event.key === 'Delete' || event.key === 'Backspace')) {
@@ -374,8 +394,8 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
                     onTabListKeyDown(event, ids.length, focused, setFocused)
                   }}
                 >
-                  {agentStarted(item) && <AgentGlyph agent={harness} />}
-                  {shellLabel(item)}
+                  {agentStarted(item) ? <AgentGlyph agent={harness} /> : <SquareTerminal />}
+                  <span className="min-w-0 truncate">{shellLabel(item)}</span>
                 </Button>
                 {ended ? close : (
                   <Menu open={closing === id} onOpenChange={(next) => setClosing(next ? id : null)}>
@@ -388,7 +408,7 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
               </div>
             )
           })}
-        </div>
+        </FadeStrip>
       )}
       {shells.canOpen && (
         <>
@@ -397,30 +417,32 @@ export function TerminalTabs({ shells, agent }: { shells: RunShells; agent: bool
             variant="ghost"
             size="sm"
             aria-label="New shell"
-            hint={shells.atLimit ? limitReason : 'Open a shell in this session’s sandbox'}
+            className={headChip}
+            hint={shells.atLimit ? limitReason : 'New shell in this session’s sandbox'}
             aria-disabled={!shells.canAdd || undefined}
             onClick={() => {
               if (shells.canAdd) void shells.open()
             }}
           >
             <Plus />
-            Shell
+            <span className="hidden @sm/head:inline">Shell</span>
           </Button>
           {shells.atLimit && (
-            <span role="status" className="shrink-0 px-1 text-ui-sm text-muted">
+            // The disabled + Shell says why in its tooltip, which a tap never opens, so a touch screen shows the words.
+            <span role="status" className="sr-only coarse:not-sr-only coarse:shrink-0 coarse:px-1 coarse:text-ui-sm coarse:text-muted">
               At most {maxOwnShells} shells{dock.terminals.some(agentStarted) && ' besides the agent’s'}
             </span>
           )}
           {hidden.length > 0 && (
             <Menu>
               <MenuTrigger asChild>
-                <Button variant="ghost" size="sm" aria-label={`${hidden.length} hidden ${hidden.length === 1 ? 'shell' : 'shells'}`}>
+                <Button variant="ghost" size="sm" className={headChip} aria-label={`${hidden.length} hidden ${hidden.length === 1 ? 'shell' : 'shells'}`}>
                   {hidden.length} hidden
                   <ChevronDown />
                 </Button>
               </MenuTrigger>
               <MenuContent align="start">
-                <MenuLabel>Still running</MenuLabel>
+                <MenuLabel>Hidden, still running</MenuLabel>
                 {hidden.map((item) => (
                   <MenuItem key={item.terminal_id} onSelect={() => shells.show(item.terminal_id)}>Show {shellName(item.name)}</MenuItem>
                 ))}

@@ -17,7 +17,8 @@ describe('AgentList', () => {
     expect(screen.queryByRole('button', { name: 'Run Claude Code' })).toBeNull()
     screen.getByRole('button', { name: 'Log in Claude Code' }).click()
     expect(onSetUp).toHaveBeenCalled()
-    expect(container.querySelector('[data-tone="needs-you"]')).not.toBeNull()
+    expect(container.querySelector('[data-tone="needs-you"]')).toBeNull()
+    expect(container.querySelector('svg.text-state-warning')).not.toBeNull()
   })
 
   it("names an agent's refusal as a refused sign-in, not a signed-out login", () => {
@@ -28,9 +29,14 @@ describe('AgentList', () => {
     expect(screen.getByRole('button', { name: 'Log in Claude Code' })).toBeDefined()
   })
 
+  it("shows a signed-out login's whole error under the row on Agents", () => {
+    render(<AgentList agents={[agentInfo({ display_name: 'Claude Code', login_found: true, login_problem: problem, login_blocks_launch: true })]} settings={() => null} onRun={vi.fn()} />)
+    expect(screen.getByText(problem).className).not.toContain('line-clamp')
+  })
+
   it('offers Run on a working login', () => {
     render(<AgentList agents={[agentInfo({ display_name: 'Claude Code', login_found: true })]} onRun={vi.fn()} onSetUp={vi.fn()} />)
-    expect(screen.getByRole('listitem').textContent).toContain('Installed · Login found')
+    expect(screen.getByRole('listitem').textContent).toContain('Installed / Login found')
     expect(screen.getByRole('button', { name: 'Run Claude Code' })).toBeDefined()
   })
 

@@ -588,7 +588,7 @@ the session's newest pack:
   or "built when the session reopened" for an `open`) and when. For
   example: `v2 · built when the session reopened, 3 minutes ago`.
 - **Given**: whether the pack reached the agent (the response's `state`,
-  with `state_reason`), led by a status dot in the state's tone:
+  with `state_reason`), led by a status mark in the state's tone:
   "given" (done) once its route, or the session's first message,
   carried it, a time the server does not record for a first message;
   "waiting for the session's first message" (working) while the agent

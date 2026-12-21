@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useAssistantDocked, useAssistantFloating } from '@/components/assistant/panel'
 import type { MenuPoint } from '@/components/run-actions'
 import { changeTiles, focusHeading, openToSide } from '@/components/tiles/area'
@@ -6,12 +6,15 @@ import { TileArea } from '@/components/tiles/tile-area'
 import { replaceRouteKeepingFocus } from '@/components/shell/center-view'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Tabs, TabsContent } from '@/components/ui/tabs'
-import { minReadableWidth, uncoveredWidth, useIsMobile } from '@/lib/breakpoints'
-import { useDrag, useElementSize } from '@/lib/hooks'
-import { splitterTarget } from '@/lib/keys'
-import { useKeybindings } from '@/lib/keybindings'
+import { PanelBar } from '@/components/workbench/bar'
+import { CHAT_MIN, GAP, panelOrder, PANEL_MIN } from '@/components/workbench/layout'
+import { BenchArea, useWorkbench, type BenchPanel } from '@/components/workbench/workbench'
+import { Info } from '@/components/icons'
+import { minReadableWidth, useIsMobile } from '@/lib/breakpoints'
+import { useElementSize } from '@/lib/hooks'
+import { shortcutLabel, useKeybindings } from '@/lib/keybindings'
 import { redirectRoute } from '@/lib/url-state'
-import { cn, focusRing } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { BrowserView } from '@/routes/browser'
 import { ChangesView } from '@/routes/diff'
 import { RunFiles } from '@/routes/files/run-files'
@@ -22,10 +25,9 @@ import { RawEventsDialog } from '@/routes/run/raw-events'
 import { FinishBox } from '@/routes/run/finish-box'
 import { Composer } from '@/routes/run/composer'
 import { RunDetails } from '@/routes/run/details'
-import { MainViewTab, RunHeader, type RunNavigation } from '@/routes/run/header'
+import { ChatHead, RunHeader, type RunNavigation } from '@/routes/run/header'
 import { MultiplayerControls, useSharedPresence } from '@/routes/run/multiplayer-controls'
 import { useKeyboardFold } from '@/routes/run/phone-header'
-import { PanelColumn, panelOrder } from '@/routes/run/panels'
 import { useRunPullRequest } from '@/routes/run/pull-request'
 import { dockedRequestID } from '@/routes/run/request-dock'
 import { notesRailMinWidth } from '@/routes/run/session-notes'
@@ -35,12 +37,12 @@ import { WorkflowChip, WorkflowPanel, workflowPanelID } from '@/routes/run/workf
 import { SubagentInspector } from '@/routes/run/subagent-inspector'
 import { TerminalView } from '@/routes/run/terminal-view'
 import { TraceView } from '@/routes/run/trace-view'
-import { defaultView, isRunView, mainViews, offeredViews, runViewLabel, type RunView } from '@/routes/run/views'
+import { runViewIcon } from '@/routes/run/view-icons'
+import { defaultView, isPanelView, isRunView, mainViews, offeredViews, runViewLabel, type RunView } from '@/routes/run/views'
 import { useStore } from '@/store'
-import { maxRunDetailsWidth, minRunDetailsWidth, minRunPanelWidth } from '@/store/ui'
 import { useCapability } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
-import { activeTab, resolveView, routeTiles, tileList, tilesAfter, viewContext, viewHolder, withMain, withoutPanel } from '@/store/tiles'
+import { activeTab, resolveView, routeTiles, tileList, tilesAfter, viewContext, viewHolder, withMain, withoutPanel, withTabPanels } from '@/store/tiles'
 import type { NavigateOptions } from '@/store/ui'
 
 /** Inactive views stay laid out but invisible: a terminal hidden with
@@ -57,38 +59,10 @@ function selectionCovers(node: Node): boolean {
 /** The inline inspectors' widths: `w-[28rem]` and `w-80`. */
 const agentWidth = 448
 const workflowWidth = 320
-
-function ResizeDetails({ width, max, onResize, className }: { width: number; max: number; onResize: (width: number) => void; className: string }) {
-  const beginDrag = useDrag()
-  const startResize = (event: React.PointerEvent) => {
-    event.preventDefault()
-    const startX = event.clientX
-    const drag = beginDrag()
-    window.addEventListener('pointermove', (ev) => onResize(Math.min(max, Math.max(minRunDetailsWidth, width - (ev.clientX - startX)))), { signal: drag.signal })
-    for (const end of ['pointerup', 'pointercancel']) window.addEventListener(end, () => drag.abort(), { signal: drag.signal })
-  }
-  const resizeKey = (event: React.KeyboardEvent) => {
-    const next = splitterTarget(event.key, { value: width, min: minRunDetailsWidth, max, grow: 'ArrowLeft', shrink: 'ArrowRight' })
-    if (next === null) return
-    event.preventDefault()
-    onResize(Math.min(max, Math.max(minRunDetailsWidth, next)))
-  }
-  return (
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="Resize session details"
-      aria-controls="run-details"
-      aria-valuenow={Math.round(width)}
-      aria-valuemin={minRunDetailsWidth}
-      aria-valuemax={max}
-      tabIndex={0}
-      onPointerDown={startResize}
-      onKeyDown={resizeKey}
-      className={cn(focusRing, 'absolute inset-y-0 z-10 w-2 cursor-col-resize touch-none hover:bg-hover-chrome coarse:w-6', className)}
-    />
-  )
-}
+/** Each panel's narrowest width. */
+const panelMinWidth: Record<string, number> = { details: 300, changes: 360, files: 260, terminal: 340, browser: 360 }
+/** An inline inspector beside the workbench is a card like the panels. */
+const inspectorCard = 'flex shrink-0 flex-col overflow-hidden rounded-panel bg-canvas shadow-panel'
 
 function RunRoute({ params }: RouteProps) {
   return <TileArea params={params} Frame={RunFrame} />
@@ -96,6 +70,7 @@ function RunRoute({ params }: RouteProps) {
 
 /** Where a frame sits among the session tiles. */
 export interface FrameTile {
+  tabId: string
   /** The views open beside the tab's view. */
   panels: RunView[]
   focused: boolean
@@ -121,7 +96,7 @@ export interface FrameTile {
   right: number
 }
 
-const lone: FrameTile = { panels: [], focused: true, controls: true, alone: true, terminalHost: true, chatOnScreen: false, onCovered: () => {}, elsewhere: [], arrows: {}, onArrow: () => {}, roomBeside: true, right: 0 }
+const lone: FrameTile = { tabId: '', panels: [], focused: true, controls: true, alone: true, terminalHost: true, chatOnScreen: false, onCovered: () => {}, elsewhere: [], arrows: {}, onArrow: () => {}, roomBeside: true, right: 0 }
 
 function useVisited(views: RunView[], elsewhere: RunView[]) {
   const visited = useRef(new Set<RunView>())
@@ -136,8 +111,8 @@ function useVisited(views: RunView[], elsewhere: RunView[]) {
  * in the focused tile and the tab's view and repo elsewhere.
  */
 export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteProps['params']; tile?: FrameTile }) {
-  const { panels, focused, controls, alone, terminalHost, chatOnScreen, onCovered, elsewhere, arrows, onArrow, roomBeside, right } = tile ?? lone
-  const open = panelOrder.filter((item) => panels.includes(item))
+  const { tabId, panels, focused, controls, alone, terminalHost, chatOnScreen, onCovered, elsewhere, arrows, onArrow, roomBeside, right } = tile ?? lone
+  const open = panelOrder.filter((item) => panels.includes(item as RunView)) as RunView[]
   const { agent, agentName, agentEntry, room, shells } = useContext(RunAgentContext)!
   const cap = useCapability()
   const mobile = useIsMobile()
@@ -150,17 +125,12 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     rowRef(node)
   }, [rowRef])
   const measured = row.width > 0
-  const preferredDetailsWidth = useStore((s) => s.runDetailsWidth)
-  const setRunDetailsWidth = useStore((s) => s.setRunDetailsWidth)
-  // Open panels keep their least width beside the view: an inspector that does not fit beside both opens as a sheet.
-  const readable = minReadableWidth + (open.length ? minRunPanelWidth : 0)
-  const inline = alone && row.width >= minRunDetailsWidth + readable
-  const agentInline = alone && row.width >= agentWidth + readable
   const navigate = useStore((s) => s.navigate)
   const memory = useStore((s) => s.runViewMemory)
   const detailsPreference = useStore((s) => s.detailsOpen)
   const setDetailsPreference = useStore((s) => s.setDetailsOpen)
-  const [overlayDetails, setOverlayDetails] = useState(false)
+  // A tile beside others opens its Details on demand; a phone shows it as a sheet.
+  const [ownDetails, setOwnDetails] = useState(false)
   const workflowPreference = useStore((s) => s.workflowOpen)
   const setWorkflowPreference = useStore((s) => s.setWorkflowOpen)
   const [overlayWorkflow, setOverlayWorkflow] = useState(false)
@@ -182,8 +152,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const browserRequest = useStore((s) => s.browserRequests[run.id])
   const requestBrowser = useStore((s) => s.requestBrowser)
   const [paneRef, pane] = useElementSize<HTMLDivElement>()
-  const [tabRef, tab] = useElementSize<HTMLDivElement>(true)
   const notesWide = pane.width >= notesRailMinWidth
+  const changedFiles = useStore((s) => (s.diffs[run.id]?.snapshots[0] ?? s.diffs[run.id]?.persisted)?.files.length ?? 0)
 
   const views = offeredViews(run, cap)
   const browser = views.includes('browser')
@@ -192,14 +162,13 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const visited = useVisited([view], elsewhere)
   // Changes and Files stay mounted once closed as panels, as they do as views, so a Publish draft or an open file survives.
   const opened = useVisited(open, elsewhere)
-  const kept = mobile ? [] : panelOrder.filter((item) => (item === 'changes' || item === 'files') && views.includes(item) && opened.has(item) && !open.includes(item) && !visited.has(item))
-  const shown = [view, ...open]
+  const kept = mobile ? [] : (['changes', 'files'] as RunView[]).filter((item) => views.includes(item) && opened.has(item) && !open.includes(item) && !visited.has(item))
   // A link's file, line or review is for the one panel the route names; Changes elsewhere keeps the repo its tab holds.
   const named = useStore((s) => (focused ? s.route.params.view : undefined))
   const repo = useStore((s) => (focused ? activeTab(tileList(s.tiles.root).find((each) => each.id === s.tiles.focused)!)?.repo : params.repo))
   const panelParams = useMemo(
-    () => Object.fromEntries(panelOrder.map((item) => [item, item === named ? { ...params, view: item } : { runId: run.id, view: item, ...((item === 'changes' || item === 'files') && repo && { repo }) }])),
-    [params, named, run.id, repo],
+    () => Object.fromEntries(open.concat(kept).map((item) => [item, item === named ? { ...params, view: item } : { runId: run.id, view: item, ...((item === 'changes' || item === 'files') && repo && { repo }) }])),
+    [params, named, run.id, repo, open.join(), kept.join()],
   )
   const setShownRunView = useStore((s) => s.setShownRunView)
   useEffect(() => {
@@ -207,7 +176,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   }, [focused, setShownRunView, run.id, view])
 
   // A tile off Chat keeps a field for the agent unless the session's Chat is on screen. A pending request is answered in Chat,
-  // and a Browser or a Terminal keeps its height, which a field that opens and folds would change.
+  // and a Browser or a Terminal keeps its height, which a field that opens and folds would change. Trace, Chat's other view,
+  // keeps Chat's whole composer; Changes and Files fold it to one line until it takes focus.
   const requested = useStore((s) => Boolean(s.acpSessions[run.id]?.pending.length))
   const docked = Boolean(tile) && run.acp === true && agent.steerable && !requested && (view === 'changes' || view === 'files' || view === 'trace') && !chatOnScreen
 
@@ -217,6 +187,11 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
 
   const agentID = focused && defaultView(run) === 'session' ? params.agent : undefined
   const agentOpener = useRef<HTMLElement | null>(null)
+  // The workbench keeps its chat readable, and a panel beside it once one is open; an inspector that does not fit beside both
+  // opens as a sheet. Details gives way to an inspector, so it takes no room from one.
+  const benchOpen = !mobile && open.length > 0
+  const readable = minReadableWidth + (benchOpen ? PANEL_MIN : 0)
+  const agentInline = alone && row.width >= agentWidth + readable
   const inlineNow = useRef(agentInline)
   inlineNow.current = agentInline
   const closeAgent = useCallback(() => redirectRoute(useStore, { name: 'run', params: { runId: run.id, view } }), [run.id, view])
@@ -237,38 +212,23 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     else if (squeezed) useStore.getState().closeSideQuestions(run.id)
   }, [resized, squeezed, row.width, assistantDocked, run.id, view])
 
-  // The Session tree rail sits beside the session when it fits; otherwise it opens as a sheet.
+  // The Session tree rail sits beside the workbench when it fits; otherwise it opens as a sheet.
   const workflowInline = alone && row.width >= workflowWidth + readable
-  const besideDetails = row.width >= workflowWidth + minRunDetailsWidth + readable
   const besideAgent = row.width >= workflowWidth + agentWidth + readable
-  const detailsOpen = inline ? detailsPreference && !inspecting : overlayDetails
-  const workflowOpen = workflowInline
-    ? workflowPreference && (!inspecting || besideAgent) && (!(inline && detailsOpen) || besideDetails)
-    : overlayWorkflow
-  // Inline, Details gives way to the view and to the Session tree beside it; the sheet lies over the window.
-  const detailsMaxWidth = inline
-    ? Math.min(maxRunDetailsWidth, row.width - readable - (workflowInline && workflowOpen ? workflowWidth : 0))
-    : maxRunDetailsWidth
-  const detailsWidth = Math.min(preferredDetailsWidth, detailsMaxWidth)
-  // The row less the inline asides, known in this render: the column docks or lies over in the very frame an aside gives way to it.
-  const work = row.width - (agentInline && inspecting ? agentWidth : 0) - (workflowInline && workflowOpen ? workflowWidth : 0) - (inline && detailsOpen ? detailsWidth : 0)
-  // The column sits to the left of a floating assistant over the tile, so both show.
+  // Details is a workbench panel on a desktop, which gives way to an inspector beside a lone tile; a phone opens it as a sheet.
+  // The device's choice holds only where Details fits beside a readable chat; elsewhere it opens on demand.
+  const remembered = alone && !mobile && row.width >= panelMinWidth.details + CHAT_MIN + GAP
+  const detailsOpen = remembered ? detailsPreference && !inspecting : ownDetails
+  const workflowOpen = workflowInline ? workflowPreference && (!inspecting || besideAgent) : overlayWorkflow
+  // The workbench ends where a floating assistant over the tile begins, so both show.
   const aside = Math.max(0, useAssistantFloating() - right)
-  const area = Math.max(0, work - aside)
-  const panelsOver = area < minRunPanelWidth + minReadableWidth
-  // Over the main view the column leaves 240px of it, or covers all of it rather than a strip.
-  const panelsFill = area < minRunPanelWidth + uncoveredWidth
-  const covered = measured && panelsFill && open.length > 0
-  // At phone width the frame reports to no tile, so it reports again once it has one back.
-  useLayoutEffect(() => onCovered(covered), [covered, onCovered])
-  const uncover = () => changeTiles((layout) => open.reduce((next, item) => withoutPanel(next, run.id, item), layout))
   const setDetails = useCallback((open: boolean) => {
-    if (inline && open && inspecting) closeInspector()
-    if (inline) setDetailsPreference(open)
-    else setOverlayDetails(open)
-  }, [inline, setDetailsPreference, inspecting, closeInspector])
+    if (alone && !mobile && open && inspecting) closeInspector()
+    if (remembered) setDetailsPreference(open)
+    else setOwnDetails(open)
+  }, [alone, mobile, remembered, setDetailsPreference, inspecting, closeInspector])
   // A change to what is on screen from inside the sheet, such as the git card's Review changes opening Changes, leaves the sheet.
-  const onScreen = shown.join()
+  const onScreen = [view, ...open].join()
   useEffect(() => setOverlayWorkflow(false), [onScreen])
   const setWorkflow = useCallback((open: boolean) => {
     if (!workflowInline) {
@@ -276,9 +236,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
       return
     }
     if (open && inspecting && !besideAgent) closeInspector()
-    if (open && inline && detailsOpen && !besideDetails) setDetailsPreference(false)
     setWorkflowPreference(open)
-  }, [workflowInline, inspecting, besideAgent, closeInspector, inline, detailsOpen, besideDetails, setDetailsPreference, setWorkflowPreference])
+  }, [workflowInline, inspecting, besideAgent, closeInspector, setWorkflowPreference])
   useLayoutEffect(() => {
     if (!agentID) return
     agentOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -287,11 +246,9 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     }
   }, [Boolean(agentID)])
 
-  // The view this tile's own `go` just asked for: only it may animate the panel it opens, and only until two frames pass.
-  const asked = useRef<RunView | null>(null)
   // A phone's tabs swap the view in place, so back leaves the session instead of stepping through them.
-  const go = useCallback((next: RunView, options?: NavigateOptions, extra?: Record<string, string>) => {
-    if (next === 'changes') setOverlayDetails(false)
+  const goTo = useCallback((next: RunView, options?: NavigateOptions, extra?: Record<string, string>) => {
+    if (mobile && next === 'changes') setOwnDetails(false)
     const params = { ...extra, runId: run.id, view: next }
     const s = useStore.getState()
     if (mobile) {
@@ -302,26 +259,76 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
       if (options?.remember !== false) useStore.getState().rememberRunView(run.id, next)
       return
     }
-    asked.current = next
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      if (asked.current === next) asked.current = null
-    }))
     // Another tab that shows the view takes the navigation; `focus` has it close the panels that cover all of the view there.
     navigate('run', viewHolder(s.tiles, run.id, next, viewContext(s)) ? { ...params, focus: 'view' } : params, options)
   }, [mobile, navigate, run.id])
+
+  const benchPanels: BenchPanel[] = mobile ? [] : panelOrder.flatMap((id): BenchPanel[] => {
+    if (id === 'details') return [{ id, label: 'Details', Icon: Info, minWidth: panelMinWidth[id], name: 'Session details', aside: 'run-details', keys: shortcutLabel('run-details') }]
+    if (!views.includes(id) || !isPanelView(run, id)) return []
+    return [{
+      id,
+      label: runViewLabel[id],
+      Icon: runViewIcon[id],
+      minWidth: panelMinWidth[id],
+      count: id === 'changes' && changedFiles > 0 ? changedFiles : undefined,
+      detach: roomBeside ? 'beside' : 'tab',
+      arrow: arrows[id],
+      own: id === view,
+      tools: id === 'terminal' || id === 'browser',
+    }]
+  })
+  const stored = useStore((s) => s.runBench)
+  const bench = useWorkbench({
+    panels: benchPanels,
+    open: [...(detailsOpen ? ['details'] : []), ...open],
+    kept,
+    stored,
+    onStore: useStore.getState().setRunBench,
+    onOpen: (id) => (id === 'details' ? setDetails(true) : goTo(id as RunView)),
+    onClose: (id) => (id === 'details' ? setDetails(false) : changeTiles((layout) => withoutPanel(layout, run.id, id as RunView))),
+    onApply: (ids) => {
+      setDetails(ids.includes('details'))
+      // The tile's own view, and a view another tab holds, stay where they are.
+      const panels = benchPanels.filter((panel) => panel.id !== 'details' && !panel.own && !elsewhere.includes(panel.id as RunView) && ids.includes(panel.id))
+      changeTiles((layout) => withTabPanels(layout, tabId, panels.map((panel) => panel.id as RunView)))
+    },
+    onDetach: (id, card) => {
+      openToSide(run.id, id as RunView, card)
+      requestAnimationFrame(() => focusHeading(useStore.getState().tiles.focused))
+    },
+    onHandoff: (id, from, x, y) => useStore.setState({ tileDrag: { runId: run.id, view: id as RunView, from, x, y } }),
+    focused,
+  })
+  const covered = Boolean(bench.geo?.covered)
+  const hidden = bench.big ? !bench.peek : covered
+  // At phone width the frame reports to no tile, so it reports again once it has one back.
+  useLayoutEffect(() => onCovered(covered), [covered, onCovered])
+  const uncover = () => {
+    if (detailsOpen) setDetails(false)
+    changeTiles((layout) => open.reduce((next, item) => withoutPanel(next, run.id, item), layout))
+  }
+  /** A panel content asks for opens in its place in the workbench, or rings where it already is. */
+  const go = (next: RunView, options?: NavigateOptions, extra?: Record<string, string>) => {
+    if (mobile || !benchPanels.some((panel) => panel.id === next)) return goTo(next, options, extra)
+    const already = open.includes(next)
+    bench.show(next, () => goTo(next, options, extra))
+    if (already) goTo(next, options, extra)
+  }
   useEffect(() => {
     if (controls && browserRequest !== undefined && browser) go('browser')
-  }, [controls, browserRequest, browser, go])
+  }, [controls, browserRequest, browser])
   const openDialog = (kind: 'captures' | 'events') => (opener: HTMLElement | null) => {
     returnTo.current = opener
     setDialog(kind)
   }
   const openCaptures = openDialog('captures')
+  const showDetails = () => (mobile ? setDetails(true) : bench.show('details'))
   const nav: RunNavigation = {
     go,
     reveal: (cardID) => {
       returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-      setDetails(true)
+      showDetails()
       requestAnimationFrame(() => requestAnimationFrame(() => {
         const card = document.getElementById(cardID)
         card?.scrollIntoView({ block: 'nearest' })
@@ -330,45 +337,46 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     },
     focusComposer: () => {
       if (!mobile) return navigate('run', { runId: run.id, view: 'session', focus: 'composer' }, { remember: false })
-      go('session', { remember: false })
+      goTo('session', { remember: false })
       requestAnimationFrame(() => textarea.current?.focus())
     },
     focusRequest: () => {
-      if (!inline) setOverlayDetails(false)
       if (!mobile) return navigate('run', { runId: run.id, view: 'session', focus: 'request' }, { remember: false })
-      go('session', { remember: false })
+      setOwnDetails(false)
+      goTo('session', { remember: false })
       requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(dockedRequestID(run.id))?.focus()))
     },
   }
 
   const [composeRequested, setComposeRequested] = useState(false)
-  // With panels open, waits until the measure that tells whether their column covers all of the view is current, which it
+  // With panels open, waits until the measure that tells whether they cover all of the chat is current, which it
   // is not yet in a parked tile just maximized, and then closes them.
   useEffect(() => {
-    if (!focused || !params.focus || (open.length > 0 && Math.floor(rowNode.current?.getBoundingClientRect().width ?? 0) !== row.width)) return
+    if (!focused || !params.focus || (bench.order.length > 0 && !bench.current())) return
     if (covered) uncover()
+    else if (bench.big) bench.setPeek(true)
     if (params.focus === 'composer') setComposeRequested(true)
     else if (params.focus === 'request') requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(dockedRequestID(run.id))?.focus()))
     // Served once: a tile focused again would otherwise take the keyboard back. The address never carried it.
     useStore.setState((s) => ({ route: { ...s.route, params: Object.fromEntries(Object.entries(s.route.params).filter(([key]) => key !== 'focus')) } }))
-  }, [focused, row.width, open.length, params])
+  }, [focused, bench.size?.w, bench.order.length, params])
 
-  // A panel moved to another tile can leave this one too narrow for its main view: once that width is measured, the
-  // panels left behind close rather than cover all of the view the tab names. Panels that already covered it stay.
+  // A panel moved to another tile can leave this one too narrow for its chat: once that width is measured, the
+  // panels left behind close rather than cover all of it. Panels that already covered it stay.
   const before = useRef({ open, covered })
   const movedOut = useRef(false)
   useEffect(() => {
     if (!before.current.covered && before.current.open.some((item) => !open.includes(item) && elsewhere.includes(item))) movedOut.current = true
     before.current = { open, covered }
-    if (!movedOut.current || Math.floor(rowNode.current?.getBoundingClientRect().width ?? 0) !== row.width) return
+    if (!movedOut.current || !bench.current()) return
     movedOut.current = false
     if (covered) uncover()
-  }, [open.length, row.width, covered])
+  }, [open.length, bench.size?.w, covered])
 
-  // A desktop tile steps through its main views; the others are panels, with switches of their own.
+  // A desktop tile steps through its main views; the others are panels, with chips of their own.
   const main = mainViews(run).filter((item) => views.includes(item))
   const free = (tile ? main : views).filter((item) => !elsewhere.includes(item))
-  const step = (delta: number) => free.length && go(free[(free.indexOf(view) + delta + free.length) % free.length]!)
+  const step = (delta: number) => free.length && goTo(free[(free.indexOf(view) + delta + free.length) % free.length]!)
   useKeybindings('run', focused ? {
     ...(!tile && { 'leave-run': () => (agentID ? closeAgent() : navigate('board')) }),
     'run-view-next': () => step(1),
@@ -376,9 +384,10 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     'run-details': (event) => {
       event.preventDefault()
       returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-      setDetails(!detailsOpen)
+      if (mobile) setDetails(!detailsOpen)
+      else bench.toggle('details')
     },
-    'focus-composer': () => (dockedTextarea.current && !covered ? dockedTextarea.current.focus() : nav.focusComposer()),
+    'focus-composer': () => (dockedTextarea.current && !hidden ? dockedTextarea.current.focus() : nav.focusComposer()),
   } : {})
   useKeybindings('browser', {
     'browser-address': browser && focused ? (event) => {
@@ -393,23 +402,115 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   // otherwise Details must keep showing them, or they appear nowhere.
   const notesShownInRail = view === 'session' && notesWide
   const pullRequest = useRunPullRequest(run, agent, agentName, nav)
+  const shown = [view, ...open]
   const details = (inset: boolean) => (
     <RunDetails run={run} shown={shown} agent={agent} agentName={agentName} room={room} nav={nav} inset={inset} noteFocus={noteFocus} onNoteFocused={() => setNoteFocus(false)} notesWide={notesShownInRail} pullRequest={pullRequest} />
+  )
+
+  const mainPane = (
+    // A workbench that covers all of the chat, or a panel expanded over it, leaves none of it to reach until it peeks.
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" inert={hidden}>
+      {/* Isolated, so no layer of a view rises over the card's head or the panels. */}
+      <div ref={paneRef} data-main-pane="" className="relative isolate min-h-0 min-w-0 flex-1">
+        {visited.has('session') && (
+          <TabsContent value="session" aria-label={runViewLabel.session}
+            forceMount
+            inert={view !== 'session'}
+            className={cn(panel, view !== 'session' && 'invisible')}
+            onMouseDown={(event) => {
+              if (event.button === 2 || (event.button === 0 && event.ctrlKey)) selectedBeforeMenu.current = selectionCovers(event.target as Node)
+            }}
+            onClick={() => {
+              selectedBeforeMenu.current = null
+            }}
+            onContextMenu={mobile || !controls ? undefined : (event) => {
+              const target = event.target as HTMLElement
+              const selected = selectedBeforeMenu.current ?? selectionCovers(target)
+              selectedBeforeMenu.current = null
+              const touch = (event.nativeEvent as PointerEvent).pointerType === 'touch'
+              // A portaled overlay opened from Chat still bubbles here through React.
+              if (event.defaultPrevented || event.shiftKey || touch || selected || !event.currentTarget.contains(target) || target.closest(nativeMenuTargets)) return
+              event.preventDefault()
+              const active = document.activeElement
+              setMenuAt({ x: event.clientX, y: event.clientY, returnTo: active instanceof HTMLElement && active !== document.body ? active : null })
+            }}
+          >
+            <SessionView
+              run={run}
+              agent={agent}
+              agentName={agentName}
+              room={room}
+              nav={nav}
+              active={view === 'session'}
+              textarea={textarea}
+              focusComposer={composeRequested && !covered}
+              onComposing={(focused) => {
+                if (focused) setComposeRequested(false)
+              }}
+              shells={shells}
+              switchable={switchable}
+              notesWide={notesWide}
+              changesBeside={open.includes('changes')}
+            />
+          </TabsContent>
+        )}
+        {view === 'trace' && (
+          <TabsContent value="trace" aria-label={runViewLabel.trace} className={panel}>
+            <TraceView run={run} nav={nav} />
+          </TabsContent>
+        )}
+        {terminalHost && !open.includes('terminal') && (
+          <TabsContent value="terminal" aria-label={runViewLabel.terminal} forceMount inert={view !== 'terminal'} className={cn(panel, view !== 'terminal' && 'invisible')}>
+            <TerminalView run={run} agent={agent} shells={shells} onCaptures={openCaptures} />
+          </TabsContent>
+        )}
+        {visited.has('changes') && !open.includes('changes') && (
+          <TabsContent value="changes" aria-label={runViewLabel.changes} forceMount inert={view !== 'changes'} className={cn(panel, view !== 'changes' && 'invisible')}>
+            <ChangesView runID={run.id} agent={agent} agentName={agentName} />
+          </TabsContent>
+        )}
+        {files && visited.has('files') && !open.includes('files') && (
+          <TabsContent value="files" aria-label={runViewLabel.files} forceMount inert={view !== 'files'} className={cn(panel, view !== 'files' && 'invisible')}>
+            <RunFiles run={run} shown={view === 'files'} />
+          </TabsContent>
+        )}
+        {view === 'browser' && (
+          <TabsContent value="browser" aria-label={runViewLabel.browser} className={panel}>
+            <BrowserView runID={run.id} agent={agent} agentName={agentName} onCaptures={openCaptures} />
+          </TabsContent>
+        )}
+      </div>
+      {view !== 'session' && <FinishBox run={run} className="border-t border-seam p-2" />}
+      {docked && (
+        <Composer
+          run={run}
+          agent={agent}
+          room={room}
+          textarea={dockedTextarea}
+          docked
+          collapsed={view !== 'trace' && !dockedOpen}
+          onFocusChange={(composing) => {
+            if (composing) setDockedOpen(true)
+          }}
+          onEscape={() => {
+            setDockedOpen(false)
+            dockedTextarea.current?.blur()
+          }}
+        />
+      )}
+    </div>
   )
 
   return (
     <RunParamsContext value={params}>
     <FrameFocusContext value={focused}>
-    <Tabs value={view} onValueChange={(next) => isRunView(next) && go(next)} asChild>
-    <div ref={setRow} className="flex h-full min-w-0 flex-col">
+    <Tabs value={view} onValueChange={(next) => isRunView(next) && goTo(next)} asChild>
+    <div ref={setRow} data-run-frame="" className="flex h-full min-w-0 flex-col">
       <RunHeader
         run={run}
         view={view}
         views={views}
         shown={shown}
-        onPanel={(item) => (open.includes(item) ? changeTiles((layout) => withoutPanel(layout, run.id, item)) : go(item))}
-        arrows={arrows}
-        onArrow={onArrow}
         agent={agent}
         nav={nav}
         keyboard={mobile && keyboard}
@@ -421,7 +522,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
         onComment={(opener) => {
           returnTo.current = opener
           setNoteFocus(true)
-          setDetails(true)
+          showDetails()
         }}
         onCaptures={openCaptures}
         onEvents={openDialog('events')}
@@ -436,6 +537,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
         agentEntry={agentEntry}
         controls={controls}
         sideQuestions={side.toggle}
+        bar={!mobile && <PanelBar bench={bench} onArrow={onArrow} />}
         workflow={(
           <WorkflowChip
             run={run}
@@ -448,157 +550,46 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
         )}
       />
       {mobile && run.mode === 'acp' && view !== 'browser' && view !== 'files' && shared && !keyboard && view !== 'terminal' && <MultiplayerControls run={run} agent={agent} onPeople={() => nav.reveal('details-people')} />}
-      <div className="flex min-h-0 flex-1">
-        <div className="relative flex min-h-0 min-w-0 flex-1 overflow-x-clip">
-        <div className="flex min-w-0 flex-1 flex-col">
-        {!mobile && <MainViewTab ref={tabRef} views={main} covering={covered ? open : []} elsewhere={elsewhere} uncover={uncover} arrows={arrows} onArrow={onArrow} />}
-        {/* A column that covers all of the main view leaves none of it to reach. */}
-        <div className="flex min-h-0 flex-1 flex-col" inert={covered}>
-        {/* Isolated, so no layer of a view rises over the tab or the panel column. */}
-        <div
-          ref={paneRef}
-          data-main-pane=""
-          className="relative isolate min-h-0 min-w-0 flex-1"
-          // The tab rises 1px over the header's line, so 1px less of it lies over the view.
-          style={mobile ? undefined : { '--main-tab-w': `${tab.width}px`, '--main-tab-h': `${tab.height - 1}px` } as CSSProperties}
-        >
-          {visited.has('session') && (
-            <TabsContent value="session" aria-label={runViewLabel.session}
-              forceMount
-              inert={view !== 'session'}
-              className={cn(panel, view !== 'session' && 'invisible')}
-              onMouseDown={(event) => {
-                if (event.button === 2 || (event.button === 0 && event.ctrlKey)) selectedBeforeMenu.current = selectionCovers(event.target as Node)
-              }}
-              onClick={() => {
-                selectedBeforeMenu.current = null
-              }}
-              onContextMenu={mobile || !controls ? undefined : (event) => {
-                const target = event.target as HTMLElement
-                const selected = selectedBeforeMenu.current ?? selectionCovers(target)
-                selectedBeforeMenu.current = null
-                const touch = (event.nativeEvent as PointerEvent).pointerType === 'touch'
-                // A portaled overlay opened from Chat still bubbles here through React.
-                if (event.defaultPrevented || event.shiftKey || touch || selected || !event.currentTarget.contains(target) || target.closest(nativeMenuTargets)) return
-                event.preventDefault()
-                const active = document.activeElement
-                setMenuAt({ x: event.clientX, y: event.clientY, returnTo: active instanceof HTMLElement && active !== document.body ? active : null })
-              }}
-            >
-              <SessionView
-                run={run}
-                agent={agent}
-                agentName={agentName}
-                room={room}
-                nav={nav}
-                active={view === 'session'}
-                textarea={textarea}
-                focusComposer={composeRequested && !covered}
-                onComposing={(focused) => {
-                  if (focused) setComposeRequested(false)
-                }}
-                shells={shells}
-                switchable={switchable}
-                notesWide={notesWide}
-                changesBeside={open.includes('changes')}
-              />
-            </TabsContent>
+      <div className="flex min-h-0 flex-1 gap-(--panel-gap)" style={{ paddingRight: bench.order.length ? aside : 0 }}>
+        <BenchArea
+          bench={bench}
+          bare={mobile}
+          chat={(
+            <>
+              {!mobile && <ChatHead view={view} views={main} covering={covered} elsewhere={elsewhere} uncover={uncover} arrows={arrows} onArrow={onArrow} />}
+              {mainPane}
+            </>
           )}
-          {view === 'trace' && (
-            <TabsContent value="trace" aria-label={runViewLabel.trace} className={panel}>
-              <TraceView run={run} nav={nav} />
-            </TabsContent>
-          )}
-          {terminalHost && !open.includes('terminal') && (
-            <TabsContent value="terminal" aria-label={runViewLabel.terminal} forceMount inert={view !== 'terminal'} className={cn(panel, view !== 'terminal' && 'invisible')}>
-              <TerminalView run={run} agent={agent} shells={shells} onCaptures={openCaptures} />
-            </TabsContent>
-          )}
-          {visited.has('changes') && !open.includes('changes') && (
-            <TabsContent value="changes" aria-label={runViewLabel.changes} forceMount inert={view !== 'changes'} className={cn(panel, view !== 'changes' && 'invisible')}>
-              <ChangesView runID={run.id} agent={agent} agentName={agentName} />
-            </TabsContent>
-          )}
-          {files && visited.has('files') && !open.includes('files') && (
-            <TabsContent value="files" aria-label={runViewLabel.files} forceMount inert={view !== 'files'} className={cn(panel, view !== 'files' && 'invisible')}>
-              <RunFiles run={run} shown={view === 'files'} />
-            </TabsContent>
-          )}
-          {view === 'browser' && (
-            <TabsContent value="browser" aria-label={runViewLabel.browser} className={panel}>
-              <BrowserView runID={run.id} agent={agent} agentName={agentName} onCaptures={openCaptures} />
-            </TabsContent>
-          )}
-        </div>
-        {view !== 'session' && <FinishBox run={run} className="border-t border-seam p-2" />}
-        {docked && (
-          <Composer
-            run={run}
-            agent={agent}
-            room={room}
-            textarea={dockedTextarea}
-            docked
-            collapsed={!dockedOpen}
-            onFocusChange={(composing) => {
-              if (composing) setDockedOpen(true)
-            }}
-            onEscape={() => {
-              setDockedOpen(false)
-              dockedTextarea.current?.blur()
-            }}
+          body={(id) => (id === 'details'
+            ? <div className="h-full overflow-y-auto">{details(true)}</div>
+            : (
+              <RunParamsContext value={panelParams[id]!}>
+                {id === 'terminal' && <TerminalView run={run} agent={agent} shells={shells} onCaptures={openCaptures} />}
+                {id === 'changes' && <ChangesView runID={run.id} agent={agent} agentName={agentName} />}
+                {id === 'files' && <RunFiles run={run} shown={open.includes('files')} />}
+                {id === 'browser' && <BrowserView runID={run.id} agent={agent} agentName={agentName} onCaptures={openCaptures} />}
+              </RunParamsContext>
+            ))}
+        />
+        {agentInline && agentID && (
+          <aside aria-label="Subagent" className={cn(inspectorCard, 'w-[28rem]')}>
+            <SubagentInspector key={agentID} run={run} agentID={agentID} agent={agent} nav={nav} onClose={closeAgent} />
+          </aside>
+        )}
+        {measured && side.shown && (agentInline || !squeezed) && (
+          <SideQuestionsPanel
+            runID={run.id}
+            inline={agentInline}
+            mobile={mobile}
+            fallback={() => [dockedTextarea.current, textarea.current, rowNode.current?.querySelector<HTMLElement>(`[aria-controls="${sideQuestionsID}"]`)]}
           />
         )}
-        </div>
-        </div>
-        {open.length + kept.length > 0 && measured && (
-          <PanelColumn
-            runId={run.id}
-            panels={open}
-            kept={kept}
-            areaWidth={area}
-            minWidth={panelsFill ? area : minRunPanelWidth}
-            maxWidth={panelsFill ? area : area - (panelsOver ? uncoveredWidth : minReadableWidth)}
-            overlay={panelsOver}
-            covers={panelsFill}
-            tabWidth={tab.width}
-            inset={aside}
-            beside={roomBeside}
-            asked={asked}
-            onClose={(item) => changeTiles((layout) => withoutPanel(layout, run.id, item))}
-            onDetach={(item, panel) => {
-              openToSide(run.id, item, panel)
-              requestAnimationFrame(() => focusHeading(useStore.getState().tiles.focused))
-            }}
-          >
-            {(item) => (
-              <RunParamsContext value={panelParams[item]!}>
-                {item === 'terminal' && <TerminalView run={run} agent={agent} shells={shells} onCaptures={openCaptures} />}
-                {item === 'changes' && <ChangesView runID={run.id} agent={agent} agentName={agentName} />}
-                {item === 'files' && <RunFiles run={run} shown={open.includes('files')} />}
-                {item === 'browser' && <BrowserView runID={run.id} agent={agent} agentName={agentName} onCaptures={openCaptures} />}
-              </RunParamsContext>
-            )}
-          </PanelColumn>
+        {workflowInline && workflowOpen && (
+          <aside id={workflowPanelID} aria-label="Session tree" className={cn(inspectorCard, 'w-80')}>
+            <WorkflowPanel run={run} shown={shown} agent={agent} nav={nav} onClose={() => setWorkflow(false)} />
+          </aside>
         )}
-        </div>
-      {agentInline && agentID && (
-        <aside aria-label="Subagent" className="flex w-[28rem] shrink-0 flex-col border-l border-seam bg-canvas">
-          <SubagentInspector key={agentID} run={run} agentID={agentID} agent={agent} nav={nav} onClose={closeAgent} />
-        </aside>
-      )}
-      {measured && side.shown && (agentInline || !squeezed) && (
-        <SideQuestionsPanel
-          runID={run.id}
-          inline={agentInline}
-          mobile={mobile}
-          fallback={() => [dockedTextarea.current, textarea.current, rowNode.current?.querySelector<HTMLElement>(`[aria-controls="${sideQuestionsID}"]`)]}
-        />
-      )}
-      {workflowInline && workflowOpen && (
-        <aside id={workflowPanelID} aria-label="Session tree" className="flex w-80 shrink-0 flex-col border-l border-seam bg-canvas">
-          <WorkflowPanel run={run} shown={shown} agent={agent} nav={nav} onClose={() => setWorkflow(false)} />
-        </aside>
-      )}
+      </div>
       {!workflowInline && (
         <Dialog open={workflowOpen} onOpenChange={setWorkflow}>
           <DialogContent
@@ -628,17 +619,11 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
           </DialogContent>
         </Dialog>
       )}
-      {inline && detailsOpen && (
-        <aside id="run-details" aria-label="Session details" style={{ width: detailsWidth }} className="relative shrink-0 border-l border-seam bg-canvas">
-          <div className="h-full overflow-y-auto">{details(true)}</div>
-          <ResizeDetails width={detailsWidth} max={detailsMaxWidth} onResize={setRunDetailsWidth} className="-left-1 coarse:-left-2" />
-        </aside>
-      )}
-      {!inline && (
+      {mobile && (
         <Dialog open={detailsOpen} onOpenChange={setDetails}>
           <DialogContent
             id="run-details"
-            variant={mobile ? 'bottom' : 'side'}
+            variant="bottom"
             aria-describedby={undefined}
             onOpenAutoFocus={(event) => {
               event.preventDefault()
@@ -649,16 +634,14 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
               event.preventDefault()
               returnTo.current.focus()
             }}
-            style={mobile ? undefined : { width: detailsWidth }}
             // On a phone only Details scrolls, under the title and Close; what sticks inside it holds to that one scroller. Clipped, not
             // hidden: a hidden overflow is still a scroller, which scrollIntoView would move the title and Close in.
-            className={mobile ? 'flex flex-col overflow-clip' : undefined}
+            className="flex flex-col overflow-clip"
           >
-            <div className={cn('flex min-h-0 flex-col gap-1 px-4 pt-4 max-md:p-0', !mobile && 'overflow-y-auto')}>
-              <DialogTitle className={mobile ? 'border-b border-seam pb-3' : undefined}>Session details</DialogTitle>
-              {mobile ? <div className="-mx-4 min-h-0 overflow-y-auto px-4">{details(false)}</div> : details(false)}
+            <div className="flex min-h-0 flex-col gap-1 px-4 pt-4 max-md:p-0">
+              <DialogTitle className="border-b border-seam pb-3">Session details</DialogTitle>
+              <div className="-mx-4 min-h-0 overflow-y-auto px-4">{details(false)}</div>
             </div>
-            {!mobile && <ResizeDetails width={detailsWidth} max={detailsMaxWidth} onResize={setRunDetailsWidth} className="left-0 coarse:w-4" />}
           </DialogContent>
         </Dialog>
       )}
@@ -691,7 +674,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
           setDialog(null)
           useStore.getState().setNoteDraft(run.id, fact)
           setNoteFocus(true)
-          setDetails(true)
+          showDetails()
         }}
       />
       <RawEventsDialog
@@ -700,7 +683,6 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
         onOpenChange={(open) => setDialog(open ? 'events' : null)}
         returnTo={returnTo.current}
       />
-      </div>
     </div>
     </Tabs>
     </FrameFocusContext>

@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { File as FileIcon, RotateCw, X } from '@/components/icons'
+import { File as FileIcon, RotateCw, TriangleAlert, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { ProgressBar } from '@/components/ui/progress-bar'
-import { StatusDot } from '@/components/ui/status-dot'
+import { StatusMark } from '@/components/ui/status-dot'
 import { TextSwap } from '@/components/ui/text-swap'
 import { formatBytes } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -33,7 +33,7 @@ function Row({ image, state, fresh, order, noImages, locked, onRetry, onRemove }
     setChanged(true)
   }
   const refused = noImages && isImage(image)
-  const status = refused ? 'Agent takes no images' : state.status === 'failed' ? state.reason : `${formatBytes(image.file.size)} · ${labels[state.status]}`
+  const status = refused ? 'Agent takes no images' : state.status === 'failed' ? state.reason : `${formatBytes(image.file.size)} / ${labels[state.status]}`
   return (
     <li
       className={cn('flex items-center gap-3 border-b border-seam px-3 py-2 last:border-b-0', fresh && 'animate-entrance motion-reduce:animate-none')}
@@ -45,7 +45,7 @@ function Row({ image, state, fresh, order, noImages, locked, onRetry, onRemove }
       <div className={cn('relative min-w-0 flex-1', failed && changed && 'animate-shake motion-reduce:animate-none')}>
         <div className="flex items-center gap-1.5">
           <span className="truncate text-ui font-medium" title={name}>{name}</span>
-          {state.status === 'attached' && !refused && <StatusDot tone="done" label="Attached" className={cn(changed && 'animate-pop-in motion-reduce:animate-none')} />}
+          {state.status === 'attached' && !refused && <StatusMark tone="done" label="Attached" className={cn(changed && 'animate-pop-in motion-reduce:animate-none')} />}
         </div>
         <TextSwap swapKey={`${state.status}${refused}`} className={`max-w-full text-ui-sm ${failed || refused ? 'text-state-failed' : 'text-muted'}`} layerClassName="truncate">
           {status}
@@ -72,9 +72,9 @@ function Footer({ images, noImages }: { images: ComposerImageState; noImages: bo
   const text = {
     empty: <span className="text-muted">No files yet</span>,
     refused: <span className="text-state-failed">This agent does not support image prompts.</span>,
-    busy: <span>Uploading {attached.length + 1} of {previews.length} <span className="text-icon-faint">·</span> {formatBytes(bytes(attached))} of {formatBytes(bytes(previews))}</span>,
-    done: <span className="flex items-center gap-2"><StatusDot tone="done" />{previews.length === 1 ? '1 file attached' : `${previews.length} files attached`}</span>,
-    partial: <span className="flex items-center gap-2"><StatusDot tone="needs-you" />{attached.length} of {previews.length} attached</span>,
+    busy: <span>Uploading {attached.length + 1} of {previews.length}, {formatBytes(bytes(attached))} of {formatBytes(bytes(previews))}</span>,
+    done: <span className="flex items-center gap-2"><StatusMark tone="done" />{previews.length === 1 ? '1 file attached' : `${previews.length} files attached`}</span>,
+    partial: <span className="flex items-center gap-2"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />{attached.length} of {previews.length} attached</span>,
   }[kind]
   return (
     <div className="flex min-h-10 items-center justify-between gap-2 border-t border-seam bg-chrome py-1 pr-2 pl-3 text-ui-sm">

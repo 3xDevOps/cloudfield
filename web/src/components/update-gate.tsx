@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { CopyableCommand } from '@/components/copyable-command'
-import { ArrowUpCircle, CircleAlert, LoaderCircle } from '@/components/icons'
+import { ArrowUpCircle, CircleAlert, RefreshCw } from '@/components/icons'
+import { OutsideFrame } from '@/components/shell/outside-frame'
 import { desktopBridge } from '@/components/shell/window-bar'
 import { Button } from '@/components/ui/button'
+import { CopyButton } from '@/components/ui/copy-button'
+import { IconTile } from '@/components/ui/icon-tile'
+import { Spinner } from '@/components/ui/spinner'
 import { ManualInstall, manualInstallLine, verbatim } from '@/components/update-banner-shared'
 import { api, type Api } from '@/lib/api'
-import { copyText } from '@/lib/clipboard'
 import { message } from '@/lib/format'
 import { savedServers, switchServer } from '@/lib/saved-servers'
 import { cn } from '@/lib/utils'
@@ -85,31 +88,29 @@ export function UpdateGate({ client = api }: { client?: Api }) {
   }
 
   return (
-    <main className="flex h-full min-h-0 min-w-0 overflow-y-auto bg-canvas p-3 sm:p-4">
+    <OutsideFrame>
       <section
         aria-labelledby="update-gate-title"
-        className="m-auto grid min-w-0 w-full max-w-[720px] overflow-hidden border border-seam bg-canvas"
+        className="mx-auto flex w-full max-w-160 min-w-0 flex-col gap-6 px-6 pt-[10vh] pb-12"
       >
-        <header className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-3 border-b border-seam bg-chrome px-3 py-3 sm:px-4">
-          <div className="grid size-7 shrink-0 place-items-center rounded-control bg-state-needs-you/15 text-state-needs-you">
-            <ArrowUpCircle className="size-4" aria-hidden />
-          </div>
-          <div className="min-w-0">
-            <p className="mb-0.5 text-ui-sm font-medium text-muted">Update required</p>
-            <h1 id="update-gate-title" ref={headingRef} tabIndex={-1} className="text-title leading-5 outline-none">
-              Update Cloudfield to keep using this server
-            </h1>
-          </div>
+        <header className="flex min-w-0 flex-col items-start gap-1.5">
+          <IconTile className="mb-2.5 size-8 bg-state-warning-soft text-state-warning shadow-none [&_svg]:size-4">
+            <ArrowUpCircle aria-hidden />
+          </IconTile>
+          <p className="text-ui-sm text-muted">Update required</p>
+          <h1 id="update-gate-title" ref={headingRef} tabIndex={-1} className="text-page-title outline-none">
+            Update Cloudfield to keep using this server
+          </h1>
         </header>
 
-        <div className="min-w-0 space-y-3 px-3 py-3 sm:px-4">
-          <p className="max-w-[68ch] text-ui leading-5 text-muted">
+        <div className="flex min-w-0 flex-col gap-4">
+          <p className="max-w-145 text-ui text-muted">
             The server said: <span className="text-text">{reason}</span>. It accepts clients from {minimum}.
             Updating changes only this computer.
           </p>
 
           {target.state === 'ready_to_restart' ? (
-            <div className="space-y-2">
+            <div className="flex flex-col items-start gap-2 rounded-card bg-canvas p-4 shadow-card">
               <p className="font-medium">Cloudfield {target.latest} is installed.</p>
               {desktop ? (
                 <p className="text-ui-sm text-muted">Quit and reopen the desktop app to use it.</p>
@@ -126,14 +127,14 @@ export function UpdateGate({ client = api }: { client?: Api }) {
           ) : update && cannotSelfUpdate ? (
             <ManualInstall update={update} target={release} />
           ) : (
-            <div className="space-y-2">
+            <div className="flex flex-col items-start gap-3">
               {canApply && (
-                <Button size="sm" disabled={busy} onClick={() => void applyClientUpdate(useStore, client)}>
-                  {busy && <LoaderCircle className="animate-spin motion-reduce:animate-none" aria-hidden />}
+                <Button disabled={busy} onClick={() => void applyClientUpdate(useStore, client)}>
+                  {busy ? <Spinner className="text-current" /> : <ArrowUpCircle aria-hidden />}
                   {target.state === 'applying' ? 'Updating…' : target.state === 'restarting' ? 'Relaunching…' : 'Update now'}
                 </Button>
               )}
-              <div role="status" className="space-y-1 text-ui-sm">
+              <div role="status" className="flex w-full flex-col gap-1 text-ui-sm">
                 {target.state === 'applying' && (
                   <p className="text-muted">
                     {build?.phase && buildStep[build.phase]
@@ -163,21 +164,20 @@ export function UpdateGate({ client = api }: { client?: Api }) {
               <p className="text-ui-sm text-muted">
                 {canApply ? 'Or update from a terminal on this computer:' : 'Update from a terminal on this computer:'}
               </p>
-              <CopyableCommand command={command} />
+              <div className="w-full"><CopyableCommand command={command} /></div>
               <p className="text-ui-sm text-muted">{afterTerminal}</p>
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-1 border-t border-seam pt-3">
-            <Button size="sm" variant="secondary" onClick={() => void copyText(details, detailsRef.current)}>
-              Copy details
-            </Button>
-            <Button size="sm" variant="secondary" onClick={() => window.location.reload()}>
+          <div className="flex flex-wrap items-center gap-2 border-t border-seam pt-4">
+            <CopyButton text={details} source={detailsRef} variant="ghost" size="sm">Copy details</CopyButton>
+            <Button size="sm" variant="ghost" onClick={() => window.location.reload()}>
+              <RefreshCw aria-hidden />
               Reload
             </Button>
             {others.map((other) => (
-              <Button key={other.name} size="sm" variant="secondary" onClick={() => void switchTo(other.name)}>
-                Switch to {other.label}{other.addr && ` (${other.addr})`}
+              <Button key={other.name} size="sm" variant="ghost" className="max-w-full min-w-0" onClick={() => void switchTo(other.name)}>
+                <span className="truncate">Switch to {other.label}{other.addr && ` (${other.addr})`}</span>
               </Button>
             ))}
           </div>
@@ -185,6 +185,6 @@ export function UpdateGate({ client = api }: { client?: Api }) {
           <pre ref={detailsRef} aria-hidden className="sr-only">{details}</pre>
         </div>
       </section>
-    </main>
+    </OutsideFrame>
   )
 }

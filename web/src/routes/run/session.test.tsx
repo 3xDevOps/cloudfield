@@ -7,9 +7,11 @@ import type { SessionHistory } from '@/lib/session-types'
 import type { RoomPostResult, Run } from '@/lib/types'
 import { lookupRoute } from '@/routes/registry'
 import '@/routes/run'
+import { AcpRequestCard } from '@/routes/run/session-requests'
 import type { TakeoverState } from '@/routes/terminal/attach'
 import { useStore } from '@/store'
 import { agentMailVia } from '@/store/collaboration'
+import { diffSnapshot } from '@/store/diff'
 import { optimisticDeadlineMs } from '@/store/optimistic'
 import { item, resetItems, ScriptedSession, say, state, tool } from '@/test/acp-stream'
 import { alice, bob, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
@@ -123,6 +125,7 @@ beforeEach(() => {
   StubSocket.install()
   resetItems()
   useStore.setState({
+    detailsOpen: false,
     runs: {},
     info: serverInfo,
     members: { [alice.id]: alice, [bob.id]: bob },
@@ -174,14 +177,27 @@ describe('the Enhanced session view', () => {
     expect(within(log).getByRole('button', { name: 'Copy the output' })).toBeDefined()
   })
 
-  it('stacks the bars above the composer in one box, left empty while no bar shows', async () => {
+  it('puts the to-dos in the tray under the message box once the agent reports a plan', async () => {
     open()
     const session = acpSocket().open({}, [item('turn_start', 1), say(1, 'user', 'Round the totals')])
     await screen.findByRole('log', { name: 'Chat' })
-    const bars = document.querySelector<HTMLElement>('[data-slot="session-bars"]')!
-    expect(bars.childNodes).toHaveLength(0)
+    const tray = document.querySelector<HTMLElement>('[data-slot="composer-tray"]')!
+    expect(within(tray).queryByRole('region', { name: 'To-dos' })).toBeNull()
     session.items(item('plan', 1, { plan: [{ content: 'Run the tests', status: 'in_progress' }] }))
-    expect(await within(bars).findByRole('region', { name: 'To-dos' })).toBeDefined()
+    expect(await within(tray).findByRole('region', { name: 'To-dos' })).toBeDefined()
+    expect(screen.getByRole('combobox', { name: 'Message the agent' }).compareDocumentPosition(tray) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('says above the message box, never in its tray, that the diff is not current', async () => {
+    open()
+    acpSocket().open({}, [item('turn_start', 1), say(1, 'user', 'Round the totals')])
+    await screen.findByRole('log', { name: 'Chat' })
+    act(() => useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:06:00Z', {
+      files: [], not_current: { since: '2026-08-14T10:06:00Z', error: 'git diff: exit status 128' },
+    })))
+    const note = await screen.findByText(/^Diff not current since /)
+    expect(note.closest('[data-slot="composer-tray"]')).toBeNull()
+    expect(note.compareDocumentPosition(screen.getByRole('combobox', { name: 'Message the agent' }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   })
 
   it('stands a skeleton in for the conversation until its replay lands', async () => {
@@ -738,7 +754,8 @@ describe('the Enhanced session view', () => {
     const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
     expect(screen.getByText('Answer the request above to continue.')).toBeDefined()
     expect(within(card).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Just once', "Agent's own rule"])
-    expect(within(card).getAllByRole('button').map((b) => [b.textContent, b.getAttribute('aria-keyshortcuts')])).toEqual([['Reject2', '2'], ['Allow1', '1']])
+    expect(within(card).getByRole('button', { name: 'Copy command' }).parentElement!.querySelector('pre')!.className).toContain('whitespace-pre-wrap')
+    expect(within(card).getAllByRole('button').filter((b) => b.hasAttribute('aria-keyshortcuts')).map((b) => [b.textContent, b.getAttribute('aria-keyshortcuts')])).toEqual([['Reject2', '2'], ['Allow1', '1']])
     act(() => card.focus())
     await userEvent.keyboard('1')
     await waitFor(() => expect(api.runInputAnswer).toHaveBeenCalledWith(
@@ -746,10 +763,22 @@ describe('the Enhanced session view', () => {
     ))
     await userEvent.click(within(card).getByRole('button', { name: 'Reject' }))
     expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'reject', expect.anything(), undefined, undefined)
+    expect(card.querySelector('[data-scope-note="agent"]')!.className).toContain('invisible')
     await userEvent.click(within(card).getByRole('radio', { name: "Agent's own rule" }))
     expect(within(card).getByText(/saves a rule for requests like this one/)).toBeDefined()
+    // Each scope's line holds its place in one cell, so picking a scope moves neither the pills nor the answers.
+    expect(card.querySelector('[data-scope-note="agent"]')!.className).not.toContain('invisible')
+    expect(within(card).getByText('Allows this request only. The next one asks you again.').parentElement!.className).toContain('invisible')
     await userEvent.click(await within(card).findByRole('button', { name: 'Always Allow' }))
     expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'always', expect.anything(), undefined, undefined)
+  })
+
+  it('hints that a number answers only to someone who can answer, and only while the card has focus', () => {
+    const props = { sessionID: 'run_1', request: permission, who: 'mock', harness: 'claude', answering: { busy: null, answer: vi.fn() } }
+    const { rerender } = render(<AcpRequestCard {...props} canAnswer />)
+    expect(screen.getByText('Press a number to answer').className).toMatch(/\binvisible\b.*\bgroup-focus-within\/request:visible\b/)
+    rerender(<AcpRequestCard {...props} canAnswer={false} />)
+    expect(screen.queryByText('Press a number to answer')).toBeNull()
   })
 
   describe('Always allow', () => {
@@ -764,33 +793,49 @@ describe('the Enhanced session view', () => {
       ])
     }
 
-    it('offers both choices beside the answers, without digits, and answers allow_once with always', async () => {
+    it('offers both scopes in How long, without digits, and answers allow_once with always', async () => {
       vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'ask', sessions: 4 } })
       vi.mocked(api.runGet).mockResolvedValue(run({ mode: 'acp', acp: true, launched_by: alice.id, auto_allow: { from: 'session', set_by: alice.id, set_at: '2026-11-29T10:00:00Z', source: 'card', client: 'dashboard' } }))
       openRequest()
       const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
-      const always = within(card).getByRole('group', { name: 'Always allow' })
-      expect(within(always).getAllByRole('button').map((b) => [b.textContent, b.getAttribute('aria-keyshortcuts')])).toEqual([
-        ['Always allow in this session', null],
-        ['Always allow in all my sessions', null],
-      ])
-      expect(await within(card).findByText('Allows this and every later tool request in your 4 running Enhanced sessions, and in Enhanced sessions you launch from now on. Turn it off in Settings > Launch.')).toBeDefined()
-      expect(within(card).getByText(/^Allows this and every later tool request in this session and its subsessions/)).toBeDefined()
-      expect(within(card).getByText('Sudo requests, plan approvals, questions and link requests still ask you.')).toBeDefined()
+      expect(within(card).getAllByRole('radio').map((r) => r.textContent)).toEqual(['Just once', "Agent's own rule", 'This session', 'All my sessions'])
       act(() => card.focus())
       await userEvent.keyboard('1')
       await waitFor(() => expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'allow', expect.anything(), undefined, undefined))
-      await userEvent.click(within(always).getByRole('button', { name: 'Always allow in this session' }))
+      await userEvent.click(within(card).getByRole('radio', { name: 'This session' }))
+      expect(within(card).getByText(/^Allows this and every later tool request in this session and its subsessions/)).toBeDefined()
+      await userEvent.click(within(card).getByRole('button', { name: 'How it works' }))
+      expect(within(card).getByText('Sudo requests, plan approvals, questions and link requests still ask you.')).toBeDefined()
+      const session = within(card).getByRole('button', { name: 'Always allow in this session' })
+      expect(session.getAttribute('aria-keyshortcuts')).toBeNull()
+      // Digits answer only what is on screen, and never an Always allow.
+      await userEvent.keyboard('1')
+      expect(api.runInputAnswer).toHaveBeenCalledTimes(1)
+      await userEvent.click(session)
       await waitFor(() => expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'allow', expect.anything(), undefined, 'session'))
       await waitFor(() => expect(useStore.getState().runs.run_1?.auto_allow?.from).toBe('session'))
-      await userEvent.click(within(always).getByRole('button', { name: 'Always allow in all my sessions' }))
+      await userEvent.click(within(card).getByRole('radio', { name: 'All my sessions' }))
+      expect(await within(card).findByText('Allows this and every later tool request in your 4 running Enhanced sessions, and in Enhanced sessions you launch from now on. Turn it off in Settings > Launch.')).toBeDefined()
+      await userEvent.click(within(card).getByRole('button', { name: 'Always allow in all my sessions' }))
       await waitFor(() => expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'allow', expect.anything(), undefined, 'member'))
+    })
+
+    it('falls back to Just once when the Always allow offer goes while All my sessions is picked', async () => {
+      openRequest()
+      const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
+      await userEvent.click(within(card).getByRole('radio', { name: 'All my sessions' }))
+      expect(within(card).getByRole('button', { name: 'Always allow in all my sessions' })).toBeDefined()
+      act(() => useStore.getState().upsertRun({ ...useStore.getState().runs.run_1!, status: 'failed' }))
+      expect(within(card).queryByRole('radio', { name: 'All my sessions' })).toBeNull()
+      expect(within(card).getByRole('radio', { name: 'Just once' }).getAttribute('aria-checked')).toBe('true')
+      expect(within(card).getByRole('button', { name: 'Allow' })).toBeDefined()
     })
 
     it('shows the server\'s refusal as it is', async () => {
       vi.mocked(api.runInputAnswer).mockRejectedValue(new Error('run.input.answer: always goes only with a pending permission request\'s allow_once option'))
       openRequest()
       const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
+      await userEvent.click(within(card).getByRole('radio', { name: 'This session' }))
       await userEvent.click(within(card).getByRole('button', { name: 'Always allow in this session' }))
       expect((await within(card).findByRole('alert')).textContent).toContain('always goes only with a pending permission request\'s allow_once option')
     })
@@ -798,13 +843,14 @@ describe('the Enhanced session view', () => {
     it('offers all my sessions only to the member who launched and owns the session', async () => {
       openRequest({ launched_by: '' })
       const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
-      expect(within(card).getByRole('button', { name: 'Always allow in this session' })).toBeDefined()
-      expect(within(card).queryByRole('button', { name: 'Always allow in all my sessions' })).toBeNull()
+      expect(within(card).getByRole('radio', { name: 'This session' })).toBeDefined()
+      expect(within(card).queryByRole('radio', { name: 'All my sessions' })).toBeNull()
     })
 
     it('offers neither on a request whose tool kind the server does not name', async () => {
       openRequest({}, permission)
       const card = await screen.findByRole('group', { name: /wants to run a command rm -rf build/ })
+      expect(within(card).queryByRole('radio', { name: 'This session' })).toBeNull()
       expect(within(card).queryByRole('group', { name: 'Always allow' })).toBeNull()
     })
 
@@ -926,8 +972,8 @@ describe('the Enhanced session view', () => {
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     expect(await screen.findByText(body)).toBeDefined()
-    fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
-    const details = within(await screen.findByRole('dialog', { name: 'Session details' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    const details = within(await screen.findByRole('complementary', { name: 'Session details' }))
     fireEvent.click(details.getByRole('button', { name: 'Hide from Chat' }))
     expect(details.getByRole('button', { name: 'Show in Chat' })).toBeDefined()
     expect(screen.getAllByText(body)).toHaveLength(1)
@@ -935,7 +981,19 @@ describe('the Enhanced session view', () => {
     await waitFor(() => expect(screen.getAllByText(body)).toHaveLength(2))
   })
 
+  it('cuts a long owner name with an ellipsis inside the Details column', async () => {
+    open()
+    acpSocket().open({ has_control: true, control_generation: 4 }, [item('turn_start', 1), item('turn_end', 1, { stop_reason: 'end_turn' })])
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    const details = within(await screen.findByRole('complementary', { name: 'Session details' }))
+    const owner = details.getByText('Owner', { selector: 'dt' }).nextElementSibling!.firstElementChild!
+    expect(owner.className).toContain('max-w-full')
+    expect(owner.lastElementChild!.className).toContain('truncate')
+  })
+
   it('points Details at the docked request instead of repeating it', async () => {
+    // Laid out at the width the observer reports, so the workbench reads its size as settled.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 736, height: 24 }))
     open().unmount()
     const View = lookupRoute('run')!
     const Routed = () => <View params={useStore((s) => s.route.params)} />
@@ -946,10 +1004,13 @@ describe('the Enhanced session view', () => {
       item('request', 1, { request: permission }),
     ])
     expect(await screen.findByText('Waiting for your approval: rm -rf build')).toBeDefined()
-    fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
-    const needs = within(within(await screen.findByRole('dialog', { name: 'Session details' })).getByRole('region', { name: 'Needs you' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    const needs = within(within(await screen.findByRole('complementary', { name: 'Session details' })).getByRole('region', { name: 'Needs you' }))
     expect(needs.queryByRole('generic', { name: /Allow this command\?/ })).toBeNull()
-    fireEvent.click(needs.getByRole('button', { name: '1 request, shown below the timeline' }))
+    const docked = needs.getByRole('button', { name: /1 request, shown below the timeline$/ })
+    expect(within(docked).getByText(/wants to run a command$/)).toBeDefined()
+    expect(within(docked).getByText('rm -rf build').className).toContain('font-code')
+    fireEvent.click(docked)
     await waitFor(() => expect(document.activeElement?.id).toBe('session-request-docked-run_1'))
   })
 
@@ -957,7 +1018,7 @@ describe('the Enhanced session view', () => {
     const question = { id: 'req_2', kind: 'question' as const, title: 'Which database?', status: 'pending' as const, schema: { type: 'object', properties: { db: { type: 'string', title: 'Database' } } }, options: [{ id: 'accept', name: 'Accept' }, { id: 'decline', name: 'Decline' }] }
     open()
     acpSocket().open({ has_control: true, control_generation: 2, state: state({ turn_in_flight: true, pending: [question] }) }, [item('turn_start', 1), item('request', 1, { request: question })])
-    await userEvent.type(await screen.findByRole('textbox', { name: 'Database' }), 'postgres')
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Database Optional' }), 'postgres')
     await userEvent.click(screen.getByRole('button', { name: 'Accept' }))
     expect(api.runInputAnswer).toHaveBeenCalledWith('run_1', 'req_2', 'accept', expect.anything(), { db: 'postgres' }, undefined)
   })
@@ -974,7 +1035,8 @@ describe('the Enhanced session view', () => {
     acpSocket().open({ has_control: true, control_generation: 4, state: state({ background: true, tasks: [{ id: 'bg1', holds: true }] }) }, waitingItems())
     const log = await screen.findByRole('log', { name: 'Chat' })
     expect(await within(log).findByText('Working in background: 1 task')).toBeDefined()
-    expect(screen.getByText(/Stops waiting for background work/)).toBeDefined()
+    const box = screen.getByRole('combobox', { name: 'Message the agent' })
+    expect(document.getElementById(box.getAttribute('aria-describedby')!)!.textContent, 'a message starts a turn; Stop waiting has its own button').toBe('Starts a turn.')
     await userEvent.click(screen.getByRole('button', { name: 'Stop waiting for background work' }))
     expect(api.runACPCancel).toHaveBeenCalledWith('run_1', expect.objectContaining({ control_generation: 4 }))
   })
@@ -1093,6 +1155,20 @@ describe('the Enhanced session view', () => {
     expect(api.runACPSetOption).toHaveBeenCalledOnce()
   })
 
+  it('keeps Interrupt above the box while a turn runs, and puts Queue beside Steer once the box holds text', async () => {
+    open()
+    acpSocket().open({ has_control: true, control_generation: 4, state: state({ turn_in_flight: true, steering: true }) }, [item('turn_start', 1)])
+    const box = await screen.findByRole('combobox', { name: 'Message the agent' })
+    expect(screen.getByRole('button', { name: 'Interrupt the agent' })).toBeDefined()
+    expect(document.getElementById(box.getAttribute('aria-describedby')!)!.textContent, 'the box describes what Enter does').toBe('Added to the current turn.')
+    expect((screen.getByRole('button', { name: 'Steer' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Queue' })).toBeNull()
+    await userEvent.type(box, 'also the admin routes')
+    expect(screen.getByRole('button', { name: 'Interrupt the agent' })).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Steer' }).className).toContain('bg-action')
+    expect(screen.getByRole('button', { name: 'Queue' }).className).not.toContain('bg-action')
+  })
+
   it('offers no Cancel on an interrupt the server has not answered', async () => {
     vi.mocked(api.runACPCancel).mockImplementationOnce(() => new Promise(() => {}))
     open()
@@ -1154,10 +1230,12 @@ describe('the Enhanced session view', () => {
     acpSocket().open({ has_control: true, control_generation: 2, state: state({ turn_in_flight: true, pending: [question] }) }, [item('turn_start', 1), item('request', 1, { request: question })])
     const accept = await screen.findByRole('button', { name: 'Accept' })
     expect((accept as HTMLButtonElement).disabled).toBe(true)
-    const port = screen.getByRole('spinbutton', { name: 'Port' })
+    const port = screen.getByRole('spinbutton', { name: 'Port Optional' })
+    expect(port.getAttribute('aria-required')).toBeNull()
+    expect(screen.getByRole('combobox', { name: 'Database' }).getAttribute('aria-required')).toBe('true')
     await userEvent.type(port, '5')
     await userEvent.clear(port)
-    await pickOption(screen.getByRole('combobox', { name: 'Database (required)' }), 'sqlite')
+    await pickOption(screen.getByRole('combobox', { name: 'Database' }), 'sqlite')
     const enabled = screen.getByRole('button', { name: 'Accept' }) as HTMLButtonElement
     expect(enabled.disabled).toBe(false)
     await userEvent.click(enabled)
@@ -1471,7 +1549,7 @@ describe('the Enhanced composer draft', () => {
     expect(footer.contains(waits()[0]!)).toBe(false)
     const why = document.getElementById(field.getAttribute('aria-describedby')!)!
     expect(why.textContent).toBe(reconnecting)
-    expect(why.className).not.toContain('sr-only')
+    expect(why.className, 'never a line under the box; the tooltip below shows it').toBe('sr-only')
     expect(footer.querySelectorAll('*')).toHaveLength(footerElements)
     expect(screen.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true)
     await userEvent.hover(screen.getByRole('button', { name: 'Send' }).parentElement!)
@@ -1663,7 +1741,8 @@ describe('Enhanced multiplayer controls', () => {
 
   /**
    * Lays the header row out as Chromium would, 8px a character it shows and 24px an icon button, with the reason taking
-   * what the rest leaves. `resize` and `grow` tell the observers of the row, or of one of its parts, as a resize would.
+   * what the rest leaves; while the crumb or the branch's full length shows, the row needs the reason's 96px floor too.
+   * `resize` and `grow` tell the observers of the row, or of one of its parts, as a resize would.
    */
   function laidOut(initial: number) {
     let width = initial
@@ -1672,15 +1751,20 @@ describe('Enhanced multiplayer controls', () => {
     const shown = (node: Element): number => {
       if (node.matches('.sr-only, .hidden, [data-slot=state-reason]')) return 0
       if (node.matches('[data-fold=text]') && header().className.includes('[data-fold=text]]:sr-only')) return 0
+      if (node.matches('[data-fold=crumb]') && header().className.includes('[data-fold=crumb]]:hidden')) return 0
+      if (node.matches('[data-fold=layout]') && header().className.includes('[data-fold=layout]]:sr-only')) return 0
+      if (node.matches('[data-fold=chips]') && header().className.includes('[data-fold=chips]]:hidden')) return 0
       const inner = [...node.childNodes].reduce((sum, child) => sum + (child instanceof Element ? shown(child) : 8 * child.textContent!.length), 0)
       return inner === 0 && node.matches('button') ? 24 : inner
     }
-    const needs = () => shown(header()) + grown
+    const content = () => shown(header()) + grown
+    const yielding = () => !header().className.includes('[data-fold=crumb]]:hidden') || header().querySelector('[aria-label^="Branch details: "]:not(.max-w-28)') !== null
+    const needs = () => content() + (yielding() ? 96 : 0)
     const row = (node: Element) => node.matches('[data-slot=pane-header]')
     vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) { return row(this) ? width : 0 })
-    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) { return row(this) ? Math.max(width, needs()) : 0 })
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) { return row(this) ? Math.max(width, content()) : 0 })
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
-      return this.matches('[data-slot=state-reason]') ? Math.max(0, width - needs()) : 0
+      return this.matches('[data-slot=state-reason]') ? Math.max(0, width - content()) : 0
     })
     const observers = new Set<{ callback: ResizeObserverCallback; targets: Element[] }>()
     vi.stubGlobal('ResizeObserver', class {
@@ -1721,13 +1805,14 @@ describe('Enhanced multiplayer controls', () => {
   /** The words beside the controller's avatar. */
   const shownWords = () => screen.getByRole('group', { name: 'Session controller' }).querySelector(':scope > span:not([role=img]):not(.sr-only)')?.textContent ?? ''
   const folds = () => ({
+    crumb: document.querySelector('[data-slot=pane-header]')!.className.includes('[data-fold=crumb]]:hidden'),
+    branch: screen.getByRole('button', { name: /^Branch details: / }).classList.contains('max-w-28'),
     pile: !screen.queryByRole('button', { name: /^Watching: / }),
     text: document.querySelector('[data-slot=pane-header]')!.className.includes('[data-fold=text]]:sr-only'),
     words: shownWords(),
-    panels: !screen.queryByRole('group', { name: 'Panels' }),
   })
 
-  it('folds the watchers, the row\'s words, the controller\'s words a step at a time, then the panel switches, and brings each back, last folded first', async () => {
+  it('folds the parent crumb, the branch, the watchers, the row\'s words, then the controller\'s words a step at a time, and brings each back, last folded first', async () => {
     const row = laidOut(2000)
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, watchers: [alice.id, bob.id, 'mem_carol'] })
     open({ member_id: bob.id, controller_member_id: bob.id })
@@ -1735,18 +1820,19 @@ describe('Enhanced multiplayer controls', () => {
     await screen.findByRole('button', { name: /^Watching: / })
     const steps = [folds()]
     const needed = [row.needs()]
-    for (let i = 0; i < 8 && !steps.at(-1)!.panels; i++) {
+    for (let i = 0; i < 8 && steps.at(-1)!.words !== ''; i++) {
       row.resize(row.needs() - 1)
       steps.push(folds())
       needed.push(row.needs())
     }
     expect(steps).toEqual([
-      { pile: false, text: false, words: 'Bob controls', panels: false },
-      { pile: true, text: false, words: 'Bob controls', panels: false },
-      { pile: true, text: true, words: 'Bob controls', panels: false },
-      { pile: true, text: true, words: 'Bob', panels: false },
-      { pile: true, text: true, words: '', panels: false },
-      { pile: true, text: true, words: '', panels: true },
+      { crumb: false, branch: false, pile: false, text: false, words: 'Bob controls' },
+      { crumb: true, branch: false, pile: false, text: false, words: 'Bob controls' },
+      { crumb: true, branch: true, pile: false, text: false, words: 'Bob controls' },
+      { crumb: true, branch: true, pile: true, text: false, words: 'Bob controls' },
+      { crumb: true, branch: true, pile: true, text: true, words: 'Bob controls' },
+      { crumb: true, branch: true, pile: true, text: true, words: 'Bob' },
+      { crumb: true, branch: true, pile: true, text: true, words: '' },
     ])
     // A part comes back once the row has 2px more than it took.
     for (let i = steps.length - 2; i >= 0; i--) {
@@ -1757,13 +1843,25 @@ describe('Enhanced multiplayer controls', () => {
     }
   })
 
+  it('gives the session title no room in the toolbar, so a long one leaves the panel bar and Layout theirs', async () => {
+    const row = laidOut(2000)
+    open()
+    acpSocket().open({ has_control: false })
+    await screen.findByRole('group', { name: 'Panels' })
+    const needed = row.needs()
+    act(() => useStore.getState().upsertRun(run({ mode: 'acp', acp: true, title: 'a session title long enough on its own to push the panel bar out of a narrow tile' })))
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toContain('a session title long enough')
+    expect(row.needs()).toBe(needed)
+  })
+
   it('lets the account line truncate only once every other part has folded', async () => {
     const row = laidOut(2000)
     vi.spyOn(api, 'runRoomStatus').mockResolvedValue({ ...occupiedRoom, watchers: [alice.id, bob.id, 'mem_carol'] })
     open({ member_id: bob.id, controller_member_id: bob.id, account_member_id: bob.id, account_login: 'lgn-work0001', account_login_name: 'Work' })
     acpSocket().open({ has_control: false })
     const line = await screen.findByText(/login Work$/)
-    row.narrowUntil(() => folds().panels)
+    row.narrowUntil(() => folds().words === '')
+    row.narrowUntil(() => document.querySelector('[data-slot=pane-header]')!.className.includes('[data-fold=chips]]:hidden'))
     expect(line.className).toContain('shrink-0')
     row.resize(row.needs() - 1)
     expect(line.className).toContain('min-w-0')
@@ -1800,7 +1898,7 @@ describe('Enhanced multiplayer controls', () => {
     act(() => useStore.getState().applyRunAccount('run_1', { account_member_id: bob.id, previous_account_member_id: alice.id, requested_account_member_id: alice.id, login: 'lgn-work0002', login_name: 'Work' }))
     expect(screen.getByText("On Bob's account, login Work (fallback)")).toBeDefined()
     expect(row.spare()).toBeGreaterThanOrEqual(0)
-    expect(folds().panels).toBe(false)
+    expect(screen.getByRole('group', { name: 'Panels' })).toBeDefined()
   })
 
   it('folds multiplayer controls that appear after the row, and again when their words grow', async () => {
@@ -1809,14 +1907,15 @@ describe('Enhanced multiplayer controls', () => {
     open()
     acpSocket().open({ has_control: true, control_generation: 4 })
     await waitFor(() => expect(useStore.getState().roomStatus.run_1).toBeDefined())
-    row.resize(row.needs() + 160)
+    row.resize(row.needs() + 240)
     act(() => useStore.getState().acpStream('run_1', 'reconnecting'))
     const controls = screen.getByRole('group', { name: 'Multiplayer controls' })
     expect(row.spare()).toBeGreaterThanOrEqual(0)
-    expect(folds()).toMatchObject({ pile: true, panels: false })
+    expect(folds()).toMatchObject({ pile: true })
+    const before = folds()
     row.grow(controls, row.spare() + 1)
     expect(row.spare()).toBeGreaterThanOrEqual(0)
-    expect(folds().panels).toBe(true)
+    expect(folds()).not.toEqual(before)
   })
 
   it('shows a name whole or not at all, in a group that never narrows', async () => {
@@ -2108,7 +2207,9 @@ describe('Enhanced multiplayer controls', () => {
     expect(api.runRoomDecide).toHaveBeenCalledWith({
       message_id: queued.id, decision: 'approve', control_session_id: session.header().control_session_id, control_generation: 5,
     })
-    expect(await chat.findByText('Sent')).toBeDefined()
+    // Agent mail in the same log carries its own delivery word.
+    const bubble = within(chat.getByText(queued.body).closest('[data-slot="message-row"]') as HTMLElement)
+    expect(await bubble.findByText('Sent')).toBeDefined()
     expect(chat.queryByRole('button', { name: 'Approve' })).toBeNull()
   })
 

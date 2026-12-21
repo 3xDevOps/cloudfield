@@ -55,8 +55,8 @@ it('names the checkout and the account above both steps and commits only what wa
 
   const checkout = await screen.findByRole('region', { name: 'Session checkout' })
   await within(checkout).findByText('aether/reviewed')
-  expect(checkout.textContent).toBe('aether/reviewed at aaaaaaaa · as Session account · GitHub reviewed-login')
-  expect(screen.getByRole('tab', { name: 'Commit · 1' }).getAttribute('aria-selected')).toBe('true')
+  expect(checkout.textContent).toBe('aether/reviewed at aaaaaaaa as Session account, GitHub reviewed-login')
+  expect(screen.getByRole('tab', { name: 'Commit 1' }).getAttribute('aria-selected')).toBe('true')
 
   await reviewSelected()
   fireEvent.change(screen.getByLabelText('Commit message'), { target: { value: 'selected change' } })
@@ -411,7 +411,7 @@ it('shows the pull request a run already has in place of the fields to open one'
   renderOpen(client)
 
   expect(await screen.findByRole('link', { name: '#7: fix the flaky scheduler test' })).toBeTruthy()
-  expect(destination().textContent).toContain(`Open · fork/project:${status.branch} → fork/project:main`)
+  expect(destination().textContent).toContain(`Open, fork/project:${status.branch} → fork/project:main`)
   expect(destination().textContent).toContain('Pushing updates #7')
   expect(screen.queryByLabelText('PR title')).toBeNull()
   expect(screen.getByRole('button', { name: 'Push branch' })).toHaveProperty('disabled', false)

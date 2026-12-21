@@ -42,7 +42,7 @@ test('Files opens a file by name, finds text in every file, and asks before over
 
   // Search finds the line and opens it with the match selected.
   await page.keyboard.press('ControlOrMeta+Shift+F')
-  const query = page.getByRole('textbox', { name: 'Search in files' })
+  const query = page.getByRole('searchbox', { name: 'Search in files' })
   await expect(query).toBeFocused()
   await query.fill('TODO')
   await expect(page.getByRole('status').filter({ hasText: '1 result in 1 file' })).toBeVisible()

@@ -9,12 +9,11 @@ import { api, type Api } from '@/lib/api'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 import { CommitStep } from '@/routes/diff/publish-commit'
-import { Diagnostics, InlineError } from '@/routes/diff/publish-parts'
+import { Diagnostics, InlineError, Warning } from '@/routes/diff/publish-parts'
 import { PushStep } from '@/routes/diff/publish-push'
 import type { ScopedRun } from '@/routes/diff/publish-pr'
 import { usePublish, type Publish } from '@/routes/diff/publish-state'
 import { useStore } from '@/store'
-import { useHeaderPrimary } from '@/store/hooks'
 
 const useRequests = create<Record<string, true>>(() => ({}))
 
@@ -48,14 +47,12 @@ export function PublishHosts({ repos, children }: { repos: { run: ScopedRun; nam
  * the view's one filled button to another action. */
 export function PublishDialog({ run, client = api, quiet = false, repoName }: { run: ScopedRun; client?: Api; quiet?: boolean; repoName?: string }) {
   const hosted = useContext(Hosted)
-  useHeaderPrimary(hosted)
   if (!hosted) return <PublishPanel run={run} client={client} quiet={quiet} repoName={repoName} />
   return <Button size="sm" variant={quiet ? 'secondary' : 'primary'} onClick={() => openPublish(requestKeyOf(run))}>Publish…</Button>
 }
 
 function PublishPanel({ run, client = api, quiet, repoName }: { run: ScopedRun; client?: Api; quiet?: boolean; repoName?: string }) {
   const hosted = useContext(Hosted)
-  useHeaderPrimary(!hosted)
   const [open, setOpen] = useState(false)
   const requestKey = requestKeyOf(run)
   const requested = useRequests((all) => all[requestKey])
@@ -79,7 +76,7 @@ function PublishPanel({ run, client = api, quiet, repoName }: { run: ScopedRun; 
           <Button size="sm" variant={quiet ? 'secondary' : 'primary'}>Publish…</Button>
         </DialogTrigger>
       )}
-      <DialogContent className="md:max-w-3xl">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>{repoName ? `Publish ${repoName}` : 'Publish'}</DialogTitle>
           <DialogDescription>
@@ -93,7 +90,7 @@ function PublishPanel({ run, client = api, quiet, repoName }: { run: ScopedRun; 
         {p.status && (
           <Tabs value={step} onValueChange={setStep} className="grid min-w-0 gap-3">
             <TabsList look="segmented" className="justify-self-start">
-              <TabsTrigger value="commit">Commit · {p.status.changes?.length ?? 0}</TabsTrigger>
+              <TabsTrigger value="commit">Commit <span className="text-muted tabular-nums">{p.status.changes?.length ?? 0}</span></TabsTrigger>
               <TabsTrigger value="push">Push</TabsTrigger>
             </TabsList>
             <TabsContent value="commit">
@@ -117,8 +114,8 @@ function Checkout({ p, showBranch }: { p: Publish; showBranch: boolean }) {
         {status ? (
           <p className="min-w-0 flex-1 break-words">
             {(showBranch || status.detached) && <><span className="font-code text-text">{status.branch || '(detached)'}</span> at{' '}</>}
-            <span className="font-code text-text" title={status.head}>{status.head.slice(0, 8) || '(unborn)'}</span> · as{' '}
-            {status.account_name || status.account_member_id} · <span className="whitespace-nowrap">GitHub <span className="text-text">{status.identity || 'login unavailable'}</span></span>
+            <span className="font-code text-text" title={status.head}>{status.head.slice(0, 8) || '(unborn)'}</span> as{' '}
+            {status.account_name || status.account_member_id}, <span className="whitespace-nowrap">GitHub <span className="text-text">{status.identity || 'login unavailable'}</span></span>
           </p>
         ) : (
           <p className="min-w-0 flex-1">{p.errors.status ? 'Native Git status is unavailable.' : 'Loading native Git status…'}</p>
@@ -129,10 +126,10 @@ function Checkout({ p, showBranch }: { p: Publish; showBranch: boolean }) {
       </div>
       <InlineError>{p.errors.status}</InlineError>
       {status && !p.statusReady && !p.busy && (
-        <p role="status" className="text-ui-sm text-state-needs-you">
+        <Warning role="status">
           Showing the last known checkout state. Refresh the status before another change; a lost response does not establish
           whether an earlier action succeeded.
-        </p>
+        </Warning>
       )}
       {status?.identity_error && (
         <>

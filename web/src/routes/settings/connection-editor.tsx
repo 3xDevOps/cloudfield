@@ -4,7 +4,7 @@ import { ConnectionFailure } from './connection-failure'
 import { Callout } from '@/components/ui/callout'
 import { Input } from '@/components/ui/input'
 import { type Catalog, type Connection, type ConnectionPage, type Destination, connectionMessage, ConnectionError } from '@/lib/connection'
-import { field } from '@/lib/utils'
+import { cn, field, focusRing } from '@/lib/utils'
 
 export function DestinationSummary({ destination: d }: { destination: Destination }) {
   return (
@@ -89,10 +89,10 @@ export function ConnectionEditor({ page, row, images, imageError, done, cancel, 
   }
   return (
     <div className="flex min-w-0 flex-col gap-3 rounded-control bg-raised p-3 text-ui">
-      <fieldset disabled={busy || changed} onChangeCapture={invalidate} className="grid min-w-0 gap-3 [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1">
+      <fieldset disabled={busy || changed} onChangeCapture={invalidate} className="grid min-w-0 gap-4 [&_label]:grid [&_label]:min-w-0 [&_label]:gap-1.5">
         <label>Name<Input value={label} onChange={(e) => setLabel(e.target.value)} /></label>
         <label>Sign-in method
-          <select className={field} value={method} onChange={(e) => setMethod(e.target.value)}>
+          <select className={cn(field, focusRing)} value={method} onChange={(e) => setMethod(e.target.value)}>
             <option value="dynamic">OAuth</option>
             <option value="registered">Registered client</option>
             <option value="bearer">Bearer token</option>
@@ -103,7 +103,7 @@ export function ConnectionEditor({ page, row, images, imageError, done, cancel, 
         {stdio ? <>
           {imageError && <Callout role="alert" tone="failed"><ConnectionFailure error={new ConnectionError(`Request failed. ${imageError.message}`, imageError.code)} /></Callout>}
           <label>Image ID
-            <select className={field} value={image} onChange={(e) => setImage(e.target.value)}>
+            <select className={cn(field, focusRing)} value={image} onChange={(e) => setImage(e.target.value)}>
               <option value="">Choose an approved image</option>
               {images.map((id) => <option key={id}>{id}</option>)}
             </select>
@@ -114,7 +114,7 @@ export function ConnectionEditor({ page, row, images, imageError, done, cancel, 
         {registered && <>
           <label>Client ID<Input value={clientID} onChange={(e) => setClientID(e.target.value)} /></label>
           <label>Send client secret
-            <select className={field} value={authMethod} onChange={(e) => setAuthMethod(e.target.value)}>
+            <select className={cn(field, focusRing)} value={authMethod} onChange={(e) => setAuthMethod(e.target.value)}>
               <option value="none">No client secret</option>
               <option value="client_secret_basic">HTTP Basic</option>
               <option value="client_secret_post">Request body</option>

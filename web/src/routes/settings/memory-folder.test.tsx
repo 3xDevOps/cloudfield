@@ -99,9 +99,9 @@ describe('Memory as files', () => {
 
   it('counts 0, 1 and 2 of each outcome in the plural they need', () => {
     const many = (outcome: MemoryPushItem['outcome'], n: number) => Array.from({ length: n }, (_, i) => ({ path: `${outcome}-${i}`, outcome }))
-    expect(pushCounts([])).toBe('0 unchanged · 0 edits · 0 new · 0 refused')
-    expect(pushCounts([...many('unchanged', 1), ...many('edit', 1), ...many('new', 1), ...many('refused', 1)])).toBe('1 unchanged · 1 edit · 1 new · 1 refused')
-    expect(pushCounts([...many('unchanged', 2), ...many('edit', 2), ...many('new', 2), ...many('refused', 2)])).toBe('2 unchanged · 2 edits · 2 new · 2 refused')
+    expect(pushCounts([])).toBe('0 unchanged / 0 edits / 0 new / 0 refused')
+    expect(pushCounts([...many('unchanged', 1), ...many('edit', 1), ...many('new', 1), ...many('refused', 1)])).toBe('1 unchanged / 1 edit / 1 new / 1 refused')
+    expect(pushCounts([...many('unchanged', 2), ...many('edit', 2), ...many('new', 2), ...many('refused', 2)])).toBe('2 unchanged / 2 edits / 2 new / 2 refused')
     expect(pushedWords([...many('edit', 1), ...many('new', 1)])).toBe('Pushed: 1 edit saved, 1 new entry kept apart in Quarantined for your review.')
     expect(pushedWords([...many('edit', 2), ...many('new', 2)])).toBe('Pushed: 2 edits saved, 2 new entries kept apart in Quarantined for your review.')
     expect(pushedWords([...many('edit', 1)])).toBe('Pushed: 1 edit saved.')
@@ -110,7 +110,7 @@ describe('Memory as files', () => {
   })
 
   it('counts a preview and words a push as the design does', () => {
-    expect(pushCounts([edit, rule, { path: 'a', outcome: 'unchanged' }])).toBe('1 unchanged · 1 edit · 0 new · 1 refused')
+    expect(pushCounts([edit, rule, { path: 'a', outcome: 'unchanged' }])).toBe('1 unchanged / 1 edit / 0 new / 1 refused')
     expect(pushedWords([{ path: 'a', outcome: 'unchanged' }])).toBe('Nothing changed: the folder matches your memory.')
     expect(pushedWords([edit, { path: 'context/n.md', outcome: 'new' }])).toBe('Pushed: 1 edit saved, 1 new entry kept apart in Quarantined for your review.')
   })
@@ -118,7 +118,7 @@ describe('Memory as files', () => {
   it('is not shown while assistant-actions is off', async () => {
     seed(['assistant-memory'])
     show([])
-    expect(await screen.findByText('Assistant memory · only you can read it.')).toBeDefined()
+    expect(await screen.findByText('Assistant memory. Only you can read it.')).toBeDefined()
     expect(screen.queryByRole('heading', { name: 'Memory as files' })).toBeNull()
   })
 
@@ -145,7 +145,7 @@ describe('Memory as files', () => {
     await screen.findByRole('heading', { name: 'Memory as files' })
     pickZip({ 'lessons/flaky-ci.md': lesson.replace('retry once', 'retry twice'), 'rules/merges.md': '---\n---\nnever ask', 'context/a.md': 'x', 'context/b.md': '---\n---\nb' })
     const dialog = await screen.findByRole('dialog')
-    expect(await within(dialog).findByText('1 unchanged · 1 edit · 1 new · 1 refused')).toBeDefined()
+    expect(await within(dialog).findByText('1 unchanged / 1 edit / 1 new / 1 refused')).toBeDefined()
     expect(within(dialog).getByText('Push is off: 1 file is refused. Undo that change and push again.').className).toMatch(/text-state-failed/)
     const rows = within(dialog).getByRole('list', { name: 'Files that change' })
     expect(within(rows).getAllByRole('listitem').map((li) => li.getAttribute('data-push-row'))).toEqual(['rules/merges.md', 'lessons/flaky-ci.md', 'context/b.md'])
@@ -163,7 +163,7 @@ describe('Memory as files', () => {
     await screen.findByRole('heading', { name: 'Memory as files' })
     pickZip({ 'lessons/flaky-ci.md': lesson.replace('retry once', 'retry twice'), 'context/new.md': '---\n---\nnew' })
     const dialog = await screen.findByRole('dialog')
-    await within(dialog).findByText('0 unchanged · 1 edit · 1 new · 0 refused')
+    await within(dialog).findByText('0 unchanged / 1 edit / 1 new / 0 refused')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Push' }))
     expect(await screen.findByText('Pushed: 1 edit saved, 1 new entry kept apart in Quarantined for your review.')).toBeDefined()
     const write = vi.mocked(client.assistantMemoryPush).mock.calls[1]![0]
@@ -239,7 +239,7 @@ describe('Memory as files', () => {
     fireEvent.click(within(await screen.findByRole('list', { name: 'Memory as files' })).getByRole('button'))
     pickZip({ 'context/a.md': 'a', 'context/b.md': 'b' })
     const dialog = await screen.findByRole('dialog')
-    await within(dialog).findByText('0 unchanged · 0 edits · 2 new · 0 refused')
+    await within(dialog).findByText('0 unchanged / 0 edits / 2 new / 0 refused')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Push' }))
     const review = await screen.findByRole('button', { name: 'Review 2 new entries' })
     expect(review.className).toMatch(/\bh-11\b/)
@@ -257,7 +257,7 @@ describe('Memory as files', () => {
     await screen.findByRole('heading', { name: 'Memory as files' })
     pickZip({ 'lessons/flaky-ci.md': 'x' })
     const dialog = await screen.findByRole('dialog')
-    await within(dialog).findByText('0 unchanged · 1 edit · 0 new · 0 refused')
+    await within(dialog).findByText('0 unchanged / 1 edit / 0 new / 0 refused')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Push' }))
     expect((await within(dialog).findByRole('alert')).textContent).toBe('your memory or the folder changed since the preview; preview again')
   })

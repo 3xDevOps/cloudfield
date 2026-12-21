@@ -51,10 +51,10 @@ describe('a launch waiting for room', () => {
 
     const list = await screen.findByRole('list', { name: 'Awake sessions' })
     expect(list.textContent).toContain('fix the login page')
-    expect(list.textContent).toContain('Idle· Alice')
-    expect(list.textContent).toContain('Working· Cy')
+    expect(list.textContent).toContain('Idle/Alice')
+    expect(list.textContent).toContain('Working/Cy')
     expect(list.textContent).toContain('1 session of Bob')
-    expect(screen.getByText('Awake now on this server ·').parentElement?.textContent).toBe('Awake now on this server · 2 of 2')
+    expect(screen.getByText('Awake now on this server:').parentElement?.textContent).toBe('Awake now on this server: 2 of 2')
 
     // A session at work is asked about first, and left alone on Keep it working.
     fireEvent.click(screen.getByRole('button', { name: 'Sleep now…' }))

@@ -6,6 +6,9 @@ import { SignInScreen } from '@/routes/onboarding/sign-in'
 import { useStore } from '@/store'
 import { fakeApi, serverInfo, workspace } from '@/test/fixtures'
 
+/** The one-time code, drawn one character per slot. */
+const shownCode = (_: string, el: Element | null) => el?.getAttribute('data-slot') === 'device-code' && el.textContent === 'WDJB-MJHT'
+
 const edge = 'https://old.example.test'
 const next = 'https://new.example.test'
 
@@ -76,7 +79,8 @@ function noticeCallout(): Element | undefined {
 function noticeText(): string | null {
   const callout = noticeCallout()
   if (!callout) return null
-  const [title, said] = callout.querySelectorAll('p')
+  const title = callout.querySelector('[data-slot="callout-title"]')!
+  const said = callout.querySelector('p')!
   return `${title.textContent} / ${said.textContent}`
 }
 
@@ -146,7 +150,7 @@ describe('a signed-in edge that says its address is retiring', () => {
     await vi.waitFor(() => expect(noticeText()).toContain('You are already signed in at https://new.example.test.'))
     const radios = screen.getAllByRole('radio', { name: / as / })
     expect(radios.map((r) => [document.querySelector(`label[for="${r.id}"]`)?.textContent, r.getAttribute('aria-checked')])).toEqual([
-      ['old.example.test as octocat (GitHub) · says it is retired', 'true'],
+      ['old.example.test as octocat (GitHub), says it is retired', 'true'],
       ['new.example.test as octocat (GitHub)', 'false'],
     ])
   })
@@ -177,7 +181,7 @@ describe('a signed-in edge that says its address is retiring', () => {
     vi.mocked(client.localEdgeStatus).mockResolvedValue({ edges: [] })
     window.dispatchEvent(new Event('focus'))
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }))
-    expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
+    expect(await screen.findByText(shownCode)).toBeDefined()
     const login = { edge: next, signin_origin: next, user_code: 'WDJB-MJHT', verification_uri: `${next}/device` }
     vi.mocked(client.localEdgeStatus).mockResolvedValue({ edges: [{ edge: next, account }], login: { ...login, state: 'signed_in', account } })
     await vi.advanceTimersByTimeAsync(2000)
@@ -201,10 +205,10 @@ describe('a signed-in edge that says its address is retiring', () => {
       localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
     })
     render(<EdgeSignIn client={client} link={null} onLink={vi.fn()} onLinked={vi.fn()} />)
-    expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
+    expect(await screen.findByText(shownCode)).toBeDefined()
     await vi.advanceTimersByTimeAsync(2000)
     await vi.waitFor(() => expect(answers).toBe(2), { timeout: 5000 })
-    expect(screen.getByText('WDJB-MJHT')).toBeDefined()
+    expect(screen.getByText(shownCode)).toBeDefined()
     await vi.advanceTimersByTimeAsync(2000)
     await vi.waitFor(() => expect(signedInAs('octocat')).toBeDefined(), { timeout: 5000 })
   })
@@ -269,7 +273,7 @@ describe('a signed-in edge that says its address is retiring', () => {
       localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
     })
     render(<EdgeSignIn client={client} link={null} onLink={vi.fn()} onLinked={vi.fn()} />)
-    expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
+    expect(await screen.findByText(shownCode)).toBeDefined()
     done = true
     await vi.advanceTimersByTimeAsync(2000)
     await vi.waitFor(() => expect(noticeText()).not.toBeNull(), { timeout: 5000 })
@@ -289,7 +293,7 @@ describe('a signed-in edge that says its address is retiring', () => {
       localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
     })
     render(<EdgeSignIn client={client} link={null} onLink={vi.fn()} onLinked={vi.fn()} />)
-    expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
+    expect(await screen.findByText(shownCode)).toBeDefined()
     done = true
     await vi.advanceTimersByTimeAsync(2000)
     await vi.waitFor(() => expect(signedInAs('octocat')).toBeDefined(), { timeout: 5000 })
@@ -310,10 +314,10 @@ describe('a signed-in edge that says its address is retiring', () => {
       localEdgeServers: vi.fn(async () => ({ edge, servers: [] })),
     })
     render(<EdgeSignIn client={client} link={null} onLink={vi.fn()} onLinked={vi.fn()} />)
-    expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
+    expect(await screen.findByText(shownCode)).toBeDefined()
     await vi.advanceTimersByTimeAsync(2000)
     await vi.waitFor(() => expect(answers).toBe(2), { timeout: 5000 })
-    expect(screen.getByText('WDJB-MJHT')).toBeDefined()
+    expect(screen.getByText(shownCode)).toBeDefined()
     await vi.advanceTimersByTimeAsync(2000)
     await vi.waitFor(() => expect(signedInAs('octocat')).toBeDefined(), { timeout: 5000 })
   })
@@ -353,7 +357,7 @@ describe('a signed-in edge that says its address is retiring', () => {
     })
     render(<EdgeSignIn client={client} link={{ kind: 'claim', link: claim }} onLink={vi.fn()} onLinked={vi.fn()} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Sign in with GitHub' }))
-    expect(await screen.findByText('WDJB-MJHT')).toBeDefined()
+    expect(await screen.findByText(shownCode)).toBeDefined()
     done = true
     await vi.advanceTimersByTimeAsync(2000)
     await vi.waitFor(() => expect(noticeText()).not.toBeNull(), { timeout: 5000 })

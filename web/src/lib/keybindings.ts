@@ -48,6 +48,15 @@ export const keybindings = [
     // Taken from a terminal and an editor too: neither gives the chord a meaning of its own.
     when: (event) => !inModal(event.target),
   },
+  {
+    id: 'status-panel',
+    // Ctrl+J is the browser's Downloads on Windows and Linux. There a terminal keeps Alt+J, which it reads as Escape, J.
+    keys: mac ? '$mod+KeyJ' : 'Alt+KeyJ',
+    scope: 'global',
+    label: 'Open or close the status panel',
+    // AltGr matches Alt on Linux, but there it types a letter and leaves altKey unset.
+    when: (event) => !inModal(event.target) && (mac || (event.altKey && !inOverlay(event.target))),
+  },
   { id: 'shortcuts', keys: '[Shift]+?', scope: 'global', label: 'Open this reference' },
   { id: 'launch', keys: 'n', scope: 'global', label: 'New session' },
   { id: 'launch-submit', keys: '$mod+Enter', scope: 'launch', label: 'Launch the session' },
@@ -115,6 +124,11 @@ export const keybindings = [
   { id: 'request-option-2', keys: '2', scope: 'request', label: 'Pick option 2 of the focused request' },
   { id: 'request-option-3', keys: '3', scope: 'request', label: 'Pick option 3 of the focused request' },
   { id: 'request-option-4', keys: '4', scope: 'request', label: 'Pick option 4 of the focused request' },
+  { id: 'needs-you-next', keys: 'j', scope: 'needs-you', label: 'Move to the next request on Needs you' },
+  { id: 'needs-you-previous', keys: 'k', scope: 'needs-you', label: 'Move to the previous request on Needs you' },
+  { id: 'needs-you-later', keys: 'Escape', scope: 'needs-you', label: 'Put the request off until later' },
+  { id: 'review-next', keys: 'j', scope: 'review', label: 'Open the next session on Review' },
+  { id: 'review-previous', keys: 'k', scope: 'review', label: 'Open the previous session on Review' },
   { id: 'card-reply', keys: 'r', scope: 'card', label: "Reply to the focused card's agent" },
   { id: 'card-open', keys: 'o', scope: 'card', label: 'Open the focused card' },
 ] as const satisfies readonly Keybinding[]
@@ -147,17 +161,19 @@ export function isSingleKey(binding: Keybinding): boolean {
   return !isChord(binding) && pressesOf(binding).every(([, , key]) => String(key).length === 1)
 }
 
-const modifierLabels: Record<string, string> = { Control: 'Ctrl', Meta: '⌘', Alt: 'Alt', Shift: 'Shift' }
-const keyLabels: Record<string, string> = { Space: 'Space', Escape: 'Esc', Enter: 'Enter', ArrowLeft: '←', ArrowRight: '→', Backslash: '\\' }
+const modifierLabels: Record<string, string> = mac
+  ? { Control: '⌃', Meta: '⌘', Alt: '⌥', Shift: '⇧' }
+  : { Control: 'Ctrl', Meta: 'Meta', Alt: 'Alt', Shift: 'Shift' }
+const keyLabels: Record<string, string> = { Space: 'Space', Escape: 'Esc', Enter: 'Enter', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Backslash: '\\' }
 
-/** A tinykeys string as this platform writes it: `⌘K` on macOS, `Ctrl+K`
- * elsewhere, `g then b` for a sequence. Optional modifiers are left out. */
+/** A tinykeys string as this platform writes it: `⌘⇧P` on macOS, `Ctrl+Shift+P`
+ * elsewhere, letters in capitals, `G then B` for a sequence. Optional modifiers are left out. */
 export function formatKeys(keys: string): string {
   return parseKeybinding(keys)
     .map(([required, , key]) => {
-      const name = keyLabels[String(key)] ?? (required.length > 0 ? String(key).replace(/^(Digit|Key)/, '').toUpperCase() : String(key))
-      const parts = [...required.map((modifier) => modifierLabels[modifier] ?? modifier), name]
-      return mac && parts[0] === '⌘' ? `⌘${parts.slice(1).join('+')}` : parts.join('+')
+      const bare = String(key).replace(/^(Digit|Key)/, '')
+      const name = keyLabels[String(key)] ?? (bare.length === 1 ? bare.toUpperCase() : bare)
+      return [...required.map((modifier) => modifierLabels[modifier] ?? modifier), name].join(mac ? '' : '+')
     })
     .join(' then ')
 }

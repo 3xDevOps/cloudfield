@@ -4,7 +4,7 @@ import * as React from "react"
 import { Command as CommandPrimitive } from "cmdk"
 import { Search } from '@/components/icons'
 
-import { cn, fieldFocus } from "@/lib/utils"
+import { cn } from "@/lib/utils"
 import {
   Dialog,
   DialogContent,
@@ -51,7 +51,7 @@ function CommandDialog({
   return (
     <Dialog {...props}>
       <DialogContent
-        overlayClassName="!bg-transparent"
+        size="lg"
         onOpenAutoFocus={(event) => {
           onOpenAutoFocus?.(event)
           if (event.defaultPrevented) return
@@ -63,8 +63,9 @@ function CommandDialog({
           }
         }}
         onCloseAutoFocus={onCloseAutoFocus}
+        // One pane 84px from the top; the search row is 50px and the list scrolls in what is left.
         className={cn(
-          'top-[calc(var(--app-header-bottom,var(--top-bar-height))_+_8px)] min-h-0 max-h-[calc(100dvh_-_var(--app-header-bottom,var(--top-bar-height))_-_16px)] max-w-[min(600px,calc(100%-1rem))] translate-y-0 grid-rows-[auto_auto] gap-0 overflow-hidden border-seam/90 bg-raised p-0 origin-top animate-overlay-in data-[state=closed]:animate-none sm:top-[calc(var(--app-header-bottom,var(--top-bar-height))_+_8px)] sm:max-w-[min(600px,calc(100%-1rem))] sm:translate-y-0',
+          'top-21 min-h-0 max-h-[calc(100dvh-108px)] w-[calc(100%-32px)] translate-y-0 grid-rows-[auto_auto] gap-0 overflow-hidden p-0 origin-top [&_[cmdk-list]]:max-h-[min(520px,calc(100dvh-158px))] [&_[data-slot=command-input-wrapper]]:h-12.5',
           className,
         )}
         showCloseButton={showCloseButton}
@@ -74,7 +75,7 @@ function CommandDialog({
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
-        <Command shouldFilter={shouldFilter} className="[&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted [&_[cmdk-group]]:px-1 [&_[cmdk-group]:not([hidden])_~[cmdk-group]]:pt-0 [&_[cmdk-input-wrapper]_svg]:size-4 [&_[cmdk-item]_svg]:size-4">
+        <Command shouldFilter={shouldFilter} className="[&_[cmdk-group]:not([hidden])_~[cmdk-group]]:pt-0">
           {children}
         </Command>
       </DialogContent>
@@ -90,14 +91,14 @@ function CommandInput({
   return (
     <div
       data-slot="command-input-wrapper"
-      className={cn('flex h-[var(--top-bar-height)] items-center gap-2 border-b px-2', wrapperClassName)}
+      className={cn('flex h-11 shrink-0 items-center gap-2.5 border-b border-seam px-3.5', wrapperClassName)}
     >
       <Search className="size-4 shrink-0 text-muted" />
+      {/* The field and the list below it share one focus: the caret shows it, so the field draws no ring of its own. */}
       <CommandPrimitive.Input
         data-slot="command-input"
         className={cn(
-          fieldFocus,
-          'flex h-7 w-full rounded-control bg-transparent px-1 text-ui leading-6 placeholder:text-muted coarse:h-10 disabled:cursor-not-allowed disabled:opacity-50',
+          'flex h-full w-full bg-transparent text-ui outline-none placeholder:text-muted disabled:cursor-not-allowed disabled:opacity-muted',
           className,
         )}
         {...props}
@@ -123,12 +124,13 @@ function CommandList({
 }
 
 function CommandEmpty({
+  className,
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.Empty>) {
   return (
     <CommandPrimitive.Empty
       data-slot="command-empty"
-      className="py-4 text-center text-ui text-muted"
+      className={cn('py-4 text-center text-ui text-muted', className)}
       {...props}
     />
   )
@@ -142,7 +144,7 @@ function CommandGroup({
     <CommandPrimitive.Group
       data-slot="command-group"
       className={cn(
-        'overflow-hidden p-1 text-text [&_[cmdk-group-heading]]:px-2 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-ui-sm [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted',
+        'overflow-hidden p-1 text-text [&_[cmdk-group-heading]]:px-2.25 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-eyebrow [&_[cmdk-group-heading]]:text-muted',
         className,
       )}
       {...props}
@@ -172,7 +174,13 @@ function CommandItem({
     <CommandPrimitive.Item
       data-slot="command-item"
       className={cn(
-        'relative flex min-h-8 coarse:min-h-11 cursor-default items-center gap-2 rounded-control px-2 py-0 text-ui leading-5 outline-hidden select-none data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-[selected=true]:bg-selection data-[selected=true]:text-text [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-4 [&_svg:not([class*="text-"])]:text-muted',
+        // The menu item's anatomy in a 36px row; the highlight moves at once, never gliding.
+        'relative flex min-h-9 cursor-default items-center gap-2.25 rounded-control px-2.25 py-0 text-ui text-muted outline-hidden select-none coarse:min-h-11',
+        'data-[selected=true]:bg-hover data-[selected=true]:text-text data-[selected=true]:[&_svg:not([class*="text-"])]:text-text',
+        // Focus stays in the search field, and forced colours repaint the fill, so an outline marks the item Enter picks.
+        'forced-colors:data-[selected=true]:outline-2 forced-colors:data-[selected=true]:-outline-offset-2 forced-colors:data-[selected=true]:outline-solid',
+        'data-[disabled=true]:pointer-events-none data-[disabled=true]:text-icon-faint data-[disabled=true]:[&_svg]:opacity-50',
+        '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-3.75 [&_svg:not([class*="text-"])]:text-icon-faint',
         className,
       )}
       {...props}

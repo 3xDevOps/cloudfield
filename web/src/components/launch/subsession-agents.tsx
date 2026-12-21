@@ -1,9 +1,8 @@
 import { Fragment } from 'react'
 import { toast } from 'sonner'
-import { ChevronDown } from '@/components/icons'
+import { ChevronDown, TriangleAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Menu, MenuCheckboxItem, MenuContent, MenuLabel, MenuTrigger } from '@/components/ui/menu'
-import { StatusDot } from '@/components/ui/status-dot'
 import { type Api, api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import type { ChildChoice, ChildChoiceSetting, ChildSettings } from '@/lib/types'
@@ -26,7 +25,7 @@ function ChoiceLabel({ label, choice, on, faint = false }: { label: string; choi
   return (
     <span className="flex min-w-0 flex-1 items-center gap-3" title={choice.detail}>
       <span className={cn('min-w-0 truncate', !on && !faint && 'text-muted')}>{label}</span>
-      {state && <span className={cn('ml-auto shrink-0 text-ui-sm', faint ? 'text-icon-faint' : 'text-state-needs-you')}>{state}</span>}
+      {state && <span className={cn('ml-auto shrink-0 text-ui-sm', faint ? 'text-icon-faint' : 'text-state-warning')}>{state}</span>}
     </span>
   )
 }
@@ -74,7 +73,7 @@ export function SubsessionAgents({ settings, id, disabled, client = api }: { set
     })
   }
   const accountLabel = (choice: ChildChoice) => choice.account_member_id === self ? 'Your account' : `${choice.account_name}'s account`
-  const rowLabel = (choice: ChildChoice) => `${choice.display_name || choice.harness} · ${accountLabel(choice)}`
+  const rowLabel = (choice: ChildChoice) => `${choice.display_name || choice.harness} / ${accountLabel(choice)}`
   const summary = offRows === 0 ? 'All on' : `${offRows} off`
   const attention = warnings.length === 0 ? '' : `, ${warnings.length} ${warnings.length === 1 ? 'needs' : 'need'} attention`
 
@@ -90,13 +89,13 @@ export function SubsessionAgents({ settings, id, disabled, client = api }: { set
           aria-label={`Subsession agents: ${summary}${attention}`}
           title={warnings.map((c) => `${rowLabel(c)}: ${stateWords(c)}`).join('\n') || undefined}
         >
-          {warnings.length > 0 && <StatusDot tone="needs-you" />}
+          {warnings.length > 0 && <TriangleAlert aria-hidden className="text-state-warning" />}
           {summary}
           <ChevronDown />
         </Button>
       </MenuTrigger>
       <MenuContent align="end" className="w-80">
-        <MenuLabel>
+        <MenuLabel className="text-ui-sm">
           Subsessions may use
           <span className="block font-normal">Applies to all your sessions</span>
         </MenuLabel>

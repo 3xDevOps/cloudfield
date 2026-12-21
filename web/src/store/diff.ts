@@ -39,6 +39,12 @@ export function notCurrentLine(state: NotCurrent, now?: number): string {
   return `Diff not current since ${clockTime(state.since, now)}: ${state.error}`
 }
 
+/** The files of a run's last current snapshot, or of the one stored before this page loaded; undefined until known. */
+export function currentFiles(diff: RunDiffState | undefined): FileDiffStat[] | undefined {
+  const current = diff?.snapshots.find((snapshot) => !snapshot.notCurrent)
+  return (current ?? (diff?.persisted?.notCurrent ? undefined : diff?.persisted))?.files
+}
+
 export function diffTotals(files: { additions: number; deletions: number }[] | undefined) {
   if (!files) return undefined
   let additions = 0
@@ -175,6 +181,9 @@ export interface DiffSlice {
   overlaps: Record<string, OverlapPeer[]>
   /** Per run, the distinct files it shares with its peers; absent from a server that does not count them. */
   overlapFiles: Record<string, number>
+  /** Why the last `run.overlaps` read failed; null once one answered. */
+  overlapsError: string | null
+  setOverlapsError: (error: string) => void
   setDiff: (runID: string, patch: Partial<RunDiffState>) => void
   applyPatch: (patch: RunPatch, revision: number, from: string) => void
   applyAnchors: (runID: string, anchors: Anchor[], history?: { more: boolean; before?: number }) => void
@@ -197,6 +206,8 @@ export const createDiffSlice: SliceCreator<DiffSlice> = (set, get) => ({
     }),
   overlaps: {},
   overlapFiles: {},
+  overlapsError: null,
+  setOverlapsError: (error) => set({ overlapsError: error }),
   setDiff: (runID, patch) =>
     set((s) => ({
       diffs: { ...s.diffs, [runID]: { ...(s.diffs[runID] ?? initialDiff), ...patch } },
@@ -268,6 +279,7 @@ export const createDiffSlice: SliceCreator<DiffSlice> = (set, get) => ({
     set(() => ({
       overlaps: Object.fromEntries(overlaps.map((o) => [o.run_id, o.with])),
       overlapFiles: Object.fromEntries(overlaps.flatMap((o) => (o.file_count === undefined ? [] : [[o.run_id, o.file_count]]))),
+      overlapsError: null,
     })),
   applyOverlap: (runID, peers, fileCount) =>
     set((s) => {

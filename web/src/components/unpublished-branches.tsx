@@ -136,7 +136,7 @@ function Refusals({ run, refusals, controls = true, className = '' }: BranchProp
     : failed.length === 1 ? refusalSummary(failed[0]!) : undefined
   return (
     <div className={`min-w-0 shrink-0 ${className}`}>
-      <Callout tone="needs-you" role="status" className="@container rounded-control px-2 py-1">
+      <Callout tone="warning" role="status" icon={false} className="@container min-h-0 rounded-control px-2 py-1">
         <BranchWarning title={title} summary={summary} actions={actions} failure={failure}>
           {failed.map((refusal, i) => <UnpublishedBranch key={`${refusal.branch}:${i}`} refusal={refusal} />)}
           {checkouts.length > 0 && <CheckoutDetails checkouts={checkouts} noBoot={noBoot} />}
@@ -200,9 +200,9 @@ function BranchWarning({ title, summary, actions, failure, children }: {
           wrap
           summary={
             <span className="flex min-w-0 flex-col @lg:flex-row @lg:items-center @lg:gap-1.5">
-              <TriangleAlert aria-hidden className="hidden size-3.5 shrink-0 text-state-needs-you @lg:block" />
-              <span className="truncate font-medium text-state-needs-you">{title}</span>
-              {summary && <span aria-hidden className="hidden text-muted @lg:inline">·</span>}
+              <TriangleAlert aria-hidden className="hidden size-3.5 shrink-0 text-state-warning @lg:block" />
+              <span className="truncate font-medium text-text">{title}</span>
+              {summary && <span aria-hidden className="hidden text-muted @lg:inline">/</span>}
               {summary && <span className="truncate">{summary}</span>}
             </span>
           }

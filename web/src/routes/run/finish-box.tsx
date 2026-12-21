@@ -10,6 +10,7 @@ import { WorkGroup } from '@/components/ui/timeline'
 import { api } from '@/lib/api'
 import { closeBusyText, closeChangedText, closeState, closeWarned, readCloseCheck } from '@/lib/close-check'
 import { canResumeEnded, closeCommand, completable, endWaits, runCommands, useCommandRunner, type Command } from '@/lib/commands'
+import { errorSentence } from '@/lib/format'
 import { handOverFocus } from '@/lib/hooks'
 import { awaitsCompletion, keptCheckout, memberName, outcomeHeld, waitsForSubsessions } from '@/lib/needs-you'
 import { useCanResume } from '@/lib/resume'
@@ -31,8 +32,15 @@ const archiveHolding = new Set<CloseWarningKind>(['subsessions', 'awaited'])
 
 const quietLine = 'px-2 text-ui-sm text-muted'
 
-/** Ends a finished session from its own page: what is true of its work, the one close that fits, then Archive. */
-export function FinishBox({ run, className }: { run: RunRecord; className?: string }) {
+/** Ends a finished session from its own page or Review: what is true of its work, the one close that fits, then Archive. */
+export function FinishBox({ run, actions, queue, className }: {
+  run: RunRecord
+  /** More buttons after the decision's own, as Review adds. */
+  actions?: ReactNode
+  /** Review's list: the session it opens next, offered in place of the viewer's oldest, and how to open it there. */
+  queue?: { next?: RunRecord; open: (id: string) => void }
+  className?: string
+}) {
   const paused = useStore((s) => s.pausedRuns[run.id])
   const predicting = useStore((s) => Boolean(s.predicting[run.id]))
   const members = useStore((s) => s.members)
@@ -55,7 +63,7 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
     const restore = find('restore')
     // What an interrupted or failed session left is shown to any viewer, who may not archive it.
     if (!canResume && !archive && !restore && !(endedBadly(run) && !run.archived_at)) return null
-    return <Ended key={run.id} run={run} canResume={canResume} archive={archive} restore={restore} pull={find('pull')} stale={stale} className={className} />
+    return <Ended key={run.id} run={run} canResume={canResume} archive={archive} restore={restore} pull={find('pull')} stale={stale} queue={queue} className={className} />
   }
   const reported = (run.status === 'running' || run.status === 'needs-attention') && run.state === 'finished' && !notFinishedYet(run)
   if (outcomeHeld(run)) {
@@ -64,7 +72,7 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
       <div className={className}>
         <p role="region" aria-label="Finish" className={quietLine}>
           This subsession reported to its parent and closes with it:{' '}
-          <Button variant="link" className="h-auto p-0 text-ui-sm" onClick={() => navigate('run', { runId: run.parent_run_id! })}>{parent ? runLabel(parent) : run.parent_run_id}</Button>
+          <Button variant="link" className="text-ui-sm" onClick={() => navigate('run', { runId: run.parent_run_id! })}>{parent ? runLabel(parent) : run.parent_run_id}</Button>
         </p>
       </div>
     )
@@ -78,7 +86,7 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
     if (own || predicting || !cap.hasMethod('run.review')) return null
     return (
       <div className={className}>
-        <p role="region" aria-label="Finish" className={quietLine}>Finished · {owner} owns this session and is asked to mark it complete.</p>
+        <p role="region" aria-label="Finish" className={quietLine}>Finished / {owner} owns this session and is asked to mark it complete.</p>
       </div>
     )
   }
@@ -94,6 +102,7 @@ export function FinishBox({ run, className }: { run: RunRecord; className?: stri
       notYet={find('not-yet')}
       later={find('review-later')}
       stale={stale}
+      actions={actions}
       className={className}
     />
   )
@@ -107,7 +116,7 @@ function WaitsForSubsessions({ run, close, className }: { run: RunRecord; close?
   return (
     <div className={className}>
       <section aria-label="Finish" className="flex min-w-0 flex-col gap-1 rounded-control border border-seam bg-chrome px-2 py-1 text-ui-sm text-muted coarse:pt-2.5 coarse:pb-3">
-        <p><span className="font-medium text-text">Reported success</span> · {open === 1 ? '1 subsession still open' : `${open} subsessions still open`}{children.length > 0 ? ':' : '.'}</p>
+        <p><span className="font-medium text-text">Reported success</span> / {open === 1 ? '1 subsession still open' : `${open} subsessions still open`}{children.length > 0 ? ':' : '.'}</p>
         {children.length > 0 && (
           <ul className="flex flex-col">
             {children.map((child) => <OpenSubsession key={child.id} child={child} />)}
@@ -129,11 +138,11 @@ function WaitsForSubsessions({ run, close, className }: { run: RunRecord; close?
 function OpenSubsession({ child }: { child: RunRecord }) {
   const navigate = useStore((s) => s.navigate)
   const words = stateWords(useRunPresentation(child))
-  const state = [words.label, words.detail].filter(Boolean).join(' · ')
+  const state = [words.label, words.detail].filter(Boolean).join(' / ')
   return (
     <li className="flex min-w-0">
-      <Button variant="link" className="min-w-0 shrink justify-start py-0.5 text-ui-sm font-normal coarse:min-h-11" title={`${runLabel(child)} · ${state}`} onClick={() => navigate('run', { runId: child.id })}>
-        <span className="min-w-0 truncate">{runLabel(child)} · <span className="text-muted">{state}</span></span>
+      <Button variant="link" className="min-w-0 shrink justify-start py-0.5 text-ui-sm font-normal coarse:min-h-11" title={`${runLabel(child)} / ${state}`} onClick={() => navigate('run', { runId: child.id })}>
+        <span className="min-w-0 truncate"><bdi>{runLabel(child)}</bdi> / <span className="text-muted">{state}</span></span>
       </Button>
     </li>
   )
@@ -174,7 +183,7 @@ function said(check: RunCloseCheck): string {
   return JSON.stringify([check.merged_pull_request ?? null, check.error?.message ?? null, check.warnings.map((w) => [w.kind, w.subsession ?? '', w.url ?? '', w.run_ids ?? [], w.count ?? 0, w.kind === 'pull_request' ? '' : w.detail]).sort()])
 }
 
-function Review({ run, owner, complete, merged, resumes, canResume, notYet, later, stale, className }: {
+function Review({ run, owner, complete, merged, resumes, canResume, notYet, later, stale, actions, className }: {
   run: RunRecord
   /** The owner's name when the viewer is someone else. */
   owner?: string
@@ -187,11 +196,12 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
   notYet?: Command
   later?: Command
   stale: boolean
+  actions?: ReactNode
   className?: string
 }) {
   const perform = useCommandRunner()
   const openCloseConfirmation = useStore((s) => s.openCloseConfirmation)
-  const summary = useReportedSummary(run)
+  const { summary } = useReportedSummary(run)
   const { check, asked, set, again } = useFinishCheck(run)
   const tracked = usePullRequest(run, false)
   const [reviewing, setReviewing] = useState(false)
@@ -257,13 +267,14 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
 
   const pr = tracked.feedback?.pull_request
   const into = pr?.state === 'merged' ? pr.base_branch : run.base_branch
-  const title = <><span className="font-medium text-text">{owner ? `${owner}’s session` : 'Finished'}</span> · {fact(shown, settled, run, into, pr && tracked.feedback ? { number: pr.number, text: summarizePR(pr, tracked.feedback).text } : undefined)}</>
+  const title = <><span className="font-medium text-text">{owner ? `${owner}’s session` : 'Finished'}</span> / {fact(shown, settled, run, into, pr && tracked.feedback ? { number: pr.number, text: summarizePR(pr, tracked.feedback).text } : undefined)}</>
   if (run.review === 'later' && !reviewing) {
     return (
       <div className={className}>
         <section aria-label="Finish" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-control border border-seam bg-chrome px-2 py-1">
-          <span className="min-w-0 flex-1 text-ui-sm text-muted">Kept for later · <span className="text-text">{title}</span></span>
+          <span className="min-w-0 flex-1 text-ui-sm text-muted">Kept for later / <span className="text-text">{title}</span></span>
           <Button size="sm" variant="link" onClick={() => setReviewing(true)}>Review now</Button>
+          {actions}
         </section>
       </div>
     )
@@ -287,12 +298,13 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
           </div>
           <div className="relative flex flex-wrap items-center gap-2 pl-5.5">
             {stale && <span className="text-ui-sm text-muted">Reconnect to act</span>}
-            <Button size="sm" variant="secondary" className={cn(shown && !warned && 'border-accent/60 bg-accent-soft text-accent')} aria-describedby={asleep ? `${does} ${sleeps}` : does} hint={shown ? [description, asleep].filter(Boolean).join(' ') : undefined} disabled={!shown || busy || command.disabled} onClick={(event) => void press(event.currentTarget)}>
+            <Button size="sm" variant={shown && !warned ? 'primary' : 'secondary'} aria-describedby={asleep ? `${does} ${sleeps}` : does} hint={shown ? [description, asleep].filter(Boolean).join(' ') : undefined} disabled={!shown || busy || command.disabled} onClick={(event) => void press(event.currentTarget)}>
               {!shown ? 'Checking…' : busy ? 'Closing…' : confirms ? `${label}…` : label}
             </Button>
             {canResume && <ResumeButton run={run} disabled={busy} />}
             {notYet && <Button size="sm" variant="secondary" hint="Keep working and return to Chat" disabled={busy || notYet.disabled} onClick={() => void perform(notYet)}>Not yet</Button>}
             {(later || run.review === 'later') && <Button size="sm" variant="ghost" hint="Keep the result for review without asking the agent to continue" disabled={busy || later?.disabled} onClick={() => (later ? void perform(later) : setReviewing(false))}>Review later</Button>}
+            {actions}
           </div>
         </div>
         {shown?.error && (
@@ -314,10 +326,10 @@ function fact(check: RunCloseCheck | undefined, settled: boolean, run: RunRecord
   if (check.error) return <span className="text-muted">could not check what closing affects</span>
   const rest = phrases(check.warnings.filter((w) => !w.subsession), run, pr)
   if (!settled) return <span className="text-text">{rest.length > 0 ? rest : 'ready for review'}</span>
-  return <><span className="text-state-done">{into ? `merged into ${into}` : 'work merged'}</span>{rest.length > 0 && <span className="text-text"> · {rest}</span>}</>
+  return <><span className="text-state-done">{into ? `merged into ${into}` : 'work merged'}</span>{rest.length > 0 && <span className="text-text"> / {rest}</span>}</>
 }
 
-/** One short phrase per kind of warning, most pressing first, joined with " · ", so a row names every one. */
+/** One short phrase per kind of warning, most pressing first, joined with " / ", so a row names every one. */
 function phrases(warnings: CloseWarning[], run: RunRecord, pr?: { number: number; text: string }): ReactNode[] {
   const base = run.base_branch
   const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`)
@@ -325,7 +337,7 @@ function phrases(warnings: CloseWarning[], run: RunRecord, pr?: { number: number
     switch (w.kind) {
       case 'pull_request': {
         const open = warnings.filter((o) => o.kind === 'pull_request').length
-        return open > 1 ? `${open} PRs open` : !w.number ? 'PR open' : `PR #${w.number} open${pr && pr.number === w.number ? ` · ${pr.text}` : ''}`
+        return open > 1 ? `${open} PRs open` : !w.number ? 'PR open' : `PR #${w.number} open${pr && pr.number === w.number ? ` / ${pr.text}` : ''}`
       }
       case 'unmerged_work':
         if (run.working_branch) return run.working_branch === 'HEAD' ? 'detached HEAD' : `on ${run.working_branch}`
@@ -339,16 +351,17 @@ function phrases(warnings: CloseWarning[], run: RunRecord, pr?: { number: number
       case 'protected':
         return 'protected'
     }
-  }).flatMap((phrase, i) => (i > 0 ? [' · ', phrase] : [phrase]))
+  }).flatMap((phrase, i) => (i > 0 ? [' / ', phrase] : [phrase]))
 }
 
 const endedBadly = (run: RunRecord) => run.status === 'failed' || run.status === 'interrupted'
 
 /** A session that has ended: what it ended as, Resume, and the step that takes it out of the lists. */
-function Ended({ run, canResume, archive, restore, pull, stale, className }: { run: RunRecord; canResume: boolean; archive?: Command; restore?: Command; pull?: Command; stale: boolean; className?: string }) {
+function Ended({ run, canResume, archive, restore, pull, stale, queue, className }: { run: RunRecord; canResume: boolean; archive?: Command; restore?: Command; pull?: Command; stale: boolean; queue?: { next?: RunRecord; open: (id: string) => void }; className?: string }) {
   const perform = useCommandRunner()
   const navigate = useStore((s) => s.navigate)
-  const next = useNextToReview(run)
+  const oldest = useNextToReview(run)
+  const next = queue ? queue.next : oldest
   // Only a completed session's archive is refused over the work it still holds.
   const completed = run.status === 'completed' && !run.archived_at
   const failed = endedBadly(run) && !run.archived_at
@@ -364,7 +377,7 @@ function Ended({ run, canResume, archive, restore, pull, stale, className }: { r
   const ownWork = Boolean(work?.warnings.some((w) => w.kind === 'unmerged_work' || (w.kind === 'pull_request' && run.last_commit && run.last_commit !== run.base_commit)))
   const what = run.archived_at ? 'Archived' : failed ? (run.status === 'failed' ? 'Failed' : 'Interrupted') : finishedReason(run)
   const onBranch = closedWork(run)
-  const open = (id: string) => navigate('run', { runId: id })
+  const open = queue?.open ?? ((id: string) => navigate('run', { runId: id }))
   const shelve = async (command: Command) => {
     await perform(command)
     const s = useStore.getState()
@@ -377,9 +390,9 @@ function Ended({ run, canResume, archive, restore, pull, stale, className }: { r
   const line = (
     <>
       <span className={failed ? 'text-state-failed' : 'text-text'}>{what}</span> <RelativeTime at={run.archived_at ?? (run.review === 'accepted' ? run.review_changed_at : undefined) ?? run.finished_at ?? run.stateChangedAt} />
-      {failed && run.reason && <span className="break-words"> · {plainReason(run.reason)}</span>}
-      {onBranch && <span className="break-words"> · {run.working_branch ? 'Cloudfield backup' : 'Work is on'} <Code>{run.branch}</Code> at <Code>{run.last_commit!.slice(0, 8)}</Code>.</span>}
-      {run.archived_at && ' · hidden from the sidebar and lists'}
+      {failed && run.reason && <span className="break-words"> / {plainReason(run.reason)}</span>}
+      {onBranch && <span className="break-words"> / {run.working_branch ? 'Cloudfield backup' : 'Work is on'} <Code>{run.branch}</Code> at <Code>{run.last_commit!.slice(0, 8)}</Code>.</span>}
+      {run.archived_at && ' / hidden from the sidebar and lists'}
     </>
   )
   const blocked = archive && held ? holds : undefined
@@ -398,7 +411,7 @@ function Ended({ run, canResume, archive, restore, pull, stale, className }: { r
             <div className="min-w-48 flex-1">
               <WorkGroup
                 wrap
-                summary={<span className="line-clamp-2">{line} · {blocked && 'archive blocked: '}{phrases(listed.warnings.filter((w) => !w.subsession), run)}</span>}
+                summary={<span className="line-clamp-2">{line} / {blocked && 'archive blocked: '}{phrases(listed.warnings.filter((w) => !w.subsession), run)}</span>}
                 expanded={expanded}
                 controls={panel}
                 opensUp
@@ -423,7 +436,7 @@ function Ended({ run, canResume, archive, restore, pull, stale, className }: { r
         </div>
         {failed && last && (last.evidence || separateReason) && (
           <div className="max-h-24 overflow-y-auto text-ui-sm text-muted [overflow-wrap:anywhere]">
-            {separateReason && <p>Last interruption <RelativeTime at={last.at} /> · {last.reason}</p>}
+            {separateReason && <p>Last interruption <RelativeTime at={last.at} /> / {last.reason}</p>}
             {last.evidence && <p className="font-code whitespace-pre-wrap">{last.evidence}</p>}
           </div>
         )}
@@ -465,21 +478,24 @@ function useNextToReview(run: RunRecord): RunRecord | undefined {
   return useStore((s) => nextToReview(s, run.id))
 }
 
-/** The summary of the run's latest success report, which the server records on the workspace timeline. */
-function useReportedSummary(run: RunRecord): string | undefined {
-  const [summary, setSummary] = useState<string>()
+/** The summary of the run's latest success report, which the server records on the workspace timeline, or why it could not be read. */
+export function useReportedSummary(run: RunRecord): { summary?: string; error?: string; read: boolean } {
+  const [answer, setAnswer] = useState<{ id: string; summary?: string; error?: string }>()
   useEffect(() => {
     let live = true
     api
       .workspaceTimeline({ workspace_id: run.workspace_id, run_id: run.id, types: ['workspace.timeline'], newest: true })
       .then((page) => {
         const reports = page.events.map((e) => (e.payload ?? {}) as TimelinePayload).filter((p) => p.kind === 'report' && p.outcome === 'success')
-        if (live) setSummary(reports.at(-1)?.summary)
+        if (live) setAnswer({ id: run.id, summary: reports.at(-1)?.summary })
       })
-      .catch(() => {})
+      .catch((err: unknown) => {
+        if (live) setAnswer({ id: run.id, error: errorSentence(err) })
+      })
     return () => {
       live = false
     }
   }, [run.workspace_id, run.id, run.review_changed_at])
-  return summary
+  const shown = answer?.id === run.id ? answer : undefined
+  return { summary: shown?.summary, error: shown?.error, read: shown !== undefined }
 }

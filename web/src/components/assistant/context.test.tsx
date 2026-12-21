@@ -293,7 +293,7 @@ describe('inspecting what is shared', () => {
     const shared = await screen.findByRole('dialog', { name: 'What is shared' })
     const list = within(shared).getByRole('region', { name: 'Sent with the next message' })
     expect(list.textContent).toContain('Fix login test')
-    expect(list.textContent).toContain('acme/api#42 · check lint')
+    expect(list.textContent).toContain('acme/api#42, check lint')
     await userEvent.click(within(shared).getByRole('button', { name: 'Raw JSON' }))
     const raw = JSON.parse(within(shared).getByLabelText('Raw JSON').textContent!) as ViewContext
     await userEvent.keyboard('{Escape}')

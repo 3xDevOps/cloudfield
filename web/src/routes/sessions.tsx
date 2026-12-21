@@ -25,25 +25,28 @@ function Sessions() {
   if (!mobile) return null
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <ViewHeader title="Sessions" actions={<OwnerFilter />} />
+      <ViewHeader title="Sessions" titleAdornment={<SessionsViewSwitch />} actions={<OwnerFilter />} />
       {lanes ? <SessionLanes /> : (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col pt-2">
-          <WaitingLaunches />
-          <SidebarRuns regroup={(groups) => byAttention(groups, items, merges.length)} />
+          <div className="px-2.5 pb-2 empty:hidden">
+            <WaitingLaunches />
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col px-2.5">
+            <SidebarRuns regroup={(groups) => byAttention(groups, items, merges.length)} />
+          </div>
         </div>
       )}
     </div>
   )
 }
 
-/** The phone top bar's List and Lanes choice for this route. */
-export function SessionsViewSwitch() {
+function SessionsViewSwitch() {
   const lanes = useStore((s) => s.sessionsLanes)
   const setLanes = useStore((s) => s.setSessionsLanes)
   return (
     <RadioPills aria-label="Sessions view" value={lanes ? 'lanes' : 'list'} onValueChange={(value) => setLanes(value === 'lanes')}>
-      <RadioPillsItem value="list"><List aria-hidden className="size-4" />List</RadioPillsItem>
-      <RadioPillsItem value="lanes"><ChartGantt aria-hidden className="size-4" />Lanes</RadioPillsItem>
+      <RadioPillsItem value="list"><List aria-hidden />List</RadioPillsItem>
+      <RadioPillsItem value="lanes"><ChartGantt aria-hidden />Lanes</RadioPillsItem>
     </RadioPills>
   )
 }

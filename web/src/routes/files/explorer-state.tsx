@@ -1,8 +1,10 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { message } from '@/lib/format'
+import type { Touched } from '@/routes/files/explorer'
 import type { FileOps } from '@/routes/files/ops'
 import { childPath, type Selection, sourceKey } from '@/routes/files/sources'
 import { useStore } from '@/store'
+import { currentFiles } from '@/store/diff'
 import { followKey, type FileTreeState } from '@/store/files'
 
 interface Expansion {
@@ -47,9 +49,15 @@ export const useExpansion = () => useContext(ExpansionContext)
 
 export const indent = (depth: number) => ({ paddingLeft: 8 + depth * 12 })
 
-export function touchedPaths(runID: string): Set<string> {
-  const snapshots = useStore.getState().diffs[runID]?.snapshots
-  return new Set(snapshots?.find((snapshot) => !snapshot.notCurrent)?.files.map((file) => file.path) ?? [])
+/** The files of the session's last current snapshot, or of the one stored before this page loaded, kept up to date
+ * as snapshots arrive. */
+export function useTouched(runID: string): Touched {
+  const files = useStore((s) => currentFiles(s.diffs[runID]))
+  return useMemo(() => touchedBy(files ?? []), [files])
+}
+
+export function touchedBy(files: { path: string; additions: number; deletions: number }[]): Touched {
+  return new Map(files.map(({ path, additions, deletions }) => [path, { additions, deletions }]))
 }
 
 /** Reads one directory while it is expanded and whenever its cached listing

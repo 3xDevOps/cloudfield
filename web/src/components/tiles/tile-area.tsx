@@ -46,7 +46,7 @@ const glides = new WeakMap<HTMLElement, Animation>()
 const glideMotion = { duration: '--duration-glide', easing: '--ease-glide' } as const
 const percent = (rect: Rect) => Object.fromEntries(sides.map((side) => [side, `${rect[side]}%`]))
 /** A gliding tile draws its own edge: its moving side has no seam, and would cut the tile under it mid-word. */
-const lifted = { zIndex: 1, boxShadow: '0 0 0 1px var(--control-border)' }
+const lifted = { zIndex: 1, boxShadow: 'var(--lifted-shadow)' }
 
 /**
  * Plays a tile from the rectangle it had, in percent of the area, to the one
@@ -91,52 +91,6 @@ function glideTile(tile: HTMLElement, from: Rect, to: Rect, grows: boolean): Ani
 const shapeOf = (layout: TileLayout) => JSON.stringify([layout.maximized && layout.focused, layout.root], (key, value: unknown) =>
   key === 'ratio' || key === 'tabs' || key === 'active' ? undefined : value,
 )
-
-function columnPlaces(): Map<string, number> {
-  return new Map([...document.querySelectorAll<HTMLElement>('[data-tile]')].flatMap((tile) => {
-    const column = tile.querySelector('[data-slot=panel-column]:not([inert])')
-    return column ? [[tile.dataset.tile!, leftIn(column, tile)]] : []
-  }))
-}
-
-const leftIn = (el: Element, tile: Element) => el.getBoundingClientRect().left - tile.getBoundingClientRect().left
-
-/**
- * Glides a tile's panel column from where it sat in the tile, on the tile's
- * glide, so a column that docked beside the view and now lies over it, or the
- * reverse, travels instead of leaping. It takes its final width at once. Its
- * new place is known once the session frame has measured the tile's new
- * width, in a resize observer before the next paint; this observer is made
- * later, so it is notified after that one. `beside` starts the tile that grows
- * in from this tile's right edge at the column's right edge, so the two share
- * one moving edge and no canvas opens between them.
- */
-function rideColumn(tile: HTMLElement, glide: Animation, from: number, beside: () => ((edge: number) => void) | undefined) {
-  const watch = new ResizeObserver(() => {
-    watch.disconnect()
-    const column = tile.querySelector<HTMLElement>('[data-slot=panel-column]:not([inert])')
-    if (!column || glides.get(tile) !== glide) return
-    const shift = from - leftIn(column, tile)
-    if (Math.abs(shift) < 1) return
-    // The row's clip is for the column's slide-in; the gliding tile clips this.
-    const row = column.parentElement!
-    row.style.overflowX = 'visible'
-    // `right`, not a translate: on the main thread, sampled in the same frames as the tile glides, which a compositor translate runs ahead of under load.
-    const ride = play(column, [{ right: `${-shift}px` }, { right: '0px' }], glideMotion)
-    ride.pause()
-    beside()?.(column.getBoundingClientRect().right)
-    // Started in the frame the glide's held start ends, so both run on one clock.
-    requestAnimationFrame(() => {
-      if (glides.get(tile) === glide) ride.play()
-    })
-    glide.finished.catch(() => ride.cancel())
-    const settle = () => {
-      row.style.overflowX = ''
-    }
-    ride.finished.then(settle, settle)
-  })
-  watch.observe(tile)
-}
 
 /** No tile is growing in. `onScreen` is the tabs whose view was on screen before one did, as a tab or as a panel. */
 const settled = { tiles: [] as string[], onScreen: [] as string[] }
@@ -265,7 +219,6 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
   const shape = shapeOf(layout)
   const last = useRef({ shape, cramped, drawn, onScreen: [] as string[] })
   const ghosts = useRef<HTMLElement[]>([])
-  const columns = useRef(new Map<string, number>())
   // A tile that grows in is an empty pane until it lands, and a session that was not on screen mounts then: its strip
   // would be cut by the edge it grows from, and the mount would cost the glide its frames.
   const [opening, setOpening] = useState(settled)
@@ -273,8 +226,6 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
     const before = last.current
     last.current = { shape, cramped, drawn, onScreen: shown.flatMap(({ tab }) => [tab.id, ...(tab.panels ?? []).map((panel) => `${tab.runId} ${panel}`)]) }
     const closed = ghosts.current.splice(0)
-    const placed = columns.current
-    columns.current = new Map()
     const glided: Animation[] = []
     const grew: HTMLElement[] = []
     const detached = takeDetachedFrom()
@@ -288,8 +239,6 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
       height: ((detached.height + strip) / box.height) * 100,
     } : undefined
     if (before.shape !== shape && before.cramped === cramped && !prefersReducedMotion()) {
-      // Keyed by the tile whose right edge they grow from.
-      const growing = new Map<string, (edge: number) => void>()
       for (const tile of document.querySelectorAll<HTMLElement>('[data-tile]')) {
         const id = tile.dataset.tile!
         const from = before.drawn[id]
@@ -301,12 +250,6 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
           const glide = glideTile(tile, grown, to, !from)
           glided.push(glide)
           if (!from) grew.push(tile)
-          else if (placed.has(id)) rideColumn(tile, glide, placed.get(id)!, () => growing.get(id))
-          if (host && to.left > before.drawn[host].left) growing.set(host, (edge) => {
-            const room = tile.parentElement!.getBoundingClientRect()
-            const left = ((edge - room.left) / room.width) * 100
-            ;(glide.effect as KeyframeEffect).setKeyframes([{ ...percent({ ...to, left, width: to.left + to.width - left }), ...lifted }, { ...percent(to), ...lifted }])
-          })
         }
       }
     }
@@ -326,10 +269,8 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
   })
 
   // A closed tile's picture stays under the glides of the tiles that take its room, so the moving edge covers a tile and not a hole.
-  // Panel columns are placed before the change too, for their ride.
   useEffect(() => useStore.subscribe((s, before) => {
     if (s.tiles === before.tiles || !time('--duration-glide') || prefersReducedMotion()) return
-    if (shapeOf(s.tiles) !== shapeOf(before.tiles)) columns.current = columnPlaces()
     const kept = new Set(tileList(s.tiles.root).map((tile) => tile.id))
     for (const closed of tileList(before.tiles.root)) {
       const node = kept.has(closed.id) ? null : tileNode(closed.id)
@@ -533,7 +474,7 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
     <TileAreaContext value={value}>
       <div
         ref={areaRef}
-        className="relative h-full min-h-0 overflow-hidden"
+        className="relative h-full min-h-0 overflow-clip"
       >
         {mounted.map((tile) => (
           <Tile
@@ -591,6 +532,7 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
                   slot: opens && !opening.onScreen.includes(tab.id) ? null : slots[tile.id] ?? null,
                   moved: opens,
                   tile: {
+                    tabId: tab.id,
                     panels: phone ? [] : runViews.filter((item) => tab.panels?.includes(item)),
                     focused: tile.id === layout.focused,
                     controls: tile.id === controlsTile(on, runId)?.id,

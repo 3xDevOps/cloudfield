@@ -123,7 +123,7 @@ test('the kill confirmation says the work is committed before the sandbox goes, 
   expect(api.runKill).not.toHaveBeenCalled()
 })
 
-test('Free sandbox sits with the closing verbs, drawn plain as Close is, and frees the sandbox only once the person confirms', async () => {
+test('Free sandbox sits with the closing verbs, drawn plain as Close is, and frees the sandbox only once the person confirms its loss', async () => {
   const record = seed({ paused: false, features: ['sandbox', 'release'], run: { sandbox: { state: 'awake' } } })
   render(<RunActions run={record} />)
   const menu = await openMore()
@@ -136,6 +136,7 @@ test('Free sandbox sits with the closing verbs, drawn plain as Close is, and fre
   expect(dialog.getByText(record.branch, { selector: 'code' })).toBeDefined()
   expect(dialog.getByText(runLabel(record)).className).toContain('font-medium')
   expect(api.runRelease).not.toHaveBeenCalled()
+  expect(dialog.getByRole('button', { name: 'Free sandbox' }).className).toContain('bg-state-failed-soft')
   fireEvent.click(dialog.getByRole('button', { name: 'Free sandbox' }))
   await waitFor(() => expect(api.runRelease).toHaveBeenCalledWith(record.id))
 })
@@ -275,6 +276,7 @@ test('handoff includes eligible members only and returns focus to More', async (
   await selectMore('Hand off…')
   const dialog = within(await screen.findByRole('dialog'))
   expect(dialog.getAllByRole('button', { name: /^Hand off to / })).toHaveLength(1)
+  expect(dialog.getByText('Hand off to Bob').className).toMatch(/\bbreak-words\b/)
   fireEvent.click(dialog.getByRole('button', { name: 'Hand off to Bob' }))
   await waitFor(() => expect(api.runHandoff).toHaveBeenCalledWith(record.id, bob.id))
   await waitFor(() => expect(document.activeElement).toBe(more))

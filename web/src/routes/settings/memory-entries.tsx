@@ -49,7 +49,7 @@ function EntryRow({ entry, selected, phone, onOpen }: { entry: MemoryEntry; sele
       </span>
       <span aria-hidden className="flex min-w-0 items-center gap-1.5">
         <span className={cn('min-w-0 flex-1 truncate text-ui-sm', selected ? 'text-text' : 'text-muted')}>{second}</span>
-        {badges.map((b) => <Badge key={b} tone={b === 'Quarantined' ? 'needs-you' : 'neutral'}>{b}</Badge>)}
+        {badges.map((b) => <Badge key={b} tone={b === 'Quarantined' ? 'warning' : 'neutral'}>{b}</Badge>)}
       </span>
       <span className="sr-only">{[nameOf(entry.path), memoryDate(entry.updated_at, new Date(), false), ...badges].join(', ')}</span>
     </InsetListItem>
@@ -65,13 +65,13 @@ export function FolderHeader({ folder, phone, onNew }: { folder: Folder; phone?:
         ? add && <span className="self-start">{add}</span>
         : (
           <div className="flex min-h-7 items-center justify-between gap-2">
-            <SectionLabel as="h3" tabIndex={-1} data-list-heading className="outline-none">{`${folder.label} · ${folder.count}`}</SectionLabel>
+            <SectionLabel as="h3" tabIndex={-1} data-list-heading className="outline-none">{folder.label} <span className="tabular-nums">{folder.count}</span></SectionLabel>
             {add}
           </div>
         )}
       {readOnly(folder) ? (
         <p className="flex items-start gap-1 text-ui-sm text-muted">
-          <Lock aria-hidden className="mt-0.5 size-3 shrink-0" />
+          <span className="flex h-lh shrink-0 items-center"><Lock aria-hidden className="size-3 shrink-0" /></span>
           <span>{folder.note}</span>
         </p>
       ) : (

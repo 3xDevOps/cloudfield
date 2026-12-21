@@ -1,19 +1,19 @@
 import { useState } from 'react'
-import { ChevronRight, History, Linear } from '@/components/icons'
+import { ChevronRight, History, Linear, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import type { LaunchDraft } from '@/components/launch/draft'
 import { timeAgo } from '@/lib/format'
-import { cn } from '@/lib/utils'
+import { chevronTurn, cn } from '@/lib/utils'
 import type { LinearLink } from '@/lib/types'
 
-/** The launch sends `link.url` as linear_issue_url; this is where that shows and can be undone. */
+/** The launch sends `link.url` as linear_issue_url; this chip in the task box is where that shows and can be undone. */
 export function LinkedIssue({ link, onUnlink }: { link: LinearLink; onUnlink: () => void }) {
   return (
-    <div className="flex min-w-0 items-center gap-2 rounded-control border border-seam bg-chrome py-1 pr-1 pl-2 text-ui-sm text-muted">
+    <div className="flex h-7.5 max-w-full min-w-0 items-center gap-1.75 rounded-control bg-soft pr-1 pl-2 text-ui-sm text-muted ring-1 ring-seam ring-inset">
       <Linear aria-hidden className="size-3.5 shrink-0" />
-      <span className="min-w-0 flex-1 truncate"><a className="tabular-nums text-accent underline-offset-2 hover:underline" href={link.url} target="_blank" rel="noreferrer">{link.identifier}</a> · will be linked</span>
-      <Button type="button" variant="ghost" size="sm" aria-label={`Unlink ${link.identifier}`} onClick={onUnlink}>Unlink</Button>
+      <span className="min-w-0 truncate"><a className="font-medium text-text tabular-nums underline-offset-2 hover:underline" href={link.url} target="_blank" rel="noreferrer">{link.identifier}</a> will be linked</span>
+      <Button type="button" variant="ghost" size="icon-sm" className="size-5.5" label={`Unlink ${link.identifier}`} onClick={onUnlink}><X className="size-3" /></Button>
     </div>
   )
 }
@@ -75,7 +75,7 @@ export function ClosedDrafts({ drafts, onRestore, onDiscard }: { drafts: LaunchD
       ))}
       {older.length > 0 && (
         <Button type="button" variant="quiet" size="sm" className="self-start text-ui-sm" aria-expanded={all} onClick={() => setAll(!all)}>
-          <ChevronRight aria-hidden className={cn('size-3.5 transition-transform motion-reduce:transition-none', all && 'rotate-90')} />
+          <ChevronRight aria-hidden className={cn('size-3.5', chevronTurn, all && 'rotate-90')} />
           {all ? 'Show fewer' : `${older.length} more closed ${older.length === 1 ? 'draft' : 'drafts'}`}
         </Button>
       )}

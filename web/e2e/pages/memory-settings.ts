@@ -157,7 +157,7 @@ export class MemorySettings {
     if (entry) address.searchParams.set('entry', entry)
     await page.goto(address.toString())
     // A phone shows the privacy line only on the folder list; a deep link lands below it.
-    if (!entry) await expect(page.getByText('Assistant memory · only you can read it.')).toBeVisible()
+    if (!entry) await expect(page.getByText('Assistant memory. Only you can read it.')).toBeVisible()
     return new MemorySettings(page)
   }
 

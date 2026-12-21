@@ -5,7 +5,6 @@ import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { ProgressBar } from '@/components/ui/progress-bar'
 import { TextSwap } from '@/components/ui/text-swap'
 import type { SessionUsage } from '@/lib/session-types'
 import { useNumberTween } from '@/lib/use-number-tween'
@@ -24,7 +23,27 @@ export interface ContextCompact {
 function cellTone(key: SegmentKey, warn: boolean): string {
   if (key === 'latest') return 'bg-accent'
   if (key === 'free') return 'bg-seam'
-  return warn ? 'bg-state-needs-you' : 'bg-icon-faint'
+  return warn ? 'bg-state-warning' : 'bg-icon-faint'
+}
+
+// A gauge, not a status: it fills with the share of the window in use.
+function ContextRing({ percent }: { percent: number }) {
+  return (
+    <svg aria-hidden viewBox="0 0 16 16" className="size-4 -rotate-90">
+      <circle cx="8" cy="8" r="6" fill="none" strokeWidth="2" className="stroke-seam" />
+      <circle
+        cx="8"
+        cy="8"
+        r="6"
+        fill="none"
+        strokeWidth="2"
+        strokeLinecap={percent > 0 ? 'round' : 'butt'}
+        pathLength={100}
+        strokeDasharray={`${Math.min(percent, 100)} 100`}
+        className={cn('transition-[stroke-dasharray] duration-glide ease-glide motion-reduce:transition-none', percent >= warnPercent ? 'stroke-state-warning' : 'stroke-icon-faint')}
+      />
+    </svg>
+  )
 }
 
 function DotGrid({ segments, warn, focus, onFocus }: {
@@ -85,7 +104,7 @@ function LegendRow({ segment, warn, focus, onFocus }: {
       onBlur={() => { touched.current = false; onFocus(null) }}
       onPointerEnter={(event) => interactive(event) && onFocus(segment.key)}
       onPointerLeave={(event) => interactive(event) && onFocus(null)}
-      className={cn('-mx-2 flex h-8 items-center gap-2 rounded-control px-2 coarse:h-11 outline-none focus-visible:outline-2 focus-visible:outline-focus', focus === segment.key && 'bg-hover-chrome')}
+      className={cn('-mx-2 flex h-8 items-center gap-2 rounded-control px-2 coarse:h-11 outline-none focus-visible:outline-2 focus-visible:outline-focus', focus === segment.key && 'bg-hover')}
     >
       <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-xs', cellTone(segment.key, warn))} />
       <span className={cn('min-w-0 flex-1 truncate text-ui', focus && focus !== segment.key ? 'text-muted' : 'text-text')}>{segment.label}</span>
@@ -120,7 +139,7 @@ function ContextPanel({ runID, usage, model, harness, compact, onCompact }: {
         <header className="flex h-5 items-center justify-between gap-2">
           <h2 className="shrink-0 text-ui font-medium text-text">Context window</h2>
           {model && (
-            <Badge className="min-w-0 max-w-1/2 text-ui-xs">
+            <Badge className="min-w-0 max-w-1/2">
               <AgentGlyph agent={harness} />
               <span className="truncate">{model}</span>
             </Badge>
@@ -141,7 +160,7 @@ function ContextPanel({ runID, usage, model, harness, compact, onCompact }: {
               {active ? active.label : `of ${usageFormat.format(usage.size)} tokens`}
             </TextSwap>
           </div>
-          <Badge tone={warn ? 'needs-you' : 'neutral'} className="min-w-10 justify-center">{percent}%</Badge>
+          <Badge tone={warn ? 'warning' : 'neutral'} className="min-w-10 justify-center">{percent}%</Badge>
         </div>
         <DotGrid segments={segments} warn={warn} focus={focus} onFocus={setHover} />
         <ul className="mt-2.5">
@@ -160,10 +179,10 @@ function ContextPanel({ runID, usage, model, harness, compact, onCompact }: {
           {active ? (
             <>
               <span className="font-medium text-text">{active.label}</span>
-              <span className="text-muted"> · {formatShare(active.tokens, usage.size)}% of the window</span>
+              <span className="text-muted">, {formatShare(active.tokens, usage.size)}% of the window</span>
             </>
           ) : (
-            <span className={warn ? 'text-state-needs-you' : 'text-muted'}>
+            <span className={warn ? 'text-state-warning' : 'text-muted'}>
               {left >= 0 ? `${usageFormat.format(left)} left` : `${usageFormat.format(-left)} over the window`}
             </span>
           )}
@@ -203,9 +222,9 @@ export function ContextWindow({ runID, harness, usage, model, compact }: {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="ghost" size="sm" className="tabular-nums" aria-label={`Context window, ${percent}% used, ${used} of ${size} tokens`} hint={`${used} of ${size} tokens used`}>
-          <ProgressBar aria-hidden="true" value={percent} className="w-4 bg-seam" fillClassName={percent >= warnPercent ? 'bg-state-needs-you' : 'bg-icon-faint'} />
-          {percent}%
+        <Button variant="ghost" size="sm" className="h-7.5 gap-1.5 px-1.5 tabular-nums aria-expanded:bg-hover aria-expanded:text-text" aria-label={`Context window, ${percent}% used, ${used} of ${size} tokens`} hint={`${used} of ${size} tokens used`}>
+          <ContextRing percent={percent} />
+          <span className="@max-[520px]/composer:hidden">{percent}%</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent

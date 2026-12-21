@@ -9,6 +9,8 @@ import type { RunRecord } from '@/store/runs'
 /** What a run card hands the components rendered inside it. */
 export interface CardSlotProps {
   run: RunRecord
+  /** The card has a fixed size, as on the Map: draw a count without its words. */
+  compact?: boolean
 }
 
 /** What a session's header hands the lines drawn below it. */

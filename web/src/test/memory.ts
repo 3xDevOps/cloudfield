@@ -2,8 +2,11 @@ import { fireEvent, screen, within } from '@testing-library/react'
 import type { MemoryItem, MemorySearchParams } from '@/lib/types'
 import { useStore } from '@/store'
 import { alice, bob, memoryItem, run, serverInfo, workspace } from '@/test/fixtures'
+import { atWindowWidth } from '@/test/viewport'
 
+/** A member in a workspace, in a desktop window with room for the side panel beside the notes. */
 export function seedMemory(member = alice) {
+  atWindowWidth(1440)
   useStore.setState({
     route: { name: 'memory', params: { tab: 'list' } },
     workspaces: { [workspace.id]: workspace },
@@ -55,16 +58,44 @@ export function titles(): string[] {
   return within(screen.getByRole('list', { name: 'Notes' })).getAllByRole('article').map((card) => within(card).getByRole('heading').textContent ?? '')
 }
 
+/** The names of the folds the notes sit in, in order. */
+export function folds(): string[] {
+  return within(screen.getByRole('list', { name: 'Notes' })).getAllByRole('list').map((list) => list.getAttribute('aria-label') ?? '')
+}
+
 export function rowOf(title: string): HTMLElement {
   return screen.getByRole('button', { name: title }).closest('article')!
 }
 
+/** Picks All, Pinned or Superseded. */
 export function showFilter(name: string) {
   fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Show' })).getByRole('radio', { name: new RegExp(`^${name}`) }))
 }
 
-/** The footer's current line; a message on its way out is hidden from assistive technology. */
-export function footer(): string {
-  const band = screen.getAllByRole('status', { hidden: true }).at(-1)!
-  return [...band.querySelectorAll('[data-slot=swap] > span:not([aria-hidden])')].map((layer) => layer.textContent).join('')
+/** Picks a kind or a source from the Filter menu. */
+export function filterBy(name: string) {
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Filter' }), { key: 'Enter' })
+  fireEvent.click(screen.getByRole('menuitemradio', { name: new RegExp(`^${name}`) }))
+}
+
+/** The line at the end of the list: what a read that stopped at its limit holds, or nothing. */
+export function listEnd(): string {
+  return within(screen.getByRole('list', { name: 'Notes' }).parentElement!).queryAllByRole('status').at(-1)?.textContent ?? ''
+}
+
+/** The New note or Replace note dialog. */
+export function composer(name = 'New note') {
+  return within(screen.getByRole('dialog', { name }))
+}
+
+/** Types a note's title line and details into the composer. */
+export function typeNote(dock: ReturnType<typeof composer>, text: string) {
+  const newline = text.indexOf('\n')
+  fireEvent.change(dock.getByRole('textbox', { name: 'Title' }), { target: { value: newline < 0 ? text : text.slice(0, newline) } })
+  fireEvent.change(dock.getByRole('textbox', { name: 'Details' }), { target: { value: newline < 0 ? '' : text.slice(newline + 1) } })
+}
+
+/** The note open in the side panel. */
+export function notePanel(): Promise<HTMLElement> {
+  return screen.findByRole('complementary', { name: 'Note' })
 }

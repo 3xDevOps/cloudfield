@@ -54,6 +54,7 @@ export function DeleteDialog({ ops, paths, folder, onDelete, focusAfter, onClose
           'These, and everything in the folders among them, will be deleted. This cannot be undone.'
         )
       }
+      tone="danger"
       action="Delete"
       onConfirm={onDelete}
       focusAfter={focusAfter}

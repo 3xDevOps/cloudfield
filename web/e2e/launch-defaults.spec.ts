@@ -23,7 +23,7 @@ async function openLaunch(page: Page, onPhone: boolean): Promise<Locator> {
   const dialog = page.getByRole('dialog', { name: 'New session' })
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('combobox', { name: 'Agent' })).toBeVisible()
-  if (onPhone) await dialog.getByRole('button', { name: /^More options/ }).click()
+  await dialog.getByRole('button', { name: /^More options/ }).click()
   return dialog
 }
 

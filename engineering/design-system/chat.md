@@ -1,0 +1,216 @@
+# Chat
+
+A session's chat is where a person reads what the agent did, answers what it asks and writes to it. This page draws
+the composer, the thread, request and moment cards, and the dock between them. The chat sits in a card of the session's
+workbench ([workbench.md](workbench.md)); general surfaces are on [surfaces.md](surfaces.md), and the components are
+listed in [components.md](components.md#chat).
+
+## The composer
+
+The composer is where a person writes to an agent: in a session, in New session and in the Assistant. Its shell is
+`rounded-composer` (14px), `bg-soft` and a 1px `--seam` ring, holding the text box and, under it, the tray. Without a
+tray the shell draws nothing of its own.
+
+1. Attachments: 30px chips (`rounded-control`, `bg-soft`, `--seam` ring): a 22px thumbnail or a file icon, the name in
+   `text-ui-sm` `text-text` 500, the size in `text-muted`, the upload's mark, a 22px remove button. They wrap, 6px
+   apart, above the text.
+2. Text box: `bg-canvas`, `rounded-composer`, lit edge, a 1px `--text` ring at 10% and a soft drop
+   ([tokens.md](tokens.md#component-values)); the ring rises to 20% while the text has focus. Padding 11px 10px 8px.
+   The text is `text-prose`; the box grows with it from 44px to 180px (120px in the phone layout), then scrolls. The
+   placeholder in `text-icon-faint` says what the box does now.
+3. Tools row, 6px below, 30px controls 2px apart: Attach (+), Insert template, the mode pill (a shield and the mode's
+   name); at the trailing end the model pill (agent logo, model, effort in `text-icon-faint`), the context ring with its
+   percentage, Dictate, the send slot. The pills are ghost buttons that open popovers; the model popover has search, a
+   check on the pick, and effort as a segmented control. A row that does not fit wraps its leading tools above the
+   trailing ones, then the model pill and the context ring above Dictate, never the send slot.
+4. Tray: a 36px strip in the shell under the box: the session's working branch in code font with Copy (never under
+   96px), To-dos `n of m` with the current one in `text-text`, subagents, and at the trailing end the changed files
+   with `+a -d`, then Review, which keep their whole width while the branch and the to-do truncate. An item is a 26px
+   ghost button: its mark or icon, the words in `text-ui-sm` `text-muted`,
+   the count in `text-text` 500, and a chevron that turns up while its list is open. Each item opens its list above the items, inside the shell, one at a
+   time. A changes note (the diff is not current, or could not be read) is a failed callout above the composer, with
+   Review or Retry, never a line in the tray. The tray shows under Chat only, also under the gate.
+
+- Send slot: Send is a 30px square, `rounded-control`, `bg-action` with `text-on-accent`, at `--opacity-muted` while
+  the box is empty. While a turn runs and the box holds text, Queue (ghost) and Steer replace it; the one Enter does is
+  ink and carries an Enter keycap, so Queue turns ink while Ctrl or Cmd and Shift are held. An agent that cannot steer
+  shows Queue alone, in ink. An empty box during a turn shows the square, disabled, named for what Enter will do. Resume,
+  Resume and send, and Ask are ink buttons with words in the same slot; a busy one reads Sending… or Still waiting with
+  Cancel beside it. A queued message stays in the conversation, marked Queued, with Deliver now.
+- Interrupt: while a turn runs, Interrupt sits at the trailing end of a row above the composer, whatever the box holds,
+  away from Send ([The dock](#the-dock)); while the agent only waits on background work, Stop waiting takes its place.
+  Neither takes a key.
+- Gate: when the composer cannot send, the box becomes a 48px line: a lock icon in `text-icon-faint`, the reason in
+  `text-ui-sm` `text-muted`, and the action that lifts it at the trailing end ("Answer the request above to continue."
+  beside Interrupt).
+- One composer per session. Trace, Chat's other view, keeps it whole. A tile showing Changes or Files while the
+  session's Chat is off screen folds it to one line with Send at its end; it opens whole when it takes focus (`C`)
+  and folds again on `Esc`.
+- Errors: a refused send, option or upload shows the exact error as a failed [callout](surfaces.md#banners-and-callouts) above the box,
+  with Dismiss; a refused resume is a callout row titled "Resume failed".
+- Dictate: a ghost mic icon button. Starting, finishing and transcribing, it is a Small `secondary` button holding a
+  spinner and the word (Starting mic…, Transcribing…). Recording, it is a toggle that is on: `bg-selection`, a 12px
+  stop square, a seven-bar level meter that follows the microphone and the elapsed time in `tabular-nums`, with Cancel
+  dictation (`Esc`) as a 24px ghost icon button before it. Both keep a 112px minimum width, so the row does not jump
+  between states, and the word always shows whole: a row too narrow for it wraps (in the Assistant's box, Dictate moves
+  above Stop and Send). A failure is a failed callout above the box with the real error and Dismiss; an empty result
+  ("No speech was recognized.") is a neutral one. Words heard so far show greyed in the box until the recording ends.
+- Nothing sits under the shell, so the box never moves. The sentence for what a send does now (a suggestion that waits
+  45 s, a finished session that resumes first) is the text box's screen-reader description, never a visible line.
+  "People watching can see your draft", and why a held `/btw` draft is not sent, sit above the box with the errors; an
+  upload shows on its chip and on Attach, and on Send in the one-line docked box.
+- Suggestions: `/` and `@` open a list 8px above the box (`bg-raised`, `rounded-panel`, `shadow-overlay`), headed
+  Commands or Files in `text-eyebrow`. Rows are 32px: a 14px icon in `text-icon-faint`, the command, or the file or
+  folder name within the typed folder, in `text-ui-sm` code in `text-text`, its description in `text-muted`; the picked
+  row is on `bg-hover` with an Enter keycap. Picking a file inserts its whole path.
+- Drop: dragged files show an overlay inset 6px with a 1.5px dashed edge, an upload icon and one line on what a drop
+  does. A drop that attaches turns the edge `--accent-mark` with an accent wash (`--tone-wash`); a refused one keeps a
+  `--control-border` edge and no wash. Over the whole chat the overlay lays an 80% `--canvas` scrim and sets its line
+  on a raised pill.
+- Narrow, measured on the shell: icon buttons never shrink, and the mode and model names always show. The model name
+  truncates first; under 520px effort, the context percentage, the word Queue and the tray's words hide, so tray items
+  show as icon and number; under 420px the tray's chevrons and the Enter keycap go.
+
+## Chat and thread
+
+The chat is a session's conversation: one column `min(680px, 100% - 56px)` wide, centred; 14px each side when its panel
+is under 560px. 26px at the top, 24px between turns, 10px between blocks of a turn. History renders settled, finished
+work folded; only blocks that arrive later play the entrance ([motion.md](motion.md#new-content)).
+
+### Messages
+
+- A person's message: on the trailing side, a bubble at most 82% wide on `bg-hover`, padding 8px 13px, 16px corners with
+  5px at the bottom trailing corner, in `text-prose`. 6px under it: "Sent 48 seconds ago" in `text-ui-sm`
+  `text-icon-faint`, and Copy on hover and focus. A teammate's message names them and rings in their member colour
+  ([status-identity.md](status-identity.md#where-the-colour-shows)). A sent file is a chip under the bubble.
+- An agent's turn opens with a 20px author row: the agent's logo, its name in `text-ui` 500, the time in
+  `text-icon-faint`. The row shows once per turn, on its first block after a person's message or the last outcome. Prose
+  is `text-prose` in `text-text`, 10px between paragraphs; streaming text ends in a still 7 by 14px caret in
+  `--state-working`, after its last line of prose or under the block it is still writing. A quote in a reply is a
+  `bg-soft` block with `rounded-control` corners, never a bar on its left.
+- An outcome row closes the turn: 30px, `text-ui-sm` `text-muted`, the outcome's mark (the Check in a ring when it
+  finished) and "Finished in 38s / 2:42 PM", then Copy and Open in Trace as 26px ghost buttons, over a `--seam` line. A
+  long outcome, such as a failure's reason, wraps in full; the mark and buttons stay on its first line and the time
+  follows the reason. Under a 460px chat card Open in Trace keeps only its icon. A reply in the middle of a turn shows
+  its time and Copy on hover and focus.
+
+### Work and steps
+
+- Work summary: a 28px row with up to three 20px tool tiles overlapping by 5px (`rounded-chip`, `bg-canvas`,
+  `shadow-card`), the summary ("Read 2 files, edited 4 files, ran 2 commands"), " / 38s" in `text-icon-faint`, a
+  chevron. It is open only while its turn is live.
+- Steps sit 14px in, under a 1px `--seam` indent guide. A step row is 28px: a 14px `text-icon-faint` icon, the label in
+  `text-ui-sm` `text-muted` with paths in code font, file chips (22px, `rounded-chip`, `bg-soft`, 12px code), `+a -d`.
+  Its status sits at the end: a check and the time, the Working mark and a live timer, or the Needs you mark and
+  "Waiting for you" in `--state-needs-you`. A failed command's result is in `--state-failed`.
+- A step with output opens a [code well](surfaces.md#icon-tiles-and-wells) under it: a head at least 30px tall with
+  `$ command` (wrapped in full, never cut), the exit code and Copy, then the output in `text-ui-sm` code, its last line
+  in `text-text`. An edit opens its diff as a [code block](surfaces.md#code-and-diffs) without line numbers: a tool
+  call's patch is a snippet, so its numbers would start at 1.
+- Reasoning: a step row with the Brain icon (`--state-working` while thinking, `text-icon-faint` after), "Thinking" with
+  the live shimmer, then "Thought for 6s", and a chevron. Shut, two lines of the reasoning show under it; open, all of
+  it, in `text-ui-sm` `text-muted`.
+- To-dos: a `rounded-card` well (`bg-soft`, `--seam` ring). Its head holds "To-dos", a bar of 18 by 4px segments (done
+  `--state-done`, current `--state-working`, open `--seam`) and "2 of 3 done" until all are done; then 28px rows, each
+  leading with a mark in a 14px box. A done item shows the Check in a ring in `--state-done` and its text in
+  `text-muted`, never struck through; the current item shows the Working mark (still under reduced motion) and its text
+  in `text-text`; an open item shows no mark and its text in `text-muted`. No ring or dot marks an item.
+- Subagent and subsession cards: 48px, `rounded-card`, `shadow-card`; the state's mark, title in `text-ui` 500 over a
+  `text-ui-sm` line of progress, and Open when the card opens the agent beside the chat. A workflow's agent rows use
+  the same lines without the card ([Trace](screens.md#trace)). Several in a row are 6px apart under one summary line.
+  Notes from Cloudfield itself are `text-icon-faint`, with Show to open their text in a well.
+- Agent mail, a message, question, reply or report between two sessions, is a row on a 24px gutter: an
+  [icon tile](surfaces.md#icon-tiles-and-wells) with the kind's icon (MessageSquare, CircleHelp, Reply,
+  ClipboardCheck); "From → To" with each session's name in `text-ui` 500 as a quiet button that opens it; at the
+  trailing end the kind, the delivery word (Sent, Delivered, Acknowledged) and the age in `text-ui-sm` `text-muted`,
+  joined by " / ", which move under the names when the line is too narrow for both, and always on a phone. The
+  body is `text-ui` `text-text`, three lines until Show more. A report adds Outcome, Summary and Next as label and
+  value rows, and Full report (2.0 KB) opens a [code well](surfaces.md#icon-tiles-and-wells) with Copy; a failed read
+  is a failed callout with Retry. The same row shows in the thread, in Details and in Activity.
+- Event rows say what happened, inline in the log ("The turn stopped / usage limit reached"): one sentence in
+  `text-ui-sm` `text-muted`, at least 28px, after a 14px icon or mark. The part after " / " takes its meaning's colour:
+  a failure's reason `--state-failed`, "waiting for you" `--state-needs-you`, a settled answer `text-icon-faint`.
+
+### Request cards
+
+`RequestCard` (`request-card.tsx`). A request card is one item of Needs you: a permission request, a question, a form,
+an approval. One card serves the session, Home and the Needs you page, in two layouts: compact in a session's dock,
+expanded where the request is what the view is about (Home's preview panel, the Needs you list).
+
+- Card: `rounded-card`, `bg-canvas`, lit edge, a 1.5px ring of `--state-needs-you` at full strength and a lift
+  ([tokens.md](tokens.md#component-values)) so it stands above the log (`requestLift`). A card in another tone, such
+  as a session's condition in Details, keeps the card's own edge (`shadow-card`) and shows its status mark at the
+  head's trailing end. In the dock the scrolling box carries the ring, so it stays whole while a long card scrolls.
+- A deadline's 2px bar runs along the card's top edge.
+- Head, padding 14px: a 32px tile with the agent's logo; the request as a sentence ("Claude Code wants to run a
+  command") in `text-ui`, key words at 500; for an attached subsession, "Subsession of" and a link to its lead in
+  `text-ui-sm` `text-muted` directly under the title (`lineage`), outside the agent's words; the tool under it in
+  `text-ui-sm` `text-icon-faint`; a pager ("‹ 1 of 2 ›")
+  at the trailing end when more wait.
+- Then the agent's reason in plain `text-ui-sm` `text-muted` aligned with the title (no quote bar), and the exact
+  command or path in a 38px [code well](surfaces.md#icon-tiles-and-wells) with Copy, `$` before the command. Files,
+  locations and a link follow in the same 14px padding, with no rule between them.
+- **Compact.** How long the answer holds is a full-width segmented control (Just once, Agent's own rule, This session,
+  All my sessions) in the card's body, with a line on the chosen one's consequence, Just once's included; This session
+  and All my sessions add a "How it works" fold that says what still asks. Every scope's line holds one place, sized to
+  the longest, so picking a scope moves neither the control nor the answers. Only the scopes the request can take show: the last two need
+  Cloudfield's Always allow for this request, and All my sessions a session you launched and own. The main answer
+  takes the chosen scope's words (the agent's own for its two, "Always allow in this session" for Cloudfield's) and no
+  digit for Cloudfield's, so a digit never widens permission. Picking the scope is the first of the two presses that
+  Always allow asks for. Where the agent's answers are not one Just once and one rule, they stay its own buttons and
+  Always allow is its own block under the footer: the line on what still asks, then the two choices, each with its
+  consequence. Footer: a `--seam` line, padding 10px 12px 12px 16px, `bg-canvas`, sticky at the bottom of a long card;
+  on a fine pointer, while the card has focus and you can answer, a `text-icon-faint` hint at the leading end ("Press a
+  number to answer"), as digits answer only then. The card does not take focus when it arrives, so it never cuts into
+  your typing; the hint keeps its room while hidden, so focusing the card moves no button. The [answer buttons](controls.md#answer-buttons)
+  sit at the trailing end, the main answer ink (`primary`).
+- **Expanded.** The answers are numbered rows, `AnswerRows` (`request-choice.tsx`), in a group framed by a 1px inner
+  `--seam` ring, `rounded-panel`, 4px padding, rows 2px apart and `rounded-control`. A row is at least 36px (44px on a
+  coarse pointer): a 20px keycap with its digit for the first four, the answer in `text-ui` 500 with its tags (Its pick,
+  Assistant, the default's countdown "Default in 3:57" as a peach tag), and one line in `text-ui-sm` `text-muted`; hover
+  `bg-hover`, a press scales it to 0.985. The row is named by its answer alone; its tags and line describe it. A row
+  answers on a click, or on its digit when its card holds the keys, and only then names the digit as its shortcut.
+  Always allow is its own framed row under the group, holding its scope as a segmented control (This session, All my
+  sessions) and a "How it works" fold.
+- **Listed**, in the Needs you list ([screens.md](screens.md#needs-you)): `bg-canvas` with the card's lit edge and ring
+  (`shadow-card`), and the 1.5px `--state-needs-you` ring with the overlay's lift only on the card the keys act on
+  (`listedRequest`). The head names the session; the state badge at its trailing end names what is asked. The footer has
+  no band of its own: it sits under the text, 44px in (`listedFooter`); on a phone the text and footer run the card's
+  full width. A question ends with a field "Or answer in words…", then Open session and Later, whose `Esc` keycap shows
+  on the card in hand. On a phone the footer's bordered actions share its width; Open session and Later keep their own,
+  at its leading and trailing edges.
+- A question lists its options as those rows; the agent's own pick is tagged; the last row takes your own words.
+  Decline sits in the footer. A form lays out its fields as in [forms.md](forms.md#form-layout); its Accept stays off
+  until every required field is set.
+- A choice that widens permission (Always allow) asks twice: the first press arms the row and says what the second does.
+  A deadline drains a 2px `--state-needs-you` bar toward the moment the default is taken, beside a countdown.
+- After an answer the card shows its outcome, then folds away; the log keeps a step note ("allowed with a saved rule").
+- Peach shows on the ring, the state badge, the countdown and "Waiting for you", never on an answer. In the compact
+  layout the main answer, the one that lets the work go on, is ink (`primary`) and the refusal is secondary. In the
+  expanded layout no row is filled.
+
+### Moment cards
+
+A moment card docks above the composer when a turn ends in a way that wants a choice: finished, or failed.
+
+- The request card's shape with its ring in the tone (`--state-done` or `--state-failed` at `--tone-strong`). Head: a
+  32px tile in `bg-<tone>-soft` with the icon in the tone at stroke 2, the title in `text-ui` 500 ("Prompt failed"), a
+  meta line in `text-ui-sm` `text-icon-faint`.
+- The real error sits in a code well indented to the title; its full text folds only when it runs past one line.
+- Actions on a `--seam`-topped row: the primary first at the leading end ("Retry Enhanced"), then the secondary ones, a
+  rare one as a ghost button at the trailing end. They wrap. One line above them may say why one action is filled.
+- The head may hold one Small `secondary` button at its trailing end that opens what the decision is about, such as
+  Review changes. It never holds a decision.
+
+### The dock
+
+The dock is the area between the log and the composer. It holds the composer plus at most one card or strip, the most
+urgent; the rest wait behind one row with a count.
+
+- One live status: a 30px pill (`bg-canvas`, `shadow-card`) with the thinking indicator (the turning Working mark and
+  what runs now, shimmering) and the timer in `text-icon-faint` ([motion.md](motion.md#thinking)), in the same words as
+  the header and Details. Interrupt sits at the trailing end of that row: a 30px `secondary` button with a
+  `--state-failed` stop icon that tints red (`bg-state-failed-soft`) under the pointer, with no key.
+- Jump to latest: a 28px `rounded-full` pill on `bg-raised` with `shadow-overlay`, centred in the dock's row; it never
+  covers text. It shows while the reader is scrolled up from the end, scrolls to the end (at once under reduced motion)
+  and leaves focus on the log.

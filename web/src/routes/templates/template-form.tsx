@@ -12,6 +12,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -20,6 +21,7 @@ import { FormField } from '@/components/ui/form-field'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { SectionLabel } from '@/components/ui/section-label'
+import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import type { Template } from '@/lib/types'
@@ -95,20 +97,20 @@ export function TemplateForm({
         </DialogHeader>
         <form
           id="template-save"
-          className="flex flex-col gap-3"
+          className="flex flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault()
             onSave(draft)
           }}
         >
-          <FormField label="Name" help={editing ? 'Template names stay fixed when editing.' : 'Use a short name people can scan.'}>
+          <FormField label="Name" help={editing ? 'Duplicate the template to rename it.' : 'Use a short name people can scan.'}>
             <Input autoFocus value={name} readOnly={editing} onChange={(e) => {
               setName(e.target.value)
               onEdit()
             }} />
           </FormField>
           <FormField label="Task" help={<>Write <code className="font-code">{'{{name}}'}</code> where each launch fills in a value.</>}>
-            <Textarea rows={5} value={task} onChange={(e) => {
+            <Textarea rows={5} className="max-h-80" value={task} onChange={(e) => {
               setTask(e.target.value)
               onEdit()
             }} />
@@ -116,7 +118,7 @@ export function TemplateForm({
           {names.length > 0 && (
             <div role="group" aria-label="Parameters" className="flex flex-col gap-2">
               <SectionLabel>Parameters</SectionLabel>
-              <p className="text-ui-sm text-muted">A default fills its parameter unless the launch gives a value. One without a default must be filled at every launch, so a scheduled template needs them all.</p>
+              <p className="text-ui-sm text-muted">A schedule launches with these values, so it needs every one.</p>
               {names.map((n) => (
                 <FormField key={n} label={<code className="font-code">{n}</code>}>
                   <Input placeholder="No default" value={own(defaults, n) ?? ''} onChange={(e) => {
@@ -138,44 +140,37 @@ export function TemplateForm({
               Agents did not load: {agentsError}
             </Callout>
           )}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="template-harness">Agent</Label>
-              <Select value={harness} onValueChange={(value) => {
-                setHarness(value)
-                if (!levelsOf(value).includes(effort)) setEffort('')
-                onEdit()
-              }}>
-                <SelectTrigger id="template-harness">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {options.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="template-harness">Agent</Label>
+            <Select value={harness} onValueChange={(value) => {
+              setHarness(value)
+              if (!levelsOf(value).includes(effort)) setEffort('')
+              onEdit()
+            }}>
+              <SelectTrigger id="template-harness">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {options.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    <span className="inline-flex items-center gap-2">
+                      <AgentGlyph agent={option.value} colored />
                       {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="template-mode">Mode</Label>
-              <Select value={mode} onValueChange={(value) => {
-                setMode(value)
-                onEdit()
-              }}>
-                <SelectTrigger id="template-mode">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {modes.map((m) => (
-                    <SelectItem key={m.value} value={m.value}>
-                      {m.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <span id="template-mode" className="text-ui font-medium text-text">Mode</span>
+            <RadioPills aria-labelledby="template-mode" value={mode} onValueChange={(value) => {
+              setMode(value)
+              onEdit()
+            }}>
+              {modes.map((m) => <RadioPillsItem key={m.value} value={m.value}>{m.label}</RadioPillsItem>)}
+            </RadioPills>
+            <p className="text-ui-sm text-muted">{modes.find((m) => m.value === mode)?.description}</p>
           </div>
           <ModelField harness={harness} value={model} onChange={(value) => {
             setModel(value)
@@ -221,13 +216,14 @@ export function DeleteTemplate({
         <AlertDialogHeader>
           <AlertDialogTitle className="break-words">Delete {template.name}?</AlertDialogTitle>
           <AlertDialogDescription>
-            The template and its schedule are removed together. Existing sessions are not changed.
+            Deletes the template and its schedule. Sessions it already started stay.
           </AlertDialogDescription>
         </AlertDialogHeader>
         {failure && <FailureCallout error={failure.error} onRetry={failure.unanswered ? onRetry : undefined} />}
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
+            variant="danger"
             onClick={(event) => {
               event.preventDefault()
               onDelete()

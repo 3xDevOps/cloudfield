@@ -149,7 +149,7 @@ test('quiet hours hold a push and release it, and a removed member hears nothing
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
   const page = await context.newPage()
   await page.goto(`${bob.url}&page=settings&id=notifications`)
-  await page.getByRole('checkbox', { name: 'Quiet hours' }).click()
+  await page.getByRole('switch', { name: 'Quiet hours' }).click()
   const now = new Date()
   await page.getByLabel('From').fill(hhmm(new Date(now.getTime() - 60 * 60_000)))
   // Quiet hours end on a whole minute, and the need must be held before

@@ -207,7 +207,7 @@ function DaemonRow({ client }: { client: Api }) {
           }}
         >
           {editable ? (
-            <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+            <div className="grid min-w-0 gap-4 sm:grid-cols-2">
               <FormField label="Server"><Input value={server} onChange={(e) => setServer(e.target.value)} /></FormField>
               <FormField label="Repository"><Input value={repo} onChange={(e) => setRepo(e.target.value)} /></FormField>
             </div>
@@ -288,7 +288,7 @@ function ResetSection({ client }: { client: Api }) {
     <SettingsSection title="Danger zone" id="danger-zone" tone="danger">
       <SettingRow
         label="Disconnect and clear local state"
-        help="Forgets every server, edge sign-in and device key on this computer so you can connect to a different machine and set up again."
+        help="Forgets every server, edge sign-in and device key on this computer."
         control={<Button size="sm" variant="danger" onClick={() => setOpen(true)}>Clear local state</Button>}
       />
       {open && (
@@ -302,6 +302,7 @@ function ResetSection({ client }: { client: Api }) {
               <Code>{cli} logout</Code> first to avoid that.
             </>
           )}
+          tone="danger"
           action="Clear local state"
           pending="Clearing…"
           onConfirm={() => client.localLinkReset()}

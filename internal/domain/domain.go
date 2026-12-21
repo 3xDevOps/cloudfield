@@ -629,7 +629,9 @@ type Workspace struct {
 	// BranchPrefix starts the names Cloudfield gives its sessions'
 	// branches; "" names them at the top level.
 	BranchPrefix string
-	CreatedAt    time.Time
+	// Icon is the version of its GitHub owner's picture, "" without one.
+	Icon      string
+	CreatedAt time.Time
 }
 
 // WorkspaceAccess is the workspaces a member owns and was granted.
@@ -916,10 +918,18 @@ type Member struct {
 	// operation except server.info is denied until a GitHub account linked
 	// to them signs in.
 	Pending bool
-	// Color is a hex color (e.g. "#e6194b") assigned at join time from a
-	// colorblind-safe palette; overridable.
-	Color string
-	Role  Role
+	// Color is the member's #rrggbb color, readable on both themes, so a
+	// client that knows no other shows it on either; the light theme and
+	// the terminal use it. ColorDark is a brighter one for the dark theme.
+	// The server draws both, each apart from everyone else's, unless the
+	// member chose one (ColorChosen), which holds on both.
+	Color       string
+	ColorDark   string
+	ColorChosen bool
+	// Picture is the version of the member's GitHub picture, "" without
+	// one.
+	Picture string
+	Role    Role
 	// Access is the workspaces the member owns and was granted. GetMember
 	// loads it with the role, so a check sees both as they are now.
 	Access WorkspaceAccess `json:"-"`

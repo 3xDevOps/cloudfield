@@ -106,7 +106,7 @@ function SubscriptionSwitch({ run, lease, close, returnFocus }: {
         onEscapeKeyDown={(event) => { if (busy) event.preventDefault() }}
         onPointerDownOutside={(event) => { if (busy) event.preventDefault() }}
       >
-        <DialogHeader>
+        <DialogHeader icon={<ArrowRightLeft />}>
           <DialogTitle>Switch subscription</DialogTitle>
           <DialogDescription>The agent continues this conversation on the subscription you pick. The sandbox restarts and running processes stop; your checkout stays.</DialogDescription>
         </DialogHeader>

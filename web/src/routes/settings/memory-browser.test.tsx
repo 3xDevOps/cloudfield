@@ -66,7 +66,7 @@ describe('Settings › Memory with the Assistant memory', () => {
     seed('procedures/release-checklist.md')
     show()
     expect(await screen.findByRole('heading', { name: 'procedures/release-checklist.md' })).toBeDefined()
-    expect(screen.getByText(/^You said this on 14 Dec in the Assistant · because CI is flaky on the release branch this week · until 21 Dec · used 12 times$/)).toBeDefined()
+    expect(screen.getByText(/^You said this on 14 Dec in the Assistant \/ because CI is flaky on the release branch this week \/ until 21 Dec \/ used 12 times$/)).toBeDefined()
     expect(screen.getByRole('heading', { name: 'Release checklist for shop' })).toBeDefined()
     const route = useStore.getState().route
     expect(route.params.entry).toBe('procedures/release-checklist.md')
@@ -91,13 +91,13 @@ describe('Settings › Memory with the Assistant memory', () => {
   it('renders an image as its alt text and address', async () => {
     seed('procedures/a.md')
     show(memoryServer([memoryEntry({ path: 'procedures/a.md', body: 'See ![the diagram](https://example.com/d.png) here.' })]))
-    expect(await screen.findByText('Image: the diagram · https://example.com/d.png')).toBeDefined()
+    expect(await screen.findByText('Image: the diagram at https://example.com/d.png')).toBeDefined()
     expect(document.querySelector('img')).toBeNull()
   })
 
   it('the header row holds Assistant memory and the switch, then search', async () => {
     show()
-    const line = await screen.findByText('Assistant memory · only you can read it.')
+    const line = await screen.findByText('Assistant memory. Only you can read it.')
     const toggle = await screen.findByRole('switch', { name: new RegExp(memorySwitchLabel) })
     expect(line.parentElement).toBe(toggle.closest('label')!.parentElement)
     expect(screen.getByRole('button', { name: 'Teammates and admins cannot read it. Server operators can read the server database.' })).toBeDefined()
@@ -163,7 +163,7 @@ describe('Settings › Memory with the Assistant memory', () => {
     seed('procedures/')
     atViewport(390, { pointer: 'coarse' })
     show(memoryServer(sampleEntries()))
-    expect(await screen.findByRole('heading', { name: 'Procedures · 3', level: 2 })).toBeDefined()
+    expect(await screen.findByRole('heading', { name: 'Procedures 3', level: 2 })).toBeDefined()
     expect(screen.queryByRole('heading', { level: 3 })).toBeNull()
     expect(screen.getByRole('button', { name: 'New entry' })).toBeDefined()
     const rows = await screen.findByRole('list', { name: 'Procedures' })
@@ -180,7 +180,7 @@ describe('Settings › Memory with the Assistant memory', () => {
     const { api } = memoryServer()
     render(<SettingsRoute params={{ section: 'memory' }} client={fakeApi({ ...api })} />)
     expect(await screen.findByText('What your Assistant remembers for you.')).toBeDefined()
-    expect(await screen.findByText('Assistant memory · only you can read it.')).toBeDefined()
+    expect(await screen.findByText('Assistant memory. Only you can read it.')).toBeDefined()
   })
 
   it('shows the entry limit at 900 and refuses wording at 1,000', async () => {

@@ -122,7 +122,7 @@ export async function fixThisJourney(page: Page, aether: Aether, testInfo: TestI
     { status: status() },
   )
   const action = assistant.getByRole('group', { name: /^Launched session on / })
-  await expect(action).toContainText(`session · ${workspace.name} · fake`)
+  await expect(action).toContainText(`session / ${workspace.name} / fake`)
   await expect(action).toContainText('approved by you')
   // The launched run fails at once on the seeded agent.sh; its card loses the working-in-the-background line when it does, which would move Open run under the click.
   await expect

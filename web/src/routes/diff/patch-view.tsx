@@ -2,14 +2,16 @@ import { Fragment, memo, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
 import { flushSync } from 'react-dom'
 import { VList } from 'virtua'
-import { ChevronDown, ChevronRight, MessageSquare } from '@/components/icons'
+import { ChevronRight, MessageSquare } from '@/components/icons'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { LineGutter } from '@/components/ui/line-gutter'
 import { coarsePointer, useDrag, useMediaQuery } from '@/lib/hooks'
-import { cn } from '@/lib/utils'
+import { chevronTurn, cn } from '@/lib/utils'
 import { CommentCard } from '@/routes/diff/comment-card'
 import { linePrefix, type FileStatus, type PatchFile, type PatchLine } from '@/routes/diff/parse'
 import { addComment, commentable, growComment, placeComments, reach, useFileComments, written, type ReviewComment } from '@/routes/diff/review'
+import { FileIcon } from '@/routes/files/file-icon'
 
 const largeFile = 500
 /** A file whose patch text is longer than this starts closed, whatever its line count. */
@@ -21,25 +23,43 @@ export function collapsedByDefault(file: PatchFile): boolean {
 const longLine = 3000
 const noLines: PatchLine[] = []
 
-const statusWord: Record<FileStatus, string> = {
-  added: 'added',
-  deleted: 'deleted',
-  modified: '',
-  binary: 'binary',
+const statusTag: Record<FileStatus, { word: string; tint: string } | undefined> = {
+  added: { word: 'Added', tint: 'bg-diff-add-bg text-diff-add' },
+  deleted: { word: 'Deleted', tint: 'bg-diff-del-bg text-diff-del' },
+  modified: undefined,
+  binary: { word: 'Binary', tint: '' },
 }
 
 const lineTint = {
   add: 'bg-diff-add-bg',
   del: 'bg-diff-del-bg',
-  hunk: 'bg-chrome text-muted select-none',
+  hunk: 'bg-accent/(--tone-wash) py-1.5 text-muted select-none',
   meta: 'text-muted select-none',
   context: '',
 }
+
+const signTint = { add: 'text-diff-add', del: 'text-diff-del', hunk: '', meta: '', context: '' }
+
+const numberTint = { add: 'bg-diff-add-bg', del: 'bg-diff-del-bg', hunk: '', meta: '', context: '' }
+
+// A picked or commented line keeps its add or remove tint under the accent's.
+const markedTint = 'bg-[linear-gradient(var(--color-accent-soft),var(--color-accent-soft))]'
 
 export function Counts({ additions, deletions }: { additions: number; deletions: number }) {
   return (
     <span className="shrink-0 tabular-nums">
       <span className="text-diff-add">+{additions}</span> <span className="text-diff-del">−{deletions}</span>
+    </span>
+  )
+}
+
+/** A path with its folder in `text-muted`; the folder gives way first, so the file's own name stays in sight. */
+export function PathName({ path, className }: { path: string; className?: string }) {
+  const slash = path.lastIndexOf('/') + 1
+  return (
+    <span className={cn('flex min-w-0 items-center', className)}>
+      {slash > 0 && <span className="min-w-0 shrink-[1000] truncate text-muted">{path.slice(0, slash)}</span>}
+      <span className="max-w-full shrink-0 truncate text-text">{path.slice(slash)}</span>
     </span>
   )
 }
@@ -50,7 +70,8 @@ interface ReviewTarget {
   scope: string
 }
 
-/** Without `onCollapsedChange` the file is always open and has no chevron. With `review` its lines take comments. */
+/** Without `onCollapsedChange` the file is always open and has no chevron. With `review` its lines take comments.
+ * With `card` it is a card of its own; without, a plain block inside a box of the caller's. */
 export const FilePatch = memo(function FilePatch({
   file,
   wrap,
@@ -61,6 +82,7 @@ export const FilePatch = memo(function FilePatch({
   onOpen,
   id,
   review,
+  card = false,
 }: {
   file: PatchFile
   wrap: boolean
@@ -72,6 +94,7 @@ export const FilePatch = memo(function FilePatch({
   onOpen?: (path: string) => void
   id?: string
   review?: ReviewTarget
+  card?: boolean
 }) {
   const open = !onCollapsedChange || !collapsed
   const body = id ? `${id}-body` : undefined
@@ -84,9 +107,16 @@ export const FilePatch = memo(function FilePatch({
   // A long file's lines are virtual; its tab stop has to exist wherever the list is scrolled.
   const kept = useMemo(() => [picker.tab], [picker.tab])
   const noted = written(comments).length
+  const tag = statusTag[file.status]
+  // Comments start where the code does: after both number columns, the room for the `+` and the sign. A narrow
+  // panel has no room to spare for that.
+  const codeStart = gutter ? `calc(2 * ${gutter} + ${review ? '0.75rem + ' : ''}1.625rem)` : '1.625rem'
 
   const thread = (cards: React.ReactNode) => (
-    <div className={cn('flex flex-col gap-2 border-y border-seam bg-chrome p-2 font-sans whitespace-normal first:border-t-0', !wrap && 'sticky left-0 w-[100cqw]')}>
+    <div
+      className={cn('flex flex-col gap-2 py-2 pr-3 pl-(--code-start) font-sans whitespace-normal @max-[480px]:pl-3', !wrap && 'sticky left-0 w-[100cqw]')}
+      style={{ '--code-start': codeStart } as React.CSSProperties}
+    >
       {cards}
     </div>
   )
@@ -117,9 +147,11 @@ export const FilePatch = memo(function FilePatch({
     )
   }
 
+  const name = <PathName path={file.path} />
   return (
-    <section id={id} aria-label={file.path} className="scroll-mt-[var(--diff-top,0px)] border-b border-seam">
-      <header className="sticky top-[var(--diff-top,0px)] z-10 flex h-8 min-w-0 items-center gap-2 border-b border-seam bg-chrome px-2 text-ui-sm coarse:h-11">
+    <section id={id} aria-label={file.path} className={cn('scroll-mt-[var(--diff-top,0px)]', card ? 'px-2 pt-2' : 'border-b border-seam last:border-b-0')}>
+      <div className={cn(card && 'rounded-card bg-canvas shadow-card overflow-clip forced-colors:outline-1 forced-colors:outline-solid')}>
+      <header className={cn('sticky top-[var(--diff-top,0px)] z-10 flex h-10.5 min-w-0 items-center gap-1.5 bg-canvas pr-3 pl-2 text-ui coarse:h-11', open && 'border-b border-seam', !onCollapsedChange && 'pl-3')}>
         {onCollapsedChange && (
           <Button
             variant="ghost"
@@ -129,20 +161,21 @@ export const FilePatch = memo(function FilePatch({
             aria-controls={body}
             onClick={() => onCollapsedChange(file.path, open)}
           >
-            {open ? <ChevronDown /> : <ChevronRight />}
+            <ChevronRight className={cn(chevronTurn, open && 'rotate-90')} />
           </Button>
         )}
+        <span className="flex shrink-0 [&_svg]:size-3.5 [&_svg:not([class*='text-'])]:text-icon-faint"><FileIcon name={file.path} /></span>
         {onOpen ? (
-          <Button variant="ghost" size="sm" hint="Open in Files" onClick={() => onOpen(file.path)} className="min-w-0 shrink">
-            <span className="truncate font-code text-text">{file.path}</span>
+          <Button variant="ghost" size="sm" hint="Open in Files" onClick={() => onOpen(file.path)} className="-ml-1 min-w-0 shrink px-1.5 font-normal">
+            {name}
           </Button>
         ) : (
-          <span className="min-w-0 truncate px-2 font-code text-text coarse:px-3" title={file.path}>
-            {file.path}
+          <span className="ml-0.5 min-w-0 coarse:ml-2" title={file.path}>
+            {name}
           </span>
         )}
-        {statusWord[file.status] && <span className="shrink-0 text-muted">{statusWord[file.status]}</span>}
-        <span className="ml-auto flex shrink-0 items-center gap-3">
+        {tag && <Badge className={tag.tint}>{tag.word}</Badge>}
+        <span className="ml-auto flex shrink-0 items-center gap-3 text-ui-sm">
           {noted > 0 && (
             <span className="flex items-center gap-1 text-muted tabular-nums">
               <MessageSquare aria-hidden className="size-3.5" />
@@ -174,12 +207,13 @@ export const FilePatch = memo(function FilePatch({
               {row}
             </VList>
           ) : (
-            <div data-slot="patch-lines" className={cn(!wrap && 'w-max min-w-full')}>
+            <div data-slot="patch-lines" className={cn('py-2', !wrap && 'w-max min-w-full')}>
               {file.lines.map(row)}
             </div>
           )}
         </div>
       )}
+      </div>
     </section>
   )
 })
@@ -355,19 +389,20 @@ const Line = memo(function Line({
 }) {
   const numbers = gutter && (
     <>
-      <LineNumber value={line.old} width={gutter} marked={marked} />
-      <LineNumber value={line.new} width={review ? `calc(${gutter} + 0.75rem)` : gutter} marked={marked} last className={cn(review && 'pr-5')} />
+      <LineNumber value={line.old} width={gutter} marked={marked} className={numberTint[line.kind]} />
+      <LineNumber value={line.new} width={review ? `calc(${gutter} + 0.75rem)` : gutter} marked={marked} className={cn(numberTint[line.kind], review && 'pr-5')} />
     </>
   )
   return (
-    <div data-line={index} className={cn('group/line flex leading-5', !wrap && 'min-w-max', lineTint[line.kind])}>
+    <div data-line={index} className={cn('group/line flex leading-5', !wrap && 'min-w-max', lineTint[line.kind], marked && markedTint)}>
       {review && commentable(line) ? (
-        <LineGutter focusable={tab} label={`Comment on ${line.new === undefined ? `removed line ${line.old}` : `line ${line.new}`}`}>
+        <LineGutter className="scroll-mb-14 coarse:scroll-mb-16" focusable={tab} label={`Comment on ${line.new === undefined ? `removed line ${line.old}` : `line ${line.new}`}`}>
           {numbers}
         </LineGutter>
       ) : numbers}
-      <code className={cn('min-w-0 flex-1 px-2', wrap ? cn('whitespace-pre-wrap', wrapWords ? '[overflow-wrap:anywhere]' : 'break-all') : 'whitespace-pre')}>
-        <span className="select-none">{linePrefix[line.kind]}</span>
+      {/* The sign sits in its own 18px column; a wrapped line hangs under the code, not under the sign. */}
+      <code className={cn('min-w-0 flex-1 pr-2 pl-6.5 -indent-4.5', wrap ? cn('whitespace-pre-wrap', wrapWords ? '[overflow-wrap:anywhere]' : 'break-all') : 'whitespace-pre')}>
+        <span className={cn('inline-block w-4.5 indent-0 select-none', signTint[line.kind])}>{linePrefix[line.kind]}</span>
         {line.text.length > longLine ? line.text.slice(0, longLine) : line.text || <br />}
         {line.text.length > longLine && (
           <span className="text-muted select-none"> … {(line.text.length - longLine).toLocaleString('en-US')} more characters</span>
@@ -377,16 +412,11 @@ const Line = memo(function Line({
   )
 })
 
-function LineNumber({ value, width, last, marked, className }: { value?: number; width: string; last?: boolean; marked: boolean; className?: string }) {
+function LineNumber({ value, width, marked, className }: { value?: number; width: string; marked: boolean; className?: string }) {
   return (
     <span
       aria-hidden
-      className={cn(
-        'shrink-0 px-2 text-right tabular-nums select-none',
-        marked ? 'bg-selection text-text' : 'text-muted',
-        last && 'border-r border-seam',
-        className,
-      )}
+      className={cn('shrink-0 px-2 text-right tabular-nums select-none', marked ? 'text-text' : 'text-icon-faint', className)}
       style={{ width }}
     >
       {value ?? ''}

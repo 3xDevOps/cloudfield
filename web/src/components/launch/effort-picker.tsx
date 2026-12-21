@@ -5,7 +5,7 @@ const agentDefault = '@default'
 
 /** An effort level from `levels`: "" is the agent's own default, which travels
  * as `@default` because Radix Select reserves the empty value. */
-export function EffortPicker({ levels, value, onChange, disabled = false, ...trigger }: {
+export function EffortPicker({ levels, value, onChange, disabled = false, look, ...trigger }: {
   levels: string[]
   value: string
   onChange: (effort: string) => void
@@ -13,8 +13,9 @@ export function EffortPicker({ levels, value, onChange, disabled = false, ...tri
 } & Omit<React.ComponentProps<typeof SelectTrigger>, 'value' | 'onChange'>) {
   return (
     <Select value={value || agentDefault} onValueChange={(next) => onChange(next === agentDefault ? '' : next)} disabled={disabled}>
-      <SelectTrigger {...trigger}>
-        <SelectValue />
+      <SelectTrigger look={look} {...trigger}>
+        {/* Beside the model's pill, a bare "Agent default" would read as a second model. */}
+        {look === 'pill' ? <SelectValue>{value || 'Default effort'}</SelectValue> : <SelectValue />}
       </SelectTrigger>
       <SelectContent>
         <SelectItem value={agentDefault}>Agent default</SelectItem>

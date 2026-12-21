@@ -58,7 +58,7 @@ describe('sign-in dialog: add', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Add a Claude Code login' })
     const rule = within(dialog).getByText((_, element) => element?.tagName === 'P' && element.textContent === '1 to 32 lowercase letters, digits and -, starting with a letter or digit')
     expect(rule.querySelector('code')!.textContent).toBe('-')
-    expect(within(dialog).getByRole('list', { name: 'Steps' }).textContent).toBe('1Name2Sign in3Done')
+    expect(within(dialog).getByRole('list', { name: 'Steps' }).textContent).toBe('Name2Sign in3Done')
     const name = within(dialog).getByRole('textbox', { name: 'Name' })
     await user.type(name, 'Work')
     expect(within(dialog).getByText(`login name "Work": use lowercase letters, digits and '-', starting with a letter or digit`)).toBeDefined()
@@ -502,7 +502,7 @@ describe('sign-in dialog: returning', () => {
     act(() => openSignIn({ agent: 'claude', mode: 'add', login: signIn.login_id, onAdded }))
     const dialog = await screen.findByRole('dialog')
     expect(await within(dialog).findByRole('heading', { name: 'Sign in to work again' })).toBeDefined()
-    expect(within(dialog).getByRole('list', { name: 'Steps' }).textContent).toBe('1Sign in2Done')
+    expect(within(dialog).getByRole('list', { name: 'Steps' }).textContent).toBe('Sign in2Done')
     await act(async () => end({ ...work, problem: undefined }))
     expect(await within(dialog).findByRole('heading', { name: 'Signed in again: work' })).toBeDefined()
     expect(await within(dialog).findByText('Kept second in your Claude Code login order.')).toBeDefined()
@@ -616,6 +616,7 @@ describe('sign-in dialog: default login', () => {
     vi.mocked(client.agentLoginState).mockResolvedValue(state({ logins: [{ ...fallback, kind: 'console', per_use: true }] }))
     act(() => tabSockets()[0]!.onclose?.({ code: 1000 }))
     await within(dialog).findByRole('button', { name: 'Done' })
+    expect(within(dialog).getByRole('list', { name: 'Steps' }).textContent).toBe('Sign in, doneDone, done')
     const share = within(dialog).getByRole('switch', { name: 'Use for shares' })
     expect(document.getElementById(share.getAttribute('aria-describedby')!)!.textContent).toBe('A share cannot use this kind of login.')
   })
@@ -909,7 +910,7 @@ describe('sign-in dialog: switching the default login', () => {
     act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
     const dialog = await signInWith(client, 'Anthropic Console', { ...fallback, email: 'ada@example.test' })
     expect(within(dialog).getByRole('alert').textContent).toBe('Claude Code may still use your Claude subscription: ~/.claude/.credentials.json still holds it, though you chose Anthropic Console. Anthropic ranks a claude.ai login that still works above the active Console profile (~/.config/anthropic/credentials/<profile>.json). Cloudfield left that file in place. If this sign-in saved an API key (primaryApiKey in ~/.claude.json, or in ~/.claude/.config.json where that exists), Cloudfield cannot tell which of the two Claude Code uses: Anthropic does not document it.')
-    expect(within(dialog).getByRole('status').textContent).toBe('Subscription · max')
+    expect(within(dialog).getByRole('status').textContent).toBe('Subscription / max')
   })
 
   for (const [kind, words] of [
@@ -931,7 +932,7 @@ describe('sign-in dialog: switching the default login', () => {
     act(() => openSignIn({ agent: 'claude', mode: 'again', switching: true }))
     const dialog = await signInWith(client, 'Claude subscription', ada)
     expect(within(dialog).getByRole('alert').textContent).toBe('Your default login did not change: it is the same login and account as before this sign-in. The sign-in may have failed in the terminal, or signed in to the same account.')
-    expect(within(dialog).getByRole('status').textContent).toBe('Subscription · max · ada@example.test')
+    expect(within(dialog).getByRole('status').textContent).toBe('Subscription / max / ada@example.test')
     await user.click(within(dialog).getByRole('button', { name: 'Start again' }))
     expect(await within(dialog).findByRole('radiogroup', { name: 'Sign in with' })).toBeDefined()
     expect(client.agentLoginCheck).toHaveBeenCalledTimes(3)
@@ -962,7 +963,7 @@ describe('sign-in dialog: switching the default login', () => {
     const alert = within(dialog).getByRole('alert').textContent
     expect(alert).toContain('Claude Code may still use your Claude subscription: ~/.claude/.credentials.json still holds it, though you chose Anthropic Console.')
     expect(alert).toContain('Your default login did not change')
-    expect(within(dialog).getByRole('status').textContent).toBe('Subscription · max')
+    expect(within(dialog).getByRole('status').textContent).toBe('Subscription / max')
     expect(within(dialog).getByRole('button', { name: 'Start again' })).toBeDefined()
   })
 
@@ -972,7 +973,7 @@ describe('sign-in dialog: switching the default login', () => {
     const dialog = await signInWith(client, 'Anthropic Console', { ...fallback, kind: 'console', plan: undefined, per_use: true, email: 'ivy@example.test' })
     expect(inputs(tabSockets()[0]!)).toEqual(['claude auth login --console; exit\r'])
     expect(within(dialog).queryByRole('alert')).toBeNull()
-    expect(within(dialog).getByRole('status').textContent).toContain('Console · ivy@example.test')
+    expect(within(dialog).getByRole('status').textContent).toContain('Console / ivy@example.test')
   })
 })
 

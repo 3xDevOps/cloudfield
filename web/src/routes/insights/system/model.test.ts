@@ -1,5 +1,5 @@
 import type { SystemContainer, SystemHost, SystemSample } from '@/lib/types'
-import { appendHistory, assignSlots, breakdown, capacityOf, limitLevel, limitShare, mergeSamples, slotCount } from '@/routes/insights/system/model'
+import { appendHistory, assignSlots, breakdown, capacityOf, nearLimit, limitShare, mergeSamples, slotCount } from '@/routes/insights/system/model'
 import { systemContainer, systemStats } from '@/test/fixtures'
 
 const host: SystemHost = { cpu_cores: 10, memory_total_bytes: 1000, swap_total_bytes: 0, uptime_seconds: 0 }
@@ -113,7 +113,7 @@ describe('assignSlots', () => {
 
 describe('limits', () => {
   it('flags use near and at the limit', () => {
-    expect([undefined, 0.5, 0.8, 0.94, 0.95].map(limitLevel)).toEqual([undefined, undefined, 'near', 'near', 'critical'])
+    expect([undefined, 0.5, 0.79, 0.8, 0.95, 1].map(nearLimit)).toEqual([false, false, false, true, true, true])
   })
 })
 

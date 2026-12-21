@@ -1,13 +1,17 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react'
 import type * as React from 'react'
-import { Ellipsis } from '@/components/icons'
+import { CircleX, Ellipsis, Info, Sparkles } from '@/components/icons'
 import { TerminalPane, TerminalSpinner } from '@/components/terminal-pane'
 import { type XtermController, useXterm } from '@/components/xterm-host'
+import { AgentGlyph } from '@/components/ui/agent-glyph'
+import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu'
 import { api } from '@/lib/api'
 import { useIsMobile } from '@/lib/breakpoints'
+import { memberName, resolveMember } from '@/lib/member-name'
+import { cn } from '@/lib/utils'
 import type { DevController, DevControlFence, DevTerminalTarget } from '@/lib/types'
 import { phoneScreen, useMediaQuery } from '@/lib/hooks'
 import { type ConnectionState } from '@/lib/stream'
@@ -65,6 +69,7 @@ export function ShellTerminal({ shells, tabs, onCaptures }: {
   const setShellRefused = useStore((s) => s.setShellRefused)
   const members = useStore((s) => s.members)
   const mergedInto = useStore((s) => s.mergedInto)
+  const harness = useStore((s) => s.runs[runID]?.harness ?? '')
   const activeTab = dock.activeTab
   const activeProcess = dock.terminals.find((item) => item.terminal_id === activeTab)
   const incarnation = activeProcess?.incarnation
@@ -590,10 +595,23 @@ export function ShellTerminal({ shells, tabs, onCaptures }: {
   const shellActions = (
     <>
       {processRunning && !activeHasControl && controlledBy && !mobile && (
-        <span className="shrink-0 px-1 text-ui-sm text-muted">{controlledBy} controls</span>
+        <span className="flex min-w-0 items-center gap-1.5 px-1 text-ui-sm text-muted">
+          {owner?.kind === 'member' && owner.member_id
+            ? <Avatar name={controlledBy} member={resolveMember({ members, mergedInto }, owner.member_id).member} control />
+            : owner?.kind === 'assistant' ? <Sparkles aria-hidden className="size-3.5 shrink-0 text-state-working" /> : <AgentGlyph agent={harness} className="text-state-working" />}
+          <span className="min-w-0 truncate">{controlledBy} controls</span>
+        </span>
+      )}
+      {processRunning && activeHasControl && self.id && (
+        <span className="hidden shrink-0 items-center gap-1.5 px-1 text-ui-sm text-muted @xs/head:flex">
+          <span role="img" aria-label="You control" className="grid place-items-center">
+            <Avatar name={memberName({ members, mergedInto }, self.id)} member={resolveMember({ members, mergedInto }, self.id).member} control />
+          </span>
+          <span aria-hidden className="hidden @md/head:inline">You control</span>
+        </span>
       )}
       {processRunning && (activeHasControl
-        ? <Button size="sm" variant="primary" disabled={busy} hint="Let the agent or a teammate type in this shell" onClick={() => void releaseShellControl()}>Release</Button>
+        ? <Button size="sm" variant="secondary" disabled={busy} hint="Let the agent or a teammate type in this shell" onClick={() => void releaseShellControl()}>Release</Button>
         : !typeToControl && <Button ref={takeTrigger} size="sm" variant="secondary" disabled={busy || attachedIdentity === null} onClick={() => {
           if (controlledByOther) setConfirmingTake(true)
           else takeShellControl()
@@ -637,8 +655,9 @@ export function ShellTerminal({ shells, tabs, onCaptures }: {
         toolbarEnd={shellActions}
         onCaptures={onCaptures}
         notice={notice && (
-          <p role={dock.refusedMessage || error ? 'alert' : 'status'} className="shrink-0 border-b border-seam px-3 py-1 text-ui-sm text-muted">
-            {notice}
+          <p role={dock.refusedMessage || error ? 'alert' : 'status'} className={cn('flex shrink-0 items-start gap-2 border-b border-seam py-1 pr-2 pl-3 text-ui-sm', dock.refusedMessage || error ? 'bg-state-failed/(--tone-wash) text-text' : 'text-muted')}>
+            {dock.refusedMessage || error ? <span className="flex h-lh shrink-0 items-center"><CircleX aria-hidden className="size-3.5 shrink-0 text-state-failed" /></span> : <span className="flex h-lh shrink-0 items-center"><Info aria-hidden className="size-3.5 shrink-0 text-icon-faint" /></span>}
+            <span className="min-w-0 break-words">{notice}</span>
           </p>
         )}
         writable={processRunning && (activeHasControl || typeToControl)}

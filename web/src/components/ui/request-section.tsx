@@ -8,8 +8,10 @@ import { CountBadge } from '@/components/ui/count-badge'
 import { playEntrance } from '@/lib/motion'
 import { cn, focusRing } from '@/lib/utils'
 
-export function RequestSection({ label, count, className, children }: {
+/** A part of a request card's body under its head. `name` names a part that shows no label. */
+export function RequestSection({ label, name, count, className, children }: {
   label?: React.ReactNode
+  name?: string
   count?: number
   className?: string
   children: React.ReactNode
@@ -19,7 +21,8 @@ export function RequestSection({ label, count, className, children }: {
     <section
       data-slot="request-section"
       aria-labelledby={label ? headingID : undefined}
-      className={cn('flex min-w-0 flex-col gap-2 border-t border-seam px-4 py-3', className)}
+      aria-label={label ? undefined : name}
+      className={cn('flex min-w-0 flex-col gap-2 px-3.5 pb-3.5', className)}
     >
       {label && (
         <h4 id={headingID} className="flex items-center gap-2 text-ui-sm font-normal text-muted">

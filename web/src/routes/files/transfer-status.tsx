@@ -8,7 +8,7 @@ import type { Progress } from '@/routes/files/transfers'
 function progressText({ verb, at, of, name, done, total, to }: Progress): string {
   if (verb === 'Downloading') return `Downloading ${name}`
   if (of === 0) return verb === 'Uploading' ? 'Reading dropped files…' : 'Reading folders…'
-  return `${verb} ${at} of ${of}${to ? ` to ${to}` : ''} · ${name} · ${formatBytes(done)} of ${formatBytes(total)}`
+  return `${verb} ${at} of ${of}${to ? ` to ${to}` : ''}: ${name}, ${formatBytes(done)} of ${formatBytes(total)}`
 }
 
 /** The transfer in progress and what did not make it, pinned to the bottom
@@ -18,7 +18,7 @@ export function TransferStatus() {
   const { progress, failures, notice } = transfers.state
   if (!progress && failures.length === 0 && !notice) return null
   return (
-    <div className="flex shrink-0 flex-col gap-2 border-t border-seam bg-chrome p-2">
+    <div className="flex shrink-0 flex-col gap-2 border-t border-seam bg-canvas p-2">
       {failures.length > 0 && (
         <Callout
           tone="failed"

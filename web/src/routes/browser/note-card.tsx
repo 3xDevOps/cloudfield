@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
-import { Pencil, Trash2, X } from '@/components/icons'
+import { CircleX, Pencil, Trash2, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { Kbd } from '@/components/ui/kbd'
 import { Spinner } from '@/components/ui/spinner'
 import { Textarea } from '@/components/ui/textarea'
 import { coarsePointer, useMediaQuery } from '@/lib/hooks'
@@ -32,7 +33,7 @@ export function NoteCard({ runID, note, index, onClose, onCaptures }: {
   }, [editing, note.id])
 
   return (
-    <article aria-label={`Note ${index}: ${title}`} className="flex flex-col gap-2 rounded-panel border border-seam bg-raised px-3 py-2 text-ui text-text shadow-overlay">
+    <article aria-label={`Note ${index}: ${title}`} className="flex animate-overlay-in flex-col gap-2 rounded-panel bg-raised px-3 py-2.5 text-ui text-text shadow-overlay motion-reduce:animate-none">
       <header className="flex min-h-6 min-w-0 items-center gap-2">
         <span className="grid size-5 shrink-0 place-items-center rounded-full bg-accent text-ui-xs font-medium text-on-accent tabular-nums">{index}</span>
         <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate font-medium">
@@ -48,7 +49,12 @@ export function NoteCard({ runID, note, index, onClose, onCaptures }: {
         )}
       </header>
       {element && <p className="truncate font-code text-ui-sm text-muted" title={element.source ?? element.selector}>{element.source ?? element.selector}</p>}
-      {failure && <p role="alert" className="break-words text-ui-sm text-state-failed">{failure}</p>}
+      {failure && (
+        <p role="alert" className="flex items-start gap-1.5 break-words text-ui-sm text-state-failed">
+          <span className="flex h-lh shrink-0 items-center"><CircleX aria-hidden className="size-3.5 shrink-0" /></span>
+          <span className="min-w-0">{failure}</span>
+        </p>
+      )}
       {editing ? (
         <>
           <Textarea
@@ -79,8 +85,9 @@ export function NoteCard({ runID, note, index, onClose, onCaptures }: {
             {shot && note.body === ''
               ? <Button variant="ghost" size="sm" onClick={() => removeNote(runID, note.id)}>Remove</Button>
               : <Button variant="ghost" size="sm" onClick={() => closeNote(runID, note.id, false)}>Cancel</Button>}
-            <Button variant="secondary" size="sm" hint={coarse ? undefined : `${shot ? 'Done' : 'Comment'} (${formatKeys('$mod+Enter')})`} disabled={!ready} onClick={() => closeNote(runID, note.id, true)}>
+            <Button size="sm" disabled={!ready} onClick={() => closeNote(runID, note.id, true)}>
               {shot ? 'Done' : 'Comment'}
+              {!coarse && <Kbd aria-hidden>{formatKeys('$mod+Enter')}</Kbd>}
             </Button>
           </div>
         </>

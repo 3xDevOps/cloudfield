@@ -3,6 +3,7 @@ import { Maximize2, Plus, ZoomIn, ZoomOut } from '@/components/icons'
 import { usePicture } from '@/components/focus/picture'
 import { deliveryLabel } from '@/components/palette/inject-dialog'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
 import { api, type Api } from '@/lib/api'
@@ -158,9 +159,9 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
   return (
     <Dialog open={open} onOpenChange={(next) => !sending && onOpenChange(next)}>
       <DialogContent className="flex h-dvh w-screen max-w-none flex-col gap-0 overflow-hidden p-0 md:h-[90dvh] md:w-[min(90rem,94vw)]">
-        <div className="border-b border-seam px-4 py-3 pr-12">
-          <DialogTitle className="text-ui font-medium">Notes on this capture</DialogTitle>
-          <DialogDescription className="text-ui-sm text-muted">
+        <div className="border-b border-seam px-4 pt-4 pr-12 pb-3.5">
+          <DialogTitle>Notes on this capture</DialogTitle>
+          <DialogDescription>
             <span className="md:hidden">Tap the picture to place a pin.</span>
             <span className="hidden md:inline">Click the picture to place a pin.</span>
           </DialogDescription>
@@ -250,32 +251,32 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                 <div role="alert" className="flex size-full flex-col items-center justify-center gap-2 p-4 text-center text-ui-sm text-muted">
                   <p className="text-text">{loaded.denied ? 'You can’t view this picture.' : 'Could not load this picture'}</p>
                   <p className="break-words">{loaded.error}</p>
-                  {!loaded.denied && <Button size="sm" variant="secondary" className="h-11 px-3" onClick={retry}>Retry</Button>}
+                  {!loaded.denied && <Button size="sm" variant="secondary" onClick={retry}>Retry</Button>}
                 </div>
               ) : (
                 <p role="status" className="grid size-full place-items-center text-ui-sm text-muted">Loading picture…</p>
               )}
             </div>
-            <div className="flex items-center gap-2 border-t border-seam px-4 py-2">
-              <Button variant="secondary" size="icon" label="Zoom out" className="size-11" disabled={sending || smaller === undefined} onClick={() => smaller !== undefined && setScale(smaller)}><ZoomOut /></Button>
+            <div className="flex items-center gap-2 border-t border-seam px-4 py-3">
+              <Button variant="secondary" size="icon" label="Zoom out" disabled={sending || smaller === undefined} onClick={() => smaller !== undefined && setScale(smaller)}><ZoomOut /></Button>
               <span aria-live="polite" className="w-12 text-center text-ui-sm text-text tabular-nums">{shown ? `${Math.round(shown * 100)}%` : 'Fit'}</span>
-              <Button variant="secondary" size="icon" label="Zoom in" className="size-11" disabled={sending || larger === undefined} onClick={() => larger !== undefined && setScale(larger)}><ZoomIn /></Button>
-              <Button variant="secondary" aria-pressed={scale === null} className="h-11 px-3 aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:hover:not-aria-disabled:bg-accent-soft" disabled={sending} onClick={() => setScale(null)}><Maximize2 aria-hidden className="size-4" />Fit</Button>
-              <Button variant="secondary" className="ml-auto h-11 px-3" disabled={sending || done || !(loaded && 'url' in loaded && shown)} onClick={addPin}><Plus aria-hidden className="size-4" />Add pin</Button>
+              <Button variant="secondary" size="icon" label="Zoom in" disabled={sending || larger === undefined} onClick={() => larger !== undefined && setScale(larger)}><ZoomIn /></Button>
+              <Button variant="secondary" size="sm" aria-pressed={scale === null} className="aria-pressed:bg-selection aria-pressed:hover:not-aria-disabled:bg-selection" disabled={sending} onClick={() => setScale(null)}><Maximize2 aria-hidden />Fit</Button>
+              <Button variant="secondary" size="sm" className="ml-auto" disabled={sending || done || !(loaded && 'url' in loaded && shown)} onClick={addPin}><Plus aria-hidden />Add pin</Button>
             </div>
           </div>
           <div className="flex max-h-[45dvh] flex-col border-t border-seam md:max-h-none md:w-80 md:border-t-0 md:border-l">
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
               <ol className="space-y-3">
                 {pins.map((pin, i) => (
-                  <li key={i} data-active={marked === i || undefined} className="space-y-1 rounded-control data-active:bg-accent-soft data-active:outline-4 data-active:outline-accent-soft data-active:outline-solid">
+                  <li key={i} data-active={marked === i || undefined} className="space-y-1 rounded-control data-active:bg-selection data-active:outline-4 data-active:outline-selection data-active:outline-solid">
                     <div className="flex items-center justify-between gap-2">
                       <label htmlFor={`pin-note-${i}`} className="text-ui-sm font-medium">{`Pin ${i + 1}`}</label>
                       <span className="flex items-center gap-1">
                         {!done && (
                           <>
-                            <Button size="sm" variant="ghost" className="h-11 px-3 md:hidden" onClick={() => notes.current[i]?.blur()}>Done</Button>
-                            <Button size="sm" variant="ghost" className="h-11 px-3" disabled={sending} onClick={() => remove(i)}>Remove</Button>
+                            <Button size="sm" variant="ghost" className="md:hidden" onClick={() => notes.current[i]?.blur()}>Done</Button>
+                            <Button size="sm" variant="ghost" disabled={sending} onClick={() => remove(i)}>Remove</Button>
                           </>
                         )}
                       </span>
@@ -294,31 +295,31 @@ export function Annotate({ runID, packetID, capture, session, open, onOpenChange
                   </li>
                 ))}
               </ol>
-              <div className="space-y-1">
+              <div className="space-y-1.5">
                 <label htmlFor="capture-note" className="text-ui-sm font-medium">Note for the session</label>
                 <Textarea id="capture-note" rows={3} disabled={sending} readOnly={done} value={note} onChange={(event) => edit(pins, event.target.value)} />
               </div>
-              {error && <p role="alert" className="break-words text-ui-sm text-state-failed">{error}</p>}
+              {error && <Callout role="alert" tone="failed">{error}</Callout>}
               {sent && !done && (
                 <p role="status" className="flex flex-wrap items-center gap-2 text-ui-sm">
                   {sent.text}
-                  <Button size="sm" variant="secondary" className="h-11 px-3" onClick={onOpenSession}>Open session</Button>
+                  <Button size="sm" variant="secondary" onClick={onOpenSession}>Open session</Button>
                 </p>
               )}
             </div>
-            <div data-slot="annotate-footer" className="flex flex-wrap items-center justify-end gap-2 border-t border-seam p-4">
+            <div data-slot="annotate-footer" className="flex flex-wrap items-center justify-end gap-2 border-t border-seam px-4 py-3.5">
               {done ? (
                 <>
                   <p role="status" className="w-full min-w-0 break-words text-ui-sm font-medium text-state-done">{sent.text}</p>
                   <div className="flex gap-2">
-                    <Button variant="secondary" className="h-11 px-3" onClick={onOpenSession}>Open session</Button>
-                    <Button className="h-11 px-3" onClick={() => onOpenChange(false)}>Close</Button>
+                    <Button variant="secondary" onClick={onOpenSession}>Open session</Button>
+                    <Button onClick={() => onOpenChange(false)}>Close</Button>
                   </div>
                 </>
               ) : (
                 <>
-                  <Button variant="secondary" className="h-11 px-3" disabled={sending} onClick={() => onOpenChange(false)}>Cancel</Button>
-                  <Button className="h-11 px-3" disabled={sending || sent !== undefined} onClick={() => void send()}>Send to session</Button>
+                  <Button variant="secondary" disabled={sending} onClick={() => onOpenChange(false)}>Cancel</Button>
+                  <Button disabled={sending || sent !== undefined} onClick={() => void send()}>Send to session</Button>
                 </>
               )}
             </div>

@@ -276,14 +276,14 @@ often it applied.
 - **Edit** changes the words, **Why**, **Until** and **Applies to**.
   Changing an enforced rule's words does not change what is enforced; say
   the new rule in the conversation instead.
-- **History** lists each wording as `Version <n> · <date> · <state>`.
+- **History** lists each wording as `Version <n>, <date>, <state>`.
   **Forget the words…** there opens the Forget dialog. A forgotten
-  enforced rule stays as `Restriction kept · Review or lift`, still
-  holding calls, until you choose **Lift…** and confirm **Lift this
+  enforced rule stays as `Restriction kept`, still holding calls, until
+  you choose **Lift…** and confirm **Lift restriction** in **Lift this
   restriction?**. A forgotten judged rule ends.
 - A rule whose end passed moves to **Lapsed** (`It no longer applies.`):
   **Keep…** sets a new end, **Remove** takes it off the page.
-- When a rule holds cards now, the row shows `Waiting on you: <n> ·
+- When a rule holds cards now, the row shows `Waiting on you: <n> /
   oldest <age>` with a link to each card.
 
 When your rules do not all fit in `MEMORY.md`, the page shows **Your rules

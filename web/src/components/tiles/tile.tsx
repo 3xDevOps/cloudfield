@@ -52,23 +52,24 @@ export function Tile({ tile, phone, rect, parked, opening, narrow, room, linked,
         aria-label={phone ? undefined : `${name}, tile ${visible.indexOf(tile) + 1} of ${visible.length}`}
         style={{ left: `${rect.left}%`, top: `${rect.top}%`, width: `${rect.width}%`, height: `${rect.height}%` }}
         className={cn(
-          // The ring lies over every layer of the tile, the main view tab's z-30 included.
-          'absolute isolate flex min-h-0 min-w-0 flex-col border-seam bg-canvas outline-none after:pointer-events-none after:absolute after:inset-0 after:z-40 after:border',
+          // The ring lies over every layer of the tile, a drag's targets and the chat peek's z-30 included.
+          'absolute isolate flex min-h-0 min-w-0 flex-col outline-none after:pointer-events-none after:absolute after:inset-0 after:z-40 after:rounded-panel after:border',
           // A parked tile stays in sight under the glide of the tile that covers it.
           parked && 'invisible transition-[visibility] delay-[var(--duration-glide)] duration-0 motion-reduce:delay-0',
           layout.maximized && focused && 'z-1',
-          rect.left > 0 && 'border-l',
-          rect.top > 0 && 'border-t',
+          // Tiles stand apart on the frame as the workbench's cards do.
+          rect.left > 0 && 'pl-(--panel-gap) after:left-(--panel-gap)',
+          rect.top > 0 && 'pt-(--panel-gap) after:top-(--panel-gap)',
           linked ? 'after:border-dashed after:border-accent' : focused && visible.length > 1 && !dragging ? 'after:border-accent' : 'after:border-transparent',
         )}
       >
-        {!phone && <TabStrip tile={tile} opening={opening} narrow={narrow} room={room} />}
+        {!phone && <TabStrip tile={tile} opening={opening} narrow={narrow} room={room} corner={!parked && rect.top < 0.5 && rect.left + rect.width > 99.5} />}
         {tab ? (
           <TabsContent ref={slot} value={tab.id} forceMount className="relative flex-1" {...(phone && { role: undefined, tabIndex: undefined, 'aria-labelledby': undefined })}>
             {!run && <MissingRun runId={tab.runId} tiled={!phone} />}
           </TabsContent>
         ) : (
-          <div className={cn('flex min-h-0 flex-1 justify-center p-6', opening && 'opacity-0')}>
+          <div className={cn('flex min-h-0 flex-1 justify-center rounded-panel bg-canvas p-6 shadow-panel', opening && 'opacity-0')}>
             <Picker tileId={tile.id} runId={splitFrom} autoFocus={focused} className="w-full max-w-lg" />
           </div>
         )}

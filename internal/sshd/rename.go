@@ -79,7 +79,7 @@ func (s *Server) publishMemberChanged(ctx context.Context, actor domain.MemberID
 		slog.Warn("sshd: list workspaces for member.changed", "member", m.ID, "error", err)
 		return
 	}
-	payload := events.MemberChangedPayload{MemberID: m.ID, DisplayName: m.DisplayName}
+	payload := events.MemberChanged(m)
 	for _, ws := range workspaces {
 		if _, perr := s.cfg.Bus.Publish(ctx, events.Event{WorkspaceID: ws.ID, ActorID: actor, Payload: payload}); perr != nil {
 			slog.Warn("sshd: publish member.changed", "member", m.ID, "workspace", ws.ID, "error", perr)

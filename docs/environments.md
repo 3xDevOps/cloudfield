@@ -242,7 +242,7 @@ state.
 
 ## Reset to standard
 
-Open **Environment actions**, then **Reset to standard…** (offered once you
+Open **Environment actions** (`⋯`), then **Reset to standard…** (offered once you
 have saved an image), or run `cfd env reset`. Reset destroys the container,
 forgets your saved image and removes it and your previous image from the server. Files outside your
 home are lost. The next open and all new sessions use the standard image.
@@ -253,7 +253,7 @@ Anything but `y` or `yes` prints `cloudfield: cloudfield env reset: nothing was 
 and exits 1. Without a terminal it needs `--yes`, or it fails with
 `cloudfield: --yes is required because cloudfield env reset destroys your Environment's sandbox, unsaved changes and saved image: cloudfield env reset --yes`.
 
-**Stop environment…** (`cfd terminal stop`) only stops the container. Your
+**Stop…** in the Environment toolbar (`cfd terminal stop`) only stops the container. Your
 home, saved image and unsaved changes stay.
 
 ### When a saved image is missing

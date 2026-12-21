@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from 'react'
 import { useAssistantAvailable } from '@/components/assistant/button'
-import { Sparkles } from '@/components/icons'
+import { Download, FolderGit2, GitBranch, KeyRound, ListFilter, Sparkles, SquareTerminal } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { EmptyState } from '@/components/ui/empty-state'
@@ -15,16 +15,18 @@ import type { OnboardingStep } from '@/store/ui'
 import { useCapability, useOwnerFilter, useSelfRole, useWaitingForGrant } from '@/store/hooks'
 
 /** A view the owner filter emptied. */
-export function OwnerHidden({ ask }: { ask?: ReactNode }) {
+export function OwnerHidden({ ask, framed }: { ask?: ReactNode; framed?: boolean }) {
   const owner = useOwnerFilter()
   const you = useStore((s) => owner === s.info?.member.id)
   const name = useStore((s) => memberName(s, owner))
   return (
     <EmptyState
+      icon={<ListFilter />}
+      framed={framed}
       title={you ? 'No sessions of yours' : `No sessions of ${name}`}
       action={
         <div className="flex flex-wrap items-center justify-center gap-2">
-          <Button onClick={() => useStore.getState().setOwnerFilter('')}>Show everyone&apos;s sessions</Button>
+          <Button size="sm" onClick={() => useStore.getState().setOwnerFilter('')}>Show everyone&apos;s sessions</Button>
           {ask}
         </div>
       }
@@ -49,7 +51,7 @@ export function EmptyBoard({ agents, hiddenByOwner }: { agents: AgentInfo[] | nu
   }, [retry])
   const assistant = useAssistantAvailable()
   const ask = assistant && (
-    <Button variant="secondary" onClick={() => useStore.getState().setAssistantOpen(true)}>
+    <Button size="sm" variant="secondary" onClick={() => useStore.getState().setAssistantOpen(true)}>
       <Sparkles />
       Ask Cloudfield
     </Button>
@@ -71,26 +73,28 @@ export function EmptyBoard({ agents, hiddenByOwner }: { agents: AgentInfo[] | nu
   if (waitingForGrant) {
     const noAgent = Array.isArray(agents) && !agents.some((agent) => agent.installed)
     return (
-      // Wider than the other states so its three actions share a row; max-w-88 is the sentence width max-w-sm leaves them.
       <EmptyState
-        className="max-w-xl"
+        framed
+        icon={<KeyRound />}
         title="Ask for workspace access"
         action={withAsk(
           <>
-            <Button onClick={() => onboard('Repository')}>Check workspace access</Button>
-            {noAgent && <Button variant="secondary" onClick={() => useStore.getState().navigate('agents')}>Set up an agent</Button>}
+            <Button size="sm" onClick={() => onboard('Repository')}>Check workspace access</Button>
+            {noAgent && <Button size="sm" variant="secondary" onClick={() => useStore.getState().navigate('agents')}>Set up an agent</Button>}
           </>,
         )}
       >
-        <span className="mx-auto block max-w-88">A workspace is a repository and the branch your sessions start from. Ask the workspace owner or a super admin for access.</span>
+        Ask the workspace owner or a super admin for access.
       </EmptyState>
     )
   }
   if (!hasWorkspace) {
     return (
       <EmptyState
+        framed
+        icon={<FolderGit2 />}
         title="No workspace yet"
-        action={withAsk(<Button onClick={() => onboard('Repository')}>Add your repository</Button>)}
+        action={withAsk(<Button size="sm" onClick={() => onboard('Repository')}>Add your repository</Button>)}
       >
         A workspace is a repository and the base branch every session starts from.
       </EmptyState>
@@ -99,20 +103,20 @@ export function EmptyBoard({ agents, hiddenByOwner }: { agents: AgentInfo[] | nu
   if (workspace && !base) return null
   if (workspace && base?.error && !base.missing) {
     return (
-      <div className="p-4">
-        <Callout role="alert" tone="failed" title="The base branch is not ready" actions={
-          <Button size="sm" variant="secondary" onClick={() => useStore.getState().navigate('workspace', { workspaceId: workspace.id })}>Review repository</Button>
-        }>
-          {base.error}
-        </Callout>
-      </div>
+      <Callout role="alert" tone="failed" title="The base branch is not ready" actions={
+        <Button size="sm" variant="secondary" onClick={() => useStore.getState().navigate('workspace', { workspaceId: workspace.id })}>Review repository</Button>
+      }>
+        {base.error}
+      </Callout>
     )
   }
   if (workspace && base?.missing) {
     return (
       <EmptyState
+        framed
+        icon={<GitBranch />}
         title="Base branch missing"
-        action={withAsk(<Button onClick={() => onboard('Repository')}>Push your base branch</Button>)}
+        action={withAsk(<Button size="sm" onClick={() => onboard('Repository')}>Push your base branch</Button>)}
       >
         Sessions start from <code className="font-code">{workspace.base_branch}</code>, which the server cannot read yet:{' '}
         {base.error}
@@ -123,20 +127,24 @@ export function EmptyBoard({ agents, hiddenByOwner }: { agents: AgentInfo[] | nu
   if (Array.isArray(agents) && !agents.some((agent) => agent.installed)) {
     return (
       <EmptyState
+        framed
+        icon={<Download />}
         title="No agent installed"
-        action={withAsk(<Button onClick={() => useStore.getState().navigate('agents')}>Set up an agent</Button>)}
+        action={withAsk(<Button size="sm" onClick={() => useStore.getState().navigate('agents')}>Set up an agent</Button>)}
       >
         An agent is the coding CLI a session starts, such as Claude Code or Codex.
       </EmptyState>
     )
   }
-  if (hiddenByOwner) return <OwnerHidden ask={ask} />
+  if (hiddenByOwner) return <OwnerHidden ask={ask} framed />
   return (
     <EmptyState
-      title="No sessions yet"
-      action={withAsk(canLaunch({ cap: caps, role }) && <Button variant={mobile ? 'secondary' : 'primary'} onClick={() => openDialog('launch')}>New session</Button>)}
+      framed
+      icon={<SquareTerminal />}
+      title="Start your first session"
+      action={withAsk(canLaunch({ cap: caps, role }) && <Button size="sm" variant={mobile ? 'secondary' : 'primary'} onClick={() => openDialog('launch')}>New session</Button>)}
     >
-      A session is one agent working on its own branch in its own sandbox, a container or virtual machine on the server.
+      A session is one agent on its own branch, in its own sandbox.
     </EmptyState>
   )
 }

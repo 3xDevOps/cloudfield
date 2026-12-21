@@ -7,21 +7,20 @@ import type { GitHubConnectResult } from '@/lib/types'
 import { ProfileDialog } from '@/routes/members/personal'
 import { GitHubSection } from '@/routes/onboarding/github-connect'
 import type { Capability } from '@/lib/capability'
+import { cn, focusRingInset } from '@/lib/utils'
 import { useCommandName, useIsAdmin } from '@/store/hooks'
 
 function Extra({ title, summary, open, children }: { title: string; summary: string; open?: boolean; children: ReactNode }) {
   return (
-    <div className="border-t border-seam py-1">
-      <Collapsible defaultOpen={open}>
-        <CollapsibleTrigger>
-          <span className="contents @max-md/extras:flex @max-md/extras:min-w-0 @max-md/extras:flex-col">
-            <span className="font-medium">{title}</span>
-            <span className="min-w-0 truncate text-muted @max-md/extras:text-ui-sm @max-md/extras:whitespace-normal">{summary}</span>
-          </span>
-        </CollapsibleTrigger>
-        <CollapsibleContent className="pt-2 pb-3 pl-5">{children}</CollapsibleContent>
-      </Collapsible>
-    </div>
+    <Collapsible defaultOpen={open}>
+      <CollapsibleTrigger className={cn(focusRingInset, 'min-h-11 gap-2 rounded-none px-3.5 py-2 [&>svg:first-child]:size-3.5 [&>svg:first-child]:text-icon-faint')}>
+        <span className="flex min-w-0 flex-1 items-baseline gap-x-3 @max-md/extras:flex-col">
+          <span className="shrink-0 font-medium text-text">{title}</span>
+          <span className="min-w-0 truncate text-ui-sm text-muted @max-md/extras:whitespace-normal">{summary}</span>
+        </span>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="px-3.5 pt-1 pb-3.5 pl-9">{children}</CollapsibleContent>
+    </Collapsible>
   )
 }
 
@@ -42,12 +41,12 @@ export function AgentExtras({
   const isAdmin = useIsAdmin()
   const cli = useCommandName()
   return (
-    <div className="flex min-w-0 flex-col">
+    <div className="@container/extras flex min-w-0 flex-col divide-y divide-seam overflow-hidden rounded-card bg-canvas shadow-card">
       {identity && caps.hasMethod('member.git') && (
         <Extra title="Git identity" summary="The author of your agents' commits">
           <p className="text-ui text-text">
             Your agents commit as the name and email in your Profile.{' '}
-            <Button variant="link" className="coarse:min-h-11" onClick={() => setProfile(true)}>Set it in Profile</Button>
+            <Button variant="link" onClick={() => setProfile(true)}>Set it in Profile</Button>
           </p>
           <ProfileDialog open={profile} onOpenChange={setProfile} client={client} />
         </Extra>

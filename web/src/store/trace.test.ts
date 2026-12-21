@@ -84,6 +84,12 @@ describe('deriveTrace', () => {
     expect(findSpan(root, 'a1/call:r1')).toMatchObject({ agentID: 'a1', turn: 1 })
   })
 
+  it('gives a subagent its session\'s agent, so it shows that agent\'s logo', () => {
+    const root = trace([item('turn_start', 1), launch(1, 'a1', 'in_progress'), launch(1, 'b1', 'in_progress', { parent_id: 'a1' })], { harness: 'claude' })
+    expect(findSpan(root, 'agent:a1')?.harness).toBe('claude')
+    expect(findSpan(root, 'agent:b1')?.harness).toBe('claude')
+  })
+
   it('keeps a subagent whose launch is not held, in its turn or under the run when the turn is not held either', () => {
     const items = [
       tool(1, 'r1', 'read', 'Read a.ts', 'completed', { parent_id: 'a1' }),
@@ -178,7 +184,7 @@ describe('flattenTrace', () => {
   })
 
   it('opens a run’s last turn ahead of its Workers group', () => {
-    const root = trace(items(), { live: false, end: t0 + 60_000, runStatus: 'completed', workers: [{ runID: 'w1', label: 'Subsession 1', start: t0, end: t0 + 1000, status: 'done' }] })
+    const root = trace(items(), { live: false, end: t0 + 60_000, runStatus: 'completed', workers: [{ runID: 'w1', label: 'Subsession 1', harness: 'claude', start: t0, end: t0 + 1000, status: 'done' }] })
     expect(flattenTrace(root, {}).map((row) => [row.key, row.expanded])).toEqual([
       ['run', true], ['turn:1', false], ['turn:1>1/call:c1', undefined], ['turn:2', true], ['2/call:c3', undefined], ['workers', true], ['worker:w1', undefined],
     ])

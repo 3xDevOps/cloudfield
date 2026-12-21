@@ -34,10 +34,10 @@ function diffCounts(text: string): [number, number] {
 function bodySize(body: DailyBody): string {
   const text = body.text ?? ''
   const count = body.kind === 'table' ? Math.max((body.rows?.length ?? 0) - 1, 0) : lineCount(text)
-  const size = count <= sizedOver ? '' : body.kind === 'table' ? plural(count, 'row') : `${plural(count, 'line')} · ${formatBytes(bodyBytes(text))}`
+  const size = count <= sizedOver ? '' : body.kind === 'table' ? plural(count, 'row') : `${plural(count, 'line')} / ${formatBytes(bodyBytes(text))}`
   if (body.kind !== 'diff') return size
   const [added, deleted] = diffCounts(text)
-  return [`+${added} −${deleted}`, size].filter(Boolean).join(' · ')
+  return [`+${added} −${deleted}`, size].filter(Boolean).join(' / ')
 }
 
 const changed = (line: string) => (line.startsWith('+') && !line.startsWith('+++')) || (line.startsWith('-') && !line.startsWith('---'))
@@ -213,11 +213,11 @@ export function DailySource({ method, daily, origin, expires }: { method: string
 export function DailyWarning({ daily }: { daily: DailyCard }) {
   const lines = [
     daily.lost && { tone: 'bg-state-failed-soft text-state-failed', text: `Cannot be undone: ${daily.lost}` },
-    daily.warning && { tone: 'bg-state-needs-you-soft text-state-needs-you', text: daily.warning },
+    daily.warning && { tone: 'bg-state-warning-soft text-text [&>svg]:text-state-warning', text: daily.warning },
   ].filter(Boolean) as { tone: string; text: string }[]
   return lines.map((line) => (
     <p key={line.text} data-slot="daily-warning" className={cn('flex min-w-0 items-start gap-1.5 rounded-control p-2 text-ui-sm font-medium', line.tone)}>
-      <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+      <span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3.5 shrink-0" /></span>
       <span className="min-w-0 break-words">{line.text}</span>
     </p>
   ))
@@ -337,7 +337,7 @@ export function DailyEndedCard({ card, end, onDismiss, onAskAgain, askedAt }: {
           {end.state === 'done' ? (
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 text-ui-sm">
               <div className="min-w-0">
-                <p className="font-medium text-state-done">{`${end.where ? `Done on ${end.where}` : 'Done'} · ${clockTime(end.at)}`}</p>
+                <p className="font-medium text-state-done">{`${end.where ? `Done on ${end.where}` : 'Done'} at ${clockTime(end.at)}`}</p>
                 {end.result && <p className="break-words text-muted">{end.result}</p>}
               </div>
               <DailyOpen daily={daily} />

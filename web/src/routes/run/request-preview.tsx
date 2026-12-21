@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type * as React from 'react'
-import { Copy, ExternalLink, FileText, Globe } from '@/components/icons'
+import { ExternalLink, FileText, Globe } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { CopyButton } from '@/components/ui/copy-button'
 import { CodeBlock } from '@/components/ui/code'
 import { Markdown } from '@/components/ui/markdown'
 import { Clamped } from '@/components/ui/request-card'
 import { RequestRow, RequestRows, RequestSection } from '@/components/ui/request-section'
 import { DiffLines, patchFile } from '@/components/ui/session-blocks'
 import { api } from '@/lib/api'
-import { copyText } from '@/lib/clipboard'
 import { message } from '@/lib/format'
 import { Counts } from '@/routes/diff/patch-view'
 import type { SessionItem, SessionRequest, SessionToolCall } from '@/lib/session-types'
@@ -65,14 +65,23 @@ function FileRows({ diffs }: { diffs: { path: string; patch: string }[] }) {
   )
 }
 
+/** The command to approve in a code well with Copy at its top end. It wraps, so its end is never out of view. */
+export function CommandWell({ command }: { command: string }) {
+  const block = useRef<HTMLPreElement>(null)
+  return (
+    <RequestSection name="Command">
+      <div className="relative min-w-0">
+        <CodeBlock ref={block} className="max-h-40 min-h-9.5 overflow-auto pr-10 break-all whitespace-pre-wrap">
+          <span aria-hidden className="text-icon-faint select-none">$ </span>{command}
+        </CodeBlock>
+        <CopyButton text={command} label="Copy command" source={block} className="absolute top-1.75 right-1.75 coarse:-top-0.75 coarse:-right-0.75" />
+      </div>
+    </RequestSection>
+  )
+}
+
 function CallSection({ call }: { call: SessionToolCall }) {
-  if (call.tool_kind === 'execute') {
-    return (
-      <RequestSection label="Command">
-        <CodeBlock className="max-h-40 overflow-y-auto p-2 break-all whitespace-pre-wrap">{call.title}</CodeBlock>
-      </RequestSection>
-    )
-  }
+  if (call.tool_kind === 'execute') return <CommandWell command={call.title} />
   if (call.diffs?.length) {
     return (
       <RequestSection label="Files" count={call.diffs.length}>
@@ -117,9 +126,9 @@ export function useWholeItem(sessionID: string, item: SessionItem | undefined): 
 export function PermissionSections({ call, whole }: { call: SessionToolCall | undefined; whole: WholeItem }) {
   return (
     <>
-      {whole.loading && <p className="border-t border-seam px-4 py-3 text-ui-sm text-muted">Loading the full change…</p>}
-      {whole.error && <p role="alert" className="border-t border-seam px-4 py-3 text-ui-sm text-state-failed">The full change could not be read: {whole.error}</p>}
-      {whole.cut && <p className="border-t border-seam px-4 py-3 text-ui-sm text-muted">This call is longer than the conversation log keeps, so the preview may be incomplete.</p>}
+      {whole.loading && <p className="px-3.5 pb-3.5 text-ui-sm text-muted">Loading the full change…</p>}
+      {whole.error && <p role="alert" className="px-3.5 pb-3.5 text-ui-sm break-words text-state-failed">The full change could not be read: {whole.error}</p>}
+      {whole.cut && <p className="px-3.5 pb-3.5 text-ui-sm text-muted">This call is longer than the conversation log keeps, so the preview may be incomplete.</p>}
       {call && !whole.loading && <CallSection call={call} />}
     </>
   )
@@ -134,7 +143,7 @@ export function LinkSection({ url }: { url: string }) {
         <a ref={link} href={url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate font-code text-ui-sm text-accent hover:underline">
           {url}
         </a>
-        <Button variant="ghost" size="icon-sm" label="Copy link" onClick={() => void copyText(url, () => link.current)}><Copy /></Button>
+        <CopyButton text={url} label="Copy link" source={link} />
         <Button variant="secondary" size="sm" onClick={() => window.open(url, '_blank', 'noreferrer')}><ExternalLink />Open</Button>
       </div>
     </RequestSection>

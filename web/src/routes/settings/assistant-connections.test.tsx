@@ -80,7 +80,7 @@ it('shows the exact definition before consent and offers another connection when
   fireEvent.click(screen.getByText('Share definition'))
   expect(request).toHaveBeenCalledWith('connection.review.request', expect.objectContaining({ pin: tool.pin, consent: true, epoch: 'lee', tool_revision: 1 }), expect.anything())
   fireEvent.click(await screen.findByText('Choose another connection'))
-  expect(screen.getByText('Tracker · Open connection')).toBeTruthy()
+  expect(screen.getByText('Open Tracker')).toBeTruthy()
 })
 
 it('shows sign-in status beside each server and puts the tools before account actions', async () => {
@@ -106,7 +106,7 @@ it.each([true, false])('keeps the approved class visible while reviewing a chang
   expect(screen.getByText(tool.pin)).toBeTruthy()
   const choice = screen.getByLabelText('Classification')
   fireEvent.change(choice, { target: { value: 'read' } })
-  expect(screen.getByRole('heading', { name: 'find_book · Write' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'find_book Write' })).toBeTruthy()
   expect(save).toHaveProperty('disabled', false)
   fireEvent.change(choice, { target: { value: 'write' } })
   expect(save).toHaveProperty('disabled', !pending)

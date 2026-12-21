@@ -43,7 +43,7 @@ test('the first member creates a workspace and seeds it', async ({ page, aether 
   await expect(wizard.repository.identity.form.getByLabel('Email', { exact: true })).toHaveValue('alice@local.invalid')
   await wizard.repository.identity.save('Alice Lovelace', 'alice@example.com')
 
-  await expect(wizard.repository.section).toContainText('A workspace is one repository and base branch')
+  await expect(wizard.repository.section).toContainText('A workspace is a repository and the base branch')
   await wizard.repository.createFromClone('project')
   await wizard.repository.addRemote(repo)
   await expect(wizard.repository.section).toContainText(`Connected ${repo}`)

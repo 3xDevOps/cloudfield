@@ -154,12 +154,12 @@ describe('readiness', () => {
   it('names each blocker', () => {
     const state = (l: RunGitLogResult, f: RunPRFeedbackResult) => readiness(l, f).items.map((entry) => `${entry.key}:${entry.state}:${entry.text}`)
     expect(state(log(), feedback({ checks: [{ name: 'test', status: 'completed', conclusion: 'failure' }, { name: 'lint', status: 'completed', conclusion: 'success' }] }))[0])
-      .toBe('checks:blocked:1 of 2 checks passed · 1 failing')
-    expect(state(log(), feedback({ checks: [{ name: 'test', status: 'in_progress' }] }))[0]).toBe('checks:pending:0 of 1 check passed · 1 running')
+      .toBe('checks:blocked:1 of 2 checks passed / 1 failing')
+    expect(state(log(), feedback({ checks: [{ name: 'test', status: 'in_progress' }] }))[0]).toBe('checks:pending:0 of 1 check passed / 1 running')
     expect(state(log(), feedback({ checks: [] }))[0]).toBe('checks:unknown:No check has reported yet')
     expect(state(log(), feedback({ error: 'gh: rate limited' }))[0]).toBe('checks:unknown:Incomplete answer from GitHub')
     expect(state(log({ conflicts: [{ path: 'a.go' }, { path: 'b.go' }] }), feedback({ mergeable: 'CONFLICTING', merge_state_status: 'DIRTY' }))[1])
-      .toBe('conflicts:blocked:GitHub reports conflicts with main · 2 files as last fetched')
+      .toBe('conflicts:blocked:GitHub reports conflicts with main, 2 files as last fetched')
     expect(state(log(), feedback({
       reviews: [
         { id: 'r1', author: 'bob', body: '', state: 'APPROVED', submitted_at: '2026-10-20T10:05:00Z' },

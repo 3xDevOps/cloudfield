@@ -21,3 +21,8 @@ it('returns focus to the interrupted terminal after denying control', async () =
   fireEvent.click(deny)
   await waitFor(() => expect(document.activeElement).toBe(interrupted))
 })
+
+it('offers no Escape, since Escape leaves control to the countdown', () => {
+  render(<TakeoverDialog open requesterName="Bob" seconds={7} pending={false} onDecide={() => {}} />)
+  expect(screen.getByRole('alertdialog').textContent).not.toContain('keeps it')
+})

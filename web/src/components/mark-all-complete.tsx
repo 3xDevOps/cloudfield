@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { CloseWarningLines } from '@/components/close-warnings'
 import { ChevronRight, TriangleAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { InsetList } from '@/components/ui/inset-list'
@@ -12,7 +13,7 @@ import { api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import { runLabel } from '@/lib/status'
 import type { RunReviewFinished, RunReviewFinishedResult } from '@/lib/types'
-import { cn, focusRingShown } from '@/lib/utils'
+import { chevronTurn, cn, focusRingShown } from '@/lib/utils'
 import { useStore } from '@/store'
 
 /** The sessions one `run.review_finished` call closes at most. */
@@ -145,7 +146,7 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
   return (
     <Dialog open onOpenChange={(next) => !running && !next && onCancel()}>
       <DialogContent
-        className="max-w-[min(480px,calc(100%-2rem))] grid-rows-[auto_minmax(0,1fr)_auto]"
+        className="grid-rows-[auto_minmax(0,1fr)_auto]"
         showCloseButton={!running}
         onOpenAutoFocus={(event) => {
           event.preventDefault()
@@ -171,10 +172,9 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
           )}
           {result && (
             <div role="alert" className="flex flex-col gap-1.5 text-ui-sm">
-              <p className="text-text">
-                {markedSentence(result)}{' '}
-                {result.failed.length > 0 && `${result.failed.length} ${result.failed.length === 1 ? 'was' : 'were'} not closed:`}
-              </p>
+              {result.failed.length > 0
+                ? <Callout tone="failed">{markedSentence(result)} {`${result.failed.length} ${result.failed.length === 1 ? 'was' : 'were'} not closed:`}</Callout>
+                : <p className="text-text">{markedSentence(result)}</p>}
               {result.failed.length > 0 && (
                 <InsetList aria-label="Sessions not closed" className="max-h-48 overflow-y-auto">
                   {result.failed.map((row) => (
@@ -187,7 +187,7 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
               )}
             </div>
           )}
-          {error && <p role="alert" className="break-words text-ui-sm text-state-failed">{error}</p>}
+          {error && <Callout tone="failed" role="alert">{error}</Callout>}
           {check && !result && (
             <div className="flex min-w-0 flex-col divide-y divide-seam [&>section]:py-4 [&>section:first-child]:pt-0 [&>section:last-child]:pb-0">
               {left.length > 0 && (
@@ -208,7 +208,7 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
                             <label htmlFor={id} className="truncate text-ui">{label(row)}</label>
                             <CloseWarningLines check={row} run={runs[row.run_id]} onLeave={onCancel} />
                             <span className={cn('flex gap-2 text-ui-sm', on ? 'text-text' : 'text-muted')}>
-                              <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-needs-you" />
+                              <span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" /></span>
                               {on ? 'Closing anyway.' : 'Check to close anyway.'}
                             </span>
                           </div>
@@ -221,7 +221,7 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
               {clean.length > 0 && (
                 <section className="flex flex-col gap-1.5">
                   <Button variant="quiet" size="sm" className="self-start text-ui-sm" aria-expanded={listed} onClick={() => setListed(!listed)}>
-                    <ChevronRight aria-hidden className={cn('size-3.5 transition-transform motion-reduce:transition-none', listed && 'rotate-90')} />
+                    <ChevronRight aria-hidden className={cn('size-3.5', chevronTurn, listed && 'rotate-90')} />
                     {clean.length} without warnings
                   </Button>
                   {listed && (
@@ -243,8 +243,7 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
             {result ? 'Close' : 'Cancel'}
           </Button>
           {!result && (
-            <Button disabled={running || !check || n === 0} aria-busy={running} onClick={onConfirm}>
-              {running && <Spinner className="size-3 text-current" />}
+            <Button busy={running} disabled={!check || n === 0} onClick={onConfirm}>
               Mark {n} complete
             </Button>
           )}

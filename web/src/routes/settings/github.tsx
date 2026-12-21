@@ -24,7 +24,7 @@ export function GitHubSection({ client }: { client: Api }) {
   if (!isAdmin) return null
   const version = generation.current
   return (
-    <SettingsSection title="GitHub" id="github" scope="Server · admins">
+    <SettingsSection title="GitHub" id="github" scope="Admins only">
       <SettingRow label="Connection">{!adding && <GitHubConnection client={client} />}</SettingRow>
       {caps.hasMethod('workspace.import') && (
         <SettingRow

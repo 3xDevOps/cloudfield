@@ -34,9 +34,9 @@ describe('saved launch defaults settings', () => {
 
   it('shows each saved choice, who saved it, and an unusable one with its reason', async () => {
     show()
-    expect(await screen.findByText(/Saved by the assistant/)).toBeDefined()
+    expect(await screen.findByText(/Saved by the Assistant/)).toBeDefined()
     const list = screen.getByRole('list', { name: 'Saved agent choices' })
-    expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['claude · Enhanced · opusForget', 'codex · Standard · Default modelForget'])
+    expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['claude / Enhanced / opusForget', 'codex / Standard / Default modelForget'])
     expect(screen.getByText('Not usable now')).toBeDefined()
     expect(screen.getByText(new RegExp(`has not shared their account with you`))).toBeDefined()
   })
@@ -56,7 +56,7 @@ describe('saved launch defaults settings', () => {
     await waitFor(() => expect(vi.mocked(client.launchDefaultsSet).mock.calls[1][0].defaults?.account_member_id).toBe(''))
 
     await user.click(screen.getByRole('button', { name: 'Clear' }))
-    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Clear' }))
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Clear defaults' }))
     await waitFor(() => expect(client.launchDefaultsSet).toHaveBeenLastCalledWith({ clear: true, revision: 6 }))
   })
 
@@ -79,7 +79,7 @@ describe('saved launch defaults settings', () => {
     show(['*'], { revision: 2, defaults: { agent: 'claude', fallback: { policy: 'ordered', order: [alice.id] } } })
     const fallback = await screen.findByRole('combobox', { name: 'Fallback' })
     await waitFor(() => expect(fallback.textContent).toBe('Your logins only'))
-    expect(screen.getByText(/^A Claude Code launch moves only/).textContent).toBe("A Claude Code launch moves only between your own logins, never to another account; any other agent's launch does not move. Change it in the launch dialog, then Save as default.")
+    expect(screen.getByText(/^A Claude Code launch moves only/).textContent).toBe("A Claude Code launch moves only between your own logins, never to another account; any other agent's launch does not move. Change it in New session, then Save as default.")
     expect(screen.queryByText(/moves to Your own account/)).toBeNull()
   })
 
@@ -121,7 +121,7 @@ describe('saved launch defaults settings', () => {
   it('defaults to allow on shared accounts and offers to include existing sessions and custom commands', async () => {
     const info = { ...serverInfo, features: ['auto-allow', 'permission-prompt-defaults'] }
     const client = show(['*'], { ...saved, permission_prompts: { state: 'allow', sessions: 1 } }, info)
-    const toggle = await screen.findByRole('switch', { name: 'Answer tool requests automatically' })
+    const toggle = await screen.findByRole('switch', { name: 'Always allow tool requests' })
     expect(toggle.getAttribute('aria-checked')).toBe('true')
     expect(screen.getByText(/^On by default.*new Enhanced sessions on your own and shared accounts/)).toBeDefined()
     expect(screen.getByText(/also covers custom commands and 1 running session.*clears your Ask choices/)).toBeDefined()
@@ -136,7 +136,7 @@ describe('saved launch defaults settings', () => {
     await userEvent.click(toggle)
     expect(client.permissionPromptsSet).toHaveBeenCalledWith('ask', 'allow')
     await waitFor(() => expect(toggle.getAttribute('aria-checked')).toBe('false'))
-    expect(screen.getByText(/Off.*wait in Needs you/)).toBeDefined()
+    expect(screen.getByText(/Off.*waits in Needs you/)).toBeDefined()
     expect(screen.getByText(/Turning this back on also covers custom commands and 1 running session.*clears your Ask choices/)).toBeDefined()
   })
 
@@ -150,7 +150,7 @@ describe('saved launch defaults settings', () => {
 
   it('shows no Always allow setting on a server without auto-allow', async () => {
     show(['*'], { ...saved, permission_prompts: { state: 'ask', sessions: 0 } })
-    expect(await screen.findByText(/Saved by the assistant/)).toBeDefined()
+    expect(await screen.findByText(/Saved by the Assistant/)).toBeDefined()
     expect(screen.queryByRole('switch', { name: 'Always allow in all my sessions' })).toBeNull()
   })
 })

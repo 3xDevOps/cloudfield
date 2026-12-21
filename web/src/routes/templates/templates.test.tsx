@@ -10,6 +10,7 @@ import { clockTime } from '@/lib/format'
 import { agentInfo, fakeApi, otherWorkspace, template, workspace } from '@/test/fixtures'
 import { chooseModel } from '@/test/model'
 import { openSelect, pickOption } from '@/test/select'
+import { atWindowWidth } from '@/test/viewport'
 import { detail, rowAction, schedule, seed, Templates } from '@/test/templates'
 
 type Dialog = ReturnType<typeof within>
@@ -38,12 +39,24 @@ describe('templates view', () => {
     await waitFor(() => expect(option.getAttribute('aria-describedby')).not.toBeNull())
     const shown = within(detail(template.name))
     expect(shown.getByText(/Claude Code/)).toBeDefined()
-    expect(shown.getByText('agent default')).toBeDefined()
-    expect(detail(template.name).textContent).toContain(`Scheduled every day at ${clock('03:00')} UTC, next`)
+    expect(shown.getByText('Agent default')).toBeDefined()
+    expect(detail(template.name).textContent).toContain(`Every day at ${clock('03:00')} UTC, launches`)
     expect(shown.getByText(template.task)).toBeDefined()
     expect(shown.getByText('~6 tokens')).toBeDefined()
     expect(shown.getByRole('button', { name: `Launch ${template.name}` })).toBeDefined()
     expect(screen.queryByRole('form')).toBeNull()
+  })
+
+  it('opens a template in the page, with a way back, where the window has no room for the side panel', async () => {
+    seed()
+    atWindowWidth(900)
+    render(<Templates client={fakeApi({ scheduleList: vi.fn(async () => []) })} />)
+
+    const option = await screen.findByRole('option', { name: `Template ${template.name}` })
+    expect(option.getAttribute('aria-selected')).toBe('false')
+    fireEvent.click(option)
+    fireEvent.click(await within(detail(template.name)).findByRole('button', { name: 'Templates' }))
+    expect((await screen.findByRole('option', { name: `Template ${template.name}` })).getAttribute('aria-selected')).toBe('false')
   })
 
   it('saves a template through the gateway', async () => {
@@ -55,7 +68,7 @@ describe('templates view', () => {
     const dialog = within(await screen.findByRole('dialog'))
     fireEvent.change(dialog.getByLabelText(/^Name/), { target: { value: 'weekly sweep' } })
     fireEvent.change(dialog.getByLabelText(/^Task/), { target: { value: 'sweep the flaky tests' } })
-    await pickOption(dialog.getByLabelText(/^Mode$/), 'Standard')
+    fireEvent.click(dialog.getByRole('radio', { name: 'Standard' }))
     await chooseModel(dialog.getByRole('combobox', { name: /^Model/ }), 'sonnet')
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
 
@@ -150,7 +163,7 @@ describe('templates view', () => {
     seed()
     render(<Templates client={client} />)
 
-    await rowAction('Duplicate')
+    await rowAction('Duplicate…')
     const dialog = within(await screen.findByRole('dialog', { name: 'Duplicate template' }))
     expect((dialog.getByLabelText(/^Name/) as HTMLInputElement).value).toBe(`${template.name} copy`)
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
@@ -213,7 +226,7 @@ describe('templates view', () => {
 
     expect(await dialog.findByText(nextLaunch, { exact: false })).toBeDefined()
     expect(client.scheduleSave).toHaveBeenCalledWith({ workspace_id: workspace.id, template: template.name, cron: 'CRON_TZ=Europe/Berlin 30 8 * * 1,3' })
-    expect(detail(template.name).textContent).toContain(`Scheduled Mondays and Wednesdays at ${clock('08:30')} Europe/Berlin, next`)
+    expect(detail(template.name).textContent).toContain(`Mondays and Wednesdays at ${clock('08:30')} Europe/Berlin, launches`)
     fireEvent.change(dialog.getByLabelText('At'), { target: { value: '09:30' } })
     expect(dialog.queryByText(nextLaunch, { exact: false })).toBeNull()
   })
@@ -241,8 +254,8 @@ describe('templates view', () => {
     seed()
     render(<Templates client={client} />)
 
-    expect(await screen.findByText('*/15 9-17 * * 1-5')).toBeDefined()
-    expect(detail(template.name).textContent).toContain('Scheduled */15 9-17 * * 1-5 UTC, next')
+    expect(await screen.findAllByText('*/15 9-17 * * 1-5')).toHaveLength(2)
+    expect(detail(template.name).textContent).toContain('*/15 9-17 * * 1-5 UTC, launches')
     await rowAction('Schedule')
     const dialog = within(await screen.findByRole('dialog', { name: `Schedule ${template.name}` }))
     expect(dialog.getByRole('radio', { name: 'Cron' }).getAttribute('aria-checked')).toBe('true')
@@ -258,7 +271,7 @@ describe('templates view', () => {
     seed()
     render(<Templates client={client} />)
 
-    await screen.findByText(/^Scheduled every day/)
+    await screen.findAllByText(/^Every day/)
     await rowAction('Schedule')
     const dialog = within(await screen.findByRole('dialog', { name: `Schedule ${template.name}` }))
     expect(dialog.getByText('CRON_TZ=Asia/Kolkata 0 3 * * *')).toBeDefined()
@@ -412,7 +425,7 @@ describe('templates view', () => {
     seed()
     render(<Templates client={client} />)
 
-    await rowAction('Delete')
+    await rowAction('Delete…')
     const confirm = await screen.findByRole('alertdialog')
     expect(client.templateDelete).not.toHaveBeenCalled()
     // A confirm has no close X: answering it is the only way past it.
@@ -438,7 +451,7 @@ describe('templates view', () => {
     seed()
     render(<Templates client={client} />)
 
-    await rowAction('Delete')
+    await rowAction('Delete…')
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }))
     fireEvent.click(await screen.findByRole('button', { name: 'New template' }))
     const form = within(await screen.findByRole('dialog'))
@@ -454,7 +467,7 @@ describe('templates view', () => {
     await act(async () => answer())
 
     const row = detail(template.name)
-    expect(row.textContent).toContain('Scheduled')
+    expect(row.textContent).not.toContain('By hand')
   })
 
   it('restores a template whose delete is refused and reopens the confirm with the error', async () => {
@@ -467,12 +480,12 @@ describe('templates view', () => {
     seed()
     render(<Templates client={client} />)
 
-    await rowAction('Delete')
+    await rowAction('Delete…')
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }))
 
     const confirm = within(await screen.findByRole('alertdialog'))
     expect(confirm.getByRole('alert').textContent).toContain('a schedule still fires it')
-    expect(detail(template.name).textContent).toContain('Scheduled')
+    expect(detail(template.name).textContent).not.toContain('By hand')
   })
 
   it('restores nothing when a delete is refused after the signed-in member changed', async () => {
@@ -484,7 +497,7 @@ describe('templates view', () => {
     seed()
     render(<Templates client={client} />)
 
-    await rowAction('Delete')
+    await rowAction('Delete…')
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(client.templateDelete).toHaveBeenCalled())
     act(() => useStore.setState({ identityKey: crypto.randomUUID() }))
@@ -528,7 +541,7 @@ describe('templates view', () => {
     seed()
     render(<Templates client={client} />)
 
-    await rowAction('Delete')
+    await rowAction('Delete…')
     const confirm = await screen.findByRole('alertdialog')
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
@@ -557,7 +570,7 @@ describe('templates view', () => {
     seed()
     render(<Templates client={client} />)
 
-    await rowAction('Delete')
+    await rowAction('Delete…')
     const confirm = await screen.findByRole('alertdialog')
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
@@ -586,7 +599,7 @@ describe('templates view', () => {
     seed()
     render(<Templates client={client} />)
 
-    await rowAction('Delete')
+    await rowAction('Delete…')
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }))
     fireEvent.click(await screen.findByRole('button', { name: 'New template' }))
     const dialog = within(await screen.findByRole('dialog'))
@@ -610,7 +623,7 @@ describe('templates view', () => {
     seed()
     render(<Templates client={client} />)
 
-    await rowAction('Delete')
+    await rowAction('Delete…')
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }))
     fireEvent.click(await screen.findByRole('button', { name: 'New template' }))
     const dialog = within(await screen.findByRole('dialog'))
@@ -684,7 +697,7 @@ describe('templates view', () => {
     await act(async () => answers[0].resolve(schedule))
     await act(async () => answers[1].reject(new ApiError(200, 'schedule.save: refused', -32602)))
 
-    expect(detail(template.name).textContent).toContain('Scheduled')
+    expect(detail(template.name).textContent).not.toContain('By hand')
   })
 
   it('offers no Launch, Delete or Schedule on a template whose save is pending', async () => {
@@ -701,7 +714,7 @@ describe('templates view', () => {
     await userEvent.keyboard('{Enter}')
 
     const menu = within(await screen.findByRole('menu'))
-    expect(menu.getByRole('menuitem', { name: 'Delete' }).getAttribute('aria-disabled')).toBe('true')
+    expect(menu.getByRole('menuitem', { name: 'Delete…' }).getAttribute('aria-disabled')).toBe('true')
     expect(screen.getByRole('button', { name: 'Schedule', hidden: true }).hasAttribute('disabled')).toBe(true)
     expect(screen.getByRole('button', { name: 'Edit', hidden: true }).hasAttribute('disabled')).toBe(false)
   })
@@ -720,7 +733,7 @@ describe('templates view', () => {
     ;(await screen.findByRole('button', { name: `More for ${template.name}` })).focus()
     await userEvent.keyboard('{Enter}')
 
-    expect(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Delete' }).getAttribute('aria-disabled')).toBe('true')
+    expect(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Delete…' }).getAttribute('aria-disabled')).toBe('true')
   })
 
   it('shows a save sent before leaving Templates on the list after coming back, over an older list read', async () => {
@@ -922,7 +935,7 @@ describe('templates view', () => {
     const client = fakeApi({ scheduleList: vi.fn(async () => []) })
     seed()
     render(<Templates client={client} />)
-    await rowAction('Duplicate')
+    await rowAction('Duplicate…')
     const open = within(await screen.findByRole('dialog', { name: 'Duplicate template' }))
     fireEvent.change(open.getByLabelText(/^Task/), { target: { value: 'something else' } })
 
@@ -1003,7 +1016,7 @@ describe('templates view', () => {
     await waitFor(() => expect(dialog.getByRole('button', { name: 'Unschedule' })).toBeDefined())
     await act(async () => list([]))
 
-    expect(detail(template.name).textContent).toContain('Scheduled')
+    expect(detail(template.name).textContent).not.toContain('By hand')
   })
 
   it('keeps a template saved while the list read after a workspace switch was pending', async () => {
@@ -1059,7 +1072,7 @@ describe('templates view', () => {
     })
     seed()
     render(<Templates client={client} />)
-    await rowAction('Delete')
+    await rowAction('Delete…')
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Delete' }))
     act(() => useStore.setState({ activeWorkspace: otherWorkspace.id }))
     await act(async () => refuse(new ApiError(200, 'template.delete: a schedule still fires it', -32002)))
@@ -1094,7 +1107,7 @@ describe('templates view', () => {
     const client = fakeApi({ scheduleList: vi.fn(async () => [schedule]), scheduleDelete: vi.fn(() => new Promise<unknown>(() => {})) })
     seed()
     render(<Templates client={client} />)
-    await screen.findByText(/^Scheduled every day/)
+    await screen.findAllByText(/^Every day/)
     await rowAction('Schedule')
     const dialog = within(await screen.findByRole('dialog', { name: `Schedule ${template.name}` }))
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

@@ -27,6 +27,15 @@ export function cardAction(card: BoardCard, resumes = false): PrimaryAction | un
   return resumes && opensOnly(action) ? undefined : action
 }
 
+const reviewAction: PrimaryAction = { kind: 'open', label: 'Review' }
+
+/** The one action a Home card or row shows beside Resume: what waits on you, else Review or Open, unless Resume takes its place. */
+export function homeAction(card: BoardCard, resumes: boolean): PrimaryAction | undefined {
+  if (card.group === 'needs-you') return cardAction(card, resumes)
+  if (resumes) return undefined
+  return card.group === 'review' ? reviewAction : openAction
+}
+
 /** Resume for a session's row, which a refusal toasts in the server's words. */
 export function useRowResume(run: RunRecord): { label: string; busy: boolean; act: () => void } {
   const resume = useResumeRun()
@@ -44,19 +53,20 @@ export function useRowResume(run: RunRecord): { label: string; busy: boolean; ac
 interface ResumeProps {
   run: RunRecord
   variant?: 'secondary' | 'link'
+  size?: 'sm' | 'card'
   tabIndex?: number
   disabled?: boolean
 }
 
 /** A visible Resume, drawn where useCanResume allows it. No surface it sits on holds a refusal, so that is a toast. */
-export function ResumeButton({ run, variant = 'secondary', tabIndex, disabled }: ResumeProps) {
+export function ResumeButton({ run, variant = 'secondary', size = 'sm', tabIndex, disabled }: ResumeProps) {
   const { label, busy, act } = useRowResume(run)
   const stale = useStale()
   const released = !isTerminal(run.status) && run.sandbox?.released_at
   return (
     <Button
       variant={variant}
-      size="sm"
+      size={size}
       tabIndex={tabIndex}
       disabled={busy || stale || disabled}
       hint={released ? `No sandbox since ${clockTime(released)}` : undefined}
@@ -138,8 +148,8 @@ export function CardActionButton({
 
   return (
     <Button
-      variant="secondary"
-      size="sm"
+      variant={card.group === 'needs-you' ? 'primary' : 'secondary'}
+      size="card"
       data-card-action={action.kind}
       onClick={() => {
         if (action.kind === 'reply') onReply()
@@ -244,12 +254,6 @@ export function ReplyComposer({
             }
           }}
         />
-        {error && (
-          <p role="alert" className="break-words text-ui-sm text-state-failed">
-            {error}
-          </p>
-        )}
-        {!replies && <p role="status" className="text-ui-sm text-muted">{noLongerAnswers}</p>}
         <div className="flex items-center justify-end gap-2">
           <Button type="button" variant="ghost" size="sm" onClick={onDone}>
             Cancel
@@ -258,6 +262,12 @@ export function ReplyComposer({
             {sending ? 'Sending…' : 'Send'}
           </Button>
         </div>
+        {error && (
+          <p role="alert" className="break-words text-ui-sm text-state-failed">
+            {error}
+          </p>
+        )}
+        {!replies && <p role="status" className="text-ui-sm text-muted">{noLongerAnswers}</p>}
       </form>
     </PopoverContent>
   )

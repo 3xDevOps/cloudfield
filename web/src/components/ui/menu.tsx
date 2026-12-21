@@ -3,7 +3,7 @@ import * as React from 'react'
 import { Check, ChevronRight } from '@/components/icons'
 import { Kbd } from '@/components/ui/kbd'
 import { useIsMobile } from '@/lib/breakpoints'
-import { cn, focusRingInset, surface } from '@/lib/utils'
+import { cn, surface } from '@/lib/utils'
 
 export function Menu(props: React.ComponentProps<typeof MenuPrimitive.Root>) {
   return <MenuPrimitive.Root data-slot="menu" {...props} />
@@ -15,9 +15,12 @@ export function MenuTrigger(props: React.ComponentProps<typeof MenuPrimitive.Tri
 
 const sheetAbove = 6
 
+// Radix puts `outline: none` inline on a menu, so the surface's forced-colours edge needs `!` to show.
+const forcedEdge = 'forced-colors:outline-1! forced-colors:outline-solid!'
+
 export function MenuContent({
   className,
-  sideOffset = 4,
+  sideOffset = 6,
   children,
   ...props
 }: React.ComponentProps<typeof MenuPrimitive.Content>) {
@@ -43,11 +46,12 @@ export function MenuContent({
           collisionPadding={8}
           className={cn(
             surface,
-            'z-50 min-w-40 overflow-x-hidden overflow-y-auto p-1 outline-none motion-reduce:animate-none',
+            forcedEdge,
+            'z-50 min-w-45 overflow-x-hidden overflow-y-auto p-1 outline-none motion-reduce:animate-none',
             sheet
               // The scrim's portal mounts once the items are counted, after this one, so the sheet sits a layer above it.
-              ? 'z-[51] max-h-[85dvh] w-screen rounded-b-none border-x-0 border-b-0 pb-[calc(0.25rem+env(safe-area-inset-bottom))] animate-sheet-up'
-              : 'max-h-[min(480px,var(--radix-dropdown-menu-content-available-height))] origin-(--radix-dropdown-menu-content-transform-origin) animate-overlay-in',
+              ? 'z-[51] max-h-[calc(100dvh-52px)] w-screen rounded-t-dialog rounded-b-none pb-[calc(0.25rem+env(safe-area-inset-bottom))] shadow-dialog animate-sheet-up'
+              : 'max-h-[min(480px,var(--radix-dropdown-menu-content-available-height))] max-w-(--radix-dropdown-menu-content-available-width) origin-(--radix-dropdown-menu-content-transform-origin) animate-overlay-in',
             className,
           )}
           {...props}
@@ -59,14 +63,33 @@ export function MenuContent({
   )
 }
 
+// The highlight follows the pointer and the keys at once: a menu never fades or glides it.
 const itemClass = cn(
-  focusRingInset,
-  'relative flex h-7 cursor-default items-center gap-2 rounded-control px-2 text-ui text-text transition-colors duration-100 select-none motion-reduce:transition-none coarse:h-11',
-  'data-[highlighted]:bg-hover-chrome data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
-  '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-3.5 [&_svg]:text-muted',
+  'relative flex h-(--menu-item-height) cursor-default items-center gap-2.25 rounded-control px-2.25 text-ui text-muted outline-none select-none coarse:h-11',
+  'data-[highlighted]:bg-hover data-[highlighted]:text-text data-[highlighted]:[&_svg:not([class*="text-"])]:text-text',
+  // Forced colours repaint the fill, so an outline marks the item Enter picks.
+  'forced-colors:data-[highlighted]:outline-2 forced-colors:data-[highlighted]:-outline-offset-2 forced-colors:data-[highlighted]:outline-solid',
+  'data-[disabled]:pointer-events-none data-[disabled]:text-icon-faint data-[disabled]:[&_svg]:opacity-50',
+  '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-3.75 [&_svg:not([class*="text-"])]:text-icon-faint',
 )
 
-const describedClass = 'h-auto min-h-7 py-1 coarse:h-auto coarse:min-h-11'
+const dangerClass = cn(
+  'text-state-failed [&_svg:not([class*="text-"])]:text-state-failed',
+  'data-[highlighted]:bg-state-failed-soft data-[highlighted]:text-state-failed data-[highlighted]:[&_svg:not([class*="text-"])]:text-state-failed',
+)
+
+const describedClass = 'h-auto min-h-11.5 py-1.5 coarse:h-auto coarse:min-h-11.5'
+
+/** A check item's mark sits at the right end; the room for it stays when it is off, so labels keep one edge. */
+const checkedClass = 'pr-8'
+
+function ItemCheck() {
+  return (
+    <MenuPrimitive.ItemIndicator className="absolute right-2.25 flex items-center">
+      <Check className="size-3.5 text-text" />
+    </MenuPrimitive.ItemIndicator>
+  )
+}
 
 function Described({ children, description }: { children: React.ReactNode; description: React.ReactNode }) {
   return (
@@ -88,12 +111,7 @@ export function MenuItem({
   return (
     <MenuPrimitive.Item
       data-slot="menu-item"
-      className={cn(
-        itemClass,
-        tone === 'danger' && 'text-state-failed [&_svg]:text-state-failed',
-        description !== undefined && describedClass,
-        className,
-      )}
+      className={cn(itemClass, tone === 'danger' && dangerClass, description !== undefined && describedClass, className)}
       {...props}
     >
       {icon}
@@ -113,11 +131,9 @@ export function MenuCheckboxItem({
   ...props
 }: React.ComponentProps<typeof MenuPrimitive.CheckboxItem>) {
   return (
-    <MenuPrimitive.CheckboxItem data-slot="menu-checkbox-item" className={cn(itemClass, 'pl-7', className)} {...props}>
-      <MenuPrimitive.ItemIndicator className="absolute left-2 flex items-center">
-        <Check />
-      </MenuPrimitive.ItemIndicator>
+    <MenuPrimitive.CheckboxItem data-slot="menu-checkbox-item" className={cn(itemClass, checkedClass, className)} {...props}>
       {children}
+      <ItemCheck />
     </MenuPrimitive.CheckboxItem>
   )
 }
@@ -126,7 +142,7 @@ export function MenuLabel({ className, ...props }: React.ComponentProps<typeof M
   return (
     <MenuPrimitive.Label
       data-slot="menu-label"
-      className={cn('px-2 pt-1.5 pb-1 text-ui-sm font-medium text-muted', className)}
+      className={cn('px-2.25 pt-2 pb-1 text-eyebrow text-muted', className)}
       {...props}
     />
   )
@@ -134,7 +150,7 @@ export function MenuLabel({ className, ...props }: React.ComponentProps<typeof M
 
 export function MenuSeparator({ className, ...props }: React.ComponentProps<typeof MenuPrimitive.Separator>) {
   return (
-    <MenuPrimitive.Separator data-slot="menu-separator" className={cn('-mx-1 my-1 h-px bg-seam', className)} {...props} />
+    <MenuPrimitive.Separator data-slot="menu-separator" className={cn('my-1 h-px bg-seam', className)} {...props} />
   )
 }
 
@@ -146,18 +162,18 @@ export function MenuRadioItem({
   className,
   children,
   description,
+  icon,
   ...props
-}: React.ComponentProps<typeof MenuPrimitive.RadioItem> & { description?: React.ReactNode }) {
+}: React.ComponentProps<typeof MenuPrimitive.RadioItem> & { description?: React.ReactNode; icon?: React.ReactNode }) {
   return (
     <MenuPrimitive.RadioItem
       data-slot="menu-radio-item"
-      className={cn(itemClass, 'pl-7', description !== undefined && describedClass, className)}
+      className={cn(itemClass, checkedClass, description !== undefined && describedClass, className)}
       {...props}
     >
-      <MenuPrimitive.ItemIndicator className="absolute left-2 flex items-center">
-        <Check />
-      </MenuPrimitive.ItemIndicator>
+      {icon}
       {description === undefined ? children : <Described description={description}>{children}</Described>}
+      <ItemCheck />
     </MenuPrimitive.RadioItem>
   )
 }
@@ -174,11 +190,11 @@ export function MenuSubTrigger({
   return (
     <MenuPrimitive.SubTrigger
       data-slot="menu-sub-trigger"
-      className={cn(itemClass, 'data-[state=open]:bg-hover-chrome', className)}
+      className={cn(itemClass, 'data-[state=open]:bg-hover data-[state=open]:text-text', className)}
       {...props}
     >
       {children}
-      <ChevronRight className="ml-auto" />
+      <ChevronRight className="ml-auto size-3.25" />
     </MenuPrimitive.SubTrigger>
   )
 }
@@ -188,9 +204,10 @@ export function MenuSubContent({ className, ...props }: React.ComponentProps<typ
     <MenuPrimitive.Portal>
       <MenuPrimitive.SubContent
         data-slot="menu-sub-content"
-        sideOffset={4}
+        // From the trigger's edge, which sits inside the menu's 4px padding.
+        sideOffset={9}
         collisionPadding={8}
-        className={cn(surface, 'z-50 min-w-32 origin-(--radix-dropdown-menu-content-transform-origin) p-1 outline-none animate-overlay-in motion-reduce:animate-none', className)}
+        className={cn(surface, forcedEdge, 'z-50 min-w-45 origin-(--radix-dropdown-menu-content-transform-origin) p-1 outline-none animate-overlay-in motion-reduce:animate-none', className)}
         {...props}
       />
     </MenuPrimitive.Portal>

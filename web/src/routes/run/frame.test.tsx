@@ -93,6 +93,7 @@ beforeEach(() => {
   StubSocket.install()
   useStore.setState({
     hydrated: true,
+    detailsOpen: false,
     runs: {},
     info: serverInfo,
     members: { [alice.id]: alice, [bob.id]: bob },
@@ -189,7 +190,7 @@ describe('run frame', () => {
     }
     const view = open({ account_member_id: bob.id, account_login: 'lgn-console0001', account_login_name: 'console', account_login_per_use: true })
     let badge = await within(screen.getByRole('banner')).findByTitle("Billed per use to Bob's account, login console")
-    expect(within(badge).getByText("Per use · Bob's")).toBeDefined()
+    expect(within(badge).getByText("Per use / Bob's")).toBeDefined()
     expect(within(badge).getByText("Billed per use to Bob's account, login console").className).toContain('sr-only')
     expect(screen.queryByText("On Bob's account, login console")).toBeNull()
     expect(screen.getByRole('banner').textContent).not.toContain('Standard')
@@ -198,12 +199,12 @@ describe('run frame', () => {
 
     open({ account_member_id: alice.id, account_login: 'lgn-console0001', account_login_name: 'console', account_login_per_use: true })
     badge = await within(screen.getByRole('banner')).findByTitle('Billed per use to your account, login console')
-    expect(within(badge).getByText('Per use · yours')).toBeDefined()
+    expect(within(badge).getByText('Per use / yours')).toBeDefined()
     expect(viewNames()).toEqual(teammate)
-    expect(teammate).toEqual(['Terminal', 'Chat', 'Changes', 'Files', 'Browser'])
+    expect(teammate).toEqual(['Terminal', 'Chat', 'Details', 'Changes', 'Files', 'Browser'])
   })
 
-  it('folds a login run\'s state to its dot with the row\'s words when a narrow row is still full, and keeps it for a screen reader', async () => {
+  it('folds a login run\'s state to its mark with the row\'s words when a narrow row is still full, and keeps it for a screen reader', async () => {
     const measure = HTMLElement.prototype.getBoundingClientRect
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       return this.dataset.slot === 'pane-header' ? DOMRect.fromRect({ width: 420, height: 32 }) : measure.call(this)
@@ -218,11 +219,12 @@ describe('run frame', () => {
     const banner = await screen.findByRole('banner')
     const label = within(banner).getByText('Working')
     await waitFor(() => expect(banner.className).toContain('[&_[data-fold=text]]:sr-only'))
+    expect(banner.className).toContain('[&_[data-slot=state-badge]]:gap-0 [&_[data-slot=state-badge]]:px-0.75')
     expect(label.dataset.fold).toBe('text')
     expect(label.getAttribute('role')).toBe('status')
     expect(within(banner).getByText("Bob's login work").className).toContain('shrink-0')
     expect(current()).toBe('Terminal')
-    expect(within(within(banner).getByRole('group', { name: 'Panels' })).getAllByRole('button')).toHaveLength(3)
+    expect(within(within(banner).getByRole('group', { name: 'Panels' })).getAllByRole('button')).toHaveLength(4)
   })
 
   it('folds the per-use badge to its coins last when a narrow row is still full, and keeps who pays for a screen reader', async () => {
@@ -234,14 +236,14 @@ describe('run frame', () => {
     vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) { return header(this) ? 420 : 0 })
     // The row is 30px too wide until the badge drops its words.
     vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
-      return header(this) ? (this.textContent!.includes("Per use · Bob's") ? 450 : 400) : 0
+      return header(this) ? (this.textContent!.includes("Per use / Bob's") ? 450 : 400) : 0
     })
     open({ account_member_id: bob.id, account_login: 'lgn-console0001', account_login_name: 'console', account_login_per_use: true })
     const banner = await screen.findByRole('banner')
     const badge = await within(banner).findByTitle("Billed per use to Bob's account, login console")
     await waitFor(() => expect(badge.textContent).toBe("Billed per use to Bob's account, login console"))
     expect(within(badge).getByText("Billed per use to Bob's account, login console").className).toContain('sr-only')
-    expect(within(banner).queryByRole('group', { name: 'Panels' })).toBeNull()
+    expect(within(banner).getByRole('group', { name: 'Panels' })).toBeDefined()
   })
 
   it('squeezes a run with no login and no per-use badge as before logins, in a narrow tile and with little room for the reason', async () => {
@@ -260,8 +262,7 @@ describe('run frame', () => {
     const banner = await screen.findByRole('banner')
     const label = within(banner).getByText('Working')
     await act(async () => {})
-    expect(label.className).toBe('font-medium')
-    expect(label.parentElement!.className).toContain('shrink-0')
+    expect(label.closest('[data-slot=state-badge]')!.className).toContain('shrink-0')
     view.unmount()
 
     width = 700
@@ -364,7 +365,7 @@ describe('run frame', () => {
 
   it('keeps the model and effort out of the state line and in the agent tooltip', async () => {
     open({ model: 'opus', effort: 'high' })
-    await waitFor(() => expect(screen.getByTitle('Claude Code · Standard · opus · high')).toBeDefined())
+    await waitFor(() => expect(screen.getByTitle('Claude Code / Standard / opus / high')).toBeDefined())
     expect(screen.getByRole('banner').textContent).not.toMatch(/opus|high/)
   })
 
@@ -468,10 +469,9 @@ describe('run frame', () => {
     fireEvent.pointerDown(screen.getByRole('button', { name: 'More' }), { button: 0, ctrlKey: false })
     await userEvent.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Leave a comment…' }))
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Add a note' })))
-    await userEvent.keyboard('{Escape}')
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }))
     await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Add a note' })).toBeNull())
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'More' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Show details' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }))
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
     expect(document.activeElement).not.toBe(screen.getByRole('textbox', { name: 'Add a note' }))
   })
@@ -542,12 +542,99 @@ describe('run frame', () => {
     expect(changes.hasAttribute('inert')).toBe(true)
     expect(useStore.getState().route.params.view).not.toBe('changes')
     fireEvent.click(screen.getByRole('button', { name: 'Close Files' }))
-    expect(screen.getByRole('region', { name: 'Files' }).closest('[data-slot=panel-column]')!.hasAttribute('inert')).toBe(true)
+    expect(screen.getByRole('region', { name: 'Files' }).hasAttribute('inert')).toBe(true)
     expect(panelSwitch('Files').getAttribute('aria-pressed')).toBe('false')
 
     fireEvent.click(panelSwitch('Changes'))
     expect(screen.getByRole('region', { name: 'Changes' })).toBe(changes)
     expect(changes.closest('[inert]')).toBeNull()
+  })
+
+  it('steps back out of an expanded panel with Escape, one layer a press, and stays on the session', () => {
+    wide()
+    follow({ mode: 'acp', acp: true })
+    fireEvent.click(panelSwitch('Changes'))
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Chat', pressed: false }))
+    expect(screen.getByRole('button', { name: 'Hide chat' })).toBeDefined()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.queryByRole('button', { name: 'Hide chat' })).toBeNull()
+    expect(screen.getByRole('button', { name: /^Back to layout/ })).toBeDefined()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.queryByRole('button', { name: /^Back to layout/ })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Expand Changes' })).toBeDefined()
+    expect(useStore.getState().route.name).toBe('run')
+  })
+
+  it('keeps the keyboard on the panel head as Expand, Back to layout and Hide chat take each other\'s place', () => {
+    wide()
+    follow({ mode: 'acp', acp: true })
+    fireEvent.click(panelSwitch('Changes'))
+    const press = (button: HTMLElement) => {
+      button.focus()
+      fireEvent.click(button)
+    }
+    press(screen.getByRole('button', { name: 'Expand Changes' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Back to layout/ }))
+    press(screen.getByRole('button', { name: /^Back to layout/ }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Expand Changes' }))
+    press(screen.getByRole('button', { name: 'Expand Changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Chat', pressed: false }))
+    press(screen.getByRole('button', { name: 'Hide chat' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Chat', pressed: false }))
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Expand Changes' }))
+  })
+
+  it('leaves a panel expanded when Escape is for a field in it', async () => {
+    wide()
+    follow({ mode: 'acp', acp: true })
+    fireEvent.click(panelSwitch('Details'))
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Details' }))
+    const field = (await within(screen.getByRole('complementary', { name: 'Session details' })).findAllByRole('textbox'))[0]!
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(screen.getByRole('button', { name: /^Back to layout/ })).toBeDefined()
+  })
+
+  it('opens a panel content asks for at what it asked for, full size, while another panel is expanded', () => {
+    wide()
+    useStore.setState({ diffs: { run_1: { ...initialDiff, snapshots: [diffSnapshot('2026-08-14T10:05:00Z', { files: [{ path: 'a.go', additions: 1, deletions: 0, status: 'added' }] })] } } })
+    follow({ mode: 'acp', acp: true })
+    fireEvent.click(panelSwitch('Details'))
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Details' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Chat', pressed: false }))
+    fireEvent.click(within(screen.getByRole('region', { name: 'Changes' })).getByRole('button', { name: 'Review' }))
+    expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'changes', diff: 'current', main: 'session' })
+    expect(within(screen.getByRole('region', { name: 'Changes' })).getByRole('button', { name: /^Back to layout/ })).toBeDefined()
+  })
+
+  it('brings the chat over an expanded panel when the keyboard asks for the composer', async () => {
+    wide()
+    follow({ mode: 'acp', acp: true })
+    fireEvent.click(panelSwitch('Details'))
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Details' }))
+    fireEvent.keyDown(screen.getByRole('button', { name: /^Back to layout/ }), { key: 'c' })
+    const composer = screen.getByRole('combobox', { name: 'Message the agent' })
+    expect(screen.getByRole('button', { name: 'Hide chat' })).toBeDefined()
+    expect(composer.closest('[inert]')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(composer))
+  })
+
+  it('keeps a chip pressed above a side panel beside the workbench a panel drag, which opens the panel where it is dropped', () => {
+    // The workbench ends 400px short of the toolbar, as it does with the Session tree open beside it.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.closest('[role=group][aria-label=Panels]')) return DOMRect.fromRect({ x: 1290, y: 10, width: 80, height: 20 })
+      return DOMRect.fromRect({ width: this.matches('[data-bench-area]') ? 1000 : 1400, height: 800 })
+    })
+    follow({ mode: 'acp', acp: true })
+    fireEvent.pointerDown(panelSwitch('Changes'), { button: 0, pointerType: 'mouse', clientX: 1300, clientY: 20 })
+    fireEvent.pointerMove(window, { clientX: 1294, clientY: 20 })
+    expect(useStore.getState().tileDrag).toBeNull()
+    fireEvent.pointerMove(window, { clientX: 300, clientY: 400 })
+    fireEvent.pointerUp(window, { clientX: 300, clientY: 400 })
+    expect(useStore.getState().tileDrag).toBeNull()
+    expect(panelSwitch('Changes').getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('region', { name: 'Changes' }).closest('[inert]')).toBeNull()
   })
 
   it("slides Changes in from Chat's changes bar as from its switch, at the review the bar asked for, and the bar gives way to it while it is open", () => {
@@ -557,8 +644,8 @@ describe('run frame', () => {
     const animate = vi.spyOn(Element.prototype, 'animate')
     fireEvent.click(within(screen.getByRole('region', { name: 'Changes' })).getByRole('button', { name: 'Review' }))
     expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'changes', diff: 'current', main: 'session' })
-    const column = screen.getByRole('button', { name: 'Close Changes' }).closest('[data-slot=panel-column]')
-    expect(animate.mock.contexts).toContain(column)
+    // It grows in from the workbench's right edge, its content fading in.
+    expect(animate.mock.contexts).toContain(screen.getByRole('region', { name: 'Changes' }).querySelector('[data-bench-body]'))
     expect(document.querySelector('[data-slot=changes-bar]')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Close Changes' }))
     expect(document.querySelector('[data-slot=changes-bar]')).not.toBeNull()
@@ -660,22 +747,27 @@ describe('run frame', () => {
     expect(useStore.getState().route.params.view).toBe('changes')
   })
 
+  /** Every box 640px wide but the workbench, which has what is left of it beside a floating assistant. */
+  const benchBeside = (width: number) => vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    return DOMRect.fromRect({ width: this.matches('[data-bench-area]') ? width : 640, height: 800 })
+  })
+
   it('covers all the room left of a floating assistant, and no more, rather than run past the tile', () => {
     // A 900px window less the 260px sidebar leaves 640px, over which a 400px assistant floats.
     atViewport(900)
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 640, height: 800 }))
+    benchBeside(240)
     useStore.setState({ assistantStatus: assistantOn, assistantOpen: true, assistantWidth: 400, sidebarCollapsed: false, sidebarWidth: 260 })
     follow({ mode: 'acp', acp: true }, 'changes')
-    const column = screen.getByRole('region', { name: 'Changes' }).parentElement!
-    expect([column.style.width, column.style.marginRight]).toEqual(['240px', '400px'])
-    expect(screen.queryByRole('separator', { name: 'Resize panels' })).toBeNull()
+    const card = screen.getByRole('region', { name: 'Changes' })
+    expect([card.parentElement!.style.getPropertyValue('--w'), (card.closest('[data-bench-area]')!.parentElement as HTMLElement).style.paddingRight]).toEqual(['240px', '400px'])
+    expect(screen.queryByRole('separator', { name: 'Resize chat and panels' })).toBeNull()
     expect(document.querySelector('[role=tabpanel][aria-label="Chat"]')!.closest('[inert]')).not.toBeNull()
-    expect(column.closest('[inert]')).toBeNull()
+    expect(card.closest('[inert]')).toBeNull()
   })
 
   it('closes the panels covering Chat when Reply asks for the composer', () => {
     atViewport(900)
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 640, height: 800 }))
+    benchBeside(240)
     useStore.setState({ assistantStatus: assistantOn, assistantOpen: true, assistantWidth: 400, sidebarCollapsed: false, sidebarWidth: 260 })
     follow({ mode: 'acp', acp: true }, 'changes')
     act(() => useStore.getState().navigate('run', { runId: 'run_1', view: 'session', focus: 'composer' }, { remember: false }))
@@ -687,7 +779,7 @@ describe('run frame', () => {
 
   it('closes the panels covering Chat for a Reply that mounts the tile afresh', async () => {
     atViewport(900)
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 640, height: 800 }))
+    benchBeside(240)
     useStore.setState({ assistantStatus: assistantOn, assistantOpen: true, assistantWidth: 400, sidebarCollapsed: false, sidebarWidth: 260 })
     follow({ mode: 'acp', acp: true }, 'changes').unmount()
     act(() => useStore.getState().navigate('run', { runId: 'run_1', view: 'session', focus: 'composer' }, { remember: false }))
@@ -697,13 +789,23 @@ describe('run frame', () => {
     expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Message the agent' }))
   })
 
-  it('decides whether panels cover Chat from the width the tile has now, not the one it had when parked', () => {
-    // Only the frames' own size observers report; the rest of the page keeps its sizes.
+  it('lets the chat be used over a covering panel that is expanded', () => {
+    atViewport(900)
+    benchBeside(240)
+    useStore.setState({ assistantStatus: assistantOn, assistantOpen: true, assistantWidth: 400, sidebarCollapsed: false, sidebarWidth: 260 })
+    follow({ mode: 'acp', acp: true }, 'changes')
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Changes' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Chat', pressed: false }))
+    expect(screen.getByRole('combobox', { name: 'Message the agent' }).closest('[inert]')).toBeNull()
+  })
+
+  it('decides whether panels cover Chat from the width the tile has now, not the one it had when parked', async () => {
+    // Only the frames' and their workbenches' own size observers report; the rest of the page keeps its sizes.
     const frames: (() => void)[] = []
     vi.stubGlobal('ResizeObserver', class {
       constructor(private readonly report: ResizeObserverCallback) {}
       observe(target: Element) {
-        if (target.matches('.h-full.min-w-0.flex-col')) frames.push(() => this.report([{ target, contentRect: DOMRect.fromRect({ width: 1400, height: 800 }) } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver))
+        if (target.matches('.h-full.min-w-0.flex-col, [data-bench-area]')) frames.push(() => this.report([{ target, contentRect: DOMRect.fromRect({ width: 1400, height: 800 }) } as unknown as ResizeObserverEntry], this as unknown as ResizeObserver))
       }
       unobserve() {}
       disconnect() {}
@@ -719,18 +821,21 @@ describe('run frame', () => {
     rect.mockReturnValue(DOMRect.fromRect({ width: 1400, height: 800 }))
     act(() => useStore.getState().navigate('run', { runId: 'run_1', view: 'session', focus: 'composer' }, { remember: false }))
     act(() => frames.forEach((report) => report()))
+    // The workbench commits a new size once it has held still for 120ms.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 150)))
     expect(screen.getByRole('region', { name: 'Changes' }).hasAttribute('inert')).toBe(false)
     expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Message the agent' }))
   })
 
   it('marks no main view while panels cover it, and brings the one picked back into sight, the current one too', () => {
     atViewport(900)
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 640, height: 800 }))
+    benchBeside(240)
     useStore.setState({ assistantStatus: assistantOn, assistantOpen: true, assistantWidth: 400, sidebarCollapsed: false, sidebarWidth: 260 })
     follow({ mode: 'acp', acp: true }, 'changes')
     expect(mainView().getAllByRole('tab').map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'false'])
-    // The column runs up to the header's line under the tab, every box 640px wide here, and its title row starts right of it.
-    expect((screen.getByRole('region', { name: 'Changes' }).firstElementChild as HTMLElement).style.paddingLeft).toBe('648px')
+    // The panels start under the chat card's head, which stays in reach.
+    expect(screen.getByRole('region', { name: 'Changes' }).parentElement!.style.getPropertyValue('--y')).toBe('42px')
+    expect(mainView().getByRole('tab', { name: 'Chat' }).closest('[inert]')).toBeNull()
     // Radix ignores a press on the tab its value names, Chat here, so the click alone uncovers.
     fireEvent.click(mainView().getByRole('tab', { name: 'Chat' }))
     expect(current()).toBe('Chat')
@@ -740,7 +845,7 @@ describe('run frame', () => {
 
   it('closes covering panels for a Reply once, so a panel opened after it stays open', () => {
     atViewport(900)
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 640, height: 800 }))
+    benchBeside(240)
     useStore.setState({ assistantStatus: assistantOn, assistantOpen: true, assistantWidth: 400, sidebarCollapsed: false, sidebarWidth: 260 })
     follow({ mode: 'acp', acp: true, status: 'completed' }, 'changes')
     act(() => useStore.getState().navigate('run', { runId: 'run_1', view: 'session', focus: 'composer' }, { remember: false }))
@@ -753,7 +858,7 @@ describe('run frame', () => {
 describe('the Trace view', () => {
   it('follows Session for an Enhanced run and mounts only while shown', () => {
     const view = open({ mode: 'acp', acp: true })
-    expect(offered()).toEqual(['Chat', 'Trace', 'Changes', 'Files', 'Browser', 'Terminal'])
+    expect(offered()).toEqual(['Chat', 'Trace', 'Details', 'Changes', 'Files', 'Terminal', 'Browser'])
     expect(screen.queryByRole('tree', { name: 'Trace' })).toBeNull()
     view.rerender(rerouted('trace'))
     expect(screen.getByRole('tree', { name: 'Trace' })).toBeDefined()
@@ -772,10 +877,10 @@ describe('the Trace view', () => {
 describe('the Files view', () => {
   it('sits between Changes and Browser, and stays for a finished run that still has its checkout', () => {
     const live = open()
-    expect(offered()).toEqual(['Terminal', 'Chat', 'Changes', 'Files', 'Browser'])
+    expect(offered()).toEqual(['Terminal', 'Chat', 'Details', 'Changes', 'Files', 'Browser'])
     live.unmount()
     open({ status: 'completed' })
-    expect(offered()).toEqual(['Terminal', 'Chat', 'Changes', 'Files'])
+    expect(offered()).toEqual(['Terminal', 'Chat', 'Details', 'Changes', 'Files'])
   })
 
   it('is not offered once the checkout is gone or by a gateway that cannot list files', () => {
@@ -805,14 +910,14 @@ describe('the Files view', () => {
     expect(editor.closest('[inert]')).toBeNull()
   })
 
-  it('keeps the session’s presence first in the header row, which takes no room of its own', () => {
+  it('keeps the people on the session right after its state in the toolbar, whatever the view', () => {
     const view = open({ mode: 'acp', member_id: bob.id }, 'session')
     const row = screen.getByRole('banner')
     const presence = within(row).getByRole('group', { name: 'Multiplayer controls' })
-    expect(row.firstElementChild!.nextElementSibling).toBe(presence)
+    expect(presence.previousElementSibling!.matches('[data-slot=state-badge], [role=status], button')).toBe(true)
     view.rerender(rerouted('files'))
     expect(within(row).getByRole('group', { name: 'Multiplayer controls' })).toBeDefined()
-    expect(row.className).toContain('h-8')
+    expect(row.className).toContain('h-(--toolbar-height)')
   })
 })
 
@@ -903,7 +1008,7 @@ describe('switching the mode from More', () => {
     claude({ enhanced_installed: false })
     open()
     await waitFor(() => expect(useStore.getState().agentList).not.toBeNull())
-    expect((await openMore()).getByRole('menuitem', { name: /Enhanced adapter not installed · Set up/ })).toBeDefined()
+    expect((await openMore()).getByRole('menuitem', { name: /Enhanced adapter not installed \/ Set up/ })).toBeDefined()
   })
 
   it('disables the item with the reason after an early refusal', async () => {
@@ -1025,15 +1130,17 @@ describe('the header primary action', () => {
     open({ status: 'needs-attention', pending_inputs: [{ id: 'sudo-1', session_id: 'aether-sudo', kind: 'permission', title }] }, 'session')
     expect(screen.getByText('Permission requested')).toBeDefined()
     fireEvent.click(within(screen.getByRole('toolbar', { name: 'Session actions' })).getByRole('button', { name: 'Answer' }))
-    const details = await screen.findByRole('dialog', { name: 'Session details' })
+    const details = await screen.findByRole('complementary', { name: 'Session details' })
     const card = within(details).getByText(title).closest('[data-slot=request-card]') as HTMLElement
+    // The title is the server's sentence around the command, so there is nothing to copy and run as it stands.
+    expect(within(card).queryByRole('button', { name: 'Copy command' })).toBeNull()
     fireEvent.click(within(card).getByRole('button', { name: 'Approve' }))
     await waitFor(() => expect(api.runInputRespond).toHaveBeenCalledWith('run_1', 'sudo-1', 'allow-once'))
   })
 
   it('reviews an unseen failure on Changes', () => {
     open({ status: 'needs-attention', state: 'failed', outcome_unseen: true })
-    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+    fireEvent.click(within(screen.getByRole('toolbar', { name: 'Session actions' })).getByRole('button', { name: 'Review' }))
     expect(useStore.getState().route.params.view).toBe('changes')
   })
 
@@ -1042,7 +1149,7 @@ describe('the header primary action', () => {
     vi.mocked(api.runRoomList).mockResolvedValue({ messages: [question] })
     open({ unanswered_questions: 1 })
     fireEvent.click(await screen.findByRole('button', { name: 'Answer' }))
-    const details = await screen.findByRole('dialog', { name: 'Session details' })
+    const details = await screen.findByRole('complementary', { name: 'Session details' })
     const card = within(details).getByText('Bob asked').closest('[data-slot=request-card]') as HTMLElement
     await userEvent.type(within(card).getByRole('textbox'), 'yes, keep it')
     fireEvent.click(within(card).getByRole('button', { name: 'Reply' }))
@@ -1054,28 +1161,48 @@ describe('the header primary action', () => {
 
 describe('run details', () => {
   async function details() {
-    fireEvent.click(screen.getByRole('button', { name: 'Show details' }))
-    return within(await screen.findByRole('dialog', { name: 'Session details' }))
+    const chip = screen.getByRole('button', { name: 'Details' })
+    if (chip.getAttribute('aria-pressed') !== 'true') fireEvent.click(chip)
+    return within(await screen.findByRole('complementary', { name: 'Session details' }))
   }
 
-  it('resizes the desktop details panel from its left edge and saves the bounded width', async () => {
+  it('resizes the chat and Details from the gap between them, by pointer and keys, and saves the layout', async () => {
     atViewport(1600)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 1600, height: 900 }))
     open()
-    const panel = await details()
-    const handle = panel.getByRole('separator', { name: 'Resize session details' })
-    expect(handle.getAttribute('aria-valuenow')).toBe('320')
-    handle.focus()
+    await details()
+    const handle = screen.getByRole('separator', { name: 'Resize chat and panels' })
+    expect(handle.getAttribute('aria-valuenow')).toBe(String(1600 - 480 - 8))
     fireEvent.keyDown(handle, { key: 'ArrowLeft' })
-    expect(useStore.getState().runDetailsWidth).toBe(336)
-    fireEvent.pointerDown(handle, { clientX: 400 })
-    fireEvent.pointerMove(window, { clientX: 390 })
+    expect(useStore.getState().runBench.side * 1600).toBeCloseTo(496)
+    fireEvent.keyDown(handle, { key: 'ArrowLeft', shiftKey: true })
+    expect(useStore.getState().runBench.side * 1600).toBeCloseTo(560)
+    fireEvent.pointerDown(handle, { button: 0, clientX: 1000 })
+    fireEvent.pointerMove(window, { clientX: 1100 })
+    expect(useStore.getState().runBench.side * 1600).toBeCloseTo(560)
     fireEvent.pointerUp(window)
-    expect(useStore.getState().runDetailsWidth).toBe(346)
+    expect(useStore.getState().runBench.side * 1600).toBeCloseTo(460)
+    expect(JSON.parse(localStorage.getItem('aether.ui')!).state.runBench.columns).toEqual([['details']])
+    // Home and End take the chat to the least and the most it can have.
+    expect([handle.getAttribute('aria-valuemin'), handle.getAttribute('aria-valuemax')]).toEqual(['380', String(1600 - 300 - 8)])
     fireEvent.keyDown(handle, { key: 'Home' })
-    expect(useStore.getState().runDetailsWidth).toBe(320)
+    expect(handle.getAttribute('aria-valuenow')).toBe('380')
     fireEvent.keyDown(handle, { key: 'End' })
-    expect(useStore.getState().runDetailsWidth).toBe(560)
-    expect(JSON.parse(localStorage.getItem('aether.ui')!).state.runDetailsWidth).toBe(560)
+    expect(handle.getAttribute('aria-valuenow')).toBe(String(1600 - 300 - 8))
+  })
+
+  it("opens Details only when asked where it does not fit beside the chat, and leaves the device's choice for wider windows alone", () => {
+    useStore.setState({ detailsOpen: true })
+    atViewport(800)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 534, height: 800 }))
+    open()
+    const chip = screen.getByRole('button', { name: 'Details' })
+    expect(chip.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(chip)
+    expect(chip.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(chip)
+    expect(chip.getAttribute('aria-pressed')).toBe('false')
+    expect(useStore.getState().detailsOpen).toBe(true)
   })
 
   describe('agent messages', () => {
@@ -1193,7 +1320,7 @@ describe('run details', () => {
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
     follow({ status: 'completed', sandbox: { state: 'none' }, working_branch: 'feat/share', base_branch: 'release' })
     fireEvent.click(screen.getByRole('button', { name: 'Branch details: feat/share' }))
-    const panel = within(await screen.findByRole('dialog', { name: 'Session details' }))
+    const panel = within(await screen.findByRole(width === 390 ? 'dialog' : 'complementary', { name: 'Session details' }))
     expect(panel.getByText('Base').nextElementSibling?.textContent).toBe('release')
     fireEvent.click(panel.getByRole('button', { name: 'Copy branch feat/share' }))
     expect(writeText).toHaveBeenCalledWith('feat/share')
@@ -1216,9 +1343,15 @@ describe('run details', () => {
   it("shows the size of the session's own sandbox against its limit, not a container size the server lists", async () => {
     const gib = 1024 ** 3
     useStore.setState({ info: { ...serverInfo, disk: { ...serverInfo.disk!, containers: [{ owner_kind: 'run', owner_id: 'run_1', bytes: 9 * gib }] } } })
-    open({ sandbox: { state: 'awake', disk: { bytes: 3 * gib, limit_bytes: 32 * gib, parts: { data: 3 * gib }, measured_at: new Date().toISOString() } } })
-    const facts = within((await details()).getByRole('region', { name: 'Details' }))
-    expect(facts.getByText('Sandbox size').nextElementSibling?.textContent).toBe('3.0 GB of its 32.0 GB limitdata disk with /tmp 3.0 GBmeasured now')
+    // Opening Details can take over a second on a busy machine, and the age is read from the clock.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      open({ sandbox: { state: 'awake', disk: { bytes: 3 * gib, limit_bytes: 32 * gib, parts: { data: 3 * gib }, measured_at: new Date().toISOString() } } })
+      const facts = within((await details()).getByRole('region', { name: 'Details' }))
+      expect(facts.getByText('Sandbox size').nextElementSibling?.textContent).toBe('3.0 GB of its 32.0 GB limitdata disk with /tmp 3.0 GBmeasured now')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('says once why a session an older server parked at its disk limit needs you, and puts Resume on that card on a phone, where the sheet covers the header', async () => {
@@ -1246,7 +1379,7 @@ describe('run details', () => {
     const gib = 1024 ** 3
     open({ sandbox: { state: 'ending', step: 'Saving work', disk: { bytes: 33 * gib, limit_bytes: 32 * gib, parts: { data: 33 * gib }, measured_at: new Date().toISOString() } } })
     const facts = within((await details()).getByRole('region', { name: 'Details' }))
-    expect(facts.getByText('Closing')).toBeDefined()
+    expect(facts.getByText('Sandbox', { selector: 'dt' }).nextElementSibling?.textContent).toBe('Closing')
     expect(facts.queryByText('Sandbox size')).toBeNull()
   })
 
@@ -1411,7 +1544,7 @@ describe('run details', () => {
     vi.mocked(api.runRoomList).mockResolvedValue({ messages: [wake] })
     open({ controller_member_id: alice.id, harness: 'gemini' })
     fireEvent.click(await within(screen.getByRole('toolbar', { name: 'Session actions' })).findByRole('button', { name: 'Agent mail' }))
-    const panel = within(await screen.findByRole('dialog', { name: 'Session details' }))
+    const panel = within(await screen.findByRole('complementary', { name: 'Session details' }))
     const card = within(panel.getByText('Unread agent mail').closest('[data-slot=request-card]') as HTMLElement)
     const dismissal = 'Dismiss types nothing. The agent still finds this mail the next time it reads its inbox.'
     expect(card.getByRole('button', { name: 'Take control to decide' })).toBeDefined()
@@ -1537,8 +1670,8 @@ describe('run details', () => {
     open()
     let panel = await details()
     await userEvent.type(panel.getByRole('textbox', { name: 'Add a note' }), 'reviewing now{Enter}')
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session details' })).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Session details' })).toBeNull())
     await act(async () => post.reject(refusal('run.room.post: 403 forbidden: notes are closed on this session')))
     panel = await details()
     expect(panel.getByRole('alert').textContent).toContain('403 forbidden: notes are closed on this session')
@@ -1788,7 +1921,9 @@ describe('the session composer', () => {
     const chat = within(box.closest<HTMLElement>('[role="tabpanel"]')!)
     expect((await chat.findByRole('alert')).textContent).toContain('Nothing was sent. Your draft was kept.')
     expect(box).toHaveProperty('value', 'keep this draft')
-    expect(screen.getByText(/^Sends a suggestion/).className).not.toContain('sr-only')
+    const suggestion = screen.getByText(/^Sends a suggestion/)
+    expect(suggestion.className, 'the box\'s description, never a line under it').toBe('sr-only')
+    expect(box.getAttribute('aria-describedby')).toBe(suggestion.id)
     expect(api.runRoomPost).not.toHaveBeenCalled()
     await userEvent.click(box)
     await userEvent.keyboard('{Enter}')
@@ -1926,7 +2061,7 @@ describe('the desktop header row', () => {
   /**
    * Lays the header row out at `width()` as Chromium would: 500px for what never folds, 300px under 560px where the reason has
    * gone, 40px for each word of the state, 164px for the pull request with its gap, 64px for a Review button,
-   * and 118px for the panel switches or 28px for the Panels menu.
+   * and 118px for the panel bar, which never folds.
    */
   function laidOut(width: () => number) {
     const header = () => document.querySelector<HTMLElement>('[data-slot=pane-header]')!
@@ -1934,7 +2069,7 @@ describe('the desktop header row', () => {
       + (wordsFolded() ? 0 : header().querySelectorAll('[data-fold=text]').length * 40)
       + (pullRequestInRow() ? 164 : 0)
       + (within(header()).queryByRole('button', { name: 'Review' }) ? 64 : 0)
-      + (switchesInRow() ? 118 : 28)
+      + 118
     const row = (node: Element) => node.matches('[data-slot=pane-header]')
     vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) { return row(this) ? width() : 0 })
     vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) { return row(this) ? Math.max(width(), needs()) : 0 })
@@ -1965,7 +2100,7 @@ describe('the desktop header row', () => {
   const pullRequestInRow = () => screen.queryByRole('group', { name: 'Pull request' }) !== null
   const switchesInRow = () => screen.queryByRole('group', { name: 'Panels' }) !== null
 
-  it('lets the words go first, then moves the pull request into More, and folds the panel switches last, bringing each back as room returns', async () => {
+  it('lets the words go first, then moves the pull request into More, keeps the panel bar, and brings each back as room returns', async () => {
     xterm.enabled = false
     wide()
     const origin = 'git@github.com:acme/app.git'
@@ -1987,7 +2122,6 @@ describe('the desktop header row', () => {
     const words = document.querySelectorAll('[data-slot=pane-header] [data-fold=text]').length * 40
     const full = 500 + words + 164 + 118
     expect([wordsFolded(), switchesInRow()]).toEqual([false, true])
-    expect(panelSwitch('Changes').className).not.toContain('bg-raised')
 
     width = full - 1
     resized()
@@ -2000,24 +2134,6 @@ describe('the desktop header row', () => {
     expect(screen.getByRole('menuitem', { name: /Pull request #7/ })).toBeDefined()
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
 
-    width = 500 + 118 - 1
-    resized()
-    expect(switchesInRow()).toBe(false)
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Panels' }), { button: 0, ctrlKey: false })
-    const changes = screen.getByRole('menuitemcheckbox', { name: 'Changes' })
-    expect(changes.getAttribute('aria-checked')).toBe('false')
-    fireEvent.click(changes)
-    expect(screen.getByRole('region', { name: 'Changes' })).toBeDefined()
-    fireEvent.click(screen.getByRole('button', { name: 'Close Changes' }))
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Panels' }))
-
-    // A part comes back, the last folded first, only once the row has 2px more than it took: the switches took 90px.
-    width = 500 + 28 + 92
-    resized()
-    expect(switchesInRow()).toBe(false)
-    width += 1
-    resized()
-    expect([wordsFolded(), pullRequestInRow(), switchesInRow()]).toEqual([true, false, true])
     width = 500 + 118 + 166
     resized()
     expect(pullRequestInRow()).toBe(false)
@@ -2039,36 +2155,18 @@ describe('the desktop header row', () => {
     width = full + 3
     resized()
     expect([wordsFolded(), pullRequestInRow(), switchesInRow()]).toEqual([false, true, true])
-    fireEvent.click(panelSwitch('Changes'))
-    expect(panelSwitch('Changes').className).toContain('bg-raised')
   })
 
-  it('keeps the keyboard on the Panels menu or a switch as the switches fold and unfold under it', async () => {
+  it("hands the keyboard to a panel's chip when its Close takes the panel away", () => {
     xterm.enabled = false
     wide()
-    // A teammate's question an earlier case left would take the header's primary from Review.
-    vi.mocked(api.runRoomList).mockResolvedValue({ messages: [] })
-    // Review takes the room the switches need, until Changes is shown.
-    let width = 650
-    const resized = laidOut(() => width)
-    follow({ mode: 'acp', acp: true, status: 'needs-attention', state: 'failed', outcome_unseen: true })
-    expect(switchesInRow()).toBe(false)
-    const panels = screen.getByRole('button', { name: 'Panels' })
-    act(() => panels.focus())
-    fireEvent.keyDown(panels, { key: 'Enter' })
-    const changes = screen.getByRole('menuitemcheckbox', { name: 'Changes' })
-    act(() => changes.focus())
-    fireEvent.keyDown(changes, { key: 'Enter' })
-    await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
-    expect(switchesInRow()).toBe(true)
+    follow({ mode: 'acp', acp: true })
+    fireEvent.click(panelSwitch('Changes'))
+    const close = screen.getByRole('button', { name: 'Close Changes' })
+    act(() => close.focus())
+    fireEvent.click(close)
     expect(document.activeElement).toBe(panelSwitch('Changes'))
-
-    fireEvent.click(screen.getByRole('button', { name: 'Close Changes' }))
-    expect(switchesInRow()).toBe(false)
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Panels' }))
-
-    width = 2000
-    resized()
-    expect(document.activeElement).toBe(panelSwitch('Changes'))
+    expect(panelSwitch('Changes').getAttribute('aria-pressed')).toBe('false')
   })
+
 })

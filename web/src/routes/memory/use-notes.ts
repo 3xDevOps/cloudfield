@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { ApiError, type Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { MemoryBriefResult, MemoryItem } from '@/lib/types'
-import { listLimit, reads, type Filter, type Listing } from '@/routes/memory/model'
+import { listLimit, narrowed, reads, type Filter, type Listing } from '@/routes/memory/model'
 import { useStore } from '@/store'
 
 const METHOD_NOT_FOUND = -32601
@@ -44,14 +44,14 @@ export function useNotes(client: Api, workspaceID: string, words: string, filter
   const [brief, setBrief] = useState<Brief>({ kind: 'loading' })
   const requests = useRef({ list: 0, all: 0, brief: 0 })
   // The All pair is the list itself on the All filter with no words, so it is read once.
-  const listIsAll = filter === 'all' && !words
+  const listIsAll = !narrowed(filter) && !words
   const covered = useRef(listIsAll)
   covered.current = listIsAll
 
   const readList = useCallback(async () => {
     const id = ++requests.current.list
     // The All pair keeps its own request id, so its counts land even when the viewer has moved on.
-    const allID = filter === 'all' && !words ? ++requests.current.all : 0
+    const allID = listIsAll ? ++requests.current.all : 0
     try {
       const listing = await readPair(client, workspaceID, words, filter)
       if (allID && allID === requests.current.all) setAll(listing)
@@ -63,12 +63,12 @@ export function useNotes(client: Api, workspaceID: string, words: string, filter
       const unsupported = error instanceof ApiError && (error.code === METHOD_NOT_FOUND || (error.status === 404 && error.code === undefined))
       setLoad(unsupported ? { kind: 'unsupported' } : { kind: 'failed', message: message(error) })
     }
-  }, [client, workspaceID, words, filter])
+  }, [client, workspaceID, words, filter, listIsAll])
 
   const readAll = useCallback(async () => {
     const id = ++requests.current.all
     try {
-      const listing = await readPair(client, workspaceID, '', 'all')
+      const listing = await readPair(client, workspaceID, '', { show: 'all' })
       if (id === requests.current.all) setAll(listing)
     } catch {
       // The list read reports the same failure; the counts only go stale.

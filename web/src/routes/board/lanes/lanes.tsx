@@ -616,9 +616,9 @@ export function LanesView(props: LanesViewProps) {
       ref={scroller}
       role="region"
       aria-label="Session lanes"
-      className="relative min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto bg-canvas"
+      className="relative min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto bg-soft"
     >
-      <div className="sticky top-0 z-20 flex border-b border-seam bg-canvas" style={{ height: axisHeight, width: totalWidth }}>
+      <div className="sticky top-0 z-20 flex border-b border-seam bg-soft" style={{ height: axisHeight, width: totalWidth }}>
         <div className="shrink-0" style={{ width: g.labelWidth }} />
         <div
           tabIndex={0}
@@ -664,7 +664,7 @@ export function LanesView(props: LanesViewProps) {
           {tickMarks.map((tick) => (
             <span key={tick.t} className="absolute inset-y-0 border-l border-dashed border-seam" style={{ left: xOf(tick.t, g.window, g.width) }} />
           ))}
-          {nowShown && <span className="absolute inset-y-0 w-px bg-icon-faint" style={{ left: nowX }} />}
+          {nowShown && <span className="absolute inset-y-0 w-px bg-(--text-muted)" style={{ left: nowX }} />}
         </div>
         <Hairlines edges={hairlines} anchors={anchors} g={g} height={layout.height} receded={focusKey !== undefined} />
         <EdgeStrokes shapes={shapes} g={g} height={layout.height} />

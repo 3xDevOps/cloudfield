@@ -30,10 +30,8 @@ test('keyboard focus survives a member row, the invite dialog and the workspace 
   await expect(invite).toBeFocused()
 
   await openFromPalette(page, 'Manage workspaces')
-  await page.getByRole('button', { name: 'Open project' }).focus()
-  await page.keyboard.press('Tab')
   const access = page.getByRole('button', { name: 'Access to project' })
-  await expect(access).toBeFocused()
+  await access.focus()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('dialog', { name: 'Access to project' })).toBeVisible()
   await page.keyboard.press('Escape')

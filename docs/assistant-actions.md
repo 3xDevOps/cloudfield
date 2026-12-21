@@ -798,16 +798,16 @@ The steps take the browser only while nobody drives it:
 Opening or using the Assistant hands back the browser if you are driving
 it, so a browser card you approve runs; nobody else's hold is ever taken.
 A shell you drive is not handed back this way: press **Release** first.
-While they run, the Browser tab's toolbar reads **The Assistant is
-driving** with **Take over** beside it, also while a step's page is
+While they run, the row under the Browser's toolbar reads **The Assistant is
+driving** with **Take control** beside it, also while a step's page is
 still loading, and the card shows **Stop steps**. A spinner on the
-reload button marks a page still loading. **Take over** pressed during a
+reload button marks a page still loading. **Take control** pressed during a
 step's page load takes effect when that load ends or reaches its time
-limit; until then the button reads **Taking over when the page finishes
+limit; until then the button reads **Taking control when the page finishes
 loading** and takes no second press. If the steps end first, as after
 Stop steps, the waiting takeover takes the page when nobody holds it, and
-otherwise the toolbar names who drives, with **Take over** again. To end
-the steps at once, press **Stop steps**: on the card, or beside **Take over** in the Browser tab
+otherwise the row names who drives, with **Take control** again. To end
+the steps at once, press **Stop steps**: on the card, or beside **Take control** in the Browser
 while your own Assistant drives, where it says what the card's Stop
 steps says until the card ends. Stop steps, Off, Pause, a takeover, the
 2 minutes and a server restart end them as they end a terminal's steps; a

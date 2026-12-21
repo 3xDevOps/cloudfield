@@ -62,7 +62,7 @@ describe('assistantView', () => {
     const records = new Map([['ev:9', record({})], ['ev:10', record({ outcome: 'succeeded' })]])
     const view = assistantView([block(message), ...[...records].map(([id, r]) => notice(Number(id.slice(3)), r))], [], { records, calls: new Map() })
     expect(view.actions.map((a) => [a.state, a.approval])).toEqual([['done', 'rule rule-7k2m']])
-    expect(stateLine(view.actions[0]!, false)).toBe('Done · approved by your rule rule-7k2m')
+    expect(stateLine(view.actions[0]!, false)).toBe('Done / approved by your rule rule-7k2m')
   })
 
   it('gives the record of an acknowledged kill to that call, not to the refused one before it', () => {
@@ -396,7 +396,7 @@ describe('launchLine', () => {
   it('names a launch\'s agent and model from the tool\'s own inputs', () => {
     const names = { run: () => undefined, workspace: () => 'api', agent: () => 'Claude Code', sharer: () => undefined }
     const [launched] = assistantView([block({ id: '1:t0', name: 'aether_launch_session', input: { workspace_id: 'ws1', harness: 'claude', model: 'opus', task: 'x' }, result: { run_id: 'r1' } })], []).actions
-    expect(launchLine(launched!, names)).toBe('session · api · Claude Code opus')
+    expect(launchLine(launched!, names)).toBe('session / api / Claude Code opus')
   })
 })
 
