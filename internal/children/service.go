@@ -116,6 +116,8 @@ type Store interface {
 	store.Store
 	store.ChildStore
 	ReleasedTree(ctx context.Context, run domain.RunID) (artifact.Receipt, bool, error)
+	KeptUntoldParents(ctx context.Context) ([]domain.PublishRefusal, error)
+	TellKeptParent(ctx context.Context, kept []domain.PublishRefusal, at time.Time) error
 	GetRunMessageByIdempotency(ctx context.Context, from domain.RunID, key string) (*store.RunMessage, error)
 }
 
@@ -336,6 +338,9 @@ func (s *Service) reconcile(ctx context.Context) {
 	}
 	if err := s.noticeStopped(ctx); err != nil && ctx.Err() == nil {
 		slog.Warn("children: stopped notices failed", "error", err)
+	}
+	if err := s.noticeKept(ctx); err != nil && ctx.Err() == nil {
+		slog.Warn("subsessions: kept checkout notices failed", "error", err)
 	}
 	if err := s.publishWaiting(ctx); err != nil && ctx.Err() == nil {
 		slog.Warn("subsessions: publish waiting sessions", "error", err)

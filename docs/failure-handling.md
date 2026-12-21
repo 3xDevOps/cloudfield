@@ -3881,7 +3881,7 @@ removed, or the session is archived.
 
 **A subsession's kept checkout** is its parent session's to settle while the
 parent is open: the person has no **Needs you** item and gets no push. The
-parent's agent deletes it with [`subsession
+parent's agent gets one message about it and deletes it with [`subsession
 discard`](coordination.md#subsessions). Once
 the parent has ended, one item under the parent covers its own kept checkout
 and those of its subsessions: `attention.list` gives each subsession's id,

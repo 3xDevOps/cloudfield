@@ -167,3 +167,50 @@ func TestCheckoutsKeptBeforeTheUpgradeAreToldAlready(t *testing.T) {
 		t.Fatalf("the kept checkout after the migration = %+v, %v; want it told", rows, err)
 	}
 }
+
+// The upgrade that has a parent settle its subsessions' kept checkouts has
+// each open parent told of those it finds, and their owner untold, so that
+// the person hears of them once the parent ends. An ended parent's stay
+// told to the owner, and no parent is told of them.
+func TestTheUpgradeLeavesKeptCheckoutsToTheirOpenParents(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "aether.db")
+	raw := openLegacy(t, path, 210)
+	if _, err := raw.Exec(`
+		INSERT INTO members (id, display_name, public_key, color, role, created_at)
+			VALUES ('m1', 'Ada', ?, '#e6194b', 'admin', 1);
+		INSERT INTO workspaces (id, name, created_at, environment, base_branch, steer_others, origin)
+			VALUES ('w1', 'proj', 1, '{}', 'main', '', '');
+		INSERT INTO runs (id, workspace_id, member_id, task, harness, mode, status, branch, worktree, created_at) VALUES
+			('open', 'w1', 'm1', 'a', 'claude', 'acp', 'running', 'b', 'w', 1), ('over', 'w1', 'm1', 'a', 'claude', 'acp', 'completed', 'b', 'w', 1),
+			('c1', 'w1', 'm1', 'a', 'claude', 'acp', 'completed', 'b', 'w', 1), ('c2', 'w1', 'm1', 'a', 'claude', 'acp', 'completed', 'b', 'w', 1);
+		INSERT INTO run_children (run_id, parent_run_id, root_run_id, tree_key, workspace_id, owner_member_id, account_member_id,
+			harness, mode, purpose, task, base_commit, base_branch, idempotency_key, request_hash, state, created_at)
+			SELECT id, CASE id WHEN 'c1' THEN 'open' ELSE 'over' END, 'open', 'k', 'w1', 'm1', 'm1', 'claude', 'acp', 'p', 't', 'c', 'main', id, id, 'started', 1
+			FROM runs WHERE id IN ('c1', 'c2');
+		INSERT INTO run_publish_refusals (run_id, repo_key, workspace_id, branch, refused_tip, head, size, whole, bound, outcome, updated_at, told_at)
+			SELECT run_id, run_id, 'w1', 'b', '', 'h', 0, 0, 0, 'checkout-kept', 1, 1 FROM run_children;`, testKey(t, "")); err != nil {
+		t.Fatalf("seed rows: %v", err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open (migration from v210): %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	rows, err := db.KeptUntoldParents(t.Context())
+	if err != nil || len(rows) != 1 || rows[0].Run != "c1" || rows[0].Told {
+		t.Fatalf("parents to tell after the upgrade = %+v, %v; want c1's alone, its owner untold", rows, err)
+	}
+	if err = db.TellKeptParent(t.Context(), rows, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err = db.KeptUntoldParents(t.Context()); err != nil || len(rows) != 0 {
+		t.Fatalf("parents to tell once told = %+v, %v; want none", rows, err)
+	}
+	if rows, err = db.ListPublishRefusals(t.Context(), "c2"); err != nil || !rows[0].Told {
+		t.Fatalf("an ended parent's = %+v, %v; want its owner told still", rows, err)
+	}
+}

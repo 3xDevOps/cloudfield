@@ -2555,7 +2555,12 @@ subsession of an agent without
 subsession that ends with no final report, none at all or none since a
 person reopened it, sends one message saying so (`Subsession <id>
 (<purpose>) ended <status> with no new final report`), with its latest report of any outcome (summary and
-time) and its branch. A live attached subsession that has been waiting (for
+time) and its branch. When the server [keeps the
+checkout](failure-handling.md#a-kept-checkout) of an ended subsession, its open
+parent gets one message that names each kept branch with the reason and the
+commands that settle it. A parent with no sandbox keeps the message unread; none
+is started for it. A checkout kept again after a resume is told again. A live
+attached subsession that has been waiting (for
 anything), `answered`, or waiting on a `needs-input` answer for over an hour
 while its parent is live sends the parent one message per quiet spell: its
 state and for how long, its status reason, its latest report, and the commands

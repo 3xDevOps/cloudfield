@@ -1,0 +1,67 @@
+package children
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store"
+)
+
+// noticeKept tells each open parent once of the checkouts the server keeps
+// of a subsession that ended, those kept before this server started too.
+func (s *Service) noticeKept(ctx context.Context) error {
+	rows, err := s.cfg.Store.KeptUntoldParents(ctx)
+	if err != nil {
+		return err
+	}
+	for len(rows) > 0 {
+		n := 1
+		for n < len(rows) && rows[n].Run == rows[0].Run {
+			n++
+		}
+		kept := rows[:n]
+		rows = rows[n:]
+		c, err := s.cfg.Store.GetChild(ctx, kept[0].Run)
+		if err != nil {
+			return err
+		}
+		run, err := s.cfg.Store.GetRun(ctx, c.RunID)
+		if err != nil {
+			return err
+		}
+		// The end tells a checkout kept again after a resume apart, and a
+		// resend after a failed stamp is a no-op.
+		key := "child-kept:" + string(c.RunID)
+		if run.FinishedAt != nil {
+			key += ":" + run.FinishedAt.UTC().Format(time.RFC3339Nano)
+		}
+		for _, row := range kept {
+			key += ":" + string(row.Key)
+		}
+		if err = s.mailTo(ctx, c.RunID, c.ParentRunID, s.keptNotice(ctx, c, kept), "child-kept:"+digest(key), true); err != nil && !errors.Is(err, store.ErrIdempotencyConflict) {
+			continue
+		}
+		if err = s.cfg.Store.TellKeptParent(ctx, kept, s.cfg.Now()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// keptNotice puts the commands before the reasons, which can pass the
+// mailbox's body limit.
+func (s *Service) keptNotice(ctx context.Context, c *domain.ChildReservation, kept []domain.PublishRefusal) string {
+	cli := s.cfg.Runs.RunCLI(ctx, c.ParentRunID)
+	var b strings.Builder
+	fmt.Fprintf(&b, "Cloudfield keeps the checkout of your subsession %s (%s), which ended: it holds work no branch has.", c.RunID, c.Purpose)
+	fmt.Fprintf(&b, "\nTo delete the checkout with that work, which cannot be undone: %s subsession discard --run-id %s", cli, c.RunID)
+	b.WriteString("\nIf you leave it, Cloudfield keeps the checkout, and asks your session's owner about it once your session ends.")
+	for _, row := range kept {
+		fmt.Fprintf(&b, "\nBranch %s: %s", row.Branch, row.Failure)
+	}
+	return b.String()
+}

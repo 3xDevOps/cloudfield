@@ -9,7 +9,8 @@ import (
 )
 
 // SetPublishRefusal records r, replacing the row of its run and repository.
-// A row whose outcome stays the same keeps whether its owner was told.
+// A row whose outcome stays the same keeps whether its owner and its parent
+// session were told.
 func (d *DB) SetPublishRefusal(ctx context.Context, r domain.PublishRefusal) error {
 	at, err := encodeTime(r.UpdatedAt)
 	if err != nil {
@@ -26,6 +27,7 @@ func (d *DB) SetPublishRefusal(ctx context.Context, r domain.PublishRefusal) err
 		   workspace_id = excluded.workspace_id, branch = excluded.branch, refused_tip = excluded.refused_tip,
 		   head = excluded.head, size = excluded.size, whole = excluded.whole, bound = excluded.bound,
 		   told_at = CASE WHEN outcome = excluded.outcome THEN told_at END,
+		   parent_told_at = CASE WHEN outcome = excluded.outcome THEN parent_told_at END,
 		   outcome = excluded.outcome, error = excluded.error, updated_at = excluded.updated_at`,
 		r.Run, r.Key, r.Workspace, r.Branch, r.Tip, r.Head, r.Size, whole, r.Bound, r.Outcome, r.Failure, at,
 	); err != nil {
@@ -79,6 +81,17 @@ func (d *DB) KeptSubsessions(ctx context.Context, parent domain.RunID) ([]domain
 		WHERE rc.parent_run_id = ? AND rc.detached = 0 AND p.outcome = ? AND r.status IN (`+terminalStatuses+`)
 			AND r.archived_at IS NULL AND r.worktree <> ''
 		ORDER BY rc.created_at, rc.run_id, p.repo_key`, parent, domain.PublishCheckoutKept)
+}
+
+// KeptUntoldParents lists the checkout-kept rows of attached, ended
+// subsessions whose parent is open and was not told of them, the oldest
+// subsession first.
+func (d *DB) KeptUntoldParents(ctx context.Context) ([]domain.PublishRefusal, error) {
+	return d.publishRefusals(ctx, ` JOIN run_children rc ON rc.run_id = p.run_id JOIN visible_runs r ON r.id = p.run_id
+		JOIN visible_runs parent ON parent.id = rc.parent_run_id
+		WHERE rc.detached = 0 AND p.outcome = ? AND p.parent_told_at IS NULL AND r.status IN (`+terminalStatuses+`)
+			AND r.worktree <> '' AND parent.status NOT IN (`+terminalStatuses+`)
+		ORDER BY rc.created_at, rc.run_id, p.repo_key`, domain.PublishCheckoutKept)
 }
 
 func (d *DB) publishRefusals(ctx context.Context, from string, args ...any) ([]domain.PublishRefusal, error) {

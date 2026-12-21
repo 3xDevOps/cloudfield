@@ -114,6 +114,16 @@ func (d *DB) TellCheckoutRefusal(ctx context.Context, run, key domain.RunID, sin
 // TellKeptCheckouts records that the owner is told, at at, of the kept
 // checkouts of the rows kept.
 func (d *DB) TellKeptCheckouts(ctx context.Context, kept []domain.PublishRefusal, at time.Time) error {
+	return d.tellKept(ctx, "told_at", kept, at)
+}
+
+// TellKeptParent records that the parent session is told, at at, of the
+// kept checkouts of the rows kept.
+func (d *DB) TellKeptParent(ctx context.Context, kept []domain.PublishRefusal, at time.Time) error {
+	return d.tellKept(ctx, "parent_told_at", kept, at)
+}
+
+func (d *DB) tellKept(ctx context.Context, column string, kept []domain.PublishRefusal, at time.Time) error {
 	now, err := encodeTime(at)
 	if err != nil {
 		return fmt.Errorf("store: tell kept checkouts: %w", err)
@@ -123,7 +133,7 @@ func (d *DB) TellKeptCheckouts(ctx context.Context, kept []domain.PublishRefusal
 		args = append(args, k.Run, k.Key)
 	}
 	if _, err = d.db.ExecContext(ctx,
-		`UPDATE run_publish_refusals SET told_at = ? WHERE outcome = ? AND told_at IS NULL AND (run_id, repo_key) IN (VALUES `+
+		`UPDATE run_publish_refusals SET `+column+` = ? WHERE outcome = ? AND `+column+` IS NULL AND (run_id, repo_key) IN (VALUES `+
 			strings.TrimSuffix(strings.Repeat("(?, ?), ", len(kept)), ", ")+`)`,
 		args...,
 	); err != nil {
