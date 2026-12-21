@@ -1,5 +1,6 @@
 import type * as React from 'react'
 import { memo, useLayoutEffect, useRef } from 'react'
+import { useReducedMotion } from '@/lib/hooks'
 import { cn } from '@/lib/utils'
 
 export type Tone =
@@ -121,9 +122,10 @@ const tileRadius: Record<MarkSize, number> = { 12: 0.5, 14: 0.5, 16: 1, 20: 1 }
  */
 function Tiles({ size, live }: { size: MarkSize; live: boolean }) {
   const ref = useRef<HTMLSpanElement>(null)
+  const reduced = useReducedMotion()
   useLayoutEffect(() => {
     if (live) for (const animation of ref.current!.getAnimations({ subtree: true })) animation.startTime = 0
-  }, [live])
+  }, [live, reduced])
   const quarter = size / 2
   const square = (x: number, y: number) => <rect key={`${x} ${y}`} x={x + 1} y={y + 1} width={quarter - 2} height={quarter - 2} rx={tileRadius[size]} />
   return (

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { Spinner } from '@/components/ui/spinner'
 import { type MarkSize, StatusMark } from '@/components/ui/status-dot'
 
@@ -83,6 +83,37 @@ test('a live mark pins its tiles to the start of the document timeline, so marks
   rerender(<StatusMark tone="working" />)
   render(<StatusMark tone="working" still />)
   expect(pinned.map((animation) => animation.startTime)).toEqual([0, 0])
+  tiles.mockRestore()
+})
+
+test('a live mark mounted under reduced motion pins its tiles when motion is allowed, so it steps with marks mounted later', () => {
+  let reduced = true
+  const changes = new Set<() => void>()
+  const media = vi.spyOn(window, 'matchMedia').mockImplementation(
+    (query: string) =>
+      ({
+        get matches() {
+          return reduced && query.includes('prefers-reduced-motion')
+        },
+        addEventListener: (_: string, change: () => void) => changes.add(change),
+        removeEventListener: (_: string, change: () => void) => changes.delete(change),
+      }) as unknown as MediaQueryList,
+  )
+  const pinned: { startTime: number | null }[] = []
+  const tiles = vi.spyOn(Element.prototype, 'getAnimations').mockImplementation(() => {
+    if (reduced) return []
+    const animation = { startTime: null }
+    pinned.push(animation)
+    return [animation] as unknown as Animation[]
+  })
+  render(<StatusMark tone="working" />)
+  expect(pinned).toEqual([])
+  act(() => {
+    reduced = false
+    for (const change of changes) change()
+  })
+  expect(pinned.map((animation) => animation.startTime)).toEqual([0])
+  media.mockRestore()
   tiles.mockRestore()
 })
 
