@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils'
 import { roleLabel } from '@/routes/members/roster'
 import { ErrorLine, type SignIn } from '@/routes/onboarding/edge-link'
 import { StatusMark } from '@/components/ui/status-dot'
+import { well } from '@/components/ui/code'
 
 const installCommand = 'curl -fsSL https://raw.githubusercontent.com/3xDevOps/cloudfield/main/scripts/install.sh | sh -s -- --role server'
 
@@ -172,7 +173,7 @@ export function ServerPicker({
       {!retired && notice}
       {!retired && stale && (
         <Callout
-          tone="needs-you"
+          tone="warning"
           actions={(
             <Button size="sm" variant="secondary" disabled={signIn.starting} onClick={() => void signIn.signIn()}>
               <GitHub aria-hidden />
@@ -291,7 +292,7 @@ function Trust({ server, busy, onTrust, onCancel }: { server: EdgeServer; busy: 
           <p>Anyone can name a server {server.name}; its ID proves which one it is.</p>
         </div>
       </div>
-      <span className="flex min-w-0 items-center gap-2 rounded-control bg-soft py-1.5 pr-1.5 pl-3 ring-1 ring-seam">
+      <span className={cn(well, 'flex min-w-0 items-center gap-2 py-1.5 pr-1.5 pl-3')}>
         <code ref={id} className="min-w-0 flex-1 font-code text-title break-all text-text select-all">{server.id}</code>
         {/* A touch-sized button overhangs the gaps, so the ID keeps the well's rhythm. */}
         <span className="flex coarse:-my-3">

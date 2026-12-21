@@ -211,7 +211,10 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared, chips
       )}
       <div className="flex min-w-0 flex-col gap-1.5">
         {/* New session names the box by its placeholder and says in its footer why Launch is off. */}
-        <Label htmlFor={id} className={cn(tools && 'sr-only')}>Task</Label>
+        <div className={cn('flex items-baseline gap-1.5', tools && 'sr-only')}>
+          <Label htmlFor={id}>Task</Label>
+          {headless && !tools && <span id={`${id}-help`} className="text-ui-sm text-muted">Required in Background mode.</span>}
+        </div>
         <TaskBox
           id={id}
           aria-describedby={headless && !tools ? `${id}-help` : undefined}
@@ -227,7 +230,6 @@ export function TaskField({ mode, task, onTask, autoFocus = false, shared, chips
           chips={chips}
           tools={tools}
         />
-        {headless && !tools && <p id={`${id}-help`} className="text-ui-sm text-muted">Required in Background mode.</p>}
       </div>
     </>
   )
@@ -370,7 +372,6 @@ function TaskBox({ onTask, images: offered, imagesOff, imageNote, chips, tools, 
         {...props}
         ref={textarea}
       />
-      <div className="px-3 empty:hidden"><DictationNotice textarea={textarea} /></div>
       <div className="flex min-w-0 items-start gap-0.5 px-1.5 pt-1 pb-1.5">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">
           {offered && <LaunchImageButton images={offered} refusal={imagesOff ? imageNote : undefined} disabled={Boolean(props.readOnly)} />}
@@ -378,6 +379,7 @@ function TaskBox({ onTask, images: offered, imagesOff, imageNote, chips, tools, 
         </div>
         <DictationButton textarea={textarea} onInsert={onTask} />
       </div>
+      <div className="px-3 pb-2 empty:hidden"><DictationNotice textarea={textarea} /></div>
       {images?.error && <p role="alert" className="px-3 pb-2 text-ui-sm text-state-failed">{images.error}</p>}
     </div>
   )

@@ -3,6 +3,7 @@ import { Globe } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { StatusMark } from '@/components/ui/status-dot'
+import { well } from '@/components/ui/code'
 import type { EdgeNeed } from '@/lib/needs-you'
 import { cn } from '@/lib/utils'
 import { wideIndent } from '@/routes/board/run-card'
@@ -12,7 +13,7 @@ function Unusable({ address }: { address?: string }) {
   return (
     <>
       <p>The edge sent a new address that is not a plain https address, so there is no command to run:</p>
-      <code className="min-w-0 rounded-control bg-soft px-3 py-2 font-code text-muted break-all ring-1 ring-seam">{address}</code>
+      <code className={cn(well, 'min-w-0 px-3 py-2 font-code text-muted break-all')}>{address}</code>
       <p>Confirm the new address with whoever runs the edge.</p>
     </>
   )
@@ -78,7 +79,7 @@ export function EdgeNoticeCard({ need }: { need: EdgeNeed }) {
   return (
     <Card className="@container" data-edge-notice={need.edgeURL}>
       <div className="flex items-start gap-3">
-        <Globe aria-hidden className={cn('mt-0.75 size-3.5 shrink-0', tone === 'failed' ? 'text-state-failed' : 'text-state-needs-you')} />
+        <span className="flex h-lh shrink-0 items-center text-ui"><Globe aria-hidden className={cn('size-3.5 shrink-0', tone === 'failed' ? 'text-state-failed' : 'text-state-needs-you')} /></span>
         <h3 className="min-w-0 text-ui font-medium break-words text-text">{need.reason}</h3>
       </div>
       <div className={cn('mt-1 min-w-0', wideIndent)}>

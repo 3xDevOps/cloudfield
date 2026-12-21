@@ -6,8 +6,8 @@ import { codexCheckFailure, serverChanged, useCodexLogin, useNamedCodex } from '
 import type { CodexMethod } from '@/components/agents/codex-sign-in'
 import { DefaultSignIn } from '@/components/agents/sign-in-default'
 import { SignInSheet } from '@/components/agents/sign-in-dialog'
-import { LoginAlternative, type SignInKind, SignInKindChoice, signInCommand } from '@/components/agents/sign-in-parts'
-import { ArrowDown, KeyRound, MonitorSmartphone } from '@/components/icons'
+import { LoginAlternative, SignInElsewhere, type SignInKind, SignInKindChoice, signInCommand, signsInElsewhere } from '@/components/agents/sign-in-parts'
+import { ArrowDown, KeyRound, MonitorSmartphone, TriangleAlert } from '@/components/icons'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { CopyButton } from '@/components/ui/copy-button'
@@ -52,7 +52,7 @@ function SetupStep({ number, title, done = false, headingRef, children }: {
 function Fact({ ok, children }: { ok: boolean; children: ReactNode }) {
   return (
     <li className="flex items-center gap-1.5 text-ui text-text">
-      <StatusMark tone={ok ? 'done' : 'needs-you'} />
+      {ok ? <StatusMark tone="done" /> : <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />}
       {children}
     </li>
   )
@@ -71,6 +71,7 @@ function CodexSetup({ agent, client, check }: { agent: AgentInfo; client: Api; c
     setMethod(null)
     check()
   }
+  if (signsInElsewhere(agent)) return <SignInElsewhere agent={agent} />
   return (
     <div className="flex flex-col gap-2">
       <p className="text-ui-sm text-muted">
@@ -210,7 +211,7 @@ export function AgentSetup({
     if (read && !wasReady && runnable(read)) finish(read)
   }
 
-  if (changed) return <Callout tone="needs-you" role="alert">{serverChanged}</Callout>
+  if (changed) return <Callout tone="warning" role="alert">{serverChanged}</Callout>
 
   const manual = (
     <>
@@ -314,7 +315,7 @@ export function AgentSetup({
           </Collapsible>
         )}
         {codex && !installing && <CodexSetup key={identity} agent={agent} client={client} check={check} />}
-        {guided ? (
+        {showLogin && signsInElsewhere(agent) ? !codex && <SignInElsewhere agent={agent} /> : guided ? (
           <>
             <Button ref={signInButton} className="self-start" variant={(canInstall && needsInstall) || done ? 'secondary' : 'primary'} onClick={() => setSigningIn({ wasReady: runnable(agent) })}>Sign in to {name}</Button>
             <Collapsible>

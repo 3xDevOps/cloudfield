@@ -19,7 +19,7 @@ import type {} from 'remark-parse'
 import type { Processor } from 'unified'
 import { ChatImage, chatUrlTransform, LinkedImage } from '@/components/ui/chat-image'
 import { FileCode } from '@/components/icons'
-import { Code, CodeBlock, codeWell } from '@/components/ui/code'
+import { Code, CodeBlock, well } from '@/components/ui/code'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Diagram, Equation } from '@/components/ui/rich-blocks'
 import { playEntrance, type Entrance } from '@/lib/motion'
@@ -202,7 +202,7 @@ function CodeFigure({ code, lang, plain }: { code: string; lang?: string; plain:
   const body = useRef<HTMLElement>(null)
   const lines = code.split('\n').length
   return (
-    <figure data-slot="code-figure" className={cn(codeWell, 'overflow-hidden rounded-panel')}>
+    <figure data-slot="code-figure" className={cn(well, 'overflow-hidden rounded-panel')}>
       <figcaption className="flex h-9 min-w-0 items-center gap-2 border-b border-seam pr-1 pl-3 text-ui-sm text-muted">
         <FileCode aria-hidden className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1 truncate font-code">{lang}</span>

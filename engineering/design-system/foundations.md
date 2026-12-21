@@ -95,7 +95,8 @@ disconnects. Which state takes which, and why: [status-identity.md](status-ident
 ### Warning
 
 `--state-warning` (yellow) marks a warning: incomplete or risky content, a limit at 80% or more, "At its
-limit", and the Root access and Always allow tags.
+limit", an agent or login signed out, work not published or parked, a server or app too old, and the Root access and
+Always allow tags. Peach stays for what Needs you lists and counts, and for a session stopped until its person acts.
 
 - A warning shows the `TriangleAlert` icon in `--state-warning`, in an icon tile or inline. A callout or toast adds a
   `--tone-wash` wash and a `--tone-ring` ring of the same colour; its text stays `--text`.
@@ -167,6 +168,12 @@ every step.
   width as they tick.
 - A name that can grow (a session title, a branch, a path, a member) truncates on one line with an ellipsis, or wraps
   to a fixed number of lines. It never pushes a neighbour out of its box or deforms its row.
+- A name that wraps breaks inside a long unbroken string, such as a URL or a path (`wrap-anywhere`), so a card or a
+  table cell keeps its width.
+- A name written in a right-to-left script reads from its own start: the shared row, card and tab titles take their
+  direction from their text (`unicode-bidi: plaintext`) and stay aligned left, so a cut title ends in an ellipsis on
+  its left and its first words stay in view. A row that adds words to a name ("<title> / <workspace>", "<name>
+  proposes ...") wraps each name in `<bdi>`, so a right-to-left name cannot turn the whole row around.
 - Wide windows do not stretch text into long lines; page widths are in [layout.md](layout.md#widths).
 
 ## Alignment
@@ -234,6 +241,10 @@ Depth is drawn with three things: a 1px ring, a lit top edge and a shadow. Value
   holds 8px items. The `field` helper (fields), `Card`, `Button` `secondary` and `Tooltip` carry a transparent 1px
   border (`border border-transparent`), which that mode paints. A new surface edged by a shadow takes one of the two.
   Never put a `--seam` border under a shadow. Check with Chromium's forced-colors emulation.
+- That mode also paints over every fill, so a state or control a fill alone draws gets an edge there too. `bg-selection`
+  carries a 1px `Highlight` outline inside its box under any variant that sets it (a `@utility` in `index.css`), so a
+  selected row, the current tab or page and a pressed toggle still stand out; `Button` `primary` and `danger` add a 1px
+  outline under the `forced-colors:` variant. A new state drawn by another fill does the same.
 - Do not: add a drop shadow to a panel, a second ring around a card, or a backdrop blur behind anything.
 
 ## Density

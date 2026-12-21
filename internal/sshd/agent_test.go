@@ -17,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 )
 
@@ -61,6 +62,34 @@ func shippedAgentNames() []string {
 		}
 	}
 	return names
+}
+
+// agent.register stores a definition through the session controller, which
+// first stops what was made without the definition's login paths. When
+// the controller refuses, nothing is stored.
+func TestAgentRegisterStoresThroughTheSessionController(t *testing.T) {
+	t.Parallel()
+	s, member := newAgentTestServer(t)
+	runs := s.cfg.Runs.(*fakeRuns)
+	def := validAgentDefinition()
+	def.CredentialPaths = []string{"~/.mybot/token"}
+	if _, rpcErr := callAgentRegister(t, s, member.ID, def); rpcErr != nil {
+		t.Fatalf("agentRegister: %+v", rpcErr)
+	}
+	if calls, want := runs.Calls(), []string{"agent-define:" + string(member.ID) + ":mybot:/root/.mybot/token"}; !slices.Equal(calls, want) {
+		t.Fatalf("the session controller heard %v; want %v", calls, want)
+	}
+	if _, err := s.cfg.Store.GetHarnessDefinition(context.Background(), member.ID, "mybot"); err != nil {
+		t.Fatalf("the definition after agent.register: %v", err)
+	}
+	runs.setErr(errors.New("test: the terminal could not be stopped"))
+	def.Name = "otherbot"
+	if _, rpcErr := callAgentRegister(t, s, member.ID, def); rpcErr == nil || !strings.Contains(rpcErr.Message, "the terminal could not be stopped") {
+		t.Fatalf("agentRegister while the controller refuses: %+v; want its refusal", rpcErr)
+	}
+	if _, err := s.cfg.Store.GetHarnessDefinition(context.Background(), member.ID, "otherbot"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the refused definition reads %v; want it not stored", err)
+	}
 }
 
 func TestAgentRegisterRoundTripsThroughList(t *testing.T) {

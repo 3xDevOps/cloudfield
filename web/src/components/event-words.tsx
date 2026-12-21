@@ -283,9 +283,9 @@ function retentionLine(p: Payload): ReactNode {
   return (
     <>
       {deadline
-        ? <>Runtime grace ends <time dateTime={deadline}>{new Date(deadline).toLocaleString()}</time>{pending && ' · Cleanup pending'}</>
+        ? <>Runtime grace ends <time dateTime={deadline}>{new Date(deadline).toLocaleString()}</time>{pending && ', cleanup pending'}</>
         : pending || error ? 'Runtime cleanup pending' : 'Runtime retention cleared'}
-      {error && <> · {error}</>}
+      {error && <> / {error}</>}
     </>
   )
 }
@@ -388,7 +388,7 @@ const describers: Record<EventType, (p: Payload, event: Event) => ReactNode> = {
   'coord.message': (p) => (
     <span className="inline-flex max-w-full flex-wrap items-center gap-x-1.5">
       <Participants from={text(p.from_run_id)} to={text(p.to_run_id)} />
-      <span className="text-muted">· {messageKinds[text(p.kind)] ?? 'Message'}</span>
+      <span className="text-muted">/ {messageKinds[text(p.kind)] ?? 'Message'}</span>
     </span>
   ),
   'coord.message.acked': () => 'An agent read its message',

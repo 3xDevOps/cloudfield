@@ -401,3 +401,40 @@ func TestValidateMountsSubpath(t *testing.T) {
 		})
 	}
 }
+
+// Hidden paths are accepted only where something hides them: on a whole
+// directory a session VM's file service serves from the host.
+func TestValidateMountsHidden(t *testing.T) {
+	e := newMountEnv(t)
+	vm := e.policy()
+	vm.Hidden = true
+	home := Mount{HostPath: e.credDir, ContainerPath: "/root", Hidden: ".ssh\n.config/gh/hosts.yml"}
+	if err := ValidateMounts([]Mount{home}, vm); err != nil {
+		t.Fatalf("a session VM's home with hidden paths: %v", err)
+	}
+	if err := ValidateMounts([]Mount{home}, e.policy()); err == nil || !strings.Contains(err.Error(), "hidden") {
+		t.Errorf("hidden paths outside a session VM = %v, want a refusal", err)
+	}
+	for name, m := range map[string]Mount{
+		"an overlay":          {HostPath: e.credDir, ContainerPath: "/root", Overlay: e.root, Hidden: ".ssh"},
+		"a disk of the VM":    {HostPath: e.credDir, ContainerPath: "/root", Kind: MountCache, Hidden: ".ssh"},
+		"a subpath":           {HostPath: e.root, Subpath: "member", ContainerPath: "/root", Hidden: ".ssh"},
+		"a path above":        {HostPath: e.credDir, ContainerPath: "/root", Hidden: "../elsewhere"},
+		"an absolute path":    {HostPath: e.credDir, ContainerPath: "/root", Hidden: "/etc/passwd"},
+		"an unclean path":     {HostPath: e.credDir, ContainerPath: "/root", Hidden: ".config//gh"},
+		"an empty line":       {HostPath: e.credDir, ContainerPath: "/root", Hidden: ".netrc\n\n.ssh"},
+		"the mount's own dir": {HostPath: e.credDir, ContainerPath: "/root", Hidden: "."},
+	} {
+		if err := ValidateMounts([]Mount{m}, vm); err == nil || !strings.Contains(err.Error(), "hidden") {
+			t.Errorf("hidden paths on %s = %v, want a refusal", name, err)
+		}
+	}
+}
+
+func TestDockerRefusesAMountWithHiddenPaths(t *testing.T) {
+	_, err := (&Docker{}).Create(t.Context(), Spec{Image: "made-up", Command: []string{"true"},
+		Mounts: []Mount{{HostPath: "/made-up/home", ContainerPath: "/root", Hidden: ".ssh"}}})
+	if err == nil || !strings.Contains(err.Error(), "hidden paths") {
+		t.Errorf("Create with hidden paths = %v, want a refusal before any container is made", err)
+	}
+}

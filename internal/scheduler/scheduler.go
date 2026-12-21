@@ -196,6 +196,17 @@ type Config struct {
 	RunSleepAfter time.Duration
 	VMSleepAfter  time.Duration
 	VMUnloadAfter time.Duration
+	// ScopedSessions gives a session less of its member and its machine: a
+	// home of its own with only the running agent's login, conversations,
+	// settings and program from the member home, a GitHub token for the
+	// workspace's repository from RepositoryTokens in place of the member's
+	// own login, and no memory saved to disk at VMUnloadAfter, where its VM
+	// is stopped with its disks kept. It needs session VMs and a
+	// VMUnloadAfter above zero.
+	ScopedSessions bool
+	// RepositoryTokens is where a scoped session's GitHub token comes
+	// from; nil gives scoped sessions none.
+	RepositoryTokens RepositoryTokens
 	// SleepWaiting lets a session VM that only waits fall asleep: one whose
 	// agent is disconnected, and an Enhanced one whose agent waits for a
 	// person's answer, halted in memory with the request kept.
@@ -361,6 +372,8 @@ type Scheduler struct {
 
 	cfg       Config
 	harnesses map[string]HarnessSpec
+	// repositoryTokensRenewing is set while renewRepositoryTokens runs.
+	repositoryTokensRenewing atomic.Bool
 	// ompFront serves session VMs' omp logins; nil without session VMs.
 	ompFront *ompbroker.Front
 
@@ -811,7 +824,9 @@ type supervised struct {
 	runUser string
 	// home is the container-side HOME resolved at provisioning, kept so a
 	// restart need not reconstruct an old image/profile choice.
-	home            string
+	home string
+	// scoped says the sandbox was planned with a scoped home.
+	scoped          bool
 	userReservation *credentialUserReservation
 	// spare is set while the run is a spare session no launch has claimed.
 	spare *spare
@@ -1557,6 +1572,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 			s.sleepIdle(ctx)
 			s.settleUnstopped(ctx)
 			s.noteAwake("observed")
+			s.renewRepositoryTokens(ctx)
 			s.sweepSpares()
 			s.refreshActivities(ctx)
 			s.finishOverdueReports()

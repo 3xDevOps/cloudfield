@@ -275,7 +275,7 @@ describe('dragging a tab', () => {
     release(400, 850)
     expect(tree()).toEqual(['column', ['run_1'], ['run_2']])
     expect(tabIds()).toEqual(before)
-    expect(said(`${second} · Chat: Split down`)).toBeDefined()
+    expect(said(`${second} / Chat: Split down`)).toBeDefined()
   })
 
   it('moves it into another strip where the line shows', async () => {
@@ -306,7 +306,7 @@ describe('dragging a tab', () => {
     lift(sessionTab(1, first))
     over(1500, 450)
     expect(preview()).toBeNull()
-    expect(chip()).toBe(`${first}·Chat`)
+    expect(chip()).toBe(`${first}/Chat`)
     release(1500, 450)
     expect(tree()).toEqual(['run_1'])
 
@@ -326,7 +326,7 @@ describe('dragging a view', () => {
     lift(panelSwitch(1, 'Changes'))
     expect(state().tileDrag).toBeNull()
     over(1590, 450)
-    expect(chip()).toBe(`${first}·ChangesSplit right`)
+    expect(chip()).toBe(`${first}/ChangesSplit right`)
     expect(document.querySelector('[data-slot=drop-stays]')!.textContent).toBe(first)
     release(1590, 450)
     expect(names()).toEqual([`${first}, Chat`, `${first}, Changes`])
@@ -338,7 +338,7 @@ describe('dragging a view', () => {
     const panel = () => within(tiles()[0]).queryByRole('region', { name: 'Changes' })
     lift(panel()!.querySelector('[data-bench-head]')!)
     over(1590, 450)
-    expect(chip()).toBe(`${first}·ChangesSplit right`)
+    expect(chip()).toBe(`${first}/ChangesSplit right`)
     release(1590, 450)
     expect(names()).toEqual([`${first}, Chat`, `${first}, Changes`])
     expect(panel()).toBeNull()

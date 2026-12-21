@@ -89,7 +89,9 @@ A control nobody can see is a control nobody uses.
 - A view has one `primary`: a page, a dialog, a popover, a focused panel. Sessions shown side by side are tiles; in a
   tile that is not focused, `primary` draws as `secondary`, so the split view still shows one main action.
 - One exception: on Home, each card in the Needs you column draws its one action (Answer, Reply, Review) as
-  `primary`, since each card is its own item waiting on you. Every other card action is `secondary`.
+  `primary`, since each card is its own item waiting on you, and so does each Needs you row's labelled Answer in the
+  phone's Sessions list. Every other card action is `secondary`. In a 45px row that Answer is drawn 32px tall over its
+  44px touch target, so the buttons of neighbouring rows stay apart.
 - Toasts, banners and callouts float over a view that has its own main action, so their actions (Retry, Update now)
   are `secondary`.
 - Buttons in a row sit 8px apart. In a dialog or popover footer they sit at the right end, the main action last and
@@ -187,7 +189,7 @@ between tabs, label and icon `text-text`. A count follows the label; Needs you c
   `text-muted`; hover `text-text`. Selected: `text-text` and a 2px `--text` bar along the bottom (2px radius) that
   glides to the new tab. The strip's container draws the `--seam` line under it (`border-b border-seam`), so the line
   runs the full width of the panel.
-- `segmented`, for a view switch in a card head or at the top of a queue column (the chat card's Chat, Run and Trace;
+- `segmented`, for a view switch in a card head or at the top of a queue page (the chat card's Chat, Run and Trace;
   Needs you's Waiting and Past questions): drawn as a [segmented control](#segmented-controls) from the same parts
   (`segmented` in `radio-pills.tsx`), each tab with its icon and its count.
 

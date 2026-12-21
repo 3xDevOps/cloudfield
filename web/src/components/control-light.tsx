@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type CSSProperties } from 'react'
 import { useReducedMotion } from '@/lib/hooks'
+import { easing, time } from '@/lib/motion'
 
 export type ControlAppearance = 'active' | 'release' | 'takeover' | 'hidden'
 
@@ -28,10 +29,10 @@ export function ControlLight({ appearance, takeoverProgress }: { appearance: Con
     if (reducedMotion || appearance === 'hidden' || !light.animate) return
 
     const distance = Math.abs(target - from)
-    // The curve starts at 1.5x speed, so 720ms matches a 480ms linear start velocity.
-    const closingCurve = 'cubic-bezier(0.333333, 0.5, 0.666667, 1)'
-    const travel = distance * (appearance === 'takeover' ? 1440 : 720)
-    const fade = appearance === 'takeover' && from < 1 ? 540 : 0
+    // The curve starts at 1.5x speed, so the travel time matches a linear start at two thirds of it.
+    const closingCurve = easing('--ease-control-close')
+    const travel = distance * time(appearance === 'takeover' ? '--duration-control-takeover' : '--duration-control-travel')
+    const fade = appearance === 'takeover' && from < 1 ? time('--duration-control-fade') : 0
     const duration = fade + travel
     if (duration === 0) return
     const frames: Keyframe[] = [{ '--control-reach': from, color, offset: 0, easing: fade ? 'linear' : closingCurve }]

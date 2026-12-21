@@ -195,6 +195,7 @@ const pairs: [fg: string, bg: string, min: number][] = [
   ),
   ...[1, 2, 3, 4, 5, 6, 7, 8].map((n): [string, string, number] => [`series-${n}`, 'canvas', 3]),
   ['series-other', 'canvas', 3],
+  ...['syntax-string', 'syntax-constant', 'syntax-function', 'syntax-invalid'].map((fg): [string, string, number] => [fg, 'canvas', 4.5]),
 ]
 const reserved = [...tones, 'accent-fill', 'accent-mark', 'accent-text']
 
@@ -282,12 +283,18 @@ describe('style sheets', () => {
     const sheets = ['index.css', 'motion.css'].map((file) => readFileSync(path.join(src, file), 'utf8')).join('\n')
     expect(sheets.match(/(?:^|[\s,{}>+~(*])\:has\(/gm) ?? []).toEqual([])
   })
+
+  it('give the selection fill an edge in forced colors, which paint over every fill', () => {
+    const rule = css.match(/@utility bg-selection \{([\s\S]*?)\n\}/)?.[1] ?? ''
+    expect(rule).toContain('@media (forced-colors: active)')
+    expect(rule).toContain('outline: 1px solid Highlight')
+  })
 })
 
 describe('primitive colour utilities', () => {
   const defined = new Set([...css.matchAll(/^\s*--((?:color|text-color|background-color|text)-[\w-]+):/gm)].map((m) => m[1]))
   const utilities = new Set([...css.matchAll(/^@utility ([\w-]+)/gm)].map((m) => m[1]))
-  const builtIn = new Set(['transparent', 'current', 'inherit', 'white', 'black', 'left', 'center', 'right', 'linear-to-r'])
+  const builtIn = new Set(['transparent', 'current', 'inherit', 'white', 'black', 'left', 'center', 'right', 'ellipsis', 'linear-to-r'])
   const primitives = sources.filter(({ file }) => file.startsWith('components/ui/')).map(({ file, text }) => [file, text])
   it.each(primitives)('%s names only defined tokens', (_, text) => {
     const missing = [...text.matchAll(/(?<![\w/-])(text|bg)-([a-z][\w-]*)/g)]

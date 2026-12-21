@@ -145,6 +145,15 @@ describe('assistant.notice', () => {
     expect(screen.getByRole('button', { name: 'Assistant, 1 request waiting' })).toBeTruthy()
   })
 
+  it('marks updates in the accent and only a waiting request in peach', async () => {
+    await deliver(notice())
+    const mark = () => screen.getByRole('button', { name: /^Assistant/ }).parentElement!.querySelector('span.h-0\\.5')!
+    expect(mark().className).toContain('bg-accent')
+    act(() => useStore.setState({ assistantConfirmations: [{ id: 'c1', method: 'run.kill', summary: 's', params: {}, created_at: '', expires_at: '' }] }))
+    expect(mark().className).toContain('bg-state-needs-you')
+    expect(mark().className).not.toContain('bg-accent')
+  })
+
   it('does not badge while the panel is open', async () => {
     useStore.getState().setAssistantOpen(true)
     await deliver(notice())

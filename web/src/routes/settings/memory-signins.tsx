@@ -55,9 +55,11 @@ export function passphraseProblem(p: Passphrase): string | null {
   if (p.typed === '') return 'Type a passphrase twice, or select Make one for me.'
   if (/[\uD800-\uDFFF]/u.test(p.typed)) return 'The passphrase holds a character that is not valid text, so the file would be sealed with another one; type it again or have one made.'
   if ([...p.typed].length < minPassphrase) return `A passphrase you type needs at least ${minPassphrase} characters, a floor that does not stop guessing on a stolen file.`
-  if (p.again !== p.typed) return 'The two passphrases differ.'
+  if (p.again !== p.typed) return passphraseMismatch
   return null
 }
+
+export const passphraseMismatch = 'The two passphrases differ.'
 
 /** What the sign-ins file would hold, as `cloudfield export --logins` lists it before it asks for a passphrase. */
 export function SignInsPreview({ plan }: { plan: MemberSignInsExportResult }) {
@@ -152,14 +154,15 @@ export function PassphraseFields({ value, disabled, onChange }: { value: Passphr
       </div>
     )
   }
-  const problem = value.typed !== '' && value.again !== '' ? passphraseProblem(value) : null
+  // Only the mismatch takes Again's line: the length rule is Passphrase's help, and a longer line would move both fields.
+  const mismatch = value.typed !== '' && value.again !== '' && passphraseProblem(value) === passphraseMismatch
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <div className="flex min-w-0 flex-wrap items-end gap-2">
+      <div className="flex min-w-0 flex-wrap items-start gap-2">
         <FormField label="Passphrase" className="min-w-0 flex-[1_1_12rem]" help={`At least ${minPassphrase} characters.`}>
           <Input type="password" autoComplete="off" disabled={disabled} value={value.typed} onChange={(event) => onChange({ ...value, typed: event.target.value })} />
         </FormField>
-        <FormField label="Again" className="min-w-0 flex-[1_1_12rem]" help="The same, to catch a typo." error={problem ?? undefined}>
+        <FormField label="Again" className="min-w-0 flex-[1_1_12rem]" help="The same, to catch a typo." error={mismatch ? passphraseMismatch : undefined}>
           <Input type="password" autoComplete="off" disabled={disabled} value={value.again} onChange={(event) => onChange({ ...value, again: event.target.value })} />
         </FormField>
       </div>
@@ -338,7 +341,7 @@ export function SignInsImportDialog({ client, file, onClose, onImported }: { cli
         {shown && (shown.sign_in_again?.length ?? 0) > 0 && <p className="text-ui-sm text-muted">Sign in again here: {shown.sign_in_again!.map(visible).join(', ')}.</p>}
         {preview && !done && (
           <p role="status" className="flex gap-2 text-ui text-text">
-            <TriangleAlert aria-hidden className="mt-1 size-3.5 shrink-0 text-state-needs-you" />
+            <span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" /></span>
             Import only a file you made: a sign-in from someone else runs your sessions on their account.
           </p>
         )}

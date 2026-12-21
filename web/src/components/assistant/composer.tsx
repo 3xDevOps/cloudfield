@@ -165,6 +165,7 @@ export function AssistantComposer({ textarea, running, dock }: {
         {dock}
         {error && <Callout tone="failed" role="alert">{error}</Callout>}
         <DictationNotice textarea={textarea} />
+        <TemporaryBanner />
         <div
           className={cn(
             'flex min-w-0 flex-col gap-1.5 rounded-composer bg-canvas px-2.5 pt-2.5 pb-2 shadow-card transition-shadow duration-hover ease-hover motion-reduce:transition-none forced-colors:outline-1 forced-colors:outline-solid',
@@ -213,7 +214,6 @@ export function AssistantComposer({ textarea, running, dock }: {
             </Button>
           </div>
         </div>
-        <TemporaryBanner />
       </div>
     </div>
   )

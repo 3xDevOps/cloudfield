@@ -23,35 +23,36 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Git_Setup_FullMethodName       = "/aether.guest.v1.Git/Setup"
-	Git_Watch_FullMethodName       = "/aether.guest.v1.Git/Watch"
-	Git_Flush_FullMethodName       = "/aether.guest.v1.Git/Flush"
-	Git_SnapshotNow_FullMethodName = "/aether.guest.v1.Git/SnapshotNow"
-	Git_Objects_FullMethodName     = "/aether.guest.v1.Git/Objects"
-	Git_Counted_FullMethodName     = "/aether.guest.v1.Git/Counted"
-	Git_Patch_FullMethodName       = "/aether.guest.v1.Git/Patch"
-	Git_Head_FullMethodName        = "/aether.guest.v1.Git/Head"
-	Git_Observe_FullMethodName     = "/aether.guest.v1.Git/Observe"
-	Git_Stage_FullMethodName       = "/aether.guest.v1.Git/Stage"
-	Git_Install_FullMethodName     = "/aether.guest.v1.Git/Install"
-	Git_Switch_FullMethodName      = "/aether.guest.v1.Git/Switch"
-	Git_Tree_FullMethodName        = "/aether.guest.v1.Git/Tree"
-	Git_ReadFile_FullMethodName    = "/aether.guest.v1.Git/ReadFile"
-	Git_WriteFile_FullMethodName   = "/aether.guest.v1.Git/WriteFile"
-	Git_RenamePath_FullMethodName  = "/aether.guest.v1.Git/RenamePath"
-	Git_RemovePath_FullMethodName  = "/aether.guest.v1.Git/RemovePath"
-	Git_FileDiff_FullMethodName    = "/aether.guest.v1.Git/FileDiff"
-	Git_Find_FullMethodName        = "/aether.guest.v1.Git/Find"
-	Git_Search_FullMethodName      = "/aether.guest.v1.Git/Search"
-	Git_Sync_FullMethodName        = "/aether.guest.v1.Git/Sync"
-	Git_Uncarried_FullMethodName   = "/aether.guest.v1.Git/Uncarried"
-	Git_Cut_FullMethodName         = "/aether.guest.v1.Git/Cut"
-	Git_Park_FullMethodName        = "/aether.guest.v1.Git/Park"
-	Git_Carry_FullMethodName       = "/aether.guest.v1.Git/Carry"
-	Git_CopyAdd_FullMethodName     = "/aether.guest.v1.Git/CopyAdd"
-	Git_CopyList_FullMethodName    = "/aether.guest.v1.Git/CopyList"
-	Git_CopyRemove_FullMethodName  = "/aether.guest.v1.Git/CopyRemove"
-	Git_CopyCollect_FullMethodName = "/aether.guest.v1.Git/CopyCollect"
+	Git_Setup_FullMethodName          = "/aether.guest.v1.Git/Setup"
+	Git_Watch_FullMethodName          = "/aether.guest.v1.Git/Watch"
+	Git_Flush_FullMethodName          = "/aether.guest.v1.Git/Flush"
+	Git_SnapshotNow_FullMethodName    = "/aether.guest.v1.Git/SnapshotNow"
+	Git_Objects_FullMethodName        = "/aether.guest.v1.Git/Objects"
+	Git_Counted_FullMethodName        = "/aether.guest.v1.Git/Counted"
+	Git_Patch_FullMethodName          = "/aether.guest.v1.Git/Patch"
+	Git_Head_FullMethodName           = "/aether.guest.v1.Git/Head"
+	Git_RefreshObjects_FullMethodName = "/aether.guest.v1.Git/RefreshObjects"
+	Git_Observe_FullMethodName        = "/aether.guest.v1.Git/Observe"
+	Git_Stage_FullMethodName          = "/aether.guest.v1.Git/Stage"
+	Git_Install_FullMethodName        = "/aether.guest.v1.Git/Install"
+	Git_Switch_FullMethodName         = "/aether.guest.v1.Git/Switch"
+	Git_Tree_FullMethodName           = "/aether.guest.v1.Git/Tree"
+	Git_ReadFile_FullMethodName       = "/aether.guest.v1.Git/ReadFile"
+	Git_WriteFile_FullMethodName      = "/aether.guest.v1.Git/WriteFile"
+	Git_RenamePath_FullMethodName     = "/aether.guest.v1.Git/RenamePath"
+	Git_RemovePath_FullMethodName     = "/aether.guest.v1.Git/RemovePath"
+	Git_FileDiff_FullMethodName       = "/aether.guest.v1.Git/FileDiff"
+	Git_Find_FullMethodName           = "/aether.guest.v1.Git/Find"
+	Git_Search_FullMethodName         = "/aether.guest.v1.Git/Search"
+	Git_Sync_FullMethodName           = "/aether.guest.v1.Git/Sync"
+	Git_Uncarried_FullMethodName      = "/aether.guest.v1.Git/Uncarried"
+	Git_Cut_FullMethodName            = "/aether.guest.v1.Git/Cut"
+	Git_Park_FullMethodName           = "/aether.guest.v1.Git/Park"
+	Git_Carry_FullMethodName          = "/aether.guest.v1.Git/Carry"
+	Git_CopyAdd_FullMethodName        = "/aether.guest.v1.Git/CopyAdd"
+	Git_CopyList_FullMethodName       = "/aether.guest.v1.Git/CopyList"
+	Git_CopyRemove_FullMethodName     = "/aether.guest.v1.Git/CopyRemove"
+	Git_CopyCollect_FullMethodName    = "/aether.guest.v1.Git/CopyCollect"
 )
 
 // GitClient is the client API for Git service.
@@ -90,6 +91,11 @@ type GitClient interface {
 	Patch(ctx context.Context, in *PatchRequest, opts ...grpc.CallOption) (*PatchReply, error)
 	// Head returns the commit the checkout's HEAD names.
 	Head(ctx context.Context, in *HeadRequest, opts ...grpc.CallOption) (*HeadReply, error)
+	// RefreshObjects brings the checked copy of the checkout's objects, which
+	// Objects packs from, up to date with the object files the checkout holds
+	// now, whatever its HEAD names: each file is checked as before any read
+	// of the checkout.
+	RefreshObjects(ctx context.Context, in *RefreshObjectsRequest, opts ...grpc.CallOption) (*RefreshObjectsReply, error)
 	// Observe reads the checkout now: the commit HEAD names, and whether
 	// its files are exactly that commit's.
 	Observe(ctx context.Context, in *ObserveRequest, opts ...grpc.CallOption) (*ObserveReply, error)
@@ -280,6 +286,16 @@ func (c *gitClient) Head(ctx context.Context, in *HeadRequest, opts ...grpc.Call
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(HeadReply)
 	err := c.cc.Invoke(ctx, Git_Head_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gitClient) RefreshObjects(ctx context.Context, in *RefreshObjectsRequest, opts ...grpc.CallOption) (*RefreshObjectsReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RefreshObjectsReply)
+	err := c.cc.Invoke(ctx, Git_RefreshObjects_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -559,6 +575,11 @@ type GitServer interface {
 	Patch(context.Context, *PatchRequest) (*PatchReply, error)
 	// Head returns the commit the checkout's HEAD names.
 	Head(context.Context, *HeadRequest) (*HeadReply, error)
+	// RefreshObjects brings the checked copy of the checkout's objects, which
+	// Objects packs from, up to date with the object files the checkout holds
+	// now, whatever its HEAD names: each file is checked as before any read
+	// of the checkout.
+	RefreshObjects(context.Context, *RefreshObjectsRequest) (*RefreshObjectsReply, error)
 	// Observe reads the checkout now: the commit HEAD names, and whether
 	// its files are exactly that commit's.
 	Observe(context.Context, *ObserveRequest) (*ObserveReply, error)
@@ -683,6 +704,9 @@ func (UnimplementedGitServer) Patch(context.Context, *PatchRequest) (*PatchReply
 }
 func (UnimplementedGitServer) Head(context.Context, *HeadRequest) (*HeadReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Head not implemented")
+}
+func (UnimplementedGitServer) RefreshObjects(context.Context, *RefreshObjectsRequest) (*RefreshObjectsReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method RefreshObjects not implemented")
 }
 func (UnimplementedGitServer) Observe(context.Context, *ObserveRequest) (*ObserveReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Observe not implemented")
@@ -879,6 +903,24 @@ func _Git_Head_Handler(srv interface{}, ctx context.Context, dec func(interface{
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(GitServer).Head(ctx, req.(*HeadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Git_RefreshObjects_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RefreshObjectsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GitServer).RefreshObjects(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Git_RefreshObjects_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GitServer).RefreshObjects(ctx, req.(*RefreshObjectsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1240,6 +1282,10 @@ var Git_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Head",
 			Handler:    _Git_Head_Handler,
+		},
+		{
+			MethodName: "RefreshObjects",
+			Handler:    _Git_RefreshObjects_Handler,
 		},
 		{
 			MethodName: "Observe",

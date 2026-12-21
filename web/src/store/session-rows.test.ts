@@ -234,7 +234,7 @@ describe('session rows from the item log', () => {
       say(2, 'assistant', 'Done.'),
     ]))
     expect(rows.map((row) => row.kind)).toEqual(['event', 'steps', 'assistant'])
-    expect(rows[0]).toMatchObject({ text: 'Codex question dismissed', plain: true })
+    expect(rows[0]).toMatchObject({ text: 'Codex question dismissed', plain: true, tone: 'warning' })
   })
 
   it('shows dismissed questions and interruption errors whole and clamps unrelated warnings', () => {

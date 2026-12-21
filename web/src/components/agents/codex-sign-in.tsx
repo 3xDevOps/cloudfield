@@ -90,7 +90,7 @@ export function CodexSignIn({ agent, named, missingLink, initial = 'device', opt
     }}>
       <StepBody>
         {optionsChanged && method === initial && (
-          <Callout tone="needs-you" role="alert">
+          <Callout tone="warning" role="alert">
             Your login or sign-in options changed. {key ? 'No key was sent.' : 'Device sign-in did not start.'}{' '}
             {key && here ? 'Review the options and enter your key again.' : 'Review the options before continuing.'}
           </Callout>
@@ -124,7 +124,7 @@ export function CodexSignIn({ agent, named, missingLink, initial = 'device', opt
               />
               {invalid && <p role="alert" className="text-ui-sm text-state-failed">Enter one key of up to 4096 printable ASCII characters without spaces.</p>}
               <p id={id} className="flex items-start gap-1.5 text-ui-sm text-text">
-                <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-warning" />
+                <span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" /></span>
                 Masked here. {named ? 'Only use this login with trusted code. The session can read the saved key.' : 'Anyone with access to your Cloudfield home can read the saved key.'}
               </p>
             </div>

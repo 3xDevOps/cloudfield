@@ -386,7 +386,7 @@ func (m modeSwitch) writeTerminal(ctx context.Context, argv func(model, effort s
 	}
 	if err == nil {
 		files[coordtransport.NextCommandName] = script
-		if err = m.c.svc.WriteFiles(m.entry.runID, files); err != nil {
+		if err = m.c.writeFiles(m.entry.runID, files); err != nil {
 			err = fmt.Errorf("write the agent's command: %w", err)
 		}
 	}
@@ -459,7 +459,7 @@ func (m modeSwitch) terminalScript(ctx context.Context, open *standardOpen, nonc
 
 func (m modeSwitch) writeShell() (string, error) {
 	nonce := rand.Text()
-	if err := m.c.svc.WriteFiles(m.entry.runID, map[string][]byte{coordtransport.NextCommandName: nextCommand(nonce, "", nil, nil)}); err != nil {
+	if err := m.c.writeFiles(m.entry.runID, map[string][]byte{coordtransport.NextCommandName: nextCommand(nonce, "", nil, nil)}); err != nil {
 		return "", fmt.Errorf("write the shell command: %w", err)
 	}
 	return nonce, nil

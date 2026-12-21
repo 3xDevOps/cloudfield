@@ -792,6 +792,16 @@ func (s *gitService) Head(ctx context.Context, req *guestpb.HeadRequest) (*guest
 	return &guestpb.HeadReply{Commit: head}, nil
 }
 
+func (s *gitService) RefreshObjects(ctx context.Context, req *guestpb.RefreshObjectsRequest) (*guestpb.RefreshObjectsReply, error) {
+	if _, err := s.workspace(req.GetKey()); err != nil {
+		return nil, err
+	}
+	if err := s.engine.RefreshCheckoutObjects(ctx, domain.RunID(req.GetKey())); err != nil {
+		return nil, gitStatus(err)
+	}
+	return &guestpb.RefreshObjectsReply{}, nil
+}
+
 func (s *gitService) Observe(ctx context.Context, req *guestpb.ObserveRequest) (*guestpb.ObserveReply, error) {
 	if _, err := s.workspace(req.GetKey()); err != nil {
 		return nil, err

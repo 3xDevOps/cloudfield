@@ -57,7 +57,7 @@ test('with assistant-actions off a retained capture keeps its plain metadata lis
   expect([...list.querySelectorAll('dt')].map((dt) => dt.textContent)).toEqual([
     'Original source: ', 'Captured: ', 'Conversation / incarnation: ', 'Original geometry: ', 'Capture Git HEAD: ', 'Capture checkout: ', 'Bytes: ',
   ])
-  expect(list.querySelector('div')!.textContent).toBe('Original source: terminal · capture-1')
+  expect(list.querySelector('div')!.textContent).toBe('Original source: terminal / capture-1')
 })
 
 test('pressing the shown Patch tab again retries a patch that failed to load, and switching to it loads once', async () => {

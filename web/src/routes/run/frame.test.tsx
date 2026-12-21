@@ -190,7 +190,7 @@ describe('run frame', () => {
     }
     const view = open({ account_member_id: bob.id, account_login: 'lgn-console0001', account_login_name: 'console', account_login_per_use: true })
     let badge = await within(screen.getByRole('banner')).findByTitle("Billed per use to Bob's account, login console")
-    expect(within(badge).getByText("Per use · Bob's")).toBeDefined()
+    expect(within(badge).getByText("Per use / Bob's")).toBeDefined()
     expect(within(badge).getByText("Billed per use to Bob's account, login console").className).toContain('sr-only')
     expect(screen.queryByText("On Bob's account, login console")).toBeNull()
     expect(screen.getByRole('banner').textContent).not.toContain('Standard')
@@ -199,7 +199,7 @@ describe('run frame', () => {
 
     open({ account_member_id: alice.id, account_login: 'lgn-console0001', account_login_name: 'console', account_login_per_use: true })
     badge = await within(screen.getByRole('banner')).findByTitle('Billed per use to your account, login console')
-    expect(within(badge).getByText('Per use · yours')).toBeDefined()
+    expect(within(badge).getByText('Per use / yours')).toBeDefined()
     expect(viewNames()).toEqual(teammate)
     expect(teammate).toEqual(['Terminal', 'Chat', 'Details', 'Changes', 'Files', 'Browser'])
   })
@@ -236,7 +236,7 @@ describe('run frame', () => {
     vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) { return header(this) ? 420 : 0 })
     // The row is 30px too wide until the badge drops its words.
     vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
-      return header(this) ? (this.textContent!.includes("Per use · Bob's") ? 450 : 400) : 0
+      return header(this) ? (this.textContent!.includes("Per use / Bob's") ? 450 : 400) : 0
     })
     open({ account_member_id: bob.id, account_login: 'lgn-console0001', account_login_name: 'console', account_login_per_use: true })
     const banner = await screen.findByRole('banner')

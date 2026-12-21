@@ -22,7 +22,7 @@ import { useRunAgent } from '@/routes/run/agent-context'
 import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
 import { FormFields, missingRequired } from '@/routes/run/session-form'
 import { answerWord, type Choice, choicePlan, type Headline, plainHeadline, requestHeadline } from '@/routes/run/request-options'
-import { alwaysOffer, type AlwaysOffer, stillAsked } from '@/routes/run/auto-allow'
+import { alwaysOffer, type AlwaysOffer, memberAlwaysNote, stillAsked } from '@/routes/run/auto-allow'
 import { AlwaysAllowChoices, MemberAlwaysNote, readAfterAlways, SessionAlwaysNote, useAutoAllowSupported } from '@/routes/run/auto-allow-status'
 import { LinkSection, PermissionSections, requestDescription, useWholeItem } from '@/routes/run/request-preview'
 import { useStore } from '@/store'
@@ -162,10 +162,19 @@ function Choices({ request, call, who, answering, canAnswer, incomplete, values,
           disabled={!canAnswer || busy}
           items={scopes.map((value) => ({ value, label: scopeLabel[value] }))}
         />
-        {current === 'agent' && <p className="text-ui-sm text-muted">{who} saves a rule for requests like this one and stops asking for them.</p>}
-        {widened === 'session' && <SessionAlwaysNote />}
-        {widened === 'member' && always && <MemberAlwaysNote ownChoice={always.ownChoice} />}
-        {widened && <HowItWorks><p>{stillAsked}</p></HowItWorks>}
+        {/* Every scope's line shares one cell, so picking a scope moves neither the pills nor the answers. */}
+        <div className="grid min-w-0 *:[grid-area:1/1]">
+          {scopes.map((value) => (
+            <div key={value} data-scope-note={value} aria-hidden={value !== current || undefined} className={cn('flex min-w-0 flex-col gap-2', value !== current && 'invisible')}>
+              {value === 'once' && <p className="text-ui-sm text-muted">Allows this request only. The next one asks you again.</p>}
+              {value === 'agent' && <p className="text-ui-sm text-muted">{who} saves a rule for requests like this one and stops asking for them.</p>}
+              {value === 'session' && <SessionAlwaysNote />}
+              {/* The real count is read only once the scope is picked; until then its line holds the place. */}
+              {value === 'member' && always && (value === current ? <MemberAlwaysNote ownChoice={always.ownChoice} /> : <p className="text-ui-sm text-muted">{memberAlwaysNote(undefined, always.ownChoice)}</p>)}
+              {(value === 'session' || value === 'member') && <HowItWorks><p>{stillAsked}</p></HowItWorks>}
+            </div>
+          ))}
+        </div>
       </div>
     )}
     <RequestFooter>

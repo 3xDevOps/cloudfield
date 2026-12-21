@@ -51,7 +51,7 @@ export function NoteCard({ runID, note, index, onClose, onCaptures }: {
       {element && <p className="truncate font-code text-ui-sm text-muted" title={element.source ?? element.selector}>{element.source ?? element.selector}</p>}
       {failure && (
         <p role="alert" className="flex items-start gap-1.5 break-words text-ui-sm text-state-failed">
-          <CircleX aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <span className="flex h-lh shrink-0 items-center"><CircleX aria-hidden className="size-3.5 shrink-0" /></span>
           <span className="min-w-0">{failure}</span>
         </p>
       )}

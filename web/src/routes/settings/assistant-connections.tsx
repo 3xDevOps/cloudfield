@@ -3,6 +3,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConnectionFailure } from './connection-failure'
 import { Callout } from '@/components/ui/callout'
+import { well } from '@/components/ui/code'
 import type { Api } from '@/lib/api'
 import {
   type Catalog, type ConnectionTarget, type Connection, type ConnectionPage, type ConnectionRequest, type Tool,
@@ -278,7 +279,7 @@ function ToolDecision({ tool, admin, page, row, focused, choose, refresh, confli
   }
 
   return (
-    <article className="flex min-w-0 flex-col gap-2 rounded-control bg-soft px-3 py-2.5 text-ui-sm ring-1 ring-seam [overflow-wrap:anywhere]">
+    <article className={cn(well, 'flex min-w-0 flex-col gap-2 px-3 py-2.5 text-ui-sm [overflow-wrap:anywhere]')}>
       <h4 className="flex min-w-0 flex-wrap items-center gap-2 font-medium text-text">{tool.name}{' '}<Badge>{tool.reviewed ? tool.class === 'read' ? 'Read' : 'Write' : 'Awaiting review'}</Badge></h4>
       {tool.title && <p>{tool.title}</p>}
       {tool.description && <p className="whitespace-pre-wrap">{tool.description}</p>}

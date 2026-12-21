@@ -172,7 +172,7 @@ export function SubagentInspector({ run, agentID, agent: terminal, nav, onClose 
           <Button variant="quiet" className="shrink-0" onClick={onClose}>Chat</Button>
           {path.map((crumb) => (
             <span key={crumb.id} className={cn('flex min-w-0 items-center gap-1', crumb.id === agentID && 'max-w-[50%] shrink-0')}>
-              <span aria-hidden className="shrink-0 px-0.5">›</span>
+              <span aria-hidden className="shrink-0 px-0.5 text-icon-faint">/</span>
               {crumb.id === agentID
                 ? <span aria-current="page" className="min-w-0 truncate text-text">{agentLabel(crumb)}</span>
                 : <Button variant="quiet" className="min-w-0 shrink" onClick={() => openAgent(run.id, crumb.id)}><span className="truncate">{agentLabel(crumb)}</span></Button>}

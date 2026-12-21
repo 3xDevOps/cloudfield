@@ -58,7 +58,7 @@ function OpenProposals({ client, onMerged, onFailed }: { client: Api; onMerged: 
       ))}
       {unplanned.map((proposal) => (
         <Callout key={proposal.id} tone="needs-you" role="region" aria-label={`Merge proposal from ${names.member(proposal.proposer_id)}`}
-          title={`${names.member(proposal.proposer_id)} proposes merging into your member`}
+          title={<><bdi>{names.member(proposal.proposer_id)}</bdi> proposes merging into your member</>}
           actions={<CancelProposal client={client} proposal={proposal} onFailed={onFailed} />}
         >
           <p role="alert" className="text-state-failed">{proposal.refusal}</p>
@@ -693,7 +693,7 @@ function ProposalToAccept({ client, proposal, onMerged, onFailed }: {
   }
 
   return (
-    <Callout tone="needs-you" role="region" aria-label={`Merge proposal from ${plan.proposer.display_name}`} title={`${plan.proposer.display_name} proposes merging into your member`}>
+    <Callout tone="needs-you" role="region" aria-label={`Merge proposal from ${plan.proposer.display_name}`} title={<><bdi>{plan.proposer.display_name}</bdi> proposes merging into your member</>}>
       <div className="flex min-w-0 flex-col gap-2 pt-1">
         <p>
           Their sign-ins: {[

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -40,6 +41,10 @@ type fakeHelperVMs struct {
 	linked   int
 	linkErr  error
 	unlinked []uint32
+	// address is what every helper's packets leave the VM under.
+	address netip.Addr
+	// forgetErr is what the next ForgetHelper answers, once.
+	forgetErr error
 	// down reports a session whose VM does not run: its guest answers
 	// nothing.
 	down func(domain.RunID) bool
@@ -102,6 +107,11 @@ func (f *fakeHelperVMs) UnlinkHelperSockets(_ domain.RunID, ports []uint32) {
 	defer f.mu.Unlock()
 	f.unlinked = append(f.unlinked, ports...)
 }
+func (f *fakeHelperVMs) HelperAddress(context.Context, domain.RunID, domain.RunID) (netip.Addr, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.address, nil
+}
 func (f *fakeHelperVMs) HelperID(host domain.RunID, ref guest.HelperRef) runtime.ID {
 	return runtime.ID("helper-of-" + string(host) + "-" + ref.Run)
 }
@@ -124,10 +134,15 @@ func (f *fakeHelperVMs) HelperEnvKept(id runtime.ID) (bool, error) {
 	_, kept := f.mains[id]
 	return kept, nil
 }
-func (f *fakeHelperVMs) ForgetHelper(id runtime.ID) {
+func (f *fakeHelperVMs) ForgetHelper(id runtime.ID) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.forgetErr; err != nil {
+		f.forgetErr = nil
+		return err
+	}
 	delete(f.mains, id)
+	return nil
 }
 func (f *fakeHelperVMs) HostFrozen(host domain.RunID) (bool, error) {
 	c := f.rt.byName(string(host))
@@ -173,6 +188,7 @@ func (e *testEnv) slot(t *testing.T, run domain.RunID) *store.HelperSlot {
 func TestASubsessionStartsAndEndsBesideItsSession(t *testing.T) {
 	t.Parallel()
 	e, rt, vms := newHelperEnv(t)
+	vms.address = netip.MustParseAddr("10.201.0.7")
 	parent := e.launchACP(t, "lead the work")
 	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "fake", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
 	if err != nil {
@@ -193,6 +209,9 @@ func TestASubsessionStartsAndEndsBesideItsSession(t *testing.T) {
 	}
 	if len(spec.Sockets) != 1 || spec.Sockets[0].Port < guest.HelperPortBase || spec.UID != 1000 || spec.Ref.Run != tree || spec.Ref.Incarnation == "" {
 		t.Errorf("helper = %+v, want its own socket on a helper's port, the session's user and a life of its own", spec)
+	}
+	if spec.Address != vms.address {
+		t.Errorf("the helper sends from %s, want the address the runtime gave it, %s", spec.Address, vms.address)
 	}
 	if slices.Contains(spec.Private, acpkeeper.SocketRoot) || !slices.Equal(spec.RootPrivate, []string{acpkeeper.SocketRoot}) {
 		t.Errorf("private = %v, root's = %v: want the keeper's directory root's and not the agent's user's", spec.Private, spec.RootPrivate)
@@ -307,6 +326,57 @@ func TestASubsessionStartsOnlyBesideAGuestThatKeepsRootsDirectories(t *testing.T
 	slots, err := e.cfg.HelperSlots.LiveHelperSlots(t.Context())
 	if err != nil || len(slots) != 0 {
 		t.Fatalf("live slots = %+v, %v; want none", slots, err)
+	}
+}
+
+// An agent that looks for its conversations inside a directory a helper
+// gets its own of starts beside its session only where the guest says, at
+// the start itself, that it shows the helper its layer's there: the start
+// asks nothing of a guest that does not, and takes no place. A guest that
+// does is told which directories.
+func TestASubsessionStartsOnlyBesideAGuestThatShowsItsLayer(t *testing.T) {
+	t.Parallel()
+	e, _, vms := newHelperEnv(t, func(cfg *Config) {
+		cfg.Harnesses["omp"] = HarnessSpec{TUIArgs: []string{"fake-agent", "{task}"}, ACPArgs: []string{"acp-mock"}}
+	})
+	parent, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "lead the work", "omp", domain.LaunchACP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, parent.ID)
+	_, err = e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "omp", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err == nil || !strings.Contains(err.Error(), "shows a helper no directory of its layer") {
+		t.Fatalf("launch = %v, want it refused for the guest", err)
+	}
+	if got := vms.guest.made(); len(got) != 0 {
+		t.Fatalf("guest calls = %v, want none", got)
+	}
+	slots, err := e.cfg.HelperSlots.LiveHelperSlots(t.Context())
+	if err != nil || len(slots) != 0 {
+		t.Fatalf("live slots = %+v, %v; want none", slots, err)
+	}
+
+	vms.guest.mu.Lock()
+	vms.guest.shown = true
+	vms.guest.mu.Unlock()
+	child, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, "say pong", "omp", domain.LaunchACP, domain.LaunchOptions{HelperHost: parent.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.opened(t, child.ID)
+	vms.guest.mu.Lock()
+	started := slices.Clone(vms.guest.started)
+	vms.guest.mu.Unlock()
+	e.sched.mu.Lock()
+	home := e.sched.runs[parent.ID].home
+	e.sched.mu.Unlock()
+	want := []guest.HelperShown{
+		{Dir: filepath.Join(home, ".omp/plugins"), At: filepath.Join(home, ".local/share/omp/plugins")},
+		{Dir: filepath.Join(home, ".omp/agent/sessions"), At: filepath.Join(home, ".local/share/omp/sessions")},
+		{Dir: filepath.Join(home, ".omp/agent/blobs"), At: filepath.Join(home, ".local/share/omp/blobs")},
+	}
+	if len(started) != 1 || !slices.Equal(started[0].Shown, want) {
+		t.Fatalf("the guest started %+v, want one helper shown %+v", started, want)
 	}
 }
 

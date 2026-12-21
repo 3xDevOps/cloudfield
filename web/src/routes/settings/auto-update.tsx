@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
+import { verbatim } from '@/components/update-banner-shared'
 import { Button } from '@/components/ui/button'
-import { Code } from '@/components/ui/code'
+import { Code, well } from '@/components/ui/code'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import {
   Dialog,
@@ -19,10 +20,9 @@ import { SettingRow } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { useCapability, useCommandName, useIsSuperAdmin } from '@/store/hooks'
 import { readServerStatus } from '@/store/updates'
+import { cn } from '@/lib/utils'
 
 const modes: AutoUpdate[] = ['off', 'idle', 'available']
-
-const failure = 'max-h-28 min-w-0 overflow-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-control border border-state-failed/30 bg-state-failed/5 px-2 py-1.5 font-code text-ui-sm leading-5 text-state-failed select-text'
 
 export const autoUpdateLabel: Record<AutoUpdate, string> = {
   off: 'Off',
@@ -140,11 +140,11 @@ export function AutoUpdateChoice({ status, client = api }: { status: ServerUpdat
         ))}
       </RadioGroup>
       {retired && <p role="status" className="text-ui-sm text-muted">The update to {retired} the server had scheduled itself was cancelled.</p>}
-      {error && <p role="alert" className={failure}>{error}</p>}
+      {error && <p role="alert" className={verbatim}>{error}</p>}
       {unread && (
         <>
           <p className="text-ui-sm text-muted">Saved. Reading the server&apos;s update status again failed:</p>
-          <p role="alert" className={failure}>{unread}</p>
+          <p role="alert" className={verbatim}>{unread}</p>
         </>
       )}
       <Dialog open={asking} onOpenChange={setAsking}>
@@ -224,7 +224,7 @@ export function AutoUpdateRow({ client = api }: { client?: Api } = {}) {
 export function AutoUpdateNoteText({ dropped }: { dropped: boolean }) {
   const cli = useCommandName()
   return (
-    <p role="status" className="rounded-control bg-soft px-3 py-2.5 text-ui-sm text-muted ring-1 ring-seam">
+    <p role="status" className={cn(well, 'px-3 py-2.5 text-ui-sm text-muted')}>
       Automatic updates are now off: this server no longer updates itself when idle.
       {dropped && ' The update this server had scheduled was cancelled.'} Pick one to dismiss this note. From a shell:{' '}
       <Code className="whitespace-nowrap">{cli} server update --auto idle</Code>, or <Code>off</Code>, or{' '}

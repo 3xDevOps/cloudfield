@@ -106,8 +106,8 @@ export function Column({
       <CardList entries={entries} scrollRef={listScroll ?? ownScroll} rows={list} />
       {count === 0 && placeholder === 'skeleton' && (list ? <RowSkeletons /> : <CardSkeletons />)}
       {empty && (ownerHidden
-        ? <OwnerHiddenLine className={cn(list ? 'px-2.5 py-2' : 'grid min-h-18 place-items-center rounded-card px-3 text-center ring-1 ring-text/4 ring-inset')} />
-        : <p className={cn('text-ui-sm text-icon-faint', list ? 'px-2.5 py-2' : 'grid min-h-18 place-items-center rounded-card px-3 text-center ring-1 ring-text/4 ring-inset')}>{archived ? 'Archived sessions show here' : head.empty}</p>)}
+        ? <OwnerHiddenLine className={cn(list ? 'px-2.5 py-2' : 'grid min-h-18 place-items-center rounded-card px-3 text-center ring-1 ring-text/(--tone-wash) ring-inset')} />
+        : <p className={cn('text-ui-sm text-icon-faint', list ? 'px-2.5 py-2' : 'grid min-h-18 place-items-center rounded-card px-3 text-center ring-1 ring-text/(--tone-wash) ring-inset')}>{archived ? 'Archived sessions show here' : head.empty}</p>)}
       {footer}
     </div>
   )
@@ -151,7 +151,7 @@ export function Column({
     <section
       aria-label={column.label}
       className={cn(
-        'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[calc(var(--radius-card)+--spacing(1))] border border-transparent bg-chrome px-0.75 pt-0.5 pb-0.75 ring-1 ring-text/3 ring-inset',
+        'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-column border border-transparent bg-chrome px-0.75 pt-0.5 pb-0.75 ring-1 ring-text/(--tone-wash) ring-inset',
         folded ? 'w-10.5 flex-none items-center self-stretch' : 'max-h-full flex-1 basis-0',
       )}
     >

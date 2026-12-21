@@ -1135,12 +1135,10 @@ func TestASubsessionsStartAndEndAskForNoSavedCheckoutImage(t *testing.T) {
 }
 
 // An end whose park left files behind and whose removal then failed is
-// tried again. Until a thaw the guest answers the next park with the
-// earlier one's answer, so the row still says what was not kept, and the
-// note of a saving end with it: after a saving end whose helper does not
-// thaw, and after an end that saves nothing, which asks for no thaw and
-// whose note never has that line. Where the helper thaws, its tree still
-// holds those files, the commit takes them and nothing is lost.
+// tried again. Until a thaw the row still says what was left behind.
+// A saving end reports it in the note. An end that saves nothing asks
+// for no thaw and omits that line. If the helper thaws, the commit takes
+// the files still in its tree.
 func TestARetriedEndKeepsWhatItsParkLeftBehind(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct{ saves, thaws, commitWaits bool }{
