@@ -27,9 +27,9 @@ func keptSession(t *testing.T, leave func(e *Engine, repo, checkout, branch stri
 	return e, repo, checkout
 }
 
-func agentGit(t *testing.T, dir string, args ...string) string {
+func agentGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	return runCheckoutGit(t, dir, append(strings.Fields(testAuthor), args...)...)
+	runCheckoutGit(t, dir, append(strings.Fields(testAuthor), args...)...)
 }
 
 // keptNames are the branches below KeptBranchRoot in repo and their commits.

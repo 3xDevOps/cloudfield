@@ -367,9 +367,9 @@ func (s *Scheduler) copyForParent(ctx context.Context, run domain.RunID) {
 	if err == nil && r.OutcomeHeld() {
 		var parent *domain.Run
 		if parent, err = s.cfg.Store.GetRun(ctx, r.ParentRunID); err == nil && !parent.Status.Terminal() {
-			ctx, cancel := context.WithTimeout(ctx, s.cfg.uncarriedCheck)
+			copyCtx, cancel := context.WithTimeout(ctx, s.cfg.uncarriedCheck)
 			defer cancel()
-			err = s.cfg.Git.CopyUncarried(ctx, run)
+			err = s.cfg.Git.CopyUncarried(copyCtx, run)
 		}
 	}
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
