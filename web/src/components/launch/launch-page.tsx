@@ -778,7 +778,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
             {failure}
           </div>
           <div className="overflow-clip rounded-composer border border-seam bg-canvas shadow-field">
-          <div data-slot="launch-box" className="sticky top-0 z-10 rounded-composer bg-canvas">
+          <div data-slot="launch-box" className="sticky top-0 z-10 rounded-composer bg-canvas px-1 pt-1">
             <LaunchBox
               mode={mode}
               task={task}
