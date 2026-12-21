@@ -838,9 +838,9 @@ func (s *Scheduler) stopAsleep(ctx context.Context, entry *supervised) error {
 	if saver, saving := s.saver(cid); saving {
 		if s.cfg.ScopedSessions {
 			s.mu.Lock()
-			card := holdsCardLocked(entry)
+			keep := holdsCardLocked(entry) || s.staysPausedLocked(entry)
 			s.mu.Unlock()
-			if card {
+			if keep {
 				return s.haltAsleep(ctx, entry, cid)
 			}
 			return s.stopVMKeepingDisks(ctx, entry, "whose wake failed", stoppedFailedWakeNote)
