@@ -52,15 +52,17 @@ func NoteUsage(account domain.Account, providers []quota.Provider) {
 }
 
 // CachedReader is a QuotaReader that also gives the last usage it read of a
-// login, however old, without asking the vendor.
+// login, however old, without asking the vendor; its status is not ok once
+// a later read failed.
 type CachedReader interface {
 	Cached(account domain.Account) []quota.Provider
 }
 
 // ReadCredits reports the credits of account's login of agent, RefusedUntil
-// only where its owner lets sessions spend them and no usage read since the
-// refusal shows the login below its limit, where it is not passed over. It
-// never waits on the vendor.
+// only where its owner lets sessions spend them and the login is passed
+// over: not where usage read since the refusal shows it below its limit,
+// unless a later read failed, as a choice then goes by the refusal. It never
+// waits on the vendor.
 func ReadCredits(usage QuotaReader, account domain.Account, agent string, spends bool) Credits {
 	var providers []quota.Provider
 	if cached, ok := usage.(CachedReader); ok {
@@ -75,7 +77,7 @@ func ReadCredits(usage QuotaReader, account domain.Account, agent string, spends
 	at, refused := runOuts.at[key]
 	below := slices.ContainsFunc(providers, func(p quota.Provider) bool {
 		used, reported := highestUsed(p, windows[agent], now)
-		return p.Provider == agent && reported && used < ExhaustedPercent && p.CheckedAt.After(at)
+		return p.Provider == agent && p.Status == "ok" && reported && used < ExhaustedPercent && p.CheckedAt.After(at)
 	})
 	if refused && spends && !below && now.Sub(at) < runOutFor {
 		c.RefusedUntil = at.Add(runOutFor)

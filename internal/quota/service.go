@@ -157,14 +157,19 @@ func (s *Service) ReadLogin(ctx context.Context, account domain.Account, refresh
 }
 
 // Cached returns the last successful read of each of account's providers,
-// however old, without reading its credentials or asking the vendor.
+// however old, without reading its credentials or asking the vendor. Its
+// status is stale once a later request failed, as a read answers then.
 func (s *Service) Cached(account domain.Account) []Provider {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []Provider
 	for _, provider := range []string{"claude", "codex"} {
 		if state := s.cache[cacheKey{account: account.String(), provider: provider}]; state.success {
-			out = append(out, cloneProvider(state.provider))
+			row := cloneProvider(state.provider)
+			if state.failureError != "" {
+				row.Status = "stale"
+			}
+			out = append(out, row)
 		}
 	}
 	return out

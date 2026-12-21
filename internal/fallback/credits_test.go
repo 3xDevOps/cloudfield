@@ -45,6 +45,7 @@ func TestReadCredits(t *testing.T) {
 		{"refused at the limit", []func(domain.Account){refused}, read(now, window("five_hour", 100)), false, Credits{RefusedUntil: until}},
 		{"refused, switch off", []func(domain.Account){refused}, read(now, window("five_hour", 100)), true, Credits{}},
 		{"refused, back below the limit", []func(domain.Account){refused}, read(now, window("five_hour", 10)), false, Credits{}},
+		{"refused, back below the limit until a read failed", []func(domain.Account){refused}, cachedRow{Provider: "claude", Status: "stale", CheckedAt: now, Windows: []quota.Window{window("five_hour", 10)}}, false, Credits{RefusedUntil: until}},
 		{"refused, usage read before", []func(domain.Account){refused}, read(at.Add(-time.Minute), window("five_hour", 90)), false, Credits{RefusedUntil: until}},
 		{"refused, no usage read", []func(domain.Account){refused}, usageByLogin{}, false, Credits{RefusedUntil: until}},
 		{"refused, expired", []func(domain.Account){func(a domain.Account) { NoteRunOut(a, "claude", now.Add(-runOutFor)) }}, read(now, window("five_hour", 100)), false, Credits{}},
