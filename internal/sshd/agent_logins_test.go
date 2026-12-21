@@ -733,6 +733,20 @@ func TestAgentLoginUsageCredits(t *testing.T) {
 		t.Fatalf("after refused requests: %+v; want work's switch still on", out.Logins[1])
 	}
 
+	refused("a default login not signed in", set(e.member.ID, "claude", "default", true), protocol.CodeInvalidState,
+		`login "default" has no Claude subscription sign-in Cloudfield can read, so it has no usage credits to spend; sign it in with a Claude subscription first`)
+	home, err := e.srv.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, home, ".claude/settings.json", `{"apiKeyHelper":"/bin/helper"}`)
+	refused("a default login with only an apiKeyHelper", set(e.member.ID, "claude", "default", true), protocol.CodeInvalidState,
+		`login "default" has no Claude subscription sign-in Cloudfield can read, so it has no usage credits to spend; sign it in with a Claude subscription first`)
+	writeFixture(t, home, ".claude/.credentials.json", `{"claudeAiOauth":{"accessToken":"test-access","refreshToken":"test-refresh"}}`)
+	if perr := set(e.member.ID, "claude", "default", true); perr != nil {
+		t.Errorf("a default login signed in with a subscription: %v", perr)
+	}
+
 	for _, kind := range []string{memberhome.LoginConsole, memberhome.LoginAPIKey} {
 		if err := e.logins.Settle(e.member.ID, "claude", "lgn-work000000", memberhome.LoginIdentity{Kind: kind}); err != nil {
 			t.Fatal(err)

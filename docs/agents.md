@@ -946,9 +946,13 @@ balance. When the account has them off, Claude Code refuses the session's
 first turn and the session [moves on](#when-a-login-runs-out).
 
 Teammates' sessions spend them too on a login with **Automatic** and **Use for
-shares** on. A login [billed per use](#when-a-login-runs-out) is refused with
+shares** on. The switch turns on only for a login signed in with a Claude
+subscription. One [billed per use](#when-a-login-runs-out) is refused with
 `login "console" is billed per use, so it has no plan limit and spends no
-usage credits`.
+usage credits`; one with no sign-in Cloudfield recognises, such as a default
+login that only an `apiKeyHelper` signs in, with `login "default" has no
+Claude subscription sign-in Cloudfield can read, so it has no usage credits to
+spend; sign it in with a Claude subscription first`.
 
 ### Which login a session starts on
 

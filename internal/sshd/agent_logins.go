@@ -555,8 +555,8 @@ func (s *Server) agentLoginAutomatic(ctx context.Context, member domain.MemberID
 }
 
 // agentLoginUsageCredits turns the switch off on any of the caller's Claude
-// logins, one signed in again as billed per use included, and on only where
-// a plan limit exists.
+// logins, one signed in again as billed per use included, and on only for one
+// signed in with a subscription, which alone has a plan limit.
 func (s *Server) agentLoginUsageCredits(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
 	if perr := paysInPerson(ctx, protocol.MethodAgentLoginUsageCredits); perr != nil {
 		return nil, perr
@@ -586,11 +586,14 @@ func (s *Server) agentLoginUsageCredits(ctx context.Context, member domain.Membe
 	}
 	if *p.UsageCredits {
 		identity, err := s.loginIdentity(logins[i])
-		if err != nil {
+		switch {
+		case identity.Kind == memberhome.LoginSubscription:
+		case err != nil:
 			return nil, rpcError(fmt.Errorf("read how login %q is billed: %w", logins[i].Name, err))
-		}
-		if identity.PerUse() {
+		case identity.PerUse():
 			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("login %q is billed per use, so it has no plan limit and spends no usage credits", logins[i].Name)}
+		default:
+			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("login %q has no Claude subscription sign-in Cloudfield can read, so it has no usage credits to spend; sign it in with a Claude subscription first", logins[i].Name)}
 		}
 	}
 	if err := s.cfg.Store.SetAgentLoginUsageCredits(ctx, member, p.Agent, logins[i].ID, *p.UsageCredits); err != nil {
