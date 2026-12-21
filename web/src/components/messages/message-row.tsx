@@ -59,7 +59,7 @@ function Participant({ runID, label }: { runID: string; label?: ParticipantLabel
 
 export function Participants({ from, to, label }: { from: string; to: string; label?: ParticipantLabel }) {
   return (
-    <span className="inline-flex max-w-full min-w-0 flex-wrap items-center gap-x-1 align-bottom">
+    <span className="inline-flex max-w-full min-w-0 items-center gap-x-1 align-bottom">
       <Participant runID={from} label={label} />
       <ArrowRight aria-label="to" role="img" className="size-3 shrink-0 text-icon-faint" />
       <Participant runID={to} label={label} />
@@ -68,9 +68,10 @@ export function Participants({ from, to, label }: { from: string; to: string; la
 }
 
 export const messageGrid = 'grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)] gap-x-2.5 gap-y-1 text-ui'
-export const messageHeader = 'flex min-h-6 min-w-0 flex-wrap items-center gap-x-3'
-export const messageParticipants = 'max-w-full min-w-0 flex-[1_0_auto]'
-export const messageMeta = 'flex shrink-0 items-center gap-1.5 text-ui-sm text-muted tabular-nums max-sm:basis-full'
+/** One line: the names truncate, whole on hover, and the delivery and the compact time keep their size. */
+export const messageHeader = 'flex min-h-6 min-w-0 items-center gap-x-3'
+export const messageParticipants = 'flex min-w-0 flex-1'
+export const messageMeta = 'flex shrink-0 items-center gap-1.5 text-ui-sm text-muted tabular-nums'
 
 export const MessageRow = memo(function MessageRow({
   message,
@@ -121,7 +122,7 @@ export const MessageRow = memo(function MessageRow({
           {message.kind !== 'message' && <><span>{kinds[message.kind]?.word}</span><Sep /></>}
           <span>{deliveryWord(message)}</span>
           <Sep />
-          <RelativeTime at={message.created_at} />
+          <RelativeTime compact at={message.created_at} />
         </span>
       </header>
       {message.body && (
