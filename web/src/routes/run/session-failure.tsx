@@ -220,11 +220,11 @@ function LoginActions({ run, command, methods, shells, nav, secondary }: { run: 
   return (
     <>
       {terminal.map((method) => (
-        <Button fold="@max-[38rem]/notice:sr-only" key={method.id} size="sm" variant={secondary ? 'secondary' : 'primary'} onClick={() => void openShell(command && [command, ...(method.args ?? [])].join(' '))}>
+        <Button fold="@max-[42rem]/notice:sr-only" key={method.id} size="sm" variant={secondary ? 'secondary' : 'primary'} onClick={() => void openShell(command && [command, ...(method.args ?? [])].join(' '))}>
           <LogIn aria-hidden />{method.name}
         </Button>
       ))}
-      <Button fold="@max-[38rem]/notice:sr-only" size="sm" variant={secondary || terminal.length ? 'secondary' : 'primary'} disabled={!shells.canAdd} onClick={() => void openShell()}>
+      <Button fold="@max-[42rem]/notice:sr-only" size="sm" variant={secondary || terminal.length ? 'secondary' : 'primary'} disabled={!shells.canAdd} onClick={() => void openShell()}>
         <Terminal aria-hidden />Open a terminal
       </Button>
     </>
@@ -343,7 +343,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
       <>
         <LoginActions run={run} command={session?.state?.agent_command} methods={methods} shells={shells} nav={nav} secondary={signIn} />
         {stopped && !conversationWaits && retryButton('secondary')}
-        <AskAssistantButton fold="@max-[38rem]/notice:sr-only" size="sm" variant="secondary" ask={{ draft: 'Help me sign the agent in', attachments: [target] }}><MessageCircleQuestion aria-hidden />Ask the assistant</AskAssistantButton>
+        <AskAssistantButton fold="@max-[42rem]/notice:sr-only" size="sm" variant="secondary" ask={{ draft: 'Help me sign the agent in', attachments: [target] }}><MessageCircleQuestion aria-hidden />Ask the assistant</AskAssistantButton>
       </>
     )
     return (
@@ -405,7 +405,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
           {codexLogin && !codexOwner
             ? <span>Only the owner of this private Codex login can open it in Standard.</span>
             : <OpenInStandard run={run} switchable={switchable} nav={nav} codexLogin={codexLogin} />}
-          <AskAssistantButton fold="@max-[38rem]/notice:sr-only" size="sm" variant="secondary" ask={{ draft: 'Fix this', attachments: [target] }}><MessageCircleQuestion aria-hidden />Fix this</AskAssistantButton>
+          <AskAssistantButton fold="@max-[42rem]/notice:sr-only" size="sm" variant="secondary" ask={{ draft: 'Fix this', attachments: [target] }}><MessageCircleQuestion aria-hidden />Fix this</AskAssistantButton>
         </>
       }
     >
