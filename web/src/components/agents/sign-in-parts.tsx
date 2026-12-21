@@ -81,8 +81,8 @@ export function LeaveNote({ endsAt }: { endsAt?: string }) {
 
 /** A dialog step's body: on a phone sheet it scrolls, so the actions after it stay at the bottom. */
 export function StepBody({ children, className }: { children: ReactNode; className?: string }) {
-  // The inline margin and padding hold a coarse pointer's hit area (coarseHitArea, 14px) beside the edge, which would otherwise scroll the body sideways.
-  return <div className={cn('flex min-h-0 flex-col gap-3 max-md:-mx-3.5 max-md:flex-1 max-md:overflow-y-auto max-md:px-3.5', className)}>{children}</div>
+  // The inline margin and padding hold a coarse pointer's hit area (coarseHitArea, 16px) beside the edge, which would otherwise scroll the body sideways.
+  return <div className={cn('flex min-h-0 flex-col gap-3 max-md:-mx-4 max-md:flex-1 max-md:overflow-y-auto max-md:px-4', className)}>{children}</div>
 }
 
 /** A step that waits on the server: its words beside a spinner. */

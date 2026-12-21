@@ -222,8 +222,8 @@ function Notes({ run, room, nav, inset, focus, onFocused, wide }: { run: RunReco
     <Section title="Notes" count={count} inset={inset}>
       <NoteThread run={run} room={room} nav={nav} wide={wide} />
       <DoneNotes run={run} inset={false} />
-      <NoteComposer runID={run.id} room={room} focus={focus} onFocused={onFocused} />
       <p className="text-ui-xs text-muted">Notes are for people. The agent never sees them.</p>
+      <NoteComposer runID={run.id} room={room} focus={focus} onFocused={onFocused} />
     </Section>
   )
 }
@@ -284,7 +284,7 @@ export function SandboxSize({ disk }: { disk: RunDisk }) {
   return (
     <Row label="Sandbox size">
       <span className={cn('flex gap-1.5', full ? 'text-state-failed' : near && 'text-state-warning')}>
-        {full ? <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" /> : near && <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />}
+        {full ? <span className="flex h-lh shrink-0 items-center"><CircleAlert aria-hidden className="size-3.5 shrink-0" /></span> : near && <span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3.5 shrink-0" /></span>}
         <span>{formatBytes(disk.bytes, true)}{limit !== undefined && ` of its ${formatBytes(limit, true)} limit`}</span>
       </span>
       {full && <span className="block">Writes fail with <span className="whitespace-nowrap">&quot;No space left on device&quot;</span> until files are deleted. The session keeps running.</span>}
@@ -489,7 +489,7 @@ function ContextPack({ delivery, read, onShow, onHide }: { delivery: KnowledgeDe
       {delivery.text_withheld && <p className="text-ui-sm text-muted">{withheldText[delivery.text_withheld] ?? `The pack's text is withheld: ${delivery.text_withheld}.`}</p>}
       {overflow > 0 && (
         <p className="flex items-start gap-1.5 text-ui-sm text-muted">
-          <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <span className="flex h-lh shrink-0 items-center"><CircleAlert aria-hidden className="size-3.5 shrink-0" /></span>
           <span className="min-w-0 break-words">
             {plural(overflow, 'authority item', 'authority items')} did not fit the pack&apos;s size limit.
             {indexed.length > 0 && <> The pack named only {indexed.length === 1 ? 'its id' : 'their ids'}: {indexed.map((l, i) => <span key={l.id}>{i > 0 && ', '}<Code className="bg-transparent px-0 whitespace-nowrap">{l.id}</Code></span>)}.</>}
@@ -742,7 +742,7 @@ export function RunDetails({ run, shown, agent, agentName, room, nav, inset, not
     <div className="@container/details flex flex-col">
       {room.error && !room.errorFromComposer && (
         <div role="alert" className={cn('flex items-start gap-2 border-b border-seam py-2.5 text-ui-sm text-state-failed', inset && 'px-4')}>
-          <CircleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <span className="flex h-lh shrink-0 items-center"><CircleAlert aria-hidden className="size-3.5 shrink-0" /></span>
           <span className="min-w-0 flex-1 break-words">{room.error}</span>
           <Button size="sm" variant="ghost" onClick={room.clearError}>Dismiss</Button>
         </div>

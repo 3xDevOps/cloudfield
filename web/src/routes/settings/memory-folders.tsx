@@ -174,7 +174,7 @@ export function PhoneFolderList({ folders, quarantined, review, onSelect, onRule
   return (
     <div className="flex flex-col gap-3">
       {(quarantined > 0 || review > 0) && (
-        <InsetList className="border-state-warning/40 bg-state-warning-soft">
+        <InsetList className="border-state-warning/(--tone-ring) bg-state-warning/(--tone-wash)">
           {quarantined > 0 && (
             <PhoneRow name={`Quarantined, ${entries(quarantined)}`} onOpen={() => onSelect(quarantinedKey)}>
               <ShieldOff className="size-4 shrink-0 text-state-warning" />

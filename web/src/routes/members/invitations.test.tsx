@@ -183,10 +183,14 @@ describe('invitations', () => {
     const client = fakeApi()
     render(<MembersRoute params={{}} client={client} />)
     const dialog = await inviteDialog()
+    // The field holds a help line from the start, so an error that comes on leaving it moves nothing under it.
+    const help = dialog.getByText('Such as octocat, or paste their profile link.')
+    expect(dialog.getByLabelText('GitHub username').getAttribute('aria-describedby')).toBe(help.id)
 
     invite(dialog, 'dana lee')
 
     expect(dialog.getByText('Enter a GitHub username, such as octocat, or paste their profile link.')).toBeDefined()
+    expect(dialog.queryByText('Such as octocat, or paste their profile link.')).toBeNull()
     expect(dialog.getByLabelText('GitHub username').getAttribute('aria-invalid')).toBe('true')
     expect(client.memberInvitationCreate).not.toHaveBeenCalled()
     expect((dialog.getByRole('button', { name: 'Create invite' }) as HTMLButtonElement).disabled).toBe(false)

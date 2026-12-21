@@ -122,6 +122,9 @@ describe('inject dialog receipts', () => {
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'report this result' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
     expect((await screen.findByRole('alert')).textContent).toBe(`Not sent: ${moving}`)
+    // The error takes the help line's place, so the box and Send stay where they were.
+    expect(screen.queryByText('This message is added to the session transcript and delivered to the agent.')).toBeNull()
+    expect(screen.getByLabelText('Message').getAttribute('aria-invalid')).toBe('true')
     expect(screen.getByLabelText('Message')).toHaveProperty('value', 'report this result')
     expect(useStore.getState().paletteDialog).toBe('inject')
     expect(toastMocks.error).not.toHaveBeenCalled()

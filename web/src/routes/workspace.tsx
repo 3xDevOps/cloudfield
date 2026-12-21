@@ -147,7 +147,7 @@ export function WorkspaceView({ params, client = api }: RouteProps & { client?: 
             <SettingRow
               label="Budget"
               help={budget && budget.state !== 'ok'
-                ? <span className="flex gap-1.5"><TriangleAlert aria-hidden className="mt-0.5 size-3 shrink-0 text-state-warning" /><span>{budgetWords(budget)}</span></span>
+                ? <span className="flex gap-1.5"><span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3 shrink-0 text-state-warning" /></span><span>{budgetWords(budget)}</span></span>
                 : budgetWords(budget)}
               control={isAdmin && caps.hasMethod('budget.set') && (
                 <Button size="sm" variant="secondary" onClick={() => setDialog('budget')}>Set budget…</Button>

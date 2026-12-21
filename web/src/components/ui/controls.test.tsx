@@ -285,7 +285,7 @@ test('a chosen choice card keeps its dot in forced colors', () => {
 test('a checkbox toggles with Space and grows its hit area on a coarse pointer', async () => {
   render(<Checkbox aria-label="Protect" />)
   const box = screen.getByRole('checkbox', { name: 'Protect' })
-  expect(box.className).toContain('coarse:after:-inset-3.5')
+  expect(box.className).toContain('coarse:after:-inset-4')
   box.focus()
   await userEvent.keyboard(' ')
   expect(box.getAttribute('aria-checked')).toBe('true')

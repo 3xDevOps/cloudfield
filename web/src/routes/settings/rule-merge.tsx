@@ -14,7 +14,7 @@ export function RuleBudget({ budget, rules, merging, onMerge }: { budget: Member
   if (!over) return null
   return (
     <Callout
-      tone="needs-you"
+      tone="warning"
       title="Your rules are longer than your Assistant always reads"
       actions={!merging && <Button size="sm" variant="secondary" onClick={onMerge}>Merge judged rules…</Button>}
     >

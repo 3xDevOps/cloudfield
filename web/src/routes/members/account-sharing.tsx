@@ -134,7 +134,7 @@ export function useAccountSharing(client: Api): AccountSharing {
     <>
       {advice && (
         <Callout
-          tone="needs-you"
+          tone="warning"
           role="status"
           actions={<Button size="sm" variant="secondary" onClick={() => setStopping(true)}>Stop environment</Button>}
         >
@@ -179,7 +179,7 @@ function Explainer() {
         refresh, replace or sign out those logins. Your environment, files and GitHub login stay private. Stopping sharing stops no running agent.
       </p>
       <p className="flex gap-1.5 text-text">
-        <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-warning" />
+        <span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" /></span>
         <span>omp shares your whole omp directory: their sessions can plant code your own omp runs with your home. Share omp only with someone you trust with your home.</span>
       </p>
     </div>

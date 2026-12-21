@@ -177,7 +177,7 @@ export function ContextChips({ textarea }: { textarea: React.RefObject<HTMLTextA
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       {view.moved && (
-        <Callout tone="needs-you" role="group" aria-labelledby={askedID} className="text-ui-sm">
+        <Callout tone="neutral" role="group" aria-labelledby={askedID} className="text-ui-sm">
           <p id={askedID}>You moved to {view.moved.current}. Ask about:</p>
           <div className="mt-1 flex flex-wrap gap-1.5">
             <Button id={conflictChoiceID} size="sm" variant="secondary" className="max-w-full" onClick={() => useStore.getState().chooseAssistantPage(true)}>

@@ -34,7 +34,12 @@ that picks the kind at the right end of the label row (`action`), so the label i
   so a cut address or name never looks whole.
 - Hint: one line 6px below, `text-ui-sm` `--text-muted` on every surface. An error replaces the hint in
   `text-state-failed`, in the server's own words ([wording.md](wording.md#errors)). A length limit shows as `7/32` at
-  the right end of that line, in `tabular-nums`.
+  the right end of that line, in `tabular-nums`. A field whose error can come and go keeps a standing hint, so the
+  error takes its line and nothing under the field moves.
+- A line that comes and goes never moves the control a person aims at. It replaces the hint in place, or sits on the
+  side away from the box's anchored edge: above a box anchored at the bottom (a composer), after the send row of one
+  anchored at the top (New session, a popover hanging from a card). A choice whose consequence differs per option
+  keeps every option's line in one place sized to the longest, so picking one moves nothing.
 
 | State | Look |
 | --- | --- |
@@ -129,7 +134,8 @@ empty value.
   `bg-action` and draws its mark in `text-on-accent` at a 2px stroke, the mark drawing itself in 200ms on
   `--ease-enter`. Mixed is a short dash.
 - The label sits 10px to the right; the box aligns with its first line. An optional hint sits under it in `text-ui-sm`.
-  The whole label is the target. Rows sit 10px apart. Space toggles.
+  The whole label is the target. Rows sit 10px apart. Space toggles. Under a finger the box, a radio and a switch reach
+  16px further each way (`coarseHitArea`), past 44px; a scroller that holds one at its edge pads 16px for it.
 - A parent shows mixed while only some children are on. Children indent 26px, so their boxes line up under the parent's
   label.
 - A checkbox whose choice needs a consequence line may sit in a bordered option: `rounded-control`, a `--seam` ring,

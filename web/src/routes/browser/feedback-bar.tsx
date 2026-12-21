@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Check, CircleX, MessageSquare, X } from '@/components/icons'
 import {
   AlertDialog,
@@ -35,6 +35,7 @@ export function FeedbackBar({ run, agent, agentName }: { run: RunRecord; agent: 
   // The store's copy is the live one: a queued message is later sent, denied or refused.
   const delivered = useStore((s) => (sent ? s.roomMessages[run.id]?.find((entry) => entry.id === sent.message.id) : undefined))
   const agentSend = useAgentSend(run, agent)
+  const noteID = useId()
   const cap = useCapability()
   const [discarding, setDiscarding] = useState(false)
   const confirmed = notes.filter((note) => note.kind === 'screenshot' || note.body).length + logs.length
@@ -118,19 +119,26 @@ export function FeedbackBar({ run, agent, agentName }: { run: RunRecord; agent: 
       </span>
       {error && (
         <p role="alert" className="flex min-w-0 flex-1 basis-40 items-start gap-1.5 break-words text-state-failed">
-          <CircleX aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <span className="flex h-lh shrink-0 items-center"><CircleX aria-hidden className="size-3.5 shrink-0" /></span>
           <span className="min-w-0">{error}</span>
         </p>
       )}
-      {agentSend.note && <p className="min-w-0 flex-1 basis-40 text-muted">{agentSend.note}</p>}
       <span className="ml-auto flex shrink-0 items-center gap-1">
         <Button variant="ghost" size="sm" disabled={Boolean(sending)} onClick={() => setDiscarding(true)}>
           Discard
         </Button>
-        <Button size="sm" busy={Boolean(sending)} disabled={!sending && agentSend.blocked !== null} onClick={() => agentSend.dispatch(() => void deliver())}>
+        <Button
+          size="sm"
+          busy={Boolean(sending)}
+          aria-disabled={agentSend.blocked !== null || undefined}
+          hint={agentSend.note || undefined}
+          aria-describedby={agentSend.note ? noteID : undefined}
+          onClick={() => agentSend.blocked === null && agentSend.dispatch(() => void deliver())}
+        >
           {sending ? 'Sending…' : 'Send to agent'}
         </Button>
       </span>
+      {agentSend.note && <p id={noteID} className="sr-only">{agentSend.note}</p>}
       <AlertDialog open={discarding} onOpenChange={setDiscarding}>
         <AlertDialogContent>
           <AlertDialogHeader>

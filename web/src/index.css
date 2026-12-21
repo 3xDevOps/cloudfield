@@ -253,6 +253,11 @@ div.xterm .xterm-viewport {
   --on-failed: #eff1f5;
   --on-done: #eff1f5;
 
+  --syntax-string: #2c6e1d;
+  --syntax-constant: #a8458f;
+  --syntax-function: #1a56d6;
+  --syntax-invalid: #bb0d33;
+
   --series-1: #1e66f5;
   --series-2: #3f9e2b;
   --series-3: #179299;
@@ -289,6 +294,9 @@ div.xterm .xterm-viewport {
   --overlay-drop: 0 1px 2px rgb(0 0 0 / 0.06), 0 8px 24px -8px rgb(0 0 0 / 0.16);
   --overlay-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), var(--overlay-drop);
   --dialog-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.05), 0 12px 32px -8px rgb(0 0 0 / 0.2);
+  --composer-drop: 0 8px 24px -14px rgb(0 0 0 / 0.2);
+  /* A gliding tile's own edge, set from script. */
+  --lifted-shadow: 0 0 0 1px var(--control-border);
   --scrim: rgb(0 0 0 / 0.56);
   --scrim-strong: rgb(0 0 0 / 0.85);
 }
@@ -326,6 +334,11 @@ div.xterm .xterm-viewport {
   --on-failed: #11111b;
   --on-done: #11111b;
 
+  --syntax-string: #a6e3a1;
+  --syntax-constant: #f5c2e7;
+  --syntax-function: #89b4fa;
+  --syntax-invalid: #f38ba8;
+
   --series-1: #89b4fa;
   --series-2: #a6e3a1;
   --series-3: #94e2d5;
@@ -360,6 +373,7 @@ div.xterm .xterm-viewport {
   --overlay-drop: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -8px rgb(0 0 0 / 0.55);
   --overlay-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), var(--overlay-drop);
   --dialog-shadow: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 32px -8px rgb(0 0 0 / 0.6);
+  --composer-drop: 0 8px 24px -14px rgb(0 0 0 / 0.7);
   --scrim: rgb(0 0 0 / 0.56);
   --scrim-strong: rgb(0 0 0 / 0.85);
 }
@@ -367,6 +381,8 @@ div.xterm .xterm-viewport {
 /* Theme-independent values. `static` emits every one to :root, so the text
    size steps below can override them. Motion tokens live in motion.css. */
 @theme static {
+  --radius-xs: 2px;
+  --radius-bar: 4px;
   --radius-chip: 5px;
   --radius-thumb: 6px;
   --radius-control-sm: 7px;
@@ -375,6 +391,7 @@ div.xterm .xterm-viewport {
   --radius-card: 14px;
   --radius-composer: 14px;
   --radius-dialog: 16px;
+  --radius-column: calc(var(--radius-card) + var(--spacing));
   --radius-sm: var(--radius-control);
   --radius-md: var(--radius-panel);
   --radius-lg: var(--radius-panel);
@@ -477,6 +494,11 @@ div.xterm .xterm-viewport {
   --shadow-card-hover: var(--card-hover-shadow);
   --shadow-card-chosen: var(--lit-shadow), 0 0 0 1.5px color-mix(in srgb, var(--text) 55%, transparent);
   --shadow-button: var(--lit-shadow), inset 0 0 0 1px var(--seam);
+  --shadow-hairline: inset 0 0 0 1px var(--seam);
+  --shadow-composer: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 10%, transparent), var(--composer-drop);
+  --shadow-composer-focus: var(--lit-shadow), 0 0 0 1px color-mix(in srgb, var(--text) 20%, transparent), var(--composer-drop);
+  --shadow-scrim-up: 0 -1rem 1rem -0.5rem var(--canvas);
+  --shadow-scrim-up-raised: 0 -1rem 1rem -0.5rem var(--raised);
   --shadow-thumb: var(--thumb-shadow);
   /* currentColor keeps a keycap right on a primary button. */
   --shadow-keycap: var(--lit-shadow), inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent), inset 0 -2px 0 color-mix(in srgb, currentColor 24%, transparent);
@@ -600,7 +622,7 @@ div.xterm .xterm-viewport {
     place-items: center;
     overflow: hidden;
     opacity: 1;
-    transition: opacity 260ms cubic-bezier(0.4, 0, 1, 1);
+    transition: opacity var(--duration-launch-fade) var(--ease-exit);
   }
 
   /* Its own layer, so landing fades the sky and keeps the lockup. */
@@ -623,17 +645,17 @@ div.xterm .xterm-viewport {
   .launch-splash--landing::before,
   .launch-splash--landing .launch-splash__field {
     opacity: 0;
-    transition: opacity 360ms var(--ease-standard);
+    transition: opacity var(--duration-360) var(--ease-standard);
   }
 
   /* launch-splash.tsx sets the transform that puts the lockup on the sign-in logo. */
   .launch-splash--landing .launch-splash__lockup {
-    transition: transform 520ms var(--ease-standard);
+    transition: transform var(--duration-launch-land) var(--ease-standard);
   }
 
   .launch-splash--landed .launch-splash__lockup {
     opacity: 0;
-    transition: opacity 160ms var(--ease-standard);
+    transition: opacity var(--duration-launch-settle) var(--ease-standard);
   }
 
   .launch-splash__field {
@@ -647,7 +669,7 @@ div.xterm .xterm-viewport {
     position: relative;
     width: clamp(260px, 38vw, 520px);
     transform: translateY(-3vh);
-    transition: opacity 140ms cubic-bezier(0.4, 0, 1, 1);
+    transition: opacity var(--duration-launch-lockup) var(--ease-exit);
   }
 
   .launch-splash--leaving .launch-splash__lockup {
@@ -679,19 +701,19 @@ div.xterm .xterm-viewport {
 
   /* Delays are set per element from T in launch-splash-opening.tsx. */
   .launch-splash__dash {
-    animation: launch-dash 120ms var(--ease-glide) both;
+    animation: launch-dash var(--duration-launch-dash) var(--ease-glide) both;
   }
 
   .launch-splash__dot {
-    animation: launch-on 1ms linear both;
+    animation: launch-on var(--duration-instant) linear both;
   }
 
   .launch-splash__letter {
-    animation: launch-pop 150ms var(--ease-glide) both;
+    animation: launch-pop var(--duration-150) var(--ease-glide) both;
   }
 
   .launch-splash__letter path {
-    animation: launch-draw 200ms var(--ease-glide) both;
+    animation: launch-draw var(--duration-200) var(--ease-glide) both;
   }
 
   @keyframes launch-on {
@@ -756,15 +778,15 @@ div.xterm .xterm-viewport {
      once the splash's lockup has glided above them; the logo it lands on
      stays hidden until the glide ends. */
   .signin-rise > * {
-    animation: signin-rise 260ms var(--ease-enter) both;
+    animation: signin-rise var(--duration-signin-rise) var(--ease-enter) both;
   }
 
   .signin-rise > :nth-child(2) {
-    animation-delay: 75ms;
+    animation-delay: var(--stagger-rise);
   }
 
   .signin-rise > :nth-child(n + 3) {
-    animation-delay: 150ms;
+    animation-delay: calc(2 * var(--stagger-rise));
   }
 
   :root[data-splash]:not([data-splash='rise']) .signin-rise > *,

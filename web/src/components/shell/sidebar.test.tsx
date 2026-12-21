@@ -567,7 +567,7 @@ describe('run rows', () => {
         })
         const shown = within(details()!)
         expect(shown.getByText('rewrite the checkout flow')).toBeDefined()
-        expect(shown.getByText(/^Working since [^—]*\.$/)).toBeDefined()
+        expect(shown.getByText(/^Working since [^:]*\.$/)).toBeDefined()
         expect(shown.getByText('main-repo')).toBeDefined()
         expect(shown.getByText('aether/run-1-checkout')).toBeDefined()
         expect(shown.getByText('Started').nextElementSibling?.textContent).toBe(
@@ -1345,7 +1345,9 @@ describe('merge proposals', () => {
     useStore.setState({ sidebarCollapsed: true, mergeProposals: [proposal], profileOpen: false })
     render(<AppShell />)
 
-    const card = (await screen.findByText('Bob proposes merging their sign-ins into your member')).closest('[data-merge-proposal-id]') as HTMLElement
+    const card = (await screen.findByText((_, el) => el?.tagName === 'H3' && el.textContent === 'Bob proposes merging their sign-ins into your member')).closest('[data-merge-proposal-id]') as HTMLElement
+    // A right-to-left name keeps its own direction and does not pull the words after it along.
+    expect(card.querySelector('h3 bdi')?.textContent).toBe('Bob')
     fireEvent.click(within(card).getByRole('button', { name: 'Review' }))
     const profile = await screen.findByRole('dialog', { name: 'Profile' })
     expect(within(profile).getByRole('region', { name: 'Sign-ins' })).toBeDefined()

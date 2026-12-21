@@ -1,6 +1,7 @@
 import { useContext, useRef } from 'react'
 import type * as React from 'react'
 import { Bot, ExternalLink, MessageSquare, X, ZoomIn } from '@/components/icons'
+import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Callout } from '@/components/ui/callout'
@@ -95,6 +96,7 @@ export function TraceDetail({
   onRun: (runID: string) => void
 }) {
   const { now } = useContext(TraceClock)
+  const harness = useStore((s) => s.runs[runID]?.harness)
   const target = span.kind === 'turn' || span.kind === 'tool' || span.kind === 'wait' ? sessionTarget(runID, span) : undefined
   const error = span.kind === 'turn' && span.status !== 'done' && span.status !== 'running'
     ? span.stop
@@ -108,7 +110,7 @@ export function TraceDetail({
   )
   const goes: [string, React.ReactNode, () => void][] = []
   if (span.runID) goes.push(['Open subsession', <ExternalLink />, () => onRun(span.runID!)])
-  if (span.agentID) goes.push(['Open subagent', <Bot />, () => openAgent(runID, span.agentID!)])
+  if (span.agentID) goes.push(['Open subagent', harness ? <AgentGlyph agent={harness} /> : <Bot />, () => openAgent(runID, span.agentID!)])
   if (span.status === 'waiting') goes.push(['Show in Chat', <MessageSquare />, onRequest])
   if (target) {
     goes.push(['Show in Chat', <MessageSquare />, () => {

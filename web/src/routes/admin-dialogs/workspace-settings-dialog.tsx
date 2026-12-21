@@ -154,7 +154,7 @@ export function WorkspaceSettingsDialog({
               {prefixError && <p id="workspace-branch-prefix-error" role="alert" className="text-ui-sm text-state-failed">{prefixError}</p>}
               {!prefixError && <p id="workspace-branch-prefix-example" className="text-ui-sm text-muted">
                 {branchPrefix === '' || /[/-]$/.test(branchPrefix)
-                  ? <>New branches are named like<code className="block font-code text-text">{`${branchPrefix}fix-login-redirect`.split(/(?<=[/-])/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>)}</code></>
+                  ? <>New branches are named like <code className="font-code text-text">{`${branchPrefix}fix-login-redirect`.split(/(?<=[/-])/).map((part, i) => <Fragment key={i}>{i > 0 && <wbr />}{part}</Fragment>)}</code></>
                   : <>Add <code className="font-code">/</code> or <code className="font-code">-</code> at the end, for example <code className="font-code">team/</code>.</>}
               </p>}
               <p id="workspace-branch-prefix-help" className="text-ui-sm text-muted">

@@ -20,7 +20,7 @@ import type { MemberExportParams, MemberExportResult, MemberImportItem, MemberIm
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useLeaveWarning } from '@/lib/use-leave-warning'
 import { insecurePage, useGatewayBinding } from '@/lib/gateway-binding'
-import { insecureWords, LastSignIns, outcomeUnknown, type Passphrase, PassphraseFields, passphraseProblem, passphraseText, SignInsImportDialog, SignInsPreview } from '@/routes/settings/memory-signins'
+import { insecureWords, LastSignIns, outcomeUnknown, type Passphrase, PassphraseFields, passphraseMismatch, passphraseProblem, passphraseText, SignInsImportDialog, SignInsPreview } from '@/routes/settings/memory-signins'
 import { useStore } from '@/store'
 import { useCapability, useCommandName } from '@/store/hooks'
 
@@ -429,7 +429,7 @@ export function ExportDialog({ client, signIns: signInsServed, onClose, onSaved 
           </Callout>
         )}
         <DialogFooter className={stickyFooterClass}>
-          {signInsBlocked && signInsBlocked !== insecureWords && signInsBlocked !== bound.error && !('typed' in passphrase && passphrase.typed !== '' && passphrase.again !== '') && (plan || only.length === 0) && <p className="text-ui-sm text-muted max-sm:order-last sm:mr-auto sm:self-center">{signInsBlocked}</p>}
+          {signInsBlocked && signInsBlocked !== insecureWords && signInsBlocked !== bound.error && signInsBlocked !== passphraseMismatch && (plan || only.length === 0) && <p className="text-ui-sm text-muted max-sm:order-last sm:mr-auto sm:self-center">{signInsBlocked}</p>}
           {sealed ? (
             <>
               <Button variant={sealed.requested ? 'primary' : 'secondary'} onClick={done}>Done</Button>

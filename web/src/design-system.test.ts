@@ -195,6 +195,7 @@ const pairs: [fg: string, bg: string, min: number][] = [
   ),
   ...[1, 2, 3, 4, 5, 6, 7, 8].map((n): [string, string, number] => [`series-${n}`, 'canvas', 3]),
   ['series-other', 'canvas', 3],
+  ...['syntax-string', 'syntax-constant', 'syntax-function', 'syntax-invalid'].map((fg): [string, string, number] => [fg, 'canvas', 4.5]),
 ]
 const reserved = [...tones, 'accent-fill', 'accent-mark', 'accent-text']
 

@@ -148,7 +148,8 @@ describe('workspace settings branch prefix', () => {
     const dialog = await open()
     const field = dialog.getByLabelText('Session branch prefix') as HTMLInputElement
     expect(field.value).toBe('cloudfield/')
-    expect(dialog.getByText('cloudfield/fix-login-redirect')).toBeDefined()
+    // Inline, so the example stays one line as the prefix gains or loses its ending and the dialog does not resize.
+    expect(dialog.getByText('cloudfield/fix-login-redirect').className).not.toMatch(/\bblock\b/)
     fireEvent.change(field, { target: { value: 'team/' } })
     expect(dialog.getByText('team/fix-login-redirect')).toBeDefined()
     expect(

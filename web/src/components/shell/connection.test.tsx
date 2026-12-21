@@ -50,7 +50,7 @@ describe('a failed request on a link through an edge', () => {
     useStore.setState({ connection: 'live', linkStatus: edgeLink, unreachable: 'edge-server' })
     const problem = renderHook(useConnectionProblem).result.current
     expect(problem).toBe(
-      'Server registration failed: edge.example.test has no live registration for server srv123 - compare with sudo aether-server edge status on that host',
+      'Server registration failed: edge.example.test has no live registration for server srv123; compare with sudo aether-server edge status on that host',
     )
     expect(renderHook(useConnectionWord).result.current).toBe('Unreachable')
   })
@@ -58,7 +58,7 @@ describe('a failed request on a link through an edge', () => {
   it('says a server mid-claim is finishing its claim, not to issue a claim code', () => {
     useStore.setState({ connection: 'reconnecting', linkStatus: edgeLink, unreachable: 'edge-not-claimed' })
     expect(renderHook(useConnectionProblem).result.current).toBe(
-      'Server registration failed: server srv123 is connected to edge.example.test and is finishing its claim - retrying',
+      'Server registration failed: server srv123 is connected to edge.example.test and is finishing its claim; retrying',
     )
   })
 
@@ -99,7 +99,7 @@ describe('where the gateway says the failure happened', () => {
       unreachableAt: { server_id: 'srvB' },
     })
     expect(renderHook(useConnectionProblem).result.current).toBe(
-      'Server registration failed: edge.example.test has no live registration for server srvB - compare with sudo aether-server edge status on that host',
+      'Server registration failed: edge.example.test has no live registration for server srvB; compare with sudo aether-server edge status on that host',
     )
     expect(renderHook(useConnectionWord).result.current).toBe('Unreachable')
   })
@@ -118,7 +118,7 @@ it('names the servers the edge does see online when the linked one is not', () =
     },
   })
   expect(renderHook(useConnectionProblem).result.current).toBe(
-    'Server registration failed: edge.example.test has no live registration for server srv123 - compare with sudo aether-server edge status on that host; edge.example.test sees workstation (srv456) online, and this dashboard is linked to server srv123',
+    'Server registration failed: edge.example.test has no live registration for server srv123; compare with sudo aether-server edge status on that host; edge.example.test sees workstation (srv456) online, and this dashboard is linked to server srv123',
   )
 })
 

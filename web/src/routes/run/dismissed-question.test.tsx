@@ -72,5 +72,7 @@ it('shows a dismissed Codex question on its own row, its text never a link', asy
   const detail = await within(log).findByText(/Keep the \[cache\]\(\?run=other\)\?/)
   expect(within(detail).queryByRole('link')).toBeNull()
   const row = within(log).getByText('Codex question dismissed').closest('[data-slot="event-row"]')!
-  expect(row.querySelector('[data-slot="status-mark"] svg')!.getAttribute('class')).not.toContain('animate')
+  // A warning, not something that waits on the person: the warning triangle, never the moving Needs you mark.
+  expect(row.querySelector('svg.text-state-warning')).not.toBeNull()
+  expect(row.querySelector('[data-slot="status-mark"]')).toBeNull()
 })

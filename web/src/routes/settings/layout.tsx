@@ -49,7 +49,7 @@ export function SettingsSection({ title, id: sectionID, heading = 'h3', scope, d
         className={cn(
           settingsCard,
           'transition-colors group-data-highlight/section:bg-hover motion-reduce:transition-none',
-          tone === 'danger' && 'ring-1 ring-state-failed/33',
+          tone === 'danger' && 'ring-1 ring-state-failed/(--tone-strong)',
         )}
       >
         {children}

@@ -5,7 +5,7 @@ import { Swatch } from '@/routes/insights/activity-chart'
 import { calendarDay, dayLabel, plural } from '@/routes/insights/model'
 
 const levels = [
-  { cell: 'fill-text/6', swatch: 'bg-text/6' },
+  { cell: 'fill-text/(--tone-wash)', swatch: 'bg-text/(--tone-wash)' },
   { cell: 'fill-accent/24', swatch: 'bg-accent/24' },
   { cell: 'fill-accent/46', swatch: 'bg-accent/46' },
   { cell: 'fill-accent/70', swatch: 'bg-accent/70' },

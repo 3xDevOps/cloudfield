@@ -56,7 +56,7 @@ function NoteCard({ item, from, dim, lit, selected, onOpen, onPoint }: {
         past && 'opacity-muted',
       )}
     >
-      <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-icon-faint" />
+      <span className="flex h-lh shrink-0 items-center text-ui"><Icon aria-hidden className="size-3.5 shrink-0 text-icon-faint" /></span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className={cn('line-clamp-2 text-ui break-words', past ? 'text-muted' : 'text-text')}>{item.title}</span>
         <span className="truncate text-ui-sm text-muted">
@@ -64,7 +64,7 @@ function NoteCard({ item, from, dim, lit, selected, onOpen, onPoint }: {
           {kindLabel[item.kind]} <span className="text-icon-faint">/</span> <RelativeTime at={item.created_at} compact />
         </span>
       </span>
-      {item.pinned_at && <Pin role="img" aria-label="Pinned" className="mt-0.5 size-3 shrink-0 fill-current text-muted" />}
+      {item.pinned_at && <span className="flex h-lh shrink-0 items-center text-ui"><Pin role="img" aria-label="Pinned" className="size-3 shrink-0 fill-current text-muted" /></span>}
     </Button>
   )
 }
@@ -260,7 +260,7 @@ export function MemoryMap({ items, selected, agents, onOpen }: {
                   focusing && source !== origin.key && !origin.items.some((item) => lit(item)) && 'opacity-muted',
                 )}
               >
-                {origin.harness ? <AgentGlyph agent={origin.harness} className="mt-0.5 size-3.5 shrink-0 text-muted" /> : Icon && <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-icon-faint" />}
+                {origin.harness ? <span className="flex h-lh shrink-0 items-center text-ui"><AgentGlyph agent={origin.harness} className="size-3.5 shrink-0 text-muted" /></span> : Icon && <span className="flex h-lh shrink-0 items-center text-ui"><Icon aria-hidden className="size-3.5 shrink-0 text-icon-faint" /></span>}
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="line-clamp-2 text-ui break-words text-text">{origin.title}</span>
                   {origin.meta && <span className="truncate text-ui-sm text-muted">{origin.meta}</span>}

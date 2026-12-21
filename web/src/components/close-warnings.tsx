@@ -133,7 +133,7 @@ function Line({ warning, children }: { warning: CloseWarning; children: ReactNod
   const Icon = icons[warning.kind]
   return (
     <li className="flex min-w-0 gap-2 break-words">
-      <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-icon-faint" />
+      <span className="flex h-lh shrink-0 items-center"><Icon aria-hidden className="size-3.5 shrink-0 text-icon-faint" /></span>
       <div className="min-w-0">{children}</div>
     </li>
   )

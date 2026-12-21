@@ -86,41 +86,41 @@ function kindSentence(
 ): string {
   switch (kind) {
     case 'network':
-      return 'this computer is offline - reconnect to wifi or your VPN'
+      return 'this computer is offline; reconnect to wifi or your VPN'
     case 'gateway':
-      return `dashboard gateway is gone - restart ${cli} gui`
+      return `dashboard gateway is gone; restart ${cli} gui`
     case 'tailnet':
-      return `no answer from ${server} - check Tailscale and the server host`
+      return `no answer from ${server}; check Tailscale and the server host`
     case 'server':
       return edge
-        ? `${server} did not answer through ${edge} - run sudo aether-server edge status on that host; retrying`
-        : `${server} did not answer over SSH - check the server and network; retrying`
+        ? `${server} did not answer through ${edge}; run sudo aether-server edge status on that host; retrying`
+        : `${server} did not answer over SSH; check the server and network; retrying`
     case 'edge':
-      return `${edge ?? 'the edge'} did not answer - check this computer can reach it; retrying`
+      return `${edge ?? 'the edge'} did not answer; check this computer can reach it; retrying`
     case 'edge-server':
-      return `${edge ?? 'the edge'} has no live registration for ${server} - compare with sudo aether-server edge status on that host`
+      return `${edge ?? 'the edge'} has no live registration for ${server}; compare with sudo aether-server edge status on that host`
     case 'edge-not-claimed':
-      return `${server} is connected to ${edge ?? 'the edge'} and is finishing its claim - retrying`
+      return `${server} is connected to ${edge ?? 'the edge'} and is finishing its claim; retrying`
     case 'edge-refused':
       return retiredText
         ? `${edge ?? 'the edge'} refused the connection to ${server}: ${retiredText}`
         : `${edge ?? 'the edge'} refused the connection to ${server}`
     case 'signed-out':
-      return `signed out of ${edge ?? 'the edge'} - run ${link?.edge_url ? `${cli} login --edge ${link.edge_url}` : `${cli} login`}`
+      return `signed out of ${edge ?? 'the edge'}; run ${link?.edge_url ? `${cli} login --edge ${link.edge_url}` : `${cli} login`}`
     case 'not-member':
-      return `not a member of ${server} - ask an admin to invite you again`
+      return `not a member of ${server}; ask an admin to invite you again`
     case 'device-revoked':
       return `${server} revoked this device`
     case 'device-pending':
-      return `${server} runs an older release and has not approved this device - its admin updates it, or approves it on that host`
+      return `${server} runs an older release and has not approved this device; its admin updates it, or approves it on that host`
     case 'admit-failed':
-      return `${server} failed while admitting this device - connect again`
+      return `${server} failed while admitting this device; connect again`
     case 'server-refused':
       return `${server} refused this device`
     case 'refused':
-      return 'the gateway refused this device - it is not identified as a member'
+      return 'the gateway refused this device; it is not identified as a member'
     case 'identity':
-      return `${server} cannot identify this device - check tailscaled on the server host`
+      return `${server} cannot identify this device; check tailscaled on the server host`
   }
 }
 

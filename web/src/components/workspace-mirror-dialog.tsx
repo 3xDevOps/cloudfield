@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { toast } from 'sonner'
 import { GitHubConnection } from '@/components/github-connection'
 import { GitHubRepositoryPicker, type RepositoryChoice } from '@/components/github-repository-picker'
-import { Check, Download, ExternalLink, GitBranch, GitCommitHorizontal, GitHub, KeyRound, Pencil, RefreshCw, Unplug } from '@/components/icons'
+import { Check, Download, ExternalLink, GitCommitHorizontal, GitHub, KeyRound, Pencil, RefreshCw, Unplug } from '@/components/icons'
 import { RepositorySource, sourceState } from '@/components/repository-source'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -232,7 +232,7 @@ export function WorkspaceMirrorDialog({
                 <Input value={source} onChange={(event) => setSource(event.target.value)} placeholder="https://github.com/org/repository.git" autoComplete="off" required />
               </FormField>}
               {choice && !choice.repo.default_branch && <p role="status">Add an initial commit on GitHub, then click Change to reload repositories.</p>}
-              {(auth !== 'github' || choice?.repo.default_branch) && <FormField label={<><GitBranch aria-hidden className="mr-1.5 inline size-3.5" />Source branch</>} help={choice && <>Default: <Code>{choice.repo.default_branch}</Code></>}>
+              {(auth !== 'github' || choice?.repo.default_branch) && <FormField label="Source branch" help={choice && <>Default: <Code>{choice.repo.default_branch}</Code></>}>
                 <Input value={branch} onChange={(event) => setBranch(event.target.value)} required />
               </FormField>}
               {workspace && branch.trim() && branch.trim() !== workspace.base_branch && <p className="text-ui-sm text-muted">New sessions use this branch. Workspace files still show <Code>{workspace.base_branch}</Code>.</p>}

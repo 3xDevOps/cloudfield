@@ -14,12 +14,12 @@ const chevron = cn('size-3 shrink-0 text-icon-faint', chevronTurn)
 /** A disclosure that fills on hover reaches past its content, so the fill does not touch the icon. */
 const reach = '-mx-1.5 w-[calc(100%+12px)] rounded-control px-1.5 hover:bg-hover hover:text-text'
 
-export function IconStack({ icons }: { icons: LucideIcon[] }) {
+export function IconStack({ icons }: { icons: React.ReactNode[] }) {
   return (
     <span aria-hidden className="flex shrink-0 items-center pl-1.25">
-      {icons.map((Icon, index) => (
-        <span key={index} className="-ml-1.25 flex size-5 items-center justify-center rounded-chip bg-canvas text-muted shadow-card">
-          <Icon className="size-3" />
+      {icons.map((icon, index) => (
+        <span key={index} className="-ml-1.25 flex size-5 items-center justify-center rounded-chip bg-canvas text-muted shadow-card [&_svg]:size-3">
+          {icon}
         </span>
       ))}
     </span>

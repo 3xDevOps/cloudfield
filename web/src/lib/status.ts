@@ -227,7 +227,7 @@ export function stateDetail({ state, reason }: Pick<RunPresentation, 'state' | '
 /** A broken wait that needs the viewer already names what broke in its reason, so it adds only the error. */
 export function waitLine(wait: RunWait | undefined, state: PresentationState, now = Date.now()): string | undefined {
   if (!wait?.detail || wait.kind === 'unverified') return undefined
-  const error = wait.error ? ` — ${wait.error}` : ''
+  const error = wait.error ? `: ${wait.error}` : ''
   if (wait.kind === 'system_fault') return state === 'needs-you' ? wait.error || undefined : `Wait fault: ${wait.detail}${error}`
   const at = wait.verified_at
   if (wait.kind === 'source_unknown') return `Waiting on ${wait.detail}${at ? ` since ${clockTime(at, now)}` : ''}${error}`
@@ -256,7 +256,7 @@ export function stateWords(
     const [, span, summary] = stale
     reason = `Reported waiting${summary ? ` on ${summary}` : ''}, no update for ${span}`
   }
-  if (waited) reason = shown.state === 'needs-you' ? `${reason ?? shown.reason} — ${waited}` : waited
+  if (waited) reason = shown.state === 'needs-you' ? `${reason ?? shown.reason} / ${waited}` : waited
   const label = stateName(shown)
   // A stale wait's reason already says how long nothing happened.
   const ran = since && shown.state === 'waiting-ci' && !stale ? compactAge(since, now) : undefined
@@ -314,7 +314,7 @@ export function stateTitle(shown: Pick<RunPresentation, 'state' | 'reason' | 'ne
   const { label, detail } = stateWords(shown, undefined, now)
   const ago = timeAgo(since, now)
   const head = ago ? `${label} since ${ago}` : label
-  const said = detail ? ` — ${detail.replace(/\.$/, '')}.` : '.'
+  const said = detail ? `: ${detail.replace(/\.$/, '')}.` : '.'
   const { wait } = shown
   const read = wait?.verified_at && wait.kind !== 'unverified' ? `Last read ${new Date(wait.verified_at).toLocaleString()}.` : undefined
   const summary = waitLine(wait, shown.state, now) && shown.state !== 'needs-you' ? stateDetail(shown) : undefined

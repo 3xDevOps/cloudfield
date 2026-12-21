@@ -214,7 +214,7 @@ function CapturesSession({ runID, workspaceID, client = api, open, onOpenChange:
               Retained copies use capture access and expiry, not private live-session permissions. Nothing is automatically retained or attached to a public PR.
             </div>
             {captureRetention}
-            {error && <div role="alert" className="flex items-start justify-between gap-2 border-b border-state-failed/30 bg-state-failed/10 px-3 py-2 text-ui-sm text-state-failed"><span>{error}</span>{!selectedID && <Button type="button" size="sm" variant="ghost" disabled={loading} onClick={() => void loadList()}>Retry captures</Button>}</div>}
+            {error && <div role="alert" className="flex items-start justify-between gap-2 border-b border-state-failed/(--tone-ring) bg-state-failed/(--tone-wash) px-3 py-2 text-ui-sm text-state-failed"><span>{error}</span>{!selectedID && <Button type="button" size="sm" variant="ghost" disabled={loading} onClick={() => void loadList()}>Retry captures</Button>}</div>}
             {!selectedID ? (
               <div className="p-3">
                 {loading && <p className="text-ui-sm text-muted">Loading captures…</p>}

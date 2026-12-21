@@ -273,8 +273,9 @@ The diff, read and commented on before it is published. Minimum 360px wide.
   readiness; each error a failed callout; then the status line ("4 of 5 checks passed / 3 ahead, 1 behind main") and
   its one action. In the session tree it is compact: the head row, Show 5 commits, and one line of checks.
 - **Comments:** hover a line for `+`, Comment with `⌘Enter`. The review tray ("3 comments") floats at the foot of the
-  list with Discard and **Send to agent**, which takes the ink while comments wait; once sent it holds the receipt and
-  Open the chat.
+  list with Discard and **Send to agent**, which takes the ink while comments wait; the 45 s wait for a controller, or
+  why nothing can be sent, is Send's tooltip and description, never a line in the tray. Once sent it holds the receipt
+  and Open the chat.
 - **Publish** is a 640px [dialog](surfaces.md#dialogs) with Commit (its path count) and Push as tabs, each with its own
   action and error; warnings show the warning icon beside the sentence. A pull request's checks and review comments
   open from its status beside the repository.
@@ -396,7 +397,8 @@ Write the task, pick agent, model, mode and workspace, launch.
   the text box, the linked issue ("ENG-123 will be linked", with Unlink) and attached images sit as 30px chips above
   the text. The text is `text-prose` and grows to 320px. The tools row under it holds Attach (+, off outside Enhanced
   with the reason as its tooltip, so the pills never move), then the pickers as pills
-  ([forms.md](forms.md#selects-and-comboboxes)), wrapping under +, then Dictate at the trailing end:
+  ([forms.md](forms.md#selects-and-comboboxes)), wrapping under +, then Dictate at the trailing end. A dictation
+  notice and an image error sit under the tools row, so neither the text nor the tools move:
   - **Agent:** the agent's logo in colour, its name in 500, and its state only when it is not Ready ("Sign in after
     launch", "Signed out" in `--state-warning`). The list shows every installed agent with its state at the right,
     those that cannot launch off, then custom (Server-defined) and Install more agents….
@@ -717,7 +719,7 @@ Cloudfield's own chat helper: it reads sessions and acts for you, with your appr
   ringed with focus as a [text field](forms.md) is (a 1px `--text` ring at `--field-focus-ring`):
   [input chips](controls.md#input-chips) for what the message carries ("Page Home") and Inspect, the text box, then
   Dictate, Stop during a turn, and Send, a 30px ink square named Queue during a turn. Temporary chat adds one line
-  under the box. A failed Assistant shows its callout with Retry where the composer was, under any waiting cards.
+  above the box. A failed Assistant shows its callout with Retry where the composer was, under any waiting cards.
 - **First open:** "Set up the Assistant" over the agents as an [inset list](surfaces.md#inset-list) (logo in colour,
   why it is not ready, Sign in). Once signed in, "How should your assistant act?" stands where the conversation will:
   Ask before acting (ink, Recommended) and Act without asking, its warning on screen with `TriangleAlert`.

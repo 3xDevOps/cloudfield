@@ -417,12 +417,12 @@ function InviteForm({ draft, error, pending, onClose, onInvite, onNewLink }: {
           </RadioPills>
         )}
         error={invalid ? (by === 'login' ? 'Enter a GitHub username, such as octocat, or paste their profile link.' : 'Enter an email address.') : undefined}
-        help={held && (
+        help={held ? (
           <>
             {invitee(held)} already has an invitation.{' '}
             <Button type="button" variant="link" className="text-ui-sm" disabled={pending} onClick={() => onNewLink(held)}>Copy a new link</Button>
           </>
-        )}
+        ) : by === 'login' ? 'Such as octocat, or paste their profile link.' : 'The email their GitHub account uses.'}
       >
         {by === 'login' ? (
           <AtInput ref={field} autoFocus value={who} onChange={setWho} onBlur={() => setTouched(true)} />
@@ -459,7 +459,7 @@ function InviteForm({ draft, error, pending, onClose, onInvite, onNewLink }: {
                 : role === 'collaborator' && picked.length === 0
                   ? (
                       <span className="inline-flex gap-1.5 text-text">
-                        <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-warning" />
+                        <span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" /></span>
                         <span>No workspaces selected. They can join, but can&apos;t start a session until you grant one.</span>
                       </span>
                     )

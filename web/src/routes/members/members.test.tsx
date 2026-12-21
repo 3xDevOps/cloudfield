@@ -295,6 +295,12 @@ describe('members page', () => {
     fireEvent.click(waiting.getByRole('button', { name: 'Attach a GitHub account to Cara' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Attach a GitHub account to Cara' }))
     expect(dialog.getByText(/When Cara opens it, they join as Collaborator\.$/)).toBeDefined()
+    // An error replaces the standing help line in place, so typing never moves step 2.
+    fireEvent.change(dialog.getByLabelText('Their GitHub username'), { target: { value: 'cara d' } })
+    expect(dialog.getByLabelText('Their GitHub username').getAttribute('aria-invalid')).toBe('true')
+    expect(dialog.queryByText('Such as octocat, or paste their profile link.')).toBeNull()
+    fireEvent.change(dialog.getByLabelText('Their GitHub username'), { target: { value: '' } })
+    expect(dialog.getByText('Such as octocat, or paste their profile link.')).toBeDefined()
     fireEvent.change(dialog.getByLabelText('Their GitHub username'), { target: { value: 'cara-d' } })
     expect(dialog.getByText('cloudfield member link --github cara-d --member mem_cara')).toBeDefined()
   })

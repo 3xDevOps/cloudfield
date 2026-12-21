@@ -142,7 +142,7 @@ export function MultiplayerControls({ run, agent, onPeople }: {
   const controller = controllerID ? person(controllerID) : undefined
   // The connection word beside the words already says they may be stale.
   const said = stream !== 'live' ? summary.text : summary.summary
-  const controllerSummary = controller && summary.text === 'You control' ? `${controller.name} / ${said}` : said
+  const controllerSummary = controller && summary.text === 'You control' ? <><bdi>{controller.name}</bdi> / {said}</> : said
   const staleWatchers = stream !== 'live' || Boolean(presenceError)
 
   return (

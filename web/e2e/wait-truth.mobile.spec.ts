@@ -18,7 +18,7 @@ test('a waiting run says what Aether last read on a phone', async ({ page, aethe
   const main = page.getByRole('main')
   await expect(main).toContainText(`Waiting on ${spec}: open, 3 checks running / checked 2m ago`, { timeout: 30_000 })
   await expect(main).toContainText(unreadable)
-  await expect(main).toContainText(`Wait fault: ${spec}: error, waking the agent — ${missing}`)
+  await expect(main).toContainText(`Wait fault: ${spec}: error, waking the agent: ${missing}`)
   await expect(main).toContainText('Reported waiting on CI on #590, no update for 32m')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   await page.screenshot({ path: test.info().outputPath('phone-run-list.png'), fullPage: true })

@@ -431,6 +431,8 @@ function Revision({ picture }: { picture: QuestionPicture }) {
   return <span className="flex items-center gap-1 font-mono text-muted"><GitCommitHorizontal aria-hidden className="size-3.5" />{picture.revision.slice(0, 7)}</span>
 }
 
+const emptyAnswer = 'Enter an answer before sending.'
+
 /**
  * Words for a decision. A draft keeps the version it was written against, through edits, until the person takes the
  * notice beside it back to the decision (`onReview`), which shows the new pictures; until then it cannot be sent, so
@@ -450,12 +452,10 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel, onReview 
   const saved = useWordDrafts((s) => s[q.id])
   const draft = saved?.text ?? ''
   const behind = saved !== undefined && saved.version !== version
-  const [empty, setEmpty] = useState(false)
+  const blank = !draft.trim()
   const field = useId()
   const send = () => {
-    if (busy || behind) return
-    if (!draft.trim()) setEmpty(true)
-    else onSend(draft.trim())
+    if (!busy && !behind && !blank) onSend(draft.trim())
   }
   return (
     <form
@@ -490,7 +490,6 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel, onReview 
         placeholder="Your answer…"
         value={draft}
         onChange={(event) => {
-          setEmpty(false)
           setDraft(q.id, saved ? { ...saved, text: event.target.value } : { text: event.target.value, version, pictures })
         }}
         onKeyDown={(event) => {
@@ -500,14 +499,19 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel, onReview 
           }
         }}
       />
-      {empty && <p role="alert" className="text-ui-sm text-state-failed">Enter an answer before sending.</p>}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="secondary" aria-disabled={busy || undefined} onClick={() => !busy && onCancel()}>Cancel</Button>
-        <Button type="submit" aria-disabled={busy || behind || undefined}>
+        <Button
+          type="submit"
+          aria-disabled={busy || behind || blank || undefined}
+          hint={blank ? emptyAnswer : undefined}
+          aria-describedby={blank ? `${field}-blank` : undefined}
+        >
           {!followUp && <ArrowUp aria-hidden className="size-4" />}
           {followUp ? 'Launch a follow-up' : 'Send answer'}
         </Button>
       </div>
+      {blank && <p id={`${field}-blank`} className="sr-only">{emptyAnswer}</p>}
     </form>
   )
 }
@@ -723,7 +727,7 @@ export function Decision({ item, position, total, blockers, surface, stepped, on
   const still = defaulted ? '' : ' This decision is still open.'
   const requested = reachable && !q.ended && (asked || ask?.state === 'requested') && (
     <p role="status" className={cn('flex items-start gap-1.5 text-ui-sm text-text', blocked && 'mt-2')}>
-      {ask?.state === 'requested' ? <Check aria-hidden className="mt-0.5 size-4 shrink-0 text-state-done" /> : <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-muted" />}
+      {ask?.state === 'requested' ? <span className="flex h-lh shrink-0 items-center"><Check aria-hidden className="size-4 shrink-0 text-state-done" /></span> : <span className="flex h-lh shrink-0 items-center"><Info aria-hidden className="size-4 shrink-0 text-muted" /></span>}
       {asked ? `${asked.by_name} asked for new pictures at ${clockTime(asked.at)}.${still}` : `New pictures requested.${still}`}
     </p>
   )

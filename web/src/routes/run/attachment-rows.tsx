@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { File as FileIcon, RotateCw, X } from '@/components/icons'
+import { File as FileIcon, RotateCw, TriangleAlert, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import { StatusMark } from '@/components/ui/status-dot'
@@ -74,7 +74,7 @@ function Footer({ images, noImages }: { images: ComposerImageState; noImages: bo
     refused: <span className="text-state-failed">This agent does not support image prompts.</span>,
     busy: <span>Uploading {attached.length + 1} of {previews.length}, {formatBytes(bytes(attached))} of {formatBytes(bytes(previews))}</span>,
     done: <span className="flex items-center gap-2"><StatusMark tone="done" />{previews.length === 1 ? '1 file attached' : `${previews.length} files attached`}</span>,
-    partial: <span className="flex items-center gap-2"><StatusMark tone="needs-you" />{attached.length} of {previews.length} attached</span>,
+    partial: <span className="flex items-center gap-2"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />{attached.length} of {previews.length} attached</span>,
   }[kind]
   return (
     <div className="flex min-h-10 items-center justify-between gap-2 border-t border-seam bg-chrome py-1 pr-2 pl-3 text-ui-sm">

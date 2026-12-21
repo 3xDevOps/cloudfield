@@ -86,7 +86,7 @@ function Tiles({ result, agentNames }: { result: InsightsResult; agentNames: Rec
       <StatTile label="Total tokens used" value={figure(tokens(cost.total_tokens))}>
         {top && cost.total_tokens > 0 ? (
           <span className="flex min-w-0 items-start gap-1.5">
-            <AgentGlyph agent={top.harness} className="mt-0.75 size-3.25" />
+            <span className="flex h-lh shrink-0 items-center"><AgentGlyph agent={top.harness} className="size-3.25" /></span>
             <span>{agentNames[top.harness] ?? top.harness} used {percent(top.total_tokens, cost.total_tokens)}% of the {tokens(cost.total_tokens)}</span>
           </span>
         ) : (

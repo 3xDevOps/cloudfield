@@ -61,10 +61,10 @@ function Row({ title, summary, actions, controls, failure, list, children }: {
           className="text-text"
           wrap
           summary={
-            <>
-              <TriangleAlert aria-hidden className="mr-1.5 inline size-3.5 align-[-0.125em] text-state-warning" />
-              <span className="font-medium">{title}</span> / {summary}
-            </>
+            <span className="flex items-start gap-1.5">
+              <span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3.5 text-state-warning" /></span>
+              <span className="min-w-0"><span className="font-medium">{title}</span> / {summary}</span>
+            </span>
           }
           expanded={open}
           controls={panel}

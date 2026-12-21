@@ -252,6 +252,21 @@ describe('Focus in Needs you', () => {
     await waitFor(() => expect(send).toHaveBeenCalledWith('q-chart', { text: 'Use B\'s layout with A\'s headline.' }, { version: 2, idempotency_key: expect.any(String) }))
   })
 
+  it('keeps Send answer off with an empty box and says why in its description, adding no line under the box', async () => {
+    const send = answer()
+    const view = await openChart()
+    fireEvent.click(view.getByRole('button', { name: 'Answer in words' }))
+    const sendButton = view.getByRole('button', { name: 'Send answer' })
+    expect(sendButton.getAttribute('aria-disabled')).toBe('true')
+    expect(document.getElementById(sendButton.getAttribute('aria-describedby')!)!.textContent).toBe('Enter an answer before sending.')
+    fireEvent.click(sendButton)
+    expect(send).not.toHaveBeenCalled()
+    expect(view.queryByRole('alert')).toBeNull()
+    fireEvent.change(view.getByRole('textbox', { name: 'Answer to session run_a' }), { target: { value: 'Use B.' } })
+    expect(view.getByRole('button', { name: 'Send answer' }).getAttribute('aria-disabled')).toBeNull()
+    expect(view.getByRole('button', { name: 'Send answer' }).getAttribute('aria-describedby')).toBeNull()
+  })
+
   it('shows any other refusal in the server\'s words, keeps the answers, and moves focus to it', async () => {
     const send = answer().mockRejectedValueOnce(new ApiError(200, 'question q-chart: the session withdrew it', -32003))
     const view = await openChart()

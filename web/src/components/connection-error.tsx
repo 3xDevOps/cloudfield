@@ -7,7 +7,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
-import { Code } from '@/components/ui/code'
+import { Code, well } from '@/components/ui/code'
 import { IconTile } from '@/components/ui/icon-tile'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { api, type Api } from '@/lib/api'
@@ -398,7 +398,7 @@ export function ConnectionError({ kind, dead, error, edge, serverID, retired, on
         {/* Keep the exact raw failure visible and selectable. The bounded
             block owns its scroll so it cannot push retry out of reach. */}
         {error && (
-          <Collapsible defaultOpen className="w-full min-w-0 rounded-card bg-soft ring-1 ring-seam ring-inset">
+          <Collapsible defaultOpen className={cn(well, 'w-full min-w-0 rounded-card')}>
             <CollapsibleTrigger className="min-h-9 px-3 text-ui-sm text-muted hover:text-text">
               Technical details
             </CollapsibleTrigger>

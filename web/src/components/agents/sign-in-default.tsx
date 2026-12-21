@@ -203,7 +203,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
     return (
       <>
         {header}
-        <Callout tone="needs-you" role="alert">{serverChanged}</Callout>
+        <Callout tone="warning" role="alert">{serverChanged}</Callout>
         <div className={dialogFooterClass}><Button variant="secondary" onClick={onClose}>Close</Button></div>
       </>
     )
@@ -268,7 +268,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
         ) : (
           <>
             <StepBody>
-              <Callout tone={mismatch || unchanged || uncertain ? 'needs-you' : 'done'} title={<span role="status">{login
+              <Callout tone={mismatch || unchanged || uncertain ? 'warning' : 'done'} title={<span role="status">{login
                 // The account facts come from Claude Code's configuration, which the new sign-in may have written, not from the file read as the kind.
                 ? <LoginFacts login={mismatch ? { ...login, email: undefined, organization_name: undefined } : login} />
                 : saving ? 'API key saved' : uncertain ? 'Account change unconfirmed' : 'Login found'}</span>}>
@@ -309,7 +309,7 @@ export function DefaultSignIn({ target, client, setup, onClose = closeSignIn }: 
           {check === 'checking'
             ? <Waiting>{isCodex ? 'Checking your Codex login…' : 'Checking the sessions on your default login…'}</Waiting>
             : isCodex && check === codexCheckUnsupported
-              ? <Callout tone="needs-you" role="alert">{check}</Callout>
+              ? <Callout tone="warning" role="alert">{check}</Callout>
               : (
                 <Callout tone="failed" role="alert" actions={<Button size="sm" variant="secondary" onClick={() => runCheck()}>Retry</Button>}>
                   {isCodex ? check : <span className="font-code"><ServerText text={check} /></span>}

@@ -86,10 +86,13 @@ export function BranchPicker({ workspaceID, defaultBranch, start, branch, disabl
       </div>
       {pr && head && <p className="font-code text-ui-sm text-muted [overflow-wrap:anywhere]">{head} → {target}</p>}
       {(shared || continuing || source?.workspace) && (
-        <p className="text-ui-sm text-muted">
-          {shared && <><Users className="mr-1 inline size-3.5 text-accent" aria-hidden />Another live session uses this branch. </>}
-          {source?.workspace && 'Uses the copy saved in this workspace. '}
-          {pr && pr.head_repository !== pr.repository ? 'From a fork. Only launch code you trust: setup scripts can run.' : continuing && 'Separate checkout. No automatic push.'}
+        <p className="flex items-start gap-1 text-ui-sm text-muted">
+          {shared && <span className="flex h-lh shrink-0 items-center"><Users className="size-3.5 text-accent" aria-hidden /></span>}
+          <span className="min-w-0">
+            {shared && 'Another live session uses this branch. '}
+            {source?.workspace && 'Uses the copy saved in this workspace. '}
+            {pr && pr.head_repository !== pr.repository ? 'From a fork. Only launch code you trust: setup scripts can run.' : continuing && 'Separate checkout. No automatic push.'}
+          </span>
         </p>
       )}
     </div>

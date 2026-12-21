@@ -142,7 +142,7 @@ function OpenSubsession({ child }: { child: RunRecord }) {
   return (
     <li className="flex min-w-0">
       <Button variant="link" className="min-w-0 shrink justify-start py-0.5 text-ui-sm font-normal coarse:min-h-11" title={`${runLabel(child)} / ${state}`} onClick={() => navigate('run', { runId: child.id })}>
-        <span className="min-w-0 truncate">{runLabel(child)} / <span className="text-muted">{state}</span></span>
+        <span className="min-w-0 truncate"><bdi>{runLabel(child)}</bdi> / <span className="text-muted">{state}</span></span>
       </Button>
     </li>
   )

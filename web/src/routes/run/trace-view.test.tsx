@@ -293,8 +293,9 @@ describe('TraceView following the end', () => {
     vi.setSystemTime(Date.parse('2026-10-06T10:00:05.500Z'))
     try {
       show(live())
-      atEnd(40)
-      expect(screen.getByRole('button', { name: 'Jump to now' })).toBeDefined()
+      const scroller = atEnd(40)
+      // Docked under the rows, outside the scroller, so it never covers the last row.
+      expect(scroller.contains(screen.getByRole('button', { name: 'Jump to now' }))).toBe(false)
       append(run2(1, 'c2', 'completed'))
       expect(screen.getByRole('button', { name: /^Jump to now/ }).textContent).toBe('Jump to now/ 1 new')
     } finally {

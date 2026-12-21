@@ -14,6 +14,7 @@ import { CopyButton } from '@/components/ui/copy-button'
 import { Radio, RadioGroup } from '@/components/ui/radio'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Spinner } from '@/components/ui/spinner'
+import { well } from '@/components/ui/code'
 import type { Api } from '@/lib/api'
 import { parseClaim, parseJoin } from '@/lib/claim-link'
 import { edgeHost, message, providerName } from '@/lib/format'
@@ -365,7 +366,7 @@ export function EdgeSignIn({
         </div>
         <p role="status" className="mt-2 text-ui-sm text-muted">
           {phase.name === 'waiting' && (
-            <span className="flex items-center gap-2 animate-[signin-rise_260ms_var(--ease-enter)_150ms_both] motion-reduce:animate-none">
+            <span className="flex items-center gap-2 animate-[signin-rise_var(--duration-signin-rise)_var(--ease-enter)_calc(2*var(--stagger-rise))_both] motion-reduce:animate-none">
               <Spinner />
               Waiting for you to confirm the code
             </span>
@@ -450,7 +451,7 @@ export function LinkByCommand({ link, command }: { link: string; command: string
   return (
     <section aria-label="Link from a terminal" className="flex w-full max-w-120 min-w-0 flex-col gap-3 text-left text-ui">
       <p>This dashboard cannot link a server itself. Open this link in the Cloudfield desktop app:</p>
-      <p className="rounded-control bg-soft px-3 py-2 font-code text-ui-sm break-all text-text ring-1 ring-seam select-all">{link}</p>
+      <p className={cn(well, 'px-3 py-2 font-code text-ui-sm break-all text-text select-all')}>{link}</p>
       <p className="text-muted">or run on the computer to link:</p>
       <CopyableCommand command={command} />
     </section>

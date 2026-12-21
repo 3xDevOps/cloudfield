@@ -763,8 +763,12 @@ describe('the Enhanced session view', () => {
     ))
     await userEvent.click(within(card).getByRole('button', { name: 'Reject' }))
     expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'reject', expect.anything(), undefined, undefined)
+    expect(card.querySelector('[data-scope-note="agent"]')!.className).toContain('invisible')
     await userEvent.click(within(card).getByRole('radio', { name: "Agent's own rule" }))
     expect(within(card).getByText(/saves a rule for requests like this one/)).toBeDefined()
+    // Each scope's line holds its place in one cell, so picking a scope moves neither the pills nor the answers.
+    expect(card.querySelector('[data-scope-note="agent"]')!.className).not.toContain('invisible')
+    expect(within(card).getByText('Allows this request only. The next one asks you again.').parentElement!.className).toContain('invisible')
     await userEvent.click(await within(card).findByRole('button', { name: 'Always Allow' }))
     expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'always', expect.anything(), undefined, undefined)
   })

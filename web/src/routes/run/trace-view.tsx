@@ -44,7 +44,7 @@ const freshAtMost = 8
 const bottomSlack = 4
 const atEnd = (node: HTMLElement) => node.scrollTop + node.clientHeight >= node.scrollHeight - bottomSlack
 const modeName = { tui: 'Standard', acp: 'Enhanced' }
-const noticeRow = 'h-auto min-h-9 rounded-control bg-text/3 px-3 ring-1 ring-seam ring-inset'
+const noticeRow = 'h-auto min-h-9 rounded-control bg-soft px-3 ring-1 ring-seam ring-inset'
 
 /** The connecting skeleton's rows: the name's share of its pane, and the bar's start and length as shares of the track. */
 const skeletonRows = [[0.6, 0, 0.3], [0.45, 0.05, 0.12], [0.55, 0.2, 0.25], [0.4, 0.3, 0.15], [0.5, 0.4, 0.3], [0.35, 0.5, 0.18]] as const
@@ -396,7 +396,7 @@ export function TraceView({ run, nav }: { run: RunRecord; nav: RunNavigation }) 
                     <div className="flex h-full items-center pl-12" style={{ width: pane }}>
                       <Skeleton className="h-2.5 rounded-full" style={{ width: `${name * 100}%` }} />
                     </div>
-                    <Skeleton className="absolute top-2 h-3.5 rounded-[4px]" style={{ left: pane + from * track, width: length * track }} />
+                    <Skeleton className="absolute top-2 h-3.5 rounded-bar" style={{ left: pane + from * track, width: length * track }} />
                   </div>
                 ))}
                 {run.switching && (

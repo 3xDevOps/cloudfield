@@ -6,7 +6,7 @@ export function ReasonWarning({ warning, className, textClassName }: { warning?:
   if (!warning) return null
   return (
     <p className={cn('flex gap-1.5 text-ui-sm text-text', className)}>
-      <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-warning" />
+      <span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" /></span>
       <span className={cn('min-w-0 break-words', textClassName)}>{warning}</span>
     </p>
   )

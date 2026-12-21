@@ -92,7 +92,7 @@ export function LogStrip({ runID, logs, onClose }: { runID: string; logs: Browse
       </header>
       {error && (
         <p role="alert" className="flex shrink-0 items-start gap-2 bg-state-failed/(--tone-wash) px-3 py-1.5 text-text">
-          <CircleX aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-failed" />
+          <span className="flex h-lh shrink-0 items-center"><CircleX aria-hidden className="size-3.5 shrink-0 text-state-failed" /></span>
           <span className="min-w-0 break-words">{error}</span>
         </p>
       )}

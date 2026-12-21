@@ -208,7 +208,7 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
                             <label htmlFor={id} className="truncate text-ui">{label(row)}</label>
                             <CloseWarningLines check={row} run={runs[row.run_id]} onLeave={onCancel} />
                             <span className={cn('flex gap-2 text-ui-sm', on ? 'text-text' : 'text-muted')}>
-                              <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-warning" />
+                              <span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" /></span>
                               {on ? 'Closing anyway.' : 'Check to close anyway.'}
                             </span>
                           </div>
