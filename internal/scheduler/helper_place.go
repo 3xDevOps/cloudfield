@@ -53,7 +53,9 @@ func (s *Scheduler) HelperPlacement(ctx context.Context, parent *domain.Run, own
 	}
 	if err == nil {
 		// What fits a shared VM does not depend on where the home is.
-		_, err = helperStateOf(profile, harness.HomeDir(""))
+		var state helperState
+		state, err = helperStateOf(profile, harness.HomeDir(""))
+		p.Shown = len(state.Shown) > 0
 	}
 	p.AgentErr = err
 	slots, err := s.cfg.HelperSlots.LiveHelperSlots(ctx)
@@ -361,6 +363,9 @@ type helperPlacing struct {
 	// AgentErr is why the agent's state does not fit a shared VM
 	// (helperStateOf), nil when it does.
 	AgentErr error
+	// Shown is whether the agent's state names directories of the helper's
+	// layer that the guest shows inside one of the helper's own.
+	Shown bool
 	// Guest asks the parent's guest about helpers. It is asked only for a
 	// subsession nothing else keeps out of the VM.
 	Guest func() (guest.Info, error)
@@ -435,6 +440,8 @@ func placeHelper(p helperPlacing) string {
 		// The keeper of a helper's agent listens in a directory only root
 		// writes, and the server reaches it there.
 		return "the parent's VM gives a helper no directory that only root writes, which the keeper of its agent listens in"
+	case p.Shown && !info.HelperShown:
+		return "the parent's VM shows a helper no directory of its layer inside one of its own, where its agent writes its conversations"
 	}
 	if lack := slices.IndexFunc(helperNeeds(parent.Permission), func(need string) bool { return slices.Contains(info.HelperLacks, need) }); lack >= 0 {
 		return fmt.Sprintf("the parent's VM gives a helper no %s", helperNeeds(parent.Permission)[lack])

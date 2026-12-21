@@ -32,13 +32,15 @@ type fakeHelperGuest struct {
 	parked  guest.Parked
 	// quiesced tells a park or copy that came before a quiesce succeeded.
 	quiesced bool
-	// answered holds each tree parked since the last thaw: the guest
-	// answers every later park of it with that park's answer, whichever
-	// way either was asked.
+	// answered records the discard flag for each tree parked since the
+	// last thaw. A plain park cannot reuse an answer made with discard.
 	answered map[string]bool
 	started  []guest.HelperSpec
 	// noKeepers is a guest from before helpers had root's directories.
 	noKeepers bool
+	// shown is a guest that shows a helper directories of its layer inside
+	// one of its own.
+	shown bool
 	// conversation is what a read of the helper's layer sends: a path
 	// starts a file, an empty one carries more of it. asked are the
 	// patterns of the last read.
@@ -104,7 +106,7 @@ func (f *fakeHelperGuest) made() []string {
 func (f *fakeHelperGuest) Ping(context.Context) (guest.Info, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return guest.Info{Helpers: true, HelperKeepers: !f.noKeepers}, nil
+	return guest.Info{Helpers: true, HelperKeepers: !f.noKeepers, HelperShown: f.shown}, nil
 }
 func (f *fakeHelperGuest) StartHelper(ctx context.Context, spec guest.HelperSpec) error {
 	f.mu.Lock()
@@ -162,7 +164,8 @@ func (f *fakeHelperGuest) Park(ctx context.Context, _ guest.HelperRef, key strin
 		return guest.Parked{}, err
 	}
 	f.mu.Lock()
-	answered := f.answered[key]
+	withDiscard, ok := f.answered[key]
+	answered := ok && (!withDiscard || discard)
 	if answered {
 		f.calls = append(f.calls, call)
 	}
@@ -177,7 +180,7 @@ func (f *fakeHelperGuest) Park(ctx context.Context, _ guest.HelperRef, key strin
 	if f.answered == nil {
 		f.answered = map[string]bool{}
 	}
-	f.answered[key] = true
+	f.answered[key] = discard
 	f.mu.Unlock()
 	return f.parked, nil
 }

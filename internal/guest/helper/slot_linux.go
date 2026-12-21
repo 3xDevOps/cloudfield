@@ -87,6 +87,9 @@ type slotRecord struct {
 	// Conversations are the directories beneath Overlay whose files a copy
 	// brings from the slot's layer into the VM's own.
 	Conversations []string `json:"conversations,omitempty"`
+	// Shown are the directories beneath Overlay the slot also finds inside
+	// one of Private.
+	Shown []slotShown `json:"shown,omitempty"`
 	// RootPrivate are the directories the slot gets one of its own over
 	// that root owns.
 	RootPrivate []string `json:"root_private,omitempty"`
@@ -148,6 +151,7 @@ func parkedPath(dir, run, key string) string { return filepath.Join(dir, run+".p
 type parkedMark struct {
 	Incarnation string `json:"incarnation"`
 	Quiesces    uint64 `json:"quiesces"`
+	Discard     bool   `json:"discard,omitempty"`
 	Head        string `json:"head,omitempty"`
 	Kept        string `json:"kept,omitempty"`
 	Dropped     bool   `json:"dropped,omitempty"`
@@ -916,6 +920,9 @@ func (t *slots) viewOf(s *slot, holder int, exists func(string) bool, mounts map
 	}
 	for i, dir := range s.rec.Private {
 		view.Binds = append(view.Binds, viewBind{Source: s.private(i), Target: dir})
+	}
+	for i, sh := range s.rec.Shown {
+		view.Binds = append(view.Binds, viewBind{Source: s.shown(i), Target: sh.At})
 	}
 	for i, dir := range s.rec.RootPrivate {
 		view.Binds = append(view.Binds, viewBind{Source: s.rootPrivate(i), Target: dir})
