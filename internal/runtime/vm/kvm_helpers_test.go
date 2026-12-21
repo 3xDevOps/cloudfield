@@ -157,14 +157,20 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 	}
 	sockets := t.TempDir()
 	listeners := map[string]net.Listener{}
+	v.sh(t, "", "test ! -e /run/helper-files && test ! -e /run/helper-kept && test ! -e "+keeperDir)
 	spec := func(name, incarnation string, port uint32) guest.HelperSpec {
 		return guest.HelperSpec{
 			Ref:     guest.HelperRef{Run: "h" + name, Generation: 1, Incarnation: incarnation},
 			Trees:   []guest.HelperTree{{Key: "t" + name + incarnation, ParentKey: key, Commit: base, Branch: "task/" + name + "-" + incarnation}},
 			Sockets: []guest.Socket{{Port: port, Path: "/run/aether/coord3.sock"}},
-			Files:   []guest.HelperFile{{Path: "/run/aether/name", Data: []byte(name + "\n")}},
-			Private: []string{"/var/tmp"},
-			UID:     1000, GID: 1000,
+			Files: []guest.HelperFile{
+				{Path: "/run/aether/name", Data: []byte(name + "\n")},
+				{Path: "/run/helper-files/shared/name", Data: []byte(name + "\n")},
+				{Path: "/run/helper-kept/name", Data: []byte(name + "\n")},
+			},
+			Private:     []string{"/var/tmp"},
+			RootPrivate: []string{keeperDir},
+			UID:         1000, GID: 1000,
 		}
 	}
 	start := func(name, incarnation string, port uint32) guest.HelperSpec {
@@ -189,6 +195,9 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 	}
 	a := start("a", "one", guest.HelperPortBase)
 	b := start("b", "one", guest.HelperPortBase+1)
+	if code, out := v.run(t, "", "0:0", "echo session > /run/helper-kept/own"); code != 0 {
+		t.Fatalf("write beside the helpers' mount targets: %s", out)
+	}
 	// All helpers together get the session's process limit again, and the
 	// session's total leaves its agent room beyond both.
 	if _, caps := v.run(t, "", "0:0", `cd /sys/fs/cgroup/session && w=$(cat procs/pids.max) && h=$(cat helpers/pids.max) && s=$(cat pids.max) && if [ "$w" = max ]; then [ "$h$s" = maxmax ]; else [ "$h" = "$w" ] && [ "$s" = $((2 * w + 256)) ]; fi && echo capped || echo "work $w helpers $h session $s"`); caps != "capped" {
@@ -213,8 +222,8 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 		t.Helper()
 		for _, name := range names {
 			run := "h" + name
-			want := strings.Join([]string{name, name, name, name, name, name + " answers hello", "staged-" + name}, "\n")
-			got := v.sh(t, run, "cat same.txt /tmp/same.txt /var/tmp/own /run/aether/name && "+askPort+" && "+askSocket+" && git show :staged.txt")
+			want := strings.Join([]string{name, name, name, name, name, name, name + " answers hello", "staged-" + name}, "\n")
+			got := v.sh(t, run, "cat same.txt /tmp/same.txt /var/tmp/own /run/aether/name /run/helper-files/shared/name && "+askPort+" && "+askSocket+" && git show :staged.txt")
 			if got != want {
 				t.Fatalf("helper %s reads\n%s\nwant\n%s", name, got, want)
 			}
@@ -295,6 +304,7 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 	if err = v.client.RemoveHelper(t.Context(), a.Ref); err == nil {
 		t.Fatal("a second removal of the same helper found one")
 	}
+	v.sh(t, "", "test -d /run/helper-files/shared && test -d "+keeperDir)
 	check("b")
 	_, left := v.run(t, "", "0:0", processes+` | grep -c '[s]leep 86400'; grep -c 'cloudfield-helpers/taone ' /proc/self/mountinfo; ls -d /run/cloudfield-helpers/taone /sys/fs/cgroup/session/helpers/0 2>/dev/null | grep -c .; ls /run/aether-guest/data/helpers | grep -c '^ha'; ls /sys/class/net | grep -c '^helper0$'`)
 	if left != "0\n0\n0\n0\n0" {
@@ -309,6 +319,13 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 	// leaves its replacement alone.
 	if err = v.client.StartHelper(t.Context(), a); err == nil {
 		t.Fatal("a removed incarnation started again")
+	}
+	// Only a placement can make the missing directory again.
+	if code, out := v.run(t, "", "0:0", "rmdir /run/helper-files/shared"); code != 0 {
+		t.Fatalf("remove a mount target in the session: %s", out)
+	}
+	if _, _, err = h.e.spawn(t.Context(), key, guest.ProcessSpec{ID: "helpers-test-missing", Argv: []string{"/bin/true"}, Helper: b.Ref}); err == nil || !strings.Contains(err.Error(), "read-only file system") {
+		t.Fatalf("start without the mount target: %v", err)
 	}
 	again := start("a", "two", guest.HelperPortBase+2)
 	if err = v.client.QuiesceHelper(t.Context(), a.Ref); err == nil {
@@ -336,6 +353,9 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 		if err = v.client.RemoveHelper(t.Context(), s.Ref); err != nil {
 			t.Fatal(err)
 		}
+		if s.Ref.Run == "ha" {
+			check("b")
+		}
 	}
 	if got := h.sh(t, key, "git rev-parse --verify --quiet refs/heads/task/a-two; git show refs/cloudfield/helpers/ha/two/task/a-two:same.txt"); got != "a" {
 		t.Fatalf("beside the branch it deleted the session reads %q", got)
@@ -343,7 +363,10 @@ func TestKVMHelpersRunApartBesideTheirSession(t *testing.T) {
 	if got := h.sh(t, key, "git show task/b-one:same.txt && test ! -e /workspace/same.txt && echo untouched"); got != "b\nuntouched" {
 		t.Fatalf("after the last removal the session reads %q", got)
 	}
-	_, left = v.run(t, "", "0:0", `ls -d /run/cloudfield-helpers/* /sys/fs/cgroup/session/helpers/*/ /run/aether-guest/data/helpers/h* /var/tmp/own 2>/dev/null | grep -c .; grep -c cloudfield-helpers/ /proc/self/mountinfo; ls /sys/class/net | grep -c '^helper'`)
+	if got := v.sh(t, "", "cat /run/helper-kept/own"); got != "session" {
+		t.Fatalf("the session's file after the helpers went: %q", got)
+	}
+	_, left = v.run(t, "", "0:0", `ls -d /run/helper-files /run/aether-acp /run/cloudfield-helpers /run/aether-guest/helpers /sys/fs/cgroup/session/helpers/*/ /run/aether-guest/data/helpers/h* /var/tmp/own 2>/dev/null | grep -c .; grep -c cloudfield-helpers/ /proc/self/mountinfo; ls /sys/class/net | grep -c '^helper'`)
 	if left != "0\n0\n0" {
 		t.Fatalf("the helpers left something: %s", left)
 	}
