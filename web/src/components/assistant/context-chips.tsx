@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { well } from '@/components/ui/code'
 import type { ViewAttachment, ViewContext, ViewEntry } from '@/lib/assistant-types'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
@@ -140,7 +141,7 @@ function Inspect({ view, onShare, error }: { view: Model; onShare: (on: boolean)
                 {raw ? 'Hide raw JSON' : 'Raw JSON'}
               </Button>
               {raw && (
-                <pre id={rawID} aria-label="Raw JSON" className="max-h-48 overflow-auto rounded-control bg-soft px-3 py-2 font-code whitespace-pre-wrap break-all text-text ring-1 ring-seam ring-inset">
+                <pre id={rawID} aria-label="Raw JSON" className={cn(well, 'max-h-48 overflow-auto px-3 py-2 font-code whitespace-pre-wrap break-all text-text')}>
                   {JSON.stringify(nextViewContext(useStore.getState()), null, 2)}
                 </pre>
               )}
@@ -176,7 +177,7 @@ export function ContextChips({ textarea }: { textarea: React.RefObject<HTMLTextA
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       {view.moved && (
-        <Callout tone="needs-you" role="group" aria-labelledby={askedID} className="text-ui-sm">
+        <Callout tone="neutral" role="group" aria-labelledby={askedID} className="text-ui-sm">
           <p id={askedID}>You moved to {view.moved.current}. Ask about:</p>
           <div className="mt-1 flex flex-wrap gap-1.5">
             <Button id={conflictChoiceID} size="sm" variant="secondary" className="max-w-full" onClick={() => useStore.getState().chooseAssistantPage(true)}>

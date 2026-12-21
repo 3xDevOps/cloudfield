@@ -1,8 +1,10 @@
 package helper
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"sync"
@@ -77,7 +79,7 @@ func newGRPCServer(maxRecv int, pingTimeout time.Duration) *grpc.Server {
 func (s *service) Info(context.Context, *guestpb.InfoRequest) (*guestpb.InfoReply, error) {
 	reply := &guestpb.InfoReply{Protocol: guest.Protocol, Version: version.String(), BootId: s.bootID, BootError: s.bootError}
 	if s.helpers != nil {
-		reply.Capabilities = []string{guest.HelpersCapability, guest.HelperKeepersCapability}
+		reply.Capabilities = []string{guest.HelpersCapability, guest.HelperKeepersCapability, guest.HelperShownCapability}
 		reply.HelperLacks = []string{guest.HelperLacksDocker, guest.HelperLacksLiveDiff}
 	}
 	return reply, nil
@@ -100,7 +102,7 @@ func (s *service) Boot(ctx context.Context, req *guestpb.BootRequest) (*guestpb.
 	}
 }
 
-func (s *service) Spawn(_ context.Context, req *guestpb.SpawnRequest) (*guestpb.SpawnReply, error) {
+func (s *service) Spawn(ctx context.Context, req *guestpb.SpawnRequest) (*guestpb.SpawnReply, error) {
 	spec := processSpec(req.GetProcess())
 	switch spec.ID {
 	case guest.MainID, guest.SetupID, dockerdID:
@@ -110,6 +112,9 @@ func (s *service) Spawn(_ context.Context, req *guestpb.SpawnRequest) (*guestpb.
 		return nil, status.Errorf(codes.InvalidArgument, "process ID %q is reserved", spec.ID)
 	}
 	spawn := spawnSpec{ProcessSpec: spec}
+	if spec.OwnGroup && spec.Helper.Run == "" {
+		return nil, status.Error(codes.InvalidArgument, "only a helper's process gets a cgroup of its own")
+	}
 	if spec.Helper.Run != "" {
 		t, err := s.helperCall()
 		if err != nil {
@@ -122,11 +127,37 @@ func (s *service) Spawn(_ context.Context, req *guestpb.SpawnRequest) (*guestpb.
 		defer release()
 		admitted.ProcessSpec = spec
 		spawn = admitted
+		if spec.OwnGroup {
+			// The admission may have waited for a freeze or a removal. A
+			// caller that left meanwhile sent its stop long ago, and the
+			// guest may no longer hold the ID that stop left.
+			if err = ctx.Err(); err != nil {
+				return nil, rpcError(err)
+			}
+			if spawn.group, err = t.system.group(spawn.owner); err != nil {
+				return nil, rpcError(fmt.Errorf("make the command's cgroup: %w", err))
+			}
+			spawn.cgroup = cmp.Or(spawn.group.dir, spawn.cgroup)
+		}
 	}
 	if _, err := s.procs.spawn(spawn); err != nil {
+		if spawn.group != nil {
+			s.procs.release(spawn.group)
+		}
 		return nil, rpcError(err)
 	}
 	return &guestpb.SpawnReply{}, nil
+}
+
+func (s *service) StopHelperProcess(ctx context.Context, req *guestpb.StopHelperProcessRequest) (*guestpb.StopHelperProcessReply, error) {
+	t, err := s.helperCall()
+	if err == nil {
+		err = t.stopCommand(ctx, req.GetHelper(), req.GetId())
+	}
+	if err != nil {
+		return nil, rpcError(err)
+	}
+	return &guestpb.StopHelperProcessReply{}, nil
 }
 
 func (s *service) Read(ctx context.Context, req *guestpb.ReadRequest) (*guestpb.ReadReply, error) {
@@ -282,7 +313,7 @@ func (s *service) PowerOff(context.Context, *guestpb.PowerOffRequest) (*guestpb.
 func processSpec(p *guestpb.Process) guest.ProcessSpec {
 	spec := guest.ProcessSpec{
 		ID: p.GetId(), Argv: p.GetArgv(), Env: p.GetEnv(), User: p.GetUser(), Dir: p.GetDir(),
-		Lossless: p.GetLossless(), NoNewPrivileges: p.GetNoNewPrivileges(), Helper: guest.HelperRef{Run: p.GetHelper().GetRunId(), Generation: p.GetHelper().GetGeneration(), Incarnation: p.GetHelper().GetIncarnation()},
+		Lossless: p.GetLossless(), NoNewPrivileges: p.GetNoNewPrivileges(), OwnGroup: p.GetOwnGroup(), Helper: guest.HelperRef{Run: p.GetHelper().GetRunId(), Generation: p.GetHelper().GetGeneration(), Incarnation: p.GetHelper().GetIncarnation()},
 	}
 	if t := p.GetTerminal(); t != nil {
 		spec.TTY = &guest.Size{Cols: uint16(min(t.GetCols(), 65535)), Rows: uint16(min(t.GetRows(), 65535))}
@@ -314,7 +345,7 @@ func rpcError(err error) error {
 		return status.Error(codes.OutOfRange, err.Error())
 	case errors.Is(err, errInvalid):
 		return status.Error(codes.InvalidArgument, err.Error())
-	case errors.Is(err, errExited), errors.Is(err, errPaused), errors.Is(err, errStale), errors.Is(err, errNoInput), errors.Is(err, errNoTerm), errors.Is(err, syscall.EPIPE), errors.Is(err, os.ErrClosed):
+	case errors.Is(err, errExited), errors.Is(err, errPaused), errors.Is(err, errNotCommand), errors.Is(err, errStale), errors.Is(err, errNoInput), errors.Is(err, errNoTerm), errors.Is(err, syscall.EPIPE), errors.Is(err, os.ErrClosed):
 		return status.Error(codes.FailedPrecondition, err.Error())
 	case errors.Is(err, os.ErrDeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, err.Error())

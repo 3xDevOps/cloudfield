@@ -10,10 +10,10 @@ import { useCapability } from '@/store/hooks'
 const vendor: Record<string, string> = { claude: 'Claude', codex: 'Codex' }
 
 const marks: Partial<Record<AssistantAccount['state'], ReactNode>> = {
-  same: <CircleCheck aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-done" />,
-  other: <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-warning" />,
-  expired: <Info aria-hidden className="mt-0.5 size-3.5 shrink-0 text-icon-faint" />,
-  error: <CircleX aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-failed" />,
+  same: <span className="flex h-lh shrink-0 items-center"><CircleCheck aria-hidden className="size-3.5 shrink-0 text-state-done" /></span>,
+  other: <span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" /></span>,
+  expired: <span className="flex h-lh shrink-0 items-center"><Info aria-hidden className="size-3.5 shrink-0 text-icon-faint" /></span>,
+  error: <span className="flex h-lh shrink-0 items-center"><CircleX aria-hidden className="size-3.5 shrink-0 text-state-failed" /></span>,
 }
 
 export function accountSentence(account: AssistantAccount, where: 'panel' | 'settings'): ReactNode {

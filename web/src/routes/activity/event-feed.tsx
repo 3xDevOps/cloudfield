@@ -39,7 +39,7 @@ export function EventFeed({ client, raw }: { client: Api; raw: boolean }) {
   return (
     <>
     {(error || olderError) && (
-      <div className="mx-auto w-full max-w-200 shrink-0 px-4 pb-3 sm:px-6">
+      <div className="mx-auto w-full max-w-260 shrink-0 px-4 pb-3 sm:px-6">
         <Callout
           tone="failed"
           role="alert"
@@ -51,7 +51,7 @@ export function EventFeed({ client, raw }: { client: Api; raw: boolean }) {
       </div>
     )}
     <div ref={scroller} role="region" aria-label="Activity feed" className={cn(focusRingInset, 'min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]')}>
-      <div className="mx-auto w-full max-w-200 min-w-0 px-1 pb-8 sm:px-3">
+      <div className="mx-auto w-full max-w-260 min-w-0 px-1 pb-8 sm:px-3">
         {waiting && <FeedSkeleton label="Loading activity" runLink={runLink} />}
         {feed.length === 0 && !loading && !error && !olderError && (narrowed ? (
           <EmptyState title="No events match" action={<Button variant="quiet" onClick={() => setFilters({ runID: '', memberID: '', type: '' })}>Clear filters</Button>} />

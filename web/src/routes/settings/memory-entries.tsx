@@ -71,7 +71,7 @@ export function FolderHeader({ folder, phone, onNew }: { folder: Folder; phone?:
         )}
       {readOnly(folder) ? (
         <p className="flex items-start gap-1 text-ui-sm text-muted">
-          <Lock aria-hidden className="mt-0.5 size-3 shrink-0" />
+          <span className="flex h-lh shrink-0 items-center"><Lock aria-hidden className="size-3 shrink-0" /></span>
           <span>{folder.note}</span>
         </p>
       ) : (

@@ -831,8 +831,8 @@ describe('the header row', () => {
     expect(header(1).textContent).not.toContain('Codex dismissed')
     const line = header(1).nextElementSibling!
     expect(line.textContent).toBe(warning)
-    expect(line.className).toContain('text-state-needs-you')
-    expect(line.querySelector('svg')).not.toBeNull()
+    expect(line.className).not.toContain('text-state-needs-you')
+    expect(line.querySelector('svg')?.getAttribute('class')).toContain('text-state-warning')
     const reason = within(screen.getByRole('complementary', { name: 'Session details' })).getByText('Last reason').nextElementSibling!
     expect(reason.firstChild?.textContent).toBe('Turn ended without a report')
     expect(reason.querySelector('p')?.textContent).toBe(warning)
@@ -974,17 +974,26 @@ describe('the composer', () => {
     fireEvent.change(field, { target: { value: '' } })
   })
 
-  it('docks one line under another view until c opens it with a toolbar that takes no press before the pointer moves, keeps it open when its tile loses focus, and leaves the session with one field once its Chat is on screen', async () => {
+  it('keeps Chat\'s whole composer under Trace, Chat\'s other view', async () => {
     show('run_1', 'trace')
     await settled()
-    expect(tile(1).queryByText('Connecting to the agent…')).toBeNull()
+    await live('run_1', 1)
+    const [docked] = fields(1)
+    expect(docked.rows).toBe(2)
+    expect(tile(1).getByRole('button', { name: 'Attach files' })).toBeDefined()
+  })
+
+  it('docks one line under another view until c opens it with a toolbar that takes no press before the pointer moves, keeps it open when its tile loses focus, and leaves the session with one field once its Chat is on screen', async () => {
+    showOwn('run_1', 'changes')
+    await settled()
     await live('run_1', 1)
     const [docked] = fields(1)
     expect(docked.rows).toBe(1)
+    const route = state().route
     press('c')
     expect(document.activeElement).toBe(docked)
     expect(docked.rows).toBe(2)
-    expect(state().route.params.view).toBe('trace')
+    expect(state().route).toEqual(route)
     const footer = tile(1).getByRole('button', { name: 'Attach files' }).closest('.wrap-from-end')!
     expect(footer.className).toContain('pointer-events-none')
     fireEvent.pointerMove(window)
@@ -1195,8 +1204,8 @@ describe('motion', () => {
     const body = stays.lastElementChild as HTMLElement
     fireEvent.click(screen.getByRole('button', { name: 'Split right' }))
     expect(animate.mock.contexts).toEqual([stays, tiles()[1]])
-    expect(animate.mock.calls[0][0]).toEqual([{ left: '0%', top: '0%', width: '100%', height: '100%', zIndex: 1, boxShadow: '0 0 0 1px var(--control-border)' }, { left: '0%', top: '0%', width: '50%', height: '100%', zIndex: 1, boxShadow: '0 0 0 1px var(--control-border)' }])
-    expect(animate.mock.calls[1][0]).toEqual([{ left: '100%', top: '0%', width: '0%', height: '100%', zIndex: 1, boxShadow: '0 0 0 1px var(--control-border)' }, { left: '50%', top: '0%', width: '50%', height: '100%', zIndex: 1, boxShadow: '0 0 0 1px var(--control-border)' }])
+    expect(animate.mock.calls[0][0]).toEqual([{ left: '0%', top: '0%', width: '100%', height: '100%', zIndex: 1, boxShadow: 'var(--lifted-shadow)' }, { left: '0%', top: '0%', width: '50%', height: '100%', zIndex: 1, boxShadow: 'var(--lifted-shadow)' }])
+    expect(animate.mock.calls[1][0]).toEqual([{ left: '100%', top: '0%', width: '0%', height: '100%', zIndex: 1, boxShadow: 'var(--lifted-shadow)' }, { left: '50%', top: '0%', width: '50%', height: '100%', zIndex: 1, boxShadow: 'var(--lifted-shadow)' }])
     expect([body.style.width, body.style.height, stays.style.overflow]).toEqual(['1600px', '', 'clip'])
     await settled()
     expect([body.style.width, body.style.height, stays.style.overflow]).toEqual(['', '', ''])
@@ -1212,7 +1221,7 @@ describe('motion', () => {
     const animate = vi.spyOn(tiles()[0], 'animate')
     fireEvent.click(screen.getByRole('button', { name: 'Split right' }))
     fireEvent.click(tile(2).getByRole('button', { name: 'Close tile' }))
-    expect((animate.mock.lastCall![0] as Keyframe[])[1]).toEqual({ left: '0%', top: '0%', width: '100%', height: '100%', zIndex: 1, boxShadow: '0 0 0 1px var(--control-border)' })
+    expect((animate.mock.lastCall![0] as Keyframe[])[1]).toEqual({ left: '0%', top: '0%', width: '100%', height: '100%', zIndex: 1, boxShadow: 'var(--lifted-shadow)' })
   })
 
   it('moves nothing under reduced motion', () => {

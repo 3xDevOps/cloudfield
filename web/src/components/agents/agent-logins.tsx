@@ -413,7 +413,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
           <LoginPerUseBadge login={login} />
         </div>
         {!added && <span className="text-ui-sm text-muted">Your default login, kept in your home. It cannot be renamed or removed.</span>}
-        {problem && <span className="font-code text-ui-sm text-state-needs-you">{problem}</span>}
+        {problem && <span className="font-code text-ui-sm text-state-warning">{problem}</span>}
         {limit && <span className="inline-flex items-center gap-1.5 text-ui-sm text-text"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />{login.name}: {limit}</span>}
         {(perUseWindows || usageError || windows.length > 0) && (
           <div className="mt-1 flex min-w-0 flex-col gap-1 text-ui-sm text-muted">

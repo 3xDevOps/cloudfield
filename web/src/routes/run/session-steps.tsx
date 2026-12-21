@@ -1,11 +1,12 @@
 import { cn } from '@/lib/utils'
 import { useEffect, useMemo, useState } from 'react'
-import { Brain, FileText, Globe, ListTodo, Search, Wrench, type LucideIcon } from '@/components/icons'
+import { Brain, FileText, Globe, ListTodo, Search, TriangleAlert, Wrench, type LucideIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { LinkedText, Markdown } from '@/components/ui/markdown'
 import { DiffBlock, OutputTail, PlanEntries, ToolValue } from '@/components/ui/session-blocks'
 import { Shimmer } from '@/components/ui/shimmer'
 import { StatusMark } from '@/components/ui/status-dot'
+import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { IconStack, Sep, StepChip, StepChipToggle, StepLine, StepRow, StepsHeader, StepsLiveMark, StepStatus } from '@/components/ui/steps'
 import { TextSwap } from '@/components/ui/text-swap'
 import { duration, toolIcon } from '@/components/ui/timeline'
@@ -49,6 +50,12 @@ export function hasDetail(entry: WorkItem): boolean {
 
 export function StepsBlockHeader({ row, open, runID }: { row: StepsRow; open: boolean; runID: string }) {
   const { live } = row
+  const harness = useStore((s) => s.runs[runID]?.harness)
+  const glyph = (kind: string) => {
+    if (kind === 'subagent' && harness) return <AgentGlyph agent={harness} />
+    const Icon = iconOf(kind)
+    return <Icon />
+  }
   const label = live ? live.label : row.summary
   const counts = [
     row.failed > 0 && `${row.failed} failed`,
@@ -60,7 +67,7 @@ export function StepsBlockHeader({ row, open, runID }: { row: StepsRow; open: bo
       name={[label, live && row.summary, ...counts].filter(Boolean).join(', ')}
       open={open}
       onToggle={() => useStore.getState().setSessionRow(runID, row.id, !open)}
-      lead={live ? <StepsLiveMark tone={live.tone} /> : <IconStack icons={row.icons.map(iconOf)} />}
+      lead={live ? <StepsLiveMark tone={live.tone} /> : <IconStack icons={row.icons.map(glyph)} />}
       label={(
         <TextSwap className="grid min-w-0" swapKey={label} layerClassName={live?.tone === 'needs-you' ? 'truncate font-medium text-state-needs-you' : live ? 'truncate text-text' : 'truncate'}>
           {live?.tone === 'working' ? <Shimmer text={label} className="block truncate" /> : label}
@@ -248,7 +255,7 @@ export function StepView({ step, live, runID }: { step: Step; live: boolean; run
     case 'event':
       return (
         <StepRow>
-          <StepLine icon={<StatusMark tone={step.tone ?? 'neutral'} still />} className={step.tone && step.tone !== 'neutral' ? 'text-text' : undefined}>{step.text}</StepLine>
+          <StepLine icon={step.tone === 'warning' ? <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" /> : <StatusMark tone={step.tone ?? 'neutral'} still />} className={step.tone && step.tone !== 'neutral' ? 'text-text' : undefined}>{step.text}</StepLine>
           {step.detail && <p className={cn('pb-2 pl-5.75 text-ui-sm break-words whitespace-pre-wrap text-muted', !step.full && 'line-clamp-2')}><LinkedText text={step.detail} /></p>}
         </StepRow>
       )

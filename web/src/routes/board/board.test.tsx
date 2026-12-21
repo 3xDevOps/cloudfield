@@ -504,7 +504,9 @@ describe('Needs you actions', () => {
     await userEvent.type(composer.getByRole('textbox'), 'go on')
     act(() => useStore.getState().applyRunStatus('run_owed', { to: 'needs-attention', state: 'needs-you', cause: 'stall', stalled: 'message-behind-turn', reason: 'Stalled: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.', status_seq: 3 }, '2026-11-29T03:45:00Z'))
     expect(composer.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true)
-    expect(composer.getByText('A message no longer answers what this session needs. Open it instead.')).toBeDefined()
+    const status = composer.getByText('A message no longer answers what this session needs. Open it instead.')
+    // After the send row: the line appears by itself, so it moves neither the box nor Send.
+    expect(composer.getByRole('button', { name: 'Send' }).compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     fireEvent.submit(composer.getByRole('textbox').closest('form')!)
     expect(api.runInject).not.toHaveBeenCalled()
   })
@@ -804,6 +806,15 @@ describe('Finished footer', () => {
     expect(screen.getByText('landed already')).toBeDefined()
   })
 
+  it('drops the other views\' words before the title is cut, short of the 776px the toolbar needs', () => {
+    atBoardWidth(770)
+    seed([working])
+    renderBoard()
+
+    expect(screen.getByRole('tab', { name: 'Map' }).querySelector('.sr-only')).not.toBeNull()
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Board', 'List', 'Map', 'Lanes', 'Overlaps'])
+  })
+
   it('keeps keyboard focus on a word-less view when it is chosen', async () => {
     atBoardWidth(600)
     seed([working])
@@ -880,7 +891,10 @@ describe('summary row and columns', () => {
 
     expect(screen.getByText('1 working')).toBeDefined()
     expect(screen.getByText('1 paused')).toBeDefined()
-    expect(screen.getByText('next that needs you')).toBeDefined()
+    // A keycap without its words says nothing, so the hint leaves whole when the row runs short.
+    const hint = screen.getByText('next that needs you').parentElement!
+    expect(hint.className).toContain('@max-5xl:hidden')
+    expect(hint.querySelector('kbd')).not.toBeNull()
     await userEvent.click(screen.getByRole('button', { name: '1 failed' }))
     await userEvent.click(within(await screen.findByRole('dialog', { name: 'Sessions that failed' })).getByRole('button', { name: /broke/ }))
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: failed.id } })

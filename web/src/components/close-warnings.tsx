@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { CloudOff, GitBranch, GitPullRequest, Hourglass, Lock, MessageSquare, Network } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { well } from '@/components/ui/code'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { cn, focusRingShown } from '@/lib/utils'
 import { closeChangedText, closeState, readCloseCheck } from '@/lib/close-check'
@@ -132,7 +133,7 @@ function Line({ warning, children }: { warning: CloseWarning; children: ReactNod
   const Icon = icons[warning.kind]
   return (
     <li className="flex min-w-0 gap-2 break-words">
-      <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-icon-faint" />
+      <span className="flex h-lh shrink-0 items-center"><Icon aria-hidden className="size-3.5 shrink-0 text-icon-faint" /></span>
       <div className="min-w-0">{children}</div>
     </li>
   )
@@ -204,7 +205,7 @@ function Runs({ ids, onLeave }: { ids: string[]; onLeave: () => void }) {
       {i > 0 && ', '}
       <Button
         variant="link"
-        className="text-ui-sm"
+        className="inline shrink text-left text-ui-sm whitespace-normal wrap-anywhere"
         onClick={() => {
           onLeave()
           navigate('run', { runId: id })
@@ -237,7 +238,7 @@ export function CloseConfirmation() {
             {pending.description ?? <>{pending.command.label}: records it as {pending.outcome} and closes the session.</>}
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <div className="rounded-control bg-soft px-3 py-2.5 ring-1 ring-seam ring-inset empty:hidden">
+        <div className={cn(well, 'min-w-0 px-3 py-2.5 empty:hidden')}>
           <CloseWarnings check={pending.check} run={run} onLeave={dismiss} className={warningScroll} />
         </div>
         <AlertDialogFooter className="flex-col md:flex-row">

@@ -14,7 +14,7 @@ import { closeSignIn, type SignInTarget, useSignInDialog } from '@/store/sign-in
 import { useAgentLogins } from './agent-logins'
 import { codexDevice, codexMethod, serverChanged, useCodexLogin, useNamedCodex } from './codex-login'
 import { CodexSignIn, keyLoginFailure } from './codex-sign-in'
-import { AddedTerminal, LoginName, NothingAdded, RunningSignIn, type SignInOutcome, StepBody, useSignInResult, Waiting } from './sign-in-parts'
+import { AddedTerminal, DefaultSignInRuns, defaultSignInRuns, LoginName, NothingAdded, RunningSignIn, type SignInOutcome, StepBody, useSignInResult, Waiting } from './sign-in-parts'
 
 export function NamedCodexSignIn({ client, target, onSaving }: { client: Api; target: SignInTarget; onSaving: (pending: boolean) => void }) {
   const enabled = useNamedCodex()
@@ -52,7 +52,8 @@ export function NamedCodexSignIn({ client, target, onSaving }: { client: Api; ta
   const problem = loginNameProblem(name, logins?.map((item) => item.name) ?? [])
   const deviceSupported = useStore((s) => codexDevice(capability(s.capabilities)))
   const id = device?.login_id ?? (resume ? undefined : signIn?.login_id)
-  const canWait = deviceSupported && enabled && agent && logins && !changed && !outcome
+  const elsewhere = defaultSignInRuns(target, signIn)
+  const canWait = deviceSupported && enabled && agent && logins && !changed && !outcome && !elsewhere
   useSignInResult(client, 'codex', canWait ? id : undefined, (result) => {
     if (!device) void reload()
     else if ('login' in result && (result.login.id !== (device.replaces ?? device.login_id) || result.login.kind !== 'subscription')) {
@@ -101,6 +102,8 @@ export function NamedCodexSignIn({ client, target, onSaving }: { client: Api; ta
       if (active()) setBusy(false)
     }
   }
+
+  if (elsewhere) return <DefaultSignInRuns agent="codex" name="Codex" />
 
   const again = replace || !!device?.replaces
   const steps = again ? ['Sign in', 'Done'] : ['Name', 'Sign in', 'Done']

@@ -7,6 +7,7 @@ import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { useStore } from '@/store'
 import { alice, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
 import { StubSocket } from '@/test/stub-socket'
+import { FeedbackBar } from './feedback-bar'
 import { patchFeedback } from './feedback'
 
 const surface = { kind: 'browser' as const, id: 'browser', incarnation: 'browser-1' }
@@ -235,6 +236,19 @@ it('turns a screenshot into a note that can be sent, with or without words, or k
   await waitFor(() => expect(within(bar()).getByRole('status').textContent).toContain('Sent 1 screenshot to Claude.'))
   expect(vi.mocked(api.runRoomPost).mock.calls[0][0].body).toContain('1. Screenshot of the page\n- Screenshot: /aether/captures/shot_1.png')
   expect(api.uploadTerminalImage).not.toHaveBeenCalled()
+})
+
+it('says on screen, beside Send to agent, why a finished session takes no feedback', () => {
+  const artifact = { id: 'shot_1', path: '/aether/captures/shot_1.png', width: 1280, height: 800 } as DevArtifact
+  patchFeedback('run_1', { notes: [{ kind: 'screenshot', id: 'note_1', page: { url: page.url, width: 1280, height: 800 }, body: '', artifact }] })
+  useStore.getState().upsertRun(run({ status: 'completed' }))
+  render(<FeedbackBar run={useStore.getState().runs.run_1} agent={shared.agent} agentName="Claude" />)
+  const send = within(bar()).getByRole('button', { name: 'Send to agent' })
+  expect(send.getAttribute('aria-disabled')).toBe('true')
+  const note = document.getElementById(send.getAttribute('aria-describedby') ?? '')
+  expect(note?.textContent).toBe('This session has finished.')
+  // A tooltip never opens under a finger.
+  expect(note?.classList.contains('sr-only')).toBe(false)
 })
 
 it('counts new console and network rows on its toggle and sends the ticked ones', async () => {

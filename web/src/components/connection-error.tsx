@@ -7,7 +7,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
-import { Code } from '@/components/ui/code'
+import { Code, well } from '@/components/ui/code'
 import { IconTile } from '@/components/ui/icon-tile'
 import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { api, type Api } from '@/lib/api'
@@ -333,7 +333,7 @@ export function ConnectionError({ kind, dead, error, edge, serverID, retired, on
         className="mx-auto flex w-full max-w-160 min-w-0 flex-col items-start gap-6 px-6 pt-[10vh] pb-12"
       >
         <header className="flex min-w-0 flex-col items-start gap-1.5">
-          <IconTile className={cn('mb-2.5 size-8 shadow-none [&_svg]:size-4', kind === 'signed-out' ? 'bg-state-needs-you-soft text-state-needs-you' : 'bg-state-failed-soft text-state-failed')}>
+          <IconTile className={cn('mb-2.5 size-8 shadow-none [&_svg]:size-4', kind === 'signed-out' ? 'bg-state-warning-soft text-state-warning' : 'bg-state-failed-soft text-state-failed')}>
             <Icon aria-hidden />
           </IconTile>
           <p className="text-ui-sm text-muted">{content.eyebrow}</p>
@@ -398,7 +398,7 @@ export function ConnectionError({ kind, dead, error, edge, serverID, retired, on
         {/* Keep the exact raw failure visible and selectable. The bounded
             block owns its scroll so it cannot push retry out of reach. */}
         {error && (
-          <Collapsible defaultOpen className="w-full min-w-0 rounded-card bg-soft ring-1 ring-seam ring-inset">
+          <Collapsible defaultOpen className={cn(well, 'w-full min-w-0 rounded-card')}>
             <CollapsibleTrigger className="min-h-9 px-3 text-ui-sm text-muted hover:text-text">
               Technical details
             </CollapsibleTrigger>

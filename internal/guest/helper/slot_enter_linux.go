@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/signal"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -292,11 +292,6 @@ func (v slotView) mount() error {
 			return fmt.Errorf("take %s: %w", b.Source, err)
 		}
 		sources[i], dirs[i] = fd, st.Mode&unix.S_IFMT == unix.S_IFDIR
-		// A target the VM lacks is made while its filesystem takes writes;
-		// one under a mask, or in another bind, is made there below.
-		if !slices.ContainsFunc(v.Binds, func(o viewBind) bool { return strings.HasPrefix(b.Target, o.Target+"/") }) {
-			_ = ensureTarget(b.Target, dirs[i])
-		}
 	}
 	if err := unix.MountSetattr(unix.AT_FDCWD, "/", unix.AT_RECURSIVE, &unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY}); err != nil {
 		return fmt.Errorf("make the VM read-only to the helper: %w", err)
@@ -317,7 +312,7 @@ func (v slotView) mount() error {
 	}
 	for i, b := range v.Binds {
 		if err := ensureTarget(b.Target, dirs[i]); err != nil {
-			return fmt.Errorf("make %s: %w", b.Target, err)
+			return targetError(os.Stderr, b.Target, err)
 		}
 		if err := unix.MoveMount(sources[i], "", unix.AT_FDCWD, b.Target, unix.MOVE_MOUNT_F_EMPTY_PATH); err != nil {
 			return fmt.Errorf("mount %s at %s: %w", b.Source, b.Target, err)
@@ -333,4 +328,13 @@ func (v slotView) mount() error {
 		return fmt.Errorf("mount the helper's /proc: %w", err)
 	}
 	return nil
+}
+
+func targetError(stderr io.Writer, path string, err error) error {
+	// execFailed sends only a bare errno over the status pipe.
+	if errors.Is(err, unix.EROFS) {
+		_, _ = fmt.Fprintf(stderr, "start in the helper: make %s: %v\n", path, err)
+		return unix.EROFS
+	}
+	return fmt.Errorf("make %s: %w", path, err)
 }

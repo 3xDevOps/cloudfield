@@ -204,10 +204,35 @@ func (r *acpRuntime) attach(id runtime.ID, spec runtime.ExecSpec) (runtime.Manag
 	r.attached = append(r.attached, b)
 	r.mu.Unlock()
 	go func() {
-		k.ServeConn(keeper)
+		k.ServeConn(deafConn{keeper, &b.deaf})
 		close(b.done)
 	}()
 	return b, nil
+}
+
+// deafen makes the keepers attached so far take nothing more of what the
+// server sends them, as a guest that stopped answering does.
+func (r *acpRuntime) deafen() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, b := range r.attached {
+		b.deaf.Store(true)
+	}
+}
+
+// deafConn is the keeper's end of an attachment. Once deaf is set, what the
+// server writes is read and dropped.
+type deafConn struct {
+	net.Conn
+	deaf *atomic.Bool
+}
+
+func (c deafConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	for err == nil && c.deaf.Load() {
+		n, err = c.Conn.Read(p)
+	}
+	return n, err
 }
 
 // bridgeExec is an attach exec: its stdio is a connection to the keeper.
@@ -216,6 +241,7 @@ type bridgeExec struct {
 	conn     net.Conn
 	stdin    io.WriteCloser
 	done     chan struct{}
+	deaf     atomic.Bool
 }
 
 func (b *bridgeExec) Identity() runtime.ExecIdentity { return b.identity }

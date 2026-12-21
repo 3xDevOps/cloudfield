@@ -385,6 +385,8 @@ it('folds a family to its parent, keeps the fold, and marks hidden child runs th
   expect(screen.getAllByRole('article')).toHaveLength(3)
   const rootBox = () => document.querySelector('[data-run-id="root"]')!.getBoundingClientRect()
   const before = rootBox()
+  // Its hit area grows with the labels as the Map zooms out, so it stays 24px tall on screen.
+  expect(screen.getByRole('button', { name: 'Collapse the subsessions of coordinate checkout' }).className).toContain('after:h-[calc(--spacing(6)*var(--map-label-scale,1)/0.9)]')
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Collapse the subsessions of coordinate checkout' }))
   })

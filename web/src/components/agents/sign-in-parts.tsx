@@ -1,7 +1,8 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { kindWords, LoginPerUseBadge } from '@/components/agents/agent-logins'
 import { SignInTerminal } from '@/components/assistant/sign-in'
-import { Code } from '@/components/ui/code'
+import { Code, CodeBlock } from '@/components/ui/code'
+import { CopyButton } from '@/components/ui/copy-button'
 import { Input } from '@/components/ui/input'
 import { maxLoginNameLength } from '@/lib/login-name'
 import { Button } from '@/components/ui/button'
@@ -10,13 +11,15 @@ import { Label } from '@/components/ui/label'
 import { ChoiceCard, RadioGroup } from '@/components/ui/radio'
 import { ServerText } from '@/components/ui/server-text'
 import { Spinner } from '@/components/ui/spinner'
-import { dialogFooterClass } from '@/components/ui/dialog'
+import { DialogHeader, DialogTitle, dialogFooterClass } from '@/components/ui/dialog'
 import { ApiError, type Api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
 import { message } from '@/lib/format'
 import type { AgentInfo, AgentLogin, AgentLoginSignIn } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { sameIdentity } from '@/store'
+import { useCommandName } from '@/store/hooks'
+import { closeSignIn, type SignInTarget } from '@/store/sign-in-dialog'
 import { unanswered } from '@/store/optimistic'
 
 export type SignInOutcome = { login: AgentLogin } | { refused: string }
@@ -81,8 +84,8 @@ export function LeaveNote({ endsAt }: { endsAt?: string }) {
 
 /** A dialog step's body: on a phone sheet it scrolls, so the actions after it stay at the bottom. */
 export function StepBody({ children, className }: { children: ReactNode; className?: string }) {
-  // The inline margin and padding hold a coarse pointer's hit area (coarseHitArea, 14px) beside the edge, which would otherwise scroll the body sideways.
-  return <div className={cn('flex min-h-0 flex-col gap-3 max-md:-mx-3.5 max-md:flex-1 max-md:overflow-y-auto max-md:px-3.5', className)}>{children}</div>
+  // The inline margin and padding hold a coarse pointer's hit area (coarseHitArea, 16px) beside the edge, which would otherwise scroll the body sideways.
+  return <div className={cn('flex min-h-0 flex-col gap-3 max-md:-mx-4 max-md:flex-1 max-md:overflow-y-auto max-md:px-4', className)}>{children}</div>
 }
 
 /** A step that waits on the server: its words beside a spinner. */
@@ -166,6 +169,51 @@ export function NothingAdded({ text, onAgain, onClose, below }: { text: string; 
         <Button variant="secondary" onClick={onClose}>Close</Button>
         {onAgain && <Button onClick={onAgain}>Start again</Button>}
       </div>
+    </>
+  )
+}
+
+type ElsewhereSignIn = Pick<AgentInfo, 'name' | 'sign_in_sandbox' | 'sign_in_refused'>
+
+/** Whether the server keeps `agent`'s default sign-in out of the dashboard: it runs in a sandbox the CLI starts, or nowhere. */
+export function signsInElsewhere(agent: ElsewhereSignIn): boolean {
+  return !!(agent.sign_in_refused || agent.sign_in_sandbox)
+}
+
+/** What stands in for a default sign-in where signsInElsewhere: the server's refusal verbatim, else the command that signs in, on a line of its own. */
+export function SignInElsewhere({ agent }: { agent: ElsewhereSignIn }) {
+  const cli = useCommandName()
+  const source = useRef<HTMLPreElement>(null)
+  if (agent.sign_in_refused) {
+    return <Callout tone="needs-you" role="alert"><ServerText text={agent.sign_in_refused} /></Callout>
+  }
+  const command = `${cli} agent login ${agent.name}`
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <p>Run this command in your terminal to sign in.</p>
+      <div className="relative min-w-0">
+        <CodeBlock ref={source} aria-label="Sign-in command" className="pr-10 select-all">{command}</CodeBlock>
+        <CopyButton text={command} label="Copy sign-in command" source={source} className="absolute top-1.75 right-1.75 coarse:-top-0.75 coarse:-right-0.75" />
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Whether the dialog is on a sign-in of the default login: the one it was opened to return to, or the member's running one.
+ * The CLI started it in a sandbox of its own, so the dashboard neither returns to it nor starts another beside it.
+ */
+export function defaultSignInRuns(target: Pick<SignInTarget, 'replaces'>, listed: Pick<AgentLoginSignIn, 'replaces'> | null): boolean {
+  return target.replaces === 'default' || listed?.replaces === 'default'
+}
+
+/** The dialog in place of a named sign-in where defaultSignInRuns. */
+export function DefaultSignInRuns({ agent, name }: { agent: string; name: string }) {
+  return (
+    <>
+      <DialogHeader><DialogTitle>Sign in to {name}</DialogTitle></DialogHeader>
+      <SignInElsewhere agent={{ name: agent, sign_in_sandbox: true }} />
+      <div className={dialogFooterClass}><Button variant="secondary" onClick={closeSignIn}>Close</Button></div>
     </>
   )
 }

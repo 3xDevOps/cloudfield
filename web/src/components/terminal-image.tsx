@@ -315,7 +315,7 @@ export function useTerminalImage({
             )}
             {error && (
               <p role="alert" className="flex items-start gap-2 break-words text-ui-sm text-state-failed">
-                <CircleX aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+                <span className="flex h-lh shrink-0 items-center"><CircleX aria-hidden className="size-3.5 shrink-0" /></span>
                 <span className="min-w-0">{error}</span>
               </p>
             )}

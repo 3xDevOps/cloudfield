@@ -305,6 +305,15 @@ func (g *Git) Head(ctx context.Context, key string) (string, error) {
 	return truncate(reply.GetCommit()), nil
 }
 
+// RefreshObjects brings the checked copy of the checkout's objects, which
+// Objects packs from, up to date with what the checkout holds now, whatever
+// its HEAD names. A guest older than the call answers
+// ErrGuestRefreshOutdated.
+func (g *Git) RefreshObjects(ctx context.Context, key string) error {
+	_, err := g.api.RefreshObjects(ctx, &guestpb.RefreshObjectsRequest{Key: key})
+	return newerCallErr("refresh objects", key, err, ErrGuestRefreshOutdated)
+}
+
 // Cut makes the tree StartHelper recorded for helper under key: a linked
 // worktree at the recorded commit on the recorded branch, which the
 // checkout it is cut from gets at that commit.
@@ -772,6 +781,9 @@ var ErrGuestCheckOutdated = errors.New("this session's VM runs a guest older tha
 
 // ErrGuestObserveOutdated reports a VM whose guest predates Observe.
 var ErrGuestObserveOutdated = errors.New("this session's VM runs a guest older than the Cloudfield server, which cannot read the checkout's state")
+
+// ErrGuestRefreshOutdated reports a VM whose guest predates RefreshObjects.
+var ErrGuestRefreshOutdated = errors.New("this session's VM runs a guest older than the Cloudfield server, which brings its copy of the checkout's objects up to date only on a read of HEAD")
 
 // ErrGuestPathsOutdated reports a VM whose guest predates RenamePath and
 // RemovePath.

@@ -14,11 +14,6 @@ import { cn } from '@/lib/utils'
 import { pillHint, saveComposerDraft, type Pill } from '@/routes/run/composer-state'
 import { sessionColumn } from '@/routes/run/session-rows'
 
-// The text box's drop is its own value, deeper in the dark theme like every drop; its ring rises while it has focus.
-const boxDrop = '[--box-drop:0_8px_24px_-14px_rgb(0_0_0/0.2)] dark:[--box-drop:0_8px_24px_-14px_rgb(0_0_0/0.7)]'
-const boxRest = 'shadow-[var(--lit-shadow),0_0_0_1px_color-mix(in_srgb,var(--text)_10%,transparent),var(--box-drop)]'
-const boxFocused = 'shadow-[var(--lit-shadow),0_0_0_1px_color-mix(in_srgb,var(--text)_20%,transparent),var(--box-drop)]'
-
 export function ComposerFrame({ docked, children }: { docked?: boolean; children: React.ReactNode }) {
   return (
     <div className={cn('shrink-0 pb-[max(0px,calc(var(--keyboard-inset,0px)-env(safe-area-inset-bottom)))]', docked && 'border-t border-seam bg-canvas')}>
@@ -71,7 +66,7 @@ export function Closed({ runID, reason, action, failure, tray }: { runID: string
     <>
       <DraftFailure runID={runID} failure={failure} />
       <Shell tray={tray}>
-        <div className="flex min-h-12 min-w-0 items-center gap-2.5 rounded-composer bg-canvas py-2 pr-2.25 pl-4 shadow-[0_0_0_1px_color-mix(in_srgb,var(--text)_10%,transparent)] forced-colors:outline-1 forced-colors:outline-solid">
+        <div className="flex min-h-12 min-w-0 items-center gap-2.5 rounded-composer bg-canvas py-2 pr-2.25 pl-4 shadow-composer forced-colors:outline-1 forced-colors:outline-solid">
           <Lock aria-hidden className="size-3.5 shrink-0 text-icon-faint" />
           <p role="status" className="min-w-0 flex-1 text-ui-sm text-muted">{reason}</p>
           {action}
@@ -184,8 +179,7 @@ export function ComposerBox({ textarea, autoFocus, collapsed, value, onIntent, o
         <div
           className={cn(
             'relative rounded-composer bg-canvas transition-shadow duration-hover ease-hover motion-reduce:transition-none forced-colors:outline-1 forced-colors:outline-solid',
-            boxDrop,
-            focused ? boxFocused : boxRest,
+            focused ? 'shadow-composer-focus' : 'shadow-composer',
             collapsed ? 'flex items-center py-1 pr-1 pl-2.5' : 'px-2.5 pt-2.75 pb-2',
           )}
           onMouseDown={(event) => {

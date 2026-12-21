@@ -169,6 +169,8 @@ describe('Review', () => {
     render(<Page />)
     expect(screen.getByRole('heading', { name: 'Nothing to review' })).toBeTruthy()
     const working = screen.getByRole('region', { name: /Still working/ })
+    // Isolated, so a right-to-left title cannot turn the row and put the workspace first.
+    expect(within(working).getByText('Fix the flaky login test').tagName).toBe('BDI')
     fireEvent.click(within(working).getByRole('button', { name: /Fix the flaky login test/ }))
     expect(useStore.getState().route).toEqual({ name: 'run', params: { runId: 'run_w' } })
   })

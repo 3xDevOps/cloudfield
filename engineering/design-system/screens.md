@@ -25,9 +25,10 @@ Every session in the chosen workspace by state, so a person sees what needs them
   answered, or on Map brings it into view. Then the Working mark with "3 working / 1 paused" in `text-ui-sm`
   `text-muted`, the `U` keycap with "next that needs you" while single-key shortcuts are on, then the view's own
   options at the trailing end: on Map the session count, Show older, Show archived and the workspace scope; on Lanes
-  the session count, Show archived, Show, Show finished, Legend, the grouping, the workspace scope and the time
-  window. Its controls are 28px tall and its selects fit their value, so the row keeps its height from view to view;
-  under 1024px of row the "next that needs you" words and the Lanes session count give way first. It is Home's own
+  the session count, Show archived, Links (the agent messages and overlaps drawn between lanes), Show finished,
+  Legend, the grouping, the workspace scope and the time window. Its controls are 28px tall and its selects fit
+  their value, so the row keeps its height from view to view; under 1024px of row the `U` hint goes whole, never
+  leaving a bare keycap, and the Lanes session count gives way first. It is Home's own
   row, not a frame status bar.
 - **Board:** columns Needs you, Working, Finished, 12px under the summary row and 8px apart; every column folds. A
   [card](surfaces.md#cards): agent logo and title (two lines at most); what it asks or does, the live step shimmering;
@@ -94,7 +95,7 @@ Every session in the chosen workspace by state, so a person sees what needs them
 Every session in the workspaces a person can use, in one table. It opens from the workspace switcher's All
 workspaces, the palette and `G` then `L`.
 
-- **Template:** Single list, at the width of a [table page](layout.md#widths). Title "All workspaces"; its one line
+- **Template:** Single list, in the [page column](layout.md#widths). Title "All workspaces"; its one line
   counts the sessions ("4 sessions", "4 sessions shown" while older ones are not read yet).
 - **Waiting launches** sit first, as a card of rows: an hourglass (a crossed circle once the launch ended), the task in
   `text-ui` 500 over "Waiting for room on the server / asked 3m ago / gives up in 2h", the server's refusal in at most
@@ -160,7 +161,7 @@ pinned to the foot of the page. Pictures out of date or expired are [warnings](f
 
 - Each option is a card on `--canvas` with `shadow-card`: a 112 by 64px thumbnail on a wide view, the letter in
   `text-muted` and the label, the agent's pick as a neutral [tag](controls.md#counts-and-tags). The chosen one takes
-  `shadow-card-chosen` and a check, as a [choice card](forms.md#radios-and-choice-cards) does.
+  `shadow-card-chosen` and, having no radio mark, a check ([choice cards](forms.md#radios-and-choice-cards)).
 - Controls take their standard sizes and grow to 44px only under a finger. The picture size is a
   [segmented control](controls.md#segmented-controls) (Desktop, Phone, Compare); the pager and Zoom are icon buttons.
 - An answer recorded here stays in the group as a row on the done wash with a done tile: what was confirmed, the
@@ -246,7 +247,9 @@ The session's facts and rarer actions. Minimum 300px wide; `⌘.` opens and clos
 - Label and value [rows](surfaces.md#rows-and-lists) in `text-ui`, labels 124px wide (84px under a 300px panel):
   Status (badge and sentence), Owner, Agent (its logo, then agent / mode), Permission prompts, Sandbox and its size,
   then the account and login, who controls and who watches, Linear, Created, Changed, the last reason and the task.
-  Nothing here folds: who pays, which login and the current state stay on the surface
+  A row's buttons and notes (Permission prompts' Allow, Turn off and Follow) sit on a line of their own under the
+  label and value, across the row's whole width, so their labels stay on one line in a narrow panel. Nothing here
+  folds: who pays, which login and the current state stay on the surface
   ([wording.md](wording.md#never-fold)).
 - Then sections divided by `--seam` lines, each under a `text-ui` 500 title: **Waiting until**, **Branch and pull
   requests** (the branch in a code well that copies it, base, starting commit, the pull requests and their checks),
@@ -272,8 +275,9 @@ The diff, read and commented on before it is published. Minimum 360px wide.
   readiness; each error a failed callout; then the status line ("4 of 5 checks passed / 3 ahead, 1 behind main") and
   its one action. In the session tree it is compact: the head row, Show 5 commits, and one line of checks.
 - **Comments:** hover a line for `+`, Comment with `⌘Enter`. The review tray ("3 comments") floats at the foot of the
-  list with Discard and **Send to agent**, which takes the ink while comments wait; once sent it holds the receipt and
-  Open the chat.
+  list with Discard and **Send to agent**, which takes the ink while comments wait; the 45 s wait for a controller, or
+  why nothing can be sent, is a muted line beside Send that describes it, never only a tooltip, which a finger never
+  opens. Once sent it holds the receipt and Open the chat.
 - **Publish** is a 640px [dialog](surfaces.md#dialogs) with Commit (its path count) and Push as tabs, each with its own
   action and error; warnings show the warning icon beside the sentence. A pull request's checks and review comments
   open from its status beside the repository.
@@ -395,7 +399,8 @@ Write the task, pick agent, model, mode and workspace, launch.
   the text box, the linked issue ("ENG-123 will be linked", with Unlink) and attached images sit as 30px chips above
   the text. The text is `text-prose` and grows to 320px. The tools row under it holds Attach (+, off outside Enhanced
   with the reason as its tooltip, so the pills never move), then the pickers as pills
-  ([forms.md](forms.md#selects-and-comboboxes)), wrapping under +, then Dictate at the trailing end:
+  ([forms.md](forms.md#selects-and-comboboxes)), wrapping under +, then Dictate at the trailing end. A dictation
+  notice and an image error sit under the tools row, so neither the text nor the tools move:
   - **Agent:** the agent's logo in colour, its name in 500, and its state only when it is not Ready ("Sign in after
     launch", "Signed out" in `--state-warning`). The list shows every installed agent with its state at the right,
     those that cannot launch off, then custom (Server-defined) and Install more agents….
@@ -404,8 +409,8 @@ Write the task, pick agent, model, mode and workspace, launch.
   - **Mode:** the mode's icon and word. Each option has one line on what it does, or why this agent cannot run it;
     "Set up Enhanced…" ends the list when the mode only needs installing.
   - **Workspace:** the workspace tile and name, and the branch the session starts from in code font.
-- **Note slot,** under the text box: one line per note, failures first, then what needs you, warnings and facts, so
-  the worst comes first. A note is a 14px sign in its tone (`CircleX` failed, `CircleAlert` needs you, `TriangleAlert`
+- **Note slot,** under the text box: one line per note, failures first, then warnings (a signed-out agent or login
+  among them) and facts, so the worst comes first. A note is a 14px sign in its tone (`CircleX` failed, `TriangleAlert`
   warning, `Info` in `--icon-faint` for a fact), the sentence in `text-ui-sm` `--text`, the detail under it in
   `--text-muted` (a login's problem in code font), and its one action as a card-size secondary button at the trailing
   end: Retry account read, Sign in again, Set up an agent, Add a workspace. The parts are `LaunchNote`
@@ -440,18 +445,18 @@ Write the task, pick agent, model, mode and workspace, launch.
 
 Which agent CLIs are installed and ready, which need a sign-in, and the defaults New session uses.
 
-- **Template:** [List and detail](layout.md#page-templates), the list in a centred column up to 940px. Toolbar:
+- **Template:** [List and detail](layout.md#page-templates), the list in the [page column](layout.md#widths). Toolbar:
   **Compare modes** and **Add agent…**; the counts are the installed heading in the page, not a toolbar line. Sections
   stand 32px apart.
 - **Installed:** a heading that counts the agents ("2 ready to run / 1 needs sign-in", "Sign-in in progress",
   "Installed"), at one size in every state, after its status mark; then one [card](surfaces.md#cards) of rows divided
   by `--seam` lines. A row, left to right: the [logo](status-identity.md#agent-logos) in colour on a 28px
   [icon tile](surfaces.md#icon-tiles-and-wells), the name, the [state badge](status-identity.md#state-badge), the
-  default mode as a quiet select, the main action as a Small button (Run, Sign in, Sign in again, Log in) and `⋯`
-  (Set up again; Remove… in `--state-failed`). A signed-out login's real error sits under the row, indented to the
-  name, in code and in full.
-- **Badges:** Ready, Installed and Login found are Done; No login found, Signed out and Sign-in refused are Needs you;
-  Sign-in in progress is Working; Needs attention (a limit, Automatic off, a read error) is a warning tag.
+  default mode as a quiet select, the main action as a Small button (Run, Sign in, Sign in again, Log in; a
+  `secondary` See why where the server signs the agent in nowhere) and `⋯` (Set up again; Remove… in
+  `--state-failed`). A signed-out login's real error sits under the row, indented to the name, in code and in full.
+- **Badges:** Ready, Installed and Login found are Done; Sign-in in progress is Working; No login found, Signed out,
+  Sign-in refused and Needs attention (a limit, Automatic off, a read error) are warning tags.
 - **Under a row**, indented to the name: Claude Code's logins line ("Automatic / Tries work first", **N logins**),
   Codex's default and private logins, the default login's [meters](surfaces.md#loading), a limit line, and **Switch
   account**, **Add named login** and **Add private login** as ghost Small buttons; then its notices: a running
@@ -476,7 +481,9 @@ Which agent CLIs are installed and ready, which need a sign-in, and the defaults
   the Check mark in place of its number. The mode choice is two [choice cards](forms.md#radios-and-choice-cards) with a
   still preview each.
 - **Sign-in dialog:** 640px, a [step bar](surfaces.md#steps) (Name, Sign in, Done), a spinner beside every wait, the
-  sign-in link and Paste code in a well over the terminal.
+  sign-in link and Paste code in a well over the terminal. Where the server keeps a default sign-in out of the
+  dashboard, the dialog and Set up show the `cloudfield agent login <agent>` command in a code well with Copy, or the
+  server's reason in a Needs you callout, and nothing starts.
 - **States:** loading is a skeleton of the card; a failed list read is a failed callout with Retry above Agent
   settings, or at the top of the logins while they are open; no agents is the empty state with **Add agent…**.
 
@@ -631,7 +638,7 @@ Who is on the server and what each may do; invitations; workspaces.
 
 The open Linear issues assigned to you, each a session away. The tab shows while Linear is connected.
 
-- **Template:** Single list, at the width of a [table page](layout.md#widths). Title "Linear" and one line, "Open
+- **Template:** Single list, in the [page column](layout.md#widths). Title "Linear" and one line, "Open
   issues assigned to you in Acme". The controls row holds Search issues (248px) and the Team filter as a quiet select.
 - **Table:** the head counts the issues ("3 open issues"), then Status, Team and Updated. A 44px row holds the
   identifier in `text-muted` and the title, Linear's own status glyph and name in a neutral tag (never a session
@@ -716,7 +723,7 @@ Cloudfield's own chat helper: it reads sessions and acts for you, with your appr
   ringed with focus as a [text field](forms.md) is (a 1px `--text` ring at `--field-focus-ring`):
   [input chips](controls.md#input-chips) for what the message carries ("Page Home") and Inspect, the text box, then
   Dictate, Stop during a turn, and Send, a 30px ink square named Queue during a turn. Temporary chat adds one line
-  under the box. A failed Assistant shows its callout with Retry where the composer was, under any waiting cards.
+  above the box. A failed Assistant shows its callout with Retry where the composer was, under any waiting cards.
 - **First open:** "Set up the Assistant" over the agents as an [inset list](surfaces.md#inset-list) (logo in colour,
   why it is not ready, Sign in). Once signed in, "How should your assistant act?" stands where the conversation will:
   Ask before acting (ink, Recommended) and Act without asking, its warning on screen with `TriangleAlert`.

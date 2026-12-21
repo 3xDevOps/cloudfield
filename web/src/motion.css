@@ -17,6 +17,8 @@
   --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-in-out: cubic-bezier(0.42, 0, 0.58, 1);
   --ease-linear: linear;
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ease-control-close: cubic-bezier(0.333333, 0.5, 0.666667, 1);
 
   --duration-100: 100ms;
   --duration-130: 130ms;
@@ -43,6 +45,17 @@
   --duration-mail-live: 4500ms;
   --duration-mark-turn: 3000ms;
   --duration-mark-nod: 3200ms;
+  /* The launch splash's choreography; components/launch-splash.tsx times its unmounts to the first three. */
+  --duration-launch-fade: 260ms;
+  --duration-launch-land: 520ms;
+  --duration-launch-settle: 160ms;
+  --duration-launch-lockup: 140ms;
+  --duration-launch-dash: 120ms;
+  --duration-signin-rise: 260ms;
+  /* The control light's travel over the bar's full width, and a takeover's colour change before it. */
+  --duration-control-travel: 720ms;
+  --duration-control-takeover: 1440ms;
+  --duration-control-fade: 540ms;
   --duration-field-enter: 820ms;
   --duration-field-run-out: 680ms;
   --duration-field-surge: 520ms;
@@ -62,6 +75,7 @@
   --rise-entrance: 6px;
   --slide-toast: 12px;
   --stagger-row: 40ms;
+  --stagger-rise: 75ms;
   --stagger-cell: 2ms;
 
   --animate-spin: spin var(--duration-900) linear infinite;

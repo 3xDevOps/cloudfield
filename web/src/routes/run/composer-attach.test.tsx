@@ -157,22 +157,22 @@ describe('the attach control', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Attach files' }))
     const dialog = await screen.findByRole('dialog', { name: 'Attach files' })
-    expect(within(dialog).getByText('Images up to 8 MiB, other files up to 64 MiB · at most 8')).toBeDefined()
+    expect(within(dialog).getByText('Images up to 8 MiB, other files up to 64 MiB / at most 8')).toBeDefined()
     expect(within(dialog).getByText('No files yet')).toBeDefined()
 
     choose(text('notes.txt'), text('data.json', 2048))
 
     const list = within(dialog).getByRole('list', { name: 'Attachments' })
-    expect(within(list).getByText('5 B · Uploading…')).toBeDefined()
-    expect(within(list).getByText('2.0 KB · Waiting')).toBeDefined()
-    expect(within(dialog).getAllByRole('status').map((el) => el.textContent)).toContain('Uploading 1 of 2 · 0 B of 2.0 KB')
+    expect(within(list).getByText('5 B / Uploading…')).toBeDefined()
+    expect(within(list).getByText('2.0 KB / Waiting')).toBeDefined()
+    expect(within(dialog).getAllByRole('status').map((el) => el.textContent)).toContain('Uploading 1 of 2, 0 B of 2.0 KB')
     expect(within(dialog).getByRole('progressbar', { name: 'Uploading notes.txt' }).getAttribute('aria-valuenow')).toBeNull()
     expect(within(dialog).getByRole('button', { name: 'Remove notes.txt' })).toHaveProperty('disabled', true)
     expect(within(dialog).getByText('Uploading…')).toBeDefined()
 
     release({ path: '/home/alice/notes.txt' })
     expect(await within(dialog).findByText('2 files attached')).toBeDefined()
-    expect(within(list).getAllByText(/· Attached/)).toHaveLength(2)
+    expect(within(list).getAllByText(/\/ Attached/)).toHaveLength(2)
   })
 
   it('retries a failed file from its row and clears the draft from the footer', async () => {

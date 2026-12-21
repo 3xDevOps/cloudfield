@@ -56,7 +56,7 @@ export function ApprovalChoice({ className }: { className?: string }) {
           {sending === 'act' ? 'Turning on…' : 'Act without asking'}
         </Button>
         <p className="flex gap-1.5 text-ui-sm text-muted">
-          <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-state-warning" />
+          <span className="flex h-lh shrink-0 items-center"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" /></span>
           <span className="min-w-0">{autoApproveWarning} Messaging or stopping another member’s session still asks.</span>
         </p>
       </div>

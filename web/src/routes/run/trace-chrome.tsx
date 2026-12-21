@@ -186,7 +186,7 @@ export function TraceGrid({ marks, axis, pane, track, live }: { marks: AxisMark[
 export function TraceNowMarker({ pane, track }: { pane: number; track: number }) {
   return (
     <div aria-hidden data-testid="trace-now" className="pointer-events-none absolute inset-y-0 z-10 overflow-hidden" style={trackBox(pane, track)}>
-      <span className="absolute top-6.75 size-1.5 -translate-x-[2.5px] rounded-full bg-state-working ring-2 ring-canvas" style={{ left: trackX(null) }} />
+      <span className="absolute top-6.5 h-2 w-0.5 -translate-x-1/4 rounded-full bg-state-working" style={{ left: trackX(null) }} />
     </div>
   )
 }

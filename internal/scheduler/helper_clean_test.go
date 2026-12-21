@@ -437,7 +437,9 @@ func TestNoCleanupStartsForAHelperWhoseEnvironmentIsNotKept(t *testing.T) {
 	e.sched.mu.Lock()
 	id := e.sched.runs[child.ID].containerID
 	e.sched.mu.Unlock()
-	vms.ForgetHelper(id)
+	if err := vms.ForgetHelper(id); err != nil {
+		t.Fatal(err)
+	}
 	before := len(vms.guest.made())
 
 	if e.cleaned(t, child.ID, time.Now().UTC().Add(16*time.Minute)) || len(vms.guest.made()) != before {

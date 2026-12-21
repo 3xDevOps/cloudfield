@@ -332,9 +332,9 @@ export function RepoStep({
     return <section aria-label="Local repository" className="flex flex-col gap-3 text-ui">
       <h4 className="font-medium">Link from the computer holding your clone</h4>
       <p>This hosted gateway cannot read your filesystem or use your SSH identity. Open the desktop app or run <code>cloudfield gui</code> on that computer, connected to this server, then open this workspace's repository settings.</p>
-      <p className="text-ui-sm text-muted">Replace <code>&lt;server-id&gt;</code> with the server ID shown in Settings › Remote access, and the clone path below with yours.</p>
+      <p className="text-ui-sm text-muted">Replace <code>&lt;server-id&gt;</code> with the server ID shown in Settings &gt; Remote access, and the clone path below with yours.</p>
       {sourcePending && <p className="text-ui text-muted">Source ownership is unconfirmed. You can link the clone, but base pushes are unavailable until local-only ownership is confirmed.</p>}
-      {workspace && <pre className={`rounded-control bg-soft ring-1 ring-seam ${pane}`}>{`cloudfield link ${shellQuote('<server-id>')} --repo /absolute/path/to/clone --workspace ${shellQuote(workspace.id)}${canWrite && !mirrored && !sourcePending ? ` &&\ngit -C /absolute/path/to/clone push -u aether ${shellQuote(branch)}` : `\n${mirrored ? '# The mirrored base is server-owned; do not push it.' : '# Base pushes require write access and confirmed local-only ownership.'}`}`}</pre>}
+      {workspace && <pre className={pane}>{`cloudfield link ${shellQuote('<server-id>')} --repo /absolute/path/to/clone --workspace ${shellQuote(workspace.id)}${canWrite && !mirrored && !sourcePending ? ` &&\ngit -C /absolute/path/to/clone push -u aether ${shellQuote(branch)}` : `\n${mirrored ? '# The mirrored base is server-owned; do not push it.' : '# Base pushes require write access and confirmed local-only ownership.'}`}`}</pre>}
       {extra}
       {back}
     </section>
@@ -449,7 +449,7 @@ export function RepoStep({
             )}
           </p>
           {pushed?.state === 'behind' && !forwarded && caps.hasLocal('repo.fast-forward') && (
-            <Callout tone="needs-you" aria-live="polite" className="self-stretch">
+            <Callout tone="neutral" aria-live="polite" className="self-stretch">
               <div className="flex flex-col items-start gap-2">
               <p className="font-medium">
                 The workspace is {commits(pushed.behind)} ahead of your clone.
@@ -476,7 +476,7 @@ export function RepoStep({
                   <p className="text-ui-sm text-state-failed">
                     The fast-forward failed:
                   </p>
-                  <pre className={`rounded-control bg-soft text-state-failed ring-1 ring-seam ${pane}`}>
+                  <pre className={`${pane} text-state-failed`}>
                     {forwardError}
                   </pre>
                 </div>
@@ -488,7 +488,7 @@ export function RepoStep({
             </Callout>
           )}
           {pushed?.state === 'diverged' && !mirrored && !sourcePending && canWrite && (
-            <Callout tone="needs-you" aria-live="polite" className="self-stretch">
+            <Callout tone="warning" aria-live="polite" className="self-stretch">
               <div className="flex min-w-0 flex-col items-start gap-2 self-stretch">
               <p className="font-medium">
                 Your clone and the workspace have both moved on:{' '}
@@ -506,7 +506,7 @@ export function RepoStep({
               </p>
               <p className="text-ui">Resolve it by hand, then push again:</p>
               <div className="flex min-w-0 items-start gap-2">
-                <pre className={`min-w-0 flex-1 rounded-control bg-soft ring-1 ring-seam ${pane}`}>
+                <pre className={`${pane} flex-1`}>
                   {resolveCmds}
                 </pre>
                 <Button
@@ -549,7 +549,7 @@ export function RepoStep({
                 What git did
               </CollapsibleTrigger>
               <CollapsibleContent>
-                <pre className={`rounded-control bg-soft ring-1 ring-seam ${pane}`}>
+                <pre className={pane}>
                   {[pushed?.output, forwarded?.output]
                     .map((out) => out?.trim())
                     .filter(Boolean)
@@ -568,7 +568,7 @@ export function RepoStep({
                     <p className="text-ui-sm text-state-failed">
                       The push failed. Git said:
                     </p>
-                    <pre className={`rounded-control bg-soft text-state-failed ring-1 ring-seam ${pane}`}>
+                    <pre className={`${pane} text-state-failed`}>
                       {pushError}
                     </pre>
                   </div>
@@ -604,7 +604,7 @@ export function RepoStep({
           )}
           {unpushed && (
             <Callout
-              tone="needs-you"
+              tone="warning"
               className="self-stretch"
               actions={onRecheck && (
                 <Button size="sm" variant="secondary" aria-disabled={rechecking || undefined} aria-busy={rechecking || undefined} onClick={rechecking ? undefined : onRecheck}>

@@ -94,7 +94,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
         className="mx-auto flex w-full max-w-160 min-w-0 flex-col gap-6 px-6 pt-[10vh] pb-12"
       >
         <header className="flex min-w-0 flex-col items-start gap-1.5">
-          <IconTile className="mb-2.5 size-8 bg-state-needs-you-soft text-state-needs-you shadow-none [&_svg]:size-4">
+          <IconTile className="mb-2.5 size-8 bg-state-warning-soft text-state-warning shadow-none [&_svg]:size-4">
             <ArrowUpCircle aria-hidden />
           </IconTile>
           <p className="text-ui-sm text-muted">Update required</p>

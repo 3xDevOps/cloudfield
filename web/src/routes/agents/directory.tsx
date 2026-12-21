@@ -11,7 +11,7 @@ const count = 'text-ui-sm font-normal text-icon-faint tabular-nums'
 /** The page's centred column; its title repeats the toolbar's heading, and the phone's top bar shows it instead. */
 export function AgentsColumn({ children }: { children: ReactNode }) {
   return (
-    <div className="mx-auto flex w-full max-w-235 min-w-0 flex-col gap-8 px-4 py-6 sm:px-6 md:pt-12">
+    <div className="mx-auto flex w-full max-w-260 min-w-0 flex-col gap-8 px-4 py-6 sm:px-6 md:pt-12">
       <p aria-hidden className="text-page-title text-text max-md:hidden">Agents</p>
       {children}
     </div>
@@ -21,7 +21,7 @@ export function AgentsColumn({ children }: { children: ReactNode }) {
 export function Directory({ agents, notice, headline, mark, detail, settingsPanel, ...actions }: ComponentProps<typeof AgentList> & {
   notice: ReactNode
   headline: string
-  mark: 'working' | 'done' | 'needs-you' | 'warning'
+  mark: 'working' | 'done' | 'warning'
   detail: ReactNode
   settingsPanel: ReactNode
 }) {

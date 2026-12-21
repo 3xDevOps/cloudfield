@@ -198,7 +198,7 @@ function Rules({ workspaceID, workspaceName, client, writing, onWriting }: {
       {form}
       <p className="text-ui-sm text-muted tabular-nums">
         {count(rules.length, 'rule')}<span className="text-icon-faint"> / </span>{count(directives.length, 'directive')}<span className="text-icon-faint"> / </span>
-        <span className={reviewer ? 'text-state-needs-you' : undefined}>{`${count(load.proposed.length, 'proposal')}${reviewer ? ' waiting for you' : ''}`}</span>
+        <span className={reviewer ? 'text-text' : undefined}>{`${count(load.proposed.length, 'proposal')}${reviewer ? ' waiting for you' : ''}`}</span>
       </p>
       {activeCapped && <Capped what="active rules and directives" />}
       {reviewer && proposals}

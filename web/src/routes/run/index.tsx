@@ -187,7 +187,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   }, [focused, setShownRunView, run.id, view])
 
   // A tile off Chat keeps a field for the agent unless the session's Chat is on screen. A pending request is answered in Chat,
-  // and a Browser or a Terminal keeps its height, which a field that opens and folds would change.
+  // and a Browser or a Terminal keeps its height, which a field that opens and folds would change. Trace, Chat's other view,
+  // keeps Chat's whole composer; Changes and Files fold it to one line until it takes focus.
   const requested = useStore((s) => Boolean(s.acpSessions[run.id]?.pending.length))
   const docked = Boolean(tile) && run.acp === true && agent.steerable && !requested && (view === 'changes' || view === 'files' || view === 'trace') && !chatOnScreen
 
@@ -499,7 +500,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
           room={room}
           textarea={dockedTextarea}
           docked
-          collapsed={!dockedOpen}
+          collapsed={view !== 'trace' && !dockedOpen}
           onFocusChange={(composing) => {
             if (composing) setDockedOpen(true)
           }}

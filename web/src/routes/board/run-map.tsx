@@ -309,7 +309,7 @@ function MapViewport({ layout, cards, scope, agentNames, actions, merges, notice
         aria-label="Map canvas"
         aria-describedby={instructionsId}
         tabIndex={0}
-        className={cn(focusRing, 'relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden rounded-card border border-transparent bg-chrome ring-1 ring-text/3 outline-offset-[-2px] ring-inset', dragging ? 'cursor-grabbing select-none' : 'cursor-grab')}
+        className={cn(focusRing, 'relative min-h-0 min-w-0 flex-1 touch-none overflow-hidden rounded-card border border-transparent bg-chrome ring-1 ring-text/(--tone-wash) outline-offset-[-2px] ring-inset', dragging ? 'cursor-grabbing select-none' : 'cursor-grab')}
         onPointerDownCapture={pointerDown}
         onPointerMoveCapture={pointerMove}
         onPointerUpCapture={pointerEnd}

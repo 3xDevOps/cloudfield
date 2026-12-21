@@ -2,6 +2,7 @@ package scheduler
 
 import (
 	"context"
+	"net/netip"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -16,6 +17,7 @@ type HelperGuest interface {
 	StartHelper(ctx context.Context, spec guest.HelperSpec) error
 	FreezeHelper(ctx context.Context, ref guest.HelperRef, frozen bool) error
 	QuiesceHelper(ctx context.Context, ref guest.HelperRef) error
+	SetHelperFiles(ctx context.Context, ref guest.HelperRef, files []guest.HelperFile) error
 	CopyHelperHome(ctx context.Context, ref guest.HelperRef, discard bool) (guest.HelperCopy, error)
 	ReadHelperConversation(ctx context.Context, ref guest.HelperRef, patterns []string, take func(path string, data []byte) error) error
 	WriteHomeFiles(ctx context.Context, home string, files func(send func(path string, data []byte) error) error) (written, kept []string, err error)
@@ -38,6 +40,11 @@ type HelperRuntime interface {
 	// socket links names, until UnlinkHelperSockets or the VM's next boot.
 	LinkHelperSockets(host domain.RunID, links map[uint32]string) error
 	UnlinkHelperSockets(host domain.RunID, ports []uint32)
+	// HelperAddress is the address the packets of the helper run leave
+	// host's VM under, which the egress proxy counts as run's, until
+	// ForgetHelper. It is the zero address where they leave under the
+	// VM's own.
+	HelperAddress(ctx context.Context, host, run domain.RunID) (netip.Addr, error)
 	// HelperID is the runtime ID of the helper ref beside host's session:
 	// commands the scheduler starts under it run in the helper, and a call
 	// that is not made for helpers finds no sandbox by it.
@@ -60,8 +67,11 @@ type HelperRuntime interface {
 	// as paused. A freeze is recorded before the guest is asked for it,
 	// and one that failed and could not be undone stays recorded.
 	HostFrozen(host domain.RunID) (bool, error)
-	// ForgetHelper drops what the runtime keeps of a removed helper.
-	ForgetHelper(id runtime.ID)
+	// ForgetHelper drops what the runtime keeps of a removed helper. It is
+	// asked before the helper's slot is closed, and again by an end that
+	// is made again. After its error the runtime may still keep some of
+	// it, and the slot stays open.
+	ForgetHelper(id runtime.ID) error
 	// HelperUser is the user host's session runs as, which a helper of it
 	// runs as too.
 	HelperUser(ctx context.Context, host domain.RunID) (uid, gid int, err error)

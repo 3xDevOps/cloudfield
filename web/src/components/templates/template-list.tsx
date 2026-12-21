@@ -233,7 +233,7 @@ export function TemplateList({
                 )}
               >
                 <span className="flex min-w-0 items-start gap-2">
-                  <AgentGlyph agent={template.harness} colored className="mt-0.75 size-3.25" />
+                  <span className="flex h-lh shrink-0 items-center text-ui"><AgentGlyph agent={template.harness} colored className="size-3.25" /></span>
                   <span className="line-clamp-2 min-w-0 flex-1 text-ui font-medium break-words text-text">{template.name}</span>
                   <span className={cn('max-w-2/5 shrink-0 truncate text-ui-sm leading-5', quiet)}>{modeLabel(template.mode)}</span>
                 </span>

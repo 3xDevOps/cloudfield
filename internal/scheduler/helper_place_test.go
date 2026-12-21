@@ -37,6 +37,11 @@ func TestPlaceHelper(t *testing.T) {
 	if reason := placeHelper(sharedPlacing()); reason != "" {
 		t.Fatalf("a helper of its parent's owner, login and agent got a VM of its own: %s", reason)
 	}
+	shown := sharedPlacing()
+	shown.Shown, shown.Guest = true, guestSays(guest.Info{Helpers: true, HelperKeepers: true, HelperShown: true}, nil)
+	if reason := placeHelper(shown); reason != "" {
+		t.Fatalf("a helper whose agent the guest shows its layer got a VM of its own: %s", reason)
+	}
 	for _, tc := range []struct {
 		name   string
 		change func(*helperPlacing)
@@ -62,6 +67,7 @@ func TestPlaceHelper(t *testing.T) {
 		{"a guest that cannot be asked", func(p *helperPlacing) { p.Guest = guestSays(guest.Info{}, errors.New("the VM is asleep")) }, "the VM is asleep"},
 		{"a guest without the capability", func(p *helperPlacing) { p.Guest = guestSays(guest.Info{}, nil) }, "runs no helpers"},
 		{"a guest without a directory for the keeper", func(p *helperPlacing) { p.Guest = guestSays(guest.Info{Helpers: true}, nil) }, "no directory that only root writes"},
+		{"a guest that shows a helper nothing of its layer, for an agent that needs it", func(p *helperPlacing) { p.Shown = true }, "shows a helper no directory of its layer"},
 		{"a guest that gives a helper no Docker, under a parent with Docker", func(p *helperPlacing) {
 			p.Permission, p.Parent.Permission = domain.PermissionDefault, domain.PermissionDefault
 		}, "gives a helper no docker"},

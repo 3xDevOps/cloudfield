@@ -301,7 +301,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
       return (
         <CalloutRow
           key={codexLogin}
-          tone="needs-you"
+          tone="warning"
           title={command ? <>Codex sign-in failed for login <Code>{name}</Code></> : 'Private Codex sign-in failed'}
           inline={detail}
           defaultOpen
@@ -339,7 +339,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
     const methods = session?.state?.auth_methods ?? []
     return (
       <CalloutRow
-        tone="needs-you"
+        tone="warning"
         title={signedOut ? signedOutTitle(signedOut) : addedName ? `${agentLabel(agent, run.harness)}'s sign-in to ${addedName} was refused` : 'The agent is not signed in'}
         inline={failure.detail || (signedOut?.login_blocks_launch && signedOut.login_problem) || addedRefused || label}
         note={stopped && !conversationWaits && wakes}

@@ -633,7 +633,7 @@ describe('settings view', () => {
       await act(async () => view.rerender(<SettingsRoute params={{ section: 'connections' }} client={client} />))
       fireEvent.focus(window)
       await act(async () => view.rerender(<SettingsRoute params={{ section }} client={client} />))
-      expect(screen.getByText('That setting is not available here.')).toBeDefined()
+      expect(screen.getByText(`${label} is not available here.`)).toBeDefined()
       expect(document.getElementById(section)).toBeNull()
       expect(client.assistantSettings).not.toHaveBeenCalled()
       expect(client.localLinkStatus).not.toHaveBeenCalled()
@@ -693,7 +693,7 @@ describe('settings view', () => {
       const send = connections(methods)
       const client = fakeApi({ assistantSettings: vi.fn(async () => ({ ...settings, connections_enabled: enabled })) })
       const view = render(<SettingsRoute params={{ section: 'assistant-connections' }} client={client} />)
-      expect(await screen.findByText('That setting is not available here.')).toBeDefined()
+      expect(await screen.findByText('Tools for your Assistant is not available here.')).toBeDefined()
       await act(async () => view.rerender(<SettingsRoute params={{ section: 'connections' }} client={client} />))
       expect(document.getElementById('assistant-connections')).toBeNull()
       fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Tools for your Assistant' } })
@@ -814,10 +814,10 @@ describe('settings view', () => {
       expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Open in Insights' }))
     })
 
-    it('says when a linked setting is not available and shows the default', () => {
+    it('names a linked setting that is not available and shows the default', () => {
       seed({ capabilities: { gateway: 'remote', methods: ['*'], ws: ['events'] } })
       render(<SettingsRoute params={{ section: 'danger-zone' }} client={fakeApi()} />)
-      expect(screen.getByText('That setting is not available here.')).toBeDefined()
+      expect(screen.getByText('Clear local state is not available here.')).toBeDefined()
       expect(screen.getByRole('heading', { level: 2, name: 'General' })).toBeDefined()
       expect(within(screen.getByRole('navigation', { name: 'Settings' })).queryByRole('button', { name: 'This computer' })).toBeNull()
     })
