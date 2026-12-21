@@ -127,10 +127,19 @@ func (f FileStore) Save(st State) error {
 	if err != nil {
 		return fmt.Errorf("admission state: %w", err)
 	}
-	dir := filepath.Dir(f.Path)
-	tmp, err := os.CreateTemp(dir, filepath.Base(f.Path)+".*")
-	if err != nil {
+	if err = writeDurable(f.Path, b); err != nil {
 		return fmt.Errorf("admission state: %w", err)
+	}
+	return nil
+}
+
+// writeDurable replaces the file at path with b, and returns once the new
+// file and its directory entry are on disk.
+func writeDurable(path string, b []byte) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".*")
+	if err != nil {
+		return err
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }()
 	if _, err = tmp.Write(b); err == nil {
@@ -140,18 +149,15 @@ func (f FileStore) Save(st State) error {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmp.Name(), f.Path)
+		err = os.Rename(tmp.Name(), path)
 	}
 	if err != nil {
-		return fmt.Errorf("admission state: %w", err)
+		return err
 	}
 	d, err := os.Open(dir)
 	if err != nil {
-		return fmt.Errorf("admission state: %w", err)
+		return err
 	}
 	defer func() { _ = d.Close() }()
-	if err = d.Sync(); err != nil {
-		return fmt.Errorf("admission state: %w", err)
-	}
-	return nil
+	return d.Sync()
 }
