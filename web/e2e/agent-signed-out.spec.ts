@@ -71,7 +71,7 @@ test('a signed-out login warns everywhere, refuses a launch with the way back in
   await expect(row.getByRole('button', { name: 'Sign in again to Claude Code' })).toBeVisible()
 
   await nav.getByRole('button', { name: 'New session' }).click()
-  const dialog = page.getByRole('dialog', { name: 'New session' })
+  const dialog = page.getByRole('region', { name: 'New session' })
   await expect(dialog.getByRole('combobox', { name: 'Agent' })).toContainText(/Claude Code.*Signed out/)
   await expect(dialog.getByRole('status').filter({ hasText: 'Claude Code is signed out' })).toContainText(fileProblem)
   await dialog.getByLabel('Task').fill('demo')

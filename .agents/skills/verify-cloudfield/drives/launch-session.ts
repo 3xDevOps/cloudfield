@@ -11,7 +11,7 @@ export default async function ({ page, open, step, shot, rpc, cli, note, unreach
   // A new name per drive, so a re-run on the same instance finds only its own session.
   const stamp = Date.now().toString(36)
   const task = `${phone ? 'Summarize the README from a phone' : 'Summarize the README'} ${stamp}`
-  const dialog = page.getByRole('dialog', { name: 'New session' })
+  const dialog = page.getByRole('region', { name: 'New session' })
   const newSession = phone
     ? page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'New session' })
     : page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' })
@@ -51,11 +51,11 @@ export default async function ({ page, open, step, shot, rpc, cli, note, unreach
     if (phone) {
       await newSession.tap()
       await expect(dialog.getByRole('combobox', { name: 'Agent' })).toHaveText('mock')
-      await expect(dialog.getByRole('button', { name: 'More options · Enhanced' })).toBeVisible()
+      await expect(dialog.getByRole('combobox', { name: 'Mode' })).toHaveText('Enhanced')
     } else {
       await newSession.click()
       await expect(dialog.getByRole('combobox', { name: 'Agent' })).toHaveText('mock')
-      await expect(dialog.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'Enhanced' })).toBeChecked()
+      await expect(dialog.getByRole('combobox', { name: 'Mode' })).toHaveText('Enhanced')
     }
     await dialog.getByLabel('Task').fill(task)
   })

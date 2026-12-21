@@ -15,6 +15,7 @@ import type { Watch } from '@/lib/types'
 import { conditionLabel, isLive, sourceLabel, stateWords, targetKindLabel, watchRoute } from '@/lib/watches'
 import { WatchDetail } from '@/routes/settings/watch-detail'
 import { useStore } from '@/store'
+import { usePageRoute } from '@/store/hooks'
 import { loadWatches } from '@/store/watches'
 
 type Filter = 'active' | 'all'
@@ -58,7 +59,7 @@ const WatchRow = memo(function WatchRow({ watch, onOpen }: { watch: Watch; onOpe
 /** Settings › Watches: the viewer's watches, and the detail of the one in the address. */
 export function WatchesSection({ client }: { client: Api }) {
   const watches = useStore(useShallow((s) => Object.values(s.watches)))
-  const open = useStore((s) => (s.route.name === 'settings' ? s.route.params.watch : undefined))
+  const open = usePageRoute((route) => (route.name === 'settings' ? route.params.watch : undefined))
   const navigate = useStore((s) => s.navigate)
   const [filter, setFilter] = useState<Filter>('active')
   const [load, setLoad] = useState<{ kind: 'loading' } | { kind: 'ready' } | { kind: 'failed'; error: string }>({ kind: 'loading' })

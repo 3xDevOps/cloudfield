@@ -381,6 +381,20 @@ describe('subagents in the session view', () => {
     outside.remove()
   })
 
+  it('keeps New session open over a session whose inline inspector the docking assistant squeezes out', async () => {
+    atViewport(1500)
+    SizedObserver.width = 1180
+    useStore.getState().upsertRun(run({ mode: 'acp', acp: true }))
+    useStore.setState({ route: { name: 'run', params: { runId: 'run_1', view: 'session', agent: 'a1' } }, assistantStatus: assistantOn })
+    render(<main id="main"><CenterView /></main>)
+    acpSocket().open({}, transcript())
+    expect(await screen.findByRole('complementary', { name: 'Subagent' })).toBeDefined()
+    act(() => useStore.getState().openLaunch())
+    act(() => useStore.getState().setAssistantOpen(true))
+    SizedObserver.resize(1000)
+    expect(useStore.getState().route.name).toBe('launch')
+  })
+
   it('moves an inline inspector to the side sheet when the run narrows for any other reason', async () => {
     SizedObserver.width = 1180
     open('a1')

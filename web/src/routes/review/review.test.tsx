@@ -5,6 +5,7 @@ import '@/routes/review'
 import { lookupRoute } from '@/routes/registry'
 import { RunAgentContext } from '@/routes/run/agent-context'
 import { useStore } from '@/store'
+import { CoveredRoute } from '@/store/hooks'
 import { toRecord } from '@/store/runs'
 import { alice, bob, run, serverInfo, workspace } from '@/test/fixtures'
 import { atViewport } from '@/test/viewport'
@@ -162,6 +163,14 @@ describe('Review', () => {
     act(() => useStore.getState().setOwnerFilter(alice.id))
     expect(screen.queryByRole('article')).toBeNull()
     expect(screen.getByRole('heading', { name: 'Nothing to review' })).toBeTruthy()
+  })
+
+  it('leaves New session over an empty Review where it is when a session arrives to review', () => {
+    seed([], { route: { name: 'launch', params: {} } })
+    const View = lookupRoute('review')!
+    render(<CoveredRoute.Provider value={{ name: 'review', params: {} }}><View params={{}} /></CoveredRoute.Provider>)
+    act(() => useStore.getState().upsertRun(finished('run_new', 'Add retry to the nightly export job', 1)))
+    expect(useStore.getState().route).toEqual({ name: 'launch', params: {} })
   })
 
   it('says there is nothing to review and names what is still working', () => {

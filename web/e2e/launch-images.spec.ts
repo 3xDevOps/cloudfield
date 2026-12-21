@@ -1,4 +1,4 @@
-// Images attached in the New session dialog against a real gateway and
+// Images attached in New session against a real gateway and
 // server. Starting a sandbox needs Docker, so run.launch answers with an
 // Enhanced run the server never started, added to run.list and run.get, and
 // its session stream is answered in the browser with the task's turn running;
@@ -69,7 +69,7 @@ test('images attached at launch reach the new session as its next message', asyn
   await page.goto(alice.url)
   const nav = test.info().project.use.isMobile ? 'Main navigation' : 'Cloudfield'
   await page.getByRole('navigation', { name: nav }).getByRole('button', { name: 'New session' }).click()
-  const dialog = page.getByRole('dialog', { name: 'New session' })
+  const dialog = page.getByRole('region', { name: 'New session' })
   await dialog.getByLabel('Task').fill(run.task)
   await expect(dialog.getByRole('button', { name: 'Attach images' })).toBeVisible()
   await page.screenshot({ path: test.info().outputPath('dialog-empty.png') })

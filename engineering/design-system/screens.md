@@ -384,57 +384,85 @@ The session's checkout as a tree and an editor. Minimum 260px wide. The same pie
 
 Write the task, pick agent, model, mode and workspace, launch.
 
-- **Template:** Form in a dialog, 640px wide ([layout.md](layout.md#page-templates)), task first, then agent, account
-  and permission. Its top edge stays 84px below the window's, so it does not move as notes or More options open; the
-  body scrolls between the fixed header and footer. In the phone layout it is a bottom sheet.
-- **Header:** the title "New session" and Close. Close keeps a form with a task as a closed draft, which New session
-  offers next time.
-- **Offers above the task:** the newest closed draft as a neutral [callout](surfaces.md#banners-and-callouts) with
-  Restore and Discard, the older ones behind "2 more closed drafts"; a Linear issue or a Needs you follow-up offered
-  while a draft is open ("Use ENG-9 instead", "Keep the draft"); text shared from another app ("Shared from another
-  app: review it before launching") with its size and "Nothing runs until you choose Launch."
-- **Task box:** the [composer](chat.md#the-composer) shell, holding the text box, the note slot and More options. In
-  the text box, the linked issue ("ENG-123 will be linked", with Unlink) and attached images sit as 30px chips above
-  the text. The text is `text-prose` and grows to 320px. The tools row under it holds Attach (+, off outside Enhanced
-  with the reason as its tooltip, so the pills never move), then the pickers as pills
-  ([forms.md](forms.md#selects-and-comboboxes)), wrapping under +, then Dictate at the trailing end. A dictation
-  notice and an image error sit under the tools row, so neither the text nor the tools move:
+- **Template:** a page of its own in the main panel (`&page=launch`), with the top tabs and the sidebar beside it, so
+  it reads like the session it starts. Every way in opens it: **New session** and its `N` key, Resume new session
+  draft, the palette's New session…, an empty board's New session, the tile picker, a waiting launch page, an agent's
+  Run, Linear's Start session, a Needs you follow-up, text shared from another app, and Launch again when the last
+  launch needs a task. While it is open, the sidebar's New session shows as the current place (`bg-selection`,
+  `aria-current="page"`) and the phone's New session tab as the current tab: the page's own **Launch** is its one ink
+  button. The page it was opened from stays mounted under it, hidden and inert with its side panel shut, answers no
+  shortcut and never changes the address, so leaving finds that page as it was: typed text, scroll, open panels and
+  choices. A launch or a link to another page lets it go.
+- **Toolbar:** the 44px [toolbar](layout.md#toolbar) titled New session, with "`Esc` leaves and keeps the draft" as
+  its quiet line on a fine pointer. Its actions are Cancel (Delete draft, `danger`, for a reopened draft) and Close
+  (`X`); Close keeps a form with a task as a closed draft, which New session offers next time. A phone shows only
+  Delete draft and Close, on their own row.
+- **Column:** one centred column as wide as a session's chat (680px of text, [layout.md](layout.md#widths)). Its top
+  sits half the window's height less 192px under the toolbar (48px at least, 24px on a phone), so the box sits near
+  the middle of an empty page; what opens under it scrolls the page and never moves the box. In order, with stable
+  `data-slot` names for later motion: the heading (`launch-heading`), offers and errors, the box (`launch-box`), the
+  options row (`launch-options`), notes, the login's lines, and More options (`launch-more`).
+- **Heading:** "What should the agent do?" in `text-page-title`, centred, 24px above the box (16px on a phone). It is
+  the page's second heading: the toolbar's New session is the `h1`.
+- **Above the box,** so nothing pushes the box from below: the newest closed draft as a neutral
+  [callout](surfaces.md#banners-and-callouts) with Restore and Discard, the older ones behind "2 more closed drafts";
+  a Linear issue or a Needs you follow-up offered while a draft is open ("Use ENG-9 instead", "Keep the draft"); a
+  refused launch, text shared from another app ("Shared from another app: review it before launching", with its size
+  and "Nothing runs until you choose Launch."), an image that cannot be attached, and a dictation notice.
+- **Box:** the session chat's [composer](chat.md#the-composer), named Task, with "Describe the task" as its
+  placeholder. The linked issue ("ENG-123 will be linked", with Unlink) and attached images sit as 30px chips above
+  the text, which grows to 320px (120px on a phone) and then scrolls; shared text shows whole until it is edited. The
+  tools row holds Attach (+, off outside Enhanced with the reason as its tooltip, so nothing moves), and at the
+  trailing end the reason Launch is off ("A Background session needs a task.", "Loading agents…") or "Still waiting
+  for the server…" in `text-ui-sm` `--text-muted`, which truncates, then Dictate and **Launch**: an ink Small button
+  with its Enter keycap, its tooltip naming Enter and `⌘Enter`. Busy, Launch keeps its label and width, with a
+  spinner in its keycap's place, and "Launching…" is only read out. Images dragged over the box show the composer's
+  drop overlay.
+- **Keys:** Enter launches whenever Launch is on, with no task too where the mode allows one, and Shift+Enter adds a
+  line, as in a session's chat; a held Enter launches nothing. `⌘Enter` launches from anywhere on the page. On a
+  touch screen Enter adds a line and the Launch button launches. Esc goes back to the page New session was opened
+  from, keeping the draft. Esc, Cancel, Delete draft and Close give focus back to what opened New session; the Resume
+  new session draft row, which hides while the page shows, comes back as a new button that `data-launch-opener` finds.
+- **Options row,** 8px under the box: the pickers as quiet pills ([forms.md](forms.md#selects-and-comboboxes)) that
+  wrap on a narrow window:
   - **Agent:** the agent's logo in colour, its name in 500, and its state only when it is not Ready ("Sign in after
     launch", "Signed out" in `--state-warning`). The list shows every installed agent with its state at the right,
     those that cannot launch off, then custom (Server-defined) and Install more agents….
   - **Model:** the model, or "Agent default / Opus 4.5". Its popover searches, takes a typed id and refreshes the list.
   - **Effort:** only when the agent lists levels; "Default effort" until one is picked.
-  - **Mode:** the mode's icon and word. Each option has one line on what it does, or why this agent cannot run it;
-    "Set up Enhanced…" ends the list when the mode only needs installing.
+  - **Mode:** the mode's icon (a chat bubble for Enhanced, a terminal for Standard) and word. Each option has one line
+    on what the session shows, or why this agent cannot run it; "Set up Enhanced…" ends the list when the mode only
+    needs installing.
   - **Workspace:** the workspace tile and name, and the branch the session starts from in code font.
-- **Note slot,** under the text box: one line per note, failures first, then warnings (a signed-out agent or login
+  - **Login:** for Claude Code, and for Codex with a private login, `KeyRound` and the login: Automatic or its name
+    for Claude Code, Default login or its name for Codex. Claude Code's list ends with Add a login….
+- **Notes,** under the options row: one line per note, failures first, then warnings (a signed-out agent or login
   among them) and facts, so the worst comes first. A note is a 14px sign in its tone (`CircleX` failed, `TriangleAlert`
   warning, `Info` in `--icon-faint` for a fact), the sentence in `text-ui-sm` `--text`, the detail under it in
   `--text-muted` (a login's problem in code font), and its one action as a card-size secondary button at the trailing
   end: Retry account read, Sign in again, Set up an agent, Add a workspace. The parts are `LaunchNote`
   (`web/src/components/launch/launch-note.tsx`).
-- **More options,** the tray at the foot of the shell: a 40px row with a live summary of what differs from a plain
-  launch, joined by ` / `: the access level ("Default access", Root access in `--state-warning` with its triangle),
-  permission prompts other than Default, whose account, the picked login, "Billed per use" with `Coins` when the
-  launch can start on or move to a login billed per use, a starting point other than the default ("on orders",
-  "Continue #12"), a typed branch name, extra repos ("+1 repo"), session limits and a changed Subsessions, on one line
-  that ends in an ellipsis when it runs out of room. Folded by default; it opens itself when the server refuses the
-  branch name and for a restored draft with a starting point. Inside, in
-  groups split by a `--seam` line: the starting point and New branch name (Optional); Account, Login with "Move to
-  another login when one runs out", Fallback and Save as default; Permission as
+- **The login's lines,** under the notes, in sight with More options shut: what the picked login does and what it
+  can cost ("Can move to console, billed per use to Acme."), or why it cannot be used and its Retry.
+- **More options,** a disclosure row with a live summary of what differs from a plain launch, joined by ` / `: the
+  access level ("Default access", Root access in `--state-warning` with its triangle), permission prompts other than
+  Default, whose account, the picked login, "Billed per use" with `Coins` when the launch can start on or move to a
+  login billed per use, a starting point other than the default ("on orders", "Continue #12"), a typed branch name,
+  extra repos ("+1 repo"), session limits and a changed Subsessions, on one line that ends in an ellipsis when it runs
+  out of room. Folded by default; it opens itself when the server refuses the branch name and for a restored draft
+  with a starting point. It opens in place, under its row, in groups split by a `--seam` line: the starting point and
+  New branch name (Optional); "Move to another login when one runs out", Account, Fallback and Save as default; Permission as
   [choice cards](forms.md#radios-and-choice-cards) that keep their consequence, and Permission prompts; Subsessions
-  as a checkbox, Extra repos and Session limits. On a phone Login stays above the tray.
-- **Footer:** at the leading end "`Esc` closes and keeps the draft" with a fine pointer; in its place, the reason
-  Launch is off ("A Background session needs a task.", "Reading accounts…"), then "Launching…" and, after 5 seconds,
-  "Still waiting for the server…". At the trailing end Cancel (Delete draft, `danger`, for a reopened draft) and
-  **Launch** with its `⌘Enter` keycap; busy, Launch keeps its label and width, with a spinner in its keycap's place.
-  On a phone Launch fills the row, "Launching…" is only read out, and the sheet's close keeps the draft.
-- **Closing:** Esc or a click on the scrim keeps a form with a task, images or a launch in flight as the current
-  draft; **Resume new session draft** (`FilePen`) then takes its own line under New session in the sidebar, or sits beside
-  it in the top bar. A blank
-  form is dropped, remembering the agent, mode and model.
-- **Failed:** a failed callout under the shell with the server's words, the setup script's output, the adopt command,
-  Sign in again for a signed-out login, or the sessions that hold a sandbox with Free sandbox.
+  as a checkbox, Extra repos and Session limits.
+- **Leaving:** Esc, an action that goes to another page (Set up an agent, Add a workspace, Open workspace settings) or
+  a launch in flight keeps the form as the current draft. Leaving by any other way (a tab, the sidebar, Back) keeps a
+  form with a task, images, dictation or a launch in flight, and drops a blank one, remembering the agent, mode and
+  model. A kept draft stays mounted, images and a launch in flight included; **Resume new session draft** (`FilePen`)
+  then takes its own line under New session in the sidebar, or sits beside it in the top bar.
+- **Launched:** the new session, or the waiting launch, takes the page's place, so Back from it returns to where New
+  session was opened. A refused launch stays on the page with the server's words in a failed callout above the box,
+  the setup script's output, the adopt command, Sign in again for a signed-out login, or the sessions that hold a
+  sandbox with Free sandbox; the draft is kept.
 - **Waiting launch page:** a launch the server keeps until it has room opens its own page: a soft-filled block
   (`rounded-card`, `bg-state-paused-soft`, `bg-state-failed-soft` once it ended) with its state, the task, when it
   gives up, the awake sessions with Sleep now, and Cancel launch.
@@ -799,5 +827,5 @@ Under 768px of window ([layout.md](layout.md#phone)). Each screen does one job, 
   its tray (branch, to-dos, files) as icon and number, under a request when one waits.
 - **Needs you:** the same list, full width; the answer rows and buttons grow to 44px, keycaps hide, and the reply
   field stays above the keyboard.
-- **New session:** a bottom sheet: the task box first with its pickers (agent, model, mode, workspace and base) inside
-  it, More options folding open under it, and a full-width Launch pinned at the bottom.
+- **New session:** the same page: the box first, the options row wrapping under it, More options opening in place;
+  the tab bar hides while the keyboard is up, so the box and Launch stay in sight.

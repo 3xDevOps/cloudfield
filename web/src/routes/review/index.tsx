@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useContext, useEffect, useRef } from 'react'
 import { ClipboardCheck } from '@/components/icons'
 import { OwnerFilter } from '@/components/owner-filter'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
@@ -26,7 +26,7 @@ import { registerRoute, type RouteProps } from '@/routes/registry'
 import { useReviewQueue, useStillWorking } from '@/routes/review/queue'
 import { Result } from '@/routes/review/result'
 import { useStore } from '@/store'
-import { ownerFilterOf } from '@/store/hooks'
+import { CoveredRoute, ownerFilterOf } from '@/store/hooks'
 import { ownedBy, type RunRow } from '@/store/selectors'
 
 const rowButton = '[data-slot=list-row] > button'
@@ -56,9 +56,11 @@ function Review({ params }: RouteProps) {
   const next = listed[at + 1]?.run
 
   // A window wide enough for both opens the newest at once; the address names it, so opening it counts as opening the result.
+  // Under New session the address is New session's until the page shows again.
+  const covered = useContext(CoveredRoute) !== null
   useEffect(() => {
-    if (!mobile && !selected && first) redirectRoute(useStore, { name: 'review', params: { runId: first } })
-  }, [mobile, selected, first])
+    if (!mobile && !covered && !selected && first) redirectRoute(useStore, { name: 'review', params: { runId: first } })
+  }, [mobile, covered, selected, first])
 
   const open = (runId: string) => navigate('review', { runId })
   const step = (by: number) => {

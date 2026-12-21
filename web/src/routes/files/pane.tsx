@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, type ReactNode, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { matchKeybindingPress, parseKeybinding } from 'tinykeys'
 import { ChevronRight, FilePlus, FileSearch as GoToFileIcon, FolderTree } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -18,6 +18,7 @@ import { FileSearch } from '@/routes/files/search'
 import { type Selection, baseName, sourceKey } from '@/routes/files/sources'
 import { TransferStatus } from '@/routes/files/transfer-status'
 import { useStore } from '@/store'
+import { CoveredRoute } from '@/store/hooks'
 
 /** Below this the tree and an editor do not both fit in the pane. */
 const besideWidth = 640
@@ -89,12 +90,14 @@ export function FilesPane({
   useLayoutEffect(() => {
     latestKeys.current = keys
   })
+  // Under New session the Files page answers no key, as the shortcut table's pages do.
+  const covered = useContext(CoveredRoute) !== null
   useEffect(() => {
-    if (!page) return
+    if (!page || covered) return
     const listen = (event: KeyboardEvent) => latestKeys.current(event)
     window.addEventListener('keydown', listen)
     return () => window.removeEventListener('keydown', listen)
-  }, [page])
+  }, [page, covered])
   return (
     <div ref={pane} className="flex min-h-0 min-w-0 flex-1 flex-col" onKeyDown={page ? undefined : (event) => keys(event.nativeEvent)}>
       <div className="flex min-h-0 min-w-0 flex-1">

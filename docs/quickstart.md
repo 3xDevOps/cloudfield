@@ -288,10 +288,11 @@ on their computer and approve the code at github.com/login/device.
 
 ## 6. Launch a session
 
-In **First session** or **New session**, select your workspace, **Codex**
-and **Enhanced**. Keep the default [permission](security.md#permission-tiers).
-In the task box ("What should the agent do?"), enter "Add a one-sentence
-project summary to README.md. Leave it for me to review." Click **Launch**.
+In **First session**, or on the **New session** page, select your workspace,
+**Codex** and **Enhanced** (on the page, they sit under the task box). Keep the
+default [permission](security.md#permission-tiers). In the task box, enter "Add
+a one-sentence project summary to README.md. Leave it for me to review." Click
+**Launch**, or press Enter on the page.
 
 Or run this on your computer, replacing `myproject` with your workspace name.
 
@@ -310,7 +311,7 @@ The first session on a server pulls the environment image, so it starts slower. 
 let an agent hand parts of a task to other agents, see [subsessions](teams.md#subsessions).
 
 **Developer nightly.** By default the agent [names a new branch](coordination.md#name-the-session-branch).
-In **New session**, select the branch beside **New branch** to start elsewhere.
+In **New session**, open **More options** and select the branch beside **New branch** to start elsewhere.
 Use **Continue** to work on that branch, or select an open GitHub pull request
 by title or number. Launch only code you trust: setup scripts can run in your
 sandbox. [Branch choices and CLI examples](teams.md#working-on-branches).

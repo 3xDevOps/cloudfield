@@ -164,6 +164,6 @@ it('offers a draft kept by Escape on its own line in the sidebar and beside New 
   rerender(<ResumeDraftButton />)
   expect(screen.getByRole('button', { name: 'Resume new session draft' }).textContent).toBe('Resume new session draft')
   fireEvent.click(screen.getByRole('button', { name: 'Resume new session draft' }))
-  expect(useStore.getState().paletteDialog).toBe('launch')
+  expect(useStore.getState().route.name).toBe('launch')
   expect(screen.queryByRole('button', { name: 'Resume new session draft' })).toBeNull()
 })
