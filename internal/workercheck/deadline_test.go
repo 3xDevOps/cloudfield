@@ -49,12 +49,13 @@ func TestCreateStoresTheEndItAskedFor(t *testing.T) {
 	}
 
 	// The same create again, later, is the first one: its end stays.
-	if made, err := w.Create(l, grant, r, t0.Add(30*time.Second)); err != nil || !made.Repeat {
+	made, err := w.Create(l, grant, r, t0.Add(30*time.Second))
+	if err != nil || !made.Repeat {
 		t.Fatalf("the create again: %+v, %v", made, err)
 	}
 	later := r
 	later.EndsAt = t0.Add(time.Hour)
-	if _, err := w.Create(l, grant, later, t0); err == nil {
+	if _, err = w.Create(l, grant, later, t0); err == nil {
 		t.Fatal("the grant was used for another end")
 	}
 	rec, err = w.VM(l, "s1")
@@ -67,7 +68,8 @@ func TestCreateStoresTheEndItAskedFor(t *testing.T) {
 	l = s.link(t, w)
 	rec, err = w.VM(l, "s1")
 	wantEnd(t, "after a restart", rec, err, r.EndsAt)
-	if made, err := w.Create(l, grant, r, t0.Add(30*time.Second)); err != nil || !made.Repeat {
+	made, err = w.Create(l, grant, r, t0.Add(30*time.Second))
+	if err != nil || !made.Repeat {
 		t.Fatalf("the create again after a restart: %+v, %v", made, err)
 	}
 	rec, err = w.VM(l, "s1")
@@ -98,12 +100,13 @@ func TestRecordStoredWithoutAnEndKeepsNone(t *testing.T) {
 	l = s.link(t, w)
 	rec, err := w.VM(l, "s1")
 	wantEnd(t, "a record stored with no end", rec, err, time.Time{})
-	if made, err := w.Create(l, grant, ask("s1"), t0); err != nil || !made.Repeat {
+	made, err := w.Create(l, grant, ask("s1"), t0)
+	if err != nil || !made.Repeat {
 		t.Fatalf("its create again: %+v, %v", made, err)
 	}
 	rec, err = w.VM(l, "s1")
 	wantEnd(t, "after its create came again", rec, err, time.Time{})
-	if _, err := w.Create(l, s.grant(t, 2, "s2"), ask("s2"), t0); err != nil {
+	if _, err = w.Create(l, s.grant(t, 2, "s2"), ask("s2"), t0); err != nil {
 		t.Fatal(err)
 	}
 	if got := fileOf(t, store); strings.Count(got, "ends_at") != 1 {
@@ -135,7 +138,8 @@ func TestEachGenerationKeepsItsOwnEnd(t *testing.T) {
 	}
 	rec, err := w.VM(l, "s1")
 	wantEnd(t, "under the order", rec, err, first.EndsAt)
-	if again, err := w.CreateUnderOrder(l, made, first, vectorNow.Add(time.Second)); err != nil || !again.Repeat {
+	again, err := w.CreateUnderOrder(l, made, first, vectorNow.Add(time.Second))
+	if err != nil || !again.Repeat {
 		t.Fatalf("the create under the order again: %+v, %v", again, err)
 	}
 
@@ -147,7 +151,8 @@ func TestEachGenerationKeepsItsOwnEnd(t *testing.T) {
 	if _, err = w.CreateUnderLease(l, one.Envelope, made, third, vectorNow); err != nil {
 		t.Fatal(err)
 	}
-	if again, err := w.CreateUnderLease(l, one.Envelope, made, third, vectorNow.Add(time.Second)); err != nil || !again.Repeat {
+	again, err = w.CreateUnderLease(l, one.Envelope, made, third, vectorNow.Add(time.Second))
+	if err != nil || !again.Repeat {
 		t.Fatalf("the create under the lease again: %+v, %v", again, err)
 	}
 
