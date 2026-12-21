@@ -227,6 +227,7 @@ urgent; the rest wait behind one row with a count.
   what runs now, shimmering) and the timer in `text-icon-faint` ([motion.md](motion.md#thinking)), in the same words as
   the header and Details. Interrupt sits at the trailing end of that row: a 30px `secondary` button with a
   `--state-failed` stop icon that tints red (`bg-state-failed-soft`) under the pointer, with no key.
-- Jump to latest: a 28px `rounded-full` pill on `bg-raised` with `shadow-overlay`, centred in the dock's row; it never
-  covers text. It shows while the reader is scrolled up from the end, scrolls to the end (at once under reduced motion)
-  and leaves focus on the log.
+- Jump to latest: a 28px `rounded-full` pill on `bg-raised` with `shadow-overlay`, centred over the foot of the log, 8px
+  above the dock. It takes no room: reaching or leaving the end never resizes the log, which would move the thread
+  under the reader. It shows while the reader is scrolled up from the end, scrolls to the end (at once under reduced
+  motion) and leaves focus on the log.
