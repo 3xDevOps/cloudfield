@@ -271,6 +271,16 @@ test('a switch keeps an edge and a thumb in forced colors', () => {
   expect(track.firstElementChild!.className).toContain('forced-colors:bg-[CanvasText]!')
 })
 
+test('a filled button keeps an edge in forced colors, which paint over its fill', () => {
+  render(
+    <>
+      <Button>Launch</Button>
+      <Button variant="danger">Delete</Button>
+    </>,
+  )
+  for (const name of ['Launch', 'Delete']) expect(screen.getByRole('button', { name }).className).toContain('forced-colors:outline-solid')
+})
+
 test('a chosen choice card keeps its dot in forced colors', () => {
   render(
     <RadioGroup defaultValue="stable" aria-label="Release channel">

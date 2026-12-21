@@ -283,6 +283,12 @@ describe('style sheets', () => {
     const sheets = ['index.css', 'motion.css'].map((file) => readFileSync(path.join(src, file), 'utf8')).join('\n')
     expect(sheets.match(/(?:^|[\s,{}>+~(*])\:has\(/gm) ?? []).toEqual([])
   })
+
+  it('give the selection fill an edge in forced colors, which paint over every fill', () => {
+    const rule = css.match(/@utility bg-selection \{([\s\S]*?)\n\}/)?.[1] ?? ''
+    expect(rule).toContain('@media (forced-colors: active)')
+    expect(rule).toContain('outline: 1px solid Highlight')
+  })
 })
 
 describe('primitive colour utilities', () => {

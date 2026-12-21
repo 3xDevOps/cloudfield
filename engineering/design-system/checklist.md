@@ -85,7 +85,8 @@ rule and links the page that owns it.
 - [ ] Busy, disabled and read-only look as [controls.md](controls.md#buttons) and [forms.md](forms.md#fields)
       draw them.
 - [ ] Checked in the light theme after the dark one, and in Chromium's forced-colors emulation: every edge still
-      shows, through the transparent border each shadow-edged surface carries, never a `--seam` border under a shadow
+      shows, through the transparent border each shadow-edged surface carries, never a `--seam` border under a shadow,
+      and every selected, current or pressed item and every filled button keeps its edge
       ([foundations.md](foundations.md#surfaces-and-elevation)).
 
 ## Keyboard and focus
@@ -140,8 +141,9 @@ rule and links the page that owns it.
 
 The colour rule reads class names only: a hex value in a style prop, a constant or plain CSS passes the test and is a
 review rule ([tokens.md](tokens.md#where-tokens-live)). It also fails when a `:has()` in `index.css` or `motion.css` is
-not anchored to an element, when a looping keyframe there animates anything but `transform` and `opacity`, when an
-icon is not drawn at stroke 1.75, or when a `text-*` or `bg-*` class in `components/ui/` names no token.
+not anchored to an element, when `bg-selection` there loses its forced-colors edge, when a looping keyframe there
+animates anything but `transform` and `opacity`, when an icon is not drawn at stroke 1.75, or when a `text-*` or
+`bg-*` class in `components/ui/` names no token.
 
 In both themes it checks these contrast pairs: `--text` and `--text-muted` on every surface and on `--selection`;
 `--text-recede` and `--text-unread` on `--chrome` and `--hover-chrome`; `--icon-faint` on `--chrome` and `--canvas`;

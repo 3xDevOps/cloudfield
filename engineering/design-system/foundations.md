@@ -241,6 +241,10 @@ Depth is drawn with three things: a 1px ring, a lit top edge and a shadow. Value
   holds 8px items. The `field` helper (fields), `Card`, `Button` `secondary` and `Tooltip` carry a transparent 1px
   border (`border border-transparent`), which that mode paints. A new surface edged by a shadow takes one of the two.
   Never put a `--seam` border under a shadow. Check with Chromium's forced-colors emulation.
+- That mode also paints over every fill, so a state or control a fill alone draws gets an edge there too. `bg-selection`
+  carries a 1px `Highlight` outline inside its box under any variant that sets it (a `@utility` in `index.css`), so a
+  selected row, the current tab or page and a pressed toggle still stand out; `Button` `primary` and `danger` add a 1px
+  outline under the `forced-colors:` variant. A new state drawn by another fill does the same.
 - Do not: add a drop shadow to a panel, a second ring around a card, or a backdrop blur behind anything.
 
 ## Density

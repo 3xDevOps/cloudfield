@@ -981,6 +981,16 @@ describe('the Enhanced session view', () => {
     await waitFor(() => expect(screen.getAllByText(body)).toHaveLength(2))
   })
 
+  it('cuts a long owner name with an ellipsis inside the Details column', async () => {
+    open()
+    acpSocket().open({ has_control: true, control_generation: 4 }, [item('turn_start', 1), item('turn_end', 1, { stop_reason: 'end_turn' })])
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    const details = within(await screen.findByRole('complementary', { name: 'Session details' }))
+    const owner = details.getByText('Owner', { selector: 'dt' }).nextElementSibling!.firstElementChild!
+    expect(owner.className).toContain('max-w-full')
+    expect(owner.lastElementChild!.className).toContain('truncate')
+  })
+
   it('points Details at the docked request instead of repeating it', async () => {
     // Laid out at the width the observer reports, so the workbench reads its size as settled.
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: 736, height: 24 }))

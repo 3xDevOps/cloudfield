@@ -513,6 +513,14 @@ div.xterm .xterm-viewport {
   --shadow-dialog: var(--dialog-shadow);
 }
 
+/* Forced colours paint over every fill, so the selection fill also draws its edge there, under any variant that sets it. */
+@utility bg-selection {
+  @media (forced-colors: active) {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}
+
 /* A group label over a list; the only uppercase text and the only added tracking. */
 @utility text-eyebrow {
   font-size: 10px;
