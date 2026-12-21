@@ -191,9 +191,9 @@ export function SignInElsewhere({ agent }: { agent: ElsewhereSignIn }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <p>Run this command in your terminal to sign in.</p>
-      <div className="flex min-w-0 items-center gap-1">
-        <CodeBlock ref={source} aria-label="Sign-in command" className="min-w-0 flex-1 p-2 select-all">{command}</CodeBlock>
-        <CopyButton text={command} label="Copy sign-in command" source={source} />
+      <div className="relative min-w-0">
+        <CodeBlock ref={source} aria-label="Sign-in command" className="pr-10 select-all">{command}</CodeBlock>
+        <CopyButton text={command} label="Copy sign-in command" source={source} className="absolute top-1.75 right-1.75 coarse:-top-0.75 coarse:-right-0.75" />
       </div>
     </div>
   )
