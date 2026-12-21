@@ -4984,7 +4984,7 @@ ALTER TABLE members ADD COLUMN picture TEXT NOT NULL DEFAULT '';
 ALTER TABLE workspaces ADD COLUMN icon_owner TEXT NOT NULL DEFAULT '';
 `,
 	// v211: each time a session's VM was made again on another machine
-	// because the one it was on was lost (store/run_handover.go): the
+	// because the one it was on was lost (store/run_handover_linux.go): the
 	// placement it left, the one it took and the state point it was
 	// restored from. Times are nanoseconds.
 	`
