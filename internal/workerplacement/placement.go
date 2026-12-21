@@ -55,6 +55,7 @@ var (
 // and call it makes is this team's, at this epoch, in this controller's
 // name.
 type Scope struct {
+	Operator string
 	// Cell is empty where there are no cells.
 	Cell string
 	Team string
@@ -107,9 +108,10 @@ type Config struct {
 	// what it already runs, assigned at another epoch or not in a view
 	// that is current is an error.
 	Authorized func(ctx context.Context, scope Scope, worker string) (Assignment, error)
-	// Limits refuses a VM of shape that the limits applied to the team
-	// now do not allow.
-	Limits func(ctx context.Context, team string, shape placementv1.Shape) error
+	// Limits refuses the VM of r that the limits applied to scope's team
+	// now do not allow, and any VM while it cannot tell. r is the create
+	// as it was reserved, the same at every attempt.
+	Limits func(ctx context.Context, scope Scope, r Request) error
 	// Worker returns the calls of a link this controller holds to the
 	// worker of a, admitted under that assignment.
 	Worker func(ctx context.Context, scope Scope, a Assignment) (Calls, error)
@@ -127,8 +129,8 @@ func New(cfg Config) (*Placer, error) {
 	switch {
 	case cfg.Selector == nil || cfg.Reservations == nil || cfg.Authorized == nil || cfg.Limits == nil || cfg.Worker == nil || cfg.Now == nil:
 		return nil, errors.New("worker placement: a placer has a selection service, reservations, assignments, limits, workers and a clock")
-	case cfg.Scope.Team == "" || cfg.Scope.Epoch < 1:
-		return nil, errors.New("worker placement: a placer is of a team, at an epoch that starts at 1")
+	case cfg.Scope.Operator == "" || cfg.Scope.Team == "" || cfg.Scope.Epoch < 1:
+		return nil, errors.New("worker placement: a placer is of an operator's team, at an epoch that starts at 1")
 	case len(cfg.Key) != ed25519.PrivateKeySize || placementv1.ControllerName(cfg.Key.Public().(ed25519.PublicKey)) != cfg.Scope.Controller:
 		return nil, errors.New("worker placement: the key is not the one the scope names its controller by")
 	}
@@ -175,7 +177,7 @@ func (p *Placer) Create(ctx context.Context, want Want, req *hostpb.CallRequest)
 	if err != nil {
 		return nil, err
 	}
-	if err = p.cfg.Limits(ctx, p.cfg.Scope.Team, shape); err != nil {
+	if err = p.cfg.Limits(ctx, p.cfg.Scope, r.Request); err != nil {
 		return nil, fmt.Errorf("worker placement: the team's limits: %w", err)
 	}
 	doc, err := placementv1.SignStatement(p.cfg.Key, statement)
@@ -192,18 +194,19 @@ func (p *Placer) Create(ctx context.Context, want Want, req *hostpb.CallRequest)
 // FirstBoot starts the VM that Create made for generation of session, on
 // the worker selected for it: req is the boot Call the worker's first boot
 // takes. The worker must still be the team's under the order the create
-// was made under.
+// was made under, for new creates: a worker kept only for what it already
+// runs first starts nothing.
 func (p *Placer) FirstBoot(ctx context.Context, session string, generation int64, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	if req.GetOp() != "boot" || req.GetRunId() != session || req.GetGeneration() != generation {
 		return nil, fmt.Errorf("worker placement: the call is not a boot of generation %d of session %q", generation, session)
 	}
-	r, ok, err := p.cfg.Reservations.Load(p.cfg.Scope.Team, session, generation)
+	r, ok, err := p.cfg.Reservations.Load(p.cfg.Scope.key(session, generation))
 	switch {
 	case err != nil:
 		return nil, err
 	case !ok || !r.selected():
 		return nil, ErrNoSelection
-	case r.Request.scope() != p.cfg.Scope:
+	case r.scope() != p.cfg.Scope:
 		return nil, fmt.Errorf("%w: it was made in another controller's name", ErrReserved)
 	}
 	a, err := p.authorized(ctx, r)
@@ -233,8 +236,8 @@ func (w Want) shape(req *hostpb.CallRequest) (placementv1.Shape, error) {
 	return shape, nil
 }
 
-func (r Request) scope() Scope {
-	return Scope{Cell: r.Cell, Team: r.Team, Controller: r.Controller, Epoch: r.Epoch}
+func (s Scope) key(session string, generation int64) Key {
+	return Key{Operator: s.Operator, Cell: s.Cell, Team: s.Team, Session: session, Generation: generation}
 }
 
 // reserve returns the reservation of want, which it stores first where
@@ -244,13 +247,13 @@ func (p *Placer) reserve(want Want, shape placementv1.Shape) (Reservation, error
 	scope := p.cfg.Scope
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	r, ok, err := p.cfg.Reservations.Load(scope.Team, want.Session, want.Generation)
+	r, ok, err := p.cfg.Reservations.Load(scope.key(want.Session, want.Generation))
 	if err != nil {
 		return Reservation{}, err
 	}
 	if ok {
 		q := r.Request
-		if q.scope() != scope || q.Kind != string(vmkind.Session) || q.Class != want.Class || q.Shape != shape || !q.EndBy.Equal(signed.At(want.EndBy).Time) {
+		if r.scope() != scope || q.Kind != string(vmkind.Session) || q.Class != want.Class || q.Shape != shape || !q.EndBy.Equal(signed.At(want.EndBy).Time) {
 			return Reservation{}, ErrReserved
 		}
 		return r, nil
@@ -260,7 +263,7 @@ func (p *Placer) reserve(want Want, shape placementv1.Shape) (Reservation, error
 		return Reservation{}, fmt.Errorf("worker placement: %w", err)
 	}
 	now := p.cfg.Now()
-	r = Reservation{Request: Request{
+	r = Reservation{Operator: scope.Operator, Request: Request{
 		Version: placementv1.Version, Cell: scope.Cell, Team: scope.Team, Controller: scope.Controller, Epoch: scope.Epoch,
 		Session: want.Session, Generation: want.Generation, Kind: string(vmkind.Session), Class: want.Class, Shape: shape,
 		CreateID: hex.EncodeToString(id), IssuedAt: signed.At(now), CreateBy: signed.At(now.Add(placementv1.Life)), EndBy: signed.At(want.EndBy),
@@ -279,11 +282,11 @@ func (p *Placer) reserve(want Want, shape placementv1.Shape) (Reservation, error
 func (p *Placer) keep(r Reservation, s placementv1.Statement, ref string) (Reservation, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	stored, ok, err := p.cfg.Reservations.Load(r.Request.Team, r.Request.Session, r.Request.Generation)
+	stored, ok, err := p.cfg.Reservations.Load(r.key())
 	switch {
 	case err != nil:
 		return Reservation{}, err
-	case !ok || stored.Request != r.Request:
+	case !ok || stored.Operator != r.Operator || stored.Request != r.Request:
 		return Reservation{}, fmt.Errorf("%w: the reservation changed while the selection service was asked", ErrReserved)
 	case stored.selected() && (stored.Worker != s.Worker || stored.Seq != s.Seq || stored.OrderRef != ref):
 		return Reservation{}, fmt.Errorf("%w: worker %q under order %d was selected, and now %q under order %d", ErrMoved, stored.Worker, stored.Seq, s.Worker, s.Seq)

@@ -1,9 +1,16 @@
 package workerplacement
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
@@ -39,7 +47,7 @@ func answering(t *testing.T, status int, body string) (Service, *string) {
 		_, _ = io.WriteString(w, body)
 	}))
 	t.Cleanup(srv.Close)
-	return Service{Client: srv.Client(), URL: srv.URL + "/test/select"}, &got
+	return Service{client: srv.Client(), url: srv.URL + "/test/select"}, &got
 }
 
 func TestServicePostsTheRequestAndReadsTheSelection(t *testing.T) {
@@ -108,9 +116,81 @@ func TestServiceTakesOnlyAWholeSelectionForAnAnswer(t *testing.T) {
 		}
 	}
 	gone, _ := answering(t, http.StatusOK, string(whole))
-	gone.URL = "http://127.0.0.1:1/test/select"
+	gone.url = "http://127.0.0.1:1/test/select"
 	if _, err = gone.Select(t.Context(), asked()); !errors.Is(err, ErrUnanswered) {
 		t.Errorf("Select with no service = %v", err)
+	}
+}
+
+// shown is a certificate of key's own making, as a controller shows one.
+func shown(t *testing.T, key ed25519.PrivateKey) tls.Certificate {
+	t.Helper()
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: start, NotAfter: start.Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+}
+
+// A service made with At shows the controller's certificate to the
+// service with the pinned key, and asks nothing of any other machine: not
+// one with another key, and not one a redirect names.
+func TestAtAsksOnlyThePinnedServiceAndShowsItsCertificate(t *testing.T) {
+	key := seeded(2)
+	body, err := json.Marshal(Reply{Statement: asked().statement(workerX, 4), OrderRef: refX})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := make(chan ed25519.PublicKey, 4)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/test/select", func(w http.ResponseWriter, r *http.Request) {
+		peer, _ := r.TLS.PeerCertificates[0].PublicKey.(ed25519.PublicKey)
+		seen <- peer
+		_, _ = w.Write(body)
+	})
+	mux.Handle("/test/moved", http.RedirectHandler("/test/select", http.StatusTemporaryRedirect))
+	srv := httptest.NewUnstartedServer(mux)
+	srv.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert, MinVersion: tls.VersionTLS13}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	sum := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
+	e := fleetlink.Endpoint{URL: srv.URL, Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(sum[:])}
+
+	service, err := At(e, shown(t, key), "/test/select")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := service.Select(t.Context(), asked())
+	if err != nil || reply.OrderRef != refX {
+		t.Fatalf("Select = %+v, %v", reply, err)
+	}
+	if peer := <-seen; !peer.Equal(public(key)) {
+		t.Fatalf("the service was shown the key %x", peer)
+	}
+
+	moved, err := At(e, shown(t, key), "/test/moved")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = moved.Select(t.Context(), asked()); !errors.Is(err, ErrUnanswered) {
+		t.Errorf("Select answered with a redirect = %v", err)
+	}
+	e.Pin = "sha256:" + base64.RawURLEncoding.EncodeToString(make([]byte, sha256.Size))
+	other, err := At(e, shown(t, key), "/test/select")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = other.Select(t.Context(), asked()); !errors.Is(err, ErrUnanswered) {
+		t.Errorf("Select of a service with another key = %v", err)
+	}
+	if len(seen) != 0 {
+		t.Error("a request reached a service it was not for")
+	}
+	for _, path := range []string{"", "test/select", "/test/select?worker=w1", "/test/select#x"} {
+		if _, err = At(e, shown(t, key), path); err == nil {
+			t.Errorf("At took the path %q", path)
+		}
 	}
 }
 
@@ -119,9 +199,9 @@ func TestServiceTakesOnlyAWholeSelectionForAnAnswer(t *testing.T) {
 // generation.
 func TestDirKeepsReservationsAcrossARestart(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "reservations")
-	first, other := Reservation{Request: asked()}, Reservation{Request: asked(), Worker: workerY, Seq: 2, OrderRef: refY}
+	first, other := Reservation{Operator: "o", Request: asked()}, Reservation{Operator: "o", Request: asked(), Worker: workerY, Seq: 2, OrderRef: refY}
 	other.Request.Team, other.Request.CreateID = teamB, "create0000000002"
-	if _, ok, err := Dir(dir).Load(teamA, "run-1", 1); ok || err != nil {
+	if _, ok, err := Dir(dir).Load(first.key()); ok || err != nil {
 		t.Fatalf("Load from no directory = %v, %v", ok, err)
 	}
 	for _, r := range []Reservation{first, other} {
@@ -134,12 +214,14 @@ func TestDirKeepsReservationsAcrossARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []Reservation{first, other} {
-		got, ok, err := Dir(dir).Load(want.Request.Team, "run-1", 1)
+		got, ok, err := Dir(dir).Load(want.key())
 		if err != nil || !ok || got != want {
 			t.Errorf("team %s's reservation = %+v, %v, %v", want.Request.Team, got, ok, err)
 		}
 	}
-	if _, ok, err := Dir(dir).Load(teamA, "run-1", 2); ok || err != nil {
+	later := first.key()
+	later.Generation = 2
+	if _, ok, err := Dir(dir).Load(later); ok || err != nil {
 		t.Errorf("Load of a generation never reserved = %v, %v", ok, err)
 	}
 	entries, err := os.ReadDir(dir)
@@ -152,26 +234,31 @@ func TestDirKeepsReservationsAcrossARestart(t *testing.T) {
 // cannot read whole, is not a reservation.
 func TestDirRefusesAReservationThatIsNotTheOneAsked(t *testing.T) {
 	dir := Dir(t.TempDir())
-	r := Reservation{Request: asked(), Worker: workerX, Seq: 4, OrderRef: refX}
+	r := Reservation{Operator: "o", Request: asked(), Worker: workerX, Seq: 4, OrderRef: refX}
 	if err := dir.Save(r); err != nil {
 		t.Fatal(err)
 	}
-	kept, err := os.ReadFile(dir.path(teamA, "run-1", 1))
+	kept, err := os.ReadFile(dir.path(r.key()))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, c := range map[string]struct {
-		team    string
+		of      func(*Key)
 		content string
 	}{
-		"another team's":   {teamB, string(kept)},
-		"an unknown field": {teamA, `{"grant":"x",` + string(kept[1:])},
-		"half a file":      {teamA, string(kept[:len(kept)/2])},
+		"another operator's": {func(k *Key) { k.Operator = "p" }, string(kept)},
+		"another cell's":     {func(k *Key) { k.Cell = "c2" }, string(kept)},
+		"another team's":     {func(k *Key) { k.Team = teamB }, string(kept)},
+		"another session's":  {func(k *Key) { k.Session = "run-2" }, string(kept)},
+		"an unknown field":   {func(*Key) {}, `{"grant":"x",` + string(kept[1:])},
+		"half a file":        {func(*Key) {}, string(kept[:len(kept)/2])},
 	} {
-		if err = os.WriteFile(dir.path(c.team, "run-1", 1), []byte(c.content), 0o600); err != nil {
+		k := r.key()
+		c.of(&k)
+		if err = os.WriteFile(dir.path(k), []byte(c.content), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		got, ok, loadErr := dir.Load(c.team, "run-1", 1)
+		got, ok, loadErr := dir.Load(k)
 		if loadErr == nil || ok || got != (Reservation{}) {
 			t.Errorf("Load of %s reservation = %+v, %v, %v", name, got, ok, loadErr)
 		}

@@ -3,12 +3,16 @@ package workerplacement
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 
+	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
@@ -73,13 +77,26 @@ var (
 // shorter than a signed envelope may be.
 const maxReply = signed.MaxBytes
 
-// Service is a selection service reached over HTTP. Client is the caller's:
-// it reaches only the service, on a connection that proves each end to the
-// other, and follows no redirect. URL is where the service takes
-// selections.
+// Service is a selection service reached over HTTP.
 type Service struct {
-	Client *http.Client
-	URL    string
+	client *http.Client
+	url    string
+}
+
+// At returns the selection service at e, which takes selections at path.
+// Every request goes on a connection of its own to the pinned key and
+// shows certificate, by which the service knows the controller that asks.
+// No redirect is followed.
+func At(e fleetlink.Endpoint, certificate tls.Certificate, path string) (Service, error) {
+	client, err := e.ClientAs(certificate)
+	if err != nil {
+		return Service{}, err
+	}
+	var u *url.URL
+	if u, err = url.Parse(path); err != nil || !strings.HasPrefix(path, "/") || u.Path != path {
+		return Service{}, fmt.Errorf("the selection service's path %q: want /a/path, with nothing after it", path)
+	}
+	return Service{client: client, url: strings.TrimRight(e.URL, "/") + path}, nil
 }
 
 func (s Service) Select(ctx context.Context, r Request) (Reply, error) {
@@ -87,12 +104,12 @@ func (s Service) Select(ctx context.Context, r Request) (Reply, error) {
 	if err != nil {
 		return Reply{}, fmt.Errorf("worker placement: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.URL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url, bytes.NewReader(body))
 	if err != nil {
 		return Reply{}, fmt.Errorf("worker placement: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.Client.Do(req)
+	resp, err := s.client.Do(req)
 	if err != nil {
 		return Reply{}, fmt.Errorf("%w: %w", ErrUnanswered, err)
 	}

@@ -36,13 +36,13 @@ func public(key ed25519.PrivateKey) ed25519.PublicKey { return key.Public().(ed2
 // memory keeps reservations for as long as the test runs, and fails every
 // Save while failing is set.
 type memory struct {
-	kept    map[string]Reservation
+	kept    map[Key]Reservation
 	saves   int
 	failing bool
 }
 
-func (m *memory) Load(team, session string, generation int64) (Reservation, bool, error) {
-	r, ok := m.kept[fmt.Sprintf("%s/%s/%d", team, session, generation)]
+func (m *memory) Load(k Key) (Reservation, bool, error) {
+	r, ok := m.kept[k]
 	return r, ok, nil
 }
 
@@ -51,7 +51,7 @@ func (m *memory) Save(r Reservation) error {
 		return errors.New("disk full")
 	}
 	m.saves++
-	m.kept[fmt.Sprintf("%s/%s/%d", r.Request.Team, r.Request.Session, r.Request.Generation)] = r
+	m.kept[r.key()] = r
 	return nil
 }
 
@@ -137,14 +137,14 @@ type site struct {
 	// unverified is the answer of Authorized when set, and over that of
 	// Limits.
 	unverified, over error
-	limited          []placementv1.Shape
+	limited          []Request
 	linked           []Assignment
 }
 
 func newSite(t *testing.T) *site {
 	key := seeded(2)
 	return &site{
-		t: t, clock: start, key: key, store: &memory{kept: map[string]Reservation{}},
+		t: t, clock: start, key: key, store: &memory{kept: map[Key]Reservation{}},
 		service:  &selection{worker: workerX, seq: 4, ref: refX, reserved: map[string]Reply{}},
 		machine:  &machine{t: t, controller: public(key), made: map[string]bool{}},
 		assigned: map[string]Assignment{workerX: {Worker: workerX, Epoch: 7, Seq: 4, Ref: refX}},
@@ -152,7 +152,7 @@ func newSite(t *testing.T) *site {
 }
 
 func (s *site) scope(team string) Scope {
-	return Scope{Cell: "c1", Team: team, Controller: placementv1.ControllerName(public(s.key)), Epoch: 7}
+	return Scope{Operator: "o", Cell: "c1", Team: team, Controller: placementv1.ControllerName(public(s.key)), Epoch: 7}
 }
 
 // placer is the controller of team as it starts: it remembers only what
@@ -174,11 +174,11 @@ func (s *site) placer(team string) *Placer {
 			}
 			return a, nil
 		},
-		Limits: func(_ context.Context, limited string, shape placementv1.Shape) error {
-			if limited != team {
-				s.t.Errorf("limits were asked for team %q", limited)
+		Limits: func(_ context.Context, scope Scope, r Request) error {
+			if scope != s.scope(team) {
+				s.t.Errorf("limits were asked for %+v", scope)
 			}
-			s.limited = append(s.limited, shape)
+			s.limited = append(s.limited, r)
 			return s.over
 		},
 		Worker: func(_ context.Context, scope Scope, a Assignment) (Calls, error) {
@@ -239,11 +239,11 @@ func TestCreateSignsTheSelectionItAskedFor(t *testing.T) {
 	if len(s.machine.stated) != 1 || s.machine.stated[0] != want.statement(workerX, 4) {
 		t.Fatalf("the worker was sent %+v", s.machine.stated)
 	}
-	if fmt.Sprint(s.limited) != fmt.Sprint([]placementv1.Shape{want.Shape}) || fmt.Sprint(s.linked) != fmt.Sprint([]Assignment{s.assigned[workerX]}) {
+	if fmt.Sprint(s.limited) != fmt.Sprint([]Request{want}) || fmt.Sprint(s.linked) != fmt.Sprint([]Assignment{s.assigned[workerX]}) {
 		t.Fatalf("limits were asked for %v and links for %v", s.limited, s.linked)
 	}
-	kept, ok, _ := s.store.Load(teamA, "run-1", 1)
-	if !ok || kept != (Reservation{Request: want, Worker: workerX, Seq: 4, OrderRef: refX}) || s.store.saves != 2 {
+	kept, ok, _ := s.store.Load(s.scope(teamA).key("run-1", 1))
+	if !ok || kept != (Reservation{Operator: "o", Request: want, Worker: workerX, Seq: 4, OrderRef: refX}) || s.store.saves != 2 {
 		t.Fatalf("after %d saves the reservation is %+v", s.store.saves, kept)
 	}
 }
@@ -324,7 +324,7 @@ func TestCreateRefusesAnAnswerThatIsNotItsSelection(t *testing.T) {
 			if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2)); !errors.Is(err, ErrReply) {
 				t.Fatalf("Create = %v", err)
 			}
-			kept, _, _ := s.store.Load(teamA, "run-1", 1)
+			kept, _, _ := s.store.Load(s.scope(teamA).key("run-1", 1))
 			if kept.selected() || len(s.limited) != 0 || len(s.linked) != 0 || len(s.machine.stated) != 0 {
 				t.Fatalf("the answer was acted on: %+v", kept)
 			}
@@ -352,7 +352,7 @@ func TestCreateRefusesASelectionThatMoved(t *testing.T) {
 			if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2)); !errors.Is(err, ErrMoved) {
 				t.Fatalf("Create = %v", err)
 			}
-			kept, _, _ := s.store.Load(teamA, "run-1", 1)
+			kept, _, _ := s.store.Load(s.scope(teamA).key("run-1", 1))
 			if kept.Worker != workerX || kept.Seq != 4 || kept.OrderRef != refX || len(s.machine.stated) != 1 {
 				t.Fatalf("the reservation is %+v after %d statements", kept, len(s.machine.stated))
 			}
@@ -422,6 +422,49 @@ func TestCreateIsNotStartedLateNorAsAnotherVM(t *testing.T) {
 	}
 	if len(s.service.asked) != 1 || len(s.machine.stated) != 0 || s.store.saves != 1 {
 		t.Fatalf("the service was asked %d times and the worker %d", len(s.service.asked), len(s.machine.stated))
+	}
+}
+
+// A reservation is its controller's alone: one that holds another
+// certificate, or is another operator's, neither creates nor first starts
+// under it.
+func TestAReservationIsOfTheControllerThatMadeIt(t *testing.T) {
+	s := newSite(t)
+	whole := s.placer(teamA).cfg
+	if _, err := s.placer(teamA).Create(t.Context(), wanted(), createCall("op-1", 2)); err != nil {
+		t.Fatal(err)
+	}
+	later := seeded(9)
+	for name, edit := range map[string]func(*Config){
+		"a later epoch": func(c *Config) { c.Scope.Epoch++ },
+		"another key": func(c *Config) {
+			c.Key, c.Scope.Controller = later, placementv1.ControllerName(public(later))
+		},
+	} {
+		cfg := whole
+		edit(&cfg)
+		p, err := New(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = p.Create(t.Context(), wanted(), createCall("op-2", 4)); !errors.Is(err, ErrReserved) {
+			t.Errorf("Create at %s = %v", name, err)
+		}
+		if _, err = p.FirstBoot(t.Context(), "run-1", 1, bootCall("op-3", 5)); !errors.Is(err, ErrReserved) {
+			t.Errorf("FirstBoot at %s = %v", name, err)
+		}
+	}
+	other := whole
+	other.Scope.Operator = "p"
+	p, err := New(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.FirstBoot(t.Context(), "run-1", 1, bootCall("op-3", 5)); !errors.Is(err, ErrNoSelection) {
+		t.Errorf("FirstBoot by another operator's controller = %v", err)
+	}
+	if len(s.service.asked) != 1 || len(s.machine.stated) != 1 || s.machine.booted != 0 {
+		t.Errorf("the service was asked %d times and the worker %d", len(s.service.asked), len(s.machine.stated))
 	}
 }
 
@@ -528,6 +571,7 @@ func TestNewRefusesAPlacerThatLacksAPart(t *testing.T) {
 		"no limits":            func(c *Config) { c.Limits = nil },
 		"no workers":           func(c *Config) { c.Worker = nil },
 		"no clock":             func(c *Config) { c.Now = nil },
+		"no operator":          func(c *Config) { c.Scope.Operator = "" },
 		"no team":              func(c *Config) { c.Scope.Team = "" },
 		"epoch zero":           func(c *Config) { c.Scope.Epoch = 0 },
 		"no key":               func(c *Config) { c.Key = nil },

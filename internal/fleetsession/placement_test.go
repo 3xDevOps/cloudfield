@@ -30,8 +30,8 @@ func (l linked) FirstBoot(_ context.Context, req *hostpb.CallRequest) (*hostpb.C
 	return l.service.FirstBoot(l.ctx, req)
 }
 
-// order is the serve order h's machine holds for team now.
-func (h *lot) order(team string) (workercheck.DialTarget, bool) {
+// held is the serve order h's machine holds for team now.
+func (h *lot) held(team string) (workercheck.DialTarget, bool) {
 	targets := h.s.worker.DialTargets()
 	i := slices.IndexFunc(targets, func(t workercheck.DialTarget) bool { return t.Team.String() == team && !t.Withdrawn })
 	if i < 0 {
@@ -56,7 +56,7 @@ func (p *picking) Select(_ context.Context, r workerplacement.Request) (workerpl
 	if reply, ok := p.reserved[key]; ok {
 		return reply, nil
 	}
-	order, ok := p.h.order(r.Team)
+	order, ok := p.h.held(r.Team)
 	if !ok {
 		return workerplacement.Reply{}, workerplacement.ErrUnavailable
 	}
@@ -76,16 +76,16 @@ func (p *picking) Select(_ context.Context, r workerplacement.Request) (workerpl
 func (h *lot) placer(team string, host ed25519.PrivateKey, service *picking, dir workerplacement.Dir) *workerplacement.Placer {
 	h.t.Helper()
 	p, err := workerplacement.New(workerplacement.Config{
-		Scope: workerplacement.Scope{Cell: testCell, Team: team, Controller: placementv1.ControllerName(host.Public().(ed25519.PublicKey)), Epoch: 3},
+		Scope: workerplacement.Scope{Operator: testOperator, Cell: testCell, Team: team, Controller: placementv1.ControllerName(host.Public().(ed25519.PublicKey)), Epoch: 3},
 		Key:   host, Selector: service, Reservations: dir,
 		Authorized: func(_ context.Context, scope workerplacement.Scope, worker string) (workerplacement.Assignment, error) {
-			order, ok := h.order(scope.Team)
+			order, ok := h.held(scope.Team)
 			if !ok || worker != service.worker {
 				return workerplacement.Assignment{}, errors.New("the team is not assigned that worker")
 			}
 			return workerplacement.Assignment{Worker: worker, Epoch: order.Epoch, Seq: order.Seq, Ref: order.Ref}, nil
 		},
-		Limits: func(context.Context, string, placementv1.Shape) error { return nil },
+		Limits: func(context.Context, workerplacement.Scope, workerplacement.Request) error { return nil },
 		Worker: func(context.Context, workerplacement.Scope, workerplacement.Assignment) (workerplacement.Calls, error) {
 			ctx, _ := h.on(team, host)
 			return linked{ctx, h.service}, nil
@@ -122,7 +122,7 @@ func TestAPlacedCreateMakesAndStartsOneVMThroughRetries(t *testing.T) {
 		if reply, err = p.Create(t.Context(), want, createCall("op-again", 4)); err != nil || reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() {
 			t.Fatalf("team %s's create asked again = %v, %v", c.team, reply, err)
 		}
-		kept, ok, err := dir.Load(c.team, "run-1", 1)
+		kept, ok, err := dir.Load(workerplacement.Key{Operator: testOperator, Cell: testCell, Team: c.team, Session: "run-1", Generation: 1})
 		if err != nil || !ok || kept.Worker != testWorker {
 			t.Fatalf("team %s's reservation = %+v, %v, %v", c.team, kept, ok, err)
 		}
@@ -158,5 +158,27 @@ func TestAPlacedCreateForAnotherWorkerMakesNothingHere(t *testing.T) {
 	}
 	if got := h.yard.did(); len(got) != 0 || h.recorded() != 0 {
 		t.Errorf("the engine was asked %v, and the checks record generation %d", got, h.recorded())
+	}
+}
+
+// Once the team's order on this machine is withdrawn, its controller's
+// placement first starts nothing here: the VM stays as it was made.
+func TestAPlacedCreateIsNotFirstStartedAfterItsOrderIsWithdrawn(t *testing.T) {
+	h := newLot(t, true)
+	service := &picking{h: h, worker: testWorker, reserved: map[string]workerplacement.Reply{}}
+	want := workerplacement.Want{Session: "run-1", Generation: 1, Class: "standard", EndBy: h.now.Add(time.Hour)}
+	p := h.placer(teamA, firstOfA, service, workerplacement.Dir(t.TempDir()))
+	reply, err := p.Create(t.Context(), want, createCall("op-create", 2))
+	if err != nil || reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("the create = %v, %v", reply, err)
+	}
+	if err = h.order(h.s, teamA, workercheck.ActionWithdraw, 3, 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.FirstBoot(t.Context(), "run-1", 1, bootCall("op-boot", 3)); !errors.Is(err, workerplacement.ErrNotAssigned) {
+		t.Fatalf("the first boot under a withdrawn order: %v", err)
+	}
+	if got := h.yard.did(); !slices.Equal(got, []string{"create " + teamA + "-run-1"}) {
+		t.Errorf("the engine was asked %v", got)
 	}
 }
