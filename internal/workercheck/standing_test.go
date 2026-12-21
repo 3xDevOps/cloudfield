@@ -720,3 +720,138 @@ func TestGenerationFloorOutlivesTheJournalEntry(t *testing.T) {
 		})
 	}
 }
+
+// The highest lease a team showed at an epoch is held through the team's
+// removal and its next assignment at that epoch, and through a restart.
+func TestLeaseSeqOutlastsARemovalAtTheSameEpoch(t *testing.T) {
+	vecs := vectors(t)
+	lease, one := vecs["lease"], vecs["lease_one_cap"]
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart=%t", restart), func(t *testing.T) {
+			v := newVectorWorld(t, "w1")
+			w := v.open()
+			v.serve(w)
+			l := v.link(w)
+			r := vectorAsk("s1", "standard")
+			made, _ := v.made(UnderLease, 13, r, 1, 1)
+			if _, err := w.CreateUnderLease(l, one.Envelope, made, r, vectorNow); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Destroy(l, "s1", 1); err != nil {
+				t.Fatal(err)
+			}
+
+			issued := signed.At(vectorNow.Add(-10 * time.Second))
+			withdrawal := checktest.Sign(seeded(3), signed.ServeOrder, ServeOrder{
+				Version: 1, Operator: "o", CellID: "c1", WorkerID: "w1", TeamID: vectorTeam, Epoch: 7, Action: ActionWithdraw, Seq: 5, IssuedAt: issued,
+			})
+			if err := v.apply(w, withdrawal); err != nil {
+				t.Fatal(err)
+			}
+			removal := checktest.Sign(seeded(1), signed.MachineOrder, RemoveTeamOrder{
+				Version: 1, Operator: "o", CellID: "c1", WorkerID: "w1", OrderID: "remove-1", Action: ActionRemoveTeam, TeamID: vectorTeam, Epoch: 7,
+				WithdrawalSeq: 5, IssuedAt: issued, NotAfter: signed.At(vectorNow.Add(time.Hour)),
+			})
+			if err := w.RemoveTeam(context.Background(), "o", "c1", string(signed.MachineOrder), removal, public(seeded(1)), vectorNow); err != nil {
+				t.Fatal(err)
+			}
+			if err := v.apply(w, v.order(seeded(3), 6)); err != nil {
+				t.Fatal(err)
+			}
+			if restart {
+				w = v.open()
+			}
+			l = v.link(w)
+
+			r2 := vectorAsk("s2", "standard")
+			older, _ := v.made(UnderLease, 12, r2, 1, 2)
+			_, err := w.CreateUnderLease(l, lease.Envelope, older, r2, vectorNow)
+			wantRefusal(t, "a create under a lease below the highest seen at the epoch", err, ErrStale)
+			held, id := v.made(UnderLease, 13, r2, 1, 3)
+			other := v.lease(v.rotated, "standard", 13, placementv1.LeaseWorker{Worker: "w1", Residents: 9}, placementv1.LeaseWorker{Worker: "w2", Residents: 9})
+			_, err = w.CreateUnderLease(l, other, held, r2, vectorNow)
+			wantRefusal(t, "another lease at the highest seq seen at the epoch", err, ErrConflict)
+			got, err := w.CreateUnderLease(l, one.Envelope, held, r2, vectorNow)
+			wantAdmission(t, "a create under the lease seen before the removal", got.Admission, err,
+				Admission{Under: UnderLease, LeaseID: one.SHA256, Epoch: 7, Seq: 13, CreateID: id})
+
+			r3 := vectorAsk("s3", "standard")
+			next := v.lease(seeded(1), "standard", 14, placementv1.LeaseWorker{Worker: "w1", Residents: 3}, placementv1.LeaseWorker{Worker: "w2", Residents: 3})
+			made, id = v.made(UnderLease, 14, r3, 1, 4)
+			got, err = w.CreateUnderLease(l, next, made, r3, vectorNow)
+			wantAdmission(t, "a create under the next lease at the epoch", got.Admission, err,
+				Admission{Under: UnderLease, LeaseID: Reference(next), Epoch: 7, Seq: 14, CreateID: id})
+		})
+	}
+}
+
+// A journal written before generation floors were kept has the standing
+// record in their place. Ending that record keeps its generation as the
+// session's floor, through Settle and a restart, and lowers no higher floor
+// the journal holds.
+func TestEndedRecordOfAJournalWithoutFloorsKeepsItsGeneration(t *testing.T) {
+	for _, floor := range []int64{0, 9} {
+		for _, settled := range []bool{false, true} {
+			t.Run(fmt.Sprintf("floor=%d/settled=%t", floor, settled), func(t *testing.T) {
+				v := newVectorWorld(t, "w1")
+				w := v.open()
+				v.serve(w)
+				r := vectorAsk("s1", "standard")
+				made, _ := v.made(UnderOrder, 4, r, 3, 1)
+				if _, err := w.CreateUnderOrder(v.link(w), made, r, vectorNow); err != nil {
+					t.Fatal(err)
+				}
+
+				// The journal with no floor, or with a higher one than the
+				// standing record.
+				b, err := os.ReadFile(v.store.Path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var state map[string]json.RawMessage
+				if err = json.Unmarshal(b, &state); err != nil {
+					t.Fatal(err)
+				}
+				if _, ok := state["generations"]; !ok {
+					t.Fatal("the journal has no generations to take out")
+				}
+				delete(state, "generations")
+				if floor > 0 {
+					if state["generations"], err = json.Marshal(map[string]int64{vectorTeam + "/s1": floor}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if b, err = json.Marshal(state); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.WriteFile(v.store.Path, b, 0o600); err != nil {
+					t.Fatal(err)
+				}
+
+				w = v.open()
+				l := v.link(w)
+				if err = w.Destroy(l, "s1", 3); err != nil {
+					t.Fatal(err)
+				}
+				if settled {
+					if err = w.Settle(l, "s1", 3); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				w = v.open()
+				l = v.link(w)
+				least := max(floor, 3)
+				for n, generation := range []int64{least, least - 1} {
+					fresh, _ := v.made(UnderOrder, 4, r, generation, 2+n)
+					_, err = w.CreateUnderOrder(l, fresh, r, vectorNow)
+					wantRefusal(t, fmt.Sprintf("a new create at generation %d", generation), err, ErrGrant)
+				}
+				fresh, id := v.made(UnderOrder, 4, r, least+1, 4)
+				got, err := w.CreateUnderOrder(l, fresh, r, vectorNow)
+				wantAdmission(t, fmt.Sprintf("generation %d", least+1), got.Admission, err,
+					Admission{Under: UnderOrder, GrantID: vectorOrderRef, Epoch: 7, Seq: 4, CreateID: id})
+			})
+		}
+	}
+}

@@ -70,14 +70,19 @@ func (d *dialer) withdraw(team string, epoch, seq int64) {
 	}
 }
 
-func (d *dialer) remove(team string, epoch, withdrawal int64) {
-	d.t.Helper()
+// removal hands over the order that removes team and returns the answer.
+func (d *dialer) removal(team string, epoch, withdrawal int64) error {
 	order := checktest.Sign(d.s.placement, signed.MachineOrder, RemoveTeamOrder{
 		Version: 1, Operator: "o", CellID: "c", WorkerID: "w", OrderID: "remove-" + team, Action: ActionRemoveTeam, TeamID: team, Epoch: epoch,
 		WithdrawalSeq: withdrawal, IssuedAt: signed.At(t0), NotAfter: signed.At(t0.Add(time.Hour)),
 	})
-	if err := d.w.RemoveTeam(context.Background(), "o", "c", string(signed.MachineOrder), order,
-		[]ed25519.PublicKey{d.s.placement.Public().(ed25519.PublicKey)}, t0); err != nil {
+	return d.w.RemoveTeam(context.Background(), "o", "c", string(signed.MachineOrder), order,
+		[]ed25519.PublicKey{d.s.placement.Public().(ed25519.PublicKey)}, t0)
+}
+
+func (d *dialer) remove(team string, epoch, withdrawal int64) {
+	d.t.Helper()
+	if err := d.removal(team, epoch, withdrawal); err != nil {
 		d.t.Fatal(err)
 	}
 }

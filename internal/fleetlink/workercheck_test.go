@@ -229,14 +229,33 @@ func TestAWorkersChecksTakeWhatTheFleetLinkHandsThem(t *testing.T) {
 		t.Fatalf("a create under limits the machine did not take: %v, want %v", err, workercheck.ErrLimitsPending)
 	}
 
-	// The agent restarts and the same reply comes again: applied whole,
-	// in the link's order, and acknowledged.
+	// The link hands over all of a reply it can, so the checks stored each
+	// document of the refused one: the limits too, before the machine was
+	// asked to take them.
+	state, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Settings == nil || state.Settings.Seq != 1 || len(state.Limits) != 2 || state.Limits[teamA].Seq != 1 || state.Limits[teamB].Seq != 1 ||
+		len(state.Serve) != 2 || state.Serve[teamA].Seq != 16 || state.Serve[teamB].Seq != 16 {
+		t.Fatalf("the refused reply left stored settings %+v, limits %+v and serve orders %+v, want all of it", state.Settings, state.Limits, state.Serve)
+	}
+
+	// The agent restarts: before any reply comes, the machine is given what
+	// was stored, the settings and then each team's limits.
 	machine.failing(nil)
 	w = start(store)
+	restarted := machine.done()
+	if want := []string{"settings", "limits " + teamA, "limits " + teamB}; !slices.Equal(restarted, want) {
+		t.Fatalf("at the restart the machine was given %q, want %q", restarted, want)
+	}
+
+	// The same reply comes again: applied whole, in the link's order, and
+	// acknowledged.
 	serve(w, "the reply to be acknowledged", ackedPast(0))
-	acts := machine.done()
-	if at := slices.Index(acts, "settings"); at < 0 || !slices.Contains(acts[at:], "limits "+teamA) || !slices.Contains(acts[at:], "limits "+teamB) {
-		t.Fatalf("the machine was given %q, want the settings and then both teams' limits", acts)
+	redelivered := machine.done()[len(restarted):]
+	if len(redelivered) == 0 || redelivered[0] != "settings" || !slices.Contains(redelivered, "limits "+teamA) || !slices.Contains(redelivered, "limits "+teamB) {
+		t.Fatalf("with the reply again the machine was given %q, want the settings and then both teams' limits", redelivered)
 	}
 	if la, err = link(w, teamA); err != nil {
 		t.Fatal(err)
@@ -289,7 +308,7 @@ func TestAWorkersChecksTakeWhatTheFleetLinkHandsThem(t *testing.T) {
 	if w.Current(la) || w.Current(lb) {
 		t.Error("a denied or removed team's link is still live")
 	}
-	if acts = machine.done(); !slices.Contains(acts, "removed "+teamB) || slices.Contains(acts, "removed "+teamA) {
+	if acts := machine.done(); !slices.Contains(acts, "removed "+teamB) || slices.Contains(acts, "removed "+teamA) {
 		t.Errorf("the machine was given %q, want team B removed and team A left", acts)
 	}
 	if _, err = link(w, teamB); !errors.Is(err, workercheck.ErrNotServed) {
