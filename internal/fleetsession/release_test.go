@@ -527,6 +527,7 @@ func TestAReleaseStoppedBeforeItsVMIsMarkedChecksThatVMAgainInFull(t *testing.T)
 			r.restart(func(*workercheck.VMRecord) {})
 			r.bind()
 			r.ctx, r.link = r.on(teamA, firstOfA)
+			asked := len(r.machine.called())
 			got, err := r.service.Release(r.ctx, r.op)
 			if !c.removes {
 				if err == nil {
@@ -546,10 +547,8 @@ func TestAReleaseStoppedBeforeItsVMIsMarkedChecksThatVMAgainInFull(t *testing.T)
 			if r.holds(teamA) || r.records(teamA, 2) || !r.holds(teamB) || !r.records(teamB, 2) {
 				t.Error("the release did not remove team A's VM alone")
 			}
-			for _, call := range r.machine.called() {
-				if strings.HasPrefix(call, "finish ") {
-					t.Errorf("the machine was asked to %s for a VM it never marked", call)
-				}
+			if calls := r.machine.called()[asked:]; !slices.Equal(calls, []string{"release " + key}) {
+				t.Errorf("the machine was asked %v for a VM it never marked", calls)
 			}
 		})
 	}
