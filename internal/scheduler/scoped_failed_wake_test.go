@@ -80,13 +80,14 @@ func TestAFailedWakeLeavesAScopedVMHaltedWhereAStopWouldLoseSomething(t *testing
 	}
 }
 
-// A hold leaves no guest running: a held session's VM that an admin's
-// failed wake ran and could not pause again is stopped with its disks
-// kept. One not held is left as the failed pause leaves it.
-func TestAHeldScopedVMAFailedWakeCannotPauseAgainIsStopped(t *testing.T) {
+// A scoped VM with no card that a failed wake ran and could not pause
+// again is stopped with its disks kept, held or not, so a hold applied
+// later finds no guest running. One holding a card is left as the failed
+// pause leaves it.
+func TestAScopedVMWithNoCardAFailedWakeCannotPauseAgainIsStopped(t *testing.T) {
 	t.Parallel()
-	for _, held := range []bool{true, false} {
-		t.Run(fmt.Sprintf("held %v", held), func(t *testing.T) {
+	for _, c := range []struct{ held, card bool }{{true, false}, {false, false}, {false, true}} {
+		t.Run(fmt.Sprintf("held %v, holds a card %v", c.held, c.card), func(t *testing.T) {
 			t.Parallel()
 			e, hr, cid := newScopedStopEnv(t, time.Hour, func(cfg *Config) { cfg.sleepAnyAgent = true }, withHolds)
 			recovered(e.sched)
@@ -94,7 +95,7 @@ func TestAHeldScopedVMAFailedWakeCannotPauseAgainIsStopped(t *testing.T) {
 			run := e.runOf(t, cid)
 			e.sleepRun(t, run)
 			wake := ctx
-			if held {
+			if c.held {
 				if err := e.sched.HoldForOperator(ctx, run, store.HoldDetector, "review"); err != nil {
 					t.Fatalf("hold: %v", err)
 				}
@@ -104,6 +105,7 @@ func TestAHeldScopedVMAFailedWakeCannotPauseAgainIsStopped(t *testing.T) {
 			hr.beforeHalt = failingHalt
 			e.sched.mu.Lock()
 			e.sched.runs[run].pendingInputs = []domain.RunInputRequest{{}}
+			e.sched.runs[run].asleepCard = c.card
 			e.sched.mu.Unlock()
 
 			err := e.sched.WakeRun(wake, run, "")
@@ -111,10 +113,10 @@ func TestAHeldScopedVMAFailedWakeCannotPauseAgainIsStopped(t *testing.T) {
 				t.Fatalf("the wake while every attach and halt fails: %v; want both failures named", err)
 			}
 			state, vm := e.sched.Sleep(run), containerState(e.container(t, run))
-			if held {
-				if _, still := e.sched.OperatorHold(run); vm != "stopped" || state.InMemory || state.AsleepSince == nil || hr.saveCount() != 0 || !still {
-					t.Fatalf("after the failed wake the session reads %+v with its VM %s after %d saves, held %v; want it asleep and stopped with its disks kept, still held",
-						state, vm, hr.saveCount(), still)
+			if !c.card {
+				if _, still := e.sched.OperatorHold(run); vm != "stopped" || state.InMemory || state.AsleepSince == nil || hr.saveCount() != 0 || still != c.held {
+					t.Fatalf("after the failed wake the session reads %+v with its VM %s after %d saves, held %v; want it asleep and stopped with its disks kept, held %v",
+						state, vm, hr.saveCount(), still, c.held)
 				}
 				return
 			}
@@ -144,17 +146,20 @@ func TestFailedWakesOfAScopedVMLeaveOneWaitOnIt(t *testing.T) {
 			t.Fatalf("the wake while every attach fails: %v; want it failed at the attach", err)
 		}
 	}
-	waits := func(want int) {
+	// Each wake waits twice: the supervision's wait, and its own while it
+	// reattaches. Their goroutines may begin after the wake returns, so the
+	// count settles only once every one has begun.
+	waits := func(begun, want int) {
 		t.Helper()
-		deadline := time.Now().Add(waitTimeout)
-		for hr.waits(cid) != want && time.Now().Before(deadline) {
-			time.Sleep(5 * time.Millisecond)
-		}
-		if n := hr.waits(cid); n != want {
-			t.Fatalf("%d waits on the VM; want %d", n, want)
+		waitFor(t, fmt.Sprintf("%d waits on the VM begun and at most %d under way", begun, want), func() bool {
+			u, b := hr.waits(cid)
+			return b == begun && u <= want
+		})
+		if u, b := hr.waits(cid); u != want || b != begun {
+			t.Fatalf("%d of %d waits on the VM under way; want %d of %d", u, b, want, begun)
 		}
 	}
-	waits(1)
+	waits(7, 1)
 
 	attachFails(hr, false)
 	e.sched.mu.Lock()
@@ -163,10 +168,10 @@ func TestFailedWakesOfAScopedVMLeaveOneWaitOnIt(t *testing.T) {
 	if err := e.sched.WakeRun(ctx, run, e.member.ID); err != nil {
 		t.Fatalf("the wake: %v", err)
 	}
-	waits(1)
+	waits(9, 1)
 	sub := e.subscribe(t)
 	e.container(t, run).exitNow(0)
-	waits(0)
+	waits(9, 0)
 	waitFor(t, "the session's end", func() bool {
 		r, err := e.db.GetRun(ctx, run)
 		return err == nil && r.Status.Terminal()

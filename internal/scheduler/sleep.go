@@ -844,9 +844,9 @@ func (s *Scheduler) stopAsleep(ctx context.Context, entry *supervised) error {
 			if keep {
 				err := s.haltAsleep(ctx, entry, cid)
 				s.mu.Lock()
-				// A hold leaves no guest running: one the pause left running
-				// is stopped, as it was before a failed wake paused any.
-				stop := err != nil && !card && !entry.asleepHalted && s.heldLocked(entry.runID) != nil
+				// One with no card the pause left running is stopped, as it was
+				// before a failed wake paused any: a later hold skips sleepers.
+				stop := err != nil && !card && !entry.asleepHalted
 				if stop {
 					entry.asleepRunning = false
 				}
