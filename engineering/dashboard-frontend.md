@@ -1762,6 +1762,14 @@ Removal also repairs the selection and open route before any refresh awaits.
   store subscription on `gitSeq[runID]`) instead of polling.
   `git.branch.renamed` first re-reads the session's record, which every view
   takes the branch's name from.
+- **A page keeps its last answer.** A page that reads its own data keeps
+  what it read while it is closed, so opening it again draws that at once
+  and the refresh replaces it in place: Memory's notes and brief and
+  Insights' numbers through `useKept` (`src/store/kept.ts`), keyed by what
+  was read; the Activity feed, which keeps the rows inside the window it
+  re-reads; Templates in its own list store; and the Docker offer's status
+  in `sysboxStatus`. Kept answers go when the member or the server changes.
+  Loading shows only for a page that has never had an answer.
 - **A failed hydration retries** on the same backoff, and the affected panes
   say the server is unreachable rather than animating skeletons forever. That
   generic copy never overwrites a more precise error already recorded.

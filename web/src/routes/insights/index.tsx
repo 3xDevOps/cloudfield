@@ -22,6 +22,7 @@ import { ranges, type RangeID } from '@/routes/insights/system/model'
 import { registerRoute, type RouteProps } from '@/routes/registry'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
+import { useKept } from '@/store/kept'
 
 const METHOD_NOT_FOUND = -32601
 const all = '@all'
@@ -55,7 +56,7 @@ type PRChecks = { checked: Set<string>; setErrors: Dispatch<SetStateAction<Recor
 
 function useScope(client: Api, scope: InsightsParams['scope'], workspace: string, timeZone: string, connection: string, prs: PRChecks, onPRChange: () => void) {
   const caps = useCapability()
-  const [load, setLoad] = useState<SectionLoad>({ kind: 'loading' })
+  const [load, setLoad] = useKept<SectionLoad>(`insights:${scope}:${workspace}:${timeZone}`, { kind: 'loading' })
   const [rereadError, setRereadError] = useState('')
   const requestID = useRef(0)
   const started = useRef(0)
@@ -75,7 +76,7 @@ function useScope(client: Api, scope: InsightsParams['scope'], workspace: string
     } catch (error) {
       if (id === requestID.current && n > landed.current) setRereadError(message(error))
     }
-  }, [client])
+  }, [client, setLoad])
 
   const reread = useCallback(async () => {
     if (lastParams.current) await reload(requestID.current, lastParams.current)
@@ -104,7 +105,8 @@ function useScope(client: Api, scope: InsightsParams['scope'], workspace: string
   const read = useCallback(async () => {
     const id = ++requestID.current
     const { from, to } = weekRange(new Date())
-    setLoad({ kind: 'loading' })
+    // The last answer stays on screen while this one is read.
+    setLoad((current) => (current.kind === 'ready' ? current : { kind: 'loading' }))
     setRereadError('')
     const params = { workspace_id: workspace, scope, from: rfc3339(from), to: rfc3339(to), time_zone: timeZone }
     lastParams.current = params
@@ -125,7 +127,7 @@ function useScope(client: Api, scope: InsightsParams['scope'], workspace: string
       if (id !== requestID.current || n < landed.current) return
       setLoad(error instanceof ApiError && (error.status === 404 || error.code === METHOD_NOT_FOUND) ? { kind: 'unsupported' } : { kind: 'failed', message: message(error) })
     }
-  }, [client, workspace, scope, timeZone, caps, refreshPRs])
+  }, [client, workspace, scope, timeZone, caps, refreshPRs, setLoad])
 
   useEffect(() => {
     if (connection === 'live') void read()

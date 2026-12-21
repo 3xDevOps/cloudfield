@@ -26,12 +26,14 @@ type Shown = { request?: SessionRequest; enter: boolean; from?: number }
  * `pending` fades out where it stood before the next one, if any, glides in:
  * the exit follows the server, never the click, so a refused answer keeps its
  * card. Until `caughtUp` the dock stays empty, so a run opened with requests
- * waiting shows them without an entrance.
+ * waiting shows them without an entrance; a run whose requests were read on an
+ * earlier visit (`seen`) shows them at once while its stream catches up.
  */
-export function RequestDock({ run, requests, caughtUp, agent, className }: {
+export function RequestDock({ run, requests, caughtUp, seen, agent, className }: {
   run: RunRecord
   requests: SessionRequest[]
   caughtUp: boolean
+  seen: boolean
   agent: AgentTerminal
   className?: string
 }) {
@@ -47,8 +49,8 @@ export function RequestDock({ run, requests, caughtUp, agent, className }: {
   if (!waiting && (target?.id !== selected.id || (target && current !== selected.index))) {
     setSelected(target ? { id: target.id, index: current } : { index: 0 })
   }
-  const [ready, setReady] = useState(caughtUp)
-  const [shown, setShown] = useState<Shown>({ request: caughtUp ? target : undefined, enter: false })
+  const [ready, setReady] = useState(caughtUp || seen)
+  const [shown, setShown] = useState<Shown>({ request: caughtUp || seen ? target : undefined, enter: false })
   if (!ready && caughtUp) {
     setReady(true)
     setShown({ request: target, enter: false })

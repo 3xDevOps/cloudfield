@@ -422,7 +422,7 @@ function AgentsPage({ client }: { client: Api }) {
             ) : <AgentsSkeleton />}
           </PageBody>
         ) : (
-          <div className={cn('min-h-full animate-fade-in motion-reduce:animate-none', inspecting && '@min-[900px]/agents:h-full')}>
+          <div className={cn('min-h-full', inspecting && '@min-[900px]/agents:h-full')}>
             {loading && <AgentsSkeleton />}
             {(agents?.length === 0 || error && !agents) && (
               <AgentsColumn>

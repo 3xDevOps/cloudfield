@@ -1517,7 +1517,10 @@ describe('the Enhanced composer draft', () => {
   it.each(['reconnecting', 'offline'] as const)('keeps the message box and its focus while the stream is %s, and sends nothing until it is live', async (down) => {
     vi.mocked(api.runInject).mockClear().mockResolvedValue(sent)
     open()
-    expect((await box()).getAttribute('placeholder')).toBe('Connecting to the agent…')
+    // Like a skeleton, the first connect's look waits 200ms.
+    const opening = await box()
+    expect(opening.getAttribute('placeholder')).not.toBe('Connecting to the agent…')
+    await waitFor(() => expect(opening.getAttribute('placeholder')).toBe('Connecting to the agent…'))
     acpSocket().open(lease)
     const field = await box()
     const placeholder = 'Message the agent, / for commands, @ for files'

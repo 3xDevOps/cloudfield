@@ -5,9 +5,11 @@ import type { Api } from '@/lib/api'
 import type { InsightsParams, InsightsResult } from '@/lib/types'
 import { InsightsRoute } from '@/routes/insights'
 import { useStore } from '@/store'
+import { useKeptAnswers } from '@/store/kept'
 import { alice, fakeApi, insights, insightsRun, otherWorkspace, serverInfo, teamInsights, workspace } from '@/test/fixtures'
 
 function seed() {
+  useKeptAnswers.setState({}, true)
   useStore.setState({
     workspaces: { [workspace.id]: workspace, [otherWorkspace.id]: otherWorkspace },
     activeWorkspace: '',
@@ -49,6 +51,15 @@ describe('insights page', () => {
     }
     const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
     expect(headings.slice(0, 2)).toEqual(['My statistics', 'Team statistics'])
+  })
+
+  it('opens again with the numbers it read last time while it reads them again', async () => {
+    const first = renderPage()
+    await within(await screen.findByRole('region', { name: sections.mine })).findByRole('article', { name: 'Sessions completed' })
+    first.unmount()
+    render(<InsightsRoute params={{}} client={fakeApi({ insightsGet: vi.fn(() => new Promise<never>(() => {})) })} />)
+    const mine = screen.getByRole('region', { name: sections.mine })
+    expect(within(mine).getByRole('article', { name: 'Sessions completed' }).textContent).toBe('Sessions completed7 sessions1 failed / 1 abandoned')
   })
 
   it('shows the three boxes for me and for the team from the server numbers', async () => {

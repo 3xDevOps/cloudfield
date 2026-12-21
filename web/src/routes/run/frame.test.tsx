@@ -644,8 +644,8 @@ describe('run frame', () => {
     const animate = vi.spyOn(Element.prototype, 'animate')
     fireEvent.click(within(screen.getByRole('region', { name: 'Changes' })).getByRole('button', { name: 'Review' }))
     expect(useStore.getState().route.params).toEqual({ runId: 'run_1', view: 'changes', diff: 'current', main: 'session' })
-    // It grows in from the workbench's right edge, its content fading in.
-    expect(animate.mock.contexts).toContain(screen.getByRole('region', { name: 'Changes' }).querySelector('[data-bench-body]'))
+    // It grows in from the workbench's right edge with its content showing.
+    expect(animate.mock.contexts).not.toContain(screen.getByRole('region', { name: 'Changes' }).querySelector('[data-bench-body]'))
     expect(document.querySelector('[data-slot=changes-bar]')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Close Changes' }))
     expect(document.querySelector('[data-slot=changes-bar]')).not.toBeNull()

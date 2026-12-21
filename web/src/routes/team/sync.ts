@@ -184,8 +184,8 @@ export async function openFeed(store: RootStore, client: Api = api): Promise<voi
   const { feedFilters, feedReadFor, beginFeed, clearFeed } = store.getState()
   if (!feedFilters.workspaceID) return
   beginFeed(true)
-  // A re-read of the same filters keeps its rows on screen until the probe
-  // answers; another filter's rows must not stand under this one.
+  // A re-read of the same filters keeps its rows on screen while it reads;
+  // another filter's rows must not stand under this one.
   if (!dequal(feedFilters, feedReadFor)) clearFeed()
   const id = store.getState().feedRequest
   let head = 0

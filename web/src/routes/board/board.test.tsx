@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { toast } from 'sonner'
 import { PaletteDialogs } from '@/components/palette/dialogs'
 import { api, ApiError } from '@/lib/api'
+import { capture } from '@/lib/flip'
 import type { AttentionItem, Event, GatewayCapabilities, MergeProposal, Run, TimelinePage, WorkspaceMirrorResult } from '@/lib/types'
 import { Board } from '@/routes/board'
 import { useReply } from '@/routes/board/card-action'
@@ -33,6 +34,11 @@ import {
 import { pickOption } from '@/test/select'
 import { atViewport } from '@/test/viewport'
 import { sizedViewport } from '@/test/virtual'
+
+vi.mock('@/lib/flip', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/flip')>()
+  return { ...actual, capture: vi.fn(actual.capture) }
+})
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
@@ -958,6 +964,16 @@ describe('layouts', () => {
     expect(useStore.getState().boardViews).toEqual({ [workspace.id]: 'list' })
     expect(screen.getByRole('button', { name: 'Finished 1' }).getAttribute('aria-expanded')).toBe('false')
     expect(column('Working').getByText('still going')).toBeDefined()
+  })
+
+  it('switches between Board and List at once, with no card travelling across the page', async () => {
+    seed([working, merged])
+    renderBoard()
+    vi.mocked(capture).mockClear()
+    await userEvent.click(screen.getByRole('tab', { name: 'List' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Board' }))
+    // Nothing measures the cards' old places to glide them from.
+    expect(capture).not.toHaveBeenCalled()
   })
 
   it('renders a long group only as far as its scroll shows', async () => {

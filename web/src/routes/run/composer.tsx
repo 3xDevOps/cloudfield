@@ -5,7 +5,7 @@ import { Confirm } from '@/components/confirm'
 import { DictationButton } from '@/components/dictation/dictation-button'
 import { useDictationState } from '@/components/dictation/state'
 import { api } from '@/lib/api'
-import { coarsePointer, useMediaQuery } from '@/lib/hooks'
+import { coarsePointer, useDelayed, useMediaQuery } from '@/lib/hooks'
 import { shortcutLabel } from '@/lib/keybindings'
 import { message } from '@/lib/format'
 import { agentNotRunning, keptCheckout } from '@/lib/needs-you'
@@ -369,7 +369,11 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   const wakeOnTyping = useWakeOnTyping(run, maySteer && !docked)
   const state = session?.state
   const stream = session?.stream
-  const connecting = stream === 'live' || stream === 'refused' ? undefined : stream === 'reconnecting' || stream === 'offline' ? 'Reconnecting to the agent…' : 'Connecting to the agent…'
+  const down = stream !== 'live' && stream !== 'refused'
+  const reconnecting = stream === 'reconnecting' || stream === 'offline'
+  // Like a skeleton, the first connect's look waits 200ms, so a session opened again keeps its look while its stream reopens.
+  const opening = useDelayed(down && !reconnecting)
+  const connecting = reconnecting ? 'Reconnecting to the agent…' : opening ? 'Connecting to the agent…' : undefined
   // Control and the background wait read as off while the stream is down: the composer keeps its last live shape.
   const lastLive = useRef<{ canAct: boolean; waiting: boolean }>(undefined)
   if (stream === 'live') lastLive.current = { canAct: control.canAct, waiting: backgroundWait(run, session) !== null }
@@ -489,7 +493,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   }
 
   const act = (chosen: Pill) => {
-    if (connecting || composerDraft(run.id).busy || images.isUploading()) return
+    if (down || composerDraft(run.id).busy || images.isUploading()) return
     if (chosen === 'ask') ask()
     else control.dispatch(() => perform(chosen))
   }

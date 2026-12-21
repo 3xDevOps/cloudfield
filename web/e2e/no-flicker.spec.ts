@@ -1,0 +1,73 @@
+// A press changes what it changes and nothing else, from its first frame:
+// between the frame before it and the settled frame after it, no pixel that
+// ends where it began moves, and nothing passes through blank. A first round
+// opens everything once, as a person who has used the app has; the second
+// round is recorded, so a page opened again must draw what it read the first
+// time. motion.md's Kept content section is the rule this holds.
+
+import type { Locator } from '@playwright/test'
+
+import { expect, test } from './fixtures'
+import { watchFrames, type WatchOptions } from './harness/frames'
+import { dockerReachable } from './harness/server'
+import { memberID, seedWorkspace } from './harness/setup'
+
+test('a press never blanks the page or moves what it did not change', async ({ page, aether }) => {
+  test.setTimeout(10 * 60 * 1000)
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  const task = 'Round invoice totals to cents'
+  const session = dockerReachable()
+  if (session) {
+    await aether.installACPMock(alice, await memberID(alice))
+    await alice.api.rpc('run.launch', { workspace_id: workspaces[0].id, harness: 'mock', mode: 'acp', task })
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(`${alice.url}&page=board`)
+  const tabs = page.getByRole('navigation', { name: 'Main navigation' })
+  await expect(tabs.getByRole('button').first()).toBeVisible()
+  const pages = (await tabs.getByRole('button').allInnerTexts()).map((text) => text.split('\n')[0].trim())
+
+  let recording = false
+  const press = async (name: string, target: Locator, options: WatchOptions = {}) => {
+    await expect(target).toBeVisible()
+    if (!recording) {
+      await target.click()
+      await page.waitForTimeout(1500)
+      return
+    }
+    // What the last press started (a glide, a read) settles first.
+    await page.waitForTimeout(800)
+    const { problems } = await watchFrames(page, () => target.click(), { pressed: target, ...options })
+    expect.soft(problems.map((p) => `frame ${p.frame}: ${p.rule}, ${p.pixels}px at ${p.box.x},${p.box.y} ${p.box.width}x${p.box.height}`), name).toEqual([])
+  }
+
+  for (const round of ['first', 'second']) {
+    recording = round === 'second'
+    for (const name of [...pages.slice(1), pages[0]]) await press(`top tab ${name}`, tabs.getByRole('button', { name: new RegExp(`^${name}`) }))
+    for (const view of ['List', 'Map', 'Lanes', 'Overlaps', 'Board']) await press(`Home's ${view}`, page.getByRole('main').getByRole('tab', { name: view, exact: true }))
+
+    // A dialog scales in by design, and its fold glides open.
+    const dialogMotion = { moving: ['[role=dialog]'] }
+    await press('New session', page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session', exact: true }), dialogMotion)
+    const dialog = page.getByRole('dialog', { name: 'New session' })
+    await press('More options', dialog.getByRole('button', { name: /^More options/ }), dialogMotion)
+    await press('Cancel', dialog.getByRole('button', { name: 'Cancel' }), dialogMotion)
+    await expect(dialog).toBeHidden()
+
+    if (!session) continue
+    // Details' live rows (In control, Watching) change when the session's stream reconnects.
+    await press('opening a session', page.getByRole('main').getByRole('heading', { name: task }), { moving: ['[data-slot=run-details]'], settle: 2500 })
+    await expect(page.getByRole('log', { name: 'Chat' }).getByText('pong').first()).toBeVisible({ timeout: 180_000 })
+    const views = page.getByRole('tablist', { name: 'Main view' })
+    await press('Trace', views.getByRole('tab', { name: /^Trace/ }))
+    await press('Chat', views.getByRole('tab', { name: /^Chat/ }))
+    // The session's cards glide to their new places by design; the rest of the page holds still.
+    const panels = page.getByRole('group', { name: 'Panels' })
+    for (const panel of ['Changes', 'Files', 'Details']) {
+      for (const turn of ['toggled', 'toggled back']) await press(`${panel} ${turn}`, panels.getByRole('button', { name: panel, exact: true }), { moving: ['[data-run-frame]'], settle: 1800 })
+    }
+    await press('Home again', tabs.getByRole('button', { name: new RegExp(`^${pages[0]}`) }))
+  }
+})
