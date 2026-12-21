@@ -1,0 +1,121 @@
+package workerpoint
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/artifact"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/fleetsession"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/workercapture"
+	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+)
+
+// Stored is what storing one stopped sandbox whole, and asking its worker
+// to remove it, takes beside the session. Every field is set.
+type Stored struct {
+	// ID tells the operation from every other. The controller chooses it
+	// once for the sandbox, keeps it, and gives it again on every retry.
+	ID string
+	// Admitted is what the controller kept of the sandbox's create.
+	Admitted workercapture.Admitted
+	// At is the capture time, chosen once and given again on every retry.
+	At time.Time
+	// Readable says, from the controller's own records, whether a guest
+	// could read the checkout.
+	Readable bool
+	DB       *store.DB
+	Objects  *artifact.Folder
+	// Kept keeps the operation and the worker's confirmation.
+	Kept *workerrelease.Deliveries
+	// Send carries the operation on the link the caller authenticated,
+	// whose epoch is the session's.
+	Send workerrelease.Send
+}
+
+// Release stores s's stopped sandbox, state disk and checkout, and has its
+// worker remove it: it returns the worker's confirmation once r.Kept
+// holds it. The session is held throughout.
+//
+// The worker's export is read once, with workercapture.Capture, while the
+// worker keeps the sandbox stopped. Only after the export has returned,
+// and the worker has given up the session's turn, is the operation kept
+// and sent: the worker reads the sandbox again for it and refuses one
+// that woke or changed since.
+//
+// A non-nil error means the sandbox may still be on the worker. The same
+// call again, with the same ID and At, stores nothing twice. Once the
+// operation is kept the sandbox may be gone and is not read again: the
+// kept operation is sent again, and nothing else, until its confirmation
+// is stored. An operation the worker refuses stays refused under its ID;
+// a sandbox that changed is stored again under a new ID and a new At.
+func (p Points) Release(ctx context.Context, s Session, r Stored) (workerrelease.Confirmation, error) {
+	none := workerrelease.Confirmation{}
+	if err := p.usable(); err != nil {
+		return none, err
+	}
+	st := r.Admitted.Statement
+	switch {
+	case r.ID == "" || r.At.IsZero() || r.DB == nil || r.Objects == nil || r.Kept == nil || r.Send == nil:
+		return none, errors.New("workerpoint: incomplete release")
+	case st.Worker != s.Worker || st.Team != s.Team || domain.RunID(st.Session) != s.Run || st.Generation != s.Generation || st.CreateID != s.CreateID:
+		return none, errors.New("workerpoint: the create kept for the release is not the session's sandbox")
+	}
+	release, err := p.Hold(ctx, s.Run)
+	if err != nil {
+		return none, fmt.Errorf("workerpoint: hold session %s: %w", s.Run, err)
+	}
+	defer release()
+
+	kept, confirmation, err := r.Kept.Resume(ctx, r.ID, r.Send)
+	switch {
+	case err == nil && (kept.Request.Run != s.Run || kept.Request.Generation != s.Generation || kept.Request.Worker != s.Worker || kept.Request.CreateID != s.CreateID):
+		return none, errors.New("workerpoint: the operation kept under this ID is of another sandbox")
+	case err == nil:
+		return confirmation, nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return none, err
+	}
+
+	worker, err := p.Reach(ctx, s.Worker)
+	if err != nil {
+		return none, fmt.Errorf("workerpoint: reach worker %s: %w", s.Worker, err)
+	}
+	var (
+		asked     bool
+		request   workerrelease.Request
+		inventory workerrelease.Inventory
+	)
+	req := fleetsession.ExportRequest{Run: s.Run, Generation: s.Generation, CreateID: s.CreateID, Epoch: s.Epoch, Kind: fleetsession.ExportParked}
+	err = worker.Export(ctx, req, func(e fleetsession.Export) error {
+		if asked {
+			return errors.New("workerpoint: the worker answered an export twice")
+		}
+		asked = true
+		snapshot, images, refusal := p.Parked(s, e, r.At, r.Readable)
+		if refusal != nil {
+			return refusal
+		}
+		var captureErr error
+		request, captureErr = workercapture.Capture(ctx, r.DB, r.Objects, r.Admitted, snapshot, images)
+		inventory = e.Inventory
+		return captureErr
+	})
+	if err == nil && !asked {
+		err = errors.New("workerpoint: the worker answered no export")
+	}
+	if err != nil {
+		return none, err
+	}
+	bound, err := workerrelease.InventoryDigest(inventory)
+	if err != nil {
+		return none, fmt.Errorf("workerpoint: %w", err)
+	}
+	return r.Kept.Deliver(ctx, workerrelease.Operation{
+		ID: r.ID, Epoch: s.Epoch, Wake: inventory.Wake, InventoryDigest: bound, Request: request,
+	}, inventory, r.Send)
+}

@@ -2,7 +2,6 @@ package fleetsession
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -93,20 +92,19 @@ type Flattener interface {
 // keeps. Nothing carries a call to it yet.
 type Exports struct {
 	r       *Residents
-	worker  string
 	disks   Flattener
 	scratch string
 }
 
-// Exports reads VMs for r's controllers on the machine named worker in
-// its own configuration, whose disks are disks. A flattened checkout is
-// written under scratch, a directory only this machine's own service
-// reads, and removed before the export returns.
-func (r *Residents) Exports(worker string, disks Flattener, scratch string) (*Exports, error) {
-	if worker == "" || disks == nil || !filepath.IsAbs(scratch) {
-		return nil, errors.New("fleet sessions: an export needs the machine's name, its disks and a scratch directory")
+// Exports reads VMs for r's controllers on this machine, whose disks are
+// disks. A flattened checkout is written under scratch, a directory only
+// this machine's own service reads, and removed before the export
+// returns.
+func (r *Residents) Exports(disks Flattener, scratch string) (*Exports, error) {
+	if disks == nil || !filepath.IsAbs(scratch) {
+		return nil, errors.New("fleet sessions: an export needs the machine's disks and a scratch directory")
 	}
-	return &Exports{r: r, worker: worker, disks: disks, scratch: scratch}, nil
+	return &Exports{r: r, disks: disks, scratch: scratch}, nil
 }
 
 // errUnexported stands for the machine's own reason, which names its
@@ -268,16 +266,12 @@ func (x *Exports) read(l *workercheck.Link, req ExportRequest, e hostvm.Exported
 		slog.Warn("fleet sessions: a state disk cannot be read", "team", l.Team, "session", req.Run, "error", err)
 		return Export{}, errUnexported
 	}
-	inv := workerrelease.Inventory{Worker: x.worker, Booted: e.Booted, Stopped: e.Stopped, Wake: e.Wake}
-	for _, c := range e.Checkouts {
-		inv.Checkouts = append(inv.Checkouts, domain.RunID(c))
-	}
-	sum := sha256.New()
-	if n, copyErr := io.Copy(sum, io.NewSectionReader(e.State, 0, info.Size())); copyErr != nil || n != info.Size() {
-		slog.Warn("fleet sessions: a state disk cannot be read", "team", l.Team, "session", req.Run, "error", copyErr)
+	// The machine's inventory as a release makes it, of the same bytes.
+	inv, err := x.r.inventory(e.Held)
+	if err != nil {
+		slog.Warn("fleet sessions: a state disk cannot be read", "team", l.Team, "session", req.Run, "error", err)
 		return Export{}, errUnexported
 	}
-	inv.Disk = artifact.Digest(sum.Sum(nil))
 	out := Export{Kind: req.Kind, Inventory: inv, Instance: e.Instance, Size: info.Size(), State: io.NewSectionReader(e.State, 0, info.Size())}
 	out.StateName, out.StateTarget = x.disks.State()
 	return out, nil

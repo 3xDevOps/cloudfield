@@ -166,7 +166,7 @@ func newExportHouse(t *testing.T) *exportHouse {
 		func(string) (func(), error) { return func() {}, nil })
 	t.Cleanup(func() { _ = teams.Close() })
 	out := &exportHouse{house: h, e: e, disks: &flattening{e: e}, scratch: t.TempDir()}
-	x, err := h.s.Residents(teams).Exports("worker-1", out.disks, out.scratch)
+	x, err := h.s.Residents(teams).Exports(out.disks, out.scratch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestAStoppedVMIsExportedUnderItsLockAsAReleaseReadsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := workerrelease.Inventory{
-		Worker: "worker-1", Booted: true, Stopped: true, Wake: 4,
+		Worker: testWorker, Booted: true, Stopped: true, Wake: 4,
 		Disk: sha256.Sum256([]byte("state of " + key)), Checkouts: []domain.RunID{"run-1"},
 	}
 	if got.asked != 1 || !got.locked || got.Kind != ExportParked || got.Instance != "instance of "+key || !got.Clean ||
@@ -340,7 +340,7 @@ func TestARunningVMsCloneIsReadWithoutItsLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.asked != 1 || got.locked || got.Kind != ExportLive || got.Clean || got.Inventory.Stopped || !got.Inventory.Booted || got.Inventory.Wake != 6 ||
-		got.Inventory.Worker != "worker-1" || got.Inventory.Disk != artifact.Digest(sha256.Sum256([]byte("state of "+key))) ||
+		got.Inventory.Worker != testWorker || got.Inventory.Disk != artifact.Digest(sha256.Sum256([]byte("state of "+key))) ||
 		got.state != "state of "+key || got.Checkout != nil || !slices.Equal(got.Inventory.Checkouts, []domain.RunID{"run-2"}) {
 		t.Fatalf("the clone was read as %+v with the lock held=%v", got.Export, got.locked)
 	}
@@ -404,15 +404,12 @@ func TestAnExportKeepsTheSessionsTurnUntilItsBytesAreTaken(t *testing.T) {
 	leave()
 }
 
-func TestExportsNeedTheMachinesNameItsDisksAndAScratchDirectory(t *testing.T) {
+func TestExportsNeedTheMachinesDisksAndAScratchDirectory(t *testing.T) {
 	h := newExportHouse(t)
-	for name, build := range map[string]func() (*Exports, error){
-		"no name":            func() (*Exports, error) { return h.x.r.Exports("", h.disks, h.scratch) },
-		"no disks":           func() (*Exports, error) { return h.x.r.Exports("worker-1", nil, h.scratch) },
-		"a relative scratch": func() (*Exports, error) { return h.x.r.Exports("worker-1", h.disks, "scratch") },
-	} {
-		if x, err := build(); err == nil || x != nil {
-			t.Errorf("exports with %s were made", name)
-		}
+	if x, err := h.x.r.Exports(nil, h.scratch); err == nil || x != nil {
+		t.Error("exports with no disks were made")
+	}
+	if x, err := h.x.r.Exports(h.disks, "scratch"); err == nil || x != nil {
+		t.Error("exports with a relative scratch directory were made")
 	}
 }
