@@ -262,7 +262,7 @@ function terminal(current: Job, rows: HTMLElement) {
  * A copy of the page's words, laid over them, rises to `to` once the heading has gone. With `face`, the words change
  * typeface in one step at the bottom of a short dip, so no frame shows two copies.
  */
-function rise(current: Job, to: (copy: DOMRect) => { left: number; top: number }, face?: Keyframe): { copy: HTMLElement; flight: Animation } | null {
+function rise(current: Job, to: (copy: DOMRect) => { left: number; top: number }, face?: Partial<CSSStyleDeclaration>): { copy: HTMLElement; flight: Animation } | null {
   const text = current.text
   if (!text?.value.trim()) return null
   const style = getComputedStyle(text)
@@ -291,13 +291,10 @@ function rise(current: Job, to: (copy: DOMRect) => { left: number; top: number }
   const flight = play(copy, [{ translate: '0 0' }, { translate: `${end.left - own.left}px ${end.top - own.top}px` }], motion, { fill: 'both' })
   keep(current, flight)
   if (face) {
-    keep(current, play(copy, [
-      { ...from, opacity: 1 },
-      { ...from, opacity: 0.3, offset: 0.3 },
-      { ...face, opacity: 0.3, offset: 0.3 },
-      { ...face, opacity: 1, offset: 0.55 },
-      { ...face, opacity: 1 },
-    ], { ...motion, easing: '--ease-linear' }, { fill: 'both' }))
+    // The dip runs on the compositor; the typeface changes once, at its bottom.
+    keep(current, play(copy, [{ opacity: 1 }, { opacity: 0.3, offset: 0.3 }, { opacity: 1, offset: 0.55 }, { opacity: 1 }], { ...motion, easing: '--ease-linear' }, { fill: 'both' }))
+    const swap = window.setTimeout(() => Object.assign(copy.style, face), time('--duration-100') + 0.3 * time('--duration-launch-rise'))
+    current.undo.push(() => clearTimeout(swap))
   }
   return { copy, flight }
 }

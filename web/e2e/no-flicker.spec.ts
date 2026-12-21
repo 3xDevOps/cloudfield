@@ -81,4 +81,17 @@ test('a press never blanks the page or moves what it did not change', async ({ p
     }
     await press('Home again', tabs.getByRole('button', { name: new RegExp(`^${pages[0]}`) }))
   }
+
+  // A launch hands New session over to its session: the page, the session's card and the box travelling to its dock
+  // move by design; nothing else may flicker or pass through blank on the way.
+  for (const round of session ? ['first', 'second'] : []) {
+    recording = round === 'second'
+    await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session', exact: true }).click()
+    const launch = page.getByRole('region', { name: 'New session' })
+    await launch.getByLabel('Task').fill(`${task}, launched ${round}`)
+    await page.waitForTimeout(1500)
+    await press('Launch', launch.getByRole('button', { name: 'Launch', exact: true }), { moving: ['section[aria-label="New session"]', '[data-slot=chat-card]', '[data-slot=composer]'], settle: 5000 })
+    await expect(launch).toBeHidden({ timeout: 60_000 })
+    await page.waitForTimeout(1000)
+  }
 })

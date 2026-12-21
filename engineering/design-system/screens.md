@@ -406,6 +406,10 @@ Write the task, pick agent, model, mode and workspace, launch.
   options row (`launch-options`), notes, the login's lines, and More options (`launch-more`).
 - **Heading:** "What should the agent do?" in `text-page-title`, centred, 24px above the box (16px on a phone). It is
   the page's second heading: the toolbar's New session is the `h1`.
+- **Field:** the [stream field](surfaces.md#stream-field) at full strength behind the column, parting around the box,
+  under the toolbar and never over the sidebar or the page kept under New session. It is released from upstream each
+  time the page opens while the box is already drawn and focused, and bends under a mouse pointer
+  ([motion.md](motion.md#stream-field)).
 - **Above the box,** so nothing pushes the box from below: the newest closed draft as a neutral
   [callout](surfaces.md#banners-and-callouts) with Restore and Discard, the older ones behind "2 more closed drafts";
   a Linear issue or a Needs you follow-up offered while a draft is open ("Use ENG-9 instead", "Keep the draft"); a
@@ -422,7 +426,9 @@ Write the task, pick agent, model, mode and workspace, launch.
   drop overlay.
 - **Keys:** Enter launches whenever Launch is on, with no task too where the mode allows one, and Shift+Enter adds a
   line, as in a session's chat; a held Enter launches nothing. `⌘Enter` launches from anywhere on the page. On a
-  touch screen Enter adds a line and the Launch button launches. Esc goes back to the page New session was opened
+  touch screen Enter adds a line and the Launch button launches. An accepted launch hands the page over to the
+  session ([motion.md](motion.md#launch-hand-off)); a refused one leaves it as it was, with the server's reason above
+  the box. Esc goes back to the page New session was opened
   from, keeping the draft. Esc, Cancel, Delete draft and Close give focus back to what opened New session; the Resume
   new session draft row, which hides while the page shows, comes back as a new button that `data-launch-opener` finds.
 - **Options row,** 8px under the box: the pickers as quiet pills ([forms.md](forms.md#selects-and-comboboxes)) that
