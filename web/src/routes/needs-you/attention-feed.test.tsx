@@ -1,6 +1,6 @@
-import { renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { api } from '@/lib/api'
-import { useAttention, useAttentionFeed, useEndedRuns } from '@/routes/needs-you/attention'
+import { useAttention, useAttentionFeed, useEndedRuns, useKeptRefresh } from '@/routes/needs-you/attention'
 import { useStore } from '@/store'
 import { run, runRecords } from '@/test/fixtures'
 
@@ -95,6 +95,43 @@ describe('useEndedRuns', () => {
     await waitFor(() => expect(api.runList).toHaveBeenCalledWith({ ids: ['run_gone'], ancestors: true }))
     expect(api.attentionList).toHaveBeenCalledTimes(1)
   })
+
+  it('reads the subsessions a kept-checkout item lists', async () => {
+    useStore.setState({ capabilities: { gateway: 'remote', methods: ['*'], ws: [] }, hydrated: true, runsPaged: true, runs: {} })
+    useAttention.setState({ items: [{
+      kind: 'checkout-kept', run_id: 'run_kept_lead', workspace_id: 'wsp_1', title: 'lead', harness: 'claude', reason: 'Checkouts kept for 1 subsession',
+      kept: [{ run_id: 'run_kept_sub', title: 'sub', branch: 'cloudfield/sub', reason: 'a stash holds work' }],
+    }] })
+    renderHook(() => useEndedRuns())
+    await waitFor(() => expect(api.runList).toHaveBeenCalledWith({ ids: ['run_kept_lead', 'run_kept_sub'], ancestors: true }))
+  })
+})
+
+describe('useKeptRefresh', () => {
+  const kept = { branch: 'b', outcome: 'checkout-kept', head: '', size: 0, whole: true, bound: 0, error: 'a stash holds work', note: '', kept: true } as const
+
+  it.each([
+    ['a session ends', { status: 'completed' }],
+    ['the server keeps a checkout', { publish_refusals: [kept] }],
+  ] as const)('reads the list again when %s, and not on another change', async (_, change) => {
+    useStore.setState({ capabilities: { gateway: 'remote', methods: ['*'], ws: [] }, runs: runRecords(run({ id: 'run_lead', status: 'running' })) })
+    useAttention.setState({ items: [] })
+    renderHook(() => useKeptRefresh())
+    await waitFor(() => expect(api.attentionList).toHaveBeenCalled())
+    vi.mocked(api.attentionList).mockClear()
+    act(() => useStore.getState().patchRun('run_lead', { reason: 'agent working' }))
+    expect(api.attentionList).not.toHaveBeenCalled()
+    act(() => useStore.getState().patchRun('run_lead', { ...change, publish_refusals: 'publish_refusals' in change ? [...change.publish_refusals] : undefined }))
+    await waitFor(() => expect(api.attentionList).toHaveBeenCalledTimes(1))
+  })
+})
+
+it('gives the Needs you rule the kept-checkout items the list holds, in the server words', () => {
+  const reason = 'Checkouts kept for 2 subsessions'
+  useAttention.setState({ items: [{ kind: 'checkout-kept', run_id: 'run_lead', workspace_id: 'wsp_1', title: 'lead', harness: 'claude', reason }] })
+  expect(useStore.getState().keptItems).toEqual({ run_lead: reason })
+  useAttention.setState({ items: null })
+  expect(useStore.getState().keptItems).toBeNull()
 })
 
 it('gives the Needs you rule the ended items the list holds, in the server words', () => {

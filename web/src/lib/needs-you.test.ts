@@ -38,6 +38,29 @@ describe('a checkout the server keeps', () => {
   ] satisfies [string, Partial<Run>][])('is not listed when %s', (_, over) => {
     expect(needsYou(ended(over), stateContext())?.id).not.toBe('checkout-kept')
   })
+
+  const subsession = (over: Partial<Run> = {}) => ended({ id: 'run_child', parent_run_id: 'run_parent', ...over })
+
+  it('lists an ended parent the server names for its subsessions, in its words, though it keeps none itself', () => {
+    const parent = record({ id: 'run_parent', status: 'completed', state: '', review: 'ready' })
+    const words = 'Checkouts kept for 3 subsessions'
+    const ctx = stateContext({ keptItems: { run_parent: words } })
+    expect(presentRun(parent, ctx)).toMatchObject({ reason: words, needsYou: { id: 'checkout-kept' } })
+    expect(needsYou({ ...parent, status: 'running' }, ctx)?.id).not.toBe('checkout-kept')
+  })
+
+  it('lists an attached subsession only where a server item names it, and a detached one as any session', () => {
+    expect(needsYou(subsession(), stateContext({ runs: { run_parent: record({ id: 'run_parent', status: 'completed' }) }, endedItems: {}, keptItems: { run_parent: 'Checkouts kept for 1 subsession' } }))).toBeUndefined()
+    expect(needsYou(subsession(), stateContext({ keptItems: { run_child: 'Checkouts kept for 1 subsession' } }))?.id).toBe('checkout-kept')
+    expect(needsYou(subsession({ detached: true }), stateContext({ keptItems: {} }))?.id).toBe('checkout-kept')
+  })
+
+  it('lists an attached subsession before the list is read only once the store holds its parent as ended', () => {
+    const parent = (status: Run['status']) => ({ run_parent: record({ id: 'run_parent', status }) })
+    expect(needsYou(subsession(), stateContext({ runs: parent('running') }))).toBeUndefined()
+    expect(needsYou(subsession(), stateContext())).toBeUndefined()
+    expect(needsYou(subsession(), stateContext({ runs: parent('completed') }))?.id).toBe('checkout-kept')
+  })
 })
 
 describe("an open session's diff a refusal stopped", () => {

@@ -31,6 +31,8 @@ export interface StateContext {
   endedItems?: Record<string, string> | null
   /** The sessions with a question to the viewer, by run ID, with the server's words for the oldest; absent until attention.list is read. */
   askItems?: Record<string, AskItem> | null
+  /** The server's checkout-kept items, by run ID, with its words; null or absent until attention.list is read. */
+  keptItems?: Record<string, string> | null
   /** Server time minus this device's, in ms. */
   serverOffset?: number
   now: number
@@ -422,9 +424,16 @@ export const needsYouConditions: NeedsYouCondition[] = [
     target: 'run',
     background: true,
     always: true,
-    holds: (run) => isTerminal(run.status) && !run.archived_at && checkoutAttention(run) !== undefined,
+    // An item lists an ended parent for its subsessions' checkouts, which no record of its own says.
+    holds: (run, ctx) =>
+      isTerminal(run.status) &&
+      !run.archived_at &&
+      (ctx.keptItems?.[run.id] !== undefined ||
+        (checkoutAttention(run) !== undefined && (!outcomeHeld(run) || (!ctx.keptItems && parentEnded(run, ctx))))),
     resolvers: (run) => [run.member_id],
-    reason: (run) => {
+    reason: (run, ctx) => {
+      const item = ctx.keptItems?.[run.id]
+      if (item !== undefined) return item
       const kept = checkoutAttention(run)!
       return `Checkout kept for branch ${kept.branch}${kept.error ? `: ${kept.error}` : ''}`
     },
@@ -448,7 +457,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
       (ctx.endedItems?.[run.id] !== undefined ||
         (!(run.status === 'failed' && run.outcome_unseen === true) &&
           ctx.now + (ctx.serverOffset ?? 0) - Date.parse(run.stateChangedAt) <= endedShownForMs &&
-          (!outcomeHeld(run) || parentEnded(run, ctx)))),
+          (!outcomeHeld(run) || (!ctx.endedItems && parentEnded(run, ctx))))),
     resolvers: (run) => [run.member_id],
     reason: (run, ctx) =>
       ctx.endedItems?.[run.id] ??

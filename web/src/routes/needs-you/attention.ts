@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import { api, ApiError, codeMethodNotFound } from '@/lib/api'
 import { message } from '@/lib/format'
-import { edgeNotice, type EdgeNeed, needsYouConditions } from '@/lib/needs-you'
+import { edgeNotice, type EdgeNeed, keptCheckout, needsYouConditions } from '@/lib/needs-you'
 import { groupLabel } from '@/lib/status'
 import type { AttentionItem } from '@/lib/types'
 import { sameIdentity, useStore } from '@/store'
 import { queuedSteers } from '@/store/collaboration'
 import { useCapability, useIsSuperAdmin } from '@/store/hooks'
 import { useHeldRuns } from '@/store/run-history'
+import { isTerminal } from '@/store/runs'
 import { byChange, type RunTree, type SidebarGroup } from '@/store/selectors'
 
 interface Attention {
@@ -34,6 +35,7 @@ useStore.subscribe((state, previous) => {
 useAttention.subscribe((state, previous) => {
   if (state.items === previous.items) return
   useStore.getState().setEndedItems(state.items && Object.fromEntries(state.items.filter((item) => item.kind === 'ended').map((item) => [item.run_id, item.reason])))
+  useStore.getState().setKeptItems(state.items && Object.fromEntries(state.items.filter((item) => item.kind === 'checkout-kept').map((item) => [item.run_id, item.reason])))
   // The server lists a session's questions oldest first: the first one's words stand for them.
   useStore.getState().setAskItems(state.items && Object.fromEntries(state.items.filter((item) => item.kind === 'ask').reverse().map((item) => [item.run_id, { reason: item.reason, question: item.question!.id }])))
 })
@@ -279,7 +281,7 @@ const changeKey = (s: ReturnType<typeof useStore.getState>) => {
 }
 
 /**
- * Holds the session of each `ended` and `checkout-kept` item, with the sessions it is listed under, so the session
+ * Holds the session of each `ended` and `checkout-kept` item and those it lists, with the sessions they are under, so the session
  * list shows it, and Resume and Discard on its row: one that ended may be older than the finished sessions a load
  * reads, or a subsession. A desktop window reads the list for this once when nothing has.
  */
@@ -289,7 +291,7 @@ export function useEndedRuns() {
   useEffect(() => {
     if (supported && items === null) void refreshAttention()
   }, [supported, items])
-  useHeldRuns(useMemo(() => (items ?? []).filter((item) => item.kind === 'ended' || item.kind === 'checkout-kept').map((item) => item.run_id), [items]))
+  useHeldRuns(useMemo(() => (items ?? []).filter((item) => item.kind === 'ended' || item.kind === 'checkout-kept').flatMap((item) => [item.run_id, ...(item.kept ?? []).map((kept) => kept.run_id)]), [items]))
 }
 
 /** A gateway older than attention.list has no Needs you page; the phone lands on the board. */
@@ -308,6 +310,19 @@ export function useQuestionRefresh() {
   useEffect(() => {
     if (supported && events > 0) void refreshAttention()
   }, [supported, events])
+}
+
+/**
+ * Reads the list again when a session ends, reopens or is archived, or the server keeps or drops its checkout: only the
+ * list says which ended parent stands for its subsessions' kept checkouts.
+ */
+export function useKeptRefresh() {
+  const supported = useAttentionSupported()
+  const runs = useStore((s) => s.runs)
+  const key = useMemo(() => Object.values(runs).flatMap((run) => (isTerminal(run.status) || keptCheckout(run) ? `${run.id}:${run.status}:${run.archived_at}:${keptCheckout(run) !== undefined}` : [])).join('|'), [runs])
+  useEffect(() => {
+    if (supported) void refreshAttention()
+  }, [supported, key])
 }
 
 let feedTimer: ReturnType<typeof setTimeout> | null = null

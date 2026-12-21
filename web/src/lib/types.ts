@@ -244,6 +244,8 @@ export interface AttentionItem {
   question?: AttentionQuestion
   /** On an `assistant_card` item: the waiting card, whose title is `title` and whose target is `reason`. */
   card?: { id: string; expires_at: string; not_alone?: string }
+  /** On an ended parent's `checkout-kept` item: each repository kept for its subsessions, oldest first, so one with two has two entries. */
+  kept?: { run_id: string; title: string; branch: string; reason: string }[]
 }
 
 export interface RunInputRespondResult {
