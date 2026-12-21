@@ -116,9 +116,10 @@ describe('a hand-off on the page', () => {
     act(() => { vi.advanceTimersByTime(50) })
     expect(result.current.hand.leave).toEqual({ runID: 'run-1', phase: 'handing' })
     session('run-1')
-    act(() => { vi.advanceTimersByTime(20) })
+    // jsdom has no motion tokens, so every duration is 0 ms: step one timer at a time to see the leave before its end.
+    act(() => { vi.advanceTimersToNextTimer() })
     expect(result.current.hand.leave).toMatchObject({ phase: 'leaving', way: 'plain' })
-    act(() => { vi.advanceTimersByTime(250) })
+    act(() => { vi.advanceTimersToNextTimer() })
     expect(result.current.hand.leave).toBeNull()
     expect(result.current.hand.generation).toBe(before + 1)
     expect(result.current.landing).toBe('landed')
@@ -128,7 +129,9 @@ describe('a hand-off on the page', () => {
     vi.useFakeTimers()
     const { result } = renderHook(() => useLaunchLeave())
     act(() => beginLeave(page, 'run-2', 'tui'))
-    act(() => { vi.advanceTimersByTime(1300) })
+    act(() => { vi.advanceTimersByTime(1200) })
+    expect(result.current.leave).toEqual({ runID: 'run-2', phase: 'handing' })
+    act(() => { vi.advanceTimersToNextTimer() })
     expect(result.current.leave).toMatchObject({ phase: 'leaving', way: 'plain' })
   })
 
@@ -153,7 +156,7 @@ describe('a hand-off on the page', () => {
     frame.innerHTML = '<div data-slot="chat-card"><div data-slot="first-message"><p><span>Round the totals</span></p></div><div data-slot="composer"><div></div></div></div>'
     frame.querySelector('p')!.getBoundingClientRect = () => new DOMRect(0, 0, 300, 44)
     document.body.append(frame)
-    act(() => { vi.advanceTimersByTime(20) })
+    act(() => { vi.advanceTimersToNextTimer() })
     const copy = document.querySelector<HTMLElement>('.launch-words')!
     expect([copy.style.maxWidth, copy.style.maxHeight]).toEqual(['300px', '44px'])
   })
