@@ -104,6 +104,13 @@ func (e *Engine) RestoreWorkerGit(ctx context.Context, run *domain.Run, g recove
 	if !validObjectID(tree) {
 		return errors.New("gitengine: missing published file snapshot")
 	}
+	observed, err := e.refTip(ctx, store, snapshotPublishedHeadRef)
+	if err != nil {
+		return err
+	}
+	if observed != head {
+		return errors.New("gitengine: published files do not match the staged session head")
+	}
 	if err = e.requireSnapshotTree(ctx, store, tree); err != nil {
 		return err
 	}

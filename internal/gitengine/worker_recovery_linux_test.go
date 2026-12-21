@@ -3,6 +3,7 @@ package gitengine
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -130,7 +131,31 @@ func TestRecoverPublishedFilesAndGitWork(t *testing.T) {
 	if err = recordVMHead(key, store, head); err != nil {
 		t.Fatal(err)
 	}
-	gitOutput(t, store, "update-ref", snapshotPublishedRef, tree)
+	gitOutput(t, store, "update-ref", "refs/aether/base", meta.Base+"^{tree}")
+	record := func(at, files string, publish func(string, string) error) error {
+		t.Helper()
+		_, recordErr := s.e.recordWatchSnapshot(ctx, 0, key, meta.Base, at, func() (string, bool, error) {
+			fresh, retainErr := s.e.retainSnapshot(ctx, store, files)
+			return files, fresh, retainErr
+		}, publish)
+		return recordErr
+	}
+	interrupted := errors.New("interrupted publication")
+	if err = record(head, tree, func(string, string) error { return interrupted }); !errors.Is(err, interrupted) {
+		t.Fatal(err)
+	}
+	// The new request must finish the earlier pair before staging its own.
+	if err = record(meta.Base, gitOutput(t, store, "rev-parse", meta.Base+"^{tree}"), func(files, observed string) error {
+		if files != tree || observed != head {
+			t.Fatalf("retried %s at %s, want %s at %s", files, observed, tree, head)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if gotHead := gitOutput(t, store, "rev-parse", snapshotPublishedHeadRef); gotHead != head {
+		t.Fatalf("published head: %s", gotHead)
+	}
 	run := &domain.Run{ID: key, WorkspaceID: meta.Workspace, BaseCommit: meta.Base, Branch: meta.Branch, Machine: "first", VMGeneration: 3}
 
 	gitOutput(t, s.repo, "update-ref", "-d", "refs/heads/"+meta.Branch)
@@ -154,7 +179,42 @@ func TestRecoverPublishedFilesAndGitWork(t *testing.T) {
 		g.git(tmp, nil, "read-tree", "--reset", "-u", files)
 		return nil
 	}
+	// A commit can reach the controller before the next file snapshot.
+	newer := gitOutput(t, store, append(strings.Fields(testAuthor), "commit-tree", gitOutput(t, store, "rev-parse", meta.Base+"^{tree}"), "-p", head, "-m", "new commit")...)
+	setHead := func(id string) {
+		t.Helper()
+		gitOutput(t, store, "update-ref", "refs/heads/"+meta.Branch, id)
+		if recordErr := recordVMHead(key, store, id); recordErr != nil {
+			t.Fatal(recordErr)
+		}
+		prepared, prepareErr := s.e.PrepareWorkerGit(ctx, run, g)
+		if prepareErr != nil || prepared != id {
+			t.Fatalf("prepare %s: %s, %v", id, prepared, prepareErr)
+		}
+		gitOutput(t, dir, "reset", "--hard", prepared)
+	}
+	setHead(newer)
+	if err = record(newer, gitOutput(t, store, "rev-parse", newer+"^{tree}"), func(string, string) error { return ErrSnapshotStorageLimit }); !errors.Is(err, ErrSnapshotStorageLimit) {
+		t.Fatal(err)
+	}
+	if present, refErr := s.e.refExists(ctx, store, snapshotInflightHeadRef); refErr != nil || present {
+		t.Fatalf("pending head after refusal: %v, %v", present, refErr)
+	}
+	if err = s.e.RestoreWorkerGit(ctx, run, g, func(context.Context, domain.RunID, string, string) error {
+		t.Fatal("replayed an older snapshot over a newer commit")
+		return nil
+	}); err == nil {
+		t.Fatal("accepted stale published files")
+	}
+	setHead(head)
 	recoverGit := func() error { return s.e.RestoreWorkerGit(ctx, run, g, apply) }
+	gitOutput(t, store, "update-ref", "-d", snapshotPublishedHeadRef)
+	if err = recoverGit(); err == nil {
+		t.Fatal("accepted files without a recorded head")
+	}
+	if err = record(head, tree, nil); err != nil {
+		t.Fatal(err)
+	}
 	if err = s.e.RestoreWorkerGit(ctx, run, g, func(context.Context, domain.RunID, string, string) error { return nil }); err == nil {
 		t.Fatal("accepted missing working files")
 	}
