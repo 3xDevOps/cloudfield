@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -34,12 +35,17 @@ const (
 	prBranchReadsPerSearch = 10
 	// prRefreshReads bounds the pull requests one run.close_check reads
 	// again, prRefreshAtOnce how many at a time and prRefreshWait how long
-	// it waits for them; one observed within prRefreshEvery is not read.
+	// it waits for them; one is read at most every prRefreshEvery.
 	prRefreshReads  = 20
 	prRefreshAtOnce = 5
 	prRefreshWait   = 3 * time.Second
 	prRefreshEvery  = 30 * time.Second
-	prFailedLimit   = 1024
+	prTriedLimit    = 1024
+	// prReadsAtOnce and prReadsPerMinute are the close check reads of a
+	// login: two full checks at once, then a quarter of the 5000 requests an
+	// hour GitHub allows it, at two a read. The member's own gh shares them.
+	prReadsAtOnce    = 2 * prRefreshReads
+	prReadsPerMinute = 10
 )
 
 // newPRSearchLimiter allows a login prSearchesPerMinute searches in any
@@ -196,31 +202,43 @@ type prKey struct {
 
 func keyOf(pr *store.RunPullRequest) prKey { return prKey{pr.RunID, pr.Repository, pr.Number} }
 
-// prTried is when a close check last read pr, or failed to.
-func (s *Server) prTried(pr *store.RunPullRequest) time.Time {
-	s.prMu.Lock()
-	defer s.prMu.Unlock()
-	if at := s.prFailed[keyOf(pr)]; at.After(pr.ObservedAt) {
+// lastTry is when pr was last read, or a close check last started to.
+// Callers hold s.prMu.
+func (s *Server) lastTry(pr *store.RunPullRequest) time.Time {
+	if at := s.prTried[keyOf(pr)]; at.After(pr.ObservedAt) {
 		return at
 	}
 	return pr.ObservedAt
 }
 
-func (s *Server) notePRFailed(pr *store.RunPullRequest) {
+// claimPRRead reports whether a close check may read pr with home's GitHub
+// login now, and counts it as tried, so no other check reads it meanwhile.
+func (s *Server) claimPRRead(pr *store.RunPullRequest, home domain.MemberID) bool {
+	limiter, _ := s.prReads.LoadOrStore(home, rate.NewLimiter(rate.Every(time.Minute/prReadsPerMinute), prReadsAtOnce))
 	s.prMu.Lock()
 	defer s.prMu.Unlock()
-	if s.prFailed == nil || len(s.prFailed) >= prFailedLimit {
-		s.prFailed = make(map[prKey]time.Time)
+	if time.Since(s.lastTry(pr)) < prRefreshEvery {
+		return false
 	}
-	s.prFailed[keyOf(pr)] = time.Now()
+	if len(s.prTried) >= prTriedLimit {
+		maps.DeleteFunc(s.prTried, func(_ prKey, at time.Time) bool { return time.Since(at) >= prRefreshEvery })
+	}
+	if len(s.prTried) >= prTriedLimit || !limiter.(*rate.Limiter).Allow() {
+		return false
+	}
+	if s.prTried == nil {
+		s.prTried = make(map[prKey]time.Time)
+	}
+	s.prTried[keyOf(pr)] = time.Now()
+	return true
 }
 
 // refreshPullRequests reads again from GitHub the recorded pull requests of
 // the runs ids and their subsessions that actor reaches and that were neither
 // merged nor closed, longest untried first, each with the login of its run's
-// home. One it does not read in time, or at all, stays as last observed; a
-// write still running then ends behind the caller. An error reading a run is
-// left to the check, which reads it again.
+// home, as claimPRRead allows. One it does not read in time, or at all,
+// stays as last observed; a write still running then ends behind the caller.
+// An error reading a run is left to the check, which reads it again.
 func (s *Server) refreshPullRequests(ctx context.Context, actor permissions.Actor, ids []string) {
 	if s.cfg.Services.GitHub == nil {
 		return
@@ -230,7 +248,7 @@ func (s *Server) refreshPullRequests(ctx context.Context, actor permissions.Acto
 		pr    *store.RunPullRequest
 		tried time.Time
 	}
-	var due []read
+	var open []read
 	seen := map[domain.RunID]bool{}
 	add := func(run *domain.Run) {
 		if seen[run.ID] {
@@ -239,8 +257,10 @@ func (s *Server) refreshPullRequests(ctx context.Context, actor permissions.Acto
 		seen[run.ID] = true
 		prs, _ := s.cfg.Store.RunPullRequests(ctx, run.ID)
 		for _, pr := range prs {
-			if pr.State != "merged" && pr.State != "closed" && time.Since(pr.ObservedAt) >= prRefreshEvery {
-				due = append(due, read{run, pr, s.prTried(pr)})
+			if pr.State != "merged" && pr.State != "closed" {
+				s.prMu.Lock()
+				open = append(open, read{run, pr, s.lastTry(pr)})
+				s.prMu.Unlock()
 			}
 		}
 	}
@@ -256,10 +276,10 @@ func (s *Server) refreshPullRequests(ctx context.Context, actor permissions.Acto
 			}
 		}
 	}
-	slices.SortStableFunc(due, func(a, b read) int { return a.tried.Compare(b.tried) })
+	slices.SortStableFunc(open, func(a, b read) int { return a.tried.Compare(b.tried) })
 	bounded, cancel := context.WithTimeout(ctx, prRefreshWait)
 	defer cancel()
-	if len(due) == 0 || !s.beginHandler() {
+	if len(open) == 0 || !s.beginHandler() {
 		return
 	}
 	done := make(chan struct{})
@@ -268,15 +288,19 @@ func (s *Server) refreshPullRequests(ctx context.Context, actor permissions.Acto
 		defer close(done)
 		var reads errgroup.Group
 		reads.SetLimit(prRefreshAtOnce)
-		for _, r := range due[:min(len(due), prRefreshReads)] {
+		left := prRefreshReads
+		for _, r := range open {
+			if left == 0 || bounded.Err() != nil {
+				break
+			}
+			home := r.run.HomeMember()
+			if !s.claimPRRead(r.pr, home) {
+				continue
+			}
+			left--
 			reads.Go(func() error {
-				if bounded.Err() != nil {
-					return nil
-				}
-				home := r.run.HomeMember()
 				_, observed, err := s.cfg.Services.GitHub.PullRequest(bounded, home, r.pr.Repository, r.pr.Number)
 				if err != nil {
-					s.notePRFailed(r.pr)
 					if !errors.Is(err, githubservice.ErrNoLogin) {
 						slog.Warn("sshd: read a session's pull request for its close check", "run", r.run.ID, "repository", r.pr.Repository, "number", r.pr.Number, "home", home, "error", err)
 					}

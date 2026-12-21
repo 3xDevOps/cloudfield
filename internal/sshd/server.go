@@ -234,9 +234,11 @@ type Server struct {
 	// those searches.
 	prMu       sync.Mutex
 	prSearched map[domain.RunID]bool
-	// prFailed holds, under prMu, when a close check last failed to read a
-	// pull request, for at most prFailedLimit of them.
-	prFailed   map[prKey]time.Time
+	// prTried holds, under prMu, when a close check last started to read a
+	// pull request, for at most prTriedLimit of them. prReads holds each
+	// member's *rate.Limiter of those reads.
+	prTried    map[prKey]time.Time
+	prReads    sync.Map
 	prSearches sync.Map
 	// handshakes and edgeHandshakes are separate pre-auth budgets, so a
 	// flood relayed by an edge cannot shed direct and tailnet clients.

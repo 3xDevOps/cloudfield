@@ -135,8 +135,8 @@ func TestCloseCheckReadsStalePullRequestsAgain(t *testing.T) {
 	})
 
 	closeCheckOf(t, e, lead)
-	if got, again := gh.taken(), []string{me + " acme/api#4"}; !reflect.DeepEqual(got, again) {
-		t.Errorf("reads of a second check = %q, want only the failed one %q", got, again)
+	if got := gh.taken(); len(got) != 0 {
+		t.Errorf("reads of a second check = %q, want none, the failed one included", got)
 	}
 }
 
@@ -204,8 +204,17 @@ func TestCloseCheckReadsNoPullRequestOutOfReach(t *testing.T) {
 	}
 }
 
-// Pull requests that keep failing to read do not hold the cap: one not yet
-// tried goes before them.
+// ageTries makes every try of a pull request by older.
+func ageTries(e *testEnv, by time.Duration) {
+	e.srv.prMu.Lock()
+	defer e.srv.prMu.Unlock()
+	for key, at := range e.srv.prTried {
+		e.srv.prTried[key] = at.Add(-by)
+	}
+}
+
+// Pull requests that keep failing to read do not hold the cap: they are
+// skipped until their time comes, and then go after one not yet tried.
 func TestCloseCheckReadsPastFailingPullRequests(t *testing.T) {
 	t.Parallel()
 	failing := make([]int, prRefreshReads)
@@ -213,19 +222,95 @@ func TestCloseCheckReadsPastFailingPullRequests(t *testing.T) {
 		failing[i] = i + 1
 	}
 	last := prRefreshReads + 1
-	gh := newPRAnswers(map[int]string{last: "merged"}, failing...)
+	for name, c := range map[string]struct {
+		age  time.Duration
+		want int
+	}{"at once": {0, 1}, "once they are due again": {prRefreshEvery, prRefreshReads}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			gh := newPRAnswers(map[int]string{last: "merged"}, failing...)
+			e := newTestEnv(t, func(c *Config) { c.Services.GitHub = gh })
+			lead := leadSession(t, e, "lead")
+			for n := 1; n <= last; n++ {
+				recordPR(t, e, lead, n, "open", lead.Branch, "main", time.Now().Add(-48*time.Hour+time.Duration(n)*time.Minute))
+			}
+			check := closeCheckOf(t, e, lead)
+			if got := gh.taken(); len(got) != prRefreshReads || len(check.Warnings) != last {
+				t.Fatalf("the first check made %d reads and has %d warnings, want %d and %d", len(got), len(check.Warnings), prRefreshReads, last)
+			}
+			ageTries(e, c.age)
+			check = closeCheckOf(t, e, lead)
+			got := gh.taken()
+			if len(got) != c.want || !slices.Contains(got, fmt.Sprintf("%s acme/api#%d", e.member.ID, last)) || len(check.Warnings) != last-1 {
+				t.Errorf("the second check read %q and has %d warnings, want %d reads, #%d among them, and %d warnings", got, len(check.Warnings), c.want, last, last-1)
+			}
+		})
+	}
+}
+
+func TestCloseChecksAtOnceReadAPullRequestOnce(t *testing.T) {
+	t.Parallel()
+	const prs = 10
+	answers := map[int]string{}
+	var want []string
+	gh := newPRAnswers(answers)
 	e := newTestEnv(t, func(c *Config) { c.Services.GitHub = gh })
 	lead := leadSession(t, e, "lead")
-	for n := 1; n <= last; n++ {
-		recordPR(t, e, lead, n, "open", lead.Branch, "main", time.Now().Add(-48*time.Hour+time.Duration(n)*time.Minute))
+	for n := 1; n <= prs; n++ {
+		answers[n] = "open"
+		recordPR(t, e, lead, n, "open", lead.Branch, "main", time.Now().Add(-time.Hour))
+		want = append(want, fmt.Sprintf("%s acme/api#%d", e.member.ID, n))
 	}
-	for i, want := range []int{last, last - 1, last - 1} {
-		if check := closeCheckOf(t, e, lead); len(check.Warnings) != want {
-			t.Errorf("check %d has %d warnings, want %d", i+1, len(check.Warnings), want)
+	slices.Sort(want)
+	actor, err := resolveActor(t.Context(), e.store, e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var checks sync.WaitGroup
+	for range 8 {
+		checks.Go(func() { e.srv.refreshPullRequests(t.Context(), actor, []string{string(lead.ID)}) })
+	}
+	checks.Wait()
+	if got := gh.taken(); !reflect.DeepEqual(got, want) {
+		t.Errorf("eight checks at once read %q, want each pull request once", got)
+	}
+}
+
+// The reads spend the home member's GitHub login, so the limit is the
+// login's, whichever sessions are checked.
+func TestCloseCheckLimitsReadsPerLogin(t *testing.T) {
+	t.Parallel()
+	answers := map[int]string{}
+	gh := newPRAnswers(answers)
+	e := newTestEnv(t, func(c *Config) { c.Services.GitHub = gh })
+	_, home := addMember(t, e, "Hal", domain.RoleCollaborator, false)
+	number := 0
+	lead := func(title string, home domain.MemberID) *domain.Run {
+		r := leadSession(t, e, title)
+		kid := endedSubsession(t, e, r, title+"-kid", "c1", func(r *domain.Run) { r.HomeMemberID = home })
+		for range prRefreshReads {
+			number++
+			answers[number] = "open"
+			recordPR(t, e, kid, number, "open", kid.Branch, "main", time.Now().Add(-time.Hour))
 		}
-		if got := len(gh.taken()); got != prRefreshReads {
-			t.Errorf("check %d read %d pull requests, want %d", i+1, got, prRefreshReads)
+		return r
+	}
+	leads := []*domain.Run{lead("one", home.ID), lead("two", home.ID), lead("three", home.ID)}
+	other := lead("other", e.member.ID)
+	started := time.Now()
+	reads := 0
+	for _, r := range leads {
+		if check := closeCheckOf(t, e, r); len(check.Warnings) != prRefreshReads+1 {
+			t.Errorf("%s has %d warnings, want each pull request's and the subsession's", r.Title, len(check.Warnings))
 		}
+		reads += len(gh.taken())
+	}
+	if refilled := int(time.Since(started).Minutes()*prReadsPerMinute) + 1; reads < prReadsAtOnce || reads > prReadsAtOnce+refilled {
+		t.Errorf("%d reads with one login, want %d", reads, prReadsAtOnce)
+	}
+	closeCheckOf(t, e, other)
+	if got := len(gh.taken()); got != prRefreshReads {
+		t.Errorf("%d reads with another login, want %d", got, prRefreshReads)
 	}
 }
 
