@@ -22,6 +22,8 @@ type reader struct {
 	say    func(q Query) (Answer, error)
 	dials  int
 	closes int
+	// wait makes a query go unanswered until its context ends.
+	wait bool
 }
 
 type exchange struct {
@@ -38,10 +40,14 @@ func (e exchange) Close() error {
 	return nil
 }
 
-func (e exchange) Current(_ context.Context, q Query) (Answer, error) {
+func (e exchange) Current(ctx context.Context, q Query) (Answer, error) {
 	e.r.mu.Lock()
-	say := e.r.say
+	say, wait := e.r.say, e.r.wait
 	e.r.mu.Unlock()
+	if wait {
+		<-ctx.Done()
+		return Answer{}, ctx.Err()
+	}
 	return say(q)
 }
 
@@ -92,7 +98,7 @@ func newRefreshBench(t *testing.T) *refreshBench {
 		Review: func() { b.reviews++ },
 		Failed: func(err error) { b.failed = append(b.failed, err) },
 		Now:    func() time.Time { return b.now },
-		Every:  time.Hour,
+		Every:  time.Hour, Timeout: time.Minute,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -254,6 +260,72 @@ func TestRefreshWithoutACurrentViewHoldsAdmission(t *testing.T) {
 	}
 }
 
+// A view dated after this controller's clock is not taken early, and is
+// taken by the read made once the clock reached it.
+func TestRefreshWaitsForAViewDatedAhead(t *testing.T) {
+	b := newRefreshBench(t)
+	if err := b.refresh(b.reader.current("view-7-12")); err != nil {
+		t.Fatal(err)
+	}
+	ahead := v813()
+	ahead.IssuedAt, ahead.ExpiresAt = t0.Add(2*time.Second), t0.Add(2*time.Second+MaxLife)
+	b.reader.views["view-ahead"] = ahead
+	wantErr(t, b.refresh(b.reader.current("view-ahead")), ErrExpired)
+	b.wantAdmit("w1", ErrSuperseded)
+	if !b.r.RefreshDue() {
+		t.Fatal("no read is due after a view that could not be taken yet")
+	}
+	b.now = t0.Add(2 * time.Second)
+	if err := b.refresh(b.reader.current("view-ahead")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.admit("w1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An answer past the Reader's deadline is none, a read that outlasts its
+// own time ends, and the next read is on a new connection.
+func TestRefreshDeadlinesAndReconnect(t *testing.T) {
+	b := newRefreshBench(t)
+	if err := b.refresh(b.reader.current("view-7-12")); err != nil {
+		t.Fatal(err)
+	}
+	var channels []string
+	err := b.refresh(func(q Query) (Answer, error) {
+		channels = append(channels, q.Channel)
+		b.now = b.now.Add(time.Minute + time.Second)
+		return b.reader.current("view-8-13")(q)
+	})
+	wantErr(t, err, ErrRequest)
+	if _, err = b.admit("w2"); err != nil {
+		t.Fatalf("a late answer changed admission: %v", err)
+	}
+
+	b.f.cfg.Timeout = time.Millisecond
+	b.reader.wait = true
+	wantErr(t, b.f.Refresh(context.Background()), context.DeadlineExceeded)
+	b.f.cfg.Timeout, b.reader.wait = time.Minute, false
+	if _, err = b.admit("w2"); err != nil {
+		t.Fatalf("a read that ran out of time changed admission: %v", err)
+	}
+
+	err = b.refresh(func(q Query) (Answer, error) {
+		channels = append(channels, q.Channel)
+		return b.reader.current("view-8-13")(q)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.wantAdmit("w2", ErrNotAssigned)
+	if len(channels) != 2 || channels[0] == channels[1] {
+		t.Fatalf("channels of two reads: %q", channels)
+	}
+	if b.reader.closes != b.reader.dials {
+		t.Fatalf("%d of %d connections closed", b.reader.closes, b.reader.dials)
+	}
+}
+
 // clock is a time that a test moves while Run reads it.
 type clock struct {
 	mu  sync.Mutex
@@ -300,7 +372,7 @@ func TestRunReadsAtStartOnChangeAndWhenDue(t *testing.T) {
 			default:
 			}
 		},
-		Now: at.Now, Every: 5 * time.Millisecond,
+		Now: at.Now, Every: 5 * time.Millisecond, Timeout: time.Minute,
 	})
 	if err != nil {
 		t.Fatal(err)
