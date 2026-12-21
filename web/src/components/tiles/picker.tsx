@@ -36,7 +36,7 @@ export function Picker({ tileId, runId, autoFocus, onPicked, className }: {
   const [search, setSearch] = useState('')
   const groups = useSidebarGroups()
   const role = useSelfRole()
-  const openDialog = useStore((s) => s.openPaletteDialog)
+  const openLaunch = useStore((s) => s.openLaunch)
   const routeView = useStore((s) => s.route.params.view)
   // cmdk reports the item the pointer or the arrow keys are on only while its value is controlled.
   const [pointed, setPointed] = useState('')
@@ -129,7 +129,7 @@ export function Picker({ tileId, runId, autoFocus, onPicked, className }: {
             variant="secondary"
             onClick={() => {
               onPicked?.()
-              openDialog('launch')
+              openLaunch()
             }}
           >
             <Plus aria-hidden />

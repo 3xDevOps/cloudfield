@@ -37,7 +37,7 @@ test('the first run completes', async ({ page, aether }) => {
   await wizard.agent.skip().click()
 
   await wizard.expectStep('First session')
-  // The launch dialog's own form, with the same mode rules.
+  // New session's own form, with the same mode rules.
   await expect(wizard.firstRun.section.getByRole('radiogroup', { name: 'Mode' })).toBeVisible()
   await wizard.firstRun.launch('Claude Code', 'write the result file')
 

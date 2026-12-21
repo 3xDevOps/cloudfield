@@ -54,13 +54,13 @@ test('a press never blanks the page or moves what it did not change', async ({ p
     for (const name of [...pages.slice(1), pages[0]]) await press(`top tab ${name}`, tabs.getByRole('button', { name: new RegExp(`^${name}`) }))
     for (const view of ['List', 'Map', 'Lanes', 'Overlaps', 'Board']) await press(`Home's ${view}`, page.getByRole('main').getByRole('tab', { name: view, exact: true }))
 
-    // A dialog scales in by design, and its fold glides open.
-    const dialogMotion = { moving: ['[role=dialog]'] }
-    await press('New session', page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session', exact: true }), dialogMotion)
-    const dialog = page.getByRole('dialog', { name: 'New session' })
-    await press('More options', dialog.getByRole('button', { name: /^More options/ }), dialogMotion)
-    await press('Cancel', dialog.getByRole('button', { name: 'Cancel' }), dialogMotion)
-    await expect(dialog).toBeHidden()
+    // New session's page settles its own pieces, and its fold glides open.
+    const launchMotion = { moving: ['section[aria-label="New session"]'] }
+    await press('New session', page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session', exact: true }), launchMotion)
+    const launch = page.getByRole('region', { name: 'New session' })
+    await press('More options', launch.getByRole('button', { name: /^More options/ }), launchMotion)
+    await press('Cancel', launch.getByRole('button', { name: 'Cancel' }), launchMotion)
+    await expect(launch).toBeHidden()
   }
 
   // Opening a session adds to Activity, so the session's rounds come after the pages'.

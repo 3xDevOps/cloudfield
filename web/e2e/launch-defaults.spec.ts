@@ -1,6 +1,6 @@
 // Saved launch choices live on the server: Bob saves an account in the
-// launch dialog on a desktop browser, and a phone-sized browser of his opens
-// on it in Settings and the launch dialog. Alice, the other member, keeps her
+// New session page on a desktop browser, and a phone-sized browser of his opens
+// on it in Settings and New session. Alice, the other member, keeps her
 // own. Once Alice stops sharing, Bob's saved account shows as unusable with
 // the server's reason on both screens.
 //
@@ -20,7 +20,7 @@ async function openLaunch(page: Page, onPhone: boolean): Promise<Locator> {
     ? page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'New session' })
     : page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' })
   await button.click()
-  const dialog = page.getByRole('dialog', { name: 'New session' })
+  const dialog = page.getByRole('region', { name: 'New session' })
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('combobox', { name: 'Agent' })).toBeVisible()
   await dialog.getByRole('button', { name: /^More options/ }).click()

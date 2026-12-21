@@ -5,8 +5,8 @@ import { SignInSheet } from '@/components/agents/sign-in-dialog'
 import { setDictationState } from '@/components/dictation/state'
 import { readClosedLaunchDrafts, readLaunchDraft, saveLaunchDraft, type LaunchDraft } from '@/components/launch/draft'
 import { takeLaunchImages } from '@/components/launch/launch-images'
-import { LaunchDialog } from '@/components/launch/launch-dialog'
-import { PaletteDialogs } from '@/components/palette/dialogs'
+import { LaunchHost, LaunchPage } from '@/components/launch/launch-page'
+import { ResumeDraftButton } from '@/components/shell/new-run-button'
 import { DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
 import { useStore } from '@/store'
@@ -41,7 +41,7 @@ beforeEach(() => {
   useStore.setState({
     workspaces: { [workspace.id]: workspace },
     activeWorkspace: workspace.id,
-    paletteDialog: 'launch',
+    paletteDialog: null,
     paletteLaunchTask: '',
     paletteLaunchLinear: null,
     launchDraft: null,
@@ -51,7 +51,7 @@ beforeEach(() => {
     linkStatus: null,
     identityKey: null,
     paletteRunID: null,
-    route: { name: 'board', params: {} },
+    route: { name: 'launch', params: {} },
     runs: {},
     launchDefaults: {},
     savedLaunchDefaults: {},
@@ -77,14 +77,14 @@ const allowDraftStorage = () => useStore.getState().setCapabilities({ gateway: '
 const androidCaps = { gateway: 'local', methods: ['*'], ws: [], local: ['link.status', 'link.switch'] }
 
 async function open({ options = true } = {}) {
-  render(<LaunchDialog />)
+  render(<LaunchPage />)
   await waitFor(() => expect(launchButton().disabled).toBe(false))
   if (options) showOptions()
 }
 
 /** Renders the form with More options open. */
 function renderDialog() {
-  const view = render(<LaunchDialog />)
+  const view = render(<LaunchPage />)
   showOptions()
   return view
 }
@@ -101,28 +101,29 @@ const draft = (over: Partial<LaunchDraft> = {}): LaunchDraft => ({
 })
 
 describe('reopening', () => {
-  it('starts a fresh form when New run opens again while the last panel is still leaving', async () => {
-    render(<PaletteDialogs />)
+  it('starts a fresh form when New session opens again after Close', async () => {
+    render(<LaunchHost />)
     fireEvent.change(await screen.findByLabelText('Task'), { target: { value: 'first task' } })
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
-    act(() => useStore.getState().openPaletteDialog('launch'))
+    expect(useStore.getState().route.name).toBe('board')
+    act(() => useStore.getState().openLaunch())
     expect(((await screen.findAllByLabelText('Task')).at(-1) as HTMLTextAreaElement).value).toBe('')
-    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(screen.getAllByRole('region', { name: 'New session' })).toHaveLength(1)
   })
 })
 
 describe('saved launch draft', () => {
   // Closed with its draft kept, the form waits for New session or the Resume button beside it.
-  const collapsed = () => useStore.getState().paletteDialog === null && useStore.getState().launchDraft !== null
-  const resume = () => act(() => useStore.getState().openPaletteDialog('launch'))
-  // A click outside the modal form lands on its scrim.
-  const clickOutside = () => userEvent.click(document.querySelector<HTMLElement>('[data-slot=dialog-overlay]')!)
+  const collapsed = () => useStore.getState().route.name !== 'launch' && useStore.getState().launchDraft !== null
+  const resume = () => act(() => useStore.getState().openLaunch())
+  // Another page, opened from the sidebar or with Back.
+  const clickOutside = () => act(() => useStore.getState().navigate('board'))
 
   it('discards an untouched blank draft without saving an automatic mode fallback', async () => {
     vi.mocked(api.agentList).mockResolvedValue([claude({ enhanced_installed: false })])
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 3, defaults: { agent: 'claude', agents: { claude: { mode: 'acp' } } } })
     useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.launch', 'agent.list', 'account.list', 'launch.defaults.get', 'launch.defaults.set'], ws: [] } })
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(modeSelect().textContent).toBe('Standard'))
     expect(useLaunchDefaults.getState().result?.defaults.agents?.claude.mode).toBe('acp')
     await clickOutside()
@@ -133,7 +134,7 @@ describe('saved launch draft', () => {
 
   it('keeps the blank draft when an outside click interrupts active dictation', async () => {
     const box = { current: null }
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     act(() => setDictationState(box, { active: true }))
     try {
@@ -145,7 +146,7 @@ describe('saved launch draft', () => {
   })
 
   it('collapses on an outside click and restores the task and mode', async () => {
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     setTask('keep my unfinished prompt')
     await pickMode('Standard')
@@ -158,7 +159,7 @@ describe('saved launch draft', () => {
   })
 
   it('keeps the draft on Escape and restores it through New session', async () => {
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     setTask('Escape preserves this')
     await userEvent.keyboard('{Escape}')
@@ -169,10 +170,10 @@ describe('saved launch draft', () => {
   })
 
   it('keeps a blank draft collapsed with Escape when the page is clicked after it', async () => {
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     await userEvent.keyboard('{Escape}')
-    expect(useStore.getState().paletteDialog).toBeNull()
+    expect(useStore.getState().route.name).toBe('board')
     await userEvent.click(document.body)
     await waitFor(() => expect(collapsed()).toBe(true))
   })
@@ -180,17 +181,17 @@ describe('saved launch draft', () => {
   it('recovers the task, mode and model collapsed after a reload without applying saved defaults over them', async () => {
     allowDraftStorage()
     useStore.getState().setIdentityKey('server/alice')
-    const view = render(<PaletteDialogs />)
+    const view = render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     setTask('recover after browser restart')
     await pickMode('Standard')
     await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'draft-model')
     view.unmount()
-    useStore.setState({ identityKey: null, launchDraft: null, paletteDialog: null })
+    useStore.setState({ identityKey: null, launchDraft: null, route: { name: 'board', params: {} } })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 2, defaults: { agents: { claude: { mode: 'headless', model: 'other-model' } } } })
     useLaunchDefaults.setState({ result: null, error: null })
     useStore.getState().setIdentityKey('server/alice')
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     expect(screen.queryByLabelText('Task')).toBeNull()
     expect(collapsed()).toBe(true)
     resume()
@@ -202,10 +203,31 @@ describe('saved launch draft', () => {
     expect(useStore.getState().launchDraft).toBeNull()
   })
 
+  it('opens the kept draft when the page loads before the member is known', async () => {
+    allowDraftStorage()
+    saveLaunchDraft('server/alice', draft({ task: 'kept before the reload' }))
+    render(<LaunchHost />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('')
+    act(() => useStore.getState().setIdentityKey('server/alice'))
+    await waitFor(() => expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('kept before the reload'))
+    expect(screen.getByRole('button', { name: 'Delete draft' })).toBeTruthy()
+  })
+
+  it('keeps a task typed before the member is known over the kept draft', async () => {
+    allowDraftStorage()
+    saveLaunchDraft('server/alice', draft({ task: 'kept before the reload' }))
+    render(<LaunchHost />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    setTask('typed while signing in')
+    act(() => useStore.getState().setIdentityKey('server/alice'))
+    await waitFor(() => expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('typed while signing in'))
+  })
+
   it('deletes a fresh form with Cancel', async () => {
     allowDraftStorage()
     useStore.getState().setIdentityKey('server/alice')
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     setTask('discard me')
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -214,7 +236,7 @@ describe('saved launch draft', () => {
     act(() => {
       useStore.getState().setIdentityKey('server/bob')
       useStore.getState().setIdentityKey('server/alice')
-      useStore.getState().openPaletteDialog('launch')
+      useStore.getState().openLaunch()
     })
     expect((await screen.findByLabelText('Task') as HTMLTextAreaElement).value).toBe('')
     expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull()
@@ -223,7 +245,7 @@ describe('saved launch draft', () => {
   it('keeps a form closed with X, offers it after a reload, and restores it in place of the new form', async () => {
     allowDraftStorage()
     useStore.getState().setIdentityKey('server/alice')
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     setTask('closed with x')
     await userEvent.click(screen.getByRole('button', { name: 'Close' }))
@@ -232,7 +254,7 @@ describe('saved launch draft', () => {
     act(() => {
       useStore.getState().setIdentityKey('server/bob')
       useStore.getState().setIdentityKey('server/alice')
-      useStore.getState().openPaletteDialog('launch')
+      useStore.getState().openLaunch()
     })
     expect((await screen.findByLabelText('Task') as HTMLTextAreaElement).value).toBe('')
     expect(screen.getByText('closed with x')).toBeTruthy()
@@ -247,7 +269,7 @@ describe('saved launch draft', () => {
     await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
     expect(useStore.getState().launchDraft).toBeNull()
     expect(useStore.getState().closedLaunchDrafts.map((kept) => kept.task)).toEqual(['typed before restoring'])
-    act(() => useStore.getState().openPaletteDialog('launch'))
+    act(() => useStore.getState().openLaunch())
     await userEvent.click(await screen.findByRole('button', { name: 'Discard' }))
     expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull()
     expect(readClosedLaunchDrafts('server/alice').drafts).toEqual([])
@@ -257,17 +279,17 @@ describe('saved launch draft', () => {
   it('keeps every form closed with X, newest first, until each is restored or discarded', async () => {
     allowDraftStorage()
     useStore.getState().setIdentityKey('server/alice')
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     setTask('first closed')
     await userEvent.click(screen.getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
-    act(() => useStore.getState().openPaletteDialog('launch'))
+    act(() => useStore.getState().openLaunch())
     setTask('second closed')
     await userEvent.click(await screen.findByRole('button', { name: 'Close' }))
     await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
     expect(readClosedLaunchDrafts('server/alice').drafts.map((kept) => kept.task)).toEqual(['second closed', 'first closed'])
-    act(() => useStore.getState().openPaletteDialog('launch'))
+    act(() => useStore.getState().openLaunch())
     expect(await screen.findAllByRole('button', { name: 'Restore' })).toHaveLength(1)
     expect(screen.getByText('second closed')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: '1 more closed draft' }))
@@ -280,7 +302,7 @@ describe('saved launch draft', () => {
     allowDraftStorage()
     useStore.getState().setIdentityKey('server/alice')
     useStore.getState().closeLaunchDraft(draft({ id: 'closed-a', task: 'closed A' }))
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     setTask('typed B')
     const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation((key) => {
@@ -296,7 +318,7 @@ describe('saved launch draft', () => {
     allowDraftStorage()
     localStorage.setItem('aether.launch-draft.v1:server%2Falice', '{')
     useStore.getState().setIdentityKey('server/alice')
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     expect(useStore.getState().launchDraftError).toContain('Could not read saved launch draft')
     setTask('closed during a read error')
@@ -306,7 +328,7 @@ describe('saved launch draft', () => {
   })
 
   it('stores a draft closed before the gateway\'s capabilities were known', () => {
-    useStore.setState({ paletteDialog: null })
+    useStore.setState({ route: { name: 'board', params: {} } })
     useStore.getState().setIdentityKey('server/alice')
     useStore.getState().closeLaunchDraft(draft({ task: 'closed while pending' }))
     expect(localStorage.getItem('aether.launch-drafts.closed.v1:server%2Falice')).toBeNull()
@@ -328,12 +350,12 @@ describe('saved launch draft', () => {
   })
 
   it('keeps a reopened draft on X and deletes it with Delete draft', async () => {
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     setTask('collapsed first')
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
-    act(() => useStore.getState().openPaletteDialog('launch'))
+    act(() => useStore.getState().openLaunch())
     expect(await screen.findByRole('button', { name: 'Delete draft' })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(useStore.getState().closedLaunchDrafts.map((kept) => kept.task)).toEqual(['collapsed first']))
@@ -343,12 +365,12 @@ describe('saved launch draft', () => {
   it('keeps Delete draft off while a reopened draft launches, so a refusal still has the draft', async () => {
     let refuse!: (reason: Error) => void
     vi.mocked(api.runLaunch).mockImplementation(() => new Promise((_, reject) => { refuse = reject }))
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     setTask('reopened, then launched')
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
-    act(() => useStore.getState().openPaletteDialog('launch'))
+    act(() => useStore.getState().openLaunch())
     const remove = await screen.findByRole('button', { name: 'Delete draft' }) as HTMLButtonElement
     fireEvent.click(launchButton())
     expect(remove.disabled).toBe(true)
@@ -360,7 +382,7 @@ describe('saved launch draft', () => {
   it('drops the closed draft of a form closed with X during its launch once the launch succeeds', async () => {
     let finish!: (value: ReturnType<typeof run>) => void
     vi.mocked(api.runLaunch).mockImplementation(() => new Promise((resolve) => { finish = resolve }))
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     setTask('launched, then closed')
     fireEvent.click(launchButton())
@@ -379,15 +401,15 @@ describe('saved launch draft', () => {
   it('keeps a pending blank-task launch on an outside click and clears the draft on success', async () => {
     let finish!: (value: ReturnType<typeof run>) => void
     vi.mocked(api.runLaunch).mockImplementation(() => new Promise((resolve) => { finish = resolve }))
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     fireEvent.click(launchButton())
     await clickOutside()
     await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
     resume()
     expect(launchButton().getAttribute('aria-busy')).toBe('true')
-    // Read out, but off screen on a phone, where the full-width Launch keeps its width.
-    expect(screen.getByText('Launching…').className).toContain('max-md:sr-only')
+    // Read out only: Launch shows its own spinner.
+    expect(screen.getByText('Launching…').className).toBe('sr-only')
     expect(api.runLaunch).toHaveBeenCalledOnce()
     await act(async () => finish(run()))
     await waitFor(() => expect(useStore.getState().launchDraft).toBeNull())
@@ -398,7 +420,7 @@ describe('saved launch draft', () => {
     vi.mocked(api.runLaunchOrWait).mockResolvedValue({
       waiting: { id: 'run-w', workspace_id: workspace.id, harness: 'claude', state: 'waiting', refusal: 'scheduler: insufficient host memory headroom', attempts: 0, passed: 0, created_at: '2026-11-27T22:00:00Z', expires_at: '2026-11-28T22:00:00Z' },
     })
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunchOrWait).toHaveBeenCalledOnce())
@@ -415,7 +437,7 @@ describe('saved launch draft', () => {
     vi.mocked(api.runLaunchOrWait).mockResolvedValue({
       waiting: { id: 'run-w', workspace_id: workspace.id, harness: 'claude', state: 'waiting', refusal, attempts: 0, passed: 0, created_at: '2026-11-27T22:00:00Z', expires_at: '2026-11-28T22:00:00Z' },
     })
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     fireEvent.click(launchButton())
     await waitFor(() => expect(message).toHaveBeenCalledWith('The launch waits and starts by itself.', { description: refusal }))
@@ -433,7 +455,7 @@ describe('saved launch draft', () => {
       .mockRejectedValueOnce(Object.assign(new Error('run.launch: workspace is being deleted'), { code: -32009 }))
       .mockRejectedValueOnce(Object.assign(new Error('run.launch: the launch under idempotency_key "k" waited for room and ended expired: no room; use a new key to launch again'), { code: -32004 }))
       .mockRejectedValueOnce(Object.assign(new Error('run.launch: workspace is being deleted'), { code: -32009 }))
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     for (const calls of [1, 2, 3, 4, 5, 6]) {
       fireEvent.click(launchButton())
@@ -453,7 +475,7 @@ describe('saved launch draft', () => {
   it('keeps the task and refusal when a collapsed launch fails', async () => {
     let refuse!: (reason: Error) => void
     vi.mocked(api.runLaunch).mockImplementation(() => new Promise((_, reject) => { refuse = reject }))
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     setTask('retry this task')
     fireEvent.click(launchButton())
@@ -468,7 +490,7 @@ describe('saved launch draft', () => {
 
   it('keeps the draft repository when the sidebar changes workspace after collapse', async () => {
     useStore.setState({ workspaces: { [workspace.id]: workspace, [otherWorkspace.id]: otherWorkspace } })
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     setTask('keep this repository')
     await userEvent.keyboard('{Escape}')
@@ -483,7 +505,7 @@ describe('saved launch draft', () => {
   it('isolates recovery by server and member', async () => {
     allowDraftStorage()
     useStore.getState().setIdentityKey('server/alice')
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     setTask('Alice private draft')
     act(() => useStore.getState().setIdentityKey('other-server/alice'))
@@ -516,7 +538,7 @@ describe('saved launch draft', () => {
     const saved = draft()
     const key = 'aether.launch-draft.v1:server%2Falice'
     localStorage.setItem(key, JSON.stringify(saved))
-    useStore.setState({ paletteDialog: null })
+    useStore.setState({ route: { name: 'board', params: {} } })
     useStore.getState().setIdentityKey('server/alice')
     expect(useStore.getState().launchDraft).toBeNull()
     expect(useStore.getState().launchDraftError).toContain('has not answered yet')
@@ -578,7 +600,7 @@ describe('saved launch draft', () => {
     allowDraftStorage()
     localStorage.setItem('aether.launch-draft.v1:server%2Falice', '{')
     useStore.getState().setIdentityKey('server/alice')
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     setTask('keep this new task in memory')
     await waitFor(() => expect(useStore.getState().launchDraft?.task).toBe('keep this new task in memory'))
 
@@ -682,6 +704,14 @@ describe('new run', () => {
     useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.launch', 'agent.list', 'account.list'], ws: [] } })
   })
 
+  it('marks the task required for a Background session', async () => {
+    await open()
+    const task = () => screen.getByLabelText('Task') as HTMLTextAreaElement
+    expect(task().required).toBe(false)
+    await pickMode('Background')
+    expect(task().required).toBe(true)
+  })
+
   it('says a pasted image waits for the message box, which a Background session never has', async () => {
     const info = vi.spyOn(toast, 'info')
     await open()
@@ -693,20 +723,53 @@ describe('new run', () => {
     expect(info).toHaveBeenLastCalledWith('A Background session cannot take images: its task is text only and it takes no input after it starts.')
   })
 
-  it('returns focus to what had it before the dialog opened', async () => {
-    render(<button type="button">Board</button>)
+  it('returns focus to what opened the page after Esc', async () => {
+    useStore.setState({ route: { name: 'board', params: {} } })
+    render(<><button type="button">Board</button><LaunchHost /></>)
     const before = screen.getByRole('button', { name: 'Board' })
     before.focus()
-    const close = vi.fn(() => useStore.setState({ paletteDialog: null }))
-    useStore.setState({ closePaletteDialog: close })
-    const view = renderDialog()
+    act(() => useStore.getState().openLaunch())
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     expect(document.activeElement).toBe(screen.getByLabelText('Task'))
 
     await userEvent.keyboard('{Escape}')
-    view.unmount()
 
+    expect(useStore.getState().route.name).toBe('board')
     await waitFor(() => expect(document.activeElement).toBe(before))
+  })
+
+  it.each([
+    ['Cancel', ''],
+    ['Close', 'keep this as a closed draft'],
+    ['Delete draft', 'drop this draft'],
+  ])('returns focus to what opened the page after %s, which ends the form', async (action, task) => {
+    if (action === 'Delete draft') useStore.setState({ launchDraft: draft({ task, reopened: true }) })
+    useStore.setState({ route: { name: 'board', params: {} } })
+    render(<><button type="button">Board</button><LaunchHost /></>)
+    const before = screen.getByRole('button', { name: 'Board' })
+    before.focus()
+    act(() => useStore.getState().openLaunch())
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    if (action === 'Close') setTask(task)
+
+    await userEvent.click(screen.getByRole('button', { name: action }))
+
+    expect(useStore.getState().route.name).toBe('board')
+    expect(screen.queryByLabelText('Task')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(before))
+  })
+
+  it('returns focus after Esc to the Resume draft row that opened the page, which comes back as a new button', async () => {
+    useStore.setState({ route: { name: 'board', params: {} }, launchDraft: draft() })
+    render(<><ResumeDraftButton /><LaunchHost /></>)
+    screen.getByRole('button', { name: 'Resume new session draft' }).focus()
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+
+    await userEvent.keyboard('{Escape}')
+
+    expect(useStore.getState().route.name).toBe('board')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Resume new session draft' })))
   })
 
   it('keeps Launch off with a reason while its workspace no longer exists, and keeps the task', async () => {
@@ -747,7 +810,6 @@ describe('new run', () => {
     install.focus()
     fireEvent.keyDown(install, { key: 'Enter' })
     expect(useStore.getState().route.name).toBe('agents')
-    expect(useStore.getState().paletteDialog).toBeNull()
   })
 
   it('ends the phone Agent list with Install more agents, which sends the person to Agents', async () => {
@@ -761,7 +823,6 @@ describe('new run', () => {
     install.focus()
     fireEvent.keyDown(install, { key: 'Enter' })
     expect(useStore.getState().route.name).toBe('agents')
-    expect(useStore.getState().paletteDialog).toBeNull()
   })
 
   it('says a signed-out agent is signed out, and shows the problem, without refusing the launch', async () => {
@@ -926,7 +987,7 @@ describe('new run', () => {
     await userEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledTimes(1))
     expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).not.toHaveProperty('branch')
-    useStore.setState({ paletteDialog: 'launch' })
+    useStore.setState({ route: { name: 'launch', params: {} } })
     cleanup()
     const refusal = 'cannot name the branch "main": it is a protected branch name. Choose another name.'
     vi.mocked(api.runLaunch).mockRejectedValueOnce(new Error(refusal))
@@ -996,7 +1057,7 @@ describe('new run', () => {
     await open()
     fireEvent.click(launchButton())
     await waitFor(() => expect(success).toHaveBeenCalledWith('Session launched within the server limit: 8 CPUs, not 64.'))
-    useStore.setState({ paletteDialog: 'launch' })
+    useStore.setState({ route: { name: 'launch', params: {} } })
     cleanup()
     await open()
     fireEvent.click(launchButton())
@@ -1311,7 +1372,7 @@ describe('new run', () => {
     expect(useStore.getState().launchDefaults.claude).not.toHaveProperty('effort')
   })
 
-  it('keeps a long refusal in the scrolling form, with Launch and its summary outside it', async () => {
+  it('shows a long refusal above the box, in the page that scrolls', async () => {
     atViewport(320, { pointer: 'coarse', height: 568 })
     const model = 'custom/' + 'long-id-'.repeat(14)
     const branch = 'invalid branch '.repeat(10)
@@ -1324,9 +1385,10 @@ describe('new run', () => {
     fireEvent.click(launch)
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toContain(refusal)
-    expect(launch.form!.classList).toContain('overflow-y-auto')
+    expect(launch.form!.parentElement!.classList).toContain('overflow-y-auto')
     expect(launch.form!.contains(alert)).toBe(true)
-    expect(launch.closest('form')).toBeNull()
+    expect(alert.compareDocumentPosition(screen.getByLabelText('Task')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('keep this prompt')
     expect(screen.getByRole('combobox', { name: 'Model' }).textContent).toBe(model)
   })
 
@@ -1584,7 +1646,7 @@ describe('new run', () => {
     // The scroll is a passive effect: React may run it a task after the commit that shows the alert.
     await waitFor(() => expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(alert))
     expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp' })
-    expect(useStore.getState().paletteDialog).toBe('launch')
+    expect(useStore.getState().route.name).toBe('launch')
     expect(launchButton().disabled).toBe(false)
 
     await pickMode('Standard')
@@ -1608,7 +1670,7 @@ describe('new run', () => {
     await act(async () => answer.reject(new Error('scheduler: harness update timed out')))
     expect((await screen.findByRole('alert')).textContent).toBe('Launch failed scheduler: harness update timed out')
     expect(launchButton().disabled).toBe(false)
-    expect(useStore.getState().paletteDialog).toBe('launch')
+    expect(useStore.getState().route.name).toBe('launch')
   })
 
   it('toasts the refusal of a launch whose dialog was closed while it ran', async () => {
@@ -1693,7 +1755,6 @@ describe('new run', () => {
     fireEvent.click(within(alert).getByRole('button', { name: 'Open workspace settings' }))
     expect(api.runLaunch).toHaveBeenCalledTimes(1)
     expect(useStore.getState().route).toEqual({ name: 'workspace', params: { workspaceId: workspace.id } })
-    expect(useStore.getState().paletteDialog).toBeNull()
   })
 
   it('tells a non-admin to ask an admin to adopt the source mirror', async () => {
@@ -1719,20 +1780,21 @@ describe('new run', () => {
     expect(within(alert).queryByRole('button')).toBeNull()
   })
 
-  it('launches from the focused task with Ctrl+Enter when Launch is enabled', async () => {
+  it('launches with Ctrl+Enter, and adds a line with Shift+Enter', async () => {
     const user = userEvent.setup()
     await open()
     await pickMode('Background')
-    expect(launchButton().querySelector('kbd')?.textContent).toBe('Ctrl+Enter')
+    expect(launchButton().querySelector('kbd')?.textContent).toBe('Enter')
     // A closing list hands focus back to its trigger a task later.
     await waitFor(() => expect(document.activeElement).toBe(modeSelect()))
     const task = screen.getByLabelText<HTMLTextAreaElement>('Task')
     task.focus()
 
     await user.keyboard('{Control>}{Enter}{/Control}')
+    await user.keyboard('{Enter}')
     expect(api.runLaunch).not.toHaveBeenCalled()
 
-    await user.keyboard('write the changelog{Enter}')
+    await user.keyboard('write the changelog{Shift>}{Enter}{/Shift}')
     expect(task.value).toBe('write the changelog\n')
     expect(api.runLaunch).not.toHaveBeenCalled()
     fireEvent.keyDown(task, { key: 'Enter', ctrlKey: true, isComposing: true })
@@ -1745,17 +1807,45 @@ describe('new run', () => {
     })
   })
 
-  it('needs a task for Background and says so', async () => {
+  it('launches with Enter, as the chat sends', async () => {
+    const user = userEvent.setup()
     await open()
-    expect(screen.queryByText('Required in Background mode.')).toBeNull()
-    expect(screen.getByLabelText('Task').hasAttribute('aria-describedby')).toBe(false)
-    expect(screen.getByText('closes and keeps the draft')).toBeDefined()
+    await user.click(screen.getByLabelText('Task'))
+    await user.keyboard('fix the login redirect{Enter}')
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ task: 'fix the login redirect' })))
+  })
+
+  it('launches with Enter in an empty box as Launch does, but not on a held Enter', async () => {
+    const user = userEvent.setup()
+    await open()
+    const task = screen.getByLabelText('Task')
+    fireEvent.keyDown(task, { key: 'Enter', repeat: true })
+    expect(api.runLaunch).not.toHaveBeenCalled()
+    await user.click(task)
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledOnce())
+    expect(vi.mocked(api.runLaunch).mock.calls[0]?.[0]).not.toHaveProperty('task')
+  })
+
+  it('adds a line with Enter on a touch screen, where Launch launches', async () => {
+    atViewport(390, { pointer: 'coarse' })
+    const user = userEvent.setup()
+    await open()
+    const task = screen.getByLabelText<HTMLTextAreaElement>('Task')
+    await user.click(task)
+    await user.keyboard('first{Enter}second')
+    expect(task.value).toBe('first\nsecond')
+    expect(api.runLaunch).not.toHaveBeenCalled()
+    await user.click(launchButton())
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ task: 'first\nsecond' })))
+  })
+
+  it('needs a task for Background and says so beside Launch', async () => {
+    await open()
+    expect(screen.getByText('leaves and keeps the draft')).toBeDefined()
     await pickMode('Background')
-    expect(screen.queryByText('Required in Background mode.')).toBeNull()
     expect(launchButton().disabled).toBe(true)
-    // The footer says why Launch is off, in the place of the Esc hint.
     expect(screen.getByText('A Background session needs a task.')).toBeDefined()
-    expect(screen.queryByText('closes and keeps the draft')).toBeNull()
 
     setTask('write the changelog')
     fireEvent.click(launchButton())
@@ -1929,10 +2019,10 @@ describe('new run', () => {
 
       await screen.findByText(/^Bob is not signed in/)
       expect(screen.getAllByRole('status').map((note) => note.textContent)).toEqual([
+        'Pick an agent to launch.',
         'Bob is not signed in to Claude Code on this account.Bob signs in from their own Environment terminal; then open New session again.',
         'Your own agent definitions run only on your own account: myagent.Pick your own account under More options > Account.',
         `codex cannot launch on this account: ${refusal}`,
-        'Pick an agent to launch.',
       ])
       expect(launchButton().disabled).toBe(true)
       const agents = await openSelect(agentSelect())
@@ -2071,8 +2161,8 @@ describe('saved launch defaults', () => {
   })
 
   it('starts over when a different member signs in while it is open', async () => {
-    useStore.setState({ identityKey: 'identity-a', paletteDialog: 'launch' })
-    render(<PaletteDialogs />)
+    useStore.setState({ identityKey: 'identity-a' })
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     setTask('fix the cart')
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: { agent: 'codex', agents: { codex: { mode: 'tui' } } } })
@@ -2245,14 +2335,14 @@ describe('login', () => {
     cleanup()
 
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     showOptions()
     await screen.findByRole('combobox', { name: 'Login' })
     setTask('several logins')
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
     vi.mocked(api.agentLoginState).mockRejectedValue(new Error('agent.login.list: server unreachable: dial tcp: connection refused'))
-    act(() => useStore.getState().openPaletteDialog('launch'))
+    act(() => useStore.getState().openLaunch())
     expect((await screen.findByText('Your logins could not be read.')).closest('[role="alert"]')!.textContent).toContain('agent.login.list: server unreachable: dial tcp: connection refused')
   })
 
@@ -2263,11 +2353,12 @@ describe('login', () => {
     expect(picker.textContent).toBe('Automatic')
     expect(screen.queryByText(/^Starts on/)).toBeNull()
     expect(screen.getByText(/^Can move to/).textContent).toBe('Can move to console, billed per use to Alice API.')
-    // The switch under the Login select is the one control for moving; with no other account there is no Fallback to open.
+    // The switch in More options is the one control for moving; with no other account there is no Fallback to open.
     expect(screen.getByRole('checkbox', { name: 'Move to another login when one runs out' })).toBeDefined()
     expect(screen.queryByRole('button', { name: /^Fallback/ })).toBeNull()
     const menu = await openSelect(picker)
-    expect(menu.className).toContain('max-w-(--radix-select-trigger-width)')
+    // Wider than the pill, so the options' details fit.
+    expect(menu.className).toContain('w-72')
     expect(within(menu).getByRole('option', { name: 'Automatic' }).textContent).toBe('AutomaticTries work first')
     expect(within(menu).getByRole('option', { name: 'console' }).textContent).toBe('consoleConsole / billed per use')
     expect(within(menu).getByRole('option', { name: 'default' }).textContent).toBe('defaultSubscription / Automatic off')
@@ -2307,22 +2398,22 @@ describe('login', () => {
     expect(summary.className.split(' ')).not.toContain('flex')
   })
 
-  it('keeps the Login select with its box directly under it in sight on a phone, with More options shut or open', async () => {
+  it('keeps the Login pill in the options row and what it costs in sight with More options shut, and the switch for moving inside it', async () => {
     atViewport(390, { pointer: 'coarse' })
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
     await open({ options: false })
     const more = () => screen.getByRole('button', { name: /^More options/ })
     const picker = await screen.findByRole('combobox', { name: 'Login' })
-    const moves = screen.getByRole('checkbox', { name: 'Move to another login when one runs out' })
+    expect(picker.closest('[data-slot="launch-options"]')).not.toBeNull()
     expect(more().getAttribute('aria-expanded')).toBe('false')
-    const follows = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(follows(picker, moves) && follows(moves, more())).toBe(true)
     expect(screen.getByText(/^Can move to/).textContent).toBe('Can move to console, billed per use to Alice API.')
+    expect(screen.queryByRole('checkbox', { name: 'Move to another login when one runs out' })).toBeNull()
+    fireEvent.click(more())
+    const moves = screen.getByRole('checkbox', { name: 'Move to another login when one runs out' })
+    const follows = (a: Node, b: Node) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(follows(more(), moves)).toBe(true)
     fireEvent.click(moves)
     expect(screen.getByText('Starts on your first automatic login, even at its limit, and stays on it: it never moves to console.')).toBeDefined()
-    await pickOption(picker, 'console')
-    expect(screen.getByRole('checkbox', { name: 'Move to another login when one runs out' })).toBeDefined()
-    fireEvent.click(more())
     expect(screen.getAllByRole('combobox', { name: 'Login' })).toHaveLength(1)
     expect(screen.getAllByRole('checkbox', { name: 'Move to another login when one runs out' })).toHaveLength(1)
   })
@@ -2411,15 +2502,15 @@ describe('login', () => {
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
     allowDraftStorage()
     useStore.getState().setIdentityKey('server/alice')
-    const view = render(<PaletteDialogs />)
+    const view = render(<LaunchHost />)
     showOptions()
     await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'work')
     setTask('on work')
     view.unmount()
-    useStore.setState({ identityKey: null, launchDraft: null, paletteDialog: null })
+    useStore.setState({ identityKey: null, launchDraft: null, route: { name: 'board', params: {} } })
     useStore.getState().setIdentityKey('server/alice')
-    render(<PaletteDialogs />)
-    act(() => useStore.getState().openPaletteDialog('launch'))
+    render(<LaunchHost />)
+    act(() => useStore.getState().openLaunch())
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     showOptions()
     expect((await screen.findByRole('combobox', { name: 'Login' })).textContent).toBe('work')
@@ -2429,7 +2520,7 @@ describe('login', () => {
 
   it('refuses to launch a picked login while the list cannot be read again, or once it is gone', async () => {
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     showOptions()
     await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'work')
     setTask('on work')
@@ -2439,7 +2530,7 @@ describe('login', () => {
     const unreachable = 'agent.login.list: server unreachable: dial tcp 10.0.0.2:443: connect: connection refused'
     let fail = (_: Error) => {}
     vi.mocked(api.agentLoginState).mockReturnValue(new Promise((_, reject) => { fail = reject }))
-    act(() => useStore.getState().openPaletteDialog('launch'))
+    act(() => useStore.getState().openLaunch())
     expect(await screen.findByText('work: reading your logins…')).toBeDefined()
     expect(screen.queryByRole('combobox', { name: 'Login' })).toBeNull()
     expect(launchButton().disabled).toBe(true)
@@ -2463,13 +2554,13 @@ describe('login', () => {
   it('points a phone to the Login above More options once the picked login is gone', async () => {
     atViewport(390, { pointer: 'coarse' })
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'work')
     setTask('on work')
     await userEvent.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: [logins[0]!, logins[2]!] })
-    act(() => useStore.getState().openPaletteDialog('launch'))
+    act(() => useStore.getState().openLaunch())
     expect(await screen.findByText('Pick another login.')).toBeDefined()
   })
 
@@ -2784,7 +2875,7 @@ describe('login', () => {
       const note = (await screen.findByText('Claude Code is signed out')).closest('[role="status"], [role="alert"]') as HTMLElement
       fireEvent.click(within(note).getByRole('button', { name: 'Sign in to Claude Code again' }))
       expect(useSignInDialog.getState().target).toEqual({ agent: 'claude', mode: 'again' })
-      expect(useStore.getState().paletteDialog).toBe('launch')
+      expect(useStore.getState().route.name).toBe('launch')
     })
   })
 })
@@ -2808,7 +2899,9 @@ describe('images', () => {
     await open()
     const user = userEvent.setup({ applyAccept: false })
     await user.upload(screen.getByLabelText('Choose images to attach'), [png('one.png'), new File(['x'], 'notes.txt', { type: 'text/plain' })])
-    expect(screen.getByRole('alert').textContent).toBe('Only PNG, JPEG, GIF and WebP images can be attached.')
+    expect(screen.getByRole('alert').textContent).toBe('Only PNG, JPEG, GIF and WebP images can be attached.Dismiss')
+    // Above the box, so the box does not move.
+    expect(screen.getByRole('alert').compareDocumentPosition(screen.getByLabelText('Task')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     fireEvent.paste(screen.getByLabelText('Task'), { clipboardData: { files: [png('two.png')], items: [], getData: () => '' } })
     const strip = screen.getByRole('list', { name: 'Attached images' })
     expect(within(strip).getAllByRole('img').map((img) => img.getAttribute('alt'))).toEqual(['one.png', 'two.png'])
@@ -2823,6 +2916,17 @@ describe('images', () => {
     expect(takeLaunchImages(run().id).map((file) => file.name)).toEqual(['two.png'])
   })
 
+  it('dismisses the image error without launching', async () => {
+    offerImages()
+    await open()
+    setTask('fix the login redirect')
+    const user = userEvent.setup({ applyAccept: false })
+    await user.upload(screen.getByLabelText('Choose images to attach'), [new File(['x'], 'notes.txt', { type: 'text/plain' })])
+    await user.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(api.runLaunch).not.toHaveBeenCalled()
+  })
+
   it('pastes the text that comes with an image, but not whitespace alone', async () => {
     offerImages()
     await open()
@@ -2834,25 +2938,25 @@ describe('images', () => {
 
   it('keeps a blank-task draft with images on an outside click', async () => {
     offerImages()
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     const user = userEvent.setup()
     await user.upload(screen.getByLabelText('Choose images to attach'), [png('one.png')])
-    await user.click(document.querySelector<HTMLElement>('[data-slot=dialog-overlay]')!)
-    await waitFor(() => expect(useStore.getState().paletteDialog).toBeNull())
+    act(() => useStore.getState().navigate('board'))
+    await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
     expect(useStore.getState().launchDraft).not.toBeNull()
   })
 
   it('collapses a form with images on X, since a closed draft cannot keep them', async () => {
     offerImages()
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     const user = userEvent.setup()
     setTask('match this screenshot')
     await user.upload(screen.getByLabelText('Choose images to attach'), [png('one.png')])
     await user.click(screen.getByRole('button', { name: 'Close' }))
-    await waitFor(() => expect(useStore.getState().paletteDialog).toBeNull())
-    act(() => useStore.getState().openPaletteDialog('launch'))
+    await waitFor(() => expect(useStore.getState().route.name).toBe('board'))
+    act(() => useStore.getState().openLaunch())
     await screen.findByLabelText('Task')
     expect(useStore.getState().closedLaunchDrafts).toEqual([])
     expect(screen.getByLabelText<HTMLTextAreaElement>('Task').value).toBe('match this screenshot')
@@ -3009,13 +3113,13 @@ describe('named Codex launch', () => {
   it.each([true, false])('hydrates a hidden local draft before binding the picker (saved choice %s)', async (saved) => {
     const link = { server_configured: true, linked: true, addr: 'host', user: 'alice', repo: '', link_key: 'live-link' }
     restore({ codexLogin: saved ? codexLogin : undefined })
-    useStore.setState({ paletteDialog: null, staleSince: Date.now(), capabilities: androidCaps, hydrated: true })
+    useStore.setState({ route: { name: 'board', params: {} }, staleSince: Date.now(), capabilities: androidCaps, hydrated: true })
     vi.mocked(api.localLinkStatus).mockResolvedValue(link)
-    render(<PaletteDialogs />)
+    render(<LaunchHost />)
     await act(async () => {})
     expect(api.agentLoginState).not.toHaveBeenCalled()
     await act(async () => useStore.setState({ linkStatus: link, staleSince: null }))
-    await act(async () => useStore.setState({ paletteDialog: 'launch' }))
+    await act(async () => useStore.setState({ route: { name: 'launch', params: {} } }))
     if (!saved) {
       showOptions()
       await pickOption(await screen.findByRole('combobox', { name: 'Login' }), /^work/)

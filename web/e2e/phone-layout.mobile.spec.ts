@@ -45,7 +45,8 @@ for (const width of [360, 412]) {
       }
     }
 
-    for (const route of registeredRoutes()) {
+    // New session is the main area's own page, not a registered route.
+    for (const route of [...registeredRoutes(), 'launch']) {
       if (route === 'run') {
         if (!runID) continue
         await page.goto(`${alice.url}&run=${runID}`)

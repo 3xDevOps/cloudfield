@@ -34,7 +34,7 @@ function Shell({ tray, children }: { tray?: React.ReactNode; children: React.Rea
 
 export function ErrorLine({ children, onDismiss }: { children: React.ReactNode; onDismiss: () => void }) {
   return (
-    <Callout role="alert" tone="failed" actions={<Button size="sm" variant="secondary" onClick={onDismiss}>Dismiss</Button>}>
+    <Callout role="alert" tone="failed" actions={<Button type="button" size="sm" variant="secondary" onClick={onDismiss}>Dismiss</Button>}>
       {children}
     </Callout>
   )
@@ -95,8 +95,9 @@ export function StopButton({ pill, label, disabled, onClick }: { pill: 'interrup
   )
 }
 
-export function ComposerBox({ textarea, autoFocus, collapsed, value, onIntent, onChange, onCaret, onFocusChange, onSend, onQueue, onEscape, placeholder, describedBy, menu, onKeyDown, combobox, onPaste, readOnly, askDisabled, uploading, images, footer, tray }: {
+export function ComposerBox({ textarea, label = 'Message the agent', autoFocus, collapsed, value, onIntent, onChange, onCaret, onFocusChange, onSend, onQueue, onEscape, placeholder, describedBy, menu, onKeyDown, combobox, onPaste, readOnly, required, askDisabled, uploading, images, footer, tray }: {
   textarea: React.RefObject<HTMLTextAreaElement | null>
+  label?: string
   autoFocus?: boolean
   collapsed?: boolean
   value: string
@@ -114,6 +115,7 @@ export function ComposerBox({ textarea, autoFocus, collapsed, value, onIntent, o
   combobox?: { expanded: boolean; controls: string; active?: string }
   onPaste?: (event: React.ClipboardEvent<HTMLTextAreaElement>) => void
   readOnly?: boolean
+  required?: boolean
   askDisabled?: boolean
   /** The one-line box hides the attachment chips, so its Send shows the upload. */
   uploading?: boolean
@@ -190,7 +192,7 @@ export function ComposerBox({ textarea, autoFocus, collapsed, value, onIntent, o
           <Textarea
             variant="embedded"
             ref={textarea}
-            aria-label="Message the agent"
+            aria-label={label}
             aria-describedby={describedBy}
             role={combobox ? 'combobox' : undefined}
             aria-expanded={combobox?.expanded}
@@ -200,6 +202,7 @@ export function ComposerBox({ textarea, autoFocus, collapsed, value, onIntent, o
             rows={collapsed ? 1 : 2}
             value={value}
             readOnly={readOnly}
+            required={required}
             onPaste={onPaste}
             placeholder={collapsed ? 'Message the agent' : placeholder}
             className={cn(
@@ -275,7 +278,7 @@ export const pillLook: Record<Pill, { label: string; Icon: typeof ArrowUp }> = {
 }
 
 // A tooltip on a wrapper, so a disabled button still says what it does.
-function Tip({ content, children }: { content: string; children: React.ReactNode }) {
+export function Tip({ content, children }: { content: string; children: React.ReactNode }) {
   return (
     <Tooltip content={content}>
       <span className="inline-flex">{children}</span>

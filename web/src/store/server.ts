@@ -275,7 +275,8 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set, get) => {
         const restored = readLaunchDraft(identityKey, stored)
         const closed = readClosedLaunchDrafts(identityKey, stored)
         const storageError = kept === false ? clearLaunchDraft(identityKey) : null
-        const inMemoryDraft = s.identityKey === null ? s.launchDraft : null
+        // A form with no task yet, such as New session's page opened by the address at load, gives way to the kept draft.
+        const inMemoryDraft = s.identityKey === null && s.launchDraft?.task.trim() ? s.launchDraft : null
         const inMemoryClosed = s.identityKey === null ? s.closedLaunchDrafts : []
         const runViewMemory = s.savedRunViews[identityKey] ?? {}
         const runPanelMemory = s.savedRunPanels[identityKey] ?? {}
@@ -314,7 +315,7 @@ export const createServerSlice: SliceCreator<ServerSlice> = (set, get) => {
             launchDraftError: error ? `Could not remove launch draft from this browser: ${error}` : null,
           }
         }
-        if (s.paletteDialog === 'launch' || s.launchDraft) return { capabilities }
+        if (s.route.name === 'launch' || s.launchDraft) return { capabilities }
         const restored = readLaunchDraft(s.identityKey)
         return { capabilities, launchDraft: restored.draft, launchDraftError: restored.error }
       })

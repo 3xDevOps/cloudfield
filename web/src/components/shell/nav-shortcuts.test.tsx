@@ -67,7 +67,6 @@ describe('navigation shortcuts', () => {
     press('n')
     press('g')
     press('l')
-    expect(useStore.getState().paletteDialog).toBe(null)
     expect(useStore.getState().route.name).toBe('run')
 
     press('Escape')
@@ -136,13 +135,13 @@ describe('navigation shortcuts', () => {
   it('opens the launch form on n, and not for a member who may not launch', () => {
     render(<AppShell />)
     press('n')
-    expect(useStore.getState().paletteDialog).toBe('launch')
+    expect(useStore.getState().route.name).toBe('launch')
 
     act(() => {
-      useStore.setState({ paletteDialog: null, info: { ...serverInfo, member: vera } })
+      useStore.setState({ route: { name: 'board', params: {} }, info: { ...serverInfo, member: vera } })
     })
     press('n')
-    expect(useStore.getState().paletteDialog).toBe(null)
+    expect(useStore.getState().route.name).toBe('board')
   })
 
   it('leaves a run for the board on Escape, and does nothing elsewhere', () => {
@@ -210,7 +209,7 @@ describe('navigation shortcuts', () => {
 
     press('n', control)
 
-    expect(useStore.getState().paletteDialog).toBe('launch')
+    expect(useStore.getState().route.name).toBe('launch')
   })
 
   // The tooltip marks its Escape handled, so the shell never hears that one
@@ -244,8 +243,8 @@ describe('navigation shortcuts', () => {
     render(<AppShell />)
 
     press('n')
-    expect(useStore.getState().paletteDialog).toBe('launch')
-    act(() => useStore.setState({ paletteDialog: null }))
+    expect(useStore.getState().route.name).toBe('launch')
+    act(() => useStore.setState({ route: { name: 'run', params: { runId: 'run_1' } } }))
 
     const host = overlay(markup)
     const target = (host.querySelector('*') ?? host) as HTMLElement
@@ -254,7 +253,6 @@ describe('navigation shortcuts', () => {
     press('g', target)
     press('l', target)
 
-    expect(useStore.getState().paletteDialog).toBe(null)
     expect(useStore.getState().route.name).toBe('run')
   })
 
@@ -264,13 +262,13 @@ describe('navigation shortcuts', () => {
   it('stands down when focus has fallen to the body under an open dialog', () => {
     render(<AppShell />)
     press('n')
-    expect(useStore.getState().paletteDialog).toBe('launch')
+    expect(useStore.getState().route.name).toBe('launch')
 
     overlay('<div role="dialog"><button type="button">ok</button></div>')
-    act(() => useStore.setState({ paletteDialog: null }))
+    act(() => useStore.setState({ route: { name: 'board', params: {} } }))
     press('n', document.body)
 
-    expect(useStore.getState().paletteDialog).toBe(null)
+    expect(useStore.getState().route.name).toBe('board')
   })
 
   it('leaves a modified key to the browser', () => {
@@ -278,9 +276,9 @@ describe('navigation shortcuts', () => {
 
     press('n', window, { metaKey: true })
     press('N', window, { shiftKey: true })
-    expect(useStore.getState().paletteDialog).toBe(null)
+    expect(useStore.getState().route.name).toBe('board')
 
     press('n')
-    expect(useStore.getState().paletteDialog).toBe('launch')
+    expect(useStore.getState().route.name).toBe('launch')
   })
 })

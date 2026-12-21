@@ -28,7 +28,7 @@ import { FrameFocusContext } from '@/routes/run/agent-context'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { codeConflict } from '@/routes/terminal/attach'
 import { useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { CoveredRoute, useCapability } from '@/store/hooks'
 import { isTerminal } from '@/store/runs'
 import { isRunLocal, normalizeAddress } from './address'
 import { PreviewHost } from './preview-host'
@@ -700,9 +700,10 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
   } : {})
   // Escape leaves a run, and the table gives a key to one binding. While a
   // page is annotated this answers it first, wherever in the run focus is;
-  // a card, a menu or a dialog keeps its own Escape.
+  // a card, a menu or a dialog keeps its own Escape, and New session over the run its own.
+  const covered = useContext(CoveredRoute) !== null
   useEffect(() => {
-    if (!annotating || !tileFocused) return
+    if (!annotating || !tileFocused || covered) return
     const leave = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || keyboardBusy(event)) return
       event.preventDefault()
@@ -711,7 +712,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
     window.addEventListener('keydown', leave, true)
     return () => window.removeEventListener('keydown', leave, true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [annotating, tileFocused])
+  }, [annotating, tileFocused, covered])
 
   const waiting = useDelayed(!status && !readError)
   if (!run) return <MissingRun runId={runID} tiled />

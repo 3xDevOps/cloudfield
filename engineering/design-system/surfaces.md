@@ -126,7 +126,7 @@ it is in view.
 page until it gets it.
 
 - Width 480px by default (Close session, Hand off, Watch); 400px for a confirm with one consequence and one action
-  (Delete, Kill, Stop shell); 640px for a wide form, one with two columns or a composer, such as New session. Only
+  (Delete, Kill, Stop shell); 640px for a wide form, one with two columns or long text, such as Add note. Only
   Keyboard shortcuts is wider ([screens.md](screens.md#command-palette-and-other-overlays)). `DialogContent` takes
   them as `size`: `sm`, `md` (the default) and `lg`; an alert starts at `sm`. Each is `min(width, 100%)` inside a 24px
   window margin; taller content scrolls in the body. In the phone layout (under 768px)
@@ -136,7 +136,7 @@ page until it gets it.
   the command that opened it, passed as `icon` to `DialogHeader` or `AlertDialogHeader`; a person gets their avatar;
   only Delete and Kill get `bg-state-failed-soft` with a `text-state-failed` icon (`danger`). A list of people or
   targets to pick from, such as Hand off, is an [inset list](#inset-list) of rows. The title is the
-  question, in `text-title`; a form that creates something takes a noun instead (New session, New schedule). Under it
+  question, in `text-title`; a form that creates something takes a noun instead (New schedule, New template). Under it
   the subject (a session title in `text-ui` 500, one line) and at most one sentence in `text-muted`. A 26px close button
   sits top right, except on an alert.
 - An alert is a dialog that confirms what cannot be undone: close, kill or delete a session, free its sandbox, delete

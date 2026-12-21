@@ -160,7 +160,7 @@ test('a tap on Remove image beside New session dictation removes the image and t
 
   await page.goto(alice.url)
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'New session' }).tap()
-  const dialog = page.getByRole('dialog', { name: 'New session' })
+  const dialog = page.getByRole('region', { name: 'New session' })
   await dialog.getByLabel('Task').fill('match the header to these screenshots')
   await dialog.getByLabel('Choose images to attach').setInputFiles(['one', 'two', 'three'].map((name) => ({ name: `${name}.png`, mimeType: 'image/png', buffer: png })))
   const images = dialog.getByRole('list', { name: 'Attached images' }).getByRole('listitem')
