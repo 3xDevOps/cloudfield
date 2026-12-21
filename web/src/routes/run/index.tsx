@@ -406,8 +406,8 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
   const notesShownInRail = view === 'session' && notesWide
   const pullRequest = useRunPullRequest(run, agent, agentName, nav)
   const shown = [view, ...open]
-  const details = (inset: boolean) => (
-    <RunDetails run={run} shown={shown} agent={agent} agentName={agentName} room={room} nav={nav} inset={inset} noteFocus={noteFocus} onNoteFocused={() => setNoteFocus(false)} notesWide={notesShownInRail} pullRequest={pullRequest} />
+  const details = (inset: boolean, overlaid = false) => (
+    <RunDetails run={run} covered={overlaid} shown={shown} agent={agent} agentName={agentName} room={room} nav={nav} inset={inset} noteFocus={noteFocus} onNoteFocused={() => setNoteFocus(false)} notesWide={notesShownInRail} pullRequest={pullRequest} />
   )
 
   const mainPane = (
@@ -445,6 +445,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
               room={room}
               nav={nav}
               active={view === 'session'}
+              covered={hidden}
               textarea={textarea}
               focusComposer={composeRequested && !covered}
               onComposing={(focused) => {
@@ -564,7 +565,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
             </>
           )}
           body={(id) => (id === 'details'
-            ? <div className="h-full overflow-y-auto">{details(true)}</div>
+            ? <div className="h-full overflow-y-auto">{details(true, bench.big ? bench.big !== 'details' : Boolean(bench.geo?.folded.has('details')))}</div>
             : (
               <RunParamsContext value={panelParams[id]!}>
                 {id === 'terminal' && <TerminalView run={run} agent={agent} shells={shells} onCaptures={openCaptures} />}

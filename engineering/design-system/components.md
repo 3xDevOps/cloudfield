@@ -77,6 +77,7 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Messages and event rows | `MessageRow`, `AssistantRow`, `WorkGroup`, `EventRow` (`timeline.tsx`) | | [chat.md](chat.md#messages) |
 | Markdown | `Markdown` (`markdown.tsx`) | | [chat.md](chat.md#messages) |
 | Composer box | `ComposerBox`, `SendActions`, `Tip` (`web/src/routes/run/composer-box.tsx`); New session's box is `LaunchBox` (`web/src/components/launch/launch-box.tsx`) | `ComposerBox`: `label` (Message the agent, or Task), `placeholder`, `images`, `footer`, `tray`, `onSend` (Enter), `onEscape` (Esc in an empty box) | [chat.md](chat.md#the-composer) |
+| Tray meters | `SessionMeters` (`web/src/routes/run/session-meters.tsx`), their Details rows `SandboxUse` (`details.tsx`), read through `useSystemStats` (`web/src/routes/insights/system/use-system-stats.ts`), one poll for the page | `active`: Chat is on screen | [chat.md](chat.md#the-composer) |
 | Agent mail row | `MessageRow`, `MessageKindTile`, `Participants` (`web/src/components/messages/message-row.tsx`) | `flush` where the list pads its rows; `onThread`; `label` to rename a participant ("This session") | [chat.md](chat.md#work-and-steps) |
 
 ## Status and identity
