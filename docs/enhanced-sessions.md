@@ -443,8 +443,9 @@ notices ([terminal.md](terminal.md#scrollback-and-history)).
   report shows its submitted result or the last lines of its reply, not a
   full transcript.
 - The meters show the sandbox's **Memory**, **CPU** and **Disk** use as bars
-  against the session's limits, yellow from 80% and red from 95%. Hover one
-  for the figures, such as `Memory 1.2 GB of 8.0 GB`; click to open Details.
+  against the session's limits, yellow from 80% and red from 95%. Hover them
+  for the figures, such as `Memory 1.2 GB of 8.0 GB`, or click to open
+  Details, which lists **Memory** and **CPU** above **Sandbox size**.
   Memory and CPU show while the sandbox is awake, for the session's owner and
   super admins; Disk shows its last measure while the sandbox is awake or
   asleep. A resource with no limit has no bar. In a narrow tray the bars fold

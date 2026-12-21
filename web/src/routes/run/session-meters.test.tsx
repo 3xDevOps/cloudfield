@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { api, ApiError } from '@/lib/api'
 import type { RunDisk, RunSandbox } from '@/lib/types'
+import { SandboxUse } from '@/routes/run/details'
 import { meterTone, sessionMeters, SessionMeters } from '@/routes/run/session-meters'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
@@ -67,11 +68,11 @@ describe('SessionMeters', () => {
     stats.mockImplementation(() => new Promise<never>((_, reject) => { fail = reject }))
     render(<SessionMeters run={session('run_1', { state: 'awake' })} active onOpen={() => {}} />)
     await act(() => vi.advanceTimersByTimeAsync(0))
-    expect(screen.queryByRole('region', { name: 'Resources' })).toBeNull()
+    expect(resources()).toBeNull()
 
     await act(async () => fail(new ApiError(404, 'system.stats: not found')))
     await act(() => vi.advanceTimersByTimeAsync(10_000))
-    expect(screen.queryByRole('region', { name: 'Resources' })).toBeNull()
+    expect(resources()).toBeNull()
     expect(stats).toHaveBeenCalledTimes(1)
   })
 
@@ -89,10 +90,30 @@ describe('SessionMeters', () => {
     expect(onOpen).toHaveBeenCalledOnce()
   })
 
+  it('keeps the bars the page already read when another session replaces this one', async () => {
+    const { rerender } = render(<SessionMeters key="run_1" run={session('run_1', { state: 'awake' })} active onOpen={() => {}} />)
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    stats.mockImplementation(() => new Promise<never>(() => {}))
+    rerender(<SessionMeters key="run_2" run={session('run_2', { state: 'awake' })} active onOpen={() => {}} />)
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(resources()!.getAttribute('aria-label')).toBe('Memory 7.0 GB of 8.0 GB, CPU 2.50 of 4 cores')
+  })
+
+  it('lists Memory and CPU in Details, where a press on the bars lands, while the sandbox is awake', async () => {
+    const { rerender } = render(<dl><SandboxUse run={session('run_1', { state: 'awake', disk })} /></dl>)
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    const rows = () => [...document.querySelectorAll('dl > div')].map((row) => row.textContent)
+    expect(rows()).toEqual(['Memory4.0 GB of 8.0 GB', 'CPU2.50 of 4 cores'])
+
+    rerender(<dl><SandboxUse run={session('run_1', { state: 'asleep', disk })} /></dl>)
+    expect(rows()).toEqual([])
+  })
+
   it('folds the words first, then the bars into one mark, then shows nothing, by the width of its own cell', async () => {
     render(<SessionMeters run={session('run_1', { state: 'awake' })} active onOpen={() => {}} />)
     await act(() => vi.advanceTimersByTimeAsync(0))
     const button = resources()!
+    expect(screen.queryByRole('region')).toBeNull()
     expect(button.parentElement!.className).toContain('@container/meters')
     expect(button.className).toMatch(/(^| )hidden .*@min-\[28px\]\/meters:inline-flex/)
     expect(button.querySelector('svg')!.getAttribute('class')).toContain('@min-[144px]/meters:hidden')

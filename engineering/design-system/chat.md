@@ -37,13 +37,14 @@ tray the shell draws nothing of its own.
   the limit and `--state-failed` from 95%, with the word in the same tone; a new reading moves the fill by `transform`
   at once, without a glide. The three are one 26px ghost button: its tooltip holds a line each and its name joins them
   ("Memory 1.2 GB of 8.0 GB, CPU 0.40 of 2 cores, Disk 3.4 GB of 32.0 GB"), and a press opens Details at the Sandbox
-  rows. Memory and CPU show while the sandbox is awake and Chat is on screen, read every 5 seconds by one poll for the
-  page, and only for the session's owner and super admins, who may see the sandbox's readings; Disk is the session's
-  last measure while its sandbox is awake or asleep. A resource the server does not limit, or a reading not in yet, has
-  no bar; with no bar, nothing shows. They take only the width the other items leave, so they give way first: under
-  21em of it (252px at the default text size) the words go, under 144px the bars fold into one Gauge mark in the worst
-  tone whose tooltip keeps the lines, under 28px nothing shows. A failed read keeps the last bars at `--opacity-muted`
-  and adds the error to the tooltip.
+  rows, which list Memory and CPU above Sandbox size: a touch screen opens no tooltip. Memory and CPU show while the
+  sandbox is awake and Chat or Details is on screen, read every 5 seconds by one poll for the page, and only for the
+  session's owner and super admins, who may see the sandbox's readings; Disk is the session's last measure while its
+  sandbox is awake or asleep. A resource the server does not limit, or a reading not in yet, has no bar; with no bar,
+  nothing shows. They take only the width the other items leave, so they give way first: under 21em of it (252px at
+  the default text size) the words go, under 144px the bars fold into one Gauge mark in the worst tone whose tooltip
+  keeps the lines, under 28px nothing shows. A failed read keeps the last bars at `--opacity-muted` and adds the error
+  to the tooltip and to the Details rows.
 - Send slot: Send is a 30px square, `rounded-control`, `bg-action` with `text-on-accent`, at `--opacity-muted` while
   the box is empty. While a turn runs and the box holds text, Queue (ghost) and Steer replace it; the one Enter does is
   ink and carries an Enter keycap, so Queue turns ink while Ctrl or Cmd and Shift are held. An agent that cannot steer

@@ -429,7 +429,8 @@ sudo cfd-server config set run-memory 12884901888   # 12 GiB
 
 A session's memory and CPU use against these limits, and its disk use
 against `--run-disk`, show as bars under its message box in Chat
-([Enhanced sessions](enhanced-sessions.md)) and in **Insights › System**.
+([Enhanced sessions](enhanced-sessions.md)), as rows in the session's
+Details, and in **Insights › System**.
 
 An admin can also set the limits from **Settings → Server → Session limits**,
 which calls `server.run_limits`. Limits saved there replace the flags for

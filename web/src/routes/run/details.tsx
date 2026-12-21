@@ -45,6 +45,7 @@ import { NoteMessage, NoteThread } from '@/routes/run/note-thread'
 import type { RunPullRequest } from '@/routes/run/pull-request'
 import { NeedsYouCards, useRunRequests } from '@/routes/run/requests'
 import type { RunRoom } from '@/routes/run/room'
+import { sessionMeters, toneText, useSandboxReading } from '@/routes/run/session-meters'
 import { useLastInterruption } from '@/routes/run/session-pull-requests'
 import type { RunView } from '@/routes/run/views'
 import { WaitConditions } from '@/routes/run/wait-conditions'
@@ -293,6 +294,18 @@ export function SandboxSize({ disk }: { disk: RunDisk }) {
       <span className="block text-muted">measured <RelativeTime at={disk.measured_at} /></span>
     </Row>
   )
+}
+
+/** Memory and CPU against their limits while the sandbox is awake, the figures the tray's meters hold in their tooltip. */
+export function SandboxUse({ run }: { run: RunRecord }) {
+  const { box, error } = useSandboxReading(run, true)
+  const meters = sessionMeters(box, undefined)
+  return meters.map((m, i) => (
+    <Row key={m.label} label={m.label}>
+      <span className={cn('tabular-nums', toneText[m.tone])}>{m.figures}</span>
+      {error && i === meters.length - 1 && <span className="block text-state-failed">{error}</span>}
+    </Row>
+  ))
 }
 
 export const heldPollMs = 10_000
@@ -660,6 +673,7 @@ function Facts({ run, agent, agentName, inset, cardReason }: { run: RunRecord; a
         {autoAllow && <Row label="Permission prompts"><AutoAllowStatus run={run} /></Row>}
         <Row label="Sandbox">{container(run, parks)}</Row>
         <Held run={run} />
+        <SandboxUse run={run} />
         {run.sandbox?.disk && (run.sandbox.state === 'awake' || run.sandbox.state === 'asleep') && <SandboxSize disk={run.sandbox.disk} />}
         {run.account_member_id && run.account_member_id !== run.member_id && <Row label="Agent account"><Person id={run.account_member_id} /></Row>}
         {(login || payer) && <Row label="Login">{login || 'default'}{payer && <PerUseBadge className="ml-1.5" title={payer.title} />}</Row>}

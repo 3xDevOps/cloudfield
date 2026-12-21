@@ -75,9 +75,12 @@ function subscribe(changed: () => void) {
   listeners.add(changed)
   return () => {
     listeners.delete(changed)
-    if (listeners.size > 0) return
-    shared = fresh
-    newest = 0
+    // A keyed remount unsubscribes the old reader before the new one subscribes in the same commit.
+    queueMicrotask(() => {
+      if (listeners.size > 0) return
+      shared = fresh
+      newest = 0
+    })
   }
 }
 

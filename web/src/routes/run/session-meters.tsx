@@ -17,6 +17,7 @@ export interface Meter {
   label: 'Memory' | 'CPU' | 'Disk'
   used: number
   limit: number
+  figures: string
   line: string
   tone: MeterTone
 }
@@ -25,39 +26,44 @@ export const meterTone = (share: number): MeterTone => (share >= 0.95 ? 'failed'
 
 /** Each resource the server limits, against its limit; a resource with no limit has no meter. */
 export function sessionMeters(box: SystemContainer | undefined, disk: RunDisk | undefined): Meter[] {
-  const meter = (label: Meter['label'], used: number, limit: number, line: string): Meter => ({ label, used, limit, line, tone: meterTone(used / limit) })
+  const meter = (label: Meter['label'], used: number, limit: number, figures: string): Meter => ({ label, used, limit, figures, line: `${label} ${figures}`, tone: meterTone(used / limit) })
   const meters: Meter[] = []
   if (box && box.memory_limit_bytes > 0) {
-    meters.push(meter('Memory', box.memory_bytes, box.memory_limit_bytes, `Memory ${formatBytes(box.memory_bytes)} of ${formatBytes(box.memory_limit_bytes)}`))
+    meters.push(meter('Memory', box.memory_bytes, box.memory_limit_bytes, `${formatBytes(box.memory_bytes)} of ${formatBytes(box.memory_limit_bytes)}`))
   }
   if (box?.cpu_cores !== undefined && box.cpu_limit_cores) {
-    meters.push(meter('CPU', box.cpu_cores, box.cpu_limit_cores, `CPU ${coresText(box.cpu_cores)} of ${+box.cpu_limit_cores.toFixed(2)} cores`))
+    meters.push(meter('CPU', box.cpu_cores, box.cpu_limit_cores, `${coresText(box.cpu_cores)} of ${+box.cpu_limit_cores.toFixed(2)} cores`))
   }
   if (disk?.limit_bytes) {
-    meters.push(meter('Disk', disk.bytes, disk.limit_bytes, `Disk ${formatBytes(disk.bytes, true)} of ${formatBytes(disk.limit_bytes, true)}`))
+    meters.push(meter('Disk', disk.bytes, disk.limit_bytes, `${formatBytes(disk.bytes, true)} of ${formatBytes(disk.limit_bytes, true)}`))
   }
   return meters
 }
 
 const fill: Record<MeterTone, string> = { muted: 'bg-(--text-muted)', warning: 'bg-state-warning', failed: 'bg-state-failed' }
-const word: Record<MeterTone, string | undefined> = { muted: undefined, warning: 'text-state-warning', failed: 'text-state-failed' }
+export const toneText: Record<MeterTone, string | undefined> = { muted: undefined, warning: 'text-state-warning', failed: 'text-state-failed' }
+
+/** The session's own sandbox in the page's shared stats reader, read only while it is awake, the session open and `on`. */
+export function useSandboxReading(run: RunRecord, on: boolean) {
+  const connection = useStore((s) => s.connection)
+  const live = run.sandbox?.state === 'awake' && !isTerminal(run.status)
+  const { stats, error } = useSystemStats(api, connection, live && on)
+  return { box: live ? stats?.containers.find((c) => c.owner_kind === 'run' && c.owner_id === run.id) : undefined, error }
+}
 
 /**
- * Memory and CPU are read only while the sandbox is awake and Chat is on screen; disk comes from the session's record
- * whenever Details shows it. The cell is a size container: the meters fold by the width the tray's other items leave.
+ * Memory and CPU are read only while Chat is on screen; disk comes from the session's record whenever Details shows it.
+ * The cell is a size container: the meters fold by the width the tray's other items leave.
  */
 export function SessionMeters({ run, active, onOpen }: { run: RunRecord; active: boolean; onOpen: () => void }) {
-  const connection = useStore((s) => s.connection)
+  const { box, error } = useSandboxReading(run, active)
   const state = run.sandbox?.state
-  const live = state === 'awake' && !isTerminal(run.status)
-  const { stats, error } = useSystemStats(api, connection, live && active)
-  const box = live ? stats?.containers.find((c) => c.owner_kind === 'run' && c.owner_id === run.id) : undefined
   const meters = sessionMeters(box, state === 'awake' || state === 'asleep' ? run.sandbox?.disk : undefined)
   if (meters.length === 0) return null
   const stale = Boolean(box && error)
   const worst = meters.some((m) => m.tone === 'failed') ? 'failed' : meters.some((m) => m.tone === 'warning') ? 'warning' : 'muted'
   return (
-    <section aria-label="Resources" data-slot="resource-meters" className="@container/meters col-start-4 row-start-2 flex h-9 min-w-0 items-center justify-end text-ui-sm">
+    <div data-slot="resource-meters" className="@container/meters col-start-4 row-start-2 flex h-9 min-w-0 items-center justify-end text-ui-sm">
       <Button
         variant="ghost"
         size="card"
@@ -71,14 +77,14 @@ export function SessionMeters({ run, active, onOpen }: { run: RunRecord; active:
         className={cn(trayItem, 'hidden gap-3 @min-[28px]/meters:inline-flex @max-[144px]/meters:px-1.5', stale && 'opacity-muted')}
         onClick={onOpen}
       >
-        <Gauge aria-hidden className={cn('@min-[144px]/meters:hidden', word[worst] ?? 'text-icon-faint')} />
+        <Gauge aria-hidden className={cn('@min-[144px]/meters:hidden', toneText[worst] ?? 'text-icon-faint')} />
         {meters.map((m) => (
           <span key={m.label} className="hidden items-center gap-1.5 @min-[144px]/meters:flex">
-            <span className={cn('hidden @min-[21em]/meters:inline', word[m.tone])}>{m.label}</span>
+            <span className={cn('hidden @min-[21em]/meters:inline', toneText[m.tone])}>{m.label}</span>
             <ProgressBar value={m.used} max={m.limit} className="w-8 bg-seam" fillClassName={cn('transition-none', fill[m.tone])} />
           </span>
         ))}
       </Button>
-    </section>
+    </div>
   )
 }
