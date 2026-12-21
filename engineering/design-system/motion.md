@@ -150,7 +150,7 @@ Landed and refused play once; bob runs only while the drag is over the zone.
 | Pattern | Values | Use |
 | --- | --- | --- |
 | Skeleton | Shaped like the result from the pieces in [surfaces.md](surfaces.md#loading), about ten rows at most; a band sweeps across (`animate-skeleton-sweep`, 1600ms, linear); shows only after 200ms (`useDelayed`); fades out over `--duration-360` when content lands | A page or panel loading |
-| Spinner | Working's sliding tiles ([status-marks.md](status-marks.md#sliding-tiles)) in `text-muted`, or the colour its caller sets; 12, 14, 16 or 20px | A busy button or row, a short wait |
+| Spinner | A quarter arc turning every 900ms (`animate-spin`) over a track at `--opacity-track` (0.2) | A busy button or row, a short wait |
 | Indeterminate progress | A third-width fill crossing its track (`animate-progress-sweep`, 1400ms, `--ease-in-out`) | Work with no known progress |
 | Live shimmer | A light band crosses muted text once per `--duration-pulse` (1600ms), linear, then rests | What an agent is doing right now; a loading label; a running Trace bar |
 | First-load mark | The Cloudfield mark fades in over 200ms after a 300ms delay, then holds still | The dashboard starting |
@@ -313,7 +313,7 @@ and timers keep their length: a tooltip still waits 250ms, Copied still holds 1.
 | Landed, refused, drop here | The check, the failed row and the arrow show still |
 | Live shimmer | Plain muted text |
 | Skeleton | A flat fill |
-| Spinner | Working's still frame |
+| Spinner | A still arc |
 | Indeterminate progress | The fill covers its track at `--opacity-muted` |
 | Thinking | The Working mark's still frame beside the plain word |
 | Status marks | The resting drawing; Working shows its still frame |

@@ -751,7 +751,7 @@ function BrowserRoute({ runID, agent, agentName, onCaptures }: BrowserViewProps)
       <Button variant="ghost" size="icon" label="Back" hint={`Back / ${shortcutLabel('browser-back')}`} aria-disabled={!page || undefined} onClick={() => navigate('back')}><ArrowLeft /></Button>
       {!compact && <Button variant="ghost" size="icon" label="Forward" hint={`Forward / ${shortcutLabel('browser-forward')}`} aria-disabled={!page || undefined} onClick={() => navigate('forward')}><ArrowRight /></Button>}
       <Button variant="ghost" size="icon" label={loading ? 'Loading' : 'Reload'} hint={loading ? 'Loading' : `Reload / ${shortcutLabel('browser-reload')}`} aria-disabled={!page || loading || undefined} onClick={() => navigate('reload')}>
-        {loading || page?.loading ? <Spinner label="Page loading" /> : <RotateCw />}
+        {loading || page?.loading ? <Spinner label="Page loading" className="size-3.75" /> : <RotateCw />}
       </Button>
       <AddressBar url={page && page.url !== 'about:blank' ? page.url : ''} going={going} disabled={!status?.available} ports={page ? ports?.list ?? [] : []} input={address} onSubmit={go} onOpened={focusPage}
         loading={loading || page?.loading}

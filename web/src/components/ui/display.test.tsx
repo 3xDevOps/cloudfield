@@ -235,7 +235,7 @@ test('a labelled spinner is a status and both loaders still under reduced motion
       <Skeleton />
     </>,
   )
-  expect(screen.getByRole('status', { name: 'Loading sessions' }).querySelector('[class*=animate-]')!.getAttribute('class')).toContain('motion-safe:animate-mark-slide')
+  expect(screen.getByRole('status', { name: 'Loading sessions' }).getAttribute('class')).toContain('motion-reduce:animate-none')
   expect(container.querySelector('[data-slot="skeleton"]')?.className).toContain('motion-reduce:after:hidden')
 })
 

@@ -114,9 +114,9 @@ Working's tiles are drawn for each size instead ([Sliding tiles](#sliding-tiles)
 | Mark | Stroke | Tile | Sits in | Where |
 | --- | --- | --- | --- | --- |
 | 12px | 1.5px | 4px | An 18px state badge: 3px above and below | The [state badge](status-identity.md#state-badge), the status pill's counts among them |
-| 14px | 1.6px | 5px | A 30px row (8px above and below) or a 26px button (6px) | Rows, lanes, board columns, palette results, filter chips, a busy button |
+| 14px | 1.6px | 5px | A 30px row (8px above and below) or a 26px button (6px) | Rows, lanes, board columns, palette results, filter chips |
 | 16px | 1.7px | 6px | A 28px row (6px above and below) or a 20px lead | The chat's live line: the thinking indicator and the lead of a live block of steps |
-| 20px | 1.9px | 8px | A box of even height | A spinner over a page that is loading |
+| 20px | 1.9px | 8px | A box of even height | Larger surfaces |
 
 - The mark's size has the same evenness as the height of the box it sits in, so its top lands on a whole pixel and its
   strokes stay crisp.

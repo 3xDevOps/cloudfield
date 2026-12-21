@@ -102,7 +102,7 @@ test.each([
   for (const tile of tiles) expect(rect(tile)).toEqual([[1, 1, quarter - 2, quarter - 2, radius]])
 })
 
-test('the spinner is the working tiles at its size in the muted colour, and a status only when it is labelled', () => {
+test('the spinner is a turning ring, not the working tiles, at its size in the muted colour, and a status only when it is labelled', () => {
   const { container } = render(
     <>
       <Spinner label="Loading sessions" />
@@ -110,11 +110,12 @@ test('the spinner is the working tiles at its size in the muted colour, and a st
     </>,
   )
   const labelled = screen.getByRole('status', { name: 'Loading sessions' })
-  expect(labelled.className).toContain('size-3.5')
-  expect(labelled.className).toContain('text-muted')
-  expect(tilesOf(container).filter((tile) => labelled.contains(tile)).map((tile) => tile.getAttribute('class'))).toEqual(Array(3).fill('absolute top-0 left-0 motion-safe:animate-mark-slide'))
+  expect(labelled.tagName).toBe('svg')
+  expect(labelled.querySelectorAll('circle')).toHaveLength(2)
+  for (const name of ['size-3.5', 'text-muted', 'animate-spin', 'motion-reduce:animate-none']) expect(labelled.getAttribute('class')).toContain(name)
+  expect(tilesOf(container)).toHaveLength(0)
   const plain = container.querySelectorAll('[data-slot="spinner"]')[1]
   expect(plain.getAttribute('aria-hidden')).toBe('true')
-  expect(plain.className).toContain('size-5')
-  expect(plain.className).not.toContain('text-muted')
+  expect(plain.getAttribute('class')).toContain('size-5')
+  expect(plain.getAttribute('class')).not.toContain('text-muted')
 })

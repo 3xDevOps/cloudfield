@@ -137,7 +137,7 @@ test('a busy button keeps its label, puts a spinner in its icon\'s place, reads 
   const merge = screen.getByRole('button', { name: 'Merge' })
   expect(merge.getAttribute('aria-busy')).toBe('true')
   expect(merge.getAttribute('aria-disabled')).toBe('true')
-  expect([...merge.querySelectorAll('svg')].every((svg) => svg.closest('[data-slot=spinner]'))).toBe(true)
+  expect(merge.querySelectorAll('svg')).toHaveLength(1)
   expect(merge.querySelector('[data-slot=spinner]')).not.toBeNull()
   fireEvent.click(merge)
   expect(onClick).not.toHaveBeenCalled()

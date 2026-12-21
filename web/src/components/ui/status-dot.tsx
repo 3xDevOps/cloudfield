@@ -119,7 +119,7 @@ const tileRadius: Record<MarkSize, number> = { 12: 0.5, 14: 0.5, 16: 1, 20: 1 }
  * tiles run one loop at different points in it. A mark that starts to move pins its tiles' start to the document
  * timeline's origin, so every live mark on a page steps in the same frame however late it mounted.
  */
-export function Tiles({ size, live }: { size: MarkSize; live: boolean }) {
+function Tiles({ size, live }: { size: MarkSize; live: boolean }) {
   const ref = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
     if (live) for (const animation of ref.current!.getAnimations({ subtree: true })) animation.startTime = 0

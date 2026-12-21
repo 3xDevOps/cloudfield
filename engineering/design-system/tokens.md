@@ -310,7 +310,7 @@ and `easing()` in `web/src/lib/motion.ts`; code names a token, never a literal t
 | `--ease-pop` | `cubic-bezier(0.34, 1.56, 0.64, 1)` | A small overshoot: the switch thumb, a count that changed, a landed file. |
 | `--ease-sheet` | `cubic-bezier(0.32, 0.72, 0, 1)` | Sheets sliding in from an edge. |
 | `--ease-in-out` | `cubic-bezier(0.42, 0, 0.58, 1)` | Sweeps and wobbles: progress, shake, bob. |
-| `--ease-linear` | `linear` | Shimmer bands and turning icons. |
+| `--ease-linear` | `linear` | Shimmer bands and spinners. |
 
 ### Duration
 
@@ -369,12 +369,12 @@ A scale below 1 is one of 0.95, 0.97, 0.98 and 0.985.
 | `animate-collapsible-down`, `-up` | Height; 250ms `--ease-enter` open, 200ms `--ease-standard` shut | Folds. |
 | `animate-skeleton-sweep` | A band crossing; 1600ms linear loop | Skeletons. |
 | `animate-progress-sweep` | A third-width fill crossing; 1400ms `--ease-in-out` loop | Work with no known progress. |
-| `animate-spin` | A turn; 900ms linear loop | A refresh or loader icon while its action runs. |
+| `animate-spin` | A turn; 900ms linear loop | Spinners. |
 | `animate-pop-in` | Fade, scale from 0.5; 250ms `--ease-pop` | A landed file's check. |
 | `animate-shake` | 3px each way; 360ms `--ease-in-out` | A row that failed, once. |
 | `animate-bob` | 3px up and back; 450ms, alternating | The arrow in a drop zone being dragged over. |
 | `animate-mail-live`, `-travel`, `-bow`, `-ping` | Mail arrows on Home | Live messages between sessions. |
-| `animate-mark-slide` | A tile's place and shade over 12 steps of `--duration-mark-slide` on `--ease-standard`, endless | The Working mark's tiles and the spinner. |
+| `animate-mark-slide` | A tile's place and shade over 12 steps of `--duration-mark-slide` on `--ease-standard`, endless | The Working mark's tiles. |
 | `animate-mark-nudge` | 14% right and back; `--duration-pulse`, out on `--ease-enter`, back on `--ease-in-out`, endless | The Starting mark's arrow. |
 | `animate-mark-nod` | Still, then -12, +7, -2 and 0 degrees; `--duration-mark-nod` on `--ease-glide`, endless | The Needs you mark. |
 

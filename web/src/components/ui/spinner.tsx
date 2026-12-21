@@ -1,15 +1,19 @@
-import { markBoxes, type MarkSize, Tiles } from '@/components/ui/status-dot'
+import { markBoxes, type MarkSize } from '@/components/ui/status-dot'
 import { cn } from '@/lib/utils'
 
-/** Busy: Working's tiles in the muted colour, or the colour the caller sets. */
 export function Spinner({ label, size = 14, className }: { label?: string; size?: MarkSize; className?: string }) {
   return (
-    <span
+    <svg
       data-slot="spinner"
+      viewBox="0 0 14 14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
       {...(label ? { role: 'status', 'aria-label': label } : { 'aria-hidden': true })}
-      className={cn('relative inline-block shrink-0 text-muted', markBoxes[size], className)}
+      className={cn('shrink-0 animate-spin text-muted motion-reduce:animate-none', markBoxes[size], className)}
     >
-      <Tiles size={size} live />
-    </span>
+      <circle cx="7" cy="7" r="6.25" className="opacity-track" />
+      <circle cx="7" cy="7" r="6.25" pathLength={360} strokeDasharray="90 360" strokeLinecap="round" transform="rotate(-90 7 7)" />
+    </svg>
   )
 }
