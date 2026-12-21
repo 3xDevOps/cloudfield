@@ -117,7 +117,7 @@ export async function watchFrames(page: Page, act: () => Promise<unknown>, optio
 /** Boxes of what moves on purpose: live loops and the listed selectors; and where each selection indicator is. */
 function movingRects(page: Page, selectors: string[]): Promise<{ boxes: Rect[]; glides: Rect[] }> {
   return page.evaluate((selectors) => {
-    const grown = (b: DOMRect) => ({ x: b.x - 2, y: b.y - 2, width: b.width + 4, height: b.height + 4 })
+    const grown = (b: Rect) => ({ x: b.x - 2, y: b.y - 2, width: b.width + 4, height: b.height + 4 })
     const boxes: DOMRect[] = []
     for (const animation of document.getAnimations()) {
       const effect = animation.effect as KeyframeEffect | null
@@ -125,9 +125,18 @@ function movingRects(page: Page, selectors: string[]): Promise<{ boxes: Rect[]; 
         boxes.push(effect.target.getBoundingClientRect())
       }
     }
-    for (const selector of selectors) for (const el of document.querySelectorAll(selector)) boxes.push(el.getBoundingClientRect())
+    // A listed element moves with its shadow, which reaches past its box.
+    const shadowed: Rect[] = []
+    for (const selector of selectors) {
+      for (const el of document.querySelectorAll(selector)) {
+        const b = el.getBoundingClientRect()
+        const reach = Math.max(0, ...getComputedStyle(el).boxShadow.split(/,(?![^(]*\))/).map((shadow) =>
+          (shadow.replace(/[a-z-]+\([^)]*\)/g, '').match(/-?[\d.]+px/g) ?? []).map((n) => Math.abs(parseFloat(n))).reduce((sum, n) => sum + n, 0)))
+        if (b.width > 0 && b.height > 0) shadowed.push({ x: b.x - reach, y: b.y - reach, width: b.width + 2 * reach, height: b.height + 2 * reach })
+      }
+    }
     const glides = [...document.querySelectorAll('[data-slot=sliding-indicator]')].map((el) => grown(el.getBoundingClientRect()))
-    return { boxes: boxes.filter((b) => b.width > 0 && b.height > 0).map(grown), glides }
+    return { boxes: [...boxes.filter((b) => b.width > 0 && b.height > 0).map(grown), ...shadowed.map(grown)], glides }
   }, selectors)
 }
 

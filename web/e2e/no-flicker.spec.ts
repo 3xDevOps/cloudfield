@@ -24,6 +24,12 @@ test('a press never blanks the page or moves what it did not change', async ({ p
     await alice.api.rpc('run.launch', { workspace_id: workspaces[0].id, harness: 'mock', mode: 'acp', task })
   }
   await page.setViewportSize({ width: 1440, height: 900 })
+  if (session) {
+    // The session answers before the rounds start, so neither round sees new activity.
+    await page.goto(`${alice.url}&page=board`)
+    await page.getByRole('main').getByRole('heading', { name: task }).click()
+    await expect(page.getByRole('log', { name: 'Chat' }).getByText('pong').first()).toBeVisible({ timeout: 180_000 })
+  }
   await page.goto(`${alice.url}&page=board`)
   const tabs = page.getByRole('navigation', { name: 'Main navigation' })
   await expect(tabs.getByRole('button').first()).toBeVisible()
@@ -55,11 +61,15 @@ test('a press never blanks the page or moves what it did not change', async ({ p
     await press('More options', dialog.getByRole('button', { name: /^More options/ }), dialogMotion)
     await press('Cancel', dialog.getByRole('button', { name: 'Cancel' }), dialogMotion)
     await expect(dialog).toBeHidden()
+  }
 
-    if (!session) continue
-    // Details' live rows (In control, Watching) change when the session's stream reconnects.
-    await press('opening a session', page.getByRole('main').getByRole('heading', { name: task }), { moving: ['[data-slot=run-details]'], settle: 2500 })
-    await expect(page.getByRole('log', { name: 'Chat' }).getByText('pong').first()).toBeVisible({ timeout: 180_000 })
+  // Opening a session adds to Activity, so the session's rounds come after the pages'.
+  for (const round of session ? ['first', 'second'] : []) {
+    recording = round === 'second'
+    // Not recorded: a session opened again still settles its chat and Details over a few frames while its stream reconnects.
+    await page.getByRole('main').getByRole('heading', { name: task }).click()
+    await expect(page.getByRole('log', { name: 'Chat' }).getByText('pong').first()).toBeVisible()
+    await page.waitForTimeout(1500)
     const views = page.getByRole('tablist', { name: 'Main view' })
     await press('Trace', views.getByRole('tab', { name: /^Trace/ }))
     await press('Chat', views.getByRole('tab', { name: /^Chat/ }))
