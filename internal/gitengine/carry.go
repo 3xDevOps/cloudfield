@@ -978,36 +978,61 @@ func (e *Engine) RestoreVMCheckoutCarry(ctx context.Context, key domain.RunID, g
 	if err != nil {
 		return fail(err)
 	}
+	if err = e.installVMCarry(ctx, m, archive, digest, listing, g); err != nil {
+		return fail(err)
+	}
+	return nil
+}
+
+type carryInstaller interface {
+	InstallCarried(context.Context, string, []guest.RefUpdate, []guest.Stash, string, io.Reader) error
+}
+
+func (e *Engine) pendingVMCarry(ctx context.Context, m carryManifest, archive, digest string, listing guest.CarryListing) ([]guest.RefUpdate, []guest.Stash, error) {
 	existing := make(map[string]string, len(listing.Refs))
 	for _, r := range listing.Refs {
 		existing["refs/"+r.Name] = r.ID
 	}
 	updates, stashes, err := e.restorePlan(ctx, archive, digest, m, existing, listing.Head)
 	if err != nil {
-		return fail(err)
+		return nil, nil, err
 	}
 	// A previous boot may have stopped between two stash stores. The
 	// listing is newest first, while installation starts with the oldest.
 	if len(listing.Stashes) > len(stashes) {
-		return fail(errors.New("unexpected stashes on the checkout disk"))
+		return nil, nil, errors.New("unexpected stashes on the checkout disk")
 	}
 	for i, id := range listing.Stashes {
 		if id != stashes[len(listing.Stashes)-1-i].Commit {
-			return fail(errors.New("the checkout stash order changed during restore"))
+			return nil, nil, errors.New("the checkout stash order changed during restore")
 		}
 	}
-	stashes = stashes[len(listing.Stashes):]
-	pack, writer := io.Pipe()
-	packed := make(chan struct{})
-	go func() {
-		defer close(packed)
-		_ = writer.CloseWithError(e.packObjects(ctx, archive, m.ids(), []string{m.Base}, writer))
-	}()
-	err = g.InstallCarried(ctx, string(key), updates, stashes, "restore carried git work", pack)
-	_ = pack.CloseWithError(io.ErrClosedPipe)
-	<-packed
+	return updates, stashes[len(listing.Stashes):], nil
+}
+
+func (e *Engine) installVMCarry(ctx context.Context, m carryManifest, archive, digest string, listing guest.CarryListing, g carryInstaller) error {
+	updates, stashes, err := e.pendingVMCarry(ctx, m, archive, digest, listing)
 	if err != nil {
-		return fail(err)
+		return err
 	}
-	return nil
+	return e.sendRecoveryPack(ctx, archive, m.ids(), []string{m.Base}, func(pack io.Reader) error {
+		return g.InstallCarried(ctx, string(m.Run), updates, stashes, "restore carried git work", pack)
+	})
+}
+
+func (e *Engine) sendRecoveryPack(ctx context.Context, repo string, wants, haves []string, install func(io.Reader) error) error {
+	pack, writer := io.Pipe()
+	packed := make(chan error, 1)
+	go func() {
+		err := e.packObjects(ctx, repo, wants, haves, writer)
+		_ = writer.CloseWithError(err)
+		packed <- err
+	}()
+	err := install(pack)
+	_ = pack.CloseWithError(io.ErrClosedPipe)
+	packErr := <-packed
+	if err != nil {
+		return err
+	}
+	return packErr
 }

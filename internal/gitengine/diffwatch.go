@@ -1015,6 +1015,11 @@ func (w *diffWatch) snapshot() {
 			w.subjectHead, w.subject = head, subject
 		}
 	}
+	var relayHead string
+	if w.e.cfg.Relay != nil {
+		relayHead = head
+	}
+	headChanged := relayHead != "" && w.snapHead != head
 	w.snapHead = head
 	headSubject := ""
 	if head != "" && head == w.subjectHead {
@@ -1071,15 +1076,24 @@ func (w *diffWatch) snapshot() {
 		return nil
 	}
 	attempted := false
-	tree, treeErr := w.e.writeWatchSnapshot(ctx, w.run, w.checkout, base, func(tree string, leftOut []events.DiffLeftOut) error {
+	tree, treeErr := w.e.writeWatchSnapshot(ctx, w.run, w.checkout, base, relayHead, func(tree, observed string, leftOut []events.DiffLeftOut) error {
+		if w.e.cfg.Relay == nil {
+			observed = head
+		} else {
+			w.snapHead = observed
+		}
 		// Only a durable unchanged boundary suppresses publication. A failed
 		// append must retry even if the checkout has not changed again.
-		if !switched && tree == w.lastTree && base == w.lastBase && !w.historyGap && w.notCurrent == nil && slices.Equal(leftOut, w.leftOut) {
+		if !switched && !headChanged && tree == w.lastTree && base == w.lastBase && !w.historyGap && w.notCurrent == nil && slices.Equal(leftOut, w.leftOut) {
 			return nil
 		}
 		attempted = true
+		subject := headSubject
+		if observed != head {
+			subject = ""
+		}
 		if err := publish(events.RunDiffPayload{
-			Files: files, Truncated: truncated, Base: base, Head: head, HeadSubject: headSubject,
+			Files: files, Truncated: truncated, Base: base, Head: observed, HeadSubject: subject,
 			Tree: tree, ParentTree: w.lastTree, HistoryGap: w.historyGap, LeftOut: leftOut,
 		}); err != nil {
 			return err

@@ -142,8 +142,9 @@ func TestASubsessionOfAnotherLeadClaimsThePoolsSpareAsAColdOneStarts(t *testing.
 	if want := []string{string(spare) + " to " + movedBaseCommit + " on " + two.Branch}; !slices.Equal(switched, want) || atSwitch != 0 || agent.conversations() != 1 {
 		t.Fatalf("switched %v, with %d conversations open then and %d in all; want %v before the one conversation", switched, atSwitch, agent.conversations(), want)
 	}
-	coldIs := strings.NewReplacer(string(cold.ID), "RUN", string(one.ID), "LEAD")
-	claimedIs := strings.NewReplacer(string(spare), "RUN", string(two.ID), "LEAD")
+	// A lead's branch is named as a cold lead's or as one that claimed a spare.
+	coldIs := strings.NewReplacer(one.Branch, "LEAD-BRANCH", string(cold.ID), "RUN", string(one.ID), "LEAD")
+	claimedIs := strings.NewReplacer(two.Branch, "LEAD-BRANCH", string(spare), "RUN", string(two.ID), "LEAD")
 	want, got := e.agentOf(t, rt.all(), cold.ID).settled(t, coldIs), agent.settled(t, claimedIs)
 	if !slices.Equal(got, want) || !strings.Contains(strings.Join(got, "\n"), "LEAD") {
 		t.Fatalf("the claimed spare's agent heard\n%s\nand the cold subsession's\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

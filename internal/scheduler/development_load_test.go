@@ -14,14 +14,16 @@ import (
 
 // TestALoadingStepLeavesTheBrowserReadable: while an Assistant's navigate
 // step waits for its page, the page list and the browser's holder answer
-// at once, and a person's takeover lands when the navigate returns.
+// at once, and a person's takeover lands only after the page has loaded.
 func TestALoadingStepLeavesTheBrowserReadable(t *testing.T) {
 	loading, loaded := make(chan struct{}), make(chan struct{})
+	pageLoaded := make(chan time.Time, 1)
 	e, run, _ := companionFixtureHTTP(t, func(w http.ResponseWriter, _ *http.Request, request browser.Request) {
 		switch request.Operation {
 		case "navigate":
 			close(loading)
 			<-loaded
+			pageLoaded <- time.Now()
 			_, _ = w.Write([]byte(`{"page":{"session_id":"session","page_id":"page","page_revision":3,"viewport_id":"viewport","url":"http://127.0.0.1:3000/slow","title":"Slow","width":800,"height":600}}`))
 		case "pages":
 			_, _ = w.Write([]byte(`{"session_id":"session","selected_page_id":"page","pages":[{"session_id":"session","page_id":"page","page_revision":2,"viewport_id":"viewport","url":"http://127.0.0.1:3000/","title":"Start","width":800,"height":600,"loading":true}]}`))
@@ -45,15 +47,15 @@ func TestALoadingStepLeavesTheBrowserReadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	fence := held.(protocol.DevControlAcquireResult).Controller.DevControlFence
-	navigated := make(chan time.Time, 1)
+	navigated := make(chan struct{})
 	go func() {
+		defer close(navigated)
 		if _, err := call(assistant, protocol.MethodDevBrowserNavigate, protocol.DevBrowserNavigateParams{
 			DevBrowserPageTarget: protocol.DevBrowserPageTarget{DevBrowserTarget: protocol.DevBrowserTarget{DevRunParams: runParams, SessionID: "session"}, PageID: "page", PageRevision: 2},
 			DevControlFence:      fence, URL: "http://127.0.0.1:3000/slow", TimeoutMS: 30000,
 		}); err != nil {
 			t.Error(err)
 		}
-		navigated <- time.Now()
 	}()
 	select {
 	case <-loading:
@@ -102,7 +104,8 @@ func TestALoadingStepLeavesTheBrowserReadable(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 	close(loaded)
-	if returned, landed := <-navigated, <-taken; landed.Before(returned) {
-		t.Fatal("the takeover landed before the navigate returned")
+	<-navigated
+	if landed := <-taken; landed.Before(<-pageLoaded) {
+		t.Fatal("the takeover landed before the page loaded")
 	}
 }
