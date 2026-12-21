@@ -28,6 +28,9 @@ const carried = '0 140px'
 /** The rest drawing fades in under the enter's last fifth, as its heads run out. */
 const handOver = 0.8
 
+/** Whether this browser draws the field: it needs a worker that can draw on a handed-over canvas. */
+export const fieldDraws = () => typeof Worker !== 'undefined' && 'transferControlToOffscreen' in HTMLCanvasElement.prototype
+
 /** One drawing worker serves every field on the page, and stops when the last one goes. */
 let worker: Worker | null = null
 let nextID = 0
@@ -84,8 +87,8 @@ export function StreamField({ around, strength, enter = false, leave, onGone }: 
     const moving = document.createElement('canvas')
     moving.className = 'stream-field-motion'
     const gone = () => latest.current.onGone?.()
-    // Without a worker that can draw on a handed-over canvas (an old browser, or tests) the field stays unseen.
-    if (typeof Worker === 'undefined' || !('transferControlToOffscreen' in moving)) {
+    // An old browser, or tests, leave the field unseen.
+    if (!fieldDraws()) {
       leaving.current = gone
       return
     }

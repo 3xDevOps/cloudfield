@@ -524,7 +524,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     <RunParamsContext value={params}>
     <FrameFocusContext value={focused}>
     <Tabs value={view} onValueChange={(next) => isRunView(next) && goTo(next)} asChild>
-    <div ref={setRow} data-run-frame="" className="flex h-full min-w-0 flex-col">
+    <div ref={setRow} data-run-frame={run.id} className="flex h-full min-w-0 flex-col">
       <RunHeader
         run={run}
         view={view}
