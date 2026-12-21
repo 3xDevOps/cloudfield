@@ -65,6 +65,7 @@ export function LaunchBox({ mode, task, onTask, shared, images: offered, chips, 
           autoFocus
           value={task}
           readOnly={disabled}
+          required={mode === 'headless'}
           placeholder="Describe the task"
           describedBy={hintID}
           onChange={(value) => onTask(value)}

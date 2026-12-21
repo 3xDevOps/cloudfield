@@ -100,7 +100,7 @@ export function StopButton({ pill, label, disabled, onClick }: { pill: 'interrup
   )
 }
 
-export function ComposerBox({ textarea, label = 'Message the agent', autoFocus, collapsed, value, onIntent, onChange, onCaret, onFocusChange, onSend, onQueue, onEscape, placeholder, describedBy, menu, onKeyDown, combobox, onPaste, readOnly, askDisabled, uploading, images, footer, tray }: {
+export function ComposerBox({ textarea, label = 'Message the agent', autoFocus, collapsed, value, onIntent, onChange, onCaret, onFocusChange, onSend, onQueue, onEscape, placeholder, describedBy, menu, onKeyDown, combobox, onPaste, readOnly, required, askDisabled, uploading, images, footer, tray }: {
   textarea: React.RefObject<HTMLTextAreaElement | null>
   label?: string
   autoFocus?: boolean
@@ -120,6 +120,7 @@ export function ComposerBox({ textarea, label = 'Message the agent', autoFocus, 
   combobox?: { expanded: boolean; controls: string; active?: string }
   onPaste?: (event: React.ClipboardEvent<HTMLTextAreaElement>) => void
   readOnly?: boolean
+  required?: boolean
   askDisabled?: boolean
   /** The one-line box hides the attachment chips, so its Send shows the upload. */
   uploading?: boolean
@@ -207,6 +208,7 @@ export function ComposerBox({ textarea, label = 'Message the agent', autoFocus, 
             rows={collapsed ? 1 : 2}
             value={value}
             readOnly={readOnly}
+            required={required}
             onPaste={onPaste}
             placeholder={collapsed ? 'Message the agent' : placeholder}
             className={cn(

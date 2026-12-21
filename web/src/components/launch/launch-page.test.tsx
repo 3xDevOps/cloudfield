@@ -703,6 +703,14 @@ describe('new run', () => {
     useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.launch', 'agent.list', 'account.list'], ws: [] } })
   })
 
+  it('marks the task required for a Background session', async () => {
+    await open()
+    const task = () => screen.getByLabelText('Task') as HTMLTextAreaElement
+    expect(task().required).toBe(false)
+    await pickMode('Background')
+    expect(task().required).toBe(true)
+  })
+
   it('says a pasted image waits for the message box, which a Background session never has', async () => {
     const info = vi.spyOn(toast, 'info')
     await open()
