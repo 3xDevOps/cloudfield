@@ -252,8 +252,10 @@ Show the real error, then what to do.
   zone, Europe/Lisbon". A middle dot is the last resort, only when nothing else reads well.
 - A place in the app, inside a sentence, is written with " > ": "Turn off in Settings > Launch." The breadcrumb in a
   toolbar draws its own separator ([layout.md](layout.md#toolbar)).
-- Never an em dash. Use a full stop, a colon or a comma.
+- Never an em dash, and never a hyphen standing in for one. Use a full stop, a colon or a comma.
 - A colon introduces the detail or the real error: "Off: a teammate's session here would bill {payer} per use."
+- A one-line status that already holds a colon joins the problem and what to do about it with a semicolon: "Client to
+  server failed: this computer is offline; reconnect to wifi or your VPN".
 - An ellipsis is the single character "…" (U+2026), never three full stops. The punctuation face draws it at the right
   size ([foundations.md](foundations.md#typeface)). Text cut to fit ends in the same ellipsis
   ([foundations.md](foundations.md#numbers-and-long-text)).
