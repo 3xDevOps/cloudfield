@@ -63,7 +63,7 @@ export function StepsHeader({
 export function StepsLiveMark({ tone }: { tone: Tone }) {
   return (
     <span className="flex size-5 shrink-0 items-center justify-center">
-      <StatusMark tone={tone} />
+      <StatusMark tone={tone} size={16} />
     </span>
   )
 }

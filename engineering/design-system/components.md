@@ -55,7 +55,7 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Icon tile | `IconTile` (`icon-tile.tsx`) | | [surfaces.md](surfaces.md#icon-tiles-and-wells) |
 | Empty state | `EmptyState` (`empty-state.tsx`) | `icon`, `title`, the line as children, `action` | [surfaces.md](surfaces.md#empty-states) |
 | Skeleton | `Skeleton` (`skeleton.tsx`) | Its size, as classes | [surfaces.md](surfaces.md#loading) |
-| Spinner | `Spinner` (`spinner.tsx`) | `label` | [motion.md](motion.md#loading) |
+| Spinner | `Spinner` (`spinner.tsx`) | `label`; `size` 12, 14, 16 or 20 | [motion.md](motion.md#loading) |
 | Progress bar, meter | `ProgressBar` (`progress-bar.tsx`) | `value`, `max`, `role`: `meter` or `progressbar` | [surfaces.md](surfaces.md#loading) |
 | Step bar, step list | `StepIndicator` (`step-indicator.tsx`) | `steps`, `current`, `failed`; a wizard's bar adds `results`, `reached`, `skipped` and `onJump` | [surfaces.md](surfaces.md#steps) |
 | Frame outside the app | `OutsideFrame` (`web/src/components/shell/outside-frame.tsx`) | `leading` and `trailing` controls in its top bar | [layout.md](layout.md#outside-the-app) |
@@ -82,7 +82,7 @@ its page in the same pull request. Never build a second copy of a part that has 
 
 | Part | Component (file) | Props the pages use | Rules |
 | --- | --- | --- | --- |
-| Status mark, state badge, state line, unread stroke | `StatusMark`, `StateBadge`, `StateLine`, `UnreadMark` (`status-dot.tsx`); a session's mark comes from `markOf` or `stateMark` in `web/src/lib/status.ts` | `tone`; `mark` (else the tone's own); `still`; `size` 12 or 14; `label` when it is the one copy of the word; `folded` on a badge with no room for its word | [status-identity.md](status-identity.md#status-marks) |
+| Status mark, state badge, state line, unread stroke | `StatusMark`, `StateBadge`, `StateLine`, `UnreadMark` (`status-dot.tsx`); a session's mark comes from `markOf` or `stateMark` in `web/src/lib/status.ts` | `tone`; `mark` (else the tone's own); `still`; `size` 12, 14, 16 or 20; `label` when it is the one copy of the word; `folded` on a badge with no room for its word | [status-identity.md](status-identity.md#status-marks) |
 | Status pill and panel | `StatusPill`, `StatusPanel`, `StatusWatch` (`web/src/components/shell/status-pill.tsx`, `status-panel.tsx`) | `StatusPill` `compact` keeps the numbers alone | [screens.md](screens.md#the-status-pill) |
 | Avatar | `Avatar` (`avatar.tsx`) | `name`; `member` (its `id`, `color`, `color_dark` and `picture`), never a colour; `presence` (`away`, `offline`); `control`; a size | [status-identity.md](status-identity.md#member-avatars) |
 | Agent logo | `AgentGlyph` (`agent-glyph.tsx`) | The agent's registry key | [status-identity.md](status-identity.md#agent-logos) |

@@ -164,10 +164,10 @@ it.
 
 ## Thinking
 
-- While the agent thinks, the thinking indicator shows the Working mark, turning
+- While the agent thinks, the thinking indicator shows the 16px Working mark, its tiles sliding
   ([status-marks.md](status-marks.md#motion)), followed by the current step's word with the live shimmer.
 - A new word arrives as a [content swap](#content-swap).
-- The mark rests and the shimmer stops the moment the agent answers or the turn ends.
+- The mark rests on its still frame and the shimmer stops the moment the agent answers or the turn ends.
 - Do not show thinking with dots, a spinner, rays or a pulse.
 
 ## Live loops
@@ -177,7 +177,8 @@ ticking, a countdown running, a message travelling, a person holding control. On
 
 - Status marks: the Working, Starting and Needs you marks move wherever they show
   ([status-identity.md](status-identity.md#live-states)); each moving part is a small layer that animates
-  `transform` only ([status-marks.md](status-marks.md#motion)). A state is never a glowing, pulsing or haloed dot
+  `transform`, and Working's tiles `opacity` too ([status-marks.md](status-marks.md#motion)). Every Working mark on a
+  page steps at the same moment. A state is never a glowing, pulsing or haloed dot
   ([foundations.md](foundations.md#no-glowing-dots)).
 - Live message arrows on Home last `--duration-mail-live` (4500ms), under WCAG 2.2.2's five seconds: they fade in, hold
   and fade out, a dot runs the arc once over 500ms and a ring grows at the head once. Each arrow is its own HTML box.
@@ -269,6 +270,10 @@ a plain image). The lockup is `clamp(260px, 38vw, 520px)` wide, 3vh above centre
   thread every frame.
 - To move or spin an SVG drawing, animate the outer `<svg>` element as a box, or an HTML wrapper around it; never a
   shape or group inside it. A status mark splits into one small `<svg>` layer per moving part for this reason.
+- Give a looping layer one animation, with every property it changes in one keyframes rule. React listens for
+  animation events, so each running animation wakes the main thread for a style pass at its iterations; two
+  animations on a layer, or a short loop, multiply that. A loop that many elements run together starts them all at
+  the timeline's origin (`startTime = 0`), so their iterations land in the same frame.
 - Clip a looping layer to its own small box (`overflow: clip`, with a clip margin where strokes reach the edge). The
   compositor treats an unclipped moving layer as overlapping everything painted after it, so each later row, card or
   panel needs a layer of its own, and every repaint on the page, a keystroke or a scrolled list, costs more.
@@ -280,8 +285,9 @@ a plain image). The lockup is `clamp(260px, 38vw, 520px)` wide, 3vh above centre
 
 A page at rest does next to nothing. With motion on, it stays under 60ms of main-thread work a second and at 0 layouts
 a second. With reduced motion it is close to 0ms. An honestly live element may add to that: a ticking clock costs one
-layout a second; forty moving status marks on one page cost 5 to 10ms of main-thread work a second and no layouts,
-measured as [Measuring](#measuring) says; a shimmer costs composited frames. Nothing else may run.
+layout a second; forty moving status marks on one page cost 10 to 20ms of main-thread work and about two style passes a
+second, with no layouts, measured as [Measuring](#measuring) says; a shimmer costs composited frames. Nothing else may
+run.
 
 | Idle cost | Fix |
 | --- | --- |
@@ -313,8 +319,8 @@ and timers keep their length: a tooltip still waits 250ms, Copied still holds 1.
 | Skeleton | A flat fill |
 | Spinner | A still arc |
 | Indeterminate progress | The fill covers its track at `--opacity-muted` |
-| Thinking | The Working mark at rest beside the plain word |
-| Status marks | The resting drawing |
+| Thinking | The Working mark's still frame beside the plain word |
+| Status marks | The resting drawing; Working shows its still frame |
 | Workbench | Panels take their new place at once; a lifted panel shows its lifted look at once |
 | Message arrow | The arrow and tint show still, with no dot or ring, and go when their time ends |
 | Terminal control bar | The light changes at once; fills become still marks with a countdown |

@@ -34,7 +34,7 @@ export function Toaster(props: React.ComponentProps<typeof Sonner>) {
         error: <CircleX className="text-state-failed" />,
         info: <Info className="text-(--accent-mark)" />,
         warning: <TriangleAlert className={toneClasses('warning').text} />,
-        loading: <Spinner className="size-4" />,
+        loading: <Spinner size={16} />,
         close: <X className="size-3" />,
       }}
       {...props}

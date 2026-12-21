@@ -1,5 +1,5 @@
 import type * as React from 'react'
-import { memo } from 'react'
+import { memo, useLayoutEffect, useRef } from 'react'
 import { cn } from '@/lib/utils'
 
 export type Tone =
@@ -20,7 +20,7 @@ export type Tone =
   | 'neutral'
 
 /** The twelve status marks, drawn in engineering/design-system/status-marks.md. */
-export type Mark = 'turn' | 'start' | 'ask' | 'stall' | 'wait' | 'pause' | 'sleep' | 'reply' | 'finish' | 'check' | 'merge' | 'cross'
+export type Mark = 'slide' | 'start' | 'ask' | 'stall' | 'wait' | 'pause' | 'sleep' | 'reply' | 'finish' | 'check' | 'merge' | 'cross'
 
 /** A notice can also warn, a tone no session state takes. */
 export type NoticeTone = Tone | 'warning'
@@ -50,7 +50,7 @@ export function toneClasses(tone: NoticeTone): { text: string; soft: string } {
 
 /** A tone's mark when the caller names none. A neutral tone names no state: its box stays, empty. */
 const toneMarks: Record<Tone, Mark | undefined> = {
-  working: 'turn',
+  working: 'slide',
   waiting: 'wait',
   'wait-unknown': 'wait',
   'wait-fault': 'wait',
@@ -71,15 +71,9 @@ type Stroke = string | { d: string; opacity: number }
 
 /**
  * Each moving part is its own <svg> layer, so only that box's `transform` animates and the compositor runs it.
- * Paths are in a 14px box with its centre at (7, 7).
+ * Paths are in a 14px box with its centre at (7, 7). Working's mark is the tray of tiles below.
  */
-const drawings: Record<Mark, { strokes: Stroke[]; motion?: string }[]> = {
-  turn: [
-    {
-      strokes: ['M2.3 5.29A5 5 0 0 1 11.1 4.13', 'M8.56 3.55L11.1 4.13L11.41 1.55', 'M11.7 8.71A5 5 0 0 1 2.9 9.87', 'M5.44 10.45L2.9 9.87L2.59 12.45'],
-      motion: 'motion-safe:animate-mark-turn',
-    },
-  ],
+const drawings: Record<Exclude<Mark, 'slide'>, { strokes: Stroke[]; motion?: string }[]> = {
   start: [{ strokes: ['M2.25 3.5V10.5'] }, { strokes: ['M4.75 7H12', 'M9.25 4.25L12 7L9.25 9.75'], motion: 'motion-safe:animate-mark-nudge' }],
   ask: [
     {
@@ -105,11 +99,65 @@ const drawings: Record<Mark, { strokes: Stroke[]; motion?: string }[]> = {
 const layerStyles = {
   12: { width: '100%', height: '100%', color: 'inherit', strokeWidth: 1.75 },
   14: { width: '100%', height: '100%', color: 'inherit', strokeWidth: 1.6 },
-} satisfies Record<number, React.CSSProperties>
+  16: { width: '100%', height: '100%', color: 'inherit', strokeWidth: 1.4875 },
+  20: { width: '100%', height: '100%', color: 'inherit', strokeWidth: 1.33 },
+} satisfies Record<MarkSize, React.CSSProperties>
+
+export type MarkSize = 12 | 14 | 16 | 20
+
+export const markBoxes: Record<MarkSize, string> = { 12: 'size-3', 14: 'size-3.5', 16: 'size-4', 20: 'size-5' }
+
+/** The tray's slots as quarters of the box, clockwise from the top left; the last starts empty. */
+const slots = [[0, 0], [1, 0], [1, 1], [0, 1]] as const
+/** At rest the tile on each of the first three slots: dimmest first, the newest brightest. */
+const shades = ['var(--mark-tile-dim)', 'var(--mark-tile-mid)', '1']
+const tileRadius: Record<MarkSize, number> = { 12: 0.5, 14: 0.5, 16: 1, 20: 1 }
 
 /**
- * A state's mark: a few short strokes in the tone's colour. Working, Starting and Needs you move unless `still`, a
- * state shown in the working colour that is not live work. With `label` it is the one copy of the state and an image.
+ * Working's mark: a 2 by 2 tray with one slot empty, a tile sliding into the gap each step. A tile is a quarter of the
+ * box with its square 1px inside, so it moves a whole quarter by `transform` and rests on whole pixels. The three
+ * tiles run one loop at different points in it. A mark that starts to move pins its tiles' start to the document
+ * timeline's origin, so every live mark on a page steps in the same frame however late it mounted.
+ */
+function Tiles({ size, live }: { size: MarkSize; live: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    if (live) for (const animation of ref.current!.getAnimations({ subtree: true })) animation.startTime = 0
+  }, [live])
+  const quarter = size / 2
+  const square = (x: number, y: number) => <rect key={`${x} ${y}`} x={x + 1} y={y + 1} width={quarter - 2} height={quarter - 2} rx={tileRadius[size]} />
+  return (
+    <span ref={ref} className="absolute inset-0">
+      <svg viewBox={`0 0 ${size} ${size}`} fill="currentColor" style={{ width: '100%', height: '100%', color: 'inherit' }} className="absolute inset-0 opacity-track">
+        {slots.map(([x, y]) => square(x * quarter, y * quarter))}
+      </svg>
+      {slots.slice(0, -1).map(([x, y], slot) => (
+        <svg
+          key={slot}
+          viewBox={`0 0 ${quarter} ${quarter}`}
+          fill="currentColor"
+          style={{
+            width: '50%',
+            height: '50%',
+            color: 'inherit',
+            transform: `translate(${x * 100}%, ${y * 100}%)`,
+            opacity: shades[slot],
+            // A tile goes round all four slots in twelve steps; the one resting on slot s is 12 - 4s steps in.
+            animationDelay: `calc(var(--duration-mark-slide) * -${(12 - 4 * slot) % 12})`,
+          }}
+          className={cn('absolute top-0 left-0', live && 'motion-safe:animate-mark-slide')}
+        >
+          {square(0, 0)}
+        </svg>
+      ))}
+    </span>
+  )
+}
+
+/**
+ * A state's mark in the tone's colour: a few short strokes, or Working's tiles. Working, Starting and Needs you move
+ * unless `still`, a state shown in the working colour that is not live work. With `label` it is the one copy of the
+ * state and an image.
  */
 export const StatusMark = memo(function StatusMark({
   tone,
@@ -122,13 +170,13 @@ export const StatusMark = memo(function StatusMark({
   tone: Tone
   mark?: Mark
   still?: boolean
-  size?: 12 | 14
+  size?: MarkSize
   label?: string
   className?: string
 }) {
   const live = !still && (tone === 'working' || tone === 'needs-you')
-  const layers = mark ? drawings[mark] : []
-  const moves = live && layers.some((layer) => layer.motion)
+  const layers = mark && mark !== 'slide' ? drawings[mark] : []
+  const moves = live && (mark === 'slide' || layers.some((layer) => layer.motion))
   // At rest the strokes share one svg in the flow, which paints with its row: a positioned layer per mark in a long
   // list multiplies the work of every repaint.
   const parts = moves ? layers : [{ strokes: layers.flatMap((layer) => layer.strokes), motion: undefined }]
@@ -144,12 +192,13 @@ export const StatusMark = memo(function StatusMark({
         // after it, which would otherwise each need a compositor layer and slow every repaint of the page. The clip
         // margin takes no calc() in Chromium, and an engine without it would cut the strokes, so it stays unclipped.
         moves && 'relative supports-[overflow-clip-margin:2px]:motion-safe:overflow-clip motion-safe:[overflow-clip-margin:2px]',
-        size === 12 ? 'size-3' : 'size-3.5',
+        mark === 'slide' && 'relative',
+        markBoxes[size],
         tone === 'neutral' ? 'text-icon-faint' : classes[tone].text,
         className,
       )}
     >
-      {mark && parts.map((layer, index) => (
+      {mark === 'slide' ? <Tiles size={size} live={live} /> : mark && parts.map((layer, index) => (
         <svg
           key={index}
           viewBox="0 0 14 14"
