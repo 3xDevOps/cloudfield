@@ -92,7 +92,7 @@ export function CompareMenu({ run, comparison, onSelect }: { run: RunRecord; com
               {comparison.anchor.kind === 'commit' ? <Sha of={comparison.anchor.commit} /> : clockTime(comparison.anchor.time)}
             </span>
           )}
-          <ChevronDown className="@max-[28rem]:hidden" />
+          <ChevronDown className="@max-[26rem]:hidden" />
         </Button>
       </PopoverTrigger>
       <PopoverContent

@@ -205,7 +205,7 @@ export function MemoryMap({ items, selected, agents, onOpen }: {
   return (
     <div ref={sizer} className="flex min-w-0 flex-col gap-4">
       <div role="toolbar" aria-label="Map controls" className="@container flex min-w-0 items-center gap-2 max-md:flex-col max-md:items-stretch">
-        <SearchField aria-label="Search map" placeholder="Search map" className="w-56 min-w-36 shrink max-md:w-full" value={query} onChange={(e) => setQuery(e.target.value)}
+        <SearchField aria-label="Search map" placeholder="Search map" className="w-56 min-w-36 shrink-[100] max-md:w-full" value={query} onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.key !== 'Escape' || !query || e.nativeEvent.isComposing) return
             e.preventDefault()
@@ -214,8 +214,8 @@ export function MemoryMap({ items, selected, agents, onOpen }: {
           }}>
           {query && <Button variant="ghost" size="icon-sm" label="Clear map search" className="absolute right-0.5" onClick={() => setQuery('')}><X /></Button>}
         </SearchField>
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-        <RadioPills aria-label="Cluster by" value={byKind ? 'kind' : 'file'} onValueChange={(value) => setByKind(value === 'kind')}>
+        <div className="flex min-w-0 flex-auto items-center gap-2">
+        <RadioPills aria-label="Cluster by" value={byKind ? 'kind' : 'file'} onValueChange={(value) => setByKind(value === 'kind')} className="min-w-0">
           <RadioPillsItem value="file">Topic and file</RadioPillsItem>
           <RadioPillsItem value="kind">Kind</RadioPillsItem>
         </RadioPills>

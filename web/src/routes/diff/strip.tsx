@@ -81,7 +81,7 @@ export function SummaryStrip({
         <MenuTrigger asChild>
           <Button variant="ghost" size="header" disabled={files.length === 0} className="gap-2 font-normal tabular-nums @min-[780px]:hidden">
             {counts}
-            <ChevronDown className="@max-[28rem]:hidden" />
+            <ChevronDown className="@max-[26rem]:hidden" />
           </Button>
         </MenuTrigger>
         <MenuContent align="start" className="max-w-[min(32rem,calc(100vw-1rem))]">

@@ -70,7 +70,7 @@ export function Controls({ filter, onFilter, grouping, onGrouping, counts, typed
         ref={searchRef}
         aria-label="Search notes"
         placeholder="Search notes"
-        className="w-56 min-w-36 shrink max-md:w-full"
+        className="w-56 min-w-36 shrink-[100] max-md:w-full"
         value={typed}
         onChange={(e) => onTyped(e.target.value)}
         onKeyDown={(e) => {
@@ -86,8 +86,8 @@ export function Controls({ filter, onFilter, grouping, onGrouping, counts, typed
           </Button>
         )}
       </SearchField>
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-      <RadioPills aria-label="Show" value={filter.show} onValueChange={(show) => onFilter({ ...filter, show: show as Show })}>
+      <div className="flex min-w-0 flex-auto items-center gap-2">
+      <RadioPills aria-label="Show" value={filter.show} onValueChange={(show) => onFilter({ ...filter, show: show as Show })} className="min-w-0">
         {shows.map(({ value, label }) => (
           <RadioPillsItem key={value} value={value}>
             {label}
@@ -97,7 +97,7 @@ export function Controls({ filter, onFilter, grouping, onGrouping, counts, typed
       </RadioPills>
       <Menu>
         <MenuTrigger asChild>
-          <Button variant="ghost" size="sm" fold="@max-[36rem]:sr-only"><ListFilter />Filter</Button>
+          <Button variant="ghost" size="sm" fold="@max-[40rem]:sr-only"><ListFilter />Filter</Button>
         </MenuTrigger>
         <MenuContent align="start">
           <MenuLabel>Kind</MenuLabel>
@@ -134,9 +134,9 @@ export function Controls({ filter, onFilter, grouping, onGrouping, counts, typed
       )}
       <Menu>
         <MenuTrigger asChild>
-          <Button variant="ghost" size="sm" aria-label={`Group by ${groupings.find((g) => g.value === grouping)!.label}`} fold="@max-[36rem]:sr-only">
+          <Button variant="ghost" size="sm" aria-label={`Group by ${groupings.find((g) => g.value === grouping)!.label}`} fold="@max-[40rem]:sr-only">
             <Group aria-hidden />
-            <span className="text-muted @max-[36rem]:sr-only">Group</span>
+            <span className="text-muted @max-[40rem]:sr-only">Group</span>
             {groupings.find((g) => g.value === grouping)!.label}
             <ChevronDown className="size-3" />
           </Button>

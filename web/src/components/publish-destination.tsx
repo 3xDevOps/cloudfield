@@ -54,8 +54,8 @@ export function PublishDestination({ client, workspace, editable, source }: {
   }
 
   return <div className="space-y-3 border-t border-seam pt-3">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="min-w-0 flex-1 basis-52 space-y-1">
+    <div className="flex items-center justify-between gap-2 max-sm:flex-col max-sm:items-start">
+      <div className="min-w-0 flex-1 space-y-1">
         <h3 className="flex items-center gap-2 text-ui font-medium"><Upload aria-hidden className="size-4 text-muted" />Publish destination</h3>
         <p className="break-words text-ui-sm text-muted">{origin || 'No default remote for pushes or pull requests.'}</p>
       </div>

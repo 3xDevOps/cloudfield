@@ -296,7 +296,7 @@ function VMsRow({ vms }: { vms: ServerCapacity['vms'] }) {
   ]
   return (
     <SettingRow label="Session VMs" help="The VMs of open sessions.">
-      <dl className="grid grid-cols-2 gap-2 @min-[36rem]/settings-card:grid-cols-5">
+      <dl className="grid grid-cols-2 gap-2 @min-[30rem]/settings-card:grid-cols-3 @min-[50rem]/settings-card:grid-cols-5">
         {cells.map(([count, what]) => (
           <div key={what} className={cn(well, 'flex min-w-0 flex-col px-3 py-2')}>
             <dt className="order-last text-ui-sm text-muted">{what}</dt>

@@ -74,7 +74,7 @@ export function ConflictChips({ run, compact, toolbar }: CardSlotProps & { toolb
       <PopoverTrigger asChild>
         <Button variant={toolbar ? 'ghost' : 'link'} size={toolbar ? 'header' : 'sm'} className={toolbar ? 'font-normal' : undefined} hint={label}>
           <Layers2 aria-hidden />
-          <span>{peers.length} <span className={compact ? 'sr-only' : '@max-[24rem]:sr-only'}>{peers.length === 1 ? 'overlap' : 'overlaps'}</span></span>
+          <span>{peers.length} <span className={compact ? 'sr-only' : '@max-[30rem]:sr-only'}>{peers.length === 1 ? 'overlap' : 'overlaps'}</span></span>
         </Button>
       </PopoverTrigger>
       <PopoverContent aria-label="Shared files" className="flex w-max max-w-[min(640px,calc(100vw-16px))] min-w-90 flex-col gap-2 text-ui-sm">
