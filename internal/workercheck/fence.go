@@ -69,6 +69,9 @@ type teamFence struct {
 	// operation was in flight, or the freeze was not confirmed.
 	frozen   bool
 	freezing bool
+	// thawed: the slice was thawed while a freeze was being confirmed, so
+	// that freeze's answer does not say the slice is frozen.
+	thawed bool
 }
 
 // Fence freezes one team's VMs when the worker loses that team's
@@ -211,13 +214,15 @@ func (f *Fence) Tick(ctx context.Context, now time.Time) error {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			t.freezing = false
+			thawed := t.thawed
+			t.thawed = false
 			switch {
 			case t.state != FenceHeld:
 				// Thawed while the freeze was being confirmed.
 				fail(team, f.slices.Thaw(team))
 			case err != nil:
 				fail(team, errors.Join(err, f.taps.Cut(team)))
-			default:
+			case !thawed:
 				t.frozen = true
 			}
 		}()
@@ -274,9 +279,10 @@ func (f *Fence) Thaw(w *Worker, l *Link, now time.Time) error {
 	}
 	// The slice runs again: a team the taps leave held owes its freeze.
 	t.frozen = false
+	t.thawed = t.freezing
 	if err := f.taps.Restore(team); err != nil {
 		return err
 	}
-	*t = teamFence{last: now, lastPlanned: t.lastPlanned, ops: t.ops, freezing: t.freezing}
+	*t = teamFence{last: now, lastPlanned: t.lastPlanned, ops: t.ops, freezing: t.freezing, thawed: t.thawed}
 	return nil
 }
