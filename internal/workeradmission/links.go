@@ -12,8 +12,9 @@ import (
 )
 
 var (
-	ErrNoLink       = errors.New("no admitted link from this worker is open")
-	ErrResidentOnly = errors.New("the link serves existing residents only")
+	ErrNoLink        = errors.New("no admitted link from this worker is open")
+	ErrResidentOnly  = errors.New("the link serves existing residents only")
+	ErrChangePending = errors.New("a change was signalled and no read begun since has installed")
 )
 
 // Presented is what a worker's connection brought. PeerKey is the key the
@@ -35,7 +36,12 @@ type LinksConfig struct {
 	// Controller returns this controller's own scope and the dates of the
 	// team certificate that gives it, as ControllerCertificate read them.
 	Controller func(now time.Time) (Scope, Validity, error)
-	Now        func() time.Time
+	// Held reports a signalled change that no later read has answered:
+	// Refresher.Held. It is asked after Admit, so a change signalled while
+	// Admit waited for the Reader counts. It holds new links and creates
+	// only.
+	Held func() bool
+	Now  func() time.Time
 }
 
 // Link is one admitted connection from a worker. Conn is whatever carries
@@ -68,7 +74,7 @@ type Links[C any] struct {
 }
 
 func NewLinks[C any](cfg LinksConfig) (*Links[C], error) {
-	if cfg.Reader == nil || cfg.Identity == nil || cfg.Controller == nil || cfg.Now == nil {
+	if cfg.Reader == nil || cfg.Identity == nil || cfg.Controller == nil || cfg.Held == nil || cfg.Now == nil {
 		return nil, errors.New("workeradmission: incomplete links config")
 	}
 	return &Links[C]{cfg: cfg, links: map[string]*Link[C]{}}, nil
@@ -114,6 +120,9 @@ func (l *Links[C]) Open(p Presented, conn C, shut func()) (*Link[C], error) {
 	defer l.mu.Unlock()
 	if k.admission, err = l.cfg.Reader.Admit(k.candidate); err != nil {
 		return nil, err
+	}
+	if l.cfg.Held() {
+		return nil, ErrChangePending
 	}
 	k.residentOnly = k.admission.ResidentOnly
 	if old := l.links[k.Worker]; old != nil {
@@ -234,6 +243,9 @@ func (l *Links[C]) creating(scope Scope, worker string, claim *Entry) (*Link[C],
 	c.OrderAction, c.OrderRef, c.OrderEpoch, c.OrderSeq = Assign, e.OrderRef, e.OrderEpoch, e.OrderSeq
 	if _, err = l.cfg.Reader.Admit(c); err != nil {
 		return nil, Entry{}, err
+	}
+	if l.cfg.Held() {
+		return nil, Entry{}, ErrChangePending
 	}
 	if err = l.check(k); err != nil {
 		return nil, Entry{}, err

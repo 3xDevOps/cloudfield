@@ -399,6 +399,71 @@ func TestAChangeDuringAReadKeepsAFreshReadOwed(t *testing.T) {
 	wait(stopped, "Run to end")
 }
 
+// A change signalled while a read is outstanding holds at once, and the
+// read's answer, which may be from before the change, is not taken.
+func TestAnInvalidationOvertakesAnOutstandingRead(t *testing.T) {
+	b := newRefreshBench(t)
+	if err := b.refresh(b.reader.current("view-7-12")); err != nil {
+		t.Fatal(err)
+	}
+	if b.f.Held() {
+		t.Fatal("held with no change signalled")
+	}
+
+	outstanding, release := make(chan struct{}), make(chan struct{})
+	b.reader.say = func(q Query) (Answer, error) {
+		close(outstanding)
+		<-release
+		return b.reader.current("view-8-13")(q)
+	}
+	done := make(chan error, 1)
+	go func() { done <- b.f.Refresh(context.Background()) }()
+	<-outstanding
+	b.f.Invalidate()
+	if !b.f.Held() {
+		t.Fatal("not held while the read is still outstanding")
+	}
+	close(release)
+	wantErr(t, <-done, ErrChangePending)
+	if got := b.store.st.Bound; got.Revision != 7 || b.reviews != 1 {
+		t.Fatalf("the overtaken answer was taken: bound %+v, %d reviews", got, b.reviews)
+	}
+
+	// A read that is lost lifts nothing; one begun since the change does.
+	lost := errors.New("connection reset")
+	wantErr(t, b.refresh(func(Query) (Answer, error) { return Answer{}, lost }), lost)
+	if !b.f.Held() {
+		t.Fatal("a lost read lifted the hold")
+	}
+	if err := b.refresh(b.reader.current("view-8-13")); err != nil {
+		t.Fatal(err)
+	}
+	if b.f.Held() {
+		t.Fatal("held after a read begun since the change installed")
+	}
+}
+
+// A change signalled while the Reader saves a view leaves that view held:
+// the read that brought it began before the change.
+func TestAnInvalidationDuringTheSaveKeepsTheViewHeld(t *testing.T) {
+	b := newRefreshBench(t)
+	b.store.onSave = func() { b.f.Invalidate() }
+	wantErr(t, b.refresh(b.reader.current("view-7-12")), ErrChangePending)
+	b.store.onSave = nil
+	if _, err := b.admit("w1"); err != nil {
+		t.Fatalf("the Reader did not install the view: %v", err)
+	}
+	if !b.f.Held() || b.reviews != 1 {
+		t.Fatalf("held %v, %d reviews", b.f.Held(), b.reviews)
+	}
+	if err := b.refresh(b.reader.current("view-7-12")); err != nil {
+		t.Fatal(err)
+	}
+	if b.f.Held() {
+		t.Fatal("held after a read begun since the change installed")
+	}
+}
+
 // clock is a time that a test moves while Run reads it.
 type clock struct {
 	mu  sync.Mutex

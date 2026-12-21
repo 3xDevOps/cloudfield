@@ -63,6 +63,8 @@ type bench struct {
 	links    *Links[*conn]
 	// scope is what the controller's own certificate says now.
 	scope Scope
+	// held is what Held answers.
+	held bool
 }
 
 func newBench(t *testing.T) *bench {
@@ -74,7 +76,8 @@ func newBench(t *testing.T) *bench {
 		Controller: func(time.Time) (Scope, Validity, error) {
 			return b.scope, Validity{NotBefore: t0.Add(-time.Hour), NotAfter: t0.Add(48 * time.Hour)}, nil
 		},
-		Now: func() time.Time { return b.now },
+		Held: func() bool { return b.held },
+		Now:  func() time.Time { return b.now },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -393,6 +396,40 @@ func TestASecondLinkReplacesTheFirstOnlyOnceAdmitted(t *testing.T) {
 	b.links.Close(k2)
 	if _, _, err = b.links.ForResident(scope, "w1"); !errors.Is(err, ErrNoLink) || c2.shuts != 1 {
 		t.Fatalf("after Close: %v, shut %d times", err, c2.shuts)
+	}
+}
+
+// A signalled change holds new links and creates and nothing else.
+func TestASignalledChangeHoldsNewLinksAndCreates(t *testing.T) {
+	b := newBench(t)
+	b.install(v712())
+	_, c1 := b.open(1)
+	e, err := b.links.Assigned(scope, "w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	b.held = true
+	c2 := &conn{}
+	_, err = b.links.Open(b.presents(2, Assign, 5), c2, c2.shut)
+	wantErr(t, err, ErrChangePending)
+	_, err = b.links.Assigned(scope, "w1")
+	wantErr(t, err, ErrChangePending)
+	_, err = Creates(b.links, scope, e).Create(context.Background(), "statement-1", &hostpb.CallRequest{})
+	wantErr(t, err, ErrChangePending)
+	b.links.Review()
+	if _, _, err = b.links.ForResident(scope, "w1"); err != nil || c1.shuts != 0 || len(c1.sent) != 0 {
+		t.Fatalf("a signalled change touched an open link: %v, shut %d times, sent %q", err, c1.shuts, c1.sent)
+	}
+	_, _, err = b.links.ForResident(scope, "w2")
+	wantErr(t, err, ErrNoLink)
+
+	b.held = false
+	if _, err = b.links.Open(b.presents(2, Assign, 5), c2, c2.shut); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Creates(b.links, scope, e).Create(context.Background(), "statement-2", &hostpb.CallRequest{}); err != nil {
+		t.Fatal(err)
 	}
 }
 
