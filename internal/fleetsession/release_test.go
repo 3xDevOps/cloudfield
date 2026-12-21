@@ -40,8 +40,10 @@ type removing struct {
 	// stop fails a removal once decide allowed it and before the VM is
 	// marked: the VM is left whole. cut fails it once the VM is marked,
 	// which leaves the VM as a removal's remains. lost fails it once the
-	// VM is gone. finishErr fails FinishRelease.
+	// VM is gone. finishErr fails FinishRelease. leaves has a removal
+	// answer that it removed a VM it left whole.
 	stop, cut, lost, finishErr error
+	leaves                     bool
 	// removed is told each VM as it is removed.
 	removed func(key string)
 }
@@ -65,7 +67,7 @@ func (m *removing) release(key string, decide func(vm.Held) (string, error), gon
 	m.calls = append(m.calls, "release "+key)
 	h, ok := m.vms[key]
 	_, remains := m.remains[key]
-	before, stop, cut, lost := m.before, m.stop, m.cut, m.lost
+	before, stop, cut, lost, leaves := m.before, m.stop, m.cut, m.lost, m.leaves
 	m.mu.Unlock()
 	switch {
 	case remains:
@@ -88,6 +90,9 @@ func (m *removing) release(key string, decide func(vm.Held) (string, error), gon
 	}
 	if stop != nil {
 		return stop
+	}
+	if leaves {
+		return nil
 	}
 	if cut != nil {
 		m.mu.Lock()
@@ -687,6 +692,20 @@ func TestAKeptRemovalRetiresTheGenerationItsCutLeftCounted(t *testing.T) {
 	}
 }
 
+func TestARemovalIsNotKeptWhileTheMachineHoldsTheVM(t *testing.T) {
+	r := newReleasing(t)
+	r.machine.leaves = true
+	if got, err := r.service.Release(r.ctx, r.op); err == nil {
+		t.Fatalf("a release that left the VM answered %+v", got)
+	}
+	if _, removed, err := r.kept.Confirmed(r.op); removed || err != nil {
+		t.Errorf("a removal is kept of a VM the machine holds: %v, %v", removed, err)
+	}
+	if !r.holds(teamA) || !r.records(teamA, 2) {
+		t.Error("the VM or its record is gone")
+	}
+}
+
 func TestAGenerationIsCountedUntilItsRemovalIsKept(t *testing.T) {
 	r := newReleasing(t)
 	// The removal cannot be kept: its folder is no folder once the VM is
@@ -713,13 +732,10 @@ func TestAGenerationIsCountedUntilItsRemovalIsKept(t *testing.T) {
 
 func TestAKeptRemovalAnswersNothingOfALaterVM(t *testing.T) {
 	later := vm.VM{Key: teamA + "-" + releaseRun, Booted: true}
-	cases := map[string]func(*releasing){
-		"a VM of the session on the machine again": func(r *releasing) {
-			r.engine.mu.Lock()
-			r.engine.vms = append(r.engine.vms, later)
-			r.engine.mu.Unlock()
-		},
-		"a later generation in the checks": func(r *releasing) {
+	// recorded starts the agent again over a record of generation, made
+	// under grant, that the checks hold for the session.
+	recorded := func(generation int64, grant string) func(*releasing) {
+		return func(r *releasing) {
 			r.s.Close()
 			if err := r.teams.Close(); err != nil {
 				r.t.Fatal(err)
@@ -728,7 +744,7 @@ func TestAKeptRemovalAnswersNothingOfALaterVM(t *testing.T) {
 			state := r.checks()
 			state.VMs = append(state.VMs, workercheck.VMRecord{
 				Team: teamA, Session: releaseRun, Controller: r.op.Request.Controller, Kind: string(vmkind.Session),
-				Generation: 3, Grant: "create-2", Admission: admitted(r.now),
+				Generation: generation, Grant: grant, Admission: admitted(r.now),
 			})
 			if err := store.Save(state); err != nil {
 				r.t.Fatal(err)
@@ -736,7 +752,20 @@ func TestAKeptRemovalAnswersNothingOfALaterVM(t *testing.T) {
 			r.open()
 			r.bind()
 			r.ctx, r.link = r.on(teamA, firstOfA)
+		}
+	}
+	cases := map[string]func(*releasing){
+		"a VM of the session on the machine again": func(r *releasing) {
+			r.engine.mu.Lock()
+			r.engine.vms = append(r.engine.vms, later)
+			r.engine.mu.Unlock()
+			r.machineGeneration(teamA, releaseRun, 2)
+			r.restart(func(*workercheck.VMRecord) {})
+			r.bind()
+			r.ctx, r.link = r.on(teamA, firstOfA)
 		},
+		"a later generation in the checks":                    recorded(3, "create-2"),
+		"another create of the same generation in the checks": recorded(2, "create-2"),
 	}
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -752,8 +781,15 @@ func TestAKeptRemovalAnswersNothingOfALaterVM(t *testing.T) {
 			if calls := r.machine.called(); !slices.Equal(calls, asked) {
 				t.Errorf("the machine was asked %v", calls[len(asked):])
 			}
-			if name == "a later generation in the checks" && !r.records(teamA, 3) {
-				t.Error("the later generation's record is gone")
+			switch name {
+			case "a later generation in the checks":
+				if !r.records(teamA, 3) {
+					t.Error("the later generation's record is gone")
+				}
+			case "another create of the same generation in the checks":
+				if !r.records(teamA, 2) {
+					t.Error("the other create's record is gone")
+				}
 			}
 		})
 	}
