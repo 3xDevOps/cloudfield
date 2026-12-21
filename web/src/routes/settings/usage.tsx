@@ -10,6 +10,7 @@ import type { AccountAccess, Member, UsageProvider, UsageProviderName, UsageProv
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
+import { useKept } from '@/store/kept'
 
 const METHOD_NOT_FOUND = -32601
 
@@ -146,13 +147,12 @@ function accountsFor(access: AccountAccess, self: Member): Member[] {
 
 export function UsageSection({ client = api }: { client?: UsageClient }) {
   const selfID = useStore((s) => s.info?.member?.id ?? null)
+  const selfMember = useStore((s) => s.info?.member)
   const connection = useStore((s) => s.connection)
   const [selectedID, setSelectedID] = useState<string | null>(selfID)
-  const [accounts, setAccounts] = useState<Member[]>(() => {
-    const self = useStore.getState().info?.member
-    return self ? [self] : []
-  })
-  const [providers, setProviders] = useState<{ accountID: string; list: UsageProvider[] } | null>(null)
+  const [accounts, setAccounts] = useKept<Member[]>('usage:accounts', selfMember ? [selfMember] : [])
+  // The last answer stays on screen while the same account's usage is read again.
+  const [providers, setProviders] = useKept<{ accountID: string; list: UsageProvider[] } | null>('usage:providers', null)
   const [failure, setFailure] = useState<Failure | null>(null)
   const [loading, setLoading] = useState(false)
   const requestID = useRef(0)
@@ -163,9 +163,9 @@ export function UsageSection({ client = api }: { client?: UsageClient }) {
 
   useEffect(() => {
     setSelectedID(selfID)
-    setProviders(null)
+    setProviders((previous) => (previous?.accountID === selfID ? previous : null))
     setFailure(null)
-  }, [selfID])
+  }, [selfID, setProviders])
 
   useEffect(() => {
     const self = useStore.getState().info?.member
@@ -178,7 +178,7 @@ export function UsageSection({ client = api }: { client?: UsageClient }) {
     return () => {
       live = false
     }
-  }, [client, connection, selfID])
+  }, [client, connection, selfID, setAccounts])
 
   const request = useCallback(async (refresh: boolean) => {
     const account = selected.current
@@ -209,14 +209,14 @@ export function UsageSection({ client = api }: { client?: UsageClient }) {
     } finally {
       if (id === requestID.current) setLoading(false)
     }
-  }, [client, selfID])
+  }, [client, selfID, setProviders])
 
   useEffect(() => {
     if (connection !== 'live' || !selectedID) return
-    setProviders(null)
+    setProviders((previous) => (previous?.accountID === selectedID ? previous : null))
     setFailure(null)
     void request(false)
-  }, [connection, request, selectedID])
+  }, [connection, request, selectedID, setProviders])
 
   const signingIn = useSignInDialog((s) => s.target !== null)
   const wasSigningIn = useRef(signingIn)

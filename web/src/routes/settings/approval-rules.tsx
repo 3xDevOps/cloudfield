@@ -9,10 +9,11 @@ import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { refreshAssistant } from '@/store/assistant-stream'
 import { useAssistantMemory } from '@/store/hooks'
+import { useKept } from '@/store/kept'
 
 /** The member's approval rules, each revoked with one click; the server reads them on every card. */
 export function ApprovalRulesSection({ client }: { client: Api }) {
-  const [rules, setRules] = useState<AssistantRule[] | null>(null)
+  const [rules, setRules] = useKept<AssistantRule[] | null>('assistant:rules', null)
   const [error, setError] = useState<string | null>(null)
   const [revoking, setRevoking] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -23,7 +24,6 @@ export function ApprovalRulesSection({ client }: { client: Api }) {
 
   useEffect(() => {
     let live = true
-    setRules(null)
     setError(null)
     client.assistantRules().then(
       (r) => live && setRules(r),
@@ -32,7 +32,7 @@ export function ApprovalRulesSection({ client }: { client: Api }) {
     return () => {
       live = false
     }
-  }, [client, attempt, identity, saves])
+  }, [client, attempt, identity, saves, setRules])
 
   const revoke = (id: string) => {
     setRevoking(id)

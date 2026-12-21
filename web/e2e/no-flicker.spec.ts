@@ -66,10 +66,9 @@ test('a press never blanks the page or moves what it did not change', async ({ p
   // Opening a session adds to Activity, so the session's rounds come after the pages'.
   for (const round of session ? ['first', 'second'] : []) {
     recording = round === 'second'
-    // Not recorded: a session opened again still settles its chat and Details over a few frames while its stream reconnects.
-    await page.getByRole('main').getByRole('heading', { name: task }).click()
+    // Opened again, the session draws its chat, Details and controls as it left them while its stream reopens.
+    await press('Open the session', page.getByRole('main').getByRole('heading', { name: task }), { settle: 2000 })
     await expect(page.getByRole('log', { name: 'Chat' }).getByText('pong').first()).toBeVisible()
-    await page.waitForTimeout(1500)
     const views = page.getByRole('tablist', { name: 'Main view' })
     await press('Trace', views.getByRole('tab', { name: /^Trace/ }))
     await press('Chat', views.getByRole('tab', { name: /^Chat/ }))

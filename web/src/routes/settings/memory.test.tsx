@@ -27,6 +27,7 @@ function seed(entry?: string) {
   useStore.setState({
     ...useStore.getInitialState(),
     info: serverInfo,
+    identityKey: alice.id,
     members: { [alice.id]: alice },
     workspaces: { [workspace.id]: workspace },
     activeWorkspace: workspace.id,

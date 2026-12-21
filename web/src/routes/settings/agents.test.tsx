@@ -165,7 +165,7 @@ describe('agents settings', () => {
     expect(screen.queryByRole('button', { name: 'All agents' })).toBeNull()
   })
 
-  it('waits for current status before offering a cached recovery, including after a failed read', async () => {
+  it('draws the cached list at once but waits for current status before offering a recovery, including after a failed read', async () => {
     const user = userEvent.setup()
     seed()
     useStore.getState().setAgentList('alice', [codex])
@@ -174,6 +174,9 @@ describe('agents settings', () => {
       { ...codex, login_found: true }, { ...claude, login_problem: 'Authentication required' },
     ])
     render(<SettingsRoute params={{ section: 'agents' }} client={client} />)
+    // The list read last time shows at once, without its actions.
+    expect(screen.getByText('Codex')).toBeDefined()
+    expect(screen.queryByText('Loading agents…')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Sign in to Codex' })).toBeNull()
     expect((await screen.findByRole('alert')).textContent).toContain('agent.list failed')
     await user.click(screen.getByRole('button', { name: 'Retry' }))

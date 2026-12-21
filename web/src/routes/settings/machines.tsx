@@ -18,6 +18,7 @@ import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { gib, Room } from '@/routes/settings/room'
 import { useStore } from '@/store'
 import { useCapability } from '@/store/hooks'
+import { useKept } from '@/store/kept'
 
 /** The same pace as Insights › System, which polls system.stats every 5 seconds. */
 const readEveryMs = 5000
@@ -25,22 +26,19 @@ const readEveryMs = 5000
 type CapacityClient = Pick<Api, 'serverCapacity'> & Partial<HostsClient>
 
 /** Reads with `read` while the page is visible and connected, less often after a failure; null reads nothing. */
-function usePolled<T>(read: ((signal: AbortSignal) => Promise<T>) | null) {
+function usePolled<T>(key: string, read: ((signal: AbortSignal) => Promise<T>) | null) {
   const connection = useStore((s) => s.connection)
   const identity = useStore((s) => s.identityKey)
   // A super admin's answer names sessions and server errors a demoted member must not keep seeing.
   const role = useStore((s) => s.info?.member.role)
-  const [result, setResult] = useState<T | null>(null)
-  const [readAt, setReadAt] = useState('')
+  const [result, setResult] = useKept<T | null>(`${key}:${role}`, null)
+  const [readAt, setReadAt] = useKept(`${key}:${role}:at`, '')
   const [error, setError] = useState('')
   const [asked, setAsked] = useState(false)
   const [shown, setShown] = useState(() => document.visibilityState === 'visible')
   const [reads, setReads] = useState(0)
 
-  useEffect(() => {
-    setResult(null)
-    setError('')
-  }, [identity, role])
+  useEffect(() => setError(''), [identity, role])
 
   useEffect(() => {
     const onChange = () => setShown(document.visibilityState === 'visible')
@@ -80,7 +78,7 @@ function usePolled<T>(read: ((signal: AbortSignal) => Promise<T>) | null) {
       abort.abort()
       clearTimeout(timer)
     }
-  }, [read, connection, shown, identity, role, reads])
+  }, [read, connection, shown, identity, role, reads, setResult, setReadAt])
 
   const refresh = useCallback(() => {
     setAsked(true)
@@ -96,12 +94,12 @@ function hostsClient(client: CapacityClient): HostsClient | null {
 
 export function MachinesSection({ client = api }: { client?: CapacityClient }) {
   const readCapacity = useCallback((signal: AbortSignal) => client.serverCapacity(signal), [client])
-  const { result, readAt, error, reading, refresh, live } = usePolled(readCapacity)
+  const { result, readAt, error, reading, refresh, live } = usePolled('machines:capacity', readCapacity)
   const offered = useCapability().hasMethod('host.list')
   const hosting = offered ? hostsClient(client) : null
   const listHosts = hosting?.hostList
   const readHosts = useMemo(() => (listHosts ? (signal: AbortSignal) => listHosts(signal).then((r) => r.hosts) : null), [listHosts])
-  const hosts = usePolled<Host[]>(readHosts)
+  const hosts = usePolled<Host[]>('machines:hosts', readHosts)
   // With no host, nor a failed read of them, the page is the one machine it always was. A server without hosts
   // answers method not found, also when the gateway lists every method.
   const unknown = hosts.error.includes('method not found')

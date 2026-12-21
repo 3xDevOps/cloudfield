@@ -162,9 +162,9 @@ export function useSystemStats(client: Api, connection: string, on = true): Syst
   return { stats, error, unsupported, paused: !shown ? 'hidden' : connection === 'live' ? null : 'offline', intervalMs }
 }
 
-/** The System tab's reader: it opens again on the last numbers, and the first answer folds into them. */
-export function useKeptSystemStats(client: Api, connection: string): SystemStatsState {
-  const state = useSystemStats(client, connection)
+/** A reader that opens again on the last numbers, as the System tab and a session do; the first answer folds into them. */
+export function useKeptSystemStats(client: Api, connection: string, on = true): SystemStatsState {
+  const state = useSystemStats(client, connection, on)
   const [kept, keep] = useKept<SystemStats | null>(keptKey, null)
   useEffect(() => {
     if (state.stats) keep(state.stats)
