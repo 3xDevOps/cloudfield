@@ -1,5 +1,6 @@
 @import 'tailwindcss';
 @import './motion.css';
+@import './stream-field.css';
 
 @custom-variant dark (&:is(.dark *));
 

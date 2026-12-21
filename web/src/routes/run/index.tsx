@@ -25,6 +25,7 @@ import { RawEventsDialog } from '@/routes/run/raw-events'
 import { FinishBox } from '@/routes/run/finish-box'
 import { Composer } from '@/routes/run/composer'
 import { RunDetails } from '@/routes/run/details'
+import { arrive, firstOpen, markOpened, settle } from '@/routes/run/first-open'
 import { ChatHead, RunHeader, type RunNavigation } from '@/routes/run/header'
 import { MultiplayerControls, useSharedPresence } from '@/routes/run/multiplayer-controls'
 import { useKeyboardFold } from '@/routes/run/phone-header'
@@ -125,6 +126,16 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
     rowRef(node)
   }, [rowRef])
   const measured = row.width > 0
+  const [entering] = useState(() => firstOpen(run.id))
+  useLayoutEffect(() => {
+    markOpened(run.id)
+    if (!entering) return
+    const frame = rowNode.current
+    settle(frame?.querySelector('[data-slot=chat-card]'))
+    // The tab's underline measures the tab, so the tab's contents move, not the tab.
+    if (tabId) arrive(document.querySelectorAll(`[data-tab="${tabId}"] > [role=tab] > *, [data-tab="${tabId}"] > button`), 0)
+    for (const [index, part] of [...(frame?.querySelector('[data-slot=pane-header]')?.children ?? [])].entries()) arrive([part], index + 1)
+  }, [])
   const navigate = useStore((s) => s.navigate)
   const memory = useStore((s) => s.runViewMemory)
   const detailsPreference = useStore((s) => s.detailsOpen)
@@ -455,6 +466,7 @@ export function RunFrame({ run, params, tile }: { run: RunRecord; params: RouteP
               switchable={switchable}
               notesWide={notesWide}
               changesBeside={open.includes('changes')}
+              entering={entering}
             />
           </TabsContent>
         )}

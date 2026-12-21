@@ -348,6 +348,10 @@ and `easing()` in `web/src/lib/motion.ts`; code names a token, never a literal t
 | `--duration-launch-fade`, `-land`, `-settle`, `-lockup`, `-dash` | 260, 520, 160, 140, 120ms | The launch splash's fade, landing glide, settle, lockup fade and ring dashes ([motion.md](motion.md#launch-splash)); `launch-splash.tsx` times its unmounts to the first three. |
 | `--duration-signin-rise` | 260ms | The first screen's lines rising in after the splash lands. |
 | `--duration-control-travel`, `-takeover`, `-fade` | 720, 1440, 540ms | The control light pouring or draining across the whole bar, a lost takeover's drain, and its turn to red first ([motion.md](motion.md#control-bar)). |
+| `--duration-field-enter` | 820ms | The stream field released from upstream. |
+| `--duration-field-run-out` | 680ms | The stream field's ring from the caret and its current running out, at a first keystroke or message. |
+| `--duration-field-surge` | 520ms | The stream field carried off downstream into an Enhanced session. |
+| `--duration-field-comb` | 620ms | The stream field combed flat into a Standard session's rows. |
 
 Each role has a `duration-<role>` utility that also sets `--tw-duration`, so a later `transition-*` class cannot reset
 it. Raw steps cover the rest: `--duration-100`, `-130`, `-150`, `-200`, `-220`, `-250`, `-300`, `-360`, `-450`, `-500`,
@@ -418,3 +422,4 @@ change that first builds the component; nothing else repeats it.
 | Workbench | A window resize commits after 120ms without change |
 | Off-scale tints | Activity heatmap levels `--accent-mark` at 24%, 46%, 70% and 100%; a Trace bar's inner edge 55%, a Trace turn or group bar `--text` at 7% with its edge at 14%, the Trace now line `--state-working` at 70%, the running Trace bar's light 35%; the workspace letter tile `--accent-mark` at 16%; the sticky note `--accent-mark` at 24% over `--canvas`, its edge at 38% |
 | Launch splash | Its `#181825` sky and the field's six colour stops, the same in every theme, in `index.css` and `launch-splash-opening.tsx`; its times are the `--duration-launch-*` tokens ([motion.md](motion.md#launch-splash)) |
+| Stream field | Lines at 0.24 (dark) and 0.26 (light), 0.8 of that in its calm strength; heads up to 3.6 times as strong, lifted 35% toward white in the dark theme, dimmed to a third from 48px to 16px from the box; the first keystroke's ring 12px deep and 3 times as bright at its crest; the light pool white at 70% in the light theme; the pointer's lens 104px, its bend 6px at most, 36px from the pointer; the motions' shapes as shares of their durations in `web/src/lib/stream-draw.ts` ([motion.md](motion.md#stream-field)) |
