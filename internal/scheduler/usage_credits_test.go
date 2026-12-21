@@ -155,7 +155,7 @@ func TestAnEnhancedSessionReportsUsageCreditsOnItsLogin(t *testing.T) {
 		}
 	}
 	using := func(login domain.Account) bool {
-		return !fallback.ReadCredits(t.Context(), usage, login, "claude", false).UsingAt.IsZero()
+		return !fallback.ReadCredits(usage, login, "claude", false).UsingAt.IsZero()
 	}
 	report(`{"status":"rejected","overageStatus":"allowed","isUsingOverage":true}`)
 	waitFor(t, "credits in use on the second login", func() bool { return using(second) })
@@ -165,4 +165,18 @@ func TestAnEnhancedSessionReportsUsageCreditsOnItsLogin(t *testing.T) {
 	waitFor(t, "the turn's end", func() bool { return !e.sched.acp.session(run.ID).State().TurnInFlight })
 	report(`{"status":"allowed","isUsingOverage":false}`)
 	waitFor(t, "credits no longer in use", func() bool { return !using(second) })
+	waitFor(t, "the second turn's end", func() bool { return !e.sched.acp.session(run.ID).State().TurnInFlight })
+
+	report(`{"status":"rejected","overageStatus":"allowed","isUsingOverage":true}`)
+	waitFor(t, "credits in use again", func() bool { return using(second) })
+	waitFor(t, "the third turn's end", func() bool { return !e.sched.acp.session(run.ID).State().TurnInFlight })
+	_, _ = e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: acpmock.PromptUsageLimit}, false, nil)
+	e.waitSpent(t, run.ID)
+	if using(second) {
+		t.Fatal("credits still in use after the owner's session ran out; want none")
+	}
+	e.spendCredits(t, second)
+	if got := e.measureLogin(t, usage, second); got != fallback.OnCredits {
+		t.Fatalf("second measured %v once on credits; want no run-out noted while the switch was off", got)
+	}
 }

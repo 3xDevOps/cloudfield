@@ -1,7 +1,6 @@
 package fallback
 
 import (
-	"context"
 	"slices"
 	"time"
 
@@ -31,36 +30,55 @@ func NoteCredits(account domain.Account, agent string, using bool, at time.Time)
 	}
 }
 
+// NoteUsage ends a report of credits in use on account's login that is older
+// than a usage read of it, among providers, with no window at its limit.
+func NoteUsage(account domain.Account, providers []quota.Provider) {
+	now := time.Now()
+	for _, provider := range providers {
+		// A per-model window at its limit spends credits too.
+		spent := slices.ContainsFunc(provider.Windows, func(w quota.Window) bool {
+			return w.UsedPercent >= ExhaustedPercent && (w.ResetsAt == nil || w.ResetsAt.After(now))
+		})
+		if provider.Status != "ok" || len(provider.Windows) == 0 || spent {
+			continue
+		}
+		key := runOut{account, provider.Provider}
+		runOuts.Lock()
+		if provider.CheckedAt.After(runOuts.using[key]) {
+			delete(runOuts.using, key)
+		}
+		runOuts.Unlock()
+	}
+}
+
+// CachedReader is a QuotaReader that also gives the last usage it read of a
+// login, however old, without asking the vendor.
+type CachedReader interface {
+	Cached(account domain.Account) []quota.Provider
+}
+
 // ReadCredits reports the credits of account's login of agent, RefusedUntil
-// only where its owner lets sessions spend them. It reads the login's usage
-// only when a session reported something: below its limit a login is not
-// passed over, and spends plan usage again.
-func ReadCredits(ctx context.Context, usage QuotaReader, account domain.Account, agent string, spends bool) Credits {
+// only where its owner lets sessions spend them and no usage read since the
+// refusal shows the login below its limit, where it is not passed over. It
+// never waits on the vendor.
+func ReadCredits(usage QuotaReader, account domain.Account, agent string, spends bool) Credits {
+	var providers []quota.Provider
+	if cached, ok := usage.(CachedReader); ok {
+		providers = cached.Cached(account)
+		NoteUsage(account, providers)
+	}
 	now := time.Now()
 	key := runOut{account, agent}
-	var c Credits
 	runOuts.Lock()
-	if at, ok := runOuts.at[key]; ok && spends && now.Sub(at) < runOutFor {
-		c.RefusedUntil = at.Add(runOutFor)
-	}
-	c.UsingAt = runOuts.using[key]
-	runOuts.Unlock()
-	if usage == nil || c == (Credits{}) {
-		return c
-	}
-	provider, ok := readUsage(ctx, usage, account, agent)
-	if !ok {
-		return c
-	}
-	if used, reported := highestUsed(provider, windows[agent], now); reported && used < ExhaustedPercent {
-		c.RefusedUntil = time.Time{}
-	}
-	// A per-model window at its limit spends credits too.
-	spent := slices.ContainsFunc(provider.Windows, func(w quota.Window) bool {
-		return w.UsedPercent >= ExhaustedPercent && (w.ResetsAt == nil || w.ResetsAt.After(now))
+	defer runOuts.Unlock()
+	c := Credits{UsingAt: runOuts.using[key]}
+	at, refused := runOuts.at[key]
+	below := slices.ContainsFunc(providers, func(p quota.Provider) bool {
+		used, reported := highestUsed(p, windows[agent], now)
+		return p.Provider == agent && reported && used < ExhaustedPercent && p.CheckedAt.After(at)
 	})
-	if len(provider.Windows) > 0 && !spent && provider.CheckedAt.After(c.UsingAt) {
-		c.UsingAt = time.Time{}
+	if refused && spends && !below && now.Sub(at) < runOutFor {
+		c.RefusedUntil = at.Add(runOutFor)
 	}
 	return c
 }

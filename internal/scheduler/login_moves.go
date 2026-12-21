@@ -48,14 +48,21 @@ func (s *Scheduler) loginRow(ctx context.Context, account domain.Account, agent 
 func readLogin(ctx context.Context, usage fallback.QuotaReader, account domain.Account, refresh bool) ([]quota.Provider, error) {
 	ctx, cancel := context.WithTimeout(ctx, fallback.ReadTimeout)
 	defer cancel()
+	var (
+		providers []quota.Provider
+		err       error
+	)
 	if account.Login.Added() {
 		logins, ok := usage.(fallback.LoginReader)
 		if !ok {
 			return nil, fmt.Errorf("added logins' usage cannot be read")
 		}
-		return logins.ReadLogin(ctx, account, refresh)
+		providers, err = logins.ReadLogin(ctx, account, refresh)
+	} else {
+		providers, err = usage.Read(ctx, account.Member, refresh)
 	}
-	return usage.Read(ctx, account.Member, refresh)
+	fallback.NoteUsage(account, providers)
+	return providers, err
 }
 
 // spentWindows is the windows of agent's usage that read 95% or more and
@@ -118,13 +125,16 @@ func (s *Scheduler) noteRunOut(ctx context.Context, f *UsageFallback, run *domai
 
 // noteCreditsSpent passes a login that spends usage credits over for a while
 // when its owner's own session reported it run out, since no usage read
-// shows whether credits are left.
+// shows whether credits are left. On any other login the report only ends
+// one of credits in use.
 func (s *Scheduler) noteCreditsSpent(ctx context.Context, run *domain.Run, from domain.Account) {
 	if run.MemberID != from.Member || run.HomeMember() != from.Member {
 		return
 	}
 	if login, _ := s.loginRow(ctx, from, run.Harness); login.UsageCredits {
 		fallback.NoteRunOut(from, run.Harness, time.Now())
+	} else {
+		s.UsageCredits(from, run.Harness, false)
 	}
 }
 

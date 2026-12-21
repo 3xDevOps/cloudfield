@@ -156,6 +156,20 @@ func (s *Service) ReadLogin(ctx context.Context, account domain.Account, refresh
 	return s.read(ctx, account, refresh)
 }
 
+// Cached returns the last successful read of each of account's providers,
+// however old, without reading its credentials or asking the vendor.
+func (s *Service) Cached(account domain.Account) []Provider {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Provider
+	for _, provider := range []string{"claude", "codex"} {
+		if state := s.cache[cacheKey{account: account.String(), provider: provider}]; state.success {
+			out = append(out, cloneProvider(state.provider))
+		}
+	}
+	return out
+}
+
 func (s *Service) read(ctx context.Context, account domain.Account, refresh bool) ([]Provider, error) {
 	if s != nil && s.Disabled != nil && s.Disabled() {
 		return nil, errors.New("usage reads disabled by your operator")

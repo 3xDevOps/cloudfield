@@ -581,6 +581,7 @@ func readUsage(ctx context.Context, usage QuotaReader, account domain.Account, h
 	if err != nil {
 		return quota.Provider{}, false
 	}
+	NoteUsage(account, providers)
 	i := slices.IndexFunc(providers, func(p quota.Provider) bool { return p.Provider == harness })
 	if i < 0 || providers[i].Status != "ok" {
 		return quota.Provider{}, false

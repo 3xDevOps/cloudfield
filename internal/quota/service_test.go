@@ -478,6 +478,32 @@ func TestAReadTheCacheAnswersIsMarkedCached(t *testing.T) {
 	}
 }
 
+// Cached gives the last read as it was, and never asks the vendor.
+func TestCachedNeverReadsTheVendor(t *testing.T) {
+	homes, member := fixtureHomes(t, `{"claudeAiOauth":{"accessToken":"token","expiresAt":4102444800000,"scopes":["user:inference"]}}`, ``)
+	requests := 0
+	oldTransport := usageHTTPClient.Transport
+	usageHTTPClient.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		requests++
+		return fixtureResponse(`{"five_hour":{"utilization":20,"resets_at":"2100-01-01T00:00:00Z"}}`), nil
+	})
+	t.Cleanup(func() { usageHTTPClient.Transport = oldTransport })
+	service := New(homes, nil)
+	account := domain.AccountOf(member)
+	if got := service.Cached(account); len(got) != 0 || requests != 0 {
+		t.Fatalf("before any read: %+v after %d requests; want nothing and no request", got, requests)
+	}
+	read, err := service.Read(t.Context(), member, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.now = func() time.Time { return time.Now().Add(24 * time.Hour) }
+	got := service.Cached(account)
+	if len(got) != 1 || got[0].Provider != "claude" || got[0].Windows[0].UsedPercent != 20 || !got[0].CheckedAt.Equal(read[0].CheckedAt) || requests != 1 {
+		t.Fatalf("a day later: %+v after %d requests; want the first read and no other request", got, requests)
+	}
+}
+
 // A fresh read that starts while another read is at the vendor waits for
 // it, rather than be answered from the request floor that read started, and
 // gets what the vendor reported.
