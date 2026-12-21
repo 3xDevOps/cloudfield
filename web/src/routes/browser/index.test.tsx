@@ -266,6 +266,8 @@ describe('control', () => {
       await screen.findByRole('status', { name: 'Page loading' })
       fireEvent.click(screen.getByRole('button', { name: 'Take control' }))
       await screen.findByRole('button', { name: 'Taking control when the page finishes loading' })
+      // The waiting words are long, so on a phone Stop steps wraps under them instead of running off the screen.
+      expect(screen.getByRole('button', { name: 'Stop steps' }).parentElement!.className).toContain('flex-wrap')
       fireEvent.click(screen.getByRole('button', { name: 'Stop steps' }))
       expect(await screen.findByText('Stopping before the next step.')).toBeDefined()
       expect(api.dailyDriveStop).toHaveBeenCalledWith('card_drive')

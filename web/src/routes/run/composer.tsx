@@ -201,7 +201,9 @@ function useSideQuestionDraft(run: RunRecord, draft: ComposerDraft) {
     : assistant ? 'Review what to share with your Claude Code Assistant before asking.'
     : run.mode === 'tui' ? 'Uses the model the session started with, not changes made in the terminal.'
     : pillHint.ask
-  return { sideQuestions, reserved, side, askDisabled, holdSideQuestion, ask, confirmation, hint, assistant }
+  // Shown above the box: a disabled Ask's tooltip never reaches touch or the keyboard.
+  const notice = askDisabled ? <p className="px-3 text-ui-sm text-muted">{hint}</p> : null
+  return { sideQuestions, reserved, side, askDisabled, holdSideQuestion, ask, confirmation, hint, notice, assistant }
 }
 
 function StandardComposer({ run, agent, room, textarea, autoFocus, tray, onFocusChange, onEscape, onDropStatus }: ComposerProps) {
@@ -219,7 +221,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, tray, onFocus
   const wakeOnTyping = useWakeOnTyping(run, maySteer)
   const block = composerBlock(run, maySteer, useCanResume(run))
   const ended = isTerminal(run.status)
-  const { sideQuestions, reserved, side, askDisabled, holdSideQuestion, ask, confirmation, hint: askHint, assistant } = useSideQuestionDraft(run, draft)
+  const { sideQuestions, reserved, side, askDisabled, holdSideQuestion, ask, confirmation, hint: askHint, notice: askNotice, assistant } = useSideQuestionDraft(run, draft)
   // An ended session has no sandbox to take a file until it resumes.
   const images = useComposerImages(run.id, !block && !ended && side === null && cap.hasMethod('terminal.file'))
   const attachOff = busy || ended || side !== null || !cap.hasMethod('terminal.file')
@@ -273,6 +275,8 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, tray, onFocus
         saveComposerDraft(run.id, { error: undefined })
         if (room.errorFromComposer) room.clearError()
       }} />
+      <DraftNotice runID={run.id} side={side !== null} />
+      {askNotice}
       <ComposerBox
         textarea={textarea}
         autoFocus={autoFocus}
@@ -312,8 +316,7 @@ function StandardComposer({ run, agent, room, textarea, autoFocus, tray, onFocus
           </>
         )}
       />
-      <DraftNotice runID={run.id} side={side !== null} />
-      <ComposerHint id={hintID} uploading={uploading} shown={side !== null || (noSandbox ? !startFailed && !kept : Boolean(control.hint))} description={hint} />
+      <ComposerHint id={hintID} uploading={uploading} description={hint} />
     </ComposerFrame>
   )
 }
@@ -391,7 +394,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   const blocked = Boolean(gate || connecting)
   // Only a live agent has reported its prompt types; the server refuses the rest.
   const supportsImages = !state || state.prompt_images === true || starting
-  const { sideQuestions, reserved, side, askDisabled, holdSideQuestion, ask, confirmation, hint: askHint, assistant } = useSideQuestionDraft(run, draft)
+  const { sideQuestions, reserved, side, askDisabled, holdSideQuestion, ask, confirmation, hint: askHint, notice: askNotice, assistant } = useSideQuestionDraft(run, draft)
   const images = useComposerImages(run.id, !blocked && !ended && side === null && cap.hasMethod('terminal.file'))
   const attachOff = busy || blocked || ended || side !== null || !cap.hasMethod('terminal.file')
   const drop = dropRoom(images, attachOff)
@@ -542,7 +545,6 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   // The box describes what Enter does; Interrupt and Stop waiting carry their own hint.
   const enter: Pill = pill === 'interrupt' ? (state?.steering ? 'steer' : 'queue') : pill === 'stop-waiting' ? 'send' : pill
   const hintText = connecting ?? (pill === 'ask' ? askHint : ended ? endedHint(run, parks) : noSandbox ? (pill === 'resume' ? noSandboxHint(run, !docked && typingWakes(run, paused) !== undefined, parks) : pillHint['resume-send']) : control.hint ?? (moderated ? '' : turnRunning || pill === 'stop-waiting' || pill === 'resume' ? pillHint[enter] : starting ? startingHint : ''))
-  const showHint = connecting ? hasContent : pill === 'ask' ? askDisabled : noSandbox ? !startFailed && !kept && !docked : !collapsed && Boolean(control.hint)
   const keyHint = coarse ? undefined : shortcutLabel(pill === 'queue' && state?.steering ? 'composer-queue' : 'composer-send')
 
   return (
@@ -557,11 +559,14 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
       {images.uploadError && <ErrorLine onDismiss={images.clearError}>{images.uploadError}</ErrorLine>}
       <DraftFailure runID={run.id} failure={error} />
       {docked && <TypingIndicator runID={run.id} />}
+      <DraftNotice runID={run.id} side={side !== null} />
+      {askNotice}
       <ComposerBox
         textarea={textarea}
         autoFocus={autoFocus}
         collapsed={collapsed}
         askDisabled={askDisabled}
+        uploading={images.uploading}
         value={body}
         readOnly={busy}
         onIntent={control.claimIfFree}
@@ -650,8 +655,7 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
           }
         }}
       />
-      <DraftNotice runID={run.id} side={side !== null} />
-      <ComposerHint id={hintID} uploading={images.uploading} shown={showHint} description={hintText} />
+      <ComposerHint id={hintID} uploading={images.uploading} description={hintText} />
       <p role="status" className="sr-only">{connecting}</p>
     </ComposerFrame>
   )

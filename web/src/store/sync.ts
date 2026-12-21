@@ -729,6 +729,11 @@ export async function applyEvent(
       if (held && moved && !(await readRun(store, client, ev.run_id, signal, { gone: true, held: true }))) return false
       break
     }
+    case 'workspace.icon.changed': {
+      const held = store.getState().workspaces[ev.workspace_id]
+      if (held) store.getState().upsertWorkspace({ ...held, icon: (ev.payload as { icon?: string } | undefined)?.icon })
+      break
+    }
     case 'workspace.budget':
       if (ev.workspace_id) store.getState().applyBudgetEvent(ev.workspace_id, ev.payload as BudgetPayload)
       break

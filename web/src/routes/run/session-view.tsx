@@ -20,6 +20,7 @@ import { modeLabel } from '@/routes/run/agent-name'
 import { FrameFocusContext } from '@/routes/run/agent-context'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { FinishBox } from '@/routes/run/finish-box'
+import { ChangesNote } from '@/routes/run/changes-bar'
 import { Composer } from '@/routes/run/composer'
 import { useComposerDrop } from '@/routes/run/composer-dropzone'
 import type { RunNavigation } from '@/routes/run/header'
@@ -564,6 +565,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
         {enhanced && <SessionFailureCallout run={run} session={session} switchable={switchable} shells={shells} nav={nav} />}
         {enhanced && <StallCallout run={run} agent={agent} rows={rows} nav={nav} />}
         <SleepCallout run={run} opensUp />
+        {!changesBeside && <ChangesNote run={run} go={nav.go} />}
       </div>
       {!notesWide && <NotesStrip run={run} room={room} className={cn(sessionColumn, 'pb-2')} />}
       <FinishBox run={run} className={cn(sessionColumn, 'pb-2')} />

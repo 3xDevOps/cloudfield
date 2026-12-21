@@ -210,7 +210,7 @@ function RunLabel({ lane, agentName, compact, now, mail }: { lane: RunLane; agen
           </span>
         </span>
       </span>
-      {!mine && <Avatar name={card.owner?.display_name ?? card.run.member_id} color={card.owner?.color} />}
+      {!mine && <Avatar name={card.owner?.display_name ?? card.run.member_id} member={card.owner} />}
     </span>
   )
 }
@@ -261,7 +261,7 @@ export const LaneRow = memo(function LaneRow({ lane, top, height, g, now, tree, 
       label = (
         <span className="flex min-w-0 items-center gap-1.75 text-ui-sm text-muted">
           <Chevron open={lane.open} />
-          {lane.member && <Avatar name={lane.member.display_name} color={lane.member.color} />}
+          {lane.member && <Avatar name={lane.member.display_name} member={lane.member} />}
           {!lane.member && head && <StatusMark tone={head.tone} mark={head.mark} still />}
           <span className={cn('min-w-0 truncate', !lane.member && 'text-eyebrow')}>{lane.label}</span>
           <CountBadge tone={lane.key === 'section:needs-you' ? 'needs-you' : undefined}>{lane.count}</CountBadge>

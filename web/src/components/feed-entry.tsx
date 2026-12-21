@@ -20,7 +20,7 @@ export const FeedEntry = memo(function FeedEntry({ event, runLink = false }: { e
 
   return (
     <li className="group grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 border-b border-seam px-3 py-2 text-ui transition-colors last:border-b-0 hover:bg-hover">
-      {actor && actorName ? <Avatar name={actorName} color={actor.color} className="mt-0.5" /> : <span role="img" aria-label="system" className="size-4" />}
+      {actor && actorName ? <Avatar name={actorName} member={actor} className="mt-0.5" /> : <span role="img" aria-label="system" className="size-4" />}
       <div className="@container/feed-entry min-w-0">
         <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2 gap-y-1 @md/feed-entry:grid-cols-[auto_minmax(0,1fr)_minmax(8rem,14rem)]">
           <span className="shrink-0 pt-px text-ui-sm tabular-nums text-muted">

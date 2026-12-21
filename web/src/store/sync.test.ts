@@ -2303,6 +2303,17 @@ describe('applyEvent', () => {
     expect(store.getState().info?.member.display_name).toBe('Renamed')
   })
 
+  it("takes a workspace's new icon from workspace.icon.changed, and drops it when the event carries none", async () => {
+    const store = createRootStore()
+    await hydrate(store, fakeApi())
+    await applyEvent(store, statusEvent({ run_id: '', type: 'workspace.icon.changed', payload: { icon: '0123456789ab' } }), fakeApi())
+    expect(store.getState().workspaces[workspace.id].icon).toBe('0123456789ab')
+    expect(store.getState().workspaces[workspace.id].name).toBe(workspace.name)
+
+    await applyEvent(store, statusEvent({ id: 'evt_2', seq: 6, run_id: '', type: 'workspace.icon.changed', payload: {} }), fakeApi())
+    expect(store.getState().workspaces[workspace.id].icon).toBeUndefined()
+  })
+
   it('maps a merged-away member to the survivor on a member.merged event', async () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())

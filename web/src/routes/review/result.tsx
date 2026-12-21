@@ -89,7 +89,7 @@ function Document({ run, params, next, onBack }: ResultProps) {
               {theirs && (
                 <>
                   <span aria-hidden>/</span>
-                  <Avatar name={owner?.display_name ?? run.member_id} color={owner?.color} />
+                  <Avatar name={owner?.display_name ?? run.member_id} member={owner} />
                   <span className="truncate text-text">{owner?.display_name ?? run.member_id}</span>
                 </>
               )}

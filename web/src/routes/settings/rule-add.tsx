@@ -118,7 +118,7 @@ export function RuleAdd({ client, phone, onAdded }: { client: Api; phone: boolea
   }
   return (
     <>
-      <div id="rule-add" className="sticky bottom-0 z-10 -mx-4 mt-auto -mb-6 border-t border-seam bg-chrome px-4 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))]">
+      <div id="rule-add" className="sticky bottom-0 z-10 -mx-4 mt-auto -mb-16 border-t border-seam bg-chrome px-4 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))]">
         <Button variant="secondary" className="h-11 w-full justify-start" onClick={() => setOpen(true)}><Plus />Add a rule…</Button>
       </div>
       <Dialog open={open} onOpenChange={setOpen}>

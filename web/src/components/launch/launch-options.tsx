@@ -263,7 +263,7 @@ export function WorkspacePicker({ workspaces, value, onChange, branch, disabled 
         <SelectValue placeholder="Pick a workspace">
           {chosen && (
             <span className="flex min-w-0 items-center gap-1.5">
-              <WorkspaceIcon name={chosen.name} />
+              <WorkspaceIcon workspace={chosen} />
               <span className="min-w-0 truncate font-medium">{chosen.name}</span>
               {branch && (
                 <span className="flex min-w-0 shrink-[3] items-center gap-1 text-muted">
@@ -278,7 +278,7 @@ export function WorkspacePicker({ workspaces, value, onChange, branch, disabled 
       <SelectContent className="w-72 max-w-[calc(100vw-16px)]">
         {workspaces.map((item) => (
           <SelectItem key={item.id} value={item.id} textValue={item.name} detail={<code className="font-code">{item.base_branch}</code>}>
-            <span className="flex min-w-0 items-center gap-2"><WorkspaceIcon name={item.name} /><span className="min-w-0 truncate">{item.name}</span></span>
+            <span className="flex min-w-0 items-center gap-2"><WorkspaceIcon workspace={item} /><span className="min-w-0 truncate">{item.name}</span></span>
           </SelectItem>
         ))}
       </SelectContent>
@@ -333,7 +333,7 @@ export function RunLimitsOption({ value, onChange, effective, disabled }: {
       </CollapsibleTrigger>
       <CollapsibleContent className="flex flex-col gap-2 pt-2 pl-5">
         <RunLimitsFields idPrefix="launch-limit" value={value} onChange={onChange} placeholders={effective} disabled={disabled} />
-        <p className={parsed.error ? 'text-ui-sm text-state-failed' : lowered ? 'text-ui-sm text-state-needs-you' : 'text-ui-sm text-muted'} role={parsed.error ? 'alert' : undefined} aria-live="polite">
+        <p className={parsed.error ? 'text-ui-sm text-state-failed' : lowered ? 'text-ui-sm text-state-needs-you' : 'text-ui-sm text-muted'} role={parsed.error ? 'alert' : 'status'}>
           {parsed.error ?? help}
         </p>
       </CollapsibleContent>

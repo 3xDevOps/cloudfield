@@ -99,8 +99,9 @@ var serverLogMethods = map[string]string{
 
 func init() {
 	for reason, methods := range map[string][]string{
-		"answers with members, their devices, identities, invitations, colors, names, git identities, roles and reviewers; names no session": {
+		"answers with members, their devices, identities, invitations, colors, pictures, names, git identities, roles and reviewers; names no session": {
 			protocol.MethodMemberList, protocol.MethodMemberRemove, protocol.MethodMemberColor, protocol.MethodMemberRename,
+			protocol.MethodMemberPicture, protocol.MethodMemberPictureRefresh,
 			protocol.MethodMemberGit, protocol.MethodMemberRole, protocol.MethodMemberReviewerLink,
 			protocol.MethodMemberDeviceList, protocol.MethodMemberDeviceRevoke,
 			protocol.MethodMemberIdentityLink, protocol.MethodMemberIdentityList, protocol.MethodMemberIdentityRemove,
@@ -129,8 +130,9 @@ func init() {
 			protocol.MethodServerSysboxStatus, protocol.MethodHostList, protocol.MethodHostSet, protocol.MethodHostRemove,
 			protocol.MethodHostWorkspaceSet, protocol.MethodHostMemberSet, protocol.MethodAuditList,
 		},
-		"answers with workspaces, their settings, access, mirrors, environments, profiles, limits, budgets and costs; names no session's text": {
+		"answers with workspaces, their settings, icons, access, mirrors, environments, profiles, limits, budgets and costs; names no session's text": {
 			protocol.MethodWorkspaceAdd, protocol.MethodWorkspaceDelete, protocol.MethodWorkspaceGet, protocol.MethodWorkspaceList,
+			protocol.MethodWorkspaceIcon,
 			protocol.MethodWorkspaceImport, protocol.MethodWorkspaceMirrorAdopt, protocol.MethodWorkspaceMirrorConfigure,
 			protocol.MethodWorkspaceMirrorDisable, protocol.MethodWorkspaceMirrorRefresh, protocol.MethodWorkspaceMirrorStatus,
 			protocol.MethodWorkspaceMirrorWarm, protocol.MethodWorkspaceOrigin, protocol.MethodWorkspaceSettings,

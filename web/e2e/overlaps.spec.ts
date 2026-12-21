@@ -28,8 +28,8 @@ test('a file two live sessions change shows in Overlaps, and opening it shows bo
   })
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(alice.url)
-  // A view picked before the first load lands is kept for no workspace yet.
-  await expect(page.getByRole('region', { name: 'Working' })).toBeVisible()
+  // The view is kept per workspace, so it is picked once the load has named one; Home's columns show before that.
+  await expect(page.getByRole('main').getByRole('button', { name: 'billing', exact: true })).toBeVisible()
 
   await page.getByRole('tab', { name: 'Overlaps' }).click()
   await expect(page.getByRole('heading', { name: /files are changed by more than one live session$/ })).toBeVisible()

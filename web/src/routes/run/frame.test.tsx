@@ -1343,9 +1343,15 @@ describe('run details', () => {
   it("shows the size of the session's own sandbox against its limit, not a container size the server lists", async () => {
     const gib = 1024 ** 3
     useStore.setState({ info: { ...serverInfo, disk: { ...serverInfo.disk!, containers: [{ owner_kind: 'run', owner_id: 'run_1', bytes: 9 * gib }] } } })
-    open({ sandbox: { state: 'awake', disk: { bytes: 3 * gib, limit_bytes: 32 * gib, parts: { data: 3 * gib }, measured_at: new Date().toISOString() } } })
-    const facts = within((await details()).getByRole('region', { name: 'Details' }))
-    expect(facts.getByText('Sandbox size').nextElementSibling?.textContent).toBe('3.0 GB of its 32.0 GB limitdata disk with /tmp 3.0 GBmeasured now')
+    // Opening Details can take over a second on a busy machine, and the age is read from the clock.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      open({ sandbox: { state: 'awake', disk: { bytes: 3 * gib, limit_bytes: 32 * gib, parts: { data: 3 * gib }, measured_at: new Date().toISOString() } } })
+      const facts = within((await details()).getByRole('region', { name: 'Details' }))
+      expect(facts.getByText('Sandbox size').nextElementSibling?.textContent).toBe('3.0 GB of its 32.0 GB limitdata disk with /tmp 3.0 GBmeasured now')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('says once why a session an older server parked at its disk limit needs you, and puts Resume on that card on a phone, where the sheet covers the header', async () => {
@@ -1915,7 +1921,9 @@ describe('the session composer', () => {
     const chat = within(box.closest<HTMLElement>('[role="tabpanel"]')!)
     expect((await chat.findByRole('alert')).textContent).toContain('Nothing was sent. Your draft was kept.')
     expect(box).toHaveProperty('value', 'keep this draft')
-    expect(screen.getByText(/^Sends a suggestion/).className).not.toContain('sr-only')
+    const suggestion = screen.getByText(/^Sends a suggestion/)
+    expect(suggestion.className, 'the box\'s description, never a line under it').toBe('sr-only')
+    expect(box.getAttribute('aria-describedby')).toBe(suggestion.id)
     expect(api.runRoomPost).not.toHaveBeenCalled()
     await userEvent.click(box)
     await userEvent.keyboard('{Enter}')

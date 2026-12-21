@@ -132,6 +132,9 @@ export async function startServer(dir: string, options: ServerOptions = {}): Pro
       // not chosen one, so the suite's results would follow what GitHub
       // publishes.
       AETHER_NO_UPDATE_CHECK: '1',
+      // Scenarios name made-up GitHub owners and accounts, which the server
+      // would otherwise look up on the real GitHub.
+      CLOUDFIELD_NO_GITHUB_PICTURES: '1',
       ...(options.githubProvider ? {
         AETHER_E2E_GITHUB_ROOT: dir,
         AETHER_E2E_GITHUB_ADDR: addr,

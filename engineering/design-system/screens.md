@@ -614,6 +614,16 @@ Who is on the server and what each may do; invitations; workspaces.
   rows, Advanced folds under the choice, the source's authentication is a segmented control, a deploy key is a code
   well with Copy, and a failure or an unconfirmed result is a callout with the server's words. Help past one line
   folds under How it works; who sees the imported code and the host-key check stay on the surface.
+- **Profile** (account menu, then Profile) is a dialog: your avatar, name and role under the title, then Display name,
+  Picture, Colour, Git identity and Sign-ins, each shown only when the server offers it.
+  - **Picture**, on a server that fetches GitHub pictures: your 40px avatar, one line (from GitHub, or none yet) and
+    **Refresh from GitHub** (secondary), busy while it asks; GitHub's error shows word for word under it.
+  - **Colour**, on a server that draws colours: two [choice cards](forms.md#radios-and-choice-cards), **Automatic, from
+    your picture** (the default; it shows your avatar and the drawn colour's swatch) and **Choose your own**. Choosing
+    your own opens, inside its card, six suggested swatches, each 3:1 on every surface of both themes, and **Any
+    colour**, the system colour picker, which sends once it closes. Picking a swatch or a colour sends it at once; going back to Automatic
+    asks the server to draw again. Both show before the server answers and go back, with its error, when refused.
+  - On a server that draws one colour and fetches no pictures, Colour is a row of six swatches and Picture is absent.
 
 ## Linear
 

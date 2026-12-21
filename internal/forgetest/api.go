@@ -82,7 +82,10 @@ func (f *Forge) serveAPI(w http.ResponseWriter, r *http.Request) {
 		writeMessage(w, http.StatusForbidden, "forgetest: review calls are refused")
 		return
 	}
-	if !authorized(r.Header.Get("Authorization")) {
+	// GitHub answers an account's public profile to anyone.
+	login, profile := strings.CutPrefix(r.URL.Path, "/users/")
+	profile = profile && r.Method == http.MethodGet
+	if !profile && !authorized(r.Header.Get("Authorization")) {
 		writeMessage(w, http.StatusUnauthorized, "Bad credentials")
 		return
 	}
@@ -95,6 +98,8 @@ func (f *Forge) serveAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	switch {
+	case profile && strings.EqualFold(login, Login):
+		writeJSON(w, http.StatusOK, map[string]any{"id": UserID, "login": Login, "type": "User"})
 	case r.URL.Path == "/user" && r.Method == http.MethodGet:
 		writeJSON(w, http.StatusOK, map[string]any{"id": UserID, "login": Login, "type": "User"})
 	case r.URL.Path == "/graphql" && r.Method == http.MethodPost:

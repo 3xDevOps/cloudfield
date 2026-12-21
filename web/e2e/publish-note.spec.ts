@@ -8,6 +8,7 @@
 import type { Page } from '@playwright/test'
 import { type Aether, expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
+import { SessionViews } from './pages/session-views'
 
 const command = 'sudo git -C /var/lib/aether/repos/ws-example.git config receive.maxInputSize 612368384'
 
@@ -76,12 +77,10 @@ test('a checkout disclosure in the other tile opens on the first click and keeps
   await plant(page, aether, [{ branch, outcome: 'checkout-kept', kept: true, error: stash }], { status: 'merged' })
   const main = page.getByRole('main')
   await expect(shown(page, 'Checkout kept')).toBeVisible()
-  const area = (await main.getByRole('region', { name: /tile 1 of 1$/ }).boundingBox())!
-  const changes = (await main.getByRole('button', { name: 'Changes', exact: true }).boundingBox())!
-  await page.mouse.move(changes.x + changes.width / 2, changes.y + changes.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(area.x + area.width * 0.95, area.y + area.height / 2, { steps: 12 })
-  await page.mouse.up()
+  const views = new SessionViews(main.getByRole('region', { name: /tile 1 of 1$/ }))
+  await views.show('Changes')
+  await views.panel('Changes').getByRole('button', { name: 'Move Changes', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Open in its own tile' }).click()
   const first = main.getByRole('region', { name: /tile 1 of 2$/ })
   const second = main.getByRole('region', { name: /tile 2 of 2$/ })
   await expect(second.getByRole('button', { name: 'Discard…' })).toBeVisible()
@@ -105,8 +104,7 @@ for (const open of [false, true]) {
     await expect(session.getByRole('button', { name: 'Discard…', exact: true })).toHaveCount(1)
     if (!open) {
       await expect(page.locator('[data-slot="pane-header"]').getByRole('status').filter({ hasText: /^Merged$/ })).toBeAttached()
-      const toggle = page.getByRole('button', { name: /^(Show|Hide) details$/ })
-      if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
+      await new SessionViews(page).show('Details')
       await expect(page.getByRole('region', { name: 'Branch and pull requests' })).toBeVisible()
       await expect(page.getByRole('region', { name: 'Needs you' })).toHaveCount(0)
     }

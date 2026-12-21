@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { api } from '@/lib/api'
 import type { FileDiffStat } from '@/lib/types'
-import { ChangesBar } from '@/routes/run/changes-bar'
+import { ChangesBar, ChangesNote } from '@/routes/run/changes-bar'
 import { useStore } from '@/store'
 import { diffSnapshot, initialDiff } from '@/store/diff'
 import { toRecord } from '@/store/runs'
@@ -32,6 +32,11 @@ function seed(opts: { files?: FileDiffStat[]; truncated?: boolean; status?: 'run
 }
 
 const go = vi.fn()
+
+/** As in Chat: the note above the composer, the bar in its tray. */
+function Changes({ run }: { run: ReturnType<typeof seed> }) {
+  return <><ChangesNote run={run} go={go} /><ChangesBar run={run} go={go} /></>
+}
 
 beforeEach(() => {
   vi.mocked(api.workspaceTimeline).mockClear()
@@ -113,7 +118,7 @@ describe('ChangesBar', () => {
   })
 
   it("shows a session's own report of its failed snapshot as plain text, labelled as the session's", () => {
-    render(<ChangesBar run={seed({ files })} go={go} />)
+    render(<Changes run={seed({ files })} />)
     act(() => {
       useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:06:00Z', {
         files: [],
@@ -129,7 +134,7 @@ describe('ChangesBar', () => {
   })
 
   it('says the diff is not current in place of the last counts, and clears once a snapshot succeeds', () => {
-    render(<ChangesBar run={seed({ files })} go={go} />)
+    render(<Changes run={seed({ files })} />)
     act(() => {
       useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:06:00Z', {
         files: [], not_current: { since: '2026-08-14T10:06:00Z', error: 'git diff: exit status 128' },
@@ -151,7 +156,7 @@ describe('ChangesBar', () => {
     const timeline = vi.mocked(api.workspaceTimeline)
     const record = seed()
     timeline.mockRejectedValueOnce(new Error('timeline unavailable'))
-    render(<ChangesBar run={record} go={go} />)
+    render(<Changes run={record} />)
     expect((await screen.findByRole('alert')).textContent).toContain('Changes could not be read: timeline unavailable')
     expect(timeline).toHaveBeenCalledTimes(1)
     expect(timeline).toHaveBeenCalledWith({ workspace_id: record.workspace_id, run_id: 'run_1', types: ['run.diff'], newest: true, limit: 50 })
@@ -169,7 +174,7 @@ describe('ChangesBar', () => {
     const timeline = vi.mocked(api.workspaceTimeline)
     const record = seed()
     timeline.mockRejectedValueOnce(new Error('timeline unavailable'))
-    const both = render(<><ChangesBar run={record} go={go} /><ChangesBar run={record} go={go} /></>)
+    const both = render(<><Changes run={record} /><ChangesBar run={record} go={go} /></>)
     await screen.findAllByRole('alert')
     expect(timeline).toHaveBeenCalledTimes(1)
     both.rerender(<ChangesBar run={record} go={go} />)

@@ -46,6 +46,8 @@ test("Annotate sits in a retained capture's header row, beside its source and ti
   expect(within(header).getByText(/^Captured /)).toBeTruthy()
   expect(screen.queryByText('Original source:')).toBeNull()
   expect(screen.getByRole('button', { name: 'Annotate' }).compareDocumentPosition(screen.getByRole('button', { name: 'Load image / download' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  // The captures lead the packet's summary, so Annotate is in view as the packet opens.
+  expect(header.compareDocumentPosition(screen.getByText('Changed files')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 })
 
 test('with assistant-actions off a retained capture keeps its plain metadata list, with no header row', async () => {
