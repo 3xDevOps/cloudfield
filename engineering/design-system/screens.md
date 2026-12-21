@@ -390,9 +390,9 @@ Write the task, pick agent, model, mode and workspace, launch.
   Run, Linear's Start session, a Needs you follow-up, text shared from another app, and Launch again when the last
   launch needs a task. While it is open, the sidebar's New session shows as the current place (`bg-selection`,
   `aria-current="page"`) and the phone's New session tab as the current tab: the page's own **Launch** is its one ink
-  button. The page it was opened from stays mounted under it, hidden and inert, and answers no shortcut, so leaving
-  finds that page as it was: typed text, scroll, open panels and choices. A launch or a link to another page lets it
-  go.
+  button. The page it was opened from stays mounted under it, hidden and inert with its side panel shut, answers no
+  shortcut and never changes the address, so leaving finds that page as it was: typed text, scroll, open panels and
+  choices. A launch or a link to another page lets it go.
 - **Toolbar:** the 44px [toolbar](layout.md#toolbar) titled New session, with "`Esc` leaves and keeps the draft" as
   its quiet line on a fine pointer. Its actions are Cancel (Delete draft, `danger`, for a reopened draft) and Close
   (`X`); Close keeps a form with a task as a closed draft, which New session offers next time. A phone shows only

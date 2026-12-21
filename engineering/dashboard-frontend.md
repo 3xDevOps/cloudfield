@@ -3444,12 +3444,18 @@ while a draft is kept, so a draft left on another page keeps its images and a
 launch in flight. Under the form, `CenterView` keeps the page New session was
 opened from mounted in a wrapper that is `inert` and `invisible` (not
 `display: none`, so scroll positions and measured sizes hold), as a dialog's
-page would stay; its effects and polls keep running. `CoveredRoute`
+page would stay; its effects and polls keep running. New session is drawn
+over it as an opaque layer, since a terminal's recorded output and the desktop
+preview set their own `visibility: visible`. `CoveredRoute`
 (`store/hooks.ts`) carries that page's route to it: `useKeybindings` registers
-no handler under it, Files drops its own Go to file and Search keys, and
-readers of the address use `usePageRoute`, so an open decision, a settings
-entry, a tab or a linked file does not close or move while covered. A launch or
-a link to another page replaces the kept page. The template form's open state lives with
+no handler under it, Files drops its own Go to file and Search keys, the
+Browser leaves Escape to New session, the page's `SidePanel` (docked outside
+`main`) shuts, and readers of the address use `usePageRoute`, so an open
+decision, a settings entry, a tab or a linked file does not close or move while
+covered. Effects that would replace the address also wait for the page to show
+again: the tiles following a session, an inspector the assistant squeezes out
+and Review opening its newest. A launch or a link to another page replaces the
+kept page. The template form's open state lives with
 `CommandPalette` in `index.tsx` instead, because the store's dialog union
 does not include it. Its body is the composer's template library (see
 [Templates](#templates)) with **Launch** as the primary action: it starts the
