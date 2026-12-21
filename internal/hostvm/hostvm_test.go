@@ -29,6 +29,8 @@ type fakeEngine struct {
 	// halfMake leaves a create's VM half made, as an agent that stopped
 	// in the middle of it does.
 	halfMake bool
+	// createErr, when set, fails every create before it makes anything.
+	createErr error
 	// creating, when set, gets a value when a create begins, and the
 	// create goes on when it gets one back.
 	creating chan struct{}
@@ -51,6 +53,9 @@ func (f *fakeEngine) Create(ctx context.Context, spec runtime.Spec) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.createErr != nil {
+		return f.createErr
+	}
 	if f.vms[spec.CreationKey] != nil {
 		return fmt.Errorf("vm runtime: VM %s already exists", spec.CreationKey)
 	}

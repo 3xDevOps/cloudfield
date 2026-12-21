@@ -49,6 +49,10 @@ func newAdmission(measure func() scheduler.MachineStatus, now func() time.Time) 
 	return &admission{measure: measure, now: now, held: map[string]*reservation{}, byRun: map[string]*reservation{}, others: map[uint64]uint64{}}
 }
 
+// errUnmeasured is in every refusal of a machine that cannot measure
+// itself, which is not a want of room.
+var errUnmeasured = errors.New("this machine cannot measure")
+
 // room refuses, in the scheduler's words, that many more starts and a VM
 // of that much memory that is no session's: as a hostcall.NoRoom of the
 // line it is past, or plainly when it cannot measure. Callers hold mu.
@@ -74,9 +78,9 @@ func (a *admission) room(starts, memory uint64) error {
 	}
 	switch {
 	case m.MemoryError != "":
-		return fmt.Errorf("this machine cannot measure its memory: %s", m.MemoryError)
+		return fmt.Errorf("%w its memory: %s", errUnmeasured, m.MemoryError)
 	case m.DiskError != "":
-		return fmt.Errorf("this machine cannot measure its disk: %s", m.DiskError)
+		return fmt.Errorf("%w its disk: %s", errUnmeasured, m.DiskError)
 	case m.MemoryAvailableBytes < m.MemoryFloorBytes+m.StartMemoryBytes*starts+other:
 		return &hostcall.NoRoom{Class: hostcall.ClassMemory, Err: fmt.Errorf("this machine has %d bytes of memory available; it keeps %d, and %d starts need %d each%s",
 			m.MemoryAvailableBytes, m.MemoryFloorBytes, starts, m.StartMemoryBytes, also)}

@@ -195,21 +195,31 @@ func (t *Teams) Sessions(ctx context.Context, generations map[string]int64) ([]*
 
 // VMKey is the engine's key of the VM that session run of the team of
 // ctx's link has here at exactly generation, and an error when it has none
-// at that generation.
+// at that generation: Made says which it has.
 func (t *Teams) VMKey(ctx context.Context, run string, generation int64) (string, error) {
 	s, sc, err := t.team(ctx)
 	if err != nil {
 		return "", err
 	}
-	if !sc.fits(run) || generation < 1 || s.gens.get(run) != generation {
-		return "", fmt.Errorf("session %s has no VM of generation %d on this machine", run, generation)
+	none := fmt.Errorf("session %s has no VM of generation %d on this machine", run, generation)
+	if !sc.fits(run) || generation < 1 {
+		return "", none
+	}
+	made, err := s.made(ctx, run)
+	if err != nil {
+		return "", err
+	}
+	if made != generation {
+		return "", none
 	}
 	return sc.key(run), nil
 }
 
 // Made is the generation of the VM this machine made for session run of
 // the team of ctx's link and has not destroyed: zero when it has none. A
-// VM it holds with no generation recorded is an error.
+// create that made no VM leaves none, though its generation stays
+// recorded; a VM that is being made, or was left half made, is its
+// create's. A VM it holds with no generation recorded is an error.
 func (t *Teams) Made(ctx context.Context, run string) (int64, error) {
 	s, sc, err := t.team(ctx)
 	if err != nil {
@@ -218,15 +228,7 @@ func (t *Teams) Made(ctx context.Context, run string) (int64, error) {
 	if !sc.fits(run) {
 		return 0, fmt.Errorf("no session %q", run)
 	}
-	if generation := s.gens.get(run); generation != 0 {
-		return generation, nil
-	}
-	if _, err = s.engine.State(ctx, run); err == nil {
-		return 0, fmt.Errorf("session %s has a VM of no recorded generation on this machine", run)
-	} else if !errors.Is(err, runtime.ErrNotFound) {
-		return 0, err
-	}
-	return 0, nil
+	return s.made(ctx, run)
 }
 
 // scope names what one team has on the machine. A team key holds no "-",
@@ -309,7 +311,8 @@ type firstBoot struct {
 }
 
 // FirstBoot is ctx for a boot Call of a VM of generation that starts it
-// only as its first start. The boot asks once it has waited its turn and
+// only as its first start; a boot Call that names another generation is
+// refused. The boot asks once it has waited its turn and
 // the group's, just before it starts the VM: the machine's gate is open,
 // and is held until the start has ended; the VM was made whole, to end at
 // end, which is not zero, and has never started; the machine has room, counting once the room the VM's create

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -38,6 +39,13 @@ func (g *generations) get(run string) int64 {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.of[run]
+}
+
+// all is every recorded generation, by run.
+func (g *generations) all() map[string]int64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return maps.Clone(g.of)
 }
 
 // set records run's VM at generation; 0 forgets it.
