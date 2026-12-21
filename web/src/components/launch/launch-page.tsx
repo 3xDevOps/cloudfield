@@ -777,7 +777,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
             {offers}
             {failure}
           </div>
-          <div className="rounded-composer border border-seam bg-canvas shadow-field">
+          <div className="overflow-clip rounded-composer border border-seam bg-canvas shadow-field">
           <div data-slot="launch-box" className="sticky top-0 z-10 rounded-composer bg-canvas">
             <LaunchBox
               mode={mode}
@@ -793,7 +793,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
               onEscape={escape}
             />
           </div>
-          <div data-slot="launch-options" className="divide-y divide-seam overflow-clip rounded-b-composer bg-canvas">
+          <div data-slot="launch-options" className="mt-1.5 divide-y divide-seam">
             <div className={group}>
             {allWorkspaces.length > 0 && <div><span className="px-2 text-ui-sm text-muted">Workspace</span><WorkspacePicker workspaces={allWorkspaces} value={workspaceID} onChange={(id) => { setError(null); setPickedWorkspace(id) }} branch={branchName} disabled={launching} /></div>}
               {branchStart}
@@ -809,7 +809,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
               {accountChoice && <Setting label="Account" icon={<User />} value={sharedAccount ? accountName : 'Your account'}>{accountChoice}</Setting>}
               {codex.pill ?? claudePill}
             </div>
-            <div className="flex items-center gap-3 bg-chrome px-2 py-1.5 empty:hidden">
+            <div className="flex min-w-0 items-center gap-1 px-2 py-1.5 empty:hidden @min-[500px]/chat:gap-3">
               {childRunsChoice && <Setting label="Subsessions" icon={<Network />} value={childrenOn ? 'On' : 'Off'}>{childRunsChoice}</Setting>}
               {showAgents && <SubsessionAgents id="launch-child-agents" settings={childSettings} disabled={launching} />}
               {limitsChoice}

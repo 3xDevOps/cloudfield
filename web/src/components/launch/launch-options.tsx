@@ -318,9 +318,10 @@ export function RunLimitsOption({ value, onChange, effective, disabled }: {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" size="sm" className="min-w-0"><Gauge aria-hidden />
-        <span className="font-medium">Session limits</span>
-        {summary && <span className="min-w-0 truncate text-muted">{summary}</span>}
+        <Button type="button" variant="ghost" size="sm" title="Session limits" className="min-w-0 @max-[480px]/chat:shrink-0 @max-[480px]/chat:px-2">
+          <Gauge aria-hidden />
+          <span className="font-medium @max-[480px]/chat:sr-only">Session limits</span>
+          {summary && <span className="min-w-0 truncate text-muted @max-[480px]/chat:sr-only">{summary}</span>}
         </Button>
       </PopoverTrigger>
       <PopoverContent aria-label="Session limits" className="flex flex-col gap-2">
