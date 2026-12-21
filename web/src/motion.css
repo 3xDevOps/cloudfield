@@ -56,6 +56,10 @@
   --duration-control-travel: 720ms;
   --duration-control-takeover: 1440ms;
   --duration-control-fade: 540ms;
+  --duration-field-enter: 820ms;
+  --duration-field-run-out: 680ms;
+  --duration-field-surge: 520ms;
+  --duration-field-comb: 620ms;
 
   --default-transition-duration: var(--duration-hover);
   --default-transition-timing-function: var(--ease-hover);

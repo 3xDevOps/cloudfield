@@ -103,7 +103,7 @@ rule and links the page that owns it.
 ## Motion and performance
 
 - [ ] Motion answers a person's action or marks something live; nothing animates on first load, hydration, a replay
-      or a session switch ([motion.md](motion.md#principles)).
+      or a session switch, except a session's first opening in a window ([motion.md](motion.md#principles)).
 - [ ] Loops animate only `transform` and `opacity`, an SVG drawing through its outer `<svg>` or an HTML wrapper
       ([motion.md](motion.md#what-may-animate)).
 - [ ] Under emulated reduced motion every animation stops and the final state shows at once
