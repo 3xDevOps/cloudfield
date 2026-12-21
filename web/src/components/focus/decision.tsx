@@ -453,9 +453,12 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel, onReview 
   const draft = saved?.text ?? ''
   const behind = saved !== undefined && saved.version !== version
   const blank = !draft.trim()
+  const [empty, setEmpty] = useState(false)
   const field = useId()
   const send = () => {
-    if (!busy && !behind && !blank) onSend(draft.trim())
+    if (busy || behind) return
+    if (blank) setEmpty(true)
+    else onSend(draft.trim())
   }
   return (
     <form
@@ -490,6 +493,7 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel, onReview 
         placeholder="Your answer…"
         value={draft}
         onChange={(event) => {
+          setEmpty(false)
           setDraft(q.id, saved ? { ...saved, text: event.target.value } : { text: event.target.value, version, pictures })
         }}
         onKeyDown={(event) => {
@@ -500,6 +504,7 @@ function Words({ question: q, title, busy, followUp, onSend, onCancel, onReview 
         }}
       />
       <div className="flex justify-end gap-2">
+        {empty && <p role="alert" className="mr-auto min-w-0 self-center text-ui-sm text-state-failed">{emptyAnswer}</p>}
         <Button type="button" variant="secondary" aria-disabled={busy || undefined} onClick={() => !busy && onCancel()}>Cancel</Button>
         <Button
           type="submit"
