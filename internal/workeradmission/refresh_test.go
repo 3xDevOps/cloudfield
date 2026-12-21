@@ -1,0 +1,339 @@
+package workeradmission
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/wire/signed"
+)
+
+// reader stands in for the pinned current-state reader. Its envelopes are
+// names of views it holds: nothing here signs or verifies one.
+type reader struct {
+	mu    sync.Mutex
+	peer  string
+	views map[string]*View
+	// say answers one query; dials and closes count connections.
+	say    func(q Query) (Answer, error)
+	dials  int
+	closes int
+}
+
+type exchange struct {
+	r       *reader
+	channel string
+}
+
+func (e exchange) Channel() string { return e.channel }
+func (e exchange) Peer() string    { return e.r.peer }
+func (e exchange) Close() error {
+	e.r.mu.Lock()
+	defer e.r.mu.Unlock()
+	e.r.closes++
+	return nil
+}
+
+func (e exchange) Current(_ context.Context, q Query) (Answer, error) {
+	e.r.mu.Lock()
+	say := e.r.say
+	e.r.mu.Unlock()
+	return say(q)
+}
+
+func (r *reader) dial(context.Context) (Exchange, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.dials++
+	return exchange{r: r, channel: "conn-" + string(rune('a'+r.dials))}, nil
+}
+
+func (r *reader) open(envelope string, _ time.Time) (*View, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	v, ok := r.views[envelope]
+	if !ok {
+		return nil, errors.New("signature does not hold")
+	}
+	c := *v
+	c.Head.Digest = [32]byte{}
+	return &c, nil
+}
+
+// current answers q with the view held as envelope.
+func (r *reader) current(envelope string) func(Query) (Answer, error) {
+	return func(q Query) (Answer, error) {
+		v := r.views[envelope]
+		hd := v.Head
+		hd.Digest = sha256.Sum256([]byte(envelope))
+		return Answer{Query: q, Kind: Current, Head: hd, Envelope: envelope}, nil
+	}
+}
+
+type refreshBench struct {
+	*harness
+	reader  *reader
+	f       *Refresher
+	reviews int
+	failed  []error
+}
+
+func newRefreshBench(t *testing.T) *refreshBench {
+	t.Helper()
+	b := &refreshBench{harness: newHarness(t), reader: &reader{peer: pinned, views: map[string]*View{
+		"view-7-12": v712(), "view-8-13": v813(),
+	}}}
+	f, err := NewRefresher(RefresherConfig{
+		Reader: b.r, Scope: scope, Dial: b.reader.dial, Open: b.reader.open,
+		Review: func() { b.reviews++ },
+		Failed: func(err error) { b.failed = append(b.failed, err) },
+		Now:    func() time.Time { return b.now },
+		Every:  time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.f = f
+	return b
+}
+
+func (b *refreshBench) refresh(say func(Query) (Answer, error)) error {
+	b.reader.say = say
+	return b.f.Refresh(context.Background())
+}
+
+func TestRefreshInstallsTheViewItReadAndReviews(t *testing.T) {
+	b := newRefreshBench(t)
+	b.wantAdmit("w1", ErrNoLiveRead)
+	if err := b.refresh(b.reader.current("view-7-12")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.admit("w2"); err != nil {
+		t.Fatal(err)
+	}
+	if b.reviews != 1 || b.reader.dials != 1 || b.reader.closes != 1 {
+		t.Fatalf("%d reviews, %d connections, %d closed", b.reviews, b.reader.dials, b.reader.closes)
+	}
+	want := sha256.Sum256([]byte("view-7-12"))
+	if got := b.store.st.Bound; got.Revision != 7 || got.Issuance != 12 || got.Digest != want {
+		t.Fatalf("bound head %+v", got)
+	}
+
+	// The same bytes again are the same view; the next view replaces it.
+	if err := b.refresh(b.reader.current("view-7-12")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.refresh(b.reader.current("view-8-13")); err != nil {
+		t.Fatal(err)
+	}
+	b.wantAdmit("w2", ErrNotAssigned)
+	if b.reviews != 3 {
+		t.Fatalf("%d reviews after three answers", b.reviews)
+	}
+}
+
+func TestRefreshBindsTheBytesThatArrived(t *testing.T) {
+	b := newRefreshBench(t)
+	if err := b.refresh(b.reader.current("view-7-12")); err != nil {
+		t.Fatal(err)
+	}
+
+	// The answer binds one digest and carries other bytes.
+	err := b.refresh(func(q Query) (Answer, error) {
+		a, _ := b.reader.current("view-8-13")(q)
+		a.Head.Digest = [32]byte{9}
+		return a, nil
+	})
+	wantErr(t, err, ErrInvalidView)
+	b.wantAdmit("w1", ErrSuperseded)
+
+	// The payload names another head than the answer.
+	err = b.refresh(func(q Query) (Answer, error) {
+		a, _ := b.reader.current("view-8-13")(q)
+		a.Head.Issuance = 14
+		return a, nil
+	})
+	wantErr(t, err, ErrInvalidView)
+
+	for i, tc := range []struct{ name, envelope string }{
+		{"no bytes", ""},
+		{"an oversize view", strings.Repeat("a", signed.MaxBytes+1)},
+		{"an unverifiable one", "view-unknown"},
+	} {
+		hd := Head{Revision: 9, Issuance: 15 + uint64(i), Digest: sha256.Sum256([]byte(tc.envelope))}
+		err = b.refresh(func(q Query) (Answer, error) {
+			return Answer{Query: q, Kind: Current, Head: hd, Envelope: tc.envelope}, nil
+		})
+		if !errors.Is(err, ErrNoPayload) {
+			t.Errorf("Refresh with %s = %v", tc.name, err)
+		}
+		b.wantAdmit("w1", ErrSuperseded)
+		if b.store.st.Bound != hd {
+			t.Errorf("Refresh with %s bound %+v", tc.name, b.store.st.Bound)
+		}
+	}
+	if b.reviews != 6 {
+		t.Fatalf("%d reviews after six answers the Reader took", b.reviews)
+	}
+}
+
+func TestRefreshTakesOnlyTheAnswerToItsOwnRequest(t *testing.T) {
+	b := newRefreshBench(t)
+	if err := b.refresh(b.reader.current("view-7-12")); err != nil {
+		t.Fatal(err)
+	}
+	stored := copyState(b.store.st)
+
+	lost := errors.New("connection reset")
+	err := b.refresh(func(Query) (Answer, error) { return Answer{}, lost })
+	wantErr(t, err, lost)
+	for name, change := range map[string]func(*Answer){
+		"another nonce":   func(a *Answer) { a.Query.Nonce[0] ^= 1 },
+		"another channel": func(a *Answer) { a.Query.Channel = "conn-a" },
+		"another scope":   func(a *Answer) { a.Query.Scope.Team = "team-b" },
+	} {
+		err = b.refresh(func(q Query) (Answer, error) {
+			a, _ := b.reader.current("view-8-13")(q)
+			change(&a)
+			return a, nil
+		})
+		if !errors.Is(err, ErrRequest) {
+			t.Errorf("Refresh with %s echoed = %v", name, err)
+		}
+	}
+	// None of these was an answer: the view read before still admits.
+	if _, err = b.admit("w2"); err != nil {
+		t.Fatal(err)
+	}
+	if b.reviews != 1 || b.reader.closes != b.reader.dials {
+		t.Fatalf("%d reviews, %d of %d connections closed", b.reviews, b.reader.closes, b.reader.dials)
+	}
+
+	// An answer from anyone but the pinned reader is none either.
+	b.reader.peer = "relay-1"
+	wantErr(t, b.refresh(b.reader.current("view-8-13")), ErrRequest)
+	if _, err = b.admit("w2"); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.store.st; got.Bound != stored.Bound || got.MinRevision != stored.MinRevision {
+		t.Fatalf("stored state moved: %+v", got)
+	}
+}
+
+func TestRefreshWithoutACurrentViewHoldsAdmission(t *testing.T) {
+	b := newRefreshBench(t)
+	if err := b.refresh(b.reader.current("view-7-12")); err != nil {
+		t.Fatal(err)
+	}
+	err := b.refresh(func(q Query) (Answer, error) {
+		return Answer{Query: q, Kind: Superseded, MinRevision: 8}, nil
+	})
+	if err == nil {
+		t.Fatal("Refresh returned nil with no current view installed")
+	}
+	b.wantAdmit("w1", ErrSuperseded)
+
+	err = b.refresh(func(q Query) (Answer, error) { return Answer{Query: q, Kind: RecoveryUnconfirmed}, nil })
+	if err == nil {
+		t.Fatal("Refresh returned nil on recovery-unconfirmed")
+	}
+	b.wantAdmit("w1", ErrRecoveryUnconfirmed)
+	if !b.store.st.NeedLiveRead || b.reviews != 3 {
+		t.Fatalf("stored hold %v, %d reviews", b.store.st.NeedLiveRead, b.reviews)
+	}
+
+	if err = b.refresh(b.reader.current("view-8-13")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = b.admit("w1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// clock is a time that a test moves while Run reads it.
+type clock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *clock) add(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
+func TestRunReadsAtStartOnChangeAndWhenDue(t *testing.T) {
+	at := &clock{now: t0}
+	h := newHarness(t)
+	cfg := h.config(scope)
+	cfg.Now = at.Now
+	r, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rd := &reader{peer: pinned, views: map[string]*View{"view-7-12": v712()}}
+	rd.say = rd.current("view-7-12")
+	// Run reads again and again once the view is due, so neither send
+	// waits for the test.
+	done, failed := make(chan struct{}, 1), make(chan error, 1)
+	f, err := NewRefresher(RefresherConfig{
+		Reader: r, Scope: scope, Dial: rd.dial, Open: rd.open,
+		Review: func() {
+			select {
+			case done <- struct{}{}:
+			default:
+			}
+		},
+		Failed: func(err error) {
+			select {
+			case failed <- err:
+			default:
+			}
+		},
+		Now: at.Now, Every: 5 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		f.Run(ctx)
+		close(stopped)
+	}()
+	read := func(why string) {
+		t.Helper()
+		select {
+		case <-done:
+		case failure := <-failed:
+			t.Fatalf("a read failed while waiting for the read %s: %v", why, failure)
+		case <-time.After(30 * time.Second):
+			t.Fatalf("no read %s", why)
+		}
+	}
+	read("at start")
+	f.Changed()
+	read("after a change")
+	at.add(RenewAfter)
+	read("once the view was due")
+
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(30 * time.Second):
+		t.Fatal("Run went on after its context ended")
+	}
+	if _, err = NewRefresher(RefresherConfig{Reader: r, Dial: rd.dial}); err == nil {
+		t.Fatal("NewRefresher took an incomplete config")
+	}
+}

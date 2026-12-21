@@ -1,0 +1,161 @@
+package workeradmission
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/wire/signed"
+)
+
+// Query is one request for the current head of Scope. Channel and Nonce are
+// those of the Reader's Begin.
+type Query struct {
+	Scope   Scope
+	Channel string
+	Nonce   [16]byte
+}
+
+// Answer is what the current-state reader said to one Query. Query is the
+// request as the reader echoed it. Head and Envelope come with Current,
+// where Envelope is the exact signed view; MinRevision with Superseded.
+type Answer struct {
+	Query       Query
+	Kind        Kind
+	Head        Head
+	Envelope    string
+	MinRevision uint64
+}
+
+// Exchange is one connection to the current-state reader, authenticated
+// end to end before it is returned. Channel is a value of this connection
+// alone, and Peer the identity the connection proved.
+type Exchange interface {
+	Channel() string
+	Peer() string
+	Current(ctx context.Context, q Query) (Answer, error)
+	Close() error
+}
+
+type RefresherConfig struct {
+	Reader *Reader
+	Scope  Scope
+	// Dial makes a new connection for each read.
+	Dial func(ctx context.Context) (Exchange, error)
+	// Open returns the view in a signed envelope once its signature, chain,
+	// purpose and key floor hold at now. It sets no Digest.
+	Open func(envelope string, now time.Time) (*View, error)
+	// Review runs after every answer the Reader took, whatever it made of
+	// it: Links.Review.
+	Review func()
+	// Failed is told each read of Run that did not end with a current view
+	// installed.
+	Failed func(error)
+	Now    func() time.Time
+	// Every is how often Run asks whether a read is due.
+	Every time.Duration
+}
+
+// Refresher keeps the Reader's view current. Nothing starts one yet.
+type Refresher struct {
+	cfg    RefresherConfig
+	change chan struct{}
+}
+
+func NewRefresher(cfg RefresherConfig) (*Refresher, error) {
+	if cfg.Reader == nil || cfg.Dial == nil || cfg.Open == nil || cfg.Review == nil || cfg.Failed == nil || cfg.Now == nil || cfg.Every <= 0 {
+		return nil, errors.New("workeradmission: incomplete refresher config")
+	}
+	return &Refresher{cfg: cfg, change: make(chan struct{}, 1)}, nil
+}
+
+// Changed asks Run for a read now: something said the view may have
+// changed.
+func (f *Refresher) Changed() {
+	select {
+	case f.change <- struct{}{}:
+	default:
+	}
+}
+
+// Run reads when Changed was called and whenever the Reader says a read is
+// due, until ctx ends.
+func (f *Refresher) Run(ctx context.Context) {
+	tick := time.NewTicker(f.cfg.Every)
+	defer tick.Stop()
+	for {
+		if err := f.Refresh(ctx); err != nil && ctx.Err() == nil {
+			f.cfg.Failed(err)
+		}
+		for due := false; !due; {
+			select {
+			case <-ctx.Done():
+				return
+			case <-f.change:
+				due = true
+			case <-tick.C:
+				due = f.cfg.Reader.RefreshDue()
+			}
+		}
+	}
+}
+
+// Refresh makes one read on a new connection and hands its answer to the
+// Reader. It returns nil only when a current view is installed. A
+// connection that is lost before its answer changes nothing.
+func (f *Refresher) Refresh(ctx context.Context) error {
+	ex, err := f.cfg.Dial(ctx)
+	if err != nil {
+		return fmt.Errorf("reach the current-state reader: %w", err)
+	}
+	defer func() { _ = ex.Close() }()
+	channel := ex.Channel()
+	req, err := f.cfg.Reader.Begin(channel)
+	if err != nil {
+		return err
+	}
+	q := Query{Scope: f.cfg.Scope, Channel: channel, Nonce: req.Nonce}
+	ans, err := ex.Current(ctx, q)
+	switch {
+	case err != nil:
+		f.cfg.Reader.Abandon(channel)
+		return fmt.Errorf("read the current view: %w", err)
+	case ans.Query != q:
+		f.cfg.Reader.Abandon(channel)
+		return fmt.Errorf("%w: the answer echoes another request", ErrRequest)
+	}
+	resp := Response{Channel: channel, Peer: ex.Peer(), Nonce: q.Nonce, Scope: q.Scope, Kind: ans.Kind, MinRevision: ans.MinRevision}
+	var openErr error
+	if ans.Kind == Current {
+		resp.Head = ans.Head
+		resp.View, openErr = f.view(ans)
+	}
+	err = f.cfg.Reader.Apply(resp)
+	f.cfg.Review()
+	switch {
+	case errors.Is(err, ErrNoPayload) && openErr != nil:
+		return fmt.Errorf("%w: %w", err, openErr)
+	case err != nil:
+		return err
+	case ans.Kind != Current:
+		return fmt.Errorf("the reader holds no current view for this controller (answer kind %d)", ans.Kind)
+	}
+	return nil
+}
+
+// view opens the envelope of a Current answer. The digest is taken from the
+// bytes that arrived, so the Reader refuses a view that is not the head the
+// answer bound.
+func (f *Refresher) view(ans Answer) (*View, error) {
+	if n := len(ans.Envelope); n == 0 || n > signed.MaxBytes {
+		return nil, fmt.Errorf("the signed view is %d bytes, and one is 1 to %d", n, signed.MaxBytes)
+	}
+	v, err := f.cfg.Open(ans.Envelope, f.cfg.Now())
+	if err != nil {
+		return nil, fmt.Errorf("open the signed view: %w", err)
+	}
+	v.Head.Digest = sha256.Sum256([]byte(ans.Envelope))
+	return v, nil
+}
