@@ -133,7 +133,7 @@ export function BriefView({ brief, knowledge, canWrite, pinner, onOpen, onUnpin,
   const parts = parseBrief(brief)
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="flex min-w-0 items-center gap-x-3 gap-y-2 max-md:flex-col max-md:items-start">
         <RadioPills aria-label="Show the brief" value={exact ? 'exact' : 'readable'} onValueChange={(value) => setExact(value === 'exact')}>
           <RadioPillsItem value="readable">Readable</RadioPillsItem>
           <RadioPillsItem value="exact">Exact text</RadioPillsItem>

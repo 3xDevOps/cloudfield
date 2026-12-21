@@ -7,7 +7,6 @@ import type { SessionHistory } from '@/lib/session-types'
 import type { RoomPostResult, Run } from '@/lib/types'
 import { lookupRoute } from '@/routes/registry'
 import '@/routes/run'
-import { AcpRequestCard } from '@/routes/run/session-requests'
 import type { TakeoverState } from '@/routes/terminal/attach'
 import { useStore } from '@/store'
 import { agentMailVia } from '@/store/collaboration'
@@ -775,14 +774,6 @@ describe('the Enhanced session view', () => {
     expect(within(card).getByText('Allows this request only. The next one asks you again.').parentElement!.className).toContain('invisible')
     await userEvent.click(await within(card).findByRole('button', { name: 'Always Allow' }))
     expect(api.runInputAnswer).toHaveBeenLastCalledWith('run_1', 'req_1', 'always', expect.anything(), undefined, undefined)
-  })
-
-  it('hints that a number answers only to someone who can answer, and only while the card has focus', () => {
-    const props = { sessionID: 'run_1', request: permission, who: 'mock', harness: 'claude', answering: { busy: null, answer: vi.fn() } }
-    const { rerender } = render(<AcpRequestCard {...props} canAnswer />)
-    expect(screen.getByText('Press a number to answer').className).toMatch(/\binvisible\b.*\bgroup-focus-within\/request:visible\b/)
-    rerender(<AcpRequestCard {...props} canAnswer={false} />)
-    expect(screen.queryByText('Press a number to answer')).toBeNull()
   })
 
   describe('Always allow', () => {

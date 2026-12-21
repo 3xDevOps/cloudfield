@@ -241,8 +241,8 @@ function StallRow({ r }: { r: ServerCapacity }) {
   const failed = r.stall_error ? 'the error is below' : ''
   const refuses = r.server_stall !== undefined && r.server_stall >= r.server_stall_limit
   const line = (what: string, value: number | undefined, limit: number, acts: string, missing: string) => (
-    <li className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-      <span className="text-text">{what}</span>
+    <li className="min-w-0">
+      <span className="text-text">{what}</span>{' '}
       {value === undefined
         ? <span className="text-muted">Not measured: {failed || missing}.</span>
         : (
@@ -287,14 +287,14 @@ function DiskRow({ disk: d, need }: { disk: ServerCapacityDisk; need: number }) 
 function VMsRow({ vms }: { vms: ServerCapacity['vms'] }) {
   const cells: [number, string][] = [
     [vms.awake, 'Awake'],
-    [vms.frozen, 'Frozen by the memory brake'],
+    [vms.frozen, 'Frozen'],
     [vms.paused, 'Asleep in memory'],
     [vms.saved, 'Asleep on disk'],
-    [vms.stopped, 'Asleep with nothing kept'],
+    [vms.stopped, 'Nothing kept'],
   ]
   return (
     <SettingRow label="Session VMs" help="The VMs of open sessions.">
-      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+      <dl className="grid grid-cols-2 gap-2 @min-[30rem]/settings-card:grid-cols-3 @min-[50rem]/settings-card:grid-cols-5">
         {cells.map(([count, what]) => (
           <div key={what} className={cn(well, 'flex min-w-0 flex-col px-3 py-2')}>
             <dt className="order-last text-ui-sm text-muted">{what}</dt>

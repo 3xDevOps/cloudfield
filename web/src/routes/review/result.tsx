@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect } from 'react'
-import { ArrowUpRight, ChevronLeft } from '@/components/icons'
+import { ArrowUpRight, ChevronLeft, GitPullRequest } from '@/components/icons'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -159,7 +159,7 @@ function MoreDecisions({ run }: { run: RunRecord }) {
   const publishes = !isTerminal(run.status) && !open && caps.hasMethod('run.git.status') && caps.hasMethod('run.pr.create')
   return (
     <>
-      {publishes && <Button size="sm" variant="secondary" disabled={stale} onClick={() => openPublish(run.id)}>Open pull request</Button>}
+      {publishes && <Button size="sm" variant="secondary" fold="pointer-fine:@min-[34rem]/finish:@max-[44rem]/finish:sr-only pointer-fine:@max-[31rem]/finish:sr-only" disabled={stale} onClick={() => openPublish(run.id)}><GitPullRequest aria-hidden />Open pull request</Button>}
       {close && <Button size="sm" variant="ghost" disabled={stale || close.disabled} onClick={() => void perform(close)}>Close…</Button>}
     </>
   )

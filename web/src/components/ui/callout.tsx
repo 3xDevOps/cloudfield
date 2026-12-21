@@ -74,7 +74,7 @@ export function Callout({
       className={cn('flex min-h-11.5 items-start rounded-card py-2.25 pr-2.25 pl-2.5 text-ui text-text shadow-lit ring-1 ring-inset forced-colors:outline-1 forced-colors:outline-solid', looks[tone].box, className)}
       {...props}
     >
-      <div ref={row} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
+      <div ref={row} data-flow className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
         {(tile || title || children) && (
           // The tile and the text are one item, so the tile stays level with the first line wherever the actions centre it;
           // the actions drop under the text when it would get narrower than 12rem.
@@ -117,7 +117,7 @@ export function CalloutRow({ tone, title, inline, actions, note, defaultOpen = f
   const panel = children && <div id={panelID} hidden={!open} className={cn('w-full pl-5.5 text-ui-sm', opensUp ? 'pt-1 pointer-fine:mb-2' : 'pb-1 pointer-fine:mt-2')}>{children}</div>
   return (
     <Callout tone={tone} icon={false} className="@container min-h-0 rounded-control px-2 py-1.5">
-      <div className="flex flex-wrap items-center gap-x-3">
+      <div data-flow className="flex flex-wrap items-center gap-x-3">
         {opensUp && panel}
         <div className="min-w-48 flex-1">
           {children ? (

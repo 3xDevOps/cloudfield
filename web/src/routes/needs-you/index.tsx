@@ -335,8 +335,8 @@ function NeedsYou() {
             {done.length > 0 && (
               <section aria-labelledby="needs-you-finished">
                 <div className="flex min-h-7 items-center gap-2 px-0.5">
-                  <h3 id="needs-you-finished" className="flex min-w-0 items-center gap-2 text-ui-sm text-muted">
-                    Finished: review the result
+                  <h3 id="needs-you-finished" className="flex min-w-0 items-center gap-2 text-ui-sm whitespace-nowrap text-muted">
+                    Finished: review
                     <CountBadge>{done.length}</CountBadge>
                   </h3>
                   <div className="ml-auto flex">{markAll.button}</div>

@@ -819,7 +819,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
               onEscape={escape}
             />
           </div>
-          <div data-slot="launch-options" className="mt-2 flex min-w-0 flex-wrap items-center gap-0.5 px-1">
+          <div data-slot="launch-options" data-flow className="mt-2 flex min-w-0 flex-wrap items-center gap-0.5 px-1">
             <LaunchTools choice={choice} onSetUp={setUp} onChoice={edited} owner={sharedAccount ? accountName : undefined} picked={codex.selected ? { agent: 'codex', problem: codex.selected.problem } : pickedAdded && { agent: loginAgent, problem: pickedAdded.problem }} disabled={launching} />
             {allWorkspaces.length > 0 && <WorkspacePicker workspaces={allWorkspaces} value={workspaceID} onChange={(id) => { setError(null); setPickedWorkspace(id) }} branch={branchName} disabled={launching} />}
             {codex.pill ?? claudePill}
