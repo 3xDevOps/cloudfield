@@ -64,10 +64,20 @@ func TestReleaseRemovesAStoppedVMOnlyOnceDecideLetsIt(t *testing.T) {
 		t.Fatalf("a release of no VM = %v", err)
 	}
 	h.createStarted("run-a", sessionSpec("run-a"))
-	if err := host.Release(t.Context(), "run-a", let, marked, gone); err == nil || errors.Is(err, ErrReleaseBegun) {
+	running, err := h.engine.load("run-a")
+	if err == nil {
+		running.Instance, err = newInstance()
+	}
+	if err == nil {
+		err = h.engine.store(running)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = host.Release(t.Context(), "run-a", let, marked, gone); err == nil || errors.Is(err, ErrReleaseBegun) {
 		t.Fatalf("a release of a running VM = %v", err)
 	}
-	if err := h.engine.destroy(t.Context(), "run-a"); err != nil {
+	if err = h.engine.destroy(t.Context(), "run-a"); err != nil {
 		t.Fatal(err)
 	}
 	if asked != 0 || ended != 0 {
