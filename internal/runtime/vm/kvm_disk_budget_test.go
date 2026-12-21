@@ -76,15 +76,24 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 	const room = 256 << 20
 	limit := all[id].Own() + room
 	// The guest drops a budget nobody renewed for 30 seconds, and the server
-	// renews it with what the host measures.
+	// renews it with what the host measures. renew returns what it left of
+	// the limit, and renewing is held from a measure until its budget
+	// arrived.
+	var renewing sync.Mutex
+	renew := func() (int64, error) {
+		held, useErr := h.e.diskUse()
+		if useErr != nil {
+			return 0, useErr
+		}
+		return limit - held[id].Own(), r.SetDiskBudget(t.Context(), id, limit, held[id].Own())
+	}
 	stop, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(stopped)
 		for {
-			held, useErr := h.e.diskUse()
-			if useErr == nil {
-				useErr = r.SetDiskBudget(t.Context(), id, limit, held[id].Own())
-			}
+			renewing.Lock()
+			_, useErr := renew()
+			renewing.Unlock()
 			if useErr != nil {
 				t.Errorf("renew the budget: %v", useErr)
 			}
@@ -133,15 +142,44 @@ func TestKVMDiskBudgetFailsWritesAndGivesThemBack(t *testing.T) {
 	// reserved block pool, and ext4 elsewhere.
 	checkoutFS := sh("stat -f -c %T .")
 	// A renewal gives a writer back what the host does not measure yet: the
-	// page cache's dirty data, up to vm.dirty_ratio's 20% of the VM's 1 GiB,
-	// and on XFS the blocks speculative preallocation reserved past the
-	// growing file's end. So the checkout passes its room by up to that.
-	const commitRoom, lag = 512 << 20, 256 << 20
-	wrote := fill("fill")
-	if wrote >= 1792<<20 || checkoutFS == "xfs" && (wrote > commitRoom+lag || wrote < commitRoom/2) {
-		t.Errorf("the %s checkout took %d MiB past the limit; want its 512 MiB commit room, and no more than %d MiB past it", checkoutFS, wrote>>20, lag>>20)
+	// page cache's dirty data, the blocks XFS reserved past a growing file's
+	// end, and what is written between the measure and the budget's arrival.
+	// None has a bound a test can hold a fill to. So every disk is flushed
+	// first, and the checkout is filled past the page cache, a second at a
+	// time and each under a budget sent while nothing writes: each budget
+	// counts all the file holds, and gives it the commit room and what is
+	// left of the limit, past the blocks it holds.
+	const commitRoom, slack = 512 << 20, 16 << 20
+	sh("sync")
+	wrote, want := func() (int64, int64) {
+		renewing.Lock()
+		defer renewing.Unlock()
+		number := func(script string) int64 {
+			n, parseErr := strconv.ParseInt(sh(script), 10, 64)
+			if parseErr != nil {
+				t.Fatal(parseErr)
+			}
+			return n
+		}
+		for deadline := time.Now().Add(2 * time.Minute); ; {
+			held := number("touch fill && echo $(( $(stat -c %b fill) * $(stat -c %B fill) ))")
+			left, renewErr := renew()
+			if renewErr != nil {
+				t.Fatal(renewErr)
+			}
+			code, out, errOut, execErr := run("timeout 1 dd if=/dev/zero of=fill bs=1M count=1792 oflag=append,direct conv=notrunc")
+			if execErr == nil && code != 0 && strings.Contains(errOut, "No space left on device") {
+				return number("stat -c %s fill"), held + commitRoom + left
+			}
+			if execErr != nil || code != 124 || time.Now().After(deadline) {
+				t.Fatalf("a second's write to the checkout: exit %d, %v: %s%s; want the guest's No space left on device within two minutes", code, execErr, out, errOut)
+			}
+		}
+	}()
+	if wrote >= 1792<<20 || checkoutFS == "xfs" && (wrote > want+slack || wrote < want-slack) {
+		t.Errorf("the %s checkout took %d MiB; want %d MiB, its 512 MiB commit room and what its budget left of the limit", checkoutFS, wrote>>20, want>>20)
 	} else {
-		t.Logf("the %s checkout took %d MiB past the limit", checkoutFS, wrote>>20)
+		t.Logf("the %s checkout took %d MiB of the %d MiB its budget gave it", checkoutFS, wrote>>20, want>>20)
 	}
 	if checkoutFS == "xfs" {
 		copyAtTheLimit(t, r, id, key, sh)
