@@ -68,6 +68,13 @@ type Refresher struct {
 	// mu is held for a whole read, so the review of one answer is done
 	// before the Reader takes the next.
 	mu sync.Mutex
+
+	// gate guards generation and held, and is never held across a call.
+	// generation counts the changes signalled. held is set by each and
+	// cleared only by a read that began after the last and installed.
+	gate       sync.Mutex
+	generation uint64
+	held       bool
 }
 
 func NewRefresher(cfg RefresherConfig) (*Refresher, error) {
@@ -84,6 +91,45 @@ func (f *Refresher) Changed() {
 	case f.change <- struct{}{}:
 	default:
 	}
+}
+
+// Invalidate takes the signal of a committed change. It grants nothing and
+// says nothing of what changed. From its return no new link opens and no
+// create goes out until a read begun after it installed a current view,
+// whatever a read that is outstanding now brings back and however long its
+// answer or its save takes. It asks Run for that read. A reconnect to
+// whatever signals changes is one: a signal may have been missed.
+func (f *Refresher) Invalidate() {
+	f.gate.Lock()
+	f.generation++
+	f.held = true
+	f.gate.Unlock()
+	f.Changed()
+}
+
+// Held reports a change signalled since the last read that could answer
+// it: LinksConfig.Held.
+func (f *Refresher) Held() bool {
+	f.gate.Lock()
+	defer f.gate.Unlock()
+	return f.held
+}
+
+func (f *Refresher) signalled() uint64 {
+	f.gate.Lock()
+	defer f.gate.Unlock()
+	return f.generation
+}
+
+// release lifts the hold when no change was signalled since generation.
+func (f *Refresher) release(generation uint64) bool {
+	f.gate.Lock()
+	defer f.gate.Unlock()
+	if f.generation != generation {
+		return false
+	}
+	f.held = false
+	return true
 }
 
 // Run reads when Changed was called and whenever the Reader says a read is
@@ -103,20 +149,23 @@ func (f *Refresher) Run(ctx context.Context) {
 			case <-f.change:
 				due = true
 			case <-tick.C:
-				due = f.cfg.Reader.RefreshDue()
+				due = f.cfg.Reader.RefreshDue() || f.Held()
 			}
 		}
 	}
 }
 
 // Refresh makes one read on a new connection and hands its answer to the
-// Reader. It returns nil only when a current view is installed. A
-// connection that is lost before its answer changes nothing.
+// Reader. It returns nil only when a current view is installed and no
+// change was signalled since the read began. A connection that is lost
+// before its answer changes nothing, and an answer that a signalled change
+// overtook is not handed on.
 func (f *Refresher) Refresh(ctx context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, f.cfg.Timeout)
 	defer cancel()
+	generation := f.signalled()
 	ex, err := f.cfg.Dial(ctx)
 	if err != nil {
 		return fmt.Errorf("reach the current-state reader: %w", err)
@@ -136,6 +185,9 @@ func (f *Refresher) Refresh(ctx context.Context) error {
 	case ans.Query != q:
 		f.cfg.Reader.Abandon(channel)
 		return fmt.Errorf("%w: the answer echoes another request", ErrRequest)
+	case f.signalled() != generation:
+		f.cfg.Reader.Abandon(channel)
+		return fmt.Errorf("%w: the answer was read before it", ErrChangePending)
 	}
 	resp := Response{Channel: channel, Peer: ex.Peer(), Nonce: q.Nonce, Scope: q.Scope, Kind: ans.Kind, MinRevision: ans.MinRevision}
 	var openErr error
@@ -152,6 +204,8 @@ func (f *Refresher) Refresh(ctx context.Context) error {
 		return err
 	case ans.Kind != Current:
 		return fmt.Errorf("the reader holds no current view for this controller (answer kind %d)", ans.Kind)
+	case !f.release(generation):
+		return fmt.Errorf("%w: the view was installed and stays held", ErrChangePending)
 	}
 	return nil
 }
