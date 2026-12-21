@@ -61,7 +61,7 @@ func (e *releasingEngine) Release(_ context.Context, key string, decide func(vm.
 	case v.UnitActive && !v.Exited:
 		return errors.New("the VM is running")
 	}
-	held := vm.Held{Instance: instance, Booted: v.Booted, Stopped: v.Exited, Wake: v.WakeCount, Checkouts: []string{"run-1"}}
+	held := vm.Held{Instance: instance, Booted: v.Booted, Stopped: v.Exited, Wake: v.WakeCount, Checkouts: []string{key, "another-key"}}
 	mark, err := decide(held)
 	if err == nil && mark == "" {
 		err = errors.New("no mark")
@@ -281,7 +281,7 @@ func TestReleaseRemovesOneGenerationOfOneTeamAndLeavesItsSuccessor(t *testing.T)
 	if err := f.teams.Release(onLink(t, teamA), "run-1", 1, let); err != nil {
 		t.Fatal(err)
 	}
-	if asked != 1 || seen.Instance == "" || seen.Instance != first || !seen.Booted || !seen.Stopped || seen.Wake != 4 || !slices.Equal(seen.Checkouts, []string{"run-1"}) {
+	if asked != 1 || seen.Instance == "" || seen.Instance != first || !seen.Booted || !seen.Stopped || seen.Wake != 4 || !slices.Equal(seen.Checkouts, []string{"run-1", "another-key"}) {
 		t.Fatalf("decide was asked %d times and saw %+v, after instance %q", asked, seen, first)
 	}
 	gone := func(when string) {
@@ -573,5 +573,35 @@ func TestReleaseRefusesWhatItCannotNameOrRemoveWhole(t *testing.T) {
 	}
 	if f.teams.budget.byRun[start] != nil || f.recorded(teamA) != `{}` {
 		t.Fatalf("the room of the removed start is still held, recorded %s", f.recorded(teamA))
+	}
+}
+
+// A later create that recorded its generation and made no VM keeps its
+// record when the removal before it is finished.
+func TestFinishLeavesALaterGenerationsRecord(t *testing.T) {
+	f, e, d := newReleaseFixture(t)
+	f.stopped(teamA)
+	e.cut = errors.New("the machine stopped")
+	if err := f.teams.Release(onLink(t, teamA), "run-1", 1, func(Held) (string, error) { return markA, nil }); !errors.Is(err, ErrBegun) {
+		t.Fatalf("a release cut short = %v", err)
+	}
+	e.cut = nil
+	admitted := f.call(teamA, &hostpb.CallRequest{OpId: "op-2-admit", RunId: "run-1", Op: "admit", Generation: 2, Seq: 1})
+	spec := hostSpec("run-1")
+	spec.EgressList.Generation = 2
+	f.engine.mu.Lock()
+	f.engine.createErr = errors.New("the image is not here")
+	f.engine.mu.Unlock()
+	if created := f.call(teamA, &hostpb.CallRequest{OpId: "op-2-create", RunId: "run-1", Op: "create", Generation: 2, Seq: 2, Spec: spec, Reservation: admitted.GetReservation()}); created.GetStatus() == hostcall.StatusDone {
+		t.Fatalf("create = %v", created)
+	}
+	if f.recorded(teamA) != `{"run-1":2}` {
+		t.Fatalf("a create that made no VM recorded %s", f.recorded(teamA))
+	}
+	if err := f.teams.Finish(onLink(t, teamA), "run-1", 1, markA); err != nil {
+		t.Fatal(err)
+	}
+	if f.recorded(teamA) != `{"run-1":2}` || !slices.Equal(d.dropped, []string{"taaaaaaaaaaaa/run-1/1"}) {
+		t.Fatalf("after the finish of generation 1: recorded %s, dropped %v", f.recorded(teamA), d.dropped)
 	}
 }
