@@ -68,7 +68,7 @@ export type ButtonProps = React.ComponentProps<'button'> & {
 
 export function Button({ className, variant, size, label, hint, busy, fold, onClick, children, 'aria-disabled': ariaDisabled, ...props }: ButtonProps) {
   const words = React.useRef<HTMLSpanElement>(null)
-  const said = fold ? React.Children.toArray(children).filter((child) => typeof child === 'string').join(' ') : ''
+  const said = fold ? (props['aria-label'] ?? React.Children.toArray(children).filter((child) => typeof child === 'string').join(' ')) : ''
   const shown = fold ? React.Children.map(children, (child) => (typeof child === 'string' ? <span ref={words} className={fold}>{child}</span> : child)) : children
   const button = (
     <button
