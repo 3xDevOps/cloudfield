@@ -76,12 +76,12 @@ export function AgentPicker({
   const pill = look === 'pill'
   const word = chosen && (!pill || (chosen.status !== 'Ready' && chosen.status !== 'Server-defined')) && chosen.status
   const trigger = (
-    <SelectTrigger look={look} aria-label={pill ? label : undefined} className={pill ? undefined : 'w-full min-w-0'}>
+    <SelectTrigger look={look} title={pill ? chosen?.label : undefined} aria-label={pill ? label : undefined} className={pill ? undefined : 'w-full min-w-0'}>
       <SelectValue placeholder="Pick an agent">
         {chosen && (
           <span className="flex min-w-0 items-center gap-2">
             <AgentGlyph agent={chosen.glyph} colored={chosen.enabled} className={pill ? 'size-3.5' : 'size-4'} />
-            <span title={chosen.label} className={cn('min-w-0 truncate', pill && 'shrink-0 max-w-[65%] font-medium')}>{chosen.label}</span>
+            <span className={cn('min-w-0 truncate', pill && 'shrink-0 max-w-[65%] font-medium')}>{chosen.label}</span>
             {word && <span title={chosen.title} className={cn('max-w-[60%] truncate text-ui-sm', !pill && 'ml-auto', chosen.warns ? 'text-state-warning' : 'text-muted')}>{word}</span>}
           </span>
         )}
