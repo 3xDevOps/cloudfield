@@ -161,7 +161,7 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
         <div className="-mx-1 flex min-h-0 flex-col gap-3 overflow-y-auto px-1">
           {!check && !error && (
             <p className="flex items-center gap-2 text-ui text-muted">
-              <Spinner className="size-3" /> Checking sessions for close warnings
+              <Spinner size={12} /> Checking sessions for close warnings
             </p>
           )}
           {check && check.others > 0 && (

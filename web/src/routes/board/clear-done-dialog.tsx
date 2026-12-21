@@ -97,7 +97,7 @@ export function ClearDoneConfirm({
           )}
           {checking && (
             <p className="flex items-center gap-2 text-ui text-muted">
-              <Spinner className="size-3" /> Checking sessions for open pull requests, waiting sessions and subsessions
+              <Spinner size={12} /> Checking sessions for open pull requests, waiting sessions and subsessions
             </p>
           )}
           <div className="flex min-w-0 flex-col divide-y divide-seam [&>section]:py-4 [&>section:first-child]:pt-0 [&>section:last-child]:pb-0">
@@ -164,7 +164,7 @@ export function ClearDoneConfirm({
             {n === 0 && !checking ? 'Close' : 'Cancel'}
           </Button>
           <Button disabled={running || checking || n === 0} onClick={onConfirm}>
-            {(running || checking) && <Spinner className="size-3 text-current" />}
+            {(running || checking) && <Spinner size={12} className="text-current" />}
             {checking ? 'Archive' : closing > 0 ? `Close ${closing}, archive ${n}` : `Archive ${n}`}
           </Button>
         </DialogFooter>

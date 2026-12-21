@@ -150,7 +150,7 @@ Landed and refused play once; bob runs only while the drag is over the zone.
 | Pattern | Values | Use |
 | --- | --- | --- |
 | Skeleton | Shaped like the result from the pieces in [surfaces.md](surfaces.md#loading), about ten rows at most; a band sweeps across (`animate-skeleton-sweep`, 1600ms, linear); shows only after 200ms (`useDelayed`); fades out over `--duration-360` when content lands | A page or panel loading |
-| Spinner | A quarter arc turning every 900ms (`animate-spin`) over a track at `--opacity-track` (0.2) | A busy button or row, a short wait |
+| Spinner | Working's sliding tiles ([status-marks.md](status-marks.md#sliding-tiles)) in `text-muted`, or the colour its caller sets; 12, 14, 16 or 20px | A busy button or row, a short wait |
 | Indeterminate progress | A third-width fill crossing its track (`animate-progress-sweep`, 1400ms, `--ease-in-out`) | Work with no known progress |
 | Live shimmer | A light band crosses muted text once per `--duration-pulse` (1600ms), linear, then rests | What an agent is doing right now; a loading label; a running Trace bar |
 | First-load mark | The Cloudfield mark fades in over 200ms after a 300ms delay, then holds still | The dashboard starting |
@@ -164,10 +164,10 @@ it.
 
 ## Thinking
 
-- While the agent thinks, the thinking indicator shows the Working mark, turning
+- While the agent thinks, the thinking indicator shows the 16px Working mark, its tiles sliding
   ([status-marks.md](status-marks.md#motion)), followed by the current step's word with the live shimmer.
 - A new word arrives as a [content swap](#content-swap).
-- The mark rests and the shimmer stops the moment the agent answers or the turn ends.
+- The mark rests on its still frame and the shimmer stops the moment the agent answers or the turn ends.
 - Do not show thinking with dots, a spinner, rays or a pulse.
 
 ## Live loops
@@ -177,7 +177,8 @@ ticking, a countdown running, a message travelling, a person holding control. On
 
 - Status marks: the Working, Starting and Needs you marks move wherever they show
   ([status-identity.md](status-identity.md#live-states)); each moving part is a small layer that animates
-  `transform` only ([status-marks.md](status-marks.md#motion)). A state is never a glowing, pulsing or haloed dot
+  `transform`, and Working's tiles `opacity` too ([status-marks.md](status-marks.md#motion)). Every Working mark on a
+  page steps at the same moment. A state is never a glowing, pulsing or haloed dot
   ([foundations.md](foundations.md#no-glowing-dots)).
 - Live message arrows on Home last `--duration-mail-live` (4500ms), under WCAG 2.2.2's five seconds: they fade in, hold
   and fade out, a dot runs the arc once over 500ms and a ring grows at the head once. Each arrow is its own HTML box.
@@ -269,6 +270,9 @@ a plain image). The lockup is `clamp(260px, 38vw, 520px)` wide, 3vh above centre
   thread every frame.
 - To move or spin an SVG drawing, animate the outer `<svg>` element as a box, or an HTML wrapper around it; never a
   shape or group inside it. A status mark splits into one small `<svg>` layer per moving part for this reason.
+- Give a looping layer one animation, with every property it changes in one keyframes rule. React listens for
+  animation events, so each running animation wakes the main thread for a style pass at its iterations; two
+  animations on a layer, or a short loop, multiply that.
 - A one-shot change may animate layout (a fold's height, a workbench panel's rectangle, the sidebar's width) because
   it ends. Never animate layout in a loop, during a drag, on a timer, or inside a virtual list.
 - A blur runs only in a one-shot swap of a small block. Surfaces never use a backdrop blur.
@@ -307,10 +311,10 @@ and timers keep their length: a tooltip still waits 250ms, Copied still holds 1.
 | Landed, refused, drop here | The check, the failed row and the arrow show still |
 | Live shimmer | Plain muted text |
 | Skeleton | A flat fill |
-| Spinner | A still arc |
+| Spinner | Working's still frame |
 | Indeterminate progress | The fill covers its track at `--opacity-muted` |
-| Thinking | The Working mark at rest beside the plain word |
-| Status marks | The resting drawing |
+| Thinking | The Working mark's still frame beside the plain word |
+| Status marks | The resting drawing; Working shows its still frame |
 | Workbench | Panels take their new place at once; a lifted panel shows its lifted look at once |
 | Message arrow | The arrow and tint show still, with no dot or ring, and go when their time ends |
 | Terminal control bar | The light changes at once; fills become still marks with a countdown |

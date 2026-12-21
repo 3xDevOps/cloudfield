@@ -319,12 +319,12 @@ export function AgentEntry({ dot, label, state, current, onOpen }: { dot: React.
   )
 }
 
-/** The thinking indicator while Working: the turning mark, then the word with the live shimmer. */
+/** The thinking indicator while Working: the 16px mark, then the word with the live shimmer. */
 export function LiveActivityRow({ tone, children }: { tone: Tone; children: string }) {
   const working = tone === 'working'
   return (
     <div data-slot="live-row" data-tone={tone} className="flex h-7 min-w-0 items-center gap-2 text-ui-sm">
-      <StatusMark tone={tone} />
+      <StatusMark tone={tone} size={16} />
       {working ? <Shimmer text={children} className="min-w-0 truncate" /> : <span className={cn('min-w-0 truncate', tone === 'needs-you' ? 'font-medium text-state-needs-you' : 'text-muted')}>{children}</span>}
     </div>
   )

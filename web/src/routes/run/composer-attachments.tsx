@@ -18,7 +18,7 @@ function ChipState({ state, attached }: { state: AttachmentState; attached: bool
     if (attached && !was.current) flash()
     was.current = attached
   }, [attached, flash])
-  if (state.status === 'uploading') return <Spinner className="size-3" />
+  if (state.status === 'uploading') return <Spinner size={12} />
   if (state.status === 'failed' || state.status === 'idle') return <StatusMark tone="failed" label="Not uploaded" />
   if (justAttached) return <Check aria-hidden className="size-3 shrink-0 animate-pop-in text-state-done motion-reduce:animate-none" />
   return null
