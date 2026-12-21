@@ -131,13 +131,13 @@ export function useAgentTerminal(run: RunRecord, surfaceShown: boolean) {
   const acpTakeoverError = useStore((s) => s.acpSessions[runID]?.takeoverError)
 
   // A session opened again shows the control its stream last held while the stream reopens and asks again, for up to
-  // 200ms like the composer's Connecting, so its buttons and Details do not dim and come back.
+  // reopenGraceMs, so its buttons and Details do not dim and come back.
   const [lastControl, setLastControl] = useKept<ControlMetadata | undefined>(`control:${runID}`, undefined)
   useEffect(() => {
     if (acp && acpStream === 'live' && acpControl) setLastControl(acpControl)
   }, [acp, acpStream, acpControl, setLastControl])
   const reopening = acp && !acpControl && acpStream !== 'reconnecting' && acpStream !== 'offline' && lastControl !== undefined
-  const waited = useDelayed(reopening)
+  const waited = useDelayed(reopening, reopenGraceMs)
   const kept = reopening && !waited ? lastControl : undefined
 
   const { state, replaying } = session
@@ -197,6 +197,9 @@ export function useAgentTerminal(run: RunRecord, surfaceShown: boolean) {
 }
 
 export type AgentTerminal = ReturnType<typeof useAgentTerminal>
+
+/** How long a session opened again keeps its last look while its stream reopens: a blip, as the reconnect pill waits. */
+export const reopenGraceMs = 600
 
 export const implicitControlWindowMs = 10_000
 

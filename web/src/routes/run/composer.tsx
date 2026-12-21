@@ -13,7 +13,7 @@ import { allowed } from '@/lib/permissions'
 import { useCanResume, useResumeRun } from '@/lib/resume'
 import type { ConfigOption } from '@/lib/session-types'
 import { notFinishedYet } from '@/lib/status'
-import { useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
+import { reopenGraceMs, useImplicitControl, type AgentTerminal } from '@/routes/run/agent-terminal'
 import { AttachmentChips } from '@/routes/run/composer-attachments'
 import { Closed, ComposerBox, ComposerFrame, ComposerHint, DraftFailure, ErrorLine, pillLook, SendActions, StopButton } from '@/routes/run/composer-box'
 import { AttachButton, dropRoom, useComposerDrop, type ComposerDropStatus } from '@/routes/run/composer-dropzone'
@@ -371,8 +371,8 @@ function EnhancedComposer({ run, agent, textarea, autoFocus, collapsed, docked, 
   const stream = session?.stream
   const down = stream !== 'live' && stream !== 'refused'
   const reconnecting = stream === 'reconnecting' || stream === 'offline'
-  // Like a skeleton, the first connect's look waits 200ms, so a session opened again keeps its look while its stream reopens.
-  const opening = useDelayed(down && !reconnecting)
+  // The first connect's look waits out a blip, so a session opened again keeps its look while its stream reopens.
+  const opening = useDelayed(down && !reconnecting, reopenGraceMs)
   const connecting = reconnecting ? 'Reconnecting to the agent…' : opening ? 'Connecting to the agent…' : undefined
   // Control and the background wait read as off while the stream is down: the composer keeps its last live shape.
   const lastLive = useRef<{ canAct: boolean; waiting: boolean }>(undefined)
