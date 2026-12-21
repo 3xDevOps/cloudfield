@@ -61,7 +61,7 @@ func (e *releasingEngine) Release(_ context.Context, key string, decide func(vm.
 	case v.UnitActive && !v.Exited:
 		return errors.New("the VM is running")
 	}
-	held := vm.Held{Instance: instance, Booted: v.Booted, Stopped: v.Exited, Wake: v.WakeCount, Checkouts: []string{"run-1"}}
+	held := vm.Held{Instance: instance, Booted: v.Booted, Stopped: v.Exited, Wake: v.WakeCount, Checkouts: []string{key, "another-key"}}
 	mark, err := decide(held)
 	if err == nil && mark == "" {
 		err = errors.New("no mark")
@@ -281,7 +281,7 @@ func TestReleaseRemovesOneGenerationOfOneTeamAndLeavesItsSuccessor(t *testing.T)
 	if err := f.teams.Release(onLink(t, teamA), "run-1", 1, let); err != nil {
 		t.Fatal(err)
 	}
-	if asked != 1 || seen.Instance == "" || seen.Instance != first || !seen.Booted || !seen.Stopped || seen.Wake != 4 || !slices.Equal(seen.Checkouts, []string{"run-1"}) {
+	if asked != 1 || seen.Instance == "" || seen.Instance != first || !seen.Booted || !seen.Stopped || seen.Wake != 4 || !slices.Equal(seen.Checkouts, []string{"run-1", "another-key"}) {
 		t.Fatalf("decide was asked %d times and saw %+v, after instance %q", asked, seen, first)
 	}
 	gone := func(when string) {

@@ -57,7 +57,9 @@ type Held struct {
 	// State is the VM's state disk, open to read until decide returns,
 	// and nil where it has none.
 	State *os.File
-	// Checkouts is the ID of every checkout the VM has, each once.
+	// Checkouts is the ID of every checkout the VM has, each once: the
+	// session's own ID for a checkout this machine keeps under the team's
+	// name for it, and the machine's key for any other.
 	Checkouts []string
 }
 
@@ -100,7 +102,16 @@ func (t *Teams) Release(ctx context.Context, run string, generation int64, decid
 		if left := standing(); left != nil {
 			return "", left
 		}
-		decided, kept := decide(Held{Instance: h.Instance, Booted: h.Booted, Stopped: h.Stopped, Wake: h.Wake, State: h.State, Checkouts: h.Checkouts})
+		// A checkout the machine keeps under the team's own name is the
+		// session's, as its controller names it.
+		checkouts := make([]string, len(h.Checkouts))
+		for i, key := range h.Checkouts {
+			checkouts[i] = key
+			if session, own := sc.run(key); own {
+				checkouts[i] = session
+			}
+		}
+		decided, kept := decide(Held{Instance: h.Instance, Booted: h.Booted, Stopped: h.Stopped, Wake: h.Wake, State: h.State, Checkouts: checkouts})
 		if kept == nil && !vm.ValidMark(decided) {
 			kept = errors.New("the removal has no mark")
 		}
