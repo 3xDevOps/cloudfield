@@ -18,7 +18,7 @@ import { sessionColumn } from '@/routes/run/session-rows'
 
 export function ComposerFrame({ docked, children }: { docked?: boolean; children: React.ReactNode }) {
   return (
-    <div className={cn('shrink-0 bg-canvas pb-[max(0px,calc(var(--keyboard-inset,0px)-env(safe-area-inset-bottom)))]', docked && 'border-t border-seam')}>
+    <div className={cn('shrink-0 pb-[max(0px,calc(var(--keyboard-inset,0px)-env(safe-area-inset-bottom)))]', docked && 'border-t border-seam bg-canvas')}>
       <div className={cn('flex flex-col gap-2.5', docked ? 'px-4 pt-2 pb-3.5' : cn(sessionColumn, 'pb-3.5'))}>{children}</div>
     </div>
   )
@@ -39,7 +39,7 @@ function Shell({ shelf, stop, tray, children }: { shelf?: React.ReactNode; stop?
         {shelf}
         {stop}
       </div>
-      <div className="relative rounded-composer has-[[data-slot=composer-tray]]:bg-soft has-[[data-slot=composer-tray]]:ring-1 has-[[data-slot=composer-tray]]:ring-seam">
+      <div data-slot="composer" className="relative rounded-composer has-[[data-slot=composer-tray]]:bg-soft has-[[data-slot=composer-tray]]:ring-1 has-[[data-slot=composer-tray]]:ring-seam">
         {children}
         {tray}
       </div>

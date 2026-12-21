@@ -45,8 +45,9 @@ const buttonVariants = cva(
       { variant: ['link', 'quiet'], size: 'sm', className: 'text-ui-sm' },
       // Only a fine pointer presses in: a finger covers the control it taps, so touch darkens it instead.
       { variant: ['primary', 'secondary', 'ghost', 'danger'], className: 'pointer-fine:active:not-aria-disabled:scale-press coarse:active:not-aria-disabled:brightness-[0.96]' },
-      { variant: 'ghost', size: ['lg', 'md', 'sm', 'card', 'header'], className: "[&>svg:not([class*='text-'])]:text-icon-faint hover:not-aria-disabled:[&>svg:not([class*='text-'])]:text-current" },
-      { variant: ['secondary', 'ghost'], size: ['icon', 'icon-sm'], className: 'text-muted hover:not-aria-disabled:text-text aria-pressed:bg-selection aria-pressed:text-text aria-[current=page]:bg-selection aria-[current=page]:text-text' },
+      { variant: 'ghost', size: ['lg', 'md', 'sm', 'card', 'header'], className: "[&>svg:not([class*='text-'])]:text-icon-faint hover:not-aria-disabled:[&>svg:not([class*='text-'])]:text-current aria-pressed:[&>svg:not([class*='text-'])]:text-current" },
+      { variant: ['secondary', 'ghost'], size: ['icon', 'icon-sm'], className: 'text-muted hover:not-aria-disabled:text-text aria-[current=page]:bg-chosen aria-[current=page]:hover:not-aria-disabled:bg-chosen aria-[current=page]:text-text aria-[current=page]:shadow-chosen' },
+      { variant: ['secondary', 'ghost'], className: 'aria-pressed:bg-chosen aria-pressed:hover:not-aria-disabled:bg-chosen aria-pressed:text-text aria-pressed:shadow-chosen' },
     ],
     defaultVariants: { variant: 'primary', size: 'md' },
   },

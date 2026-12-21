@@ -12,7 +12,8 @@ stored theme before the first paint, so a page never flashes the wrong theme, an
 dark. The light theme keeps every role on this page and darkens each colour until the contrast test passes.
 
 The dashboard is a dense work tool on calm, neutral surfaces. Use only the colours in [tokens.md](tokens.md#colour):
-no other saturated colour, no gradient, no backdrop blur.
+no other saturated colour, no gradient, no backdrop blur. The [stream field](surfaces.md#stream-field) is the one
+background with a gradient light.
 
 ### Surfaces
 
@@ -26,7 +27,8 @@ The dashboard has three layers and four fills that sit on them.
 | Quiet fill | `--soft` (`bg-soft`) | Secondary buttons, chips, keycaps, wells, segmented tracks, quote blocks inside a panel. |
 | Hover | `--hover` (`bg-hover`) | Under the pointer on a panel or a floating surface: buttons, menu items, list rows. |
 | Navigation hover | `--hover-chrome` (`bg-hover-chrome`) | Under the pointer in the frame: sidebar rows, page tabs, breadcrumb links, sidebar group headers. |
-| Selected | `--selection` (`bg-selection`) | The current or selected item: the open session's row, the current page tab, a selected row, a pressed icon button. |
+| Selected | `--selection` (`bg-selection`) | A selected row: the open session's row, a selected list row, the current settings page in its nav. |
+| On | `--chosen` (`bg-chosen`) | A control that is on, chosen or current: a pressed toggle, a toggle-bar chip, a chosen segment, the current page tab or head chip. |
 
 Values are in [tokens.md](tokens.md#surfaces).
 
@@ -35,13 +37,15 @@ Values are in [tokens.md](tokens.md#surfaces).
   colour ([status-identity.md](status-identity.md#state-badge)). The well is the deepest fill, so the cards in it stand
   out.
 - `--soft` is a resting fill. Do not use it for hover; hover is `--hover` on panels and `--hover-chrome` in the frame.
-- `--raised` is for things that float above the page, and for the raised piece inside a sunk track: a segmented
-  control's chosen segment and a pressed chip in a toggle bar. Do not use it for a panel, a card or a resting button.
-- A selected item takes `--selection` over its whole box, its text in `--text` at weight 500. Hover takes the hover
+- `--raised` is for things that float above the page. Do not use it for a panel, a card or a resting button.
+- A selected row takes `--selection` over its whole box, its text in `--text` at weight 500. Hover takes the hover
   fill and keeps the weight. No ring and no edge mark a selected row
   ([No left-edge stripes](#no-left-edge-stripes)). Keyboard focus is the sky focus ring, except on a text field, which
-  shows focus on its own ring ([forms.md](forms.md#fields)). Faint text inside a selected item becomes
+  shows focus on its own ring ([forms.md](forms.md#fields)). Faint text inside a selected row becomes
   `--text-muted` ([Contrast](#contrast)).
+- A control that is on takes `--chosen` over its whole box and the 1px `shadow-chosen` ring, its label and icon in
+  `--text`; off, its label is `--text-muted`. Hover never changes it. The numbers are in
+  [controls.md](controls.md#on-chosen-and-current).
 
 ### Text
 
@@ -123,10 +127,12 @@ a new text or mark colour adds its pairs there. Member colours are data, so no t
 
 | What | Floor | Measured against |
 | --- | --- | --- |
-| Any text, including links and a state colour used as text | 4.5:1 | Every surface it sits on, and `--selection` |
+| Any text, including links and a state colour used as text | 4.5:1 | Every surface it sits on, `--selection` and `--chosen` |
 | A state colour or the accent as text on its own soft fill | 4.5:1 | That fill over `--canvas` and over `--chrome` |
 | Status marks, control edges, the focus ring, agent tints, member colours | 3:1 | Every surface it sits on, including hover and selection fills |
-| `--text` against `--text-muted` | 1.5:1 apart | Each other, so the two levels read as two |
+| `--text` against `--text-muted` | 1.7:1 apart | Each other, so the two levels, and an on label and an off one, read as two |
+| An on control's fill | 1.5:1 | The bar or surface it sits on: `--chrome`, `--canvas`, `--soft`, `--raised` |
+| An on control's ring | 3:1 | The same surfaces |
 
 - `--icon-faint` holds 4.5:1 only on `--chrome` (5.1:1) and `--canvas` (4.8:1). On `--raised`, `--soft`, `--hover` or
   `--selection`, faint text becomes `--text-muted`. Do: a 12px time in `--icon-faint` on a resting list row, and
@@ -217,7 +223,7 @@ Depth is drawn with three things: a 1px ring, a lit top edge and a shadow. Value
 | Card | `--canvas` | `shadow-card`: lit edge, 1px ring, a small contact shadow | 14px |
 | Secondary button | `--soft` | `shadow-button`: lit edge and a `--seam` ring | 8px |
 | Field | `--canvas` | `shadow-field`: sunk shade and a `--seam` ring | 8px |
-| Segmented track | `--soft` | `shadow-sunk`, with a `shadow-thumb` highlight inside | 8px |
+| Segmented track | `--soft` | `shadow-sunk`, with the chosen highlight (`bg-chosen`, `shadow-chosen`) inside | 8px |
 | Floating | `--raised` | `shadow-overlay`: lit edge, ring, deep shadow | 12px; tooltips 6px |
 | Modal | `--raised` | `shadow-dialog` over `--scrim` | 16px; a sheet is square where it meets the screen edge |
 
@@ -242,9 +248,10 @@ Depth is drawn with three things: a 1px ring, a lit top edge and a shadow. Value
   border (`border border-transparent`), which that mode paints. A new surface edged by a shadow takes one of the two.
   Never put a `--seam` border under a shadow. Check with Chromium's forced-colors emulation.
 - That mode also paints over every fill, so a state or control a fill alone draws gets an edge there too. `bg-selection`
-  carries a 1px `Highlight` outline inside its box under any variant that sets it (a `@utility` in `index.css`), so a
-  selected row, the current tab or page and a pressed toggle still stand out; `Button` `primary` and `danger` add a 1px
-  outline under the `forced-colors:` variant. A new state drawn by another fill does the same.
+  and `bg-chosen` carry a 1px `Highlight` outline inside their box under any variant that sets them (a `@utility` in
+  `index.css`), so a selected row, the current tab or page and a pressed toggle still stand out; `bg-chosen` leaves it
+  out while the control has keyboard focus, so the focus ring shows. `Button` `primary` and `danger` add a 1px outline
+  under the `forced-colors:` variant. A new state drawn by another fill does the same.
 - Do not: add a drop shadow to a panel, a second ring around a card, or a backdrop blur behind anything.
 
 ## Density
@@ -328,7 +335,8 @@ Say the same thing another way:
 
 | To show | Use |
 | --- | --- |
-| Selected or current | `--selection` over the whole item, its text in `--text` at weight 500 ([Surfaces](#surfaces)). |
+| A selected row | `--selection` over the whole row, its text in `--text` at weight 500 ([Surfaces](#surfaces)). |
+| A control that is on or current | `--chosen` and its ring over the whole control ([controls.md](controls.md#on-chosen-and-current)). |
 | A state or a severity | A status mark, a state badge or an icon tile. |
 | A quote or the agent's reason | A `--soft` block over the whole quote, or plain indented text in `--text-muted`. |
 | A callout or a comment card | A soft fill over the whole box, with an icon tile for its tone; see [surfaces.md](surfaces.md#banners-and-callouts). |
