@@ -131,18 +131,23 @@ export function useAgentTerminal(run: RunRecord, surfaceShown: boolean) {
   const acpTakeoverError = useStore((s) => s.acpSessions[runID]?.takeoverError)
 
   // A session opened again shows the control its stream last held while the stream reopens and asks again, for up to
-  // reopenGraceMs, so its buttons and Details do not dim and come back.
+  // reopenGraceMs, so its buttons and Details do not dim and come back. The reopened stream first reports no control,
+  // then the grant, so only the grant or the end of the grace ends it.
   const [lastControl, setLastControl] = useKept<ControlMetadata | undefined>(`control:${runID}`, undefined)
-  useEffect(() => {
-    if (acp && acpStream === 'live' && acpControl) setLastControl(acpControl)
-  }, [acp, acpStream, acpControl, setLastControl])
-  const reopening = acp && !acpControl && acpStream !== 'reconnecting' && acpStream !== 'offline' && lastControl !== undefined
+  const [settled, setSettled] = useState<string>()
+  const reopening = acp && settled !== runID && lastControl?.has_control === true && !acpControl?.has_control && acpStream !== 'reconnecting' && acpStream !== 'offline'
   const waited = useDelayed(reopening, reopenGraceMs)
   const kept = reopening && !waited ? lastControl : undefined
+  useEffect(() => {
+    if (acpControl?.has_control || waited) setSettled(runID)
+  }, [acpControl, waited, runID])
+  useEffect(() => {
+    if (acp && acpStream === 'live' && acpControl && !kept) setLastControl(acpControl)
+  }, [acp, acpStream, acpControl, kept, setLastControl])
 
   const { state, replaying } = session
   const live = acp ? acpStream === 'live' || kept !== undefined : state.connection === 'live'
-  const controlMetadata = acp ? acpControl ?? kept : session.controlMetadata
+  const controlMetadata = acp ? kept ?? acpControl : session.controlMetadata
   const roomControl = live && steerable && !state.steerDenied ? controlMetadata : undefined
   const localControl = live && (acp || state.write) && controlMetadata?.has_control === true && steerable && !state.steerDenied
   // The run.controller event names a new holder at once; presence is polled every 10 seconds.
