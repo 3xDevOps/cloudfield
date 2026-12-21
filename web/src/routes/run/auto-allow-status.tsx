@@ -197,7 +197,7 @@ export function AutoAllowStatus({ run }: { run: Run }) {
   )
 }
 
-/** Beside the permission tier in the session header. */
+/** Beside the access tier, at the end of the chat card's head. */
 export function AutoAllowBadge({ run }: { run: Run }) {
   const supported = useAutoAllowSupported()
   const viewer = useStore((s) => s.info?.member.id)
@@ -208,7 +208,7 @@ export function AutoAllowBadge({ run }: { run: Run }) {
   const source = auto.source === 'default' ? 'On by default' : `Turned on by ${who} on ${new Date(auto.set_at).toLocaleString()}`
   return (
     <Badge tone={auto.source === 'default' ? 'neutral' : 'warning'} className="shrink-0" title={`Cloudfield allows eligible tool requests. ${source}. Turn it off in Details.`}>
-      {autoAllowLabel(auto)}
+      <span className="truncate">{autoAllowLabel(auto)}</span>
     </Badge>
   )
 }

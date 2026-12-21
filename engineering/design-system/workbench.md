@@ -16,23 +16,28 @@ right:
 3. The people on the session as a [stack](status-identity.md#stacks), then the controller's name in `text-ui-sm`
    `text-muted` ("You" when it is you), then **Take control** or **Release** as a Small `secondary` button, while the
    session is shared.
-4. The state's reason and facts in `text-ui-sm` `text-muted`, which take the spare room and truncate first.
-5. The session's actions: the branch, the pull request, the main action, **Side questions** and the session menu (`⋯`),
-   on the tile that carries the session's controls.
+4. The state's reason and facts in `text-ui-sm` `text-muted`, which take the spare room and truncate first. While
+   a panel is expanded over the chat card, or panels lie over its right side, the access badges from its head follow
+   them; panels that cover the card leave its head, and the badges, in sight.
+5. The session's actions: the pull request, the main action, **Side questions** and the session menu (`⋯`), on the
+   tile that carries the session's controls.
 6. A 1px by 18px `--seam` rule, the [panel bar](#panels) and **Layout**, on every tile.
 
 **Show sidebar** sits in the tile strip above the toolbar while the sidebar is hidden. When the toolbar runs short it gives
-way in this order: the parent crumb and the word "Layout" drop, the branch shortens to 112px, the state badge and the
-people drop their words, then the chips drop theirs; only then do Side questions and the pull request move into the
-session menu. The reason truncates down to 96px, and the crumb, the word "Layout" and the branch's length give way to keep
-it there; under 96px the reason goes before anything else does. The panel bar never folds and never leaves the toolbar.
+way in this order: the parent crumb and the word "Layout" drop, the state badge and the people drop their words, then
+the chips drop theirs; only then do Side questions and the pull request move into the session menu. The reason truncates
+down to 96px, and the crumb and the word "Layout" give way to keep it there; under 96px the reason goes before anything
+else does. The panel bar never folds and never leaves the toolbar.
 
 ## The chat card
 
 The chat is always the leftmost card: `--canvas`, `rounded-panel`, `shadow-panel`. Its head is `--panel-head-height`
 (34px) over a 1px `--seam` line and holds the view switch **Chat**, **Run** and **Trace**, a segmented
 [tab list](controls.md#tabs) with an icon per view. A Standard session shows its agent's terminal in place of Chat. A
-card showing a panel's view, opened in a tile of its own, names that view (its icon and name) before the switch. The
+card showing a panel's view, opened in a tile of its own, names that view (its icon and name) before the switch. At the
+head's trailing end sit the access badges: the access tier unless it is Default (Root access as a warning badge, Isolated
+neutral), then Always allow (Always allow on as a warning badge, Auto-allow neutral). Their words truncate before the
+switch gives way, and they keep clear of **Hide chat** while the chat peeks over an expanded panel. The
 chat itself is drawn in [chat.md](chat.md).
 
 ## Panels

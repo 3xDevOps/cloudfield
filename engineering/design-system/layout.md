@@ -334,8 +334,8 @@ Under 768px of window width the app takes its phone layout.
   views as one tab row that scrolls sideways with faded edges: every view the session offers, in the order Chat,
   Changes, Terminal, Trace, Files, Browser; a Standard session leads with Terminal. Each tab keeps its whole label on
   one line, Changes with its counts after the word, and the chosen tab scrolls into sight clear of the faded edges. The
-  tabs past the second are also in the session's menu: a long branch can push them off-screen. The branch sits at the
-  row's right end. **Session details**, **Session tree** and **Side questions** open as sheets from the session's menu.
+  tabs past the second are also in the session's menu: the access badges can push them off-screen. The access badges
+  sit at the row's right end; the branch is under the message box. **Session details**, **Session tree** and **Side questions** open as sheets from the session's menu.
   The composer is pinned to the bottom. With the keyboard up the header shrinks to one row and the view tabs hide.
 - The workbench does not exist on a phone: each tool panel is a view. Layout, Move and resize lines are gone.
 - **On its side** a phone is wider than 768px and takes the desktop frame at its short height: the sidebar, toolbars

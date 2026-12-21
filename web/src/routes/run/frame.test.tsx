@@ -566,6 +566,32 @@ describe('run frame', () => {
     expect(useStore.getState().route.name).toBe('run')
   })
 
+  it('shows the access badges at the end of the chat card\'s head, and in the toolbar while an expanded panel hides the chat', () => {
+    wide()
+    useStore.setState({ info: { ...serverInfo, features: ['auto-allow'] } })
+    follow({ mode: 'acp', acp: true, permission: 'root', auto_allow: { from: 'session', set_by: alice.id, set_at: '2026-12-01T10:00:00Z', source: 'card', client: 'dashboard' } })
+    const head = within(screen.getByRole('tablist', { name: 'Main view' }).parentElement!)
+    const toolbar = () => within(document.querySelector<HTMLElement>('[data-slot=pane-header]')!)
+    expect(head.getByText('Root access').closest('[data-slot=badge]')!.getAttribute('data-tone')).toBe('warning')
+    expect(head.getByText('Always allow on')).toBeDefined()
+    expect(toolbar().queryByText('Root access')).toBeNull()
+    expect(toolbar().queryByText('Always allow on')).toBeNull()
+    fireEvent.click(panelSwitch('Changes'))
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Changes' }))
+    expect(toolbar().getByText('Root access')).toBeDefined()
+    expect(toolbar().getByText('Always allow on')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: 'Chat', pressed: false }))
+    expect(toolbar().queryByText('Root access')).toBeNull()
+  })
+
+  it('shows the access badges at the end of a phone\'s tab row', () => {
+    atViewport(390, { pointer: 'coarse' })
+    xterm.enabled = false
+    follow({ permission: 'isolated' })
+    const row = within(screen.getByRole('tablist', { name: 'Session views' }).closest<HTMLElement>('[data-slot=fade-strip]')!.parentElement!)
+    expect(row.getByText('Isolated').closest('[data-slot=badge]')!.getAttribute('data-tone')).toBe('neutral')
+  })
+
   it('keeps the keyboard on the panel head as Expand, Back to layout and Hide chat take each other\'s place', () => {
     wide()
     follow({ mode: 'acp', acp: true })
@@ -879,6 +905,17 @@ describe('run frame', () => {
     expect(screen.getByRole('region', { name: 'Changes' }).hasAttribute('inert')).toBe(true)
     act(() => useStore.getState().navigate('run', { runId: 'run_1', view: 'changes' }))
     expect(screen.getByRole('region', { name: 'Changes' }).hasAttribute('inert')).toBe(false)
+  })
+
+  // At 620px Changes lies over the chat card, head included; at 240px it covers the card under its head.
+  it.each([[620, true], [240, false]])('shows the access badges in the toolbar only while panels lie over the end of the chat card\'s head (%ipx)', (width, toolbar) => {
+    atViewport(900)
+    benchBeside(width)
+    useStore.setState({ info: { ...serverInfo, features: ['auto-allow'] }, assistantStatus: assistantOn, assistantOpen: true, assistantWidth: 400, sidebarCollapsed: false, sidebarWidth: 260 })
+    follow({ mode: 'acp', acp: true, permission: 'root', auto_allow: { from: 'session', set_by: alice.id, set_at: '2026-12-01T10:00:00Z', source: 'card', client: 'dashboard' } }, 'changes')
+    const bar = within(document.querySelector<HTMLElement>('[data-slot=pane-header]')!)
+    expect([bar.queryByText('Root access') !== null, bar.queryByText('Always allow on') !== null]).toEqual([toolbar, toolbar])
+    expect(within(screen.getByRole('tablist', { name: 'Main view' }).parentElement!).getByText('Root access')).toBeDefined()
   })
 })
 
@@ -1339,14 +1376,16 @@ describe('run details', () => {
     await waitFor(() => expect(panel.queryByRole('region', { name: 'Agent messages' })).toBeNull())
   })
 
-  it.each([390, 1200])('opens the working branch, copies it and leaves the sheet for Changes at %ipx', async (width) => {
+  it.each([390, 1200])('opens the working branch from under the message box, copies it and leaves the sheet for Changes at %ipx', async (width) => {
     atViewport(width, { pointer: width === 390 ? 'coarse' : 'fine' })
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(DOMRect.fromRect({ width: Math.min(width, 720), height: 800 }))
     xterm.enabled = false
     const writeText = vi.fn(async () => {})
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
-    follow({ status: 'completed', sandbox: { state: 'none' }, working_branch: 'feat/share', base_branch: 'release' })
-    fireEvent.click(screen.getByRole('button', { name: 'Branch details: feat/share' }))
+    follow({ status: 'completed', sandbox: { state: 'none' }, working_branch: 'feat/share', base_branch: 'release' }, 'session')
+    const tray = document.querySelector<HTMLElement>('[data-slot=composer-tray]')!
+    fireEvent.click(within(tray).getByRole('button', { name: 'Branch details: feat/share' }))
+    expect(document.querySelector('[data-slot=pane-header]')!.querySelector('[aria-label^="Branch details"]')).toBeNull()
     const panel = within(await screen.findByRole(width === 390 ? 'dialog' : 'complementary', { name: 'Session details' }))
     expect(panel.getByText('Base').nextElementSibling?.textContent).toBe('release')
     fireEvent.click(panel.getByRole('button', { name: 'Copy branch feat/share' }))
