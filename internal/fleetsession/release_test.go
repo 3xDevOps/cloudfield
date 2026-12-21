@@ -1,11 +1,13 @@
 package fleetsession
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,11 +18,13 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
@@ -65,6 +69,37 @@ func (e *engine) FinishRelease(_ context.Context, key, mark string, marked, gone
 		return errors.New("this engine releases no VM")
 	}
 	return e.removing.finish(key, mark, marked, gone)
+}
+
+func (e *engine) ExportStopped(_ context.Context, key string, visit func(vm.Exported) error) error {
+	if e.removing == nil {
+		return errors.New("this engine exports no VM")
+	}
+	return e.removing.export(key, visit)
+}
+
+func (e *engine) CloneState(context.Context, string, bool) (vm.Exported, error) {
+	return vm.Exported{}, errors.New("this engine clones no state disk")
+}
+
+// export shows visit a whole VM that no removal has begun on.
+func (m *removing) export(key string, visit func(vm.Exported) error) (err error) {
+	m.mu.Lock()
+	m.calls = append(m.calls, "export "+key)
+	h, ok := m.vms[key]
+	_, remains := m.remains[key]
+	path := m.disks[key]
+	m.mu.Unlock()
+	if remains || !ok {
+		return fmt.Errorf("no whole VM %s", key)
+	}
+	if path != "" {
+		if h.State, err = os.Open(path); err != nil {
+			return err
+		}
+		defer func() { _ = h.State.Close() }()
+	}
+	return visit(vm.Exported{Held: h, Clean: true})
 }
 
 func (m *removing) release(key string, decide func(vm.Held) (string, error), marked, gone func() error) (err error) {
@@ -772,6 +807,125 @@ func TestALaterGenerationWaitsForARemovalThatHasNotEnded(t *testing.T) {
 	made(0)
 	if r.records(teamA, 2) {
 		t.Error("the checks still count the generation")
+	}
+}
+
+// stateOnly is a machine's disks for an export of a state disk alone.
+type stateOnly struct{}
+
+func (stateOnly) State() (name, target string) { return "state", "/var/lib/state" }
+
+func (stateOnly) FlattenCheckout(context.Context, teamkey.Key, string, int64, string, string) (gitengine.FlatDisk, error) {
+	return gitengine.FlatDisk{}, errors.New("no checkout is flattened here")
+}
+
+func TestAnExportedVMIsReleasedByAnOperationOfItsExportAndAnsweredAgain(t *testing.T) {
+	r := newReleasing(t)
+	exports, err := r.service.Exports(testWorker, stateOnly{}, r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := ExportRequest{Run: releaseRun, Generation: 2, CreateID: "create-1", Epoch: r.link.Epoch, Kind: ExportStopped}
+	other := r.op
+	other.ID, other.Wake = "operation-0", 9
+	var inventory workerrelease.Inventory
+	waited := make(chan error, 1)
+	err = exports.Export(r.ctx, req, func(e Export) error {
+		inventory = e.Inventory
+		// A release of the session waits for the export to end.
+		go func() {
+			_, releaseErr := r.service.Release(r.ctx, other)
+			waited <- releaseErr
+		}()
+		select {
+		case releaseErr := <-waited:
+			return fmt.Errorf("a release ran during the export: %v", releaseErr)
+		case <-time.After(50 * time.Millisecond):
+		}
+		state, readErr := io.ReadAll(e.State)
+		if readErr == nil && !bytes.Equal(state, releaseState) {
+			readErr = errors.New("the export's state disk is not the VM's")
+		}
+		return readErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = <-waited; err == nil {
+		t.Fatal("an operation of another wake was carried out")
+	}
+	if !r.holds(teamA) || !r.records(teamA, 2) {
+		t.Fatal("the export or the refused release took the VM or its record")
+	}
+	// The operation the controller makes of the export names the
+	// inventory a release reads of the same VM.
+	if bound, digestErr := workerrelease.InventoryDigest(inventory); digestErr != nil || bound != r.op.InventoryDigest {
+		t.Fatalf("the export's inventory %+v is not the one a release reads: %v", inventory, digestErr)
+	}
+
+	// The worker carries the operation out and its answer is lost.
+	lose := true
+	send := func(_ context.Context, op workerrelease.Operation) (workerrelease.Confirmation, error) {
+		got, sendErr := r.service.Release(r.ctx, op)
+		if sendErr == nil && lose {
+			lose = false
+			return workerrelease.Confirmation{}, errors.New("the link closed")
+		}
+		return got, sendErr
+	}
+	open := func() *workerrelease.Deliveries {
+		t.Helper()
+		d, openErr := workerrelease.OpenDeliveries(filepath.Join(r.dir, "deliveries"), workerrelease.LocalDisk)
+		if openErr != nil {
+			t.Fatal(openErr)
+		}
+		return d
+	}
+	if got, deliverErr := open().Deliver(r.ctx, r.op, inventory, send); !errors.Is(deliverErr, workerrelease.ErrUnconfirmed) {
+		t.Fatalf("a delivery whose answer was lost: %+v, %v", got, deliverErr)
+	}
+	if r.holds(teamA) || r.records(teamA, 2) {
+		t.Fatal("the worker did not carry the operation out")
+	}
+	// The VM is gone: nothing can be exported again, and only the kept
+	// operation finds out what became of it.
+	if err = exports.Export(r.ctx, req, func(Export) error { return nil }); err == nil {
+		t.Fatal("a VM that is gone was exported")
+	}
+	asked := r.machine.called()
+	controller := open()
+	if got, confirmErr := controller.Confirmed(r.op); !errors.Is(confirmErr, workerrelease.ErrUnconfirmed) {
+		t.Fatalf("before the answer: %+v, %v", got, confirmErr)
+	}
+	kept, got, err := controller.Resume(r.ctx, r.op.ID, send)
+	want := confirmationOf(t, r.op)
+	if err != nil || got != want || confirmationOf(t, kept) != want {
+		t.Fatalf("the kept operation again: %+v, %v", got, err)
+	}
+	if again, confirmErr := open().Confirmed(r.op); confirmErr != nil || again != want {
+		t.Fatalf("read back: %+v, %v", again, confirmErr)
+	}
+	if calls := r.machine.called(); !slices.Equal(calls, asked) {
+		t.Errorf("the machine was asked %v for an answer it had given", calls[len(asked):])
+	}
+}
+
+func TestNoVMIsExportedWhileItsRemovalHasNotEnded(t *testing.T) {
+	r := newReleasing(t)
+	r.machine.cut, r.machine.finishErr = errors.New("the machine stopped"), errors.New("the machine is stopped")
+	if got, err := r.service.Release(r.ctx, r.op); err == nil {
+		t.Fatalf("a release cut short answered %+v", got)
+	}
+	exports, err := r.service.Exports(testWorker, stateOnly{}, r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := ExportRequest{Run: releaseRun, Generation: 2, CreateID: "create-1", Epoch: r.link.Epoch, Kind: ExportStopped}
+	if err = exports.Export(r.ctx, req, func(Export) error {
+		t.Error("the remains of a removal were shown to an export")
+		return nil
+	}); err == nil {
+		t.Fatal("a VM whose removal began was exported")
 	}
 }
 
