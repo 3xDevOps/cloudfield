@@ -11,9 +11,9 @@ export function NoticeActions({ children, label = 'More actions' }: { children: 
   useLayoutEffect(() => {
     const group = ref.current!
     const row = group.parentElement!
-    const summary = group.previousElementSibling!
     const measure = () => {
       if (!row.clientWidth) return
+      const summary = group.previousElementSibling!
       group.style.display = ''
       const trigger = group.nextElementSibling as HTMLElement | null
       if (trigger) trigger.style.display = 'none'
@@ -33,7 +33,7 @@ export function NoticeActions({ children, label = 'More actions' }: { children: 
     }
     const resize = new ResizeObserver(measure)
     resize.observe(row)
-    resize.observe(summary)
+    resize.observe(group.previousElementSibling!)
     resize.observe(group)
     const mutations = new MutationObserver(measure)
     mutations.observe(row, { subtree: true, childList: true, characterData: true })
