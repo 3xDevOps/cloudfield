@@ -110,8 +110,8 @@ workspaces, the palette and `G` then `L`.
   owner's colour. Status is the [state badge](status-identity.md#state-badge), then the peach request count that opens
   the session while requests wait. Changed is the relative time, the exact time in its tooltip. The row opens its
   session. Subsessions list under their parent, folded by the chevron before its title, with the tree lines in the
-  indent; one that needs you stays when folded. Under 48rem of table a row wraps, its owner, status and time on a line
-  under the title.
+  indent; one that needs you stays when folded. Under 48rem of table a row stacks, its owner, status and compact time
+  ("44m", the exact time in its tooltip) on one line under the title.
 - **States:** loading shows three skeleton rows after 200ms; with the server out of reach, a failed callout says
   "Cannot reach the server. Retrying.", or gives the token error word for word once nothing retries. Nothing yet is a
   framed [empty state](surfaces.md#empty-states), "No sessions yet". "Show older (12)" follows the
