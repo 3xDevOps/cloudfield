@@ -20,11 +20,11 @@ import (
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
-// controller is team A's controller beside h's machine: its view of the
+// admitting is team A's controller beside h's machine: its view of the
 // team's assignments, the links it admits and a placer that creates only
 // through them. Its view is installed by the test, as a verified answer of
 // the reader named "reader" would be.
-type controller struct {
+type admitting struct {
 	h      *lot
 	scope  workeradmission.Scope
 	reader *workeradmission.Reader
@@ -34,9 +34,9 @@ type controller struct {
 	revision uint64
 }
 
-func newController(h *lot, service *picking) *controller {
+func newAdmitting(h *lot, service *picking) *admitting {
 	h.t.Helper()
-	c := &controller{h: h, scope: workeradmission.Scope{
+	c := &admitting{h: h, scope: workeradmission.Scope{
 		Operator: testOperator, Cell: testCell, Team: teamA, ControllerKey: placementv1.ControllerName(firstOfA.Public().(ed25519.PublicKey)), Epoch: 3,
 	}}
 	var err error
@@ -72,7 +72,7 @@ func newController(h *lot, service *picking) *controller {
 
 // row is the view's row for h's machine under the order the machine holds
 // for team A now.
-func (c *controller) row() workeradmission.Entry {
+func (c *admitting) row() workeradmission.Entry {
 	c.h.t.Helper()
 	targets := c.h.s.worker.DialTargets()
 	i := slices.IndexFunc(targets, func(t workercheck.DialTarget) bool { return t.Team.String() == teamA })
@@ -89,7 +89,7 @@ func (c *controller) row() workeradmission.Entry {
 
 // install gives the controller a current view with rows, and has its
 // links reviewed against it.
-func (c *controller) install(rows ...workeradmission.Entry) {
+func (c *admitting) install(rows ...workeradmission.Entry) {
 	c.h.t.Helper()
 	c.revision++
 	view := &workeradmission.View{
@@ -111,7 +111,7 @@ func (c *controller) install(rows ...workeradmission.Entry) {
 // link opens the machine's link to the controller under row, with a
 // machine certificate for the key its connection proved, and carries the
 // controller's calls to the machine's service as it is now.
-func (c *controller) link(row workeradmission.Entry) error {
+func (c *admitting) link(row workeradmission.Entry) error {
 	c.h.t.Helper()
 	key := testKey(9).Public().(ed25519.PublicKey)
 	ctx, _ := c.h.on(teamA, firstOfA)
@@ -135,7 +135,7 @@ func (c *controller) link(row workeradmission.Entry) error {
 func TestAnAdmittedWorkerTakesAPlacedCreateAndFirstBoot(t *testing.T) {
 	h := newLot(t, true)
 	service := &picking{h: h, worker: testWorker, reserved: map[string]workerplacement.Reply{}}
-	c := newController(h, service)
+	c := newAdmitting(h, service)
 	want := workerplacement.Want{Session: "run-1", Generation: 1, Class: "standard", EndBy: h.now.Add(time.Hour)}
 
 	if _, err := c.placer.Create(t.Context(), want, createCall("op-create", 2)); !errors.Is(err, workerplacement.ErrNotAssigned) || !errors.Is(err, workeradmission.ErrNoLink) {
@@ -184,7 +184,7 @@ func TestAnAdmittedWorkerTakesAPlacedCreateAndFirstBoot(t *testing.T) {
 func TestAWorkerKeptForItsResidentsFirstStartsNoPlacedCreate(t *testing.T) {
 	h := newLot(t, true)
 	service := &picking{h: h, worker: testWorker, reserved: map[string]workerplacement.Reply{}}
-	c := newController(h, service)
+	c := newAdmitting(h, service)
 	want := workerplacement.Want{Session: "run-1", Generation: 1, Class: "standard", EndBy: h.now.Add(time.Hour)}
 	row := c.row()
 	c.install(row)
