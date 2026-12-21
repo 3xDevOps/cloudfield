@@ -19,6 +19,7 @@ import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { refreshAssistant } from '@/store/assistant-stream'
 import { useCapability } from '@/store/hooks'
+import { useKept } from '@/store/kept'
 
 export const autoApproveLabel = 'Let the assistant act without asking'
 
@@ -36,7 +37,7 @@ const scope: [string, string][] = [
 export function AssistantSection({ client, onSettings }: { client: Api; onSettings?: (settings: AssistantSettings) => void }) {
   const available = useAssistantAllowed()
   const cap = useCapability()
-  const [loaded, setLoaded] = useState<AssistantSettings | null>(null)
+  const [loaded, setLoaded] = useKept<AssistantSettings | null>('assistant:settings', null)
   const stored = useStore((s) => s.assistantStatus?.auto_approve)
   const held = useStore((s) => Boolean(s.assistantStatus?.resume))
   const on = loaded === null ? null : (stored ?? loaded.auto_approve)
@@ -59,7 +60,7 @@ export function AssistantSection({ client, onSettings }: { client: Api; onSettin
     return () => {
       live = false
     }
-  }, [client, available, attempt])
+  }, [client, available, attempt, setLoaded])
 
   // The switch may change on another device: read the settings again when the page comes back, as the panel reads the status.
   useEffect(() => {
@@ -74,7 +75,7 @@ export function AssistantSection({ client, onSettings }: { client: Api; onSettin
       window.removeEventListener('focus', reread)
       document.removeEventListener('visibilitychange', reread)
     }
-  }, [client, available])
+  }, [client, available, setLoaded])
 
   if (!available) return null
 

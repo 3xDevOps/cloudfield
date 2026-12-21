@@ -6,17 +6,18 @@ import { useXterm } from '@/components/xterm-host'
 import { api } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
 import { errorSentence } from '@/lib/format'
-import { phoneScreen, useMediaQuery } from '@/lib/hooks'
+import { phoneScreen, useDelayed, useMediaQuery } from '@/lib/hooks'
 import { openOAuthLink, remoteOAuthInstructions } from '@/lib/oauth-forward'
 import type { RunStatus } from '@/lib/types'
 import { openRunLink } from '@/routes/browser/open'
 import { findRunFiles } from '@/routes/files/open'
-import type { TakeoverAction } from '@/routes/terminal/attach'
+import type { ControlMetadata, TakeoverAction } from '@/routes/terminal/attach'
 import { getHistoryCache } from '@/routes/terminal/history-cache'
 import { useRunTerminalSession } from '@/routes/terminal/session'
 import { useTakeover } from '@/routes/terminal/use-takeover'
 import { useStore } from '@/store'
 import { useCapability, useSelf } from '@/store/hooks'
+import { useKept } from '@/store/kept'
 import { allowSessionAutoWrite, requestSessionControl, requestSessionTakeover, sessionStreamOpen, subscribeSession } from '@/store/session-stream'
 import type { RunRecord } from '@/store/runs'
 
@@ -129,9 +130,19 @@ export function useAgentTerminal(run: RunRecord, surfaceShown: boolean) {
   const acpTakeover = useStore((s) => s.acpSessions[runID]?.takeover)
   const acpTakeoverError = useStore((s) => s.acpSessions[runID]?.takeoverError)
 
+  // A session opened again shows the control its stream last held while the stream reopens and asks again, for up to
+  // 200ms like the composer's Connecting, so its buttons and Details do not dim and come back.
+  const [lastControl, setLastControl] = useKept<ControlMetadata | undefined>(`control:${runID}`, undefined)
+  useEffect(() => {
+    if (acp && acpStream === 'live' && acpControl) setLastControl(acpControl)
+  }, [acp, acpStream, acpControl, setLastControl])
+  const reopening = acp && !acpControl && acpStream !== 'reconnecting' && acpStream !== 'offline' && lastControl !== undefined
+  const waited = useDelayed(reopening)
+  const kept = reopening && !waited ? lastControl : undefined
+
   const { state, replaying } = session
-  const live = acp ? acpStream === 'live' : state.connection === 'live'
-  const controlMetadata = acp ? acpControl : session.controlMetadata
+  const live = acp ? acpStream === 'live' || kept !== undefined : state.connection === 'live'
+  const controlMetadata = acp ? acpControl ?? kept : session.controlMetadata
   const roomControl = live && steerable && !state.steerDenied ? controlMetadata : undefined
   const localControl = live && (acp || state.write) && controlMetadata?.has_control === true && steerable && !state.steerDenied
   // The run.controller event names a new holder at once; presence is polled every 10 seconds.

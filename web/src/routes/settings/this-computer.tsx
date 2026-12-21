@@ -18,6 +18,7 @@ import { SyncPanel } from '@/routes/run-sync'
 import { SettingRow, SettingsSection, TryAgain } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { useCapability, useCommandName } from '@/store/hooks'
+import { useKept } from '@/store/kept'
 
 export function ThisComputerSections({ client }: { client: Api }) {
   const caps = useCapability()
@@ -134,7 +135,7 @@ function LinkRows({ client }: { client: Api }) {
 
 function DaemonRow({ client }: { client: Api }) {
   const link = useStore((s) => s.linkStatus)
-  const [status, setStatus] = useState<DaemonStatusResult | null>(null)
+  const [status, setStatus] = useKept<DaemonStatusResult | null>('daemon:status', null)
   const installed = useStore((s) => s.daemonInstalled)
   const setInstalled = useStore((s) => s.setDaemonInstalled)
   const [server, setServer] = useState('')
@@ -158,7 +159,7 @@ function DaemonRow({ client }: { client: Api }) {
     return () => {
       live = false
     }
-  }, [client, attempt, setInstalled])
+  }, [client, attempt, setInstalled, setStatus])
 
   useEffect(() => {
     if (!link?.linked) return

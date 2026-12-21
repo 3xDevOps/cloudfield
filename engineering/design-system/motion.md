@@ -113,9 +113,12 @@ An entrance is for an item that just arrived, never for content that was already
   again, and the fresh answer replaces it in place. A word such as Loading shows only when the page has never had an
   answer, and a skeleton only after 200ms of waiting. A kept answer that offers an action waits instead: a session's
   request dock stays empty until its stream catches up, since a request read on an earlier visit may have been answered
-  elsewhere.
+  elsewhere, and Settings > Agents draws the list it read last time with each row's sign-in action left out until the
+  fresh list lands.
 - A state that waits on a connection, such as the composer's Connecting to the agent, waits 200ms before it shows,
-  as a skeleton does, so a session opened again keeps its look while its stream reopens.
+  as a skeleton does, so a session opened again keeps its look while its stream reopens. For those 200ms the session
+  also keeps the control its stream last held, so In control, Watching and the buttons that need control do not
+  change and change back while the stream asks for control again.
 - One press changes everything it changes in the same frame: the current tab and the page it opens, a row and the
   session it opens. A callout or a dock that a page shows does not arrive a frame later and push the page down.
 

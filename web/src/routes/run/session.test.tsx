@@ -1032,6 +1032,19 @@ describe('the Enhanced session view', () => {
     await waitFor(() => expect(docked()).not.toBeNull())
   })
 
+  it('keeps who is in control while a session opened again reconnects, for 200ms', async () => {
+    const inControl = async () => within(await screen.findByRole('complementary', { name: 'Session details' })).getByText('In control', { selector: 'dt' }).nextElementSibling!.textContent
+    const first = open()
+    acpSocket().open({ has_control: true, control_generation: 4 }, [item('turn_start', 1), item('turn_end', 1, { stop_reason: 'end_turn' })])
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    await waitFor(async () => expect(await inControl()).toContain(alice.display_name))
+    first.unmount()
+    await act(async () => {})
+    open()
+    expect(await inControl()).toContain(alice.display_name)
+    await waitFor(async () => expect(await inControl()).not.toContain(alice.display_name))
+  })
+
   it('sends a form answer with its values', async () => {
     const question = { id: 'req_2', kind: 'question' as const, title: 'Which database?', status: 'pending' as const, schema: { type: 'object', properties: { db: { type: 'string', title: 'Database' } } }, options: [{ id: 'accept', name: 'Accept' }, { id: 'decline', name: 'Decline' }] }
     open()
