@@ -97,7 +97,8 @@ The answer:
 {"worker_id":"<id>","operator_anchor":"<root key>","key_certificates":["<key-certificate>"],"machine_certificate":"<machine-certificate>","settings":{"profile":"shared","targets":["192.0.2.10:8443"],"max_rtt_us":3000,"build_sha256":"<hex>","min_microcode":{"GenuineIntel-6-143-8":721421827}}}
 ```
 
-`worker_id` is 1 to 63 of `a-z 0-9 -`. The worker keeps the root key, and
+`worker_id` is 1 to 63 of `a-z 0-9 -` and starts with a letter or digit.
+The worker keeps the root key and
 refuses the answer unless the machine certificate is signed by a certified
 identity key, names `worker_id` and the worker's own key, and is inside
 its dates. From then on the certificate's operator and cell are the
