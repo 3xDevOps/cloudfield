@@ -221,8 +221,10 @@ One agent's work: the conversation on the left, its tools on the right, to read,
   trailing end the Small `secondary` buttons that change it; Let this one merge, in `--state-warning`, is never the
   last. While paused it is a [warning](foundations.md#warning): a `TriangleAlert` tile and the warning wash. On a phone
   the buttons stack full width under the line.
-- **States:** history renders settled; nothing animates on open. An empty conversation shows the Cloudfield mark,
-  subdued, over the session's title and facts. When others acted since you read it, a While you were away card sits
+- **States:** history renders settled. A session opened for the first time in this window
+  [enters](motion.md#session-entrance); a return does not. An empty Enhanced conversation shows the Cloudfield mark,
+  subdued, over the session's title and facts, on the calm [stream field](surfaces.md#stream-field)
+  ([chat.md](chat.md#an-empty-conversation)). When others acted since you read it, a While you were away card sits
   where you stopped and the page opens there. A sandbox or conversation fault replaces the state word ("No sandbox").
   The toolbar gives way in the order in [workbench.md](workbench.md#the-session-toolbar).
 - **Main action:** Send, or Steer while the agent works; on a request card, its main answer.

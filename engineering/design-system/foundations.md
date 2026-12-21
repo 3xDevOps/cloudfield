@@ -12,7 +12,8 @@ stored theme before the first paint, so a page never flashes the wrong theme, an
 dark. The light theme keeps every role on this page and darkens each colour until the contrast test passes.
 
 The dashboard is a dense work tool on calm, neutral surfaces. Use only the colours in [tokens.md](tokens.md#colour):
-no other saturated colour, no gradient, no backdrop blur.
+no other saturated colour, no gradient, no backdrop blur. The [stream field](surfaces.md#stream-field) is the one
+background with a gradient light.
 
 ### Surfaces
 

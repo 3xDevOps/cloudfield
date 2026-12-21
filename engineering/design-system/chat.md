@@ -74,6 +74,17 @@ The chat is a session's conversation: one column `min(680px, 100% - 56px)` wide,
 is under 560px. 26px at the top, 24px between turns, 10px between blocks of a turn. History renders settled, finished
 work folded; only blocks that arrive later play the entrance ([motion.md](motion.md#new-content)).
 
+### An empty conversation
+
+An Enhanced session whose chat has no message yet shows the Cloudfield mark, subdued, over the session's title and
+facts (Workspace, Agent, Branch, Owner, Created), centred in the log's place.
+
+- Behind it the calm [stream field](surfaces.md#stream-field) flows down the card and parts around the docked
+  composer. The title and facts sit on a plate of `--canvas`, so no line passes behind a word.
+- The field leaves at the first keystroke in the box or the first message from anyone
+  ([motion.md](motion.md#stream-field)), and never comes back for that session, even when the box is emptied.
+- A Standard session shows its terminal, with no field.
+
 ### Messages
 
 - A person's message: on the trailing side, a bubble at most 82% wide on `bg-hover`, padding 8px 13px, 16px corners with

@@ -326,6 +326,8 @@ and `easing()` in `web/src/lib/motion.ts`; code names a token, never a literal t
 | `--duration-mail-live` | 4500ms | A live mail arrow on Home, in and out. |
 | `--duration-mark-turn` | 3000ms | One turn of the Working mark. |
 | `--duration-mark-nod` | 3200ms | One loop of the Needs you mark's nod. |
+| `--duration-field-arrive` | 720ms | The stream field arriving from upstream. |
+| `--duration-field-chase` | 4800ms | One run of the stream field's light down its lines. |
 
 Each role has a `duration-<role>` utility that also sets `--tw-duration`, so a later `transition-*` class cannot reset
 it. Raw steps cover the rest: `--duration-100`, `-130`, `-150`, `-200`, `-220`, `-250`, `-300`, `-360`, `-450`, `-500`,
@@ -398,3 +400,4 @@ change that first builds the component; nothing else repeats it.
 | Workbench | A window resize commits after 120ms without change |
 | Off-scale tints | Activity heatmap levels `--accent-mark` at 24%, 46%, 70% and 100%; a Trace bar's inner edge 55%, a Trace turn or group bar `--text` at 7% with its edge at 14%, the Trace now line `--state-working` at 70%, the running Trace bar's light 35%; the workspace letter tile `--accent-mark` at 16%; the sticky note `--accent-mark` at 24% over `--canvas`, its edge at 38% |
 | Launch splash | Its timeline, scoped to `launch-splash` in `index.css` ([motion.md](motion.md#launch-splash)) |
+| Stream field | Lines at 0.30 (dark) and 0.34 (light), 0.8 of that in its calm strength; phases rest at 0.78 and swing 0.62 to 0.94; the light pool white at 70% in the light theme; arrives from 56px, leaves by 28px; the pointer's lens 100px, its bend 6px ([surfaces.md](surfaces.md#stream-field)) |

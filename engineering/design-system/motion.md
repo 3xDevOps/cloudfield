@@ -11,11 +11,13 @@ is a token in [tokens.md](tokens.md#motion); code names the token, never the num
   a changed Needs you count and a landed file.
 - Motion never blocks. A person can act while anything moves, and a new change starts from wherever the last one is.
 - Content does not animate on a first load, hydration, a replay, a history page, a session switch or a scope change.
-  The person did not cause those, and they would set the whole screen moving.
+  The person did not cause those, and they would set the whole screen moving. A session opened for the first time in
+  the window enters once ([Session entrance](#session-entrance)); going back to it does not replay that.
 - Only something live loops, and the loop stops when the live thing stops.
 - A changing value never shifts its neighbours: counts keep a fixed width and numbers use `tabular-nums`.
 - `prefers-reduced-motion: reduce` stops all of it ([Reduced motion](#reduced-motion)).
-- The desktop launch splash is the one decorative motion. It plays once per launch ([Launch splash](#launch-splash)).
+- Two motions are decorative: the desktop launch splash, once per launch ([Launch splash](#launch-splash)), and the
+  stream field, which arrives, runs a light a few times and rests ([Stream field](#stream-field)).
 
 ## Press and hover
 
@@ -117,6 +119,42 @@ Rows, cards and chat blocks added after the first render enter with `animate-ent
 - A short list the person reorders, and at most eight cards moving between Home's columns, glide each item from its
   old place with `transform` only (`web/src/lib/flip.ts`). Never in a virtual list.
 - Rows leave at once.
+
+## Session entrance
+
+A session opened for the first time in this window enters: a new session, a new tab of one, or one picked into a new
+pane. It plays only when the person caused it (the page has had a press or a key) and never when they come back to a
+session already shown in this window. `web/src/routes/run/first-open.ts` decides and plays it. All of it ends within
+400ms, and nothing starts from blank: what the person saw before is replaced in the same frame.
+
+| Part | Motion |
+| --- | --- |
+| Chat card | Rises 8px into place over `--duration-300` on `--ease-enter`; it never fades, so its content shows from the first frame |
+| Tab | Its contents slide 8px in from the leading side and brighten from `--opacity-muted` over `--duration-220` on `--ease-enter`; the tab itself holds still, so its underline stays measured |
+| Toolbar items | The same, each `--stagger-row` after the one before, from the tab up to the fourth item |
+| First messages | Up to three first rows of a conversation that was empty, or that opened with the session, play the [entrance](#new-content) as they land |
+
+- A new split pane first glides in as [Workbench](#workbench) says; its session enters when it lands.
+- Under reduced motion the tab and toolbar items only brighten, and the card and rows hold still.
+
+## Stream field
+
+The [stream field](surfaces.md#stream-field) is drawn once. Afterwards it changes only through these, and does no work
+at all at rest: no timer, no frame callback, no running animation once its light has stopped.
+
+| Moment | Motion |
+| --- | --- |
+| Arrives | The field slides from 56px upstream and fades in over `--duration-field-arrive` (720ms) on `--ease-glide`, only when its session enters; otherwise it shows at rest |
+| Light | Each of the three phase layers swings between 0.62 and 0.94 around its rest of 0.78 over `--duration-field-chase` (4800ms) on `--ease-in-out`, a third of a cycle behind the layer upstream, so a brightening runs down every line at the flow's speed. It runs four times after the arrival, then rests: about 23 seconds |
+| Pointer | Lines within 100px of a mouse pointer bow up to 6px away from it, most at its centre; the bend eases in and out over `--duration-200`. Not on touch |
+| Leaves | The field fades while it slides 28px downstream over `--duration-360` on `--ease-standard`, then unmounts |
+
+- Only the field's body (arrive and leave) and the three phase layers (the light) animate, with `transform` and
+  `opacity`; the light layer is still.
+- The field is a canvas, repainted by script only on a layout or theme change, while the pointer moves over it, and
+  while its bend eases out. A pointer move is coalesced to one repaint a frame and repaints only the region around
+  the pointer, found through an index of the lines by cell.
+- Under reduced motion it is a still: it fades in and out over `--duration-200`, with no slide, light or bend.
 
 ## Numbers
 
@@ -270,7 +308,9 @@ a plain image). The lockup is `clamp(260px, 38vw, 520px)` wide, 3vh above centre
 - To move or spin an SVG drawing, animate the outer `<svg>` element as a box, or an HTML wrapper around it; never a
   shape or group inside it. A status mark splits into one small `<svg>` layer per moving part for this reason.
 - A one-shot change may animate layout (a fold's height, a workbench panel's rectangle, the sidebar's width) because
-  it ends. Never animate layout in a loop, during a drag, on a timer, or inside a virtual list.
+  it ends.
+- Script repaints a canvas only for a one-shot or while the pointer moves, as the [stream field](#stream-field) does;
+  never on a timer. Never animate layout in a loop, during a drag, on a timer, or inside a virtual list.
 - A blur runs only in a one-shot swap of a small block. Surfaces never use a backdrop blur.
 
 ## Idle budget
@@ -315,6 +355,8 @@ and timers keep their length: a tooltip still waits 250ms, Copied still holds 1.
 | Message arrow | The arrow and tint show still, with no dot or ring, and go when their time ends |
 | Terminal control bar | The light changes at once; fills become still marks with a countdown |
 | Launch splash | Skipped |
+| Session entrance | The tab and toolbar items brighten in place; the card and rows hold still |
+| Stream field | A still that fades in and out over 200ms; no slide, light or bend |
 
 - On a utility, add `motion-reduce:animate-none`. A state variant such as `data-[state=open]:animate-...` outranks it,
   so put `motion-safe:` in front of a state-driven animation instead.

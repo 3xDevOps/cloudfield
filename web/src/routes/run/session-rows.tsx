@@ -538,20 +538,25 @@ export function EnteringRow({ arrivals, itemKey, className, children, ...props }
 }
 
 const burstCap = 8
+/** The most first rows of a conversation that rise in; more is its history loading. */
+const firstCap = 3
 
 /**
  * The rows new since the last list. A person opening a block shows every
  * step it holds; a stream adds a few rows at a time, so a larger burst is a
  * first load or a replay, and a new first row is a history page: neither
- * enters with motion.
+ * enters with motion. `fromEmpty` says an empty list before was a
+ * conversation with nothing in it yet, or one opened new, whose first rows
+ * rise in.
  */
-export function useArrivals(flat: FlatRow[], expanded: Record<string, boolean> | undefined): Arrivals {
+export function useArrivals(flat: FlatRow[], expanded: Record<string, boolean> | undefined, fromEmpty = false): Arrivals {
   const seen = useRef<{ flat: FlatRow[] | null; expanded: typeof expanded }>({ flat: null, expanded })
   return useMemo(() => {
     const prior = seen.current
     seen.current = { flat, expanded }
     const keys = new Map<string, number>()
-    if (prior.flat && prior.flat.length > 0 && prior.flat[0]!.key === flat[0]?.key) {
+    const first = fromEmpty && prior.flat?.length === 0 && flat.length <= firstCap
+    if (prior.flat && (first || (prior.flat.length > 0 && prior.flat[0]!.key === flat[0]?.key))) {
       // A message moves between the answer and a block under a new key, keyed by its step id in both places; it is already on screen.
       const held = new Set(prior.flat.flatMap((item) => (item.kind === 'step' ? [item.key, item.step.id] : [item.key])))
       for (const item of flat) if (!held.has(item.key) && !(item.kind === 'step' && held.has(item.step.id))) keys.set(item.key, keys.size)

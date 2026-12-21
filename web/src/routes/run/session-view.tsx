@@ -3,6 +3,7 @@ import type * as React from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { VList, type CacheSnapshot, type VListHandle } from 'virtua'
 import { ArrowDown } from '@/components/icons'
+import { StreamField } from '@/components/stream-field'
 import type { Tone } from '@/components/ui/status-dot'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -22,6 +23,7 @@ import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { FinishBox } from '@/routes/run/finish-box'
 import { ChangesNote } from '@/routes/run/changes-bar'
 import { Composer } from '@/routes/run/composer'
+import { useDraftTyped } from '@/routes/run/composer-state'
 import { useComposerDrop } from '@/routes/run/composer-dropzone'
 import type { RunNavigation } from '@/routes/run/header'
 import type { RunRoom } from '@/routes/run/room'
@@ -47,6 +49,8 @@ import { loadOlderItems } from '@/store/session-stream'
 import { agentState, extrasSig, noAgents, turnExtras, withAgentRows, type AgentIndex } from '@/store/subagents'
 
 const emptyRoom: RoomMessage[] = []
+/** Sessions whose field has left, at the first keystroke or message: it does not come back. */
+const fieldGone = new Set<string>()
 const noRows: SessionRow[] = []
 const emptyIDs: string[] = []
 const bottomSlack = 24
@@ -211,7 +215,7 @@ function SessionWelcome({ run, agentName }: { run: RunRecord; agentName: string 
   const owner = useStore((s) => memberName(s, run.member_id))
   return (
     <section aria-label="Session overview" className="flex min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-6 [scrollbar-gutter:stable_both-edges]">
-      <div className="m-auto flex w-full min-w-0 max-w-sm flex-col items-center gap-6">
+      <div className="field-plate m-auto flex w-full min-w-0 max-w-sm flex-col items-center gap-6">
         <div
           aria-hidden="true"
           className="h-36 max-h-[24vh] w-52 shrink-0 bg-text/15"
@@ -227,6 +231,28 @@ function SessionWelcome({ run, agentName }: { run: RunRecord; agentName: string 
         </dl>
       </div>
     </section>
+  )
+}
+
+/** The field behind an empty Enhanced conversation, until the first keystroke or message. Its own component, so a keystroke renders only it. */
+function EmptyField({ runID, empty, entering, view }: { runID: string; empty: boolean; entering: boolean; view: React.RefObject<HTMLDivElement | null> }) {
+  const typed = useDraftTyped(runID)
+  const on = empty && !typed && !fieldGone.has(runID)
+  const [field, setField] = useState<'on' | 'draining' | 'gone' | null>(null)
+  if (on && field === null) setField('on')
+  else if (!on && field === 'on') setField('draining')
+  useEffect(() => {
+    if (field === 'draining') fieldGone.add(runID)
+  }, [field, runID])
+  if (field !== 'on' && field !== 'draining') return null
+  return (
+    <StreamField
+      around={() => view.current?.querySelector<HTMLElement>('[data-slot=composer]') ?? null}
+      strength="calm"
+      enter={entering}
+      draining={field === 'draining'}
+      onGone={() => setField('gone')}
+    />
   )
 }
 
@@ -258,7 +284,7 @@ function LoadingChat() {
   )
 }
 
-export function SessionView({ run, agent, agentName, room, nav, active, textarea, focusComposer, onComposing, shells, switchable, notesWide, changesBeside }: {
+export function SessionView({ run, agent, agentName, room, nav, active, textarea, focusComposer, onComposing, shells, switchable, notesWide, changesBeside, entering }: {
   run: RunRecord
   agent: AgentTerminal
   agentName: string
@@ -274,6 +300,8 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
   notesWide: boolean
   /** The Changes panel is open beside Chat in this tile: it is the changes bar's expanded form, so the bar gives way to it. */
   changesBeside: boolean
+  /** Opened for the first time in this window: its field arrives, and its first messages rise as they land. */
+  entering: boolean
 }) {
   useRefuseStrayFileDrops()
   const tileFocused = useContext(FrameFocusContext)
@@ -313,7 +341,12 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
   }), [agents])
   const [focused, setFocused] = useState<string | null>(null)
   const flat = useFlatRows(loading ? noRows : rows, expanded, following, focused, policy)
-  const arrivals = useArrivals(flat, expanded)
+  // A conversation seen empty, or opened new, has its first messages rise in.
+  const seenEmpty = useRef(entering)
+  const arrivals = useArrivals(flat, expanded, seenEmpty.current)
+  useLayoutEffect(() => {
+    if (!loading && flat.length === 0) seenEmpty.current = true
+  })
   const lastInput = useRef(-Infinity)
   const viewport = useRef<HTMLDivElement>(null)
   const previous = useRef({ flat, older })
@@ -457,10 +490,12 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
     />
   )
   const drop = useComposerDrop()
+  const view = useRef<HTMLDivElement>(null)
 
   // The log's first row is the view's top unless a notice sits above it.
   return (
-    <div className="@container/chat relative flex h-full min-h-0 flex-col" {...drop.handlers}>
+    <div ref={view} className="@container/chat relative isolate flex h-full min-h-0 flex-col" {...drop.handlers}>
+      <EmptyField runID={run.id} empty={enhanced && !loading && count === 0} entering={entering} view={view} />
       {session?.truncatedBefore && (
         <div className={cn(sessionColumn, 'shrink-0 pt-2')}>
           <Callout tone="warning" role="status">
@@ -536,6 +571,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, textarea
               key={item.key}
               itemKey={item.key}
               arrivals={arrivals}
+              data-slot={index === 0 && !older ? 'first-message' : undefined}
               role="article"
               aria-posinset={index + (older ? 0 : 1)}
               aria-setsize={flat.length}

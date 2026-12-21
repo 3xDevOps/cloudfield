@@ -21,7 +21,7 @@ const boxFocused = 'shadow-[var(--lit-shadow),0_0_0_1px_color-mix(in_srgb,var(--
 
 export function ComposerFrame({ docked, children }: { docked?: boolean; children: React.ReactNode }) {
   return (
-    <div className={cn('shrink-0 bg-canvas pb-[max(0px,calc(var(--keyboard-inset,0px)-env(safe-area-inset-bottom)))]', docked && 'border-t border-seam')}>
+    <div className={cn('shrink-0 pb-[max(0px,calc(var(--keyboard-inset,0px)-env(safe-area-inset-bottom)))]', docked && 'border-t border-seam bg-canvas')}>
       <div className={cn('flex flex-col gap-2.5', docked ? 'px-4 pt-2 pb-3.5' : cn(sessionColumn, 'pb-3.5'))}>{children}</div>
     </div>
   )
@@ -30,7 +30,7 @@ export function ComposerFrame({ docked, children }: { docked?: boolean; children
 /** The text box or the gate, and under it the session's tray on the composer's own fill. */
 function Shell({ tray, children }: { tray?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="@container/composer rounded-composer has-[[data-slot=composer-tray]]:bg-soft has-[[data-slot=composer-tray]]:ring-1 has-[[data-slot=composer-tray]]:ring-seam">
+    <div data-slot="composer" className="@container/composer rounded-composer has-[[data-slot=composer-tray]]:bg-soft has-[[data-slot=composer-tray]]:ring-1 has-[[data-slot=composer-tray]]:ring-seam">
       {children}
       {tray}
     </div>

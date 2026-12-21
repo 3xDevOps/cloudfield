@@ -65,6 +65,7 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Drop zone | `DropZone` (`drop-zone.tsx`) | | [motion.md](motion.md#confirmations) |
 | Scroll fade | `FadeStrip` (`fade-strip.tsx`) | | [surfaces.md](surfaces.md#rows-and-lists) |
 | Live shimmer | `Shimmer` (`shimmer.tsx`) | | [motion.md](motion.md#loading) |
+| Stream field | `StreamField` (`web/src/components/stream-field.tsx`) | `around` (returns the element it parts around), `strength` (`full`, `calm`), `enter`, `draining`, `onGone` | [surfaces.md](surfaces.md#stream-field) |
 | Server words | `ServerText` (`server-text.tsx`) | | [wording.md](wording.md#errors) |
 | Relative time | `RelativeTime` (`relative-time.tsx`) | `at`, `compact` | [wording.md](wording.md#numbers-and-time) |
 
