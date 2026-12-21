@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { focusView } from '@/components/shell/center-view'
 import { changeTiles, focusHeading, narrowBelow, takeDetachedFrom, TileAreaContext, tileNode, viewsElsewhere, type TileAreaValue } from '@/components/tiles/area'
@@ -18,7 +18,7 @@ import { RunSession } from '@/routes/run/session-host'
 import { runViews, type RunView } from '@/routes/run/views'
 import { useShallow } from 'zustand/react/shallow'
 import { useStore } from '@/store'
-import { useCapability } from '@/store/hooks'
+import { CoveredRoute, useCapability } from '@/store/hooks'
 import type { RunRecord } from '@/store/runs'
 import {
   activeTab,
@@ -291,13 +291,16 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
   const synced = focusedTab ? showsRoute(stored, params, ctx) : tiles.some((tile) => activeTab(tile)?.runId === params.runId)
   const landed = useRef<Record<string, string> | null>(null)
   const arrived = synced || landed.current === params || (landed.current !== null && focusedTab?.runId === params.runId)
+  // Under New session the address is New session's: the layout follows it again once the session shows.
+  const covered = useContext(CoveredRoute) !== null
   useLayoutEffect(() => {
+    if (covered) return
     const fresh = landed.current !== params
     landed.current = params
     // A deleted session takes its tab with it. An empty layout shows it again, as not found; otherwise the route follows the focus.
     if (fresh ? !synced : !held && tiles.every((tile) => !tile.tabs.length)) useStore.setState((s) => tilesAfter(s, (before, context) => routeTiles(before, params, context)))
     else if (!held) changeTiles((before) => before)
-  }, [params, held])
+  }, [params, held, covered])
 
   // The stored focus joins the tile a phone draws, or its view tabs and a link's view would land on a tile it cannot see.
   useLayoutEffect(() => {
@@ -305,7 +308,9 @@ export function TileArea({ params, Frame }: { params: Record<string, string>; Fr
   }, [routed])
 
   // After the route is followed: a view that stopped being offered, on a session that finished for instance, would leave two tabs showing one thing.
-  useLayoutEffect(() => changeTiles((before) => before), [ctx])
+  useLayoutEffect(() => {
+    if (!covered) changeTiles((before) => before)
+  }, [ctx, covered])
 
   // Only a press or the Tab key focuses a tile: after a jump to another tile, a closing popover or the pressed
   // control takes DOM focus back, and that focus is sent on to the focused tile, once.

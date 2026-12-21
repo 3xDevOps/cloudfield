@@ -1,10 +1,10 @@
 // Account sharing through the dashboard: the owner shares on Members, the
-// recipient's launch dialog offers the owner's account only after that, lists
+// recipient's New session offers the owner's account only after that, lists
 // the agents installed in either home for it, and the run launches in the
 // recipient's environment with the owner's login mounted and, since the
 // recipient has no installation of their own, the owner's.
 //
-// The launch dialog never lists the scheduler's `fake` harness, so the run is
+// New session never lists the scheduler's `fake` harness, so the run is
 // launched by a `claude` shim installed only in the owner's home, which the
 // scheduler mounts read-only into the run. On a shared account `claude` also
 // needs a login in the owner's home: the spec writes a placeholder
@@ -56,7 +56,7 @@ test('a member shares their agent account and a teammate launches on it', async 
   try {
     const openLaunch = async () => {
       await bobPage.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
-      const dialog = bobPage.getByRole('dialog', { name: 'New session' })
+      const dialog = bobPage.getByRole('region', { name: 'New session' })
       await expect(dialog).toBeVisible()
       await dialog.getByRole('button', { name: /^More options/ }).click()
       return dialog

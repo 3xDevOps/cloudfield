@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
@@ -75,9 +77,35 @@ type Service struct {
 	egress Egress
 	holds  Holds
 	gens   *generations
-	admit  *admission
+	admit  room
+	budget *admission
 	gate   func(run string) (leave func(), err error)
 	runner *hostcall.Runner
+	// exact is set where every call acts only on the VM of the generation
+	// it names: an end, a destroy or an egress list of another generation
+	// changes nothing.
+	exact bool
+	// disks finds the disks bound to a create of a VM on disks; nil where
+	// the machine binds none, and every such VM is refused.
+	disks func(ctx context.Context, run string, generation int64, stage *hostpb.CheckoutStage) (Bound, error)
+
+	// mu orders an egress list's check of its generation and its keeping
+	// with a destroy's dropping of the list and with every change of a
+	// VM's generation. No engine call is made under it.
+	mu sync.Mutex
+	// making is the runs whose create is at the engine, and begun counts
+	// the creates that reached it.
+	making map[string]bool
+	begun  uint64
+}
+
+// room is the admission as one Service spends it, under its own names for
+// its runs.
+type room interface {
+	admit(run string) ([]byte, time.Time, error)
+	spend(run string, token []byte) error
+	created(run string)
+	release(run string)
 }
 
 // opTimeout bounds one engine call, which runs on after its caller has
@@ -91,8 +119,17 @@ const opTimeout = 30 * time.Minute
 // it returns until it has ended, so whoever shut the gate can tell a VM
 // that is still being made from none.
 func New(engine Engine, egress Egress, holds Holds, measure func() scheduler.MachineStatus, journal string, now time.Time, gate func(run string) (leave func(), err error)) (*Service, error) {
-	s := &Service{engine: engine, egress: egress, holds: holds, admit: newAdmission(measure, time.Now), gate: gate}
-	runner, err := hostcall.Open(journal, s.do, now)
+	budget := newAdmission(measure, time.Now)
+	return newService(engine, egress, holds, budget, budget, journal, now, gate, false, nil)
+}
+
+func newService(engine Engine, egress Egress, holds Holds, admit room, budget *admission, journal string, now time.Time, gate func(run string) (leave func(), err error), exact bool, disks func(ctx context.Context, run string, generation int64, stage *hostpb.CheckoutStage) (Bound, error)) (*Service, error) {
+	s := &Service{engine: engine, egress: egress, holds: holds, admit: admit, budget: budget, gate: gate, exact: exact, disks: disks, making: map[string]bool{}}
+	openJournal := hostcall.Open
+	if exact {
+		openJournal = hostcall.OpenApart
+	}
+	runner, err := openJournal(journal, s.do, now)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +144,7 @@ func New(engine Engine, egress Egress, holds Holds, measure func() scheduler.Mac
 // admission the sessions' starts share, until release is called. It
 // refuses a VM the machine has no room for.
 func (s *Service) Reserve(memoryBytes int64) (release func(), err error) {
-	return s.admit.reserve(uint64(memoryBytes))
+	return s.budget.reserve(uint64(memoryBytes))
 }
 
 // Close closes the journal; later calls are refused.
@@ -123,6 +160,11 @@ func (s *Service) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.Ca
 func (s *Service) Egress(_ context.Context, req *hostpb.EgressRequest) (*hostpb.EgressReply, error) {
 	if !runPattern.MatchString(req.GetRunId()) {
 		return nil, fmt.Errorf("no session %q", req.GetRunId())
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if generation := s.gens.get(req.GetRunId()); s.exact && req.GetGeneration() != generation {
+		return nil, fmt.Errorf("session %s has a VM of generation %d on this machine, not %d", req.GetRunId(), generation, req.GetGeneration())
 	}
 	version, err := s.egress.Set(req)
 	if err != nil {
@@ -152,25 +194,99 @@ func (s *Service) Group(ctx context.Context, req *hostpb.GroupRequest) (*hostpb.
 }
 
 func (s *Service) List(ctx context.Context, _ *hostpb.ListRequest) (*hostpb.ListReply, error) {
+	// Read before the VMs: a VM whose mark is another once it is given was
+	// made, destroyed or replaced while they were read, and is read again.
+	before := s.gens.marks()
 	vms, err := s.engine.List(ctx)
 	if err != nil {
 		return nil, err
 	}
 	reply := &hostpb.ListReply{}
 	if s.holds != nil {
-		group, err := s.holds.Group(ctx, &hostpb.GroupRequest{Action: "state"})
-		if err != nil {
-			return nil, err
+		group, groupErr := s.holds.Group(ctx, &hostpb.GroupRequest{Action: "state"})
+		if groupErr != nil {
+			return nil, groupErr
 		}
 		reply.GroupFrozen, reply.Fenced = group.GetFrozen(), group.GetFenced()
 	}
 	for _, v := range vms {
-		st := s.vmState(v)
-		st.Generation, st.Seq = s.position(v.Key)
-		st.User, st.Env, st.WorkingDir, st.Sudo = v.User, v.Env, v.WorkingDir, v.Sudo
+		st := s.listed(v)
+		if s.gens.mark(v.Key) != before(v.Key) {
+			if st, err = s.current(ctx, v.Key); err != nil {
+				return nil, err
+			}
+			if st == nil {
+				continue
+			}
+		}
 		reply.Vms = append(reply.Vms, st)
 	}
 	return reply, nil
+}
+
+// readTries is how often a VM that changes as it is read is read again.
+const readTries = 3
+
+// current is run's VM as List gives it, with the generation and sequence
+// of a record no create or destroy changed while the engine read it, and
+// nil when the engine holds none. A VM that is made, destroyed or replaced
+// as it is read is read again. One with no generation recorded is given
+// only while no VM's record changes.
+func (s *Service) current(ctx context.Context, run string) (*hostpb.VMState, error) {
+	for range readTries {
+		before := s.gens.mark(run)
+		v, err := s.engine.State(ctx, run)
+		if errors.Is(err, runtime.ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if st := s.listed(v); s.gens.mark(run) == before {
+			return st, nil
+		}
+	}
+	return nil, fmt.Errorf("session %s's VM changed each time it was read; ask again", run)
+}
+
+// made is the generation of the VM run has on this machine: zero when the
+// engine holds none and no create of it is running, whatever generation a
+// create that made no VM recorded. A VM with no generation recorded is an
+// error.
+func (s *Service) made(ctx context.Context, run string) (int64, error) {
+	for range readTries {
+		s.mu.Lock()
+		begun, making := s.begun, s.making[run]
+		s.mu.Unlock()
+		st, err := s.current(ctx, run)
+		switch {
+		case err != nil:
+			return 0, err
+		case st != nil && st.GetGeneration() == 0:
+			return 0, fmt.Errorf("session %s has a VM of no recorded generation on this machine", run)
+		case st != nil:
+			return st.GetGeneration(), nil
+		case making:
+			return s.gens.get(run), nil
+		}
+		// A create that began since may have been at the engine, with no
+		// VM to read yet, when the engine was asked.
+		s.mu.Lock()
+		quiet := s.begun == begun
+		s.mu.Unlock()
+		if quiet {
+			return 0, nil
+		}
+	}
+	return 0, fmt.Errorf("session %s's VM was being made each time it was read; ask again", run)
+}
+
+// listed is v as List gives it.
+func (s *Service) listed(v vm.VM) *hostpb.VMState {
+	st := s.vmState(v)
+	st.Generation, st.Seq = s.position(v.Key)
+	st.User, st.Env, st.WorkingDir, st.Sudo = v.User, v.Env, v.WorkingDir, v.Sudo
+	return st
 }
 
 // do carries out one call the runner wrote down. The VM's state goes with
@@ -189,9 +305,9 @@ func (s *Service) do(ctx context.Context, req *hostpb.CallRequest) *hostpb.CallR
 		defer leave()
 	}
 	if req.GetOp() == "admit" {
-		token, expires, err := s.admit.admit(run)
+		token, expires, err := s.admit.admit(s.start(req))
 		if err != nil {
-			return &hostpb.CallReply{Status: hostcall.StatusRefused, Error: err.Error()}
+			return &hostpb.CallReply{Status: hostcall.StatusRefused, Error: s.words(err), RefusedClass: string(hostcall.ClassOf(err))}
 		}
 		return &hostpb.CallReply{Status: hostcall.StatusDone, Reservation: token, ReservationExpiresUnix: expires.Unix()}
 	}
@@ -201,8 +317,10 @@ func (s *Service) do(ctx context.Context, req *hostpb.CallRequest) *hostpb.CallR
 	reply := &hostpb.CallReply{Status: hostcall.StatusDone}
 	var refused refusal
 	switch {
+	case errors.Is(err, errOtherGeneration):
+		return reply
 	case errors.As(err, &refused), errors.Is(err, vm.ErrGroupFrozen):
-		return &hostpb.CallReply{Status: hostcall.StatusRefused, Error: err.Error()}
+		return &hostpb.CallReply{Status: hostcall.StatusRefused, Error: s.words(err), RefusedClass: string(hostcall.ClassOf(err))}
 	case err != nil:
 		reply.Status, reply.Error = hostcall.StatusFailed, err.Error()
 	}
@@ -216,10 +334,29 @@ func (s *Service) do(ctx context.Context, req *hostpb.CallRequest) *hostpb.CallR
 	return reply
 }
 
+// words is a refusal as its caller reads it, and as the journal keeps it.
+// Where calls are exact the caller is a team's controller: it learns the
+// class of a want of room, and that the machine cannot measure itself,
+// and never the machine's figures, filesystems or paths.
+func (s *Service) words(err error) string {
+	class := hostcall.ClassOf(err)
+	switch {
+	case !s.exact:
+	case class != "":
+		return fmt.Sprintf("this machine has no room for another start (%s)", class)
+	case errors.Is(err, errUnmeasured):
+		return "this machine cannot measure the room it has for another start"
+	}
+	return err.Error()
+}
+
 // position is the generation of run's VM and the last call taken on it,
 // which is the VM's only when that call is of the VM's generation.
 func (s *Service) position(run string) (generation, seq int64) {
 	generation = s.gens.get(run)
+	if s.exact {
+		return generation, s.runner.LastOf(run, generation)
+	}
 	if lastGeneration, lastSeq := s.runner.Last(run); lastGeneration == generation {
 		seq = lastSeq
 	}
@@ -234,11 +371,21 @@ func (s *Service) declared(ctx context.Context, req *hostpb.CallRequest) error {
 	// ends and destroys the VM of the older one; any other call of another
 	// generation would run, freeze or thaw the wrong VM.
 	switch kind {
-	case "create", "end", "destroy":
+	case "create":
+	case "end", "destroy":
+		if s.exact && req.GetGeneration() != s.gens.get(run) {
+			s.admit.release(s.start(req))
+			return errOtherGeneration
+		}
 	default:
 		if generation := s.gens.get(run); generation != 0 && req.GetGeneration() != generation {
 			return refusal{fmt.Errorf("session %s has a VM of generation %d on this machine, not %d", run, generation, req.GetGeneration())}
 		}
+	}
+	// Before the boot holds or gives up any room: a first boot of another
+	// generation would do both under a generation that is not the call's.
+	if first, ok := ctx.Value(firstBootKey{}).(firstBoot); ok && kind == "boot" && first.generation != req.GetGeneration() {
+		return refusal{fmt.Errorf("session %s's first boot is of generation %d, not this call's %d", run, first.generation, req.GetGeneration())}
 	}
 	var bound time.Duration
 	switch kind {
@@ -301,22 +448,34 @@ func (s *Service) heldRefusal(run, op string) error {
 	return nil
 }
 
+// start names the start a call is about in the admission: its run, and
+// its generation too where calls are exact, so that an end of one
+// generation never gives up the room another was admitted.
+func (s *Service) start(req *hostpb.CallRequest) string {
+	if s.exact {
+		return req.GetRunId() + "/" + strconv.FormatInt(req.GetGeneration(), 10)
+	}
+	return req.GetRunId()
+}
+
+// errOtherGeneration answers an end or a destroy that names a generation
+// this machine has no VM of: it is done, and nothing was there.
+var errOtherGeneration = errors.New("no VM of that generation")
+
 // refusal is a call the host does not carry out at all.
 type refusal struct{ error }
 
+func (r refusal) Unwrap() error { return r.error }
+
 func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
-	run := req.GetRunId()
+	run, start := req.GetRunId(), s.start(req)
 	switch req.GetOp() {
 	case "create":
-		spec, err := sessionSpec(run, req.GetSpec())
+		spec, err := s.asked(ctx, req)
 		if err != nil {
 			return refusal{err}
 		}
 		list := req.GetSpec().GetEgressList()
-		if list != nil && (list.GetRunId() != run || list.GetGeneration() != req.GetGeneration()) {
-			return refusal{fmt.Errorf("the egress list is for session %q generation %d, not this create's %q generation %d",
-				list.GetRunId(), list.GetGeneration(), run, req.GetGeneration())}
-		}
 		// A VM that exists keeps its generation, its list and the room its
 		// own create spent: this create is refused before it spends any.
 		if _, err = s.engine.State(ctx, run); err == nil {
@@ -324,25 +483,47 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 		} else if !errors.Is(err, runtime.ErrNotFound) {
 			return err
 		}
-		if err = s.admit.spend(run, req.GetReservation()); err != nil {
+		if still, guarded := ctx.Value(guardKey{}).(func() error); guarded {
+			if err = still(); err != nil {
+				s.admit.release(start)
+				return refusal{err}
+			}
+		}
+		if err = s.admit.spend(start, req.GetReservation()); err != nil {
 			return refusal{err}
 		}
+		if spec.WorktreeHostPath != "" {
+			ctx = vm.OnOwnDisks(ctx)
+		}
 		// The generation is recorded first, so a VM the agent stops in the
-		// middle of making is still named by the create that made it.
+		// middle of making is still named by the create that made it. A
+		// list kept under another generation is not this VM's.
+		s.mu.Lock()
+		if s.exact && s.gens.get(run) != req.GetGeneration() {
+			s.egress.Remove(run)
+		}
 		if err = s.gens.set(run, req.GetGeneration()); err == nil {
+			s.making[run] = true
+			s.begun++
+		}
+		s.mu.Unlock()
+		if err == nil {
 			err = s.engine.Create(ctx, spec)
+			s.mu.Lock()
+			delete(s.making, run)
+			s.mu.Unlock()
 		}
 		if err != nil {
-			s.admit.release(run)
+			s.admit.release(start)
 			return err
 		}
-		s.admit.created(run)
+		s.admit.created(start)
 		if list != nil {
 			_, err = s.egress.Set(list)
 		}
 		return err
 	case "boot":
-		defer s.admit.release(run)
+		defer s.admit.release(start)
 		return s.engine.Start(ctx, run)
 	case "stop":
 		return s.engine.Stop(ctx, run, -1)
@@ -360,14 +541,14 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 	case "resume":
 		return s.engine.Resume(ctx, run)
 	case "end":
-		s.admit.release(run)
+		s.admit.release(start)
 		err := s.engine.End(ctx, run)
 		if err == nil {
 			s.egress.Remove(run)
 		}
 		return err
 	case "destroy":
-		s.admit.release(run)
+		s.admit.release(start)
 		// A destroy thaws the VM to stop it; a held one is killed first.
 		if len(s.held(run)) > 0 {
 			if err := s.engine.End(ctx, run); err != nil {
@@ -377,6 +558,8 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 		if err := s.engine.Destroy(ctx, run); err != nil {
 			return err
 		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
 		s.egress.Remove(run)
 		return s.gens.set(run, 0)
 	case "hold", "release":
@@ -424,6 +607,36 @@ func (s *Service) vmState(v vm.VM) *hostpb.VMState {
 	}
 	st.Holds = s.held(v.Key)
 	return st
+}
+
+type guardKey struct{}
+
+// Guarded is ctx for a Call that makes a VM only while still returns nil.
+// The create asks it once it has waited its turn and passed the machine's
+// gate, just before it spends its admission and makes the VM: an error
+// refuses the create and gives up the room it was admitted.
+func Guarded(ctx context.Context, still func() error) context.Context {
+	return context.WithValue(ctx, guardKey{}, still)
+}
+
+// Takes refuses the VM a create of session run at generation asks for
+// with h, as that create would, before anything is held or made for it.
+func Takes(run string, generation int64, h *hostpb.HostSpec) error {
+	_, err := asked(run, generation, h)
+	return err
+}
+
+// asked is the VM a create of run at generation asks for with h.
+func asked(run string, generation int64, h *hostpb.HostSpec) (runtime.Spec, error) {
+	spec, err := sessionSpec(run, h)
+	if err != nil {
+		return runtime.Spec{}, err
+	}
+	if list := h.GetEgressList(); list != nil && (list.GetRunId() != run || list.GetGeneration() != generation) {
+		return runtime.Spec{}, fmt.Errorf("the egress list is for session %q generation %d, not this create's %q generation %d",
+			list.GetRunId(), list.GetGeneration(), run, generation)
+	}
+	return spec, nil
 }
 
 // sessionSpec is the engine's spec for run's VM. Every path in it is the

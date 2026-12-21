@@ -536,9 +536,10 @@ function RunRowButton({ run, state, waiting, reason, next, cause, wait, since, w
                 onToggle?.()
               }}
               // The box stays 14px so the mark sits where other rows draw it; its chevron takes the mark's place under the pointer.
+              // The mark's wrapper is a flex box: in a line box the mark would sit on the text's baseline, off the row's centre.
               className="group/fold size-3.5 rounded-chip after:-inset-1.5 hover:not-aria-disabled:bg-transparent coarse:size-3.5 coarse:after:-inset-3.75"
             >
-              <span className="group-hover/fold:hidden group-focus-visible/fold:hidden">{mark}</span>
+              <span className="flex group-hover/fold:hidden group-focus-visible/fold:hidden">{mark}</span>
               <ChevronRight aria-hidden data-slot="chevron" className={cn('hidden size-3 text-text group-hover/fold:block group-focus-visible/fold:block', chevronTurn, expanded && 'rotate-90')} />
             </Button>
           </span>

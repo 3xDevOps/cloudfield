@@ -7,7 +7,7 @@ listed in [components.md](components.md#chat).
 
 ## The composer
 
-The composer is where a person writes to an agent: in a session, in New session and in the Assistant. Its shell is
+The composer is where a person writes to an agent: in a session, on the New session page and in the Assistant. Its shell is
 `rounded-composer` (14px), `bg-soft` and a 1px `--seam` ring, holding the text box and, under it, the tray. Without a
 tray the shell draws nothing of its own.
 
@@ -24,13 +24,29 @@ tray the shell draws nothing of its own.
    check on the pick, and effort as a segmented control. A row that does not fit wraps its leading tools above the
    trailing ones, then the model pill and the context ring above Dictate, never the send slot.
 4. Tray: a 36px strip in the shell under the box: the session's working branch in code font with Copy (never under
-   96px), To-dos `n of m` with the current one in `text-text`, subagents, and at the trailing end the changed files
-   with `+a -d`, then Review, which keep their whole width while the branch and the to-do truncate. An item is a 26px
+   96px), To-dos `n of m` with the current one in `text-text`, subagents, the sandbox's meters, and at the trailing end
+   the changed files with `+a -d`, then Review, which keep their whole width while the branch and the to-do truncate. An item is a 26px
    ghost button: its mark or icon, the words in `text-ui-sm` `text-muted`,
    the count in `text-text` 500, and a chevron that turns up while its list is open. Each item opens its list above the items, inside the shell, one at a
    time. A changes note (the diff is not current, or could not be read) is a failed callout above the composer, with
    Review or Retry, never a line in the tray. The tray shows under Chat only, also under the gate.
 
+- Meters: in the tray's free width, before the changed files, the session's sandbox against its limits: Memory, CPU
+  and Disk, each its word in `text-ui-sm` `text-muted` and a 32 by 4px bar on a `--seam` track, 12px apart. Words, not
+  icons: at 12px the memory, chip and disk icons read alike. The fill is `--text-muted`, `--state-warning` from 80% of
+  the limit and `--state-failed` from 95%, with the word in the same tone; a new reading moves the fill by `transform`
+  at once, without a glide. The three are one 26px ghost button: its tooltip holds a line each and its name joins them
+  ("Memory 1.2 GB of 8.0 GB, CPU 0.40 of 2 cores, Disk 3.4 GB of 32.0 GB"), and a press opens Details at the Sandbox
+  rows, which list Memory and CPU above Sandbox size: a touch screen opens no tooltip. Memory and CPU show while the
+  sandbox is awake and Chat or Details is on screen, read every 5 seconds by one poll for the page, and only for the
+  session's owner and super admins, who may see the sandbox's readings; Disk is the session's last measure while its
+  sandbox is awake or asleep. A resource the server does not limit, or a reading not in yet, has no bar; with no bar,
+  nothing shows. They take only the width the other items leave, so they give way first: under 21em of it (252px at
+  the default text size) the words go, under 144px the bars fold into one Gauge mark in the worst tone whose tooltip
+  keeps the lines, under 28px nothing shows. A failed read, or a sample the server holds over a failed one, puts a
+  `CircleAlert` in `--state-failed` before the bars, in the Gauge's place once they fold, keeps the last bars at
+  `--opacity-muted`, and adds the error to the button's name, its tooltip and the Details rows. The mark and its gap
+  take 26px, so while it shows the words go under 23.25em and the bars fold under 170px.
 - Send slot: Send is a 30px square, `rounded-control`, `bg-action` with `text-on-accent`, at `--opacity-muted` while
   the box is empty. While a turn runs and the box holds text, Queue (ghost) and Steer replace it; the one Enter does is
   ink and carries an Enter keycap, so Queue turns ink while Ctrl or Cmd and Shift are held. An agent that cannot steer
@@ -219,7 +235,7 @@ A moment card docks above the composer when a turn ends in a way that wants a ch
 The dock is the area between the log and the composer. It holds the composer plus at most one card or strip, the most
 urgent; the rest wait behind one row with a count.
 
-- One live status: a 30px pill (`bg-canvas`, `shadow-card`) with the thinking indicator (the turning Working mark and
+- One live status: a 30px pill (`bg-canvas`, `shadow-card`) with the thinking indicator (the sliding Working mark and
   what runs now, shimmering) and the timer in `text-icon-faint` ([motion.md](motion.md#thinking)), in the same words as
   the header and Details. Interrupt sits at the trailing end of that row: a 30px `secondary` button with a
   `--state-failed` stop icon that tints red (`bg-state-failed-soft`) under the pointer, with no key.

@@ -9,7 +9,7 @@ describe('the Login field of New session', () => {
   it('runs Add a login… only from the open list, never from a key typed on the closed field', async () => {
     const onAdd = vi.fn()
     const onChange = vi.fn()
-    render(<LoginPicker logins={logins} value="" onChange={onChange} onAdd={onAdd} now={0} moves />)
+    render(<LoginPicker logins={logins} value="" onChange={onChange} onAdd={onAdd} now={0} />)
     const field = screen.getByRole('combobox', { name: 'Login' })
 
     field.focus()

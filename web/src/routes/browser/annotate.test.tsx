@@ -5,6 +5,7 @@ import type { DevArtifact, DevBrowserElement, DevBrowserFrameMetadata, DevBrowse
 import { BrowserView } from '@/routes/browser'
 import type { AgentTerminal } from '@/routes/run/agent-terminal'
 import { useStore } from '@/store'
+import { CoveredRoute } from '@/store/hooks'
 import { alice, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
 import { StubSocket } from '@/test/stub-socket'
 import { FeedbackBar } from './feedback-bar'
@@ -193,6 +194,23 @@ it('answers Escape before the run does, and only outside a card', async () => {
   expect(escape.defaultPrevented).toBe(true)
   expect(annotate().getAttribute('aria-pressed')).toBe('false')
   expect(bar().textContent).toContain('1 annotation')
+})
+
+it('leaves Escape to New session while it covers the run', async () => {
+  const shown = (covered: boolean) => (
+    <CoveredRoute.Provider value={covered ? { name: 'run', params: { runId: 'run_1' } } : null}>
+      <BrowserView {...shared} runID="run_1" />
+    </CoveredRoute.Provider>
+  )
+  const { rerender } = render(shown(false))
+  await paintFrame()
+  await userEvent.click(annotate())
+  rerender(shown(true))
+
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  act(() => { document.body.dispatchEvent(escape) })
+  expect(escape.defaultPrevented).toBe(false)
+  expect(annotate().getAttribute('aria-pressed')).toBe('true')
 })
 
 it('leaves annotate off, with the server\'s reason, when the companion cannot inspect', async () => {

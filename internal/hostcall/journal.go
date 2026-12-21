@@ -18,8 +18,8 @@ import (
 )
 
 // keepAnswers is how long the journal keeps every call. Older calls are
-// dropped at start, except the last one of each run, which holds the
-// position the next call must be after.
+// dropped at start, except the ones compact names, which hold what the
+// next call is checked against.
 const keepAnswers = 24 * time.Hour
 
 const (
@@ -36,6 +36,10 @@ type line struct {
 	Phase string          `json:"phase"`
 	Call  json.RawMessage `json:"call"`
 	Reply json.RawMessage `json:"reply,omitempty"`
+	// Class is the answer's class, kept beside it: an agent from before
+	// answers had one reads a line with it, and would refuse an answer
+	// with a field it does not know.
+	Class string `json:"class,omitempty"`
 }
 
 type entry struct {
@@ -76,6 +80,7 @@ func marshalLine(at time.Time, phase string, req *hostpb.CallRequest, reply *hos
 	if reply != nil {
 		reply = proto.CloneOf(reply)
 		reply.State = nil
+		l.Class, reply.RefusedClass = classOf(reply), ""
 		if l.Reply, err = protojson.Marshal(reply); err != nil {
 			return nil, err
 		}
@@ -148,6 +153,8 @@ func parseLine(data []byte) (*entry, string, error) {
 		if err = protojson.Unmarshal(l.Reply, e.reply); err != nil {
 			return nil, "", err
 		}
+		e.reply.RefusedClass = l.Class
+		e.reply.RefusedClass = classOf(e.reply)
 	default:
 		return nil, "", fmt.Errorf("no phase %q", l.Phase)
 	}
@@ -155,18 +162,32 @@ func parseLine(data []byte) (*entry, string, error) {
 }
 
 // compact keeps every call younger than keepAnswers and the last call of
-// each run.
-func compact(entries []*entry, now time.Time) []*entry {
-	newest := map[string]*entry{}
+// each run. When apart it keeps the last call of each generation of each
+// run, and the call that asked for the run's highest generation: no later
+// one may ask for a lower.
+func compact(entries []*entry, now time.Time, apart bool) []*entry {
+	of := func(e *entry) lane {
+		if apart {
+			return lane{e.call.GetRunId(), e.call.GetGeneration()}
+		}
+		return lane{run: e.call.GetRunId()}
+	}
+	newest := map[lane]*entry{}
 	for _, e := range entries {
-		n := newest[e.call.GetRunId()]
+		n := newest[of(e)]
 		if n == nil || (position{n.call.GetGeneration(), n.call.GetSeq()}).before(position{e.call.GetGeneration(), e.call.GetSeq()}) {
-			newest[e.call.GetRunId()] = e
+			newest[of(e)] = e
+		}
+	}
+	top := map[string]*entry{}
+	for _, e := range entries {
+		if t := top[e.call.GetRunId()]; apart && makes(e.call) && (t == nil || t.call.GetGeneration() < e.call.GetGeneration()) {
+			top[e.call.GetRunId()] = e
 		}
 	}
 	var kept []*entry
 	for _, e := range entries {
-		if newest[e.call.GetRunId()] == e || now.Sub(e.at) < keepAnswers {
+		if newest[of(e)] == e || top[e.call.GetRunId()] == e || now.Sub(e.at) < keepAnswers {
 			kept = append(kept, e)
 		}
 	}

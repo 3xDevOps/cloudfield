@@ -42,7 +42,7 @@ export function EmptyBoard({ agents, hiddenByOwner }: { agents: AgentInfo[] | nu
   const hasWorkspace = useStore((s) => Object.keys(s.workspaces).length > 0)
   const waitingForGrant = useWaitingForGrant()
   const workspace = useStore((s) => s.workspaces[s.activeWorkspace])
-  const openDialog = useStore((s) => s.openPaletteDialog)
+  const openLaunch = useStore((s) => s.openLaunch)
   const mobile = useIsMobile()
   const { last: base, retry } = useSourceCheck(api, workspace?.id)
   useEffect(() => {
@@ -142,7 +142,7 @@ export function EmptyBoard({ agents, hiddenByOwner }: { agents: AgentInfo[] | nu
       framed
       icon={<SquareTerminal />}
       title="Start your first session"
-      action={withAsk(canLaunch({ cap: caps, role }) && <Button size="sm" variant={mobile ? 'secondary' : 'primary'} onClick={() => openDialog('launch')}>New session</Button>)}
+      action={withAsk(canLaunch({ cap: caps, role }) && <Button size="sm" variant={mobile ? 'secondary' : 'primary'} onClick={openLaunch}>New session</Button>)}
     >
       A session is one agent on its own branch, in its own sandbox.
     </EmptyState>

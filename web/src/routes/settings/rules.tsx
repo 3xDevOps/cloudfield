@@ -22,7 +22,7 @@ import { RuleDetail } from '@/routes/settings/rule-detail'
 import { RuleBudget, RuleMerge } from '@/routes/settings/rule-merge'
 import { HoldRow, type RowActions, RuleRow } from '@/routes/settings/rule-row'
 import { useStore } from '@/store'
-import { useAssistantMemory } from '@/store/hooks'
+import { useAssistantMemory, usePageRoute } from '@/store/hooks'
 
 const box = settingsCard
 
@@ -68,7 +68,7 @@ function RulesBody({ client }: { client: Api }) {
   const allowed = useAssistantAllowed()
   const status = useStore((s) => s.assistantStatus)
   const cards = useStore((s) => s.assistantStatus?.confirmations.map((card) => card.id).join(' '))
-  const entry = useStore((s) => (s.route.name === 'settings' ? s.route.params.entry : undefined))
+  const entry = usePageRoute((route) => (route.name === 'settings' ? route.params.entry : undefined))
   const navigate = useStore((s) => s.navigate)
   const activeWorkspace = useStore((s) => s.activeWorkspace)
   const workspaces = useStore((s) => s.workspaces)

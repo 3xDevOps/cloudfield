@@ -427,11 +427,16 @@ processes. An admin changes the defaults with `cfd-server serve` flags:
 sudo cfd-server config set run-memory 12884901888   # 12 GiB
 ```
 
+A session's memory and CPU use against these limits, and its disk use
+against `--run-disk`, show as bars under its message box in Chat
+([Enhanced sessions](enhanced-sessions.md)), as rows in the session's
+Details, and in **Insights › System**.
+
 An admin can also set the limits from **Settings → Server → Session limits**,
 which calls `server.run_limits`. Limits saved there replace the flags for
 containers created afterwards, one field at a time; clear a field to fall
 back to the flag or the default. A single session lowers them under
-**Session limits** in the launch dialog (`limits` on
+**Session limits** under **More options** in **New session** (`limits` on
 `run.launch`; CPUs, memory in GiB, processes). An empty field follows the
 server limit. A number above the server limit gets the server limit, and
 the launch says so; only a super admin's launch may go above it. Lowering
@@ -1060,7 +1065,7 @@ npm error code E401
 ```
 
 The last 16 KiB of output goes only to whoever launched (`cfd session` prints it,
-the launch dialog shows it) and is not stored with the session. Secrets in it are
+**New session** shows it) and is not stored with the session. Secrets in it are
 replaced with `***`.
 
 ### Variables

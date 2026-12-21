@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { useEffect, useRef } from 'react'
 import { CommandPalette } from '@/components/palette'
 import { PaletteDialogs } from '@/components/palette/dialogs'
+import { LaunchHost } from '@/components/launch/launch-page'
 import { api } from '@/lib/api'
 import { useStore } from '@/store'
 import { toRecord } from '@/store/runs'
@@ -42,11 +43,12 @@ beforeEach(() => {
 })
 
 function open() {
-  // The launch and inject forms are the shell's; host them as AppShell does.
+  // The inject form is the shell's and New session the main area's; host them as AppShell does.
   render(
     <>
       <CommandPalette />
       <PaletteDialogs />
+      <LaunchHost />
     </>,
   )
   fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
@@ -225,7 +227,7 @@ describe('command palette', () => {
 
   // Hosted forms are read from the store: they may be mid-render or have dropped focus.
   it('stays shut while it is hosting a form of its own', () => {
-    useStore.setState({ paletteDialog: 'launch' })
+    useStore.setState({ paletteDialog: 'inject' })
     render(<CommandPalette />)
 
     fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true })

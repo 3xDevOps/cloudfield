@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { create, type StoreApi } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { ArrowLeft, ArrowUp, Check, ChevronLeft, ChevronRight, CircleAlert, Clock, Columns2, GitCommitHorizontal, Info, MessageSquare, Monitor, RefreshCw, Smartphone, ZoomIn } from '@/components/icons'
 import { AssistantPick, RecommendBeside } from '@/components/assistant/screens/recommend-line'
+import { AssistantSheet } from '@/components/assistant/suggestion'
 import { blocks, choices, choiceOf, proofOf, reasonOf, refusalOf, type Choice, type Viewport } from '@/components/focus/decisions'
 import { Picture } from '@/components/focus/picture'
 import { Zoom } from '@/components/focus/zoom'
@@ -545,6 +546,7 @@ export function Decision({ item, position, total, blockers, surface, stepped, on
 }) {
   const q = item.question!
   const version = q.version ?? 1
+  const sheet = useContext(AssistantSheet)
   noteHome(q.id, item.workspace_id)
   const all = choices(q)
   const defaulted = q.state === 'defaulted'
@@ -642,6 +644,8 @@ export function Decision({ item, position, total, blockers, surface, stepped, on
     if (useBusy.getState()[q.id] || !allowed(op)) return
     if (followUp && op.kind !== 'dismiss') {
       setAttempt(q.id, undefined)
+      // On a phone the Assistant covers the page New session opens on.
+      if (sheet) useStore.getState().setAssistantOpen(false)
       useStore.getState().openLaunchWithTask(followUpTask(item, q, op.kind === 'option' ? { option_id: op.option } : { text: op.text }), undefined, { question: q.id, workspace: item.workspace_id })
       return
     }

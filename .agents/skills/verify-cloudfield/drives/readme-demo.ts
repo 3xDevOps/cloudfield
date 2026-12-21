@@ -6,7 +6,7 @@
 // Run: control-cloudfield drive <run> drives/readme-demo.ts
 
 export default async function ({ page, open, step, shot, rpc, expect }) {
-  const dialog = page.getByRole('dialog', { name: 'New session' })
+  const dialog = page.getByRole('region', { name: 'New session' })
   const card = page.locator('[id^="session-request-docked-"]')
   const allow = card.getByRole('button', { name: 'Allow', exact: true })
   const log = page.getByRole('log', { name: 'Chat' })

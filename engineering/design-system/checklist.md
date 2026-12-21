@@ -38,7 +38,7 @@ rule and links the page that owns it.
 - [ ] No stripe, border or bar down the left edge of a card, row, callout, banner, quote or selected item
       ([foundations.md](foundations.md#no-left-edge-stripes)).
 - [ ] No dot of any kind for status, thinking, presence, unread, control or updates. A state uses the shared status
-      mark and state badge, never one drawn by hand; thinking is the turning Working mark and a shimmering word
+      mark and state badge, never one drawn by hand; thinking is the sliding Working mark and a shimmering word
       ([foundations.md](foundations.md#no-glowing-dots), [status-identity.md](status-identity.md#status-marks)).
 - [ ] Selected is `--selection` over the whole item with its text at weight 500; hover changes only the fill; no ring
       on a selected row ([foundations.md](foundations.md#surfaces)).

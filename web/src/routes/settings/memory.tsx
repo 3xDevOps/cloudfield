@@ -22,7 +22,7 @@ import { HowItWorks } from '@/components/ui/collapsible'
 import { SettingRow, SettingsSection } from '@/routes/settings/layout'
 import { useStore } from '@/store'
 import { assistantSessionID } from '@/store/assistant'
-import { useAssistantMemory, useCapability } from '@/store/hooks'
+import { useAssistantMemory, useCapability, usePageRoute } from '@/store/hooks'
 
 export const preferencesLabel = 'Use my preferences in the assistant'
 
@@ -47,7 +47,7 @@ export function MemorySection({ client }: { client: Api }) {
 function MemoryBody({ client }: { client: Api }) {
   const assistant = useAssistantAllowed()
   const portable = useCapability().hasMethod('member.export')
-  const entry = useStore((s) => (s.route.name === 'settings' ? s.route.params.entry : undefined))
+  const entry = usePageRoute((route) => (route.name === 'settings' ? route.params.entry : undefined))
   const workspaces = useStore((s) => s.workspaces)
   const activeWorkspace = useStore((s) => s.activeWorkspace)
   const turns = useStore((s) => s.acpSessions[assistantSessionID]?.turns)

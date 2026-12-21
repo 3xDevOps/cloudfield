@@ -142,10 +142,10 @@ for (const state of states) {
   }
 }
 
-// The launch dialog's Model field uses the same picker. AETHER_SHOT_LABEL
+// New session's Model field uses the same picker. AETHER_SHOT_LABEL
 // names a before or after build in the file name.
 for (const width of [1440, 360]) {
-  test(`the launch dialog's closed Model field at ${width}px`, async ({ page, aether }) => {
+  test(`New session's closed Model field at ${width}px`, async ({ page, aether }) => {
     await page.setViewportSize({ width, height: 900 })
     await page.emulateMedia({ colorScheme: 'dark' })
     const alice = await aether.member('alice')
@@ -155,7 +155,7 @@ for (const width of [1440, 360]) {
     await page.goto(alice.url)
     const listed = page.waitForResponse((response) => response.url().includes('/agent.models'))
     await page.getByRole('button', { name: 'New session' }).or(page.getByRole('button', { name: 'New', exact: true })).first().click()
-    const dialog = page.getByRole('dialog', { name: 'New session' })
+    const dialog = page.getByRole('region', { name: 'New session' })
     const model = dialog.getByRole('combobox', { name: 'Model' })
     await expect(model).toBeVisible()
     await listed

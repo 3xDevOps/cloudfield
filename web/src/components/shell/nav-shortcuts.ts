@@ -19,7 +19,7 @@ export function useNavShortcuts(): void {
   const cap = useCapability()
   const launchable = canLaunch({ cap, role: useSelfRole() })
   const navigate = useStore((s) => s.navigate)
-  const openDialog = useStore((s) => s.openPaletteDialog)
+  const openLaunch = useStore((s) => s.openLaunch)
   const available = new Set(surfaces(cap).map((surface) => surface.name))
 
   useKeybindings('global', {
@@ -30,6 +30,6 @@ export function useNavShortcuts(): void {
         .filter(([, route]) => available.has(route))
         .map(([id, route]) => [id, () => navigate(route)]),
     ),
-    ...(launchable && { launch: () => openDialog('launch') }),
+    ...(launchable && { launch: openLaunch }),
   })
 }
