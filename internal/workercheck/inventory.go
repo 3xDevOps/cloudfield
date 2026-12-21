@@ -67,12 +67,14 @@ func (j *InventoryJournal) clone() *InventoryJournal {
 
 // begun is the journal of a machine that starts to keep one. A machine
 // that already admitted a VM, even one long ended and settled, or took a
-// lease, has creates, ends and leases of earlier epochs no journal holds:
-// its journal starts with a gap, and nothing is made up for them.
+// lease, has creates, ends and leases of earlier epochs no journal holds.
+// One that was already assigned a team has that team's epoch, stored by
+// its assignment and by a link alike, and no record of whether a link was
+// checked. Its journal starts with a gap, and nothing is made up for them.
 func begun(s *State) *InventoryJournal {
 	j := &InventoryJournal{}
-	if len(s.VMs)+len(s.Ended)+len(s.Generations)+len(s.Grants)+len(s.Leases) > 0 {
-		j.Gap = "this machine admitted a VM or took a lease before it kept the journal"
+	if len(s.Epochs)+len(s.VMs)+len(s.Ended)+len(s.Generations)+len(s.Grants)+len(s.Leases) > 0 {
+		j.Gap = "this machine was assigned a team, admitted a VM or took a lease before it kept the journal"
 	}
 	return j
 }

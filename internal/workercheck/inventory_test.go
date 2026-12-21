@@ -374,7 +374,7 @@ func TestInventoryRefusesIncompleteEvidence(t *testing.T) {
 // One begun after a VM was admitted, even a VM since ended and settled,
 // gives no inventory on the first capture, after the first link, after
 // later creates and ends, and after a restart, and holds back nothing
-// else. One begun on a machine that admitted none answers from event 1.
+// else. One begun on a machine with nothing stored answers from event 1.
 func TestInventoryJournalBeginsBeforeTheFirstVM(t *testing.T) {
 	refused := func(v inventoryWorld, w *Worker, what string) {
 		t.Helper()
@@ -461,12 +461,10 @@ func TestInventoryJournalBeginsBeforeTheFirstVM(t *testing.T) {
 	w = v.start(true)
 	refused(v, w, "after a create between two starts of the journal")
 
-	// A machine that admitted nothing begins at event 1.
+	// A machine that keeps the journal from an empty store begins at event 1.
 	v = newInventoryWorld(t)
-	w = v.start(false)
-	v.serve(w)
-	v.link(w)
 	w = v.start(true)
+	v.serve(w)
 	l = v.link(w)
 	v.create(w, l, "s1", 1, 1, vectorNow)
 	c := v.capture(w, 0)
@@ -474,6 +472,72 @@ func TestInventoryJournalBeginsBeforeTheFirstVM(t *testing.T) {
 	wantEvents(t, "the first create of a journal begun in time", c.Snapshot.Events, []inventoryv1.Event{created})
 	if c.Cursor != 1 || len(c.Snapshot.Holdings) != 1 {
 		t.Fatalf("the capture of a journal begun in time: %+v", c)
+	}
+	posted(t, c, inventoryv1.Applied{})
+}
+
+// A journal answers for a team's links only on a machine it has watched
+// from that team's assignment. One begun after a team was assigned, with
+// a link checked since or none, gives no inventory before or after the
+// next link or a restart. One kept from an empty store lists no link for
+// an assigned team until one is checked, across a restart, then the link
+// and the first create.
+func TestInventoryJournalBeginsBeforeTheFirstAssignment(t *testing.T) {
+	for name, linked := range map[string]bool{"a link checked": true, "assigned only": false} {
+		t.Run(name, func(t *testing.T) {
+			v := newInventoryWorld(t)
+			w := v.start(false)
+			v.serve(w)
+			if linked {
+				v.link(w)
+			}
+			s, err := v.store.Load()
+			if err != nil || len(s.VMs)+len(s.Ended)+len(s.Generations)+len(s.Grants)+len(s.Leases) != 0 || s.Inventory != nil {
+				t.Fatalf("the state with the journal never kept: %+v, %v", s, err)
+			}
+
+			w = v.start(true)
+			_, err = w.CaptureInventory(0, *v.clock)
+			wantRefusal(t, "a capture before any link is checked again", err, ErrInventory)
+			wantRefusal(t, "a header before any link is checked again", w.InventorySending(inventoryv1.Header{Op: inventoryv1.OpSnapshot}), ErrInventory)
+			if s, err = v.store.Load(); err != nil || s.Inventory != nil {
+				t.Fatalf("a refused capture stored a journal: %+v, %v", s.Inventory, err)
+			}
+			l := v.link(w)
+			_, err = w.CaptureInventory(0, *v.clock)
+			wantRefusal(t, "a capture after the next link", err, ErrInventory)
+			v.create(w, l, "s1", 1, 1, vectorNow)
+
+			w = v.start(true)
+			_, err = w.CaptureInventory(0, *v.clock)
+			wantRefusal(t, "a capture after a restart", err, ErrInventory)
+			if s, err = v.store.Load(); err != nil || s.Inventory == nil || s.Inventory.Gap == "" {
+				t.Fatalf("the stored journal does not say it began late: %+v, %v", s.Inventory, err)
+			}
+		})
+	}
+
+	v := newInventoryWorld(t)
+	w := v.start(true)
+	empty := func(what string) {
+		t.Helper()
+		if c := v.capture(w, 0); c.Cursor != 0 || len(c.Snapshot.Links)+len(c.Snapshot.Holdings)+len(c.Snapshot.Events) != 0 {
+			t.Fatalf("the capture %s: %+v", what, c)
+		}
+	}
+	empty("of an empty store")
+	v.serve(w)
+	empty("of a team assigned and never linked")
+	w = v.start(true)
+	empty("of a team assigned and never linked, after a restart")
+	l := v.link(w)
+	v.create(w, l, "s1", 1, 1, vectorNow)
+	c := v.capture(w, 0)
+	created := inventoryv1.Event{N: 1, Type: inventoryv1.EventCreate, Identity: underOrder(vectorTeam, "s1", 1, 1), At: signed.At(vectorNow)}
+	wantEvents(t, "the first create of a journal kept from the assignment", c.Snapshot.Events, []inventoryv1.Event{created})
+	up := []inventoryv1.Link{{Team: vectorTeam, Controller: l.Controller, Epoch: 7, State: inventoryv1.LinkUp}}
+	if c.Cursor != 1 || len(c.Snapshot.Holdings) != 1 || !slices.Equal(c.Snapshot.Links, up) {
+		t.Fatalf("the capture of a journal kept from the assignment: %+v", c)
 	}
 	posted(t, c, inventoryv1.Applied{})
 }
