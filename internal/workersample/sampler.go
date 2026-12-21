@@ -24,8 +24,9 @@ const maxGap = 2 * Interval
 // Sources is where a Sampler reads. Each is called only inside Observe.
 type Sources struct {
 	Inventory SessionInventory
-	// AssignedTeams snapshots verified assignments, including teams
-	// with no session VM on this worker.
+	// AssignedTeams must snapshot only the verified current assignments
+	// whose limits this worker holds, including teams with no session VM
+	// here. It is the allowlist of a sample: no other team is read.
 	AssignedTeams func() []teamkey.Key
 	// Slice reads one team's slice, everything in it counted once.
 	Slice func(teamkey.Key) (SliceReading, error)
@@ -389,8 +390,9 @@ func checkSessions(sessions []Session) error {
 	return nil
 }
 
-// A verified assignment can precede the first VM, and retained VMs can
-// outlast an assignment. Count their shared slice once in either case.
+// A verified assignment can precede the first VM, so every assigned team
+// has a group. A retained VM can outlast its team's assignment, and is
+// left out.
 func byTeam(assigned []teamkey.Key, sessions []Session) (map[teamkey.Key][]Session, error) {
 	groups := make(map[teamkey.Key][]Session, len(assigned))
 	for _, key := range assigned {
@@ -403,7 +405,9 @@ func byTeam(assigned []teamkey.Key, sessions []Session) (map[teamkey.Key][]Sessi
 		groups[key] = nil
 	}
 	for _, session := range sessions {
-		groups[session.Team] = append(groups[session.Team], session)
+		if _, ok := groups[session.Team]; ok {
+			groups[session.Team] = append(groups[session.Team], session)
+		}
 	}
 	for _, group := range groups {
 		slices.SortFunc(group, func(a, b Session) int { return cmp.Compare(a.ID, b.ID) })

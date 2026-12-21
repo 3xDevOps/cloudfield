@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -235,7 +236,7 @@ func (s *resourceStream) subscribe(ctx context.Context) error {
 				s.observer.Reset()
 				period = ""
 			}
-			if err = s.current(sub); err != nil {
+			if _, err = s.current(sub); err != nil {
 				return err
 			}
 			idle.Reset(resourceIdle)
@@ -295,7 +296,7 @@ func (sub subscription) demand(line []byte, now time.Time) (demand, error) {
 func (s *resourceStream) answer(ctx context.Context, client *http.Client, sub subscription, d demand) error {
 	ctx, cancel := context.WithDeadline(ctx, d.deadline)
 	defer cancel()
-	if err := s.current(sub); err != nil {
+	if _, err := s.current(sub); err != nil {
 		return err
 	}
 	sample, err := s.observer.Observe(ctx)
@@ -306,8 +307,16 @@ func (s *resourceStream) answer(ctx context.Context, client *http.Client, sub su
 		return err
 	}
 	// The credential may have changed while the reading was taken.
-	if err = s.current(sub); err != nil {
+	j, err := s.current(sub)
+	if err != nil {
 		return err
+	}
+	// The deny list wins over an assignment that still stands. The
+	// observer may keep the list of teams, so a copy is cut.
+	if j.DenyList != nil {
+		sample.Teams = slices.DeleteFunc(slices.Clone(sample.Teams), func(t resources.Team) bool {
+			return slices.Contains(j.DenyList.Teams, t.TeamID)
+		})
 	}
 	raw, err := json.Marshal(sample)
 	if err != nil {
@@ -334,20 +343,20 @@ func (s *resourceStream) answer(ctx context.Context, client *http.Client, sub su
 	return &Refusal{Status: resp.StatusCode}
 }
 
-// current is nil while the credential sub was made with is the one this
-// machine holds and can check now.
-func (s *resourceStream) current(sub subscription) error {
+// current returns what this machine holds of its fleet now, while the
+// credential sub was made with is the one it holds and can check.
+func (s *resourceStream) current(sub subscription) (*Joined, error) {
 	j, err := ReadJoined(s.dataDir)
 	if err != nil {
-		return resubscribe{err}
+		return nil, resubscribe{err}
 	}
 	if j.Endpoint != sub.endpoint || j.WorkerID != sub.worker || j.MachineCertificate != sub.certificate {
-		return resubscribe{errors.New("this machine's fleet credential changed")}
+		return nil, resubscribe{errors.New("this machine's fleet credential changed")}
 	}
 	if _, err = j.machineCertificate(j.MachineCertificate, s.key.Public().(ed25519.PublicKey), j.WorkerID, time.Now()); err != nil {
-		return resubscribe{err}
+		return nil, resubscribe{err}
 	}
-	return nil
+	return j, nil
 }
 
 // checkSample requires distinct team keys and VM ids unique within a team.
