@@ -420,6 +420,8 @@ func agentLogins(args []string) error {
 			return automaticLogin(args[1:])
 		case "share":
 			return shareLogin(args[1:])
+		case "credits":
+			return creditsLogin(args[1:])
 		}
 	}
 	const usage = "usage: cloudfield agent logins [<agent>] [--json]"
@@ -501,7 +503,7 @@ func readLogins(c *protocol.Client, agent string, errOut io.Writer) ([]loginUsag
 
 func printLogins(w io.Writer, logins []loginUsage) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "#\tLOGIN\tKIND\tPLAN\tEMAIL\tORGANISATION\tUSAGE\tAUTOMATIC\tSHARES\tBILLED\tYOUR SESSIONS")
+	_, _ = fmt.Fprintln(tw, "#\tLOGIN\tKIND\tPLAN\tEMAIL\tORGANISATION\tUSAGE\tAUTOMATIC\tSHARES\tCREDITS\tBILLED\tYOUR SESSIONS")
 	var problems []string
 	for i, l := range logins {
 		usage := "-"
@@ -529,8 +531,8 @@ func printLogins(w io.Writer, logins []loginUsage) error {
 		if l.Sessions != nil {
 			sessions = strconv.Itoa(len(l.Sessions))
 		}
-		_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", i+1, l.Name, cmp.Or(l.Kind, "-"), cmp.Or(l.Plan, "-"), cmp.Or(l.Email, "-"),
-			cmp.Or(l.OrganizationName, l.OrganizationID, "-"), usage, onOff(l.Automatic), onOff(l.Shared), billed, sessions)
+		_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", i+1, l.Name, cmp.Or(l.Kind, "-"), cmp.Or(l.Plan, "-"), cmp.Or(l.Email, "-"),
+			cmp.Or(l.OrganizationName, l.OrganizationID, "-"), usage, onOff(l.Automatic), onOff(l.Shared), onOff(l.UsageCredits), billed, sessions)
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -832,6 +834,28 @@ func shareLogin(args []string) error {
 			fmt.Printf(named("login %s: members you share your account with may run on it (cloudfield account list names them)\n"), args[0])
 		} else {
 			fmt.Printf("login %s: only your own sessions run on it; Cloudfield moves teammates' sessions off it, and stops those no other login can run\n", args[0])
+		}
+		return nil
+	})
+}
+
+func creditsLogin(args []string) error {
+	if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
+		return errors.New(named("usage: cloudfield agent logins credits <login> on|off"))
+	}
+	return withLogins(func(c *protocol.Client, logins []protocol.AgentLogin) error {
+		id, err := loginID(logins, addedLoginsAgent, args[0])
+		if err != nil {
+			return err
+		}
+		on := args[1] == "on"
+		if err := c.Call(protocol.MethodAgentLoginUsageCredits, protocol.AgentLoginUsageCreditsParams{Agent: addedLoginsAgent, LoginID: id, UsageCredits: &on}, nil); err != nil {
+			return olderServer(err)
+		}
+		if on {
+			fmt.Printf("login %s: at its plan limit Cloudfield keeps choosing it, and its sessions spend the account's usage credits; turn those on for the account at claude.ai, Settings > Usage\n", args[0])
+		} else {
+			fmt.Printf("login %s: at its plan limit Cloudfield chooses another login\n", args[0])
 		}
 		return nil
 	})

@@ -2450,7 +2450,8 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
   of this session's subsessions are busy and queued, and each agent on the
   owner's own account and on every account shared with the owner whose owner
   reaches the session's workspaces, with its state: `ready`, `exhausted` (95% of
-  its quota used), `not-installed`, `not-signed-in` or `off` (the owner turned it
+  its quota used, and no login set to [spend usage
+  credits](agents.md#spend-usage-credits-at-the-plan-limit)), `not-installed`, `not-signed-in` or `off` (the owner turned it
   off for subsessions, [teams.md](teams.md#choose-the-agents-subsessions-use)),
   with the sentence that says how to fix it. A `ready` login the server found signed out says so
   in its sentence. Each agent lists its `modes` and `default_mode`;

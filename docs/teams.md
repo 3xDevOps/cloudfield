@@ -1305,6 +1305,10 @@ cfd agent logins share work off   # owner: teammates' sessions leave work; only 
 cfd agent logins auto work off    # owner: no new session starts on work unless the owner names it
 ```
 
+A login the owner set to [spend usage
+credits](agents.md#spend-usage-credits-at-the-plan-limit) serves you past its
+plan limit, on the owner's credits.
+
 The owner's order decides which login serves you: a launch on their account
 starts on the first login in their order that is on for both and can serve
 the session, and moves on in that order when one runs out. When you launch
@@ -1349,7 +1353,10 @@ subscription quota, Cloudfield starts the session on another account with usage 
 Other agents always launch as requested, and so does an account whose usage
 cannot be read (an API-key login, signed out, or a vendor read over 3 seconds),
 unless a launch that names no login chose a login billed per use, which yields
-to one with usage left ([agents.md](agents.md#when-a-login-runs-out)).
+to one with usage left ([agents.md](agents.md#when-a-login-runs-out)). A Claude
+Code login set to [spend usage
+credits](agents.md#spend-usage-credits-at-the-plan-limit) counts as having usage
+left, but ranks after every account below 95%.
 
 Candidates are your own account and every account shared with you whose owner is
 logged in to the agent. The one with the most usage left wins. Where members keep

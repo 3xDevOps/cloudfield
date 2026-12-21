@@ -238,9 +238,9 @@ func TestIntegrationSeveralLoginsEndToEnd(t *testing.T) {
 	second := domain.Account{Member: e.ada.id, Login: rows[1].ID}
 	usage.set(domain.AccountOf(e.ada.id), 30)
 	usage.set(second, 20)
-	if out := cli("agent", "logins"); out != "#  LOGIN    KIND          PLAN  EMAIL                    ORGANISATION  USAGE  AUTOMATIC  SHARES  BILLED  YOUR SESSIONS\n"+
-		"1  default  subscription  -     -                        -              30%   on         on      -       0\n"+
-		"2  second   subscription  max   ada@second.example.test  Second Org     20%   on         on      -       0\n" {
+	if out := cli("agent", "logins"); out != "#  LOGIN    KIND          PLAN  EMAIL                    ORGANISATION  USAGE  AUTOMATIC  SHARES  CREDITS  BILLED  YOUR SESSIONS\n"+
+		"1  default  subscription  -     -                        -              30%   on         on      off      -       0\n"+
+		"2  second   subscription  max   ada@second.example.test  Second Org     20%   on         on      off      -       0\n" {
 		t.Fatalf("agent logins after the add:\n%s", out)
 	}
 
