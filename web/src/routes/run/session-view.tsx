@@ -314,7 +314,7 @@ function SessionNotices({ children }: { children: React.ReactNode }) {
   }, [])
   return (
     <div className={cn(sessionColumn, 'relative')}>
-      <div data-slot="session-notices" className="pointer-events-auto relative rounded-t-composer bg-soft ring-seam has-[div:not(:empty)]:-mb-3.5 has-[div:not(:empty)]:pb-3.5 has-[div:not(:empty)]:ring-1">
+      <div data-slot="session-notices" className="pointer-events-auto relative origin-bottom rounded-t-composer bg-soft ring-seam transition-transform duration-150 ease-standard motion-reduce:transition-none has-[>div:empty]:scale-y-0 has-[div:not(:empty)]:-mb-3.5 has-[div:not(:empty)]:pb-3.5 has-[div:not(:empty)]:ring-1">
         <div ref={rows} className={cn(
           'flex max-h-[45dvh] flex-col-reverse overflow-auto rounded-t-composer [&>[data-slot=callout]]:rounded-none [&>[data-slot=callout]]:bg-soft [&>[data-slot=callout]]:shadow-none [&>[data-slot=callout]]:ring-0 [&>*]:shrink-0',
           !expanded && '[&>:not(:first-child)]:hidden',

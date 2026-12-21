@@ -114,9 +114,8 @@ export function CalloutRow({ mark, tone, title, inline, actions, note, defaultOp
   const { text } = toneClasses(tone)
   if (mark) {
     return (
-      <Callout tone={tone} icon={false} className="@container/notice min-h-0 bg-soft px-2 py-1">
+      <Callout tone={tone} role={tone === 'failed' ? 'alert' : undefined} icon={false} className="@container/notice min-h-0 bg-soft px-2 py-1">
         <div id={panelID} hidden={!open} className="max-h-[35dvh] overflow-auto py-2 text-ui-sm wrap-anywhere">
-          {inline && <div className="mb-1 whitespace-pre-wrap">{inline}</div>}
           {children}
         </div>
         <div className="flex min-h-8 items-center gap-2">

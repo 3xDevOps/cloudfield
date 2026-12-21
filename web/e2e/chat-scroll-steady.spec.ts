@@ -6,6 +6,7 @@
 
 import { chatFrames, recordChat } from './chat-frames'
 import { expect, test } from './fixtures'
+import { composerCoverageProblems } from './layout-scan'
 import { dockerReachable } from './harness/server'
 import { memberID, seedWorkspace } from './harness/setup'
 
@@ -38,6 +39,7 @@ test('wheeling to the end of a working session leaves Chat still', async ({ page
   await expect(jump).toBeVisible()
   // Rows the wheel brought in are measured over the next frames.
   await page.waitForTimeout(300)
+  expect(await composerCoverageProblems(page)).toEqual([])
   const away = (await chatFrames(page)).length
   for (let tick = 0; tick < 8; tick++) {
     await page.mouse.wheel(0, 100)

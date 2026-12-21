@@ -1,4 +1,5 @@
-import { KeyRound, LogIn, MessageCircleQuestion, RotateCw, Terminal, TriangleAlert } from '@/components/icons'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Ellipsis, KeyRound, LogIn, MessageCircleQuestion, RotateCw, Terminal, TriangleAlert } from '@/components/icons'
 import { signedOutTitle } from '@/components/agents/agent-copy'
 import { agentLabel } from '@/components/launch/modes'
 import { Fragment, useEffect, useRef, useState } from 'react'
@@ -219,11 +220,11 @@ function LoginActions({ run, command, methods, shells, nav, secondary }: { run: 
   return (
     <>
       {terminal.map((method) => (
-        <Button fold="@max-[42rem]/notice:sr-only" key={method.id} size="sm" variant={secondary ? 'secondary' : 'primary'} onClick={() => void openShell(command && [command, ...(method.args ?? [])].join(' '))}>
+        <Button fold="@max-[38rem]/notice:sr-only" key={method.id} size="sm" variant={secondary ? 'secondary' : 'primary'} onClick={() => void openShell(command && [command, ...(method.args ?? [])].join(' '))}>
           <LogIn aria-hidden />{method.name}
         </Button>
       ))}
-      <Button fold="@max-[42rem]/notice:sr-only" size="sm" variant={secondary || terminal.length ? 'secondary' : 'primary'} disabled={!shells.canAdd} onClick={() => void openShell()}>
+      <Button fold="@max-[38rem]/notice:sr-only" size="sm" variant={secondary || terminal.length ? 'secondary' : 'primary'} disabled={!shells.canAdd} onClick={() => void openShell()}>
         <Terminal aria-hidden />Open a terminal
       </Button>
     </>
@@ -338,6 +339,13 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
     const then = stopped ? `then choose ${retryLabel}` : 'then send your message again'
     const label = session?.state?.auth?.authStatus?.label
     const methods = session?.state?.auth_methods ?? []
+    const alternatives = (
+      <>
+        <LoginActions run={run} command={session?.state?.agent_command} methods={methods} shells={shells} nav={nav} secondary={signIn} />
+        {stopped && !conversationWaits && retryButton('secondary')}
+        <AskAssistantButton fold="@max-[38rem]/notice:sr-only" size="sm" variant="secondary" ask={{ draft: 'Help me sign the agent in', attachments: [target] }}><MessageCircleQuestion aria-hidden />Ask the assistant</AskAssistantButton>
+      </>
+    )
     return (
       <CalloutRow
         mark={<KeyRound />} tone="warning"
@@ -349,9 +357,13 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
         actions={
           <>
             {signIn && <Button size="sm" hint={addedName ? undefined : `Opens the sign-in dialog; ${then}`} onClick={() => openSignIn({ agent: run.harness, mode: 'again', login: added, name: added && run.account_login_name })}>{addedName ? `Sign in to ${addedName} again` : 'Sign in again'}</Button>}
-            <LoginActions run={run} command={session?.state?.agent_command} methods={methods} shells={shells} nav={nav} secondary={signIn} />
-            {stopped && !conversationWaits && retryButton('secondary')}
-            <AskAssistantButton fold="@max-[42rem]/notice:sr-only" size="sm" variant="secondary" ask={{ draft: 'Help me sign the agent in', attachments: [target] }}><MessageCircleQuestion aria-hidden />Ask the assistant</AskAssistantButton>
+            <div className="flex items-center gap-1 @max-[27rem]/notice:hidden">{alternatives}</div>
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button size="icon-sm" variant="ghost" label="More sign-in actions" className="@min-[27rem]/notice:hidden"><Ellipsis /></Button>
+              </PopoverTrigger>
+              <PopoverContent side="top" align="end" className="flex w-fit flex-col gap-1 p-1">{alternatives}</PopoverContent>
+            </Popover>
           </>
         }
       >
@@ -374,7 +386,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
         )}
         {methods.length > 0 && (
           <ul className="mt-1 list-disc pl-5 text-ui-sm">
-            {methods.map((method) => <li key={method.id}><LogIn aria-hidden />{method.name}{method.description ? `: ${method.description}` : ''}</li>)}
+            {methods.map((method) => <li key={method.id}>{method.name}{method.description ? `: ${method.description}` : ''}</li>)}
           </ul>
         )}
         {failure.detail && <pre className="mt-1 max-h-40 overflow-y-auto font-code text-ui-sm break-words whitespace-pre-wrap text-muted">{failure.detail}</pre>}
@@ -393,7 +405,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
           {codexLogin && !codexOwner
             ? <span>Only the owner of this private Codex login can open it in Standard.</span>
             : <OpenInStandard run={run} switchable={switchable} nav={nav} codexLogin={codexLogin} />}
-          <AskAssistantButton fold="@max-[42rem]/notice:sr-only" size="sm" variant="secondary" ask={{ draft: 'Fix this', attachments: [target] }}>Fix this</AskAssistantButton>
+          <AskAssistantButton fold="@max-[38rem]/notice:sr-only" size="sm" variant="secondary" ask={{ draft: 'Fix this', attachments: [target] }}><MessageCircleQuestion aria-hidden />Fix this</AskAssistantButton>
         </>
       }
     >
