@@ -730,7 +730,11 @@ func truncateSummary(summary string) string {
 // the usage of c's account was read.
 func (s *Service) launchOf(ctx context.Context, p *policy, c *domain.ChildReservation, lead func() (*domain.Run, error)) (domain.MemberID, domain.LaunchOptions, error) {
 	// Login order and availability can change while a subsession is queued.
-	login, err := s.cfg.Runs.ChildLogin(ctx, c.WorkspaceID, c.OwnerID, c.AccountID, c.AccountLogin, c.Harness, c.Mode, p.parent.Permission)
+	inherited := c.AccountLogin
+	if c.Harness == "claude" && !c.Fallback.Disabled {
+		inherited = "" // Includes reservations queued under the old order.
+	}
+	login, err := s.cfg.Runs.ChildLogin(ctx, c.WorkspaceID, c.OwnerID, c.AccountID, inherited, c.Harness, c.Mode, p.parent.Permission)
 	if err != nil {
 		return "", domain.LaunchOptions{}, err
 	}

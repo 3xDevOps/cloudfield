@@ -634,6 +634,13 @@ func (s *Server) agentLoginUsageCredits(ctx context.Context, member domain.Membe
 	if err := s.cfg.Store.SetAgentLoginUsageCredits(ctx, member, p.Agent, login.ID, *p.UsageCredits); err != nil {
 		return nil, rpcError(err)
 	}
+	if *p.UsageCredits && !login.UsageCredits {
+		account := domain.AccountOf(member)
+		if login.ID.Added() {
+			account.Login = login.ID
+		}
+		fallback.ForgetModelRefusals(account)
+	}
 	noteChange(ctx)
 	return struct{}{}, nil
 }

@@ -713,8 +713,13 @@ func TestAgentLoginUsageCredits(t *testing.T) {
 	}
 	e.seed(t, bo.ID, "lgn-bos0000000", "bos", "bo@work.example.test")
 
+	work := domain.Account{Member: e.member.ID, Login: "lgn-work000000"}
+	fallback.NoteModelRunOut(work, "fable", nil, time.Now())
 	if perr := set(e.member.ID, "claude", "lgn-work000000", true); perr != nil {
 		t.Fatal(perr)
+	}
+	if len(fallback.ModelRefusals(work)) > 0 {
+		t.Fatal("turning credits on kept the old model refusal")
 	}
 	out, raw := e.list(t, e.member.ID)
 	if out.Logins[0].UsageCredits || !out.Logins[1].UsageCredits || strings.Count(raw, "usage_credits") != 1 {

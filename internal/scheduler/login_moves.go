@@ -129,6 +129,14 @@ func (s *Scheduler) noteRunOut(ctx context.Context, f *UsageFallback, run *domai
 	}
 	now := time.Now()
 	if asked.Model != "" && !run.AccountLoginPerUse {
+		// A login spending credits already has a 30-minute hold at its
+		// plan limit. Its weekly reset says nothing about a credit top-up.
+		if login, _ := s.loginRow(ctx, from, run.Harness); login.SpendsCredits() {
+			spent, _ := spentWindows(providers, run.Harness, domain.NoUsageLimit, now)
+			if len(quota.ModelWindows(spent, asked.Model, now)) > 0 {
+				return
+			}
+		}
 		fallback.NoteModelRunOut(from, asked.Model, providers, now)
 		return
 	}

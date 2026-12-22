@@ -228,8 +228,8 @@ func TestStartLoginAndChildLogin(t *testing.T) {
 	if got, err := e.sched.StartLogin(ctx, e.ws.ID, e.owner.ID, e.owner.ID, "claude", domain.LaunchTUI, ""); err != nil || got != "" {
 		t.Fatalf("Grace's own start = %q, %v; want her default", got, err)
 	}
-	if got, err := e.sched.ChildLogin(ctx, e.ws.ID, e.owner.ID, e.owner.ID, work.Login, "claude", domain.LaunchTUI, ""); err != nil || got != "" {
-		t.Fatalf("a subsession of a session on work = %q, %v; want the first login", got, err)
+	if got, err := e.sched.ChildLogin(ctx, e.ws.ID, e.owner.ID, e.owner.ID, work.Login, "claude", domain.LaunchTUI, ""); err != nil || got != work.Login {
+		t.Fatalf("a subsession with fallback disabled = %q, %v; want work", got, err)
 	}
 	if got, err := e.sched.ChildLogin(ctx, e.ws.ID, e.owner.ID, e.owner.ID, console.Login, "claude", domain.LaunchTUI, ""); err != nil || got != "" {
 		t.Fatalf("a subsession of a session on a Console login = %q, %v; want the first eligible, not the per-use login", got, err)

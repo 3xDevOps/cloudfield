@@ -116,3 +116,31 @@ func TestClaudeSubsessionStartsAtTopForItsOwnModel(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeSubsessionWithFallbackDisabled(t *testing.T) {
+	for _, shared := range []bool{false, true} {
+		h := newHarness(t)
+		account := domain.Account{Member: h.ada.ID, Login: "lgn-work000000"}
+		if shared {
+			if _, err := h.db.ShareAccount(h.ctx, h.bob.ID, h.ada.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.db.GrantWorkspace(h.ctx, h.ws.ID, h.bob.ID, ""); err != nil {
+				t.Fatal(err)
+			}
+			account.Member = h.bob.ID
+			h.agents.missing[h.ada.ID] = true
+		}
+		h.addLogin(account.Member, account.Login, "work")
+		h.runs.startLogin = "lgn-console000"
+		parent := &domain.Run{WorkspaceID: h.ws.ID, MemberID: h.ada.ID, AccountMemberID: account.Member, AccountLogin: account.Login, Task: "parent", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning, Fallback: domain.AccountFallback{Disabled: true}}
+		if err := h.db.CreateRun(h.ctx, parent); err != nil {
+			t.Fatal(err)
+		}
+		h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "claude", Model: "opus"})
+		h.settle()
+		if len(h.runs.launched) != 1 || h.runs.accounts[0] != account.Member || h.runs.launched[0].AccountLogin != account.Login {
+			t.Fatalf("fallback disabled: launched %v on %v, want %v", h.runs.launched, h.runs.accounts, account)
+		}
+	}
+}

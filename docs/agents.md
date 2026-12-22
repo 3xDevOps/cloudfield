@@ -1107,7 +1107,8 @@ serve its model, then tries shared accounts. A login billed per use comes
 last. An agent does not choose or name a login.
 
 When none can serve the model and the login the launch would start on reads 95%
-or more of the model's own limit, the launch is refused:
+or more of the model's own limit or has a current refusal for that model,
+the launch is refused:
 
 ```text
 No login has Opus usage left; choose another model

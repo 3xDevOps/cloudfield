@@ -124,6 +124,13 @@ func NoteModelRunOut(account domain.Account, model string, providers []quota.Pro
 	runOuts.claude[account][model] = refusal
 }
 
+// ForgetModelRefusals releases a subscription when its owner enables credits.
+func ForgetModelRefusals(account domain.Account) {
+	runOuts.Lock()
+	defer runOuts.Unlock()
+	delete(runOuts.claude, account)
+}
+
 // ForgetLoginRunOuts clears the replaced login without releasing its siblings.
 func ForgetLoginRunOuts(account domain.Account, agent string) {
 	runOuts.Lock()

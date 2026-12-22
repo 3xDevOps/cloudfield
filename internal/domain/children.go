@@ -60,8 +60,8 @@ type ChildReservation struct {
 	WorkspaceID WorkspaceID
 	OwnerID     MemberID
 	AccountID   MemberID
-	// AccountLogin is empty for Claude, which always starts at the top of
-	// the login order. A named Codex login stays with the child.
+	// AccountLogin is empty for automatic Claude launches. Fixed policies
+	// can carry a login, checked again at dispatch.
 	AccountLogin   LoginID
 	Harness        string
 	Mode           LaunchMode

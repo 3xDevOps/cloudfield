@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
@@ -115,5 +116,27 @@ func TestClaudeRunOutScope(t *testing.T) {
 		if err != nil || got[first] != 40 || len(fallback.ModelRefusals(first)) != 0 {
 			t.Fatalf("after %s reset: %v, %v", id, got, err)
 		}
+	}
+}
+
+func TestClaudeCreditRunOutDoesNotWaitForWeeklyReset(t *testing.T) {
+	e, _, _, _, _ := newLoginMoveEnv(t, enhancedClaude)
+	owner := e.member.ID
+	first := domain.AccountOf(owner)
+	t.Cleanup(func() { fallback.ForgetRunOuts(owner, "claude") })
+	if err := e.db.SetAgentLoginUsageCredits(t.Context(), owner, "claude", domain.DefaultLogin, true); err != nil {
+		t.Fatal(err)
+	}
+	reset := time.Now().Add(4 * 24 * time.Hour)
+	usage := modelMoveUsage{first: {{Model: "Fable", UsedPercent: 100, ResetsAt: &reset}}}
+	asked := fallback.ModelLaunch{Model: "fable", Payer: func() (string, error) { return "", nil }}
+	run := &domain.Run{MemberID: owner, Harness: "claude"}
+	e.sched.noteCreditsSpent(t.Context(), run, first)
+	e.sched.noteRunOut(t.Context(), &UsageFallback{Usage: usage}, run, first, &asked)
+	if len(fallback.ModelRefusals(first)) != 0 {
+		t.Fatal("a credit top-up would have to wait until the weekly reset")
+	}
+	if got, err := asked.Measure(t.Context(), e.db, usage, owner, first, "claude", domain.AccountFallback{}); err != nil || got[first] != 100 {
+		t.Fatalf("the existing credit hold should still apply: %v, %v", got, err)
 	}
 }

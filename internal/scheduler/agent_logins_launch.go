@@ -500,7 +500,7 @@ func (s *Scheduler) StartLogin(ctx context.Context, workspace domain.WorkspaceID
 }
 
 // ChildLogin is the login a subsession of owner starts from on account.
-// Claude starts at the top even for reservations carrying an older parent login.
+// For Claude only a fixed account policy supplies an inherited login.
 func (s *Scheduler) ChildLogin(ctx context.Context, workspace domain.WorkspaceID, owner, account domain.MemberID, inherited domain.LoginID, harness string, mode domain.LaunchMode, permission domain.Permission) (domain.LoginID, error) {
 	if harness == "codex" {
 		if !inherited.Added() {
@@ -510,9 +510,6 @@ func (s *Scheduler) ChildLogin(ctx context.Context, workspace domain.WorkspaceID
 			return "", err
 		}
 		return inherited, nil
-	}
-	if harness == "claude" {
-		return s.StartLogin(ctx, workspace, owner, account, harness, mode, permission)
 	}
 	logins, err := s.cfg.Store.ListAgentLogins(ctx, account, harness)
 	if err != nil || len(logins) == 0 || inherited == "" {
