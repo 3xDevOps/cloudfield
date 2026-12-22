@@ -86,10 +86,11 @@ type WorkerReplace struct {
 	// before the session is handed over.
 	Confirm func(ctx context.Context, src, dst WorkerCreate, lostAt time.Time) error
 	// Prepared prepares, within ctx's time, what the create of
-	// generation of run would send and serve, and answers it with the
-	// layout its caller holds of the sandbox it replaces. It keeps
-	// nothing: each replacement prepares its own.
-	Prepared func(ctx context.Context, run string, generation int64) (prepared vm.Prepared, layout string, err error)
+	// generation of run would send and serve in place of its sandbox of
+	// the generation source, and answers it with the layout its caller
+	// holds of that sandbox. It keeps nothing: each replacement prepares
+	// its own.
+	Prepared func(ctx context.Context, run string, source, generation int64) (prepared vm.Prepared, layout string, err error)
 }
 
 // WorkerBuild is the evidence a controller holds of the one build its

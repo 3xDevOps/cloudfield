@@ -164,8 +164,12 @@ func (s *workerSessions) replacement(ctx context.Context, src workerrecovery.Ses
 	if engine == nil {
 		return none, nothing, errors.New("server: the git engine is not started")
 	}
-	run, generation := string(src.Run), src.Generation+1
-	prepared, layout, err := s.replace.Prepared(ctx, run, generation)
+	run := string(src.Run)
+	generation, err := s.destination(ctx, src)
+	if err != nil {
+		return none, nothing, err
+	}
+	prepared, layout, err := s.replace.Prepared(ctx, run, src.Generation, generation)
 	if err != nil {
 		return none, nothing, fmt.Errorf("server: prepare the replacement of session %s at generation %d: %w", run, generation, err)
 	}
@@ -378,6 +382,51 @@ func (r replacementAttempts) store(run string, a replacementAttempt) error {
 	return nil
 }
 
+// passed is the generations of run that a replacement passed over, each
+// with the ID of the create that was given up at it.
+func (r replacementAttempts) passed(run string) (map[int64]string, error) {
+	path, err := r.path(run)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(path + ".passed")
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[int64]string{}, nil
+	}
+	passed := map[int64]string{}
+	if err == nil {
+		err = json.Unmarshal(raw, &passed)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("server: read the generations session %s's replacement passed over: %w", run, err)
+	}
+	return passed, nil
+}
+
+// pass keeps that the create of generation of run was given up for good.
+func (r replacementAttempts) pass(run string, generation int64, create string) error {
+	passed, err := r.passed(run)
+	if err != nil {
+		return err
+	}
+	passed[generation] = create
+	path, err := r.path(run)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(passed)
+	if err == nil {
+		err = os.MkdirAll(r.dir, 0o700)
+	}
+	if err == nil {
+		err = selfupdate.WriteFileAtomic(path+".passed", raw)
+	}
+	if err != nil {
+		return fmt.Errorf("server: keep that session %s's replacement passed generation %d over: %w", run, generation, err)
+	}
+	return nil
+}
+
 func (r replacementAttempts) forget(run string) error {
 	path, err := r.path(run)
 	if err != nil {
@@ -482,6 +531,146 @@ func (h heldReplacement) Discard(ctx context.Context, dst workerrecovery.Target)
 		return errors.Join(held, err)
 	}
 	return errors.Join(held, h.attempts.forget(h.run))
+}
+
+// replacementWalk is how many generations after its source one
+// replacement looks at for its destination.
+const replacementWalk = 4
+
+// destination is the generation src's replacement goes on: the first one
+// after src's that is not given up. What is stored of each decides, and
+// nothing else:
+//
+//   - nothing reserved, or a create that never left and may still start:
+//     that generation;
+//   - a create stored as made: that generation, which the replacement is
+//     finished on, unless its worker is confirmed lost;
+//   - a create that never left and can no longer start: what was staged
+//     for it is discarded on its worker, and only that worker's answer, or
+//     its confirmed loss, passes it over;
+//   - a create that left and whose answer is not stored: its worker's own
+//     record of exactly that create settles it as made, its worker's
+//     confirmed loss passes it over, and with neither the replacement is
+//     held on it.
+//
+// What passed a generation over is kept, so a later attempt does not ask a
+// worker that has since gone again.
+func (s *workerSessions) destination(ctx context.Context, src workerrecovery.Session) (int64, error) {
+	run := string(src.Run)
+	passed, err := s.replacements().passed(run)
+	if err != nil {
+		return 0, err
+	}
+	for generation := src.Generation + 1; generation <= src.Generation+replacementWalk; generation++ {
+		var (
+			r  workerplacement.Reservation
+			ok bool
+		)
+		r, ok, err = s.placer.Reservation(run, generation)
+		switch {
+		case err != nil:
+			return 0, err
+		case !ok:
+			return generation, nil
+		case passed[generation] == r.Request.CreateID && r.Request.CreateID != "":
+			continue
+		}
+		switch state := r.Create.State; {
+		case state == "" && !r.Expired(time.Now()):
+			return generation, nil
+		case state == "":
+			if r, err = s.placer.Close(run, generation); err != nil {
+				return 0, err
+			}
+			if err = s.retire(ctx, src, r); err != nil {
+				return 0, err
+			}
+		case state == hostcall.StatusDone:
+			if s.lostNow(ctx, r) != nil {
+				return generation, nil
+			}
+		default:
+			_, unanswered := s.admissionOf(ctx, r)
+			if unanswered == nil {
+				_, err = s.placer.Settle(run, generation)
+				return generation, err
+			}
+			if lost := s.lostNow(ctx, r); lost != nil {
+				return 0, fmt.Errorf("server: the create of generation %d of session %s left for %s and nothing says what became of it: %w", generation, run, r.Worker, errors.Join(unanswered, lost))
+			}
+		}
+		if err = s.replacements().pass(run, generation, r.Request.CreateID); err != nil {
+			return 0, err
+		}
+	}
+	return 0, fmt.Errorf("server: %d generations of session %s after %d were given up, and no more are tried in one replacement", replacementWalk, run, src.Generation)
+}
+
+// lostNow is nil only while the worker of r, a create this controller
+// stored, is confirmed lost by the authority of losses.
+func (s *workerSessions) lostNow(ctx context.Context, r workerplacement.Reservation) error {
+	if r.Worker == "" {
+		return errors.New("server: no worker was selected")
+	}
+	at, err := s.replace.Loss(ctx, createOf(r))
+	if err == nil && at.IsZero() {
+		err = errors.New("server: the loss has no time")
+	}
+	return err
+}
+
+// retire is nil once nothing of r, a create that never left and never
+// will, is left on its worker: no worker was selected for it, this
+// controller never named a checkout for it and so staged nothing, its
+// worker answered that it discarded what was staged, or that worker is
+// confirmed lost.
+func (s *workerSessions) retire(ctx context.Context, src workerrecovery.Session, r workerplacement.Reservation) error {
+	run, generation := string(src.Run), r.Request.Generation
+	if r.Worker == "" {
+		return nil
+	}
+	// Nothing is staged before the create's checkout is named.
+	checkout, named, err := s.namedCheckout(run, generation)
+	if err != nil || !named {
+		return err
+	}
+	order, check, err := s.stageBinding(src.Run, r, true)
+	if err == nil {
+		var worker workerreplace.Worker
+		unsent := func(context.Context) (*hostpb.CallReply, error) {
+			return nil, errors.New("server: no create leaves for a destination that was given up")
+		}
+		target := workerrecovery.Target{Source: src, Worker: r.Worker, Generation: generation}
+		worker, err = sshd.Replacement{
+			Links: s.control.Links, Scope: s.scope, Order: order, Dst: target, Create: r.Request.CreateID,
+			SendCreate: unsent, SendFirstBoot: unsent, Checkout: checkout, Dirs: []string{s.state.Dir}, Check: check,
+		}.Worker()
+		if err == nil {
+			err = worker.Discard(ctx, target)
+		}
+	}
+	if err != nil {
+		if lost := s.lostNow(ctx, r); lost != nil {
+			return fmt.Errorf("server: what was staged for generation %d of session %s on %s is not known to be discarded: %w", generation, run, r.Worker, errors.Join(err, lost))
+		}
+	}
+	return s.replacements().forget(run)
+}
+
+// namedCheckout is the checkout a create of generation of run named, and
+// false where this controller kept none: no create of it was asked for.
+func (s *workerSessions) namedCheckout(run string, generation int64) (*hostpb.CheckoutStage, bool, error) {
+	d, err := s.packs.at(run, generation)
+	if err != nil {
+		return nil, false, err
+	}
+	s.packs.mu.Lock()
+	defer s.packs.mu.Unlock()
+	r, ok, err := s.packs.read(d)
+	if err != nil || !ok || r.Target == "" {
+		return nil, false, err
+	}
+	return r.named(), true, nil
 }
 
 // pack is the bytes of the pack kept for the checkout of generation of

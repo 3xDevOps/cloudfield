@@ -254,7 +254,7 @@ func TestAReplacementIsPreparedAsTheSessionWasStarted(t *testing.T) {
 	e.rt.mu.Unlock()
 	var got handed
 	for range 2 {
-		if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, 2, got.take); err != nil {
+		if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, 1, 2, got.take); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -288,9 +288,10 @@ func TestAReplacementIsPreparedAsTheSessionWasStarted(t *testing.T) {
 }
 
 // Nothing is built or handed over for a session with no layout in its
-// record, one no worker holds now, a generation that does not follow the
-// one it has, a session that is not on workers, another kind of session,
-// or where the workers cannot say where a session is. What the caller
+// record, one no worker holds now, one whose sandbox is not of the
+// generation it is replaced from, a generation that is not after that
+// one, a session that is not on workers, another kind of session, or
+// where the workers cannot say where a session is. What the caller
 // refuses is the error.
 func TestAReplacementIsRefusedWithoutMatchingEvidence(t *testing.T) {
 	t.Parallel()
@@ -310,14 +311,18 @@ func TestAReplacementIsRefusedWithoutMatchingEvidence(t *testing.T) {
 			w := on()
 			return placedWorkers{fakeWorkerSessions: w, generation: 1}, w
 		}, 2, false, "no worker holds one now"},
-		"a generation already used": {"layout-1", func() (WorkerSessions, *fakeWorkerSessions) {
+		"a source that is not the sandbox it has": {"layout-1", func() (WorkerSessions, *fakeWorkerSessions) {
 			w := on()
 			return placedWorkers{fakeWorkerSessions: w, worker: "worker-a", generation: 2}, w
-		}, 2, false, "does not follow it"},
-		"a generation too far": {"layout-1", func() (WorkerSessions, *fakeWorkerSessions) {
+		}, 3, false, "not the generation 1 it is replaced from"},
+		"its source's own generation": {"layout-1", func() (WorkerSessions, *fakeWorkerSessions) {
 			w := on()
 			return placedWorkers{fakeWorkerSessions: w, worker: "worker-a", generation: 1}, w
-		}, 3, false, "does not follow it"},
+		}, 1, false, "is not after it"},
+		"a generation before its source": {"layout-1", func() (WorkerSessions, *fakeWorkerSessions) {
+			w := on()
+			return placedWorkers{fakeWorkerSessions: w, worker: "worker-a", generation: 1}, w
+		}, 0, false, "is not after it"},
 		"not on workers": {"layout-1", func() (WorkerSessions, *fakeWorkerSessions) {
 			w := &fakeWorkerSessions{}
 			return placedWorkers{fakeWorkerSessions: w, err: errors.New("the session is not on workers")}, w
@@ -344,7 +349,7 @@ func TestAReplacementIsRefusedWithoutMatchingEvidence(t *testing.T) {
 			}
 			asked := len(fake.askedOf())
 			var got handed
-			if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, tc.generation, got.take); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, 1, tc.generation, got.take); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("prepare = %v; want a refusal that says %q", err, tc.want)
 			}
 			if len(got.specs) != 0 || len(fake.askedOf()) != asked {
@@ -357,8 +362,28 @@ func TestAReplacementIsRefusedWithoutMatchingEvidence(t *testing.T) {
 		e := newReplacingEnv(t, "layout-1", placedWorkers{fakeWorkerSessions: on(), worker: "worker-a", generation: 1})
 		run := e.launchCodex(t)
 		got := handed{err: errors.New("would not be laid out as that one was")}
-		if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, 2, got.take); !errors.Is(err, got.err) {
+		if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, 1, 2, got.take); !errors.Is(err, got.err) {
 			t.Fatalf("prepare = %v; want the caller's refusal", err)
 		}
 	})
+}
+
+// A replacement may be prepared for a later generation than the one that
+// follows its source, as after an earlier attempt's generation was given
+// up: the source it names must still be the sandbox the session has.
+func TestAReplacementIsPreparedForALaterGenerationOfTheSameSource(t *testing.T) {
+	t.Parallel()
+	workers := &fakeWorkerSessions{machine: "worker-a"}
+	e := newReplacingEnv(t, "layout-1", placedWorkers{fakeWorkerSessions: workers, worker: "worker-a", generation: 1})
+	run := e.launchCodex(t)
+	var got handed
+	if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, 1, 3, got.take); err != nil {
+		t.Fatalf("prepare for generation 3 from 1: %v", err)
+	}
+	if len(got.specs) != 1 || !slices.Equal(got.layouts, []string{"layout-1"}) {
+		t.Fatalf("handed %d sandboxes with the layouts %v; want one with the session's", len(got.specs), got.layouts)
+	}
+	if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, 2, 3, got.take); err == nil || len(got.specs) != 1 {
+		t.Fatalf("prepare from a generation the session does not have = %v, after %d sandboxes", err, len(got.specs))
+	}
 }

@@ -34,6 +34,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/workerplacement"
 	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
 )
 
@@ -300,8 +301,21 @@ type parkedCase struct {
 	state, parked string
 	point         artifact.Point
 	proof         *replacementProof
-	// call is one of the runtime's own calls on the session.
-	call func(op string, generation int64, spec *hostpb.HostSpec) error
+	layout        string
+	// call is one of the runtime's own calls on the session, and specAt
+	// the spec a create of generation would send.
+	call   func(op string, generation int64, spec *hostpb.HostSpec) error
+	specAt func(generation int64, env string) *hostpb.HostSpec
+}
+
+// keep stores r anew, changed by change, as the placer's own store would.
+func (c *parkedCase) keep(t *testing.T, r workerplacement.Reservation, change func(*workerplacement.Reservation)) {
+	t.Helper()
+	r.Revision++
+	change(&r)
+	if err := workerplacement.Dir(filepath.Join(c.e.dir, "workers", "reservations")).Save(r); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func newParkedCase(t *testing.T) *parkedCase {
@@ -416,7 +430,7 @@ func newParkedCase(t *testing.T) *parkedCase {
 	}
 	proof := &replacementProof{lostAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), prepared: vm.Prepared{Spec: next, Ports: maps.Clone(ports), Layout: nextLayout}, layout: layout}
 	s.replace = proof.replace(id)
-	return &parkedCase{e: e, ctx: ctx, lost: lost, taking: taking, run: run, id: id, lostEnd: lostEnd, ports: ports, state: state, parked: parked, point: point, proof: proof, call: call}
+	return &parkedCase{e: e, ctx: ctx, lost: lost, taking: taking, run: run, id: id, lostEnd: lostEnd, ports: ports, state: state, parked: parked, point: point, proof: proof, layout: layout, call: call, specAt: specAt}
 }
 
 // A session whose worker is lost is replaced over real links, from what

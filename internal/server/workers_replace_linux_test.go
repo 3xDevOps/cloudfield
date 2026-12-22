@@ -207,12 +207,18 @@ type replacementProof struct {
 	prepared vm.Prepared
 	layout   string
 	armed    bool
+	// lost is the workers, beside w0, whose loss is confirmed.
+	lost map[string]bool
 }
 
 func (p *replacementProof) replace(run string) *WorkerReplace {
 	return &WorkerReplace{
 		Loss: func(_ context.Context, src WorkerCreate) (time.Time, error) {
 			p.losses = append(p.losses, src)
+			// Only w0 is lost unless a test says otherwise.
+			if src.Worker != "w0" && !p.lost[src.Worker] {
+				return time.Time{}, errors.New("that worker is not confirmed lost")
+			}
 			return p.lostAt, nil
 		},
 		Confirm: func(_ context.Context, _, dst WorkerCreate, lostAt time.Time) error {
@@ -223,8 +229,8 @@ func (p *replacementProof) replace(run string) *WorkerReplace {
 			p.allow--
 			return nil
 		},
-		Prepared: func(_ context.Context, asked string, generation int64) (vm.Prepared, string, error) {
-			if !p.armed || asked != run || generation != 2 {
+		Prepared: func(_ context.Context, asked string, source, generation int64) (vm.Prepared, string, error) {
+			if !p.armed || asked != run || source != 1 || generation != 2 {
 				return vm.Prepared{}, "", errors.New("nothing is prepared")
 			}
 			p.armed = false

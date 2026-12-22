@@ -30,7 +30,7 @@ import (
 // and replacementTranslator the VM runtime.
 type (
 	replacementBuilder interface {
-		PrepareWorkerReplacement(ctx context.Context, run domain.RunID, generation int64, hand func(ctx context.Context, spec runtime.Spec, layout string) error) error
+		PrepareWorkerReplacement(ctx context.Context, run domain.RunID, source, generation int64, hand func(ctx context.Context, spec runtime.Spec, layout string) error) error
 	}
 	replacementTranslator interface {
 		PrepareReplacement(ctx context.Context, spec runtime.Spec, generation int64, layout string) (vm.Prepared, error)
@@ -45,13 +45,13 @@ var (
 // preparedBy is WorkerReplace.Prepared over a scheduler and a VM runtime,
 // as a server that replaces sessions would compose it: one call builds,
 // translates and returns, and nothing is kept between calls.
-func preparedBy(build replacementBuilder, translate replacementTranslator) func(ctx context.Context, run string, generation int64) (vm.Prepared, string, error) {
-	return func(ctx context.Context, run string, generation int64) (vm.Prepared, string, error) {
+func preparedBy(build replacementBuilder, translate replacementTranslator) func(ctx context.Context, run string, source, generation int64) (vm.Prepared, string, error) {
+	return func(ctx context.Context, run string, source, generation int64) (vm.Prepared, string, error) {
 		var (
 			prepared vm.Prepared
 			kept     string
 		)
-		err := build.PrepareWorkerReplacement(ctx, domain.RunID(run), generation, func(ctx context.Context, spec runtime.Spec, layout string) error {
+		err := build.PrepareWorkerReplacement(ctx, domain.RunID(run), source, generation, func(ctx context.Context, spec runtime.Spec, layout string) error {
 			p, err := translate.PrepareReplacement(ctx, spec, generation, layout)
 			if err != nil {
 				return err
@@ -76,15 +76,15 @@ type builderStandIn struct {
 	built      int
 }
 
-func (b *builderStandIn) PrepareWorkerReplacement(ctx context.Context, run domain.RunID, generation int64, hand func(ctx context.Context, spec runtime.Spec, layout string) error) error {
+func (b *builderStandIn) PrepareWorkerReplacement(ctx context.Context, run domain.RunID, source, generation int64, hand func(ctx context.Context, spec runtime.Spec, layout string) error) error {
 	worker, placed, err := b.placements.Placed(ctx, run)
 	switch {
 	case err != nil:
 		return err
 	case worker == "":
 		return errors.New("no worker holds one now")
-	case generation != placed+1:
-		return fmt.Errorf("generation %d does not follow %d", generation, placed)
+	case placed != source || generation <= source:
+		return fmt.Errorf("generation %d does not replace %d, which is at %d", generation, source, placed)
 	case b.layout == "":
 		return errors.New("its record keeps no layout")
 	}
@@ -188,7 +188,7 @@ func TestAReplacementTakesWhatOneCallPrepared(t *testing.T) {
 	// made the workers' or moved by asking.
 	before := record()
 	build.layout = "any"
-	if _, _, err := prepared(ctx, id, 1); err == nil || build.built != 0 || translate.calls != 0 {
+	if _, _, err := prepared(ctx, id, 0, 1); err == nil || build.built != 0 || translate.calls != 0 {
 		t.Fatalf("a session no worker holds was prepared: %v, built %d, translated %d", err, build.built, translate.calls)
 	}
 	if after := record(); after != before {
@@ -249,8 +249,8 @@ func TestAReplacementTakesWhatOneCallPrepared(t *testing.T) {
 	refused("no layout kept", "keeps no layout")
 	build.layout = "sum of another layout"
 	refused("another layout kept", "would not be laid out")
-	if _, _, err = prepared(ctx, id, 3); err == nil || !strings.Contains(err.Error(), "does not follow") {
-		t.Fatalf("a generation that does not follow the sandbox's was prepared: %v", err)
+	if _, _, err = prepared(ctx, id, 2, 3); err == nil || !strings.Contains(err.Error(), "does not replace") {
+		t.Fatalf("a replacement from a generation the session does not have was prepared: %v", err)
 	}
 	if after := record(); after != before {
 		t.Fatalf("a stale generation changed the session's record:\n%s\n%s", before, after)
@@ -279,17 +279,17 @@ func TestAReplacementTakesWhatOneCallPrepared(t *testing.T) {
 		t.Fatalf("one replacement built %d times and translated %d times; want once each", build.built-built, translate.calls-translated)
 	}
 	// Two calls share nothing: each has a spec of its own.
-	first, _, err := prepared(ctx, id, 2)
+	first, _, err := prepared(ctx, id, 1, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, _, err := prepared(ctx, id, 2)
+	second, _, err := prepared(ctx, id, 1, 2)
 	if err != nil || first.Spec == second.Spec || !proto.Equal(first.Spec, second.Spec) {
 		t.Fatalf("two calls gave %v; equal but separate specs wanted", err)
 	}
 	// A call that is refused after a good one leaves nothing to take.
 	build.layout = "sum of another layout"
-	if p, kept, refusal := prepared(ctx, id, 2); refusal == nil || p.Spec != nil || p.Ports != nil || kept != "" {
+	if p, kept, refusal := prepared(ctx, id, 1, 2); refusal == nil || p.Spec != nil || p.Ports != nil || kept != "" {
 		t.Fatalf("a refused call returned %+v, %q, %v", p, kept, refusal)
 	}
 }

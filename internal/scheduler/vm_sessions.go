@@ -71,15 +71,18 @@ type WorkerPlacements interface {
 }
 
 // PrepareWorkerReplacement builds the sandbox that would replace, at
-// generation, the one session id has on a worker, and gives it to hand
-// with the layout the session's record keeps of the sandbox it has. It
-// sends it nowhere and keeps nothing of it. Only an Enhanced Codex session
-// of one repository that a worker holds now, at the generation before, is
-// prepared, from its row and its own record alone: no row is written,
+// generation, the one session id has on a worker at the generation
+// source, and gives it to hand with the layout the session's record keeps
+// of the sandbox it has. It sends it nowhere and keeps nothing of it.
+// Only an Enhanced Codex session of one repository that a worker holds
+// now, at exactly source, is prepared, for a generation after it: which
+// later one is its caller's to justify, since an earlier attempt's
+// generation may have been given up. It reads the session's row and its
+// own record alone: no row is written,
 // nothing is held, reserved, reopened or provisioned, and the sandbox it
 // has, its record and its coordination socket stay as they are. A session
 // whose record keeps no layout is refused.
-func (s *Scheduler) PrepareWorkerReplacement(ctx context.Context, id domain.RunID, generation int64, hand func(ctx context.Context, spec runtime.Spec, layout string) error) error {
+func (s *Scheduler) PrepareWorkerReplacement(ctx context.Context, id domain.RunID, source, generation int64, hand func(ctx context.Context, spec runtime.Spec, layout string) error) error {
 	placements, ok := s.cfg.WorkerSessions.(WorkerPlacements)
 	if !ok {
 		return errors.New("scheduler: this server replaces no sandbox on a worker")
@@ -90,8 +93,10 @@ func (s *Scheduler) PrepareWorkerReplacement(ctx context.Context, id domain.RunI
 		return fmt.Errorf("prepare a sandbox in place of session %s's: %w", id, err)
 	case worker == "":
 		return fmt.Errorf("prepare a sandbox in place of session %s's: no worker holds one now", id)
-	case generation != placed+1:
-		return fmt.Errorf("prepare a sandbox in place of session %s's: its sandbox is of generation %d, and %d does not follow it", id, placed, generation)
+	case placed != source:
+		return fmt.Errorf("prepare a sandbox in place of session %s's: its sandbox is of generation %d, not the generation %d it is replaced from", id, placed, source)
+	case generation <= source:
+		return fmt.Errorf("prepare a sandbox in place of session %s's: its sandbox is of generation %d, and %d is not after it", id, source, generation)
 	}
 	run, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {
