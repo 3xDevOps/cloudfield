@@ -122,6 +122,63 @@ describe('the Standard and Enhanced comparison', () => {
   })
 })
 
+describe('an agent whose setup recommends Enhanced', () => {
+  const fresh: AgentInfo = { ...claude, enhanced_installed: false, enhanced_default: true }
+  const radios = () => screen.getAllByRole('radio')
+  const checked = (name: string) => screen.getByRole('radio', { name }).getAttribute('aria-checked')
+  const note = () => screen.queryByText('Standard leaves out parts of Cloudfield')
+
+  it('starts Claude Code on Enhanced, first and tagged, before its adapter is installed', () => {
+    setUp(fresh)
+    expect(radios()[0]).toBe(screen.getByRole('radio', { name: 'Enhanced' }))
+    expect(checked('Enhanced')).toBe('true')
+    expect(within(radios()[0]).getByText('Recommended')).toBeDefined()
+    expect(within(radios()[1]).queryByText('Recommended')).toBeNull()
+    expect(screen.getByText("Enhanced is needed for full functionality. Standard shows only the agent's terminal.")).toBeDefined()
+    expect(note()).toBeNull()
+  })
+
+  it('lists what Standard lacks while it is chosen, and Use Enhanced goes back', () => {
+    setUp(fresh)
+    fireEvent.click(screen.getByRole('radio', { name: 'Standard' }))
+    expect(checked('Standard')).toBe('true')
+    const callout = note()!.closest('[data-slot="callout"]') as HTMLElement
+    expect(within(callout).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      "None of Claude Code's messages, tool calls or diffs in Chat. Its work shows in its terminal.",
+      "Cloudfield cannot show or answer Claude Code's permission prompts. You answer them in the terminal.",
+      'No model, effort or session mode controls in a running session. You change them in the terminal.',
+      'No cost in Insights or budgets.',
+    ])
+
+    fireEvent.click(within(callout).getByRole('button', { name: 'Use Enhanced' }))
+    expect(checked('Enhanced')).toBe('true')
+    expect(note()).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Enhanced' }))
+  })
+
+  it('starts on a remembered Standard, with the note', () => {
+    useStore.getState().setLaunchDefault('claude', 'tui')
+    setUp(fresh)
+    expect(checked('Standard')).toBe('true')
+    expect(note()).not.toBeNull()
+  })
+
+  it('leaves cost out of the note for Codex, which reports none in Enhanced either', () => {
+    render(<ModeComparison agent={{ ...codex, enhanced_default: true }} value="tui" onChange={vi.fn()} />)
+    expect(note()).not.toBeNull()
+    expect(screen.queryByText(/Insights/)).toBeNull()
+  })
+
+  it('keeps Standard first, with no tag, line or note, for an agent it does not recommend Enhanced for', () => {
+    setUp({ ...fresh, name: 'pi', display_name: 'pi', enhanced_default: false })
+    expect(radios()[0]).toBe(screen.getByRole('radio', { name: 'Standard' }))
+    expect(checked('Standard')).toBe('true')
+    expect(screen.queryByText('Recommended')).toBeNull()
+    expect(screen.queryByText(/full functionality/)).toBeNull()
+    expect(note()).toBeNull()
+  })
+})
+
 describe('agent setup', () => {
   it('starts on the agent default mode', () => {
     setUp(codex)

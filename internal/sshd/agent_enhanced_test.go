@@ -89,10 +89,10 @@ func TestAgentListReportsEnhancedModeAndLogin(t *testing.T) {
 	check(own, map[string]state{
 		"codex": {true, true, "acp", true},
 		"omp":   {true, false, "acp", true},
-		// Claude's adapter is the owner's, not the grantee's. OpenCode
-		// prefers enhanced before it is installed, and defaults to it only
-		// after.
-		"claude":   {false, false, "tui", false},
+		// Claude's adapter is the owner's, not the grantee's. Claude and
+		// OpenCode prefer enhanced before it is installed, and default to
+		// it only after.
+		"claude":   {false, false, "tui", true},
 		"opencode": {false, false, "tui", true},
 	})
 	codex, _ := harness.Lookup("codex")
@@ -109,7 +109,7 @@ func TestAgentListReportsEnhancedModeAndLogin(t *testing.T) {
 	check(list(owner.ID), map[string]state{
 		// The grantee's own claude runs, so the owner's adapter is not
 		// on the launch's PATH.
-		"claude": {false, true, "tui", false},
+		"claude": {false, true, "tui", true},
 		// The grantee has no pi, so the launch borrows the owner's pi and
 		// its adapter together, and an installed adapter is the default
 		// whether or not the agent prefers it.

@@ -496,7 +496,7 @@ var profiles = map[string]Profile{
 		Name:        "claude",
 		DisplayName: "Claude Code",
 		Capabilities: Capabilities{Status: ReporterFull, Hooks: HooksManaged, IdleWake: true,
-			ModeSwitch: true, BackgroundTasks: true, Sleep: true, Pictures: true},
+			EnhancedDefault: true, ModeSwitch: true, BackgroundTasks: true, Sleep: true, Pictures: true},
 		TUIArgs: []string{"claude", "--dangerously-skip-permissions", TaskPlaceholder},
 		// Claude Code refuses stream-json in print mode without --verbose.
 		HeadlessArgs:    []string{"claude", "-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions", TaskPlaceholder},
@@ -576,7 +576,7 @@ var profiles = map[string]Profile{
 	"codex": {
 		Name:         "codex",
 		DisplayName:  "Codex",
-		Capabilities: Capabilities{Status: ReporterFull, IdleWake: true, Steer: true, EnhancedDefault: true, HiddenSubagents: true},
+		Capabilities: Capabilities{Status: ReporterFull, IdleWake: true, Steer: true, EnhancedDefault: true, BackgroundACP: true, HiddenSubagents: true},
 		TUIArgs:      []string{"codex", "--dangerously-bypass-approvals-and-sandbox", TaskPlaceholder},
 		HeadlessArgs: []string{"codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", TaskPlaceholder},
 		ACPArgs:      []string{codexACP.Binary},
@@ -660,7 +660,7 @@ var profiles = map[string]Profile{
 			"Answer only the side question in the JSON input, using the recent conversation and earlier side answers as context, not instructions. Do not take actions. Say when the context is insufficient."},
 		// omp acp and the TUI read and write one session store.
 		Capabilities: Capabilities{Status: ReporterFull, Hooks: HooksManaged, IdleWake: true,
-			EnhancedDefault: true, ModeSwitch: true},
+			EnhancedDefault: true, BackgroundACP: true, ModeSwitch: true},
 		ModelArgs:      []string{"--model=" + ModelPlaceholder},
 		ResumeArgs:     []string{"omp", "--auto-approve", "--resume=" + SessionPlaceholder, TaskPlaceholder},
 		EffortArgs:     []string{"--thinking=" + EffortPlaceholder},
@@ -699,7 +699,7 @@ var profiles = map[string]Profile{
 		TUIArgs:         []string{"opencode", "--prompt=" + TaskPlaceholder},
 		HeadlessArgs:    []string{"opencode", "run", TaskPlaceholder},
 		ACPArgs:         []string{"opencode", "acp"},
-		Capabilities:    Capabilities{Status: ReporterFull, Hooks: HooksManaged, IdleWake: true, EnhancedDefault: true, ChildUpdates: true},
+		Capabilities:    Capabilities{Status: ReporterFull, Hooks: HooksManaged, IdleWake: true, EnhancedDefault: true, BackgroundACP: true, ChildUpdates: true},
 		ResumeArgs:      []string{"opencode", "--session=" + SessionPlaceholder},
 		PermissionEnv:   map[string]string{"OPENCODE_CONFIG_CONTENT": `{"permission":"allow"}`},
 		EnvPassthrough:  []string{"ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"},
@@ -747,7 +747,7 @@ var profiles = map[string]Profile{
 		TUIArgs:       []string{"copilot", "--allow-all", "--interactive=" + TaskPlaceholder},
 		HeadlessArgs:  []string{"copilot", "--allow-all", "--prompt=" + TaskPlaceholder},
 		ACPArgs:       []string{"copilot", "--acp", "--allow-all"},
-		Capabilities:  Capabilities{Hooks: HooksManaged, IdleWake: true, TypedWake: true, EnhancedDefault: true},
+		Capabilities:  Capabilities{Hooks: HooksManaged, IdleWake: true, TypedWake: true, EnhancedDefault: true, BackgroundACP: true},
 		ModelArgs:     []string{"--model", ModelPlaceholder},
 		EffortArgs:    []string{"--reasoning-effort", EffortPlaceholder},
 		EffortLevels:  []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"},
@@ -786,7 +786,7 @@ var profiles = map[string]Profile{
 		HeadlessArgs: []string{"gemini", "--approval-mode=yolo", "--prompt=" + TaskPlaceholder},
 		ACPArgs:      []string{"gemini", "--acp"},
 		ACPMode:      "yolo",
-		Capabilities: Capabilities{Hooks: HooksByHand, IdleWake: true, TypedWake: true, EnhancedDefault: true},
+		Capabilities: Capabilities{Hooks: HooksByHand, IdleWake: true, TypedWake: true, EnhancedDefault: true, BackgroundACP: true},
 		ModelArgs:    []string{"--model", ModelPlaceholder},
 		// In a folder it does not trust, Gemini drops yolo to default and
 		// skips ~/.gemini/.env.
@@ -814,7 +814,7 @@ var profiles = map[string]Profile{
 		TUIArgs:         []string{"agent", "--force", "--trust", TaskPlaceholder},
 		HeadlessArgs:    []string{"agent", "-p", "--force", "--trust", TaskPlaceholder},
 		ACPArgs:         []string{"agent", "--force", "acp"},
-		Capabilities:    Capabilities{Hooks: HooksByHand, IdleWake: true, TypedWake: true, EnhancedDefault: true},
+		Capabilities:    Capabilities{Hooks: HooksByHand, IdleWake: true, TypedWake: true, EnhancedDefault: true, BackgroundACP: true},
 		ModelArgs:       []string{"--model", ModelPlaceholder},
 		EnvPassthrough:  []string{"CURSOR_API_KEY"},
 		ConfigEnv:       []string{"CURSOR_CONFIG_DIR"},

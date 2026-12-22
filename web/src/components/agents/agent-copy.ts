@@ -57,6 +57,11 @@ export function enhancedSupported(agent: AgentInfo): boolean {
   return agent.enhanced === 'native' || agent.enhanced === 'adapter'
 }
 
+/** Whether setup recommends Enhanced for the agent, installed yet or not. */
+export function suggestsEnhanced(agent: AgentInfo): boolean {
+  return !!agent.enhanced_default && enhancedSupported(agent)
+}
+
 export function enhancedUnavailable(agent: AgentInfo): string | null {
   if (enhancedSupported(agent)) return null
   return agent.source === 'member'
@@ -70,7 +75,7 @@ export function defaultMode(agent: AgentInfo, remembered: LaunchMode | undefined
 }
 
 export function setupMode(agent: AgentInfo, remembered: LaunchMode | undefined): 'tui' | 'acp' {
-  if (!remembered && agent.enhanced_default && enhancedSupported(agent)) return 'acp'
+  if (!remembered && suggestsEnhanced(agent)) return 'acp'
   return defaultMode(agent, remembered) === 'acp' ? 'acp' : 'tui'
 }
 
@@ -107,6 +112,22 @@ export function signedOutTitle(agent: AgentInfo, owner?: string): string {
 
 export function ready(agent: AgentInfo): boolean {
   return agent.installed === true && agent.login_found !== false && !agent.login_problem
+}
+
+export const enhancedAdvice = "Enhanced is needed for full functionality. Standard shows only the agent's terminal."
+
+export const standardNoteTitle = 'Standard leaves out parts of Cloudfield'
+
+/** What a Standard session of the agent lacks next to an Enhanced one. */
+export function standardLosses(agent: AgentInfo): string[] {
+  const name = label(agent)
+  const losses = [
+    `None of ${name}'s messages, tool calls or diffs in Chat. Its work shows in its terminal.`,
+    `Cloudfield cannot show or answer ${name}'s permission prompts. You answer them in the terminal.`,
+    'No model, effort or session mode controls in a running session. You change them in the terminal.',
+  ]
+  if (agent.name === 'claude') losses.push('No cost in Insights or budgets.')
+  return losses
 }
 
 export function modeLines(agent: AgentInfo): { term: string; text: string }[] {

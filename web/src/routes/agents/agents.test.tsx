@@ -171,6 +171,7 @@ describe('agents page', () => {
     expect(screen.getByRole('listitem').textContent).toContain('No Enhanced mode')
     const options = within(await openSelect(mode))
     expect(options.getByRole('option', { name: 'Enhanced' }).getAttribute('aria-disabled')).toBe('true')
+    expect(options.getByRole('option', { name: 'Enhanced' }).textContent).toContain('mycli has no Enhanced support.')
     expect(options.getByRole('option', { name: 'Background' }).hasAttribute('data-disabled')).toBe(false)
   })
 
@@ -211,6 +212,8 @@ describe('agents page', () => {
     await user.click(compare)
     const dialog = within(screen.getByRole('dialog', { name: 'Standard or Enhanced' }))
     expect(dialog.getByText('Works with every agent.')).toBeDefined()
+    const [first] = within(dialog.getByRole('list', { name: 'Standard and Enhanced' })).getAllByRole('listitem')
+    expect(within(first).getByText('Enhanced')).toBeDefined()
     expect(dialog.queryByRole('radio')).toBeNull()
     await user.keyboard('{Escape}')
     await waitFor(() => expect(document.activeElement).toBe(compare))

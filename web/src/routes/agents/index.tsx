@@ -16,7 +16,7 @@ import { AgentSetup } from '@/components/agents/agent-setup'
 import { RemoveAgent } from '@/components/agents/remove-agent'
 import { ModeOverview } from '@/components/agents/mode-comparison'
 import { RunningSignIn, useSignInResult } from '@/components/agents/sign-in-parts'
-import { modes } from '@/components/launch/modes'
+import { modeRefusal, modes } from '@/components/launch/modes'
 import { ArrowLeft, ArrowRightLeft, Bot, ChevronRight, Columns2, LogIn, MessagesSquare, Play, Plus, SquareTerminal, TriangleAlert, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -56,12 +56,15 @@ function DefaultMode({ agent }: { agent: AgentInfo }) {
         {value === 'acp' ? <MessagesSquare className="size-3.5 shrink-0 text-icon-faint" /> : <SquareTerminal className="size-3.5 shrink-0 text-icon-faint" />}
         <SelectValue>{modes.find((mode) => mode.value === value)?.label}</SelectValue>
       </SelectTrigger>
-      <SelectContent>
-        {modes.map((mode) => (
-          <SelectItem key={mode.value} value={mode.value} disabled={mode.value === 'acp' && !enhancedSupported(agent)}>
-            {mode.label}
-          </SelectItem>
-        ))}
+      <SelectContent className="w-72 max-w-[calc(100vw-16px)]">
+        {modes.map((mode) => {
+          const off = mode.value === 'acp' && !enhancedSupported(agent)
+          return (
+            <SelectItem key={mode.value} value={mode.value} disabled={off} description={off ? modeRefusal(agent, agent.name, 'acp')?.reason : mode.description}>
+              {mode.label}
+            </SelectItem>
+          )
+        })}
       </SelectContent>
     </Select>
   )
