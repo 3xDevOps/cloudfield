@@ -1,7 +1,6 @@
 package sshd
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -169,30 +168,7 @@ func (s *Server) OpenHostGuest(ctx context.Context, host domain.HostID, extra []
 	if c == nil {
 		return nil, ErrHostNotLinked
 	}
-	type opened struct {
-		ch  ssh.Channel
-		err error
-	}
-	extra = bytes.Clone(extra)
-	done := make(chan opened, 1)
-	go func() {
-		ch, reqs, err := c.sconn.OpenChannel(hostproto.ChannelGuest, extra)
-		if err == nil {
-			go ssh.DiscardRequests(reqs)
-		}
-		done <- opened{ch, err}
-	}()
-	select {
-	case o := <-done:
-		return o.ch, o.err
-	case <-ctx.Done():
-		go func() {
-			if o := <-done; o.ch != nil {
-				_ = o.ch.Close()
-			}
-		}()
-		return nil, ctx.Err()
-	}
+	return openGuest(ctx, c.sconn, extra)
 }
 
 // watchHost closes the connection of a host that is removed: one removed

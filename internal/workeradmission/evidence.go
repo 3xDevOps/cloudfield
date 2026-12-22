@@ -294,6 +294,18 @@ func (t *Trust) Controller(now time.Time) (Scope, Validity, error) {
 	return t.team(t.st.TeamCertificate, t.usable(now))
 }
 
+// TeamCertificate is the team certificate held, as it was signed, while it
+// verifies under the identity key in force at now: what a worker's end of
+// a link is shown. Like Controller it checks no date of the certificate.
+func (t *Trust) TeamCertificate(now time.Time) (string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if _, _, err := t.team(t.st.TeamCertificate, t.usable(now)); err != nil {
+		return "", err
+	}
+	return t.st.TeamCertificate, nil
+}
+
 // Denied is Config.Denied. The deny list names workers, and a list that
 // names this controller or its team denies it every worker.
 func (t *Trust) Denied(worker string) bool {

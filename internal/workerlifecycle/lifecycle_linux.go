@@ -1,0 +1,457 @@
+package workerlifecycle
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/artifact"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/workercapture"
+	"github.com/3xDevOps/cloudfield/internal/workerplacement"
+	"github.com/3xDevOps/cloudfield/internal/workerpoint"
+	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
+	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+	"github.com/3xDevOps/cloudfield/internal/workerreplace"
+)
+
+var (
+	// ErrOff is a New of a Config that is not switched on.
+	ErrOff = errors.New("worker lifecycle: sessions on workers are off")
+	// ErrState is a call on a session whose placement does not allow it.
+	// Nothing was asked of a worker.
+	ErrState = errors.New("worker lifecycle: the session's placement does not allow that")
+	// ErrUnsettled is a create or a call whose outcome on the worker is
+	// not known. The session's record is as it was: the same call again
+	// asks the same worker the same thing.
+	ErrUnsettled = errors.New("worker lifecycle: the worker's answer is not known")
+	// ErrRefused is a worker's own answer that it did not do what was
+	// asked.
+	ErrRefused = errors.New("worker lifecycle: the worker refused")
+	// ErrNotLost is a replacement of a session whose worker nothing
+	// proves lost.
+	ErrNotLost = errors.New("worker lifecycle: nothing proves the session's worker lost")
+)
+
+// The causes a session leaves a worker for, as Records.UnplaceRun keeps
+// them.
+const (
+	// CauseReleased is a release the worker confirmed.
+	CauseReleased = "released"
+	// CauseNotMade is a create that made no sandbox: the worker refused
+	// it, or nothing was sent before its time to start had passed.
+	CauseNotMade = "not-made"
+)
+
+// Records is the part of *store.DB that keeps where each session's
+// sandbox is and the calls made on it. Every write is kept before it
+// returns, and is store.ErrConflict where the session is not as the write
+// expects.
+type Records interface {
+	WorkerPlacement(ctx context.Context, run domain.RunID) (store.WorkerPlacement, error)
+	WorkerPlacements(ctx context.Context) (map[domain.RunID]store.WorkerPlacement, error)
+	ReserveWorkerGeneration(ctx context.Context, run domain.RunID, expect int64, now time.Time) (int64, error)
+	PlaceRunOnWorker(ctx context.Context, run domain.RunID, generation int64, worker string, now time.Time) error
+	BeginWorkerRelease(ctx context.Context, run domain.RunID, generation int64, now time.Time) error
+	UnplaceRun(ctx context.Context, run domain.RunID, generation int64, cause string, now time.Time) error
+	NextWorkerCall(ctx context.Context, run domain.RunID, generation int64, op string, now time.Time) (store.WorkerCall, error)
+	AnswerWorkerCall(ctx context.Context, id, state, errText string, now time.Time) error
+	WorkerCallCount(ctx context.Context, run domain.RunID, generation int64) (int, error)
+}
+
+var _ Records = (*store.DB)(nil)
+
+// Unused is workerplacement.Config.Unused over records: nil only while no
+// call is recorded for generation of session.
+func Unused(records Records) func(ctx context.Context, scope workerplacement.Scope, session string, generation int64) error {
+	return func(ctx context.Context, _ workerplacement.Scope, session string, generation int64) error {
+		n, err := records.WorkerCallCount(ctx, domain.RunID(session), generation)
+		if err == nil && n != 0 {
+			err = fmt.Errorf("worker lifecycle: %d calls are recorded for session %s generation %d", n, session, generation)
+		}
+		return err
+	}
+}
+
+// Placer is the part of a controller's placement a Lifecycle uses: the
+// create and first boot of *workerplacement.Placer, and the reservation it
+// keeps of a generation, read under its own scope.
+type Placer interface {
+	Create(ctx context.Context, want workerplacement.Want, spec *hostpb.HostSpec) (*hostpb.CallReply, error)
+	FirstBoot(ctx context.Context, session string, generation int64) (*hostpb.CallReply, error)
+	Reservation(session string, generation int64) (workerplacement.Reservation, bool, error)
+}
+
+// Worker is one worker as the controller reaches it on a link it admitted
+// for this controller's team, at the controller's epoch.
+type Worker interface {
+	workerpoint.Worker
+	// Call is a pause, resume or stop of a sandbox the worker holds.
+	Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error)
+	// List is every sandbox the worker holds for the team of the link.
+	List(ctx context.Context) (*hostpb.ListReply, error)
+	// Release is workerrelease.Send on the link.
+	Release(ctx context.Context, op workerrelease.Operation) (workerrelease.Confirmation, error)
+}
+
+// Config is what a Lifecycle is made of. Every field but On is required.
+type Config struct {
+	// On is false unless the caller sets it, and New then makes nothing.
+	On    bool
+	Scope workerplacement.Scope
+
+	Records Records
+	Placer  Placer
+	// Reach is worker on a link admitted for Scope now, and an error
+	// while there is none. It is asked before every use: no answer is
+	// kept from one call to the next. residentOnly is a link kept only
+	// for what the worker already runs.
+	Reach func(ctx context.Context, worker string) (w Worker, residentOnly bool, err error)
+
+	// Recovery, Points and State are those of workerpoint.Points.
+	Recovery workerpoint.Recovery
+	Points   workerpoint.Records
+	State    workerpoint.Mapping
+
+	// Admitted is what the controller kept of the create of generation
+	// of run when its worker first admitted it.
+	Admitted func(ctx context.Context, run domain.RunID, generation int64) (workercapture.Admitted, error)
+	DB       *store.DB
+	Objects  *artifact.Folder
+	// Kept keeps each release operation and its confirmation.
+	Kept *workerrelease.Deliveries
+
+	// Lost answers when src's worker was found lost, and an error unless
+	// that worker is fenced from the team now (workerreplace.Replacement).
+	Lost func(ctx context.Context, src workerrecovery.Session) (time.Time, error)
+	// Replacement is the machine and the generation a session leaving src
+	// is restored on, and the rest of its workerreplace.Replacement. Its
+	// Fenced is set to Lost.
+	Replacement func(ctx context.Context, src workerrecovery.Session) (workerrecovery.Target, workerreplace.Replacement, error)
+
+	Now func() time.Time
+}
+
+// Lifecycle orders the lives of one controller's sessions on workers.
+type Lifecycle struct {
+	cfg    Config
+	points workerpoint.Points
+
+	mu sync.Mutex
+	// busy is the sessions an operation holds.
+	busy map[domain.RunID]bool
+}
+
+// New returns the Lifecycle of cfg. It asks nothing of anybody.
+func New(cfg Config) (*Lifecycle, error) {
+	if !cfg.On {
+		return nil, ErrOff
+	}
+	switch {
+	case cfg.Records == nil || cfg.Placer == nil || cfg.Reach == nil ||
+		cfg.Recovery == nil || cfg.Points == nil || cfg.Admitted == nil || cfg.DB == nil || cfg.Objects == nil || cfg.Kept == nil ||
+		cfg.Lost == nil || cfg.Replacement == nil || cfg.Now == nil:
+		return nil, errors.New("worker lifecycle: incomplete configuration")
+	case cfg.Scope.Operator == "" || cfg.Scope.Team == "" || cfg.Scope.Epoch < 1:
+		return nil, errors.New("worker lifecycle: a lifecycle is of an operator's team, at an epoch that starts at 1")
+	}
+	l := &Lifecycle{cfg: cfg, busy: map[domain.RunID]bool{}}
+	l.points = workerpoint.Points{
+		Recovery: cfg.Recovery, Records: cfg.Points, State: cfg.State, Now: cfg.Now,
+		Reach: func(ctx context.Context, worker string) (workerpoint.Worker, error) { return l.reach(ctx, worker) },
+		Hold:  l.kept,
+	}
+	return l, nil
+}
+
+func (l *Lifecycle) reach(ctx context.Context, worker string) (Worker, error) {
+	w, _, err := l.cfg.Reach(ctx, worker)
+	if err != nil {
+		return nil, fmt.Errorf("worker lifecycle: reach worker %s: %w", worker, err)
+	}
+	return w, nil
+}
+
+type heldKey struct{}
+
+// hold takes run for one operation, against every other operation of this
+// Lifecycle on it, and refuses a session that is taken: nothing waits.
+func (l *Lifecycle) hold(ctx context.Context, run domain.RunID) (context.Context, func(), error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.busy[run] {
+		return nil, nil, fmt.Errorf("%w: session %s has another operation under way", ErrState, run)
+	}
+	l.busy[run] = true
+	return context.WithValue(ctx, heldKey{}, run), func() {
+		l.mu.Lock()
+		delete(l.busy, run)
+		l.mu.Unlock()
+	}, nil
+}
+
+// kept is the Hold of the Lifecycle's Points: it answers only inside the
+// operation that holds run, so a point and a release are taken under the
+// one hold of the operation that asks for them.
+func (l *Lifecycle) kept(ctx context.Context, run domain.RunID) (func(), error) {
+	if held, _ := ctx.Value(heldKey{}).(domain.RunID); held != run || run == "" {
+		return nil, fmt.Errorf("%w: session %s is not held by this operation", ErrState, run)
+	}
+	return func() {}, nil
+}
+
+// Create makes, and does not start, the sandbox of run on a worker the
+// placer selects, and returns the session's placement once that worker
+// answered that it made it. spec, class and endBy are the same at every
+// attempt of a generation.
+//
+// The generation is reserved in the session's record before anything is
+// asked. A create that fails or is not answered leaves the session
+// placing: the same Create asks again for the same generation, and never
+// for another. A create the worker refused, and one whose time to start
+// passed before any worker was selected, made no sandbox: the session is
+// unplaced again with the generation used, and the error says why. Past
+// its time to start with a worker selected, only that worker says whether
+// the sandbox exists: Reconcile asks it.
+func (l *Lifecycle) Create(ctx context.Context, run domain.RunID, spec *hostpb.HostSpec, class string, endBy time.Time) (store.WorkerPlacement, error) {
+	none := store.WorkerPlacement{}
+	ctx, release, err := l.hold(ctx, run)
+	if err != nil {
+		return none, err
+	}
+	defer release()
+	p, err := l.cfg.Records.WorkerPlacement(ctx, run)
+	if err != nil {
+		return none, err
+	}
+	switch p.State {
+	case store.WorkerUnplaced:
+		if p.Generation, err = l.cfg.Records.ReserveWorkerGeneration(ctx, run, p.Generation, l.cfg.Now()); err != nil {
+			return none, err
+		}
+		p.State = store.WorkerPlacing
+	case store.WorkerPlacing:
+	case store.WorkerPlaced:
+		return p, nil
+	default:
+		return none, fmt.Errorf("%w: session %s is %s", ErrState, run, p.State)
+	}
+	want := workerplacement.Want{Session: string(run), Generation: p.Generation, Class: class, EndBy: endBy}
+	reply, err := l.cfg.Placer.Create(ctx, want, spec)
+	if errors.Is(err, workerplacement.ErrExpired) {
+		return l.expired(ctx, run, p, err)
+	}
+	if err != nil {
+		return p, fmt.Errorf("%w: create session %s generation %d: %w", ErrUnsettled, run, p.Generation, err)
+	}
+	switch status := reply.GetStatus(); {
+	case status == hostcall.StatusDone:
+	case status == hostcall.StatusRefused && !hostcall.NeverReceived(reply):
+		return l.notMade(ctx, run, p, fmt.Errorf("%w to create session %s generation %d: %s", ErrRefused, run, p.Generation, reply.GetError()))
+	default:
+		return p, fmt.Errorf("%w: create session %s generation %d: %s: %s", ErrUnsettled, run, p.Generation, status, reply.GetError())
+	}
+	r, ok, err := l.cfg.Placer.Reservation(string(run), p.Generation)
+	if err == nil && (!ok || r.Worker == "") {
+		err = errors.New("the placer answered a create it keeps no selection for")
+	}
+	if err == nil {
+		err = l.cfg.Records.PlaceRunOnWorker(ctx, run, p.Generation, r.Worker, l.cfg.Now())
+	}
+	if err != nil {
+		return p, fmt.Errorf("%w: record the worker of session %s generation %d: %w", ErrUnsettled, run, p.Generation, err)
+	}
+	return store.WorkerPlacement{State: store.WorkerPlaced, Worker: r.Worker, Generation: p.Generation}, nil
+}
+
+// expired answers a create asked for past its time to start. With no
+// worker selected nothing was ever sent to one.
+func (l *Lifecycle) expired(ctx context.Context, run domain.RunID, p store.WorkerPlacement, cause error) (store.WorkerPlacement, error) {
+	r, ok, err := l.cfg.Placer.Reservation(string(run), p.Generation)
+	if err != nil {
+		return p, fmt.Errorf("%w: %w", ErrUnsettled, errors.Join(cause, err))
+	}
+	if ok && r.Worker != "" {
+		return p, fmt.Errorf("%w: worker %s may hold session %s generation %d: %w", ErrUnsettled, r.Worker, run, p.Generation, cause)
+	}
+	return l.notMade(ctx, run, p, cause)
+}
+
+func (l *Lifecycle) notMade(ctx context.Context, run domain.RunID, p store.WorkerPlacement, cause error) (store.WorkerPlacement, error) {
+	if err := l.cfg.Records.UnplaceRun(ctx, run, p.Generation, CauseNotMade, l.cfg.Now()); err != nil {
+		return p, fmt.Errorf("%w: %w", ErrUnsettled, errors.Join(cause, err))
+	}
+	return store.WorkerPlacement{State: store.WorkerUnplaced, Generation: p.Generation}, cause
+}
+
+// FirstBoot starts the sandbox Create made for run, once. A sandbox whose
+// worker is kept only for what it already runs first starts nothing.
+func (l *Lifecycle) FirstBoot(ctx context.Context, run domain.RunID) error {
+	ctx, release, err := l.hold(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer release()
+	p, err := l.placed(ctx, run)
+	if err != nil {
+		return err
+	}
+	reply, err := l.cfg.Placer.FirstBoot(ctx, string(run), p.Generation)
+	if err != nil {
+		return fmt.Errorf("%w: first boot of session %s generation %d: %w", ErrUnsettled, run, p.Generation, err)
+	}
+	return answered("boot", run, p, reply)
+}
+
+// placed is run's placement while it is placed.
+func (l *Lifecycle) placed(ctx context.Context, run domain.RunID) (store.WorkerPlacement, error) {
+	p, err := l.cfg.Records.WorkerPlacement(ctx, run)
+	if err != nil {
+		return store.WorkerPlacement{}, err
+	}
+	if p.State != store.WorkerPlaced || p.Worker == "" || p.Generation < 1 {
+		return store.WorkerPlacement{}, fmt.Errorf("%w: session %s is %s", ErrState, run, p.State)
+	}
+	return p, nil
+}
+
+// settled reports whether reply says what became of a call: done, failed
+// or refused as received.
+func settled(reply *hostpb.CallReply) bool {
+	switch reply.GetStatus() {
+	case hostcall.StatusDone, hostcall.StatusFailed:
+		return true
+	case hostcall.StatusRefused:
+		return !hostcall.NeverReceived(reply)
+	}
+	return false
+}
+
+// answered is nil for a worker's answer that op was done.
+func answered(op string, run domain.RunID, p store.WorkerPlacement, reply *hostpb.CallReply) error {
+	status := reply.GetStatus()
+	switch {
+	case status == hostcall.StatusDone:
+		return nil
+	case settled(reply):
+		return fmt.Errorf("%w to %s session %s generation %d on %s: %s: %s", ErrRefused, op, run, p.Generation, p.Worker, status, reply.GetError())
+	}
+	return fmt.Errorf("%w: %s session %s generation %d on %s: %s: %s", ErrUnsettled, op, run, p.Generation, p.Worker, status, reply.GetError())
+}
+
+// session is run as workerpoint takes it, from the controller's records
+// alone.
+func (l *Lifecycle) session(run domain.RunID, p store.WorkerPlacement) (workerpoint.Session, error) {
+	r, ok, err := l.cfg.Placer.Reservation(string(run), p.Generation)
+	switch {
+	case err != nil:
+		return workerpoint.Session{}, err
+	case !ok || r.Worker != p.Worker || r.Request.CreateID == "":
+		return workerpoint.Session{}, fmt.Errorf("worker lifecycle: no create is kept for session %s generation %d on %s", run, p.Generation, p.Worker)
+	}
+	return workerpoint.Session{
+		Session:  workerrecovery.Session{Team: l.cfg.Scope.Team, Worker: p.Worker, Run: run, Generation: p.Generation},
+		CreateID: r.Request.CreateID, Epoch: l.cfg.Scope.Epoch,
+	}, nil
+}
+
+// call sends op, a pause, resume or stop, for run's sandbox. The call is
+// recorded before it leaves, numbered after the generation's earlier
+// calls, and is the same call at every attempt until an answer that says
+// what became of it is recorded.
+func (l *Lifecycle) call(ctx context.Context, run domain.RunID, op string) (store.WorkerPlacement, error) {
+	p, err := l.placed(ctx, run)
+	if err != nil {
+		return store.WorkerPlacement{}, err
+	}
+	worker, err := l.reach(ctx, p.Worker)
+	if err != nil {
+		return p, err
+	}
+	c, err := l.cfg.Records.NextWorkerCall(ctx, run, p.Generation, op, l.cfg.Now())
+	if err != nil {
+		return p, err
+	}
+	reply, err := worker.Call(ctx, &hostpb.CallRequest{OpId: c.ID, RunId: string(run), Generation: p.Generation, Seq: c.Seq, Op: op})
+	if err == nil && reply.GetOpId() != c.ID {
+		err = fmt.Errorf("the worker answered call %q, not %q", reply.GetOpId(), c.ID)
+	}
+	if err != nil {
+		return p, fmt.Errorf("%w: %s session %s generation %d on %s: %w", ErrUnsettled, op, run, p.Generation, p.Worker, err)
+	}
+	if settled(reply) {
+		if err = l.cfg.Records.AnswerWorkerCall(ctx, c.ID, reply.GetStatus(), reply.GetError(), l.cfg.Now()); err != nil {
+			return p, fmt.Errorf("%w: record the answer to %s of session %s: %w", ErrUnsettled, op, run, err)
+		}
+	}
+	return p, answered(op, run, p, reply)
+}
+
+// Pause pauses run's sandbox and stores the recovery point a pause owes.
+// An error after the pause leaves the sandbox paused and the point owed:
+// Point, with workerpoint.Points.Paused, stores it.
+func (l *Lifecycle) Pause(ctx context.Context, run domain.RunID) (artifact.Point, error) {
+	return l.callThenPoint(ctx, run, "pause", l.points.Paused)
+}
+
+// Stop stops run's sandbox and stores its state disk as a point. A
+// sandbox its worker keeps up for the work on its checkout is not read
+// here: its point is the release's, and the error says so.
+func (l *Lifecycle) Stop(ctx context.Context, run domain.RunID) (artifact.Point, error) {
+	return l.callThenPoint(ctx, run, "stop", l.points.Stopped)
+}
+
+func (l *Lifecycle) callThenPoint(ctx context.Context, run domain.RunID, op string, point func(context.Context, workerpoint.Session) (artifact.Point, error)) (artifact.Point, error) {
+	ctx, release, err := l.hold(ctx, run)
+	if err != nil {
+		return artifact.Point{}, err
+	}
+	defer release()
+	p, err := l.call(ctx, run, op)
+	if err != nil {
+		return artifact.Point{}, err
+	}
+	s, err := l.session(run, p)
+	if err != nil {
+		return artifact.Point{}, err
+	}
+	return point(ctx, s)
+}
+
+// Resume resumes run's paused sandbox on the worker that holds it. It
+// asks no placer, and a link kept only for what the worker already runs
+// carries it.
+func (l *Lifecycle) Resume(ctx context.Context, run domain.RunID) error {
+	ctx, release, err := l.hold(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer release()
+	_, err = l.call(ctx, run, "resume")
+	return err
+}
+
+// Point stores a point of run's sandbox with no call before it: the
+// optional point of a running sandbox (workerpoint.Points.Live), the
+// point a pause still owes (Paused) or a stop's (Stopped).
+func (l *Lifecycle) Point(ctx context.Context, run domain.RunID, take func(workerpoint.Points, context.Context, workerpoint.Session) (artifact.Point, error)) (artifact.Point, error) {
+	ctx, release, err := l.hold(ctx, run)
+	if err != nil {
+		return artifact.Point{}, err
+	}
+	defer release()
+	p, err := l.placed(ctx, run)
+	if err != nil {
+		return artifact.Point{}, err
+	}
+	s, err := l.session(run, p)
+	if err != nil {
+		return artifact.Point{}, err
+	}
+	return take(l.points, ctx, s)
+}

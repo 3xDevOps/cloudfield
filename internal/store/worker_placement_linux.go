@@ -1,0 +1,319 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+)
+
+// WorkersNone is runs.machine of a session on workers while no worker
+// holds its VM. It is no worker's name and no joined machine's ID: neither
+// holds a colon.
+const WorkersNone = "workers:none"
+
+// The states of a session on workers.
+const (
+	// WorkerUnplaced is a session no machine holds.
+	WorkerUnplaced = "unplaced"
+	// WorkerPlacing is a session whose next generation is reserved and
+	// not known to be made.
+	WorkerPlacing = "placing"
+	// WorkerPlaced is a session whose worker answered that it made the VM.
+	WorkerPlaced = "placed"
+	// WorkerReleasing is a placed session whose release was begun.
+	WorkerReleasing = "releasing"
+)
+
+// WorkerPlacement is where the VM of a session on workers is.
+type WorkerPlacement struct {
+	State string
+	// Worker is set while placed and releasing.
+	Worker string
+	// Generation is the newest generation reserved for the session, 0
+	// before the first.
+	Generation int64
+}
+
+// WorkerCall is one call the server makes on a session's VM on a worker
+// after its first boot.
+type WorkerCall struct {
+	ID  string
+	Seq int64
+	Op  string
+}
+
+// AssignRunToWorkers makes run, which never had a VM, a session on
+// workers, unplaced. From then on its machine is never this server.
+// ErrConflict is a session that had a VM, is a spare, is on a machine or
+// is on workers already.
+func (d *DB) AssignRunToWorkers(ctx context.Context, run domain.RunID, now time.Time) error {
+	return d.workerWrite(ctx, run, now, func(tx *sql.Tx, at int64) (bool, error) {
+		moved, err := changed(tx.ExecContext(ctx,
+			`UPDATE runs SET machine = ? WHERE id = ? AND machine = '' AND vm_generation = 0 AND spare = 0`, WorkersNone, run))
+		if err != nil || !moved {
+			return false, err
+		}
+		_, err = tx.ExecContext(ctx,
+			`INSERT INTO worker_placements (run_id, state, changed_at) VALUES (?, ?, ?)`, run, WorkerUnplaced, at)
+		return true, err
+	})
+}
+
+// WorkerPlacement is run's placement on workers, and ErrNotFound for a
+// session that is not on workers.
+func (d *DB) WorkerPlacement(ctx context.Context, run domain.RunID) (WorkerPlacement, error) {
+	p, err := scanWorkerPlacement(d.db.QueryRowContext(ctx,
+		`SELECT p.state, r.machine, r.vm_generation FROM worker_placements p JOIN `+d.runTable()+` r ON r.id = p.run_id
+		 WHERE p.run_id = ?`, run))
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return WorkerPlacement{}, fmt.Errorf("store: read the worker placement of %s: %w", run, err)
+	}
+	return p, err
+}
+
+func scanWorkerPlacement(row interface{ Scan(...any) error }) (WorkerPlacement, error) {
+	var p WorkerPlacement
+	err := row.Scan(&p.State, &p.Worker, &p.Generation)
+	if errors.Is(err, sql.ErrNoRows) {
+		return WorkerPlacement{}, ErrNotFound
+	}
+	if err != nil {
+		return WorkerPlacement{}, err
+	}
+	if p.Worker == WorkersNone {
+		p.Worker = ""
+	}
+	return p, nil
+}
+
+// WorkerPlacements is every session a worker may hold a VM of: those
+// placing, placed and releasing.
+func (d *DB) WorkerPlacements(ctx context.Context) (map[domain.RunID]WorkerPlacement, error) {
+	rows, err := d.db.QueryContext(ctx,
+		`SELECT p.run_id, p.state, r.machine, r.vm_generation FROM worker_placements p JOIN `+d.runTable()+` r ON r.id = p.run_id
+		 WHERE p.state != ?`, WorkerUnplaced)
+	if err != nil {
+		return nil, fmt.Errorf("store: list worker placements: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	placements := map[domain.RunID]WorkerPlacement{}
+	for rows.Next() {
+		var (
+			run domain.RunID
+			p   WorkerPlacement
+		)
+		if err = rows.Scan(&run, &p.State, &p.Worker, &p.Generation); err != nil {
+			return nil, fmt.Errorf("store: list worker placements: %w", err)
+		}
+		if p.Worker == WorkersNone {
+			p.Worker = ""
+		}
+		placements[run] = p
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list worker placements: %w", err)
+	}
+	return placements, nil
+}
+
+// ReserveWorkerGeneration moves an unplaced session from generation
+// expect to the next, placing, and returns that generation. ErrConflict
+// is a session that is not unplaced at expect.
+func (d *DB) ReserveWorkerGeneration(ctx context.Context, run domain.RunID, expect int64, now time.Time) (int64, error) {
+	err := d.workerWrite(ctx, run, now, func(tx *sql.Tx, at int64) (bool, error) {
+		moved, err := changed(tx.ExecContext(ctx,
+			`UPDATE runs SET vm_generation = vm_generation + 1 WHERE id = ? AND vm_generation = ? AND machine = ?
+			 AND EXISTS (SELECT 1 FROM worker_placements p WHERE p.run_id = runs.id AND p.state = ?)`,
+			run, expect, WorkersNone, WorkerUnplaced))
+		if err != nil || !moved {
+			return false, err
+		}
+		_, err = tx.ExecContext(ctx,
+			`UPDATE worker_placements SET state = ?, cause = '', changed_at = ? WHERE run_id = ?`, WorkerPlacing, at, run)
+		return true, err
+	})
+	if err != nil {
+		return 0, err
+	}
+	return expect + 1, nil
+}
+
+// PlaceRunOnWorker moves a session that is placing at generation to
+// placed on worker. A session already placed there at that generation is
+// left as it is. ErrConflict is any other session, and a worker whose
+// name is a joined machine's ID.
+func (d *DB) PlaceRunOnWorker(ctx context.Context, run domain.RunID, generation int64, worker string, now time.Time) error {
+	if worker == "" || worker == WorkersNone {
+		return errors.New("store: place a session on a worker: no worker is named")
+	}
+	return d.workerWrite(ctx, run, now, func(tx *sql.Tx, at int64) (bool, error) {
+		moved, err := changed(tx.ExecContext(ctx,
+			`UPDATE runs SET machine = ? WHERE id = ? AND vm_generation = ? AND machine = ?
+			 AND EXISTS (SELECT 1 FROM worker_placements p WHERE p.run_id = runs.id AND p.state = ?)
+			 AND NOT EXISTS (SELECT 1 FROM hosts h WHERE h.id = ?)`,
+			worker, run, generation, WorkersNone, WorkerPlacing, worker))
+		if err != nil {
+			return false, err
+		}
+		if !moved {
+			p, readErr := scanWorkerPlacement(tx.QueryRowContext(ctx,
+				`SELECT p.state, r.machine, r.vm_generation FROM worker_placements p JOIN `+d.runTable()+` r ON r.id = p.run_id
+				 WHERE p.run_id = ?`, run))
+			return readErr == nil && p == (WorkerPlacement{State: WorkerPlaced, Worker: worker, Generation: generation}), nil
+		}
+		_, err = tx.ExecContext(ctx,
+			`UPDATE worker_placements SET state = ?, changed_at = ? WHERE run_id = ?`, WorkerPlaced, at, run)
+		return true, err
+	})
+}
+
+// BeginWorkerRelease moves a session placed at generation to releasing.
+// One already releasing at that generation is left as it is.
+func (d *DB) BeginWorkerRelease(ctx context.Context, run domain.RunID, generation int64, now time.Time) error {
+	return d.workerWrite(ctx, run, now, func(tx *sql.Tx, at int64) (bool, error) {
+		return changed(tx.ExecContext(ctx,
+			`UPDATE worker_placements SET state = ?, changed_at = CASE WHEN state = ? THEN changed_at ELSE ? END
+			 WHERE run_id = ? AND state IN (?, ?)
+			 AND EXISTS (SELECT 1 FROM `+d.runTable()+` r WHERE r.id = worker_placements.run_id AND r.vm_generation = ?)`,
+			WorkerReleasing, WorkerReleasing, at, run, WorkerPlaced, WorkerReleasing, generation))
+	})
+}
+
+// UnplaceRun moves a session that is placing, placed or releasing at
+// generation to unplaced, for cause. The generation stays used: the next
+// reserve takes the one after it.
+func (d *DB) UnplaceRun(ctx context.Context, run domain.RunID, generation int64, cause string, now time.Time) error {
+	return d.workerWrite(ctx, run, now, func(tx *sql.Tx, at int64) (bool, error) {
+		moved, err := changed(tx.ExecContext(ctx,
+			`UPDATE runs SET machine = ? WHERE id = ? AND vm_generation = ?
+			 AND EXISTS (SELECT 1 FROM worker_placements p WHERE p.run_id = runs.id AND p.state != ?)`,
+			WorkersNone, run, generation, WorkerUnplaced))
+		if err != nil || !moved {
+			return false, err
+		}
+		_, err = tx.ExecContext(ctx,
+			`UPDATE worker_placements SET state = ?, cause = ?, changed_at = ? WHERE run_id = ?`, WorkerUnplaced, cause, at, run)
+		return true, err
+	})
+}
+
+// NextWorkerCall records op as about to leave for generation of run, a
+// session placed at that generation, and returns it: numbered one after
+// the generation's last call, from 4, after the three of its create. While
+// a call of the generation has no answer recorded, the same op is given
+// that call again and another op is ErrConflict.
+func (d *DB) NextWorkerCall(ctx context.Context, run domain.RunID, generation int64, op string, now time.Time) (WorkerCall, error) {
+	id, err := newID("call")
+	if err != nil {
+		return WorkerCall{}, err
+	}
+	call := WorkerCall{ID: id, Op: op}
+	err = d.workerWrite(ctx, run, now, func(tx *sql.Tx, at int64) (bool, error) {
+		var last sql.NullInt64
+		var open WorkerCall
+		scanErr := tx.QueryRowContext(ctx,
+			`SELECT id, seq, op FROM worker_calls WHERE run_id = ? AND generation = ? AND state = ?`,
+			run, generation, HostOpSent).Scan(&open.ID, &open.Seq, &open.Op)
+		switch {
+		case scanErr == nil:
+			call = open
+			return open.Op == op, nil
+		case !errors.Is(scanErr, sql.ErrNoRows):
+			return false, scanErr
+		}
+		if scanErr = tx.QueryRowContext(ctx,
+			`SELECT MAX(seq) FROM worker_calls WHERE run_id = ? AND generation = ?`, run, generation).Scan(&last); scanErr != nil {
+			return false, scanErr
+		}
+		call.Seq = max(last.Int64, 3) + 1
+		return changed(tx.ExecContext(ctx,
+			`INSERT INTO worker_calls (id, run_id, generation, seq, op, state, sent_at)
+			 SELECT ?, p.run_id, ?, ?, ?, ?, ? FROM worker_placements p JOIN `+d.runTable()+` r ON r.id = p.run_id
+			 WHERE p.run_id = ? AND p.state = ? AND r.vm_generation = ?`,
+			call.ID, generation, call.Seq, op, HostOpSent, at, run, WorkerPlaced, generation))
+	})
+	if err != nil {
+		return WorkerCall{}, err
+	}
+	return call, nil
+}
+
+// AnswerWorkerCall records the answer to a call that has none. An
+// answered call is ErrConflict: its answer does not change.
+func (d *DB) AnswerWorkerCall(ctx context.Context, id, state, errText string, now time.Time) error {
+	at, err := encodeTime(now)
+	if err != nil {
+		return fmt.Errorf("store: answer worker call: %w", err)
+	}
+	answered, err := changed(d.db.ExecContext(ctx,
+		`UPDATE worker_calls SET state = ?, error = ?, answered_at = ? WHERE id = ? AND state = ?`,
+		state, errText, at, id, HostOpSent))
+	if err != nil {
+		return fmt.Errorf("store: answer worker call %s: %w", id, err)
+	}
+	if !answered {
+		return fmt.Errorf("store: answer worker call %s: it is answered or unknown: %w", id, ErrConflict)
+	}
+	return nil
+}
+
+// WorkerCallCount is how many calls are recorded for generation of run.
+func (d *DB) WorkerCallCount(ctx context.Context, run domain.RunID, generation int64) (int, error) {
+	var n int
+	if err := d.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM worker_calls WHERE run_id = ? AND generation = ?`, run, generation).Scan(&n); err != nil {
+		return 0, fmt.Errorf("store: count the worker calls of %s: %w", run, err)
+	}
+	return n, nil
+}
+
+// workerWrite runs write, one write of a session on workers, in a
+// transaction a power cut keeps or leaves out whole. write answers false
+// for a session that is not as the write expects, which is ErrNotFound
+// where there is no such session and ErrConflict otherwise.
+func (d *DB) workerWrite(ctx context.Context, run domain.RunID, now time.Time, write func(tx *sql.Tx, at int64) (bool, error)) error {
+	at, err := encodeTime(now)
+	if err != nil {
+		return fmt.Errorf("store: worker placement of %s: %w", run, err)
+	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: worker placement of %s: %w", run, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err = requireDurableWriter(ctx, tx); err != nil {
+		return fmt.Errorf("store: worker placement of %s: %w", run, err)
+	}
+	done, err := write(tx, at)
+	if err != nil {
+		return fmt.Errorf("store: worker placement of %s: %w", run, err)
+	}
+	if !done {
+		var machine string
+		err = tx.QueryRowContext(ctx, `SELECT machine FROM `+d.runTable()+` WHERE id = ?`, run).Scan(&machine)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("store: worker placement of %s: %w", run, err)
+		}
+		return fmt.Errorf("store: worker placement of %s: the session is not as the write expects: %w", run, ErrConflict)
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("store: worker placement of %s: %w", run, err)
+	}
+	return nil
+}
+
+// changed reports whether a write changed a row.
+func changed(result sql.Result, err error) (bool, error) {
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n > 0, err
+}

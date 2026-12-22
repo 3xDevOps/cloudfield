@@ -1066,6 +1066,11 @@ func (s *Scheduler) runPlan(ctx context.Context, entry *supervised, run *domain.
 // unlockCaches once the sidecar publishes the container's cache ownership.
 // A Standard move gives move's pack.
 func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, run *domain.Run, actor *domain.Member, argv []string, profile harness.Profile, plan *EnvironmentPlan, unlockCaches func(), move *standardOpen) (AgentDriver, error) {
+	// A row that names another machine, or says no machine holds the
+	// session's VM, is never answered with a sandbox of this server.
+	if elsewhere(run) {
+		return nil, fmt.Errorf("start session %s: its sandbox is on machine %q, and this server makes no sandbox for it", run.ID, run.Machine)
+	}
 	var native harness.NativeLaunch
 	// A terminal that boots a login shell runs no agent command to prepare.
 	boot, _ := ctx.Value(bootNoticeKey{}).(bootNotice)

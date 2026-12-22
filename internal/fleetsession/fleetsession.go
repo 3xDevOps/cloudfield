@@ -25,6 +25,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/3xDevOps/cloudfield/internal/workerinventory"
 )
 
 // Parts is what the session path needs from the parts of a worker that
@@ -39,6 +40,14 @@ type Parts struct {
 	// Enforcer holds each team on this machine to what the operator's
 	// documents say.
 	Enforcer workercheck.Enforcer
+	// Statements has the checks take the create statements a controller
+	// signs under its team's serve order. Without it every create is
+	// refused.
+	Statements bool
+	// InventoryClock, when set, has the checks keep the journal this
+	// machine's inventory is read from, from before the fleet link hands
+	// them their first document.
+	InventoryClock func() time.Time
 }
 
 func (p Parts) check() error {
@@ -64,6 +73,8 @@ type Sessions struct {
 	limits *applied
 	// keys is set by StartLinked: the keys the fleet link's Serve trusts.
 	keys *fleetlink.LiveKeys
+	// clock is Parts.InventoryClock.
+	clock func() time.Time
 
 	// mu is held while a link is opened, so no deny list becomes owed or
 	// pending between the check for it and the link.
@@ -174,14 +185,14 @@ func Start(ctx context.Context, dataDir string, joined *fleetlink.Joined, parts 
 	}
 	s := &Sessions{
 		limits:      &applied{Enforcer: parts.Enforcer, teams: map[teamkey.Key]bool{}},
-		denyPending: true, links: map[*workercheck.Link]*conn{},
+		denyPending: true, links: map[*workercheck.Link]*conn{}, clock: parts.InventoryClock,
 	}
 	var err error
 	s.worker, err = workercheck.New(workercheck.Config{
 		Operator: joined.Operator, Cell: joined.CellID, Worker: joined.WorkerID,
 		Identity: parts.Identity, Placement: parts.Placement, Enforcer: s.limits,
 		Store:  workercheck.FileStore{Path: filepath.Join(dataDir, "host", "checks.json")},
-		Closed: s.cutLink,
+		Closed: s.cutLink, StatementCreates: parts.Statements, InventoryClock: parts.InventoryClock,
 	})
 	if err != nil {
 		return nil, err
@@ -197,13 +208,38 @@ func Start(ctx context.Context, dataDir string, joined *fleetlink.Joined, parts 
 // While none runs, or the one that does could not keep its keys, no
 // controller opens a link. A link opened earlier goes on.
 func StartLinked(ctx context.Context, dataDir string, joined *fleetlink.Joined, enforcer workercheck.Enforcer) (*Sessions, error) {
+	return startLinked(ctx, dataDir, joined, Parts{Enforcer: enforcer})
+}
+
+// StartServing is StartLinked for a machine that makes session VMs: its
+// checks take a controller's create statements, and keep the inventory
+// journal at clock.
+func StartServing(ctx context.Context, dataDir string, joined *fleetlink.Joined, enforcer workercheck.Enforcer, clock func() time.Time) (*Sessions, error) {
+	if clock == nil {
+		return nil, errors.New("fleet sessions: a machine that makes session VMs keeps its inventory journal, and has no clock for it")
+	}
+	return startLinked(ctx, dataDir, joined, Parts{Enforcer: enforcer, Statements: true, InventoryClock: clock})
+}
+
+func startLinked(ctx context.Context, dataDir string, joined *fleetlink.Joined, parts Parts) (*Sessions, error) {
 	keys := &fleetlink.LiveKeys{}
-	s, err := Start(ctx, dataDir, joined, Parts{Identity: keys.Identity, Placement: keys.Placement, Enforcer: enforcer})
+	parts.Identity, parts.Placement = keys.Identity, keys.Placement
+	s, err := Start(ctx, dataDir, joined, parts)
 	if err != nil {
 		return nil, err
 	}
 	s.keys = keys
 	return s, nil
+}
+
+// Inventory is the sender of this machine's inventory over exchange. A
+// machine has one sender: its caller makes it once. A machine whose checks
+// keep no journal has none.
+func (s *Sessions) Inventory(exchange workerinventory.Exchange) (*workerinventory.Sender, error) {
+	if s.clock == nil {
+		return nil, workercheck.ErrNoInventory
+	}
+	return workerinventory.New(s.worker, exchange, s.clock), nil
 }
 
 // Options is opts with every document of the fleet link handed to the
@@ -382,14 +418,21 @@ func (s *Sessions) Close() {
 // open: a deny list is owed or pending, or the session path is shut down.
 // Like a call, it hands the checks a deny list they could not take again.
 func (s *Sessions) Targets() []workercheck.DialTarget {
+	targets, _ := s.dialable()
+	return targets
+}
+
+// dialable is Targets, and whether a link would open now: with none
+// returned, false says the orders held are not known to be gone.
+func (s *Sessions) dialable() ([]workercheck.DialTarget, bool) {
 	s.mu.Lock()
 	dial := s.open(time.Now()) == nil && !s.denyPending
 	s.mu.Unlock()
 	s.shutCut(false)
 	if !dial {
-		return nil
+		return nil, false
 	}
-	return s.worker.DialTargets()
+	return s.worker.DialTargets(), true
 }
 
 // Dialed is one connection this machine makes to the controller of a
