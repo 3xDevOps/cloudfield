@@ -173,14 +173,29 @@ type worker struct {
 	text   string
 	err    error
 	vms    []*hostpb.VMState
+	// held answers every call as a held team until a thaw.
+	held    bool
+	thaws   int
+	thawErr error
 }
+
+var errHeld = errors.New("the team is held")
 
 func (w *worker) Call(_ context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	w.calls = append(w.calls, req)
+	if w.held {
+		return nil, errHeld
+	}
 	if w.err != nil {
 		return nil, w.err
 	}
 	return &hostpb.CallReply{OpId: req.GetOpId(), Status: w.status, Error: w.text}, nil
+}
+
+func (w *worker) Thaw(context.Context) error {
+	w.thaws++
+	w.held = false
+	return w.thawErr
 }
 
 func (w *worker) List(context.Context) (*hostpb.ListReply, error) {
@@ -258,7 +273,8 @@ func newFixture(t *testing.T) *fixture {
 			}
 			return workerrecovery.Target{}, workerreplace.Replacement{}, errors.New("no replacement in this test")
 		},
-		Now: func() time.Time { return testNow },
+		Held: func(err error) bool { return errors.Is(err, errHeld) },
+		Now:  func() time.Time { return testNow },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -671,5 +687,25 @@ func TestABootAfterAStopIsACallOnTheWorker(t *testing.T) {
 	calls := f.workers["worker-a"].calls
 	if len(calls) != 1 || calls[0].GetOp() != "boot" || calls[0].GetSeq() != 4 || len(f.placer.booted) != 0 {
 		t.Fatalf("calls on the worker %v, first boots %v; want one boot numbered 4 and no first boot", calls, f.placer.booted)
+	}
+}
+
+// A call a held team did not take is sent again, the same call, once the
+// worker thawed the team. A thaw that fails leaves the call unanswered.
+func TestACallToAHeldTeamIsSentAgainAfterAThaw(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.records.placements[testRun] = store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
+	w := f.workers["worker-a"]
+	w.held, w.thawErr = true, errors.New("the link ended")
+	if err := f.life.Resume(t.Context(), testRun); !errors.Is(err, ErrUnsettled) || !f.records.open {
+		t.Fatalf("Resume with a thaw that failed: %v, call open %v; want ErrUnsettled and the call unanswered", err, f.records.open)
+	}
+	w.held, w.thawErr = true, nil
+	if err := f.life.Resume(t.Context(), testRun); err != nil {
+		t.Fatal(err)
+	}
+	if w.thaws != 2 || len(w.calls) != 3 || w.calls[0].GetOpId() != w.calls[2].GetOpId() || w.calls[2].GetSeq() != 4 || len(f.records.calls) != 1 {
+		t.Fatalf("thaws %d, calls %v, recorded %d; want two thaws and one call numbered 4 sent three times", w.thaws, w.calls, len(f.records.calls))
 	}
 }

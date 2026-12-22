@@ -102,6 +102,9 @@ type Worker interface {
 	List(ctx context.Context) (*hostpb.ListReply, error)
 	// Release is workerrelease.Send on the link.
 	Release(ctx context.Context, op workerrelease.Operation) (workerrelease.Confirmation, error)
+	// Thaw lifts the hold the worker keeps on the team after it lost the
+	// controller or restarted.
+	Thaw(ctx context.Context) error
 }
 
 // Config is what a Lifecycle is made of. Every field but On is required.
@@ -143,6 +146,10 @@ type Config struct {
 	// held to lostAt.
 	Replacement func(ctx context.Context, src workerrecovery.Session, lostAt time.Time) (workerrecovery.Target, workerreplace.Replacement, error)
 
+	// Held reports whether err is a worker's answer that it holds the
+	// team and so did not take the call (linkwire.IsTeamHeld).
+	Held func(err error) bool
+
 	Now func() time.Time
 }
 
@@ -162,7 +169,7 @@ func New(cfg Config) (*Lifecycle, error) {
 		return nil, ErrOff
 	}
 	switch {
-	case cfg.Records == nil || cfg.Placer == nil || cfg.Reach == nil ||
+	case cfg.Records == nil || cfg.Placer == nil || cfg.Reach == nil || cfg.Held == nil ||
 		cfg.Recovery == nil || cfg.Points == nil || cfg.Admitted == nil || cfg.DB == nil || cfg.Objects == nil || cfg.Kept == nil ||
 		cfg.Lost == nil || cfg.Replacement == nil || cfg.Now == nil:
 		return nil, errors.New("worker lifecycle: incomplete configuration")
@@ -386,7 +393,15 @@ func (l *Lifecycle) call(ctx context.Context, run domain.RunID, op string) (stor
 	if err != nil {
 		return p, err
 	}
-	reply, err := worker.Call(ctx, &hostpb.CallRequest{OpId: c.ID, RunId: string(run), Generation: p.Generation, Seq: c.Seq, Op: op})
+	req := &hostpb.CallRequest{OpId: c.ID, RunId: string(run), Generation: p.Generation, Seq: c.Seq, Op: op}
+	reply, err := worker.Call(ctx, req)
+	// A held team did not take the call: once the worker thawed it, the
+	// same call is sent again. Held a second time, it stays unanswered.
+	if err != nil && l.cfg.Held(err) {
+		if err = worker.Thaw(ctx); err == nil {
+			reply, err = worker.Call(ctx, req)
+		}
+	}
 	if err == nil && reply.GetOpId() != c.ID {
 		err = fmt.Errorf("the worker answered call %q, not %q", reply.GetOpId(), c.ID)
 	}
