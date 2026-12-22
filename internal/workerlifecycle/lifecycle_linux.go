@@ -175,12 +175,15 @@ type Config struct {
 
 	// Routed has the streams a sandbox opens to this controller taken
 	// for generation of run from worker, and from no other machine or
-	// generation, from the controller's own records alone. It is asked
-	// once the session is placed and before each boot; asked again it
-	// changes nothing. Ended ends that, for exactly that generation: a
-	// newer generation's is left as it is.
-	Routed func(ctx context.Context, run domain.RunID, worker string, generation int64) error
-	Ended  func(run domain.RunID, generation int64)
+	// generation, from what the controller itself kept for that
+	// generation. It is asked just before the first boot and before each
+	// later boot; asked again it changes nothing. Ended stops that for a
+	// sandbox that stopped and may boot again, and Released for one that
+	// is gone from its worker, each for exactly that generation: a newer
+	// generation's is left as it is.
+	Routed   func(ctx context.Context, run domain.RunID, worker string, generation int64) error
+	Ended    func(ctx context.Context, run domain.RunID, generation int64) error
+	Released func(ctx context.Context, run domain.RunID, generation int64) error
 
 	// Held reports whether err is a worker's answer that it holds the
 	// team and so did not take the call (linkwire.IsTeamHeld).
@@ -205,7 +208,7 @@ func New(cfg Config) (*Lifecycle, error) {
 		return nil, ErrOff
 	}
 	switch {
-	case cfg.Records == nil || cfg.Placer == nil || cfg.Reach == nil || cfg.Stage == nil || cfg.Unstage == nil || cfg.StageSaved == nil || cfg.Held == nil || cfg.Routed == nil || cfg.Ended == nil ||
+	case cfg.Records == nil || cfg.Placer == nil || cfg.Reach == nil || cfg.Stage == nil || cfg.Unstage == nil || cfg.StageSaved == nil || cfg.Held == nil || cfg.Routed == nil || cfg.Ended == nil || cfg.Released == nil ||
 		cfg.Recovery == nil || cfg.Points == nil || cfg.Admitted == nil || cfg.DB == nil || cfg.Objects == nil || cfg.Kept == nil ||
 		cfg.Lost == nil || cfg.Replacement == nil || cfg.Now == nil:
 		return nil, errors.New("worker lifecycle: incomplete configuration")
@@ -288,8 +291,7 @@ func (l *Lifecycle) Make(ctx context.Context, run domain.RunID, generation int64
 	return l.create(ctx, run, spec, class, endBy, byRecord, generation)
 }
 
-// Route takes the streams of run's placed sandbox, as Create does once it
-// placed the session. It is for a session whose sandbox is up and whose
+// Route takes the streams of run's placed sandbox, as a boot does first. It is for a session whose sandbox is up and whose
 // streams could not be taken then, as after a handover: nothing else is
 // asked or changed.
 func (l *Lifecycle) Route(ctx context.Context, run domain.RunID) error {
@@ -373,7 +375,7 @@ func (l *Lifecycle) create(ctx context.Context, run domain.RunID, spec *hostpb.H
 		p.State = store.WorkerPlacing
 	case store.WorkerPlacing:
 	case store.WorkerPlaced:
-		return l.routed(ctx, run, p)
+		return p, nil
 	default:
 		return none, fmt.Errorf("%w: session %s is %s", ErrState, run, p.State)
 	}
@@ -432,12 +434,12 @@ func (l *Lifecycle) create(ctx context.Context, run domain.RunID, spec *hostpb.H
 	if err != nil {
 		return p, fmt.Errorf("%w: record the worker of session %s generation %d: %w", ErrUnsettled, run, p.Generation, err)
 	}
-	return l.routed(ctx, run, store.WorkerPlacement{State: store.WorkerPlaced, Worker: r.Worker, Generation: p.Generation})
+	return store.WorkerPlacement{State: store.WorkerPlaced, Worker: r.Worker, Generation: p.Generation}, nil
 }
 
 // routed answers a placed session once its streams are taken. A failure
-// leaves the session placed, and is an error: the same Create asks again
-// before any boot.
+// leaves the session placed and its sandbox as it is, and is an error:
+// the boot it came before is not sent, and the same call asks again.
 func (l *Lifecycle) routed(ctx context.Context, run domain.RunID, p store.WorkerPlacement) (store.WorkerPlacement, error) {
 	if err := l.cfg.Routed(ctx, run, p.Worker, p.Generation); err != nil {
 		return p, fmt.Errorf("%w: take the streams of session %s generation %d on %s: %w", ErrUnsettled, run, p.Generation, p.Worker, err)
@@ -490,7 +492,8 @@ func (l *Lifecycle) notMade(ctx context.Context, run domain.RunID, p store.Worke
 	return store.WorkerPlacement{State: store.WorkerUnplaced, Generation: p.Generation}, cause
 }
 
-// FirstBoot starts the sandbox Create made for run, once. A sandbox whose
+// FirstBoot starts the sandbox Create made for run, once, after its
+// streams are taken. A sandbox whose
 // worker is kept only for what it already runs first starts nothing.
 func (l *Lifecycle) FirstBoot(ctx context.Context, run domain.RunID) error {
 	ctx, release, err := l.hold(ctx, run)
@@ -500,6 +503,9 @@ func (l *Lifecycle) FirstBoot(ctx context.Context, run domain.RunID) error {
 	defer release()
 	p, err := l.placed(ctx, run)
 	if err != nil {
+		return err
+	}
+	if _, err = l.routed(ctx, run, p); err != nil {
 		return err
 	}
 	reply, err := l.cfg.Placer.FirstBoot(ctx, string(run), p.Generation)
@@ -625,14 +631,20 @@ func (l *Lifecycle) callThenPoint(ctx context.Context, run domain.RunID, op stri
 	if err != nil {
 		return artifact.Point{}, err
 	}
+	// The stopped sandbox's streams are stopped, and its point is taken
+	// whether or not that succeeded: both are owed.
+	var ended error
 	if op == "stop" {
-		l.cfg.Ended(run, p.Generation)
+		if ended = l.cfg.Ended(ctx, run, p.Generation); ended != nil {
+			ended = fmt.Errorf("%w: stop the streams of session %s generation %d: %w", ErrUnsettled, run, p.Generation, ended)
+		}
 	}
 	s, err := l.session(run, p)
 	if err != nil {
-		return artifact.Point{}, err
+		return artifact.Point{}, errors.Join(err, ended)
 	}
-	return point(ctx, s)
+	taken, err := point(ctx, s)
+	return taken, errors.Join(err, ended)
 }
 
 // Resume resumes run's paused sandbox on the worker that holds it. It

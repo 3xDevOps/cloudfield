@@ -336,8 +336,13 @@ func newFixture(t *testing.T) *fixture {
 			f.routes = append(f.routes, fmt.Sprintf("route %s %s %d", run, worker, generation))
 			return f.routeErr
 		},
-		Ended: func(run domain.RunID, generation int64) {
+		Ended: func(_ context.Context, run domain.RunID, generation int64) error {
 			f.routes = append(f.routes, fmt.Sprintf("end %s %d", run, generation))
+			return nil
+		},
+		Released: func(_ context.Context, run domain.RunID, generation int64) error {
+			f.routes = append(f.routes, fmt.Sprintf("released %s %d", run, generation))
+			return nil
 		},
 		Held: func(err error) bool { return errors.Is(err, errHeld) },
 		Now:  func() time.Time { return testNow },
@@ -925,23 +930,25 @@ func TestACreateThatMayHaveLeftIsNotStagedAgain(t *testing.T) {
 	}
 }
 
-// A placed session's streams are taken before any boot: a failure leaves
-// it placed and unstarted, and the same Create asks again. A stop ends
-// them for its own generation, and a boot after it takes them again.
-func TestStreamsAreTakenBeforeABootAndEndedAfterAStop(t *testing.T) {
+// A sandbox's streams are taken just before its first boot and before
+// each later boot, not at its create: a failure sends no boot and leaves
+// the session placed. A stop stops them for its own generation.
+func TestStreamsAreTakenBeforeEachBootAndStoppedAfterAStop(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.placer.reservation, f.placer.reserved = selected(1), true
 	placed := store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
-	f.routeErr = errors.New("no route")
-	end := testNow.Add(time.Hour)
-	if got, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end); !errors.Is(err, ErrUnsettled) || got != placed {
-		t.Fatalf("Create with no route = %+v, %v; want placed and ErrUnsettled", got, err)
+	if _, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", testNow.Add(time.Hour)); err != nil || len(f.routes) != 0 {
+		t.Fatalf("Create: %v, routes %q; want none taken at the create", err, f.routes)
+	}
+	f.routeErr = errors.New("nothing is served for that generation")
+	if err := f.life.FirstBoot(t.Context(), testRun); !errors.Is(err, ErrUnsettled) || len(f.placer.booted) != 0 {
+		t.Fatalf("FirstBoot with no route: %v, boots %v; want ErrUnsettled and no boot sent", err, f.placer.booted)
 	}
 	f.want(t, placed)
 	f.routeErr = nil
-	if _, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end); err != nil || len(f.placer.created) != 1 {
-		t.Fatalf("Create again: %v, creates %d; want the route taken and no second create", err, len(f.placer.created))
+	if err := f.life.FirstBoot(t.Context(), testRun); err != nil {
+		t.Fatal(err)
 	}
 	// The stop is done; the point it owes cannot be stored here.
 	_, _ = f.life.Stop(t.Context(), testRun)
@@ -954,8 +961,8 @@ func TestStreamsAreTakenBeforeABootAndEndedAfterAStop(t *testing.T) {
 		t.Fatalf("routes %q; want %q", f.routes, want)
 	}
 	calls := f.workers["worker-a"].calls
-	if len(calls) != 2 || calls[0].GetOp() != "stop" || calls[1].GetOp() != "boot" {
-		t.Fatalf("calls on the worker: %v; want a stop then a boot", calls)
+	if len(calls) != 2 || calls[0].GetOp() != "stop" || calls[1].GetOp() != "boot" || len(f.placer.booted) != 1 {
+		t.Fatalf("calls on the worker %v, first boots %v; want one first boot, a stop, then a boot", calls, f.placer.booted)
 	}
 }
 
