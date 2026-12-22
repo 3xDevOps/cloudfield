@@ -17,8 +17,7 @@ const (
 	// characters. Unicode's stream-safe format has at most 30 in a row.
 	maxCellText = 1 << 10
 	// maxCombining is about how many bytes of combining characters a screen
-	// and its scrollback take from output: 300 a cell at 120x30. Repeats of
-	// such characters add to that.
+	// and its scrollback take: 300 a cell at 120x30.
 	maxCombining = 8 << 20
 
 	// maxLinkMarkers is the number of line markers, and maxLinkBytes the bytes
@@ -69,15 +68,34 @@ func (s *terminalScreen) bound() {
 func (s *terminalScreen) repeats(count int) int {
 	cols := s.term.Cols()
 	most := (2*s.term.Rows()+snapshotScrollback+1)*cols + maxScreenCols
-	if count <= most {
+	if count > most {
+		// Whole rows of both cols characters and cols/2 wide ones.
+		whole := cols
+		if cols%2 == 1 {
+			whole *= cols / 2
+		}
+		count = most + (count-most)%whole
+	}
+
+	// The library reads the text to copy from one of these cells, and lays out
+	// all the copies at once. Copies as long as the longer of the two stay
+	// within what is left of maxCombining, but for one.
+	buf := s.term.Buffer()
+	line, size := buf.Lines.Get(buf.YBase+buf.Y), 0
+	for x := max(buf.X-2, 0); line != nil && x < buf.X; x++ {
+		if line.IsCombined(x) != 0 {
+			size = max(size, len(line.GetString(x)))
+		}
+	}
+	if size == 0 {
 		return count
 	}
-	// Whole rows of both cols characters and cols/2 wide ones.
-	whole := cols
-	if cols%2 == 1 {
-		whole *= cols / 2
+	if s.combining+count*size > maxCombining {
+		s.boundCells()
 	}
-	return most + (count-most)%whole
+	count = min(count, max((maxCombining-s.combining)/size, 1))
+	s.combining += count * size
+	return count
 }
 
 // cutCell keeps the first whole characters of a cell's combined text within

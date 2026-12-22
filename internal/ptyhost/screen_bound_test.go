@@ -95,6 +95,15 @@ func TestAScreenBoundsRepeatedText(t *testing.T) {
 	if got := screen.term.Buffer().Lines.Get(0).GetString(117); !strings.HasPrefix(got, "日"+marks) {
 		t.Fatalf("cell = %.60q, want it to begin with its own text", got)
 	}
+
+	screen = sizedScreen(t, 120, 30)
+	for range 80 {
+		screen.write([]byte("e" + strings.Repeat("\u0301", 400) + "\x1b[300b"))
+	}
+	requireOn(t, screen)
+	if screen.combining > maxCombining {
+		t.Fatalf("cells hold %d bytes of combining characters, want at most about %d", screen.combining, maxCombining)
+	}
 }
 
 func TestAScreenRepeatsAfterAResize(t *testing.T) {
