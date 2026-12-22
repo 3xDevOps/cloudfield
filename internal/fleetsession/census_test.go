@@ -20,7 +20,7 @@ import (
 func TestTheCensusCountsEveryTeamsVMsOnce(t *testing.T) {
 	h := newLot(t, true)
 	census := h.service.Census(h.yard.List, nil)
-	if got, err := census(); err != nil || len(got.Sessions) != 0 {
+	if got, err := census(t.Context()); err != nil || len(got.Sessions) != 0 {
 		t.Fatalf("the census of a machine with no VM = %+v, %v", got, err)
 	}
 
@@ -37,7 +37,7 @@ func TestTheCensusCountsEveryTeamsVMsOnce(t *testing.T) {
 	}
 	read := func() map[wakepool.ID]VM {
 		t.Helper()
-		got, err := census()
+		got, err := census(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -73,7 +73,7 @@ func TestTheCensusCountsEveryTeamsVMsOnce(t *testing.T) {
 	gone := h.yard.vms[teamB+"-run-1"]
 	delete(h.yard.vms, teamB+"-run-1")
 	h.yard.mu.Unlock()
-	got, err := census()
+	got, err := census(t.Context())
 	if err != nil || len(got.Sessions) != 2 || got.Sandboxes[teamkey.Key(teamB)] != 0 {
 		t.Errorf("the census with a record and no VM = %+v, %v", got, err)
 	}
@@ -83,12 +83,12 @@ func TestTheCensusCountsEveryTeamsVMsOnce(t *testing.T) {
 	h.yard.vms[teamB+"-run-1"] = gone
 	h.yard.vms[teamB+"-run-7"] = &vm.VM{Key: teamB + "-run-7", UnitActive: true}
 	h.yard.mu.Unlock()
-	if got, err = census(); err == nil {
+	if got, err = census(t.Context()); err == nil {
 		t.Errorf("a VM the checks record nothing of was counted or dropped: %+v", got)
 	}
 	unread := errors.New("the engine cannot list its VMs")
 	failing := h.service.Census(func(context.Context) ([]vm.VM, error) { return nil, unread }, nil)
-	if _, err = failing(); !errors.Is(err, unread) {
+	if _, err = failing(t.Context()); !errors.Is(err, unread) {
 		t.Errorf("a census with no list = %v", err)
 	}
 }
@@ -138,7 +138,7 @@ func TestStagedDisksCountAsOneSandbox(t *testing.T) {
 	h.service.BindClaims(staged)
 
 	disks = []Staged{{Team: teamkey.Key(teamA), Session: "run-1"}}
-	got, err := census()
+	got, err := census(t.Context())
 	if err != nil || len(got.Sessions) != 0 || got.Sandboxes[teamkey.Key(teamA)] != 1 {
 		t.Fatalf("the census of disks staged with no VM = %+v, %v", got, err)
 	}
@@ -151,7 +151,7 @@ func TestStagedDisksCountAsOneSandbox(t *testing.T) {
 	mu.Lock()
 	unread = errors.New("the claims cannot be read")
 	mu.Unlock()
-	if _, err = census(); !errors.Is(err, unread) {
+	if _, err = census(t.Context()); !errors.Is(err, unread) {
 		t.Errorf("a census with no listing of staged disks = %v", err)
 	}
 	if reply, createErr := h.service.Create(ctx, h.stated(teamA, firstOfA, nil), createCall("op-create", 2)); createErr == nil {
@@ -172,7 +172,7 @@ func TestStagedDisksCountAsOneSandbox(t *testing.T) {
 	if ofA != 1 || ofB != 1 {
 		t.Errorf("the creates were weighed with %d and %d sandboxes, want one each", ofA, ofB)
 	}
-	if got, err = census(); err != nil || got.Sandboxes[teamkey.Key(teamA)] != 1 || got.Sandboxes[teamkey.Key(teamB)] != 1 {
+	if got, err = census(t.Context()); err != nil || got.Sandboxes[teamkey.Key(teamA)] != 1 || got.Sandboxes[teamkey.Key(teamB)] != 1 {
 		t.Errorf("the census once the VMs are made = %+v, %v", got, err)
 	}
 }

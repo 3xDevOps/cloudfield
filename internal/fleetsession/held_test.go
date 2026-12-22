@@ -5,11 +5,13 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/wakepool"
@@ -149,5 +151,139 @@ func TestHeldRecordsSayWhatTheMachineHoldsAndOnlyWhatItRead(t *testing.T) {
 
 	if _, now := r.engine.reached(); !slices.Equal(now, called) {
 		t.Fatalf("reading the held records called %v on the machine's VMs, after %v", now, called)
+	}
+}
+
+// stalledCensus opens accounts again over r's, with the census of the
+// machine's own checks (CensusOf) and a list of VMs that, once stalled is
+// set, answers only when its context ends: a monitor that took the call
+// and stopped answering. reads counts the lists asked for.
+func stalledCensus(t *testing.T, a *Accounts, records func() []workercheck.Resident, listed []vm.VM) (accounts *Accounts, stalled *atomic.Bool, reads *atomic.Int64) {
+	t.Helper()
+	stalled, reads = &atomic.Bool{}, &atomic.Int64{}
+	over := make(chan struct{})
+	t.Cleanup(func() { close(over) })
+	parts := a.parts
+	parts.Census = CensusOf(records, func(ctx context.Context) ([]vm.VM, error) {
+		reads.Add(1)
+		if !stalled.Load() {
+			return listed, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-over:
+			return nil, errors.New("the list of VMs never answered")
+		}
+	}, nil)
+	accounts, err := OpenAccounts(parts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return accounts, stalled, reads
+}
+
+// heldWithin reads the held records and fails the test when the read is
+// not back long after ctx ended.
+func heldWithin(ctx context.Context, t *testing.T, s *Sessions, teams *hostvm.Teams, accounts *Accounts) ([]fleetlink.HeldRecord, error) {
+	t.Helper()
+	type read struct {
+		records []fleetlink.HeldRecord
+		err     error
+	}
+	done := make(chan read, 1)
+	go func() {
+		records, err := s.HeldRecords(ctx, teams, accounts)
+		done <- read{records, err}
+	}()
+	select {
+	case got := <-done:
+		return got.records, got.err
+	case <-time.After(30 * time.Second):
+		t.Fatal("the held records were still being read 30s on, past the end of their context")
+		return nil, nil
+	}
+}
+
+// A machine that holds no displaced record answers at once: it lists no
+// VM and does not wait for the accounts, whose turn a start may hold
+// behind a VM that stopped answering.
+func TestHeldRecordsOfNothingHeldReadNoVMAndNoAccount(t *testing.T) {
+	r := newReleasing(t)
+	if held := r.s.worker.Held(); len(held) != 0 {
+		t.Fatalf("the house holds %+v before any team's epoch rose", held)
+	}
+	b := newAccountBench(t, 2, 0)
+	accounts, stalled, reads := stalledCensus(t, b.open(), func() []workercheck.Resident { return nil }, nil)
+	stalled.Store(true)
+	before := reads.Load()
+	accounts.mu.Lock()
+	defer accounts.mu.Unlock()
+
+	records, err := heldWithin(t.Context(), t, r.s, r.teams, accounts)
+	if err != nil || len(records) != 0 {
+		t.Fatalf("the held records of a machine that holds none = %+v, %v", records, err)
+	}
+	if now := reads.Load(); now != before {
+		t.Fatalf("an empty capture listed the machine's VMs %d times", now-before)
+	}
+}
+
+// A capture ends with its context: behind a list of VMs that stopped
+// answering, and behind a start that holds the accounts' turn. Neither
+// keeps the turn afterwards, and the next capture reads the records.
+func TestHeldRecordsEndWithTheirContextBehindAStalledVMRead(t *testing.T) {
+	r := newRetiring(t)
+	e := &heldEngine{engine: r.engine, up: map[string]bool{}, unread: map[string]error{}}
+	teams := hostvm.NewTeams(e, r.egress, r.group, func() scheduler.MachineStatus { return scheduler.MachineStatus{} }, r.dir, r.s.Team,
+		func(string) (func(), error) { return func() {}, nil })
+	t.Cleanup(func() { _ = teams.Close() })
+	accounts, stalled, reads := stalledCensus(t, r.a, func() []workercheck.Resident { return r.s.worker.Residents() },
+		[]vm.VM{{Key: teamA + "-" + releaseRun}, {Key: teamB + "-" + releaseRun}})
+	if len(r.s.worker.Held()) == 0 {
+		t.Fatal("the house holds no displaced record")
+	}
+	short := func() context.Context {
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		t.Cleanup(cancel)
+		return ctx
+	}
+	free := func(what string) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for !accounts.mu.TryLock() {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: the accounts' turn is still held", what)
+			}
+			time.Sleep(time.Millisecond)
+		}
+		accounts.mu.Unlock()
+	}
+
+	stalled.Store(true)
+	before := reads.Load()
+	if records, err := heldWithin(short(), t, r.s, teams, accounts); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a capture behind a list of VMs that never answers = %+v, %v", records, err)
+	}
+	if now := reads.Load(); now != before+1 {
+		t.Fatalf("the capture listed the machine's VMs %d times, want once", now-before)
+	}
+	free("after a capture behind a stalled list")
+
+	stalled.Store(false)
+	accounts.mu.Lock()
+	before = reads.Load()
+	records, err := heldWithin(short(), t, r.s, teams, accounts)
+	accounts.mu.Unlock()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a capture behind a start that holds the accounts' turn = %+v, %v", records, err)
+	}
+	if now := reads.Load(); now != before {
+		t.Fatalf("a capture that never had the turn listed the machine's VMs %d times", now-before)
+	}
+	free("after a capture that gave up its wait")
+
+	if records, err = heldWithin(t.Context(), t, r.s, teams, accounts); err != nil || len(records) == 0 {
+		t.Fatalf("the capture after both = %+v, %v", records, err)
 	}
 }
