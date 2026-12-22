@@ -30,17 +30,28 @@ func (r *Residents) accounted() *Accounts {
 }
 
 // errNoFloor is a start or a wake the machine's accounts give no floor.
-// class is the line it crossed, as a controller is told it.
-type errNoFloor struct{ class hostcall.Class }
+// class is the line it crossed, as a controller is told it. ended says
+// the attempt itself is over on this machine, or another holds the
+// session's floor: asking again with the same key never gets one.
+type errNoFloor struct {
+	class hostcall.Class
+	ended bool
+}
 
-func (e *errNoFloor) Error() string { return "this machine has no floor for the session now" }
+func (e *errNoFloor) Error() string {
+	if e.ended {
+		return "this start or wake has ended on this machine or another is under way, and is not carried out again"
+	}
+	return "this machine has no floor for the session now"
+}
 
 // floor asks the machine's accounts for the floor of one start or wake of
 // team's session, named by key, and returns what settles it once the
 // caller knows what became of it. A machine with no accounts settles
 // nothing. An *errNoFloor refuses the call with nothing written: the same
-// key asked again is the same attempt. Any other error is the machine's
-// own. The session's turn is held.
+// key asked again is the same attempt, and one that has ended, as after a
+// restart found it had started nothing, is refused for good. Any other
+// error is the machine's own. The session's turn is held.
 func (r *Residents) floor(team teamkey.Key, run string, generation int64, kind wakepool.Kind, key string, sandboxes int64) (settle func(Outcome), err error) {
 	a := r.accounted()
 	if a == nil {
@@ -58,6 +69,10 @@ func (r *Residents) floor(team teamkey.Key, run string, generation int64, kind w
 		return nil, &errNoFloor{class: hostcall.ClassCPU}
 	case errors.Is(err, ErrNoShare), errors.Is(err, ErrShareRevision), errors.Is(err, ErrNoPart):
 		return nil, &errNoFloor{class: hostcall.ClassTeam}
+	case errors.Is(err, wakepool.ErrStale), errors.Is(err, wakepool.ErrBusy):
+		// A definite answer: its caller makes a new start under a new
+		// generation, or sends a new call for a wake.
+		return nil, &errNoFloor{ended: true}
 	case err != nil:
 		slog.Warn("fleet sessions: the machine's accounts did not answer", "team", team, "session", run, "error", err)
 		return nil, err
