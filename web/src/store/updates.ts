@@ -1,3 +1,4 @@
+import { toast } from 'sonner'
 import { ApiError, codeMethodNotFound, type Api, type UpgradeRequired } from '@/lib/api'
 import { capability } from '@/lib/capability'
 import { message } from '@/lib/format'
@@ -59,6 +60,10 @@ export interface UpdatesSlice {
   serverChecking: boolean
   clientApply: ClientApply
   clientBuild: UpdateBuildStatus | null
+  /** The update is installed and its restart waits for unsent work. */
+  restartHeld: boolean
+  /** An automatic update runs with the shell still up, because it holds unsent work. */
+  updateBehindShell: boolean
 }
 
 export const createUpdatesSlice: SliceCreator<UpdatesSlice> = (set) => ({
@@ -69,9 +74,11 @@ export const createUpdatesSlice: SliceCreator<UpdatesSlice> = (set) => ({
   serverChecking: false,
   clientApply: { name: 'idle' },
   clientBuild: null,
+  restartHeld: false,
+  updateBehindShell: false,
 })
 
-function gatedBy(s: Pick<RootState, 'updateRequired'>, update: UpdateStatus | null): boolean {
+export function gatedBy(s: Pick<RootState, 'updateRequired'>, update: UpdateStatus | null): boolean {
   return s.updateRequired !== null || update?.client_update_required === true
 }
 
@@ -120,6 +127,7 @@ export async function checkClient(store: Store, client: Api, refresh = false): P
   const asked = store.getState().info
   try {
     const status = await client.localUpdateCheck(refresh)
+    if (status.updated_to) toast.success(`Updated to ${status.updated_to}`)
     if (id === c.issued) {
       // A failed lookup keeps the last release it found; the server half is fresh.
       const previous = store.getState().update
@@ -189,14 +197,19 @@ export async function checkForUpdates(
 
 /**
  * update.apply after a fresh check, then update.status polls while the
- * desktop-app rebuild it may start is running.
+ * desktop-app rebuild it may start is running. With `gate`, the restart that
+ * ends it waits while `gate.unsent()`; `auto` says no person asked.
  */
-export async function applyClientUpdate(store: Store, client: Api): Promise<void> {
+export async function applyClientUpdate(store: Store, client: Api, gate?: { auto?: boolean; unsent: () => boolean }): Promise<void> {
   store.setState({ clientApply: { name: 'applying' }, clientBuild: null })
   let result: UpdateApplyResult
   let version = ''
   try {
     const fresh = await checkClient(store, client, true)
+    if (gate?.auto && !fresh.auto_apply) {
+      store.setState({ clientApply: { name: 'idle' } })
+      return
+    }
     const required = store.getState().updateRequired
     const gated = gatedBy(store.getState(), fresh)
     version = installTarget(fresh, gated)
@@ -225,10 +238,10 @@ export async function applyClientUpdate(store: Store, client: Api): Promise<void
       return
     }
     store.getState().setInstallingUpdate(true)
-    result = await client.localUpdateApply()
+    result = await client.localUpdateApply(gate && { auto: gate.auto, hold: true })
     // Only `restarting` says the gateway is going away on purpose; an
     // unsupervised gateway stays, and the flag is never cleared.
-    if (result.restarting) store.getState().setGatewayRestarting(true)
+    if (result.restarting && !gate) store.getState().setGatewayRestarting(true)
     store.setState({ clientApply: { name: 'done', result } })
   } catch (err) {
     // 403 is the gateway's "administrator access was not granted"; a
@@ -249,10 +262,29 @@ export async function applyClientUpdate(store: Store, client: Api): Promise<void
     try {
       const build = await client.localUpdateStatus()
       store.setState({ clientBuild: build })
-      if (build.phase === 'done' || build.phase === 'error') return
+      if (build.phase === 'done' || build.phase === 'error') break
     } catch {
       // A failed poll is transient; the next tick retries.
     }
+  }
+  if (!gate || !result.restarting) return
+  store.setState({ restartHeld: gate.unsent() })
+  while (store.getState().restartHeld && gate.unsent()) {
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+  }
+  // Restart now may have ended the hold already.
+  if (!store.getState().gatewayRestarting) await restartClient(store, client)
+}
+
+/** Lets the gateway go through with the restart it holds. */
+export async function restartClient(store: Store, client: Api): Promise<void> {
+  store.setState({ restartHeld: false })
+  store.getState().setGatewayRestarting(true)
+  try {
+    await client.localUpdateRestart()
+  } catch (err) {
+    store.getState().setGatewayRestarting(false)
+    store.setState({ clientApply: { name: 'failed', detail: message(err), version: installTarget(store.getState().update, true) } })
   }
 }
 

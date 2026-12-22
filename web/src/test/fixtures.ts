@@ -1010,6 +1010,8 @@ export function fakeApi(over: Partial<Api> = {}): Api {
       rebuilding: false,
     })),
     localUpdateStatus: vi.fn(async () => ({ phase: 'idle' as const })),
+    localUpdateRestart: vi.fn(async () => ({})),
+    localUpdateAuto: vi.fn(async () => ({ enabled: true })),
     serverUpdateStatus: vi.fn(async () => serverUpdateStatus()),
     serverCapacity: vi.fn(async () => needsOverride('serverCapacity')),
     hostList: vi.fn<Api['hostList']>(async () => ({ hosts: [] })),

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { autoUpdate } from '@/components/auto-update'
 import { desktopBridge } from '@/components/shell/window-bar'
 import { api, onUpgradeRequired, type Api } from '@/lib/api'
 import { bareVersion } from '@/lib/format'
@@ -10,6 +11,7 @@ import {
   checkForUpdates,
   clientCheckPending,
   clientTarget,
+  gatedBy,
   readServerStatus,
   serverStatusPending,
   serverPrompt,
@@ -40,6 +42,8 @@ function jittered(): number {
 export function UpdateChecks({ client = api }: { client?: Api }) {
   const caps = useCapability()
   const serves = caps.hasLocal('update.check')
+  const applies = caps.hasLocal('update.apply')
+  const refused = useStore((s) => gatedBy(s, s.update))
   const reads = caps.hasMethod('server.update_status')
   const gateway = useStore((s) => s.capabilities?.gateway)
   const serverVersion = useStore((s) => s.info?.server_version)
@@ -49,6 +53,16 @@ export function UpdateChecks({ client = api }: { client?: Api }) {
   useEffect(() => {
     onUpgradeRequired((required) => useStore.getState().setUpdateRequired(required))
   }, [])
+
+  // One automatic attempt for each refusal.
+  const tried = useRef(false)
+  useEffect(() => {
+    if (!refused) tried.current = false
+    else if (serves && applies && !tried.current) {
+      tried.current = true
+      void autoUpdate(client)
+    }
+  }, [refused, serves, applies, client])
 
   useEffect(() => {
     if (!serves && !reads) return
@@ -112,7 +126,7 @@ export function UpdateChecks({ client = api }: { client?: Api }) {
     () =>
       useStore.subscribe((s, previous) => {
         const update = s.update
-        if (update === previous.update || !s.updateRequired || !update) return
+        if (update === previous.update || !s.updateRequired || !update || s.updateBehindShell) return
         if (update.client_update_required !== false || !update.server_version || update.server_error) return
         if (sessionStorage.getItem(GATE_RELOAD_KEY) === update.cli.version) return
         sessionStorage.setItem(GATE_RELOAD_KEY, update.cli.version)

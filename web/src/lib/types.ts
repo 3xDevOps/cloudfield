@@ -2724,6 +2724,17 @@ export interface UpdateStatus {
   /** update.apply can replace this binary: false on Windows and for a
    * packaged or development build. */
   can_self_update?: boolean
+  /** A dashboard the server refuses may call update.apply without a click. */
+  auto_apply?: boolean
+  /** This client's version, in the first answer after update.apply installed it. */
+  updated_to?: string
+}
+
+/** update.auto: whether a refused client on this computer updates itself. */
+export interface AutoUpdateSetting {
+  enabled: boolean
+  /** The environment variable that turns it off whatever was saved. */
+  forced_off_by?: string
 }
 
 /** update.apply: what the self-update replaced and what happens next. */

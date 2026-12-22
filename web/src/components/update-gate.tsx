@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { CopyableCommand } from '@/components/copyable-command'
 import { ArrowUpCircle, CircleAlert, RefreshCw } from '@/components/icons'
+import { unsentWork } from '@/components/auto-update'
 import { OutsideFrame } from '@/components/shell/outside-frame'
 import { desktopBridge } from '@/components/shell/window-bar'
 import { Button } from '@/components/ui/button'
@@ -15,7 +16,7 @@ import { savedServers, switchServer } from '@/lib/saved-servers'
 import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { useCapability, useCommandName } from '@/store/hooks'
-import { applyClientUpdate, clientTarget, installTarget, manualCommand } from '@/store/updates'
+import { applyClientUpdate, clientTarget, installTarget, manualCommand, restartClient } from '@/store/updates'
 
 const buildStep: Record<string, string> = {
   downloading: 'Downloading the desktop app…',
@@ -37,6 +38,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
   const required = useStore((s) => s.updateRequired)
   const update = useStore((s) => s.update)
   const build = useStore((s) => s.clientBuild)
+  const held = useStore((s) => s.restartHeld)
   const link = useStore((s) => s.linkStatus)
   const target = useStore(useShallow(clientTarget))
   const cancelled = useStore((s) => (s.clientApply.name === 'cancelled' ? s.clientApply.detail : ''))
@@ -128,8 +130,13 @@ export function UpdateGate({ client = api }: { client?: Api }) {
             <ManualInstall update={update} target={release} />
           ) : (
             <div className="flex flex-col items-start gap-3">
-              {canApply && (
-                <Button disabled={busy} onClick={() => void applyClientUpdate(useStore, client)}>
+              {held ? (
+                <Button onClick={() => void restartClient(useStore, client)}>
+                  <RefreshCw aria-hidden />
+                  Restart now
+                </Button>
+              ) : canApply && (
+                <Button disabled={busy} onClick={() => void applyClientUpdate(useStore, client, { unsent: unsentWork })}>
                   {busy ? <Spinner className="text-current" /> : <ArrowUpCircle aria-hidden />}
                   {target.state === 'applying' ? 'Updating…' : target.state === 'restarting' ? 'Relaunching…' : 'Update now'}
                 </Button>
@@ -143,7 +150,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
                   </p>
                 )}
                 {target.state === 'restarting' && (
-                  <p className="text-muted">Restarting the dashboard on the new version…</p>
+                  <p className="text-muted">{held ? 'Update ready. Restart to finish.' : 'Restarting the dashboard on the new version…'}</p>
                 )}
                 {error && (
                   <>

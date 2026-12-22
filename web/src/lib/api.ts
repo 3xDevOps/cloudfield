@@ -155,6 +155,7 @@ import type {
   ServerEdgeClaimCode,
   ServerInfo,
   AutoUpdate,
+  AutoUpdateSetting,
   ReleaseChannel,
   ServerAutoUpdateSet,
   ServerReleaseChannelSet,
@@ -1519,7 +1520,11 @@ export const api = {
   localUpdateCheck: (refresh?: boolean) =>
     local<UpdateStatus>('update.check', { refresh }),
   /** Replaces the aether binary on this machine with the newest release. */
-  localUpdateApply: () => local<UpdateApplyResult>('update.apply'),
+  localUpdateApply: (params: { auto?: boolean; hold?: boolean } = {}) => local<UpdateApplyResult>('update.apply', params),
+  /** Ends the hold `update.apply` was given, so the gateway restarts. */
+  localUpdateRestart: () => local<object>('update.restart'),
+  /** Reads the setting, and saves it first when `enabled` is given. */
+  localUpdateAuto: (enabled?: boolean) => local<AutoUpdateSetting>('update.auto', { enabled }),
   /** Progress of a desktop-app rebuild started by update.apply. */
   localUpdateStatus: () => local<UpdateBuildStatus>('update.status'),
   terminalStatus: () => call<TerminalStatusResult>('terminal.status', {}),
