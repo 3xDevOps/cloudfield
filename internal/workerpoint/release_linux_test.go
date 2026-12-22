@@ -175,6 +175,14 @@ func TestAKeptOperationIsSentAgainOnlyForItsOwnSandbox(t *testing.T) {
 		t.Fatalf("a release under another sandbox's waiting ID = %v, after %d sends, %d exports, and %d sends on the first link", err, len(g.sent), len(g.worker.requests), len(f.sent))
 	}
 
+	// Nor does a caller of this sandbox whose work was done at another
+	// wake.
+	later := f.stored
+	later.Wake = 3
+	if _, err := f.points(t).Release(t.Context(), f.s, later); err == nil || len(f.sent) != 1 || len(f.worker.requests) != 1 {
+		t.Fatalf("a release at another wake under the waiting ID = %v, after %d sends and %d exports", err, len(f.sent), len(f.worker.requests))
+	}
+
 	// An error of the link is the kept operation's, whatever it wraps:
 	// the worker is not read again for it.
 	send := f.stored.Send
@@ -193,7 +201,10 @@ func TestAKeptOperationIsSentAgainOnlyForItsOwnSandbox(t *testing.T) {
 	if err != nil || digestErr != nil || confirmation.OperationDigest != first || len(f.worker.requests) != 1 {
 		t.Fatalf("the sandbox's own retry = %+v, %v, after %d exports", confirmation, err, len(f.worker.requests))
 	}
-	// Confirmed, it is still no other sandbox's.
+	// Confirmed, it is still of that wake alone, and no other sandbox's.
+	if _, err = f.points(t).Release(t.Context(), f.s, later); err == nil || len(f.sent) != 3 || len(f.worker.requests) != 1 {
+		t.Fatalf("a release at another wake under the confirmed ID = %v, after %d sends and %d exports", err, len(f.sent), len(f.worker.requests))
+	}
 	if _, err = g.points(t).Release(t.Context(), g.s, g.stored); err == nil || len(g.sent) != 0 || len(g.worker.requests) != 0 {
 		t.Fatalf("a release under another sandbox's confirmed ID = %v, after %d sends and %d exports", err, len(g.sent), len(g.worker.requests))
 	}

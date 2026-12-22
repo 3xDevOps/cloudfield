@@ -79,13 +79,13 @@ func (p Points) Release(ctx context.Context, s Session, r Stored) (workerrelease
 	defer release()
 
 	// An operation kept under the ID is sent again only as this session's
-	// own: it is checked before the link carries it, and a confirmed one
-	// before its confirmation is answered.
+	// own, of the wake this release names: it is checked before the link
+	// carries it, and a confirmed one before its confirmation is answered.
 	mine := func(op workerrelease.Operation) bool {
 		q := op.Request
-		return q.Run == s.Run && q.Generation == s.Generation && q.Worker == s.Worker && q.Team == s.Team && q.CreateID == s.CreateID
+		return op.Wake == r.Wake && q.Run == s.Run && q.Generation == s.Generation && q.Worker == s.Worker && q.Team == s.Team && q.CreateID == s.CreateID
 	}
-	other := errors.New("workerpoint: the operation kept under this ID is of another sandbox")
+	other := errors.New("workerpoint: the operation kept under this ID is of another sandbox or another wake")
 	asked := false
 	kept, confirmation, err := r.Kept.Resume(ctx, r.ID, func(sendCtx context.Context, op workerrelease.Operation) (workerrelease.Confirmation, error) {
 		asked = true
