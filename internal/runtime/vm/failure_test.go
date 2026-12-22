@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -69,6 +70,11 @@ func TestVMFailureUsesTheProcessThatEndedTheVM(t *testing.T) {
 			f := vmFailure([]byte("Out of memory: Killed process 213 (secret) total-vm:123kB\n"), nil, tt.ch, tt.unit)
 			if f.Reason != tt.want || f.Evidence != "" {
 				t.Errorf("got %+v, want %q and no guest evidence", f, tt.want)
+			}
+			stopped := "Sandbox stopped: " + f.Reason
+			if carry.SessionReason(stopped, "") || !carry.SessionReason(stopped+" npm: killed", "") {
+				t.Errorf("%q reads as the session's text %v, and with the agent's last line %v, want only the second", stopped,
+					carry.SessionReason(stopped, ""), carry.SessionReason(stopped+" npm: killed", ""))
 			}
 		})
 	}

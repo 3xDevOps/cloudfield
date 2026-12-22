@@ -168,6 +168,12 @@ func (h *Host) History(ctx context.Context, run domain.RunID, before, query stri
 		}
 		supplied = &cursor
 	}
+	// A session's lock is waited for without a slot: every session shares them.
+	if s := h.lookup(RunSession(run)); s != nil {
+		if err := s.flushLiveTranscript(ctx); err != nil {
+			return HistoryPage{}, err
+		}
+	}
 	select {
 	case historyReadSlots <- struct{}{}:
 		defer func() { <-historyReadSlots }()
@@ -182,26 +188,12 @@ func (h *Host) History(ctx context.Context, run domain.RunID, before, query stri
 			return HistoryPage{}, ctx.Err()
 		}
 	}
-	s := h.lookup(RunSession(run))
-	if s != nil {
-		s.mu.Lock()
-	}
 	lifecycle := acquireTranscriptLifecycle(path)
 	lifecycle.entry.mu.Lock()
 	defer func() {
 		lifecycle.entry.mu.Unlock()
 		lifecycle.release()
 	}()
-	if s != nil {
-		var flushErr error
-		if s.tr != nil {
-			flushErr = s.tr.flush()
-		}
-		s.mu.Unlock()
-		if flushErr != nil {
-			return HistoryPage{}, flushErr
-		}
-	}
 	set := ""
 	var segments []historySegment
 	discovery := historySegmentDiscovery{}

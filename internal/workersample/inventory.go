@@ -35,7 +35,7 @@ type Session struct {
 
 // Usage is what one session VM has used. A nil field was not measured.
 type Usage struct {
-	// CPUUsec is the CPU time the VM has used since it was made.
+	// CPUUsec is the CPU time used since this unit started.
 	CPUUsec *uint64
 	// MemoryBytes is the machine's memory the VM holds, less its inactive
 	// file cache.
@@ -44,4 +44,6 @@ type Usage struct {
 	DiskBytes *uint64
 	// Helpers counts the sessions in the VM beside its first.
 	Helpers *uint64
+	// UnitInode identifies the cgroup that owns the CPU counter.
+	UnitInode uint64
 }

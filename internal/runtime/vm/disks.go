@@ -62,56 +62,75 @@ func (e *engine) diskUse() (map[runtime.ID]runtime.DiskParts, error) {
 			}
 			continue
 		}
-		parts := runtime.DiskParts{
-			Root: diskBlocks(key, rec.Root.Path), Data: diskBlocks(key, rec.Data.Path),
-			Cache: diskBlocks(key, rec.Cache.Path), State: diskBlocks(key, rec.State.Path),
-		}
-		for _, c := range rec.CheckoutDisks {
-			parts.Checkouts += diskBlocks(key, c.Disk.Path)
-			parts.Base += onlyPinned(key, c.Disk.Path)
-		}
-		snapshot := e.path(key, snapshotDir)
-		entries, err := os.ReadDir(snapshot)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			slog.Warn("vm runtime: disk use: list saved memory", "vm", key, "error", err)
-		}
-		for _, entry := range entries {
-			parts.Memory += diskBlocks(key, filepath.Join(snapshot, entry.Name()))
-		}
-		use[runtime.ID(idPrefix+key)] = parts
+		use[runtime.ID(idPrefix+key)], _ = e.diskParts(key, rec)
 	}
 	return use, nil
+}
+
+// diskParts also reports whether the count is whole. DiskUse keeps the
+// parts it could read, but a resource observation needs the whole count.
+func (e *engine) diskParts(key string, rec *record) (runtime.DiskParts, bool) {
+	whole := rec.Root.Path != "" && rec.Data.Path != ""
+	stat := func(path string) *syscall.Stat_t {
+		st := diskStat(key, path)
+		if path != "" && st == nil {
+			whole = false
+		}
+		return st
+	}
+	blocks := func(path string) int64 {
+		if st := stat(path); st != nil {
+			return st.Blocks * 512
+		}
+		return 0
+	}
+	parts := runtime.DiskParts{
+		Root: blocks(rec.Root.Path), Data: blocks(rec.Data.Path),
+		Cache: blocks(rec.Cache.Path), State: blocks(rec.State.Path),
+	}
+	for _, c := range rec.CheckoutDisks {
+		parts.Checkouts += blocks(c.Disk.Path)
+		base, counted := onlyPinned(key, c.Disk.Path, stat)
+		parts.Base += base
+		whole = whole && counted && c.Disk.Path != ""
+	}
+	snapshot := e.path(key, snapshotDir)
+	entries, err := os.ReadDir(snapshot)
+	if rec.Saved && len(entries) == 0 {
+		whole = false
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		whole = false
+		slog.Warn("vm runtime: disk use: list saved memory", "vm", key, "error", err)
+	}
+	for _, entry := range entries {
+		parts.Memory += blocks(filepath.Join(snapshot, entry.Name()))
+	}
+	return parts, whole
 }
 
 // onlyPinned is what the bases of the disk at path take while nothing else
 // links them: only the store's file and the pin beside the disk, which
 // vmimage names path.<base id>.base.
-func onlyPinned(key, path string) int64 {
+func onlyPinned(key, path string, stat func(string) *syscall.Stat_t) (int64, bool) {
 	dir, name := filepath.Split(path)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			slog.Warn("vm runtime: disk use: list the bases of a disk", "vm", key, "disk", path, "error", err)
 		}
-		return 0
+		return 0, false
 	}
 	var n int64
 	for _, entry := range entries {
 		if !strings.HasPrefix(entry.Name(), name+".") || !strings.HasSuffix(entry.Name(), ".base") {
 			continue
 		}
-		if st := diskStat(key, filepath.Join(dir, entry.Name())); st != nil && st.Nlink <= 2 {
+		if st := stat(filepath.Join(dir, entry.Name())); st != nil && st.Nlink <= 2 {
 			n += st.Blocks * 512
 		}
 	}
-	return n
-}
-
-func diskBlocks(key, path string) int64 {
-	if st := diskStat(key, path); st != nil {
-		return st.Blocks * 512
-	}
-	return 0
+	return n, true
 }
 
 // diskStat is nil for a file that is not there, or that the server cannot

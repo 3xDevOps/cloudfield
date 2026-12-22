@@ -88,6 +88,7 @@ type castWriter struct {
 	staged       []byte
 	outputBytes  int
 	logicalBytes int64
+	openingBytes int64 // of logicalBytes, the header and the opening snapshot
 	closed       bool
 	stop         chan struct{}
 	// path is kept so a marker can still be appended after close, for a
@@ -439,6 +440,7 @@ func (w *castWriter) seed(p []byte) {
 		return
 	}
 	w.eventLocked("s", p)
+	w.openingBytes = w.logicalBytes
 }
 
 func (w *castWriter) resize(cols, rows uint) {

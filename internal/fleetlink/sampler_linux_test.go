@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workersample"
 )
@@ -34,7 +35,7 @@ func TestServeSendsOnlyTheMeasuredFieldsOfEachTeam(t *testing.T) {
 		Slice: func(teamkey.Key) (workersample.SliceReading, error) {
 			return workersample.SliceReading{MemoryBytes: 300}, nil
 		},
-		Disk: func(_ context.Context, key teamkey.Key) (uint64, error) {
+		Disk: func(_ context.Context, key teamkey.Key, _ *disk.FileSet) (uint64, error) {
 			if key == b {
 				return 0, errors.New("read /private/fixture: incomplete")
 			}

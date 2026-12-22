@@ -303,6 +303,13 @@ it lacks and exits, and the machine reports nothing to its fleet. Leave it
 unset. Without it `host serve` tests and reports the machine as described
 below and takes no team's order.
 
+Leave `CLOUDFIELD_WORKER_RESOURCES` unset too. Only a running session
+worker with all three switches set to `1` can subscribe to resource
+requests over its outbound fleet connection. It measures resources on
+demand and sends the fleet operator IDs, states, helper counts, sample
+times and CPU, memory and disk readings. It opens no listening port.
+Unset the switch and restart `host serve` to disable the subscription.
+
 ## Check a machine
 
 `host selftest` reads the settings that decide whether a machine is fit

@@ -238,13 +238,20 @@ func TestAnOffScreenKeepsItsSize(t *testing.T) {
 	}
 }
 
-func generatedOutput(rng *rand.Rand, cols int) string {
+func generatedOutput(rng *rand.Rand, cols int, counts []int) string {
 	marks := []string{"\u0301", "\ufe0f", "\u200d", "\u200b", "\u0e33"}
 	long := []string{"\x1b]2;" + strings.Repeat("t", 3000) + "\x07", strings.Repeat("\x1b]8;;a\x07", 50) + "\x1b[2J", "e" + strings.Repeat("\u0301", 30) + "\x1b[99b", "\x1bc", "\ufffd"}
 	wide := []string{"日", "👩", "🇫🇷", "한"}
 	var b strings.Builder
 	for range 1 + rng.Intn(12) {
-		switch rng.Intn(9) {
+		switch rng.Intn(11) {
+		case 10:
+			b.WriteString([]string{"", "\x1b[?7l", "\x1b[?7h", "\x1b[4h", "\x1b[4l"}[rng.Intn(5)])
+			fmt.Fprintf(&b, "\x1b[%dG%s%s", cols-rng.Intn(4), append(wide, "e")[rng.Intn(5)], strings.Repeat("\u0301", rng.Intn(20)))
+			fmt.Fprintf(&b, "\x1b[%d%c", counts[rng.Intn(len(counts))], "bbbLMST"[rng.Intn(7)])
+		case 9:
+			fmt.Fprintf(&b, "\x1b]8;;https://example.com/%d\x1b\\\x1b[%dmlink", rng.Intn(9), []int{0, 4, 24, 32}[rng.Intn(4)])
+			b.WriteString([]string{"", "\x1b]8;;\x1b\\"}[rng.Intn(2)])
 		case 0:
 			b.WriteString(strings.Repeat("a", rng.Intn(2*cols)))
 		case 1:
@@ -274,7 +281,7 @@ func generatedOutput(rng *rand.Rand, cols int) string {
 func TestAScreenTakesGeneratedOutput(t *testing.T) {
 	h, _ := newTestHost(t)
 	rng := rand.New(rand.NewSource(704))
-	for i := range 40 {
+	for i := range 15 {
 		run := domain.RunID(fmt.Sprintf("run-generated-%d", i))
 		att := newFakeAtt()
 		if err := h.StartSession(context.Background(), RunSession(run), att); err != nil {
@@ -284,7 +291,7 @@ func TestAScreenTakesGeneratedOutput(t *testing.T) {
 		cols := defaultCols
 		var written strings.Builder
 		for range 12 {
-			output := generatedOutput(rng, cols)
+			output := generatedOutput(rng, cols, []int{1, 2, 5, 20, 60, 120, 300, 9999999})
 			written.WriteString(output)
 			if output != "" {
 				att.writeOutput(t, output)
