@@ -170,7 +170,8 @@ func TestCloseCheckOfManyFinishedSessions(t *testing.T) {
 		e.srv.cfg.Git = git
 	}
 	t.Cleanup(func() { _ = git.Close() })
-	report := func(what string, took time.Duration, warnings []protocol.CloseWarning, want map[string]bool) {
+	// report returns whether the check found all that is merged.
+	report := func(what string, took time.Duration, warnings []protocol.CloseWarning, want map[string]bool) bool {
 		t.Helper()
 		warned, wrong, unconfirmed := 0, 0, 0
 		for _, w := range warnings {
@@ -189,9 +190,17 @@ func TestCloseCheckOfManyFinishedSessions(t *testing.T) {
 		if timing == "" && (wrong > 0 || warned != len(want)) {
 			t.Errorf("%s: %d warned and %d of them merged, want the %d that are merged nowhere", what, warned, wrong, len(want))
 		}
+		return wrong == 0 && unconfirmed == 0
 	}
 
-	for _, pass := range []string{"cold", "warm", "warm again"} {
+	// The first pass after one that found everything only reads what is
+	// remembered.
+	settled := false
+	for pass := 1; pass <= 8; pass++ {
+		what := fmt.Sprintf("run.review_finished pass %d", pass)
+		if settled {
+			what += ", all remembered"
+		}
 		started := time.Now()
 		rows := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{})
 		took := time.Since(started)
@@ -205,7 +214,11 @@ func TestCloseCheckOfManyFinishedSessions(t *testing.T) {
 		if len(rows) != sessions {
 			t.Fatalf("run.review_finished lists %d sessions, want %d", len(rows), sessions)
 		}
-		report("run.review_finished "+pass, took, warnings, unmerged)
+		found := report(what, took, warnings, unmerged)
+		if settled {
+			break
+		}
+		settled = found
 	}
 
 	restart()
