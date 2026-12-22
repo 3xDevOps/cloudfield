@@ -73,7 +73,7 @@ func TestStoredSettingsThatAreNotInForceHoldEveryStart(t *testing.T) {
 	}
 	unsupported := errors.New("the settings set what nothing here puts in force")
 	b.machine.refuseSettings(unsupported)
-	if err := b.settings(s, 1); !errors.Is(err, unsupported) {
+	if err := b.settings(s, 2); !errors.Is(err, unsupported) {
 		t.Fatalf("settings the machine cannot put in force were answered %v", err)
 	}
 	if err := s.MayStart(teamA); err == nil {

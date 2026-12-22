@@ -211,6 +211,11 @@ func TestATeamWithNoKnownPartIsHeldToNothing(t *testing.T) {
 	if err := a.CellSettings(t.Context(), workercheck.Settings{}); err != nil || a.team(teamA).PartMilli != 1000 {
 		t.Errorf("the settings after the part changed = %v, with the part %+v", err, a.team(teamA))
 	}
+	parts[teamB] = teamslice.Team{Key: teamA, PartMilli: 3000}
+	if err := a.TeamLimits(t.Context(), teamB, operator.Limits{}); err == nil || a.team(teamB) != (teamslice.Team{}) {
+		t.Errorf("a part of another team was taken for this one: %v, kept %+v", err, a.team(teamB))
+	}
+	delete(parts, teamB)
 	delete(parts, teamA)
 	if err := a.CellSettings(t.Context(), workercheck.Settings{}); !errors.Is(err, missing) {
 		t.Errorf("the settings once a team's part is gone = %v", err)

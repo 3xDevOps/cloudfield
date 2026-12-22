@@ -97,6 +97,9 @@ func (a *allotted) read(team teamkey.Key) error {
 	if err != nil {
 		return fmt.Errorf("team %s: this machine's part of the team is not known: %w", team, err)
 	}
+	if t.Key != team {
+		return fmt.Errorf("team %s: the part read for it is of team %q", team, t.Key)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.teams[team] = t

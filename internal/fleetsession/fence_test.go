@@ -14,6 +14,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
@@ -117,10 +118,10 @@ func TestOnlyATeamsOwnControllerThawsItsVMs(t *testing.T) {
 	if state := groupOf(t, h, other, "state"); state.GetFrozen() || state.GetFenced() {
 		t.Errorf("a team with nothing here reads as %v", state)
 	}
-	if _, err = h.service.FirstBoot(ctx, bootCall("op-boot", 3)); !TeamHeld(err) || !TeamHeld(status.Error(status.Code(err), status.Convert(err).Message())) {
+	if _, err = h.service.FirstBoot(ctx, bootCall("op-boot", 3)); !linkwire.IsTeamHeld(err) {
 		t.Errorf("a held team's first boot: %v", err)
 	}
-	if _, err = h.service.Call(ctx, &hostpb.CallRequest{OpId: "op-stop", RunId: "run-1", Generation: 1, Seq: 3, Op: "stop"}); !TeamHeld(err) {
+	if _, err = h.service.Call(ctx, &hostpb.CallRequest{OpId: "op-stop", RunId: "run-1", Generation: 1, Seq: 3, Op: "stop"}); !linkwire.IsTeamHeld(err) {
 		t.Errorf("a held team's call on its VM: %v", err)
 	}
 	if _, _, err = h.service.Streams(teamkey.Key(teamA)).(hosttunnel.Router).OpenStream("run-1", 1, nil); err == nil || !strings.Contains(err.Error(), "held") {
@@ -132,7 +133,7 @@ func TestOnlyATeamsOwnControllerThawsItsVMs(t *testing.T) {
 	if reply := h.create(other, h.stated(teamB, onlyOfB, nil), createCall("op-create", 2)); reply.GetStatus() != hostcall.StatusDone {
 		t.Errorf("another team's create while this one is held = %v", reply)
 	}
-	if _, err = h.service.Egress(ctx, &hostpb.EgressRequest{RunId: "run-1", Generation: 7}); status.Code(err) != codes.FailedPrecondition || TeamHeld(err) || TeamHeld(nil) {
+	if _, err = h.service.Egress(ctx, &hostpb.EgressRequest{RunId: "run-1", Generation: 7}); status.Code(err) != codes.FailedPrecondition || linkwire.IsTeamHeld(err) {
 		t.Errorf("another answer of the same code reads as a held team: %v", err)
 	}
 

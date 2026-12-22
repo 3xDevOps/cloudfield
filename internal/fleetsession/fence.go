@@ -9,6 +9,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
@@ -136,29 +137,17 @@ func (g *LinkGuard) Link() uint64 { return g.number }
 
 // during marks an operation on one of team's VMs as in flight at the
 // fence, and returns what ends it. A machine with no fence marks nothing.
-// A team that is held is refused: its controller thaws it first.
+// A team that is held is answered linkwire.TeamHeld, which is no refusal
+// of the call: its controller thaws the team and sends the call again.
 func (r *Residents) during(team teamkey.Key) (done func(), err error) {
 	f := r.sessions.fenced()
 	if f == nil {
 		return func() {}, nil
 	}
 	if done, err = f.Begin(team); err != nil {
-		return nil, ErrTeamHeld
+		return nil, linkwire.TeamHeld("the team's VMs are held on this machine until its controller thaws them")
 	}
 	return done, nil
-}
-
-// ErrTeamHeld answers an operation on a VM of a team that is held at the
-// machine's fence. It is no refusal of the call: the team's controller
-// thaws the team and sends the same call again.
-var ErrTeamHeld = status.Error(codes.FailedPrecondition, "the team's VMs are held on this machine until its controller thaws them")
-
-// TeamHeld reports whether err is ErrTeamHeld, as this machine returned it
-// or as it reads once a call carried it back to the team's controller.
-func TeamHeld(err error) bool {
-	held, answered := status.FromError(err)
-	want, _ := status.FromError(ErrTeamHeld)
-	return err != nil && answered && held.Code() == want.Code() && held.Message() == want.Message()
 }
 
 // Group thaws, or reads the state of, the VMs of the team of ctx's link,
