@@ -47,6 +47,7 @@ func TestAQueryIsReportedAnsweredOnceItsReplyIsDelivered(t *testing.T) {
 		{"one write", []string{query + off}, len(query), reply},
 		{"a query on either side", []string{query + off + query}, len(query), reply},
 		{"text around the query", []string{"\r" + query + "\r" + off}, 1 + len(query), reply},
+		{"clear then query", []string{"\x1b[2J" + query + off}, 4 + len(query), reply},
 		{"a query in two writes", []string{query[:2], query[2:] + off}, len(query), reply},
 		{"a reply in flight", []string{query, query + off}, 2 * len(query), reply + reply},
 		{"a color query", []string{"\x1b]4;1;?\x07" + off}, len("\x1b]4;1;?\x07"), "\x1b]4;1;rgb:cdcd/0000/0000\x1b\\"},

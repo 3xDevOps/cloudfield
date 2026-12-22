@@ -262,6 +262,57 @@ func TestSessionReasonIsTextTheSessionWrote(t *testing.T) {
 		{domain.ReportedSuccessReason, "", false},
 		{"Usage limit reached on Ada's account; ", "", false},
 		{"turn ended without a report", domain.ActivityWaiting, false},
+		{"agent exited 1: ibex: no such file", "", true},
+		{"agent exited -1: ibex", "", true},
+		{"agent exited 1", "", false},
+		{"agent exited 1; evidence unavailable: session checkout missing", "", false},
+		{"agent exited; results committed", "", false},
+		{"server restarted: container exited 1", "", false},
+		{"Sandbox stopped: Docker reported exit code 137. The cause is unknown. ibex killed", "", true},
+		{"Sandbox stopped: VM stopped; cause unknown ibex killed", "", true},
+		{"Sandbox stopped: Docker reported exit code 137. The cause is unknown.", "", false},
+		{"Sandbox stopped: The sandbox disappeared without an exit status. The cause is unknown.; evidence unavailable: session checkout missing", "", false},
+		{"enhanced session ended: the agent's ACP server exited with code 1; stderr: ibex panic", domain.ActivityDisconnected, true},
+		{"enhanced session ended: the agent's ACP server exited with code 1", domain.ActivityDisconnected, false},
+		{"enhanced session ended: Stopped by a person.", domain.ActivityDisconnected, false},
+		{`enhanced session failed: open the agent conversation: acphost: session/new: {"code":-32603,"message":"ibex"}`, domain.ActivityDisconnected, true},
+		{"enhanced session failed: open the agent conversation: context dead ... ibex panic", domain.ActivityDisconnected, true},
+		{"enhanced session failed: open the agent conversation: Agent killed: guest ran out of memory (signal 9)\nOut of memory: Killed process 213 (ibex) total-vm:123kB EOF", domain.ActivityDisconnected, true},
+		{"enhanced session failed: inspect the container's user: not found", domain.ActivityDisconnected, false},
+		{"enhanced session failed: open the agent conversation: restore conversation ibex: acphost: session/load: context deadline exceeded", domain.ActivityDisconnected, true},
+		{"enhanced session failed: open the agent conversation: context deadline exceeded", domain.ActivityDisconnected, false},
+		{`enhanced turn failed: acphost: session/prompt: {"code":-32603,"message":"ibex"}`, domain.ActivityFailed, true},
+		{"agent not running: open the agent conversation: EOF; stderr: ibex panic", domain.ActivityWaiting, true},
+		{"agent not running: the agent exited with code 1", domain.ActivityWaiting, false},
+		{"codex app-server unavailable: codex app-server: initialize: ibex", domain.ActivityWaiting, true},
+		{"codex app-server unavailable: start the bridge: not found", domain.ActivityWaiting, false},
+		{"wait broken: pr:acme/ibex#7:checks resolved, but the agent was not woken", domain.ActivityNeedsYou, true},
+		{"wait broken: cannot read pr:acme/ibex#7:checks for over 1h, so the agent will not be woken", domain.ActivityNeedsYou, true},
+		{"wait broken: a pull request this session waits on can merge and is not queued: merge or queue it; pr:acme/ibex#7:checks resolved, but the agent was not woken", domain.ActivityNeedsYou, true},
+		{"wait broken: pr:acme/ibex#7:checks resolved; the agent was told at 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou, true},
+		{"wait broken: a pull request this session waits on can merge and is not queued: merge or queue it", domain.ActivityNeedsYou, false},
+		{"wait broken: cannot read this session's wait conditions for over 1h, so the agent will not be woken", domain.ActivityNeedsYou, false},
+		{"wait broken: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou, false},
+		{"wait broken: mail from subsession run-8xmp4s47n1 arrived at 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou, false},
+		{"wait broken: a Cloudfield notice arrived at 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou, false},
+		{"wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it", domain.ActivityNeedsYou, false},
+		{"Stalled: 2 queued messages have waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.", domain.ActivityNeedsYou, false},
+		{"stalled: no output or file changes for 5m0s", domain.ActivityWaiting, false},
+		{"turn ended: ibex", domain.ActivityNeedsYou, true},
+		{"turn ended: max_tokens and ibex", domain.ActivityNeedsYou, true},
+		{"turn ended: max_tokens", domain.ActivityNeedsYou, false},
+		{"Usage limit reached on Ada's account; the session is on Grace's account and its conversation could not be restored: open the agent conversation: EOF; stderr: ibex panic", domain.ActivityNeedsYou, true},
+		{`account share revoked: Grace revoked access to their account; the session is on Ada's account and its conversation could not be restored: acphost: session/load: {"code":-32603,"message":"ibex"}`, domain.ActivityNeedsYou, true},
+		{"login share revoked: Grace turned use for shares off for login work; the session is on ... ibex panic", domain.ActivityNeedsYou, true},
+		{"Usage limit reached on Ada's account; continuing on Grace's account failed: check out ... '/ibex'", "", true},
+		{"codex app-server unavailable: ... ibex panic", domain.ActivityWaiting, true},
+		{"sandbox did not start: vm runtime: set up the checkouts ... '/ibex'", domain.ActivityNeedsYou, true},
+		{"Usage limit reached on Ada's account; the session is on Grace's account and its conversation could not be restored: exec: no such file", domain.ActivityNeedsYou, false},
+		{"account share revoked: Grace revoked access to their account; cannot continue on another account: the session is paused", "", false},
+		{"provisioning: create checkout: ... no space left on device", "", false},
+		{"provisioning: runtime: setup script exited 3", "", false},
+		{"sandbox did not start: vm runtime: not enough memory", domain.ActivityNeedsYou, false},
+		{"sandbox did not start: " + domain.CarriedOnlyReasonPrefix + " It cannot right now: ... start a new session.", domain.ActivityNeedsYou, false},
 	} {
 		if got := carry.SessionReason(c.reason, c.activity); got != c.want {
 			t.Errorf("SessionReason(%q, %q) = %v, want %v", c.reason, c.activity, got, c.want)
@@ -363,5 +414,74 @@ func TestEveryCopyOfWhatACarriedSessionWroteReadsAsTheLine(t *testing.T) {
 		want(ev.Payload.(events.RunModelPayload).Model, "ibex-model", "")
 		ev = c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.RunEffortPayload{Effort: "ibex-effort"}})
 		want(ev.Payload.(events.RunEffortPayload).Effort, "ibex-effort", "")
+	}
+}
+
+// TestAStatusReasonWithTheSessionsWordsReadsAsTheLineOutsideItsTree: the
+// run as the wire and the server hold it, its status event and its
+// subsession row read, to an agent outside a carried session's tree, as the
+// line in place of a status reason that holds the session's words. People,
+// the owner's own agents and the tree's sessions read it as written, and so
+// does every reader a reason the server wrote and an ordinary session's.
+func TestAStatusReasonWithTheSessionsWordsReadsAsTheLineOutsideItsTree(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	root, outside := f.run(t, f.owner.ID), f.run(t, f.owner.ID)
+	if _, err := f.db.AdoptCarriedTrees(ctx, f.owner.ID, []domain.RunID{root.ID}, "dev-test", f.now); err != nil {
+		t.Fatal(err)
+	}
+	line := fmt.Sprintf(carry.HiddenLine, "Ada")
+	for _, r := range []struct {
+		who     string
+		reads   *carry.Reads
+		outside bool
+	}{
+		{"the owner", f.svc.Reads(carry.Person(f.owner.ID)), false},
+		{"another member", f.svc.Reads(carry.Person(f.other.ID)), false},
+		{"the owner's Assistant", f.svc.Reads(carry.Viewer{Member: f.owner.ID}), false},
+		{"a session of the tree", f.svc.Reads(carry.Viewer{Member: f.owner.ID, Run: root.ID}), false},
+		{"another member's Assistant", f.svc.Reads(carry.Viewer{Member: f.other.ID}), true},
+		{"the owner's session outside the tree", f.svc.Reads(carry.Viewer{Member: f.owner.ID, Run: outside.ID}), true},
+	} {
+		for _, c := range []struct {
+			reason   string
+			activity domain.RunActivity
+			wrote    bool
+		}{
+			{"agent exited 1: ibex: no such file", "", true},
+			{"agent exited 1", "", false},
+			{"wait broken: pr:acme/ibex#7:checks resolved, but the agent was not woken", domain.ActivityNeedsYou, true},
+			{"wait broken: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou, false},
+			{"turn ended: ibex", domain.ActivityNeedsYou, true},
+			{"turn ended: max_tokens", domain.ActivityNeedsYou, false},
+			{"Usage limit reached on Ada's account; the session is on Grace's account and its conversation could not be restored: EOF; stderr: ibex panic", domain.ActivityNeedsYou, true},
+			{"Usage limit reached on Ada's account; the session is on Grace's account and its conversation could not be restored: EOF", domain.ActivityNeedsYou, false},
+		} {
+			for _, run := range []*domain.Run{root, outside} {
+				want, hidden := c.reason, false
+				if run == root && r.outside && c.wrote {
+					want, hidden = line, true
+				}
+				check := func(where, got string, redacted bool) {
+					t.Helper()
+					if got != want || redacted != hidden {
+						t.Errorf("%s reads the reason %q in %s as %q (redacted %v), want %q (%v)", r.who, c.reason, where, got, redacted, want, hidden)
+					}
+				}
+				held := *run
+				held.Reason, held.Activity = c.reason, c.activity
+				wire := protocol.Run{ID: string(run.ID), Reason: c.reason, Activity: string(c.activity)}
+				r.reads.WireRun(ctx, &wire)
+				check("run.get", wire.Reason, wire.ReasonRedacted)
+				child := protocol.Child{RunID: string(run.ID), Error: c.reason}
+				r.reads.WireChild(ctx, &child, &held)
+				check("child.list", child.Error, child.ErrorRedacted)
+				ev := r.reads.Event(ctx, events.Event{RunID: run.ID, Payload: events.RunStatusPayload{Reason: c.reason, Activity: c.activity}})
+				status := ev.Payload.(events.RunStatusPayload)
+				check("run.status", status.Reason, status.ReasonRedacted)
+				r.reads.DomainRun(ctx, &held)
+				check("the run", held.Reason, hidden)
+			}
+		}
 	}
 }

@@ -11,7 +11,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/macinstall"
 )
@@ -65,23 +68,29 @@ var pathIsRootOnly = func(dir string) bool { return ownedOnlyBy(dir, 0, "/") }
 // every directory on the way is owned by uid, is not a symlink, has no
 // group or other write bit, and carries no access control list.
 func ownedOnlyBy(dir string, uid uint32, top string) bool {
+	return firstShared(dir, top, hasACL, uid) == ""
+}
+
+// firstShared is the first directory from dir up to top, inclusive, that
+// dirOwnedOnlyBy refuses for uids, empty when there is none.
+func firstShared(dir, top string, acl func(string) bool, uids ...uint32) string {
 	for p := dir; ; p = filepath.Dir(p) {
-		if !dirOwnedOnlyBy(p, uid) {
-			return false
+		if !dirOwnedOnlyBy(p, acl, uids...) {
+			return p
 		}
 		if p == top || p == filepath.Dir(p) {
-			return true
+			return ""
 		}
 	}
 }
 
-func dirOwnedOnlyBy(p string, uid uint32) bool {
+func dirOwnedOnlyBy(p string, acl func(string) bool, uids ...uint32) bool {
 	info, err := os.Lstat(p)
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0o022 != 0 {
 		return false
 	}
 	owner, ok := fileOwner(info)
-	return ok && owner == uid && !hasACL(p)
+	return ok && slices.Contains(uids, owner) && !acl(p)
 }
 
 // hasACL reports whether p carries an access control list, which can
@@ -106,7 +115,35 @@ func hasACL(p string) bool {
 // with the sudo command to run. It creates no second names: the caller
 // runs Link, whose failure must never fail the update.
 func Update(ctx context.Context, baseURL, tag string) ([]string, error) {
-	return update(ctx, baseURL, tag, nil)
+	replaced, err := update(ctx, baseURL, tag, nil, false)
+	return paths(replaced), err
+}
+
+// UpdateStarted is Update for an update nobody asked for: the release must
+// pass CheckAutomatic, and every downloaded binary is started first and
+// must report tag as its version. It keeps the previous build: restore puts
+// it back when the new one cannot take over, and RemoveKept deletes it. The
+// caller holds Lock until then.
+func UpdateStarted(ctx context.Context, baseURL, tag string) (restore func() error, err error) {
+	replaced, err := update(ctx, baseURL, tag, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	return func() error {
+		var errs []error
+		for _, s := range replaced {
+			errs = append(errs, s.restore())
+		}
+		return errors.Join(errs...)
+	}, nil
+}
+
+func paths(replaced []*Staged) []string {
+	var out []string
+	for _, s := range replaced {
+		out = append(out, s.Path())
+	}
+	return out
 }
 
 // UpdateWithAuthorization is Update for a caller with a GUI session: on
@@ -114,10 +151,11 @@ func Update(ctx context.Context, baseURL, tag string) ([]string, error) {
 // system's administrator dialog instead of being refused. Everywhere
 // else it behaves exactly like Update.
 func UpdateWithAuthorization(ctx context.Context, baseURL, tag string) ([]string, error) {
-	return update(ctx, baseURL, tag, adminInstall)
+	replaced, err := update(ctx, baseURL, tag, adminInstall, false)
+	return paths(replaced), err
 }
 
-func update(ctx context.Context, baseURL, tag string, admin adminInstaller) ([]string, error) {
+func update(ctx context.Context, baseURL, tag string, admin adminInstaller, start bool) ([]*Staged, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("locate this binary: %w", err)
@@ -129,7 +167,7 @@ func update(ctx context.Context, baseURL, tag string, admin adminInstaller) ([]s
 	if runtime.GOOS == "linux" {
 		companions = append(companions, "aether-server")
 	}
-	return updateBinaries(ctx, baseURL, tag, self, "aether", companions, admin)
+	return replaceBinaries(ctx, baseURL, tag, self, "aether", companions, admin, start)
 }
 
 // UpdateBinaries replaces the binary at self with tag's release asset
@@ -151,6 +189,11 @@ func UpdateBinaries(ctx context.Context, baseURL, tag, self, primary string, com
 }
 
 func updateBinaries(ctx context.Context, baseURL, tag, self, primary string, companions []string, admin adminInstaller) ([]string, error) {
+	replaced, err := replaceBinaries(ctx, baseURL, tag, self, primary, companions, admin, false)
+	return paths(replaced), err
+}
+
+func replaceBinaries(ctx context.Context, baseURL, tag, self, primary string, companions []string, admin adminInstaller, start bool) ([]*Staged, error) {
 	self, err := filepath.EvalSymlinks(self)
 	if err != nil {
 		return nil, fmt.Errorf("resolve this binary: %w", err)
@@ -199,6 +242,11 @@ func updateBinaries(ctx context.Context, baseURL, tag, self, primary string, com
 	if merr != nil {
 		return nil, merr
 	}
+	if start {
+		if err := CheckAutomatic(m); err != nil {
+			return nil, err
+		}
+	}
 	staged := make([]*Staged, 0, len(targets))
 	defer func() {
 		for _, s := range staged {
@@ -210,28 +258,51 @@ func updateBinaries(ctx context.Context, baseURL, tag, self, primary string, com
 		if !authorize {
 			in = filepath.Dir(t.dst)
 		}
+		if start {
+			RemoveStaleStaged(t.dst)
+		}
 		s, serr := stageIn(ctx, m, t.asset, t.dst, in)
 		if serr != nil {
 			return nil, serr
 		}
 		staged = append(staged, s)
+		if !start {
+			continue
+		}
+		got, verr := ReportedVersion(s.tmp)
+		if verr != nil {
+			return nil, fmt.Errorf("the downloaded %s does not start: %w", t.asset, verr)
+		}
+		if got != tag {
+			return nil, fmt.Errorf("the downloaded %s reports version %s, not %s", t.asset, got, tag)
+		}
 	}
 
-	replaced := make([]string, 0, len(staged))
+	replaced := make([]*Staged, 0, len(staged))
 	for _, s := range staged {
 		var cerr error
 		if authorize {
 			cerr = s.installWithAuthorization(ctx, admin, tag)
 		} else {
-			cerr = s.commitChecked()
+			if start {
+				cerr = s.keep()
+			}
+			if cerr == nil {
+				cerr = s.commitChecked()
+			}
+			if cerr != nil && start && s.committed {
+				cerr = errors.Join(cerr, s.restore())
+			} else if cerr != nil && start {
+				RemoveKept(s.dst)
+			}
 		}
 		if cerr != nil {
 			if len(replaced) == 0 {
 				return nil, cerr
 			}
-			return replaced, fmt.Errorf("replaced %s but %w", strings.Join(replaced, ", "), cerr)
+			return replaced, fmt.Errorf("replaced %s but %w", strings.Join(paths(replaced), ", "), cerr)
 		}
-		replaced = append(replaced, s.Path())
+		replaced = append(replaced, s)
 	}
 	return replaced, nil
 }
@@ -339,6 +410,119 @@ func privateStageDir() (string, error) {
 		}
 	}
 	return dir, nil
+}
+
+// currentUID is this user, a variable so a test can be another one.
+var currentUID = func() uint32 { return uint32(os.Geteuid()) }
+
+// CheckAutomatic refuses a release that an update nobody asked for must not
+// install: one that does not move the running client forward, or that the
+// client's own channel does not take.
+func CheckAutomatic(m Manifest) error {
+	if err := Downgrade(Running(), m.Release()); err != nil {
+		return err
+	}
+	return m.AcceptedOn(Running().Channel)
+}
+
+// InstalledBehind reads the version of the binary at self and reports
+// whether tag is ahead of it by the server gate's order, with the builds
+// their signed manifests carry. The caller holds Lock, so another process
+// that just updated is seen.
+func InstalledBehind(ctx context.Context, baseURL, self, tag string) (installed string, behind bool, err error) {
+	if installed, err = ReportedVersion(self); err != nil {
+		return "", false, fmt.Errorf("read the version of %s: %w", self, err)
+	}
+	if installed == tag {
+		return installed, false, nil
+	}
+	target, err := fetchManifest(ctx, baseURL, tag)
+	if err != nil {
+		return "", false, err
+	}
+	release := Running()
+	if installed != release.Version {
+		m, merr := fetchManifest(ctx, baseURL, installed)
+		if merr != nil {
+			return "", false, fmt.Errorf("order the installed %s: %w", installed, merr)
+		}
+		release = m.Release()
+	}
+	return installed, Ahead(target.Release(), release), nil
+}
+
+// staleStaged is older than any download still under way: an update from
+// before Lock stages here without taking it.
+const staleStaged = time.Hour
+
+// RemoveStaleStaged removes the files an update left beside dst when it was
+// killed. The caller holds Lock.
+func RemoveStaleStaged(dst string) {
+	dir := filepath.Dir(dst)
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		suffix, ok := strings.CutPrefix(e.Name(), "."+filepath.Base(dst)+".update-")
+		if !ok || suffix == "" || strings.Trim(suffix, "0123456789") != "" || !e.Type().IsRegular() {
+			continue
+		}
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > staleStaged {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
+// soleOwnerTop is where CheckSoleOwner stops walking up.
+var soleOwnerTop = "/"
+
+// SoleOwnerTopForTest makes CheckSoleOwner stop at dir, since a test's own
+// directories lie under a shared /tmp. It panics outside a test binary.
+func SoleOwnerTopForTest(dir string) {
+	if !testing.Testing() {
+		panic("selfupdate: SoleOwnerTopForTest called outside a test")
+	}
+	soleOwnerTop = dir
+}
+
+// ServerBeside reports whether aether-server sits beside the binary at
+// self, whose update is then the server's.
+func ServerBeside(self string) bool {
+	_, ok := Beside(self, "aether-server")
+	return ok
+}
+
+// CheckSoleOwner refuses the binary at self, a path with its symlinks
+// resolved, unless it and its directory are this user's and nobody but
+// this user and root can write that directory or any above it. An update
+// nobody asked for needs both: other accounts may run a shared binary, and
+// one that can write a directory on the way could swap a verified download
+// before it is renamed. Windows has no mode bits to read,
+// so there the binary must be in the user's own local app data.
+func CheckSoleOwner(self string) error {
+	if runtime.GOOS == "windows" {
+		local, err := os.UserCacheDir()
+		if err != nil {
+			return err
+		}
+		if rel, rerr := filepath.Rel(local, self); rerr != nil || !filepath.IsLocal(rel) {
+			return fmt.Errorf("%s is outside %s, so other users may share it", self, local)
+		}
+		return nil
+	}
+	info, err := os.Lstat(self)
+	if err != nil {
+		return err
+	}
+	if uid, ok := fileOwner(info); !ok || uid != currentUID() {
+		return fmt.Errorf("%s belongs to another user", self)
+	}
+	dir := filepath.Dir(self)
+	if !dirOwnedOnlyBy(dir, carriesACL, currentUID()) {
+		return fmt.Errorf("%s is not yours alone to write; `ls -ld` shows its owner and who else can write it", dir)
+	}
+	if shared := firstShared(dir, soleOwnerTop, carriesACL, currentUID(), 0); shared != "" {
+		return fmt.Errorf("users other than you and root may write %s, which holds %s; a sticky bit, as on /tmp, does not change that", shared, self)
+	}
+	return nil
 }
 
 // executable is os.Executable, behind a variable so a test can stand in

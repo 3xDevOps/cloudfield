@@ -86,7 +86,7 @@ func (h *Host) WriteSessionInput(ctx context.Context, key SessionKey, admission 
 	}
 	return h.admitSession(ctx, key, admission, func(s *session) error {
 		s.mu.Lock()
-		s.lastIn = time.Now()
+		s.glance.lastIn.store(time.Now())
 		s.mu.Unlock()
 		return s.writeStdinContext(ctx, p)
 	})

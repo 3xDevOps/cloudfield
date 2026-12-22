@@ -7,6 +7,7 @@ import (
 	"io"
 	"strconv"
 	"sync"
+	"sync/atomic"
 )
 
 // Client is a minimal NDJSON JSON-RPC client over any byte stream
@@ -23,6 +24,13 @@ type Client struct {
 func NewClient(rwc io.ReadWriteCloser) *Client {
 	return &Client{rwc: rwc, r: bufio.NewReaderSize(rwc, 64<<10)}
 }
+
+var served atomic.Bool
+
+// Served reports whether a server has answered a call of this process that
+// it refuses to an outdated client: running the command again could then
+// repeat work.
+func Served() bool { return served.Load() }
 
 // Call performs one JSON-RPC request. params may be nil; result, when
 // non-nil, receives the unmarshalled result object. A server-reported
@@ -62,6 +70,9 @@ func (c *Client) Call(method string, params, result any) error {
 	}
 	if string(resp.ID) != string(req.ID) {
 		return fmt.Errorf("protocol: response id %s does not match request id %s", resp.ID, req.ID)
+	}
+	if method != MethodServerInfo && method != MethodServerUpdateStatus && (resp.Error == nil || resp.Error.Code != CodeUpgradeRequired) {
+		served.Store(true)
 	}
 	if resp.Error != nil {
 		return resp.Error

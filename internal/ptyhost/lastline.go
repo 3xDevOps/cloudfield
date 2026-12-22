@@ -52,7 +52,7 @@ func (s *session) awaitFinish(ctx context.Context, wait time.Duration) error {
 	select {
 	case <-s.done:
 	case <-timer.C:
-		return s.flushLiveTranscript()
+		return s.flushLiveTranscript(ctx)
 	case <-ctx.Done():
 		return ctx.Err()
 	}

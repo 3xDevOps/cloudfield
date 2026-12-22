@@ -101,7 +101,7 @@ func scanAgentWakeups(log *Log, denied map[string]bool) (agentWakeups, error) {
 				replay()
 				return w, nil
 			}
-			if it.Kind == KindToolCall && wakeupTools[it.ToolCall.ToolName] {
+			if it.Kind == KindToolCall && it.ToolCall != nil && wakeupTools[it.ToolCall.ToolName] {
 				calls = append(calls, it)
 			}
 		}

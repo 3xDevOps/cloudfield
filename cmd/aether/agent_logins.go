@@ -748,7 +748,7 @@ func removeLogin(args []string) error {
 		if err != nil {
 			return err
 		}
-		return removeLoginOf(c, logins, *agent, name, *yes, os.Stdin, os.Stdout)
+		return removeLoginOf(c, logins, *agent, name, *yes, stdin, os.Stdout)
 	})
 }
 
