@@ -28,7 +28,7 @@ type prRefreshedKey struct{}
 // closingChildren checks ids, the subsessions that close with root, side by
 // side and answers in their order: nothing for one with no record yet, or
 // one that actor does not reach. It puts each run it read in known.
-func (s *Server) closingChildren(ctx context.Context, actor permissions.Actor, root *domain.Run, known map[domain.RunID]*domain.Run, ids []domain.RunID, outcome domain.RunStatus, slots closeSlots) ([]closingChild, error) {
+func (s *Server) closingChildren(ctx context.Context, actor permissions.Actor, root *domain.Run, known map[domain.RunID]*domain.Run, ids []domain.RunID, ask closeAsk, slots closeSlots) ([]closingChild, error) {
 	runs := make([]*domain.Run, len(ids))
 	var reads errgroup.Group
 	reads.SetLimit(closeChecksAtOnce)
@@ -60,7 +60,7 @@ func (s *Server) closingChildren(ctx context.Context, actor permissions.Actor, r
 		checks.Go(func() (err error) {
 			slots.take()
 			defer slots.free()
-			children[i], err = s.closingChild(ctx, actor, root, known, run, outcome, slots)
+			children[i], err = s.closingChild(ctx, actor, root, known, run, ask, slots)
 			return err
 		})
 	}
@@ -68,7 +68,7 @@ func (s *Server) closingChildren(ctx context.Context, actor permissions.Actor, r
 }
 
 // closingChild runs with one of slots, which it lets go while it waits.
-func (s *Server) closingChild(ctx context.Context, actor permissions.Actor, root *domain.Run, known map[domain.RunID]*domain.Run, run *domain.Run, outcome domain.RunStatus, slots closeSlots) (closingChild, error) {
+func (s *Server) closingChild(ctx context.Context, actor permissions.Actor, root *domain.Run, known map[domain.RunID]*domain.Run, run *domain.Run, ask closeAsk, slots closeSlots) (closingChild, error) {
 	var out closingChild
 	prs, err := s.cfg.Store.RunPullRequests(ctx, run.ID)
 	if err != nil {
@@ -84,10 +84,14 @@ func (s *Server) closingChild(ctx context.Context, actor permissions.Actor, root
 		}
 		requests, open = pullRequestWarnings(prs)
 	}
-	if !open && holdsWork(run, outcome) {
-		kept, keptDoubt := s.workKept(ctx, actor, root, known, run, outcome)
+	if !open && holdsWork(run, ask.outcome) {
+		kept, keptDoubt := s.workKept(ctx, actor, root, known, run, ask)
 		if !kept {
-			merged, doubt := s.workMerged(ctx, run, prs, true)
+			isMerged := s.workMerged
+			if ask.proven {
+				isMerged = s.workLanded
+			}
+			merged, doubt := isMerged(ctx, run, prs, true)
 			if !merged {
 				reads := s.cfg.Carry.Reads(carryViewer(ctx, actor.ID))
 				requests = append(requests, unmergedWarning(ctx, reads, run, cmp.Or(doubt, keptDoubt)))
@@ -109,9 +113,9 @@ func (s *Server) closingChild(ctx context.Context, actor permissions.Actor, root
 
 // workKept reports whether the commits of child, a subsession under root,
 // need no warning of their own: a session above it holds them, and that
-// session's own work is what the check warns of, finds merged or, for root
-// closed as completed, never warns of. doubt is as for workMerged.
-func (s *Server) workKept(ctx context.Context, actor permissions.Actor, root *domain.Run, known map[domain.RunID]*domain.Run, child *domain.Run, outcome domain.RunStatus) (kept bool, doubt mergeDoubt) {
+// session's own work is what the check warns of, finds on a base branch or,
+// for root closed as completed, never warns of. doubt is as for workMerged.
+func (s *Server) workKept(ctx context.Context, actor permissions.Actor, root *domain.Run, known map[domain.RunID]*domain.Run, child *domain.Run, ask closeAsk) (kept bool, doubt mergeDoubt) {
 	for child.ID != root.ID {
 		parent := known[child.ParentRunID]
 		if parent == nil || !reachesRun(actor, parent) {
@@ -121,8 +125,17 @@ func (s *Server) workKept(ctx context.Context, actor permissions.Actor, root *do
 		if !held {
 			return false, unread
 		}
-		if parent.ID == root.ID && outcome == domain.RunCompleted || holdsWork(parent, outcome) {
+		if parent.ID == root.ID && ask.outcome == domain.RunCompleted {
 			return true, ""
+		}
+		if holdsWork(parent, ask.outcome) {
+			if ask.proven {
+				return true, ""
+			}
+			// A merge that only its time shows may lack what parent holds of
+			// child, and leaves parent with no warning to cover it.
+			prs, err := s.cfg.Store.RunPullRequests(ctx, parent.ID)
+			return err == nil && !mergedAfterCommit(parent, prs), ""
 		}
 		child = parent
 	}
@@ -136,7 +149,7 @@ func (s *Server) workHeld(ctx context.Context, parent, child *domain.Run) (held 
 	if !ok || parent.WorkspaceID != child.WorkspaceID {
 		return false, ""
 	}
-	bounded, cancel := context.WithTimeout(ctx, landedLeft(ctx))
+	bounded, cancel := context.WithTimeout(ctx, s.landedLeft(ctx))
 	defer cancel()
 	held, err := git.Holds(bounded, child.WorkspaceID, parent.LastCommit, child.LastCommit, child.BaseCommit)
 	if err != nil {

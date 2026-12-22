@@ -207,6 +207,9 @@ type Config struct {
 	// prSearchEvery is how often a session's pull requests are searched
 	// for at most; zero means defaultPRSearchEvery. Unexported test knob.
 	prSearchEvery time.Duration
+	// closeLimits bound a close check; zero means defaultCloseLimits.
+	// Unexported test knob.
+	closeLimits closeLimits
 	// release, build and hotfix are the release this server reports and
 	// gates clients on; an empty release means this binary's.
 	// Unexported test knobs.
@@ -422,6 +425,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.prSearchEvery <= 0 {
 		cfg.prSearchEvery = defaultPRSearchEvery
+	}
+	if cfg.closeLimits == (closeLimits{}) {
+		cfg.closeLimits = defaultCloseLimits
 	}
 	if cfg.release == "" {
 		running := selfupdate.Running()

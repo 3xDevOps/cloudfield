@@ -175,16 +175,6 @@ func (a RunActivity) Quiet(reason string) bool {
 	return false
 }
 
-// Delivered reports whether a live subsession in this activity has given its
-// parent what it has: it reported, or ended its turn with nothing pending.
-func (a RunActivity) Delivered() bool {
-	switch a {
-	case ActivityFinished, ActivityAnswered, ActivityFailed:
-		return true
-	}
-	return false
-}
-
 // ShowsSummary reports whether a live run in this activity may show the
 // summary of its agent's waiting or answered report as its reason: the
 // agent's own text, which says nothing the server decided.

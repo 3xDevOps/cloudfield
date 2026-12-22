@@ -119,6 +119,7 @@ func TestReviewFinishedReadsSubsessionPullRequestsAgain(t *testing.T) {
 	recordPR(t, e, lead, 4, "open", lead.Branch, "main", old)
 	merged := endedSubsession(t, e, lead, "merged", "c1", nil)
 	recordPR(t, e, merged, 1, "open", merged.Branch, "main", old)
+	e.git.land("c1")
 	open := endedSubsession(t, e, lead, "open", "c2", nil)
 	recordPR(t, e, open, 2, "open", open.Branch, "main", old)
 	closed := endedSubsession(t, e, lead, "closed", "c3", nil)
@@ -134,74 +135,93 @@ func TestReviewFinishedReadsSubsessionPullRequestsAgain(t *testing.T) {
 	}
 }
 
-func TestCloseCheckCountsADeliveredSubsessionAsEnded(t *testing.T) {
+// A pull request that merged after a subsession's last commit can lack it:
+// the subsession pushed, then committed again to its backup only.
+func TestReviewFinishedWarnsOfACommitItsMergedPullRequestLacks(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, nil)
-	kid := func(parent *domain.Run, title string, status domain.RunStatus, activity domain.RunActivity) *domain.Run {
-		t.Helper()
-		r := endedSubsession(t, e, parent, title, "c1", func(r *domain.Run) { r.Status = domain.RunRunning })
-		if _, err := e.db.UpdateRunStatus(t.Context(), r.ID, status, "", activity, nil, nil); err != nil {
-			t.Fatal(err)
+	gh := newPRAnswers(map[int]string{1: "merged"})
+	e := newTestEnv(t, func(c *Config) { c.Services.GitHub = gh })
+	lead := finishedLead(t, e, "lead", "p1")
+	kid := endedSubsession(t, e, lead, "kid", "b", nil)
+	recordPR(t, e, kid, 1, "open", kid.Branch, "main", time.Now().Add(-time.Hour))
+	e.git.land("a")
+	for range 2 {
+		if got, want := finishedWarningsOf(t, e, lead, kid), []string{"subsessions", "kid unmerged_work"}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("warnings = %q, want %q", got, want)
 		}
-		return r
 	}
-	e.git.land("c1")
-	clean := leadSession(t, e, "clean")
-	kid(clean, "finished", domain.RunNeedsAttention, domain.ActivityFinished)
-	kid(clean, "answered", domain.RunNeedsAttention, domain.ActivityAnswered)
-	if got := closeCheckOf(t, e, clean).Warnings; len(got) != 0 {
-		t.Errorf("subsessions that delivered merged work warn: %+v", got)
+	if got := gh.taken(); len(got) != 1 {
+		t.Fatalf("reads = %q, want the pull request read again as merged", got)
 	}
-
-	lead := leadSession(t, e, "lead")
-	done := kid(lead, "done", domain.RunNeedsAttention, domain.ActivityFinished)
-	kid(lead, "saved", domain.RunNeedsAttention, domain.ActivityFinished)
-	busy := kid(lead, "busy", domain.RunRunning, domain.ActivityWorking)
-	waiting := kid(lead, "waiting", domain.RunNeedsAttention, domain.ActivityWaitingCI)
-	asking := kid(lead, "asking", domain.RunNeedsAttention, domain.ActivityNeedsYou)
-	failed := kid(lead, "failed", domain.RunNeedsAttention, domain.ActivityFailed)
-	e.runs.mu.Lock()
-	e.runs.refusals = map[domain.RunID][]protocol.PublishRefusal{done.ID: {{Branch: done.Branch, Error: "push refused"}}}
-	e.runs.mu.Unlock()
-	check := closeCheckOf(t, e, lead)
-	if got, want := warningsOf(check, done), []string{"subsessions", "done unpublished"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("warnings = %q, want %q", got, want)
+	left := roomyCloseLimits.request
+	row := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{})[lead.ID]
+	if row = e.srv.closeOneFinished(t.Context(), e.member.ID, row.Shown(false), &left); row.Closed || row.Error == nil {
+		t.Fatalf("a close that acknowledged nothing = %+v, want refused", row)
 	}
-	ids := func(runs ...*domain.Run) (out []string) {
-		for _, r := range runs {
-			out = append(out, string(r.ID))
-		}
-		return out
-	}
-	w := check.Warnings[0]
-	if w.Count != 4 || !slices.Equal(w.RunIDs, ids(done, busy, waiting, asking, failed)) || !slices.Equal(w.EndedRunIDs, ids(done)) {
-		t.Errorf("subsessions = %+v, want four open and the one with an unpublished branch ended", w)
-	}
-
-	// An archive leaves a live subsession behind, whatever it delivered.
-	over := leadSession(t, e, "over")
-	left := kid(over, "left", domain.RunNeedsAttention, domain.ActivityFinished)
-	if _, err := e.db.UpdateRunStatus(t.Context(), over.ID, domain.RunCompleted, "closed", "", nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	if perr := e.srv.archiveHolds(t.Context(), e.member.ID, over.ID); perr == nil || !strings.Contains(perr.Message, string(left.ID)) {
-		t.Errorf("archive of a session with a live subsession = %v, want refused for %s", perr, left.ID)
+	e.git.land("b")
+	if got := finishedWarningsOf(t, e, lead, kid); len(got) != 0 {
+		t.Fatalf("warnings once main holds the commit = %q, want none", got)
 	}
 }
 
-// gaugedGit notes how many reads run at once.
+// A session above whose own work reads as merged only by when its pull
+// request merged has no warning to cover its subsession's.
+func TestCloseCheckCoversNothingWithAMergeByTime(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	lead := finishedLead(t, e, "lead", "p1")
+	recordPR(t, e, lead, 1, "merged", lead.Branch, "main", time.Now())
+	kid := endedSubsession(t, e, lead, "kid", "c1", nil)
+	e.git.hold("p1", "c1")
+	if got, want := warningsOf(closeCheckOf(t, e, lead), kid), []string{"subsessions", "kid unmerged_work"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("warnings = %q, want %q", got, want)
+	}
+}
+
+// A live subsession closes with its parent whatever it reported, and what
+// it holds outside its commits goes with it.
+func TestCloseCheckCountsEveryLiveSubsessionAsOpen(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	e.git.land("c1")
+	lead := leadSession(t, e, "lead")
+	var ids []string
+	for _, activity := range []domain.RunActivity{domain.ActivityFinished, domain.ActivityAnswered, domain.ActivityFailed, domain.ActivityNeedsYou} {
+		kid := endedSubsession(t, e, lead, string(activity), "c1", func(r *domain.Run) { r.Status = domain.RunRunning })
+		if _, err := e.db.UpdateRunStatus(t.Context(), kid.ID, domain.RunNeedsAttention, "", activity, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, string(kid.ID))
+	}
+	endedSubsession(t, e, lead, "ended", "c1", nil)
+	check := closeCheckOf(t, e, lead)
+	if len(check.Warnings) != 1 || check.Warnings[0].Count != len(ids) || !slices.Equal(check.Warnings[0].RunIDs, ids) || len(check.Warnings[0].EndedRunIDs) != 0 {
+		t.Fatalf("warnings = %+v, want the four live subsessions open and nothing of the ended one", check.Warnings)
+	}
+}
+
+// gaugedGit notes how many reads run at once. The first waits for a second
+// beside it, so checks that run side by side always show it.
 type gaugedGit struct {
 	*fakeGit
 	gauge    sync.Mutex
 	now, max int
+	beside   chan struct{}
 }
 
 func (g *gaugedGit) Landed(ctx context.Context, ws domain.WorkspaceID, base, tip, since string) (bool, error) {
 	g.gauge.Lock()
 	g.now++
+	if g.max < 2 && g.now == 2 {
+		close(g.beside)
+	}
 	g.max = max(g.max, g.now)
+	beside := g.beside
 	g.gauge.Unlock()
-	time.Sleep(5 * time.Millisecond)
+	select {
+	case <-beside:
+	case <-time.After(30 * time.Second):
+	}
 	defer func() {
 		g.gauge.Lock()
 		g.now--
@@ -212,7 +232,7 @@ func (g *gaugedGit) Landed(ctx context.Context, ws domain.WorkspaceID, base, tip
 
 func TestCloseChecksRunSideBySideInOrder(t *testing.T) {
 	t.Parallel()
-	git := &gaugedGit{}
+	git := &gaugedGit{beside: make(chan struct{})}
 	e := newTestEnv(t, func(c *Config) {
 		git.fakeGit = c.Git.(*fakeGit)
 		c.Git = git
@@ -249,7 +269,7 @@ func TestCloseChecksRunSideBySideInOrder(t *testing.T) {
 		if git.max < 2 || git.max > closeChecksAtOnce {
 			t.Errorf("%s made %d reads at once, want 2 to %d", method, git.max, closeChecksAtOnce)
 		}
-		git.max = 0
+		git.max, git.beside = 0, make(chan struct{})
 	}
 	res, perr := e.srv.runReviewFinished(t.Context(), e.member.ID, json.RawMessage(`{}`))
 	if perr != nil {
@@ -284,6 +304,30 @@ func TestReviewFinishedKeepsAWarningItsCheckHadNoTimeFor(t *testing.T) {
 	want := "Could not confirm in time that commits on cloudfield/kid are merged into cloudfield/lead. The branch stays. Check again"
 	if row.Closed || row.Error == nil || len(row.Warnings) != 2 || !row.Warnings[1].Unconfirmed || row.Warnings[1].Detail != want {
 		t.Fatalf("a close with no time to check = %+v, want refused with %q", row, want)
+	}
+}
+
+// Closing despite "not merged" is not closing despite "could not confirm",
+// nor the reverse.
+func TestReviewFinishedAcknowledgesOnlyTheDoubtItShowed(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	lead := finishedLead(t, e, "lead", "p1")
+	kid := endedSubsession(t, e, lead, "kid", "c1", nil)
+	confirmed, unconfirmed := "unmerged_work/"+string(kid.ID), "unmerged_work/"+string(kid.ID)+":unconfirmed"
+	var none time.Duration
+	ample := roomyCloseLimits.request
+	shown := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{})[lead.ID]
+	if !slices.Contains(shown.Acknowledge, confirmed) {
+		t.Fatalf("acknowledge = %q, want %q", shown.Acknowledge, confirmed)
+	}
+	late := e.srv.closeOneFinished(t.Context(), e.member.ID, shown.Shown(true), &none)
+	if late.Closed || late.Error == nil || !slices.Contains(late.Acknowledge, unconfirmed) {
+		t.Fatalf("acknowledged as not merged, closed with no time to check = %+v, want refused with %q", late, unconfirmed)
+	}
+	again := e.srv.closeOneFinished(t.Context(), e.member.ID, late.Shown(true), &ample)
+	if again.Closed || again.Error == nil || !slices.Contains(again.Acknowledge, confirmed) {
+		t.Fatalf("acknowledged as unconfirmed, closed once it is known = %+v, want refused with %q", again, confirmed)
 	}
 }
 

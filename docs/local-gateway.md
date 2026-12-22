@@ -1426,7 +1426,7 @@ closes with the session adds its own `pull_request`, `unmerged_work`,
 | `unpublished` | A branch of a subsession Cloudfield has not published, or a checkout it kept for one, whose work may be in no commit; `detail` has git's error. Only `run.review_finished` lists the session's own. |
 | `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, without what an inbox read returned before it reported the success awaiting review, unless that is a question it never answered; or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. While its reported success stands, the reports and notices of its attached subsessions that have ended do not count: they do not wake a finished session, so they wait unread for its next turn. |
 | `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |
-| `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `run_ids`. One that has ended, or is live and finished or answered, is listed only for a warning of its own: `ended_run_ids` names those, and `count` is the open ones. |
+| `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `run_ids`. One that has ended is listed only for a warning of its own: `ended_run_ids` names those, and `count` is the open ones. |
 
 Closing stays allowed: `run.close` and `run.review` do not read the check.
 The dashboard, `cfd close` and the connector's close tools show the
@@ -1455,8 +1455,10 @@ the row's `error`. The check fetches no base branch, and its reads of the
 repository take at most 3 seconds in all; those of a `close` call take at
 most 8. It reads the
 subsessions' open pull requests again from GitHub, within the limits of
-`run.close_check`; `close` does not. `acknowledge` has one entry for each warning: its kind,
-then `/` and the subsession it is about, then `#` and its count, if any.
+`run.close_check`; `close` does not. When a pull request merged is no proof
+here: a subsession's commits count as merged only when the repository shows it. `acknowledge` has one entry for each warning: its kind,
+then `/` and the subsession it is about, then `:unconfirmed` when the warning
+is, then `#` and its count, if any.
 `{"close":[{"run_id":"...","status_seq":N,"acknowledge":["messages#1"]}, ...]}`,
 up to 200 sessions, each with the `status_seq` and, to close it despite its
 warnings, the `acknowledge` its check returned, closes them as `run.review`

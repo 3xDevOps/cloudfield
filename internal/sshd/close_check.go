@@ -57,7 +57,7 @@ func (s *Server) runCloseCheck(ctx context.Context, member domain.MemberID, para
 		return nil, rpcError(err)
 	}
 	s.refreshPullRequests(ctx, actor, p.RunIDs, true)
-	ctx = context.WithValue(ctx, landedByKey{}, time.Now().Add(landedRequestBudget))
+	ctx = context.WithValue(ctx, landedByKey{}, time.Now().Add(s.cfg.closeLimits.request))
 	ctx = context.WithValue(ctx, closeSlotsKey{}, make(closeSlots, closeChecksAtOnce))
 	var ids []string
 	for _, id := range p.RunIDs {
@@ -68,13 +68,15 @@ func (s *Server) runCloseCheck(ctx context.Context, member domain.MemberID, para
 	out := protocol.RunCloseCheckResult{Runs: make([]protocol.RunCloseCheck, len(ids))}
 	var checks errgroup.Group
 	checks.SetLimit(closeChecksAtOnce)
+	parts, join := notesApart(ctx, len(ids))
 	for i, id := range ids {
 		checks.Go(func() error {
-			out.Runs[i] = s.closeCheck(ctx, actor, domain.RunID(id), outcome)
+			out.Runs[i] = s.closeCheck(parts[i], actor, domain.RunID(id), outcome)
 			return nil
 		})
 	}
 	_ = checks.Wait()
+	join()
 	return out, nil
 }
 
@@ -140,10 +142,10 @@ type closeAsk struct {
 	// own includes the run's own pull requests and unmerged commits, and
 	// reads whether its work is merged.
 	own bool
-	// deliveredOpen counts as open a live subsession that delivered its
-	// result to its parent (domain.RunActivity.Delivered). One that failed
-	// always does: nobody may have looked at it.
-	deliveredOpen bool
+	// proven counts a subsession's commits as merged only when the
+	// repository shows it, not by when its pull request merged
+	// (mergedAfterCommit).
+	proven bool
 }
 
 // closeWarnings also reports whether the run's work is merged, when ask.own
@@ -172,7 +174,7 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 		}
 		merged, out = landed, append(out, withCloseEffect(work)...)
 	}
-	children, err := s.closingChildren(ctx, actor, run, known, deps.Children, ask.outcome, slots)
+	children, err := s.closingChildren(ctx, actor, run, known, deps.Children, ask, slots)
 	if err != nil {
 		return nil, false, rpcError(err)
 	}
@@ -192,22 +194,15 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 			childOut = append(childOut, w)
 		}
 	}
-	open := deps.Live
-	if !ask.deliveredOpen {
-		open = slices.DeleteFunc(slices.Clone(deps.Live), func(c domain.RunID) bool {
-			r := known[c]
-			return r != nil && r.Status.Live() && r.Activity.Delivered() && r.Activity != domain.ActivityFailed
-		})
-	}
-	// Count names the open subsessions; any other is listed for the
+	// Count names the open subsessions; an ended one is listed for the
 	// warnings of its own that close with the parent.
 	listed := slices.DeleteFunc(slices.Clone(deps.Children), func(c domain.RunID) bool {
-		return !slices.Contains(open, c) && !slices.ContainsFunc(childOut, func(w protocol.CloseWarning) bool { return w.Subsession == string(c) })
+		return !slices.Contains(deps.Live, c) && !slices.ContainsFunc(childOut, func(w protocol.CloseWarning) bool { return w.Subsession == string(c) })
 	})
 	if len(listed) > 0 {
 		ids, labels, others := s.visibleRuns(ctx, actor, known, listed, true)
-		ended := slices.DeleteFunc(slices.Clone(ids), func(c string) bool { return slices.Contains(open, domain.RunID(c)) })
-		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningSubsessions, Count: len(open), RunIDs: ids, EndedRunIDs: ended,
+		ended := slices.DeleteFunc(slices.Clone(ids), func(c string) bool { return slices.Contains(deps.Live, domain.RunID(c)) })
+		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningSubsessions, Count: len(deps.Live), RunIDs: ids, EndedRunIDs: ended,
 			OtherSessions: others, Detail: subsessionsDetail(len(listed), labels)})
 	}
 	return append(out, childOut...), merged, nil
@@ -267,27 +262,35 @@ type WorkLander interface {
 	Holds(ctx context.Context, ws domain.WorkspaceID, holder, tip, since string) (bool, error)
 }
 
-const (
-	// landedBudget bounds one session's read of the repository for merged
-	// work, and landedRequestBudget those of one request; a later check
-	// goes on from where a read stopped.
-	landedBudget        = 2 * time.Second
-	landedRequestBudget = 8 * time.Second
-	// landedRefreshWait is how long a check waits for the base branch to
-	// be fetched, and landedRefreshEvery how often a workspace's is.
-	landedRefreshWait  = 3 * time.Second
-	landedRefreshEvery = 30 * time.Second
-)
+// landedRefreshEvery is how often a workspace's base branch is fetched for
+// close checks at most.
+const landedRefreshEvery = 30 * time.Second
+
+// closeLimits are how long the parts of a close check may take.
+type closeLimits struct {
+	// session bounds one session's read of the repository for merged work,
+	// and request those of one request; a later check goes on from where a
+	// read stopped. finished is request for a check of Mark all complete: a
+	// person waits for it, while its close has all of request, since a
+	// warning it has no time to clear refuses it.
+	session, request, finished time.Duration
+	// fetch is how long a check waits for the base branch to be fetched,
+	// and pullRequests for pull requests to be read again from GitHub.
+	fetch, pullRequests time.Duration
+}
+
+var defaultCloseLimits = closeLimits{session: 2 * time.Second, request: 8 * time.Second, finished: 3 * time.Second,
+	fetch: 3 * time.Second, pullRequests: 3 * time.Second}
 
 // landedByKey holds the time by which a request's reads of merged work end.
 type landedByKey struct{}
 
 // landedLeft is how long one session's read of merged work may take now.
-func landedLeft(ctx context.Context) time.Duration {
+func (s *Server) landedLeft(ctx context.Context) time.Duration {
 	if by, ok := ctx.Value(landedByKey{}).(time.Time); ok {
-		return min(landedBudget, time.Until(by))
+		return min(s.cfg.closeLimits.session, time.Until(by))
 	}
-	return landedBudget
+	return s.cfg.closeLimits.session
 }
 
 // fetchlessKey marks a check that only reads what the server holds, as a
@@ -301,22 +304,34 @@ type fetchlessKey struct{}
 // again. A repository that cannot be read, or not to the end in time, leaves
 // the work not merged, in doubt.
 func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.RunPullRequest, refresh bool) (merged bool, doubt mergeDoubt) {
-	refresh = refresh && ctx.Value(fetchlessKey{}) == nil
-	// On a shared branch someone else can merge the PR while the session's
-	// latest commit exists only on its backup. The recorded PR has no head
-	// SHA, so require independent evidence from a base branch below.
-	if run.StartPR == nil && run.WorkingBranch == "" && slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
-		return pr.RepoWorkspace == "" && pr.State == "merged" && (pr.MergedAt == nil || !pr.MergedAt.Before(run.LastCommitAt))
-	}) {
+	if mergedAfterCommit(run, prs) {
 		return true, ""
 	}
+	return s.workLanded(ctx, run, prs, refresh)
+}
+
+// mergedAfterCommit reports whether a pull request for run's own branch
+// merged after its last commit. That commit can still be missing from it, as
+// when it was made after the last push.
+func mergedAfterCommit(run *domain.Run, prs []*store.RunPullRequest) bool {
+	// On a shared branch someone else can merge the PR while the session's
+	// latest commit exists only on its backup. The recorded PR has no head
+	// SHA, so only a base branch is evidence there.
+	return run.StartPR == nil && run.WorkingBranch == "" && slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
+		return pr.RepoWorkspace == "" && pr.State == "merged" && (pr.MergedAt == nil || !pr.MergedAt.Before(run.LastCommitAt))
+	})
+}
+
+// workLanded is workMerged by the repository alone.
+func (s *Server) workLanded(ctx context.Context, run *domain.Run, prs []*store.RunPullRequest, refresh bool) (merged bool, doubt mergeDoubt) {
+	refresh = refresh && ctx.Value(fetchlessKey{}) == nil
 	git, ok := s.cfg.Git.(WorkLander)
 	if !ok || run.LastCommit == "" || run.LastCommit == run.BaseCommit {
 		return false, ""
 	}
 	onward := s.onwardBranches(ctx, run, prs)
 	landed := func() bool {
-		left := landedLeft(ctx)
+		left := s.landedLeft(ctx)
 		if left <= 0 {
 			doubt = mergeNotInTime
 			return false
@@ -343,12 +358,12 @@ func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.R
 		return true, ""
 	}
 	by, bounded := ctx.Value(landedByKey{}).(time.Time)
-	if !refresh || s.cfg.Services.Mirrors == nil || bounded && time.Until(by) < landedRefreshWait {
+	if !refresh || s.cfg.Services.Mirrors == nil || bounded && time.Until(by) < s.cfg.closeLimits.fetch {
 		return false, doubt
 	}
 	fetched, started := s.refreshLanded(ctx, run.WorkspaceID)
 	// At least a millisecond, so a fetch that ended is always seen.
-	timeout := time.NewTimer(max(time.Until(started.Add(landedRefreshWait)), time.Millisecond))
+	timeout := time.NewTimer(max(time.Until(started.Add(s.cfg.closeLimits.fetch)), time.Millisecond))
 	defer timeout.Stop()
 	select {
 	case <-fetched:
@@ -514,7 +529,7 @@ func (s *Server) archiveHolds(ctx context.Context, member domain.MemberID, id do
 	if err != nil {
 		return rpcError(err)
 	}
-	warnings, _, perr := s.closeWarnings(ctx, actor, id, closeAsk{outcome: domain.RunCompleted, deliveredOpen: true})
+	warnings, _, perr := s.closeWarnings(ctx, actor, id, closeAsk{outcome: domain.RunCompleted})
 	if perr != nil {
 		return perr
 	}

@@ -467,7 +467,7 @@ func (s *Service) settle(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if childLive && !gone && !parent.Status.Final() && (reported || child.Activity.Delivered()) {
+			if childLive && !gone && !parent.Status.Final() && (reported || finished(child)) {
 				continue
 			}
 			if stopErr := s.stop(ctx, c, true); stopErr != nil {
@@ -516,6 +516,14 @@ func (s *Service) settle(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func finished(r *domain.Run) bool {
+	switch r.Activity {
+	case domain.ActivityFinished, domain.ActivityAnswered, domain.ActivityFailed:
+		return true
+	}
+	return false
 }
 
 // idleNoticeAfter is how long a child may sit quiet before its parent is

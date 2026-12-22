@@ -463,7 +463,7 @@ func TestWorkMergedKeepsToItsTimeAndItsFetches(t *testing.T) {
 	t.Parallel()
 	git := &fakeGit{}
 	git.land("cccc")
-	s := &Server{cfg: Config{Git: git}}
+	s := &Server{cfg: Config{Git: git, closeLimits: roomyCloseLimits}}
 	run := &domain.Run{ID: "run-1", WorkspaceID: "ws-1", BaseBranch: "main", BaseCommit: "aaaa", LastCommit: "cccc"}
 	if merged, _ := s.workMerged(context.Background(), run, nil, true); !merged {
 		t.Fatal("a commit the base branch holds reads as not merged")

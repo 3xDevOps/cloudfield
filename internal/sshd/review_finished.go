@@ -18,12 +18,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// finishedCheckBudget bounds one check's reads of the repository for merged
-// work: a person waits for it, and the next check goes on from where it
-// stopped. A close has all of landedRequestBudget, since a warning it has no
-// time to clear refuses it.
-const finishedCheckBudget = 3 * time.Second
-
 func init() {
 	registerMethod(protocol.MethodRunReviewFinished, (*Server).runReviewFinished)
 }
@@ -115,19 +109,21 @@ func (s *Server) checkFinished(ctx context.Context, actor permissions.Actor, run
 	}
 	refreshed := make(chan struct{})
 	ctx = context.WithValue(ctx, prRefreshedKey{}, refreshed)
-	ctx = context.WithValue(ctx, landedByKey{}, time.Now().Add(finishedCheckBudget))
+	ctx = context.WithValue(ctx, landedByKey{}, time.Now().Add(s.cfg.closeLimits.finished))
 	ctx = context.WithValue(ctx, closeSlotsKey{}, make(closeSlots, closeChecksAtOnce))
+	// The last part is the refresh, which resolves only what the checks do.
+	parts, join := notesApart(ctx, len(runs)+1)
 	go func() {
 		defer close(refreshed)
-		s.refreshPullRequests(ctx, actor, ids, false)
+		s.refreshPullRequests(parts[len(runs)], actor, ids, false)
 	}()
 	rows := make([]protocol.RunReviewFinished, len(runs))
 	var checks errgroup.Group
 	checks.SetLimit(closeChecksAtOnce)
 	for i, run := range runs {
 		checks.Go(func() error {
-			row := s.finishedRow(ctx, actor, run)
-			row.Warnings, row.Error = s.finishedWarnings(ctx, actor, run)
+			row := s.finishedRow(parts[i], actor, run)
+			row.Warnings, row.Error = s.finishedWarnings(parts[i], actor, run)
 			row.Acknowledge = acknowledgements(row.Warnings)
 			rows[i] = row
 			return nil
@@ -135,6 +131,7 @@ func (s *Server) checkFinished(ctx context.Context, actor permissions.Actor, run
 	}
 	_ = checks.Wait()
 	<-refreshed
+	join()
 	return rows
 }
 
@@ -164,7 +161,7 @@ func acknowledgements(warnings []protocol.CloseWarning) []string {
 func (s *Server) closeFinished(ctx context.Context, member domain.MemberID, closes []protocol.ReviewFinishedClose) protocol.RunReviewFinishedResult {
 	out := protocol.RunReviewFinishedResult{Runs: []protocol.RunReviewFinished{}}
 	// The closes themselves take none of the time for reading merged work.
-	left := landedRequestBudget
+	left := s.cfg.closeLimits.request
 	seen := map[string]bool{}
 	for _, c := range closes {
 		if seen[c.RunID] {
@@ -361,7 +358,7 @@ func (s *Server) finishedRow(ctx context.Context, actor permissions.Actor, run *
 // unmerged commits, and each branch Cloudfield has not published or kept a
 // checkout for.
 func (s *Server) finishedWarnings(ctx context.Context, actor permissions.Actor, run *domain.Run) ([]protocol.CloseWarning, *protocol.Error) {
-	warnings, _, perr := s.closeWarnings(ctx, actor, run.ID, closeAsk{outcome: domain.RunCompleted})
+	warnings, _, perr := s.closeWarnings(ctx, actor, run.ID, closeAsk{outcome: domain.RunCompleted, proven: true})
 	if perr != nil {
 		return []protocol.CloseWarning{}, perr
 	}

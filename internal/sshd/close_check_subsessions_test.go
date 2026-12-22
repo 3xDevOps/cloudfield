@@ -141,7 +141,7 @@ func TestWorkMergedReadsEveryBranchInOneSessionsTime(t *testing.T) {
 	lead := leadSession(t, e, "lead")
 	run := endedSubsession(t, e, lead, "kid", "c1", nil)
 	git := &countingGit{fakeGit: e.git}
-	s := &Server{cfg: Config{Git: git, Store: e.store}}
+	s := &Server{cfg: Config{Git: git, Store: e.store, closeLimits: roomyCloseLimits}}
 	prs := []*store.RunPullRequest{
 		{State: "merged", HeadBranch: "x", BaseBranch: "main", MergedAt: &time.Time{}},
 		{State: "merged", HeadBranch: "x", BaseBranch: "release", MergedAt: &time.Time{}},
@@ -154,8 +154,8 @@ func TestWorkMergedReadsEveryBranchInOneSessionsTime(t *testing.T) {
 	if want := []string{"cloudfield/lead c1", "main c1 aaaa", "release c1 aaaa"}; !reflect.DeepEqual(git.asked, want) {
 		t.Fatalf("asked %q, want each branch once: %q", git.asked, want)
 	}
-	if git.left[2] > landedBudget-40*time.Millisecond {
-		t.Fatalf("the third branch had %s, want what the first two left of %s", git.left[2], landedBudget)
+	if git.left[2] > roomyCloseLimits.session-40*time.Millisecond {
+		t.Fatalf("the third branch had %s, want what the first two left of %s", git.left[2], roomyCloseLimits.session)
 	}
 }
 

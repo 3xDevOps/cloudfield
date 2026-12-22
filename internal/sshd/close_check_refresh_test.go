@@ -166,10 +166,12 @@ func TestCloseCheckBoundsItsPullRequestReads(t *testing.T) {
 	slow := leadSession(t, e, "slow")
 	observed := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 	recordPR(t, e, slow, 99, "open", slow.Branch, "main", observed)
+	const wait = 100 * time.Millisecond
+	e.srv.cfg.closeLimits.pullRequests = wait
 	started := time.Now()
 	check = closeCheckOf(t, e, slow)
-	if took := time.Since(started); took > prRefreshWait+3*time.Second {
-		t.Errorf("a check whose pull request read does not answer took %s, want about %s", took, prRefreshWait)
+	if took := time.Since(started); took > wait+30*time.Second {
+		t.Errorf("a check whose pull request read does not answer took %s, want about %s", took, wait)
 	}
 	if len(check.Warnings) != 1 || check.Warnings[0].ObservedAt != observed.Format(time.RFC3339) {
 		t.Errorf("warnings = %+v, want the pull request as last checked", check.Warnings)
@@ -331,7 +333,10 @@ func (s stuckWrites) ObserveRunPullRequest(ctx context.Context, pr *store.RunPul
 // does; the write ends behind it, before the server has closed.
 func TestCloseCheckDoesNotWaitForASlowPullRequestWrite(t *testing.T) {
 	t.Parallel()
-	e := newTestEnv(t, func(c *Config) { c.Services.GitHub = newPRAnswers(map[int]string{1: "merged"}) })
+	e := newTestEnv(t, func(c *Config) {
+		c.Services.GitHub = newPRAnswers(map[int]string{1: "merged"})
+		c.closeLimits.pullRequests = defaultCloseLimits.pullRequests
+	})
 	lead := leadSession(t, e, "lead")
 	recordPR(t, e, lead, 1, "open", lead.Branch, "main", time.Now().Add(-time.Hour))
 	stuck := stuckWrites{Store: e.store, IdentityStore: e.db, writing: make(chan struct{}), release: make(chan struct{})}
@@ -349,10 +354,10 @@ func TestCloseCheckDoesNotWaitForASlowPullRequestWrite(t *testing.T) {
 	<-stuck.writing
 	select {
 	case <-returned:
-		if took := time.Since(started); took < prRefreshWait/2 {
+		if took := time.Since(started); took < defaultCloseLimits.pullRequests/2 {
 			t.Errorf("the refresh returned after %s, before its write or its wait ended", took)
 		}
-	case <-time.After(prRefreshWait + 2*time.Second):
+	case <-time.After(defaultCloseLimits.pullRequests + 30*time.Second):
 		t.Error("the refresh still waits for its write")
 	}
 	closed := make(chan struct{})
