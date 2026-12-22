@@ -632,11 +632,16 @@ export function AttentionCard({ item, focus }: { item: AttentionItem; focus?: ob
         lineage={item.kept ? undefined : leadLine(run)}
         source={item.since && (start ? <span>Waiting <RelativeTime at={item.since} compact /></span> : <RelativeTime at={item.since} />)}
         badge={<StateBadge tone={badge.tone} mark={badge.mark}>{badge.word}</StateBadge>}
-        description={item.kept && run ? undefined : start ? (
+        description={item.kept ? (
+          <>
+            {!run && <p>{reason}</p>}
+            <p>Resume opens that session in a new sandbox. Discard deletes all its kept checkouts and any work saved only there.</p>
+          </>
+        ) : start ? (
           item.request?.carry_question ? <StartParts request={item.request} /> : detail && <p className="break-words text-text">{detail}</p>
         ) : (
           <>
-            {item.kind === 'checkout-kept' && !item.kept ? (
+            {item.kind === 'checkout-kept' ? (
               <KeptCheckouts checkouts={checkouts?.length ? checkouts : [{ branch: '', error: reason.replace(/^Checkout kept for branch [^:]+: /, ''), note: '' }]} />
             ) : (
               <span>

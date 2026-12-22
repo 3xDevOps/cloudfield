@@ -113,6 +113,14 @@ describe('Needs you cards', () => {
       expect(buttons(card).slice(-2)).toEqual(['Open', expect.stringMatching(/^Later/)])
     })
 
+    it('says what Resume and Discard do to a session, before the sessions load and after', async () => {
+      const cards = await showNeedsYou([lead])
+      const says = 'Resume opens that session in a new sandbox. Discard deletes all its kept checkouts and any work saved only there.'
+      expect(cards.getByText(says)).toBeDefined()
+      load()
+      expect(cards.getByText(says)).toBeDefined()
+    })
+
     it('lists every subsession of a deleted parent, the one the item names included, and names no parent', async () => {
       const cards = await showNeedsYou([{ ...lead, run_id: 'run_a', title: 'Fix the lexer' }])
       load()
