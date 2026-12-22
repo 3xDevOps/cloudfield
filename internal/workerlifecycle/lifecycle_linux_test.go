@@ -650,3 +650,26 @@ func TestHostsRunsASessionThroughTheLifecycle(t *testing.T) {
 		t.Fatalf("calls on the worker: %v; want the pause numbered 4", f.workers["worker-a"].calls)
 	}
 }
+
+// A sandbox that started once and stopped is started again by a numbered
+// call on its worker, with no placer asked; one that never started is the
+// first boot's.
+func TestABootAfterAStopIsACallOnTheWorker(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.records.placements[testRun] = store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
+	f.placer.reservation, f.placer.reserved = selected(1), true
+	if err := f.life.Boot(t.Context(), testRun); !errors.Is(err, ErrState) {
+		t.Fatalf("Boot of a sandbox that never started: %v; want ErrState", err)
+	}
+	f.placer.reservation.Boot.State = hostcall.StatusDone
+	h := Hosts{Life: f.life}
+	reply, err := h.Call(t.Context(), "worker-a", &hostpb.CallRequest{OpId: "op", RunId: string(testRun), Generation: 1, Op: "boot"})
+	if err != nil || reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("boot = %v, %v; want done", reply, err)
+	}
+	calls := f.workers["worker-a"].calls
+	if len(calls) != 1 || calls[0].GetOp() != "boot" || calls[0].GetSeq() != 4 || len(f.placer.booted) != 0 {
+		t.Fatalf("calls on the worker %v, first boots %v; want one boot numbered 4 and no first boot", calls, f.placer.booted)
+	}
+}

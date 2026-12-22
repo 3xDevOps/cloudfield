@@ -95,7 +95,7 @@ func (h Hosts) Call(ctx context.Context, _ domain.HostID, req *hostpb.CallReques
 			err = fmt.Errorf("worker lifecycle: session %s was made at generation %d, and the call names %d", run, p.Generation, req.GetGeneration())
 		}
 	case "boot":
-		err = h.Life.FirstBoot(ctx, run)
+		err = h.boot(ctx, run)
 	case "pause":
 		_, err = h.Life.Pause(ctx, run)
 	case "resume":
@@ -113,6 +113,23 @@ func (h Hosts) Call(ctx context.Context, _ domain.HostID, req *hostpb.CallReques
 		return nil, err
 	}
 	return reply, nil
+}
+
+// boot is the first boot of a sandbox that never started, and a boot of
+// one that did.
+func (h Hosts) boot(ctx context.Context, run domain.RunID) error {
+	p, err := h.Life.cfg.Records.WorkerPlacement(ctx, run)
+	if err != nil {
+		return err
+	}
+	started, err := h.Life.started(run, p)
+	if err != nil {
+		return err
+	}
+	if started {
+		return h.Life.Boot(ctx, run)
+	}
+	return h.Life.FirstBoot(ctx, run)
 }
 
 // List is what the worker named host lists for the team now, and nothing

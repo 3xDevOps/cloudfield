@@ -445,6 +445,42 @@ func (l *Lifecycle) Resume(ctx context.Context, run domain.RunID) error {
 	return err
 }
 
+// Boot starts run's stopped sandbox again on the worker that holds it, as
+// a numbered call like a resume: it asks no placer. A sandbox that never
+// started is FirstBoot's, and is refused here. The sandbox's wake moves
+// with the boot, so a point taken of it stopped no longer allows a
+// release.
+func (l *Lifecycle) Boot(ctx context.Context, run domain.RunID) error {
+	ctx, release, err := l.hold(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer release()
+	p, err := l.placed(ctx, run)
+	if err != nil {
+		return err
+	}
+	started, err := l.started(run, p)
+	if err != nil {
+		return err
+	}
+	if !started {
+		return fmt.Errorf("%w: session %s generation %d never started", ErrState, run, p.Generation)
+	}
+	_, err = l.call(ctx, run, "boot")
+	return err
+}
+
+// started reports whether the first boot of run's generation is recorded
+// as done.
+func (l *Lifecycle) started(run domain.RunID, p store.WorkerPlacement) (bool, error) {
+	r, ok, err := l.cfg.Placer.Reservation(string(run), p.Generation)
+	if err != nil {
+		return false, err
+	}
+	return ok && r.Worker == p.Worker && r.Boot.State == hostcall.StatusDone, nil
+}
+
 // Point stores a point of run's sandbox with no call before it: the
 // optional point of a running sandbox (workerpoint.Points.Live), the
 // point a pause still owes (Paused) or a stop's (Stopped).
