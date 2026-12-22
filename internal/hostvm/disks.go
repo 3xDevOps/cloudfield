@@ -1,10 +1,12 @@
 package hostvm
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -49,6 +51,10 @@ type Bound struct {
 	State string
 	// StateTarget is where the state appears in the VM.
 	StateTarget string
+	// settings is the file this machine keeps for
+	// runtime.SessionSettingsTarget. It is the machine's to set, not a
+	// Disks'.
+	settings string
 }
 
 // stateSubpath is the one directory a bound state disk holds.
@@ -93,7 +99,7 @@ func (t *Teams) bind(team teamkey.Key) func(ctx context.Context, run string, gen
 	if t.disks == nil {
 		return nil
 	}
-	disks, own := t.disks, filepath.Join(t.dataDir, "teams", team.String())
+	disks, own, settings := t.disks, filepath.Join(t.dataDir, "teams", team.String()), filepath.Join(t.dataDir, "session-settings")
 	return func(ctx context.Context, run string, generation int64, stage *hostpb.CheckoutStage) (Bound, error) {
 		create, _ := ctx.Value(statedKey{}).(string)
 		if create == "" {
@@ -102,6 +108,9 @@ func (t *Teams) bind(team teamkey.Key) func(ctx context.Context, run string, gen
 		b, err := disks.Bound(ctx, Binding{Team: team, Run: run, Generation: generation, Create: create, Checkout: stage})
 		if err == nil {
 			err = b.within(own, stage.GetTarget())
+		}
+		if err == nil {
+			b.settings, err = sessionSettings(settings)
 		}
 		if err != nil {
 			// The reason may name this machine's paths: it is not answered.
@@ -193,6 +202,47 @@ func (s *Service) asked(ctx context.Context, req *hostpb.CallRequest) (runtime.S
 		return runtime.Spec{}, err
 	}
 	spec.WorktreeHostPath, spec.WorktreeMountPath = b.Checkout, stage.GetTarget()
-	spec.Mounts = []runtime.Mount{{HostPath: b.State, Subpath: stateSubpath, ContainerPath: b.StateTarget, Kind: runtime.MountState}}
+	spec.Mounts = append([]runtime.Mount{{HostPath: b.State, Subpath: stateSubpath, ContainerPath: b.StateTarget, Kind: runtime.MountState}}, sessionMounts(b)...)
 	return spec, spec.Validate()
+}
+
+// sessionMounts is what this machine gives every session VM on disks
+// itself, as a server gives it to each of its own sessions: scratch space
+// on the VM's own data disk and the managed settings file. A controller
+// sends neither, and makes such a VM only for a session that has both.
+func sessionMounts(b Bound) []runtime.Mount {
+	return []runtime.Mount{
+		// The engine keeps scratch space on the VM's data disk and reads
+		// no path of this machine for it.
+		{HostPath: b.State, ContainerPath: runtime.SessionScratch, Kind: runtime.MountScratch},
+		{HostPath: b.settings, ContainerPath: runtime.SessionSettingsTarget, ReadOnly: true, Kind: runtime.MountRootFile},
+	}
+}
+
+// sessionSettings keeps runtime.SessionSettings in a file of dir, which
+// the engine reads at each boot, and returns that file.
+func sessionSettings(dir string) (string, error) {
+	file, want := filepath.Join(dir, "managed-settings.json"), runtime.SessionSettings()
+	if got, err := os.ReadFile(file); err == nil && bytes.Equal(got, want) {
+		return file, nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("keep the managed settings of session VMs: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, "managed-settings-*")
+	if err != nil {
+		return "", fmt.Errorf("keep the managed settings of session VMs: %w", err)
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	_, err = tmp.Write(want)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), file)
+	}
+	if err != nil {
+		return "", fmt.Errorf("keep the managed settings of session VMs: %w", err)
+	}
+	return file, nil
 }
