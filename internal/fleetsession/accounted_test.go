@@ -42,7 +42,7 @@ func reopened(t *testing.T, h *lot, b *accountBench) *Accounts {
 			s, ok := b.shares[team]
 			return s, ok, nil
 		},
-		Census: h.service.Census(h.yard.List),
+		Census: h.service.Census(h.yard.List, nil),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -255,7 +255,7 @@ func TestARestartWeighsEachTeamFromAccountsOpenedBeforeItsLimits(t *testing.T) {
 				s, ok := b.shares[team]
 				return s, ok, nil
 			},
-			Census: CensusOf(records, h.yard.List),
+			Census: CensusOf(records, h.yard.List, nil),
 		})
 		if err != nil {
 			return err

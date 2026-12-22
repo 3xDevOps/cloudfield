@@ -331,11 +331,22 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	// The machine's accounts are opened over the records each start
 	// loaded, before that start puts any team's limits in force: a team's
 	// slice is weighed from them and from nothing else.
+	staged := func() ([]fleetsession.Staged, error) {
+		claims, claimErr := disks.Claims()
+		if claimErr != nil {
+			return nil, claimErr
+		}
+		sessions := make([]fleetsession.Staged, 0, len(claims))
+		for _, c := range claims {
+			sessions = append(sessions, fleetsession.Staged{Team: c.Team, Session: c.Run})
+		}
+		return sessions, nil
+	}
 	var accounts *fleetsession.Accounts
 	loaded := func(records func() []workercheck.Resident) error {
 		opened, openErr := fleetsession.OpenAccounts(fleetsession.AccountParts{
 			Path: filepath.Join(dir, "host", "attempts.json"), Project: parts.Project, Basis: parts.Basis, Share: parts.Share,
-			Census: fleetsession.CensusOf(records, engine.List),
+			Census: fleetsession.CensusOf(records, engine.List, staged),
 		})
 		if openErr != nil {
 			return openErr
@@ -374,6 +385,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	}
 	residents.BindRemovals(kept)
 	residents.BindAccounts(accounts)
+	residents.BindClaims(staged)
 	// What a stop of this service left admitted and not known to be up is
 	// settled from the VMs as they are, before any controller is served.
 	if err = residents.SettleAccounts(ctx, engine.List); err != nil {
