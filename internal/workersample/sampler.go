@@ -181,9 +181,8 @@ func (s *Sampler) Observe(ctx context.Context) (Sample, error) {
 	return sample, err
 }
 
-// ObserveWithGaps reads every source once and returns the sample with the gaps it
-// has. It fails, with no sample, when the inventory fails or names a team,
-// a VM or a state that the sample's rules refuse.
+// ObserveWithGaps returns a sample and its gaps. It fails without a sample
+// if the inventory fails, contains invalid entries or assignments change.
 //
 // A CPU amount is present once Observe has read its counter for a whole
 // Window with no more than two Intervals between calls, and starts over
@@ -238,10 +237,18 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 	keys := slices.Sorted(maps.Keys(groups))
 	m, machineErr := s.src.Machine()
 	machineGaps := s.machine(&sample, m, machineErr)
+	// Reserve and team walks share one budget. Leave time for guests
+	// and the reply even when the challenge arrived late.
+	budget := time.Second
+	if end, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(end)/2)
+	}
+	walk, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
 	// The store owns images pinned by teams. Of files linked only
 	// between teams, the first team in key order counts each one.
 	var files disk.FileSet
-	gaps := s.reserve(ctx, &sample, keys, m.DiskHeldBackBytes, &files)
+	gaps := s.reserve(walk, &sample, keys, m.DiskHeldBackBytes, &files)
 	gaps = append(gaps, machineGaps...)
 
 	for _, key := range keys {
@@ -258,11 +265,20 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 		if err = ctx.Err(); err != nil {
 			return Sample{}, nil, err
 		}
-		if bytes, diskErr := s.src.Disk(ctx, key, &files); diskErr != nil {
+		var bytes uint64
+		diskErr := walk.Err()
+		if diskErr == nil {
+			bytes, diskErr = s.src.Disk(walk, key, &files)
+		}
+		if diskErr != nil {
 			gaps = append(gaps, Gap{Source: SourceSliceDisk, Team: key, Err: diskErr})
 		} else {
 			team.Slice.DiskBytes = &bytes
 		}
+		sample.Teams = append(sample.Teams, team)
+	}
+	for i, key := range keys {
+		team := &sample.Teams[i]
 		for _, session := range groups[key] {
 			if err = ctx.Err(); err != nil {
 				return Sample{}, nil, err
@@ -284,7 +300,6 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 			}
 			team.VMs = append(team.VMs, vm)
 		}
-		sample.Teams = append(sample.Teams, team)
 	}
 
 	if err = ctx.Err(); err != nil {
@@ -294,6 +309,13 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 		if sr.round != s.round {
 			delete(s.series, key)
 		}
+	}
+	// Both the reserve and the team readings depend on this exact set.
+	if !slices.Equal(keys, slices.Sorted(slices.Values(s.src.AssignedTeams()))) {
+		return Sample{}, nil, errors.New("workersample: assignments changed during observation")
+	}
+	if err = ctx.Err(); err != nil {
+		return Sample{}, nil, err
 	}
 	return sample, gaps, nil
 }

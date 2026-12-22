@@ -223,9 +223,9 @@ func TestObserveCarriesOnlyAssignedTeams(t *testing.T) {
 	if len(first.Teams) != 1 || first.Teams[0].TeamID != teamA.String() || first.Teams[0].VMs == nil || len(first.Teams[0].VMs) != 0 {
 		t.Fatalf("sample = %s, want team A alone with an empty list of VMs", encode(t, first))
 	}
-	// The inventory, assignments, the machine, and team A's slice and disk.
-	if w.reads != 5 {
-		t.Errorf("%d reads, want 5: nothing of team B is read", w.reads)
+	// The inventory, two assignment snapshots, the machine and team A's slice and disk.
+	if w.reads != 6 {
+		t.Errorf("%d reads, want 6: nothing of team B is read", w.reads)
 	}
 	slice := watch(t, w, s, Window).Teams[0].Slice
 	if slice.CPUMillicores == nil || *slice.CPUMillicores != 1600 || slice.MemoryBytes == nil || *slice.MemoryBytes != 3<<30 || slice.DiskBytes == nil || *slice.DiskBytes != 7<<30 {
@@ -341,9 +341,9 @@ func TestSamplerReadsOnlyInsideObserve(t *testing.T) {
 	if w.reads != 0 {
 		t.Fatalf("%d reads before the first Observe", w.reads)
 	}
-	// The inventory, assignments, the machine, a slice and a disk for each of two
+	// The inventory, two assignment snapshots, the machine, a slice and a disk for each of two
 	// teams, and three VMs.
-	const perObserve = 1 + 1 + 1 + 2*2 + 3
+	const perObserve = 1 + 2 + 1 + 2*2 + 3
 	observe(t, s)
 	if w.reads != perObserve {
 		t.Errorf("%d reads in one Observe, want %d", w.reads, perObserve)
@@ -501,8 +501,8 @@ func TestUnreadSourcesAreAbsentAndNamed(t *testing.T) {
 	}
 	wantNamed := []string{
 		"reserve", "machine cpu", "machine memory", "machine disk",
-		"team disk taaaaaaaaaaaa", "session vm taaaaaaaaaaaa a1",
-		"team slice tbbbbbbbbbbbb", "team disk tbbbbbbbbbbbb",
+		"team disk taaaaaaaaaaaa", "team slice tbbbbbbbbbbbb",
+		"team disk tbbbbbbbbbbbb", "session vm taaaaaaaaaaaa a1",
 	}
 	if !slices.Equal(named, wantNamed) {
 		t.Errorf("gaps = %q, want %q", named, wantNamed)

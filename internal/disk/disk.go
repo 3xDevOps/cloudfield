@@ -313,7 +313,18 @@ type sessionTrees struct {
 func (t sessionTrees) ReadDir(name string) ([]fs.DirEntry, error) {
 	kind, key := t.owner(name)
 	if !t.all && kind != "scratch" && kind != "checkout" || !strings.Contains(name, "/") {
-		return fs.ReadDir(t.FS, name)
+		var list []fs.DirEntry
+		var err error
+		if t.all && t.ctx.Done() != nil {
+			// The parent and team listings have no per-session entry cap.
+			list, err = t.readDir(name, math.MaxInt-1)
+		} else {
+			list, err = fs.ReadDir(t.FS, name)
+		}
+		if w, ok := t.FS.(without); ok && name == w.dir {
+			list = slices.DeleteFunc(list, func(e fs.DirEntry) bool { return e.Name() == w.entry })
+		}
+		return list, err
 	}
 	if kind == "checkout" {
 		run, _ := domain.ParentRun(domain.RunID(key))
@@ -327,6 +338,15 @@ func (t sessionTrees) ReadDir(name string) ([]fs.DirEntry, error) {
 	if left < 0 {
 		return nil, errTooMany
 	}
+	list, err := t.readDir(name, left)
+	t.listed[key] += len(list)
+	if err == nil && t.listed[key] > SessionEntries {
+		err = errTooMany
+	}
+	return list, err
+}
+
+func (t sessionTrees) readDir(name string, left int) ([]fs.DirEntry, error) {
 	f, err := t.Open(name)
 	if err != nil {
 		return nil, err
@@ -352,12 +372,8 @@ func (t sessionTrees) ReadDir(name string) ([]fs.DirEntry, error) {
 			break
 		}
 	}
-	t.listed[key] += len(list)
-	switch {
-	case errors.Is(err, io.EOF):
+	if errors.Is(err, io.EOF) {
 		err = nil
-	case err == nil && t.listed[key] > SessionEntries:
-		err = errTooMany
 	}
 	return list, err
 }
@@ -484,14 +500,6 @@ func MeasureStoredTreeContext(ctx context.Context, parent, name, except string) 
 type without struct {
 	fs.FS
 	dir, entry string
-}
-
-func (w without) ReadDir(name string) ([]fs.DirEntry, error) {
-	list, err := fs.ReadDir(w.FS, name)
-	if name == w.dir {
-		list = slices.DeleteFunc(list, func(e fs.DirEntry) bool { return e.Name() == w.entry })
-	}
-	return list, err
 }
 
 // FileSet shares hard link ownership across the walks of one observation.

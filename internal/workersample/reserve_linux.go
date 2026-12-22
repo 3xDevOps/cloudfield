@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -206,50 +207,73 @@ func blocksOutside(ctx context.Context, root string, folders map[string]bool, fi
 	total := uint64(st.Blocks) * 512
 	entered := map[uint64]bool{st.Ino: true}
 	count := 0
-	for stack := []string{root}; len(stack) > 0; {
+	stack := []string{root}
+	read := func(dir string) error {
+		f, err := os.Open(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		defer func() { _ = f.Close() }()
+		for {
+			if err = ctx.Err(); err != nil {
+				return err
+			}
+			names, readErr := f.Readdirnames(256)
+			if errors.Is(readErr, io.EOF) {
+				return nil
+			}
+			if readErr != nil {
+				return readErr
+			}
+			for _, name := range names {
+				if err = ctx.Err(); err != nil {
+					return err
+				}
+				path := filepath.Join(dir, name)
+				if folders[path] {
+					stack = append(stack, filepath.Join(path, quarantined))
+					continue
+				}
+				if err = unix.Lstat(path, &st); errors.Is(err, unix.ENOENT) {
+					continue
+				}
+				if err != nil {
+					return fmt.Errorf("lstat %s: %w", path, err)
+				}
+				if st.Dev != dev {
+					continue
+				}
+				if count++; count > reserveEntries {
+					return fmt.Errorf("workersample: the file system of %s has over %d entries", root, reserveEntries)
+				}
+				folder := st.Mode&unix.S_IFMT == unix.S_IFDIR
+				if folder {
+					if entered[st.Ino] {
+						continue
+					}
+					entered[st.Ino] = true
+					stack = append(stack, path)
+				} else if st.Nlink > 1 || strings.HasSuffix(name, ".raw") {
+					// A store disk can acquire its first pin before the team walk.
+					if !files.Claim(st.Dev, st.Ino) {
+						continue
+					}
+				}
+				total += uint64(st.Blocks) * 512
+			}
+		}
+	}
+	for len(stack) > 0 {
 		if err = ctx.Err(); err != nil {
 			return 0, err
 		}
 		dir := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		entries, readErr := os.ReadDir(dir)
-		if errors.Is(readErr, fs.ErrNotExist) {
-			continue
-		}
-		if readErr != nil {
-			return 0, readErr
-		}
-		for _, entry := range entries {
-			path := filepath.Join(dir, entry.Name())
-			if folders[path] {
-				stack = append(stack, filepath.Join(path, quarantined))
-				continue
-			}
-			if err = unix.Lstat(path, &st); errors.Is(err, unix.ENOENT) {
-				continue
-			}
-			if err != nil {
-				return 0, fmt.Errorf("lstat %s: %w", path, err)
-			}
-			if st.Dev != dev {
-				continue
-			}
-			if count++; count > reserveEntries {
-				return 0, fmt.Errorf("workersample: the file system of %s has over %d entries", root, reserveEntries)
-			}
-			folder := st.Mode&unix.S_IFMT == unix.S_IFDIR
-			if folder {
-				if entered[st.Ino] {
-					continue
-				}
-				entered[st.Ino] = true
-			} else if st.Nlink > 1 && !files.Claim(st.Dev, st.Ino) {
-				continue
-			}
-			total += uint64(st.Blocks) * 512
-			if folder {
-				stack = append(stack, path)
-			}
+		if err = read(dir); err != nil {
+			return 0, err
 		}
 	}
 	return total, nil

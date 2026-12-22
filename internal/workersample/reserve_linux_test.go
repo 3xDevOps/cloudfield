@@ -319,7 +319,7 @@ type cancelDuringListing struct {
 
 func (c *cancelDuringListing) Err() error {
 	c.checks++
-	if c.checks == 2 {
+	if c.checks == 10 {
 		c.cancel()
 	}
 	return c.Context.Err()

@@ -32,11 +32,11 @@ func TestCancelDuringTreeWalkDiscardsPartialUsage(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	owner := func(name string) (string, string) {
-		switch name {
-		case "team/a":
+		if name == "team/a" || name == "team/b" {
+			if ctx.Err() != nil {
+				t.Fatal("continued to the second file after cancellation")
+			}
 			cancel()
-		case "team/b":
-			t.Fatal("continued to the second file after cancellation")
 		}
 		return "tree", name
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"sync"
 	"syscall"
 	"time"
 
@@ -26,23 +27,30 @@ type SessionUsage struct {
 	UnitInode                                uint64
 }
 
-// Monitors and guest agents share one deadline per observation. A stalled
-// one must leave time for local readings and the reply to the challenge.
+// Monitors and guest agents each get one budget per observation.
 const meterBudget = time.Second
 
+func meterDeadline(ctx context.Context) time.Time {
+	budget := meterBudget
+	if end, ok := ctx.Deadline(); ok {
+		budget = min(budget, time.Until(end)/2)
+	}
+	return time.Now().Add(budget)
+}
+
 // SessionMeters lists a worker's session VMs without reconciling a lost
-// unit, migrating a record or contacting any guest.
+// unit, migrating a record or contacting any guest. An active VM whose
+// state cannot be determined is omitted from this observation.
 func (h *Host) SessionMeters(ctx context.Context) ([]SessionMeter, error) {
 	e := h.e
 	keys, err := e.folders()
 	if err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(meterBudget)
-	monitors, cancel := context.WithDeadline(ctx, deadline)
-	defer cancel()
+	deadline := meterDeadline(ctx)
+	helperDeadline := sync.OnceValue(func() time.Time { return meterDeadline(ctx) })
 	var meters []SessionMeter
-	for _, key := range keys {
+	for i, key := range keys {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -72,17 +80,31 @@ func (h *Host) SessionMeters(ctx context.Context) ([]SessionMeter, error) {
 			return nil, err
 		}
 		booting := e.flag(e.booting, key)
-		halted := up && (e.frozen(key) || h.groupFrozen(key) || monitors.Err() == nil && e.halted(monitors, key))
+		halted := up && (e.frozen(key) || h.groupFrozen(key))
+		if up && !halted {
+			// Leave each remaining monitor a share even if this one stalls.
+			probe, cancel := context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(keys)-i))
+			state, probeErr := newCHAPI(e.path(key, apiSocket)).state(probe)
+			cancel()
+			if probeErr != nil || state != "Running" && state != "Paused" {
+				if !rec.Frozen {
+					continue
+				}
+				halted = true
+			} else {
+				halted = state == "Paused"
+			}
+		}
 		m := sessionMeter{
 			engine: e, key: key, dir: dir, instance: rec.Instance, unit: unit,
-			up: up, reachable: up && !booting && !halted, deadline: deadline,
+			up: up, reachable: up && !booting && !halted, deadline: helperDeadline,
 		}
 		meters = append(meters, SessionMeter{
 			VM:   VM{Key: key, UnitActive: up, Booting: booting, Paused: halted || up && rec.Frozen},
 			Read: m.read,
 		})
 	}
-	return meters, nil
+	return meters, ctx.Err()
 }
 
 func (e *engine) meterRecord(key string) (*record, error) {
@@ -121,7 +143,7 @@ type sessionMeter struct {
 	dir           fs.FileInfo
 	unit          uint64
 	up, reachable bool
-	deadline      time.Time
+	deadline      func() time.Time
 }
 
 func (m sessionMeter) read(ctx context.Context) (SessionUsage, error) {
@@ -166,7 +188,7 @@ func (m sessionMeter) read(ctx context.Context) (SessionUsage, error) {
 		use.DiskBytes = &n
 	}
 	if m.reachable && rec.Helpers {
-		helpers, cancel := context.WithDeadline(ctx, m.deadline)
+		helpers, cancel := context.WithDeadline(ctx, m.deadline())
 		if helpers.Err() == nil {
 			use.Helpers = e.countHelpers(helpers, key)
 		}
