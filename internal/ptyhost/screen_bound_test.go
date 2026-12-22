@@ -204,8 +204,8 @@ func TestAScreenBoundsANarrowingResize(t *testing.T) {
 				if err := screen.resize(tc.toCols, tc.toRows); err != nil {
 					t.Fatal(err)
 				}
-			}); got > 256<<20 {
-				t.Fatalf("resize allocated %d MiB, want at most 256", got>>20)
+			}); got > 64<<20 {
+				t.Fatalf("resize allocated %d MiB, want at most 64", got>>20)
 			}
 			requireOn(t, screen)
 			if line := screen.term.GetLine(screen.term.CursorY()); strings.TrimSpace(line) != "ok" {
