@@ -247,6 +247,7 @@ func TestAnOrderToRetireIsRefusedUnlessEverythingItCountsOnHolds(t *testing.T) {
 		{name: "the action of a team's removal", order: func(o *RetireHeldVMOrder) { o.Action = ActionRemoveTeam }, want: ErrDocument},
 		{name: "another version", order: func(o *RetireHeldVMOrder) { o.Version = 2 }, want: ErrDocument},
 		{name: "a team key that is none", order: func(o *RetireHeldVMOrder) { o.TeamID = "team" }, want: ErrDocument},
+		{name: "exact deadline", world: func(h *heldWorld) { h.now = t0.Add(time.Hour) }, want: ErrExpired},
 		{name: "expired", order: func(o *RetireHeldVMOrder) {
 			o.IssuedAt, o.NotAfter = signed.At(t0.Add(-3*time.Hour)), signed.At(t0.Add(-2*time.Hour))
 		}, want: ErrExpired},
@@ -313,11 +314,38 @@ func TestAnOrderToRetireIsNoOtherDocument(t *testing.T) {
 	}
 }
 
+func TestRetirementDeliveryExpiresEvenAfterARestart(t *testing.T) {
+	for _, phase := range []string{"bound", "done"} {
+		t.Run(phase, func(t *testing.T) {
+			h := newHeldWorld(t, nil)
+			envelope := h.order(nil)
+			if phase == "bound" {
+				h.aside = errors.New("interrupted")
+			}
+			if _, err := h.retire(envelope); !errors.Is(err, h.aside) {
+				t.Fatal(err)
+			}
+			before := h.stored()
+			h.start()
+			h.aside = nil
+			for _, elapsed := range []time.Duration{time.Hour, time.Hour + time.Second, 2 * time.Hour} {
+				h.now = t0.Add(elapsed)
+				if _, err := h.retire(envelope); !errors.Is(err, ErrExpired) {
+					t.Errorf("delivery after %v: %v, want expired", elapsed, err)
+				}
+				if len(h.asked) != 1 || !bytes.Equal(before, h.stored()) {
+					t.Fatal("expired delivery moved the VM or wrote the file")
+				}
+			}
+		})
+	}
+}
+
 // A machine that is not fit to move the VM, and a move that changed
 // nothing, bind nothing. A move that failed otherwise leaves the order
 // bound to its team: no other order to retire is taken for the team, and
 // after a restart the same order ends what it began, for the same place
-// aside, also once its own time is over.
+// aside, while it is still valid.
 func TestARetirementCutShortStaysBoundUntilItsOwnOrderEndsIt(t *testing.T) {
 	h := newHeldWorld(t, nil)
 	envelope, before := h.order(nil), h.stored()
@@ -354,11 +382,9 @@ func TestARetirementCutShortStaysBoundUntilItsOwnOrderEndsIt(t *testing.T) {
 	if _, err := h.retire(other); !errors.Is(err, ErrRetiring) {
 		t.Errorf("another order for the team while one is bound, after a restart: %v", err)
 	}
-	// The bound order was in its time when it began, and ends what it
-	// began after that time. No order begins then.
-	h.aside, h.now = nil, t0.Add(2*time.Hour)
+	h.aside, h.now = nil, t0.Add(time.Hour-time.Second)
 	if _, err := h.retire(envelope); err != nil {
-		t.Fatalf("the bound order again, after a restart and its end: %v", err)
+		t.Fatalf("the bound order again after a restart: %v", err)
 	}
 	if len(h.asked) != 3 || h.asked[0] != h.asked[1] || h.asked[1] != h.asked[2] {
 		t.Errorf("the VM was put aside as %+v", h.asked)
@@ -367,6 +393,7 @@ func TestARetirementCutShortStaysBoundUntilItsOwnOrderEndsIt(t *testing.T) {
 	if len(state.Retiring) != 0 || recorded(state.VMs, heldTeam, "run-1") || len(state.VMs) != 3 || !recorded(state.Ended, heldTeam, "run-1") {
 		t.Errorf("after the bound order ended: bound %+v, records %+v", state.Retiring, state.VMs)
 	}
+	h.now = t0.Add(2 * time.Hour)
 	if _, err := h.retire(other); !errors.Is(err, ErrExpired) {
 		t.Errorf("an order that begins after its end: %v", err)
 	}
