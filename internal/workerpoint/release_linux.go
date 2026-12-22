@@ -23,7 +23,12 @@ type Stored struct {
 	ID string
 	// Admitted is what the controller kept of the sandbox's create.
 	Admitted workercapture.Admitted
-	// At is the capture time, chosen once and given again on every retry.
+	// At is the capture time, chosen once by the caller and given again
+	// on every retry: it is never taken from a point here. A caller that
+	// read this stopped sandbox for a point just before (Points.Stopped)
+	// gives that point's At, so that the release stores the same disk as
+	// the same point; with another time the disk is stored a second time,
+	// in the place of the older good point.
 	At time.Time
 	// Wake is the wake of the sandbox at which the controller's work on
 	// the session's checkout was done, from the controller's own records
