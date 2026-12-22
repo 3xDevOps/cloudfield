@@ -588,10 +588,11 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 				break
 			}
 			for key := range selectors {
-				if key != "full" && !(key == "search" && p.Search != "" || key == "file" && p.File != "" || key == "peer" && p.Peer != "") {
-					rpcErr = invalidParams(req.Method, "expected full or a nonempty file, search or peer selector")
-					break
+				if key == "full" || key == "search" && p.Search != "" || key == "file" && p.File != "" || key == "peer" && p.Peer != "" {
+					continue
 				}
+				rpcErr = invalidParams(req.Method, "expected full or a nonempty file, search or peer selector")
+				break
 			}
 			if rpcErr != nil {
 				break
