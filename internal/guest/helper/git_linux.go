@@ -817,7 +817,13 @@ func (s *gitService) Uncarried(ctx context.Context, req *guestpb.UncarriedReques
 	if _, err := s.workspace(req.GetKey()); err != nil {
 		return nil, err
 	}
-	found, err := s.engine.ListUncarried(ctx, domain.RunID(req.GetKey()))
+	var found guest.UncarriedList
+	var err error
+	if req.GetUnkept() {
+		found, err = s.engine.ListForKeep(ctx, domain.RunID(req.GetKey()))
+	} else {
+		found.Work, err = s.engine.ListUncarried(ctx, domain.RunID(req.GetKey()))
+	}
 	if err != nil {
 		return nil, gitStatus(err)
 	}

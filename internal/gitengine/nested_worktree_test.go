@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -138,7 +139,7 @@ func TestKeepWorkRefusesANestedRepositorysWork(t *testing.T) {
 			if err := endCheckout(t, e, t.Context()); !errors.Is(err, ErrCheckoutKept) {
 				t.Fatalf("the end = %v, want the checkout kept", err)
 			}
-			for what, err := range map[string]error{"KeepRefusal": e.KeepRefusal("run1"), "KeepWork": func() error { _, err := e.KeepWork(t.Context(), "run1"); return err }()} {
+			for what, err := range map[string]error{"KeepRefusal": e.KeepRefusal(t.Context(), "run1"), "KeepWork": func() error { _, err := e.KeepWork(t.Context(), "run1"); return err }()} {
 				if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), `"lib"`) {
 					t.Errorf("%s = %v, want it refused with %s and \"lib\"", what, err, tc.want)
 				}
@@ -226,7 +227,7 @@ func TestKeepWorkRefusesALinkedWorktreesOwnState(t *testing.T) {
 				t.Fatalf("the end = %v, want the checkout kept", err)
 			}
 			_, keep := e.KeepWork(t.Context(), "run1")
-			for what, err := range map[string]error{"KeepRefusal": e.KeepRefusal("run1"), "KeepWork": keep} {
+			for what, err := range map[string]error{"KeepRefusal": e.KeepRefusal(t.Context(), "run1"), "KeepWork": keep} {
 				if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "linked worktree") {
 					t.Errorf("%s = %v, want it refused with %s named", what, err, tc.want)
 				}
@@ -272,7 +273,7 @@ func TestWhyAKeepIsRefusedIsBounded(t *testing.T) {
 		t.Fatalf("the end = %v, want the checkout kept", err)
 	}
 	_, keep := e.KeepWork(t.Context(), "run1")
-	for what, err := range map[string]error{"KeepRefusal": e.KeepRefusal("run1"), "KeepWork": keep} {
+	for what, err := range map[string]error{"KeepRefusal": e.KeepRefusal(t.Context(), "run1"), "KeepWork": keep} {
 		if err == nil {
 			t.Fatalf("%s = nil, want a refusal", what)
 		}
@@ -295,5 +296,38 @@ func TestTheSearchOfACheckLeavesItTime(t *testing.T) {
 	defer cancel()
 	if found := e.listUnkept(ctx, "run1", []UncarriedWork{{Kind: uncarriedStash, Name: "stash@{0}", Commit: strings.Repeat("ab", 20)}}); len(found) == 0 || ctx.Err() != nil {
 		t.Fatalf("a search whose git hangs = %+v with the check's time at %v, want a refusal and time left", found, ctx.Err())
+	}
+}
+
+// The end of a session runs the git its check needs and none for a keep,
+// which only a parent asks for.
+func TestTheEndOfASessionDoesNotSearchForAKeep(t *testing.T) {
+	calls := filepath.Join(t.TempDir(), "calls")
+	script := filepath.Join(t.TempDir(), "git")
+	installed, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(script, []byte("#!/bin/sh\necho \"$*\" >> "+calls+"\nexec "+installed+" \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e, _, _ := boundEngineWith(t, script)
+	checkout, _, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "review", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addFile(t, checkout, "parked.txt")
+	agentGit(t, checkout, "stash", "--include-untracked")
+	kept := endCheckout(t, e, t.Context())
+	if !errors.Is(kept, ErrCheckoutKept) || !strings.Contains(kept.Error(), "a stash") {
+		t.Fatalf("the end = %v, want the checkout kept for its stash", kept)
+	}
+	ran, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(ran), "--ignore-submodules=none") {
+
+		t.Errorf("the end read what commits move of nested repositories, which only a keep needs")
 	}
 }

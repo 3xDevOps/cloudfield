@@ -3119,8 +3119,10 @@ func (x *PatchReply) GetForkTree() string {
 }
 
 type UncarriedRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Key   string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// unkept asks for the reply's unkept too, for a keep of the checkout.
+	Unkept        bool `protobuf:"varint,2,opt,name=unkept,proto3" json:"unkept,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3160,6 +3162,13 @@ func (x *UncarriedRequest) GetKey() string {
 		return x.Key
 	}
 	return ""
+}
+
+func (x *UncarriedRequest) GetUnkept() bool {
+	if x != nil {
+		return x.Unkept
+	}
+	return false
 }
 
 // UncarriedWork is one thing Uncarried found: its kind, its name, such as a
@@ -3309,7 +3318,7 @@ type UncarriedReply struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Work   []*UncarriedWork       `protobuf:"bytes,1,rep,name=work,proto3" json:"work,omitempty"`
 	Unkept []*Unkept              `protobuf:"bytes,2,rep,name=unkept,proto3" json:"unkept,omitempty"`
-	// unkept_read is set by a guest that looks for unkept.
+	// unkept_read is set by a guest that looked for unkept, as asked.
 	UnkeptRead    bool `protobuf:"varint,3,opt,name=unkept_read,json=unkeptRead,proto3" json:"unkept_read,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4520,9 +4529,10 @@ const file_git_proto_rawDesc = "" +
 	"\x04base\x18\x01 \x01(\tR\x04base\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x1c\n" +
 	"\ttruncated\x18\x03 \x01(\bR\ttruncated\x12\x1b\n" +
-	"\tfork_tree\x18\x04 \x01(\tR\bforkTree\"$\n" +
+	"\tfork_tree\x18\x04 \x01(\tR\bforkTree\"<\n" +
 	"\x10UncarriedRequest\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\"O\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x16\n" +
+	"\x06unkept\x18\x02 \x01(\bR\x06unkept\"O\n" +
 	"\rUncarriedWork\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +

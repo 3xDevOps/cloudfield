@@ -48,7 +48,7 @@ type Runs interface {
 	// and removes them, or refuses with why and leaves them. KeepRefusal is
 	// why it would refuse run, as far as the server knows, or "".
 	KeepForParent(ctx context.Context, run, parent domain.RunID, attached func() error) ([]protocol.ChildKeptBranch, error)
-	KeepRefusal(run domain.RunID) string
+	KeepRefusal(ctx context.Context, run domain.RunID) string
 	DefaultMode(ctx context.Context, member, account domain.MemberID, harnessName string) (domain.LaunchMode, error)
 	// ReserveSpare returns the session ID of a spare session of member that
 	// a subsession can start as, for it to be reserved under, or "". launch

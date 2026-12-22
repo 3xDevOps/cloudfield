@@ -488,6 +488,8 @@ message PatchReply {
 
 message UncarriedRequest {
   string key = 1;
+  // unkept asks for the reply's unkept too, for a keep of the checkout.
+  bool unkept = 2;
 }
 
 // UncarriedWork is one thing Uncarried found: its kind, its name, such as a
@@ -514,7 +516,7 @@ message Unkept {
 message UncarriedReply {
   repeated UncarriedWork work = 1;
   repeated Unkept unkept = 2;
-  // unkept_read is set by a guest that looks for unkept.
+  // unkept_read is set by a guest that looked for unkept, as asked.
   bool unkept_read = 3;
 }
 

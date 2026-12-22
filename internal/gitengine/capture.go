@@ -162,7 +162,7 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 	if err != nil {
 		return nil, err
 	}
-	found, checked, err := e.uncarried(ctx, key)
+	found, checked, err := e.uncarried(ctx, key, false)
 	if err != nil {
 		return nil, err
 	}

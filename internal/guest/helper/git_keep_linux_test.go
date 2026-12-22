@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -49,7 +50,7 @@ func TestAVMCheckoutsWorkIsKeptFromTheCopyOfItsEnd(t *testing.T) {
 		if _, err := p.host.KeepWork(ctx, testRun); !errors.Is(err, gitengine.ErrNoKeptCopy) {
 			t.Fatalf("KeepWork %s = %v, want %v", when, err, gitengine.ErrNoKeptCopy)
 		}
-		if err := p.host.KeepRefusal(testRun); !errors.Is(err, gitengine.ErrNoKeptCopy) {
+		if err := p.host.KeepRefusal(ctx, testRun); !errors.Is(err, gitengine.ErrNoKeptCopy) {
 			t.Fatalf("KeepRefusal %s = %v, want %v", when, err, gitengine.ErrNoKeptCopy)
 		}
 		if err := p.host.RemoveRunCheckout(ctx, testRun); !errors.Is(err, gitengine.ErrCheckoutKept) || !strings.Contains(err.Error(), "a stash") {
@@ -79,7 +80,7 @@ func TestAVMCheckoutsWorkIsKeptFromTheCopyOfItsEnd(t *testing.T) {
 	if err := p.host.CopyUncarried(ctx, testRun); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.host.KeepRefusal(testRun); err != nil {
+	if err := p.host.KeepRefusal(ctx, testRun); err != nil {
 		t.Fatalf("KeepRefusal with a copy = %v", err)
 	}
 	if _, err := p.host.KeepWork(ctx, testRun); !errors.Is(err, gitengine.ErrVMRunning) {
@@ -154,7 +155,7 @@ func TestAVMsNestedRepositoryKeepsItsDisk(t *testing.T) {
 	p.endVM(t)
 	ctx := testContext(t)
 	_, keep := p.host.KeepWork(ctx, testRun)
-	for what, err := range map[string]error{"KeepWork": keep, "KeepRefusal": p.host.KeepRefusal(testRun)} {
+	for what, err := range map[string]error{"KeepWork": keep, "KeepRefusal": p.host.KeepRefusal(ctx, testRun)} {
 		if err == nil || !strings.Contains(err.Error(), `linked worktree "wt"`) || !strings.Contains(err.Error(), `"lib"`) {
 			t.Errorf("%s = %v, want it refused with the worktree and lib named", what, err)
 		}
@@ -243,7 +244,7 @@ func TestAVMsHeadIsNotKeptWithoutANestedRepositorysWork(t *testing.T) {
 	runGit(t, member, "push", "--quiet", "--force", "origin", "HEAD:refs/heads/"+p.branch)
 	p.endVM(t)
 	_, keep := p.host.KeepWork(ctx, testRun)
-	for what, err := range map[string]error{"KeepWork": keep, "KeepRefusal": p.host.KeepRefusal(testRun)} {
+	for what, err := range map[string]error{"KeepWork": keep, "KeepRefusal": p.host.KeepRefusal(ctx, testRun)} {
 		if err == nil || !strings.Contains(err.Error(), `"lib"`) {
 			t.Errorf("%s = %v, want it refused with lib named", what, err)
 		}
@@ -253,5 +254,56 @@ func TestAVMsHeadIsNotKeptWithoutANestedRepositorysWork(t *testing.T) {
 	}
 	if err := p.host.RemoveRunCheckout(ctx, testRun); !errors.Is(err, gitengine.ErrCheckoutKept) {
 		t.Errorf("removal = %v, want the disk kept", err)
+	}
+}
+
+// searchedReplies is the git service, counting the answers that say what a
+// keep would lose.
+type searchedReplies struct {
+	*gitService
+	searched *atomic.Int32
+}
+
+func (g searchedReplies) Uncarried(ctx context.Context, req *guestpb.UncarriedRequest) (*guestpb.UncarriedReply, error) {
+	reply, err := g.gitService.Uncarried(ctx, req)
+	if reply.GetUnkeptRead() {
+		g.searched.Add(1)
+	}
+	return reply, err
+}
+
+// A VM's guest searches for what a keep would lose only when the server
+// copies the work of an ending subsession for one, not at a check.
+func TestAVMsCheckDoesNotSearchForAKeep(t *testing.T) {
+	var searched atomic.Int32
+	p := newGitPair(t, func(s *gitService) guestpb.GitServer { return searchedReplies{s, &searched} })
+	ctx := testContext(t)
+	p.commitWork(t, ctx)
+	if _, err := p.host.PublishRunBranch(ctx, testRun); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.host.CheckUncarried(ctx, testRun); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.host.CopyUncarried(ctx, testRun); err != nil {
+		t.Fatal(err)
+	}
+	if n := searched.Load(); n != 0 {
+		t.Fatalf("the end of a session with nothing to keep searched %d times", n)
+	}
+	runGit(t, p.checkout, "commit", "--quiet", "--allow-empty", "-m", "more")
+	runGit(t, p.checkout, "rm", "--quiet", "README")
+	runGit(t, p.checkout, "stash")
+	if err := p.host.CheckUncarried(ctx, testRun); err != nil {
+		t.Fatal(err)
+	}
+	if n := searched.Load(); n != 0 {
+		t.Fatalf("a check searched %d times", n)
+	}
+	if err := p.host.CopyUncarried(ctx, testRun); err != nil {
+		t.Fatal(err)
+	}
+	if searched.Load() == 0 {
+		t.Fatal("the copy for a keep did not search")
 	}
 }

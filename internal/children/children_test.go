@@ -234,7 +234,7 @@ func (f *fakeRuns) KeepForParent(_ context.Context, run, parent domain.RunID, at
 	return []protocol.ChildKeptBranch{{Branch: "cloudfield/kept/" + string(run) + "/stash/0", Commit: "c", Holds: "stash@{0}"}}, nil
 }
 
-func (f *fakeRuns) KeepRefusal(domain.RunID) string { return f.keepRefusal }
+func (f *fakeRuns) KeepRefusal(context.Context, domain.RunID) string { return f.keepRefusal }
 
 func (f *fakeRuns) DefaultMode(_ context.Context, _, _ domain.MemberID, agent string) (domain.LaunchMode, error) {
 	if agent == "antigravity" {

@@ -22,8 +22,7 @@ import (
 )
 
 const (
-	// unkeptTimeout bounds the search for what a keep would lose, which is
-	// part of every check of a checkout and never fails one.
+	// unkeptTimeout bounds the search for what a keep would lose.
 	unkeptTimeout = 10 * time.Second
 	// maxUnkept is how many findings end that search: one refuses a keep.
 	maxUnkept = 64
@@ -41,13 +40,22 @@ type unkeptSearch struct {
 	found      []guest.Unkept
 }
 
+// ListForKeep is ListUncarried with what a keep of the checkout would lose.
+func (e *Engine) ListForKeep(ctx context.Context, key domain.RunID) (guest.UncarriedList, error) {
+	work, err := e.ListUncarried(ctx, key)
+	if err != nil {
+		return guest.UncarriedList{}, err
+	}
+	return guest.UncarriedList{Work: work, Unkept: e.listUnkept(ctx, key, work), UnkeptRead: true}, nil
+}
+
 // listUnkept lists what branches of work, the checkout's uncarried work,
 // and of its HEAD would not hold (guest.Unkept). A search that fails or
 // runs out of time is an entry that names only what was searched.
 func (e *Engine) listUnkept(ctx context.Context, key domain.RunID, work []UncarriedWork) []guest.Unkept {
 	budget := unkeptTimeout
 	if end, ok := ctx.Deadline(); ok {
-		// The check goes on after it, on the same time.
+		// A copy for a keep goes on after it, on the same time.
 		budget = min(budget, time.Until(end)/4)
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)

@@ -1345,7 +1345,7 @@ func (g *fakeGit) KeepWork(context.Context, domain.RunID) ([]gitengine.KeptBranc
 	return nil, nil
 }
 
-func (g *fakeGit) KeepRefusal(domain.RunID) error { return nil }
+func (g *fakeGit) KeepRefusal(context.Context, domain.RunID) error { return nil }
 
 func (g *fakeGit) DiscardRunCheckout(_ context.Context, run domain.RunID) error {
 	g.mu.Lock()

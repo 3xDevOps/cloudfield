@@ -72,18 +72,8 @@ var checkoutOperations = []struct{ file, name string }{
 // its HEAD, each merge, rebase, cherry-pick or revert in progress, and what
 // each repository present at a gitlink path of its index holds that a
 // commit, which records it as a commit id only, cannot carry (nestedWork).
-// Refs and records are read as inert data. Beside them stands what a keep
-// of the checkout would lose (listUnkept).
-func (e *Engine) ListUncarried(ctx context.Context, key domain.RunID) (guest.UncarriedList, error) {
-	work, err := e.listWork(ctx, key)
-	if err != nil {
-		return guest.UncarriedList{}, err
-	}
-	return guest.UncarriedList{Work: work, Unkept: e.listUnkept(ctx, key, work), UnkeptRead: true}, ctx.Err()
-}
-
-// listWork is the work ListUncarried lists.
-func (e *Engine) listWork(ctx context.Context, key domain.RunID) ([]UncarriedWork, error) {
+// Refs and records are read as inert data.
+func (e *Engine) ListUncarried(ctx context.Context, key domain.RunID) ([]UncarriedWork, error) {
 	checkout, err := e.existingCheckoutPath(key)
 	if err != nil {
 		return nil, err
@@ -421,7 +411,7 @@ type CheckoutCarry struct {
 func (e *Engine) CheckAndCarry(ctx context.Context, run domain.RunID) ([]CheckoutCarry, error) {
 	var carries []CheckoutCarry
 	one := func(key domain.RunID) error {
-		listed, checked, err := e.uncarried(ctx, key)
+		listed, checked, err := e.uncarried(ctx, key, false)
 		if !checked {
 			return err
 		}
@@ -436,11 +426,7 @@ func (e *Engine) CheckAndCarry(ctx context.Context, run domain.RunID) ([]Checkou
 		if err != nil && ctx.Err() != nil {
 			err = fmt.Errorf("%w: %w", ctx.Err(), err)
 		}
-		recorded := e.recordUncarried(key, found, err)
-		if err == nil && recorded == nil {
-			recorded = e.recordUnkeepable(key, listed)
-		}
-		return errors.Join(err, recorded)
+		return errors.Join(err, e.recordUncarried(key, found, err))
 	}
 	err := errors.Join(one(run), e.eachExtra(run, false, one))
 	return carries, err
@@ -449,8 +435,9 @@ func (e *Engine) CheckAndCarry(ctx context.Context, run domain.RunID) ([]Checkou
 // uncarried is what key's checkout holds that a commit cannot carry and no
 // ref of its workspace safely holds. checked is false for a checkout
 // cleanup removes whatever it holds, one that is gone, and one whose VM the
-// runtime no longer has, which keeps what an earlier check recorded.
-func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found guest.UncarriedList, checked bool, err error) {
+// runtime no longer has, which keeps what an earlier check recorded. With
+// unkept, for a keep, it also has what a keep would lose (listUnkept).
+func (e *Engine) uncarried(ctx context.Context, key domain.RunID, unkept bool) (found guest.UncarriedList, checked bool, err error) {
 	meta, err := e.readRunMeta(key)
 	if errors.Is(err, ErrRunMetadataNotFound) || err == nil && meta.Spare {
 		return found, false, nil
@@ -463,7 +450,13 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found guest.U
 	} else if err != nil {
 		return found, false, err
 	}
-	list := func() (guest.UncarriedList, error) { return e.ListUncarried(ctx, key) }
+	list := func(unkept bool) (guest.UncarriedList, error) {
+		if unkept {
+			return e.ListForKeep(ctx, key)
+		}
+		work, listErr := e.ListUncarried(ctx, key)
+		return guest.UncarriedList{Work: work}, listErr
+	}
 	if meta.VM {
 		g, guestErr := e.vmGit(ctx, key)
 		if errors.Is(guestErr, guest.ErrVMNotRunning) && errors.Is(guestErr, runtime.ErrNotFound) {
@@ -477,12 +470,12 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found guest.U
 		if _, storeErr := e.vmStore(ctx, key, meta); storeErr != nil {
 			return found, true, storeErr
 		}
-		list = func() (guest.UncarriedList, error) {
-			listed, listErr := g.Uncarried(ctx, string(key))
+		list = func(unkept bool) (guest.UncarriedList, error) {
+			listed, listErr := g.Uncarried(ctx, string(key), unkept)
 			return listed, vmErr(listErr)
 		}
 	}
-	found, err = list()
+	found, err = list(unkept)
 	if err != nil {
 		return found, true, err
 	}
@@ -522,7 +515,7 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found guest.U
 	}
 	// A pack can take long enough for another writer to move a branch or
 	// leave more work. Never retire the checkout on the earlier listing.
-	again, err := list()
+	again, err := list(false)
 	if err != nil {
 		return left(remaining), true, err
 	}
@@ -683,7 +676,7 @@ func (e *Engine) forgetKeptMarks(run domain.RunID) error {
 	if err != nil {
 		return err
 	}
-	for _, name := range []string{commitRefusedFile, uncarriedFile, keptCopyFile, unkeepableFile} {
+	for _, name := range []string{commitRefusedFile, uncarriedFile, keptCopyFile} {
 		if err = os.Remove(filepath.Join(store, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("gitengine: forget why session %s kept its checkout: %w", run, err)
 		}

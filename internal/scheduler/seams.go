@@ -124,10 +124,10 @@ type GitEngine interface {
 	// CopyUncarried copies what CheckUncarried found on a VM's disk, for
 	// KeepWork, which puts on workspace branches what it found, so that
 	// RemoveRunCheckout goes by those. KeepRefusal is why KeepWork would
-	// refuse run, as far as is known without reading a checkout.
+	// refuse run, as far as is known.
 	CopyUncarried(ctx context.Context, run domain.RunID) error
 	KeepWork(ctx context.Context, run domain.RunID) ([]gitengine.KeptBranch, error)
-	KeepRefusal(run domain.RunID) error
+	KeepRefusal(ctx context.Context, run domain.RunID) error
 	RemoveRunHistory(ctx context.Context, run domain.RunID) error
 	StartDiffWatch(ctx context.Context, workspace domain.WorkspaceID, run domain.RunID) error
 	// ForgetFinalTrees stops taking run's last commit for what its VM

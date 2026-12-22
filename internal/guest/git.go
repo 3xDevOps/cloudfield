@@ -711,9 +711,10 @@ type UncarriedList struct {
 	UnkeptRead bool
 }
 
-// Uncarried lists what the checkout holds that a commit of it cannot carry.
-func (g *Git) Uncarried(ctx context.Context, key string) (UncarriedList, error) {
-	reply, err := g.api.Uncarried(ctx, &guestpb.UncarriedRequest{Key: key})
+// Uncarried lists what the checkout holds that a commit of it cannot carry,
+// and, with unkept, what branches of that would not hold.
+func (g *Git) Uncarried(ctx context.Context, key string, unkept bool) (UncarriedList, error) {
+	reply, err := g.api.Uncarried(ctx, &guestpb.UncarriedRequest{Key: key, Unkept: unkept})
 	// A call cut at its deadline ends as either side saw it first: the
 	// caller reads both as the deadline.
 	if status.Code(err) == codes.DeadlineExceeded || err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {

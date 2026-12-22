@@ -281,7 +281,7 @@ func TestUncarriedLeavesOutWhatHeadHolds(t *testing.T) {
 	commitRandomIn(t, p.checkout, "later.bin", 100)
 	runGit(t, p.checkout, "worktree", "add", "-q", "--detach", "wt")
 	found, err := p.git.engine.ListUncarried(ctx, testRun)
-	if err != nil || len(found.Work) != 0 {
+	if err != nil || len(found) != 0 {
 		t.Fatalf("ListUncarried = %+v, %v; want nothing", found, err)
 	}
 }
