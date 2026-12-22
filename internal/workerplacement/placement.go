@@ -318,12 +318,22 @@ func (w Want) vm(spec *hostpb.HostSpec) (placementv1.Shape, string, error) {
 	case shape.CPUMillis < 1 || shape.MemoryBytes < 1:
 		return placementv1.Shape{}, "", errors.New("worker placement: a VM made on a worker has a CPU and a memory ceiling")
 	}
+	sum, err := SpecSum(spec)
+	if err != nil {
+		return placementv1.Shape{}, "", err
+	}
+	return shape, sum, nil
+}
+
+// SpecSum is the sum a Reservation keeps of the spec its create asks
+// for: the SHA-256 of spec.
+func SpecSum(spec *hostpb.HostSpec) (string, error) {
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(spec)
 	if err != nil {
-		return placementv1.Shape{}, "", fmt.Errorf("worker placement: the VM's spec: %w", err)
+		return "", fmt.Errorf("worker placement: the VM's spec: %w", err)
 	}
 	sum := sha256.Sum256(body)
-	return shape, hex.EncodeToString(sum[:]), nil
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func (s Scope) key(session string, generation int64) Key {

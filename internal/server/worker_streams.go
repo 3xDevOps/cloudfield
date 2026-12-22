@@ -58,8 +58,9 @@ type workerStreams[C streamConn] struct {
 	// holds the made VM of generation of session on.
 	placed func(session string, generation int64) (worker string, err error)
 	// reserved is the sum of the spec that the stored, made create of
-	// generation of session was reserved for.
-	reserved func(session string, generation int64) (spec string, err error)
+	// generation of session was reserved for, while the session's record
+	// names that generation on that create's worker now.
+	reserved func(ctx context.Context, session string, generation int64) (spec string, err error)
 	// handed is the kept handover this controller's records hold of run
 	// from the generation from, and an error where they hold none. It is
 	// also an error unless the VM the handover made presents the sockets
@@ -116,7 +117,7 @@ var errNoWorkerSession = errors.New("no such session")
 func newWorkerStreams[C streamConn](dataDir, dir string, homes sessionHomes,
 	reach func(ctx context.Context, worker string) (C, bool, error),
 	placed func(session string, generation int64) (string, error),
-	reserved func(session string, generation int64) (string, error),
+	reserved func(ctx context.Context, session string, generation int64) (string, error),
 	handed func(ctx context.Context, run domain.RunID, from int64) (workerHandover, error)) (*workerStreams[C], error) {
 	s := &workerStreams[C]{reach: reach, placed: placed, reserved: reserved, handed: handed, homes: homes, dir: dir, routes: map[string]workerRoute{}}
 	s.tunnel = hosttunnel.NewPrimary(guestOpener[C]{reach: reach}, func(run string) string {
@@ -221,11 +222,16 @@ func (o guestOpener[C]) OpenHostGuest(ctx context.Context, host domain.HostID, e
 // made on, and with no such create nothing is served.
 //
 // A generation is served once. Asked again with the same spec, files and
-// ports it changes nothing, also after a restart. Asked with any other,
-// it is an error and what is served stays as it is: a spec's sum says
-// nothing of this machine's files and sockets, so both are held to what
-// was first served. A later generation replaces what was served for run
-// before, whose streams close.
+// ports it changes nothing but to serve a route that is stopped, also
+// after a restart. Asked with any other, it is an error and what is served
+// stays as it is: a spec's sum says nothing of this machine's files and
+// sockets, so both are held to what was first served. A later generation
+// replaces what was served for run before, whose streams close; an earlier
+// one than is stored is refused.
+//
+// The route is stored as stopped before the home's unit starts and as
+// served only once it has: a controller that stops in between finds the
+// unit to stop and a route that the same Serve, or Routed, serves.
 func (s *workerStreams[C]) Serve(ctx context.Context, run string, generation int64, spec string, files *home.Config, ports map[uint32]string) error {
 	path, err := s.file(run)
 	if err != nil {
@@ -236,40 +242,43 @@ func (s *workerStreams[C]) Serve(ctx context.Context, run string, generation int
 		return fmt.Errorf("server: serve the streams of session %s: %w", run, err)
 	}
 	r := workerRoute{Worker: worker, Generation: generation, Spec: spec, Files: files, Sockets: ports}
-	if err = r.check(); err == nil {
-		var want string
-		if want, err = s.reserved(run, generation); err == nil && (spec == "" || spec != want) {
-			err = errors.New("the spec is not the one that generation's create was reserved for")
-		}
-	}
-	if err != nil {
+	if err = r.check(); err != nil {
 		return fmt.Errorf("server: serve the streams of session %s: %w", run, err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if old, ok := s.routes[run]; ok && old.Generation == generation {
+	old, served := s.routes[run]
+	if served && old.Generation > generation {
+		return fmt.Errorf("server: serve the streams of session %s: generation %d is served, and %d is before it", run, old.Generation, generation)
+	}
+	switch want, reservedErr := s.reserved(ctx, run, generation); {
+	case reservedErr != nil:
+		return fmt.Errorf("server: serve the streams of session %s: %w", run, reservedErr)
+	case spec == "" || spec != want:
+		return fmt.Errorf("server: serve the streams of session %s: the spec is not the one the create of generation %d was reserved for", run, generation)
+	}
+	if served && old.Generation == generation {
 		if !old.serves(r) {
 			return fmt.Errorf("server: generation %d of session %s is served already, and not with this spec, home and sockets", generation, run)
 		}
-		return nil
+		return s.again(ctx, run, path, old)
 	}
 	if err = s.end(ctx, run, path); err != nil {
 		return err
 	}
-	// The route is stored before the unit starts, so that a controller
-	// that stops between the two finds the unit to stop.
+	r.Stopped = true
 	if err = s.store(run, path, r); err != nil {
 		return err
 	}
+	s.route(run, r)
 	if files != nil {
 		if err = s.homes.Start(ctx, run, *files); err != nil {
-			// Not left stored: a restart would read it as served, and the
-			// same Serve again would then change nothing.
-			if forgetErr := os.Remove(path); forgetErr != nil && !errors.Is(forgetErr, fs.ErrNotExist) {
-				err = errors.Join(err, forgetErr)
-			}
 			return fmt.Errorf("server: serve the home of session %s: %w", run, err)
 		}
+	}
+	r.Stopped = false
+	if err = s.store(run, path, r); err != nil {
+		return err
 	}
 	s.route(run, r)
 	return nil
