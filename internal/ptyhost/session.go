@@ -112,6 +112,10 @@ type session struct {
 	// answered: a resumed terminal replays output whose queries were.
 	quiet           TerminalSequence
 	protocolPending []byte
+	// rendered is the output position through which the screen queued a
+	// reply to every query it answers, and replies how many it queued.
+	rendered TerminalSequence
+	replies  int
 	// answering is set while respond writes replies it took from
 	// protocolPending.
 	answering    bool
@@ -315,9 +319,7 @@ func (s *session) commitOutputLocked(p []byte, marker string) error {
 			}
 		}
 	}
-	if s.screen != nil {
-		s.screen.write(p)
-	}
+	s.renderLocked(p)
 	s.modes.scan(p)
 	if s.ring != nil {
 		s.ring.write(p)
@@ -339,9 +341,7 @@ func (s *session) commitPendingOutputLocked(p []byte) {
 		return
 	}
 	defer s.maintainTranscriptLocked()
-	if s.screen != nil {
-		s.screen.write(p)
-	}
+	s.renderLocked(p)
 	s.modes.scan(p)
 	s.changedLocked()
 	if len(s.pendingEvents) == 0 {

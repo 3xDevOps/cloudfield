@@ -550,6 +550,14 @@ func (s *terminalScreen) appendPendingContinuation(data []byte) []byte {
 	return append(data, s.utf8Pending[:s.utf8PendingLen]...)
 }
 
+// unfinished returns the sequence or character the output so far ends inside.
+func (s *terminalScreen) unfinished() []byte {
+	if s.utf8PendingLen == 0 && !s.continuationOverflow {
+		return s.continuation
+	}
+	return s.appendPendingContinuation(nil)
+}
+
 func makeScreenSnapshot(screen *terminalScreen, modes modeScanner, position TerminalPosition) ScreenSnapshot {
 	if screen == nil || screen.tail == nil {
 		return ScreenSnapshot{Position: position}
