@@ -76,51 +76,54 @@ export function CloseWarnings({ check, run, onLeave, className }: { check: RunCl
   )
 }
 
-/** Warning lines alone, for a list that shows each session's own warnings, such as the archive confirmation's kept sessions. */
-export function CloseWarningLines({ check, run, onLeave, subsessionsLead = 'Has running subsessions:' }: { check: RunCloseCheck; run: Run | undefined; onLeave: () => void; subsessionsLead?: string }) {
+/** Warning lines alone, for a list that shows each session's own warnings. `closed` says no close is ahead, as for a session kept from the archive, so no line says what closing does. */
+export function CloseWarningLines({ check, run, onLeave, closed }: { check: RunCloseCheck; run: Run | undefined; onLeave: () => void; closed?: boolean }) {
   if (check.error) return <p className="break-words text-state-failed">Could not check: {check.error.message}</p>
   return (
     <ul className="flex flex-col gap-1.5 text-ui-sm text-muted">
-      <Lines warnings={check.warnings.filter((warning) => !warning.subsession).sort(byRisk)} run={run} onLeave={onLeave} all={check.warnings} subsessionsLead={subsessionsLead} />
+      <Lines warnings={check.warnings.filter((warning) => !warning.subsession).sort(byRisk)} run={run} onLeave={onLeave} all={check.warnings} closed={closed} />
     </ul>
   )
 }
 
 /** Several pull requests of one session read as one line of numbers. */
-function Lines({ warnings, run, onLeave, all, subsessionsLead }: {
+function Lines({ warnings, run, onLeave, all, closed }: {
   warnings: CloseWarning[]
   run: Run | undefined
   onLeave: () => void
   all: CloseWarning[]
-  subsessionsLead?: string
+  closed?: boolean
 }) {
   const prs = warnings.filter((warning) => warning.kind === 'pull_request' && warning.number && warning.url)
   return warnings.map((warning) => {
     if (prs.includes(warning)) {
-      return warning === prs[0] ? <Line key="pull_requests" warning={warning}><PullRequests prs={prs} /></Line> : null
+      return warning === prs[0] ? <Line key="pull_requests" warning={warning}><PullRequests prs={prs} closed={closed} /></Line> : null
     }
     return (
       <Line key={warning.kind + (warning.url ?? '')} warning={warning}>
         {warning.kind === 'subsessions'
-          ? <Subsessions lead={subsessionsLead} warning={warning} warnings={all} onLeave={onLeave} />
-          : <Explain warning={warning} run={run} onLeave={onLeave} />}
+          ? <Subsessions warning={warning} warnings={all} onLeave={onLeave} closed={closed} />
+          : <Explain warning={warning} run={run} onLeave={onLeave} closed={closed} />}
       </Line>
     )
   })
 }
 
-function PullRequests({ prs }: { prs: CloseWarning[] }) {
+/** What comes before item `i` of `n` in a sentence's list: "a, b and c". */
+const joiner = (i: number, n: number) => (i === 0 ? '' : i === n - 1 ? ' and ' : ', ')
+
+function PullRequests({ prs, closed }: { prs: CloseWarning[]; closed?: boolean }) {
   const oldest = prs.map((pr) => pr.observed_at).filter((at) => at !== undefined).sort()[0]
   const checked = oldest ? <>when Cloudfield last checked <RelativeTime at={oldest} /></> : 'when Cloudfield last checked'
   const links = prs.map((pr, i) => (
     <span key={pr.url}>
-      {i > 0 && ', '}
+      {joiner(i, prs.length)}
       <a href={pr.url} target="_blank" rel="noreferrer" className="whitespace-nowrap text-accent hover:underline">{prRef(pr)}</a>
     </span>
   ))
   return prs.length === 1
-    ? <>Pull request {links} was open, not merged, {checked}.</>
-    : <>{prs.length} pull requests were open, not merged, {checked}: {links}.</>
+    ? <>Pull request {links} was open {checked}.{!closed && ' Closing leaves it open.'}</>
+    : <>{prs.length} pull requests were open {checked}: {links}.{!closed && ' Closing leaves them open.'}</>
 }
 
 /** owner/repo#n, read from the pull request's GitHub URL. */
@@ -139,21 +142,23 @@ function Line({ warning, children }: { warning: CloseWarning; children: ReactNod
   )
 }
 
-/** `lead` heads the open ones, with the ended ones under their own heading; without it one list names all that close with the session. */
-function Subsessions({ lead, warning, warnings, onLeave }: { lead?: string; warning: CloseWarning; warnings: CloseWarning[]; onLeave: () => void }) {
+/** The open ones, then the finished ones listed for warnings of their own. `count` is the open ones, those the viewer cannot see included. */
+function Subsessions({ warning, warnings, onLeave, closed }: { warning: CloseWarning; warnings: CloseWarning[]; onLeave: () => void; closed?: boolean }) {
   const ids = warning.run_ids ?? []
-  if (!lead) return <SubsessionList lead="Closes with it:" ids={ids} warnings={warnings} onLeave={onLeave} />
-  const ended = warning.count ? (warning.ended_run_ids ?? []) : ids
-  const open = ids.filter((id) => !ended.includes(id))
+  const count = warning.count ?? 0
+  const finished = count ? (warning.ended_run_ids ?? []) : ids
+  const open = ids.filter((id) => !finished.includes(id))
+  const lead = closed ? 'Open subsessions:'
+    : count === 1 ? '1 subsession is still open. Closing stops it.' : `${count} subsessions are still open. Closing stops them.`
   return (
     <div className="flex flex-col gap-3">
-      {open.length > 0 && <div><SubsessionList lead={lead} ids={open} warnings={warnings} onLeave={onLeave} /></div>}
-      {ended.length > 0 && <div><SubsessionList lead="Ended subsessions with open work:" ids={ended} warnings={warnings} onLeave={onLeave} /></div>}
+      {count > 0 && <div><SubsessionList lead={lead} ids={open} others={warning.other_sessions} warnings={warnings} onLeave={onLeave} closed={closed} /></div>}
+      {finished.length > 0 && <div><SubsessionList lead="Finished subsessions with open work:" ids={finished} warnings={warnings} onLeave={onLeave} closed={closed} /></div>}
     </div>
   )
 }
 
-function SubsessionList({ lead, ids, warnings, onLeave }: { lead: string; ids: string[]; warnings: CloseWarning[]; onLeave: () => void }) {
+function SubsessionList({ lead, ids, others = 0, warnings, onLeave, closed }: { lead: string; ids: string[]; others?: number; warnings: CloseWarning[]; onLeave: () => void; closed?: boolean }) {
   const runs = useStore((s) => s.runs)
   return (
     <>
@@ -166,12 +171,13 @@ function SubsessionList({ lead, ids, warnings, onLeave }: { lead: string; ids: s
               <span className="font-medium text-text">{runs[id] ? runLabel(runs[id]) : id}</span>
               {own.length > 0 && (
                 <ul className="mt-1 flex flex-col gap-1 pl-3">
-                  <Lines warnings={own} run={runs[id]} onLeave={onLeave} all={warnings} />
+                  <Lines warnings={own} run={runs[id]} onLeave={onLeave} all={warnings} closed={closed} />
                 </ul>
               )}
             </li>
           )
         })}
+        {others > 0 && <li>{otherSessions(others)}</li>}
       </ul>
     </>
   )
@@ -184,8 +190,11 @@ function WithTimes({ text }: { text: string }) {
   return text.split(instant).map((part, i) => (i % 2 ? <RelativeTime key={i} at={part} /> : part))
 }
 
-function Explain({ warning, run, onLeave }: { warning: CloseWarning; run: Run | undefined; onLeave: () => void }) {
+function Explain({ warning, run, onLeave, closed }: { warning: CloseWarning; run: Run | undefined; onLeave: () => void; closed?: boolean }) {
   const self = useSelf(run?.workspace_id)
+  const others = warning.other_sessions ?? 0
+  const sessions = (warning.run_ids?.length ?? 0) + others
+  const named = <Runs ids={warning.run_ids ?? []} others={others} onLeave={onLeave} />
   switch (warning.kind) {
     case 'pull_request':
       return (
@@ -194,29 +203,28 @@ function Explain({ warning, run, onLeave }: { warning: CloseWarning; run: Run | 
           {warning.url && <a href={warning.url} target="_blank" rel="noreferrer" className="whitespace-nowrap text-accent hover:underline">Open the pull request</a>}
         </>
       )
-    case 'unmerged_work':
-      return `${warning.detail}. The branch stays.`
     case 'messages':
-      return warning.run_ids?.length
-        ? <>{warning.count} {warning.count === 1 ? 'message' : 'messages'} from <Runs ids={warning.run_ids} onLeave={onLeave} /> {warning.count === 1 ? 'is' : 'are'} unread or arrived in the last 30 minutes.</>
-        : `${warning.detail}.`
+      if (sessions === 0) break
+      return <>{warning.count} {warning.count === 1 ? 'message' : 'messages'} from {named} {warning.count === 1 ? 'is' : 'are'} unread or arrived in the last 30 minutes.{!closed && ' Closing retires any still unread.'}</>
     case 'awaited':
-      return <>Waiting for it to finish: <Runs ids={warning.run_ids ?? []} onLeave={onLeave} />. Closing wakes them with its outcome.</>
+      if (sessions === 0) break
+      return <>{named} {sessions === 1 ? 'is' : 'are'} waiting for it to finish.{!closed && ` Closing wakes ${sessions === 1 ? 'it' : 'them'} with its outcome.`}</>
     case 'protected':
       if (run && self.id === run.member_id) return 'Protected. You can still close it as its owner.'
       if (run && isAdminRole(self.role)) return 'Protected. You can still close it as an admin.'
-      return `${warning.detail}.`
-    default:
-      return `${warning.detail}.`
   }
+  return `${warning.detail}.`
 }
 
-function Runs({ ids, onLeave }: { ids: string[]; onLeave: () => void }) {
+const otherSessions = (n: number) => `${n} other ${n === 1 ? 'session' : 'sessions'}`
+
+function Runs({ ids, others, onLeave }: { ids: string[]; others: number; onLeave: () => void }) {
   const runs = useStore((s) => s.runs)
   const navigate = useStore((s) => s.navigate)
-  return ids.map((id, i) => (
+  const n = ids.length + (others > 0 ? 1 : 0)
+  const links = ids.map((id, i) => (
     <span key={id}>
-      {i > 0 && ', '}
+      {joiner(i, n)}
       <Button
         variant="link"
         className="inline shrink text-left text-ui-sm whitespace-normal wrap-anywhere"
@@ -229,6 +237,7 @@ function Runs({ ids, onLeave }: { ids: string[]; onLeave: () => void }) {
       </Button>
     </span>
   ))
+  return <>{links}{others > 0 && joiner(ids.length, n) + otherSessions(others)}</>
 }
 
 export function CloseConfirmation() {

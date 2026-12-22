@@ -287,7 +287,7 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
         <div id={panel} hidden={!open} className={cn(panelLines, 'coarse:mb-2')}>
           {changed && <p role="status" className="text-text">This changed since it was shown. Read it again, then close.</p>}
           {shown && !shown.error && shown.warnings.length > 0 && (
-            <CloseWarningLines check={shown} run={run} onLeave={() => {}} subsessionsLead={live ? 'Open subsessions close with it:' : 'Open subsessions:'} />
+            <CloseWarningLines check={shown} run={run} onLeave={() => {}} />
           )}
           <p className="pl-5.5" id={does} hidden={!shown}>{description}</p>
           {asleep && <p id={sleeps}>{asleep}</p>}
@@ -352,6 +352,7 @@ function phrases(warnings: CloseWarning[], run: RunRecord, pr?: { number: number
         return open > 1 ? `${open} PRs open` : !w.number ? 'PR open' : `PR #${w.number} open${pr && pr.number === w.number ? ` / ${pr.text}` : ''}`
       }
       case 'unmerged_work':
+        if (w.unconfirmed) return 'merge not confirmed'
         if (run.working_branch) return run.working_branch === 'HEAD' ? 'detached HEAD' : `on ${run.working_branch}`
         return <span key="unmerged" className="text-muted">{base ? `commits not merged into ${base}` : 'commits not merged'}</span>
       case 'messages':
@@ -359,7 +360,7 @@ function phrases(warnings: CloseWarning[], run: RunRecord, pr?: { number: number
       case 'awaited':
         return 'other sessions wait on it'
       case 'subsessions':
-        return w.count ? count(w.count, 'open subsession', 'open subsessions') : 'ended subsessions with open work'
+        return w.count ? count(w.count, 'open subsession', 'open subsessions') : 'finished subsessions with open work'
       case 'protected':
         return 'protected'
     }
@@ -415,7 +416,7 @@ function Ended({ run, canResume, archive, restore, pull, stale, queue, className
         {listed && (
           <div id={panel} hidden={!expanded} className={panelLines}>
             {blocked && <p>The server refuses to archive it while:</p>}
-            <CloseWarningLines check={listed} run={run} onLeave={() => {}} subsessionsLead="Open subsessions:" />
+            <CloseWarningLines check={listed} run={run} onLeave={() => {}} closed />
           </div>
         )}
         <div className={finishRow}>
