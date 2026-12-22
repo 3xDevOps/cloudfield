@@ -1,47 +1,28 @@
 package vm
 
 import (
+	"bytes"
 	"io"
+	"log/slog"
 	"net"
 	"net/netip"
-	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"golang.org/x/net/dns/dnsmessage"
 )
-
-type pipeOutput struct {
-	runtime.Attachment
-	stdout, stderr *io.PipeReader
-}
-
-func (p pipeOutput) Stdout() io.Reader { return p.stdout }
-func (p pipeOutput) Stderr() io.Reader { return p.stderr }
-
-func (p pipeOutput) Close() error {
-	_ = p.stdout.Close()
-	return p.stderr.Close()
-}
-
-func TestAnExecutionWhoseOutputFailsEndsWithTheFailure(t *testing.T) {
-	stdout, in := io.Pipe()
-	stderr, _ := io.Pipe()
-	go func() { _, _ = io.WriteString(in, "output") }()
-	fail := writerFunc(func([]byte) (int, error) { panic("output not handled") })
-	aborted := false
-	err := copyStreams(t.Context(), "vm-1", pipeOutput{stdout: stdout, stderr: stderr}, fail, io.Discard, func() { aborted = true })
-	if err == nil || !aborted {
-		t.Fatalf("err = %v, aborted = %v; want the failure and an abort", err, aborted)
-	}
-}
 
 type failingConn struct{ net.Conn }
 
 func (failingConn) Read([]byte) (int, error) { panic("connection not handled") }
 
 func TestAConnectionWhoseCopyFailsCloses(t *testing.T) {
+	var log bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
 	src, srcPeer := net.Pipe()
 	dst, dstPeer := net.Pipe()
 	halfCopy("vsock", dst, failingConn{src})
@@ -50,11 +31,13 @@ func TestAConnectionWhoseCopyFailsCloses(t *testing.T) {
 			t.Errorf("read from the %s = %v, want EOF", name, err)
 		}
 	}
+	if !strings.Contains(log.String(), "id=vsock ") {
+		t.Errorf("log lacks the relay's socket:\n%s", log.String())
+	}
 }
 
 func TestDNSRelayAnswersTheQueryAfterOneThatFails(t *testing.T) {
-	want := netip.MustParseAddr("192.0.2.7")
-	resolver := fakeResolver(t, "relay.aether.test.", want)
+	resolver := fakeResolver(t, "relay.aether.test.", netip.MustParseAddr("192.0.2.7"))
 	loopback := netip.MustParseAddr("127.0.0.1")
 	var queries atomic.Int32
 	r, err := listenDNS(loopback, netip.MustParsePrefix("127.0.0.0/8"), func() []netip.AddrPort {
@@ -67,10 +50,36 @@ func TestDNSRelayAnswersTheQueryAfterOneThatFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.close()
+	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: 7, RecursionDesired: true})
+	question := dnsmessage.Question{Name: dnsmessage.MustNewName("relay.aether.test."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}
+	if err = b.StartQuestions(); err == nil {
+		err = b.Question(question)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	query, err := b.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
 	_, port := r.ports()
-	got, err := lookupVia("tcp", netip.AddrPortFrom(loopback, port).String(), 2*dnsTimeout)
-	if err != nil || !slices.Equal(got, []netip.Addr{want}) || queries.Load() < 2 {
-		t.Fatalf("lookup = %v, %v after %d queries, want %v from the second", got, err, queries.Load(), want)
+	ask := func() ([]byte, error) {
+		c, err := net.Dial("tcp", netip.AddrPortFrom(loopback, port).String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = c.Close() }()
+		_ = c.SetDeadline(time.Now().Add(2 * dnsTimeout))
+		if err := writeDNSMessage(c, query); err != nil {
+			t.Fatal(err)
+		}
+		return readDNSMessage(c)
+	}
+	if _, err := ask(); err != io.EOF {
+		t.Errorf("first query = %v, want its connection closed", err)
+	}
+	if reply, err := ask(); err != nil || !bytes.Contains(reply, []byte{192, 0, 2, 7}) {
+		t.Errorf("second query = %x, %v; want 192.0.2.7", reply, err)
 	}
 	deadline := time.Now().Add(dnsTimeout)
 	for {

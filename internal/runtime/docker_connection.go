@@ -15,6 +15,7 @@ import (
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 )
@@ -173,7 +174,8 @@ func (d *Docker) StartConnection(ctx context.Context, owner, id string) (io.Read
 	}
 	out, writer := io.Pipe()
 	go func() {
-		_ = writer.CloseWithError(copyOutput(created.ID, false, writer, io.Discard, attached.Reader))
+		_, copyErr := stdcopy.StdCopy(writer, io.Discard, attached.Reader)
+		_ = writer.CloseWithError(copyErr)
 	}()
 	return &connectionStream{Reader: out, Writer: attached.Conn, close: func() error {
 		_ = attached.CloseWrite()
