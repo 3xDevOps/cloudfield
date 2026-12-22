@@ -789,9 +789,7 @@ func (h *Host) Drafting(key SessionKey) time.Time {
 	if s == nil {
 		return time.Time{}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.draftAt
+	return s.glance.draftAt.load()
 }
 
 // Replay opens the retained raw terminal output and its metadata at one
