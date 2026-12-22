@@ -3,6 +3,7 @@ package fleetsession
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 // laterBoot is a boot Call of generation 1 of run-1 after its first.
@@ -89,11 +91,23 @@ func TestAStoppedVMIsBootedAgainByItsOwnController(t *testing.T) {
 	}
 	h.s.LocalReady(true)
 
-	again := call("the stopped VM", ctx, laterBoot("op-again", 7))
+	// A machine with no room for one more start refuses the boot with the
+	// class of what it lacks, and says nothing of its figures.
+	h.room = scheduler.MachineStatus{MemoryTotalBytes: 8 << 30, MemoryAvailableBytes: 1 << 30, MemoryFloorBytes: 1 << 30, StartMemoryBytes: 512 << 20}
+	full := call("a VM on a machine with no room", ctx, laterBoot("op-full", 7))
+	if full.GetStatus() != hostcall.StatusRefused || full.GetRefusedClass() != string(hostcall.ClassMemory) || h.starts(teamA) != 1 {
+		t.Errorf("a boot on a machine with no room = %v, with %d starts", full, h.starts(teamA))
+	}
+	if strings.Contains(full.GetError(), "bytes") {
+		t.Errorf("the refusal for room gives the machine's figures: %q", full.GetError())
+	}
+	h.room = scheduler.MachineStatus{}
+
+	again := call("the stopped VM", ctx, laterBoot("op-again", 8))
 	if again.GetStatus() != hostcall.StatusDone || again.GetRepeat() || h.starts(teamA) != 2 {
 		t.Fatalf("the boot of a stopped VM = %v, with %d starts", again, h.starts(teamA))
 	}
-	if repeat := call("the stopped VM, asked again", ctx, laterBoot("op-again", 7)); repeat.GetStatus() != hostcall.StatusDone || !repeat.GetRepeat() || h.starts(teamA) != 2 {
+	if repeat := call("the stopped VM, asked again", ctx, laterBoot("op-again", 8)); repeat.GetStatus() != hostcall.StatusDone || !repeat.GetRepeat() || h.starts(teamA) != 2 {
 		t.Errorf("the same boot again = %v, with %d starts", repeat, h.starts(teamA))
 	}
 	if got := h.yard.did(); !slices.Contains(got, "start "+teamA+"-run-1") || h.starts(teamB) != 0 {
