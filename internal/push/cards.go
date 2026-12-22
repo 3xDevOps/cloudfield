@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -154,6 +155,10 @@ func (s *Service) cardsChanged(ctx context.Context, member domain.MemberID) {
 	if s.cards == nil {
 		return
 	}
+	contain.Run("push a member's cards", string(member), func() { s.pushCards(ctx, member) }, nil)
+}
+
+func (s *Service) pushCards(ctx context.Context, member domain.MemberID) {
 	lock, known := s.knownCards(member)
 	lock.Lock()
 	defer lock.Unlock()

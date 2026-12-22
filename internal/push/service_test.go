@@ -425,6 +425,42 @@ func TestASinkHearsNeedsWithoutDevicesUntilItTakesThem(t *testing.T) {
 	heard.expect(t, fmt.Sprintf("%s needs %q, answered by %q", run.ID, "Blocked: need the staging API key", ""))
 }
 
+// failingNeedSink fails at run time on the needs of a run titled "failing"
+// while failing is set.
+type failingNeedSink struct {
+	*sink
+	failing atomic.Bool
+}
+
+func (s *failingNeedSink) Need(ctx context.Context, run *domain.Run, n Need) error {
+	if s.failing.Load() && run.Task == "failing" {
+		s.heard <- "failure"
+		panic("need not handled")
+	}
+	return s.sink.Need(ctx, run, n)
+}
+
+func TestARunWhoseNeedIsNotHandledIsReadAgainAtItsNextEvent(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	heard := &failingNeedSink{sink: &sink{heard: make(chan string, 64)}}
+	heard.failing.Store(true)
+	h.sink = heard
+	h.start()
+	failing, other := h.run(h.ada, "failing", domain.LaunchACP), h.run(h.ada, "other", domain.LaunchACP)
+	needs := func(run *domain.Run) string {
+		return fmt.Sprintf("%s needs %q, answered by %q", run.ID, "Blocked: need the staging API key", "")
+	}
+	const reason = "blocked: need the staging API key"
+	h.status(failing, domain.RunNeedsAttention, domain.ActivityNeedsYou, reason)
+	heard.expect(t, "failure")
+	h.status(other, domain.RunNeedsAttention, domain.ActivityNeedsYou, reason)
+	heard.expect(t, needs(other))
+	heard.failing.Store(false)
+	h.publish(failing, events.RunStatusPayload{From: domain.RunNeedsAttention, To: domain.RunNeedsAttention, Reason: reason})
+	heard.expect(t, needs(failing))
+}
+
 // A need back after a request was answered is shown in the sink again,
 // since the sink showed the request last.
 func TestASinkShowsANeedAgainAfterARequestIsAnswered(t *testing.T) {

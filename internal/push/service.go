@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -379,7 +380,14 @@ func (s *Service) changed(ctx context.Context, id domain.RunID) {
 	if !watching {
 		signal = make(chan struct{}, 1)
 		s.watched[id] = signal
-		s.wg.Go(func() { s.watch(ctx, id, signal) })
+		s.wg.Go(func() {
+			// The session's next event starts a watch anew.
+			contain.Run("push a session's needs", string(id), func() { s.watch(ctx, id, signal) }, func(error) {
+				for !s.unwatch(id, signal) {
+					<-signal
+				}
+			})
+		})
 		return
 	}
 	select {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -50,7 +51,13 @@ func (s *Service) carrySeen(ctx context.Context, run domain.RunID, inputs []doma
 		watching[in.ID] = signal
 		s.carry.count.Add(1)
 		id := in.ID
-		s.wg.Go(func() { s.watchCarry(ctx, run, id, signal) })
+		s.wg.Go(func() {
+			contain.Run("push a carried session's request", string(run), func() { s.watchCarry(ctx, run, id, signal) }, func(error) {
+				for !s.unwatchCarry(run, id, signal) {
+					<-signal
+				}
+			})
+		})
 	}
 	for _, signal := range watching {
 		select {
