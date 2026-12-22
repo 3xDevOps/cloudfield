@@ -221,11 +221,11 @@ func TestAnEarlierEpochsSandboxIsReadOnlyOnItsWorkersRecord(t *testing.T) {
 		read   bool
 	}{
 		"the same key and its worker's record of it": {read: true},
-		"another key":                                {stored: func(r *workerplacement.Reservation) { r.Request.Controller = "another-key" }},
-		"never first started":                        {stored: func(r *workerplacement.Reservation) { r.Boot.State = "" }},
-		"a record at this epoch":                     {record: func(a *workercheck.Admission) { a.Epoch++ }},
-		"a record of another create":                 {record: func(a *workercheck.Admission) { a.CreateID = "another-create" }},
-		"a record under another order":               {record: func(a *workercheck.Admission) { a.Seq++ }},
+		"another key":                  {stored: func(r *workerplacement.Reservation) { r.Request.Controller = "another-key" }},
+		"never first started":          {stored: func(r *workerplacement.Reservation) { r.Boot.State = "" }},
+		"a record at this epoch":       {record: func(a *workercheck.Admission) { a.Epoch++ }},
+		"a record of another create":   {record: func(a *workercheck.Admission) { a.CreateID = "another-create" }},
+		"a record under another order": {record: func(a *workercheck.Admission) { a.Seq++ }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newParkedCase(t)
