@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,10 +18,8 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
 	"github.com/3xDevOps/cloudfield/internal/workeradmission"
 	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
 	"github.com/3xDevOps/cloudfield/internal/workerreplace"
@@ -49,14 +46,14 @@ type Replacement struct {
 	// Order is the order the destination takes the create under.
 	Order workeradmission.Entry
 	Dst   workerrecovery.Target
-	// Create is the ID of the create statement Statement, which the
-	// controller signed for Dst's session at Dst's generation.
-	Create    string
-	Statement string
-	// CreateCall and BootCall are the create of the VM, with its spec,
-	// and its first boot, as the controller numbered them.
-	CreateCall, BootCall *hostpb.CallRequest
-	Checkout             *hostpb.CheckoutStage
+	// Create is the ID of the create statement the controller reserved for
+	// Dst's session at Dst's generation.
+	Create string
+	// SendCreate and SendFirstBoot send the reserved create of the VM and
+	// its first boot, as the one sender of that generation's calls does:
+	// on the link ForCreate gives for exactly Order when each is sent.
+	SendCreate, SendFirstBoot func(ctx context.Context) (*hostpb.CallReply, error)
+	Checkout                  *hostpb.CheckoutStage
 	// Dirs is the state directories the controller made the session with.
 	Dirs []string
 	// Pack is the pack of the checkout's base commit.
@@ -75,8 +72,8 @@ type replacementWorker struct{ r Replacement }
 
 // Worker is the destination of r as workerreplace reaches it.
 func (r Replacement) Worker() (workerreplace.Worker, error) {
-	if r.Links == nil || r.Create == "" || r.Statement == "" || r.CreateCall == nil || r.BootCall == nil || r.Checkout == nil || r.Check == nil {
-		return nil, errors.New("sshd: a replacement names its links, its create with the statement and the calls, its checkout and its check")
+	if r.Links == nil || r.Create == "" || r.SendCreate == nil || r.SendFirstBoot == nil || r.Checkout == nil || r.Check == nil {
+		return nil, errors.New("sshd: a replacement names its links, its create with what sends it and its first boot, its checkout and its check")
 	}
 	return &replacementWorker{r: r}, nil
 }
@@ -256,16 +253,11 @@ func (w *replacementWorker) Guest(ctx context.Context, dst workerrecovery.Target
 		return nil, err
 	}
 	r := w.r
-	for _, c := range []*hostpb.CallRequest{r.CreateCall, r.BootCall} {
-		if c.GetRunId() != h.Run || c.GetGeneration() != h.Generation {
-			return nil, fmt.Errorf("the calls of the replacement are not for %s generation %d", h.Run, h.Generation)
-		}
-	}
 	on, err := w.current(ctx)
 	if err != nil {
 		return nil, err
 	}
-	made, err := on.Create(ctx, r.Statement, r.CreateCall)
+	made, err := r.SendCreate(ctx)
 	if err == nil {
 		err = carried("create", made)
 	}
@@ -275,7 +267,7 @@ func (w *replacementWorker) Guest(ctx context.Context, dst workerrecovery.Target
 	if err != nil {
 		return nil, err
 	}
-	booted, err := on.FirstBoot(ctx, r.BootCall)
+	booted, err := r.SendFirstBoot(ctx)
 	if err == nil {
 		err = carried("first boot", booted)
 	}
@@ -285,19 +277,11 @@ func (w *replacementWorker) Guest(ctx context.Context, dst workerrecovery.Target
 	if err != nil {
 		return nil, err
 	}
-	target, err := json.Marshal(hosttunnel.Target{RunID: h.Run, Generation: h.Generation, Port: guest.GitPort})
-	if err != nil {
-		return nil, err
-	}
 	git, err := guest.NewGit(func(dialCtx context.Context) (net.Conn, error) {
 		if stillErr := w.still(dialCtx, on); stillErr != nil {
 			return nil, stillErr
 		}
-		ch, openErr := on.OpenGuest(dialCtx, target)
-		if openErr != nil {
-			return nil, openErr
-		}
-		return chanconn.New(ch, on.c.sconn.LocalAddr(), on.c.sconn.RemoteAddr()), nil
+		return on.DialGuest(dialCtx, h.Run, h.Generation, guest.GitPort)
 	})
 	if err != nil {
 		return nil, err

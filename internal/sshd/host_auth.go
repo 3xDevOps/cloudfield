@@ -27,6 +27,8 @@ const (
 	hostIDExtension   = "aether-host-id"
 	hostJoinExtension = "aether-host-join"
 	hostKeyExtension  = "aether-host-key"
+	// workerExtension marks the connection of a certified worker.
+	workerExtension = "aether-worker"
 )
 
 // The banners a host connection is refused with. A host shows them as
@@ -135,6 +137,10 @@ func (s *Server) verifiedKey(cm ssh.ConnMetadata, key ssh.PublicKey, perms *ssh.
 		if err := s.admitHost(ctx, cm, domain.HostID(id)); err != nil {
 			return nil, err
 		}
+		perms.Extensions[hostKeyExtension] = string(ssh.MarshalAuthorizedKey(key))
+		return perms, nil
+	}
+	if perms.Extensions[workerExtension] != "" {
 		perms.Extensions[hostKeyExtension] = string(ssh.MarshalAuthorizedKey(key))
 		return perms, nil
 	}

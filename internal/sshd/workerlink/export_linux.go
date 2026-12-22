@@ -24,11 +24,12 @@ import (
 // export kept nothing.
 var ErrExportUnconfirmed = errors.New("the export is kept, and the worker was not seen to take the answer")
 
-// Exporter is one worker as workerpoint reaches it: every export asks the
+// Resident is one worker as a controller reaches what it already holds
+// for the team: every export, release and call asks the
 // admission gate for the link the worker's residents are reached on, and
 // rides one stream of the connection that link was admitted on. Every
 // field is set.
-type Exporter struct {
+type Resident struct {
 	Links   *workeradmission.Links[*sshd.HostConn]
 	Scope   workeradmission.Scope
 	Worker  string
@@ -88,7 +89,7 @@ func (p exportPart) Read(buf []byte) (int, error) {
 // Export has the worker read the VM req names and gives take what it
 // read, with the bytes of its disks still on the stream. It returns nil
 // only once take kept them and the worker took that answer.
-func (x Exporter) Export(ctx context.Context, req fleetsession.ExportRequest, take func(fleetsession.Export) error) error {
+func (x Resident) Export(ctx context.Context, req fleetsession.ExportRequest, take func(fleetsession.Export) error) error {
 	link, _, err := x.Links.ForResident(x.Scope, x.Worker)
 	if err != nil {
 		return err
