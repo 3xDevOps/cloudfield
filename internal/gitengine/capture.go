@@ -162,14 +162,14 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 	if err != nil {
 		return nil, err
 	}
-	found, checked, err := e.uncarried(ctx, key, false)
+	found, checked, err := e.uncarried(ctx, key)
 	if err != nil {
 		return nil, err
 	}
 	if !checked {
 		return nil, errors.New("its checkout could not be listed")
 	}
-	for _, w := range found.Work {
+	for _, w := range found {
 		if !slices.Contains(carriedKinds, w.Kind) {
 			return nil, fmt.Errorf("it holds work no carry takes: %s", describeUncarried(w))
 		}
@@ -196,7 +196,7 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 	); err != nil {
 		return nil, err
 	}
-	work, carry, err := e.carryCheckout(ctx, key, listed, repo, &c, false)
+	work, carry, err := e.carryCheckout(ctx, key, listed, repo, &c)
 	if err != nil {
 		return nil, err
 	}

@@ -411,11 +411,10 @@ type CheckoutCarry struct {
 func (e *Engine) CheckAndCarry(ctx context.Context, run domain.RunID) ([]CheckoutCarry, error) {
 	var carries []CheckoutCarry
 	one := func(key domain.RunID) error {
-		listed, checked, err := e.uncarried(ctx, key, false)
+		found, checked, err := e.uncarried(ctx, key)
 		if !checked {
 			return err
 		}
-		found := listed.Work
 		if err == nil && e.cfg.CarryGitWork {
 			var carried *Carry
 			var listed bool
@@ -435,69 +434,55 @@ func (e *Engine) CheckAndCarry(ctx context.Context, run domain.RunID) ([]Checkou
 // uncarried is what key's checkout holds that a commit cannot carry and no
 // ref of its workspace safely holds. checked is false for a checkout
 // cleanup removes whatever it holds, one that is gone, and one whose VM the
-// runtime no longer has, which keeps what an earlier check recorded. With
-// unkept, for a keep, it also has what a keep would lose (listUnkept).
-func (e *Engine) uncarried(ctx context.Context, key domain.RunID, unkept bool) (found guest.UncarriedList, checked bool, err error) {
+// runtime no longer has, which keeps what an earlier check recorded.
+func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found []UncarriedWork, checked bool, err error) {
 	meta, err := e.readRunMeta(key)
 	if errors.Is(err, ErrRunMetadataNotFound) || err == nil && meta.Spare {
-		return found, false, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return found, false, err
+		return nil, false, err
 	}
 	if _, err = e.existingCheckoutPath(key); errors.Is(err, ErrCheckoutNotFound) {
-		return found, false, nil
+		return nil, false, nil
 	} else if err != nil {
-		return found, false, err
+		return nil, false, err
 	}
-	list := func(unkept bool) (guest.UncarriedList, error) {
-		if unkept {
-			return e.ListForKeep(ctx, key)
-		}
-		work, listErr := e.ListUncarried(ctx, key)
-		return guest.UncarriedList{Work: work}, listErr
-	}
+	list := func() ([]UncarriedWork, error) { return e.ListUncarried(ctx, key) }
 	if meta.VM {
 		g, guestErr := e.vmGit(ctx, key)
 		if errors.Is(guestErr, guest.ErrVMNotRunning) && errors.Is(guestErr, runtime.ErrNotFound) {
-			return found, false, nil
+			return nil, false, nil
 		}
 		if guestErr != nil {
-			return found, true, guestErr
+			return nil, true, guestErr
 		}
 		// A refusal writes a marker in the snapshot store. Initialize it
 		// first even if the VM has not yet sent a diff or a commit.
 		if _, storeErr := e.vmStore(ctx, key, meta); storeErr != nil {
-			return found, true, storeErr
+			return nil, true, storeErr
 		}
-		list = func(unkept bool) (guest.UncarriedList, error) {
-			listed, listErr := g.Uncarried(ctx, string(key), unkept)
-			return listed, vmErr(listErr)
+		list = func() ([]UncarriedWork, error) {
+			work, listErr := g.Uncarried(ctx, string(key))
+			return work, vmErr(listErr)
 		}
 	}
-	found, err = list(unkept)
+	found, err = list()
 	if err != nil {
-		return found, true, err
+		return nil, true, err
 	}
 	repo, err := e.existingRepoPath(meta.Workspace)
 	if errors.Is(err, ErrRepoNotFound) {
 		return found, true, nil
 	} else if err != nil {
-		return found, true, err
-	}
-	// What a branch or tag of the workspace holds, no keep loses.
-	found.Unkept = slices.DeleteFunc(found.Unkept, func(u guest.Unkept) bool {
-		return len(u.Commit) == len(meta.Base) && validObjectID(u.Commit) && e.workspaceHolds(ctx, repo, meta, UncarriedWork{Kind: u.Kind, Commit: u.Commit})
-	})
-	listed := found.Work
-	left := func(work []UncarriedWork) guest.UncarriedList {
-		found.Work = work
-		return found
+		return nil, true, err
 	}
 	var remaining, branches []UncarriedWork
-	for _, w := range listed {
+	for _, w := range found {
 		if len(w.Commit) == len(meta.Base) && validObjectID(w.Commit) {
-			if e.workspaceHolds(ctx, repo, meta, w) {
+			// Cleanup can still move the backup to HEAD after this check.
+			held, checkErr := e.git(ctx, repo, "--no-replace-objects", "for-each-ref", "--count=2", "--format=%(refname)", "--contains", w.Commit, "refs/heads/", "refs/tags/")
+			if checkErr == nil && held != "" && (w.Kind != uncarriedBranch || held != "refs/heads/"+meta.Branch) {
 				continue
 			}
 			if w.Kind == uncarriedBranch {
@@ -508,31 +493,23 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID, unkept bool) (
 		remaining = append(remaining, w)
 	}
 	if len(branches) == 0 {
-		return left(remaining), true, ctx.Err()
+		return remaining, true, ctx.Err()
 	}
 	if err = e.saveBranches(ctx, key, meta, repo, branches); err != nil {
-		return left(append(remaining, branches...)), true, fmt.Errorf("gitengine: save the session's local branches: %w", err)
+		return append(remaining, branches...), true, fmt.Errorf("gitengine: save the session's local branches: %w", err)
 	}
 	// A pack can take long enough for another writer to move a branch or
 	// leave more work. Never retire the checkout on the earlier listing.
-	again, err := list(false)
+	again, err := list()
 	if err != nil {
-		return left(remaining), true, err
+		return remaining, true, err
 	}
-	if !slices.Equal(listed, again.Work) {
+	if !slices.Equal(found, again) {
 		return again, true, errors.New("gitengine: the checkout changed while saving its local branches")
 	}
-	return left(slices.DeleteFunc(remaining, func(w UncarriedWork) bool {
+	return slices.DeleteFunc(remaining, func(w UncarriedWork) bool {
 		return w.Kind == uncarriedWorktree && slices.ContainsFunc(branches, func(b UncarriedWork) bool { return b.Commit == w.Commit })
-	})), true, nil
-}
-
-// workspaceHolds reports whether a branch or tag of repo holds w's commit.
-// For a local branch the session's own branch alone is not enough: cleanup
-// can still move the backup to HEAD after this check.
-func (e *Engine) workspaceHolds(ctx context.Context, repo string, meta runMeta, w UncarriedWork) bool {
-	held, err := e.git(ctx, repo, "--no-replace-objects", "for-each-ref", "--count=2", "--format=%(refname)", "--contains", w.Commit, "refs/heads/", "refs/tags/")
-	return err == nil && held != "" && (w.Kind != uncarriedBranch || held != "refs/heads/"+meta.Branch)
+	}), true, nil
 }
 
 // carriedKinds are the kinds of uncarried work a carry holds.
@@ -556,7 +533,7 @@ func (e *Engine) carryUncarried(ctx context.Context, key domain.RunID, found []U
 	if err != nil {
 		return found, nil, false, err
 	}
-	_, carried, err = e.carryCheckout(ctx, key, meta, repo, nil, false)
+	_, carried, err = e.carryCheckout(ctx, key, meta, repo, nil)
 	if err != nil {
 		return found, nil, false, fmt.Errorf("gitengine: carry the git work of session %s: %w", key, err)
 	}
@@ -572,9 +549,6 @@ func (e *Engine) carryUncarried(ctx context.Context, key domain.RunID, found []U
 // out of time, as the reason to keep key's checkout, or forgets the reason
 // when both are empty.
 func (e *Engine) recordUncarried(key domain.RunID, found []UncarriedWork, failure error) error {
-	if err := e.forgetKeptCopy(key); err != nil {
-		return err
-	}
 	var reasons []string
 	switch {
 	case errors.Is(failure, context.DeadlineExceeded):
@@ -676,7 +650,7 @@ func (e *Engine) forgetKeptMarks(run domain.RunID) error {
 	if err != nil {
 		return err
 	}
-	for _, name := range []string{commitRefusedFile, uncarriedFile, keptCopyFile} {
+	for _, name := range []string{commitRefusedFile, uncarriedFile} {
 		if err = os.Remove(filepath.Join(store, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("gitengine: forget why session %s kept its checkout: %w", run, err)
 		}

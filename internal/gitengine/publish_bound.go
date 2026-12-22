@@ -802,9 +802,7 @@ func (e *Engine) keepUnpublished(ctx context.Context, run domain.RunID, checkout
 		}
 	case head == tip || e.isAncestor(ctx, repo, head, tip):
 	case !e.isAncestor(ctx, store, tip, head) && !e.publishedBySession(ctx, run, meta, store, tip):
-		if !e.onKeptBranch(ctx, repo, run, head) {
-			err = fmt.Errorf("its branch %s is at %s, which does not hold its HEAD %s", meta.Branch, tip, head)
-		}
+		err = fmt.Errorf("its branch %s is at %s, which does not hold its HEAD %s", meta.Branch, tip, head)
 	case meta.VM:
 		// As below, the branch moves only from the tip checked here.
 		var bound int64

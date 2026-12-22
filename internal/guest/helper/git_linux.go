@@ -817,13 +817,7 @@ func (s *gitService) Uncarried(ctx context.Context, req *guestpb.UncarriedReques
 	if _, err := s.workspace(req.GetKey()); err != nil {
 		return nil, err
 	}
-	var found guest.UncarriedList
-	var err error
-	if req.GetUnkept() {
-		found, err = s.engine.ListForKeep(ctx, domain.RunID(req.GetKey()))
-	} else {
-		found.Work, err = s.engine.ListUncarried(ctx, domain.RunID(req.GetKey()))
-	}
+	found, err := s.engine.ListUncarried(ctx, domain.RunID(req.GetKey()))
 	if err != nil {
 		return nil, gitStatus(err)
 	}
@@ -831,12 +825,10 @@ func (s *gitService) Uncarried(ctx context.Context, req *guestpb.UncarriedReques
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list the working copies: %v", err)
 	}
-	reply := &guestpb.UncarriedReply{UnkeptRead: found.UnkeptRead}
-	for _, w := range append(found.Work, copies...) {
+	found = append(found, copies...)
+	reply := &guestpb.UncarriedReply{}
+	for _, w := range found {
 		reply.Work = append(reply.Work, &guestpb.UncarriedWork{Kind: w.Kind, Name: w.Name, Commit: w.Commit})
-	}
-	for _, u := range found.Unkept {
-		reply.Unkept = append(reply.Unkept, &guestpb.Unkept{Kind: u.Kind, Name: u.Name, Nested: u.Nested, Commit: u.Commit, State: u.State})
 	}
 	return reply, nil
 }

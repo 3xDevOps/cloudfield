@@ -695,40 +695,20 @@ func (g *Git) Search(ctx context.Context, key, query string, regex, caseSensitiv
 // sends is untrusted.
 type UncarriedWork struct{ Kind, Name, Commit string }
 
-// Unkept is what a branch of the work of this Kind and Name would not hold:
-// the own work of the repository Nested, which is checked out in that
-// linked worktree or, with a Commit, which the history of that commit
-// moves; or State, a file or ref in git's record of that linked worktree,
-// and the Commit it names. With neither, the work could not be searched.
-type Unkept struct{ Kind, Name, Nested, Commit, State string }
-
-// UncarriedList is what a checkout holds that a commit of it cannot carry,
-// and what branches of that would not hold. UnkeptRead is false from a
-// guest that did not look for the latter.
-type UncarriedList struct {
-	Work       []UncarriedWork
-	Unkept     []Unkept
-	UnkeptRead bool
-}
-
-// Uncarried lists what the checkout holds that a commit of it cannot carry,
-// and, with unkept, what branches of that would not hold.
-func (g *Git) Uncarried(ctx context.Context, key string, unkept bool) (UncarriedList, error) {
-	reply, err := g.api.Uncarried(ctx, &guestpb.UncarriedRequest{Key: key, Unkept: unkept})
+// Uncarried lists what the checkout holds that a commit of it cannot carry.
+func (g *Git) Uncarried(ctx context.Context, key string) ([]UncarriedWork, error) {
+	reply, err := g.api.Uncarried(ctx, &guestpb.UncarriedRequest{Key: key})
 	// A call cut at its deadline ends as either side saw it first: the
 	// caller reads both as the deadline.
 	if status.Code(err) == codes.DeadlineExceeded || err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return UncarriedList{}, fmt.Errorf("guest: uncarried %s: %w: %v", key, context.DeadlineExceeded, err)
+		return nil, fmt.Errorf("guest: uncarried %s: %w: %v", key, context.DeadlineExceeded, err)
 	}
 	if err != nil {
-		return UncarriedList{}, newerCallErr("uncarried", key, err, ErrGuestCheckOutdated)
+		return nil, newerCallErr("uncarried", key, err, ErrGuestCheckOutdated)
 	}
-	out := UncarriedList{UnkeptRead: reply.GetUnkeptRead()}
-	for _, w := range reply.GetWork() {
-		out.Work = append(out.Work, UncarriedWork{Kind: truncate(w.GetKind()), Name: truncate(w.GetName()), Commit: truncate(w.GetCommit())})
-	}
-	for _, u := range reply.GetUnkept() {
-		out.Unkept = append(out.Unkept, Unkept{Kind: truncate(u.GetKind()), Name: truncate(u.GetName()), Nested: truncate(u.GetNested()), Commit: truncate(u.GetCommit()), State: truncate(u.GetState())})
+	out := make([]UncarriedWork, len(reply.GetWork()))
+	for i, w := range reply.GetWork() {
+		out[i] = UncarriedWork{Kind: truncate(w.GetKind()), Name: truncate(w.GetName()), Commit: truncate(w.GetCommit())}
 	}
 	return out, nil
 }
