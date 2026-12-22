@@ -45,6 +45,12 @@ type Stage struct {
 	// the filesystem of its disks. What a stream brought is held there
 	// until it is kept or its stream ends.
 	Scratch string
+	// Turn runs keep with the turn of b's session held, as the session's
+	// creates, exports and releases take it, once the worker's checks let
+	// link stage exactly b: the session has no VM on this machine but one
+	// made under b's create, and they record no other create of b's
+	// generation. It returns keep's error.
+	Turn func(ctx context.Context, link *workercheck.Link, b hostvm.Binding, keep func() error) error
 	// Unmake removes the VM this machine made under exactly b's create,
 	// if it made one, before b's disks are discarded.
 	Unmake func(ctx context.Context, link *workercheck.Link, b hostvm.Binding) error
@@ -90,7 +96,7 @@ func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewCha
 	if line, lineErr := linkwire.ReadLine(ch); lineErr != nil || line != linkwire.Commit {
 		return
 	}
-	answer(h.Op, s.keep(ctx, link, h, b, held))
+	answer(h.Op, s.Turn(ctx, link, b, func() error { return s.keep(ctx, link, h, b, held) }))
 }
 
 // header reads the stream's header for the team the session path names
