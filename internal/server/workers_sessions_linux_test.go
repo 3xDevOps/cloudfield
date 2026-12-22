@@ -132,7 +132,11 @@ func TestACreateNamesTheCheckoutThisServerAnswered(t *testing.T) {
 	rows := newSessionRows(t)
 	ctx := t.Context()
 	run := rows.run(nil)
+	rows.s.state.Target = "/state"
 	hosts := workerHosts{s: rows.s}
+	if hosts.StateTarget() != "/state" {
+		t.Fatalf("the state disk's place is %q; want the configured one", hosts.StateTarget())
+	}
 	var answered *hostpb.CheckoutStage
 	for range 2 {
 		var err error

@@ -128,6 +128,10 @@ func (h workerHosts) Checkout(ctx context.Context, run string, generation int64)
 	})
 }
 
+// StateTarget is where a worker mounts a sandbox's state disk, from this
+// server's own configuration.
+func (h workerHosts) StateTarget() string { return h.s.state.Target }
+
 func (h workerHosts) Serve(ctx context.Context, run string, generation int64, files *home.Config, ports map[uint32]string) error {
 	return h.s.streams.Serve(ctx, run, generation, files, ports)
 }
