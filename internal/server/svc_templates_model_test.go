@@ -50,10 +50,6 @@ func (r *templateRuns) FallbackLaunchable(context.Context, domain.MemberID, doma
 	return true, nil
 }
 
-func (r *templateRuns) LoginPerUse(context.Context, domain.MemberID, domain.Account, string) (bool, error) {
-	return false, nil
-}
-
 func (r *templateRuns) LaunchWithOptions(ctx context.Context, ws domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) (*domain.Run, error) {
 	r.launched++
 	return r.lockedRuns.LaunchWithOptions(ctx, ws, member, account, task, harness, mode, opts)
@@ -85,7 +81,7 @@ func TestATemplateLaunchNoLoginCanServeIsRefused(t *testing.T) {
 			t.Fatal("the mutex is still held after the launch")
 		}
 		if wantRefused {
-			if want := "No login has " + model + " usage left; choose another model"; err == nil || err.Error() != want || runs.launched != before {
+			if want := "No login has Opus usage left; choose another model"; err == nil || err.Error() != want || runs.launched != before {
 				t.Fatalf("launch on %q = %v after %d launches; want %q and none", model, err, runs.launched-before, want)
 			}
 		} else if err != nil || runs.launched != before+1 {

@@ -29,20 +29,6 @@ func TestWindowFor(t *testing.T) {
 	}
 }
 
-func TestHasModelWindow(t *testing.T) {
-	for _, tc := range []struct {
-		agent, model string
-		want         bool
-	}{
-		{"claude", "opus", true}, {"claude", "claude-sonnet-5-5", true},
-		{"claude", "fable", false}, {"claude", "", false}, {"codex", "opus", false},
-	} {
-		if got := HasModelWindow(tc.agent, tc.model); got != tc.want {
-			t.Errorf("HasModelWindow(%s, %q) = %v; want %v", tc.agent, tc.model, got, tc.want)
-		}
-	}
-}
-
 // model_scoped is a stand-in answer: its keys are those Claude Code's adapter
 // reads, and no sample of the endpoint itself shows it sends them.
 func TestFetchClaudeReadsEachModelsWindow(t *testing.T) {

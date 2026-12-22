@@ -2742,7 +2742,7 @@ describe('login', () => {
     const general = (used_percent: number): UsageWindow => ({ id: 'five_hour', label: '5 hours', used_percent })
     const opus = (used_percent: number): UsageWindow => ({ id: 'seven_day_opus', label: '7 days (Opus)', model: 'Opus', used_percent })
     const own: AgentLogin[] = [{ ...logins[0]!, automatic: true }, { ...logins[1]!, automatic: true }]
-    const refusal = 'No login has opus usage left; choose another model'
+    const refusal = 'No login has Opus usage left; choose another model'
     const show = (props: Partial<Parameters<typeof LoginHelp>[0]>) =>
       render(<LoginHelp logins={own} value="lgn-work0000001" now={Date.parse(at)} moves model="opus" usage={{ default: read([general(5), opus(5)]), 'lgn-work0000001': read([general(10), opus(100)]) }} {...props} />)
 
@@ -2775,6 +2775,12 @@ describe('login', () => {
     ])('says a launch no login can serve is refused, %s', (_, props, refused) => {
       show(props)
       expect(screen.queryByText(refusal) !== null).toBe(refused)
+    })
+
+    it("names a model as its figure does", () => {
+      const fable: UsageWindow = { id: 'model_scoped_0', label: 'Fable 5', model: 'Fable 5', used_percent: 100 }
+      show({ model: 'claude-fable-5-1[1m]', usage: { default: read([general(97)]), 'lgn-work0000001': read([general(10), fable]) } })
+      expect(screen.getByText('No login has Fable 5 usage left; choose another model')).toBeDefined()
     })
 
     it('goes by the model chosen in the form', async () => {

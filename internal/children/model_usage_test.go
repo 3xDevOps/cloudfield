@@ -43,7 +43,7 @@ func TestASubsessionGoesByTheUsageOfItsModel(t *testing.T) {
 		{"no model", "", "", true, "", ""},
 		{"the parent's login first", "sonnet", work, true, work, ""},
 		{"the parent's login out of it", "sonnet", work, false, "", ""},
-		{"no login can serve", "claude-opus-5-5", "", false, "", "No login has claude-opus-5-5 usage left; choose another model"},
+		{"no login can serve", "claude-opus-5-5", "", false, "", "No login has Opus usage left; choose another model"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)

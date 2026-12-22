@@ -138,10 +138,9 @@ func ResolveLaunchAccountIn(ctx context.Context, st store.Store, actor domain.Me
 
 // Measured is the highest used share of each account's quota windows, for
 // the accounts whose usage could be read, Unknown for a candidate whose
-// usage could not be read but may still be chosen, PerUse for one billed per
-// use, and OnCredits for a login with only usage credits left.
-// ExhaustedPercent or more means exhausted whatever the login's usage limit.
-// Until Select, a login at its owner's
+// usage could not be read but may still be chosen, and OnCredits for a login
+// with only usage credits left. ExhaustedPercent or more means exhausted
+// whatever the login's usage limit. Until Select, a login at its owner's
 // lower limit is heldAtLimit plus its reading. Select judges it by its
 // owner's settings then and writes back what it comes to: its reading, or 100
 // where a lower limit exhausts it or it is no candidate any more. So one
@@ -214,8 +213,7 @@ func MeasureStart(ctx context.Context, st store.Store, usage QuotaReader, launch
 	return new(ModelLaunch).MeasureStart(ctx, st, usage, launcher, requested, harness, policy, perUse)
 }
 
-// MeasureStart is MeasureStart for a launch that may ask for a model: a
-// start billed per use then serves it, unless it ran out recently.
+// MeasureStart is MeasureStart for a launch that may ask for a model.
 func (m *ModelLaunch) MeasureStart(ctx context.Context, st store.Store, usage QuotaReader, launcher domain.MemberID, requested domain.Account, harness string, policy domain.AccountFallback, perUse bool) (Measured, error) {
 	if !perUse {
 		return m.Measure(ctx, st, usage, launcher, requested, harness, policy)
@@ -232,12 +230,6 @@ func (m *ModelLaunch) MeasureStart(ctx context.Context, st store.Store, usage Qu
 	}
 	requested.Member = account
 	measured := Measured{requested: Unknown}
-	if !ranOutRecently(requested, harness, time.Now()) {
-		measured[requested] = m.unread(ctx, requested)
-	}
-	if m.limited && measured[requested] == PerUse {
-		return measured, nil
-	}
 	if err := m.measureCandidates(ctx, st, usage, launcher, requested, harness, policy, measured, false); err != nil {
 		return nil, err
 	}
@@ -308,7 +300,7 @@ func (m *ModelLaunch) measureCandidates(ctx context.Context, st store.Store, usa
 			if !ok && ranOutRecently(c.account, harness, time.Now()) {
 				used = 100
 			} else if !ok {
-				used = m.unread(ctx, c.account)
+				used = Unknown
 			} else {
 				used = recordedAs(used, c.settings, c.account, harness)
 			}
@@ -318,7 +310,6 @@ func (m *ModelLaunch) measureCandidates(ctx context.Context, st store.Store, usa
 		})
 	}
 	wait.Wait()
-	m.settlePerUse(measured)
 	return nil
 }
 
@@ -440,10 +431,6 @@ func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measu
 			}
 			modelSpent = allowed && launchErr == nil
 		}
-		ranked := c.group == otherAccounts && len(policy.Order) == 0
-		if used == PerUse && ranked {
-			used = Unknown
-		}
 		if !ok || used >= ExhaustedPercent || (used == Unknown && unknown != nil) {
 			continue
 		}
@@ -461,7 +448,7 @@ func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measu
 			unknown = &c.account
 			continue
 		}
-		if !ranked {
+		if c.group != otherAccounts || len(policy.Order) > 0 {
 			return c.account, errors.Join(failures...), nil
 		}
 		if used == OnCredits {
@@ -484,7 +471,7 @@ func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measu
 		return *unknown, errors.Join(failures...), nil
 	}
 	if len(failures) == 0 && (m.spent[requested] || modelSpent) {
-		refusal = &NoModelUsageError{Model: m.Model}
+		refusal = &NoModelUsageError{Model: m.name}
 	}
 	return requested, errors.Join(failures...), refusal
 }

@@ -48,7 +48,6 @@ func TestALaunchGoesByTheUsageOfItsModel(t *testing.T) {
 		name, model string
 		work        map[string]float64
 		credits     bool
-		perUse      domain.LoginID
 		pays        bool
 		noFallback  bool
 		want        domain.LoginID
@@ -57,8 +56,8 @@ func TestALaunchGoesByTheUsageOfItsModel(t *testing.T) {
 		{name: "opus used up", model: "opus", work: map[string]float64{"": 97}, credits: true, want: work},
 		{name: "sonnet left", model: "sonnet", work: map[string]float64{"": 97}, credits: true},
 		{name: "no model", work: map[string]float64{"": 97}, credits: true},
-		{name: "billed per use", model: "opus", perUse: work, want: work},
-		{name: "no login can serve", model: "opus", work: map[string]float64{"": 97}, refused: "No login has opus usage left; choose another model"},
+		{name: "unreadable, as one billed per use", model: "opus", want: work},
+		{name: "no login can serve", model: "opus", work: map[string]float64{"": 97}, refused: "No login has Opus usage left; choose another model"},
 		{name: "a variable pays", model: "opus", work: map[string]float64{"": 97}, pays: true},
 		{name: "no fallback", model: "opus", work: map[string]float64{"": 97}, noFallback: true},
 	} {
@@ -75,7 +74,6 @@ func TestALaunchGoesByTheUsageOfItsModel(t *testing.T) {
 				}
 			}
 			e.runs.mu.Lock()
-			e.runs.perUse = map[domain.LoginID]bool{tc.perUse: tc.perUse != ""}
 			e.runs.environmentPays = tc.pays
 			e.runs.mu.Unlock()
 			_, perr := e.call(t, e.member.ID, protocol.MethodRunLaunch, protocol.RunLaunchParams{WorkspaceID: string(e.ws.ID), Task: "t", Harness: "claude", Model: tc.model, NoFallback: tc.noFallback})

@@ -759,15 +759,6 @@ func MeasureUnnamed(ctx context.Context, cfg *Config, member domain.MemberID, lo
 	return asked.MeasureStart(ctx, cfg.Store, cfg.Services.Usage, member, login, harness, policy, unknown)
 }
 
-// AskedModel is the model member's launch of harness asks for, empty for
-// the agent's default, with how its logins are billed. payer is a
-// RunController.LoginPayer answer.
-func AskedModel(runs RunController, member domain.MemberID, harness, model string, payer func() (string, error)) *fallback.ModelLaunch {
-	return &fallback.ModelLaunch{Model: model, Payer: payer, PerUse: func(ctx context.Context, login domain.Account) (bool, error) {
-		return runs.LoginPerUse(ctx, member, login, harness)
-	}}
-}
-
 // Launchable is the fallback.Launchable of member's launch on requested: a
 // candidate the scheduler can launch on, never an added login where
 // something else signs the agent in (payer, a RunController.LoginPayer

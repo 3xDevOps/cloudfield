@@ -3887,7 +3887,7 @@ server's `quota.Window.For` does) and only that is reached, "limit" reads
 "Opus limit" in these lines. Once the page has read every automatic login and
 the picked one, none can serve the model, and one reads 95% of the model's own
 window, a warning note with the server's refusal replaces the line, for
-Automatic too: "No login has opus usage left; choose another model". Launch
+Automatic too: "No login has Opus usage left; choose another model". Launch
 stays on: the server decides. Where another account may serve, no note shows.
 Automatic otherwise has no line while moves are on. A move goes only
 to a login with Automatic on, whatever the session started on. With

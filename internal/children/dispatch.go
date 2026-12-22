@@ -754,9 +754,7 @@ func (s *Service) launchOf(ctx context.Context, p *policy, c *domain.ChildReserv
 		}
 		unknown = paidBy == ""
 	}
-	asked := &fallback.ModelLaunch{Model: c.Model, Payer: payer, PerUse: func(ctx context.Context, login domain.Account) (bool, error) {
-		return s.cfg.Runs.LoginPerUse(ctx, c.OwnerID, login, c.Harness)
-	}}
+	asked := &fallback.ModelLaunch{Model: c.Model, Payer: payer}
 	measured, err := asked.MeasureStart(ctx, s.cfg.Store, s.cfg.Usage, c.OwnerID, domain.Account{Member: c.AccountID, Login: login}, c.Harness, c.Fallback, unknown)
 	if err != nil {
 		return "", domain.LaunchOptions{}, err

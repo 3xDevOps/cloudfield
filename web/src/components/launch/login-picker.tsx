@@ -128,10 +128,10 @@ function onCredits(login: AgentLogin, now: number): boolean {
   return !!login.usage_credits && !usageLimited(login) && !creditsRefused(login, now)
 }
 
-/** Whether the usage read shows that no login of `logins` can serve `model` and one is out of that model's own limit, which the server refuses. */
-function noneServes(logins: AgentLogin[], usage: Record<string, UsageProvider | undefined>, now: number, model: string): boolean {
-  return logins.every((login) => loginLimit(usage[login.id], now, login.usage_limit, model) && !onCredits(login, now))
-    && logins.some((login) => currentWindows(usage[login.id], now).some((window) => windowFor(window, model) && window.used_percent >= exhaustedPercent))
+/** What usage calls `model` where no login of `logins` can serve it and one is out of that model's own limit, which the server refuses. */
+function modelOut(logins: AgentLogin[], usage: Record<string, UsageProvider | undefined>, now: number, model: string): string | undefined {
+  if (logins.some((login) => !loginLimit(usage[login.id], now, login.usage_limit, model) || onCredits(login, now))) return undefined
+  return logins.flatMap((login) => currentWindows(usage[login.id], now).filter((window) => windowFor(window, model) && window.used_percent >= exhaustedPercent).map((window) => window.model!)).sort()[0]
 }
 
 /** What LoginPicker's choice does: where a session asking for `model` starts and moves, given `moves` and whether it may go to `otherAccounts`, and what it can be billed per use. */
@@ -147,8 +147,9 @@ export function LoginHelp({ logins, value, usage = {}, now, model = '', moves, o
   const first = logins.find((login) => login.automatic)
   const picked = logins.find((login) => login.id === value)
   if (value !== '' && !picked) return null
-  if (moves && !otherAccounts && noneServes(logins.filter((login) => login.automatic || login === picked), usage, now, model)) {
-    return <LaunchNote tone="warning" title={`No login has ${model} usage left; choose another model`} />
+  const out = moves && !otherAccounts && modelOut(logins.filter((login) => login.automatic || login === picked), usage, now, model)
+  if (out) {
+    return <LaunchNote tone="warning" title={`No login has ${out} usage left; choose another model`} />
   }
   const pickedLimit = picked && loginLimit(usage[picked.id], now, picked.usage_limit, model)
   const limitName = pickedLimit?.model ? `${pickedLimit.model} limit` : 'limit'

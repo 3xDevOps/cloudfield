@@ -71,11 +71,3 @@ func modelName(name string) (words, version []string) {
 	}
 	return words, version
 }
-
-// HasModelWindow reports whether agent's usage answer has a field for the
-// limit of model alone.
-func HasModelWindow(agent, model string) bool {
-	return agent == "claude" && slices.ContainsFunc(claudeWindows, func(w struct{ id, label, model string }) bool {
-		return Window{Model: w.model}.For(model)
-	})
-}

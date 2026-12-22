@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -51,17 +52,9 @@ func (w *loginWorld) launch(t *testing.T, l modelLaunch) (string, error) {
 	for name, used := range l.usage {
 		usage[w.logins[name]] = used
 	}
-	perUse := map[domain.Account]bool{}
-	for _, name := range l.perUse {
-		perUse[w.logins[name]] = true
-	}
-	m := &ModelLaunch{
-		Model:  l.model,
-		PerUse: func(_ context.Context, login domain.Account) (bool, error) { return perUse[login], nil },
-		Payer:  func() (string, error) { return l.payer, nil },
-	}
+	m := &ModelLaunch{Model: l.model, Payer: func() (string, error) { return l.payer, nil }}
 	lena, requested := w.ids["Lena"], w.logins[cmp.Or(l.requested, "Lena/default")]
-	measured, err := m.MeasureStart(t.Context(), w.db, usage, lena, requested, "claude", l.policy, perUse[requested] && l.payer == "")
+	measured, err := m.MeasureStart(t.Context(), w.db, usage, lena, requested, "claude", l.policy, slices.Contains(l.perUse, w.name(requested)) && l.payer == "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,44 +108,30 @@ func TestALaunchTakesTheFirstLoginThatServesItsModel(t *testing.T) {
 	}
 }
 
-// A login billed per use serves every model, so a launch that asks for one
-// with a figure takes it in its place in the order. A ranked account keeps
-// it for when no plan usage or credits are left, and any other launch does
-// too.
-func TestALoginBilledPerUseKeepsItsPlaceForAModel(t *testing.T) {
-	console := []string{"Lena/console", "Ada/console"}
-	workLeft := figures{"Lena/default": {"": 97}, "Lena/work": {"": 10}, "Bo/default": {"": 97}, "Ada/default": {"": 97}}
+// A login billed per use serves a model as it serves any launch: for one
+// that no login with usage known to be left can serve, never before a
+// subscription.
+func TestALoginBilledPerUseServesAModelLast(t *testing.T) {
+	left := map[string]float64{"": 10, "Opus": 5}
+	out := map[string]float64{"": 10, "Opus": 100}
+	spent := map[string]float64{"": 97}
 	for _, tc := range []struct {
-		name   string
-		launch modelLaunch
-		ranOut string
-		want   string
+		name    string
+		launch  modelLaunch
+		credits []string
+		want    string
 	}{
-		{"as the start", modelLaunch{model: "opus", requested: "Lena/console", usage: workLeft}, "", "Lena/console"},
-		{"as the start, no model", modelLaunch{requested: "Lena/console", usage: workLeft}, "", "Lena/work"},
-		{"as the start, a model without a figure", modelLaunch{model: "haiku", requested: "Lena/console", usage: workLeft}, "", "Lena/work"},
-		{"as the start, a figure another login reports", modelLaunch{model: "fable", requested: "Lena/console", usage: figures{"Lena/default": {"": 0, "Fable 5": 100}, "Lena/work": {"": 10}}}, "", "Lena/console"},
-		{"as the start, run out", modelLaunch{model: "opus", requested: "Lena/console", usage: workLeft}, "Lena/console", "Lena/work"},
-		{"as the start, where a variable pays", modelLaunch{model: "opus", requested: "Lena/console", usage: workLeft, payer: "apiKeyHelper"}, "", "Lena/console"},
-		{"as a candidate", modelLaunch{model: "opus", usage: workLeft}, "", "Lena/console"},
-		{"as a candidate, no model", modelLaunch{usage: workLeft}, "", "Lena/work"},
-		{"as a candidate, run out", modelLaunch{model: "opus", usage: workLeft}, "Lena/console", "Lena/work"},
-		{"on an account in the fallback order", modelLaunch{model: "opus", requested: "Bo/default", policy: domain.AccountFallback{Order: []domain.MemberID{"Ada", "Lena"}},
-			usage: figures{"Bo/default": {"": 97}, "Ada/default": {"": 97}, "Lena/default": {"": 97}, "Lena/work": {"": 97}}}, "Lena/console", "Ada/console"},
-		{"on a ranked account", modelLaunch{model: "opus", usage: figures{"Lena/default": {"": 97}, "Lena/work": {"": 97}, "Ada/default": {"": 97}, "Bo/default": {"": 90}}}, "Lena/console", "Bo/default"},
-		{"on a ranked account, nothing else left", modelLaunch{model: "opus", usage: figures{"Lena/default": {"": 97}, "Lena/work": {"": 97}, "Ada/default": {"": 97}, "Bo/default": {"": 97}}}, "Lena/console", "Ada/console"},
+		{"after a later subscription", modelLaunch{model: "opus", usage: figures{"Lena/default": out, "Lena/work": left}}, nil, "Lena/work"},
+		{"after a later login on credits", modelLaunch{model: "opus", usage: figures{"Lena/default": out, "Lena/work": out}}, []string{"Lena/work"}, "Lena/work"},
+		{"after another account", modelLaunch{model: "opus", usage: figures{"Lena/default": out, "Lena/work": out, "Ada/default": left, "Bo/default": spent}}, nil, "Ada/default"},
+		{"when no subscription is left", modelLaunch{model: "opus", usage: figures{"Lena/default": out, "Lena/work": out, "Ada/default": out, "Bo/default": spent}}, nil, "Lena/console"},
+		{"as the start", modelLaunch{model: "opus", requested: "Lena/console", usage: figures{"Lena/default": out, "Lena/work": left}}, nil, "Lena/work"},
+		{"as the start when no subscription is left", modelLaunch{model: "opus", requested: "Lena/console", usage: figures{"Lena/default": out, "Lena/work": out, "Ada/default": out, "Bo/default": out}}, nil, "Lena/console"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			w := newLoginWorld(t, "Lena/console", "Lena/work", "Ada/console")
-			for i, name := range tc.launch.policy.Order {
-				tc.launch.policy.Order[i] = w.ids[string(name)]
-			}
-			if tc.ranOut != "" {
-				login := w.logins[tc.ranOut]
-				NoteRunOut(login, "claude", time.Now())
-				t.Cleanup(func() { ForgetRunOuts(login.Member, "claude") })
-			}
-			tc.launch.perUse = console
+			w := newLoginWorld(t, "Lena/console", "Lena/work")
+			w.spendCredits(t, tc.credits...)
+			tc.launch.perUse = []string{"Lena/console"}
 			if got, refusal := w.launch(t, tc.launch); refusal != nil || got != tc.want {
 				t.Fatalf("chose %s, refusal %v; want %s", got, refusal, tc.want)
 			}
@@ -176,22 +155,22 @@ func TestALaunchNoLoginCanServeIsRefused(t *testing.T) {
 		launch  modelLaunch
 		credits []string
 		limits  map[string]int
-		refused bool
+		refused string
 	}{
-		{"every login out of it", modelLaunch{model: "opus", usage: others(figures{"Lena/default": out, "Lena/work": out})}, nil, nil, true},
-		{"one out of it, one used up", modelLaunch{model: "opus", usage: others(figures{"Lena/default": spent, "Lena/work": out})}, nil, nil, true},
-		{"a model_scoped figure", modelLaunch{model: "fable", usage: others(figures{"Lena/default": {"": 1, "Fable 5": 100}, "Lena/work": spent})}, nil, nil, true},
-		{"used up at a lower limit too", modelLaunch{model: "opus", usage: others(figures{"Lena/default": out, "Lena/work": out})}, []string{"Lena/default"}, map[string]int{"Lena/default": 60, "Lena/work": 60}, true},
-		{"every login used up, no figure", modelLaunch{model: "opus", usage: others(figures{"Lena/default": spent, "Lena/work": spent})}, nil, nil, false},
-		{"held back by their owner's limit alone", modelLaunch{model: "opus", usage: others(figures{"Lena/default": {"": 10, "Opus": 70}, "Lena/work": {"": 10, "Opus": 70}})}, nil, map[string]int{"Lena/default": 60, "Lena/work": 60}, false},
-		{"another model", modelLaunch{model: "haiku", usage: others(figures{"Lena/default": {"": 97, "Opus": 100}, "Lena/work": out}), launchable: refused}, nil, nil, false},
-		{"no model", modelLaunch{usage: others(figures{"Lena/default": {"": 97, "Opus": 100}, "Lena/work": out}), launchable: refused}, nil, nil, false},
-		{"one unreadable", modelLaunch{model: "opus", usage: others(figures{"Lena/default": out})}, nil, nil, false},
-		{"no fallback", modelLaunch{model: "opus", usage: others(figures{"Lena/default": out, "Lena/work": out}), policy: domain.AccountFallback{Disabled: true}}, nil, nil, false},
-		{"a variable pays", modelLaunch{model: "opus", usage: others(figures{"Lena/default": out, "Lena/work": out}), payer: "ANTHROPIC_API_KEY signs the agent in"}, nil, nil, false},
-		{"usage left on a login that cannot run", modelLaunch{model: "opus", usage: others(figures{"Lena/default": out, "Lena/work": {"": 5}}), launchable: refused}, nil, nil, true},
-		{"usage left on a login that cannot be checked", modelLaunch{model: "opus", usage: others(figures{"Lena/default": out, "Lena/work": {"": 5}}), launchable: failed}, nil, nil, false},
-		{"out of it only on a login that cannot run", modelLaunch{model: "opus", usage: others(figures{"Lena/default": spent, "Lena/work": out}), launchable: refused}, nil, nil, false},
+		{"every login out of it", modelLaunch{model: "opus", usage: others(figures{"Lena/default": out, "Lena/work": out})}, nil, nil, "Opus"},
+		{"one out of it, one used up", modelLaunch{model: "opus", usage: others(figures{"Lena/default": spent, "Lena/work": out})}, nil, nil, "Opus"},
+		{"a model_scoped figure", modelLaunch{model: "fable", usage: others(figures{"Lena/default": {"": 1, "Fable 5": 100}, "Lena/work": spent})}, nil, nil, "Fable 5"},
+		{"used up at a lower limit too", modelLaunch{model: "opus", usage: others(figures{"Lena/default": out, "Lena/work": out})}, []string{"Lena/default"}, map[string]int{"Lena/default": 60, "Lena/work": 60}, "Opus"},
+		{"every login used up, no figure", modelLaunch{model: "opus", usage: others(figures{"Lena/default": spent, "Lena/work": spent})}, nil, nil, ""},
+		{"held back by their owner's limit alone", modelLaunch{model: "opus", usage: others(figures{"Lena/default": {"": 10, "Opus": 70}, "Lena/work": {"": 10, "Opus": 70}})}, nil, map[string]int{"Lena/default": 60, "Lena/work": 60}, ""},
+		{"another model", modelLaunch{model: "haiku", usage: others(figures{"Lena/default": {"": 97, "Opus": 100}, "Lena/work": out}), launchable: refused}, nil, nil, ""},
+		{"no model", modelLaunch{usage: others(figures{"Lena/default": {"": 97, "Opus": 100}, "Lena/work": out}), launchable: refused}, nil, nil, ""},
+		{"one unreadable", modelLaunch{model: "opus", usage: others(figures{"Lena/default": out})}, nil, nil, ""},
+		{"no fallback", modelLaunch{model: "opus", usage: others(figures{"Lena/default": out, "Lena/work": out}), policy: domain.AccountFallback{Disabled: true}}, nil, nil, ""},
+		{"a variable pays", modelLaunch{model: "opus", usage: others(figures{"Lena/default": out, "Lena/work": out}), payer: "ANTHROPIC_API_KEY signs the agent in"}, nil, nil, ""},
+		{"usage left on a login that cannot run", modelLaunch{model: "opus", usage: others(figures{"Lena/default": out, "Lena/work": {"": 5}}), launchable: refused}, nil, nil, "Opus"},
+		{"usage left on a login that cannot be checked", modelLaunch{model: "opus", usage: others(figures{"Lena/default": out, "Lena/work": {"": 5}}), launchable: failed}, nil, nil, ""},
+		{"out of it only on a login that cannot run", modelLaunch{model: "opus", usage: others(figures{"Lena/default": spent, "Lena/work": out}), launchable: refused}, nil, nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newLoginWorld(t, "Lena/work")
@@ -199,10 +178,10 @@ func TestALaunchNoLoginCanServeIsRefused(t *testing.T) {
 			w.spendCredits(t, tc.credits...)
 			_, refusal := w.launch(t, tc.launch)
 			var none *NoModelUsageError
-			if errors.As(refusal, &none) != tc.refused {
-				t.Fatalf("refusal %v; want refused %v", refusal, tc.refused)
+			if errors.As(refusal, &none) != (tc.refused != "") {
+				t.Fatalf("refusal %v; want one for %q", refusal, tc.refused)
 			}
-			if want := "No login has " + tc.launch.model + " usage left; choose another model"; tc.refused && refusal.Error() != want {
+			if want := "No login has " + tc.refused + " usage left; choose another model"; tc.refused != "" && refusal.Error() != want {
 				t.Fatalf("refusal %q; want %q", refusal, want)
 			}
 		})

@@ -650,10 +650,6 @@ func (f *fakeRuns) LoginUsageUnknown(_ context.Context, _ domain.MemberID, login
 	return f.perUse[login.Login], nil
 }
 
-func (f *fakeRuns) LoginPerUse(ctx context.Context, home domain.MemberID, login domain.Account, agent string) (bool, error) {
-	return f.LoginUsageUnknown(ctx, home, login, agent)
-}
-
 func (f *fakeRuns) StartLogin(context.Context, domain.WorkspaceID, domain.MemberID, domain.MemberID, string, domain.LaunchMode, domain.Permission) (domain.LoginID, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

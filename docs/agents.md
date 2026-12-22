@@ -1061,8 +1061,7 @@ credits comes after every account with a login that has plan usage left. When
 no candidate has usage left, the session takes the first whose usage cannot be
 read, and otherwise starts where it was going to. A launch that names no login and would start
 on a login [billed per use](#when-a-login-runs-out) starts on the first
-candidate with usage known to be left instead, and otherwise stays, unless it
-asks for a model with [a limit of its own](#when-a-plan-limits-one-model). The
+candidate with usage known to be left instead, and otherwise stays. The
 **At its limit** mark on **Agents** goes by the five-hour and seven-day windows
 alone, not by a model's own. The CLI says where the session started when that is not the login you
 named, and when the login is billed per use:
@@ -1091,9 +1090,10 @@ to the first login that can serve it:
   limit](#use-only-part-of-a-plan).
 - A subscription set to [spend usage
   credits](#spend-usage-credits-at-the-plan-limit).
-- A login [billed per use](#when-a-login-runs-out). For such a launch it keeps
-  its place in your order and in `--fallback`, before a later subscription
-  with usage left. Accounts ranked by usage still leave it for last.
+- A login [billed per use](#when-a-login-runs-out), last: a launch goes there
+  only when no subscription it may use is known to have the model left, never
+  in place of one that has. It is then billed, as when every subscription is at
+  its limit.
 
 A login out of Opus still serves a Sonnet session. A subsession tries the
 login it would start on first, its parent's where it inherits one, then the
@@ -1104,7 +1104,7 @@ more of the model's own limit, the launch is refused rather than started on
 another model:
 
 ```text
-No login has opus usage left; choose another model
+No login has Opus usage left; choose another model
 ```
 
 A subsession's parent gets that as the reason it did not start. A login whose
@@ -1162,9 +1162,8 @@ message when it finishes`.
 A login **billed per use** has no usage windows: the API bills each request.
 That is a Console login and, once you have added a login, a default login
 kept as an API key or a Console profile, or signed in by an `apiKeyHelper` or
-a key in `~/.claude/settings.json`. Unless you name it, launch with
-`--no-fallback` or ask for a model with [a limit of its
-own](#when-a-plan-limits-one-model), a session reaches one, at launch or by a move, only when no
+a key in `~/.claude/settings.json`. Unless you name it or launch with
+`--no-fallback`, a session reaches one, at launch or by a move, only when no
 login it may use has usage known to be left, and a subsession does not
 inherit its parent's login when that is billed per use. Landing on it adds
 `Ada (console)'s account is billed per use.` to the session's log and notes,

@@ -594,7 +594,7 @@ func TestIntegrationSeveralLoginsModelUsage(t *testing.T) {
 	}
 	out, stderr, code := ada.cli("session", "work on nothing", "--agent", "claude", "--model", "opus", "--mode", "background")
 	t.Logf("$ cloudfield session --model opus\n%s%s", out, stderr)
-	if code == 0 || out != "" || !strings.Contains(stderr, "No login has opus usage left; choose another model") {
+	if code == 0 || out != "" || !strings.Contains(stderr, "No login has Opus usage left; choose another model") {
 		t.Fatalf("an opus launch no login can serve = %d %q %q; want it refused", code, out, stderr)
 	}
 }
