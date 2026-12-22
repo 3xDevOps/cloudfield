@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand"
 	"strings"
 	"testing"
 	"time"
@@ -50,6 +51,30 @@ func TestAScreenRendersAsTheLibraryDoes(t *testing.T) {
 		{"replacement character", []step{write(strings.Repeat("a", 1023) + "\ufffdz"), write("\xff\xe6\x97"), write("\xa5 split")}},
 		{"narrower and wider", []step{write(log.String()), resize(80, 30), write("more\r\n"), resize(100, 40), resize(120, 30), write("end")}},
 		{"narrower with a long line", []step{write(strings.Repeat("a", 9000) + "\r\nEND"), resize(40, 30), write("\r\nmore"), resize(120, 30)}},
+		{"narrower on a long line", []step{write(strings.Repeat("a", 9000)), resize(40, 30), write("b"), resize(120, 30)}},
+		{"narrower with full lines", []step{write(strings.Repeat(strings.Repeat("a", 120)+"\r\n", 60) + "END"), resize(40, 30), resize(200, 30), resize(77, 12), write("end")}},
+		{"narrower with wide lines", []step{write(strings.Repeat(strings.Repeat("日", 85)+"\r\n", 40) + "END"), resize(81, 30), resize(33, 40), resize(150, 20)}},
+		{"narrower with rows added", []step{resize(1000, 20), write(strings.Repeat("a", 1000) + "\r\n" + strings.Repeat("b", 1000) + "\r\nEND"), resize(240, 300), resize(80, 24)}},
+		{"narrower with the cursor above", []step{write(log.String() + "\x1b[4;7H"), resize(60, 30), write("x"), resize(130, 45)}},
+		{"narrower alternate screen", []step{write(log.String() + "\x1b[?1049h\x1b[2;8r\x1b[5;5Hprogram"), resize(70, 25), write("\x1b[Hredraw\x1b[K"), write("\x1b[?1049lshell")}},
+		{"program redraw", []step{write("\x1b[?1049h\x1b[?25l\x1b[H\x1b[2J┌\x1b(0q\x1b[117b\x1b(B┐\r\n"), write(strings.Repeat("\x1b[H\x1b[2;2H\x1b[7mstatus\x1b[0m \x1b[100b\x1b[3;29r\x1b[29;1H\n\x1b[r\x1b[L\x1b[P\x1b[2@", 20)), write("\x1b[?25h\x1b[?1049l$ ")}},
+		{"emoji", []step{write("👨\u200d👩\u200d👧\u200d👦 👩🏽\u200d❤\ufe0f\u200d💋\u200d👨🏻 👍🏿 🇫🇷🇯🇵 1\ufe0f\u20e3 #\ufe0f\u20e3 ☺\ufe0e ❤\ufe0f 🏴\U000e0067\U000e0062\U000e0065\U000e006e\U000e0067\U000e007f end")}},
+		{"clusters", []step{write("नमस्ते क्षत्रिय स्त्री தமிழ் നമസ്കാരം বাংলা"), write("\r\nที่นี่ น้ำ กำลัง ผู้ใหญ่\r\nខ្មែរ မြန်မာ བོད་ 한국어")}},
+		{"marks after a string terminator", []step{write("e" + strings.Repeat("\u0301", 16)), write("\u009c" + strings.Repeat("\u0301", 16)), write("\x1b^message\u009c\u0323x")}},
+		{"marks after a resize", []step{resize(80, 24), write("e" + strings.Repeat("\u0301", 16) + "A"), resize(2, 24), write(strings.Repeat("\u0301", 16))}},
+		{"marks at the last column", []step{write("\x1b[?7l\x1b[118G日" + strings.Repeat("\u0301", 8)), write(strings.Repeat("\x1b[120G日\u0301", 3) + "\x1b[3b"), write("\x1b[?7hz")}},
+		{"a cell with many marks", []step{write("a" + strings.Repeat("\u0301", 500) + "b"), write("c\u0301\x1b[5b")}},
+		{"links without attributes", []step{write("a \x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\ b"), write("\x1b[32m\x1b]8;id=x:a=b;https://example.com\x07green\x1b[0m\x1b]8;;\x07 \x1b]8;;broken")}},
+		{"links with underlines", []step{write("\x1b[4m\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\ \x1b[4:3;58;5;9mcurl\x1b[24m"), write("\x1b]8;;https://example.com/a\x07over\r\ntwo lines\x1b]8;;\x07")}},
+		{"a list of links", []step{write(strings.Repeat("\x1b]8;;file:///srv/name\x07name\x1b]8;;\x07  ", 3000)), write("\x1b[3Mend")}},
+		{"repeats in a row", []step{write("─\x1b[77b\r\n─\x1b[119b"), write("\r\nlabel e\u0301\x1b[5b 日\x1b[58b"), write("\r\n\x1b[1;4:3;38;2;250;10;30;44m═\x1b[90b\x1b[0m. ")}},
+		{"repeats past a row", []step{write("─\x1b[120b\r\n日\x1b[60b"), write("\x1b[100Ge\u0301\x1b[300b\x1b[3b"), write("x\x1b[0m\x1b[3b\u0301y\x1b[0b")}},
+		{"repeats past the screen", []step{write("x\x1b[3600b"), write("日\u0301\x1b[1830b"), write("\x1b[31me\x1b[7300b")}},
+		{"repeats past the scrollback", []step{write(log.String() + "\x1b[H\x1b[42mx\x1b[0m"), write("e\u0301\x1b[27601b."), write("日\x1b[33333b.")}},
+		{"repeats on a small screen", []step{resize(40, 2), write("e\x1b[200b"), write("\r\ne\u0301\x1b[9000b")}},
+		{"repeats without wrapping", []step{write("\x1b[?7lx\x1b[200b\r\n日\x1b[200b\r\ne\u0301\x1b[300bz"), write("\r\n日\u0301\x1b[80b")}},
+		{"repeats in insert mode", []step{write("abcdef 日本\r\x1b[4hx\x1b[3b\u0301日\x1b[200b"), write("\x1b[H\x1b[45me\u0301\x1b[30000b"), write("\x1b[4lend")}},
+		{"repeats in a region", []step{write("\x1b[3;9r\x1b[9Hx\x1b[2000b"), write("\x1b[20Hy\x1b[1500b")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			screen := sizedScreen(t, 120, 30)
@@ -75,8 +100,50 @@ func TestAScreenRendersAsTheLibraryDoes(t *testing.T) {
 				if screen.term.CursorX() != plain.CursorX() || screen.term.CursorY() != plain.CursorY() {
 					t.Fatalf("step %d: cursor = %d,%d, want %d,%d", i, screen.term.CursorX(), screen.term.CursorY(), plain.CursorX(), plain.CursorY())
 				}
+				requireSame(t, screen, plain)
 			}
 		})
+	}
+}
+
+func TestAScreenRendersGeneratedOutputAsTheLibraryDoes(t *testing.T) {
+	rng := rand.New(rand.NewSource(704))
+	compared := 0
+	for range 30 {
+		cols, rows := 2+rng.Intn(150), 1+rng.Intn(40)
+		screen, plain := sizedScreen(t, uint(cols), uint(rows)), plainTerminal(t, cols, rows)
+		library := func(call func()) (done bool) {
+			defer func() { done = recover() == nil }()
+			call()
+			return
+		}
+		for range 12 {
+			var done bool
+			output := ""
+			if rng.Intn(4) == 0 {
+				cols, rows = 2+rng.Intn(150), 1+rng.Intn(40)
+				output = fmt.Sprintf("resize to %dx%d", cols, rows)
+				done = library(func() { plain.Resize(cols, rows) })
+				if err := screen.resize(uint(cols), uint(rows)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				output = generatedOutput(rng, cols, []int{1, 5, 60, 130, 300, 5000})
+				done = library(func() { _, _ = plain.Write([]byte(output)) })
+				screen.write([]byte(output))
+			}
+			if done != (screen.term != nil) {
+				t.Fatalf("after %.300q the screen is on = %t, want %t: %v", output, screen.term != nil, done, screen.offReason)
+			}
+			if !done || longestCell(plain) > maxCellText {
+				break
+			}
+			compared++
+			requireSame(t, screen, plain)
+		}
+	}
+	if compared < 200 {
+		t.Fatalf("compared %d steps, want at least 200", compared)
 	}
 }
 

@@ -61,6 +61,10 @@ type terminalScreen struct {
 	offReason           any
 	offStack            []byte
 
+	work      int  // cells the current write may still touch
+	unchecked int  // bytes rendered since the combined text was last measured
+	resized   bool // since the last write
+
 	// xterm-go deliberately keeps parser and UTF-8 decoder state private to
 	// Terminal. This mirror tracks only the bytes that have not reached a
 	// parser ground state, so a snapshot can hand them to a new Terminal.
@@ -96,14 +100,16 @@ func newTerminalScreen(cols, rows uint) (*terminalScreen, error) {
 		xterm.WithRows(int(rows)),
 		xterm.WithScrollback(snapshotScrollback),
 	)
-	return &terminalScreen{
+	s := &terminalScreen{
 		term:               t,
 		addon:              xterm.NewSerializeAddon(t),
 		cols:               cols,
 		rows:               rows,
 		continuationParser: xterm.NewEscapeSequenceParser(),
 		tail:               &screenTail{},
-	}, nil
+	}
+	s.bound()
+	return s, nil
 }
 
 func (s *terminalScreen) write(p []byte) {
@@ -111,7 +117,12 @@ func (s *terminalScreen) write(p []byte) {
 		return
 	}
 	if s.term != nil {
-		s.guard(func() { _, _ = s.term.Write(p) })
+		s.work = maxWriteWork + maxWriteWorkPerByte*len(p)
+		s.guard(func() {
+			_, _ = s.term.Write(p)
+			s.boundText(len(p))
+		})
+		s.resized = false
 	}
 	s.trackContinuation(p)
 }
@@ -414,7 +425,12 @@ func (s *terminalScreen) resize(cols, rows uint) error {
 		return fmt.Errorf("%w: %dx%d", err, cols, rows)
 	}
 	if s.term != nil {
-		s.guard(func() { s.term.Resize(int(cols), int(rows)) })
+		s.guard(func() {
+			s.boundReflow(int(cols), int(rows))
+			s.term.Resize(int(cols), int(rows))
+			s.compact()
+		})
+		s.resized = true
 	}
 	s.cols, s.rows = cols, rows
 	return nil
