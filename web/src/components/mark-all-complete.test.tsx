@@ -53,7 +53,8 @@ describe('Mark all complete', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' }))
     const warnedList = screen.getByRole('list', { name: 'Sessions with a close warning' })
     expect(within(warnedList).getAllByRole('checkbox').every((box) => box.getAttribute('aria-checked') === 'false')).toBe(true)
-    expect(within(warnedList).getAllByText('Check to close anyway.')).toHaveLength(2)
+    expect(screen.getAllByText('Check a session to close it anyway.')).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull()
 
     const shown = screen.getByRole('button', { name: '46 without warnings' })
     expect(shown.getAttribute('aria-expanded')).toBe('false')
@@ -63,7 +64,6 @@ describe('Mark all complete', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Warned run_w2' }))
     expect(screen.getByRole('heading', { name: 'Mark 47 sessions complete?' })).toBeTruthy()
     expect(screen.getByRole('heading', { name: '1 has a close warning and is left out' })).toBeTruthy()
-    expect(within(warnedList).getByText('Closing anyway.')).toBeTruthy()
     fireEvent.click(screen.getByRole('checkbox', { name: 'Warned run_w1' }))
     expect(screen.queryByRole('heading', { name: /left out/ })).toBeNull()
     expect(screen.getByRole('heading', { name: '2 have a close warning and are closing anyway' })).toBeTruthy()
@@ -97,6 +97,31 @@ describe('Mark all complete', () => {
 
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Warned run_w1' }))
     expect(screen.getByRole('heading', { name: '1 has a close warning and is closing anyway' })).toBeTruthy()
+  })
+
+  it.each<[string, Partial<RunReviewFinished>]>([
+    ['failed', { warnings: [], error: { code: -32603, message: 'store: database is locked' } }],
+    ['ran out of time', { warnings: [{ kind: 'unmerged_work', detail: 'Could not confirm in time that commits on cloudfield/run_w1 are merged into main. The branch stays. Check again', unconfirmed: true, subsession: 'run_s1' }] }],
+  ])('checks again when the check of a session %s, dropping the choice made on the old answer', async (_, row) => {
+    serve([...clean(1), { ...warned('run_w1'), ...row }], 0)
+    render(<MarkAllCompleteDialog workspaceID="wsp_1" onClose={vi.fn()} />)
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Warned run_w1' }))
+    serve([...clean(1), warned('run_w1')], 0)
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    expect((await screen.findByRole('checkbox', { name: 'Warned run_w1' })).getAttribute('aria-checked')).toBe('false')
+    expect(vi.mocked(api.runReviewFinished)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(api.runReviewFinished)).toHaveBeenLastCalledWith({ workspace_id: 'wsp_1' })
+    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull()
+  })
+
+  it('checks again after the whole check failed', async () => {
+    vi.mocked(api.runReviewFinished).mockRejectedValueOnce(new Error('the server did not answer'))
+    render(<MarkAllCompleteDialog onClose={vi.fn()} />)
+    expect((await screen.findByRole('alert')).textContent).toContain('the server did not answer')
+    serve(clean(2), 0)
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    expect(await screen.findByRole('heading', { name: 'Mark 2 sessions complete?' })).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('locks the choices and every way out while the close runs', async () => {
