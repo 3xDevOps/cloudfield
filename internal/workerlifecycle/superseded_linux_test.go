@@ -115,6 +115,9 @@ func TestAStartedSandboxOfAnEarlierEpochIsOnlyStopped(t *testing.T) {
 		if _, err := f.life.Stop(t.Context(), testRun); !errors.Is(err, workerplacement.ErrSuperseded) {
 			t.Fatalf("Stop with no admission kept: %v; want ErrSuperseded", err)
 		}
+		if _, err := f.life.Release(t.Context(), testRun, Work{ID: "release-1", At: testNow, Wake: 1}); !errors.Is(err, workerplacement.ErrSuperseded) {
+			t.Fatalf("Release with no admission kept: %v; want ErrSuperseded", err)
+		}
 		if calls := f.workers["worker-a"].calls; len(calls) != 0 || len(f.routes) != 0 {
 			t.Fatalf("calls on the worker %v, routes %q; want none", calls, f.routes)
 		}
