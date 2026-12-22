@@ -360,8 +360,9 @@ inside a VM too, and the checkout is kept
 
 ## Permission tiers
 
-Every session has a permission tier. Pick it under **Permission** in the
-launch form, which remembers your last choice, or with
+Every session has a permission tier. Pick it under **Guardrails** in **New
+session** (**Isolated**, **Default** or **Root access**), which remembers your
+last choice, or with
 `cfd session --permission root|default|isolated`. The assistant and
 connectors launch at the tier they pass as `permission`, or else at your saved
 tier, as the launch form preselects it. Everything else launches at Default:
@@ -616,8 +617,8 @@ subscription. Turn on their switch under **Uses my logins** in **Members**
 (**Can use my agent logins** in a narrow window), or run `cfd account share
 <member-id>`; turn it off again, or run `cfd
 account revoke <member-id>`, to revoke. The other member picks your account in
-**New session** under **Account**, or with `cfd session --account
-<your-member-id>`. They stay the session's owner; usage and cost count against your
+**New session** under **Account**, the avatar after the agent logos, or with
+`cfd session --account <your-member-id>`. They stay the session's owner; usage and cost count against your
 account. Their agents can use it too: a subsession running the same agent as a
 session they launched on your account starts on it, up to the workspace's
 subsession limit (8 busy at once by default), and their agents may pick it for

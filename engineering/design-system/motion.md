@@ -197,6 +197,23 @@ rests in between. Each motion draws every frame from the lines and the flow's tr
 - Under reduced motion the field is a still that fades in and out over `--duration-200`: no enter, ring, streaks or
   bend.
 
+## Route line
+
+New session's [route line](screens.md#new-session) (`web/src/components/launch/route-line.tsx`,
+`web/src/route-line.css`) moves like one of the stream field's lines.
+
+| Moment | Motion |
+| --- | --- |
+| Arrives | When the page opens, the line draws from its leading end over `--duration-route-draw` (620ms) on `--ease-linear`. Each stop pops in (`--animate-pop-in`) as the line reaches it, at i / n of the draw, and its station's label and lines play the [entrance](#new-content) from `--stagger-rise` after the stop, `--stagger-row` apart |
+| Pointer | While a mouse pointer moves over the stations, the line bows toward it by the stream field's bend (at most 6px, within 104px), redrawn at most once a frame and not at all while the pointer is out of reach. The drawing's place is read once per visit, and again after a scroll, a resize or a pause in the pointer's movement (the stations can move under a still pointer); its box is contained, so a redraw lays out the drawing alone, never the page. When the pointer leaves, it glides flat over `--duration-glide` on `--ease-glide`. Not on touch |
+| A change | Once a press or key has reached the stations, the stop of the station whose value changed scales to `--scale-route-stop` (1.75) and back over `--duration-300` on `--ease-standard`, its ring turning `--accent-mark` at the peak. Once per change; saved choices loading before that, and a typed branch name or limit, pop nothing |
+| Arrives | Its brighter last stretch fades in (`--animate-fade-in`) as the draw reaches it, at 0.8 of the draw |
+| Launch | When the [hand-off](#launch-hand-off) starts, a 1.5px light runs the line from its start into the box under Launch over `--duration-300` on `--ease-in-out`. It never delays the launch |
+
+- At rest the line does no work: no timer, no frame callback, no running animation. It listens only for the pointer
+  over the stations, and a `ResizeObserver` redraws it when its size changes.
+- Under reduced motion the line and its stops are simply there.
+
 ## Launch hand-off
 
 A launch from New session hands the page over to the session it started (`web/src/components/launch/launch-leave.ts`).
@@ -438,6 +455,7 @@ and timers keep their length: a tooltip still waits 250ms, Copied still holds 1.
 | Launch splash | Skipped |
 | Session entrance | The tab and toolbar items brighten in place; the card and rows hold still |
 | Stream field | A still that fades in and out over 200ms; no enter, ring, streaks or bend |
+| Route line | Line and stops still; no draw, bow, pop or light |
 | Launch hand-off | New session fades over 200ms once the session shows; nothing travels |
 
 - On a utility, add `motion-reduce:animate-none`. A state variant such as `data-[state=open]:animate-...` outranks it,

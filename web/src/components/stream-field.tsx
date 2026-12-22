@@ -17,7 +17,7 @@ export type { FieldRows } from '@/lib/stream-draw'
 export type FieldLeave = 'surge' | { ripple: (own: DOMRect) => [x: number, y: number] } | { comb: (own: DOMRect) => FieldRows }
 
 /** The splash's run, mauve at the top left through lavender, blue and sky to teal at the bottom right. */
-const inks = ['--series-7', '--agent-pi', '--series-1', '--accent-mark', '--series-3']
+export const inks = ['--series-7', '--agent-pi', '--series-1', '--accent-mark', '--series-3']
 const lengths: Record<'ripple' | 'surge' | 'comb', DurationToken> = {
   ripple: '--duration-field-run-out',
   surge: '--duration-field-surge',

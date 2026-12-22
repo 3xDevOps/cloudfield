@@ -25,12 +25,9 @@ for (const { mode, reduced } of [{ mode: 'Enhanced', reduced: false }, { mode: '
     const box = launchPage.getByLabel('Task')
     await expect(box).toBeFocused()
     await expect(launchPage.locator('[data-slot="stream-field"][data-ready]')).toBeAttached({ timeout: 30_000 })
-    const modes = launchPage.getByRole('combobox', { name: 'Mode', exact: true })
-    if (mode === 'Standard') {
-      await modes.click()
-      await page.getByRole('option', { name: 'Standard' }).click()
-    }
-    await expect(modes).toContainText(mode)
+    const chosen = launchPage.getByRole('radiogroup', { name: 'Mode', exact: true }).getByRole('radio', { name: mode, exact: true })
+    if (mode === 'Standard') await chosen.click()
+    await expect(chosen).toBeChecked()
     await box.fill(task)
     await expect(launchPage.getByRole('button', { name: 'Launch', exact: true })).toBeEnabled({ timeout: 30_000 })
     await page.keyboard.press('Enter')

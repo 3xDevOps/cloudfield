@@ -3618,8 +3618,8 @@ A note under the pills says which of the two match that session. A workspace
 chosen here affects only this launch. If the chosen workspace is deleted
 while the page is open, Launch turns off and a callout says so; the task is
 kept. With no workspace at all a note says so and offers **Add a
-workspace**, which opens Manage workspaces. A refusal shows above the box
-and scrolls into view. While the on-screen keyboard is up the phone tab bar
+workspace**, which opens Manage workspaces. A refusal shows first among the
+notes under the options, so the box stays put, and scrolls into view. While the on-screen keyboard is up the phone tab bar
 hides, and the page pads its end by the keyboard's height, so the box and
 **Launch** can be scrolled above it.
 
@@ -3895,14 +3895,15 @@ the model's own window and none on usage credits, and a login billed per use
 is on Automatic, one line takes the place of what a picked login does, for
 Automatic and a picked subscription alike (`modelOut`): "No subscription
 login has Opus usage left, so the session can only start on a login billed per use.",
-led by the coins icon. It names no login, since the page is not told of one
-that ran out; the lines below it still name every login the session can bill.
+a warning note, so the closed notes line shows it ahead of quieter ones. It
+names no login, since the page is not told of one that ran out; the **Billed
+per use** note under it still names every login the session can bill.
 It shows only after `agent.login.list` with `workspace_id` answered
 an empty `paid_by`, asked once the line would show (`usePayer`), and never where
 another account may serve, or where an Isolated session has only added Console
 logins billed per use, on which it cannot run. In the same state with no login
 billed per use to start on, and the login the launch starts from itself out of
-the model, the line reads "No login has Opus usage left, so the launch may be
+the model, the warning reads "No login has Opus usage left, so the launch may be
 refused."; a picked login that is the only one on Automatic keeps its own line
 above.
 Automatic otherwise has no line while moves are on. A move goes only
@@ -3917,8 +3918,9 @@ it says what can cost and whom it charges, the login's organisation or else
 one, "Can start on <name>, billed per use to <organisation>." when the first
 automatic login is, and, while moves are on and another login with Automatic
 on that a move could reach is billed per use, "Can move to <name>, billed per
-use to <organisation>.". These lines (`LoginHelp`) sit under the options
-row, in view with **More options** shut. The one control for moves, the
+use to <organisation>.". These lines (`loginNotes`) are notes in
+the drawer under the options (`NotesDrawer`): what the choice does as one note,
+and what it can cost as another, **Billed per use**. The one control for moves, the
 **Move to another login when one runs out** box
 (**Move to another login or account when one runs out** when another account
 is shared with the caller;

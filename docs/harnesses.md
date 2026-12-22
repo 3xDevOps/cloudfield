@@ -288,7 +288,7 @@ While the server knows a login is signed out:
 | Dashboard, for your own account | **\<Agent\> is signed out** (the login file) or **\<Agent\>'s sign-in was refused** (a refusal) with the problem and **Sign in again**, which opens the sign-in dialog in place, on every page but Agents and the refused session, which show it themselves |
 | **Agents** page | **Signed out** or **Sign-in refused** with the problem, and **Sign in again** (**Log in** where the gateway serves no terminal socket) |
 | **Settings → Agents** | **Signed out** or **Sign-in refused** with the problem. On a developer nightly, choose **Sign in again** on the row where supported. Otherwise follow **Sign-in options** or the CLI instructions. **Open Agents** takes you to the full list. |
-| **New session** page | **Signed out** or **Sign-in refused** on the account or agent, with the problem and the way to sign in |
+| **New session** page | **Signed out** or **Sign-in refused** on the account or agent, in the notes line under the options with **Sign in**; open the notes for the problem |
 | `cloudfield agent list` | `signed out` under `LOGIN`, then `claude is signed out: <problem>` and `sign in again: ...` |
 | `cfd status` | `agent: claude: installed, signed out: <problem>` and `next:` naming `cfd agent login claude` |
 | `cloudfield agent list --json`, `agent.list` | `login_problem`, and `login_blocks_launch` |
@@ -1168,10 +1168,14 @@ owner's terminal is not running, the error says so.
 
 ### Choose an effort
 
-`cfd session --effort <level>` or the **Effort** field in the dashboard sets the
+`cfd session --effort <level>` or **Effort** in the dashboard sets the
 agent's effort or thinking level for the session. Empty keeps the agent's default.
-The dashboard shows the field only for an agent that has levels, and offers
-only those:
+On **New session**, **Effort** is a row of rising bars at the end of the model's
+line: press a bar to pick its level, or the chosen bar again to go back to the
+default. Where the bars do not fit on that line, and on a touch screen, **Effort**
+is one button that draws the bars small and names the level; it opens the list. The
+dashboard shows **Effort** only for an agent that has levels, and offers only
+those:
 
 | Agent | Flag | Levels | Enhanced |
 | --- | --- | --- | --- |

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
@@ -12,7 +12,9 @@ import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import { Tooltip } from '@/components/ui/tooltip'
 import { hintOn } from '@/test/tooltip'
+import { Profiler, useState } from 'react'
 
 test('an icon-only button is named by its label and shows it as a tooltip', async () => {
   render(
@@ -264,6 +266,27 @@ test('a segment fills the 44px track on a coarse pointer and is at least 44px wi
   }
 })
 
+test('a segmented control with a tooltip on each segment still enters on its chosen segment after a press', async () => {
+  function Modes() {
+    const [mode, setMode] = useState('acp')
+    return (
+      <RadioPills value={mode} onValueChange={setMode} aria-label="Mode">
+        {['acp', 'tui'].map((value) => (
+          <Tooltip key={value} content={`About ${value}`}>
+            <RadioPillsItem value={value}>{value}</RadioPillsItem>
+          </Tooltip>
+        ))}
+      </RadioPills>
+    )
+  }
+  render(<><button type="button">Before</button><Modes /></>)
+  await userEvent.click(screen.getByRole('radio', { name: 'tui' }))
+  screen.getByRole('button', { name: 'Before' }).focus()
+  // One Tab lands on the chosen segment, where the focus ring shows, not on the group around it.
+  await userEvent.tab()
+  expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'tui' }))
+})
+
 test('a segmented control whose segments do not fit on one line shows as a select with the same name and choices', () => {
   // The track is narrower than its segments; nothing else in jsdom measures.
   const track = (el: HTMLElement, width: number) => (el.dataset.slot === 'radio-pills' ? width : 0)
@@ -281,6 +304,58 @@ test('a segmented control whose segments do not fit on one line shows as a selec
   } finally {
     scroll.mockRestore()
     client.mockRestore()
+  }
+})
+
+test('a segmented control at the edge of its room settles in one form, and unfolds once its line has room again', () => {
+  // Segments 200px wide, the select 120px, the box the line. Folding never widens the line, so a fold holds until the
+  // line grows; then it unfolds to measure once more and, still too wide, folds back in the same pass.
+  const observers: ResizeObserverCallback[] = []
+  const realObserver = globalThis.ResizeObserver
+  globalThis.ResizeObserver = class {
+    constructor(callback: ResizeObserverCallback) { observers.push(callback) }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver
+  let room = 0
+  let commits = 0
+  const content = (el: Element) => (el.getAttribute('role') === 'combobox' ? 120 : el.getAttribute('data-slot') === 'radio-pills' ? 200 : 0)
+  const width = (el: HTMLElement) => (el.dataset.testid === 'line' ? room : Math.min(content(el), room))
+  const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) { return content(this) })
+  const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return width(this) })
+  const deliver = () => {
+    commits = 0
+    act(() => observers.forEach((callback) => callback([], {} as ResizeObserver)))
+    return [screen.queryByRole('combobox') ? 'select' : 'segments', commits]
+  }
+  try {
+    for (const start of [197, 198, 199, 200, 201]) {
+      room = start
+      const { unmount } = render(
+        <Profiler id="fold" onRender={() => commits++}>
+          <div data-testid="line">
+            <RadioPills value="session" aria-label="How long" onValueChange={() => {}}>
+              <RadioPillsItem value="once">Just once</RadioPillsItem>
+              <RadioPillsItem value="session">This session</RadioPillsItem>
+            </RadioPills>
+          </div>
+        </Profiler>,
+      )
+      const settled = start < 199 ? 'select' : 'segments'
+      for (let i = 0; i < 3; i++) expect(deliver(), `${start}px`).toEqual([settled, 0])
+      room = start + 1
+      const [grown] = deliver()
+      for (let i = 0; i < 3; i++) expect(deliver(), `${start}px, then a pixel more`).toEqual([grown, 0])
+      room = 250
+      expect(deliver()[0], `${start}px, then 250px`).toBe('segments')
+      unmount()
+      observers.length = 0
+    }
+  } finally {
+    scroll.mockRestore()
+    client.mockRestore()
+    globalThis.ResizeObserver = realObserver
   }
 })
 

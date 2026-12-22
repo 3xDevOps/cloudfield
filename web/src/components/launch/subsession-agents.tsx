@@ -1,19 +1,18 @@
-import { OptionValue } from './option-value'
-import { Bot } from '@/components/icons'
 import { Tooltip } from '@/components/ui/tooltip'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
 import { Switch } from '@/components/ui/switch'
 import { toast } from 'sonner'
-import { ChevronDown, TriangleAlert } from '@/components/icons'
+import { TriangleAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { type Api, api } from '@/lib/api'
 import { errorSentence } from '@/lib/format'
 import type { ChildChoice, ChildChoiceSetting, ChildSettings } from '@/lib/types'
-import { cn } from '@/lib/utils'
+import { cn, pill } from '@/lib/utils'
 import { sameIdentity, useStore } from '@/store'
 import { saveChildSettings } from '@/store/children'
+import { stationFold } from '@/components/launch/station-fold'
 
 function stateWords(choice: ChildChoice): string {
   switch (choice.status) {
@@ -123,18 +122,16 @@ export function SubsessionAgents({ settings, id, inline, disabled, onSignIn, cli
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button id={id} type="button" variant="ghost" size="sm" disabled={disabled}
+        <Button id={id} type="button" variant="ghost" disabled={disabled} className={cn(pill, 'gap-1 font-normal coarse:min-w-11 coarse:justify-center', stationFold.agents)}
           aria-label={`Subsession agents: ${summary}${attention}`}
-          title={warnings.map((c) => `${rowLabel(c)}: ${stateWords(c)}`).join('\n') || undefined}>
-          <OptionValue icon={<Bot />} caption="Subsession agents">
-            <span className="flex items-center gap-1">
-              {enabled.slice(0, 3).map(([agent]) => <AgentGlyph key={agent} agent={agent} colored className="size-4" />)}
-              {enabled.length > 3 && `+${enabled.length - 3}`}
-              {!enabled.length && 'All off'}
-              {warnings.length > 0 && <TriangleAlert aria-hidden className="text-state-warning" />}
-            </span>
-          </OptionValue>
-          <ChevronDown />
+          hint={[`Subsession agents: ${summary}`, ...warnings.map((c) => `${rowLabel(c)}: ${stateWords(c)}`)].join('\n')}>
+          <span className={cn('flex items-center gap-1', stationFold.agentLogos)}>
+            {enabled.slice(0, 2).map(([agent], index) => <AgentGlyph key={agent} agent={agent} colored className={cn(index > 0 && '-ml-1.5')} />)}
+            {enabled.length > 2 && `+${enabled.length - 2}`}
+            {!enabled.length && 'All off'}
+          </span>
+          <span className={stationFold.agentCount}>{enabled.length}</span>
+          {warnings.length > 0 && <TriangleAlert aria-hidden className="text-state-warning" />}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" aria-label="Subsession agents">

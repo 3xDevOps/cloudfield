@@ -72,7 +72,13 @@ test('a signed-out login warns everywhere, refuses a launch with the way back in
 
   await nav.getByRole('button', { name: 'New session' }).click()
   const dialog = page.getByRole('region', { name: 'New session' })
-  await expect(dialog.getByRole('combobox', { name: 'Agent' })).toContainText(/Claude Code.*Signed out/)
+  const claude = dialog.getByRole('radiogroup', { name: 'Agent', exact: true }).getByRole('radio', { name: 'Claude Code' })
+  const tooltip = page.getByRole('tooltip')
+  await expect(claude).toBeChecked()
+  await expect(claude).toBeEnabled()
+  await claude.hover()
+  await expect(tooltip).toContainText(fileProblem)
+  await dialog.getByRole('button', { name: /^Notes: / }).click()
   await expect(dialog.getByRole('status').filter({ hasText: 'Claude Code is signed out' })).toContainText(fileProblem)
   await dialog.getByLabel('Task').fill('demo')
   await dialog.getByRole('button', { name: 'Launch', exact: true }).click()
@@ -80,6 +86,10 @@ test('a signed-out login warns everywhere, refuses a launch with the way back in
   await expect(refused).toContainText(fileProblem)
   await expect(refused).toContainText(`Sign in, then launch again: ${signInSteps}`)
 
+  // The refusal opened the notes: the first Escape closes them, the next leaves.
+  await page.keyboard.press('Escape')
+  await expect(dialog.getByRole('button', { name: /^Notes: / })).toHaveAttribute('aria-expanded', 'false')
+  await expect(dialog).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Home', exact: true }).click()
@@ -88,7 +98,10 @@ test('a signed-out login warns everywhere, refuses a launch with the way back in
   await recheck()
   await expect(alert).toHaveCount(0)
   await nav.getByRole('button', { name: 'New session', exact: true }).click()
-  await expect(dialog.getByRole('combobox', { name: 'Agent' })).toHaveText('AgentClaude Code')
+  await expect(claude).toBeChecked()
+  await claude.hover()
+  await expect(tooltip).toContainText('Claude Code')
+  await expect(tooltip).not.toContainText(fileProblem)
   await dialog.getByLabel('Task').fill('demo')
   await dialog.getByRole('button', { name: 'Launch', exact: true }).click()
   if (!dockerReachable()) {
