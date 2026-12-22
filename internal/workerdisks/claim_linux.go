@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -93,27 +92,46 @@ func (p *Provider) claim(root string, b hostvm.Binding) error {
 }
 
 // release frees the branch claimed's checkout was made on in its team's
-// repository, where it is at the commit it was made at: no VM's checkout
-// moves it on this machine, and the claim keeps it from every other
-// session.
-func (p *Provider) release(ctx context.Context, root string, claimed record) error {
-	repo := repoPath(root, claimed.Team)
-	if _, err := os.Lstat(repo); err != nil {
+// repository, where it is at the commit it was made at, with the marker
+// the git engine made beside it: no VM's checkout moves it on this machine,
+// and the claim keeps it from every other session. A base branch is kept
+// only for the checkouts made from it, so claimed's goes too once no other
+// session's claim names it.
+func (p *Provider) release(ctx context.Context, team teamkey.Key, root string, claimed record) error {
+	if _, err := os.Lstat(repoPath(root, claimed.Team)); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		return err
 	}
+	g, _, err := p.git(team)
+	if err != nil {
+		return err
+	}
+	ws := domain.WorkspaceID(claimed.Team)
 	p.staging.Lock()
 	defer p.staging.Unlock()
-	ref := "refs/heads/" + claimed.Branch
-	err := runGit(ctx, repo, nil, "update-ref", "-d", ref, claimed.Commit)
-	// git show-ref exits 1 for a ref that is not there.
-	var exit *exec.ExitError
-	if err != nil && errors.As(runGit(ctx, repo, nil, "show-ref", "--verify", "--quiet", ref), &exit) && exit.ExitCode() == 1 {
-		return nil
+	if err = g.DeleteBranch(ctx, ws, claimed.Branch, claimed.Commit); err != nil {
+		return err
 	}
-	return err
+	entries, err := os.ReadDir(filepath.Dir(claimPath(root, claimed.Run)))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, entry := range entries {
+		run, isClaim := strings.CutSuffix(entry.Name(), ".json")
+		if !isClaim || run == claimed.Run {
+			continue
+		}
+		held, _, readErr := readClaim(root, run)
+		if readErr != nil {
+			return readErr
+		}
+		if held.BaseBranch == claimed.BaseBranch {
+			return nil
+		}
+	}
+	return g.DeleteBranch(ctx, ws, claimed.BaseBranch, "")
 }
 
 // clear removes what the machine keeps of generation of team's session run
@@ -167,7 +185,7 @@ func (p *Provider) clear(ctx context.Context, team teamkey.Key, run string, gene
 	if claimed == nil {
 		return nil
 	}
-	if err = p.release(ctx, root, *claimed); err != nil {
+	if err = p.release(ctx, team, root, *claimed); err != nil {
 		return err
 	}
 	if err = os.Remove(claimPath(root, run)); err != nil && !errors.Is(err, fs.ErrNotExist) {
