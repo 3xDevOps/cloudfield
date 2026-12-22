@@ -260,9 +260,11 @@ func (e *engine) forgetQuarantined(key, moved string) error {
 	return nil
 }
 
-// quarantining reports whether a quarantine has begun on the VM at key, or
-// that cannot be told.
+// Only a team's VM can be quarantined. Keep it held if its claim cannot be checked.
 func (e *engine) quarantining(key string) bool {
+	if e.place(key).team == "" {
+		return false
+	}
 	_, err := os.Lstat(e.path(key, quarantineFile))
 	return !errors.Is(err, fs.ErrNotExist)
 }
