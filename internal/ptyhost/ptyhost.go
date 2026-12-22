@@ -422,7 +422,8 @@ func (h *Host) openSession(ctx context.Context, key SessionKey, att runtime.Atta
 				repair := h.startSnapshotRepair(key, path)
 				select {
 				case <-repair.done:
-					if repair.err != nil {
+					tailOnly := errors.Is(repair.err, errScreenNotRestored)
+					if repair.err != nil && !tailOnly {
 						return repair.err
 					}
 					// The repair can finish before this call waits. The error
@@ -431,7 +432,12 @@ func (h *Host) openSession(ctx context.Context, key SessionKey, att runtime.Atta
 						return err
 					}
 					reserved = true
-					recovered, _, recoveredPosition, _, checkpointErr = loadCurrentCheckpoint(path, false)
+					if tail := repair.snapshot; tailOnly {
+						recoveredPosition = tail.Position
+						recovered, checkpointErr = restoreCheckpointScreen(path, screenCheckpoint{Cols: tail.Cols, Rows: tail.Rows, Data: tail.Data})
+					} else {
+						recovered, _, recoveredPosition, _, checkpointErr = loadCurrentCheckpoint(path, false)
+					}
 					if checkpointErr != nil {
 						return errors.Join(ErrSnapshotUnavailable, fmt.Errorf("ptyhost: repaired checkpoint remains invalid: %w", checkpointErr))
 					}
@@ -875,7 +881,7 @@ func (h *Host) replayWindow(run domain.RunID, maxBytes int) (ReplayWindow, error
 			_, err = validateCheckpointSegments(path, checkpoint, true)
 		}
 		if err != nil || checkpoint.Version != screenCheckpointVersion {
-			if _, err = repairColdSnapshotLocked(path); err != nil {
+			if _, err = repairColdSnapshotLocked(path); err != nil && !errors.Is(err, errScreenNotRestored) {
 				return ReplayWindow{}, err
 			}
 		}

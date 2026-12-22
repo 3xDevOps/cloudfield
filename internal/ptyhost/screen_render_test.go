@@ -109,7 +109,7 @@ func TestAnOffScreenSuppliesItsTail(t *testing.T) {
 					t.Fatalf("tail begins with %q, inside a sequence", inside)
 				}
 			}
-			restored, err := restoreCheckpointScreen(screenCheckpoint{Cols: snapshot.Cols, Rows: snapshot.Rows, Data: snapshot.Data})
+			restored, err := restoreCheckpointScreen("run.cast", screenCheckpoint{Cols: snapshot.Cols, Rows: snapshot.Rows, Data: snapshot.Data})
 			if err != nil {
 				t.Fatal(err)
 			}

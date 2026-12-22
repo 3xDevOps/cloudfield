@@ -174,6 +174,7 @@ func queriesEnd(cols, rows uint, unfinished, p []byte, count int) int {
 		return 0
 	}
 	defer screen.dispose()
+	screen.work = "find the answered queries"
 	seen, end := 0, 0
 	screen.term.OnData(func(string) { seen++ })
 	screen.term.OnColor(func(events []xterm.ColorEvent) {

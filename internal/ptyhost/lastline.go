@@ -77,6 +77,7 @@ func renderLastLine(data []byte, cols, rows uint) (string, error) {
 		return "", err
 	}
 	defer screen.dispose()
+	screen.work = "read the last line"
 	screen.write(data)
 	line := ""
 	if screen.term != nil {

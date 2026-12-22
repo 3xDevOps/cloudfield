@@ -680,7 +680,7 @@ func loadCurrentCheckpoint(transcript string, allowV1 bool) (recordedScreen, []c
 	if err != nil {
 		return recordedScreen{}, nil, TerminalPosition{}, checkpoint.Version == 1, err
 	}
-	recovered, err := restoreCheckpointScreen(checkpoint)
+	recovered, err := restoreCheckpointScreen(transcript, checkpoint)
 	if err != nil {
 		return recordedScreen{}, nil, TerminalPosition{}, checkpoint.Version == 1, err
 	}
@@ -762,6 +762,8 @@ func repairColdSnapshot(transcript string) (ScreenSnapshot, error) {
 
 // repairColdSnapshotLocked streams one segment at a time. Its caller holds
 // the lifecycle lock, including callers preparing a bounded pinned replay.
+// With errScreenNotRestored it returns a snapshot of the output's tail, and
+// saves no checkpoint.
 func repairColdSnapshotLocked(transcript string) (ScreenSnapshot, error) {
 	checkpointFile := checkpointPath(transcript)
 	expected, err := readCheckpointIdentity(checkpointFile)
@@ -773,8 +775,11 @@ func repairColdSnapshotLocked(transcript string) (ScreenSnapshot, error) {
 	// gets a fresh epoch; v2 retains its absolute position. Migrate either to
 	// the compact boundary without decoding the recorded output again.
 	if recovered, segments, position, legacy, loadErr := loadCurrentCheckpoint(transcript, true); loadErr == nil {
+		defer recovered.screen.dispose()
 		snapshot := makeScreenSnapshot(recovered.screen, recovered.modes, position)
-		recovered.screen.dispose()
+		if err = recovered.screen.restored(); err != nil {
+			return snapshot, err
+		}
 		if legacy {
 			if err = persistColdCheckpoint(transcript, snapshot, segments, expected); err != nil {
 				return ScreenSnapshot{}, err
@@ -825,6 +830,9 @@ func repairColdSnapshotLocked(transcript string) (ScreenSnapshot, error) {
 		}
 	}
 	snapshot := makeScreenSnapshot(recovered.screen, recovered.modes, position)
+	if err := recovered.screen.restored(); err != nil {
+		return snapshot, err
+	}
 	if err := persistColdCheckpoint(transcript, snapshot, segments, expected); err != nil {
 		if errors.Is(err, errCheckpointSuperseded) {
 			newer, _, newerPosition, _, loadErr := loadCurrentCheckpoint(transcript, false)
@@ -838,11 +846,12 @@ func repairColdSnapshotLocked(transcript string) (ScreenSnapshot, error) {
 	return snapshot, nil
 }
 
-func restoreCheckpointScreen(checkpoint screenCheckpoint) (recordedScreen, error) {
+func restoreCheckpointScreen(transcript string, checkpoint screenCheckpoint) (recordedScreen, error) {
 	screen, err := newTerminalScreen(checkpoint.Cols, checkpoint.Rows)
 	if err != nil {
 		return recordedScreen{}, err
 	}
+	screen.work = "restore " + filepath.Base(transcript)
 	var modes modeScanner
 	screen.write(checkpoint.Data)
 	modes.scan(checkpoint.Data)
@@ -867,7 +876,7 @@ func recoverCheckpoint(transcript string) (recordedScreen, bool, error) {
 			break
 		}
 	}
-	recovered, err := restoreCheckpointScreen(checkpoint)
+	recovered, err := restoreCheckpointScreen(transcript, checkpoint)
 	if err != nil {
 		return recordedScreen{}, false, err
 	}

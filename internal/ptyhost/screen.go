@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -56,10 +57,13 @@ type terminalScreen struct {
 	rows                uint
 	palette             *terminalPalette
 	unsupportedGraphics []string
-	session             SessionKey
-	tail                *screenTail
-	offReason           any
-	offStack            []byte
+	// session owns the screen, and work says what a screen without one is
+	// for; both are for the log.
+	session   SessionKey
+	work      string
+	tail      *screenTail
+	offReason any
+	offStack  []byte
 
 	// xterm-go deliberately keeps parser and UTF-8 decoder state private to
 	// Terminal. This mirror tracks only the bytes that have not reached a
@@ -72,6 +76,11 @@ type terminalScreen struct {
 	utf8Pending          [4]byte
 	utf8PendingLen       int
 	utf8PendingNeed      int
+	// kept is how much of the output being written this mirror or the tail
+	// holds. untracked is set once the mirror is off: the tail then takes
+	// output as it comes, whatever sequence it ends inside.
+	kept      int
+	untracked bool
 }
 
 func validateScreenDimensions(cols, rows uint) error {
@@ -113,7 +122,17 @@ func (s *terminalScreen) write(p []byte) {
 	if s.term != nil {
 		s.guard(func() { _, _ = s.term.Write(p) })
 	}
-	s.guard(func() { s.trackContinuation(p) })
+	if s.untracked {
+		s.tail.addText(p)
+		return
+	}
+	s.kept = 0
+	defer func() {
+		if reason := recover(); reason != nil {
+			s.untrack(reason, p[s.kept:])
+		}
+	}()
+	s.trackContinuation(p)
 }
 
 func isCSIContinuationState(state xterm.ParserState) bool {
@@ -356,6 +375,7 @@ func (s *terminalScreen) trackContinuation(p []byte) {
 			s.tail.addText(p[i : i+candidate])
 			i += candidate
 		}
+		s.kept = i
 		b := p[i]
 		if s.utf8PendingLen == 0 {
 			if b < 0x80 {
@@ -386,23 +406,21 @@ func (s *terminalScreen) trackContinuation(p []byte) {
 		s.utf8Pending[s.utf8PendingLen] = b
 		s.utf8PendingLen++
 		i++
+		s.kept = i
 		if s.utf8PendingLen < s.utf8PendingNeed {
 			continue
 		}
 
 		raw := s.utf8Pending[:s.utf8PendingLen]
 		codepoint, size := utf8.DecodeRune(raw)
+		// xterm-go skips malformed sequences and does not feed them to the VT
+		// parser.
+		malformed := codepoint == utf8.RuneError && size <= 1
+		if !malformed && codepoint != '\ufeff' && (codepoint < 0xd800 || codepoint > 0xdfff) {
+			s.trackCodepoint(uint32(codepoint), raw)
+		}
 		s.utf8PendingLen = 0
 		s.utf8PendingNeed = 0
-		if codepoint == utf8.RuneError && size <= 1 {
-			// xterm-go skips malformed sequences and does not feed them to
-			// the VT parser.
-			continue
-		}
-		if codepoint == '\ufeff' || (codepoint >= 0xd800 && codepoint <= 0xdfff) {
-			continue
-		}
-		s.trackCodepoint(uint32(codepoint), raw)
 	}
 }
 
@@ -653,6 +671,7 @@ func readCastScreenFull(path string) (recordedScreen, error) {
 				_ = f.Close()
 				return recordedScreen{}, fmt.Errorf("ptyhost: restore transcript screen: %w", err)
 			}
+			screen.work = "restore " + filepath.Base(path)
 		}
 		for {
 			line, readErr = r.ReadBytes('\n')

@@ -1,6 +1,8 @@
 package ptyhost
 
 import (
+	"errors"
+	"fmt"
 	"log/slog"
 	"runtime/debug"
 	"unicode/utf8"
@@ -65,15 +67,42 @@ func (s *terminalScreen) turnOff(reason any) {
 	s.logOff()
 }
 
+// untrack turns the screen off because its mirror of the parser did not
+// complete, and keeps rest, the output the mirror did not take, as it is.
+func (s *terminalScreen) untrack(reason any, rest []byte) {
+	s.untracked = true
+	s.tail.addText(append(s.appendPendingContinuation(nil), rest...))
+	s.continuation, s.continuationOverflow = nil, false
+	s.utf8PendingLen, s.utf8PendingNeed = 0, 0
+	s.offReason = nil
+	s.turnOff(reason)
+}
+
 // logAs names the session that owns the screen. The screen going off is
 // logged once under that name, also when it went off before it had one.
 func (s *terminalScreen) logAs(session SessionKey) {
 	s.session = session
-	s.logOff()
+	if s.offReason != nil {
+		s.logOff()
+	}
 }
 
 func (s *terminalScreen) logOff() {
-	if s.session != "" && s.offReason != nil {
-		slog.Error("ptyhost: the session's screen is off", "session", s.session, "err", s.offReason, "stack", string(s.offStack))
+	if s.session == "" {
+		slog.Error("ptyhost: a screen is off", "work", s.work, "err", s.offReason, "stack", string(s.offStack))
+		return
 	}
+	slog.Error("ptyhost: the session's screen is off", "session", s.session, "err", s.offReason, "stack", string(s.offStack))
+}
+
+var errScreenNotRestored = errors.New("ptyhost: the screen does not follow its recorded output")
+
+// restored reports a screen that stopped following the output it was given:
+// it holds the output's tail, which a checkpoint does not record as a
+// screen.
+func (s *terminalScreen) restored() error {
+	if !s.untracked {
+		return nil
+	}
+	return fmt.Errorf("%w: %v", errScreenNotRestored, s.offReason)
 }
