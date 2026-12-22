@@ -306,7 +306,26 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if err != nil {
 		return err
 	}
-	sessions, err := fleetsession.StartServing(ctx, dir, joined, enforcer, time.Now)
+	opts.VMs = func(counting context.Context) (int, error) { return workerVMs(counting, dir, engine.List) }
+	opts.Released = func() error { return workerNeverHeld(dir) }
+	// A machine that cannot put in force what it stored takes only the
+	// fleet's limits and settings, with the group still frozen, until a
+	// document settles it. It then starts as any other machine does.
+	var sessions *fleetsession.Sessions
+	for {
+		if joined, err = fleetlink.ReadJoined(dir); err != nil {
+			return err
+		}
+		sessions, err = fleetsession.StartServing(ctx, dir, joined, enforcer, time.Now)
+		if !errors.Is(err, fleetsession.ErrNotInForce) {
+			break
+		}
+		slog.Warn("host serve: this machine serves no session until the fleet's limits and settings are in force on it", "error", err)
+		settled, settleErr := settleWorker(ctx, dir, joined, enforcer, opts)
+		if settleErr != nil || !settled {
+			return settleErr
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -363,8 +382,6 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		Vsock:    engine.VsockPath,
 	})
 
-	opts.VMs = func(counting context.Context) (int, error) { return workerVMs(counting, dir, engine.List) }
-	opts.Released = func() error { return workerNeverHeld(dir) }
 	background, stop := context.WithCancel(ctx)
 	var running sync.WaitGroup
 	running.Go(func() { sessions.KeepLinks(background, connect) })
@@ -383,6 +400,39 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		running.Wait()
 	}()
 	return fleetlink.Serve(ctx, dir, sessions.Options(opts))
+}
+
+// errNotSettled is what a machine reports of itself while it is settling.
+var errNotSettled = errors.New("limits or settings this machine stored are not in force on it")
+
+// settleWorker serves the fleet link of a machine whose start answered
+// fleetsession.ErrNotInForce: it reports the machine as not ready and
+// takes the fleet's limits and settings, until one settles the machine or
+// ctx ends. settled says which.
+func settleWorker(ctx context.Context, dir string, joined *fleetlink.Joined, enforcer workercheck.Enforcer, opts fleetlink.Options) (settled bool, err error) {
+	settling, err := fleetsession.StartSettling(ctx, dir, joined, enforcer, time.Now)
+	if err != nil {
+		return false, err
+	}
+	opts.Machine.KVM = func() error { return errNotSettled }
+	serving, stop := context.WithCancel(ctx)
+	defer stop()
+	go func() {
+		select {
+		case <-settling.Settled():
+			stop()
+		case <-serving.Done():
+		}
+	}()
+	if err = fleetlink.Serve(serving, dir, settling.Options(opts)); err != nil {
+		return false, err
+	}
+	select {
+	case <-settling.Settled():
+		return true, nil
+	default:
+		return false, nil
+	}
 }
 
 // fleetServiceAddrs resolves the fleet service at rawURL, which no VM may
