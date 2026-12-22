@@ -103,11 +103,10 @@ func (w *Worker) gated(team teamkey.Key) bool {
 //
 // A quarantine that failed leaves the order bound: the team's links stay
 // refused, also after a restart, the team takes no other serve order, and
-// only the same signed order is taken for the team: it is carried on
-// under every check again but its time, which held when it was bound. The
-// one exception is an error that wraps ErrNothingMoved from the call that
-// bound the order, which unbinds it. The same order again,
-// once done, returns nil and does nothing. The VM named is returned once
+// only the same signed order is taken for the team, before its deadline
+// and under all the same checks. An error wrapping ErrNothingMoved from
+// the call that bound the order unbinds it. A completed order delivered
+// again before expiry does nothing. The VM named is returned once
 // the order is verified as this machine's, also with an error.
 func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time, ready, quarantine func(context.Context, HeldVM) error) (HeldVM, error) {
 	if err := w.here(kind, operator, cellID); err != nil {
@@ -147,19 +146,17 @@ func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envel
 	bound, begun := w.state.Retiring[o.TeamID]
 	mine := begun && bound.OrderID == o.OrderID && bound.Digest == digest
 	switch {
+	case now.Before(o.IssuedAt.Add(-signed.ClockTolerance)):
+		err = fmt.Errorf("%w: machine order", ErrNotYetValid)
+	case !now.Before(o.NotAfter.Time):
+		err = fmt.Errorf("%w: machine order", ErrExpired)
 	case seen && done != digest:
 		err = fmt.Errorf("%w: machine order %s", ErrConflict, o.OrderID)
 	case seen:
 	case begun && !mine:
 		err = fmt.Errorf("%w: %s, by machine order %s", ErrRetiring, team, bound.OrderID)
 	case mine:
-		// Verified and in its time when it was bound: it is carried on
-		// past its end, under every other check again.
 		_, err = w.heldAs(o, team, bound.Controller)
-	case now.Before(o.IssuedAt.Add(-signed.ClockTolerance)):
-		err = fmt.Errorf("%w: machine order", ErrNotYetValid)
-	case now.After(o.NotAfter.Add(signed.ClockTolerance)):
-		err = fmt.Errorf("%w: machine order", ErrExpired)
 	default:
 		var at int
 		if at, err = w.heldAs(o, team, ""); err == nil {
