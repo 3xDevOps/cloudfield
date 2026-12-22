@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/encoding/prototext"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -27,6 +28,19 @@ type stagerHosts struct {
 	serveErr error
 	files    *home.Config
 	ports    map[uint32]string
+	// moved is where the record says the session is once its create was
+	// sent: nowhere for "none", and at generation 4 for any other value.
+	moved string
+}
+
+func (s *stagerHosts) Machine(ctx context.Context, run string) (domain.HostID, int64, error) {
+	if s.moved != "" && slices.Contains(s.sent(), "create") {
+		if s.moved == "none" {
+			return "", 0, nil
+		}
+		return "machine-1", 4, nil
+	}
+	return s.fakeHosts.Machine(ctx, run)
 }
 
 func (s *stagerHosts) Checkout(_ context.Context, run string, generation int64) (*hostpb.CheckoutStage, error) {
@@ -281,6 +295,27 @@ func TestAStagedSessionIsNotBootedBeforeItIsServed(t *testing.T) {
 	}
 	if len(hosts.vms) != 1 || !proto.Equal(hosts.specs[0], hosts.specs[1]) {
 		t.Errorf("the second create made another VM or sent another spec: %d VMs", len(hosts.vms))
+	}
+}
+
+// A record that moved on between the create and the read of its machine is
+// served nothing of the earlier create, on the same machine or on none.
+func TestAStagedSessionWhoseRecordMovedIsNotServed(t *testing.T) {
+	for _, moved := range []string{"later", "none"} {
+		t.Run(moved, func(t *testing.T) {
+			hosts := newStagerHosts()
+			hosts.moved = moved
+			r := stagedRuntime(t, hosts)
+			if _, err := r.Create(t.Context(), stagedSessionSpec(t)); err == nil || !strings.Contains(err.Error(), "created at generation 3") {
+				t.Fatalf("create = %v; want a refusal that names the generation it created", err)
+			}
+			if err := r.Start(t.Context(), "vm-run-a"); err == nil || !strings.Contains(err.Error(), "not served yet") {
+				t.Fatalf("start = %v; want no boot of a VM that is not served", err)
+			}
+			if calls := hosts.sent(); !slices.Equal(calls, []string{"admit", "create"}) {
+				t.Errorf("calls = %v; want neither a serve nor a boot", calls)
+			}
+		})
 	}
 }
 

@@ -334,13 +334,19 @@ func (m *remote) create(ctx context.Context, run string, host domain.HostID, gen
 	}
 	// Where the machine is chosen by the create itself, it is known only
 	// now: every later call goes to the machine the record names.
-	made, generation, err := m.hosts.Machine(ctx, run)
+	made, placed, err := m.hosts.Machine(ctx, run)
 	if err != nil {
 		return fmt.Errorf("vm runtime: find the machine that made session %s: %w", run, err)
 	}
+	// What is served was made for the create of generation alone: a
+	// record that names no machine or another generation is served
+	// nothing, and its VM stays unbooted.
+	if staged && (made == "" || placed != generation) {
+		return fmt.Errorf("vm runtime: session %s was created at generation %d, and its record now names machine %q at generation %d", run, generation, made, placed)
+	}
 	if made != "" && made != host {
 		m.mu.Lock()
-		v.host, v.generation = made, generation
+		v.host, v.generation = made, placed
 		m.mu.Unlock()
 	}
 	// A create asked again is answered by its machine as made and makes
