@@ -896,3 +896,21 @@ func TestAReleasedSessionReturnsFromItsConfirmedRelease(t *testing.T) {
 		t.Fatalf("Create of the placed session: %v", err)
 	}
 }
+
+// A create that may have left is sent again as it was, with no new
+// selection and no second stage: its worker may already hold the sandbox.
+func TestACreateThatMayHaveLeftIsNotStagedAgain(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.records.placements[testRun] = store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1}
+	f.placer.reservation, f.placer.reserved = selected(1), true
+	f.placer.reservation.Create.State = workerplacement.Sent
+	f.stageErr = errors.New("a sandbox of that create exists")
+	got, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", testNow.Add(time.Hour))
+	if err != nil || got != (store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}) {
+		t.Fatalf("Create = %+v, %v; want placed on worker-a", got, err)
+	}
+	if f.placer.selects != 0 || len(f.staged) != 0 || len(f.unstaged) != 0 || len(f.placer.created) != 1 {
+		t.Fatalf("selects %d, stages %d, discards %d, creates %d; want only the one create again", f.placer.selects, len(f.staged), len(f.unstaged), len(f.placer.created))
+	}
+}
