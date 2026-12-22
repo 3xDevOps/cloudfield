@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/3xDevOps/cloudfield/internal/fleetsession"
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
@@ -56,13 +57,17 @@ type residentBed struct {
 	ops    []workerrelease.Operation
 	asks   []linkwire.ExportAsk
 	bodies int
+	// staged is each stage stream the worker took, and noStage has it
+	// refuse the next one once its bytes arrived.
+	staged  []stagedStep
+	noStage bool
 }
 
 func (b *residentBed) Call(_ context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.calls = append(b.calls, req.GetOpId())
-	return &hostpb.CallReply{OpId: req.GetOpId()}, nil
+	return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusDone}, nil
 }
 
 func (b *residentBed) List(context.Context, *hostpb.ListRequest) (*hostpb.ListReply, error) {
@@ -80,6 +85,10 @@ func (b *residentBed) Group(_ context.Context, req *hostpb.GroupRequest) (*hostp
 
 // guest is the worker's end of one stream the controller opened.
 func (b *residentBed) guest(nc ssh.NewChannel) {
+	if string(nc.ExtraData()) == linkwire.StageStream {
+		b.stage(nc)
+		return
+	}
 	var ask linkwire.ExportAsk
 	isExport := json.Unmarshal(nc.ExtraData(), &ask) == nil && ask.Export == 1
 	if !isExport && string(nc.ExtraData()) != linkwire.ReleaseStream {
