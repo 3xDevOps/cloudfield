@@ -110,6 +110,22 @@ test.each(rows)('safe to restart with $name: $safe', async ({ safe, start, finis
   await waitFor(() => expect(safeToRestart()).toBe(true))
 })
 
+test('a Restart now that failed is not repeated over unsent text', async () => {
+  useStore.setState({ clientApply: { name: 'idle' }, clientBuild: null })
+  type('textarea', 'half a reply')
+  const client = fakeApi({
+    localUpdateCheck: vi.fn(async () => updateStatus(offer)),
+    localUpdateApply: vi.fn(async () => ({ ...installed, rebuilding: false })),
+    localUpdateRestart: vi.fn(async () => { throw new Error('gateway did not answer') }),
+  })
+  const done = applyClientUpdate(useStore, client, { ...restartHold(), auto: true })
+  await waitFor(() => expect(useStore.getState().restartHeld).toBe(true))
+  await restartClient(useStore, client)
+  await done
+  expect(client.localUpdateRestart).toHaveBeenCalledOnce()
+  expect(useStore.getState().clientApply).toMatchObject({ name: 'failed', detail: 'gateway did not answer' })
+}, 10_000)
+
 test('a server that goes away before the install leaves the typed text on the page with the reason', async () => {
   useStore.setState({ clientApply: { name: 'idle' }, clientBuild: null })
   type('textarea', 'half a reply')

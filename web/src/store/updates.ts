@@ -292,8 +292,8 @@ async function finishUpdate(store: Store, client: Api, result: UpdateApplyResult
   while (store.getState().restartHeld && !hold.safe()) {
     await new Promise((resolve) => setTimeout(resolve, 1000))
   }
-  // Restart now may have ended the hold already.
-  if (!store.getState().gatewayRestarting) await restartClient(store, client)
+  // Restart now may have ended the wait, and its call may have failed: only a safe restart goes on by itself.
+  if (hold.safe() && !store.getState().gatewayRestarting) await restartClient(store, client)
 }
 
 /** Lets the gateway go through with the restart it holds. */
