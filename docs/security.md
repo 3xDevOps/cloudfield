@@ -1340,10 +1340,11 @@ or knowledge item.
 
 In the API, these fields have a `<field>_redacted` flag, `true` when the
 field holds the line or the replacement title, or, for a branch, when it is
-left out:
+empty:
 
 - a session record's `title`, `reason`, `task` and `branch`;
-  `task_redacted` also covers `child_purpose`
+  `task_redacted` also covers `child_purpose`, and `branch_redacted` every
+  `repos[].branch`
 - a subsession's `purpose`, `error` and `branch`, and its report's `summary`
 - a stored report's `summary`
 - a message's `body`, marked by `summary_redacted`, and its `summary` when
