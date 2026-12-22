@@ -136,6 +136,29 @@ func TestARefusedRetryReadsAsItsSessionRecordDoes(t *testing.T) {
 	}
 }
 
+// TestARetryReadsAsTheTreeIsWhenItReturns: a refused run.conversation of a
+// session whose tree is carried while the conversation opens gives, to an
+// Assistant outside the tree, the line.
+func TestARetryReadsAsTheTreeIsWhenItReturns(t *testing.T) {
+	c := newLiftEnv(t)
+	c.srv.cfg.CarryAnswersOn = carryOn
+	ada := c.member.ID
+	setUp(t, c.testEnv, ada, time.Now())
+	_, bob := addMember(t, c.testEnv, "Bob", domain.RoleCollaborator, false)
+	run := string(c.run.ID)
+	c.runs.setErr(errors.New("open the agent conversation: restore conversation quokka-1: quokka words"))
+	c.runs.onOpen = func() {
+		if _, perr := carryCall(t, c.testEnv, fromDevice(t, ada), ada, protocol.MethodAssistantCarryAdopt, protocol.CarryAdoptParams{RunIDs: []string{run}}); perr != nil {
+			t.Errorf("carry the tree: %v", perr)
+		}
+	}
+	params, _ := json.Marshal(protocol.RunConversationParams{RunID: run, Action: protocol.RunConversationRetry})
+	_, perr := c.srv.AssistantLocal(bob.ID).Call(t.Context(), protocol.MethodRunConversation, params)
+	if want := fmt.Sprintf(carry.HiddenLine, "Ada"); perr == nil || perr.Code != protocol.CodeInternal || perr.Message != want {
+		t.Errorf("Bob's Assistant reads the refused retry %+v, want code %d with %q", perr, protocol.CodeInternal, want)
+	}
+}
+
 // TestRunGetReadsACarriedSessionsRefusalsByKind: run.get gives another
 // member's Assistant the line in place of git's error and the note of a
 // carried session's unpublished branch, no branch its agent named, and the

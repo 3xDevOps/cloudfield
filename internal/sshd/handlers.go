@@ -860,6 +860,11 @@ func (s *Server) runConversation(ctx context.Context, member domain.MemberID, pa
 	restored, err := s.cfg.Runs.OpenConversation(ctx, run, member, p.Action == protocol.RunConversationNew)
 	if err != nil {
 		perr = s.agentStartError(ctx, err, run, protocol.MethodRunConversation)
+		if line == "" {
+			// The tree can be carried while the conversation opens.
+			reads = s.cfg.Carry.Reads(carryViewer(ctx, member))
+			line = reads.Line(ctx, run)
+		}
 		var held *scheduler.ControlHeldError
 		if line == "" || errors.As(err, &held) {
 			return nil, perr
