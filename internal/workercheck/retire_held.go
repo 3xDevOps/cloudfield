@@ -261,12 +261,14 @@ func (w *Worker) heldVM(o RetireHeldVMOrder, team teamkey.Key) (int, error) {
 	}
 	r := w.state.VMs[at]
 	switch {
-	case r.Controller == "" || r.Controller == current.Controller || !displaced(&w.state, r):
+	case r.Controller == "" || r.Controller == current.Controller:
 		return -1, fmt.Errorf("%w: %s of %s", ErrCurrentKey, o.Session, team)
 	case r.Generation != o.Generation:
 		return -1, fmt.Errorf("%w: %s is at generation %d, not %d", ErrGeneration, o.Session, r.Generation, o.Generation)
 	case r.Grant != o.CreateID || r.Admission.CreateID != o.CreateID || r.Admission.Epoch != o.AdmissionEpoch:
 		return -1, fmt.Errorf("%w: %s generation %d is of another create or admission epoch than the order names", ErrGrant, o.Session, o.Generation)
+	case !displaced(&w.state, r):
+		return -1, fmt.Errorf("%w: %s of %s was reclaimed at epoch %d", ErrCurrentKey, o.Session, team, r.OwnEpoch)
 	}
 	return at, nil
 }

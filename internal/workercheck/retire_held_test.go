@@ -234,6 +234,7 @@ func TestAnOrderToRetireIsRefusedUnlessEverythingItCountsOnHolds(t *testing.T) {
 		}, want: ErrUncertain},
 		{name: "no such session", order: func(o *RetireHeldVMOrder) { o.Session = "run-9" }, want: ErrNoSuchSession},
 		{name: "the current controller's VM", order: func(o *RetireHeldVMOrder) { o.Session, o.Generation = "run-3", 1 }, want: ErrCurrentKey},
+		{name: "reclaimed before another controller linked", state: func(s *State) { s.VMs[0].OwnEpoch = 2 }, want: ErrCurrentKey},
 		{name: "a record of no controller", state: func(s *State) { s.VMs[0].Controller = "" }, want: ErrCurrentKey},
 		{name: "another generation", order: func(o *RetireHeldVMOrder) { o.Generation = 3 }, want: ErrGeneration},
 		{name: "another create", order: func(o *RetireHeldVMOrder) { o.CreateID = "create0000000002" }, want: ErrGrant},
