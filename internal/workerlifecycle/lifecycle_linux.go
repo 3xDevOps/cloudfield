@@ -61,6 +61,7 @@ type Records interface {
 	UnplaceRun(ctx context.Context, run domain.RunID, generation int64, cause string, now time.Time) error
 	NextWorkerCall(ctx context.Context, run domain.RunID, generation int64, op string, now time.Time) (store.WorkerCall, error)
 	AnswerWorkerCall(ctx context.Context, id, state, errText string, now time.Time) error
+	WorkerGenerationMade(ctx context.Context, run domain.RunID) (int64, error)
 	WorkerCallCount(ctx context.Context, run domain.RunID, generation int64) (int, error)
 	WorkerCallOpen(ctx context.Context, run domain.RunID, generation int64) (bool, error)
 	CancelWorkerRelease(ctx context.Context, run domain.RunID, generation int64, now time.Time) error
@@ -129,6 +130,14 @@ type Config struct {
 	// reservation it stages nothing twice. It sends no create.
 	Stage func(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error
 
+	// Unstage has the worker r selected discard what Stage had it keep
+	// for the create r is of, and returns nil only once that worker
+	// answered that it holds nothing staged for it. It is asked only for
+	// a create that worker itself refused. The worker takes it for
+	// exactly r's team, session, generation and create ID, and never for
+	// a create it made.
+	Unstage func(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error
+
 	// Recovery, Points and State are those of workerpoint.Points.
 	Recovery workerpoint.Recovery
 	Points   workerpoint.Records
@@ -177,7 +186,7 @@ func New(cfg Config) (*Lifecycle, error) {
 		return nil, ErrOff
 	}
 	switch {
-	case cfg.Records == nil || cfg.Placer == nil || cfg.Reach == nil || cfg.Stage == nil || cfg.Held == nil ||
+	case cfg.Records == nil || cfg.Placer == nil || cfg.Reach == nil || cfg.Stage == nil || cfg.Unstage == nil || cfg.Held == nil ||
 		cfg.Recovery == nil || cfg.Points == nil || cfg.Admitted == nil || cfg.DB == nil || cfg.Objects == nil || cfg.Kept == nil ||
 		cfg.Lost == nil || cfg.Replacement == nil || cfg.Now == nil:
 		return nil, errors.New("worker lifecycle: incomplete configuration")
@@ -254,6 +263,16 @@ func (l *Lifecycle) Create(ctx context.Context, run domain.RunID, spec *hostpb.H
 	if err != nil {
 		return none, err
 	}
+	// Only a session no worker ever made a sandbox of has its checkout
+	// made anew. One that had a sandbox returns from what was saved of
+	// it, which is not this path: unplaced alone does not say fresh.
+	made, err := l.cfg.Records.WorkerGenerationMade(ctx, run)
+	if err != nil {
+		return none, err
+	}
+	if made != 0 && p.State != store.WorkerPlaced {
+		return none, fmt.Errorf("%w: session %s had a sandbox at generation %d, and its return from what was saved is not a new create", ErrState, run, made)
+	}
 	switch p.State {
 	case store.WorkerUnplaced:
 		if p.Generation, err = l.cfg.Records.ReserveWorkerGeneration(ctx, run, p.Generation, l.cfg.Now()); err != nil {
@@ -293,7 +312,7 @@ func (l *Lifecycle) Create(ctx context.Context, run domain.RunID, spec *hostpb.H
 	switch status := reply.GetStatus(); {
 	case status == hostcall.StatusDone:
 	case status == hostcall.StatusRefused && !hostcall.NeverReceived(reply):
-		return l.notMade(ctx, run, p, fmt.Errorf("%w to create session %s generation %d: %s", ErrRefused, run, p.Generation, reply.GetError()))
+		return l.refused(ctx, run, p, fmt.Errorf("%w to create session %s generation %d: %s", ErrRefused, run, p.Generation, reply.GetError()))
 	default:
 		return p, fmt.Errorf("%w: create session %s generation %d: %s: %s", ErrUnsettled, run, p.Generation, status, reply.GetError())
 	}
@@ -319,6 +338,24 @@ func (l *Lifecycle) expired(ctx context.Context, run domain.RunID, p store.Worke
 	}
 	if ok && r.Worker != "" {
 		return p, fmt.Errorf("%w: worker %s may hold session %s generation %d: %w", ErrUnsettled, r.Worker, run, p.Generation, cause)
+	}
+	return l.notMade(ctx, run, p, cause)
+}
+
+// refused answers a create its selected worker refused: the worker made
+// nothing, so what was staged there for it is discarded, and only then is
+// the session unplaced. While the discard is not confirmed the session
+// stays placing, and the same Create comes here again.
+func (l *Lifecycle) refused(ctx context.Context, run domain.RunID, p store.WorkerPlacement, cause error) (store.WorkerPlacement, error) {
+	r, ok, err := l.cfg.Placer.Reservation(string(run), p.Generation)
+	if err == nil && (!ok || r.Worker == "") {
+		err = errors.New("the placer keeps no selection for a create a worker refused")
+	}
+	if err == nil {
+		err = l.cfg.Unstage(ctx, run, r)
+	}
+	if err != nil {
+		return p, fmt.Errorf("%w: discard what was staged for session %s generation %d: %w", ErrUnsettled, run, p.Generation, errors.Join(cause, err))
 	}
 	return l.notMade(ctx, run, p, cause)
 }

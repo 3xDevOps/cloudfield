@@ -34,6 +34,8 @@ type records struct {
 	causes     []string
 	calls      []store.WorkerCall
 	open       bool
+	// made is the newest generation a worker made.
+	made int64
 	// host is the ID of the one joined machine.
 	host domain.HostID
 }
@@ -71,6 +73,7 @@ func (r *records) PlaceRunOnWorker(_ context.Context, run domain.RunID, generati
 		return store.ErrConflict
 	}
 	r.placements[run] = store.WorkerPlacement{State: store.WorkerPlaced, Worker: worker, Generation: generation}
+	r.made = generation
 	return nil
 }
 
@@ -113,6 +116,10 @@ func (r *records) AnswerWorkerCall(context.Context, string, string, string, time
 	}
 	r.open = false
 	return nil
+}
+
+func (r *records) WorkerGenerationMade(context.Context, domain.RunID) (int64, error) {
+	return r.made, nil
 }
 
 func (r *records) WorkerCallCount(context.Context, domain.RunID, int64) (int, error) {
@@ -242,6 +249,9 @@ type fixture struct {
 	// answer.
 	staged   []workerplacement.Reservation
 	stageErr error
+	// unstaged and unstageErr are the same of a discard.
+	unstaged   []workerplacement.Reservation
+	unstageErr error
 	// target is the replacement the controller gives.
 	target workerrecovery.Target
 	life   *Lifecycle
@@ -273,6 +283,10 @@ func newFixture(t *testing.T) *fixture {
 		Stage: func(_ context.Context, _ domain.RunID, r workerplacement.Reservation) error {
 			f.staged = append(f.staged, r)
 			return f.stageErr
+		},
+		Unstage: func(_ context.Context, _ domain.RunID, r workerplacement.Reservation) error {
+			f.unstaged = append(f.unstaged, r)
+			return f.unstageErr
 		},
 		Recovery: noPoints{}, Points: noPoints{}, State: workerpoint.Mapping{Dir: "state", Target: "/state"},
 		Admitted: func(context.Context, domain.RunID, int64) (workercapture.Admitted, error) {
@@ -749,5 +763,61 @@ func TestACreateIsSentOnlyAfterItsCheckoutIsStaged(t *testing.T) {
 	}
 	if len(f.staged) != 2 || f.staged[0] != f.staged[1] || f.staged[0].Worker != "worker-a" || len(f.placer.created) != 1 || f.placer.created[0].Generation != 1 {
 		t.Fatalf("staged %+v, created %+v; want the same reservation staged twice and one create of generation 1", f.staged, f.placer.created)
+	}
+}
+
+// What was staged for a create its worker refused is discarded before
+// the session is unplaced, and a discard that is not confirmed keeps the
+// session placing. A create never sent to a worker discards nothing.
+func TestOnlyARefusedCreateDiscardsWhatWasStaged(t *testing.T) {
+	t.Parallel()
+	end := testNow.Add(time.Hour)
+	f := newFixture(t)
+	f.placer.reservation, f.placer.reserved = selected(1), true
+	f.placer.reply = &hostpb.CallReply{Status: hostcall.StatusRefused, Error: "no room"}
+	f.unstageErr = errors.New("no answer")
+	for range 2 {
+		if _, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end); !errors.Is(err, ErrUnsettled) {
+			t.Fatalf("Create with a discard that was not confirmed: %v; want ErrUnsettled", err)
+		}
+		f.want(t, store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1})
+	}
+	f.unstageErr = nil
+	if _, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end); !errors.Is(err, ErrRefused) {
+		t.Fatalf("Create: %v; want ErrRefused", err)
+	}
+	f.want(t, store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1})
+	if len(f.unstaged) != 3 || f.unstaged[2] != selected(1) {
+		t.Fatalf("discards %+v; want the refused create's reservation each time", f.unstaged)
+	}
+
+	for name, set := range map[string]func(*placer){
+		"failed":  func(p *placer) { p.reply = &hostpb.CallReply{Status: hostcall.StatusFailed} },
+		"expired": func(p *placer) { p.reply, p.err = nil, workerplacement.ErrExpired },
+	} {
+		g := newFixture(t)
+		g.placer.reservation, g.placer.reserved = selected(1), name == "failed"
+		set(g.placer)
+		_, _ = g.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end)
+		if len(g.unstaged) != 0 {
+			t.Fatalf("%s: %d discards; want none", name, len(g.unstaged))
+		}
+	}
+}
+
+// A session a worker once made a sandbox of is not created anew when it
+// is unplaced: nothing is reserved, selected or staged for it.
+func TestASessionThatHadASandboxIsNotMadeAnew(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.records.placements[testRun] = store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1}
+	f.records.made = 1
+	f.placer.reservation, f.placer.reserved = selected(2), true
+	if _, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", testNow.Add(time.Hour)); !errors.Is(err, ErrState) {
+		t.Fatalf("Create of a session that had a sandbox: %v; want ErrState", err)
+	}
+	f.want(t, store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1})
+	if f.placer.selects != 0 || len(f.staged) != 0 || len(f.placer.created) != 0 {
+		t.Fatalf("selects %d, stages %d, creates %d; want none", f.placer.selects, len(f.staged), len(f.placer.created))
 	}
 }
