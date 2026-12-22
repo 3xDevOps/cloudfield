@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
@@ -89,5 +90,90 @@ func TestAPlacedSandboxOfAnEarlierEpochStaysPlaced(t *testing.T) {
 	f.want(t, placed)
 	if len(f.left) != 0 || len(f.records.causes) != 0 {
 		t.Fatalf("asked of %+v and unplaced for %v; want neither", f.left, f.records.causes)
+	}
+}
+
+// A started sandbox of an earlier epoch is only taken off its worker. It
+// is stopped once the admission kept of exactly its create answers, which
+// the caller reads from the worker's own record, and not before. It is
+// never paused, resumed or booted under that reservation.
+func TestAStartedSandboxOfAnEarlierEpochIsOnlyStopped(t *testing.T) {
+	t.Parallel()
+	placed := store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
+	started := selected(1)
+	started.Create.State = hostcall.StatusDone
+	started.Boot = workerplacement.Call{ID: "boot-1", Seq: 3, State: hostcall.StatusDone}
+	earlier := func(t *testing.T) *fixture {
+		f := newFixture(t)
+		f.records.placements[testRun] = placed
+		f.placer.reservation, f.placer.reserved, f.placer.earlier = started, true, true
+		return f
+	}
+	t.Run("not while its worker's record does not answer", func(t *testing.T) {
+		t.Parallel()
+		f := earlier(t)
+		if _, err := f.life.Stop(t.Context(), testRun); !errors.Is(err, workerplacement.ErrSuperseded) {
+			t.Fatalf("Stop with no admission kept: %v; want ErrSuperseded", err)
+		}
+		if calls := f.workers["worker-a"].calls; len(calls) != 0 || len(f.routes) != 0 {
+			t.Fatalf("calls on the worker %v, routes %q; want none", calls, f.routes)
+		}
+		f.want(t, placed)
+	})
+	t.Run("once it does, and nothing else", func(t *testing.T) {
+		t.Parallel()
+		f := earlier(t)
+		f.admitErr = nil
+		for name, call := range map[string]func() error{
+			"Pause":  func() error { _, err := f.life.Pause(t.Context(), testRun); return err },
+			"Resume": func() error { return f.life.Resume(t.Context(), testRun) },
+			"Boot":   func() error { return f.life.Boot(t.Context(), testRun) },
+		} {
+			if err := call(); !errors.Is(err, workerplacement.ErrSuperseded) {
+				t.Fatalf("%s of a sandbox of an earlier epoch: %v; want ErrSuperseded", name, err)
+			}
+		}
+		if calls := f.workers["worker-a"].calls; len(calls) != 0 {
+			t.Fatalf("calls on the worker %v; want none before the stop", calls)
+		}
+		// The stop is done; the point it owes cannot be stored here.
+		_, _ = f.life.Stop(t.Context(), testRun)
+		calls := f.workers["worker-a"].calls
+		if len(calls) != 1 || calls[0].GetOp() != "stop" || calls[0].GetGeneration() != 1 {
+			t.Fatalf("calls on the worker %v; want the one stop of generation 1", calls)
+		}
+		p := f.placer
+		if p.reservation != started || p.selects != 0 || len(p.created) != 0 || len(p.booted) != 0 || p.settled != 0 || len(f.staged) != 0 || len(f.unstaged) != 0 {
+			t.Fatalf("under the earlier reservation, now %+v: %d selections, creates %+v, boots %v, %d settled, %d staged, %d discarded; want none", p.reservation, p.selects, p.created, p.booted, p.settled, len(f.staged), len(f.unstaged))
+		}
+		f.want(t, placed)
+	})
+}
+
+// Reconcile unplaces a session placing at a generation of an earlier
+// epoch only once that create is shown to have left nothing, and says
+// what it read until then.
+func TestReconcileMovesOnFromAnEarlierEpochOnlyOnProof(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	placing := store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1}
+	f.records.placements[testRun] = placing
+	old := selected(1)
+	old.Create.State = workerplacement.Sent
+	f.placer.reservation, f.placer.reserved, f.placer.earlier = old, true, true
+	f.leftErr = errors.New("its worker is not confirmed lost")
+	findings, err := f.life.Reconcile(t.Context())
+	if err != nil || len(findings) != 1 || findings[0].Now != placing || findings[0].Note == "" {
+		t.Fatalf("Reconcile with nothing shown = %+v, %v; want one finding that leaves the session placing", findings, err)
+	}
+	f.want(t, placing)
+	f.leftErr = nil
+	unplaced := store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1}
+	if findings, err = f.life.Reconcile(t.Context()); err != nil || len(findings) != 1 || findings[0].Was != placing || findings[0].Now != unplaced {
+		t.Fatalf("Reconcile once it left nothing = %+v, %v; want the session unplaced at generation 1", findings, err)
+	}
+	f.want(t, unplaced)
+	if p := f.placer; p.reservation != old || p.settled != 0 || len(f.unstaged) != 0 || len(f.records.causes) != 1 || f.records.causes[0] != CauseNotMade {
+		t.Fatalf("the earlier reservation is %+v, %d settled, %d discarded, unplaced for %v; want it untouched and one %q", p.reservation, p.settled, len(f.unstaged), f.records.causes, CauseNotMade)
 	}
 }
