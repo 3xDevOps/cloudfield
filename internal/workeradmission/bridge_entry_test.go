@@ -20,6 +20,7 @@ import (
 
 	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
 // What a harness sets to run TestAdmissionOverAnInheritedExchange. Every
@@ -234,8 +235,11 @@ func (x *exchangeRun) names(worker string) bool {
 }
 
 // read makes one read and returns what is stored after it. confirmed says
-// the read ended with a current view installed and nothing held.
-func (x *exchangeRun) read(ctx context.Context, logf func(string, ...any)) (st State, confirmed bool, err error) {
+// the read ended with a current view installed and nothing held. superseded
+// is the lowest revision of a superseded answer to this very read that the
+// Reader took, with the evidence beside it taken whole, and 0 otherwise:
+// what an earlier read or a current answer left stored is not that.
+func (x *exchangeRun) read(ctx context.Context, logf func(string, ...any)) (st State, confirmed bool, superseded uint64, err error) {
 	readErr := x.f.Refresh(ctx)
 	if readErr != nil {
 		// A read that fails as the one before it is not logged again.
@@ -244,11 +248,16 @@ func (x *exchangeRun) read(ctx context.Context, logf func(string, ...any)) (st S
 			logf("read: %v", readErr)
 		}
 		if _, ended := x.signals(); ended != nil {
-			return State{}, false, ended
+			return State{}, false, 0, ended
 		}
 	}
+	x.b.mu.Lock()
+	if m := x.b.read; errors.Is(readErr, ErrNoCurrentView) && m != nil && m.Status == "superseded" && x.b.refused == nil {
+		superseded = m.MinRevision
+	}
+	x.b.mu.Unlock()
 	st, _, err = x.state.Load()
-	return st, readErr == nil, err
+	return st, readErr == nil, superseded, err
 }
 
 // change follows worker through a change made in two steps after the
@@ -257,9 +266,10 @@ func (x *exchangeRun) read(ctx context.Context, logf func(string, ...any)) (st S
 //
 //  1. a signal from the child that came after that install, and the hold
 //     it raises;
-//  2. a read with no usable view, that raised the lowest revision a view
-//     may have above the installed one, with worker named in the deny list
-//     verified and stored here, and still held: then mark(markHeld);
+//  2. a read answered as superseded, whose answer the Reader took and so
+//     raised the lowest revision a view may have above the installed one,
+//     with the evidence beside it taken whole and worker named in the deny
+//     list verified and stored here, and still held: then mark(markHeld);
 //  3. a confirmed view, at or above that revision, in which worker is
 //     withdrawn with no cover for residents and still named in that list.
 //
@@ -291,14 +301,14 @@ func (x *exchangeRun) change(ctx context.Context, first State, worker string, ma
 
 	var floor uint64
 	for floor == 0 {
-		st, confirmed, err := x.read(ctx, logf)
+		st, confirmed, superseded, err := x.read(ctx, logf)
 		switch {
 		case err != nil:
 			return err
 		case confirmed:
 			return fmt.Errorf("revision %d was confirmed before any read held a higher lowest revision with %s denied", st.Bound.Revision, worker)
-		case st.MinRevision > first.Bound.Revision && x.names(worker) && x.f.Held():
-			floor = st.MinRevision
+		case superseded > first.Bound.Revision && st.MinRevision == superseded && x.names(worker) && x.f.Held():
+			floor = superseded
 		case ctx.Err() != nil:
 			return fmt.Errorf("no read held a lowest revision above %d with %s denied", first.Bound.Revision, worker)
 		}
@@ -307,7 +317,7 @@ func (x *exchangeRun) change(ctx context.Context, first State, worker string, ma
 	mark(markHeld)
 
 	for {
-		st, confirmed, err := x.read(ctx, logf)
+		st, confirmed, _, err := x.read(ctx, logf)
 		switch {
 		case err != nil:
 			return err
@@ -486,8 +496,14 @@ func TestAdmissionOverPipesWithAScriptedChild(t *testing.T) {
 // withdrawn is k.current's answer at revision 8, beside deny list number 2,
 // with worker withdrawn under a new order.
 func (k *bridgeBench) withdrawn(worker string, residentOnly bool, denied ...string) func(bridgeRequest) []any {
+	return k.withdrawnAt("view-b", 8, 13, worker, residentOnly, denied...)
+}
+
+// withdrawnAt is withdrawn in the view named envelope at revision and
+// issuance.
+func (k *bridgeBench) withdrawnAt(envelope string, revision, issuance uint64, worker string, residentOnly bool, denied ...string) func(bridgeRequest) []any {
 	return func(req bridgeRequest) []any {
-		lines := k.current("view-b", 8, 13, true, 2, denied...)(req)
+		lines := k.current(envelope, revision, issuance, true, 2, denied...)(req)
 		rows := lines[0].(map[string]any)["view"].(map[string]any)["workers"].([]any)
 		for i, row := range rows {
 			if row.(map[string]any)["worker"] == worker {
@@ -576,6 +592,18 @@ func TestAdmissionChangeWithAScriptedChild(t *testing.T) {
 			func(k *bridgeBench) func(bridgeRequest) []any {
 				return k.withdrawn("w2", false, "w2")
 			}, nil, false, "was confirmed before"},
+		{"a confirmed view dated ahead beside the denial, then a withdrawal above it", false, true,
+			func(k *bridgeBench) func(bridgeRequest) []any {
+				read := k.current("view-b", 8, 13, true, 2, "w2")
+				return func(req bridgeRequest) []any {
+					lines := read(req)
+					lines[0].(map[string]any)["view"].(map[string]any)["issued_at"] = signed.At(k.c.at.Add(2 * time.Second))
+					return lines
+				}
+			},
+			func(k *bridgeBench) func(bridgeRequest) []any {
+				return k.withdrawnAt("view-c", 9, 14, "w2", false, "w2")
+			}, false, "no read held"},
 		{"a denial of the other worker", false, true,
 			func(k *bridgeBench) func(bridgeRequest) []any { return k.superseded(8, "w1") }, nil, false, "no read held"},
 		{"a list that names the worker's team and not the worker", false, true,

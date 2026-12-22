@@ -122,7 +122,8 @@ type Config struct {
 	Authorized func(ctx context.Context, scope Scope, worker string) (Assignment, error)
 	// Limits refuses the VM of r that the limits applied to scope's team
 	// now do not allow, and any VM while it cannot tell. r is the create
-	// as it was reserved, the same at every attempt.
+	// as it was reserved, the same at every attempt. Each attempt asks
+	// twice: before a worker is selected and before the statement is signed.
 	Limits func(ctx context.Context, scope Scope, r Request) error
 	// Unused returns nil only while this controller's record of the calls
 	// it makes to machines holds none for generation of session. It is
@@ -168,10 +169,12 @@ func New(cfg Config) (*Placer, error) {
 // generation's first, which only a generation nothing else calls for
 // allows: the worker's own admit is 1, the create 2 and the first boot 3.
 // The generation is the Placer's alone from then on.
-// A selection that names another worker or order than the one stored is
-// refused. Before the statement is signed the selection is checked against
-// the team's assignments as the controller verified them, and the VM
-// against the limits applied to the team. That the create is about to
+// The VM is checked against the limits applied to the team before the
+// service is asked, so a create they refuse reserves no worker. A selection
+// that names another worker or order than the one stored is refused. Before
+// the statement is signed the selection is checked against the team's
+// assignments as the controller verified them, and the VM against the
+// limits again, as they are after the selection. That the create is about to
 // leave is stored before it does, and its answer once the worker gave
 // one. An error leaves the reservation as it is.
 func (p *Placer) Create(ctx context.Context, want Want, spec *hostpb.HostSpec) (*hostpb.CallReply, error) {
@@ -185,6 +188,9 @@ func (p *Placer) Create(ctx context.Context, want Want, spec *hostpb.HostSpec) (
 	}
 	if r.Closed || p.cfg.Now().After(r.Request.CreateBy.Time) {
 		return nil, p.close(r)
+	}
+	if err = p.limits(ctx, r); err != nil {
+		return nil, err
 	}
 	reply, err := p.cfg.Selector.Select(ctx, r.Request)
 	if err != nil {
@@ -201,8 +207,8 @@ func (p *Placer) Create(ctx context.Context, want Want, spec *hostpb.HostSpec) (
 	if err != nil {
 		return nil, err
 	}
-	if err = p.cfg.Limits(ctx, p.cfg.Scope, r.Request); err != nil {
-		return nil, fmt.Errorf("worker placement: the team's limits: %w", err)
+	if err = p.limits(ctx, r); err != nil {
+		return nil, err
 	}
 	doc, err := placementv1.SignStatement(p.cfg.Key, statement)
 	if err != nil {
@@ -217,6 +223,13 @@ func (p *Placer) Create(ctx context.Context, want Want, spec *hostpb.HostSpec) (
 	}
 	req := &hostpb.CallRequest{OpId: r.Create.ID, RunId: want.Session, Generation: want.Generation, Seq: r.Create.Seq, Op: "create", Spec: spec}
 	return p.answer(r, createOf, req)(calls.Create(ctx, doc, req))
+}
+
+func (p *Placer) limits(ctx context.Context, r Reservation) error {
+	if err := p.cfg.Limits(ctx, p.cfg.Scope, r.Request); err != nil {
+		return fmt.Errorf("worker placement: the team's limits: %w", err)
+	}
+	return nil
 }
 
 // FirstBoot starts the VM that Create made for generation of session, on
