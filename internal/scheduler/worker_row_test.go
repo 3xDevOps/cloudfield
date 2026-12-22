@@ -36,26 +36,27 @@ func TestASessionOnWorkersGetsNoSandboxOfThisServer(t *testing.T) {
 }
 
 // fakeWorkerSessions takes every session it is asked about when machine
-// is set, and keeps who it was asked about.
+// is set, and keeps the sessions it was asked about, as the scheduler
+// holds them.
 type fakeWorkerSessions struct {
 	machine string
 	err     error
 
 	mu    sync.Mutex
-	asked []domain.RunID
+	asked []*domain.Run
 }
 
 func (f *fakeWorkerSessions) Session(_ context.Context, run *domain.Run) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.asked = append(f.asked, run.ID)
+	f.asked = append(f.asked, run)
 	return f.machine, f.err
 }
 
-func (f *fakeWorkerSessions) askedOf() []domain.RunID {
+func (f *fakeWorkerSessions) askedOf() []*domain.Run {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]domain.RunID(nil), f.asked...)
+	return append([]*domain.Run(nil), f.asked...)
 }
 
 // A session the workers take at its first start is handed to the runtime,
@@ -65,14 +66,15 @@ func TestASessionTheWorkersTakeIsStartedThroughTheRuntime(t *testing.T) {
 	workers := &fakeWorkerSessions{machine: "workers:none"}
 	e := newTestEnv(t, func(c *Config) { c.WorkerSessions = workers })
 	run, c := e.launchFake(t, "on a worker")
-	if asked := workers.askedOf(); len(asked) != 1 || asked[0] != run.ID {
-		t.Fatalf("the workers were asked about %v; want session %s once", asked, run.ID)
+	asked := workers.askedOf()
+	if len(asked) != 1 || asked[0].ID != run.ID {
+		t.Fatalf("the workers were asked about %d sessions; want session %s once", len(asked), run.ID)
 	}
 	if c.spec.CreationKey != string(run.ID) {
 		t.Fatalf("the runtime made a sandbox for %q; want session %s", c.spec.CreationKey, run.ID)
 	}
-	if run.Machine != workers.machine {
-		t.Fatalf("the launched session is on machine %q; want %q", run.Machine, workers.machine)
+	if asked[0].Machine != workers.machine {
+		t.Fatalf("the scheduler holds the session on machine %q; want %q", asked[0].Machine, workers.machine)
 	}
 }
 
