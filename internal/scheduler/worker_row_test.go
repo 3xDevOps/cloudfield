@@ -3,6 +3,9 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -168,4 +171,158 @@ func TestAWorkerSessionKeepsTheLayoutItWasCreatedFrom(t *testing.T) {
 			}
 		})
 	}
+}
+
+// replacingRuntime is the Enhanced test runtime, VM-shaped, that keeps a
+// layout for each sandbox it made and what it was asked to prepare.
+type replacingRuntime struct {
+	vmACPRuntime
+	layout string
+	err    error
+
+	mu       sync.Mutex
+	prepared []runtime.Spec
+	asked    []string
+}
+
+func (r *replacingRuntime) Layout(runtime.ID) (string, bool) { return r.layout, r.layout != "" }
+
+func (r *replacingRuntime) PrepareReplacement(_ context.Context, spec runtime.Spec, generation int64, layout string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.prepared = append(r.prepared, spec)
+	r.asked = append(r.asked, fmt.Sprintf("generation %d layout %s", generation, layout))
+	return r.err
+}
+
+func newReplacingEnv(t *testing.T, layout string, workers *fakeWorkerSessions) (*testEnv, *replacingRuntime) {
+	t.Helper()
+	var rt *replacingRuntime
+	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), func(cfg *Config) {
+		rt = &replacingRuntime{vmACPRuntime: vmACPRuntime{cfg.Runtime.(*acpRuntime)}, layout: layout}
+		cfg.Runtime = rt
+		cfg.WorkerSessions = workers
+	})
+	withCoordination(t, e)
+	return e, rt
+}
+
+func (e *testEnv) launchCodex(t *testing.T) *domain.Run {
+	t.Helper()
+	run, err := e.sched.LaunchWithOptions(domain.WithInPerson(t.Context()), e.ws.ID, e.member.ID, e.member.ID, "say pong", "codex", domain.LaunchACP, domain.LaunchOptions{})
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	return run
+}
+
+// The sandbox prepared in place of a worker session's is built from the
+// session's row and record as its start built it: the same image, user,
+// ceilings and mounts. Nothing is created, provisioned or written for it.
+func TestAReplacementIsPreparedAsTheSessionWasStarted(t *testing.T) {
+	t.Parallel()
+	workers := &fakeWorkerSessions{machine: "worker-a"}
+	e, rt := newReplacingEnv(t, "layout-1", workers)
+	run := e.launchCodex(t)
+	e.opened(t, run.ID)
+	created := e.rt.byName(string(run.ID)).spec
+	record := func() string {
+		t.Helper()
+		sc, err := e.sched.readSidecar(run.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// What a start writes of its sandbox. The rest follows the agent,
+		// which works on while the test runs.
+		return fmt.Sprintf("%s %s %s %s %s %s %s %v %s %v", sc.ContainerID, sc.WorkerLayout, sc.BridgeDigest, sc.BridgePath, sc.CoordDir,
+			sc.RunUser, sc.Home, sc.Scoped, sc.LoginMember, sc.Starting)
+	}
+	before := record()
+	e.rt.mu.Lock()
+	creates := e.rt.seq
+	e.rt.mu.Unlock()
+	for range 2 {
+		if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if want := []string{"generation 2 layout layout-1", "generation 2 layout layout-1"}; !slices.Equal(rt.asked, want) {
+		t.Fatalf("prepared %v; want %v", rt.asked, want)
+	}
+	for i, spec := range rt.prepared {
+		if spec.Image != created.Image || spec.User != created.User || spec.CPULimit != created.CPULimit || spec.MemoryLimitBytes != created.MemoryLimitBytes ||
+			spec.PidsLimit != created.PidsLimit || spec.Sudo != created.Sudo || spec.NestedDocker != created.NestedDocker || spec.SetupScript != created.SetupScript ||
+			spec.WorktreeMountPath != created.WorktreeMountPath || spec.CreationKey != created.CreationKey || !slices.Equal(spec.Command, created.Command) {
+			t.Errorf("prepare %d: the sandbox differs from the one the start made:\n%+v\n%+v", i, spec, created)
+		}
+		if !slices.Equal(spec.Mounts, created.Mounts) {
+			t.Errorf("prepare %d: mounts %+v; want the start's %+v", i, spec.Mounts, created.Mounts)
+		}
+		if !maps.Equal(spec.Env, created.Env) {
+			t.Errorf("prepare %d: the environment differs from the start's", i)
+		}
+	}
+	e.rt.mu.Lock()
+	defer e.rt.mu.Unlock()
+	if e.rt.seq != creates {
+		t.Errorf("preparing made %d sandboxes", e.rt.seq-creates)
+	}
+	if after := record(); after != before {
+		t.Errorf("preparing changed the session's record:\n%s\n%s", before, after)
+	}
+}
+
+// Without a layout in the session's record, for a session that is not on
+// workers and for any other kind of session nothing is prepared, and what
+// the runtime refuses is the error.
+func TestAReplacementIsRefusedWithoutMatchingEvidence(t *testing.T) {
+	t.Parallel()
+	t.Run("no layout kept", func(t *testing.T) {
+		t.Parallel()
+		e, rt := newReplacingEnv(t, "", &fakeWorkerSessions{machine: "worker-a"})
+		run := e.launchCodex(t)
+		e.opened(t, run.ID)
+		if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, 2); err == nil || !strings.Contains(err.Error(), "keeps no layout") {
+			t.Fatalf("prepare = %v; want a refusal for the missing layout", err)
+		}
+		if len(rt.asked) != 0 {
+			t.Fatalf("the runtime was asked %v", rt.asked)
+		}
+	})
+	t.Run("a layout that does not match", func(t *testing.T) {
+		t.Parallel()
+		e, rt := newReplacingEnv(t, "layout-1", &fakeWorkerSessions{machine: "worker-a"})
+		run := e.launchCodex(t)
+		e.opened(t, run.ID)
+		rt.err = errors.New("would not be laid out as that one was")
+		if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, 2); !errors.Is(err, rt.err) {
+			t.Fatalf("prepare = %v; want the runtime's refusal", err)
+		}
+	})
+	t.Run("a session of this server", func(t *testing.T) {
+		t.Parallel()
+		e, rt := newReplacingEnv(t, "layout-1", &fakeWorkerSessions{})
+		run := e.launchCodex(t)
+		e.opened(t, run.ID)
+		if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, 2); err == nil || !strings.Contains(err.Error(), "not a session on workers") {
+			t.Fatalf("prepare = %v; want a refusal", err)
+		}
+		if len(rt.asked) != 0 {
+			t.Fatalf("the runtime was asked %v", rt.asked)
+		}
+	})
+	t.Run("another agent", func(t *testing.T) {
+		t.Parallel()
+		e, rt := newReplacingEnv(t, "layout-1", &fakeWorkerSessions{machine: "worker-a"})
+		run := e.launchClaude(t, "say pong", domain.LaunchOptions{})
+		e.opened(t, run.ID)
+		if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, 2); err == nil || !strings.Contains(err.Error(), "only an Enhanced Codex session") {
+			t.Fatalf("prepare = %v; want a refusal", err)
+		}
+		if len(rt.asked) != 0 {
+			t.Fatalf("the runtime was asked %v", rt.asked)
+		}
+	})
 }

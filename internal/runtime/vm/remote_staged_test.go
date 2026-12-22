@@ -600,3 +600,61 @@ func TestPrepareIsWhatACreateWouldSendAndAsksNothing(t *testing.T) {
 		t.Error("prepared a session for machines that stage no disks")
 	}
 }
+
+// A replacement is held only with the layout its session's VM was created
+// with, is taken once and for its generation alone, and leaves the VM it
+// would replace routed where it is. Preparing it again asks for the same
+// stage and holds the same spec.
+func TestAReplacementIsHeldOnlyWithTheLayoutItReplaces(t *testing.T) {
+	hosts := newStagerHosts()
+	r := stagedRuntime(t, hosts)
+	spec := stagedSessionSpec(t)
+	id, err := r.Create(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout, _ := r.Layout(id)
+	source, _ := r.remote.on("run-a")
+	host, generation, calls := source.host, source.generation, len(hosts.sent())
+
+	other := stagedSessionSpec(t)
+	other.Image = "aether/standard:2"
+	for name, refused := range map[string]error{
+		"no layout kept":      r.PrepareReplacement(t.Context(), spec, 3, ""),
+		"another layout kept": r.PrepareReplacement(t.Context(), spec, 3, "sum of another layout"),
+		"another image":       r.PrepareReplacement(t.Context(), other, 3, layout),
+	} {
+		if refused == nil {
+			t.Errorf("%s: prepared", name)
+		}
+	}
+	if _, held := r.TakeReplacement("run-a", 3); held {
+		t.Fatal("a refused replacement is held")
+	}
+
+	spec.Env["TOKEN"] = "rotated"
+	var first Prepared
+	for i := range 2 {
+		if err = r.PrepareReplacement(t.Context(), spec, 3, layout); err != nil {
+			t.Fatal(err)
+		}
+		if _, held := r.TakeReplacement("run-a", 4); held {
+			t.Fatal("a replacement was taken for another generation")
+		}
+		p, held := r.TakeReplacement("run-a", 3)
+		if !held || p.Layout != layout || !slices.Contains(p.Spec.GetEnv(), "TOKEN=rotated") {
+			t.Fatalf("held %v, layout %q, env %v", held, p.Layout, p.Spec.GetEnv())
+		}
+		if i == 0 {
+			first = p
+		} else if !proto.Equal(first.Spec, p.Spec) {
+			t.Error("preparing again gave another spec")
+		}
+		if _, held = r.TakeReplacement("run-a", 3); held {
+			t.Fatal("a replacement was taken twice")
+		}
+	}
+	if now, ok := r.remote.on("run-a"); !ok || now.host != host || now.generation != generation || len(hosts.sent()) != calls {
+		t.Errorf("preparing changed the route of the VM it would replace, or called its machine: %v", hosts.sent())
+	}
+}
