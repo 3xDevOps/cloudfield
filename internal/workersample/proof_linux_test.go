@@ -25,6 +25,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/sysstats"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
+	workerv1 "github.com/3xDevOps/cloudfield/wire/worker/v1"
 )
 
 const (
@@ -150,6 +151,21 @@ func TestProofLoad(t *testing.T) {
 		}
 		time.Sleep(period - busy)
 	}
+}
+
+// proofIDs is the comma-separated ids in the environment variable name,
+// as many as defaults, or defaults where it is not set.
+func proofIDs(t *testing.T, name string, defaults ...string) []string {
+	t.Helper()
+	value := os.Getenv(name)
+	if value == "" {
+		return defaults
+	}
+	ids := strings.Split(value, ",")
+	if len(ids) != len(defaults) {
+		t.Fatalf("%s names %d ids, want %d", name, len(ids), len(defaults))
+	}
+	return ids
 }
 
 // proofCgroups makes cgroups and takes them away again, deepest first.
@@ -370,6 +386,10 @@ func onlineCPUs() (uint64, error) {
 //	WORKERSAMPLE_PROOF_DIR     a folder on the file system to measure (default: the temporary folder)
 //	WORKERSAMPLE_PROOF_CGROUP  the cgroup root (default /sys/fs/cgroup)
 //	WORKERSAMPLE_PROOF_OUT     a file to write the result to as JSON
+//	WORKERSAMPLE_PROOF_WORKER  the worker id of the sample
+//	WORKERSAMPLE_PROOF_TEAMS   the keys of the two teams, as "k1,k2"
+//	WORKERSAMPLE_PROOF_VMS     the ids of the first team's awake and stopped VM and the second team's VM, as "v1,v2,v3"
+//	WORKERSAMPLE_PROOF_EMPTY_TEAM  the key of a third team, assigned and with no VM
 //	WORKERSAMPLE_PROOF_GAPS=1  log the error of each gap, which may name paths
 func TestSyntheticProof(t *testing.T) {
 	if os.Getenv("WORKERSAMPLE_PROOF") != "1" {
@@ -386,6 +406,28 @@ func TestSyntheticProof(t *testing.T) {
 	if parent == "" {
 		parent = os.TempDir()
 	}
+	worker := proofIDs(t, "WORKERSAMPLE_PROOF_WORKER", testWorker)[0]
+	vmIDs := proofIDs(t, "WORKERSAMPLE_PROOF_VMS", "a1", "a2", "b1")
+	var teams []teamkey.Key
+	for _, id := range proofIDs(t, "WORKERSAMPLE_PROOF_TEAMS", proofTeamA.String(), proofTeamB.String()) {
+		teams = append(teams, teamkey.Key(id))
+	}
+	if empty := os.Getenv("WORKERSAMPLE_PROOF_EMPTY_TEAM"); empty != "" {
+		teams = append(teams, teamkey.Key(empty))
+	}
+	// A key and an id become names of cgroups and folders below.
+	named := map[teamkey.Key]bool{}
+	for _, key := range teams {
+		if !key.Valid() || key == teamkey.Local || named[key] {
+			t.Fatalf("team key %q is no assigned key or is named twice", key)
+		}
+		named[key] = true
+	}
+	for _, id := range vmIDs {
+		if idErr := workerv1.CheckID(id); idErr != nil {
+			t.Fatal(idErr)
+		}
+	}
 	dataDir, err := os.MkdirTemp(parent, "workersample-proof-")
 	if err != nil {
 		t.Fatal(err)
@@ -397,11 +439,10 @@ func TestSyntheticProof(t *testing.T) {
 	})
 
 	vms := []*proofVM{
-		{team: proofTeamA, id: "a1", state: Awake, processes: 1, memory: 192 << 20, permille: 400, disk: 96 << 20},
-		{team: proofTeamA, id: "a2", state: Stopped, disk: 48 << 20},
-		{team: proofTeamB, id: "b1", state: Awake, processes: 3, memory: 64 << 20, permille: 100, disk: 64 << 20},
+		{team: teams[0], id: vmIDs[0], state: Awake, processes: 1, memory: 192 << 20, permille: 400, disk: 96 << 20},
+		{team: teams[0], id: vmIDs[1], state: Stopped, disk: 48 << 20},
+		{team: teams[1], id: vmIDs[2], state: Awake, processes: 3, memory: 64 << 20, permille: 100, disk: 64 << 20},
 	}
-	teams := []teamkey.Key{proofTeamA, proofTeamB}
 
 	controllers, err := os.ReadFile(filepath.Join(cgroupRoot, "cgroup.subtree_control"))
 	if err != nil {
@@ -453,7 +494,7 @@ func TestSyntheticProof(t *testing.T) {
 	var machineRead MachineReading
 	var reserveRead ReserveReading
 	machine, reserve := Machine("/proc", dataDir), ReserveOf(cgroupRoot, dataDir)
-	sampler, err := New(testWorker, Sources{
+	sampler, err := New(worker, Sources{
 		Inventory:     proofInventory{vms},
 		AssignedTeams: func() []teamkey.Key { return teams },
 		Slice:         SliceOf(teamslice.NewAt(nil, cgroupRoot)),
