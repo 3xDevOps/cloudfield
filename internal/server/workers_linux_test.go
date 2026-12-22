@@ -1,0 +1,418 @@
+//go:build linux
+
+package server
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/fleetlink"
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/operator"
+	"github.com/3xDevOps/cloudfield/internal/provision/provisiontest"
+	"github.com/3xDevOps/cloudfield/internal/workeradmission"
+	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
+	"github.com/3xDevOps/cloudfield/internal/workerplacement"
+	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
+	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
+	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
+)
+
+const (
+	workersOperator = "example-operator"
+	workersCell     = "cell-1"
+	workersTeam     = "tabcdefghijkl"
+	workersReader   = "reader-1"
+	workersRef      = "1111111111111111111111111111111111111111111111111111111111111111"
+)
+
+// workerEnd stands in for a worker's connection: it keeps each statement
+// a create came with and answers every call as done.
+type workerEnd struct {
+	mu         sync.Mutex
+	statements []string
+	boots      int
+	shuts      int
+	// admission and refuses are what Admitted answers.
+	admission workercheck.Admission
+	refuses   error
+}
+
+func (e *workerEnd) Create(_ context.Context, statement string, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.statements = append(e.statements, statement)
+	return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusDone}, nil
+}
+
+func (e *workerEnd) FirstBoot(_ context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.boots++
+	return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusDone}, nil
+}
+
+func (e *workerEnd) Admitted(context.Context, string, int64) (workercheck.Admission, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.admission, e.refuses
+}
+
+func (e *workerEnd) shut() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.shuts++
+}
+
+// viewSource stands in for the current-state reader's client: it hands
+// over its evidence with each read and answers with the one view it holds.
+// Nothing here signs or verifies a view.
+type viewSource struct {
+	reports  workeradmission.Reports
+	evidence workeradmission.Evidence
+	view     workeradmission.View
+}
+
+type viewExchange struct{ s *viewSource }
+
+func (viewExchange) Channel() string { return "channel-1" }
+func (viewExchange) Peer() string    { return workersReader }
+func (viewExchange) Close() error    { return nil }
+
+func (x viewExchange) Current(_ context.Context, q workeradmission.Query) (workeradmission.Answer, error) {
+	if err := x.s.reports.Evidence(x.s.evidence); err != nil {
+		return workeradmission.Answer{}, err
+	}
+	head := x.s.view.Head
+	head.Digest = sha256.Sum256([]byte("view"))
+	return workeradmission.Answer{Query: q, Kind: workeradmission.Current, Head: head, Envelope: "view"}, nil
+}
+
+func (s *viewSource) Dial(context.Context) (workeradmission.Exchange, error) {
+	return viewExchange{s}, nil
+}
+
+func (s *viewSource) Open(string, time.Time) (*workeradmission.View, error) {
+	v := s.view
+	return &v, nil
+}
+
+func (*viewSource) Confirm(context.Context, workeradmission.Answer) error { return nil }
+
+// workerSite is a controller of one team with its signed limits applied, a
+// selection service that gives worker w1 under order 5, and a reader's
+// client whose view assigns w1 under that order.
+type workerSite struct {
+	t        *testing.T
+	now      time.Time
+	host     ed25519.PrivateKey
+	identity ed25519.PrivateKey
+	source   *viewSource
+	policy   *operator.Policy
+	limits   *operator.SignedLimits
+	issuer   *provisiontest.Issuer
+	// selected counts the requests the selection service took, and used is
+	// what the record of calls answers.
+	selected atomic.Int32
+	used     error
+	*workers[*workerEnd]
+}
+
+func newWorkerSite(t *testing.T) *workerSite {
+	t.Helper()
+	s := &workerSite{t: t, now: time.Now(), issuer: provisiontest.New(t)}
+	s.issuer.Operator = workersOperator
+	_, s.host, _ = ed25519.GenerateKey(nil)
+	s.identity = s.issuer.Identity
+	name := placementv1.ControllerName(s.host.Public().(ed25519.PublicKey))
+	scope := workeradmission.Scope{Operator: workersOperator, Cell: workersCell, Team: workersTeam, ControllerKey: name, Epoch: 3}
+	issued, until := signed.At(s.now.Add(-time.Hour)), signed.At(s.now.Add(23*time.Hour))
+	s.source = &viewSource{
+		evidence: workeradmission.Evidence{
+			KeyCertificate: checktest.Sign(s.issuer.Root, signed.KeyCertificate, fleetv1.KeyCertificate{
+				Version: fleetv1.Version, Operator: workersOperator, Purpose: fleetv1.PurposeIdentity, CellID: workersCell, Seq: 1,
+				PublicKey: placementv1.ControllerName(s.identity.Public().(ed25519.PublicKey)), IssuedAt: issued, NotAfter: until,
+			}),
+			Floor: checktest.Sign(s.issuer.Root, signed.Floor, fleetv1.Floor{
+				Version: fleetv1.Version, Operator: workersOperator, Purpose: fleetv1.PurposeIdentity, CellID: workersCell, MinSeq: 1,
+			}),
+			TeamCertificate: checktest.Sign(s.identity, signed.TeamCertificate, workercheck.TeamCertificate{
+				Version: workercheck.Version, Operator: workersOperator, CellID: workersCell, TeamID: workersTeam, Epoch: 3,
+				PublicKey: name, IssuedAt: issued, NotAfter: until,
+			}),
+			DenyList: checktest.Sign(s.identity, signed.DenyList, fleetv1.DenyList{
+				Version: fleetv1.Version, Operator: workersOperator, CellID: workersCell, Seq: 1, IssuedAt: issued,
+				Controllers: []string{}, Workers: []string{}, Teams: []string{},
+			}),
+		},
+		view: workeradmission.View{
+			Scope: scope, Head: workeradmission.Head{Revision: 1, Issuance: 1}, IssuedAt: s.now.Add(-time.Minute), ExpiresAt: s.now.Add(time.Hour),
+			Complete: true, Workers: []workeradmission.Entry{{Worker: "w1", Action: workeradmission.Assign, OrderEpoch: 3, OrderSeq: 5, OrderRef: workersRef}},
+		},
+	}
+
+	var err error
+	if s.policy, err = operator.Open(filepath.Join(t.TempDir(), "operator.json"), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if s.limits, err = s.policy.BindSignedLimits(workersOperator, workersTeam, filepath.Join(t.TempDir(), "limits"), s.issuer.Anchor(), s.now); err != nil {
+		t.Fatal(err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/test/select", func(w http.ResponseWriter, r *http.Request) {
+		var q workerplacement.Request
+		if decodeErr := json.NewDecoder(r.Body).Decode(&q); decodeErr != nil {
+			http.Error(w, decodeErr.Error(), http.StatusBadRequest)
+			return
+		}
+		s.selected.Add(1)
+		_ = json.NewEncoder(w).Encode(workerplacement.Reply{OrderRef: workersRef, Statement: placementv1.Statement{
+			Version: q.Version, Cell: q.Cell, Worker: "w1", Team: q.Team, Controller: q.Controller, Epoch: q.Epoch,
+			Under: placementv1.UnderOrder, Seq: 5, Session: q.Session, Kind: q.Kind, Class: q.Class, Generation: q.Generation,
+			Shape: q.Shape, EndBy: q.EndBy, CreateID: q.CreateID, IssuedAt: q.IssuedAt, CreateBy: q.CreateBy,
+		}})
+	})
+	srv := httptest.NewUnstartedServer(mux)
+	srv.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert, MinVersion: tls.VersionTLS13}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	pin := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: s.now.Add(-time.Hour), NotAfter: s.now.Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, s.host.Public(), s.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s.workers, err = newWorkers[*workerEnd](WorkerSessions{
+		Anchor: s.issuer.Anchor(), Operator: workersOperator, Cell: workersCell, Team: workersTeam, Epoch: 3,
+		Reader: workersReader,
+		Source: func(r workeradmission.Reports) (workeradmission.Source, error) {
+			s.source.reports = r
+			return s.source, nil
+		},
+		Service:     fleetlink.Endpoint{URL: srv.URL, Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(pin[:])},
+		Certificate: tls.Certificate{Certificate: [][]byte{der}, PrivateKey: s.host}, Path: "/test/select",
+	}, t.TempDir(), s.host, s.policy, func(context.Context, string, int64) error { return s.used }, func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// allow applies signed limits number seq to the team: at most vcpus vCPUs
+// and memory bytes for the team, with the operator's hold when held.
+func (s *workerSite) allow(seq uint64, vcpus int, memory int64, held bool) {
+	s.t.Helper()
+	_, key, _ := ed25519.GenerateKey(nil)
+	issuer := *s.issuer
+	issuer.CellID = ""
+	doc := limitsv1.Document{
+		Version: limitsv1.Version, MinReader: 1, Operator: workersOperator, TeamID: workersTeam, Seq: seq,
+		IssuedAt: signed.At(s.now), NotAfter: signed.At(s.now.Add(24 * time.Hour)), Limits: limitsv1.Limits{VCPUs: vcpus, MemoryBytes: memory},
+	}
+	if held {
+		doc.Hold = &limitsv1.Hold{ReasonCode: "test"}
+	}
+	certs := []string{issuer.Certificate(s.t, key, "limits", seq, s.now)}
+	if err := s.limits.Apply(certs, checktest.Sign(key, signed.Limits, doc), s.now); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// link opens w1's link once the controller read its view, on end.
+func (s *workerSite) link(end *workerEnd) {
+	s.t.Helper()
+	_, key, _ := ed25519.GenerateKey(nil)
+	public := key.Public().(ed25519.PublicKey)
+	p := workeradmission.Presented{
+		PeerKey: public,
+		MachineCertificate: checktest.Sign(s.identity, signed.MachineCertificate, fleetv1.MachineCertificate{
+			Version: fleetv1.Version, Operator: workersOperator, CellID: workersCell, WorkerID: "w1",
+			PublicKey: placementv1.ControllerName(public), Classes: []string{},
+			IssuedAt: signed.At(s.now.Add(-time.Hour)), NotAfter: signed.At(s.now.Add(23 * time.Hour)),
+		}),
+		OrderAction: workeradmission.Assign, OrderRef: workersRef, OrderEpoch: 3, OrderSeq: 5,
+	}
+	var err error
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if _, err = s.control.Open(p, end, end.shut); err == nil {
+			return
+		}
+	}
+	s.t.Fatalf("w1's link did not open: %v", err)
+}
+
+func session(run string, cpus float64) (workerplacement.Want, *hostpb.HostSpec) {
+	return workerplacement.Want{Session: run, Generation: 1, Class: "standard", EndBy: time.Now().Add(time.Hour)},
+		&hostpb.HostSpec{Image: "aether/standard:1", CpuLimit: cpus, MemoryLimitBytes: 2 << 30}
+}
+
+// A create leaves only on a link the controller admitted after it read
+// its view, and what the controller then gives of the create is what it
+// stored and what the worker it placed it on recorded.
+func TestWorkersCreateOnlyOnAnAdmittedLink(t *testing.T) {
+	s := newWorkerSite(t)
+	s.allow(1, 4, 8<<30, false)
+	ctx := t.Context()
+	end := &workerEnd{}
+	want, spec := session("run-1", 1.5)
+
+	_, err := s.placer.Create(ctx, want, spec)
+	if !errors.Is(err, workerplacement.ErrNotAssigned) {
+		t.Fatalf("Create before the controller read its view = %v", err)
+	}
+	if _, _, err = s.reach(ctx, "w1"); !errors.Is(err, workeradmission.ErrNoLink) {
+		t.Fatalf("reach with no link open = %v", err)
+	}
+	if _, err = s.admitted(ctx, "run-1", 1); !errors.Is(err, workerplacement.ErrUnsettled) {
+		t.Fatalf("admitted before the create was made = %v", err)
+	}
+
+	go s.control.Run(ctx)
+	s.link(end)
+	if _, err = s.placer.Create(ctx, want, spec); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.placer.FirstBoot(ctx, "run-1", 1); err != nil {
+		t.Fatal(err)
+	}
+	if len(end.statements) != 1 || end.boots != 1 || s.selected.Load() != 2 {
+		t.Fatalf("the worker was sent %d creates and %d boots, and the service asked %d times", len(end.statements), end.boots, s.selected.Load())
+	}
+	conn, residentOnly, err := s.reach(ctx, "w1")
+	if err != nil || conn != end || residentOnly {
+		t.Fatalf("reach = %p, %v, %v", conn, residentOnly, err)
+	}
+
+	sent, err := placementv1.OpenStatement(end.statements[0], s.host.Public().(ed25519.PublicKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded := workercheck.Admission{
+		Under: workercheck.UnderOrder, GrantID: workersRef, Epoch: 3, Seq: 5, CreateID: sent.CreateID, CreatedAt: signed.At(s.now),
+	}
+	end.admission = recorded
+	got, err := s.admitted(ctx, "run-1", 1)
+	if err != nil || got.Statement != sent || got.OrderRef != workersRef || got.Admission != recorded {
+		t.Fatalf("admitted = %+v, %v", got, err)
+	}
+	for name, edit := range map[string]func(*workercheck.Admission){
+		"another create":   func(a *workercheck.Admission) { a.CreateID = "other" },
+		"another order":    func(a *workercheck.Admission) { a.GrantID = "2222222222222222222222222222222222222222222222222222222222222222" },
+		"another epoch":    func(a *workercheck.Admission) { a.Epoch = 4 },
+		"another seq":      func(a *workercheck.Admission) { a.Seq = 6 },
+		"a lease":          func(a *workercheck.Admission) { a.LeaseID = workersRef },
+		"a grant":          func(a *workercheck.Admission) { a.Under = string(signed.PlacementGrant) },
+		"no time accepted": func(a *workercheck.Admission) { a.CreatedAt = signed.Time{} },
+	} {
+		end.admission = recorded
+		edit(&end.admission)
+		if _, err = s.admitted(ctx, "run-1", 1); err == nil {
+			t.Errorf("admitted took a record of %s", name)
+		}
+	}
+	end.admission, end.refuses = recorded, errors.New("the link is cut")
+	if _, err = s.admitted(ctx, "run-1", 1); err == nil {
+		t.Error("admitted answered with no record read")
+	}
+
+	here := workerrecovery.Target{Source: workerrecovery.Session{Run: "run-1"}, Worker: "w1", Generation: 1}
+	if err = s.reserved(ctx, here); err != nil {
+		t.Fatal(err)
+	}
+	for name, edit := range map[string]func(*workerrecovery.Target){
+		"another worker":     func(d *workerrecovery.Target) { d.Worker = "w2" },
+		"another generation": func(d *workerrecovery.Target) { d.Generation = 2 },
+		"another session":    func(d *workerrecovery.Target) { d.Source.Run = "run-9" },
+	} {
+		dst := here
+		edit(&dst)
+		if err = s.reserved(ctx, dst); err == nil {
+			t.Errorf("reserved held for %s", name)
+		}
+	}
+}
+
+// No worker is selected for a VM the team's signed limits do not allow,
+// while the operator holds the team's starts, while no signed limits are
+// applied, or for a generation another caller already made calls for.
+func TestWorkersSelectNothingOutsideTheSignedLimits(t *testing.T) {
+	s := newWorkerSite(t)
+	ctx := t.Context()
+	refused := func(when, run string, cpus float64) {
+		t.Helper()
+		want, spec := session(run, cpus)
+		if _, err := s.placer.Create(ctx, want, spec); err == nil || s.selected.Load() != 0 {
+			t.Fatalf("Create %s = %v, and the service was asked %d times", when, err, s.selected.Load())
+		}
+	}
+	refused("with no signed limits applied", "run-1", 1)
+	s.allow(1, 4, 1<<30, false)
+	refused("above the team's memory limit", "run-5", 1)
+	s.allow(2, 4, 8<<30, false)
+	refused("above the team's vCPU limit", "run-2", 4.5)
+	s.used = errors.New("a call is recorded for the generation")
+	want, spec := session("run-3", 1)
+	if _, err := s.placer.Create(ctx, want, spec); !errors.Is(err, workerplacement.ErrLane) || s.selected.Load() != 0 {
+		t.Fatalf("Create of a generation with calls recorded = %v, and the service was asked %d times", err, s.selected.Load())
+	}
+	s.used = nil
+	s.allow(3, 4, 8<<30, true)
+	refused("under the operator's hold", "run-4", 1)
+
+	s.allow(4, 4, 8<<30, false)
+	want, spec = session("run-6", 1)
+	if _, err := s.placer.Create(ctx, want, spec); !errors.Is(err, workerplacement.ErrNotAssigned) || s.selected.Load() != 1 {
+		t.Fatalf("Create inside the limits with no link open = %v, and the service was asked %d times", err, s.selected.Load())
+	}
+}
+
+func TestNewWorkersRefusesWhatLacksAPart(t *testing.T) {
+	s := newWorkerSite(t)
+	unused := func(context.Context, string, int64) error { return nil }
+	whole := WorkerSessions{
+		Anchor: s.issuer.Anchor(), Operator: workersOperator, Cell: workersCell, Team: workersTeam, Epoch: 3, Reader: workersReader,
+		Source: func(workeradmission.Reports) (workeradmission.Source, error) { return s.source, nil },
+	}
+	if _, err := newWorkers[*workerEnd](whole, t.TempDir(), s.host, s.policy, nil, func(error) {}); err == nil {
+		t.Error("newWorkers with no record of calls made workers")
+	}
+	if _, err := newWorkers[*workerEnd](whole, t.TempDir(), s.host[:8], s.policy, unused, func(error) {}); err == nil {
+		t.Error("newWorkers with no host key made workers")
+	}
+	if _, err := newWorkers[*workerEnd](whole, t.TempDir(), s.host, s.policy, unused, func(error) {}); err == nil {
+		t.Error("newWorkers with no selection service made workers")
+	}
+	for name, edit := range map[string]func(*WorkerSessions){
+		"no source":        func(c *WorkerSessions) { c.Source = nil },
+		"epoch zero":       func(c *WorkerSessions) { c.Epoch = 0 },
+		"no anchor":        func(c *WorkerSessions) { c.Anchor = nil },
+		"no pinned reader": func(c *WorkerSessions) { c.Reader = "" },
+	} {
+		cfg := whole
+		edit(&cfg)
+		if _, err := newWorkers[*workerEnd](cfg, t.TempDir(), s.host, s.policy, unused, func(error) {}); err == nil {
+			t.Errorf("newWorkers with %s made workers", name)
+		}
+	}
+}
