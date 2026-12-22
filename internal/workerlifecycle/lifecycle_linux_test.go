@@ -687,6 +687,57 @@ func TestReconcileSettlesOnlyWhatAWorkerOrTheRecordProves(t *testing.T) {
 	}
 }
 
+// A worker's list alone places nothing: a create that left and has no
+// answer stored stays placing while nothing of the worker's own record
+// says that exactly that create made the sandbox, whole.
+func TestReconcilePlacesNothingOnAListAlone(t *testing.T) {
+	t.Parallel()
+	for name, vm := range map[string]*hostpb.VMState{
+		"listed":           {RunId: string(testRun), Generation: 1},
+		"listed, not made": {RunId: string(testRun), Generation: 1, Partial: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			placing := store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1}
+			f.records.placements[testRun] = placing
+			f.placer.reservation, f.placer.reserved = selected(1), true
+			f.placer.reservation.Create.State = workerplacement.Sent
+			f.workers["worker-a"].vms = []*hostpb.VMState{vm}
+			findings, err := f.life.Reconcile(t.Context())
+			if err != nil || len(findings) != 1 || findings[0].Now != placing {
+				t.Fatalf("Reconcile = %+v, %v; want the session left placing", findings, err)
+			}
+			f.want(t, placing)
+		})
+	}
+}
+
+// A create that never left before its time to start had passed made
+// nothing: once its worker confirmed that it holds nothing staged for it,
+// the session is unplaced with the generation used, and the next create
+// takes the one after.
+func TestAnUnsentCreatePastItsTimeIsDiscardedAndAskedAnew(t *testing.T) {
+	t.Parallel()
+	end := testNow.Add(time.Hour)
+	f := newFixture(t)
+	f.placer.reservation, f.placer.reserved = selected(1), true
+	f.placer.reservation.Request.CreateBy = signed.At(testNow.Add(-time.Second))
+	f.placer.reply, f.placer.err = nil, workerplacement.ErrExpired
+	if _, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end); !errors.Is(err, workerplacement.ErrExpired) {
+		t.Fatalf("Create: %v; want ErrExpired", err)
+	}
+	f.want(t, store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1})
+	if len(f.unstaged) != 1 || len(f.records.causes) != 1 || f.records.causes[0] != CauseNotMade {
+		t.Fatalf("discards %d, unplaced for %v; want one discard and %q", len(f.unstaged), f.records.causes, CauseNotMade)
+	}
+	f.placer.reply, f.placer.err = &hostpb.CallReply{Status: hostcall.StatusDone}, nil
+	f.placer.reservation = selected(2)
+	if got, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end); err != nil || got.Generation != 2 {
+		t.Fatalf("the next Create = %+v, %v; want generation 2", got, err)
+	}
+}
+
 func ptr[T any](v T) *T { return &v }
 
 // The VM runtime reaches a session on workers through Hosts: a session
