@@ -107,6 +107,11 @@ func (s *workerSessions) source(src workerrecovery.Session) (workerplacement.Res
 		return workerplacement.Reservation{}, fmt.Errorf("server: session %s is of another team than this controller's", src.Run)
 	}
 	r, ok, err := s.placer.Reservation(string(src.Run), src.Generation)
+	if errors.Is(err, workerplacement.ErrSuperseded) {
+		// The same key may identify the lost sandbox for confirmation.
+		// No call is sent under this earlier reservation.
+		r, ok, err = s.placer.Superseded(string(src.Run), src.Generation)
+	}
 	if err != nil {
 		return workerplacement.Reservation{}, err
 	}

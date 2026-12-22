@@ -95,7 +95,7 @@ func (p *checkoutPacks) read(d string) (packRecord, bool, error) {
 // and every later one is that answer again: a generation whose record
 // names another commit or branch is refused. What earlier generations of
 // run left is removed, since each of them was settled before this one was
-// reserved.
+// reserved. With no writer it only reads an earlier epoch's answer.
 func (p *checkoutPacks) stage(run string, generation int64, commit, branch, baseBranch string, write func(io.Writer) error) (*hostpb.CheckoutStage, error) {
 	d, err := p.at(run, generation)
 	if err != nil {
@@ -103,8 +103,10 @@ func (p *checkoutPacks) stage(run string, generation int64, commit, branch, base
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if err = p.dropEarlier(filepath.Dir(d), generation); err != nil {
-		return nil, err
+	if write != nil {
+		if err = p.dropEarlier(filepath.Dir(d), generation); err != nil {
+			return nil, err
+		}
 	}
 	r, ok, err := p.read(d)
 	if err != nil {
@@ -115,6 +117,9 @@ func (p *checkoutPacks) stage(run string, generation int64, commit, branch, base
 			return nil, fmt.Errorf("server: generation %d of session %s was staged from %s on %s, not %s on %s", generation, run, r.Commit, r.Branch, commit, branch)
 		}
 		return r.stage(), nil
+	}
+	if write == nil {
+		return nil, fmt.Errorf("server: no checkout kept for generation %d of session %s: %w", generation, run, workerplacement.ErrSuperseded)
 	}
 	// A pack with no record was never answered: nothing names its digest.
 	if err = os.RemoveAll(d); err != nil {

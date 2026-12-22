@@ -189,9 +189,16 @@ func (h workerHosts) Checkout(ctx context.Context, run string, generation int64)
 	if err = takes(r); err != nil {
 		return nil, err
 	}
-	return h.s.packs.stage(run, generation, r.BaseCommit, r.Branch, r.BaseBranch, func(w io.Writer) error {
+	write := func(w io.Writer) error {
 		return h.s.basePack(ctx, r.WorkspaceID, r.BaseCommit, w)
-	})
+	}
+	if _, _, err = h.s.placer.Reservation(run, generation); errors.Is(err, workerplacement.ErrSuperseded) {
+		// A new pack would look like proof that no earlier create named it.
+		write = nil
+	} else if err != nil {
+		return nil, err
+	}
+	return h.s.packs.stage(run, generation, r.BaseCommit, r.Branch, r.BaseBranch, write)
 }
 
 // StateTarget is where a worker mounts a sandbox's state disk, from this
