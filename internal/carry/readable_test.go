@@ -262,6 +262,28 @@ func TestSessionReasonIsTextTheSessionWrote(t *testing.T) {
 		{domain.ReportedSuccessReason, "", false},
 		{"Usage limit reached on Ada's account; ", "", false},
 		{"turn ended without a report", domain.ActivityWaiting, false},
+		{"agent exited 1: ibex: no such file", "", true},
+		{"agent exited -1: ibex", "", true},
+		{"agent exited 1", "", false},
+		{"agent exited 1; evidence unavailable: session checkout missing", "", false},
+		{"agent exited; results committed", "", false},
+		{"server restarted: container exited 1", "", false},
+		{"Sandbox stopped: Docker reported exit code 137. The cause is unknown. ibex killed", "", true},
+		{"Sandbox stopped: VM stopped; cause unknown ibex killed", "", true},
+		{"Sandbox stopped: Docker reported exit code 137. The cause is unknown.", "", false},
+		{"Sandbox stopped: The sandbox disappeared without an exit status. The cause is unknown.; evidence unavailable: session checkout missing", "", false},
+		{"enhanced session ended: the agent's ACP server exited with code 1; stderr: ibex panic", domain.ActivityDisconnected, true},
+		{"enhanced session ended: the agent's ACP server exited with code 1", domain.ActivityDisconnected, false},
+		{"enhanced session ended: Stopped by a person.", domain.ActivityDisconnected, false},
+		{`enhanced session failed: open the agent conversation: acphost: session/new: {"code":-32603,"message":"ibex"}`, domain.ActivityDisconnected, true},
+		{"enhanced session failed: open the agent conversation: context dead ... ibex panic", domain.ActivityDisconnected, true},
+		{"enhanced session failed: open the agent conversation: Agent killed: guest ran out of memory (signal 9)\nOut of memory: Killed process 213 (ibex) total-vm:123kB EOF", domain.ActivityDisconnected, true},
+		{"enhanced session failed: inspect the container's user: not found", domain.ActivityDisconnected, false},
+		{`enhanced turn failed: acphost: session/prompt: {"code":-32603,"message":"ibex"}`, domain.ActivityFailed, true},
+		{"agent not running: open the agent conversation: EOF; stderr: ibex panic", domain.ActivityWaiting, true},
+		{"agent not running: the agent exited with code 1", domain.ActivityWaiting, false},
+		{"codex app-server unavailable: codex app-server: initialize: ibex", domain.ActivityWaiting, true},
+		{"codex app-server unavailable: start the bridge: not found", domain.ActivityWaiting, false},
 	} {
 		if got := carry.SessionReason(c.reason, c.activity); got != c.want {
 			t.Errorf("SessionReason(%q, %q) = %v, want %v", c.reason, c.activity, got, c.want)
@@ -363,5 +385,68 @@ func TestEveryCopyOfWhatACarriedSessionWroteReadsAsTheLine(t *testing.T) {
 		want(ev.Payload.(events.RunModelPayload).Model, "ibex-model", "")
 		ev = c.reads.Event(ctx, events.Event{RunID: root.ID, Payload: events.RunEffortPayload{Effort: "ibex-effort"}})
 		want(ev.Payload.(events.RunEffortPayload).Effort, "ibex-effort", "")
+	}
+}
+
+// TestAStatusReasonWithTheSessionsWordsReadsAsTheLineOutsideItsTree: the
+// run as the wire and the server hold it, its status event and its
+// subsession row read, to an agent outside a carried session's tree, as the
+// line in place of a status reason that holds the session's words. People,
+// the owner's own agents and the tree's sessions read it as written, and so
+// does every reader a reason the server wrote and an ordinary session's.
+func TestAStatusReasonWithTheSessionsWordsReadsAsTheLineOutsideItsTree(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	root, outside := f.run(t, f.owner.ID), f.run(t, f.owner.ID)
+	if _, err := f.db.AdoptCarriedTrees(ctx, f.owner.ID, []domain.RunID{root.ID}, "dev-test", f.now); err != nil {
+		t.Fatal(err)
+	}
+	line := fmt.Sprintf(carry.HiddenLine, "Ada")
+	for _, r := range []struct {
+		who     string
+		reads   *carry.Reads
+		outside bool
+	}{
+		{"the owner", f.svc.Reads(carry.Person(f.owner.ID)), false},
+		{"another member", f.svc.Reads(carry.Person(f.other.ID)), false},
+		{"the owner's Assistant", f.svc.Reads(carry.Viewer{Member: f.owner.ID}), false},
+		{"a session of the tree", f.svc.Reads(carry.Viewer{Member: f.owner.ID, Run: root.ID}), false},
+		{"another member's Assistant", f.svc.Reads(carry.Viewer{Member: f.other.ID}), true},
+		{"the owner's session outside the tree", f.svc.Reads(carry.Viewer{Member: f.owner.ID, Run: outside.ID}), true},
+	} {
+		for _, c := range []struct {
+			reason   string
+			activity domain.RunActivity
+			wrote    bool
+		}{
+			{"agent exited 1: ibex: no such file", "", true},
+			{"agent exited 1", "", false},
+		} {
+			for _, run := range []*domain.Run{root, outside} {
+				want, hidden := c.reason, false
+				if run == root && r.outside && c.wrote {
+					want, hidden = line, true
+				}
+				check := func(where, got string, redacted bool) {
+					t.Helper()
+					if got != want || redacted != hidden {
+						t.Errorf("%s reads the reason %q in %s as %q (redacted %v), want %q (%v)", r.who, c.reason, where, got, redacted, want, hidden)
+					}
+				}
+				held := *run
+				held.Reason, held.Activity = c.reason, c.activity
+				wire := protocol.Run{ID: string(run.ID), Reason: c.reason, Activity: string(c.activity)}
+				r.reads.WireRun(ctx, &wire)
+				check("run.get", wire.Reason, wire.ReasonRedacted)
+				child := protocol.Child{RunID: string(run.ID), Error: c.reason}
+				r.reads.WireChild(ctx, &child, &held)
+				check("child.list", child.Error, child.ErrorRedacted)
+				ev := r.reads.Event(ctx, events.Event{RunID: run.ID, Payload: events.RunStatusPayload{Reason: c.reason, Activity: c.activity}})
+				status := ev.Payload.(events.RunStatusPayload)
+				check("run.status", status.Reason, status.ReasonRedacted)
+				r.reads.DomainRun(ctx, &held)
+				check("the run", held.Reason, hidden)
+			}
+		}
 	}
 }

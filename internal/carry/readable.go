@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -35,6 +36,52 @@ const hiddenOwner = "Its owner"
 // waitedSummary starts the scheduler's reason for a wait that went stale
 // (its waitedReasonPrefix); after the span, ": " and the agent's summary.
 const waitedSummary = "no update for "
+
+// exitedLine starts the scheduler's reason for a failed exit (exitIntent)
+// that goes on with the last line the agent printed.
+var exitedLine = regexp.MustCompile(`^agent exited -?\d+: `)
+
+// sandboxStopped starts the scheduler's reason for a sandbox that stopped
+// (sandboxExit). It may end with the last line the agent printed, with
+// nothing to tell the two apart, so serverStop matches each cause a runtime
+// or the scheduler gives, alone or with the scheduler's cleanupNotes.
+const sandboxStopped = "Sandbox stopped: "
+
+var serverStop = regexp.MustCompile(`^(?:` +
+	`The sandbox disappeared without an exit status\. The cause is unknown\.|` +
+	`The runtime reported status -?\d+\. The cause is unknown\.|` +
+	`Docker recorded an out-of-memory kill \(exit code \d+, OOMKilled=true\)\.|` +
+	`Docker reported exit code \d+\. The cause is unknown\.|` +
+	`Remote VM or main process exited with code 255; cause unknown|` +
+	`Guest requested a reboot; cause unknown|` +
+	`Guest kernel panic stopped the VM|` +
+	`(?:Host out-of-memory killer \(oom-kill\); )?(?:VM file service stopped; |VM powered off; )?(?:` +
+	`VM stopped; cause unknown|` +
+	`(?:Cloud Hypervisor|VM monitor) killed by signal \d+(?: \(SIG[A-Z0-9]+\))?|` +
+	`Cloud Hypervisor exited with code \d+|` +
+	`VM monitor exited with code \d+; cause unknown)` +
+	`)(?:; (?:` +
+	`evidence unavailable: session checkout missing|` +
+	`evidence unavailable: evidence storage limit exceeded|` +
+	`work could not be captured: the session VM stopped before its final commit and is gone` +
+	`(?:; the checkout's changes since the branch's last published commit are lost)?))?$`)
+
+// agentAnswers start the reasons that go on with an error the agent
+// answered the server with (the scheduler's acpTurnFailedReason, and its
+// appServerFailedReason once the app-server was reached).
+var agentAnswers = []string{"enhanced turn failed: ", "codex app-server unavailable: codex app-server: "}
+
+// agentOutput are in a reason that holds what an agent printed on its error
+// output (the scheduler's adapterError), a JSON-RPC error it answered, or
+// the guest kernel's line that names the process it killed.
+var agentOutput = []string{"; stderr: ", `{"code":`, ": Killed process "}
+
+// agentStops start the reasons that may hold agentOutput. The scheduler
+// leaves out the middle of a long reason (publicRunStatusReason), with
+// leftOut in its place, and the mark of agentOutput may go with it.
+var agentStops = []string{"enhanced session ended: ", "enhanced session failed: ", domain.AgentNotRunningReasonPrefix}
+
+const leftOut = " ... "
 
 // Viewer is who reads what a session wrote. A person, built by Person,
 // reads everything. Every other Viewer is an agent: a session, with Run
@@ -105,7 +152,8 @@ func (s *Service) PullRequestWriter(ctx context.Context, runs []domain.RunID) do
 // session wrote: a summary it reported (the only reason a run in an
 // activity that shows one gives), a blocked or needs-input report, a
 // reporter's own text, an agent's usage-limit message, a stale wait with
-// its summary, or a failed reset's error (domain.ResetFailed).
+// its summary, a failed reset's error (domain.ResetFailed), or what its
+// agent printed or answered as it failed (agentPrinted).
 func SessionReason(reason string, activity domain.RunActivity) bool {
 	if reason == "" {
 		return false
@@ -118,7 +166,19 @@ func SessionReason(reason string, activity domain.RunActivity) bool {
 			return true
 		}
 	}
-	return strings.HasPrefix(reason, waitedSummary) && strings.Contains(reason, ": ")
+	return strings.HasPrefix(reason, waitedSummary) && strings.Contains(reason, ": ") || agentPrinted(reason)
+}
+
+// agentPrinted reports whether reason, of an agent or a sandbox that
+// failed, holds what the agent printed or answered.
+func agentPrinted(reason string) bool {
+	if cause, ok := strings.CutPrefix(reason, sandboxStopped); ok {
+		return !serverStop.MatchString(cause)
+	}
+	starts := func(prefix string) bool { return strings.HasPrefix(reason, prefix) }
+	holds := func(mark string) bool { return strings.Contains(reason, mark) }
+	return exitedLine.MatchString(reason) || slices.ContainsFunc(agentAnswers, starts) ||
+		slices.ContainsFunc(agentStops, starts) && (holds(leftOut) || slices.ContainsFunc(agentOutput, holds))
 }
 
 // Reads is what one reader reads of what sessions wrote. It reads each

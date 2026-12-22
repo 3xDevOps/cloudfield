@@ -155,3 +155,62 @@ func TestStatePackReadsCarriedQuestionByReader(t *testing.T) {
 		t.Errorf("the owner's wake turn prompt does not hold the question as written:\n%s", text)
 	}
 }
+
+// TestStatePackReadsACarriedStatusReasonByReader: in a wake's state another
+// member's Assistant reads the line in place of a carried session's status
+// reason that holds the session's words, and one the server wrote as
+// written; the owner's reads both as written, and so does each reader an
+// ordinary session's.
+func TestStatePackReadsACarriedStatusReasonByReader(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	db, err := storetest.Open(filepath.Join(t.TempDir(), "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	ws := &domain.Workspace{Name: "proj"}
+	if err = db.CreateWorkspace(ctx, ws); err != nil {
+		t.Fatal(err)
+	}
+	ada := &domain.Member{DisplayName: "ada", TailnetLogin: "ada@example.com", Color: "#e6194b", Role: domain.RoleCollaborator}
+	di := &domain.Member{DisplayName: "di", TailnetLogin: "di@example.com", Color: "#e6194b", Role: domain.RoleCollaborator}
+	for _, m := range []*domain.Member{ada, di} {
+		if err = db.CreateMember(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	carried := &domain.Run{WorkspaceID: ws.ID, MemberID: ada.ID, Task: "ship it", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
+	ordinary := &domain.Run{WorkspaceID: ws.ID, MemberID: ada.ID, Task: "ship it", Harness: "claude", Mode: domain.LaunchACP, Status: domain.RunRunning}
+	for _, r := range []*domain.Run{carried, ordinary} {
+		if err = db.CreateRun(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = db.AdoptCarriedTrees(ctx, ada.ID, []domain.RunID{carried.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	svc := carry.NewService(db, &carrytest.Marks{}, nil)
+	for _, tc := range []struct {
+		reason string
+		wrote  bool
+	}{
+		{"agent exited 1: quokka boom", true},
+		{"agent exited 1", false},
+	} {
+		for _, member := range []*domain.Member{ada, di} {
+			for _, run := range []*domain.Run{carried, ordinary} {
+				held := *run
+				held.Reason = tc.reason
+				readCarried(ctx, svc, member.ID, &store.WakeState{Runs: map[domain.RunID]*domain.Run{run.ID: &held}})
+				want := tc.reason
+				if member == di && run == carried && tc.wrote {
+					want = carry.HiddenLineNoName
+				}
+				if held.Reason != want {
+					t.Errorf("%s's Assistant reads the reason %q (carried %v) as %q, want %q", member.DisplayName, tc.reason, run == carried, held.Reason, want)
+				}
+			}
+		}
+	}
+}
