@@ -96,6 +96,12 @@ func madeKey(session string, generation int64) string {
 	return fmt.Sprintf("%s/%d", session, generation)
 }
 
+// specOf is the sum the bench's reservation of generation of session
+// keeps of its spec.
+func specOf(session string, generation int64) string {
+	return "sum of " + madeKey(session, generation)
+}
+
 func (b *streamBench) link(worker string, conn *streamTestConn) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -152,6 +158,14 @@ func (b *streamBench) restart(t *testing.T) {
 			}
 			return worker, nil
 		},
+		func(session string, generation int64) (string, error) {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if b.made[madeKey(session, generation)] == "" {
+				return "", errors.New("no create is reserved")
+			}
+			return specOf(session, generation), nil
+		},
 		func(_ context.Context, run domain.RunID, from int64) (workerHandover, error) {
 			b.mu.Lock()
 			defer b.mu.Unlock()
@@ -178,7 +192,7 @@ func (b *streamBench) current() *workerStreams[*streamTestConn] {
 // serve serves run at generation with a home and ports.
 func (b *streamBench) serve(t *testing.T, run string, generation int64, ports map[uint32]string) {
 	t.Helper()
-	if err := b.streams.Serve(context.Background(), run, generation, &home.Config{UID: 1000, GID: 1000}, ports); err != nil {
+	if err := b.streams.Serve(context.Background(), run, generation, specOf(run, generation), &home.Config{UID: 1000, GID: 1000}, ports); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -460,7 +474,7 @@ func TestWorkerServeNeedsAStandingCreate(t *testing.T) {
 		{"a path that is not set", "run-a", 1, socket(1025, "")},
 		{"a relative path", "run-a", 1, socket(1025, "x.sock")},
 	} {
-		if err := b.streams.Serve(context.Background(), c.run, c.generation, &home.Config{}, c.ports); err == nil {
+		if err := b.streams.Serve(context.Background(), c.run, c.generation, specOf(c.run, c.generation), &home.Config{}, c.ports); err == nil {
 			t.Fatalf("%s: served", c.name)
 		}
 	}
@@ -484,20 +498,21 @@ func TestWorkerServeRunsTheSessionsHome(t *testing.T) {
 	b.make("run-a", 1, "worker-a")
 	ctx := context.Background()
 	files := &home.Config{UID: 1001, GID: 1001, Shares: []home.Share{{Source: "/srv/home"}}}
-	if err := b.streams.Serve(ctx, "run-a", 1, files, nil); err != nil {
+	if err := b.streams.Serve(ctx, "run-a", 1, specOf("run-a", 1), files, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := strings.Join(b.homes.took(), "; "), "stop run-a; start run-a uid 1001 shares 1"; got != want {
 		t.Fatalf("Serve with a home: %q; want %q", got, want)
 	}
-	if err := b.streams.Serve(ctx, "run-a", 1, nil, nil); err != nil {
+	b.make("run-a", 2, "worker-a")
+	if err := b.streams.Serve(ctx, "run-a", 2, specOf("run-a", 2), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(b.homes.took(), "; "); got != "stop run-a" {
 		t.Fatalf("Serve with no home: %q", got)
 	}
 	echoSocket(t, hosthome.Socket(b.dataDir, "run-a"), "home-a")
-	nc := &refusedStream{extra: streamTarget(t, "run-a", 1, home.Port)}
+	nc := &refusedStream{extra: streamTarget(t, "run-a", 2, home.Port)}
 	b.streams.Stream(ctx, conn, nc)
 	if nc.accepted || nc.reason != ssh.Prohibited {
 		t.Fatalf("a VM with no home reached a home: accepted %v, refused %v %q", nc.accepted, nc.reason, nc.text)
@@ -510,7 +525,7 @@ func TestWorkerServeRunsTheSessionsHome(t *testing.T) {
 	}
 
 	b.homes.fail = errors.New("the unit did not start")
-	if err := b.streams.Serve(ctx, "run-a", 1, files, nil); err == nil {
+	if err := b.streams.Serve(ctx, "run-a", 1, specOf("run-a", 1), files, nil); err == nil {
 		t.Fatal("served with a home that did not start")
 	}
 	nc = &refusedStream{extra: streamTarget(t, "run-a", 1, home.Port)}
@@ -530,7 +545,7 @@ func TestWorkerStreamsCloseWithTheirRoute(t *testing.T) {
 		"EndWorker": func(b *streamBench) error { return b.streams.EndWorker(context.Background(), "worker-a") },
 		"a later generation": func(b *streamBench) error {
 			b.make("run-a", 2, "worker-a")
-			return b.streams.Serve(context.Background(), "run-a", 2, &home.Config{}, nil)
+			return b.streams.Serve(context.Background(), "run-a", 2, specOf("run-a", 2), &home.Config{}, nil)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -664,7 +679,7 @@ func TestWorkerStoredRouteMustRead(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "run-a.json"), []byte(stored), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		_, err := newWorkerStreams[*streamTestConn](dir, dir, &streamTestHomes{}, nil, nil, nil)
+		_, err := newWorkerStreams[*streamTestConn](dir, dir, &streamTestHomes{}, nil, nil, nil, nil)
 		if err == nil {
 			t.Fatalf("%s: the streams started", name)
 		}
@@ -935,5 +950,118 @@ func TestWorkerRouteMovesWithAKeptHandover(t *testing.T) {
 		if nc.accepted || nc.text != "no such session" {
 			t.Fatalf("the source's worker reached generation %d after the handover: accepted %v, refused %q", generation, nc.accepted, nc.text)
 		}
+	}
+}
+
+// servedRoute is what the bench's streams serve run-a now.
+func (b *streamBench) servedRoute() (workerRoute, bool) {
+	s := b.current()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.routes["run-a"]
+	return r, ok
+}
+
+// A generation is served with the spec its create was reserved for, once.
+// A Serve with another spec, or with the same spec and another home or
+// other sockets of this machine, is refused and leaves what is served, its
+// home's unit and its stored route as they were.
+func TestWorkerServeHoldsAGenerationToWhatItWasFirstServed(t *testing.T) {
+	t.Parallel()
+	b := newStreamBench(t)
+	b.link("worker-a", &streamTestConn{name: "worker-a"})
+	b.make("run-a", 1, "worker-a")
+	ctx := context.Background()
+	files := &home.Config{UID: 1000, GID: 1000, Shares: []home.Share{{Source: "/srv/home"}}}
+	ports := map[uint32]string{1025: "/srv/coord/run-a/coord3.sock"}
+	spec := specOf("run-a", 1)
+	if err := b.streams.Serve(ctx, "run-a", 1, "sum of another spec", files, ports); err == nil {
+		t.Fatal("served a spec the create was not reserved for")
+	}
+	if _, ok := b.servedRoute(); ok || len(b.homes.took()) != 0 {
+		t.Fatal("a refused Serve left a route or touched the home")
+	}
+	if err := b.streams.Serve(ctx, "run-a", 1, spec, files, ports); err != nil {
+		t.Fatal(err)
+	}
+	first, _ := b.servedRoute()
+	stored, err := os.ReadFile(filepath.Join(b.dataDir, "routes", "run-a.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(stored), "env") || !strings.Contains(string(stored), spec) {
+		t.Fatalf("the stored route is %s; want the spec's sum and nothing of the spec", stored)
+	}
+	b.homes.took()
+	for name, serve := range map[string]func() error{
+		"another spec on a placed replay": func() error {
+			return b.streams.Serve(ctx, "run-a", 1, "sum of another spec", files, ports)
+		},
+		"no spec": func() error { return b.streams.Serve(ctx, "run-a", 1, "", files, ports) },
+		"another socket for the same spec": func() error {
+			return b.streams.Serve(ctx, "run-a", 1, spec, files, map[uint32]string{1025: "/srv/coord/run-b/coord3.sock"})
+		},
+		"one more socket for the same spec": func() error {
+			return b.streams.Serve(ctx, "run-a", 1, spec, files, map[uint32]string{1025: ports[1025], 1026: "/srv/sign/agent.sock"})
+		},
+		"another home for the same spec": func() error {
+			return b.streams.Serve(ctx, "run-a", 1, spec, &home.Config{UID: 1000, GID: 1000, Shares: []home.Share{{Source: "/srv/other"}}}, ports)
+		},
+		"another owner for the same spec": func() error {
+			return b.streams.Serve(ctx, "run-a", 1, spec, &home.Config{UID: 0, GID: 0, Shares: files.Shares}, ports)
+		},
+		"no home for the same spec": func() error { return b.streams.Serve(ctx, "run-a", 1, spec, nil, ports) },
+	} {
+		if err = serve(); err == nil {
+			t.Errorf("%s: served", name)
+		}
+		now, ok := b.servedRoute()
+		after, readErr := os.ReadFile(filepath.Join(b.dataDir, "routes", "run-a.json"))
+		if !ok || !now.serves(first) || now.Stopped || readErr != nil || string(after) != string(stored) {
+			t.Fatalf("%s: what is served changed: %+v, stored %s, %v", name, now, after, readErr)
+		}
+		if took := b.homes.took(); len(took) != 0 {
+			t.Fatalf("%s: the home's unit was touched: %v", name, took)
+		}
+	}
+}
+
+// The same Serve again changes nothing, before and after a restart of the
+// controller: the home's unit is not restarted and the stored route is the
+// same bytes.
+func TestWorkerServeAgainIsTheSameAcrossARestart(t *testing.T) {
+	t.Parallel()
+	b := newStreamBench(t)
+	b.link("worker-a", &streamTestConn{name: "worker-a"})
+	b.make("run-a", 1, "worker-a")
+	ctx := context.Background()
+	files := func() *home.Config {
+		return &home.Config{UID: 1000, GID: 1000, Shares: []home.Share{{Source: "/srv/home"}, {Source: "/srv/home", Subpath: ".gitconfig", ReadOnly: true}}}
+	}
+	ports := func() map[uint32]string { return map[uint32]string{1025: "/srv/coord/run-a/coord3.sock"} }
+	serve := func() error { return b.current().Serve(ctx, "run-a", 1, specOf("run-a", 1), files(), ports()) }
+	if err := serve(); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := os.ReadFile(filepath.Join(b.dataDir, "routes", "run-a.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.homes.took()
+	for _, when := range []string{"at once", "after a restart"} {
+		if err = serve(); err != nil {
+			t.Fatalf("the same Serve %s: %v", when, err)
+		}
+		after, readErr := os.ReadFile(filepath.Join(b.dataDir, "routes", "run-a.json"))
+		if readErr != nil || string(after) != string(stored) {
+			t.Fatalf("the same Serve %s rewrote the stored route: %s, %v", when, after, readErr)
+		}
+		if took := b.homes.took(); len(took) != 0 {
+			t.Fatalf("the same Serve %s touched the home's unit: %v", when, took)
+		}
+		if r, ok := b.servedRoute(); !ok || r.Stopped || r.Generation != 1 {
+			t.Fatalf("the same Serve %s left %+v served", when, r)
+		}
+		b.restart(t)
 	}
 }

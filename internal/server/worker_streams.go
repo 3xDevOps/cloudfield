@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -55,6 +57,9 @@ type workerStreams[C streamConn] struct {
 	// placed is the worker this controller's stored, open reservation
 	// holds the made VM of generation of session on.
 	placed func(session string, generation int64) (worker string, err error)
+	// reserved is the sum of the spec that the stored, made create of
+	// generation of session was reserved for.
+	reserved func(session string, generation int64) (spec string, err error)
 	// handed is the kept handover this controller's records hold of run
 	// from the generation from, and an error where they hold none. It is
 	// also an error unless the VM the handover made presents the sockets
@@ -85,6 +90,9 @@ type workerHandover struct {
 type workerRoute struct {
 	Worker     string `json:"worker"`
 	Generation int64  `json:"generation"`
+	// Spec is the sum of the spec the create of Generation sent, as its
+	// reservation keeps it. The spec itself is never stored.
+	Spec string `json:"spec,omitempty"`
 	// Files is the session's own home, which its unit serves, and nil for
 	// a VM with none.
 	Files *home.Config `json:"files,omitempty"`
@@ -108,8 +116,9 @@ var errNoWorkerSession = errors.New("no such session")
 func newWorkerStreams[C streamConn](dataDir, dir string, homes sessionHomes,
 	reach func(ctx context.Context, worker string) (C, bool, error),
 	placed func(session string, generation int64) (string, error),
+	reserved func(session string, generation int64) (string, error),
 	handed func(ctx context.Context, run domain.RunID, from int64) (workerHandover, error)) (*workerStreams[C], error) {
-	s := &workerStreams[C]{reach: reach, placed: placed, handed: handed, homes: homes, dir: dir, routes: map[string]workerRoute{}}
+	s := &workerStreams[C]{reach: reach, placed: placed, reserved: reserved, handed: handed, homes: homes, dir: dir, routes: map[string]workerRoute{}}
 	s.tunnel = hosttunnel.NewPrimary(guestOpener[C]{reach: reach}, func(run string) string {
 		// Called by the tunnel's Route alone, which runs with mu held.
 		if s.routes[run].Files == nil {
@@ -203,13 +212,21 @@ func (o guestOpener[C]) OpenHostGuest(ctx context.Context, host domain.HostID, e
 }
 
 // Serve has this controller answer the streams of the VM of run at
-// generation: vm.SessionStager's Serve. files is the session's own home,
-// served from a unit of its own, and nil for a VM with none; ports maps
-// each vsock port the session's mounts forward to its socket on this
-// machine. The worker is the one this controller's stored create of that
-// generation is made on, and with no such create nothing is served. It
-// replaces what was served for run before, whose streams close.
-func (s *workerStreams[C]) Serve(ctx context.Context, run string, generation int64, files *home.Config, ports map[uint32]string) error {
+// generation: vm.SessionStager's Serve. spec is the sum of the spec that
+// generation's create sent, and must be the one its stored reservation
+// keeps. files is the session's own home, served from
+// a unit of its own, and nil for a VM with none; ports maps each vsock
+// port the session's mounts forward to its socket on this machine. The
+// worker is the one this controller's stored create of that generation is
+// made on, and with no such create nothing is served.
+//
+// A generation is served once. Asked again with the same spec, files and
+// ports it changes nothing, also after a restart. Asked with any other,
+// it is an error and what is served stays as it is: a spec's sum says
+// nothing of this machine's files and sockets, so both are held to what
+// was first served. A later generation replaces what was served for run
+// before, whose streams close.
+func (s *workerStreams[C]) Serve(ctx context.Context, run string, generation int64, spec string, files *home.Config, ports map[uint32]string) error {
 	path, err := s.file(run)
 	if err != nil {
 		return err
@@ -218,12 +235,24 @@ func (s *workerStreams[C]) Serve(ctx context.Context, run string, generation int
 	if err != nil {
 		return fmt.Errorf("server: serve the streams of session %s: %w", run, err)
 	}
-	r := workerRoute{Worker: worker, Generation: generation, Files: files, Sockets: ports}
-	if err = r.check(); err != nil {
+	r := workerRoute{Worker: worker, Generation: generation, Spec: spec, Files: files, Sockets: ports}
+	if err = r.check(); err == nil {
+		var want string
+		if want, err = s.reserved(run, generation); err == nil && (spec == "" || spec != want) {
+			err = errors.New("the spec is not the one that generation's create was reserved for")
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("server: serve the streams of session %s: %w", run, err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if old, ok := s.routes[run]; ok && old.Generation == generation {
+		if !old.serves(r) {
+			return fmt.Errorf("server: generation %d of session %s is served already, and not with this spec, home and sockets", generation, run)
+		}
+		return nil
+	}
 	if err = s.end(ctx, run, path); err != nil {
 		return err
 	}
@@ -234,11 +263,27 @@ func (s *workerStreams[C]) Serve(ctx context.Context, run string, generation int
 	}
 	if files != nil {
 		if err = s.homes.Start(ctx, run, *files); err != nil {
+			// Not left stored: a restart would read it as served, and the
+			// same Serve again would then change nothing.
+			if forgetErr := os.Remove(path); forgetErr != nil && !errors.Is(forgetErr, fs.ErrNotExist) {
+				err = errors.Join(err, forgetErr)
+			}
 			return fmt.Errorf("server: serve the home of session %s: %w", run, err)
 		}
 	}
 	s.route(run, r)
 	return nil
+}
+
+// serves reports whether r, served already, is what next asks for: the
+// same worker, generation, spec, home and sockets. Whether it is stopped
+// is not asked.
+func (r workerRoute) serves(next workerRoute) bool {
+	sameHome := r.Files == nil && next.Files == nil
+	if r.Files != nil && next.Files != nil {
+		sameHome = r.Files.UID == next.Files.UID && r.Files.GID == next.Files.GID && slices.Equal(r.Files.Shares, next.Files.Shares)
+	}
+	return r.Worker == next.Worker && r.Generation == next.Generation && r.Spec != "" && r.Spec == next.Spec && sameHome && maps.Equal(r.Sockets, next.Sockets)
 }
 
 // Routed is nil once the VM of run at generation on worker is served

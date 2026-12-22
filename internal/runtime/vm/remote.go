@@ -55,8 +55,9 @@ type SessionStager interface {
 	// VM with no home, and each port of ports at its socket here. It is
 	// called once the create of that generation is answered as made, with
 	// the same values at every call, and the VM is not booted by this
-	// runtime before it answered nil.
-	Serve(ctx context.Context, run string, generation int64, files *home.Config, ports map[uint32]string) error
+	// runtime before it answered nil. spec is the very spec that create
+	// sent, which files and ports were read with.
+	Serve(ctx context.Context, run string, generation int64, spec *hostpb.HostSpec, files *home.Config, ports map[uint32]string) error
 }
 
 // HostRun is a run whose VM lives on a host, at a generation.
@@ -357,7 +358,7 @@ func (m *remote) create(ctx context.Context, run string, host domain.HostID, gen
 	// A create asked again is answered by its machine as made and makes
 	// nothing, so a Serve that failed is tried again by the same create.
 	if staged {
-		if err = stager.Serve(ctx, run, generation, files, ports); err != nil {
+		if err = stager.Serve(ctx, run, generation, hs, files, ports); err != nil {
 			return fmt.Errorf("vm runtime: serve the home and sockets of session %s: %w", run, err)
 		}
 		m.mu.Lock()
