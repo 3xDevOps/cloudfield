@@ -190,7 +190,7 @@ func TestAutoUpdateFailureKeepsTheBinary(t *testing.T) {
 		setup func(*testing.T, *outdated)
 		want  string
 	}{
-		"other signing key": {releasedAsset, func(t *testing.T, _ *outdated) { t.Setenv(cliOtherKeyEnv, "1") }, "signature"},
+		"other signing key": {releasedAsset, func(t *testing.T, _ *outdated) { t.Setenv(cliOtherKeyEnv, "1") }, "is not signed by a trusted release key"},
 		"other digest": {releasedAsset, func(_ *testing.T, o *outdated) {
 			o.rel.Tamper(assetFor(), bytes.Repeat([]byte("x"), len(releasedAsset)))
 		}, "checksum mismatch"},
