@@ -53,8 +53,9 @@ none answered. The controller ends a connection after 30 s with no
 heartbeat. The worker freezes a team's VMs through its fence, not through
 this page's messages.
 
-A stream that a VM opens itself (`cloudfield-host-stream@1`) is refused
-on a certified worker's connection.
+A stream that a VM opens itself (`cloudfield-host-stream@1`) goes to
+`sshd.Config.WorkerStreams` once the connection is admitted, and is
+refused while that is unset.
 
 ## Calls on the down channel
 

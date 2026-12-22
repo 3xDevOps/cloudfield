@@ -192,6 +192,9 @@ type Config struct {
 	// nothing of the team. Nil, the default, takes no such connection:
 	// the worker's user name is then any other name.
 	WorkerAdmit func(ctx context.Context, conn *HostConn, p workeradmission.Presented) (teamCertificate string, ended func(), err error)
+	// WorkerStreams takes each tunnel stream an admitted certified worker
+	// opens from a VM: it accepts or rejects nc. Nil refuses them.
+	WorkerStreams func(ctx context.Context, conn *HostConn, nc ssh.NewChannel)
 
 	// handshakeTimeout bounds the pre-auth SSH handshake; zero means
 	// defaultHandshakeTimeout. Unexported: a knob for tests only.

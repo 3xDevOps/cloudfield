@@ -28,6 +28,10 @@ type workerLink struct {
 	silence *time.Timer
 	// ended is set when the connection ended.
 	ended atomic.Bool
+	// linked closes once the worker has its down channel, and gone when
+	// the connection ended.
+	linked, gone chan struct{}
+	once         sync.Once
 
 	mu sync.Mutex
 	// calls is the client of the calls the worker serves on its down
@@ -45,6 +49,9 @@ func (w *workerLink) set(calls hostpb.HostClient) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.calls = calls
+	if calls != nil {
+		w.once.Do(func() { close(w.linked) })
+	}
 }
 
 // authenticateWorker is the public key callback for a certified worker.
@@ -65,7 +72,7 @@ func (s *Server) authenticateWorker(key ssh.PublicKey) (*ssh.Permissions, error)
 // channel, where it serves the calls of its HostConn.
 func (s *Server) serveWorker(ctx context.Context, sconn *ssh.ServerConn, chans <-chan ssh.NewChannel, reqs <-chan *ssh.Request, abort func()) {
 	defer s.hostLink()()
-	conn := &HostConn{s: s, c: &hostConn{sconn: sconn, abort: abort}, worker: &workerLink{}}
+	conn := &HostConn{s: s, c: &hostConn{sconn: sconn, abort: abort}, worker: &workerLink{linked: make(chan struct{}), gone: make(chan struct{})}}
 	s.spawn(func() { ssh.DiscardRequests(reqs) })
 	idle := time.AfterFunc(s.cfg.handshakeTimeout, abort)
 	defer idle.Stop()
@@ -73,6 +80,7 @@ func (s *Server) serveWorker(ctx context.Context, sconn *ssh.ServerConn, chans <
 	var ended func()
 	defer func() {
 		conn.worker.ended.Store(true)
+		close(conn.worker.gone)
 		if conn.worker.silence != nil {
 			conn.worker.silence.Stop()
 		}
@@ -99,6 +107,8 @@ func (s *Server) serveWorker(ctx context.Context, sconn *ssh.ServerConn, chans <
 		case kind == hostproto.ChannelDown && !down:
 			down = true
 			s.spawn(func() { s.serveWorkerDown(ctx, conn, nc) })
+		case kind == hostproto.ChannelStream && s.cfg.WorkerStreams != nil:
+			s.spawn(func() { s.cfg.WorkerStreams(ctx, conn, nc) })
 		default:
 			_ = nc.Reject(ssh.UnknownChannelType, "unsupported channel type")
 		}
