@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -243,6 +244,37 @@ func (w *workers[C]) reach(_ context.Context, worker string) (conn C, residentOn
 	return k.Conn, residentOnly, nil
 }
 
+// staging is what a stage for the create r is of goes out under: the
+// order the controller's view assigns the worker r selected now, which
+// must be the one r was selected under, and a check that holds only while
+// r is still the stored, open reservation of its generation, with the
+// same worker, order, create and spec.
+func (w *workers[C]) staging(run domain.RunID, r workerplacement.Reservation) (workeradmission.Entry, func(context.Context) error, error) {
+	none := workeradmission.Entry{}
+	generation := r.Request.Generation
+	if r.Request.Session != string(run) || r.Worker == "" || r.Request.CreateID == "" || r.Seq < 1 || r.Closed {
+		return none, nil, fmt.Errorf("the reservation is no open selection of a worker for session %s", run)
+	}
+	order, err := w.control.Assigned(w.scope, r.Worker)
+	switch {
+	case err != nil:
+		return none, nil, err
+	case order.OrderRef != r.OrderRef || order.OrderSeq != uint64(r.Seq):
+		return none, nil, fmt.Errorf("worker %s is not assigned under the order generation %d of session %s was selected with", r.Worker, generation, run)
+	}
+	return order, func(context.Context) error {
+		now, ok, readErr := w.placer.Reservation(string(run), generation)
+		switch {
+		case readErr != nil:
+			return readErr
+		case !ok || now.Closed || now.Worker != r.Worker || now.OrderRef != r.OrderRef || now.Seq != r.Seq ||
+			now.Request.CreateID != r.Request.CreateID || now.Spec != r.Spec:
+			return fmt.Errorf("generation %d of session %s is no longer reserved on worker %s as it was staged for", generation, run, r.Worker)
+		}
+		return nil
+	}, nil
+}
+
 // made returns the stored reservation of generation of session once its
 // create is answered as made and it is still open.
 func (w *workers[C]) made(session string, generation int64) (workerplacement.Reservation, error) {
@@ -309,13 +341,12 @@ type workerSessions struct {
 	*workers[*sshd.HostConn]
 	lifecycle *workerlifecycle.Lifecycle
 	db        *store.DB
-	// git is the server's git engine, which starts after this does.
-	git      func() *gitengine.Engine
+	// basePack writes the pack of base in ws's repository.
+	basePack func(ctx context.Context, ws domain.WorkspaceID, base string, w io.Writer) error
 	recovery *workerrecovery.Controller
 	kept     *workerrelease.Deliveries
 	streams  sessionStreams
 	packs    *checkoutPacks
-	specs    *specCheckouts
 	state    workerpoint.Mapping
 	class    string
 	lifetime time.Duration
@@ -373,8 +404,15 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 		return nil, fmt.Errorf("sessions on workers: %w", err)
 	}
 	s := &workerSessions{
-		workers: w, db: db, git: git, recovery: recovery, kept: kept,
-		packs: &checkoutPacks{dir: packs}, specs: &specCheckouts{held: map[domain.RunID]specCheckout{}},
+		workers: w, db: db, recovery: recovery, kept: kept, packs: &checkoutPacks{dir: packs},
+		// The git engine starts after this does.
+		basePack: func(ctx context.Context, ws domain.WorkspaceID, base string, out io.Writer) error {
+			engine := git()
+			if engine == nil {
+				return errors.New("the git engine is not started")
+			}
+			return engine.BasePack(ctx, ws, base, out)
+		},
 		state: state, class: cfg.Class, lifetime: cfg.Lifetime,
 	}
 	if s.streams, err = newWorkerStreams[*sshd.HostConn](dataDir, filepath.Join(dir, "streams"), homes, w.reach,
@@ -394,7 +432,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			return workerlink.Resident{Links: w.control.Links, Scope: w.scope, Worker: worker, Budgets: workerExport}, residentOnly, nil
 		},
 		Stage: s.stage, StageSaved: s.stageSaved, Unstage: s.unstage,
-		Routed: s.routed, HandedOver: s.handedOver, Ended: s.streams.Ended, Released: s.streams.Released,
+		Routed: s.routed, HandedOver: s.handedOver, Ended: s.streams.Ended, Released: s.released,
 		Held:     linkwire.IsTeamHeld,
 		Recovery: recovery, Points: db, State: state,
 		Admitted: func(ctx context.Context, run domain.RunID, generation int64) (workercapture.Admitted, error) {

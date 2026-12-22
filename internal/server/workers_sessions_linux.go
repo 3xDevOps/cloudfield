@@ -44,16 +44,18 @@ type workerHosts struct {
 
 var _ vm.SessionStager = workerHosts{}
 
-// Call keeps the checkout of a create's spec before the lifecycle takes
-// the create: its stage sends that checkout. A session on workers has
-// exactly one.
+// Call keeps the checkout a create's spec names, with the record of its
+// pack, before the lifecycle takes the create: its stage sends that
+// checkout. A session on workers has exactly one.
 func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	if req.GetOp() == "create" {
 		checkouts := req.GetSpec().GetCheckouts()
 		if len(checkouts) != 1 {
 			return nil, fmt.Errorf("server: the create of session %s names %d checkouts, and a session on workers has one", req.GetRunId(), len(checkouts))
 		}
-		h.s.specs.keep(domain.RunID(req.GetRunId()), req.GetGeneration(), checkouts[0])
+		if err := h.s.packs.name(req.GetRunId(), req.GetGeneration(), checkouts[0]); err != nil {
+			return nil, err
+		}
 	}
 	return h.Hosts.Call(ctx, host, req)
 }
@@ -69,12 +71,8 @@ func (h workerHosts) Checkout(ctx context.Context, run string, generation int64)
 	if err = takes(r); err != nil {
 		return nil, err
 	}
-	git := h.s.git()
-	if git == nil {
-		return nil, errors.New("server: the git engine is not started")
-	}
 	return h.s.packs.stage(run, generation, r.BaseCommit, r.Branch, r.BaseBranch, func(w io.Writer) error {
-		return git.BasePack(ctx, r.WorkspaceID, r.BaseCommit, w)
+		return h.s.basePack(ctx, r.WorkspaceID, r.BaseCommit, w)
 	})
 }
 
@@ -130,6 +128,15 @@ func (s *workerSessions) routed(ctx context.Context, run domain.RunID, worker st
 		return err
 	}
 	return s.packs.drop(string(run), generation)
+}
+
+// released is workerlifecycle.Config.Released: with the route goes what
+// was kept for the creates of run up to the released generation.
+func (s *workerSessions) released(ctx context.Context, run domain.RunID, generation int64) error {
+	if err := s.streams.Released(ctx, run, generation); err != nil {
+		return err
+	}
+	return s.packs.forget(string(run), generation)
 }
 
 // handed answers no handover: nothing this controller holds shows that a

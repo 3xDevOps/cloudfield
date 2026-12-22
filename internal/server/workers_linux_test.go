@@ -543,4 +543,84 @@ func TestWorkerSessionsStartClosed(t *testing.T) {
 	if err == nil || certificate != "" || ended != nil {
 		t.Fatalf("a connection was admitted before any view was read: %q, %v", certificate, err)
 	}
+	// The VM runtime reads the sessions on workers as it starts, which is
+	// before the git engine does: that needs no pack.
+	if runs, runsErr := links.hosts().Runs(t.Context()); runsErr != nil || len(runs) != 0 {
+		t.Fatalf("the sessions on workers of a new server are %v, %v; want none", runs, runsErr)
+	}
+}
+
+// A stage goes out only under the order its reservation was selected
+// with, while the controller's view assigns the worker under that very
+// order on an open link, and only while the stored reservation is still
+// the one it was built from.
+func TestAStageGoesOutUnderItsReservationsOrder(t *testing.T) {
+	s := newWorkerSite(t)
+	s.allow(1, 8<<30, false)
+	ctx := t.Context()
+	want, spec := session("run-1", 1.5)
+	// The selection is stored though no link is open yet.
+	if _, err := s.placer.Create(ctx, want, spec); !errors.Is(err, workerplacement.ErrNotAssigned) {
+		t.Fatalf("Create before the controller read its view = %v", err)
+	}
+	r, ok, err := s.placer.Reservation("run-1", 1)
+	if err != nil || !ok || r.Worker != "w1" {
+		t.Fatalf("the stored reservation is %+v, %v, %v", r, ok, err)
+	}
+	if _, _, err = s.staging("run-1", r); err == nil {
+		t.Fatal("a stage was bound with no link open")
+	}
+
+	go s.control.Run(ctx)
+	ended := s.link(&workerEnd{})
+	order, check, err := s.staging("run-1", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (workeradmission.Entry{Worker: "w1", Action: workeradmission.Assign, OrderEpoch: 3, OrderSeq: 5, OrderRef: workersRef}); order != want {
+		t.Fatalf("the stage's order is %+v; want %+v", order, want)
+	}
+	if err = check(ctx); err != nil {
+		t.Fatalf("the check of the stored reservation: %v", err)
+	}
+	for name, change := range map[string]func(*workerplacement.Reservation){
+		"another session":       func(r *workerplacement.Reservation) { r.Request.Session = "run-2" },
+		"no worker":             func(r *workerplacement.Reservation) { r.Worker = "" },
+		"a worker with no link": func(r *workerplacement.Reservation) { r.Worker = "w2" },
+		"another order's seq":   func(r *workerplacement.Reservation) { r.Seq = 6 },
+		"no order seq":          func(r *workerplacement.Reservation) { r.Seq = 0 },
+		"another order":         func(r *workerplacement.Reservation) { r.OrderRef = "2222" },
+		"no create ID":          func(r *workerplacement.Reservation) { r.Request.CreateID = "" },
+		"a closed reservation":  func(r *workerplacement.Reservation) { r.Closed = true },
+	} {
+		other := r
+		change(&other)
+		if _, _, err = s.staging("run-1", other); err == nil {
+			t.Fatalf("a stage was bound for %s", name)
+		}
+	}
+	// A reservation that is not the stored one binds, and its check fails.
+	for name, change := range map[string]func(*workerplacement.Reservation){
+		"another spec":       func(r *workerplacement.Reservation) { r.Spec = "other" },
+		"another create":     func(r *workerplacement.Reservation) { r.Request.CreateID = "other" },
+		"another generation": func(r *workerplacement.Reservation) { r.Request.Generation = 2 },
+	} {
+		other := r
+		change(&other)
+		_, stale, bindErr := s.staging("run-1", other)
+		if bindErr != nil {
+			t.Fatalf("%s: %v", name, bindErr)
+		}
+		if err = stale(ctx); err == nil {
+			t.Fatalf("the check held for %s than the one stored", name)
+		}
+	}
+
+	ended()
+	if _, _, err = s.staging("run-1", r); !errors.Is(err, workeradmission.ErrNoLink) {
+		t.Fatalf("a stage bound after the link ended = %v", err)
+	}
+	if err = check(ctx); err != nil {
+		t.Fatalf("the reservation still stands with the link gone: %v", err)
+	}
 }
