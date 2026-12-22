@@ -180,6 +180,7 @@ func TestCodexLateOverlapWithAnnouncedMailStartsNoTurn(t *testing.T) {
 	srv, _ := rt.bridge(t, 1)
 	dialed(t, srv, 1)
 	srv.StartThread("main", false, "")
+	srv.SetStatus("main", "idle")
 	waitFor(t, "the recorded thread", func() bool {
 		r, err := e.db.GetRun(t.Context(), run.ID)
 		return err == nil && r.HarnessSessionID == "main"
