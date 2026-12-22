@@ -123,6 +123,7 @@ func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed2551
 	}
 	if w.placer, err = workerplacement.Compose(workerplacement.Parts[C]{
 		On: true, Scope: w.placing, Key: hostKey, Service: cfg.Service, Certificate: cfg.Certificate, Path: cfg.Path,
+		HoldPath: cfg.HoldPath, FinalizePath: cfg.FinalizePath,
 		Reservations: workerplacement.Dir(filepath.Join(dir, "reservations")), Links: w.control.Links,
 		Limits: placementLimits(policy), Unused: unused, Called: called, Now: time.Now,
 	}); err != nil {

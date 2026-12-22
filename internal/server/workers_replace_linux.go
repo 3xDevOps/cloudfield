@@ -49,15 +49,17 @@ func checkReplacement(scope workerplacement.Scope, run domain.RunID, src replace
 	if _, err := madeCreate(src.Reservation, src.Stored, scope, run, src.Generation, src.Worker); err != nil {
 		return fmt.Errorf("server: the sandbox to replace: %w", err)
 	}
-	statement, selected := dst.Statement()
+	q := dst.Request
+	_, selected := dst.Statement()
+	held := dst.Held && dst.HoldID != "" && dst.Worker != "" && q.IssuedAt.IsZero() && q.CreateBy.IsZero() && dst.Create.State == ""
 	switch {
-	case !selected || dst.Closed || statement.CreateID == "" || !sent && dst.Create.State != "":
+	case (!selected && !held) || dst.Closed || q.CreateID == "" || !sent && dst.Create.State != "":
 		return fmt.Errorf("server: no open create that may still be sent is reserved to replace generation %d of session %s", src.Generation, run)
-	case dst.Operator != scope.Operator || statement.Cell != scope.Cell || statement.Team != scope.Team || statement.Controller != scope.Controller:
+	case dst.Operator != scope.Operator || q.Cell != scope.Cell || q.Team != scope.Team || q.Controller != scope.Controller:
 		return fmt.Errorf("server: the create reserved to replace generation %d of session %s is not this controller's", src.Generation, run)
-	case statement.Session != string(run) || statement.Generation <= src.Generation || statement.Worker == src.Worker:
+	case q.Session != string(run) || q.Generation <= src.Generation || dst.Worker == src.Worker:
 		return fmt.Errorf("server: the create reserved for session %s is no later generation on another worker than %s", run, src.Worker)
-	case statement.CreateID == src.Reservation.Request.CreateID:
+	case q.CreateID == src.Reservation.Request.CreateID:
 		return fmt.Errorf("server: the create reserved to replace generation %d of session %s is that generation's own", src.Generation, run)
 	}
 	if prepared.Spec == nil {

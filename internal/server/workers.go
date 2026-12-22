@@ -38,6 +38,9 @@ type WorkerSessions struct {
 	Service     fleetlink.Endpoint
 	Path        string
 	Certificate tls.Certificate
+	// Set both paths to hold a worker while staging and open its
+	// create window only when the controller is ready to send.
+	HoldPath, FinalizePath string
 	// Mark says when what the controller stored of a session is on every
 	// copy this deployment requires before a worker removes it. There is
 	// no default: workerrelease.LocalDisk is for a controller whose one

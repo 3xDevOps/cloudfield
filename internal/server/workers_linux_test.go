@@ -209,13 +209,18 @@ func newWorkerSite(t *testing.T) *workerSite {
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/test/select", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/test/hold", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(workerplacement.Hold{Worker: "w1", Under: placementv1.UnderOrder, Seq: 5, OrderRef: workersRef, ID: workersRef})
+	})
+	selectWorker := func(w http.ResponseWriter, r *http.Request) {
 		var q workerplacement.Request
 		if decodeErr := json.NewDecoder(r.Body).Decode(&q); decodeErr != nil {
 			http.Error(w, decodeErr.Error(), http.StatusBadRequest)
 			return
 		}
-		s.selected.Add(1)
+		if r.URL.Path == "/test/select" {
+			s.selected.Add(1)
+		}
 		worker := "w1"
 		if set := s.selects.Load(); set != nil {
 			worker = *set
@@ -225,7 +230,9 @@ func newWorkerSite(t *testing.T) *workerSite {
 			Under: placementv1.UnderOrder, Seq: 5, Session: q.Session, Kind: q.Kind, Class: q.Class, Generation: q.Generation,
 			Shape: q.Shape, EndBy: q.EndBy, CreateID: q.CreateID, IssuedAt: q.IssuedAt, CreateBy: q.CreateBy,
 		}})
-	})
+	}
+	mux.HandleFunc("/test/select", selectWorker)
+	mux.HandleFunc("/test/finalize", selectWorker)
 	srv := httptest.NewUnstartedServer(mux)
 	srv.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert, MinVersion: tls.VersionTLS13}
 	srv.StartTLS()
@@ -324,6 +331,40 @@ func (s *workerSite) link(end *workerEnd) (ended func()) {
 func session(run string, cpus float64) (workerplacement.Want, *hostpb.HostSpec) {
 	return workerplacement.Want{Session: run, Generation: 1, Class: "standard", EndBy: time.Now().Add(time.Hour)},
 		&hostpb.HostSpec{Image: "aether/standard:1", CpuLimit: cpus, MemoryLimitBytes: 2 << 30}
+}
+
+func TestWorkersHoldUntilCreate(t *testing.T) {
+	s := newWorkerSite(t)
+	s.allow(1, 8<<30, false)
+	unused := func(context.Context, workerplacement.Scope, string, int64) error { return nil }
+	s.cfg.HoldPath = "/test/hold"
+	if _, err := newWorkers[*workerEnd](s.cfg, t.TempDir(), s.host, s.policy, unused, noneCalled, func(error) {}); err == nil {
+		t.Fatal("accepted a hold path without a finalize path")
+	}
+	s.cfg.FinalizePath = "/test/finalize"
+	var err error
+	s.workers, err = newWorkers[*workerEnd](s.cfg, t.TempDir(), s.host, s.policy, unused, noneCalled, func(error) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	go s.control.Run(ctx)
+	end := &workerEnd{}
+	defer s.link(end)()
+	want, spec := session("run-1", 1.5)
+	held, err := s.placer.Select(ctx, want, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !held.Held || held.HoldID != workersRef || !held.Request.CreateBy.IsZero() || len(end.statements) != 0 {
+		t.Fatalf("expected a hold without a create window, got %+v", held)
+	}
+	if _, err = s.placer.Create(ctx, want, spec); err != nil {
+		t.Fatal(err)
+	}
+	if len(end.statements) != 1 || s.selected.Load() != 0 {
+		t.Fatalf("got %d creates and %d direct selections", len(end.statements), s.selected.Load())
+	}
 }
 
 // A create leaves only on a link the controller admitted after it read
@@ -492,7 +533,7 @@ func TestNewWorkersRefusesWhatLacksAPart(t *testing.T) {
 		t.Error("newWorkers with no record of calls made workers")
 	}
 	if _, err := newWorkers[*workerEnd](whole, t.TempDir(), s.host, s.policy, unused, nil, func(error) {}); err == nil {
-		t.Error("newWorkers with no numbers of the calls made made workers")
+		t.Error("newWorkers accepted a missing call counter")
 	}
 	if _, err := newWorkers[*workerEnd](whole, t.TempDir(), s.host[:8], s.policy, unused, noneCalled, func(error) {}); err == nil {
 		t.Error("newWorkers with no host key made workers")

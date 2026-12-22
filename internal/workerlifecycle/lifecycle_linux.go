@@ -479,7 +479,7 @@ func (l *Lifecycle) create(ctx context.Context, run domain.RunID, spec *hostpb.H
 	sent := reserved && r.Create.State != ""
 	// Asked again past its time to start, the placer would close the
 	// reservation and send nothing.
-	if sent && (r.Closed || l.cfg.Now().After(r.Request.CreateBy.Time)) {
+	if sent && r.Expired(l.cfg.Now()) {
 		return l.late(ctx, run, p, r, workerplacement.ErrExpired)
 	}
 	if !sent {
@@ -584,7 +584,7 @@ func (l *Lifecycle) settle(ctx context.Context, run domain.RunID, p store.Worker
 	switch {
 	case r.Create.State == hostcall.StatusDone:
 		return l.place(ctx, run, p, r.Worker, "its create was answered as made")
-	case r.Create.State == "" && !r.Closed && !now.After(r.Request.CreateBy.Time):
+	case r.Create.State == "" && !r.Expired(now):
 		return p, fmt.Sprintf("its create was not sent to worker %s yet", r.Worker), nil
 	case r.Create.State == "":
 		return l.discard(ctx, run, p, r, "its create was never sent before its time to start had passed")

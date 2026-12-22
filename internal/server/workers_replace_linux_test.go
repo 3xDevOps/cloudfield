@@ -27,6 +27,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
 	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
 	"github.com/3xDevOps/cloudfield/internal/workerreplace"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
 // replacementCase is a session whose sandbox of generation 2 on worker-a
@@ -68,8 +69,9 @@ func newReplacementCase(t *testing.T) replacementCase {
 	reservation := func(worker string, generation int64, create, state string, s *hostpb.HostSpec) workerplacement.Reservation {
 		return workerplacement.Reservation{
 			Operator: scope.Operator, Worker: worker, Seq: 4, OrderRef: "ref", Spec: sum(s),
-			Request: workerplacement.Request{Cell: scope.Cell, Team: scope.Team, Controller: scope.Controller, Session: packsRun, Generation: generation, CreateID: create},
-			Create:  workerplacement.Call{ID: "c", Seq: 2, State: state},
+			Request: workerplacement.Request{IssuedAt: signed.At(time.Now()), CreateBy: signed.At(time.Now().Add(time.Minute)),
+				Cell: scope.Cell, Team: scope.Team, Controller: scope.Controller, Session: packsRun, Generation: generation, CreateID: create},
+			Create: workerplacement.Call{ID: "c", Seq: 2, State: state},
 		}
 	}
 	files := func() *home.Config {
@@ -95,6 +97,20 @@ func TestAPreparedReplacementMatchesWhatItReplaces(t *testing.T) {
 	whole := newReplacementCase(t)
 	if err := checkReplacement(whole.scope, packsRun, whole.src, whole.dst, whole.prepared, false); err != nil {
 		t.Fatal(err)
+	}
+	held := whole.dst
+	held.Held, held.HoldID = true, workersRef
+	held.Request.IssuedAt, held.Request.CreateBy = signed.Time{}, signed.Time{}
+	if err := checkReplacement(whole.scope, packsRun, whole.src, held, whole.prepared, true); err != nil {
+		t.Fatal(err)
+	}
+	held.Create.State = workerplacement.Sent
+	if err := checkReplacement(whole.scope, packsRun, whole.src, held, whole.prepared, true); err == nil {
+		t.Fatal("accepted a sent create without a window")
+	}
+	held.Create.State, held.HoldID = "", ""
+	if err := checkReplacement(whole.scope, packsRun, whole.src, held, whole.prepared, false); err == nil {
+		t.Fatal("accepted a hold without its identifier")
 	}
 	respec := func(c *replacementCase, change func(*hostpb.HostSpec)) {
 		next := proto.CloneOf(c.prepared.Spec)

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
 const packsRun = "run-0000000001"
@@ -267,8 +269,9 @@ func TestAReturnIsBoundToTheReleasedGenerationsCreate(t *testing.T) {
 	src := store.WorkerReturn{Generation: 2, Worker: "worker-a", Operation: "op-1", Wake: 1}
 	whole := workerplacement.Reservation{
 		Operator: scope.Operator, Worker: "worker-a", Seq: 4, OrderRef: "ref",
-		Request: workerplacement.Request{Cell: scope.Cell, Team: scope.Team, Controller: scope.Controller, Session: packsRun, Generation: 2, CreateID: "create-2"},
-		Create:  workerplacement.Call{ID: "c", Seq: 2, State: hostcall.StatusDone},
+		Request: workerplacement.Request{IssuedAt: signed.At(time.Now()), CreateBy: signed.At(time.Now().Add(time.Minute)),
+			Cell: scope.Cell, Team: scope.Team, Controller: scope.Controller, Session: packsRun, Generation: 2, CreateID: "create-2"},
+		Create: workerplacement.Call{ID: "c", Seq: 2, State: hostcall.StatusDone},
 	}
 	if got, err := madeCreate(whole, true, scope, packsRun, src.Generation, src.Worker); err != nil || got != "create-2" {
 		t.Fatalf("the released generation's create is %q, %v", got, err)
