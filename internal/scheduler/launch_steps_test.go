@@ -11,7 +11,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
-	"github.com/3xDevOps/cloudfield/internal/timeline"
 )
 
 // steppedRuntime ends the steps a VM's start does, which has a guest_setup
@@ -54,29 +53,26 @@ func stepsEnv(t *testing.T, fail error) (*testEnv, *events.SQLiteLog) {
 }
 
 // launchTold is what the statuses and sandbox states of e's sessions said,
-// in order, with the sandbox states the default timeline keeps left over.
+// in order, and how many of the sandbox states history keeps.
 func launchTold(t *testing.T, e *testEnv, log *events.SQLiteLog) (told []string, kept int) {
 	t.Helper()
-	read := timeline.NewReader(log)
-	all, err := read.Page(t.Context(), timeline.Filter{Workspace: e.ws.ID, Types: []events.Type{events.TypeRunStatus, events.TypeRunSleep}}, 0, 100)
+	last, err := log.LastSeq(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, ev := range all.Events {
+	all, err := log.Read(t.Context(), events.Filter{Workspace: e.ws.ID}, 0, last, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range all {
 		switch p := ev.Payload.(type) {
 		case events.RunStatusPayload:
 			told = append(told, "status "+string(p.To))
 		case events.RunSleepPayload:
 			told = append(told, p.Sandbox.State+" "+p.Sandbox.Step)
-		}
-	}
-	feed, err := read.Page(t.Context(), timeline.Filter{Workspace: e.ws.ID}, 0, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, ev := range feed.Events {
-		if ev.Type == events.TypeRunSleep {
-			kept++
+			if !p.Reread {
+				kept++
+			}
 		}
 	}
 	return told, kept
