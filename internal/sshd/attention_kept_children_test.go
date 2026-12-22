@@ -179,3 +179,24 @@ func TestAKeptRepositoryIsNamed(t *testing.T) {
 		t.Fatalf("item = %+v, want both repositories of the one subsession named: %+v", it, want)
 	}
 }
+
+// Archiving the ended parent puts away its own row and not its subsessions'
+// checkouts, which are then listed as a deleted parent's are.
+func TestAnArchivedParentsKeptCheckoutsAreOneRow(t *testing.T) {
+	f := newKeptFamily(t)
+	shelved, first, second := f.child("shelved"), f.child("first"), f.child("second")
+	f.end(f.parent)
+	f.keep(f.parent)
+	now := time.Now()
+	for _, run := range []*domain.Run{f.parent, shelved} {
+		if _, err := f.db.SetRunArchived(t.Context(), run.ID, &now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items := f.items()
+	it := items[first.ID]
+	if len(items) != 1 || it.Title != "first" || it.Reason != "Checkouts kept for 2 subsessions" || len(it.Kept) != 2 ||
+		it.Kept[0].RunID != string(first.ID) || it.Kept[1].RunID != string(second.ID) {
+		t.Errorf("items = %+v, want one row under the oldest unarchived subsession that lists both", items)
+	}
+}

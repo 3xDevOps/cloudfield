@@ -46,7 +46,7 @@ func (d *DB) DeletePublishRefusal(ctx context.Context, run, key domain.RunID) er
 
 // KeptUnder is the session a person settles the kept checkout of run, an
 // ended session, under: its parent, for an attached subsession whose parent
-// is not deleted, else run. While that session is open its agent settles
+// is neither deleted nor ended and archived, else run. While that session is open its agent settles
 // it, and the person is not asked.
 func KeptUnder(ctx context.Context, st interface {
 	GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error)
@@ -60,6 +60,9 @@ func KeptUnder(ctx context.Context, st interface {
 	}
 	if err != nil {
 		return nil, fmt.Errorf("store: read the parent of session %s: %w", run.ID, err)
+	}
+	if parent.Status.Terminal() && parent.ArchivedAt != nil {
+		return run, nil
 	}
 	return parent, nil
 }

@@ -131,3 +131,41 @@ func TestAnEndedParentsKeptCheckoutsAreToldAtStart(t *testing.T) {
 		phone.expectNone(t, testQuiet)
 	}
 }
+
+func (h *harness) archive(run *domain.Run) {
+	h.t.Helper()
+	at := time.Now()
+	if _, err := h.db.SetRunArchived(h.ctx, run.ID, &at); err != nil {
+		h.t.Fatal(err)
+	}
+	h.publish(run, events.RunArchivedPayload{})
+}
+
+// A checkout kept once the ended parent is archived is told under the
+// subsession, as a deleted parent's is.
+func TestAnArchivedParentsSubsessionIsToldUnderItself(t *testing.T) {
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	parent := h.run(h.ada, "lead", domain.LaunchACP)
+	child := h.child(parent, "child")
+	h.status(parent, domain.RunInterrupted, "", "server restarted")
+	h.archive(parent)
+	h.keep(child, child.ID, "a stash holds work")
+	phone.expect(t, notification{Title: "child", Body: "Checkout kept for 1 subsession: Resume it to work in it, or Discard it", Run: string(child.ID)})
+}
+
+// Archiving the parent clears the push of its subsessions' checkouts, and
+// they are not told again, also after a restart.
+func TestArchivingAParentTellsNothingAgain(t *testing.T) {
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	parent := h.run(h.ada, "lead", domain.LaunchACP)
+	child := h.child(parent, "child")
+	h.status(parent, domain.RunInterrupted, "", "server restarted")
+	h.keep(child, child.ID, "a stash holds work")
+	phone.expect(t, notification{Title: "lead", Body: "Checkout kept for 1 subsession: Resume it to work in it, or Discard it", Run: string(parent.ID)})
+	h.archive(parent)
+	phone.expect(t, notification{Title: "lead", Body: clearedBody, Run: string(parent.ID), Clear: true})
+	h.restart()
+	phone.expectNone(t, testQuiet)
+}

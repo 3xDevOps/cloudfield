@@ -100,17 +100,17 @@ func lineBody(n *need) string {
 // session, and for its subsessions, since the oldest of them its owner was
 // not told of. A subsession's are its open parent's to settle, and in the
 // need of one that ended, or of the oldest such subsession once the parent
-// is deleted.
+// is deleted or archived.
 func (s *Service) keptOf(ctx context.Context, run *domain.Run, n *need) (*need, error) {
 	under, err := store.KeptUnder(ctx, s.store, run)
-	if err != nil || under.ID != run.ID {
+	if err != nil || under.ID != run.ID || run.ArchivedAt != nil {
 		return n, err
 	}
 	parent := run.ID
 	var own []domain.PublishRefusal
 	if run.OutcomeHeld() {
 		parent = run.ParentRunID
-	} else if run.Worktree != "" && run.ArchivedAt == nil {
+	} else if run.Worktree != "" {
 		if own, err = s.store.ListPublishRefusals(ctx, run.ID); err != nil {
 			return nil, fmt.Errorf("read session %s's kept checkout: %w", run.ID, err)
 		}

@@ -85,7 +85,7 @@ func (s *Server) keptRuns(ctx context.Context) ([]keptRun, error) {
 // keptItems adds to items the rows of those of kept in ws that member owns
 // and reaches, unarchived, while the server keeps their checkouts: one for
 // a session and its subsessions, in place of the ended or ready rows of
-// each. A deleted parent's is the oldest subsession's. attentionReads
+// each. A deleted or archived parent's is the oldest subsession's. attentionReads
 // leaves Kept as it is: a handoff detaches a subsession, so member is
 // whom an attached one wrote for.
 func (s *Server) keptItems(ctx context.Context, ws domain.WorkspaceID, actor permissions.Actor, member domain.MemberID, kept []keptRun, items []protocol.AttentionItem) []protocol.AttentionItem {

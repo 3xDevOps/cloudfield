@@ -3892,8 +3892,8 @@ with `subsession keep` or deletes it with `subsession discard`
 the parent has ended, one item under the parent covers its own kept checkout
 and those of its subsessions: `attention.list` gives each subsession's id,
 title, branch and reason in the item's `kept`, and the owner gets one push for
-all of them. If the parent was deleted, the item is under the oldest of the
-subsessions. A subsession resumed on its own or handed to another member is
+all of them. If the parent was deleted or is archived, the item is under the
+oldest of the subsessions that are not archived. A subsession resumed on its own or handed to another member is
 listed as any other session is.
 
 At start and then hourly, a pass goes over every ended session with an
