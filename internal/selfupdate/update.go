@@ -11,7 +11,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/macinstall"
 )
@@ -65,23 +67,29 @@ var pathIsRootOnly = func(dir string) bool { return ownedOnlyBy(dir, 0, "/") }
 // every directory on the way is owned by uid, is not a symlink, has no
 // group or other write bit, and carries no access control list.
 func ownedOnlyBy(dir string, uid uint32, top string) bool {
+	return firstShared(dir, top, hasACL, uid) == ""
+}
+
+// firstShared is the first directory from dir up to top, inclusive, that
+// dirOwnedOnlyBy refuses for uids, empty when there is none.
+func firstShared(dir, top string, acl func(string) bool, uids ...uint32) string {
 	for p := dir; ; p = filepath.Dir(p) {
-		if !dirOwnedOnlyBy(p, uid) {
-			return false
+		if !dirOwnedOnlyBy(p, acl, uids...) {
+			return p
 		}
 		if p == top || p == filepath.Dir(p) {
-			return true
+			return ""
 		}
 	}
 }
 
-func dirOwnedOnlyBy(p string, uid uint32) bool {
+func dirOwnedOnlyBy(p string, acl func(string) bool, uids ...uint32) bool {
 	info, err := os.Lstat(p)
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0o022 != 0 {
 		return false
 	}
 	owner, ok := fileOwner(info)
-	return ok && owner == uid && !hasACL(p)
+	return ok && slices.Contains(uids, owner) && !acl(p)
 }
 
 // hasACL reports whether p carries an access control list, which can
@@ -97,6 +105,28 @@ func hasACL(p string) bool {
 	}
 	fields := strings.Fields(string(out))
 	return len(fields) == 0 || strings.HasSuffix(fields[0], "+")
+}
+
+// grantsACL is hasACL, except that on macOS an access control list that
+// only denies does not count: home directories carry one against deletion.
+func grantsACL(p string) bool {
+	if runtime.GOOS != "darwin" {
+		return hasACL(p)
+	}
+	out, err := exec.Command("/bin/ls", "-lde", p).Output()
+	return err != nil || listsGrant(string(out))
+}
+
+// listsGrant reports whether macOS `ls -lde` output, one line for the
+// directory and one per entry, has an entry that is not a plain denial.
+func listsGrant(out string) bool {
+	_, entries, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	for _, entry := range strings.Split(entries, "\n") {
+		if entry != "" && (!strings.Contains(entry, " deny ") || strings.Contains(entry, " allow ")) {
+			return true
+		}
+	}
+	return false
 }
 
 // Update replaces the running binary - and aether-server beside it on a
@@ -364,11 +394,31 @@ func privateStageDir() (string, error) {
 // currentUID is this user, a variable so a test can be another one.
 var currentUID = func() uint32 { return uint32(os.Getuid()) }
 
+// soleOwnerTop is where CheckSoleOwner stops walking up.
+var soleOwnerTop = "/"
+
+// SoleOwnerTopForTest makes CheckSoleOwner stop at dir, since a test's own
+// directories lie under a shared /tmp. It panics outside a test binary.
+func SoleOwnerTopForTest(dir string) {
+	if !testing.Testing() {
+		panic("selfupdate: SoleOwnerTopForTest called outside a test")
+	}
+	soleOwnerTop = dir
+}
+
+// ServerBeside reports whether aether-server sits beside the binary at
+// self, whose update is then the server's.
+func ServerBeside(self string) bool {
+	_, ok := Beside(self, "aether-server")
+	return ok
+}
+
 // CheckSoleOwner refuses the binary at self, a path with its symlinks
-// resolved, unless it is this user's and nobody else can write its
-// directory. An update nobody asked for needs both: other accounts may run
-// a shared binary, and one that can write the directory could swap a
-// verified download before it is renamed. Windows has no mode bits to read,
+// resolved, unless it and its directory are this user's and nobody but
+// this user and root can write that directory or any above it. An update
+// nobody asked for needs both: other accounts may run a shared binary, and
+// one that can write a directory on the way could swap a verified download
+// before it is renamed. Windows has no mode bits to read,
 // so there the binary must be in the user's own local app data.
 func CheckSoleOwner(self string) error {
 	if runtime.GOOS == "windows" {
@@ -388,8 +438,12 @@ func CheckSoleOwner(self string) error {
 	if uid, ok := fileOwner(info); !ok || uid != currentUID() {
 		return fmt.Errorf("%s belongs to another user", self)
 	}
-	if dir := filepath.Dir(self); !dirOwnedOnlyBy(dir, currentUID()) {
+	dir := filepath.Dir(self)
+	if !dirOwnedOnlyBy(dir, grantsACL, currentUID()) {
 		return fmt.Errorf("%s is not yours alone to write; `ls -ld` shows its owner and who else can write it", dir)
+	}
+	if shared := firstShared(dir, soleOwnerTop, grantsACL, currentUID(), 0); shared != "" {
+		return fmt.Errorf("users other than you and root may write %s, which holds %s; a sticky bit, as on /tmp, does not change that", shared, self)
 	}
 	return nil
 }

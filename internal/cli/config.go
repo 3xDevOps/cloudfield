@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/envname"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
 // Config is the local linked-server configuration written by `aether link`.
@@ -59,6 +60,17 @@ const NoAutoUpdateEnv = "AETHER_NO_AUTO_UPDATE"
 // AutoUpdates reports whether the config lets a client its server refuses
 // as too old update itself. The default is on.
 func (c Config) AutoUpdates() bool { return c.AutoUpdate != "off" }
+
+// AutoUpdateOffEnv is the set variable that turns automatic updates off,
+// empty when there is none.
+func AutoUpdateOffEnv() string {
+	for _, name := range []string{NoAutoUpdateEnv, selfupdate.OptOutEnv} {
+		if envname.Getenv(name) != "" {
+			return envname.SetName(os.Getenv, name)
+		}
+	}
+	return ""
+}
 
 type LinkedRepo struct {
 	WorkspaceID string `json:"workspace_id"`

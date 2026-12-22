@@ -2129,8 +2129,10 @@ again. It leaves the desktop app as it is. You see one more line on stderr:
 cfd: updated v0.11.0-nightly.226 to v0.11.0-nightly.227
 ```
 
-It does so only for a CLI file you own, in a directory you own and nobody else
-can write; on Windows, one under `%LOCALAPPDATA%`. When the update fails or is not allowed,
+It does so only for a CLI file you own, in a directory you own, when only you
+and root can write that directory and every one above it; on Windows, for one under `%LOCALAPPDATA%`.
+Where new directories are group-writable (umask 002), run `chmod go-w ~/.local/bin`,
+and the same for `~/.local` if the reason names it. When the update fails or is not allowed,
 nothing is replaced, and the reason comes before the refusal:
 
 ```

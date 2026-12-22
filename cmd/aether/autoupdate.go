@@ -47,22 +47,24 @@ var (
 // autoUpdate acts on err when it is the server's refusal of this client as
 // too old: it installs the server's release and runs the same command line
 // again, which on success does not return. Otherwise it returns err, after
-// printing why an update it tried failed.
+// printing why an update it tried failed, or why the new client did not
+// start.
 func autoUpdate(err error) error {
 	if !protocol.IsUpgradeRequired(err) || isRerun || autoUpdateTried || unrepeatable || protocol.Served() || !mayAutoUpdate() {
 		return err
 	}
 	autoUpdateTried = true
 	self, installed, uerr := installServerRelease()
-	if uerr == nil {
-		if stdinRead {
-			_, _ = fmt.Fprintf(os.Stderr, autoUpdateAgainLine, cli.SelfCommand(), installed)
-			return exitCode(1)
-		}
-		_, _ = fmt.Fprintf(os.Stderr, autoUpdatedLine, cli.SelfCommand(), version.Version, installed)
-		uerr = rerun(self)
+	if uerr != nil {
+		_, _ = fmt.Fprintf(os.Stderr, autoUpdateFailedLine, cli.SelfCommand(), printableLines(uerr.Error()))
+		return err
 	}
-	_, _ = fmt.Fprintf(os.Stderr, autoUpdateFailedLine, cli.SelfCommand(), printableLines(uerr.Error()))
+	err = exitCode(1)
+	if !stdinRead {
+		_, _ = fmt.Fprintf(os.Stderr, autoUpdatedLine, cli.SelfCommand(), version.Version, installed)
+		err = rerun(self)
+	}
+	_, _ = fmt.Fprintf(os.Stderr, autoUpdateAgainLine, cli.SelfCommand(), installed)
 	return err
 }
 
@@ -70,7 +72,7 @@ func autoUpdate(err error) error {
 // installs, and one with aether-server beside it, whose update is the
 // server's.
 func mayAutoUpdate() bool {
-	if !selfupdate.ValidTag(version.Version) || envname.Getenv(selfupdate.PackagedEnv) != "" || autoUpdateOffEnv() != "" {
+	if !selfupdate.ValidTag(version.Version) || envname.Getenv(selfupdate.PackagedEnv) != "" || cli.AutoUpdateOffEnv() != "" {
 		return false
 	}
 	cfg, err := cli.Saved()
@@ -78,22 +80,7 @@ func mayAutoUpdate() bool {
 		return false
 	}
 	self, err := executablePath()
-	if err != nil {
-		return false
-	}
-	_, server := selfupdate.Beside(self, "aether-server")
-	return !server
-}
-
-// autoUpdateOffEnv is the set variable that turns automatic updates off,
-// empty when there is none.
-func autoUpdateOffEnv() string {
-	for _, name := range []string{cli.NoAutoUpdateEnv, selfupdate.OptOutEnv} {
-		if envname.Getenv(name) != "" {
-			return envname.SetName(os.Getenv, name)
-		}
-	}
-	return ""
+	return err == nil && !selfupdate.ServerBeside(self)
 }
 
 // installServerRelease replaces this binary with the linked server's
@@ -176,7 +163,7 @@ func setAutoUpdate(value string) error {
 
 func printAutoUpdate() {
 	cfg, err := cli.Saved()
-	switch name := autoUpdateOffEnv(); {
+	switch name := cli.AutoUpdateOffEnv(); {
 	case name != "":
 		fmt.Printf("automatic updates are off: %s is set\n", name)
 	case err != nil:

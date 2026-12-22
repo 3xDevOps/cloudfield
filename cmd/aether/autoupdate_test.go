@@ -28,6 +28,7 @@ const (
 	cliVersionEnv  = "CFD_TEST_VERSION"
 	cliReleasesEnv = "CFD_TEST_RELEASES"
 	cliOtherKeyEnv = "CFD_TEST_OTHER_KEY"
+	cliOwnTopEnv   = "CFD_TEST_OWN_TOP"
 )
 
 func TestMain(m *testing.M) {
@@ -40,6 +41,7 @@ func TestMain(m *testing.M) {
 		key = releasetest.NightlyKey.Public().(ed25519.PublicKey)
 	}
 	selfupdate.TrustKeysForTest(key)
+	selfupdate.SoleOwnerTopForTest(os.Getenv(cliOwnTopEnv))
 	main()
 	os.Exit(0)
 }
@@ -84,8 +86,13 @@ func newOutdated(t *testing.T, asset string) *outdated {
 	t.Setenv(cliVersionEnv, "v1.0.0")
 	t.Setenv(cliReleasesEnv, o.rel.URL)
 	t.Setenv("XDG_CACHE_HOME", "")
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o700); err != nil {
+	top, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(cliOwnTopEnv, top)
+	dir := filepath.Join(top, "bin")
+	if err := errors.Join(os.Chmod(top, 0o700), os.Mkdir(dir, 0o700)); err != nil {
 		t.Fatal(err)
 	}
 	o.bin = filepath.Join(dir, "aether")
@@ -157,6 +164,15 @@ func TestAutoUpdateStopsWhenTheNewClientIsRefused(t *testing.T) {
 	}
 }
 
+func TestAutoUpdateSaysToRunAgainWhenTheNewClientDoesNotStart(t *testing.T) {
+	asset := "#!/bin/sh\nchmod a-x \"$0\"\necho aether v1.1.0\n"
+	o := newOutdated(t, asset)
+	_, stderr, code := o.run(t, "", "workspace", "list")
+	if code != 1 || !strings.HasPrefix(stderr, "aether: updated v1.0.0 to v1.1.0\naether: updated to v1.1.0; run the command again\naether: start "+o.bin+": ") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+}
+
 func TestAutoUpdateFailureKeepsTheBinary(t *testing.T) {
 	for name, tc := range map[string]struct {
 		asset string
@@ -186,6 +202,11 @@ func TestAutoUpdateFailureKeepsTheBinary(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "is not yours alone to write"},
+		"directory above others can write": {releasedAsset, func(t *testing.T, o *outdated) {
+			if err := os.Chmod(filepath.Dir(filepath.Dir(o.bin)), 0o777|os.ModeSticky); err != nil {
+				t.Fatal(err)
+			}
+		}, "users other than you and root may write"},
 		"does not start": {"#!/bin/sh\nexit 3\n", nil, "does not start: exit status 3"},
 		"other version":  {"#!/bin/sh\necho aether v1.0.9\n", nil, "reports version v1.0.9, not v1.1.0"},
 	} {
