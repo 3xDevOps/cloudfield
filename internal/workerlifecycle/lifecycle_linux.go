@@ -61,13 +61,14 @@ type Records interface {
 	PlaceRunOnWorker(ctx context.Context, run domain.RunID, generation int64, worker string, now time.Time) error
 	BeginWorkerRelease(ctx context.Context, run domain.RunID, generation int64, now time.Time) error
 	UnplaceRun(ctx context.Context, run domain.RunID, generation int64, cause string, now time.Time) error
-	NextWorkerCall(ctx context.Context, run domain.RunID, generation int64, op string, now time.Time) (store.WorkerCall, error)
+	NextWorkerCall(ctx context.Context, run domain.RunID, generation, after int64, op string, now time.Time) (store.WorkerCall, error)
 	AnswerWorkerCall(ctx context.Context, id, state, errText string, now time.Time) error
 	WorkerGenerationMade(ctx context.Context, run domain.RunID) (int64, error)
 	UnplaceReleasedRun(ctx context.Context, run domain.RunID, src store.WorkerReturn, now time.Time) error
 	WorkerReturnOf(ctx context.Context, run domain.RunID) (store.WorkerReturn, error)
 	WorkerCallCount(ctx context.Context, run domain.RunID, generation int64) (int, error)
 	WorkerCallOpen(ctx context.Context, run domain.RunID, generation int64) (bool, error)
+	LastWorkerCall(ctx context.Context, run domain.RunID, generation int64) (int64, error)
 	CancelWorkerRelease(ctx context.Context, run domain.RunID, generation int64, now time.Time) error
 	// GetHost is the joined machine of that ID, and store.ErrNotFound
 	// where there is none.
@@ -86,6 +87,22 @@ func Unused(records Records) func(ctx context.Context, scope workerplacement.Sco
 			err = fmt.Errorf("worker lifecycle: %d calls are recorded for session %s generation %d", n, session, generation)
 		}
 		return err
+	}
+}
+
+// Called is workerplacement.Config.Called over records: the number of the
+// last call recorded for generation of session, and an error while what a
+// call of it did is not known.
+func Called(records Records) func(ctx context.Context, scope workerplacement.Scope, session string, generation int64) (int64, error) {
+	return func(ctx context.Context, _ workerplacement.Scope, session string, generation int64) (int64, error) {
+		open, err := records.WorkerCallOpen(ctx, domain.RunID(session), generation)
+		if err == nil && open {
+			err = fmt.Errorf("worker lifecycle: what a call on session %s generation %d did is not known", session, generation)
+		}
+		if err != nil {
+			return 0, err
+		}
+		return records.LastWorkerCall(ctx, domain.RunID(session), generation)
 	}
 }
 
@@ -726,10 +743,17 @@ func (l *Lifecycle) session(run domain.RunID, p store.WorkerPlacement) (workerpo
 	}, nil
 }
 
-// call sends op, a pause, resume or stop, for run's sandbox. The call is
-// recorded before it leaves, numbered after the generation's earlier
-// calls, and is the same call at every attempt until an answer that says
-// what became of it is recorded.
+// call sends op, a pause, resume, stop or later boot, for run's sandbox.
+// The call is recorded before it leaves, numbered after the generation's
+// earlier calls and its first boot, and is the same call at every attempt
+// until an answer that says what became of it is recorded.
+//
+// A worker that stopped during a call answers that call as interrupted
+// for ever, and it may have run. That answer is recorded, and the same op
+// is sent once more as a new call under the next number, as
+// hostcall.After has it: its answer says what the sandbox became. Until an
+// op is answered otherwise the records keep the generation open, for that
+// op alone.
 func (l *Lifecycle) call(ctx context.Context, run domain.RunID, op string) (store.WorkerPlacement, error) {
 	p, err := l.placed(ctx, run)
 	if err != nil {
@@ -739,28 +763,39 @@ func (l *Lifecycle) call(ctx context.Context, run domain.RunID, op string) (stor
 	if err != nil {
 		return p, err
 	}
-	c, err := l.cfg.Records.NextWorkerCall(ctx, run, p.Generation, op, l.cfg.Now())
+	r, _, err := l.cfg.Placer.Reservation(string(run), p.Generation)
 	if err != nil {
 		return p, err
 	}
-	req := &hostpb.CallRequest{OpId: c.ID, RunId: string(run), Generation: p.Generation, Seq: c.Seq, Op: op}
-	reply, err := worker.Call(ctx, req)
-	// A held team did not take the call: once the worker thawed it, the
-	// same call is sent again. Held a second time, it stays unanswered.
-	if err != nil && l.cfg.Held(err) {
-		if err = worker.Thaw(ctx); err == nil {
-			reply, err = worker.Call(ctx, req)
+	var reply *hostpb.CallReply
+	for range 2 {
+		var c store.WorkerCall
+		if c, err = l.cfg.Records.NextWorkerCall(ctx, run, p.Generation, r.Boot.Seq, op, l.cfg.Now()); err != nil {
+			return p, err
 		}
-	}
-	if err == nil && reply.GetOpId() != c.ID {
-		err = fmt.Errorf("the worker answered call %q, not %q", reply.GetOpId(), c.ID)
-	}
-	if err != nil {
-		return p, fmt.Errorf("%w: %s session %s generation %d on %s: %w", ErrUnsettled, op, run, p.Generation, p.Worker, err)
-	}
-	if settled(reply) {
-		if err = l.cfg.Records.AnswerWorkerCall(ctx, c.ID, reply.GetStatus(), reply.GetError(), l.cfg.Now()); err != nil {
-			return p, fmt.Errorf("%w: record the answer to %s of session %s: %w", ErrUnsettled, op, run, err)
+		req := &hostpb.CallRequest{OpId: c.ID, RunId: string(run), Generation: p.Generation, Seq: c.Seq, Op: op}
+		reply, err = worker.Call(ctx, req)
+		// A held team did not take the call: once the worker thawed it, the
+		// same call is sent again. Held a second time, it stays unanswered.
+		if err != nil && l.cfg.Held(err) {
+			if err = worker.Thaw(ctx); err == nil {
+				reply, err = worker.Call(ctx, req)
+			}
+		}
+		if err == nil && reply.GetOpId() != c.ID {
+			err = fmt.Errorf("the worker answered call %q, not %q", reply.GetOpId(), c.ID)
+		}
+		if err != nil {
+			return p, fmt.Errorf("%w: %s session %s generation %d on %s: %w", ErrUnsettled, op, run, p.Generation, p.Worker, err)
+		}
+		interrupted := reply.GetStatus() == hostcall.StatusInterrupted
+		if settled(reply) || interrupted {
+			if err = l.cfg.Records.AnswerWorkerCall(ctx, c.ID, reply.GetStatus(), reply.GetError(), l.cfg.Now()); err != nil {
+				return p, fmt.Errorf("%w: record the answer to %s of session %s: %w", ErrUnsettled, op, run, err)
+			}
+		}
+		if !interrupted {
+			break
 		}
 	}
 	return p, answered(op, run, p, reply)

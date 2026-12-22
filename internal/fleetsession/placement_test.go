@@ -90,6 +90,7 @@ func (h *lot) placer(team string, host ed25519.PrivateKey, service *picking, dir
 		},
 		Limits: func(context.Context, workerplacement.Scope, workerplacement.Request) error { return nil },
 		Unused: func(context.Context, workerplacement.Scope, string, int64) error { return nil },
+		Called: func(context.Context, workerplacement.Scope, string, int64) (int64, error) { return 0, nil },
 		Worker: func(context.Context, workerplacement.Scope, workerplacement.Assignment) (workerplacement.Calls, error) {
 			ctx, _ := h.on(team, host)
 			return linked{ctx, h.service}, nil

@@ -272,18 +272,19 @@ func (d *DB) WorkerReturnOf(ctx context.Context, run domain.RunID) (WorkerReturn
 
 // NextWorkerCall records op as about to leave for generation of run, a
 // session placed at that generation, and returns it: numbered one after
-// the generation's last call, from 4, after the three of its create. While
-// a call of the generation has no answer recorded, the same op is given
-// that call again and another op is ErrConflict.
-func (d *DB) NextWorkerCall(ctx context.Context, run domain.RunID, generation int64, op string, now time.Time) (WorkerCall, error) {
+// the generation's last call and after after, the number of its first
+// boot, from 4. While a call of the generation has no answer recorded, the
+// same op is given that call again and another op is ErrConflict. A last
+// call answered as interrupted may have run: the same op is given a new
+// call and another op is ErrConflict, until one is answered otherwise.
+func (d *DB) NextWorkerCall(ctx context.Context, run domain.RunID, generation, after int64, op string, now time.Time) (WorkerCall, error) {
 	id, err := newID("call")
 	if err != nil {
 		return WorkerCall{}, err
 	}
 	call := WorkerCall{ID: id, Op: op}
 	err = d.workerWrite(ctx, run, now, func(tx *sql.Tx, at int64) (bool, error) {
-		var last sql.NullInt64
-		var open WorkerCall
+		var open, last WorkerCall
 		scanErr := tx.QueryRowContext(ctx,
 			`SELECT id, seq, op FROM worker_calls WHERE run_id = ? AND generation = ? AND state = ?`,
 			run, generation, HostOpSent).Scan(&open.ID, &open.Seq, &open.Op)
@@ -294,11 +295,18 @@ func (d *DB) NextWorkerCall(ctx context.Context, run domain.RunID, generation in
 		case !errors.Is(scanErr, sql.ErrNoRows):
 			return false, scanErr
 		}
-		if scanErr = tx.QueryRowContext(ctx,
-			`SELECT MAX(seq) FROM worker_calls WHERE run_id = ? AND generation = ?`, run, generation).Scan(&last); scanErr != nil {
+		var state string
+		scanErr = tx.QueryRowContext(ctx,
+			`SELECT seq, op, state FROM worker_calls WHERE run_id = ? AND generation = ? ORDER BY seq DESC LIMIT 1`,
+			run, generation).Scan(&last.Seq, &last.Op, &state)
+		switch {
+		case errors.Is(scanErr, sql.ErrNoRows):
+		case scanErr != nil:
 			return false, scanErr
+		case state == HostOpInterrupted && last.Op != op:
+			return false, nil
 		}
-		call.Seq = max(last.Int64, 3) + 1
+		call.Seq = max(last.Seq, after, 3) + 1
 		return changed(tx.ExecContext(ctx,
 			`INSERT INTO worker_calls (id, run_id, generation, seq, op, state, sent_at)
 			 SELECT ?, p.run_id, ?, ?, ?, ?, ? FROM worker_placements p JOIN `+d.runTable()+` r ON r.id = p.run_id
@@ -342,12 +350,14 @@ func (d *DB) CancelWorkerRelease(ctx context.Context, run domain.RunID, generati
 }
 
 // WorkerCallOpen reports whether a call of generation of run has no
-// answer recorded: the worker may have carried it out.
+// answer recorded, or its last call was answered as interrupted: the
+// worker may have carried it out.
 func (d *DB) WorkerCallOpen(ctx context.Context, run domain.RunID, generation int64) (bool, error) {
 	var open bool
 	if err := d.db.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM worker_calls WHERE run_id = ? AND generation = ? AND state = ?)`,
-		run, generation, HostOpSent).Scan(&open); err != nil {
+		`SELECT EXISTS (SELECT 1 FROM worker_calls WHERE run_id = ? AND generation = ? AND state = ?)
+		 OR COALESCE((SELECT state = ? FROM worker_calls WHERE run_id = ? AND generation = ? ORDER BY seq DESC LIMIT 1), 0)`,
+		run, generation, HostOpSent, HostOpInterrupted, run, generation).Scan(&open); err != nil {
 		return false, fmt.Errorf("store: read the open worker call of %s: %w", run, err)
 	}
 	return open, nil
@@ -366,6 +376,17 @@ func (d *DB) WorkerGenerationMade(ctx context.Context, run domain.RunID) (int64,
 		return 0, fmt.Errorf("store: read the made generation of %s: %w", run, err)
 	}
 	return made, nil
+}
+
+// LastWorkerCall is the number of the last call recorded for generation
+// of run, and 0 where none is.
+func (d *DB) LastWorkerCall(ctx context.Context, run domain.RunID, generation int64) (int64, error) {
+	var last int64
+	if err := d.db.QueryRowContext(ctx,
+		`SELECT COALESCE(MAX(seq), 0) FROM worker_calls WHERE run_id = ? AND generation = ?`, run, generation).Scan(&last); err != nil {
+		return 0, fmt.Errorf("store: read the last worker call of %s: %w", run, err)
+	}
+	return last, nil
 }
 
 // WorkerCallCount is how many calls are recorded for generation of run.

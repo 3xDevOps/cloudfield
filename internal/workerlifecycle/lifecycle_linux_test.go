@@ -101,7 +101,7 @@ func (r *records) UnplaceRun(_ context.Context, run domain.RunID, generation int
 	return nil
 }
 
-func (r *records) NextWorkerCall(_ context.Context, _ domain.RunID, _ int64, op string, _ time.Time) (store.WorkerCall, error) {
+func (r *records) NextWorkerCall(_ context.Context, _ domain.RunID, _, _ int64, op string, _ time.Time) (store.WorkerCall, error) {
 	if r.open {
 		last := r.calls[len(r.calls)-1]
 		if last.Op != op {

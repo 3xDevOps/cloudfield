@@ -44,7 +44,9 @@ type Reservation struct {
 	Admit int64 `json:"admit"`
 	// Create and Boot are the two calls the controller sends, numbered
 	// after Admit. They are stored with the create ID, before anything is
-	// asked, and never change but in their State.
+	// asked. Create never changes but in its State. Boot is the first
+	// boot to send now: one the worker refused gives way to a new call
+	// under the next number.
 	Create Call `json:"create"`
 	Boot   Call `json:"boot"`
 }
@@ -65,10 +67,11 @@ type Call struct {
 }
 
 // The statuses of a worker's answer that a Placer reads, as internal/hostcall
-// names them: a call that was carried out, and one still being carried out
-// when its answer was given.
+// names them: a call that was carried out, one the worker refused, and one
+// still being carried out when its answer was given.
 const (
 	statusDone    = "done"
+	statusRefused = "refused"
 	statusRunning = "running"
 )
 
@@ -82,9 +85,10 @@ const (
 func (r Reservation) selected() bool { return r.Worker != "" }
 
 // numbered reports whether r holds the calls of a generation that was
-// this controller's placement's to number from its first call.
+// this controller's placement's to number from its first call. Its first
+// boot is numbered from bootSeq, and past it after each refusal.
 func (r Reservation) numbered() bool {
-	return r.Admit == admitSeq && r.Create.Seq == createSeq && r.Boot.Seq == bootSeq &&
+	return r.Admit == admitSeq && r.Create.Seq == createSeq && r.Boot.Seq >= bootSeq &&
 		r.Create.ID != "" && r.Boot.ID != "" && r.Create.ID != r.Boot.ID
 }
 
