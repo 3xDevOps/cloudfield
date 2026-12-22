@@ -78,6 +78,9 @@ func TestASessionOnWorkersKeepsItsPlacementByGeneration(t *testing.T) {
 		t.Fatalf("a release of a session that is placing: %v; want ErrConflict", err)
 	}
 
+	if made, madeErr := db.WorkerGenerationMade(ctx, run); madeErr != nil || made != 0 {
+		t.Fatalf("WorkerGenerationMade before any worker made a VM = %d, %v; want 0", made, madeErr)
+	}
 	if err = db.PlaceRunOnWorker(ctx, run, 1, "worker-a", workerNow); err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +107,19 @@ func TestASessionOnWorkersKeepsItsPlacementByGeneration(t *testing.T) {
 		}
 	}
 	wantPlacement(t, db, run, WorkerPlacement{State: WorkerReleasing, Worker: "worker-a", Generation: 1}, "worker-a")
+	if err = db.CancelWorkerRelease(ctx, run, 2, workerNow); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a cancel of another generation's release: %v; want ErrConflict", err)
+	}
+	if err = db.CancelWorkerRelease(ctx, run, 1, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	wantPlacement(t, db, run, placed, "worker-a")
+	if err = db.CancelWorkerRelease(ctx, run, 1, workerNow); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a cancel with no release begun: %v; want ErrConflict", err)
+	}
+	if err = db.BeginWorkerRelease(ctx, run, 1, workerNow); err != nil {
+		t.Fatal(err)
+	}
 	if err = db.UnplaceRun(ctx, run, 2, "released", workerNow); !errors.Is(err, ErrConflict) {
 		t.Fatalf("an unplace of another generation: %v; want ErrConflict", err)
 	}
@@ -119,6 +135,9 @@ func TestASessionOnWorkersKeepsItsPlacementByGeneration(t *testing.T) {
 	}
 	if generation, err = db.ReserveWorkerGeneration(ctx, run, 1, workerNow); err != nil || generation != 2 {
 		t.Fatalf("the next reserve = %d, %v; want 2", generation, err)
+	}
+	if made, madeErr := db.WorkerGenerationMade(ctx, run); madeErr != nil || made != 1 {
+		t.Fatalf("WorkerGenerationMade after a release and a reserve = %d, %v; want 1", made, madeErr)
 	}
 }
 
@@ -222,8 +241,15 @@ func TestWorkerCallsAreNumberedAfterTheCreate(t *testing.T) {
 	if _, err = db.NextWorkerCall(ctx, run, 1, "resume", workerNow); !errors.Is(err, ErrConflict) {
 		t.Fatalf("another call before the answer: %v; want ErrConflict", err)
 	}
+	open, err := db.WorkerCallOpen(ctx, run, 1)
+	if err != nil || !open {
+		t.Fatalf("WorkerCallOpen before the answer = %v, %v; want true", open, err)
+	}
 	if err = db.AnswerWorkerCall(ctx, pause.ID, HostOpDone, "", workerNow); err != nil {
 		t.Fatal(err)
+	}
+	if open, err = db.WorkerCallOpen(ctx, run, 1); err != nil || open {
+		t.Fatalf("WorkerCallOpen after the answer = %v, %v; want false", open, err)
 	}
 	if err = db.AnswerWorkerCall(ctx, pause.ID, HostOpFailed, "late", workerNow); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a second answer: %v; want ErrConflict", err)
@@ -235,5 +261,85 @@ func TestWorkerCallsAreNumberedAfterTheCreate(t *testing.T) {
 	n, err := db.WorkerCallCount(ctx, run, 1)
 	if err != nil || n != 2 {
 		t.Fatalf("WorkerCallCount = %d, %v; want 2", n, err)
+	}
+}
+
+// A confirmed release unplaces the session and keeps what its next VM is
+// made from in the same write. That source outlives the next reserve and
+// a create that made nothing, and a handover counts as a generation made.
+func TestAReleasedSessionKeepsWhatItReturnsFrom(t *testing.T) {
+	t.Parallel()
+	db := openDurableDB(t, templateDBPath(t))
+	ctx := context.Background()
+	run := workerRun(t, db, "")
+	if err := db.AssignRunToWorkers(ctx, run, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ReserveWorkerGeneration(ctx, run, 0, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PlaceRunOnWorker(ctx, run, 1, "worker-a", workerNow); err != nil {
+		t.Fatal(err)
+	}
+	src := WorkerReturn{Generation: 1, Worker: "worker-a", Operation: "release-1", Digest: [32]byte{7}, Wake: 3}
+	if err := db.UnplaceReleasedRun(ctx, run, src, workerNow); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a released unplace of a session that is placed: %v; want ErrConflict", err)
+	}
+	if _, err := db.WorkerReturnOf(ctx, run); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("WorkerReturnOf before a confirmed release: %v; want ErrNotFound", err)
+	}
+	if err := db.BeginWorkerRelease(ctx, run, 1, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	other := src
+	other.Worker = "worker-b"
+	if err := db.UnplaceReleasedRun(ctx, run, other, workerNow); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a released unplace naming another worker: %v; want ErrConflict", err)
+	}
+	if err := db.UnplaceReleasedRun(ctx, run, WorkerReturn{Generation: 1, Worker: "worker-a"}, workerNow); err == nil {
+		t.Fatal("a released unplace with no operation was kept")
+	}
+	if err := db.UnplaceReleasedRun(ctx, run, src, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	wantPlacement(t, db, run, WorkerPlacement{State: WorkerUnplaced, Generation: 1}, WorkersNone)
+
+	if _, err := db.ReserveWorkerGeneration(ctx, run, 1, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UnplaceRun(ctx, run, 2, "not-made", workerNow); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.WorkerReturnOf(ctx, run)
+	if err != nil || got != src {
+		t.Fatalf("WorkerReturnOf after a reserve and a create that made nothing = %+v, %v; want %+v", got, err, src)
+	}
+	made, err := db.WorkerGenerationMade(ctx, run)
+	if err != nil || made != 1 {
+		t.Fatalf("WorkerGenerationMade = %d, %v; want 1", made, err)
+	}
+}
+
+// A handover of a session on workers is a generation a worker made.
+func TestAHandoverCountsAsAGenerationMade(t *testing.T) {
+	t.Parallel()
+	db := openDurableDB(t, templateDBPath(t))
+	ctx := context.Background()
+	run := workerRun(t, db, "")
+	if err := db.AssignRunToWorkers(ctx, run, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ReserveWorkerGeneration(ctx, run, 0, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PlaceRunOnWorker(ctx, run, 1, "host-a", workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.HandOverRun(ctx, handoverOf(run)); err != nil {
+		t.Fatal(err)
+	}
+	wantPlacement(t, db, run, WorkerPlacement{State: WorkerPlaced, Worker: "host-b", Generation: 2}, "host-b")
+	if made, err := db.WorkerGenerationMade(ctx, run); err != nil || made != 2 {
+		t.Fatalf("WorkerGenerationMade after a handover = %d, %v; want 2", made, err)
 	}
 }

@@ -306,6 +306,11 @@ type Config struct {
 	// never runs host installers.
 	SysboxInstaller bool
 
+	// Workers has the server admit its team's workers and create sessions
+	// on them. Nil, which nothing but a test changes yet, leaves every
+	// session on this server and takes no worker's connection.
+	Workers *WorkerSessions
+
 	// Log keeps the newest records of this process's log for
 	// server.log.tail; nil answers that no log is kept.
 	Log sshd.LogReader
@@ -352,6 +357,8 @@ type Server struct {
 	// is the connector handler the edge serves, which it asks for holds.
 	lifecycle *lifecycle
 	connector sleepHolder
+	// workers is nil without Config.Workers.
+	workers workerLinks
 
 	// controllerMu orders run.controller publishes: each reads the holder
 	// under it, so the last one published names the current holder.
@@ -686,6 +693,14 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		stateObjects.Ledger = ledger
 		statePoints = s.db
 	}
+	if cfg.Workers != nil {
+		if !cfg.DurableCommits || stateObjects == nil {
+			return nil, errors.New("server: sessions on workers need durable-commits, carry-git-work and the VM session runtime")
+		}
+		if s.workers, err = startWorkerSessions(*cfg.Workers, cfg.DataDir, cfg.Operator, s.db, stateObjects); err != nil {
+			return nil, fmt.Errorf("server: %w", err)
+		}
+	}
 	openUsage, err := s.db.UsageAwake(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("server: read open usage intervals: %w", err)
@@ -841,6 +856,9 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		StagingGitUnconfined: !cfg.GitView,
 		AssistantMemory:      cfg.AssistantMemory,
 		AssistantScreens:     cfg.AssistantMemory && cfg.AssistantScreens,
+	}
+	if s.workers != nil {
+		sshCfg.WorkerAdmit = s.workers.admit
 	}
 	if cfg.AssistantScreens && !cfg.AssistantMemory {
 		slog.Warn("assistant-screens is on but assistant-memory is off; screens stay off until assistant-memory is on")
@@ -1391,6 +1409,9 @@ func (s *Server) Run(ctx context.Context) error {
 			defer wg.Done()
 			_ = s.wake.Run(runCtx)
 		}()
+	}
+	if s.workers != nil {
+		wg.Go(func() { s.workers.run(runCtx) })
 	}
 	wg.Add(1)
 	go func() {
