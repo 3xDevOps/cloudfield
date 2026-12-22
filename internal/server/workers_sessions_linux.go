@@ -27,7 +27,7 @@ import (
 type sessionStreams interface {
 	Serve(ctx context.Context, run string, generation int64, files *home.Config, ports map[uint32]string) error
 	Routed(ctx context.Context, run domain.RunID, worker string, generation int64) error
-	HandedOver(ctx context.Context, run domain.RunID, from, to int64) error
+	HandedOver(ctx context.Context, run domain.RunID, from int64, worker string, to int64) error
 	Ended(ctx context.Context, run domain.RunID, generation int64) error
 	Released(ctx context.Context, run domain.RunID, generation int64) error
 	Stream(ctx context.Context, conn *sshd.HostConn, nc ssh.NewChannel)
@@ -132,17 +132,21 @@ func (s *workerSessions) routed(ctx context.Context, run domain.RunID, worker st
 	return s.packs.drop(string(run), generation)
 }
 
-// handed is nil only while this controller's records hold a handover of
-// run from the generation from to the generation to.
-func (s *workerSessions) handed(ctx context.Context, run domain.RunID, from, to int64) error {
-	h, err := s.db.RunHandover(ctx, run, from)
-	switch {
-	case err != nil:
-		return fmt.Errorf("server: the handover of session %s from generation %d: %w", run, from, err)
-	case h.ToGeneration != to:
-		return fmt.Errorf("server: session %s was handed over from generation %d to %d, not to %d", run, from, h.ToGeneration, to)
+// handed answers no handover: nothing this controller holds shows that a
+// replacement's sandbox is given the home and the sockets its source
+// had, so no route moves to one.
+func (s *workerSessions) handed(_ context.Context, run domain.RunID, from int64) (workerHandover, error) {
+	return workerHandover{}, fmt.Errorf("server: this controller moves no route of session %s from generation %d to a replacement", run, from)
+}
+
+// handedOver is workerlifecycle.Config.HandedOver: the destination is the
+// worker this controller's stored create of the generation to is made on.
+func (s *workerSessions) handedOver(ctx context.Context, run domain.RunID, from, to int64) error {
+	r, err := s.made(string(run), to)
+	if err != nil {
+		return err
 	}
-	return nil
+	return s.streams.HandedOver(ctx, run, from, r.Worker, to)
 }
 
 // dial is workerlifecycle.Hosts.Dial: a stream into the sandbox of

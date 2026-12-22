@@ -394,7 +394,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			return workerlink.Resident{Links: w.control.Links, Scope: w.scope, Worker: worker, Budgets: workerExport}, residentOnly, nil
 		},
 		Stage: s.stage, StageSaved: s.stageSaved, Unstage: s.unstage,
-		Routed: s.routed, HandedOver: s.streams.HandedOver, Ended: s.streams.Ended, Released: s.streams.Released,
+		Routed: s.routed, HandedOver: s.handedOver, Ended: s.streams.Ended, Released: s.streams.Released,
 		Held:     linkwire.IsTeamHeld,
 		Recovery: recovery, Points: db, State: state,
 		Admitted: func(ctx context.Context, run domain.RunID, generation int64) (workercapture.Admitted, error) {
