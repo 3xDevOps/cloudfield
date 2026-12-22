@@ -481,6 +481,43 @@ describe('login list', () => {
       expect(screen.queryByRole('slider')).toBeNull()
     })
 
+    describe('on the usage bars', () => {
+      const client = (over: Parameters<typeof fakeApi>[0] = {}) => fakeApi({
+        accountUsage: vi.fn(async (params: { login?: string } = {}) => ({
+          account_member_id: alice.id, login: params.login,
+          providers: [{ provider: 'claude' as const, status: 'ok' as const, checked_at: new Date().toISOString(), windows: [{ id: 'five_hour', label: '5 hours', used_percent: 62 }] }],
+        })),
+        ...over,
+      })
+      const mark = (name: string) => row(name).querySelector<HTMLElement>('[data-slot="limit-line"]')
+
+      it('keeps the mark at the stored limit through a drag, and moves it when the save lands', async () => {
+        const api = client({ agentLoginUsageLimit: vi.fn(async () => ({})) })
+        const list = (usage_limit: number) => <LoginsWithUsage logins={[logins[0]!, { ...logins[1]!, usage_limit }]} sharedWith={[]} client={api} onChanged={async () => true} />
+        const { rerender } = render(list(60))
+        await waitFor(() => expect(mark('work')?.style.left).toBe('60%'))
+        expect(within(row('work')).getByRole('meter', { value: { text: '62% used; use only up to 60%' } })).toBeDefined()
+        fireEvent.pointerDown(slider('work'), { pointerId: 1 })
+        fireEvent.change(slider('work'), { target: { value: '30' } })
+        expect(slider('work').value).toBe('30')
+        expect(mark('work')?.style.left).toBe('60%')
+        await act(async () => { fireEvent.pointerUp(document.body, { pointerId: 1 }) })
+        rerender(list(30))
+        expect(mark('work')?.style.left).toBe('30%')
+      })
+
+      it('draws none on a login that is not a subscription, or against a server without the limit', async () => {
+        const { unmount } = withWork({ kind: 'console', usage_limit: 60 }, client())
+        expect(await within(row('work')).findByRole('meter', { value: { text: '62% used' } })).toBeDefined()
+        expect(mark('work')).toBeNull()
+        unmount()
+        act(() => useStore.setState({ info: { ...serverInfo, features: ['logins'] } }))
+        withWork({ usage_limit: 60 }, client())
+        expect(await within(row('work')).findByRole('meter', { value: { text: '62% used' } })).toBeDefined()
+        expect(mark('work')).toBeNull()
+      })
+    })
+
     it('says only that usage credits have no effect while the limit is below 100%, on or off', () => {
       for (const usage_credits of [true, false]) {
         const { unmount } = withWork({ usage_credits, usage_limit: 80, shared: true })

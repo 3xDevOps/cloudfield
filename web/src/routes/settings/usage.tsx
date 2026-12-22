@@ -65,7 +65,7 @@ function resetsIn(resetsAt: string | undefined, now: number, days = false): stri
 const exhaustedPercent = 95
 
 /** The windows internal/fallback judges a Claude Code login on, and only from a current read; a per-model window shows usage alone. */
-const startWindows = ['five_hour', 'seven_day']
+export const startWindows = ['five_hour', 'seven_day']
 
 /** A login's run-out: `own` where only its usage limit, set by its owner below the plan's, passes it over, which is no fault. */
 export type LoginLimit = { words: string; own?: number }

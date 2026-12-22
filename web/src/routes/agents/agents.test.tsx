@@ -669,6 +669,8 @@ describe('Claude Code logins', () => {
     const line = within(claudeRow()).getByText(`default: At its ${own ? '50% ' : ''}limit (5 hours)`)
     expect(line.className.split(' ')).toContain(own ? 'text-muted' : 'text-text')
     expect(!!line.querySelector('svg')).toBe(!own)
+    // The mark of an owner's limit belongs to the login's own bars.
+    expect(claudeRow().querySelector('[data-slot="limit-line"]')).toBeNull()
     expect(!!within(claudeRow()).queryByText('Ready')).toBe(ready)
     expect(!!within(claudeRow()).queryByText('Needs attention')).toBe(!ready)
     expect(!!screen.queryByText(/needs? attention/)).toBe(!ready)
