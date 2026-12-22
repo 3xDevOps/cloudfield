@@ -19,7 +19,7 @@ import { UpdateCenter } from '@/components/update-banner'
 import { AppBadge, useBadging } from '@/lib/app-badge'
 import { useIsMobile } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
-import { useAttentionFeed, useQuestionRefresh } from '@/routes/needs-you/attention'
+import { useAttentionFeed, useKeptRefresh, useQuestionRefresh } from '@/routes/needs-you/attention'
 import { ProfileDialog } from '@/routes/members/personal'
 import { useTeamRefresh } from '@/routes/team'
 import { useStore } from '@/store'
@@ -91,8 +91,9 @@ function AttentionFeed() {
   return null
 }
 
-/** Without the feed, a desktop still reads the list on each question or card event, which moves no session. */
+/** Without the feed, a desktop still reads the list on each question or card event, which moves no session, and as sessions end. */
 function QuestionFeed() {
   useQuestionRefresh()
+  useKeptRefresh()
   return null
 }
