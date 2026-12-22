@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { AppWindow, Bot, GitBranch, Layers2, MessagesSquare, Network, Pencil, Shield, TriangleAlert } from '@/components/icons'
-import { AgentPicker, agentRows, type PickedLogin } from '@/components/launch/agent-picker'
+import { AgentPicker, agentRows, customAgent, type PickedLogin } from '@/components/launch/agent-picker'
 import { ModeSwitch } from '@/components/launch/mode-control'
 import { ModelPicker } from '@/components/launch/model-picker'
 import { refusals } from '@/components/launch/modes'
@@ -64,7 +64,8 @@ export function LaunchStations({ workspace, where, agent, guardrails, choices, o
     ['Where', [
       { icon: where.workspace && <WorkspaceIcon workspace={workspace} className="size-3.5" />, content: where.workspace },
       { icon: where.branch && <GitBranch />, content: where.branch },
-      { icon: where.name && <Pencil />, content: where.name, end: where.repos },
+      // The name field gives way to the repos at the line's end.
+      { icon: where.name && <Pencil />, content: where.name && <span className="flex min-w-0 flex-1">{where.name}</span>, end: where.repos },
     ]],
     ['Agent', agentLines(agent)],
     ['Guardrails', [
@@ -118,7 +119,8 @@ function agentLines({ choice, onSetUp, onChoice, owner, picked, disabled, accoun
       icon: <Bot />,
       content: shown === null ? <p role="status" className="px-2 text-ui text-muted">Loading agents…</p> : (
         <AgentRail
-          rows={agentRows(shown, owner, picked)}
+          // The server-defined agent launches only where the deployment set it up, so it stays in More unless chosen.
+          rows={agentRows(shown, owner, picked).filter((row) => row.name !== customAgent || row.name === harness)}
           value={harness}
           onChange={choose}
           busy={agents === null}
@@ -132,7 +134,10 @@ function agentLines({ choice, onSetUp, onChoice, owner, picked, disabled, accoun
       icon: <Layers2 />,
       content: (
         <>
-          <ModelPicker look="pill" aria-label="Model" harness={harness} accountMemberID={choice.accountMemberID} value={choice.model} onChange={(next) => { onChoice(); choice.setModel(next) }} disabled={disabled} />
+          {/* The model's place fills the line, so effort stands at its end whatever the model's name; below its minimum, effort folds. */}
+          <span className="flex min-w-24 flex-1">
+            <ModelPicker look="pill" aria-label="Model" harness={harness} accountMemberID={choice.accountMemberID} value={choice.model} onChange={(next) => { onChoice(); choice.setModel(next) }} disabled={disabled} />
+          </span>
           {effortLevels.length > 0 && (
             <LevelBars label="Effort" emptyLabel="Default" levels={effortLevels.filter((value) => value !== 'auto').map(level)} offScale={offScale.map(level)}
               value={choice.effort} onValueChange={(next) => { onChoice(); choice.setEffort(next) }} disabled={disabled} />
@@ -187,7 +192,7 @@ function AgentRail({ rows, value, onChange, busy, disabled, more }: {
   }, [])
   return (
     <div ref={box} aria-busy={busy} className={cn('flex min-w-0 flex-1 items-center gap-1.5', busy && 'opacity-muted')}>
-      <RadioPills aria-label="Agent" value={value} onValueChange={onChange} disabled={disabled} className="shrink-0">
+      {rows.length > 0 && <RadioPills aria-label="Agent" value={value} onValueChange={onChange} disabled={disabled} className="shrink-0">
         {shown.map((row) => {
           const item = (
             <RadioPillsItem value={row.name} aria-label={row.label} disabled={!row.enabled}>
@@ -207,7 +212,7 @@ function AgentRail({ rows, value, onChange, busy, disabled, more }: {
             </Tooltip>
           )
         })}
-      </RadioPills>
+      </RadioPills>}
       {/* Its own box, since the list's hidden form field sits beside its trigger. */}
       <span className="flex shrink-0">{more}</span>
     </div>

@@ -325,6 +325,8 @@ export async function boxSpacingProblems(page: Page): Promise<string[]> {
       '[data-slot=composer]',
       // chat.md, The composer, item 4: the shelf tucks 14px behind the box.
       '[data-slot=composer-shelf]',
+      // screens.md, New session, Panel: the task box sits in the panel's top as in a shell, with the stations under it.
+      ':has(> [data-slot=launch-box])',
     ].join(', ')
     const problems: string[] = []
     for (const box of document.body.querySelectorAll<HTMLElement>('*')) {

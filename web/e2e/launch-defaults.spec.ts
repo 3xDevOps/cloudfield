@@ -66,7 +66,7 @@ test('saved launch choices follow a member to every device, and each member keep
   dialog = await openLaunch(bobPhone, true)
   await dialog.getByRole('button', { name: /^Account:/ }).click()
   await expect(dialog.page().getByRole('combobox', { name: 'Account' })).toContainText(aliceName)
-  await expect(dialog.getByRole('button', { name: /^Account:/ })).toContainText(aliceName)
+  await expect(dialog.getByRole('button', { name: /^Account:/ })).toHaveAccessibleName(`Account: ${aliceName}`)
   await expect(dialog.page().getByRole('button', { name: /^Fallback/ })).toContainText('Off')
   await dialog.page().getByRole('button', { name: /^Fallback/ }).scrollIntoViewIfNeeded()
   if (shots) await bobPhone.screenshot({ path: `${shots}/dialog-phone.png` })

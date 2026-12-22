@@ -26,11 +26,11 @@ export function permissionLabel(permission: Permission): string {
   return permissions.find((p) => p.value === permission)?.label ?? permission
 }
 
-// Rising order; each stop's tooltip is the first sentence of its detail.
+// Rising order; the tooltip keeps the whole detail, consequence included.
 const stops = [...permissions].reverse().map(({ value, label, detail }) => ({
   value,
   label,
-  hint: detail.slice(0, detail.indexOf('. ') + 1),
+  hint: detail,
   ...(value === 'root' && { icon: TriangleAlert, tone: 'warning' as const }),
 }))
 

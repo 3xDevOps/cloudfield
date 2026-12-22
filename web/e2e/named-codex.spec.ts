@@ -44,7 +44,7 @@ for (const width of [390, 1440]) {
     const launch = page.getByRole('region', { name: 'New session' })
     await launch.getByLabel('Task', { exact: true }).fill('Check the example project')
     const login = launch.getByRole('combobox', { name: 'Login' })
-    await expect(login).toHaveText('LoginDefault login')
+    await expect(login).toHaveText('Default login')
     await login.click()
     await page.getByRole('option', { name: /^project/ }).click()
     await expect(launch.getByText(/Private login \/ API key \/ billed per use/)).toBeVisible()

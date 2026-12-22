@@ -5,7 +5,7 @@ import { launchDraftGatewayPending, type BranchStart, type LaunchDraft } from '@
 import { BranchNotes, BranchPicker } from '@/components/launch/branch-picker'
 import { RefusalNotes, SignedOutNote } from '@/components/launch/agent-picker'
 import { AccountPicker, readiness, useAccountStatus } from '@/components/launch/account-picker'
-import { agentLabel } from '@/components/launch/modes'
+import { agentLabel, refusals } from '@/components/launch/modes'
 import { loginAgent } from '@/components/agents/agent-logins'
 import { useCodexPicker } from '@/components/launch/codex-login-picker'
 import { billedPerUse, LoginHelp, LoginPicker, MoveChoice, useOwnLogins } from '@/components/launch/login-picker'
@@ -113,7 +113,8 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const [preset, setPreset] = useState<'pending' | 'local' | 'done'>(restored ? 'done' : 'pending')
   const [pick, setPick] = useState(0)
   const childRunsOffered = cap.hasMethod('run.children.allow')
-  const childSettings = useChildSettingsRead()
+  const [childAttempt, setChildAttempt] = useState(0)
+  const childSettings = useChildSettingsRead(api, childAttempt)
   const childReadError = useChildSettings((s) => s.error)
   const launchDraftError = useStore((s) => s.launchDraftError)
   const clearLaunchDraftError = useStore((s) => s.clearLaunchDraftError)
@@ -528,6 +529,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     }
   }
 
+  const childRunsRefused = mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined
   const lastSessionNote = !last || pickedWorkspace !== null || workspaceID !== last.workspace_id ? null
     : harness === last.harness ? 'Same workspace and agent as your last session.' : 'Workspace from your last session.'
   const notes = (
@@ -571,6 +573,15 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
           {savedRead.error} {saved ? 'Showing the choices last read from the server.' : 'Showing this browser\'s last launch.'}
         </LaunchNote>
       )}
+      {childRunsOffered && childReadError && !childSettings && (
+        <LaunchNote
+          tone="failed"
+          title="Your subsessions setting could not be read."
+          action={<Button type="button" size="card" variant="secondary" onClick={() => setChildAttempt((n) => n + 1)}>Retry subsessions read</Button>}
+        >
+          {childReadError}
+        </LaunchNote>
+      )}
       {agents && agentError === null && !codex.selected && <SignedOutNote agent={choice.agent} owner={sharedAccount ? accountName : undefined} signedIn={!!pickedAdded && !pickedAdded.problem} />}
       {pickedAdded?.problem && (
         <LaunchNote
@@ -590,6 +601,9 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
         </LaunchNote>
       )}
       {agents && agentError === null && <RefusalNotes agents={agents} accountName={accountName} accountPlace="Account" />}
+      {/* Touch never opens a dimmed mode's tooltip; a refusal setup can fix has Set up beside the switch instead. */}
+      {agents && agentError === null && harness && Object.values(refusals(choice.agent, harness)).filter((refusal) => !refusal.setUp).map((refusal) => <LaunchNote key={refusal.reason} tone="neutral" title={refusal.reason} />)}
+      {childRunsOffered && childRunsRefused && <LaunchNote tone="neutral" title={childRunsRefused} />}
       {saved && <SavedIssues title="Saved defaults not used" issues={(saved.invalid ?? []).filter((issue) => !issue.field.startsWith('agents.') || issue.field.split('.')[1] === harness)} />}
       {noAgents && (
         <LaunchNote
@@ -679,7 +693,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const permissionChoice = permissionOffered && <PermissionTrack value={permission} onChange={choosePermission} disabled={launching} />
   const childrenOn = childRunsOffered && mode !== 'headless' && (childRuns ? childRuns === 'on' : childSettings?.enabled)
   const showAgents = childrenOn && childSettings && offersAgents(childSettings)
-  const childRunsChoice = childRunsOffered && <ChildRunsOption value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} readError={childReadError} unavailable={mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined} disabled={launching} />
+  const childRunsChoice = childRunsOffered && <ChildRunsOption value={childRuns} onChange={setChildRuns} enabled={childSettings?.enabled} readError={childReadError} unavailable={childRunsRefused} disabled={launching} />
   const branchStart = startOffered && workspace && (
     <BranchPicker key={workspaceID} phone={phone} workspaceID={workspaceID} defaultBranch={defaultBranch} start={start} disabled={launching}
       onChange={(next) => { setError(null); setSelectedStart(next) }} />
@@ -705,9 +719,12 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const submitIfReady = () => { if (open && !launchDisabled) void submit() }
   // pageKeyDown hears keys pressed inside the page; Esc with nothing focused, or focus elsewhere, arrives here.
   useKeybindings('launch', open ? { 'leave-launch': escape } : {})
+  // Capture, since radios, checkboxes and select triggers take Enter for themselves; an open list or menu keeps its keys.
   const optionKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || !isPress(event.nativeEvent, 'launch-submit')) return
-    if (!(event.target instanceof HTMLInputElement) || !event.target.closest('[data-launch-option]')) return
+    const { target } = event
+    if (!(target instanceof Element)) return
+    if (target.closest(openList) && !(target instanceof HTMLInputElement && target.closest('[data-launch-option]'))) return
     event.preventDefault()
     event.stopPropagation()
     if (!event.repeat) submitIfReady()
@@ -715,7 +732,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const pageKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing) return
     // A list, menu or popover opened from the page takes its own keys.
-    if (!(event.target instanceof Element) || event.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) return
+    if (!(event.target instanceof Element) || event.target.closest(openList)) return
     if (event.key === 'Escape') {
       event.preventDefault()
       escape()
@@ -863,6 +880,8 @@ function LaunchSummary({ id, choice, permission, prompts }: {
     </div>
   )
 }
+
+const openList = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'
 
 const sharedNotice = 'Shared from another app: review it before launching'
 const followUpNotice = 'Your answer from Needs you: review it before launching'

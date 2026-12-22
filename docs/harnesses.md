@@ -1161,10 +1161,13 @@ owner's terminal is not running, the error says so.
 
 ### Choose an effort
 
-`cfd session --effort <level>` or the **Effort** field in the dashboard sets the
+`cfd session --effort <level>` or **Effort** in the dashboard sets the
 agent's effort or thinking level for the session. Empty keeps the agent's default.
-The dashboard shows the field only for an agent that has levels, and offers
-only those:
+On **New session**, **Effort** is a row of rising bars at the end of the model's
+line: press a bar to pick its level, or the chosen bar again to go back to the
+default. Where the bars do not fit on that line, **Effort** is a list instead. The
+dashboard shows **Effort** only for an agent that has levels, and offers only
+those:
 
 | Agent | Flag | Levels | Enhanced |
 | --- | --- | --- | --- |

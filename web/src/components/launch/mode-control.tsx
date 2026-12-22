@@ -21,17 +21,20 @@ export function ModeSwitch({ value, onChange, refused = {}, onSetUp, disabled = 
   onSetUp: () => void
   disabled?: boolean
 }) {
+  const id = useId()
   const setUp = Object.values(refused).find((refusal) => refusal.setUp)
   return (
     <>
-      <span className="flex min-w-0">
+      {/* It cannot fold to a select, so what shares its line gives way. */}
+      <span className="flex shrink-0">
         <RadioPills aria-label="Mode" value={value} onValueChange={(next) => onChange(next as LaunchMode)} disabled={disabled}>
           {modes.map((mode) => {
             const Icon = icons[mode.value]
             const refusal = refused[mode.value]
             const item = (
-              <RadioPillsItem value={mode.value} aria-label={mode.label} disabled={Boolean(refusal)}>
+              <RadioPillsItem value={mode.value} aria-label={mode.label} disabled={Boolean(refusal)} {...(refusal && { 'aria-describedby': `${id}-${mode.value}` })}>
                 <Icon aria-hidden />
+                {refusal && <span id={`${id}-${mode.value}`} hidden>{refusal.reason}</span>}
                 {mode.value === value && (
                   <span className="grid">
                     {modes.map((other) => <span key={other.value} aria-hidden className="invisible col-start-1 row-start-1">{other.label}</span>)}

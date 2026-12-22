@@ -598,7 +598,7 @@ describe('command palette', () => {
     fireEvent.click(await screen.findByText('New session…'))
     const target = await screen.findByRole('combobox', { name: 'Workspace' })
     expect(target.textContent).toContain(workspace.name)
-    expect(target.textContent).toContain(workspace.base_branch)
+    expect(document.getElementById('launch-branch-help')?.textContent).toContain(workspace.base_branch)
 
     await launchReady()
     fireEvent.click(screen.getByRole('button', { name: 'Launch' }))

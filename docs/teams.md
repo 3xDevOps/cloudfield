@@ -752,15 +752,15 @@ workspace, the agents that ran in it, and anything that read its timeline.
 ### Working on branches
 
 A workspace's base is a default, not a merge requirement. In **New session**,
-open **Branch** and select the starting point to search branches and
+select the starting point beside **New** and **Continue** to search branches and
 open GitHub pull requests. For a
 mirrored repository, **Workspace** identifies a branch stored on Cloudfield,
 not a branch fetched from the source. Two branches can have the same name.
 
 | Goal | Choose | CLI flags for `cloudfield session` |
 | --- | --- | --- |
-| Propose changes to a release | **New branch** from `release/2.4` | `--from release/2.4` |
-| Keep your team's branch name | **New branch name** | `--branch fix/tax` |
+| Propose changes to a release | **New** from `release/2.4` | `--from release/2.4` |
+| Keep your team's branch name | Type it in place of **auto-named** | `--branch fix/tax` |
 | Finish work on a shared branch | **Continue** on `orders` | `--continue-branch orders` |
 | Address PR feedback | Search for `#42` and select the PR | `--pr 42` |
 | Start from a Cloudfield backup instead of the source | Select the **Workspace** entry | `--from cloudfield/orders --from-workspace` |
@@ -1199,7 +1199,8 @@ One member can let a collaborator launch sessions on theirs.
 
 The owner turns on the recipient's switch under **Uses my logins** in **Members**
 (**Can use my agent logins** in a narrow window). The
-recipient picks the owner under **New session → Account**, below the agent.
+recipient picks the owner under **New session → Account**, the avatar after
+the agent logos.
 Each row there is marked **You** or **Shared** and says what a launch of the
 chosen agent on that account meets:
 
@@ -1560,8 +1561,8 @@ cfd session "fix the login bug" --agent claude --children off   # this session o
 Subsessions may use every agent you have installed, on your own account and on
 each account shared with you. To keep them off an agent you do not want, or an
 account whose subscription no longer works, use **Subsession agents** in
-**Settings → Subsessions** or **New session → Subsessions**.
-New session shows logos for enabled agents. Switch off an agent to block it
+**Settings → Subsessions**, or the logos of the enabled agents after the
+checked **Subsessions** box in **New session**. Switch off an agent to block it
 on every account, including future shares. For agents with several accounts,
 use the switches below the agent to block individual accounts. A single row
 for your own account controls the whole agent. A single row for a teammate

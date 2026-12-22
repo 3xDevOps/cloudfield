@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import * as React from 'react'
 import { type Level, LevelBars } from '@/components/ui/level-bars'
+import { openSelect, pickOption } from '@/test/select'
 import { hintOn } from '@/test/tooltip'
 
 const levels: Level[] = ['low', 'medium', 'high', 'xhigh', 'max'].map((value) => ({ value, label: value }))
@@ -81,4 +82,25 @@ test('an off-scale level is a chip after the bars that empties them when chosen'
   expect(printed()).toBe('')
   await userEvent.click(radio('auto'))
   expect(printed()).toBe('Default')
+})
+
+test('bars that do not fit on their line show as a select with the same name, value and levels', async () => {
+  // The bars are wider than their box; nothing else in jsdom measures.
+  const bars = (el: HTMLElement, width: number) => (el.dataset.slot === 'level-bars' ? width : 0)
+  const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) { return bars(this, 200) })
+  const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return bars(this, 120) })
+  try {
+    render(<Effort initial="high" />)
+    expect(screen.queryByRole('radiogroup')).toBeNull()
+    const select = screen.getByRole('combobox', { name: 'Effort' })
+    expect(select.textContent).toBe('high')
+    const list = await openSelect(select)
+    expect(within(list).getAllByRole('option').map((option) => option.textContent)).toEqual(['Default', 'low', 'medium', 'high', 'xhigh', 'max'])
+    fireEvent.keyDown(list, { key: 'Escape' })
+    await pickOption(select, 'Default')
+    await waitFor(() => expect(select.textContent).toBe('Default'))
+  } finally {
+    scroll.mockRestore()
+    client.mockRestore()
+  }
 })

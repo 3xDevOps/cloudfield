@@ -23,6 +23,7 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Radio, choice card | `RadioGroup`, `Radio`, `ChoiceCard`, `RadioMark` (`radio.tsx`) | `ChoiceCard`: `label`, `description`, or a fuller body as children; `RadioMark` alone inside another surface that is the radio item | [forms.md](forms.md#radios-and-choice-cards) |
 | Switch | `Switch` (`switch.tsx`) | `size`: `compact` in list rows and dense panels | [forms.md](forms.md#switches) |
 | Segmented control | `RadioPills`, `RadioPillsItem` (`radio-pills.tsx`); the glide is `SlidingIndicator` (`sliding-indicator.tsx`) | | [controls.md](controls.md#segmented-controls) |
+| Level | `LevelBars` (`level-bars.tsx`), `LevelTrack` (`level-track.tsx`) | `label`, `value`, `onValueChange`; `LevelBars`: `levels`, `emptyLabel`, `offScale`; `LevelTrack`: `stops`, each with `hint` and an optional `icon` and `tone="warning"` | [controls.md](controls.md#levels) |
 | In-panel tabs | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent` (`tabs.tsx`) | `look`: `underline`, `segmented` | [controls.md](controls.md#tabs) |
 | Count | `CountBadge` (`count-badge.tsx`) | `tone`: `needs-you`, `done` | [controls.md](controls.md#counts-and-tags) |
 | Input chip | `InputChip` (`input-chip.tsx`) | `removeLabel` (Remove Session state), `onRemove` | [controls.md](controls.md#input-chips) |
