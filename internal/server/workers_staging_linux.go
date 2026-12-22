@@ -271,12 +271,16 @@ func (p *checkoutPacks) drop(run string, generation int64) error {
 
 // first binds the checkout of the create r is of to the link of the
 // worker r selected: the checkout that create's spec names, with the pack
-// kept for it. Nothing is bound for a worker that is not shown to run
-// this server's build, whatever selected it.
+// kept for it. Nothing is staged on a worker that is not shown to run
+// this server's build, whatever selected it. A discard makes nothing and
+// asks for no build: what was staged while the builds were one is removed
+// while they differ, under the same order and stored reservation.
 func (s *workerSessions) first(ctx context.Context, run domain.RunID, r workerplacement.Reservation, discard bool) (sshd.FirstCheckout, error) {
 	none := sshd.FirstCheckout{}
-	if err := s.eligible(ctx, r.Worker); err != nil {
-		return none, err
+	if !discard {
+		if err := s.eligible(ctx, r.Worker); err != nil {
+			return none, err
+		}
 	}
 	order, check, err := s.stageBinding(run, r, discard)
 	if err != nil {
