@@ -64,7 +64,7 @@ func TestHeldRecordsSayWhatTheMachineHoldsAndOnlyWhatItRead(t *testing.T) {
 		TeamID: teamA, Session: releaseRun, Generation: 2, CreateID: "create0000000001", AdmissionEpoch: 3,
 		PriorController: encodeKey(firstOfA.Public().(ed25519.PublicKey)), Epoch: 4, WithdrawalSeq: 3,
 		CurrentController: encodeKey(r.current.Public().(ed25519.PublicKey)),
-		LinkedKnown: true, RunningKnown: true, CapacityCounted: true, CapacityCountedKnown: true,
+		LinkedKnown:       true, RunningKnown: true, CapacityCounted: true, CapacityCountedKnown: true,
 	}
 	is := func(what string) {
 		t.Helper()
