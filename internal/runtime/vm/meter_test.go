@@ -147,6 +147,12 @@ func TestSessionMetersSkipUnfinishedCreate(t *testing.T) {
 	if use, err := meters[0].Read(t.Context()); err != nil || use.MemoryBytes == nil {
 		t.Fatalf("other team = %+v, %v", use, err)
 	}
+	if err := os.WriteFile(h.engine.recordPath(key), []byte(`{"key":"wrong"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := host.SessionMeters(t.Context()); err == nil {
+		t.Fatal("a mismatched record was skipped as an unfinished create")
+	}
 }
 
 func TestSessionMetersShareMonitorAndHelperDeadline(t *testing.T) {

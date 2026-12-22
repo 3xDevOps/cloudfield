@@ -54,7 +54,7 @@ func (h *Host) SessionMeters(ctx context.Context) ([]SessionMeter, error) {
 			return nil, err
 		}
 		rec, err := e.meterRecord(key)
-		if errors.Is(err, runtime.ErrNotFound) {
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
@@ -87,9 +87,6 @@ func (h *Host) SessionMeters(ctx context.Context) ([]SessionMeter, error) {
 
 func (e *engine) meterRecord(key string) (*record, error) {
 	data, err := os.ReadFile(e.recordPath(key))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("vm runtime: VM %s: %w", key, runtime.ErrNotFound)
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -141,6 +138,9 @@ func (m sessionMeter) read(ctx context.Context) (SessionUsage, error) {
 			return nil, runtime.ErrNotFound
 		}
 		rec, err := e.meterRecord(key)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, runtime.ErrNotFound
+		}
 		if err != nil {
 			return nil, err
 		}
