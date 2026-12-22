@@ -101,21 +101,23 @@ type device struct {
 func (d *device) endpoint() string { return d.service.URL + "/send/device" }
 
 type harness struct {
-	t     *testing.T
-	ctx   context.Context
-	db    *store.DB
-	bus   *events.InProc
-	runs  *fakeRuns
-	costs *cost.Service
-	svc   *Service
-	ws    *domain.Workspace
-	ada   *domain.Member
-	bob   *domain.Member
-	keys  int
-	sink  Sink
-	cards Cards
-	holds Holds
-	clock clock
+	t   *testing.T
+	ctx context.Context
+	db  *store.DB
+	// stored, when set, is what the next start reads in place of db.
+	stored Store
+	bus    *events.InProc
+	runs   *fakeRuns
+	costs  *cost.Service
+	svc    *Service
+	ws     *domain.Workspace
+	ada    *domain.Member
+	bob    *domain.Member
+	keys   int
+	sink   Sink
+	cards  Cards
+	holds  Holds
+	clock  clock
 	// holders is who controls each run, as the control service says.
 	holders *fakeControl
 
@@ -170,7 +172,11 @@ func (h *harness) start() {
 	insecure := &http.Client{Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // test servers only
 	}}
-	svc, err := New(Config{Store: h.db, Bus: h.bus, Runs: h.runs, Control: h.holders, Budgets: h.costs, KeyPath: h.keyPath, Client: insecure, Quiet: testQuiet, Now: h.clock.now, Holds: h.holds})
+	db := h.stored
+	if db == nil {
+		db = h.db
+	}
+	svc, err := New(Config{Store: db, Bus: h.bus, Runs: h.runs, Control: h.holders, Budgets: h.costs, KeyPath: h.keyPath, Client: insecure, Quiet: testQuiet, Now: h.clock.now, Holds: h.holds})
 	if err != nil {
 		h.t.Fatalf("New: %v", err)
 	}

@@ -419,6 +419,8 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 	// stamped is every need this watcher recorded told, as it set out to
 	// hand it on.
 	stamped := map[string]bool{}
+	// inFlight is the need recorded told last, until it is handed on.
+	var inFlight string
 	// settled is whether devices and the sink show nothing of the run but
 	// its stamped need: no other need was read since it was stamped or
 	// what showed in its place was cleared.
@@ -438,6 +440,19 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 		}
 		if n != nil && n.stamp == nil {
 			settled = false
+		}
+		// One recorded told that no device was sent yet can become another of
+		// its kind, as a session's kept checkouts become its subsessions' too:
+		// that one is handed on in its place.
+		if n != nil && n.told && !stamped[n.key] && inFlight != "" && needClass(inFlight) == needClass(n.key) {
+			sent := false
+			for device := range offered {
+				sent = sent || device[0] == inFlight
+			}
+			if !sent {
+				clear(stamped)
+				stamped[n.key], inFlight = true, n.key
+			}
 		}
 		// A need the store keeps was told when it says so; pick judges any
 		// other one entered before this server started.
@@ -487,6 +502,7 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 			}
 			if n == nil {
 				clear(stamped)
+				inFlight = ""
 			}
 			// A device still to be told keeps its entry for the next try.
 			for device, member := range offered {
@@ -540,7 +556,7 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 					// At most one refusal push an hour for a session,
 					// on every device.
 					clear(stamped)
-					stamped[n.key], settled = true, true
+					stamped[n.key], settled, inFlight = true, true, n.key
 					continue
 				}
 			} else if !announced[n.key] && s.offer(ctx, run, n, offered) {
@@ -552,7 +568,7 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 				if !announced[n.key] {
 					s.pushed(ctx, run, n)
 				}
-				announced[n.key], shown = true, n.key
+				announced[n.key], shown, inFlight = true, n.key, ""
 			}
 		}
 		if wake == nil && holding > 0 {

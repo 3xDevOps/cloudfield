@@ -149,7 +149,12 @@ func (s *Service) keptOf(ctx context.Context, run *domain.Run, n *need) (*need, 
 		}
 		told = true
 	}
-	return &need{key: "kept:" + strings.Join(names, ","), urgency: urgencyHigh, body: clip(keptBody(own, below), maxBodyRunes), since: since, told: told,
+	key := "kept:" + strings.Join(names, ",")
+	if len(below) > 0 {
+		// One need as subsessions come and go: it is told once.
+		key = "kept:" + string(parent) + "/"
+	}
+	return &need{key: key, urgency: urgencyHigh, body: clip(keptBody(own, below), maxBodyRunes), since: since, told: told,
 		stamp: func(ctx context.Context, at time.Time) error { return s.store.TellKeptCheckouts(ctx, untold, at) },
 	}, nil
 }
