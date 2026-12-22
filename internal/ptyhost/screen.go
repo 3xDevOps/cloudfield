@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	xterm "github.com/gitpod-io/xterm-go"
@@ -58,6 +59,8 @@ type terminalScreen struct {
 	unsupportedGraphics []string
 	session             SessionKey
 	tail                *ring
+	budget              time.Duration
+	deadline            time.Time
 	offReason           any
 	offStack            []byte
 
@@ -95,14 +98,17 @@ func newTerminalScreen(cols, rows uint) (*terminalScreen, error) {
 		xterm.WithRows(int(rows)),
 		xterm.WithScrollback(snapshotScrollback),
 	)
-	return &terminalScreen{
+	s := &terminalScreen{
 		term:               t,
 		addon:              xterm.NewSerializeAddon(t),
 		cols:               cols,
 		rows:               rows,
 		continuationParser: xterm.NewEscapeSequenceParser(),
 		tail:               newRingAt(screenTailBytes, TerminalPosition{}),
-	}, nil
+		budget:             screenWriteBudget,
+	}
+	s.boundCounts()
+	return s, nil
 }
 
 func (s *terminalScreen) write(p []byte) {
@@ -113,7 +119,7 @@ func (s *terminalScreen) write(p []byte) {
 	if s.term == nil {
 		return
 	}
-	s.guard(func() { _, _ = s.term.Write(p) })
+	s.render(p)
 	if s.term != nil {
 		s.trackContinuation(p)
 	}
