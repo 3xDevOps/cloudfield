@@ -290,6 +290,19 @@ func (w *Worker) InventorySending(h inventoryv1.Header) error {
 	return w.update(func(s *State) { s.Inventory.Sent = &h })
 }
 
+// InventoryPending is a copy of the header InventorySending stored, while
+// no answer has settled it and none has taken its place. It changes
+// nothing.
+func (w *Worker) InventoryPending() (h inventoryv1.Header, pending bool, err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	j, err := w.kept()
+	if err != nil || j.Sent == nil {
+		return inventoryv1.Header{}, false, err
+	}
+	return *j.Sent, true, nil
+}
+
 // InventoryApplied reads applied, what the service says it has applied in
 // a settlement or the answer to a cursor read, against the header
 // InventorySending stored. settled is true only when applied is exactly
