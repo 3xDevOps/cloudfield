@@ -80,6 +80,57 @@ func (h *harness) whole(key, when string) {
 	}
 }
 
+func TestOrdinaryVMNeedsNoQuarantine(t *testing.T) {
+	for _, name := range []string{"absent", "unrelated file"} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			host := &Host{e: h.engine}
+			for _, key := range []string{"run-release", "run-destroy"} {
+				h.stoppedWithState(key)
+				if name == "unrelated file" {
+					if err := os.WriteFile(h.engine.path(key, quarantineFile), nil, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := host.Start(t.Context(), key); err != nil {
+					t.Fatal(err)
+				}
+				if err := host.Stop(t.Context(), key, 0); err != nil {
+					t.Fatal(err)
+				}
+				if key == "run-release" {
+					let := func(Held) (string, error) { return testMark, nil }
+					if err := host.Release(t.Context(), key, let, func() error { return nil }, func() error { return nil }); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := host.Destroy(t.Context(), key); err != nil {
+					t.Fatal(err)
+				}
+				if exists(t, h.engine.dir(key)) || exists(t, h.engine.recordPath(key)) {
+					t.Fatalf("%s still has a VM or record", key)
+				}
+			}
+		})
+	}
+}
+
+func TestOnlyTeamVMsAreHeldOnQuarantineLookupError(t *testing.T) {
+	h := newTeamHarness(t)
+	for _, key := range []string{"run-a", teamA + "-run-a"} {
+		dir := h.engine.dir(key)
+		if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		// A non-directory gives a lookup error even when the tests run as root.
+		if err := os.WriteFile(dir, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := h.engine.quarantining(key); got != (key != "run-a") {
+			t.Errorf("quarantining(%q) = %t", key, got)
+		}
+	}
+}
+
 func TestQuarantineMovesOneStoppedVMOfOneTeamAsideAndRemovesNothing(t *testing.T) {
 	h := newTeamHarness(t)
 	host := &Host{e: h.engine}
