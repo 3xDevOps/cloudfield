@@ -13,9 +13,11 @@ import (
 )
 
 // tied is the removal a session's bound disks are tied to, kept beside
-// their binding until the last of them is gone. It refuses nothing but a
-// Drop under another mark: a binding is still bound, and a create still
-// finds its disks, whatever it holds.
+// their binding until the last of them is gone. Beside a binding it
+// refuses nothing but a Drop under another mark: the binding is still
+// bound, and a create still finds its disks, whatever it holds. Once its
+// Drop has removed the binding the session is that removal's until the tie
+// is gone, and no create stages or prepares it (claim).
 type tied struct {
 	Generation int64  `json:"generation"`
 	Mark       string `json:"mark"`

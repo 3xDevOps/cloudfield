@@ -188,13 +188,22 @@ func (p *Provider) StageCheckout(ctx context.Context, b hostvm.Binding, image Im
 // names and that no VM was made on: its caller has removed any VM first.
 // A session staged for or bound to another create, or at another
 // generation, is an error and is kept as it is. A session with nothing
-// staged has nothing to remove.
+// staged has nothing to remove. Disks that were bound go as a removal of
+// the create's own mark: asked again after a stop it goes on from what is
+// left, and what another removal left is an error and is kept.
 func (p *Provider) Discard(ctx context.Context, b hostvm.Binding) error {
 	rec, root, bound, err := p.binding(b.Team, b.Run)
 	if err != nil {
 		return err
 	}
+	sum := sha256.Sum256([]byte("discard " + b.Create))
+	mark := hex.EncodeToString(sum[:])
 	if !bound {
+		if _, removing, tieErr := readTie(root, b.Run); tieErr != nil {
+			return tieErr
+		} else if removing {
+			return p.Drop(ctx, b.Team, b.Run, b.Generation, mark)
+		}
 		claimed, isClaimed, claimErr := readClaim(root, b.Run)
 		switch {
 		case claimErr != nil || !isClaimed:
@@ -207,8 +216,6 @@ func (p *Provider) Discard(ctx context.Context, b hostvm.Binding) error {
 	if rec.Generation != b.Generation || rec.Create != b.Create {
 		return fmt.Errorf("worker disks: the disks of session %s of team %s are bound to another create", b.Run, b.Team)
 	}
-	sum := sha256.Sum256([]byte("discard " + b.Create))
-	mark := hex.EncodeToString(sum[:])
 	if err = p.Mark(ctx, b.Team, b.Run, b.Generation, mark); err != nil {
 		return err
 	}

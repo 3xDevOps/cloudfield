@@ -41,14 +41,24 @@ func readClaim(root, run string) (record, bool, error) {
 // claim makes b's create the one session b.Run's disks are staged for under
 // root, or finds that it is. A session claimed for another create, and a
 // branch another session's claim names, are refused: the claim is what a
-// staged disk, a checkout and its branch are one create's by.
+// staged disk, a checkout and its branch are one create's by. So is a
+// branch that is a claimed checkout's base branch, and a base branch that
+// is a claimed checkout's branch: a base branch moves to each new
+// checkout's commit, which no session's branch does. A session whose
+// removal has not ended is that removal's, and is refused too.
 func (p *Provider) claim(root string, b hostvm.Binding) error {
-	if b.Generation < 1 || b.Create == "" || b.Checkout.GetBranch() == "" {
-		return errors.New("worker disks: a binding names a generation, a create and its checkout's branch")
+	if b.Generation < 1 || b.Create == "" || b.Checkout.GetBranch() == "" || b.Checkout.GetBranch() == b.Checkout.GetBaseBranch() {
+		return errors.New("worker disks: a binding names a generation, a create and its checkout's branch, which is not its base branch")
 	}
 	want := recordOf(b)
 	p.staging.Lock()
 	defer p.staging.Unlock()
+	// A binding's tie outlives it only while its Drop has not ended.
+	if _, removing, err := readTie(root, b.Run); err != nil {
+		return err
+	} else if removing {
+		return fmt.Errorf("worker disks: a removal of session %s's disks has not ended", b.Run)
+	}
 	if held, claimed, err := readClaim(root, b.Run); err != nil || claimed {
 		if err == nil && held != want {
 			err = fmt.Errorf("worker disks: session %s of team %s is staged for another create", b.Run, b.Team)
@@ -68,8 +78,11 @@ func (p *Provider) claim(root string, b hostvm.Binding) error {
 		if readErr != nil {
 			return readErr
 		}
-		if held.Branch == want.Branch {
-			return fmt.Errorf("worker disks: branch %q is session %s's on this machine", want.Branch, run)
+		switch {
+		case held.Branch == want.Branch, held.Branch == want.BaseBranch:
+			return fmt.Errorf("worker disks: branch %q is session %s's on this machine", held.Branch, run)
+		case held.BaseBranch == want.Branch:
+			return fmt.Errorf("worker disks: branch %q is the base branch of session %s's checkout on this machine", want.Branch, run)
 		}
 	}
 	raw, err := json.Marshal(want)
