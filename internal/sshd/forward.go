@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/devexec"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -340,26 +341,23 @@ func proxyDirectTCPIP(ctx context.Context, tcp halfCloser, ch ssh.Channel, use *
 	defer close(watchDone)
 
 	copyDone := make(chan error, 2)
-	go func() {
-		_, err := io.Copy(tcp, meteredReader{ch, use})
-		if err == nil {
-			err = tcp.CloseWrite()
-		}
+	forward := func(dst interface {
+		io.Writer
+		CloseWrite() error
+	}, src io.Reader) {
+		err := contain.Call("copy forwarded bytes", "", func() error {
+			if _, err := io.Copy(dst, meteredReader{src, use}); err != nil {
+				return err
+			}
+			return dst.CloseWrite()
+		})
 		if err != nil {
 			closeBoth()
 		}
 		copyDone <- err
-	}()
-	go func() {
-		_, err := io.Copy(ch, meteredReader{tcp, use})
-		if err == nil {
-			err = ch.CloseWrite()
-		}
-		if err != nil {
-			closeBoth()
-		}
-		copyDone <- err
-	}()
+	}
+	go forward(tcp, ch)
+	go forward(ch, tcp)
 
 	for range 2 {
 		if err := <-copyDone; err != nil {

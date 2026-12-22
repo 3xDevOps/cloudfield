@@ -93,7 +93,7 @@ func (s *Server) handleSession(ctx context.Context, member domain.MemberID, nc s
 			}
 			started = true
 			reply(req, true)
-			s.spawn(func() { s.runGitCommand(ctx, member, ch, op, wsID) })
+			s.spawnContained("run git "+op, wsID, func() { s.runGitCommand(ctx, member, ch, op, wsID) }, nil)
 		case "subsystem":
 			var p struct{ Name string }
 			if started || ssh.Unmarshal(req.Payload, &p) != nil {
@@ -143,7 +143,7 @@ func (s *Server) handleSession(ctx context.Context, member domain.MemberID, nc s
 			}
 			started = true
 			reply(req, true)
-			s.spawn(handler)
+			s.spawnContained("serve "+p.Name, string(member), handler, func(error) { _ = ch.Close() })
 		default:
 			reply(req, false)
 		}

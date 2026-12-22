@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/time/rate"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	githubservice "github.com/3xDevOps/cloudfield/internal/github"
@@ -103,7 +104,7 @@ func (s *Server) discoverPullRequests(run domain.RunID) {
 		for again := true; again; {
 			minute := time.NewTimer(s.cfg.prSearchEvery)
 			ctx, cancel := context.WithTimeout(base, defaultPRSearchEvery)
-			if err := s.searchPullRequests(ctx, run); err != nil {
+			if err := contain.Call("find a session's pull requests", string(run), func() error { return s.searchPullRequests(ctx, run) }); err != nil {
 				slog.Warn("sshd: find the pull requests a session's agent opened", "run", run, "error", err)
 			}
 			cancel()
@@ -300,15 +301,17 @@ func (s *Server) refreshPullRequests(ctx context.Context, actor permissions.Acto
 			}
 			left--
 			reads.Go(func() error {
-				_, observed, err := s.cfg.Services.GitHub.PullRequest(bounded, home, r.pr.Repository, r.pr.Number)
-				if err != nil {
-					if !errors.Is(err, githubservice.ErrNoLogin) {
-						slog.Warn("sshd: read a session's pull request for its close check", "run", r.run.ID, "repository", r.pr.Repository, "number", r.pr.Number, "home", home, "error", err)
+				contain.Run("read a session's pull request", string(r.run.ID), func() {
+					_, observed, err := s.cfg.Services.GitHub.PullRequest(bounded, home, r.pr.Repository, r.pr.Number)
+					if err != nil {
+						if !errors.Is(err, githubservice.ErrNoLogin) {
+							slog.Warn("sshd: read a session's pull request for its close check", "run", r.run.ID, "repository", r.pr.Repository, "number", r.pr.Number, "home", home, "error", err)
+						}
+						return
 					}
-					return nil
-				}
-				setObserved(r.pr, observed)
-				s.recordRunPR(ctx, *r.run, r.pr, false)
+					setObserved(r.pr, observed)
+					s.recordRunPR(ctx, *r.run, r.pr, false)
+				}, nil)
 				return nil
 			})
 		}

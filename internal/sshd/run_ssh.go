@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/devexec"
@@ -135,9 +136,9 @@ func (s *Server) serveRunSSH(ctx context.Context, member domain.MemberID, ch sub
 	for nc := range chans {
 		switch nc.ChannelType() {
 		case "session":
-			s.spawn(func() { c.session(connCtx, nc) })
+			s.spawnContained("serve a session over SSH", string(c.run), func() { c.session(connCtx, nc) }, nil)
 		case "direct-tcpip":
-			s.spawn(func() { c.forward(connCtx, nc) })
+			s.spawnContained("forward a session's port", string(c.run), func() { c.forward(connCtx, nc) }, nil)
 		default:
 			_ = nc.Reject(ssh.UnknownChannelType, "unsupported channel type")
 		}
@@ -365,7 +366,9 @@ func (c *runSSHConn) session(ctx context.Context, nc ssh.NewChannel) {
 		done = make(chan struct{})
 		go func() {
 			defer close(done)
-			c.pump(ctx, ch, exec, spec.TTY)
+			contain.Run("carry an SSH execution", string(c.run), func() {
+				c.pump(ctx, ch, exec, spec.TTY)
+			}, func(error) { c.stopExec(exec) })
 		}()
 		return true
 	}
@@ -490,7 +493,10 @@ func (c *runSSHConn) pump(ctx context.Context, ch ssh.Channel, exec runtime.Mana
 		cut    atomic.Bool
 	)
 	forward := func(dst io.Writer, src io.Reader) {
-		if _, err := io.Copy(dst, src); err != nil {
+		if err := contain.Call("carry an SSH execution's output", string(c.run), func() error {
+			_, err := io.Copy(dst, src)
+			return err
+		}); err != nil {
 			cut.Store(true)
 		}
 	}
@@ -658,7 +664,7 @@ func (c *runSSHConn) relayConn(ctx context.Context) (ssh.Conn, error) {
 	drained := make(chan struct{})
 	go func() {
 		defer close(drained)
-		_, _ = io.Copy(said, att.Stderr())
+		contain.Run("read the port relay's stderr", string(c.run), func() { _, _ = io.Copy(said, att.Stderr()) }, nil)
 	}()
 	handshake := time.AfterFunc(runSSHRelayTimeout, func() { _ = att.Close() })
 	conn, chans, reqs, err := ssh.NewClientConn(devexec.Stream{Reader: att.Stdout(), Writer: att.Stdin(), Closer: att}, "", &ssh.ClientConfig{

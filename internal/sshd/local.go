@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -223,7 +224,7 @@ func (l *Local) open(ctx context.Context, header, ack any, serve func(context.Co
 			svc.ConnectionOpened(l.member)
 			defer svc.ConnectionClosed(l.member)
 		}
-		serve(ctx, ch)
+		contain.Run("serve a dashboard stream", string(l.member), func() { serve(ctx, ch) }, func(error) { _ = ch.Close() })
 	}()
 	stream := &localStream{conn: client, server: ch, cancel: cancel}
 	if _, werr := client.Write(append(line, '\n')); werr != nil {

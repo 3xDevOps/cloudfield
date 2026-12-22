@@ -1040,9 +1040,11 @@ func (s *Server) runHandoff(ctx context.Context, member domain.MemberID, params 
 	// none of this handler's locks held: the move takes lifecycle locks,
 	// which a change of account holds while it waits for authorizationMu.
 	// Every check is made again once it has left.
-	s.authorizationMu.Lock()
-	run, perr := s.handoffAdmitted(ctx, member, p)
-	s.authorizationMu.Unlock()
+	run, perr := func() (*domain.Run, *protocol.Error) {
+		s.authorizationMu.Lock()
+		defer s.authorizationMu.Unlock()
+		return s.handoffAdmitted(ctx, member, p)
+	}()
 	if perr != nil {
 		return nil, perr
 	}

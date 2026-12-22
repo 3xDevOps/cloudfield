@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/fallback"
@@ -93,10 +94,11 @@ func (s *Server) resumeRun(ctx context.Context, member domain.MemberID, run *dom
 	var perr *protocol.Error
 	if run.Status.Terminal() {
 		s.authorizationMu.Lock()
+		unlock := sync.OnceFunc(s.authorizationMu.Unlock)
+		defer unlock()
 		// Another resume may have reopened the session while this one waited
 		// for the lock: it is then resumed open, never waiting on that build.
 		if run, err = s.cfg.Store.GetRun(ctx, id); err == nil && run.Status.Terminal() {
-			defer s.authorizationMu.Unlock()
 			if perr = s.staleResume(ctx, run); perr != nil {
 				return nil, false, perr
 			}
@@ -107,7 +109,7 @@ func (s *Server) resumeRun(ctx context.Context, member domain.MemberID, run *dom
 			res, perr = s.reopen(ctx, member, run, p, method)
 			return res, false, perr
 		}
-		s.authorizationMu.Unlock()
+		unlock()
 		if err != nil {
 			return nil, false, rpcError(err)
 		}

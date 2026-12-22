@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -122,10 +123,15 @@ func (s *Server) checkFinished(ctx context.Context, actor permissions.Actor, run
 	checks.SetLimit(closeChecksAtOnce)
 	for i, run := range runs {
 		checks.Go(func() error {
-			row := s.finishedRow(parts[i], actor, run)
-			row.Warnings, row.Error = s.finishedWarnings(parts[i], actor, run)
-			row.Acknowledge = acknowledgements(row.Warnings)
-			rows[i] = row
+			contain.Run(closeCheckWork, string(run.ID), func() {
+				row := s.finishedRow(parts[i], actor, run)
+				row.Warnings, row.Error = s.finishedWarnings(parts[i], actor, run)
+				row.Acknowledge = acknowledgements(row.Warnings)
+				rows[i] = row
+			}, func(err error) {
+				rows[i] = protocol.RunReviewFinished{RunID: string(run.ID), WorkspaceID: string(run.WorkspaceID), StatusSeq: run.StatusSeq,
+					Warnings: []protocol.CloseWarning{}, Error: requestUnhandled(err)}
+			})
 			return nil
 		})
 	}

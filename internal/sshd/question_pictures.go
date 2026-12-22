@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -273,9 +274,11 @@ func (s *Server) listedRevisions(ctx context.Context, runs []domain.RunID) map[d
 			r.runs[run] = read
 			go func() {
 				started := time.Now()
-				if seen, known := s.observe(context.WithoutCancel(ctx), run); known {
-					r.keep(run, observedCheckout{CheckoutObservation: seen, at: started})
-				}
+				contain.Run("read a session's checkout", string(run), func() {
+					if seen, known := s.observe(context.WithoutCancel(ctx), run); known {
+						r.keep(run, observedCheckout{CheckoutObservation: seen, at: started})
+					}
+				}, nil)
 				read.at = time.Now()
 				close(read.done)
 			}()

@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
@@ -125,8 +126,12 @@ func (s *Server) terminalHistory(ctx context.Context, member domain.MemberID, pa
 	defer cancel()
 	result := make(chan historyResult, 1)
 	go func() {
-		page, err := history.History(historyCtx, runID, p.Before, p.Query, p.Limit)
-		result <- historyResult{page: page, err: err}
+		var got historyResult
+		got.err = contain.Call("read a session's terminal history", p.RunID, func() (err error) {
+			got.page, err = history.History(historyCtx, runID, p.Before, p.Query, p.Limit)
+			return err
+		})
+		result <- got
 	}()
 	var page ptyhost.HistoryPage
 	var err error
@@ -220,14 +225,17 @@ func (s *Server) serveTerminal(ctx context.Context, member domain.MemberID, st *
 		return
 	}
 	key := ptyhost.TerminalSession(member, tab)
-	s.authorizationMu.Lock()
-	admissionErr := s.checkMember(ctx, member)
-	if admissionErr == nil && req.AssistantLogin == "" && req.AgentLogin == "" {
-		if _, admissionErr = s.cfg.Runs.EnsureTerminal(ctx, member); admissionErr == nil {
-			admissionErr = s.cfg.Runs.EnsureTerminalTab(ctx, member, tab, cols, rows)
+	admissionErr := func() error {
+		s.authorizationMu.Lock()
+		defer s.authorizationMu.Unlock()
+		if err := s.checkMember(ctx, member); err != nil || req.AssistantLogin != "" || req.AgentLogin != "" {
+			return err
 		}
-	}
-	s.authorizationMu.Unlock()
+		if _, err := s.cfg.Runs.EnsureTerminal(ctx, member); err != nil {
+			return err
+		}
+		return s.cfg.Runs.EnsureTerminalTab(ctx, member, tab, cols, rows)
+	}()
 	// A first sign-in installs the adapter, too long to hold admissions for;
 	// the assistant's own lock orders it with the member's removal.
 	if admissionErr == nil && req.AssistantLogin != "" {
@@ -260,13 +268,15 @@ func (s *Server) serveTerminal(ctx context.Context, member domain.MemberID, st *
 	conn := newAttachConn(ch, r, ack, req.Framed, nil)
 	errCh := make(chan error, 1)
 	go func() {
-		errCh <- s.cfg.PTY.Attach(attachCtx, key, ptyhost.AttachClient{
-			Member:   member,
-			Cols:     cols,
-			Rows:     rows,
-			Follow:   req.Follow,
-			Snapshot: req.Framed,
-		}, conn, st.resize)
+		errCh <- contain.Call(attachWork, string(key), func() error {
+			return s.cfg.PTY.Attach(attachCtx, key, ptyhost.AttachClient{
+				Member:   member,
+				Cols:     cols,
+				Rows:     rows,
+				Follow:   req.Follow,
+				Snapshot: req.Framed,
+			}, conn, st.resize)
+		})
 	}()
 
 	var attachErr error

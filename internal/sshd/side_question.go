@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -102,7 +103,12 @@ func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw jso
 	if created {
 		s.publishSideQuestion(ctx, q)
 		if s.beginHandler() {
-			go s.answerSideQuestion(sides, q, run, p)
+			go func() {
+				defer s.wg.Done()
+				contain.Run("answer a side question", string(run.ID), func() { s.answerSideQuestion(sides, q, run, p) }, func(err error) {
+					s.finishSideQuestion(s.authCtx(), sides, q, "", "Cloudfield could not handle this side question: "+err.Error())
+				})
+			}()
 		}
 	}
 	out := sideQuestionWire(q)
@@ -116,7 +122,6 @@ func (s *Server) runSideAsk(ctx context.Context, member domain.MemberID, raw jso
 // it failed with. One a shutdown cuts off stays pending: the next start
 // fails it.
 func (s *Server) answerSideQuestion(sides store.SideQuestionStore, q *store.SideQuestion, run *domain.Run, p protocol.RunSideAskParams) {
-	defer s.wg.Done()
 	ctx := s.authCtx()
 	answered, err := sides.SideQuestions(ctx, q.RunID, store.SideQuestionAnswered, sideQuestionHistory)
 	var answer string
@@ -150,12 +155,16 @@ func (s *Server) answerSideQuestion(sides store.SideQuestionStore, q *store.Side
 		}
 		answer, err = s.cfg.Runs.AskSideQuestion(ctx, q.RunID, req)
 	}
-	if ctx.Err() != nil {
-		return
-	}
 	failure := ""
 	if err != nil {
 		failure = err.Error()
+	}
+	s.finishSideQuestion(ctx, sides, q, answer, failure)
+}
+
+func (s *Server) finishSideQuestion(ctx context.Context, sides store.SideQuestionStore, q *store.SideQuestion, answer, failure string) {
+	if ctx.Err() != nil {
+		return
 	}
 	finished, err := sides.FinishSideQuestion(ctx, q.ID, answer, failure)
 	if err != nil {

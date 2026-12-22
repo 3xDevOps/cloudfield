@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -71,7 +72,11 @@ func (s *Server) runCloseCheck(ctx context.Context, member domain.MemberID, para
 	parts, join := notesApart(ctx, len(ids))
 	for i, id := range ids {
 		checks.Go(func() error {
-			out.Runs[i] = s.closeCheck(parts[i], actor, domain.RunID(id), outcome)
+			contain.Run(closeCheckWork, id, func() {
+				out.Runs[i] = s.closeCheck(parts[i], actor, domain.RunID(id), outcome)
+			}, func(err error) {
+				out.Runs[i] = protocol.RunCloseCheck{RunID: id, Warnings: []protocol.CloseWarning{}, Error: requestUnhandled(err)}
+			})
 			return nil
 		})
 	}
@@ -79,6 +84,8 @@ func (s *Server) runCloseCheck(ctx context.Context, member domain.MemberID, para
 	join()
 	return out, nil
 }
+
+const closeCheckWork = "check a session before it closes"
 
 func (s *Server) closeCheck(ctx context.Context, actor permissions.Actor, id domain.RunID, outcome domain.RunStatus) protocol.RunCloseCheck {
 	check := protocol.RunCloseCheck{RunID: string(id), Warnings: []protocol.CloseWarning{}}

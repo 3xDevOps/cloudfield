@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -356,7 +357,11 @@ func (s *Server) dispatch(ctx context.Context, member domain.MemberID, method st
 	if perr := s.auditIntent(ctx, member, method, params); perr != nil {
 		return nil, perr
 	}
-	result, rpcErr := handler(s, ctx, member, params)
+	var result any
+	var rpcErr *protocol.Error
+	contain.Run("answer "+method, string(member), func() {
+		result, rpcErr = handler(s, ctx, member, params)
+	}, func(err error) { rpcErr = requestUnhandled(err) })
 	if rpcErr != nil {
 		rpcErr = s.freeableHolding(ctx, member, rpcErr)
 		s.auditCall(ctx, member, method, params, nil, rpcErr, note.changed)
@@ -368,6 +373,12 @@ func (s *Server) dispatch(ctx context.Context, member domain.MemberID, method st
 	}
 	s.auditCall(ctx, member, method, params, raw, nil, note.changed)
 	return raw, nil
+}
+
+// requestUnhandled answers a request the server itself failed at run time
+// to handle.
+func requestUnhandled(err error) *protocol.Error {
+	return &protocol.Error{Code: protocol.CodeInternal, Message: "Cloudfield could not handle this request: " + err.Error()}
 }
 
 type methodHandler func(s *Server, ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error)

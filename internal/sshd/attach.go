@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -867,7 +868,7 @@ func (s *Server) serveAttach(ctx context.Context, member domain.MemberID, st *se
 	errCh := make(chan error, 1)
 	go func() {
 		resumePosition := req.ResumePosition()
-		errCh <- s.cfg.PTY.Attach(attachCtx, key, ptyhost.AttachClient{
+		client := ptyhost.AttachClient{
 			Cols:     cols,
 			Rows:     rows,
 			ReadOnly: readOnly,
@@ -889,7 +890,10 @@ func (s *Server) serveAttach(ctx context.Context, member domain.MemberID, st *se
 			},
 			Cursor:   uint64(resumePosition.Sequence),
 			ResumeID: string(resumePosition.Epoch),
-		}, conn, st.resize)
+		}
+		errCh <- contain.Call(attachWork, string(key), func() error {
+			return s.cfg.PTY.Attach(attachCtx, key, client, conn, st.resize)
+		})
 	}()
 
 	// The PTY host acks through the conn once it knows the replay boundary
@@ -999,6 +1003,8 @@ func (s *Server) serveAttach(ctx context.Context, member domain.MemberID, st *se
 		ch.exit(attachExitForError(attachErr))
 	}
 }
+
+const attachWork = "attach to a terminal"
 
 // replayableStatus reports whether a run without a PTY session is
 // durably sessionless rather than caught in a transient provisioning,

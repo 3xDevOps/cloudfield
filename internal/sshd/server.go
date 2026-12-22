@@ -17,6 +17,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/connection"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -599,7 +600,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		}
 		go func() {
 			defer s.wg.Done()
-			s.handleConn(serveCtx, conn)
+			contain.Run("serve an SSH connection", conn.RemoteAddr().String(), func() { s.handleConn(serveCtx, conn) }, nil)
 		}()
 	}
 }
@@ -626,6 +627,13 @@ func (s *Server) spawn(fn func()) {
 		defer s.wg.Done()
 		fn()
 	}()
+}
+
+// spawnContained is spawn for work that ends alone when it fails, with its
+// channel or connection closed, by failed or as the work unwinds. A watch
+// that ends what a member may no longer do is not such work: spawn it.
+func (s *Server) spawnContained(work, id string, fn func(), failed func(error)) {
+	s.spawn(func() { contain.Run(work, id, fn, failed) })
 }
 
 // HostKey is the host key the server presents, the one signer of it in
@@ -813,13 +821,13 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfi
 	for nc := range chans {
 		switch nc.ChannelType() {
 		case "session":
-			s.spawn(func() { s.handleSession(connCtx, member, nc, abortConn) })
+			s.spawnContained("serve an SSH session channel", string(member), func() { s.handleSession(connCtx, member, nc, abortConn) }, nil)
 		case "direct-tcpip":
 			if perr := s.upgradeRequired(connCtx); perr != nil {
 				rejectDirectTCPIP(nc, ssh.Prohibited, perr.Message)
 				continue
 			}
-			s.spawn(func() { s.handleDirectTCPIP(connCtx, member, nc, &forwards) })
+			s.spawnContained("forward a port", string(member), func() { s.handleDirectTCPIP(connCtx, member, nc, &forwards) }, nil)
 		default:
 			_ = nc.Reject(ssh.UnknownChannelType, "unsupported channel type")
 		}

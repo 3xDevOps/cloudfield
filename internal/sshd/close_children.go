@@ -8,6 +8,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -57,11 +58,13 @@ func (s *Server) closingChildren(ctx context.Context, actor permissions.Actor, r
 		if run == nil || !reachesRun(actor, run) {
 			continue
 		}
-		checks.Go(func() (err error) {
+		checks.Go(func() error {
 			slots.take()
 			defer slots.free()
-			children[i], err = s.closingChild(ctx, actor, root, known, run, ask, slots)
-			return err
+			return contain.Call(closeCheckWork, string(run.ID), func() (err error) {
+				children[i], err = s.closingChild(ctx, actor, root, known, run, ask, slots)
+				return err
+			})
 		})
 	}
 	return children, checks.Wait()
