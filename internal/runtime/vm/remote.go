@@ -828,3 +828,22 @@ func (r *Runtime) Prepare(ctx context.Context, spec runtime.Spec, generation int
 	}
 	return p, nil
 }
+
+// PrepareReplacement is Prepare for the VM that would replace the one
+// spec's session has on another machine, at generation. layout is the
+// layout the session's VM was created with: without one, or where the
+// prepared VM would be laid out otherwise, it is an error. Nothing is kept
+// by this runtime: what it prepared is its caller's alone, and the VM it
+// would replace stays routed as it is.
+func (r *Runtime) PrepareReplacement(ctx context.Context, spec runtime.Spec, generation int64, layout string) (Prepared, error) {
+	p, err := r.Prepare(ctx, spec, generation)
+	switch {
+	case err != nil:
+		return Prepared{}, err
+	case layout == "":
+		return Prepared{}, fmt.Errorf("vm runtime: nothing kept says how the VM of session %s was laid out, so none is prepared in its place", spec.CreationKey)
+	case p.Layout != layout:
+		return Prepared{}, fmt.Errorf("vm runtime: the VM prepared in place of session %s's would not be laid out as that one was", spec.CreationKey)
+	}
+	return p, nil
+}

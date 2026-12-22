@@ -1063,6 +1063,43 @@ func (s *Scheduler) runPlan(ctx context.Context, entry *supervised, run *domain.
 	return plan, nil
 }
 
+// joinCoordination gives a start's plan and command its coordination
+// assets: mounts, with the CLI on the path, args and env. The server's env
+// is merged last, so that its value wins over the workspace's: what the
+// server needs the container to have is not a preference. shell is a
+// terminal that boots a login shell, whose command takes no args.
+func joinCoordination(plan *EnvironmentPlan, argv []string, mounts []runtime.Mount, args []string, env map[string]string, native harness.NativeLaunch, appServer, shell bool) ([]string, error) {
+	plan.Mounts = append(plan.Mounts, mounts...)
+	if len(mounts) > 0 {
+		ensureCoordinationCLIPath(plan.Env)
+	}
+	if appServer {
+		argv = codexapp.LaunchCommand(coordtransport.CloudfieldBinaryPath, args, argv)
+	} else if !shell {
+		argv = append(argv, args...)
+	}
+	argv = native.Command(argv)
+	if err := harness.MergeEnv(plan.Env, env); err != nil {
+		return nil, err
+	}
+	maps.Copy(plan.Env, native.Env)
+	return argv, nil
+}
+
+// sandboxSpec is the spec of run's sandbox from its finished plan and
+// command, under the supervisor where the start shows a notice.
+func (s *Scheduler) sandboxSpec(run *domain.Run, actor *domain.Member, argv []string, plan *EnvironmentPlan, limits domain.RunLimits, boot bootNotice) runtime.Spec {
+	spec := s.containerSpec(run, actor, argv, plan, limits)
+	if boot.text != "" {
+		var agent []string
+		if !boot.shell {
+			agent = argv
+		}
+		spec.Command = supervisorCommand(path.Join(s.createdDir(), coordtransport.NextCommandName), supervisorStateFile, agentstatus.ReporterCommand, boot.text, agent)
+	}
+	return spec
+}
+
 // startRunContainer is the part of a launch a move to another account
 // repeats. On failure no container of it is left running. It calls
 // unlockCaches once the sidecar publishes the container's cache ownership.
@@ -1145,22 +1182,10 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		entry.reporter = harness.ReporterFull
 		s.mu.Unlock()
 	}
-	plan.Mounts = append(plan.Mounts, coordMounts...)
-	if len(coordMounts) > 0 {
-		ensureCoordinationCLIPath(plan.Env)
+	var joinErr error
+	if argv, joinErr = joinCoordination(plan, argv, coordMounts, coordArgs, coordEnv, native, appServer, boot.shell); joinErr != nil {
+		return nil, joinErr
 	}
-	if appServer {
-		argv = codexapp.LaunchCommand(coordtransport.CloudfieldBinaryPath, coordArgs, argv)
-	} else if !boot.shell {
-		argv = append(argv, coordArgs...)
-	}
-	argv = native.Command(argv)
-	// Last, so the server's value wins over the workspace's: what the server
-	// needs the container to have is not a preference.
-	if err := harness.MergeEnv(plan.Env, coordEnv); err != nil {
-		return nil, err
-	}
-	maps.Copy(plan.Env, native.Env)
 	if plan.Egress {
 		if s.cfg.Egress == nil {
 			return nil, errors.New("workspace egress control needs the Docker runtime")
@@ -1195,14 +1220,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 	if err = s.spareVMBegins(ctx, entry); err != nil {
 		return nil, fmt.Errorf("create container: %w", err)
 	}
-	spec := s.containerSpec(run, actor, argv, plan, limits)
-	if boot.text != "" {
-		var agent []string
-		if !boot.shell {
-			agent = argv
-		}
-		spec.Command = supervisorCommand(path.Join(s.createdDir(), coordtransport.NextCommandName), supervisorStateFile, agentstatus.ReporterCommand, boot.text, agent)
-	}
+	spec := s.sandboxSpec(run, actor, argv, plan, limits, boot)
 	var cid runtime.ID
 	if entry.helper != nil {
 		if cid, err = s.startHelper(ctx, entry, run, profile, spec); err != nil {

@@ -142,7 +142,7 @@ func (*viewSource) Watch(ctx context.Context)                             { <-ct
 
 // workerSite is a controller of one team with its signed limits applied, a
 // selection service that gives worker w1 under order 5, and a reader's
-// client whose view assigns w1 under that order.
+// client whose view assigns w0 and w1 under that order.
 type workerSite struct {
 	t        *testing.T
 	now      time.Time
@@ -158,6 +158,8 @@ type workerSite struct {
 	used     error
 	// cfg is what the site's workers were made from.
 	cfg WorkerSessions
+	// selects is the worker the selection service gives: w1 unless set.
+	selects atomic.Pointer[string]
 	*workers[*workerEnd]
 }
 
@@ -190,7 +192,10 @@ func newWorkerSite(t *testing.T) *workerSite {
 		},
 		view: workeradmission.View{
 			Scope: scope, Head: workeradmission.Head{Revision: 1, Issuance: 1}, IssuedAt: s.now.Add(-time.Minute), ExpiresAt: s.now.Add(time.Hour),
-			Complete: true, Workers: []workeradmission.Entry{{Worker: "w1", Action: workeradmission.Assign, OrderEpoch: 3, OrderSeq: 5, OrderRef: workersRef}},
+			Complete: true, Workers: []workeradmission.Entry{
+				{Worker: "w0", Action: workeradmission.Assign, OrderEpoch: 3, OrderSeq: 5, OrderRef: workersRef},
+				{Worker: "w1", Action: workeradmission.Assign, OrderEpoch: 3, OrderSeq: 5, OrderRef: workersRef},
+			},
 		},
 	}
 
@@ -210,8 +215,12 @@ func newWorkerSite(t *testing.T) *workerSite {
 			return
 		}
 		s.selected.Add(1)
+		worker := "w1"
+		if set := s.selects.Load(); set != nil {
+			worker = *set
+		}
 		_ = json.NewEncoder(w).Encode(workerplacement.Reply{OrderRef: workersRef, Statement: placementv1.Statement{
-			Version: q.Version, Cell: q.Cell, Worker: "w1", Team: q.Team, Controller: q.Controller, Epoch: q.Epoch,
+			Version: q.Version, Cell: q.Cell, Worker: worker, Team: q.Team, Controller: q.Controller, Epoch: q.Epoch,
 			Under: placementv1.UnderOrder, Seq: 5, Session: q.Session, Kind: q.Kind, Class: q.Class, Generation: q.Generation,
 			Shape: q.Shape, EndBy: q.EndBy, CreateID: q.CreateID, IssuedAt: q.IssuedAt, CreateBy: q.CreateBy,
 		}})
@@ -267,12 +276,18 @@ func (s *workerSite) allow(seq uint64, memory int64, held bool) {
 // presents is what a connection of w1 brings.
 func (s *workerSite) presents() workeradmission.Presented {
 	s.t.Helper()
+	return s.presentsAs("w1")
+}
+
+// presentsAs is what a connection of worker brings.
+func (s *workerSite) presentsAs(worker string) workeradmission.Presented {
+	s.t.Helper()
 	_, key, _ := ed25519.GenerateKey(nil)
 	public := key.Public().(ed25519.PublicKey)
 	return workeradmission.Presented{
 		PeerKey: public,
 		MachineCertificate: checktest.Sign(s.identity, signed.MachineCertificate, fleetv1.MachineCertificate{
-			Version: fleetv1.Version, Operator: workersOperator, CellID: workersCell, WorkerID: "w1",
+			Version: fleetv1.Version, Operator: workersOperator, CellID: workersCell, WorkerID: worker,
 			PublicKey: placementv1.ControllerName(public), Classes: []string{},
 			IssuedAt: signed.At(s.now.Add(-time.Hour)), NotAfter: signed.At(s.now.Add(23 * time.Hour)),
 		}),

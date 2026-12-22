@@ -600,3 +600,48 @@ func TestPrepareIsWhatACreateWouldSendAndAsksNothing(t *testing.T) {
 		t.Error("prepared a session for machines that stage no disks")
 	}
 }
+
+// A replacement is prepared only with the layout its session's VM was
+// created with. Each call gives its own value and the runtime keeps none:
+// a refused call after a good one leaves nothing to use, and the VM that
+// would be replaced stays routed where it is.
+func TestAReplacementIsPreparedOnlyWithTheLayoutItReplaces(t *testing.T) {
+	hosts := newStagerHosts()
+	r := stagedRuntime(t, hosts)
+	spec := stagedSessionSpec(t)
+	id, err := r.Create(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout, _ := r.Layout(id)
+	source, _ := r.remote.on("run-a")
+	host, generation, calls := source.host, source.generation, len(hosts.sent())
+
+	spec.Env["TOKEN"] = "rotated"
+	first, err := r.PrepareReplacement(t.Context(), spec, 3, layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := r.PrepareReplacement(t.Context(), spec, 3, layout)
+	if err != nil || !proto.Equal(first.Spec, again.Spec) || first.Layout != layout || !slices.Contains(first.Spec.GetEnv(), "TOKEN=rotated") {
+		t.Fatalf("preparing again: %v; the same spec %v, layout %q", err, proto.Equal(first.Spec, again.Spec), first.Layout)
+	}
+	if first.Spec == again.Spec {
+		t.Error("two calls share one spec")
+	}
+
+	other := stagedSessionSpec(t)
+	other.Image = "aether/standard:2"
+	for name, prepare := range map[string]func() (Prepared, error){
+		"no layout kept":      func() (Prepared, error) { return r.PrepareReplacement(t.Context(), spec, 3, "") },
+		"another layout kept": func() (Prepared, error) { return r.PrepareReplacement(t.Context(), spec, 3, "sum of another layout") },
+		"another image":       func() (Prepared, error) { return r.PrepareReplacement(t.Context(), other, 3, layout) },
+	} {
+		if p, refused := prepare(); refused == nil || p.Spec != nil || p.Files != nil || p.Ports != nil || p.Layout != "" {
+			t.Errorf("%s: prepared %+v, %v; want an error and nothing", name, p, refused)
+		}
+	}
+	if now, ok := r.remote.on("run-a"); !ok || now.host != host || now.generation != generation || len(hosts.sent()) != calls {
+		t.Errorf("preparing changed the route of the VM it would replace, or called its machine: %v", hosts.sent())
+	}
+}

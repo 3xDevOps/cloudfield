@@ -93,6 +93,9 @@ func TestANewSessionGoesOnWorkers(t *testing.T) {
 	rows := newSessionRows(t)
 	ctx := t.Context()
 	run := rows.run(nil)
+	if _, _, err := rows.s.Placed(ctx, run.ID); !errors.Is(err, store.ErrNotFound) || rows.row(run.ID).Machine != "" {
+		t.Fatalf("Placed of a session that is not on workers = %v, row on %q", err, rows.row(run.ID).Machine)
+	}
 	for range 2 {
 		machine, err := rows.s.Session(ctx, rows.row(run.ID))
 		if err != nil || machine != store.WorkersNone {
@@ -108,11 +111,17 @@ func TestANewSessionGoesOnWorkers(t *testing.T) {
 	if machine, err := rows.s.Session(ctx, rows.row(run.ID)); err != nil || machine != store.WorkersNone {
 		t.Fatalf("Session of a session that is placing = %q, %v", machine, err)
 	}
+	if worker, generation, err := rows.s.Placed(ctx, run.ID); err != nil || worker != "" || generation != 1 {
+		t.Fatalf("Placed of a session that is placing = %q, %d, %v; want no worker at generation 1", worker, generation, err)
+	}
 	if err := rows.db.PlaceRunOnWorker(ctx, run.ID, 1, "worker-a", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if machine, err := rows.s.Session(ctx, rows.row(run.ID)); err != nil || machine != "worker-a" {
 		t.Fatalf("Session of a placed session = %q, %v; want worker-a", machine, err)
+	}
+	if worker, generation, err := rows.s.Placed(ctx, run.ID); err != nil || worker != "worker-a" || generation != 1 {
+		t.Fatalf("Placed of a placed session = %q, %d, %v; want worker-a at generation 1", worker, generation, err)
 	}
 
 	joined := rows.run(func(r *domain.Run) { r.Machine = "host-a" })
@@ -200,6 +209,25 @@ type evidenceSite struct {
 	// given is the evidence the server was started with, as its caller
 	// still holds it.
 	given *WorkerBuild
+	site  *workerSite
+	// dir is the server's data directory.
+	dir string
+}
+
+// open opens worker's link on the controller's own links, with no
+// connection behind it.
+func (e *evidenceSite) open(t *testing.T, worker string) {
+	t.Helper()
+	p := e.site.presentsAs(worker)
+	var err error
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
+		if _, err = e.s.control.Open(p, nil, func() {}); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s's link did not open: %v", worker, err)
+		}
+	}
 }
 
 func newEvidenceSite(t *testing.T) (*evidenceSite, workerplacement.Reservation) {
@@ -230,7 +258,7 @@ func newEvidenceSite(t *testing.T) (*evidenceSite, workerplacement.Reservation) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &evidenceSite{fleet: running, shown: map[string]WorkerEvidence{"w1": {Build: running, StateDir: "state", StateTarget: "/state"}}}
+	e := &evidenceSite{site: site, dir: dir, fleet: running, shown: map[string]WorkerEvidence{"w1": {Build: running, StateDir: "state", StateTarget: "/state"}}}
 	cfg := site.cfg
 	cfg.Mark, cfg.StateDir, cfg.StateTarget, cfg.Class, cfg.Lifetime = workerrelease.LocalDisk, "state", "/state", "std", time.Hour
 	cfg.Build = &WorkerBuild{
@@ -253,15 +281,7 @@ func newEvidenceSite(t *testing.T) (*evidenceSite, workerplacement.Reservation) 
 	e.s = links.(*workerSessions)
 	ctx := t.Context()
 	go e.s.run(ctx)
-	p := site.presents()
-	for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
-		if _, err = e.s.control.Open(p, nil, func() {}); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("w1's link did not open: %v", err)
-		}
-	}
+	e.open(t, "w1")
 	want, spec := session("run-1", 1.5)
 	r, err := e.s.placer.Select(ctx, want, spec)
 	if err != nil || r.Worker != "w1" {
