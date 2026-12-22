@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -51,6 +52,9 @@ type Config struct {
 	// write attach and only after the keystrokes reached the PTY. Bytes a
 	// terminal sends by itself do not count; see input.go.
 	OnInput func(key SessionKey, member domain.MemberID)
+	// OnFailed reports that the host ended the session's terminal of that
+	// SessionGeneration because it failed to handle it.
+	OnFailed func(key SessionKey, generation uint64, err error)
 }
 
 // readBufferBytes is one read from an attach. It also bounds what the
@@ -352,34 +356,58 @@ func (h *Host) ResumeDevelopmentSession(ctx context.Context, key SessionKey, att
 	}
 }
 
-func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Attachment, development, fresh bool, initialCols, initialRows uint, resume *TerminalPosition, quiet TerminalSequence) error {
+func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Attachment, development, fresh bool, initialCols, initialRows uint, resume *TerminalPosition, quiet TerminalSequence) (err error) {
+	contain.Run("start a terminal", string(key), func() {
+		err = h.openSession(ctx, key, att, development, fresh, initialCols, initialRows, resume, quiet)
+	}, func(failure error) {
+		err = fmt.Errorf("ptyhost: start terminal: %w", failure)
+	})
+	return err
+}
+
+func (h *Host) openSession(ctx context.Context, key SessionKey, att runtime.Attachment, development, fresh bool, initialCols, initialRows uint, resume *TerminalPosition, quiet TerminalSequence) error {
 	// Reserve the key before touching the transcript file so a losing
 	// duplicate StartSession can never truncate the winner's transcript.
 	if err := h.reserve(key); err != nil {
 		return err
 	}
+	reserved := true
+	var tr *castWriter
+	var screen *terminalScreen
+	// A start that does not finish keeps no open file and no reservation.
+	// Its writer changed the recording, so an earlier repair's result no
+	// longer describes it.
+	defer func() {
+		if !reserved {
+			return
+		}
+		defer h.unreserve(key)
+		screen.dispose()
+		if tr != nil {
+			h.mu.Lock()
+			delete(h.snapshots, key)
+			h.mu.Unlock()
+			_ = tr.close()
+		}
+	}()
 	epoch, err := newTerminalEpoch()
 	if err != nil {
-		h.unreserve(key)
 		return fmt.Errorf("ptyhost: generate terminal epoch: %w", err)
 	}
 	resumeID := string(epoch)
 	if prev := h.lookup(key); prev != nil {
 		if stopErr := prev.stop(); stopErr != nil {
-			h.unreserve(key)
 			return fmt.Errorf("ptyhost: stop previous terminal: %w", stopErr)
 		}
 	}
 
 	path := h.transcriptPath(key)
 	if err = recoverCastRotation(path); err != nil {
-		h.unreserve(key)
 		return err
 	}
 	_, isRun := key.Run()
 	var seed []byte
 	var modes modeScanner
-	var screen *terminalScreen
 	position := TerminalPosition{Epoch: epoch}
 	recoveredTranscript := false
 	if resume != nil {
@@ -390,6 +418,7 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 			recovered, _, recoveredPosition, _, checkpointErr := loadCurrentCheckpoint(path, false)
 			if checkpointErr != nil {
 				h.unreserve(key)
+				reserved = false
 				repair := h.startSnapshotRepair(key, path)
 				select {
 				case <-repair.done:
@@ -401,9 +430,9 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 					if err = h.reserve(key); err != nil {
 						return err
 					}
+					reserved = true
 					recovered, _, recoveredPosition, _, checkpointErr = loadCurrentCheckpoint(path, false)
 					if checkpointErr != nil {
-						h.unreserve(key)
 						return errors.Join(ErrSnapshotUnavailable, fmt.Errorf("ptyhost: repaired checkpoint remains invalid: %w", checkpointErr))
 					}
 				default:
@@ -442,7 +471,6 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 	if screen == nil {
 		screen, err = newTerminalScreen(initialCols, initialRows)
 		if err != nil {
-			h.unreserve(key)
 			return err
 		}
 		if len(seed) > 0 {
@@ -454,25 +482,22 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 	screen.logAs(key)
 	initialCols, initialRows = screen.cols, screen.rows
 
-	tr, err := newCastWriter(path, initialCols, initialRows)
+	tr, err = newCastWriter(path, initialCols, initialRows)
 	if err != nil {
-		screen.dispose()
-		h.unreserve(key)
 		return err
 	}
-	tr.mu.Lock()
-	err = tr.loadPrefixLocked()
-	tr.durable = h.cfg.DurableHistory
-	if err == nil && tr.durable {
-		if err = tr.f.Sync(); err == nil {
-			err = syncHistoryCursorKeyDirectory(filepath.Dir(path))
+	if err := func() error {
+		tr.mu.Lock()
+		defer tr.mu.Unlock()
+		tr.durable = h.cfg.DurableHistory
+		if err := tr.loadPrefixLocked(); err != nil || !tr.durable {
+			return err
 		}
-	}
-	tr.mu.Unlock()
-	if err != nil {
-		_ = tr.close()
-		screen.dispose()
-		h.unreserve(key)
+		if err := tr.f.Sync(); err != nil {
+			return err
+		}
+		return syncHistoryCursorKeyDirectory(filepath.Dir(path))
+	}(); err != nil {
 		return err
 	}
 	if recoveredTranscript {
@@ -515,6 +540,9 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 			}
 		}
 	}
+	if h.cfg.OnFailed != nil {
+		s.onFailed = func(err error) { h.cfg.OnFailed(key, s.generation, err) }
+	}
 	if resume != nil {
 		// The output before position is not retained here.
 		s.ring.seed(nil, position)
@@ -533,14 +561,12 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 	}
 	s.rendered = s.ring.position().Sequence
 	if fresh && recoveredTranscript {
-		s.mu.Lock()
-		resetErr := s.commitOutputLocked([]byte(freshTerminalReset), "")
-		s.mu.Unlock()
-		if resetErr != nil {
-			_ = tr.close()
-			screen.dispose()
-			h.unreserve(key)
-			return resetErr
+		if err := func() error {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.commitOutputLocked([]byte(freshTerminalReset), "")
+		}(); err != nil {
+			return err
 		}
 	}
 	if h.cfg.OnTitle != nil {
@@ -549,21 +575,17 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 		}
 	}
 	if err := s.checkpointNow(); err != nil {
-		_ = tr.close()
-		screen.dispose()
-		h.unreserve(key)
 		return err
 	}
 	h.mu.Lock()
-	delete(h.starting, key)
 	if h.closed {
 		h.mu.Unlock()
-		_ = tr.close()
-		screen.dispose()
 		_ = os.Remove(checkpointPath(path))
 		_ = att.Close()
 		return errHostClosed
 	}
+	delete(h.starting, key)
+	reserved = false
 	h.nextGeneration++
 	if h.nextGeneration == 0 {
 		h.nextGeneration++
@@ -574,10 +596,11 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 	h.mu.Unlock()
 
 	if development {
-		go s.respond()
+		contain.Go("answer a terminal's queries", string(key), s.respond, s.fail)
 	}
-	go s.pump()
-	go s.checkpointLoop()
+	contain.Go("handle terminal output", string(key), s.pump, s.fail)
+	contain.Go("checkpoint a terminal", string(key), s.checkpointLoop, s.fail)
+	contain.Go("flush a transcript", string(key), tr.flushLoop, s.fail)
 	return nil
 }
 
@@ -888,6 +911,9 @@ func (h *Host) replayWindow(run domain.RunID, maxBytes int) (ReplayWindow, error
 	return window, nil
 }
 
+// repairTranscript is a variable so tests can make a repair fail.
+var repairTranscript = repairColdSnapshot
+
 func (h *Host) startSnapshotRepair(key SessionKey, path string) *snapshotResult {
 	h.mu.Lock()
 	if existing := h.snapshots[key]; existing != nil {
@@ -899,7 +925,11 @@ func (h *Host) startSnapshotRepair(key SessionKey, path string) *snapshotResult 
 	h.mu.Unlock()
 
 	go func() {
-		snapshot, err := repairColdSnapshot(path)
+		var snapshot ScreenSnapshot
+		err := contain.Call("repair a terminal's transcript", string(key), func() (err error) {
+			snapshot, err = repairTranscript(path)
+			return err
+		})
 		if err != nil {
 			err = errors.Join(ErrSnapshotUnavailable, fmt.Errorf("ptyhost: repair terminal snapshot: %w", err))
 		}
@@ -1279,16 +1309,16 @@ func (h *Host) Attach(ctx context.Context, key SessionKey, a AttachClient, conn 
 
 	readErr := make(chan error, 1)
 	readDone := make(chan struct{})
-	go func() {
-		defer close(readDone)
+	report := func(err error) {
+		if err != nil && !errors.Is(err, io.EOF) {
+			readErr <- err
+		}
+		close(readDone)
+	}
+	contain.Go("read a viewer's input", string(key), func() {
 		buf := make([]byte, readBufferBytes)
 		var scan inputScanner
 		typed := false
-		report := func(err error) {
-			if err != nil && !errors.Is(err, io.EOF) {
-				readErr <- err
-			}
-		}
 		for {
 			if a.InputGuard != nil {
 				if err := a.InputGuard(); err != nil {
@@ -1304,6 +1334,7 @@ func (h *Host) Attach(ctx context.Context, key SessionKey, a AttachClient, conn 
 				}
 			}
 			if c.isClosed() {
+				report(nil)
 				return
 			}
 			if n > 0 && s.clientWritable(c) {
@@ -1330,9 +1361,9 @@ func (h *Host) Attach(ctx context.Context, key SessionKey, a AttachClient, conn 
 				return
 			}
 		}
-	}()
+	}, report)
 	writeDone := make(chan error, 1)
-	go func() { writeDone <- c.writeLoop() }()
+	go func() { writeDone <- contain.Call("write to a viewer", string(key), c.writeLoop) }()
 
 	for {
 		select {

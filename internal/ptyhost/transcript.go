@@ -161,7 +161,6 @@ func newCastWriter(path string, cols, rows uint) (*castWriter, error) {
 		_ = f.Close()
 		return nil, fmt.Errorf("ptyhost: flush transcript header: %w", err)
 	}
-	go w.flushLoop()
 	return w, nil
 }
 
@@ -352,12 +351,7 @@ func (w *castWriter) flushLoop() {
 		case <-w.stop:
 			return
 		case <-t.C:
-			w.mu.Lock()
-			if !w.closed {
-				_ = w.flushStagedLocked()
-				_ = w.bw.Flush()
-			}
-			w.mu.Unlock()
+			_ = w.flush()
 		}
 	}
 }
@@ -974,8 +968,8 @@ func (w *castWriter) close() error {
 		lifecycle.release()
 	}()
 	w.mu.Lock()
+	defer w.mu.Unlock()
 	if w.closed {
-		w.mu.Unlock()
 		return nil
 	}
 	w.closed = true
@@ -986,7 +980,6 @@ func (w *castWriter) close() error {
 	}
 	_ = w.flushStagedLocked()
 	_ = w.bw.Flush()
-	w.mu.Unlock()
 	_ = w.f.Sync()
 	return w.f.Close()
 }

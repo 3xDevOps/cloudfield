@@ -239,15 +239,21 @@ func (s *session) respond() {
 			if len(data) == 0 {
 				break
 			}
-			s.mu.Lock()
-			s.answering = false
-			if a, ok := s.att.(answerer); ok {
-				a.Answered(uint64(through))
-			}
-			s.answeredLocked()
-			s.mu.Unlock()
+			s.answered(through)
 		}
 	}
+}
+
+// answered records that the replies to the output before through were
+// written.
+func (s *session) answered(through TerminalSequence) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.answering = false
+	if a, ok := s.att.(answerer); ok {
+		a.Answered(uint64(through))
+	}
+	s.answeredLocked()
 }
 
 // A shared session has one stable xterm palette, independent of which viewer

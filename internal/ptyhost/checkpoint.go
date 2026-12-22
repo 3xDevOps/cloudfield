@@ -125,10 +125,12 @@ func (s *session) snapshot() (ScreenSnapshot, error) {
 }
 
 func (s *session) checkpointNow() error {
-	s.mu.Lock()
-	s.maintainTranscriptLocked()
-	capture, err := s.captureCheckpointLocked()
-	s.mu.Unlock()
+	capture, err := func() (*checkpointCapture, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.maintainTranscriptLocked()
+		return s.captureCheckpointLocked()
+	}()
 	if err != nil {
 		return err
 	}
@@ -169,15 +171,14 @@ func (b *castBoundary) flush() error {
 		return nil
 	}
 	b.writer.mu.Lock()
+	defer b.writer.mu.Unlock()
 	if b.writer.incarnation != b.segment.incarnation || b.writer.closed {
-		b.writer.mu.Unlock()
 		return errCheckpointSuperseded
 	}
 	err := b.writer.flushStagedLocked()
 	if err == nil {
 		err = b.writer.bw.Flush()
 	}
-	b.writer.mu.Unlock()
 	return err
 }
 
@@ -244,18 +245,16 @@ func (c *checkpointCapture) record() screenCheckpoint {
 // the buffered prefix and syncing the file are deferred until persistence.
 func (w *castWriter) captureCheckpoint(path string, snap ScreenSnapshot) (checkpointCapture, error) {
 	w.mu.Lock()
+	defer w.mu.Unlock()
 	if w.closed {
-		w.mu.Unlock()
 		return checkpointCapture{}, errors.New("ptyhost: checkpoint transcript is closed")
 	}
 	if err := w.loadPrefixLocked(); err != nil {
-		w.mu.Unlock()
 		return checkpointCapture{}, err
 	}
 	// A sticky write error must not turn pending tails into an unbounded queue.
 	// An empty write checks it without flushing the buffer.
 	if _, err := w.bw.Write(nil); err != nil {
-		w.mu.Unlock()
 		return checkpointCapture{}, fmt.Errorf("ptyhost: checkpoint transcript: %w", err)
 	}
 	if len(w.pending) > 0 {
@@ -276,7 +275,6 @@ func (w *castWriter) captureCheckpoint(path string, snap ScreenSnapshot) (checkp
 	}
 
 	if ^uint64(0)-w.prefixOutputBytes < uint64(boundary.outputBytes) {
-		w.mu.Unlock()
 		return checkpointCapture{}, errors.New("ptyhost: checkpoint output boundary overflow")
 	}
 	castOutputBytes := w.prefixOutputBytes + uint64(boundary.outputBytes)
@@ -286,7 +284,6 @@ func (w *castWriter) captureCheckpoint(path string, snap ScreenSnapshot) (checkp
 	}}
 	segmentCount := w.prefixSegments + 1
 	prunedOutputBytes := w.retention.OutputBytes
-	w.mu.Unlock()
 	return checkpointCapture{
 		path: path, snapshot: cloneScreenSnapshot(snap), segments: segments,
 		segmentCount:      segmentCount,

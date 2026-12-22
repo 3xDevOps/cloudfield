@@ -290,38 +290,10 @@ func (h *Host) WaitSession(ctx context.Context, key SessionKey, request WaitRequ
 		if h.lookup(key) != s || s.generation != request.Generation {
 			return WaitObservation{}, ErrSessionReplaced
 		}
-		s.mu.Lock()
-		if s.stopped {
-			s.mu.Unlock()
-			return WaitObservation{}, ErrSessionReplaced
+		o, changed, err := s.observeWait(request, deadline, timedOut)
+		if changed == nil {
+			return o, err
 		}
-		timedOut = timedOut || !time.Now().Before(deadline)
-		_, missing, truncated := s.outputBoundaryLocked(request.AfterOutput)
-		outputMatch := request.AfterOutput != nil && (missing || truncated || s.currentPositionLocked() != *request.AfterOutput)
-		matched := (request.AfterRevision != 0 && s.revision != request.AfterRevision) || outputMatch || (request.Ended && s.ended)
-		noScreen := false
-		if request.Contains != "" && s.screen != nil {
-			text := ""
-			if s.screen.term != nil {
-				s.screen.guard(func() { text = s.screen.visibleText() })
-			}
-			noScreen = s.screen.term == nil
-			matched = matched || (!noScreen && strings.Contains(text, request.Contains))
-		}
-		if matched || timedOut || s.ended || noScreen {
-			o, err := s.observationLocked()
-			s.mu.Unlock()
-			if request.Contains == "" && errors.Is(err, ErrSnapshotUnavailable) && o.Generation != 0 {
-				err = nil
-			}
-			return WaitObservation{Screen: o, Matched: matched && !timedOut, TimedOut: timedOut,
-				MissingCursor: request.AfterOutput != nil && missing, Truncated: request.AfterOutput != nil && truncated}, err
-		}
-		if s.changed == nil {
-			s.changed = make(chan struct{})
-		}
-		changed := s.changed
-		s.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return WaitObservation{}, ctx.Err()
@@ -330,6 +302,41 @@ func (h *Host) WaitSession(ctx context.Context, key SessionKey, request WaitRequ
 		case <-changed:
 		}
 	}
+}
+
+// observeWait answers a wait whose condition holds or that timed out, and
+// otherwise returns the channel closed at the session's next change.
+func (s *session) observeWait(request WaitRequest, deadline time.Time, timedOut bool) (WaitObservation, <-chan struct{}, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped {
+		return WaitObservation{}, nil, ErrSessionReplaced
+	}
+	timedOut = timedOut || !time.Now().Before(deadline)
+	_, missing, truncated := s.outputBoundaryLocked(request.AfterOutput)
+	outputMatch := request.AfterOutput != nil && (missing || truncated || s.currentPositionLocked() != *request.AfterOutput)
+	matched := (request.AfterRevision != 0 && s.revision != request.AfterRevision) || outputMatch || (request.Ended && s.ended)
+	noScreen := false
+	if request.Contains != "" && s.screen != nil {
+		text := ""
+		if s.screen.term != nil {
+			s.screen.guard(func() { text = s.screen.visibleText() })
+		}
+		noScreen = s.screen.term == nil
+		matched = matched || (!noScreen && strings.Contains(text, request.Contains))
+	}
+	if matched || timedOut || s.ended || noScreen {
+		o, err := s.observationLocked()
+		if request.Contains == "" && errors.Is(err, ErrSnapshotUnavailable) && o.Generation != 0 {
+			err = nil
+		}
+		return WaitObservation{Screen: o, Matched: matched && !timedOut, TimedOut: timedOut,
+			MissingCursor: request.AfterOutput != nil && missing, Truncated: request.AfterOutput != nil && truncated}, nil, err
+	}
+	if s.changed == nil {
+		s.changed = make(chan struct{})
+	}
+	return WaitObservation{}, s.changed, nil
 }
 
 func (s *terminalScreen) visibleText() string {

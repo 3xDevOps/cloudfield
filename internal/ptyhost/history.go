@@ -193,11 +193,13 @@ func (h *Host) History(ctx context.Context, run domain.RunID, before, query stri
 		lifecycle.release()
 	}()
 	if s != nil {
-		var flushErr error
-		if s.tr != nil {
-			flushErr = s.tr.flush()
-		}
-		s.mu.Unlock()
+		flushErr := func() error {
+			defer s.mu.Unlock()
+			if s.tr == nil {
+				return nil
+			}
+			return s.tr.flush()
+		}()
 		if flushErr != nil {
 			return HistoryPage{}, flushErr
 		}
