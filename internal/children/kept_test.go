@@ -150,6 +150,9 @@ func TestAParentIsToldOnceOfAKeptCheckout(t *testing.T) {
 	h.end(kept, domain.RunCompleted, "")
 	h.keep(kept, kept, reason)
 	h.settle()
+	if again := told(); len(again) == 2 && !strings.Contains(again[1], "-docs: a stash") {
+		t.Fatalf("the second notice leaves out the checkout still kept from before:\n%s", again[1])
+	}
 	if again := told(); len(again) != 2 {
 		t.Fatalf("a checkout kept again told the parent %d times in all, want 2", len(again))
 	} else if strings.Contains(again[1], "subsession keep --run-id") || !strings.Contains(again[1], "cannot put this work on branches (subsession keep): no copy of it was made.") {

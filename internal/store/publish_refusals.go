@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 
@@ -12,16 +13,24 @@ import (
 // A row whose outcome stays the same keeps whether its owner and its parent
 // session were told.
 func (d *DB) SetPublishRefusal(ctx context.Context, r domain.PublishRefusal) error {
-	at, err := encodeTime(r.UpdatedAt)
-	if err != nil {
-		return fmt.Errorf("store: set publish refusal: %w", err)
-	}
-	whole := 0
-	if r.Whole {
-		whole = 1
-	}
-	if _, err = d.db.ExecContext(ctx,
-		`INSERT INTO run_publish_refusals (run_id, repo_key, workspace_id, branch, refused_tip, head, size, whole, bound, outcome, error, updated_at)
+	return d.SetPublishRefusals(ctx, []domain.PublishRefusal{r})
+}
+
+// SetPublishRefusals is SetPublishRefusal for each of rows, all of them or
+// none: no reader finds some without the others.
+func (d *DB) SetPublishRefusals(ctx context.Context, rows []domain.PublishRefusal) error {
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		for _, r := range rows {
+			at, err := encodeTime(r.UpdatedAt)
+			if err != nil {
+				return fmt.Errorf("store: set publish refusal: %w", err)
+			}
+			whole := 0
+			if r.Whole {
+				whole = 1
+			}
+			if _, err = tx.ExecContext(ctx,
+				`INSERT INTO run_publish_refusals (run_id, repo_key, workspace_id, branch, refused_tip, head, size, whole, bound, outcome, error, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (run_id, repo_key) DO UPDATE SET
 		   workspace_id = excluded.workspace_id, branch = excluded.branch, refused_tip = excluded.refused_tip,
@@ -29,11 +38,13 @@ func (d *DB) SetPublishRefusal(ctx context.Context, r domain.PublishRefusal) err
 		   told_at = CASE WHEN outcome = excluded.outcome THEN told_at END,
 		   parent_told_at = CASE WHEN outcome = excluded.outcome THEN parent_told_at END,
 		   outcome = excluded.outcome, error = excluded.error, updated_at = excluded.updated_at`,
-		r.Run, r.Key, r.Workspace, r.Branch, r.Tip, r.Head, r.Size, whole, r.Bound, r.Outcome, r.Failure, at,
-	); err != nil {
-		return fmt.Errorf("store: set publish refusal: %w", mapConstraint(err, ErrNotFound))
-	}
-	return nil
+				r.Run, r.Key, r.Workspace, r.Branch, r.Tip, r.Head, r.Size, whole, r.Bound, r.Outcome, r.Failure, at,
+			); err != nil {
+				return fmt.Errorf("store: set publish refusal: %w", mapConstraint(err, ErrNotFound))
+			}
+		}
+		return nil
+	})
 }
 
 // DeletePublishRefusal removes the row of run's repository key, if any.

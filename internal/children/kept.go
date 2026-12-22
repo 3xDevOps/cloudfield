@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,7 +44,14 @@ func (s *Service) noticeKept(ctx context.Context) error {
 		for _, row := range kept {
 			key += ":" + string(row.Key)
 		}
-		if err = s.mailTo(ctx, c.RunID, c.ParentRunID, s.keptNotice(ctx, c, kept), "child-kept:"+digest(key), true); err != nil && !errors.Is(err, store.ErrIdempotencyConflict) {
+		// The commands settle every kept checkout of the subsession, so the
+		// notice names those the parent was told of before too.
+		all, err := s.cfg.Store.ListPublishRefusals(ctx, c.RunID)
+		if err != nil {
+			return err
+		}
+		all = slices.DeleteFunc(all, func(r domain.PublishRefusal) bool { return r.Outcome != domain.PublishCheckoutKept })
+		if err = s.mailTo(ctx, c.RunID, c.ParentRunID, s.keptNotice(ctx, c, all), "child-kept:"+digest(key), true); err != nil && !errors.Is(err, store.ErrIdempotencyConflict) {
 			continue
 		}
 		if err = s.cfg.Store.TellKeptParent(ctx, kept, s.cfg.Now()); err != nil {
