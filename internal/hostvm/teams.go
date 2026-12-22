@@ -103,14 +103,24 @@ func (t *Teams) team(ctx context.Context) (*Service, scope, error) {
 	if !key.Valid() {
 		return nil, scope{}, status.Errorf(codes.PermissionDenied, "this link speaks for no team: team key %q is not valid", key)
 	}
+	s, err := t.service(key)
+	if err != nil {
+		return nil, scope{}, err
+	}
+	return s, scope{key}, nil
+}
+
+// service is the Service of team key, which is valid, opened at its first
+// use.
+func (t *Teams) service(key teamkey.Key) (*Service, error) {
 	sc := scope{key}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
-		return nil, scope{}, status.Error(codes.Unavailable, "this machine's call service is closed")
+		return nil, status.Error(codes.Unavailable, "this machine's call service is closed")
 	}
 	if s := t.of[key]; s != nil {
-		return s, sc, nil
+		return s, nil
 	}
 	var holds Holds
 	if t.holds != nil {
@@ -120,11 +130,11 @@ func (t *Teams) team(ctx context.Context) (*Service, scope, error) {
 	s, err := newService(scopedEngine{sc, t.engine, t}, scopedEgress{sc, t.egress}, holds, scopedRoom{sc, t.budget}, t.budget, journal, t.now(),
 		func(run string) (func(), error) { return t.gate(sc.key(run)) }, true, t.bind(key))
 	if err != nil {
-		return nil, scope{}, status.Errorf(codes.Unavailable, "team %s: %v", key, err)
+		return nil, status.Errorf(codes.Unavailable, "team %s: %v", key, err)
 	}
 	s.unlisten = t.unbind(key)
 	t.of[key] = s
-	return s, sc, nil
+	return s, nil
 }
 
 func (t *Teams) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
@@ -227,7 +237,8 @@ func (t *Teams) VMKey(ctx context.Context, run string, generation int64) (string
 // A VM that a Release took, with its removal not yet ended, is still the
 // session's: Made answers its generation until Finish has ended the
 // removal, so that nothing makes another VM for the session meanwhile.
-// VMKey answers for no such VM.
+// So is a VM that a Quarantine moved, until FinishQuarantine has ended
+// the quarantine. VMKey answers for no such VM.
 func (t *Teams) Made(ctx context.Context, run string) (int64, error) {
 	s, sc, err := t.team(ctx)
 	if err != nil {
@@ -241,10 +252,17 @@ func (t *Teams) Made(ctx context.Context, run string) (int64, error) {
 		return generation, err
 	}
 	last, ok, err := s.removed.of(run)
-	if err != nil || !ok || !last.Marked || last.Done {
+	if err != nil {
 		return 0, err
 	}
-	return last.Generation, nil
+	if ok && last.Marked && !last.Done {
+		return last.Generation, nil
+	}
+	held, ok, err := s.quarantined.moved(run)
+	if err != nil || !ok {
+		return 0, err
+	}
+	return held.Generation, nil
 }
 
 // scope names what one team has on the machine. A team key holds no "-",

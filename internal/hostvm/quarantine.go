@@ -1,0 +1,275 @@
+package hostvm
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"sync"
+
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
+)
+
+// Quarantiner is the part of *vm.Host that moves a stopped VM aside
+// whole. An engine without it quarantines no VM.
+type Quarantiner interface {
+	Quarantine(ctx context.Context, key, id string, bind func(instance string) error) error
+}
+
+var _ Quarantiner = (*vm.Host)(nil)
+
+// quarantine is one quarantine of a run's VM: of which generation, and of
+// which VM.
+type quarantine struct {
+	Run        string `json:"run"`
+	Generation int64  `json:"generation"`
+	// Instance is vm.Held.Instance of the VM, as the engine read it under
+	// the VM's lock before it changed anything.
+	Instance string `json:"instance"`
+	// Moved says the engine answered that the VM's folder is in the
+	// quarantine.
+	Moved bool `json:"moved,omitempty"`
+	// Done says FinishQuarantine forgot what this machine kept of the
+	// generation.
+	Done bool `json:"done,omitempty"`
+}
+
+// quarantines keeps every quarantine by its ID in quarantines.json beside
+// the team's journal, written whole at every change. An ID names one VM
+// for good: it is never bound again.
+type quarantines struct {
+	path string
+	mu   sync.Mutex
+}
+
+func (r *quarantines) read() (map[string]quarantine, error) {
+	of := map[string]quarantine{}
+	data, err := os.ReadFile(r.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return of, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &of)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the VMs' quarantines: %w", err)
+	}
+	return of, nil
+}
+
+// of is the quarantine id, and false where there is none.
+func (r *quarantines) of(id string) (quarantine, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	all, err := r.read()
+	if err != nil {
+		return quarantine{}, false, err
+	}
+	q, ok := all[id]
+	return q, ok, nil
+}
+
+// moved is the quarantine that holds run's VM and has not ended, and
+// false where there is none.
+func (r *quarantines) moved(run string) (quarantine, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	all, err := r.read()
+	if err != nil {
+		return quarantine{}, false, err
+	}
+	for _, q := range all {
+		if q.Run == run && q.Moved && !q.Done {
+			return q, true, nil
+		}
+	}
+	return quarantine{}, false, nil
+}
+
+// bind ties id to the VM v names. An id already bound answers nil only
+// for that same VM, and changes nothing. One not yet bound is bound once
+// first has let it, and not while another quarantine of the same
+// generation of the run has not ended.
+func (r *quarantines) bind(id string, v quarantine, first func() error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	all, err := r.read()
+	if err != nil {
+		return err
+	}
+	if bound, ok := all[id]; ok {
+		if bound.Run != v.Run || bound.Generation != v.Generation || bound.Instance != v.Instance {
+			return fmt.Errorf("the quarantine %s is not of this VM of session %s generation %d", id, v.Run, v.Generation)
+		}
+		return nil
+	}
+	for other, q := range all {
+		if q.Run == v.Run && q.Generation == v.Generation && !q.Done {
+			return fmt.Errorf("session %s generation %d is in the quarantine %s", v.Run, v.Generation, other)
+		}
+	}
+	if err = first(); err != nil {
+		return err
+	}
+	all[id] = v
+	if err = writeWhole(r.path, all); err != nil {
+		return fmt.Errorf("record the VMs' quarantines: %w", err)
+	}
+	return nil
+}
+
+// set changes the quarantine id, which is bound.
+func (r *quarantines) set(id string, change func(*quarantine)) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	all, err := r.read()
+	if err != nil {
+		return err
+	}
+	q, ok := all[id]
+	if !ok {
+		return fmt.Errorf("this machine has no quarantine %s", id)
+	}
+	change(&q)
+	all[id] = q
+	if err = writeWhole(r.path, all); err != nil {
+		return fmt.Errorf("record the VMs' quarantines: %w", err)
+	}
+	return nil
+}
+
+// Quarantine moves the folder of the stopped VM that session run of team
+// has here at exactly generation into the team's quarantine id, whole, as
+// vm.Host.Quarantine does, with the engine's lock of the VM held
+// throughout. The team is the caller's to name: no link is read, and a
+// caller answers for having checked that team's order. Nothing is
+// started, stopped, thawed, killed or removed, and nothing this machine
+// keeps of the generation is given up: its recorded generation, the room
+// its start held, its egress list, its streams and its disks all stay
+// until FinishQuarantine.
+//
+// A session with no VM here, with one of another generation, one that is
+// being made, is half made, is running or frozen, one whose removal has
+// begun and one this machine cannot read are errors that change nothing.
+// So is an id that is not one, and one bound to another VM.
+//
+// Before the engine changes anything, id is bound for good to the VM the
+// engine read under its lock. Asked again, Quarantine goes on only over
+// that VM, and answers nil once its folder is in the quarantine and no
+// VM is under the session's name.
+func (t *Teams) Quarantine(ctx context.Context, team teamkey.Key, run string, generation int64, id string) error {
+	s, sc, engine, err := t.quarantining(team, run, generation, id)
+	if err != nil {
+		return err
+	}
+	standing := func() error {
+		if left := s.standing(run, generation); left != nil {
+			return left
+		}
+		last, ok, readErr := s.removed.of(run)
+		if readErr != nil {
+			return readErr
+		}
+		if ok && last.Generation == generation && !last.Done {
+			return fmt.Errorf("session %s generation %d: the removal of its VM has begun", run, generation)
+		}
+		return nil
+	}
+	err = engine.Quarantine(ctx, sc.key(run), id, func(instance string) error {
+		return s.quarantined.bind(id, quarantine{Run: run, Generation: generation, Instance: instance}, standing)
+	})
+	if err != nil {
+		return err
+	}
+	return s.quarantined.set(id, func(v *quarantine) { v.Moved = true })
+}
+
+// FinishQuarantine forgets what this machine keeps, beside the VM and its
+// disks, of the generation whose VM the quarantine id of session run of
+// team moved: its streams, its recorded generation, the room its start
+// held and its egress list. It removes no file and drops no disk. A
+// caller asks it only once the VM's folder and every disk of the
+// generation are in the quarantine. Asked again, it changes nothing.
+//
+// It acts only on this machine's own record that Quarantine moved that
+// VM under id: any other session, generation or id is an error. While
+// generation is still the one recorded of run, the engine must find the
+// moved folder bound to the same VM and no VM under the session's name.
+// A later generation recorded since keeps its record, its room and its
+// list. A create of the session at the engine is an error.
+func (t *Teams) FinishQuarantine(ctx context.Context, team teamkey.Key, run string, generation int64, id string) error {
+	s, sc, engine, err := t.quarantining(team, run, generation, id)
+	if err != nil {
+		return err
+	}
+	q, ok, err := s.quarantined.of(id)
+	switch {
+	case err != nil:
+		return err
+	case !ok || q.Run != run || q.Generation != generation:
+		return fmt.Errorf("session %s generation %d has no quarantine %s on this machine", run, generation, id)
+	case !q.Moved:
+		return fmt.Errorf("session %s generation %d: the quarantine %s has not moved its VM", run, generation, id)
+	case q.Done:
+		return nil
+	}
+	making := fmt.Errorf("session %s: a VM is being made, and the quarantine %s forgets nothing meanwhile", run, id)
+	s.mu.Lock()
+	recorded, busy := s.gens.get(run), s.making[run]
+	s.mu.Unlock()
+	if busy {
+		return making
+	}
+	if recorded == generation {
+		err = engine.Quarantine(ctx, sc.key(run), id, func(instance string) error {
+			if instance != q.Instance {
+				return fmt.Errorf("the quarantine %s does not hold the VM it was bound to", id)
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if s.unlisten != nil {
+		if err = s.unlisten(ctx, run, generation); err != nil {
+			return fmt.Errorf("end the streams of session %s generation %d: %w", run, generation, err)
+		}
+	}
+	s.mu.Lock()
+	switch {
+	case s.making[run] || s.gens.get(run) != recorded:
+		err = making
+	case recorded == generation:
+		err = s.forgetLocked(run, generation)
+	}
+	s.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return s.quarantined.set(id, func(v *quarantine) { v.Done = true })
+}
+
+// quarantining is what a quarantine id of run of team at generation acts
+// on.
+func (t *Teams) quarantining(team teamkey.Key, run string, generation int64, id string) (*Service, scope, Quarantiner, error) {
+	sc := scope{team}
+	if !team.Valid() || !sc.fits(run) || generation < 1 {
+		return nil, scope{}, nil, fmt.Errorf("no session %q of generation %d of team %q", run, generation, team)
+	}
+	if !vm.ValidQuarantine(id) {
+		return nil, scope{}, nil, fmt.Errorf("session %s generation %d: the quarantine has no ID", run, generation)
+	}
+	engine, ok := t.engine.(Quarantiner)
+	if !ok {
+		return nil, scope{}, nil, errors.New("this machine's engine quarantines no VM")
+	}
+	s, err := t.service(team)
+	if err != nil {
+		return nil, scope{}, nil, err
+	}
+	return s, sc, engine, nil
+}
