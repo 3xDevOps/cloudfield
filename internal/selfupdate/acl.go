@@ -14,10 +14,15 @@ var (
 // deniesOnly reports whether out, what macOS `ls -lde dir` printed, shows no
 // access control list or one that only denies, which lets nobody write. Any
 // output it does not fully understand is false.
+//
+// The mode ends in "+" for a list. It ends in "@" for extended attributes,
+// which hides the "+" but not the entries: Apple's file_cmds, ls/ls.c lines
+// 1090-1095 and ls/print.c lines 456-462.
 func deniesOnly(out, dir string) bool {
 	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
 	mode, entries := aclMode.FindStringSubmatch(lines[0]), lines[1:]
-	if mode == nil || !strings.HasSuffix(lines[0], " "+dir) || (mode[1] == "+") != (len(entries) > 0) {
+	if mode == nil || !strings.HasSuffix(lines[0], " "+dir) ||
+		mode[1] == "+" && len(entries) == 0 || mode[1] == "" && len(entries) > 0 {
 		return false
 	}
 	for i, line := range entries {

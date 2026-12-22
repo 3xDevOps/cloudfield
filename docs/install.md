@@ -2132,8 +2132,9 @@ cfd: updated v0.11.0-nightly.226 to v0.11.0-nightly.227
 It does so only for a CLI file you own, in a directory you own, when only you
 and root can write that directory and every one above it; on Windows, for one under `%LOCALAPPDATA%`.
 Where new directories are group-writable (umask 002), run `chmod go-w ~/.local/bin`,
-and the same for `~/.local` if the reason names it. On a Mac, an access list
-that only denies, such as the one home folders carry, does not stop the update; any `allow` entry does (`ls -lde ~` shows them). The server's release must also be
+and the same for `~/.local` if the reason names it. On a Mac, the access list
+home folders carry by default (`group:everyone deny delete`) does not stop the update, nor does another list of plain
+`deny` entries; an `allow` or `inherited` entry does (`ls -lde ~` shows them). The server's release must also be
 one the CLI's own channel takes: a `stable` CLI linked to a `nightly` server
 keeps the prompt. When the update fails or is not allowed,
 or the new CLI cannot start, you keep the CLI you had, and the reason comes before the refusal:
