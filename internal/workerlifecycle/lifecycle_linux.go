@@ -84,9 +84,10 @@ func Unused(records Records) func(ctx context.Context, scope workerplacement.Sco
 }
 
 // Placer is the part of a controller's placement a Lifecycle uses: the
-// create and first boot of *workerplacement.Placer, and the reservation it
-// keeps of a generation, read under its own scope.
+// selection, create and first boot of *workerplacement.Placer, and the
+// reservation it keeps of a generation, read under its own scope.
 type Placer interface {
+	Select(ctx context.Context, want workerplacement.Want, spec *hostpb.HostSpec) (workerplacement.Reservation, error)
 	Create(ctx context.Context, want workerplacement.Want, spec *hostpb.HostSpec) (*hostpb.CallReply, error)
 	FirstBoot(ctx context.Context, session string, generation int64) (*hostpb.CallReply, error)
 	Reservation(session string, generation int64) (workerplacement.Reservation, bool, error)
@@ -120,6 +121,13 @@ type Config struct {
 	// kept from one call to the next. residentOnly is a link kept only
 	// for what the worker already runs.
 	Reach func(ctx context.Context, worker string) (w Worker, residentOnly bool, err error)
+
+	// Stage has the worker r selected make the checkout of run anew, for
+	// the create r is of, and returns nil only once that worker answered
+	// that it keeps it where only a create of exactly r's session,
+	// generation and create ID finds it. Asked again for the same
+	// reservation it stages nothing twice. It sends no create.
+	Stage func(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error
 
 	// Recovery, Points and State are those of workerpoint.Points.
 	Recovery workerpoint.Recovery
@@ -169,7 +177,7 @@ func New(cfg Config) (*Lifecycle, error) {
 		return nil, ErrOff
 	}
 	switch {
-	case cfg.Records == nil || cfg.Placer == nil || cfg.Reach == nil || cfg.Held == nil ||
+	case cfg.Records == nil || cfg.Placer == nil || cfg.Reach == nil || cfg.Stage == nil || cfg.Held == nil ||
 		cfg.Recovery == nil || cfg.Points == nil || cfg.Admitted == nil || cfg.DB == nil || cfg.Objects == nil || cfg.Kept == nil ||
 		cfg.Lost == nil || cfg.Replacement == nil || cfg.Now == nil:
 		return nil, errors.New("worker lifecycle: incomplete configuration")
@@ -227,7 +235,8 @@ func (l *Lifecycle) kept(ctx context.Context, run domain.RunID) (func(), error) 
 // attempt of a generation.
 //
 // The generation is reserved in the session's record before anything is
-// asked. A create that fails or is not answered leaves the session
+// asked, and the session's checkout is staged on the selected worker
+// before the create is sent. A create that fails or is not answered leaves the session
 // placing: the same Create asks again for the same generation, and never
 // for another. A create the worker refused, and one whose time to start
 // passed before any worker was selected, made no sandbox: the session is
@@ -258,6 +267,22 @@ func (l *Lifecycle) Create(ctx context.Context, run domain.RunID, spec *hostpb.H
 		return none, fmt.Errorf("%w: session %s is %s", ErrState, run, p.State)
 	}
 	want := workerplacement.Want{Session: string(run), Generation: p.Generation, Class: class, EndBy: endBy}
+	// The worker is selected and the session's checkout staged on it, and
+	// that staging kept there, before the create leaves: the same
+	// reservation at every attempt, so one worker is selected and staged.
+	chosen, err := l.cfg.Placer.Select(ctx, want, spec)
+	if errors.Is(err, workerplacement.ErrExpired) {
+		return l.expired(ctx, run, p, err)
+	}
+	if err == nil && chosen.Worker == "" {
+		err = errors.New("the placer selected no worker")
+	}
+	if err == nil {
+		err = l.cfg.Stage(ctx, run, chosen)
+	}
+	if err != nil {
+		return p, fmt.Errorf("%w: stage session %s generation %d: %w", ErrUnsettled, run, p.Generation, err)
+	}
 	reply, err := l.cfg.Placer.Create(ctx, want, spec)
 	if errors.Is(err, workerplacement.ErrExpired) {
 		return l.expired(ctx, run, p, err)

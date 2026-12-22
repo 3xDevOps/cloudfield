@@ -149,6 +149,15 @@ type placer struct {
 	err         error
 	reservation workerplacement.Reservation
 	reserved    bool
+	selects     int
+}
+
+func (p *placer) Select(context.Context, workerplacement.Want, *hostpb.HostSpec) (workerplacement.Reservation, error) {
+	if errors.Is(p.err, workerplacement.ErrExpired) {
+		return workerplacement.Reservation{}, p.err
+	}
+	p.selects++
+	return p.reservation, nil
 }
 
 func (p *placer) Create(_ context.Context, want workerplacement.Want, _ *hostpb.HostSpec) (*hostpb.CallReply, error) {
@@ -229,6 +238,10 @@ type fixture struct {
 	workers map[string]*worker
 	lost    func(context.Context, workerrecovery.Session) (time.Time, error)
 	asked   int
+	// staged is each reservation a stage was asked for, and stageErr its
+	// answer.
+	staged   []workerplacement.Reservation
+	stageErr error
 	// target is the replacement the controller gives.
 	target workerrecovery.Target
 	life   *Lifecycle
@@ -256,6 +269,10 @@ func newFixture(t *testing.T) *fixture {
 				return nil, false, errors.New("no link")
 			}
 			return w, false, nil
+		},
+		Stage: func(_ context.Context, _ domain.RunID, r workerplacement.Reservation) error {
+			f.staged = append(f.staged, r)
+			return f.stageErr
 		},
 		Recovery: noPoints{}, Points: noPoints{}, State: workerpoint.Mapping{Dir: "state", Target: "/state"},
 		Admitted: func(context.Context, domain.RunID, int64) (workercapture.Admitted, error) {
@@ -707,5 +724,30 @@ func TestACallToAHeldTeamIsSentAgainAfterAThaw(t *testing.T) {
 	}
 	if w.thaws != 2 || len(w.calls) != 3 || w.calls[0].GetOpId() != w.calls[2].GetOpId() || w.calls[2].GetSeq() != 4 || len(f.records.calls) != 1 {
 		t.Fatalf("thaws %d, calls %v, recorded %d; want two thaws and one call numbered 4 sent three times", w.thaws, w.calls, len(f.records.calls))
+	}
+}
+
+// The session's checkout is staged on the selected worker before its
+// create is sent. A stage that fails sends no create and keeps the
+// generation; the next attempt stages under the same reservation.
+func TestACreateIsSentOnlyAfterItsCheckoutIsStaged(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.placer.reservation, f.placer.reserved = selected(1), true
+	f.stageErr = errors.New("the worker kept nothing")
+	end := testNow.Add(time.Hour)
+	if _, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end); !errors.Is(err, ErrUnsettled) {
+		t.Fatalf("Create with a stage that failed: %v; want ErrUnsettled", err)
+	}
+	f.want(t, store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1})
+	if len(f.placer.created) != 0 {
+		t.Fatalf("a create was sent before its checkout was staged: %+v", f.placer.created)
+	}
+	f.stageErr = nil
+	if _, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.staged) != 2 || f.staged[0] != f.staged[1] || f.staged[0].Worker != "worker-a" || len(f.placer.created) != 1 || f.placer.created[0].Generation != 1 {
+		t.Fatalf("staged %+v, created %+v; want the same reservation staged twice and one create of generation 1", f.staged, f.placer.created)
 	}
 }
