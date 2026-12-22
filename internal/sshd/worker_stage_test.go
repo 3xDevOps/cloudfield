@@ -457,6 +457,18 @@ func stageDigest(image *stageImage) (digest [sha256.Size]byte, err error) {
 	return [sha256.Size]byte(raw), nil
 }
 
+// stageHoles writes to a file and leaves a hole for each write that is
+// all zeros: a checkout's image is as long as its disk may grow.
+type stageHoles struct{ f *os.File }
+
+func (w stageHoles) Write(p []byte) (int, error) {
+	if len(bytes.Trim(p, "\x00")) != 0 {
+		return w.f.Write(p)
+	}
+	_, err := w.f.Seek(int64(len(p)), io.SeekCurrent)
+	return len(p), err
+}
+
 // receive takes the bytes of h's images off the stream: a pack into the
 // team's staged packs, which a checkout names by commit and digest, and
 // each disk image into a file of the end's own, returned by its name in
@@ -479,8 +491,9 @@ func (e *stageEnd) receive(ctx context.Context, ch io.Reader, h stageHeader, b h
 		}
 		held[name] = tmp.Name()
 		sum := sha256.New()
-		_, copyErr := io.CopyN(io.MultiWriter(tmp, sum), ch, image.Size)
-		if err = errors.Join(copyErr, tmp.Close()); err != nil {
+		_, copyErr := io.CopyN(io.MultiWriter(stageHoles{tmp}, sum), ch, image.Size)
+		// A hole at the end is no byte of the file until this.
+		if err = errors.Join(copyErr, tmp.Truncate(image.Size), tmp.Close()); err != nil {
 			return held, err
 		}
 		if [sha256.Size]byte(sum.Sum(nil)) != digest {
