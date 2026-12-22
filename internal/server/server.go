@@ -41,6 +41,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/fallback"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
+	"github.com/3xDevOps/cloudfield/internal/hosthome"
 	"github.com/3xDevOps/cloudfield/internal/memberevent"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/ompbroker"
@@ -502,6 +503,29 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
+	var statePoints scheduler.StatePointStore
+	var stateObjects *artifact.Folder
+	if cfg.CarryGitWork && cfg.DurableCommits && cfg.SessionRuntime == SessionRuntimeVM {
+		stateObjects, err = artifact.OpenLocal(cfg.DataDir)
+		if err != nil {
+			return nil, fmt.Errorf("server: open session recovery storage: %w", err)
+		}
+		stateObjects.Ledger = ledger
+		statePoints = s.db
+	}
+	if cfg.Workers != nil {
+		if !cfg.DurableCommits || stateObjects == nil {
+			return nil, errors.New("server: sessions on workers need durable-commits, carry-git-work and the VM session runtime")
+		}
+		exe, exeErr := os.Executable()
+		if exeErr != nil {
+			return nil, fmt.Errorf("server: find the server binary for the homes of sessions on workers: %w", exeErr)
+		}
+		if s.workers, err = startWorkerSessions(*cfg.Workers, cfg.DataDir, cfg.Operator, s.db, stateObjects,
+			func() *gitengine.Engine { return s.git }, hosthome.New(cfg.DataDir, exe, vm.SystemdUnits{}, cfg.MinFreeDiskBytes)); err != nil {
+			return nil, fmt.Errorf("server: %w", err)
+		}
+	}
 	s.rt = cfg.Runtime
 	var vmCheckouts *gitengine.VM
 	var ompBrokers *ompbroker.Manager
@@ -522,7 +546,13 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			for i, m := range members {
 				ids[i] = string(m.ID)
 			}
-			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, aliases, cfg.SharedHelpers)
+			// The sessions on workers are the runtime's machines: it reads
+			// them once as it starts.
+			var onWorkers vm.Hosts
+			if s.workers != nil {
+				onWorkers = s.workers.hosts()
+			}
+			vms, images, vmErr := newVMRuntime(ctx, cfg.DataDir, cmp.Or(cfg.VMKernel, DefaultVMKernel), cfg.BrowserImage, cfg.MinFreeDiskBytes, ledger, ids, s.docker, gitCheckouts{s}, aliases, cfg.SharedHelpers, onWorkers)
 			if vmErr != nil {
 				return nil, vmErr
 			}
@@ -683,24 +713,6 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 			return s.disk.sessionDisks(ctx)
 		}
 	}
-	var statePoints scheduler.StatePointStore
-	var stateObjects *artifact.Folder
-	if cfg.CarryGitWork && cfg.DurableCommits && cfg.SessionRuntime == SessionRuntimeVM {
-		stateObjects, err = artifact.OpenLocal(cfg.DataDir)
-		if err != nil {
-			return nil, fmt.Errorf("server: open session recovery storage: %w", err)
-		}
-		stateObjects.Ledger = ledger
-		statePoints = s.db
-	}
-	if cfg.Workers != nil {
-		if !cfg.DurableCommits || stateObjects == nil {
-			return nil, errors.New("server: sessions on workers need durable-commits, carry-git-work and the VM session runtime")
-		}
-		if s.workers, err = startWorkerSessions(*cfg.Workers, cfg.DataDir, cfg.Operator, s.db, stateObjects); err != nil {
-			return nil, fmt.Errorf("server: %w", err)
-		}
-	}
 	openUsage, err := s.db.UsageAwake(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("server: read open usage intervals: %w", err)
@@ -731,6 +743,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		Bus:            s.bus,
 		WaitConditions: waitConditions,
 		Egress:         egressProxy,
+		WorkerSessions: s.workers,
 		EventSeq:       s.log.LastSeq,
 		Git:            lazyGit{s.git},
 		PTY:            s.pty,
@@ -859,6 +872,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	}
 	if s.workers != nil {
 		sshCfg.WorkerAdmit = s.workers.admit
+		sshCfg.WorkerStreams = s.workers.streamsOf
 	}
 	if cfg.AssistantScreens && !cfg.AssistantMemory {
 		slog.Warn("assistant-screens is on but assistant-memory is off; screens stay off until assistant-memory is on")

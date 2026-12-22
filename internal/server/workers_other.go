@@ -6,10 +6,11 @@ import (
 	"errors"
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-func startWorkerSessions(WorkerSessions, string, *operator.Policy, *store.DB, *artifact.Folder) (workerLinks, error) {
+func startWorkerSessions(WorkerSessions, string, *operator.Policy, *store.DB, *artifact.Folder, func() *gitengine.Engine, sessionHomes) (workerLinks, error) {
 	return nil, errors.New("sessions on workers need a Linux server")
 }

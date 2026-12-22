@@ -1,0 +1,186 @@
+//go:build linux
+
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest/home"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/workerlifecycle"
+)
+
+// sessionStreams is what the sessions on workers ask of the controller's
+// end of their streams: *workerStreams.
+type sessionStreams interface {
+	Serve(ctx context.Context, run string, generation int64, files *home.Config, ports map[uint32]string) error
+	Routed(ctx context.Context, run domain.RunID, worker string, generation int64) error
+	Ended(ctx context.Context, run domain.RunID, generation int64) error
+	Stream(ctx context.Context, conn *sshd.HostConn, nc ssh.NewChannel)
+	DialGuest(ctx context.Context, run string, port uint32) (net.Conn, error)
+}
+
+// workerHosts is the sessions on workers as the server's VM runtime
+// reaches them. It holds what this server gives each of them itself: the
+// checkout its create names and the streams its VM opens here.
+type workerHosts struct {
+	workerlifecycle.Hosts
+	s *workerSessions
+}
+
+var _ vm.SessionStager = workerHosts{}
+
+// Call keeps the checkout of a create's spec before the lifecycle takes
+// the create: its stage sends that checkout. A session on workers has
+// exactly one.
+func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	if req.GetOp() == "create" {
+		checkouts := req.GetSpec().GetCheckouts()
+		if len(checkouts) != 1 {
+			return nil, fmt.Errorf("server: the create of session %s names %d checkouts, and a session on workers has one", req.GetRunId(), len(checkouts))
+		}
+		h.s.specs.keep(domain.RunID(req.GetRunId()), req.GetGeneration(), checkouts[0])
+	}
+	return h.Hosts.Call(ctx, host, req)
+}
+
+// Checkout answers the checkout of run's create at generation from the
+// session's own row, with the pack of its base commit kept on this
+// server until that create is made or what was staged for it discarded.
+func (h workerHosts) Checkout(ctx context.Context, run string, generation int64) (*hostpb.CheckoutStage, error) {
+	r, err := h.s.db.GetRun(ctx, domain.RunID(run))
+	if err != nil {
+		return nil, err
+	}
+	if err = takes(r); err != nil {
+		return nil, err
+	}
+	git := h.s.git()
+	if git == nil {
+		return nil, errors.New("server: the git engine is not started")
+	}
+	return h.s.packs.stage(run, generation, r.BaseCommit, r.Branch, r.BaseBranch, func(w io.Writer) error {
+		return git.BasePack(ctx, r.WorkspaceID, r.BaseCommit, w)
+	})
+}
+
+func (h workerHosts) Serve(ctx context.Context, run string, generation int64, files *home.Config, ports map[uint32]string) error {
+	return h.s.streams.Serve(ctx, run, generation, files, ports)
+}
+
+// takes is nil for a session a worker can make the sandbox of: one
+// repository, on a branch of its own made from a recorded base.
+func takes(r *domain.Run) error {
+	switch {
+	case r.Spare:
+		return fmt.Errorf("server: session %s is a spare, which no worker takes", r.ID)
+	case len(r.Extras) > 0:
+		return fmt.Errorf("server: session %s has more than one repository, which no worker takes yet", r.ID)
+	case r.BaseCommit == "" || r.BaseBranch == "" || r.Branch == "" || r.Branch == r.BaseBranch:
+		return fmt.Errorf("server: session %s has no branch of its own from a recorded base, which a worker's checkout needs", r.ID)
+	}
+	return nil
+}
+
+// Session is scheduler.WorkerSessions. A session that is on workers
+// answers the worker that holds its sandbox, or store.WorkersNone while
+// none does. One that never had a sandbox and is on no machine becomes a
+// session on workers here, or is refused: with sessions on workers
+// configured this server makes no new sandbox itself. Every other
+// session's row is left as it is.
+func (s *workerSessions) Session(ctx context.Context, run *domain.Run) (string, error) {
+	p, err := s.db.WorkerPlacement(ctx, run.ID)
+	switch {
+	case err == nil && p.Worker != "":
+		return p.Worker, nil
+	case err == nil:
+		return store.WorkersNone, nil
+	case !errors.Is(err, store.ErrNotFound):
+		return "", err
+	case run.Spare || run.Machine != "" || run.VMGeneration != 0:
+		return "", nil
+	}
+	if err = takes(run); err != nil {
+		return "", err
+	}
+	if err = s.db.AssignRunToWorkers(ctx, run.ID, time.Now()); err != nil {
+		return "", fmt.Errorf("server: give session %s to the workers: %w", run.ID, err)
+	}
+	return store.WorkersNone, nil
+}
+
+// routed is workerlifecycle.Config.Routed. A session is routed only once
+// its create is made, so the pack that create was staged from goes then.
+func (s *workerSessions) routed(ctx context.Context, run domain.RunID, worker string, generation int64) error {
+	if err := s.streams.Routed(ctx, run, worker, generation); err != nil {
+		return err
+	}
+	return s.packs.drop(string(run), generation)
+}
+
+// ended is workerlifecycle.Config.Ended, which takes no answer: a route
+// that did not end is logged, and carries no stream once its create no
+// longer stands.
+func (s *workerSessions) ended(run domain.RunID, generation int64) {
+	ctx, cancel := context.WithTimeout(context.Background(), workerReadTimeout)
+	defer cancel()
+	if err := s.streams.Ended(ctx, run, generation); err != nil {
+		slog.Warn("server: the streams of a session that left its worker were not ended", "session", run, "generation", generation, "error", err)
+	}
+}
+
+// dial is workerlifecycle.Hosts.Dial: a stream into the sandbox of
+// generation of run opens on its route alone, while this controller's
+// stored create of that generation stands on worker.
+func (s *workerSessions) dial(ctx context.Context, worker string, run domain.RunID, generation int64, port uint32) (net.Conn, error) {
+	r, err := s.made(string(run), generation)
+	switch {
+	case err != nil:
+		return nil, err
+	case r.Worker != worker:
+		return nil, fmt.Errorf("server: generation %d of session %s is not made on worker %q", generation, run, worker)
+	}
+	return s.streams.DialGuest(ctx, string(run), port)
+}
+
+// reconcile reads what the workers say of this controller's sessions,
+// once a link carries calls, and logs what it found. It changes only what
+// workerlifecycle.Reconcile settles.
+func (s *workerSessions) reconcile(worker string) {
+	ctx, cancel := context.WithTimeout(context.Background(), workerReadTimeout)
+	defer cancel()
+	findings, err := s.lifecycle.Reconcile(ctx)
+	if err != nil {
+		slog.Warn("server: the sessions on workers were not read after a link opened", "worker", worker, "error", err)
+	}
+	for _, f := range findings {
+		slog.Info("server: a session on workers is not simply placed", "session", f.Run, "was", f.Was.State, "now", f.Now.State, "note", f.Note)
+	}
+}
+
+func (s *workerSessions) streamsOf(ctx context.Context, conn *sshd.HostConn, nc ssh.NewChannel) {
+	s.streams.Stream(ctx, conn, nc)
+}
+
+func (s *workerSessions) hosts() vm.Hosts {
+	return workerHosts{
+		Hosts: workerlifecycle.Hosts{
+			Life: s.lifecycle, Class: s.class,
+			EndBy: func(now time.Time) time.Time { return now.Add(s.lifetime) },
+			Dial:  s.dial,
+		},
+		s: s,
+	}
+}
