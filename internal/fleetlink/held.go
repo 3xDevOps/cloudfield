@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/wire/signed"
@@ -102,15 +103,27 @@ func (e Endpoint) HeldSnapshotAs(ctx context.Context, certificate tls.Certificat
 	if len(certificate.Certificate) == 0 || certificate.PrivateKey == nil {
 		return errors.New("the service takes held status from a worker that shows its certificate, and this one has none")
 	}
+	client, err := e.ClientAs(certificate)
+	if err != nil {
+		return err
+	}
+	return e.heldSnapshot(ctx, client, worker, capture)
+}
+
+// HeldSnapshot uses the pinned service and client certificate of InventoryAs.
+func (i *Inventory) HeldSnapshot(ctx context.Context, worker HeldWorker, capture func(context.Context) ([]HeldRecord, error)) error {
+	if !i.authenticated {
+		return errors.New("held status requires an inventory connection with a machine certificate")
+	}
+	return i.endpoint.heldSnapshot(ctx, i.client, worker, capture)
+}
+
+func (e Endpoint) heldSnapshot(ctx context.Context, client *http.Client, worker HeldWorker, capture func(context.Context) ([]HeldRecord, error)) error {
 	if worker.Operator == "" || worker.CellID == "" || worker.WorkerID == "" || worker.MachineCertificate == "" {
 		return errors.New("held status needs the worker's operator, cell, id and machine certificate")
 	}
 	if capture == nil {
 		return errors.New("held status needs a capture of what the worker holds")
-	}
-	client, err := e.ClientAs(certificate)
-	if err != nil {
-		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, heldTimeout)
 	defer cancel()
@@ -120,7 +133,7 @@ func (e Endpoint) HeldSnapshotAs(ctx context.Context, certificate tls.Certificat
 		CertificateSHA256: hex.EncodeToString(sum[:]),
 	}
 	var raw json.RawMessage
-	if err = e.post(ctx, client, HeldChallengePath, ask, &raw, nil); err != nil {
+	if err := e.post(ctx, client, HeldChallengePath, ask, &raw, nil); err != nil {
 		return fmt.Errorf("ask the fleet service for a held status challenge: %w", err)
 	}
 	challenge, err := readHeldChallenge(raw)

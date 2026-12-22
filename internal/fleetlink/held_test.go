@@ -449,3 +449,56 @@ func TestHeldSnapshotAsNeedsACertificateAKeyAndTheWorker(t *testing.T) {
 		t.Errorf("the service took %d requests, want none", len(calls))
 	}
 }
+
+func TestHeldStatusUsesTheAuthenticatedInventoryConnection(t *testing.T) {
+	s := newHeldService(t, heldAccepts)
+	unbound, err := s.Inventory(InventoryRequestPath, InventoryPartPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unbound.HeldSnapshot(t.Context(), testHeldWorker, captures(nil)); err == nil || len(s.seen()) != 0 {
+		t.Fatalf("held status without a machine certificate: %v", err)
+	}
+	shown, key := heldCertificate(t)
+	bound, err := s.InventoryAs(shown)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = bound.HeldSnapshot(t.Context(), testHeldWorker, captures(heldRecords(1))); err != nil {
+		t.Fatal(err)
+	}
+	calls := s.seen()
+	if len(calls) != 2 || !calls[0].peer.Equal(key.Public()) || !calls[1].peer.Equal(key.Public()) {
+		t.Fatal("the challenge and snapshot did not both use the inventory certificate")
+	}
+}
+
+func TestHeldStatusPrecedesTheFinalDrainCheck(t *testing.T) {
+	f := newFakeFleet(t)
+	dir := joinTest(t, f)
+	joined, err := ReadJoined(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := HeldWorker{Operator: joined.Operator, CellID: joined.CellID, WorkerID: joined.WorkerID, MachineCertificate: joined.MachineCertificate}
+	var attempts int
+	stop := serveKeys(t, dir, Options{ReportHeld: func(_ context.Context, got HeldWorker) error {
+		attempts++
+		if got != want || len(f.seen()) == 0 {
+			t.Error("held status ran without a previous report or named another worker")
+		}
+		if attempts == 1 {
+			if _, err := StartDrain(dir, Drain{Since: time.Now().UTC()}); err != nil {
+				t.Error(err)
+			}
+		}
+		return errors.New("capture unavailable")
+	}})
+	waitFor(t, "three worker reports", func() bool { return len(f.seen()) >= 3 })
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if reports := f.seen(); attempts < 2 || reports[1].State != fleet.StateDrained || reports[1].AckSeq != reports[0].Seq {
+		t.Fatalf("after %d captures the next report was %s with ack %d", attempts, reports[1].State, reports[1].AckSeq)
+	}
+}
