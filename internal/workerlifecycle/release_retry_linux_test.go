@@ -25,6 +25,7 @@ func keptRelease(t *testing.T, earlier, confirmed bool) (f *fixture, op workerre
 	f = newFixture(t)
 	f.records.placements[testRun] = store.WorkerPlacement{State: store.WorkerReleasing, Worker: "worker-a", Generation: 1}
 	f.placer.reservation, f.placer.reserved, f.placer.earlier = selected(1), true, earlier
+	f.placer.reservation.Request.Controller = f.life.cfg.Scope.Controller
 	kept, err := workerrelease.OpenDeliveries(t.TempDir(), workerrelease.LocalDisk)
 	if err != nil {
 		t.Fatal(err)
@@ -142,6 +143,11 @@ func TestAKeptReleaseOfAnotherSandboxIsNotGoneOnWith(t *testing.T) {
 	if _, err := f.life.Release(t.Context(), testRun, Work{ID: "release-1", At: testNow, Wake: 8}); err == nil {
 		t.Fatal("a release at another wake went on from the kept operation")
 	}
+	f.placer.reservation.Request.Controller = "another"
+	if _, err := f.life.Release(t.Context(), testRun, Work{ID: "release-1", At: testNow, Wake: 7}); err == nil {
+		t.Fatal("a release made by another controller went on from the kept operation")
+	}
+	f.placer.reservation.Request.Controller = f.life.cfg.Scope.Controller
 	f.placer.reservation.Request.CreateID = "create-2"
 	if _, err := f.life.Release(t.Context(), testRun, Work{ID: "release-1", At: testNow, Wake: 7}); err == nil {
 		t.Fatal("a release of another create went on from the kept operation")

@@ -812,6 +812,9 @@ func (l *Lifecycle) releasing(run domain.RunID, p store.WorkerPlacement) (worker
 	r, ok, err := l.cfg.Placer.Reservation(string(run), p.Generation)
 	if errors.Is(err, workerplacement.ErrSuperseded) {
 		r, ok, err = l.cfg.Placer.Superseded(string(run), p.Generation)
+		if err == nil && ok && r.Request.Controller != l.cfg.Scope.Controller {
+			return workerpoint.Session{}, fmt.Errorf("%w: another controller made generation %d of session %s", workerplacement.ErrReserved, p.Generation, run)
+		}
 	}
 	if err != nil {
 		return workerpoint.Session{}, err
