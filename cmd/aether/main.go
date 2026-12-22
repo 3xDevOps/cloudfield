@@ -16,7 +16,6 @@ import (
 	"github.com/3xDevOps/cloudfield/docs"
 	"github.com/3xDevOps/cloudfield/internal/cli"
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
-	"github.com/3xDevOps/cloudfield/internal/envname"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/version"
 	"golang.org/x/term"
@@ -30,10 +29,7 @@ func printError(w io.Writer, err error) {
 }
 
 func main() {
-	isRerun = envname.Getenv(rerunEnv) != ""
-	for _, name := range envname.Names(rerunEnv) {
-		_ = os.Unsetenv(name)
-	}
+	isRerun = takeRerunMark()
 	selfupdate.RemoveOld()
 	if err := cli.AcceptNewRunHosts(); err != nil {
 		fmt.Fprintln(os.Stderr, cli.SelfCommand()+":", err)

@@ -75,7 +75,9 @@ func Serve(t testing.TB, latest string, assets map[string][]byte) *Release {
 	})
 	r := newRelease(latest, assets)
 	r.Server = httptest.NewServer(http.HandlerFunc(r.serveHTTP))
+	r.mu.Lock()
 	r.baseURL = r.URL
+	r.mu.Unlock()
 	t.Cleanup(r.Close)
 	return r
 }

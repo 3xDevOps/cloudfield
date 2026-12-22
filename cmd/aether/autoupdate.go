@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
@@ -26,7 +27,9 @@ const (
 )
 
 // rerunEnv marks the process an automatic update started, which never
-// updates again.
+// updates again. It holds the id of the process that updated: exec keeps
+// that id, and on Windows it is the parent's. A value from anywhere else,
+// such as a workspace variable, does not count.
 const rerunEnv = "AETHER_AUTO_UPDATE_RERUN"
 
 const updateLockWait = 2 * time.Minute
@@ -43,6 +46,20 @@ var (
 
 	releaseBase = "https://github.com/" + selfupdate.Repo
 )
+
+// takeRerunMark reads the mark and clears it, so no process this one starts
+// inherits it.
+func takeRerunMark() bool {
+	updated := os.Getpid()
+	if runtime.GOOS == "windows" {
+		updated = os.Getppid()
+	}
+	marked := envname.Getenv(rerunEnv) == strconv.Itoa(updated)
+	for _, name := range envname.Names(rerunEnv) {
+		_ = os.Unsetenv(name)
+	}
+	return marked
+}
 
 // autoUpdate acts on err when it is the server's refusal of this client as
 // too old: it installs the server's release and runs the same command line
@@ -129,7 +146,7 @@ func installServerRelease() (self, installed string, err error) {
 // rerun runs this process's command line on the binary at self. It returns
 // only when that could not start.
 func rerun(self string) error {
-	env := append(os.Environ(), rerunEnv+"=1")
+	env := append(os.Environ(), rerunEnv+"="+strconv.Itoa(os.Getpid()))
 	if runtime.GOOS != "windows" {
 		return fmt.Errorf("start %s: %w", self, execProcess(self, os.Args, env))
 	}

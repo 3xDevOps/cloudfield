@@ -78,6 +78,16 @@ func newOutdated(t *testing.T, asset string) *outdated {
 		protocol.MethodWorkspaceList: o.list,
 		protocol.MethodRunLaunch:     {err: refusal},
 	})
+	// Pin the server's host key, which the first dial prints.
+	cfg, err := cli.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := cli.Dial(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close()
 	for _, name := range []string{cli.NoAutoUpdateEnv, selfupdate.OptOutEnv, selfupdate.PackagedEnv} {
 		t.Setenv(name, "")
 		t.Setenv(envname.New(name), "")
@@ -92,11 +102,11 @@ func newOutdated(t *testing.T, asset string) *outdated {
 	}
 	t.Setenv(cliOwnTopEnv, top)
 	dir := filepath.Join(top, "bin")
-	if err := errors.Join(os.Chmod(top, 0o700), os.Mkdir(dir, 0o700)); err != nil {
+	if err = errors.Join(os.Chmod(top, 0o700), os.Mkdir(dir, 0o700)); err != nil {
 		t.Fatal(err)
 	}
 	o.bin = filepath.Join(dir, "aether")
-	if err := os.Link(testBinary(t), o.bin); err != nil {
+	if err = os.Link(testBinary(t), o.bin); err != nil {
 		t.Fatal(err)
 	}
 	return o
@@ -146,6 +156,7 @@ func (o *outdated) assertKept(t *testing.T) {
 func TestAutoUpdateRunsTheCommandAgain(t *testing.T) {
 	for _, args := range [][]string{{"workspace", "list"}, {"status", "--json"}} {
 		o := newOutdated(t, releasedAsset)
+		t.Setenv(rerunEnv, "1")
 		stdout, stderr, code := o.run(t, "", args...)
 		if code != 0 || stdout != "reran "+strings.Join(args, " ")+"\n" || stderr != "aether: updated v1.0.0 to v1.1.0\n" {
 			t.Fatalf("%v = %d, stdout %q, stderr %q", args, code, stdout, stderr)
@@ -273,7 +284,9 @@ func TestAutoUpdateLeavesReadInputToThePerson(t *testing.T) {
 // the calls it answered must not run twice.
 func TestAutoUpdateNeverRepeatsAnsweredWork(t *testing.T) {
 	o := newOutdated(t, releasedAsset)
+	o.list.mu.Lock()
 	o.list.err, o.list.result = nil, protocol.WorkspaceListResult{Workspaces: []protocol.Workspace{{ID: "ws-1", Name: "one"}}}
+	o.list.mu.Unlock()
 	stdout, stderr, code := o.run(t, "", "session", "--agent", "claude", "a task")
 	if code != 1 || stdout != "" || !strings.Contains(stderr, refusal.Message) || strings.Contains(stderr, "automatic update") || strings.Contains(stderr, "updated") {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
