@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -24,7 +25,11 @@ func withBatchGit(t *testing.T, e *Engine, script string) (restore func()) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "git")
 	body := "#!/bin/sh\nfor a in \"$@\"; do\nif [ \"$a\" = --stdin ]; then\n" + script + "\nfi\ndone\nexec git \"$@\"\n"
-	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+	// A process forked while the file is open to write would hold it busy.
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(path, []byte(body), 0o755)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 	was := e.cfg.GitPath
