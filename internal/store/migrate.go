@@ -5006,7 +5006,10 @@ CREATE TABLE run_handovers (
 	PRIMARY KEY (run_id, from_generation)
 );
 `,
-	// v213: a subsession's kept checkout is its open parent's to settle.
+	// v213: the used percent at which sessions stop choosing a login; 100 is
+	// no limit but its plan's.
+	`ALTER TABLE agent_logins ADD COLUMN usage_limit INTEGER NOT NULL DEFAULT 100 CHECK (usage_limit BETWEEN 5 AND 100);`,
+	// v214: a subsession's kept checkout is its open parent's to settle.
 	// parent_told_at, in nanoseconds, is when that parent was told of it.
 	`ALTER TABLE run_publish_refusals ADD COLUMN parent_told_at INTEGER;`,
 }

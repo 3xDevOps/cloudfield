@@ -5,11 +5,11 @@ import { defaultMode, enhancedSupported, label, suggestsEnhanced } from '@/compo
 import { AgentExtras } from '@/components/agents/agent-extras'
 import { usable } from '@/components/agents/agent-list'
 import { useLoginUsage } from '@/components/agents/agent-usage'
-import { LoginMeters } from '@/components/agents/login-meters'
+import { LimitLine, LoginMeters } from '@/components/agents/login-meters'
 import { CodexLogins } from '@/components/agents/codex-logins'
 import { codexDevice, savedCodexKind, useNamedCodex } from '@/components/agents/codex-login'
 import { useClock } from '@/lib/clock'
-import { currentWindows, limitWords } from '@/routes/settings/usage'
+import { currentWindows, loginLimit } from '@/routes/settings/usage'
 import { agentLabels } from './labels'
 import { AgentsColumn, Directory } from './directory'
 import { AgentSetup } from '@/components/agents/agent-setup'
@@ -193,11 +193,11 @@ function AgentsPage({ client }: { client: Api }) {
     if (logins.logins?.some((login) => login.id === id && (login.using_credits_at || login.credits_refused_until))) void logins.reload()
   })
   const first = loginList && firstAutomaticLogin(loginList, claude?.login_blocks_launch, logins.addedRefused)
-  const defaultLimit = readDefault && claude?.login_found && !claude.login_problem && limitWords(usage.default?.provider, now)
+  const defaultLimit = readDefault && claude?.login_found && !claude.login_problem && loginLimit(usage.default?.provider, now)
   const limits = loginList ? loginList.flatMap((login) => {
-    const limit = limitWords(usage[login.id]?.provider, now)
-    return limit ? [`${login.name}: ${limit}`] : []
-  }) : defaultLimit ? [defaultLimit] : []
+    const limit = loginLimit(usage[login.id]?.provider, now, login.usage_limit)
+    return limit ? [{ name: login.name, limit }] : []
+  }) : defaultLimit ? [{ name: undefined, limit: defaultLimit }] : []
   const codexProvider = codex?.login_found && !codex.login_problem && savedCodexKind(codex) !== 'API key' ? usage.codex?.provider : undefined
   const codexLimit = codexProvider?.status === 'ok' && currentWindows(codexProvider, now).find((window) => window.used_percent >= 95)
   const automaticOff = loginList && !loginList.some((login) => login.automatic)
@@ -205,7 +205,7 @@ function AgentsPage({ client }: { client: Api }) {
   const refusal = (agent: AgentInfo) => agent === codex ? privateLogins.addedRefused : logins.addedRefused
   const needsSignIn = (agent: AgentInfo) => !usable(agent, agentLogins(agent), refusal(agent))
   const issues = installed?.filter((agent) => needsSignIn(agent) || agent.login_problem || (agent === codex && (codexLimit || privateLogins.error || named.some((item) => item.problem)))
-    || (agent === claude && (limits.length || logins.error || logins.addedRefused || automaticOff || loginList && loginList.some((login) => login.problem)))) ?? []
+    || (agent === claude && (limits.some(({ limit }) => limit.own === undefined) || logins.error || logins.addedRefused || automaticOff || loginList && loginList.some((login) => login.problem)))) ?? []
   const need = issues.every((agent) => needsSignIn(agent) && !agent.sign_in_refused) ? 'sign-in' : 'attention'
   const readyCount = (installed?.length ?? 0) - issues.length
   const readyText = readyCount && caps.hasMethod('run.launch') ? `${readyCount} ready to run` : ''
@@ -367,9 +367,8 @@ function AgentsPage({ client }: { client: Api }) {
           </div>
         ))}
         {showUsage && <LoginMeters label={label(agent)} windows={windows} now={now} />}
-        {(agent === claude ? limits : codexLimit ? [`At its limit (${codexLimit.label})`] : []).map((limit) => (
-          <span key={limit} className="flex items-center gap-1.5 text-ui-sm wrap-anywhere text-text"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />{limit}</span>
-        ))}
+        {agent === claude && limits.map(({ name, limit }) => <LimitLine key={name ?? 'default'} name={name} limit={limit} />)}
+        {agent === codex && codexLimit && <LimitLine limit={{ words: `At its limit (${codexLimit.label})` }} />}
         {agent === codex && (named.length > 0 || addCodex) && (
           <div role="group" aria-label="Private Codex logins" className="flex flex-wrap items-center gap-x-4 gap-y-1">
             {named.length > 0 && (

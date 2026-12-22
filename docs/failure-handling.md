@@ -386,7 +386,9 @@ woken, which is inexact for unread mail from another session.
 A reported success puts the session up for review. A row above the message
 box on the session page says what is true of its work and names what closing
 affects, such as **Finished / merged into main** or **Finished / commits not
-merged into main**; its arrow opens the list. It offers the close that fits:
+merged into main**; its arrow opens the list. **Finished / merge not
+confirmed** means the check failed or ran out of time, so the commits may be merged.
+The row offers the close that fits:
 
 - **Mark complete** closes a live session as `completed`: it commits, publishes
   the backup branch and removes the sandbox like **Close**. An open PR or
@@ -430,7 +432,11 @@ is not filtered to another member.
 A session with a close warning is left out unless you check it: a kept
 checkout or a branch Cloudfield has not published, open subsessions, unread
 mail, or sessions waiting for it. An open pull request or unmerged commits
-are no warning here, as for **Mark complete**. The server checks each session
+are no warning here, as for **Mark complete**. Each warning says what closing
+does, such as `Closing stops them.` for open subsessions. If a check fails or
+runs out of time, **Check again** repeats it; your choices clear when the new answer arrives. The
+server first reads the open pull requests of the listed sessions' subsessions
+again from GitHub, and checks each session
 again as it closes it, against what the dialog showed you; one that changed
 since, such as one that gained a warning, reported again, was paused or was
 reopened, is not closed, and the dialog lists it with the server's error
@@ -483,7 +489,9 @@ Closing a session that others still depend on asks first. **Close session…**,
 and list what the close affects: protection, an open pull request, commits that
 are not merged, mail from other sessions, sessions waiting for this one to
 finish, and subsessions that close with it and what closing each of those
-affects. With any of these closing turns into a danger button
+affects. Mail the agent read before it reported success does not count,
+except a question it never answered. A subsession's unmerged commits have no
+warning of their own when the session above it holds them. With any of these closing turns into a danger button
 (**Close as abandoned**, or **Close anyway** for Mark complete from the
 actions menu) and Cancel holds the focus. The row on the session page names
 the same warnings itself and asks only over those other than an open pull
@@ -504,7 +512,7 @@ check; there the close goes ahead:
 
 ```
 Before closing run-d6ay38tj8j:
-  pull_request: Pull request acme/api#7 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z
+  pull_request: Pull request acme/api#7 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z. Closing leaves it open
     https://github.com/acme/api/pull/7
 Close anyway? [y/N]:
 ```
@@ -2156,7 +2164,7 @@ move, interactive sessions park as **Needs you**, a Background session fails, an
 | Reason | Meaning |
 | --- | --- |
 | `Usage limit reached on <owner>'s account; no other account is shared to fall back on` | No other account is shared with the launcher, or with the member whose home the session mounts, or listed in its `--fallback` order. Ask a teammate to share theirs, or wait for the limit to reset. |
-| `Usage limit reached on <owner>'s account; no fallback has usage left` | Every other account was read as exhausted or was already used by this session: the launcher's own, or a shared one whose login the server confirmed in the session's sandbox. A login set to [spend usage credits](agents.md#spend-usage-credits-at-the-plan-limit) counts as exhausted for 30 minutes after its owner's session ran out there. Wait for the limit to reset, or ask a teammate to share theirs. |
+| `Usage limit reached on <owner>'s account; no fallback has usage left` | Every other account was read as exhausted or was already used by this session: the launcher's own, or a shared one whose login the server confirmed in the session's sandbox. A login set to [spend usage credits](agents.md#spend-usage-credits-at-the-plan-limit) counts as exhausted for 30 minutes after its owner's session ran out there, and one with a [usage limit](agents.md#use-only-part-of-a-plan) from that percent on. Wait for the limit to reset, or ask a teammate to share theirs. |
 | `Usage limit reached on <owner>'s account; no account that may have usage left can run <agent> here` | Accounts with usage left, or whose usage could not be read, cannot launch the agent: their owner is not signed in to it, the agent is not installed for them, or the share no longer covers the session's home. |
 | `Usage limit reached on <owner>'s account; Cloudfield cannot read <agent>'s usage, so its sessions do not move to another account` | Only `claude` and `codex` sessions move ([harnesses.md](harnesses.md#usage-limit-signals)). Wait for the limit to reset, or relaunch on another account. |
 | `Usage limit reached on <owner>'s account; fallback is off for this session` | The session was launched with `--no-fallback`. |
@@ -2176,7 +2184,7 @@ usage-limit reason with the logins it left spent:
 
 | Reason | Meaning and what to do |
 | --- | --- |
-| `Usage limit reached on Ada (work)'s account; <why>; logins tried: Ada, Ada (work); the first is usable again at <time>` | No other login or account the session may use could take it; `<why>` says why, and the others may have been unable to serve rather than spent. `logins tried` lists the logins the session left because they ran out. `<time>` is the earliest of each listed login's latest reset among its windows at 95% or more, in UTC, or `unknown` when a listed login's read shows no such window or no reset. Wait until then, or add a login. |
+| `Usage limit reached on Ada (work)'s account; <why>; logins tried: Ada, Ada (work); the first is usable again at <time>` | No other login or account the session may use could take it; `<why>` says why, and the others may have been unable to serve rather than spent. `logins tried` lists the logins the session left because they ran out. `<time>` is the earliest of each listed login's latest reset among its windows at 95% or more, or its five-hour and seven-day ones at the login's lower [usage limit](agents.md#use-only-part-of-a-plan), in UTC, or `unknown` when a listed login's read shows no such window or no reset. Wait until then, or add a login. |
 | `Usage limit reached on Ada (work)'s account; the agent reported a usage limit that Ada (work)'s usage does not show` | A session on another member's login reported a limit that a fresh read of the login's usage does not show, so it did not move ([security.md](security.md#several-logins)). Ask the login's owner, or start a new session on another account. |
 | `login share revoked: Ada turned use for shares off for login work; <why>` | The login's owner turned **Use for shares** off and the session could not move to another login or account. `<why>` is one of the `account share revoked:` endings in [security.md](security.md#account-sharing), such as `no other account can run claude`. Start a new session on a login you may use. |
 | `scheduler: the session has no live environment: the login this session is on is no longer shared with it, so the session stops` | Waking a sleeping session whose login its launcher or owner may no longer use fails with this, and the session moves off the login or stops as in the row above. |

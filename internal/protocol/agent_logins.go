@@ -41,6 +41,10 @@ const (
 	// the account's paid usage credits. It neither turns those on nor buys
 	// them.
 	MethodAgentLoginUsageCredits = "agent.login.usage_credits"
+	// MethodAgentLoginUsageLimit sets the used percent of its five-hour or
+	// seven-day window at which sessions stop choosing a Claude subscription
+	// login. It stops no session already on the login.
+	MethodAgentLoginUsageLimit = "agent.login.usage_limit"
 )
 
 // A sign-in agent.login.add reserved waits AgentLoginSignInOpenWithin for
@@ -148,6 +152,14 @@ type AgentLoginUsageCreditsParams struct {
 	UsageCredits *bool  `json:"usage_credits"`
 }
 
+// AgentLoginUsageLimitParams sets a login's usage limit; UsageLimit is
+// required, a percent from 5 to 100 in steps of 5.
+type AgentLoginUsageLimitParams struct {
+	Agent      string `json:"agent"`
+	LoginID    string `json:"login_id"`
+	UsageLimit *int   `json:"usage_limit"`
+}
+
 // AgentLoginListResult lists the logins in the order Cloudfield tries them,
 // and the caller's running sign-in, if any. ShareNew is the shared choice
 // of the caller's last agent.login.add that carried one, true when none
@@ -180,7 +192,10 @@ type AgentLoginSignIn struct {
 // what Claude Code recorded at sign-in, empty when it recorded none.
 // PerUse is a login billed per use rather than by a subscription's windows.
 // Shared is whether the caller's account shares reach the login.
-// UsageCredits is whether sessions keep choosing it at its plan limit.
+// UsageCredits is whether sessions keep choosing it at its plan limit, which
+// UsageLimit below 100 keeps them from reaching.
+// UsageLimit is the used percent at which sessions stop choosing it, 100
+// where its owner set none, and unset on another agent's login.
 // CreditsRefusedUntil is set while Cloudfield passes such a login over at
 // that limit, after its owner's session was refused there. UsingCreditsAt is
 // when a session last reported spending the account's usage credits, unset
@@ -199,6 +214,7 @@ type AgentLogin struct {
 	Automatic        bool   `json:"automatic"`
 	Shared           bool   `json:"shared"`
 	UsageCredits     bool   `json:"usage_credits,omitempty"`
+	UsageLimit       int    `json:"usage_limit,omitempty"`
 	Position         int    `json:"position"`
 	Problem          string `json:"problem,omitempty"`
 

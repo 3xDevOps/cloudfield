@@ -164,13 +164,16 @@ func TestSignInAgainReplacesTheLoginInPlace(t *testing.T) {
 		if orderErr := e.db.OrderAgentLogins(ctx, e.member.ID, "claude", []domain.LoginID{work.ID, domain.DefaultLogin}); orderErr != nil {
 			t.Error(orderErr)
 		}
+		if limitErr := e.db.SetAgentLoginUsageLimit(ctx, e.member.ID, "claude", work.ID, 60); limitErr != nil {
+			t.Error(limitErr)
+		}
 		save(spec)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if login.ID != work.ID || login.Name != "job" || login.Automatic || !login.Shared || login.Position != 0 {
-		t.Fatalf("login = %+v; want %s as renamed, automatic off, first, shared", login, work.ID)
+	if login.ID != work.ID || login.Name != "job" || login.Automatic || !login.Shared || login.Position != 0 || login.UsageLimit != 60 {
+		t.Fatalf("login = %+v; want %s as renamed, automatic off, first, shared, usage limit 60", login, work.ID)
 	}
 	if len(reported) != 1 || reported[0].ID != work.ID {
 		t.Fatalf("reported %+v; want %s once", reported, work.ID)

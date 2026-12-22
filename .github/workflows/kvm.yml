@@ -101,7 +101,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [sleepwake, checkout, memory, mid, state, vm-rest, scheduler-claim, scheduler-mid, scheduler, packages]
+        shard: [sleepwake, checkout, memory, mid, state, vm-rest, scheduler-claim, scheduler-mid, scheduler, workerdisks-export, workerdisks, packages]
     steps:
       - uses: actions/checkout@v4
         with:

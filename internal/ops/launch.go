@@ -318,7 +318,7 @@ func launchOptions(ctx context.Context, c calls, in launchOptionsInput) (string,
 	out := map[string]any{
 		"server":     map[string]any{"version": info.ServerVersion, "ops_contract": ContractVersion},
 		"workspaces": workspaces, "accounts": rows, "modes": modeNames,
-		"fallback": fmt.Sprintf("Without fallback_account_member_ids or no_fallback, a launch whose account has used %d%% of a usage window "+
+		"fallback": fmt.Sprintf("Without fallback_account_member_ids or no_fallback, a launch whose account has used %d%% of a usage window, or its Claude Code login the lower usage limit its owner set, "+
 			"moves to the usable account with the most usage left. Usage is unknown for agents with no usage row.", fallback.ExhaustedPercent),
 	}
 	summary := fmt.Sprintf("%d workspaces, %d accounts.", len(workspaces), len(rows))

@@ -412,6 +412,22 @@ A hover card explains a term or previews what a name points to: a branch, a file
 
 ## Sliders
 
-There is no general slider: a number is a number field. Where a person scrubs through a sequence, such as the edits in
-a session's playback, the track is `role="slider"`. Its value text names the step ("Edit 3 of 9, src/api/router.ts"),
-← and → step, Home and End jump to the ends, and a pointer drags.
+A number is a number field. `Slider` (`slider.tsx`) sets a share of a whole in coarse steps, where the end points say
+what the ends do: Use only up to, 5% to 100% by 5. It follows the percent sliders of
+[ui-dsn](https://github.com/3xDevOps/ui-dsn)'s Spend Planner (`screens/ai-chat-spend`; `.ws31-levers` in
+`src/collections/workspace/styles.css`) in this system's tokens.
+
+- A native range input. The track is 4px with an 8px radius, `--text` at `--slider-track`, filled to the value with
+  `--accent-mark`. The thumb is a 16px `--text` circle with `shadow-thumb`, and the focus ring goes round it. Forced
+  colours bring the browser's own drawing back, with the ring inside the input.
+- The input is 28px tall, and 44px on a coarse pointer, so a finger can hit the 4px track.
+- The label sits above. The value (`60%`, `text-ui-sm` `--text`, `tabular-nums`) sits 20px after the track in a
+  fixed width, so the track keeps its length; it is also the `aria-valuetext`. Help goes under the track, since it
+  changes with the value and must not move the thumb ([forms.md](forms.md#fields)).
+- The value and the help follow the drag. It saves once, when the pointer that drags or the key is let go or the focus
+  leaves; another finger changes nothing. When the browser takes the pointer to scroll, the stored value comes back.
+  While it saves it fades and "Saving…" takes the help's place, so nothing below moves.
+
+Where a person scrubs through a sequence, such as the edits in a session's playback, the track is `role="slider"`. Its
+value text names the step ("Edit 3 of 9, src/api/router.ts"), ← and → step, Home and End jump to the ends, and a
+pointer drags.

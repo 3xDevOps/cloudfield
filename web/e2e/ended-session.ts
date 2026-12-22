@@ -71,7 +71,7 @@ export async function plantEnded(page: Page, aether: Aether, held = true, change
         run_id: id, merged_pull_request: false,
         warnings: [
           { kind: 'pull_request', url: 'https://github.com/acme/shop/pull/412', number: 412, observed_at: iso(25), detail: `Pull request acme/shop#412 was open, not merged, when Cloudfield last checked ${iso(25)}` },
-          { kind: 'unmerged_work', detail: 'Commits on cloudfield/run-ended-1 are not merged into main' },
+          { kind: 'unmerged_work', detail: 'Commits on cloudfield/run-ended-1 are not merged into main. The branch stays; merge it or open a pull request' },
         ],
       })),
     }))
