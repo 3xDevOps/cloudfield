@@ -173,38 +173,36 @@ func TestAWorkerSessionKeepsTheLayoutItWasCreatedFrom(t *testing.T) {
 	}
 }
 
-// replacingRuntime is the Enhanced test runtime, VM-shaped, that keeps a
-// layout for each sandbox it made and what it was asked to prepare.
-type replacingRuntime struct {
+// placedWorkers is fakeWorkerSessions that also answers where a session
+// is, and counts nothing as asked by it.
+type placedWorkers struct {
+	*fakeWorkerSessions
+	worker     string
+	generation int64
+	err        error
+}
+
+func (p placedWorkers) Placed(context.Context, domain.RunID) (string, int64, error) {
+	return p.worker, p.generation, p.err
+}
+
+// layoutRT is the Enhanced test runtime, VM-shaped, that keeps a layout
+// for each sandbox it made.
+type layoutRT struct {
 	vmACPRuntime
 	layout string
-	err    error
-
-	mu       sync.Mutex
-	prepared []runtime.Spec
-	asked    []string
 }
 
-func (r *replacingRuntime) Layout(runtime.ID) (string, bool) { return r.layout, r.layout != "" }
+func (r layoutRT) Layout(runtime.ID) (string, bool) { return r.layout, r.layout != "" }
 
-func (r *replacingRuntime) PrepareReplacement(_ context.Context, spec runtime.Spec, generation int64, layout string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.prepared = append(r.prepared, spec)
-	r.asked = append(r.asked, fmt.Sprintf("generation %d layout %s", generation, layout))
-	return r.err
-}
-
-func newReplacingEnv(t *testing.T, layout string, workers *fakeWorkerSessions) (*testEnv, *replacingRuntime) {
+func newReplacingEnv(t *testing.T, layout string, workers WorkerSessions) *testEnv {
 	t.Helper()
-	var rt *replacingRuntime
 	e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), func(cfg *Config) {
-		rt = &replacingRuntime{vmACPRuntime: vmACPRuntime{cfg.Runtime.(*acpRuntime)}, layout: layout}
-		cfg.Runtime = rt
+		cfg.Runtime = layoutRT{vmACPRuntime{cfg.Runtime.(*acpRuntime)}, layout}
 		cfg.WorkerSessions = workers
 	})
 	withCoordination(t, e)
-	return e, rt
+	return e
 }
 
 func (e *testEnv) launchCodex(t *testing.T) *domain.Run {
@@ -213,18 +211,31 @@ func (e *testEnv) launchCodex(t *testing.T) *domain.Run {
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
+	e.opened(t, run.ID)
 	return run
+}
+
+// handed keeps what a preparation gave its caller.
+type handed struct {
+	err     error
+	specs   []runtime.Spec
+	layouts []string
+}
+
+func (h *handed) take(_ context.Context, spec runtime.Spec, layout string) error {
+	h.specs, h.layouts = append(h.specs, spec), append(h.layouts, layout)
+	return h.err
 }
 
 // The sandbox prepared in place of a worker session's is built from the
 // session's row and record as its start built it: the same image, user,
-// ceilings and mounts. Nothing is created, provisioned or written for it.
+// ceilings, command, environment and mounts, with the layout the record
+// keeps. Nothing is created, written or asked of the workers for it.
 func TestAReplacementIsPreparedAsTheSessionWasStarted(t *testing.T) {
 	t.Parallel()
 	workers := &fakeWorkerSessions{machine: "worker-a"}
-	e, rt := newReplacingEnv(t, "layout-1", workers)
+	e := newReplacingEnv(t, "layout-1", placedWorkers{fakeWorkerSessions: workers, worker: "worker-a", generation: 1})
 	run := e.launchCodex(t)
-	e.opened(t, run.ID)
 	created := e.rt.byName(string(run.ID)).spec
 	record := func() string {
 		t.Helper()
@@ -237,21 +248,20 @@ func TestAReplacementIsPreparedAsTheSessionWasStarted(t *testing.T) {
 		return fmt.Sprintf("%s %s %s %s %s %s %s %v %s %v", sc.ContainerID, sc.WorkerLayout, sc.BridgeDigest, sc.BridgePath, sc.CoordDir,
 			sc.RunUser, sc.Home, sc.Scoped, sc.LoginMember, sc.Starting)
 	}
-	before := record()
+	before, asked := record(), len(workers.askedOf())
 	e.rt.mu.Lock()
 	creates := e.rt.seq
 	e.rt.mu.Unlock()
+	var got handed
 	for range 2 {
-		if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, 2); err != nil {
+		if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, 2, got.take); err != nil {
 			t.Fatal(err)
 		}
 	}
-	rt.mu.Lock()
-	defer rt.mu.Unlock()
-	if want := []string{"generation 2 layout layout-1", "generation 2 layout layout-1"}; !slices.Equal(rt.asked, want) {
-		t.Fatalf("prepared %v; want %v", rt.asked, want)
+	if want := []string{"layout-1", "layout-1"}; !slices.Equal(got.layouts, want) {
+		t.Fatalf("handed the layouts %v; want %v", got.layouts, want)
 	}
-	for i, spec := range rt.prepared {
+	for i, spec := range got.specs {
 		if spec.Image != created.Image || spec.User != created.User || spec.CPULimit != created.CPULimit || spec.MemoryLimitBytes != created.MemoryLimitBytes ||
 			spec.PidsLimit != created.PidsLimit || spec.Sudo != created.Sudo || spec.NestedDocker != created.NestedDocker || spec.SetupScript != created.SetupScript ||
 			spec.WorktreeMountPath != created.WorktreeMountPath || spec.CreationKey != created.CreationKey || !slices.Equal(spec.Command, created.Command) {
@@ -272,57 +282,83 @@ func TestAReplacementIsPreparedAsTheSessionWasStarted(t *testing.T) {
 	if after := record(); after != before {
 		t.Errorf("preparing changed the session's record:\n%s\n%s", before, after)
 	}
+	if now := len(workers.askedOf()); now != asked {
+		t.Errorf("preparing asked the workers to take the session %d times; it may make a row theirs", now-asked)
+	}
 }
 
-// Without a layout in the session's record, for a session that is not on
-// workers and for any other kind of session nothing is prepared, and what
-// the runtime refuses is the error.
+// Nothing is built or handed over for a session with no layout in its
+// record, one no worker holds now, a generation that does not follow the
+// one it has, a session that is not on workers, another kind of session,
+// or where the workers cannot say where a session is. What the caller
+// refuses is the error.
 func TestAReplacementIsRefusedWithoutMatchingEvidence(t *testing.T) {
 	t.Parallel()
-	t.Run("no layout kept", func(t *testing.T) {
+	on := func() *fakeWorkerSessions { return &fakeWorkerSessions{machine: "worker-a"} }
+	for name, tc := range map[string]struct {
+		layout     string
+		workers    func() (WorkerSessions, *fakeWorkerSessions)
+		generation int64
+		claude     bool
+		want       string
+	}{
+		"no layout kept": {"", func() (WorkerSessions, *fakeWorkerSessions) {
+			w := on()
+			return placedWorkers{fakeWorkerSessions: w, worker: "worker-a", generation: 1}, w
+		}, 2, false, "keeps no layout"},
+		"no worker holds it": {"layout-1", func() (WorkerSessions, *fakeWorkerSessions) {
+			w := on()
+			return placedWorkers{fakeWorkerSessions: w, generation: 1}, w
+		}, 2, false, "no worker holds one now"},
+		"a generation already used": {"layout-1", func() (WorkerSessions, *fakeWorkerSessions) {
+			w := on()
+			return placedWorkers{fakeWorkerSessions: w, worker: "worker-a", generation: 2}, w
+		}, 2, false, "does not follow it"},
+		"a generation too far": {"layout-1", func() (WorkerSessions, *fakeWorkerSessions) {
+			w := on()
+			return placedWorkers{fakeWorkerSessions: w, worker: "worker-a", generation: 1}, w
+		}, 3, false, "does not follow it"},
+		"not on workers": {"layout-1", func() (WorkerSessions, *fakeWorkerSessions) {
+			w := &fakeWorkerSessions{}
+			return placedWorkers{fakeWorkerSessions: w, err: errors.New("the session is not on workers")}, w
+		}, 2, false, "the session is not on workers"},
+		"workers that cannot say": {"layout-1", func() (WorkerSessions, *fakeWorkerSessions) {
+			w := on()
+			return w, w
+		}, 2, false, "replaces no sandbox"},
+		"another agent": {"layout-1", func() (WorkerSessions, *fakeWorkerSessions) {
+			w := on()
+			return placedWorkers{fakeWorkerSessions: w, worker: "worker-a", generation: 1}, w
+		}, 2, true, "only an Enhanced Codex session"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			seam, fake := tc.workers()
+			e := newReplacingEnv(t, tc.layout, seam)
+			var run *domain.Run
+			if tc.claude {
+				run = e.launchClaude(t, "say pong", domain.LaunchOptions{})
+				e.opened(t, run.ID)
+			} else {
+				run = e.launchCodex(t)
+			}
+			asked := len(fake.askedOf())
+			var got handed
+			if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, tc.generation, got.take); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("prepare = %v; want a refusal that says %q", err, tc.want)
+			}
+			if len(got.specs) != 0 || len(fake.askedOf()) != asked {
+				t.Fatalf("handed %d sandboxes and asked the workers %d more times; want neither", len(got.specs), len(fake.askedOf())-asked)
+			}
+		})
+	}
+	t.Run("a caller that refuses", func(t *testing.T) {
 		t.Parallel()
-		e, rt := newReplacingEnv(t, "", &fakeWorkerSessions{machine: "worker-a"})
+		e := newReplacingEnv(t, "layout-1", placedWorkers{fakeWorkerSessions: on(), worker: "worker-a", generation: 1})
 		run := e.launchCodex(t)
-		e.opened(t, run.ID)
-		if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, 2); err == nil || !strings.Contains(err.Error(), "keeps no layout") {
-			t.Fatalf("prepare = %v; want a refusal for the missing layout", err)
-		}
-		if len(rt.asked) != 0 {
-			t.Fatalf("the runtime was asked %v", rt.asked)
-		}
-	})
-	t.Run("a layout that does not match", func(t *testing.T) {
-		t.Parallel()
-		e, rt := newReplacingEnv(t, "layout-1", &fakeWorkerSessions{machine: "worker-a"})
-		run := e.launchCodex(t)
-		e.opened(t, run.ID)
-		rt.err = errors.New("would not be laid out as that one was")
-		if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, 2); !errors.Is(err, rt.err) {
-			t.Fatalf("prepare = %v; want the runtime's refusal", err)
-		}
-	})
-	t.Run("a session of this server", func(t *testing.T) {
-		t.Parallel()
-		e, rt := newReplacingEnv(t, "layout-1", &fakeWorkerSessions{})
-		run := e.launchCodex(t)
-		e.opened(t, run.ID)
-		if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, 2); err == nil || !strings.Contains(err.Error(), "not a session on workers") {
-			t.Fatalf("prepare = %v; want a refusal", err)
-		}
-		if len(rt.asked) != 0 {
-			t.Fatalf("the runtime was asked %v", rt.asked)
-		}
-	})
-	t.Run("another agent", func(t *testing.T) {
-		t.Parallel()
-		e, rt := newReplacingEnv(t, "layout-1", &fakeWorkerSessions{machine: "worker-a"})
-		run := e.launchClaude(t, "say pong", domain.LaunchOptions{})
-		e.opened(t, run.ID)
-		if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, 2); err == nil || !strings.Contains(err.Error(), "only an Enhanced Codex session") {
-			t.Fatalf("prepare = %v; want a refusal", err)
-		}
-		if len(rt.asked) != 0 {
-			t.Fatalf("the runtime was asked %v", rt.asked)
+		got := handed{err: errors.New("would not be laid out as that one was")}
+		if err := e.sched.PrepareWorkerReplacement(t.Context(), run.ID, 2, got.take); !errors.Is(err, got.err) {
+			t.Fatalf("prepare = %v; want the caller's refusal", err)
 		}
 	})
 }

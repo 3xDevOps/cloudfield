@@ -61,37 +61,43 @@ type layoutRuntime interface {
 	Layout(runtime.ID) (string, bool)
 }
 
-// replacementPreparer prepares, and sends nowhere, the sandbox that would
-// replace one it made on another machine (vm.Runtime.PrepareReplacement):
-// it refuses one laid out otherwise than layout says, and holds what it
-// prepared itself.
-type replacementPreparer interface {
-	PrepareReplacement(ctx context.Context, spec runtime.Spec, generation int64, layout string) error
+// WorkerPlacements is a WorkerSessions that also reads where a session on
+// workers is, and changes nothing by it.
+type WorkerPlacements interface {
+	// Placed is the worker that holds run's sandbox and the generation it
+	// is of. worker is "" for a session on workers that none holds now,
+	// and err is set for a session that is not on workers.
+	Placed(ctx context.Context, run domain.RunID) (worker string, generation int64, err error)
 }
 
-// PrepareWorkerReplacement prepares, at generation, the sandbox that would
-// replace the one session id has on a worker, and sends it nowhere. Only
-// an Enhanced Codex session of one repository is prepared, from its row
-// and its own record alone: nothing is held, reserved, reopened or
-// provisioned for it, and the sandbox it has, its record and its
-// coordination socket stay as they are. A session whose record keeps no
-// layout, or whose new sandbox would be laid out otherwise, is refused.
-func (s *Scheduler) PrepareWorkerReplacement(ctx context.Context, id domain.RunID, generation int64) error {
-	preparing, ok := s.cfg.Runtime.(replacementPreparer)
-	if !ok || s.cfg.WorkerSessions == nil {
+// PrepareWorkerReplacement builds the sandbox that would replace, at
+// generation, the one session id has on a worker, and gives it to hand
+// with the layout the session's record keeps of the sandbox it has. It
+// sends it nowhere and keeps nothing of it. Only an Enhanced Codex session
+// of one repository that a worker holds now, at the generation before, is
+// prepared, from its row and its own record alone: no row is written,
+// nothing is held, reserved, reopened or provisioned, and the sandbox it
+// has, its record and its coordination socket stay as they are. A session
+// whose record keeps no layout is refused.
+func (s *Scheduler) PrepareWorkerReplacement(ctx context.Context, id domain.RunID, generation int64, hand func(ctx context.Context, spec runtime.Spec, layout string) error) error {
+	placements, ok := s.cfg.WorkerSessions.(WorkerPlacements)
+	if !ok {
 		return errors.New("scheduler: this server replaces no sandbox on a worker")
+	}
+	worker, placed, err := placements.Placed(ctx, id)
+	switch {
+	case err != nil:
+		return fmt.Errorf("prepare a sandbox in place of session %s's: %w", id, err)
+	case worker == "":
+		return fmt.Errorf("prepare a sandbox in place of session %s's: no worker holds one now", id)
+	case generation != placed+1:
+		return fmt.Errorf("prepare a sandbox in place of session %s's: its sandbox is of generation %d, and %d does not follow it", id, placed, generation)
 	}
 	run, err := s.cfg.Store.GetRun(ctx, id)
 	if err != nil {
 		return err
 	}
-	machine, err := s.cfg.WorkerSessions.Session(ctx, run)
-	switch {
-	case err != nil:
-		return fmt.Errorf("prepare a sandbox in place of session %s's: %w", id, err)
-	case machine == "":
-		return fmt.Errorf("prepare a sandbox in place of session %s's: it is not a session on workers", id)
-	case run.Spare || !run.ACP || run.Mode != domain.LaunchACP || run.Harness != "codex" || len(run.Extras) > 0:
+	if run.Spare || !run.ACP || run.Mode != domain.LaunchACP || run.Harness != "codex" || len(run.Extras) > 0 {
 		return fmt.Errorf("prepare a sandbox in place of session %s's: only an Enhanced Codex session of one repository is replaced", id)
 	}
 	sc, err := s.readSidecar(id)
@@ -144,7 +150,7 @@ func (s *Scheduler) PrepareWorkerReplacement(ctx context.Context, id domain.RunI
 	}
 	spec := s.sandboxSpec(run, home, argv, plan, limits, bootNotice{})
 	spec.Env = sessionEnv(spec.Env)
-	if err = preparing.PrepareReplacement(ctx, spec, generation, sc.WorkerLayout); err != nil {
+	if err = hand(ctx, spec, sc.WorkerLayout); err != nil {
 		return fmt.Errorf("prepare a sandbox in place of session %s's: %w", id, err)
 	}
 	return nil
