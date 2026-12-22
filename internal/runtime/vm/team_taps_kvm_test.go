@@ -20,14 +20,20 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 )
 
-// TestKVMTeamTaps holds the taps of one of two teams that run a session of
-// the same name: a block rejects that team's new connections to the
+// TestKVMTeamTaps holds the taps of one of two teams that run sessions of
+// the same names: a block rejects that team's new connections to the
 // machine and through it while a connection it had open goes on, a cut
-// stops that one too, a restore lifts both, and the other team's VM reaches
-// what it reached throughout. A network that goes from the held team's VM
+// stops that one too, a restore lifts both, and the other team's VMs reach
+// what they reached throughout. A network that goes from the held team's VM
 // to the other team's next one is not held. The controllers' addresses are
 // rejected from an open VM and refused by the proxy to a VM with egress
 // control, and reached again once a later set leaves them out.
+//
+// A VM reaches the machine only where the VM firewall lets it, whatever the
+// machine's own input policy: a VM with egress control at the proxy's port,
+// where a listener of the test's stands until the proxy takes the port for
+// the address checks. Through the machine an open VM reaches the server
+// splitRoutes puts behind a link of the machine's own.
 func TestKVMTeamTaps(t *testing.T) {
 	e := kvmEngine(t)
 	if links, err := net.Interfaces(); err == nil {
@@ -67,39 +73,58 @@ func TestKVMTeamTaps(t *testing.T) {
 	if !held.Valid() || !other.Valid() {
 		t.Fatalf("%s or %s is no team key", held, other)
 	}
+	// Each team has an open VM and one with egress control.
 	heldVM, otherVM := held.String()+"-run-vmtap", other.String()+"-run-vmtap"
+	heldGuarded, otherGuarded := held.String()+"-run-vmtapg", other.String()+"-run-vmtapg"
 	probeVM(t, e, heldVM, false)
 	probeVM(t, e, otherVM, false)
+	probeVM(t, e, heldGuarded, true)
+	probeVM(t, e, otherGuarded, true)
+	splitRoutes(t)
+	// The link splitRoutes added is one the firewall lets open VMs out by
+	// from the next load on, as at the next VM boot.
+	if err = e.ensureNetwork(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	const beyond = "198.51.100.1"
+	through := beyond + ":8080"
+	if got := dial(through); !strings.HasPrefix(got, "connected:") {
+		t.Fatalf("the machine does not reach the server behind its own link: %s", got)
+	}
 
-	// The machine's own services: one greets and hangs up, one answers each
-	// line it is sent on a connection it keeps.
-	greeter, err := net.Listen("tcp", proxyAddr.String()+":18090")
+	// The machine's own service: it greets, hangs up on a client that sends
+	// nothing back, and keeps the connection of one that asks it to.
+	machine := netip.AddrPortFrom(proxyAddr, egress.Port).String()
+	service, err := net.Listen("tcp", machine)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = greeter.Close() })
+	t.Cleanup(func() { _ = service.Close() })
+	kept := make(chan keptConn)
 	go func() {
-		for c, acceptErr := greeter.Accept(); acceptErr == nil; c, acceptErr = greeter.Accept() {
-			_, _ = fmt.Fprintln(c, "hello from the host")
-			_ = c.Close()
+		for c, acceptErr := service.Accept(); acceptErr == nil; c, acceptErr = service.Accept() {
+			go func() {
+				_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+				_, _ = fmt.Fprintln(c, "hello from the host")
+				r := bufio.NewReader(c)
+				if line, _ := r.ReadString('\n'); strings.TrimSpace(line) != "keep" {
+					_ = c.Close()
+					return
+				}
+				select {
+				case kept <- keptConn{c, r}:
+				case <-t.Context().Done():
+					_ = c.Close()
+				}
+			}()
 		}
 	}()
-	keeper, err := net.Listen("tcp", proxyAddr.String()+":18091")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = keeper.Close() })
-	kept := make(chan net.Conn)
-	go func() {
-		for c, acceptErr := keeper.Accept(); acceptErr == nil; c, acceptErr = keeper.Accept() {
-			kept <- c
-		}
-	}()
-	// open has key's guest connect to the keeper and send back each line it
-	// reads there, for as long as the connection lasts.
-	open := func(key string) net.Conn {
+	// open has key's guest connect to the service, ask it to keep the
+	// connection and send back each line it reads there, for as long as the
+	// connection lasts.
+	open := func(key string) keptConn {
 		t.Helper()
-		script := fmt.Sprintf(`setsid bash -c 'exec 3<>/dev/tcp/%s/18091; while read -r line <&3; do echo "$line" >&3; done' </dev/null >/dev/null 2>&1 &`, proxyAddr)
+		script := fmt.Sprintf(`setsid bash -c 'exec 3<>/dev/tcp/%s/%d; read -r greeting <&3; echo keep >&3; while read -r line <&3; do echo "$line" >&3; done' </dev/null >/dev/null 2>&1 &`, proxyAddr, egress.Port)
 		if out, code := vmRun(t, e, key, script); code != 0 {
 			t.Fatalf("open a connection from %s: %s", key, out)
 		}
@@ -109,15 +134,15 @@ func TestKVMTeamTaps(t *testing.T) {
 			return c
 		case <-time.After(10 * time.Second):
 			t.Fatalf("%s opened no connection to the host", key)
-			return nil
+			return keptConn{}
 		}
 	}
-	answers := func(c net.Conn, word string) error {
+	answers := func(c keptConn, word string) error {
 		_ = c.SetDeadline(time.Now().Add(3 * time.Second))
 		if _, writeErr := fmt.Fprintln(c, word); writeErr != nil {
 			return writeErr
 		}
-		line, readErr := bufio.NewReader(c).ReadString('\n')
+		line, readErr := c.lines.ReadString('\n')
 		if readErr != nil {
 			return readErr
 		}
@@ -138,32 +163,18 @@ func TestKVMTeamTaps(t *testing.T) {
 			t.Logf("%s: %s", what, got)
 		}
 	}
-	// What a VM reaches: the machine's own service, and a server beyond the
-	// machine where this one has a route to one.
-	targets := map[string]string{"the host": proxyAddr.String() + ":18090"}
-	var remote []netip.Addr
-	if addrs, lookupErr := net.DefaultResolver.LookupNetIP(t.Context(), "ip", "example.com"); lookupErr == nil {
-		for _, a := range addrs {
-			if a = a.Unmap(); a.Is4() && strings.HasPrefix(dial(netip.AddrPortFrom(a, 80).String()), "connected:") {
-				targets["a server beyond the host"] = netip.AddrPortFrom(a, 80).String()
-			}
-			remote = append(remote, a)
-		}
-	}
-	if targets["a server beyond the host"] == "" {
-		t.Log("example.com answers this host on no IPv4 address: the checks through the host are left out")
-	}
-	reaches := func(when, key string, want bool) {
+	// What a team's VMs reach: the machine's own service from the one with
+	// egress control, and a server beyond the machine from the open one.
+	reaches := func(when, guarded, plain string, want bool) {
 		t.Helper()
-		for what, target := range targets {
-			expect(when+", "+key+" reaches "+what, probe(t, e, key, "dial "+target), want)
-		}
+		expect(when+", "+guarded+" reaches the host", probe(t, e, guarded, "dial "+machine), want)
+		expect(when+", "+plain+" reaches a server beyond the host", probe(t, e, plain, "dial "+through), want)
 	}
 
-	reaches("before any hold", heldVM, true)
-	reaches("before any hold", otherVM, true)
-	heldConn, otherConn := open(heldVM), open(otherVM)
-	for key, c := range map[string]net.Conn{heldVM: heldConn, otherVM: otherConn} {
+	reaches("before any hold", heldGuarded, heldVM, true)
+	reaches("before any hold", otherGuarded, otherVM, true)
+	heldConn, otherConn := open(heldGuarded), open(otherGuarded)
+	for key, c := range map[string]keptConn{heldGuarded: heldConn, otherGuarded: otherConn} {
 		if err = answers(c, "open"); err != nil {
 			t.Fatalf("the connection %s opened does not answer: %v", key, err)
 		}
@@ -172,11 +183,11 @@ func TestKVMTeamTaps(t *testing.T) {
 	if err = taps.BlockNew(held); err != nil {
 		t.Fatal(err)
 	}
-	reaches("blocked", heldVM, false)
+	reaches("blocked", heldGuarded, heldVM, false)
 	if err = answers(heldConn, "blocked"); err != nil {
 		t.Errorf("a block ended a connection the team had open: %v", err)
 	}
-	reaches("beside a blocked team", otherVM, true)
+	reaches("beside a blocked team", otherGuarded, otherVM, true)
 
 	if err = taps.Cut(held); err != nil {
 		t.Fatal(err)
@@ -184,8 +195,8 @@ func TestKVMTeamTaps(t *testing.T) {
 	if err = answers(heldConn, "cut"); err == nil {
 		t.Error("a cut team's open connection still answers")
 	}
-	reaches("cut", heldVM, false)
-	reaches("beside a cut team", otherVM, true)
+	reaches("cut", heldGuarded, heldVM, false)
+	reaches("beside a cut team", otherGuarded, otherVM, true)
 	if err = answers(otherConn, "beside"); err != nil {
 		t.Errorf("a cut ended the other team's connection: %v", err)
 	}
@@ -193,11 +204,11 @@ func TestKVMTeamTaps(t *testing.T) {
 	if err = taps.Restore(held); err != nil {
 		t.Fatal(err)
 	}
-	reaches("restored", heldVM, true)
-	if err = answers(open(heldVM), "restored"); err != nil {
+	reaches("restored", heldGuarded, heldVM, true)
+	if err = answers(open(heldGuarded), "restored"); err != nil {
 		t.Errorf("a restored team's new connection does not answer: %v", err)
 	}
-	reaches("beside a restored team", otherVM, true)
+	reaches("beside a restored team", otherGuarded, otherVM, true)
 
 	// The cut team's VM goes, and the other team's next VM takes its network.
 	rec, err := e.load(heldVM)
@@ -215,52 +226,54 @@ func TestKVMTeamTaps(t *testing.T) {
 	if got, loadErr := e.load(next); loadErr != nil || got.Net != rec.Net {
 		t.Fatalf("the other team's next VM took network %+v, want the cut VM's %d: %v", got, rec.Net, loadErr)
 	}
-	reaches("on a cut team's old network", next, true)
+	expect("on a cut team's old network, "+next+" reaches a server beyond the host", probe(t, e, next, "dial "+through), true)
+	expect("cut, "+heldGuarded+" reaches the host", probe(t, e, heldGuarded, "dial "+machine), false)
 	if err = taps.Restore(held); err != nil {
 		t.Fatal(err)
 	}
 
-	if len(remote) == 0 {
-		t.Log("example.com does not resolve on this host: the address checks are left out")
-		return
+	// The proxy takes its port from the test's listener. A workspace allows
+	// the server by its address, which the proxy then checks as it checks
+	// the addresses a name resolves to.
+	if err = service.Close(); err != nil {
+		t.Fatal(err)
 	}
-	guarded := other.String() + "-run-vmtap3"
-	ws := &domain.Workspace{ID: "ws-vmtap", Environment: domain.WorkspaceEnvironment{Egress: domain.EgressPolicy{On: true, Hosts: []string{"example.com"}}}}
-	proxy := egress.New(&Runtime{vms: e}, probeStore{domain.RunID(guarded): ws}, probeBus{})
+	ws := &domain.Workspace{ID: "ws-vmtap", Environment: domain.WorkspaceEnvironment{Egress: domain.EgressPolicy{On: true, Hosts: []string{beyond}}}}
+	proxy := egress.New(&Runtime{vms: e}, probeStore{domain.RunID(otherGuarded): ws}, probeBus{})
 	if _, err = proxy.Prepare(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = proxy.Close() })
-	probeVM(t, e, guarded, true)
-	through := func() string {
-		return probe(t, e, guarded, "connect "+proxyAddr.String()+":3128 example.com:443")
+	proxied := func() string {
+		return probe(t, e, otherGuarded, "connect "+machine+" "+through)
 	}
-	if got := through(); !strings.Contains(got, " 200 ") {
+	if got := proxied(); !strings.Contains(got, " 200 ") {
 		t.Fatalf("the proxy refused a host the workspace allows: %s", got)
 	}
-	if err = taps.SetAddresses(t.Context(), proxy, remote); err != nil {
+	controller := []netip.Addr{netip.MustParseAddr(beyond)}
+	if err = taps.SetAddresses(t.Context(), proxy, controller); err != nil {
 		t.Fatal(err)
 	}
-	if got := through(); !strings.Contains(got, " 403 ") {
+	if got := proxied(); !strings.Contains(got, " 403 ") {
 		t.Errorf("the proxy connected a VM to a controller's address: %s", got)
 	}
-	beyond, routed := targets["a server beyond the host"]
-	if routed {
-		expect("an open VM reaches a controller's address", probe(t, e, otherVM, "dial "+beyond), false)
-	}
+	expect("an open VM reaches a controller's address", probe(t, e, otherVM, "dial "+through), false)
 	// A VM booted after the set is held to it too.
 	late := held.String() + "-run-vmtap4"
 	probeVM(t, e, late, false)
-	if routed {
-		expect("a VM booted later reaches a controller's address", probe(t, e, late, "dial "+beyond), false)
-	}
+	expect("a VM booted later reaches a controller's address", probe(t, e, late, "dial "+through), false)
 	if err = taps.SetAddresses(t.Context(), proxy, []netip.Addr{netip.MustParseAddr("192.0.2.99")}); err != nil {
 		t.Fatal(err)
 	}
-	if got := through(); !strings.Contains(got, " 200 ") {
+	if got := proxied(); !strings.Contains(got, " 200 ") {
 		t.Errorf("the proxy still refuses an address a later set left out: %s", got)
 	}
-	if routed {
-		expect("an open VM reaches an address a later set left out", probe(t, e, otherVM, "dial "+beyond), true)
-	}
+	expect("an open VM reaches an address a later set left out", probe(t, e, otherVM, "dial "+through), true)
+}
+
+// keptConn is a connection the test's listener kept, with what it has read
+// of it.
+type keptConn struct {
+	net.Conn
+	lines *bufio.Reader
 }
