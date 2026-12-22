@@ -269,6 +269,20 @@ func (p *Placer) FirstBoot(ctx context.Context, session string, generation int64
 	return p.answer(r, bootOf, req)(calls.FirstBoot(ctx, req))
 }
 
+// Reservation returns what is stored of the create of generation of
+// session, and whether anything is. One stored in another controller's
+// name is ErrReserved.
+func (p *Placer) Reservation(session string, generation int64) (Reservation, bool, error) {
+	r, ok, err := p.cfg.Reservations.Load(p.cfg.Scope.key(session, generation))
+	switch {
+	case err != nil || !ok:
+		return Reservation{}, false, err
+	case r.scope() != p.cfg.Scope:
+		return Reservation{}, false, fmt.Errorf("%w: it was made in another controller's name", ErrReserved)
+	}
+	return r, true, nil
+}
+
 // vm is the CPU and memory ceilings of the VM spec asks for, as the
 // worker's create reads them, and the SHA-256 of spec, when w is a create
 // to ask for.

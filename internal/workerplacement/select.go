@@ -156,6 +156,15 @@ func (r Request) statement(worker string, seq int64) placementv1.Statement {
 	}
 }
 
+// Statement is the create statement of r's selection, unsigned, and false
+// before a worker was selected.
+func (r Reservation) Statement() (placementv1.Statement, bool) {
+	if !r.selected() {
+		return placementv1.Statement{}, false
+	}
+	return r.Request.statement(r.Worker, r.Seq), true
+}
+
 // selected returns the statement to sign for reply when reply is a
 // selection for r and nothing else: every field r gave comes back as it
 // was given, and the service filled in a worker, a serve order and that

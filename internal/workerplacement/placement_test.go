@@ -690,3 +690,47 @@ func TestNewRefusesAPlacerThatLacksAPart(t *testing.T) {
 		}
 	}
 }
+
+// What a Placer gives of a create is what it stored of it: nothing before
+// the create was asked for, a request with no statement while no worker
+// is selected, then the very statement the worker was sent. A controller
+// at another epoch is given none of it.
+func TestAReservationIsReadAsItWasStored(t *testing.T) {
+	s := newSite(t)
+	p := s.placer(teamA)
+	if _, ok, err := p.Reservation("run-1", 1); ok || err != nil {
+		t.Fatalf("Reservation before any create = %v, %v", ok, err)
+	}
+	s.service.down = ErrUnavailable
+	if _, err := p.Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("Create with no worker to give: %v", err)
+	}
+	r, ok, err := p.Reservation("run-1", 1)
+	if err != nil || !ok || r != s.kept() {
+		t.Fatalf("Reservation with no worker selected = %+v, %v, %v", r, ok, err)
+	}
+	if st, selected := r.Statement(); selected {
+		t.Fatalf("a reservation with no worker selected states %+v", st)
+	}
+	s.heal()
+	if _, err = p.Create(t.Context(), wanted(), vmSpec()); err != nil {
+		t.Fatal(err)
+	}
+	if r, ok, err = p.Reservation("run-1", 1); err != nil || !ok || r != s.kept() || r.Create.State != statusDone {
+		t.Fatalf("Reservation after the create = %+v, %v, %v", r, ok, err)
+	}
+	if st, selected := r.Statement(); !selected || len(s.machine.stated) != 1 || st != s.machine.stated[0] {
+		t.Fatalf("the reservation states %+v, %v, and the worker was sent %+v", st, selected, s.machine.stated)
+	}
+	if _, ok, err = p.Reservation("run-1", 2); ok || err != nil {
+		t.Fatalf("Reservation of a generation never asked for = %v, %v", ok, err)
+	}
+	later := p.cfg
+	later.Scope.Epoch++
+	if p, err = New(later); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err = p.Reservation("run-1", 1); ok || !errors.Is(err, ErrReserved) {
+		t.Fatalf("Reservation at a later epoch = %v, %v", ok, err)
+	}
+}
