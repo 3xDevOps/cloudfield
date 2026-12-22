@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"sync"
 	"time"
@@ -21,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
+	"github.com/3xDevOps/cloudfield/internal/hostlink/teamend"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
 	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
@@ -202,7 +202,7 @@ func (e *stageEnd) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.C
 // guestStream serves the git service of the VM a stream names to the
 // controller, on the stream: only for a session of the end's own team at
 // the generation its disks are bound to, only its git port, and through
-// a relay that knows the session by its own ID alone.
+// the worker's own relay, which knows the session by its own ID alone.
 func (e *stageEnd) guestStream(ctx context.Context, nc ssh.NewChannel) {
 	var t hosttunnel.Target
 	if err := json.Unmarshal(nc.ExtraData(), &t); err != nil || t.Port != guest.GitPort {
@@ -224,7 +224,7 @@ func (e *stageEnd) guestStream(ctx context.Context, nc ssh.NewChannel) {
 	}
 	go ssh.DiscardRequests(reqs)
 	srv := grpc.NewServer()
-	guestpb.RegisterGitServer(srv, &stageRelay{logical: t.RunID, physical: physical, git: m.git})
+	guestpb.RegisterGitServer(srv, teamend.Relay(t.RunID, physical, m.git))
 	lis := &stageListener{conn: make(chan net.Conn, 1), done: make(chan struct{})}
 	lis.conn <- stageChannel{Channel: ch, closed: lis.end}
 	stop := context.AfterFunc(ctx, lis.end)
@@ -258,113 +258,3 @@ func (l *stageListener) Close() error {
 }
 
 func (*stageListener) Addr() net.Addr { return stageAddr{} }
-
-// stageRelay is the git service of one VM as a controller's recovery
-// reaches it: the five calls a recovery makes, each for the session's own
-// ID, which the relay gives the guest as the machine's key. Any other key
-// is refused as unknown, the machine's own included, and every other
-// call is unimplemented.
-type stageRelay struct {
-	guestpb.UnimplementedGitServer
-	logical, physical string
-	git               guestpb.GitClient
-}
-
-func (r *stageRelay) key(key string) (string, error) {
-	if key != r.logical {
-		return "", status.Error(codes.NotFound, "no such checkout")
-	}
-	return r.physical, nil
-}
-
-func (r *stageRelay) Setup(ctx context.Context, req *guestpb.SetupRequest) (*guestpb.SetupReply, error) {
-	if len(req.GetCheckouts()) != 1 {
-		return nil, status.Error(codes.InvalidArgument, "a replacement has one checkout")
-	}
-	var err error
-	if req.Checkouts[0].Key, err = r.key(req.Checkouts[0].GetKey()); err != nil {
-		return nil, err
-	}
-	reply, err := r.git.Setup(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	for _, reset := range reply.GetResets() {
-		if reset.GetKey() != r.physical {
-			return nil, status.Error(codes.Internal, "the guest answered for another checkout")
-		}
-		reset.Key = r.logical
-	}
-	return reply, nil
-}
-
-func (r *stageRelay) Stage(ctx context.Context, req *guestpb.StageRequest) (*guestpb.StageReply, error) {
-	var err error
-	if req.Key, err = r.key(req.GetKey()); err != nil {
-		return nil, err
-	}
-	return r.git.Stage(ctx, req)
-}
-
-func (r *stageRelay) ApplyTree(ctx context.Context, req *guestpb.ApplyTreeRequest) (*guestpb.ApplyTreeReply, error) {
-	var err error
-	if req.Key, err = r.key(req.GetKey()); err != nil {
-		return nil, err
-	}
-	return r.git.ApplyTree(ctx, req)
-}
-
-func (r *stageRelay) Carry(req *guestpb.CarryRequest, out guestpb.Git_CarryServer) error {
-	var err error
-	if req.Key, err = r.key(req.GetKey()); err != nil {
-		return err
-	}
-	in, err := r.git.Carry(out.Context(), req)
-	if err != nil {
-		return err
-	}
-	for {
-		reply, recvErr := in.Recv()
-		if errors.Is(recvErr, io.EOF) {
-			return nil
-		}
-		if recvErr != nil {
-			return recvErr
-		}
-		if err = out.Send(reply); err != nil {
-			return err
-		}
-	}
-}
-
-// Install passes the chunks on. Only the first names the checkout.
-func (r *stageRelay) Install(in guestpb.Git_InstallServer) error {
-	out, err := r.git.Install(in.Context())
-	if err != nil {
-		return err
-	}
-	for first := true; ; first = false {
-		chunk, recvErr := in.Recv()
-		if errors.Is(recvErr, io.EOF) {
-			break
-		}
-		if recvErr != nil {
-			return recvErr
-		}
-		if first {
-			if chunk.Key, err = r.key(chunk.GetKey()); err != nil {
-				return err
-			}
-		} else if chunk.GetKey() != "" {
-			return status.Error(codes.InvalidArgument, "a later chunk names a checkout")
-		}
-		if err = out.Send(chunk); err != nil {
-			break
-		}
-	}
-	reply, err := out.CloseAndRecv()
-	if err != nil {
-		return err
-	}
-	return in.SendAndClose(reply)
-}
