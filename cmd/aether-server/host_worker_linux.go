@@ -249,6 +249,28 @@ func (k *keptApart) cover(ctx context.Context, addrs []netip.Addr) error {
 	return nil
 }
 
+// starting keeps the VMs off the fleet service and off the controller of
+// every order this machine holds, in one call, before any VM runs. One
+// controller that cannot be resolved fails it with nothing set.
+func (k *keptApart) starting(ctx context.Context, service []netip.Addr, targets []workercheck.DialTarget) error {
+	all := slices.Clone(service)
+	for _, target := range targets {
+		host, _, err := net.SplitHostPort(target.Address)
+		if err != nil {
+			return fmt.Errorf("host serve: the address of team %s's controller: %w", target.Team, err)
+		}
+		found, err := k.resolve(ctx, host)
+		if err != nil || len(found) == 0 {
+			return fmt.Errorf("host serve: resolve team %s's controller, which the VMs must not reach: %w", target.Team, errors.Join(err, errors.New("it has no address")))
+		}
+		all = append(all, found...)
+	}
+	if err := k.cover(ctx, all); err != nil {
+		return fmt.Errorf("host serve: keep the VMs off the fleet service and the controllers: %w", err)
+	}
+	return nil
+}
+
 // dialing keeps the VMs off the controller at target before this machine
 // dials it, and returns target with the one address to dial, which is
 // among those the VMs are kept off: the name is not resolved again.
@@ -349,10 +371,6 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	}
 	pushed := egress.NewPushed()
 	proxy := egress.New(engine, pushed, noTimeline{})
-	proxy.Block(service)
-	if _, err = proxy.Prepare(ctx); err != nil {
-		return fmt.Errorf("host serve: start the egress proxy: %w", err)
-	}
 	taps, err := engine.TeamTaps()
 	if err != nil {
 		return err
@@ -365,11 +383,6 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 			return net.DefaultResolver.LookupNetIP(resolving, "ip", host)
 		},
 	}
-	// Before any link opens: the fleet service's addresses alone.
-	if err = apart.cover(ctx, service); err != nil {
-		return fmt.Errorf("host serve: keep the VMs off the fleet service: %w", err)
-	}
-	defer func() { err = errors.Join(err, proxy.Close()) }()
 	if err = fleetlink.ClearStarting(dir); err != nil {
 		return err
 	}
@@ -435,6 +448,16 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if err = sessions.Recover(ctx); err != nil {
 		return fmt.Errorf("host serve: hold the VMs this machine already has: %w", err)
 	}
+	// Still frozen: no VM runs before it is kept off the fleet service and
+	// off every controller this machine holds an order for, and a start
+	// that cannot do that leaves the group frozen.
+	if err = apart.starting(ctx, service, sessions.HeldTargets()); err != nil {
+		return err
+	}
+	if _, err = proxy.Prepare(ctx); err != nil {
+		return fmt.Errorf("host serve: start the egress proxy: %w", err)
+	}
+	defer func() { err = errors.Join(err, proxy.Close()) }()
 	if err = freezer.Lift(ctx); err != nil {
 		return fmt.Errorf("host serve: let the teams' slices run under their own holds: %w", err)
 	}

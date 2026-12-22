@@ -314,3 +314,51 @@ func TestAControllerIsKeptFromTheVMsBeforeItIsDialed(t *testing.T) {
 	dial("the moved controller", teamA, "moved.example:443", "192.0.2.30:443", all...)
 	dial("the other team after the move", teamB, "b.example:8443", "192.0.2.21:8443")
 }
+
+// A start keeps the VMs off the fleet service and every controller it
+// holds an order for in one call. A controller that cannot be resolved
+// sets nothing, and a set that is not taken fails the start, which is
+// then made again in full.
+func TestAStartKeepsEveryControllerFromTheVMsAtOnce(t *testing.T) {
+	t.Parallel()
+	var (
+		sets   [][]netip.Addr
+		refuse error
+	)
+	kept := &keptApart{
+		set: func(_ context.Context, addrs []netip.Addr) error {
+			sets = append(sets, slices.Clone(addrs))
+			return refuse
+		},
+		resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
+			switch host {
+			case "a.example":
+				return []netip.Addr{netip.MustParseAddr("192.0.2.10")}, nil
+			case "b.example":
+				return []netip.Addr{netip.MustParseAddr("192.0.2.20")}, nil
+			}
+			return nil, errors.New("no such host")
+		},
+	}
+	service := []netip.Addr{netip.MustParseAddr("192.0.2.1")}
+	held := []workercheck.DialTarget{
+		{Team: "team-a", Address: "a.example:443"}, {Team: "team-b", Address: "b.example:443", Withdrawn: true},
+	}
+	unknown := append(slices.Clone(held), workercheck.DialTarget{Team: "team-c", Address: "gone.example:443"})
+	if err := kept.starting(t.Context(), service, unknown); err == nil || len(sets) != 0 {
+		t.Fatalf("a start with a controller it cannot resolve = %v, after %d sets", err, len(sets))
+	}
+	refuse = errors.New("the firewall took nothing")
+	if err := kept.starting(t.Context(), service, held); !errors.Is(err, refuse) {
+		t.Fatalf("a start whose set was not taken = %v", err)
+	}
+	refuse = nil
+	want := []netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.10"), netip.MustParseAddr("192.0.2.20")}
+	if err := kept.starting(t.Context(), service, held); err != nil || len(sets) != 2 || !slices.Equal(sets[1], want) {
+		t.Fatalf("the start made again = %v, with %v", err, sets)
+	}
+	// Nothing is left for the first dial to set.
+	if got, err := kept.dialing(t.Context(), held[0]); err != nil || got.Address != "192.0.2.10:443" || len(sets) != 2 {
+		t.Errorf("the first dial after the start = %+v, %v, after %d sets", got, err, len(sets))
+	}
+}
