@@ -233,16 +233,16 @@ func TestATeamWithNoKnownPartIsHeldToNothing(t *testing.T) {
 }
 
 // Before a controller is dialed the VMs are kept off its addresses, with
-// the fleet service's and every other team's still in the set. A team's
-// earlier addresses stay in the call that replaces them. An address that
-// cannot be resolved or a set that is not taken dials nobody, and leaves
-// what the team had.
+// the fleet service's and every address covered before still in the set:
+// none is given up, whichever team it was of. The address dialed is one
+// of those covered. A set already taken is not given again, unless a call
+// failed since. An address that cannot be resolved or a set that is not
+// taken dials nobody.
 func TestAControllerIsKeptFromTheVMsBeforeItIsDialed(t *testing.T) {
 	t.Parallel()
-	service := netip.MustParseAddr("192.0.2.1")
 	hosts := map[string][]netip.Addr{
 		"a.example":     {netip.MustParseAddr("192.0.2.10")},
-		"b.example":     {netip.MustParseAddr("192.0.2.20"), netip.MustParseAddr("192.0.2.21")},
+		"b.example":     {netip.MustParseAddr("192.0.2.21"), netip.MustParseAddr("192.0.2.20")},
 		"moved.example": {netip.MustParseAddr("192.0.2.30")},
 	}
 	var (
@@ -251,11 +251,8 @@ func TestAControllerIsKeptFromTheVMsBeforeItIsDialed(t *testing.T) {
 	)
 	kept := &keptApart{
 		set: func(_ context.Context, addrs []netip.Addr) error {
-			if refuse != nil {
-				return refuse
-			}
 			sets = append(sets, slices.Clone(addrs))
-			return nil
+			return refuse
 		},
 		resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
 			if found, ok := hosts[host]; ok {
@@ -263,21 +260,8 @@ func TestAControllerIsKeptFromTheVMsBeforeItIsDialed(t *testing.T) {
 			}
 			return nil, errors.New("no such host")
 		},
-		service: []netip.Addr{service}, of: map[teamkey.Key][]netip.Addr{},
 	}
 	teamA, teamB := teamkey.Key("team-a"), teamkey.Key("team-b")
-	dial := func(team teamkey.Key, address string) error {
-		return kept.dialing(t.Context(), workercheck.DialTarget{Team: team, Address: address})
-	}
-	last := func() []netip.Addr {
-		t.Helper()
-		if len(sets) == 0 {
-			t.Fatal("no set was given")
-		}
-		got := slices.Clone(sets[len(sets)-1])
-		slices.SortFunc(got, func(x, y netip.Addr) int { return x.Compare(y) })
-		return got
-	}
 	addrs := func(of ...string) []netip.Addr {
 		var want []netip.Addr
 		for _, a := range of {
@@ -285,33 +269,48 @@ func TestAControllerIsKeptFromTheVMsBeforeItIsDialed(t *testing.T) {
 		}
 		return want
 	}
+	// dial checks one dial: the address it is to use, and the set given
+	// for it, nil where none is.
+	dial := func(what string, team teamkey.Key, address, to string, set ...string) {
+		t.Helper()
+		before := len(sets)
+		got, err := kept.dialing(t.Context(), workercheck.DialTarget{Team: team, Address: address, Epoch: 4})
+		if err != nil || got.Address != to || got.Team != team || got.Epoch != 4 {
+			t.Fatalf("%s: dials %+v, %v, want %s", what, got, err, to)
+		}
+		switch {
+		case len(set) == 0 && len(sets) != before:
+			t.Fatalf("%s: gave the set %v again", what, sets[len(sets)-1])
+		case len(set) != 0 && (len(sets) != before+1 || !slices.Equal(sets[before], addrs(set...))):
+			t.Fatalf("%s: gave %v, want %v", what, sets[before:], set)
+		}
+	}
 
-	if err := dial(teamA, "a.example:443"); err != nil || !slices.Equal(last(), addrs("192.0.2.1", "192.0.2.10")) {
-		t.Fatalf("the first team's dial = %v, with %v kept", err, sets)
+	if err := kept.cover(t.Context(), addrs("192.0.2.1")); err != nil || len(sets) != 1 || !slices.Equal(sets[0], addrs("192.0.2.1")) {
+		t.Fatalf("the fleet service's addresses: %v, %v", err, sets)
 	}
-	if err := dial(teamB, "b.example:443"); err != nil || !slices.Equal(last(), addrs("192.0.2.1", "192.0.2.10", "192.0.2.20", "192.0.2.21")) {
-		t.Fatalf("the second team's dial = %v, with %v kept", err, sets)
-	}
-	if err := dial(teamA, "a.example:443"); err != nil || len(sets) != 2 {
-		t.Errorf("the same controller dialed again = %v, after %d sets", err, len(sets))
-	}
+	dial("the first team", teamA, "a.example:443", "192.0.2.10:443", "192.0.2.1", "192.0.2.10")
+	dial("the second team", teamB, "b.example:8443", "192.0.2.21:8443", "192.0.2.1", "192.0.2.10", "192.0.2.20", "192.0.2.21")
+	dial("the same controller again", teamA, "a.example:443", "192.0.2.10:443")
 
+	given := len(sets)
 	for _, address := range []string{"gone.example:443", "a.example"} {
-		if err := dial(teamA, address); err == nil || len(sets) != 2 {
-			t.Errorf("%q was dialed: %v, after %d sets", address, err, len(sets))
+		if got, err := kept.dialing(t.Context(), workercheck.DialTarget{Team: teamA, Address: address}); err == nil || len(sets) != given {
+			t.Errorf("%q was dialed as %+v after %d sets", address, got, len(sets)-given)
 		}
 	}
 	refuse = errors.New("the firewall took nothing")
-	if err := dial(teamA, "moved.example:443"); !errors.Is(err, refuse) {
+	if _, err := kept.dialing(t.Context(), workercheck.DialTarget{Team: teamA, Address: "moved.example:443"}); !errors.Is(err, refuse) {
 		t.Errorf("a dial whose addresses were not kept = %v", err)
 	}
+	// After a failure the set is given again even where it is one taken
+	// before, and the address a team moved from stays in it.
+	if _, err := kept.dialing(t.Context(), workercheck.DialTarget{Team: teamB, Address: "b.example:8443"}); !errors.Is(err, refuse) {
+		t.Errorf("a set owed after a failure was not given again: %v", err)
+	}
 	refuse = nil
-	if err := dial(teamA, "moved.example:443"); err != nil || !slices.Equal(last(), addrs("192.0.2.1", "192.0.2.10", "192.0.2.20", "192.0.2.21", "192.0.2.30")) {
-		t.Fatalf("the moved controller's dial = %v, with %v kept", err, sets)
-	}
-	// The earlier address is given up at the next change, and one two
-	// teams share is given once.
-	if err := dial(teamB, "moved.example:443"); err != nil || !slices.Equal(last(), addrs("192.0.2.1", "192.0.2.20", "192.0.2.21", "192.0.2.30")) {
-		t.Fatalf("the next change = %v, with %v kept", err, sets)
-	}
+	all := []string{"192.0.2.1", "192.0.2.10", "192.0.2.20", "192.0.2.21", "192.0.2.30"}
+	dial("the set owed", teamB, "b.example:8443", "192.0.2.21:8443", "192.0.2.1", "192.0.2.10", "192.0.2.20", "192.0.2.21")
+	dial("the moved controller", teamA, "moved.example:443", "192.0.2.30:443", all...)
+	dial("the other team after the move", teamB, "b.example:8443", "192.0.2.21:8443")
 }

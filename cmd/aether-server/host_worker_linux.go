@@ -187,7 +187,7 @@ func workerConnect(dir string, sessions *fleetsession.Sessions, kept *keptApart,
 			return err
 		}
 		// No link opens to an address the VMs can still reach.
-		if err = kept.dialing(ctx, target); err != nil {
+		if target, err = kept.dialing(ctx, target); err != nil {
 			return err
 		}
 		err = teamend.Serve(ctx, teamend.Conn{
@@ -214,48 +214,58 @@ func workerConnect(dir string, sessions *fleetsession.Sessions, kept *keptApart,
 }
 
 // keptApart is the addresses no VM of this machine reaches: the fleet
-// service's and each team's controller's, as this machine last dialed it.
-// set takes the whole of them at every change, one call at a time
-// ((*vm.TeamTaps).SetAddresses).
+// service's and those of each controller this process dialed. set takes
+// the whole of them, one call at a time ((*vm.TeamTaps).SetAddresses).
+// None is given up: a connection that ended retires no address, and
+// nothing here says that one is retired.
 type keptApart struct {
 	set     func(ctx context.Context, addrs []netip.Addr) error
 	resolve func(ctx context.Context, host string) ([]netip.Addr, error)
-	service []netip.Addr
 
 	mu sync.Mutex
-	// of is each team's controller addresses, as given to set last.
-	of map[teamkey.Key][]netip.Addr
+	// taken is the set the last call that succeeded took, in order.
+	taken []netip.Addr
+	// owed says a call failed since: the next one is made whatever it
+	// would set.
+	owed bool
+}
+
+// cover has set take addrs with all it took before, unless it took
+// exactly that already and no call failed since.
+func (k *keptApart) cover(ctx context.Context, addrs []netip.Addr) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	all := slices.Concat(k.taken, addrs)
+	slices.SortFunc(all, func(x, y netip.Addr) int { return x.Compare(y) })
+	all = slices.Compact(all)
+	if !k.owed && k.taken != nil && slices.Equal(all, k.taken) {
+		return nil
+	}
+	if err := k.set(ctx, all); err != nil {
+		k.owed = true
+		return err
+	}
+	k.taken, k.owed = all, false
+	return nil
 }
 
 // dialing keeps the VMs off the controller at target before this machine
-// dials it. A team's earlier addresses are kept until set has taken its
-// new ones, and an error leaves the earlier ones the team's.
-func (k *keptApart) dialing(ctx context.Context, target workercheck.DialTarget) error {
-	host, _, err := net.SplitHostPort(target.Address)
+// dials it, and returns target with the one address to dial, which is
+// among those the VMs are kept off: the name is not resolved again.
+func (k *keptApart) dialing(ctx context.Context, target workercheck.DialTarget) (workercheck.DialTarget, error) {
+	host, port, err := net.SplitHostPort(target.Address)
 	if err != nil {
-		return fmt.Errorf("host serve: the address of team %s's controller: %w", target.Team, err)
+		return target, fmt.Errorf("host serve: the address of team %s's controller: %w", target.Team, err)
 	}
 	found, err := k.resolve(ctx, host)
 	if err != nil || len(found) == 0 {
-		return fmt.Errorf("host serve: resolve team %s's controller, which the VMs must not reach: %w", target.Team, errors.Join(err, errors.New("it has no address")))
+		return target, fmt.Errorf("host serve: resolve team %s's controller, which the VMs must not reach: %w", target.Team, errors.Join(err, errors.New("it has no address")))
 	}
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	earlier := k.of[target.Team]
-	if slices.Equal(earlier, found) {
-		return nil
+	if err = k.cover(ctx, found); err != nil {
+		return target, fmt.Errorf("host serve: keep the VMs off team %s's controller: %w", target.Team, err)
 	}
-	all := slices.Concat(k.service, found)
-	// The team's own earlier ones stay until the call has succeeded.
-	for _, addrs := range k.of {
-		all = append(all, addrs...)
-	}
-	slices.SortFunc(all, func(x, y netip.Addr) int { return x.Compare(y) })
-	if err = k.set(ctx, slices.Compact(all)); err != nil {
-		return fmt.Errorf("host serve: keep the VMs off team %s's controller: %w", target.Team, err)
-	}
-	k.of[target.Team] = found
-	return nil
+	target.Address = net.JoinHostPort(found[0].Unmap().String(), port)
+	return target, nil
 }
 
 // inventoryEvery is how often a machine sends what it holds: as often as
@@ -352,10 +362,9 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		resolve: func(resolving context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(resolving, "ip", host)
 		},
-		service: service, of: map[teamkey.Key][]netip.Addr{},
 	}
 	// Before any link opens: the fleet service's addresses alone.
-	if err = kept.set(ctx, service); err != nil {
+	if err = kept.cover(ctx, service); err != nil {
 		return fmt.Errorf("host serve: keep the VMs off the fleet service: %w", err)
 	}
 	defer func() { err = errors.Join(err, proxy.Close()) }()
