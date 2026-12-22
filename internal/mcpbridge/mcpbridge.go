@@ -99,13 +99,17 @@ func Run(ctx context.Context, cfg Config) error {
 func instructions(ctx context.Context, socket, cli string) string {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
+	hasCard := envname.Getenv(coordtransport.RoleCardEnv) == "1"
 	var status protocol.CoordStatusResult
 	if err := coordtransport.Call(ctx, socket, protocol.MethodCoordStatus, nil, &status); err != nil {
+		if hasCard {
+			return ""
+		}
 		return coordhooks.RoleCard(coordhooks.Guide{CLI: cli})
 	}
 	g := coordhooks.StatusGuide(status)
 	g.CLI = cli
-	if envname.Getenv(coordtransport.RoleCardEnv) == "1" {
+	if hasCard {
 		return coordhooks.Brief(g)
 	}
 	return coordhooks.RoleCard(g)

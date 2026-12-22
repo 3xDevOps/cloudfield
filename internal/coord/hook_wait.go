@@ -97,16 +97,7 @@ func (s *Service) hookRunStatus(ctx context.Context, run domain.RunID) (protocol
 	if err != nil {
 		return status, internalError(protocol.MethodCoordHookStatus, err)
 	}
-	for _, p := range active {
-		if len(status.Overlaps) == protocol.CoordMaxStatusPeers {
-			break
-		}
-		if len(p.files) == 0 {
-			continue
-		}
-		files, _, _ := boundStatusFiles(p.files)
-		status.Overlaps = append(status.Overlaps, protocol.CoordOverlap{RunID: string(p.run), Files: files})
-	}
+	status.Overlaps, status.OverlapsPending = s.overlapAlerts(ctx, run, active)
 	return status, nil
 }
 

@@ -80,6 +80,9 @@ func hookRun(t *testing.T, files []string, unread bool) (*coord.Service, *store.
 	admission := control.New(control.Config{})
 	service, err := coord.New(coord.Config{
 		Dir: filepath.Join(dir, "coord"), Store: storetest.Unscoped{DB: db}, Mail: db, Bus: bus, Peers: peers,
+		PeerRisks: func(context.Context, domain.RunID, domain.RunID) map[string]string {
+			return map[string]string{"shared.go": "warning"}
+		},
 		WakeAdmission: func(_ context.Context, run domain.RunID, dispatch func() error) error {
 			return admission.Admit(string(run), dispatch)
 		},
@@ -270,6 +273,19 @@ func TestHookStopWithEmptyInboxDoesNotContinue(t *testing.T) {
 	}
 }
 
+func claudeContext(t *testing.T, raw string) string {
+	t.Helper()
+	var response struct {
+		Output struct {
+			Context string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal([]byte(raw), &response); err != nil {
+		t.Fatalf("decode Claude context %q: %v", raw, err)
+	}
+	return response.Output.Context
+}
+
 func TestCommandHooksAnnounceUnchangedStateOnce(t *testing.T) {
 	_, _, socket, _ := hookRun(t, []string{"shared.go"}, true)
 	hook := func(event, input string) string {
@@ -282,7 +298,7 @@ func TestCommandHooksAnnounceUnchangedStateOnce(t *testing.T) {
 		return out.String()
 	}
 	first := hook("PostToolBatch", "{}")
-	for _, want := range []string{"aether-internal inbox", "overlapping edits"} {
+	for _, want := range []string{"aether-internal inbox", "overlapping edits", "shared.go", "warning", "send --to"} {
 		if !strings.Contains(first, want) {
 			t.Fatalf("first hook lacks %q: %s", want, first)
 		}
@@ -304,14 +320,14 @@ func TestCommandHooksAnnounceUnchangedStateOnce(t *testing.T) {
 	}
 	compacted := hook("SessionStart", `{"hook_event_name":"SessionStart","source":"compact"}`)
 	for _, want := range []string{"role: interactive", "never report waiting", coordhooks.PeerLine, coordhooks.UntrustedRule, "aether-internal inbox", "overlapping edits"} {
-		if !strings.Contains(strings.ToLower(compacted), strings.ToLower(want)) {
+		if !strings.Contains(strings.ToLower(claudeContext(t, compacted)), strings.ToLower(want)) {
 			t.Fatalf("SessionStart(compact) lacks %q: %s", want, compacted)
 		}
 	}
 	if again := hook("PostToolBatch", "{}"); again != "" {
 		t.Fatalf("notices re-announced at compaction were announced again: %s", again)
 	}
-	if subagent := hook("SubagentStart", `{"hook_event_name":"SubagentStart","agent_id":"agent-1"}`); !strings.Contains(subagent, `"additionalContext":"`+coordhooks.SubagentRule+" "+coordhooks.SubagentPeerRule) {
+	if subagent := hook("SubagentStart", `{"hook_event_name":"SubagentStart","agent_id":"agent-1"}`); claudeContext(t, subagent) != coordhooks.SubagentRule+" "+coordhooks.SubagentPeerRule {
 		t.Fatalf("SubagentStart must hand the subagent the subagent and peer rules: %s", subagent)
 	}
 	t.Setenv(coordtransport.RoleCardEnv, "1")
@@ -351,7 +367,7 @@ func TestSubagentStartFollowsCapabilities(t *testing.T) {
 				}
 				return
 			}
-			if !strings.Contains(out, `"additionalContext":"`+tc.want+`"`) {
+			if claudeContext(t, out) != tc.want {
 				t.Fatalf("SubagentStart context = %s, want %q", out, tc.want)
 			}
 		})
@@ -483,6 +499,13 @@ func TestSessionStartAppendsTheMemoryBrief(t *testing.T) {
 			briefs.Add(1)
 			if err := briefErr.Load(); err != nil {
 				return protocol.Response{Error: err}
+			}
+			p, err := protocol.DecodeParams[protocol.MemoryBriefAgentParams](req.Params)
+			if err != nil {
+				t.Error(err)
+			}
+			if !p.Launch {
+				return memoryResult(t, protocol.MemoryBriefResult{Text: brief + "\nRecent sessions (48h):\n- unrelated work"})
 			}
 			return memoryResult(t, protocol.MemoryBriefResult{Text: brief})
 		}

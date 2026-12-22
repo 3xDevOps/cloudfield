@@ -36,7 +36,7 @@ func TestStatusCarriesOnlyTheCallersHeldLines(t *testing.T) {
 			mine: {"This session's VM waited for CPU in 38% of the last minute: the machine is busy."},
 			peer: {"This session's VM was saved to disk for memory for 10 min, until 2 min ago."},
 		}
-		st, err := h.svc.ownStatus(context.Background(), mine)
+		st, err := h.svc.ownStatus(context.Background(), mine, protocol.CoordStatusParams{Full: true})
 		if err != nil {
 			t.Fatalf("Status (disabled %v): %v", disabled, err)
 		}
@@ -51,7 +51,7 @@ func TestStatusCarriesOnlyTheCallersHeldLines(t *testing.T) {
 		}
 
 		held.lines = nil
-		if st, err = h.svc.ownStatus(context.Background(), mine); err != nil || st.VMHeldBack != nil {
+		if st, err = h.svc.ownStatus(context.Background(), mine, protocol.CoordStatusParams{Full: true}); err != nil || st.VMHeldBack != nil {
 			t.Fatalf("disabled %v: held = %q (err %v) with no lines, want none", disabled, st.VMHeldBack, err)
 		}
 		if out, _ := json.Marshal(st); strings.Contains(string(out), `"vm_held_back"`) {
@@ -60,7 +60,7 @@ func TestStatusCarriesOnlyTheCallersHeldLines(t *testing.T) {
 	}
 
 	h := newHarness(t, 1)
-	if st, err := h.svc.ownStatus(context.Background(), h.run(0)); err != nil || st.VMHeldBack != nil {
+	if st, err := h.svc.ownStatus(context.Background(), h.run(0), protocol.CoordStatusParams{}); err != nil || st.VMHeldBack != nil {
 		t.Fatalf("held = %q (err %v) without a seam, want none", st.VMHeldBack, err)
 	}
 }

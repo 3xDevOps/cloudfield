@@ -1127,6 +1127,10 @@ can merge cleanly. An overlap never blocks work. A failed diff drops stale
 overlaps until the next successful snapshot. Changes merged from the base
 and edits in extra `--repo` repositories do not count.
 
+The agent sees [overlap alerts](coordination.md#overlap-alerts) for competing
+edits or a Git conflict, not every shared file. Different lines and unknown
+comparisons remain visible in `cloudfield-internal status`.
+
 Home's **Overlaps** view lists every file that more than one live session of
 the workspace changes: one row per file, one column per session grouped by
 owner, and each session's `+a -d` for that file. Open it from Home's view
@@ -1144,8 +1148,9 @@ On a continued branch without a PR, **conflicts if merged** is informational.
 You don’t need to merge the workspace default to push a release branch.
 
 Agents in one workspace can also message each other. `cloudfield-internal status`
-inside a session lists the sessions it can reach, and protection and the message-others
-policy limit this the same way. Every message appears in **Activity** as an
+inside a session shows current overlaps, its parent and subsessions. Use
+[`status --file <path>` or `status --search "<words>"`](coordination.md#inspect-the-assignment-and-peers)
+to find other sessions it can message. Every message appears in **Activity** as an
 **Agent message** ([coordination.md](coordination.md#seeing-agent-messages)).
 
 For one goal, start one session and let it split the work across subagents or

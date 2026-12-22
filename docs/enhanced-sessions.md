@@ -489,7 +489,8 @@ reply to check the path, then choose **Retry**.
 - Relative paths and `/workspace/…` read the session's current checkout.
   For `/tmp/…`, you need permission to steer the session and use its login.
   Temporary images must be regular PNG, JPEG, GIF or WebP files up to 8 MiB,
-  not links. If the session is asleep, choose **Resume** to load them.
+  not links. If the session is asleep, choose **Resume** to load the ones
+  this page has not shown yet.
   Sessions started before the image reader was installed need a
   new sandbox. Ask the agent to copy the file into the checkout and link it
   there before closing: closing removes `/tmp`.
