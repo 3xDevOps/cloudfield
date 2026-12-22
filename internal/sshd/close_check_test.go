@@ -256,7 +256,7 @@ func TestRunCloseCheckKinds(t *testing.T) {
 		{unreadable, "", []protocol.CloseWarning{{Kind: "unmerged_work", Unconfirmed: true, Detail: "Could not confirm that commits on aether/run-unreadable are merged into main. The branch stays. Check again"}}},
 		{extra, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-extra-merge are not merged into its base branch. The branch stays; merge it or open a pull request"}}},
 		{mailed, "", []protocol.CloseWarning{{Kind: "messages", Count: 2, RunIDs: []string{string(quiet.ID)},
-			Detail: "2 messages from " + string(quiet.ID) + " (quiet) are unread or arrived in the last 30 minutes. Closing retires any still unread"}}},
+			Detail: "2 messages from " + string(quiet.ID) + " (quiet) are unread or arrived in the last 30 minutes. Closing means the agent never reads any still unread"}}},
 		{member, "", nil},
 		{awaited, "", []protocol.CloseWarning{{Kind: "awaited", RunIDs: []string{string(coordinator.ID)},
 			Detail: "Waiting for it to finish: " + string(coordinator.ID) + " (coordinator). Closing wakes them with its outcome"}}},
@@ -554,7 +554,7 @@ func TestRunCloseCheckHeldSubsessionMail(t *testing.T) {
 		return res.Runs[0].Warnings
 	}
 	messages := func(r *domain.Run) string {
-		return "1 message from " + string(r.ID) + " (" + r.Title + ") is unread or arrived in the last 30 minutes. Closing retires any still unread"
+		return "1 message from " + string(r.ID) + " (" + r.Title + ") is unread or arrived in the last 30 minutes. Closing means the agent never reads any still unread"
 	}
 
 	t.Run("finished lead, ended subsessions", func(t *testing.T) {

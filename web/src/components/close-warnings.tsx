@@ -205,7 +205,7 @@ function Explain({ warning, run, onLeave, closed }: { warning: CloseWarning; run
       )
     case 'messages':
       if (sessions === 0) break
-      return <>{warning.count} {warning.count === 1 ? 'message' : 'messages'} from {named} {warning.count === 1 ? 'is' : 'are'} unread or arrived in the last 30 minutes.{!closed && ' Closing retires any still unread.'}</>
+      return <>{warning.count} {warning.count === 1 ? 'message' : 'messages'} from {named} {warning.count === 1 ? 'is' : 'are'} unread or arrived in the last 30 minutes.{!closed && ' Closing means the agent never reads any still unread.'}</>
     case 'awaited':
       if (sessions === 0) break
       return <>{named} {sessions === 1 ? 'is' : 'are'} waiting for it to finish.{!closed && ` Closing wakes ${sessions === 1 ? 'it' : 'them'} with its outcome.`}</>

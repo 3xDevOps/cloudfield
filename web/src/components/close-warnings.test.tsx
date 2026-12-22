@@ -171,7 +171,7 @@ describe('CloseWarnings', () => {
     ] }} />)
     const items = within(screen.getByRole('list', { name: 'What closing affects' })).getAllByRole('listitem').map((li) => li.textContent)
     expect(items[1]).toMatch(/^1 subsession is still open\. Closing stops it\.Worker.*Pull request acme\/shop#9 was open when Cloudfield last checked .+\. Closing leaves it open\.Watcher is waiting for it to finish\. Closing wakes it with its outcome\.$/)
-    expect(items[0]).toBe('2 messages from Watcher are unread or arrived in the last 30 minutes. Closing retires any still unread.')
+    expect(items[0]).toBe('2 messages from Watcher are unread or arrived in the last 30 minutes. Closing means the agent never reads any still unread.')
     // A long session name wraps inside the line instead of pushing the dialog wider.
     expect(screen.getAllByRole('button', { name: 'Watcher' })[0]!.className).toMatch(/\bwhitespace-normal\b.*\bwrap-anywhere\b/)
     expect(screen.getByRole('time').getAttribute('datetime')).toBe('2026-11-03T18:20:00Z')
@@ -197,7 +197,7 @@ describe('CloseWarnings', () => {
     ['a pull request', { kind: 'pull_request', detail: '', url: 'https://github.com/acme/shop/pull/9', number: 9 },
       'Pull request acme/shop#9 was open when Cloudfield last checked. Closing leaves it open.'],
     ['mail, some from sessions the viewer cannot reach', { kind: 'messages', detail: '', count: 3, run_ids: ['run_2', 'run_3'], other_sessions: 1 },
-      '3 messages from Worker, Watcher and 1 other session are unread or arrived in the last 30 minutes. Closing retires any still unread.'],
+      '3 messages from Worker, Watcher and 1 other session are unread or arrived in the last 30 minutes. Closing means the agent never reads any still unread.'],
     ['waiting sessions', { kind: 'awaited', detail: '', run_ids: ['run_2', 'run_3'] },
       'Worker and Watcher are waiting for it to finish. Closing wakes them with its outcome.'],
     ['only a waiting session the viewer cannot reach', { kind: 'awaited', detail: '', run_ids: [], other_sessions: 1 },

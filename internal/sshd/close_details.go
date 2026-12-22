@@ -55,7 +55,7 @@ func withCloseEffect(warnings []protocol.CloseWarning) []protocol.CloseWarning {
 }
 
 func messagesDetail(n int, senders string) string {
-	return fmt.Sprintf("%d %s from %s %s unread or arrived in the last 30 minutes. Closing retires any still unread",
+	return fmt.Sprintf("%d %s from %s %s unread or arrived in the last 30 minutes. Closing means the agent never reads any still unread",
 		n, plural(n, "message", "messages"), senders, plural(n, "is", "are"))
 }
 
