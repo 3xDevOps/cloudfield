@@ -993,6 +993,20 @@ func TestAStoredNoticeWakesAnIdleSessionWithASandbox(t *testing.T) {
 	}
 }
 
+// A stored notice to a session that ended reaches nobody, and says so: its
+// sender must not count it told.
+func TestAStoredNoticeToAnEndedSessionIsAnError(t *testing.T) {
+	h := newHarness(t, 2)
+	child, parent := h.run(0), h.run(1)
+	now := time.Now()
+	if _, err := h.db.UpdateRunStatus(t.Context(), parent, domain.RunInterrupted, "", "", nil, &now); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.NotifyStored(t.Context(), child, parent, "Cloudfield keeps the checkout of your subsession", "", "child-kept:1"); err == nil {
+		t.Fatal("a notice to an ended session was reported delivered")
+	}
+}
+
 // The wake finishes just after the receipt reads the old sandbox state.
 type wakingRecipient struct{ *fakeWaker }
 

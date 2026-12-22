@@ -66,9 +66,13 @@ func (s *Service) Notify(ctx context.Context, from, to domain.RunID, body, corre
 }
 
 // NotifyStored is Notify for a notice the server sends on its own clock: a
-// recipient with no sandbox keeps it unread, and none is started for it.
+// recipient with no sandbox keeps it unread, and none is started for it. A
+// recipient that ended is an error: it gets nothing.
 func (s *Service) NotifyStored(ctx context.Context, from, to domain.RunID, body, correlation, key string) error {
-	_, err := s.notifyRun(ctx, from, to, "", body, correlation, key, true, from != to)
+	reached, err := s.notifyRun(ctx, from, to, "", body, correlation, key, true, from != to)
+	if err == nil && !reached {
+		err = fmt.Errorf("notify session %s: it has ended", to)
+	}
 	return err
 }
 

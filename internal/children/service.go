@@ -105,7 +105,8 @@ type Agents interface {
 
 // Mailer delivers a server-written message from one run to another and
 // wakes the recipient. NotifyStored is for a notice sent on a clock: a
-// recipient with no sandbox keeps it, and none is started for it.
+// recipient with no sandbox keeps it, and none is started for it. One that
+// ended gets nothing, which NotifyStored returns as an error.
 type Mailer interface {
 	Notify(ctx context.Context, from, to domain.RunID, body, correlation, key string) error
 	NotifyStored(ctx context.Context, from, to domain.RunID, body, correlation, key string) error
