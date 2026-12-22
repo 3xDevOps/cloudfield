@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // TestAnExitedAgentsLastLineReadsAsItsSessionsText: the reason of a failed
@@ -77,5 +79,55 @@ func TestAnEnhancedAgentsOutputReadsAsItsSessionsText(t *testing.T) {
 	}
 	if !carry.SessionReason(acpTurnFailedReason+"linker failed", domain.ActivityFailed) || !carry.SessionReason(appServerFailedReason+"codex app-server: initialize: linker failed", domain.ActivityWaiting) {
 		t.Error("a failed turn's or app-server's answer reads as the server's")
+	}
+}
+
+// TestABrokenWaitsConditionReadsAsItsSessionsText: the reason of a broken
+// wait or a stall is the session's text when it names a condition its agent
+// chose, and the server's when it names none.
+func TestABrokenWaitsConditionReadsAsItsSessionsText(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 29, 4, 0, 0, 0, time.UTC)
+	ago := now.Add(-2 * time.Hour)
+	unread := WaitCondition{Spec: checksSpec, State: waitPending, CreatedAt: ago}
+	ready := checking(now.Add(-30 * time.Second))
+	ready.ReadySince = ago
+	stranded := func(conditions ...WaitCondition) string {
+		t.Helper()
+		_, text, _ := classifyWait(conditions, time.Time{}, now)
+		return text
+	}
+	left := func(state string) WaitCondition {
+		return WaitCondition{Spec: checksSpec, State: state, Summary: "merged", ResolvedAt: ago}
+	}
+	owed := func(mail store.OwedMail) string {
+		mail.CreatedAt = ago
+		return owedText("run-self", &mail, ago, now)
+	}
+	for _, tc := range []struct {
+		name, text string
+		wrote      bool
+	}{
+		{"a resolved condition", stranded(left(waitResolved)), true},
+		{"an expired condition", stranded(left("expired")), true},
+		{"a failed condition", stranded(left("error")), true},
+		{"an unread condition", stranded(unread), true},
+		{"a ready pull request and an unread condition", stranded(ready, unread), true},
+		{"a notice of a condition", owed(store.OwedMail{From: "run-self", Key: "wait:1", Body: domain.WaitNoticeLead + checksSpec + " resolved: merged."}), true},
+		{"a ready pull request", stranded(ready), false},
+		{"unread conditions", conditionsUnread, false},
+		{"mail from another session", owed(store.OwedMail{From: "run-peer"}), false},
+		{"mail from a subsession", owed(store.OwedMail{From: "run-child", FromChild: true}), false},
+		{"a notice", owed(store.OwedMail{From: "run-self"}), false},
+	} {
+		reason := publicRunStatusReason(waitBrokenReasonPrefix + tc.text)
+		if got := carry.SessionReason(reason, domain.ActivityNeedsYou); tc.text == "" || got != tc.wrote {
+			t.Errorf("%s: %q reads as the session's text %v, want %v", tc.name, reason, got, tc.wrote)
+		}
+	}
+	for _, enhanced := range []bool{true, false} {
+		if reason := stalledReason(domain.RunLiveness{Phase: domain.PhaseToolRunning}, enhanced, time.Hour); carry.SessionReason(reason, domain.ActivityWaiting) {
+			t.Errorf("%q reads as the session's text", reason)
+		}
 	}
 }

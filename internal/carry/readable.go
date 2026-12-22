@@ -83,6 +83,20 @@ var agentStops = []string{"enhanced session ended: ", "enhanced session failed: 
 
 const leftOut = " ... "
 
+// serverWait matches what the scheduler writes after
+// domain.WaitBrokenReasonPrefix when it names no wait condition: a pull
+// request nobody queued (readyNotQueued), a store that cannot be read
+// (conditionsUnread), mail that started no turn (owedText) and the message
+// behind a turn of an earlier release. Any other names a condition the
+// session's agent chose.
+var serverWait = regexp.MustCompile(`^(?:` +
+	`a pull request this session waits on can merge and is not queued` + domain.MergeOrQueueIt + `|` +
+	`cannot read this session's wait conditions for over [0-9hms]+, so the agent will not be woken|` +
+	`(?:a Cloudfield notice|mail from another session|mail from subsession \S+) arrived at ` + reasonTime + ` and started no turn|` +
+	`a message has waited since ` + reasonTime + ` behind a turn that shows no progress` + domain.LegacyInterruptOrWait + `)$`)
+
+const reasonTime = `\d{4}-\d\d-\d\d \d\d:\d\d UTC`
+
 // Viewer is who reads what a session wrote. A person, built by Person,
 // reads everything. Every other Viewer is an agent: a session, with Run
 // set, which reads as a session of its own tree whatever member it runs
@@ -152,8 +166,9 @@ func (s *Service) PullRequestWriter(ctx context.Context, runs []domain.RunID) do
 // session wrote: a summary it reported (the only reason a run in an
 // activity that shows one gives), a blocked or needs-input report, a
 // reporter's own text, an agent's usage-limit message, a stale wait with
-// its summary, a failed reset's error (domain.ResetFailed), or what its
-// agent printed or answered as it failed (agentPrinted).
+// its summary, a broken wait or a stall that names a condition its agent
+// chose, a failed reset's error (domain.ResetFailed), or what its agent
+// printed or answered as it failed (agentPrinted).
 func SessionReason(reason string, activity domain.RunActivity) bool {
 	if reason == "" {
 		return false
@@ -165,6 +180,9 @@ func SessionReason(reason string, activity domain.RunActivity) bool {
 		if strings.HasPrefix(reason, prefix) {
 			return true
 		}
+	}
+	if broken, ok := strings.CutPrefix(reason, domain.WaitBrokenReasonPrefix); ok {
+		return !serverWait.MatchString(broken)
 	}
 	return strings.HasPrefix(reason, waitedSummary) && strings.Contains(reason, ": ") || agentPrinted(reason)
 }

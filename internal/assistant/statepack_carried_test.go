@@ -197,6 +197,8 @@ func TestStatePackReadsACarriedStatusReasonByReader(t *testing.T) {
 	}{
 		{"agent exited 1: quokka boom", true},
 		{"agent exited 1", false},
+		{"wait broken: pr:acme/quokka#7:checks resolved, but the agent was not woken", true},
+		{"wait broken: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn", false},
 	} {
 		for _, member := range []*domain.Member{ada, di} {
 			for _, run := range []*domain.Run{carried, ordinary} {

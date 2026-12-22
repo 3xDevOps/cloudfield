@@ -284,6 +284,18 @@ func TestSessionReasonIsTextTheSessionWrote(t *testing.T) {
 		{"agent not running: the agent exited with code 1", domain.ActivityWaiting, false},
 		{"codex app-server unavailable: codex app-server: initialize: ibex", domain.ActivityWaiting, true},
 		{"codex app-server unavailable: start the bridge: not found", domain.ActivityWaiting, false},
+		{"wait broken: pr:acme/ibex#7:checks resolved, but the agent was not woken", domain.ActivityNeedsYou, true},
+		{"wait broken: cannot read pr:acme/ibex#7:checks for over 1h, so the agent will not be woken", domain.ActivityNeedsYou, true},
+		{"wait broken: a pull request this session waits on can merge and is not queued: merge or queue it; pr:acme/ibex#7:checks resolved, but the agent was not woken", domain.ActivityNeedsYou, true},
+		{"wait broken: pr:acme/ibex#7:checks resolved; the agent was told at 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou, true},
+		{"wait broken: a pull request this session waits on can merge and is not queued: merge or queue it", domain.ActivityNeedsYou, false},
+		{"wait broken: cannot read this session's wait conditions for over 1h, so the agent will not be woken", domain.ActivityNeedsYou, false},
+		{"wait broken: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou, false},
+		{"wait broken: mail from subsession run-8xmp4s47n1 arrived at 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou, false},
+		{"wait broken: a Cloudfield notice arrived at 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou, false},
+		{"wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it", domain.ActivityNeedsYou, false},
+		{"Stalled: 2 queued messages have waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.", domain.ActivityNeedsYou, false},
+		{"stalled: no output or file changes for 5m0s", domain.ActivityWaiting, false},
 	} {
 		if got := carry.SessionReason(c.reason, c.activity); got != c.want {
 			t.Errorf("SessionReason(%q, %q) = %v, want %v", c.reason, c.activity, got, c.want)
@@ -421,6 +433,8 @@ func TestAStatusReasonWithTheSessionsWordsReadsAsTheLineOutsideItsTree(t *testin
 		}{
 			{"agent exited 1: ibex: no such file", "", true},
 			{"agent exited 1", "", false},
+			{"wait broken: pr:acme/ibex#7:checks resolved, but the agent was not woken", domain.ActivityNeedsYou, true},
+			{"wait broken: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou, false},
 		} {
 			for _, run := range []*domain.Run{root, outside} {
 				want, hidden := c.reason, false
