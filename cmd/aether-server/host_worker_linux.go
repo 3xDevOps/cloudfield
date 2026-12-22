@@ -438,6 +438,18 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		slog.Warn("host serve: some VMs' sockets do not listen again", "error", reattachErr)
 	}
 	teams.BindStreams(listeners)
+	opts.RetireHeldVM, err = sessions.RetireHeldVM(fleetsession.HeldParts{
+		Frozen:           fence.Frozen,
+		QuarantineVM:     teams.Quarantine,
+		Untouched:        func(err error) bool { return errors.Is(err, hostvm.ErrQuarantineRefused) },
+		QuarantineDisks:  disks.Quarantine,
+		FinishQuarantine: teams.FinishQuarantine,
+		Accounts:         accounts,
+		AuditPath:        filepath.Join(dir, "host", "retired-held.jsonl"),
+	})
+	if err != nil {
+		return fmt.Errorf("host serve: prepare to retire held VMs: %w", err)
+	}
 	exporting, staging, err := workerScratch(dir)
 	if err != nil {
 		return err
