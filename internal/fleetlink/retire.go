@@ -1,6 +1,15 @@
 package fleetlink
 
-import "github.com/3xDevOps/cloudfield/wire/signed"
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
+)
 
 // ActionRetireHeldVM is the action of a RetireHeldVMOrder.
 const ActionRetireHeldVM = "retire-held-vm"
@@ -42,4 +51,73 @@ type RetireHeldVMOrder struct {
 	Actor             string      `json:"actor"`
 	IssuedAt          signed.Time `json:"issued_at"`
 	NotAfter          signed.Time `json:"not_after"`
+}
+
+// check is nil for an order that is whole and for workerID in t's cell.
+// Whether the order is in its dates, and all it says of the team, the VM
+// and the controller, is for Options.RetireHeldVM.
+func (o RetireHeldVMOrder) check(t *trust, workerID string) error {
+	switch {
+	case o.Version != documentVersion:
+		return fmt.Errorf("the machine order is version %d and this machine reads %d", o.Version, documentVersion)
+	case o.Operator != t.Operator || o.CellID != t.CellID || o.WorkerID != workerID:
+		return fmt.Errorf("the machine order is for worker %q in cell %q, not this machine", o.WorkerID, o.CellID)
+	case o.OrderID == "" || o.TeamID == "" || o.Session == "" || o.CreateID == "" || o.CurrentController == "" || o.Actor == "" ||
+		o.Epoch < 1 || o.WithdrawalSeq < 1 || o.Generation < 1:
+		return errors.New("the machine order to retire a held VM names no id, team, session, create, controller, actor, epoch, withdrawal number or generation")
+	case o.AdmissionEpoch < 1 || o.AdmissionEpoch >= o.Epoch:
+		return fmt.Errorf("the machine order to retire a held VM has admission epoch %d, which is not one before its epoch %d", o.AdmissionEpoch, o.Epoch)
+	case !o.IssuedAt.Before(o.NotAfter.Time):
+		return errors.New("the machine order to retire a held VM does not end after it was issued")
+	}
+	return nil
+}
+
+// retire takes one order to retire a held VM, the payload of token, which
+// a placement key signed. applied says every document of the order's
+// reply was applied: the order follows them, as a removal does, and one
+// that waits is no error of its own. An order is handed to
+// Options.RetireHeldVM only when one is set, the order is whole and for
+// this machine, and its id is bound to it; nothing of any other is kept.
+// Each one is written to the log with what became of it and, once it is
+// read whole, with what it names: never the signed order or a key.
+func (w *worker) retire(ctx context.Context, payload []byte, token string, applied bool, now time.Time) error {
+	var o RetireHeldVMOrder
+	if err := decode(signed.MachineOrder, payload, &o); err != nil {
+		slog.Warn(retireAudit, "outcome", retireMalformed)
+		return err
+	}
+	audit := func(outcome string, err error) {
+		attrs := []any{
+			"outcome", outcome, "actor", o.Actor, "worker", o.WorkerID, "team", o.TeamID, "session", o.Session,
+			"generation", o.Generation, "create", o.CreateID, "order", o.OrderID, "epoch", o.Epoch, "admission_epoch", o.AdmissionEpoch,
+		}
+		if err != nil {
+			attrs = append(attrs, "error", err)
+		}
+		slog.Warn(retireAudit, attrs...)
+	}
+	if w.opts.RetireHeldVM == nil {
+		audit(retireOff, nil)
+		return fmt.Errorf("the machine order asks for %q, which this machine does not do", ActionRetireHeldVM)
+	}
+	if err := o.check(&w.joined.trust, w.joined.WorkerID); err != nil {
+		audit(retireRefused, err)
+		return err
+	}
+	if !applied {
+		audit(retireWaiting, nil)
+		return nil
+	}
+	if err := w.bind(o.OrderID, token); err != nil {
+		// The reason names both signed orders by their digests.
+		audit(retireRebound, nil)
+		return err
+	}
+	if err := w.hand(ctx, w.opts.RetireHeldVM, fleet.PurposePlacement, signed.MachineOrder, token, now); err != nil {
+		audit(retireUntaken, err)
+		return err
+	}
+	audit(retireHanded, nil)
+	return nil
 }
