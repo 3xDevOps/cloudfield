@@ -113,6 +113,22 @@ func (s *workerSessions) shown(ctx context.Context, worker string) error {
 	return nil
 }
 
+// selected is nil unless a worker is already selected for generation of
+// run and a create may not be staged on it now. A create that was sent
+// before is sent again without a stage, and a made sandbox is booted
+// without one: neither leaves for a worker that is no longer shown to run
+// this server's build.
+func (s *workerSessions) selected(ctx context.Context, run string, generation int64) error {
+	r, ok, err := s.placer.Reservation(run, generation)
+	switch {
+	case err != nil:
+		return err
+	case !ok || r.Worker == "":
+		return nil
+	}
+	return s.eligible(ctx, r.Worker)
+}
+
 // eligible is nil only while a create may be staged on worker now: the
 // one build stands and worker is shown to run it.
 func (s *workerSessions) eligible(ctx context.Context, worker string) error {
@@ -132,6 +148,11 @@ func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.C
 			return nil, fmt.Errorf("server: the create of session %s names %d checkouts, and a session on workers has one", req.GetRunId(), len(checkouts))
 		}
 		if err := h.s.packs.name(req.GetRunId(), req.GetGeneration(), checkouts[0]); err != nil {
+			return nil, err
+		}
+	}
+	if op := req.GetOp(); op == "create" || op == "boot" {
+		if err := h.s.selected(ctx, req.GetRunId(), req.GetGeneration()); err != nil {
 			return nil, err
 		}
 	}

@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -477,7 +478,11 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 		if s.running, err = fleetlink.BinarySHA256(); err != nil {
 			return nil, fmt.Errorf("sessions on workers: read this server's own binary: %w", err)
 		}
-		s.build = cfg.Build
+		// The evidence and its set of workers are this server's from here
+		// on: nothing the caller changes later reaches them.
+		build := *cfg.Build
+		build.Eligible = slices.Clone(cfg.Build.Eligible)
+		s.build = &build
 	}
 	w.opened = s.reconcile
 	return s, nil
