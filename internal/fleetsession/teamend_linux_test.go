@@ -31,6 +31,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hoststage"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workerdisks"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 )
@@ -59,6 +60,15 @@ func newTeamEnd(t *testing.T, checkout []byte) *teamEnd {
 		Stage: &teamend.Stage{
 			Sessions: b.Sessions(), Disks: disks, Scratch: t.TempDir(), Turn: b.Residents().Staged,
 			Packs: func(teamkey.Key) (*hoststage.Stager, error) { return packs, nil },
+		},
+		Admitted: func(context.Context, string, int64) (workercheck.Admission, error) {
+			return workercheck.Admission{CreateID: "admitted"}, nil
+		},
+		Made: func(_ context.Context, run string, _ int64) (workercheck.Admission, error) {
+			if run != "run-made" {
+				return workercheck.Admission{}, errors.New("the create was not answered as made")
+			}
+			return workercheck.Admission{CreateID: "made"}, nil
 		},
 	}.Tunnel(b.Handle())
 

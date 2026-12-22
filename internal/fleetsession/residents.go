@@ -253,9 +253,23 @@ func (r *Residents) Admitted(ctx context.Context, run string, generation int64) 
 	return admission, nil
 }
 
-// Made is Admitted for a controller that settles a create whose answer
-// it lost.
+// Made is Admitted answered only for the generation a first boot of the
+// link's controller would start now, as madeUnderOrder reads it: the
+// machine's own record that the create was answered as made. A
+// controller that lost that answer settles the create on it. A create
+// the machine stopped during, failed or refused, and one it cannot read,
+// are refused, whatever VM it lists. It is not a Host call, and nothing
+// carries one to it yet.
 func (r *Residents) Made(ctx context.Context, run string, generation int64) (workercheck.Admission, error) {
+	l, err := r.sessions.link(ctx)
+	if err != nil {
+		return workercheck.Admission{}, refused(err)
+	}
+	if _, refusal, err := r.madeUnderOrder(ctx, l, run, generation); err != nil {
+		return workercheck.Admission{}, err
+	} else if refusal != "" {
+		return workercheck.Admission{}, status.Error(codes.FailedPrecondition, refusal)
+	}
 	return r.Admitted(ctx, run, generation)
 }
 

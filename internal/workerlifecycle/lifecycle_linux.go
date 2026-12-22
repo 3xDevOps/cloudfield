@@ -173,8 +173,11 @@ type Config struct {
 	Unstage func(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error
 	// Made reads the record the worker r selected keeps of the create it
 	// admitted for r's generation, from that worker alone, and returns
-	// nil only where that record is of exactly r's statement: its create
-	// ID, its epoch and the serve order it was selected under. It is
+	// nil only where that record is of exactly r's statement, its create
+	// ID, its epoch and the serve order it was selected under, and the
+	// worker's own record says that create was answered as made, as its
+	// first boot requires. An admission alone is not that: a create the
+	// worker stopped during has one, and is never first started. It is
 	// asked for a create that left and has no answer stored, whether or
 	// not r is closed. A record of another create, none, and a worker
 	// that does not answer are each an error, and prove nothing.
