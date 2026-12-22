@@ -282,6 +282,8 @@ export interface CloseWarning {
   url?: string
   count?: number
   run_ids?: string[]
+  /** On a subsessions warning: those of `run_ids` that have ended; `count` is the open ones. Absent from older servers. */
+  ended_run_ids?: string[]
   subsession?: string
   /** On a pull_request warning: its number and when Aether last observed it. */
   number?: number

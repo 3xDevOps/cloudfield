@@ -640,8 +640,14 @@ func TestWakeSteersOverlapsIntoAWorkingSession(t *testing.T) {
 	h := newHarness(t, 2, func(c *Config) {
 		c.WakeAdmission = allowHookWake
 		c.Waker = waker
+		c.PeerRisks = func(context.Context, domain.RunID, domain.RunID) map[string]string {
+			return map[string]string{"shared.go": "conflict"}
+		}
 	})
 	a, b := h.run(0), h.run(1)
+	want := protocol.CoordOverlapContext(protocol.CoordOverlapState([]protocol.CoordOverlap{{
+		RunID: string(a), Files: []string{"shared.go"}, Risk: "conflict", Task: "task 0", Contactable: true,
+	}}))
 	h.peers.pair(a, b, "shared.go")
 	waker.endTurn(b)
 	h.svc.wakeEnhanced(b)
@@ -650,7 +656,7 @@ func TestWakeSteersOverlapsIntoAWorkingSession(t *testing.T) {
 	}
 	waker.steerable(b)
 	h.svc.wakeEnhanced(b)
-	if got := waker.next(t); got != protocol.CoordOverlapContext(string(a)+":shared.go") {
+	if got := waker.next(t); got != want {
 		t.Fatalf("steer = %q, want the overlap notice", got)
 	}
 	h.svc.wakeEnhanced(b)
@@ -663,7 +669,7 @@ func TestWakeSteersOverlapsIntoAWorkingSession(t *testing.T) {
 	h.peers.pair(a, b, "shared.go")
 	h.advance(radarRefreshInterval)
 	h.svc.wakeEnhanced(b)
-	if got := waker.next(t); got != protocol.CoordOverlapContext(string(a)+":shared.go") {
+	if got := waker.next(t); got != want {
 		t.Fatalf("steer = %q, want an overlap that came back announced again", got)
 	}
 }

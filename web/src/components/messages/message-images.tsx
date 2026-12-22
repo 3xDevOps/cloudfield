@@ -4,7 +4,7 @@ import { File as FileIcon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
-import { message } from '@/lib/format'
+import { useChatPicture } from '@/lib/chat-pictures'
 import { cn, focusRingInset } from '@/lib/utils'
 import { useStore } from '@/store'
 import type { MessageImageRef } from '@/store/session-rows'
@@ -314,67 +314,38 @@ function MessageImage({ runID, messageID, index, name, onURL, onOpen }: MessageI
   onURL: (url: string | undefined) => void
   onOpen: () => void
 }) {
-  const [url, setURL] = useState<string>()
-  const [loaded, setLoaded] = useState(false)
-  const [natural, setNatural] = useState<{ width: number; height: number }>()
-  const [error, setError] = useState<string>()
-  const scale = natural ? Math.min(320 / natural.width, 192 / natural.height) : undefined
+  const frame = useRef<HTMLDivElement>(null)
+  const { picture, error } = useChatPicture([runID, messageID, index], (signal) => api.roomImage(runID, messageID, index, signal), frame)
+  const url = picture?.url
+  const scale = picture && Math.min(320 / picture.width, 192 / picture.height)
   const report = useRef(onURL)
   report.current = onURL
   useEffect(() => {
-    const abort = new AbortController()
-    let objectURL: string | undefined
-    void api.roomImage(runID, messageID, index, abort.signal).then((blob) => {
-      if (abort.signal.aborted) return
-      objectURL = URL.createObjectURL(blob)
-      setURL(objectURL)
-      report.current(objectURL)
-    }).catch((cause) => {
-      if (!abort.signal.aborted) setError(message(cause))
-    })
-    return () => {
-      abort.abort()
-      if (!objectURL) return
-      report.current(undefined)
-      URL.revokeObjectURL(objectURL)
-    }
-  }, [runID, messageID, index])
+    if (!url) return
+    report.current(url)
+    return () => report.current(undefined)
+  }, [url])
 
   return (
     <div
+      ref={frame}
       className="relative flex aspect-video w-full max-w-80 items-center justify-center overflow-hidden rounded-composer border border-seam bg-canvas transition-colors has-[button:hover]:border-control"
-      style={natural && scale !== undefined ? {
-        width: natural.width * scale,
+      style={picture && scale !== undefined ? {
+        width: picture.width * scale,
         maxWidth: '100%',
-        aspectRatio: `${natural.width} / ${natural.height}`,
-        borderRadius: `min(var(--radius-composer), ${Math.min(natural.width, natural.height) * scale / 4}px)`,
+        aspectRatio: `${picture.width} / ${picture.height}`,
+        borderRadius: `min(var(--radius-composer), ${Math.min(picture.width, picture.height) * scale / 4}px)`,
       } : undefined}
     >
       {error ? (
         <p role="alert" className="p-3 text-ui-sm break-words text-state-failed">{name} could not be loaded: {error}</p>
+      ) : !url ? (
+        <span role="status" className="p-3 text-ui-sm text-muted">Loading {name.toLowerCase()}…</span>
       ) : (
-        <>
-          {!loaded && <span role="status" className="absolute p-3 text-ui-sm text-muted">Loading {name.toLowerCase()}…</span>}
-          {url && (
-            <Button type="button" variant="quiet" aria-label={`Open ${name.toLowerCase()} full size`} className={cn('size-full coarse:h-full', focusRingInset)} onClick={onOpen}>
-              {/* The button names the picture; alt text here would be copied in place of the image. */}
-              <img
-                src={url}
-                alt=""
-                {...{ [messageImageAttribute]: JSON.stringify([runID, messageID, index]) }}
-                className="size-full object-contain"
-                onLoad={(event) => {
-                  setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })
-                  setLoaded(true)
-                }}
-                onError={() => {
-                  report.current(undefined)
-                  setError('The downloaded image could not be decoded.')
-                }}
-              />
-            </Button>
-          )}
-        </>
+        <Button type="button" variant="quiet" aria-label={`Open ${name.toLowerCase()} full size`} className={cn('size-full coarse:h-full', focusRingInset)} onClick={onOpen}>
+          {/* The button names the picture; alt text here would be copied in place of the image. */}
+          <img src={url} alt="" {...{ [messageImageAttribute]: JSON.stringify([runID, messageID, index]) }} className="size-full object-contain" />
+        </Button>
       )}
     </div>
   )

@@ -213,7 +213,7 @@ The page then shows only over the session's chat card. The rest of the session i
 | Part | Enhanced | Standard |
 | --- | --- | --- |
 | Heading | Drops 12px and fades over `--duration-100` on `--ease-exit` | The same |
-| Options, notes, More options | Drop 8px and fade over `--duration-220` on `--ease-exit` | The same |
+| Options and notes | Drop 8px and fade over `--duration-220` on `--ease-exit` | The same |
 | Box | The session's own box travels from the page's box to its dock, centre to centre, by `glideFrom` (`web/src/lib/flip.ts`) over `--duration-launch-travel` (540ms) on `--ease-standard`; its contents fade in from 150ms over `--duration-200` | The page's box folds flat (`scale: 1 0.03`) and fades over `--duration-300` on `--ease-exit` |
 | Field | [Surges](#stream-field) | [Combs](#stream-field) onto the terminal's rows, measured from the terminal |
 | Task | A copy rises from the box once the heading has gone, from 100ms over `--duration-launch-rise` (420ms) on `--ease-glide`, onto the first message's own words, wrapped as they are, which show as it lands | The copy rises to the terminal's prompt line; 30% into its flight it dips to 0.3 and takes the terminal's typeface in one step, then fades as it lands |

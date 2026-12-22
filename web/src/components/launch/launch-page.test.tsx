@@ -66,13 +66,14 @@ beforeEach(() => {
 const signedOut = '~/.claude/.credentials.json: Claude OAuth access token is missing or invalid'
 const launchButton = (description?: string) => screen.getByRole('button', { name: 'Launch', description }) as HTMLButtonElement
 const agentSelect = () => screen.getByRole('combobox', { name: 'Agent' })
-const accountSelect = () => screen.getByRole('combobox', { name: 'Account' })
+const accountSelect = () => { showOptions(); return screen.getByRole('combobox', { name: 'Account' }) }
 const modeSelect = () => screen.getByRole('combobox', { name: 'Mode' })
 const pickMode = (name: string) => pickOption(modeSelect(), name)
-/** Opens More options, where the branch, account, permission and resource choices sit. */
+
 function showOptions() {
-  const more = screen.getByRole('button', { name: /^More options/ })
-  if (more.getAttribute('aria-expanded') !== 'true') fireEvent.click(more)
+  const trigger = screen.queryByRole('button', { name: /^Account:/ })
+  if (trigger?.getAttribute('aria-expanded') === 'false') fireEvent.click(trigger)
+
 }
 const allowDraftStorage = () => useStore.getState().setCapabilities({ gateway: 'remote', methods: ['run.launch', 'agent.list', 'account.list'], ws: [] })
 const androidCaps = { gateway: 'local', methods: ['*'], ws: [], local: ['link.status', 'link.switch'] }
@@ -83,7 +84,6 @@ async function open({ options = true } = {}) {
   if (options) showOptions()
 }
 
-/** Renders the form with More options open. */
 function renderDialog() {
   const view = render(<LaunchPage />)
   showOptions()
@@ -172,7 +172,7 @@ describe('saved launch draft', () => {
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 3, defaults: { agent: 'claude', agents: { claude: { mode: 'acp' } } } })
     useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.launch', 'agent.list', 'account.list', 'launch.defaults.get', 'launch.defaults.set'], ws: [] } })
     render(<LaunchHost />)
-    await waitFor(() => expect(modeSelect().textContent).toBe('Standard'))
+    await waitFor(() => expect(modeSelect().textContent).toContain('Standard'))
     expect(useLaunchDefaults.getState().result?.defaults.agents?.claude.mode).toBe('acp')
     await clickOutside()
     await waitFor(() => expect(screen.queryByLabelText('Task')).toBeNull())
@@ -203,7 +203,7 @@ describe('saved launch draft', () => {
     expect(collapsed()).toBe(true)
     resume()
     expect((await screen.findByLabelText('Task') as HTMLTextAreaElement).value).toBe('keep my unfinished prompt')
-    expect(modeSelect().textContent).toBe('Standard')
+    expect(modeSelect().textContent).toContain('Standard')
   })
 
   it('keeps the draft on Escape and restores it through New session', async () => {
@@ -254,7 +254,7 @@ describe('saved launch draft', () => {
     resume()
     expect((await screen.findByLabelText('Task') as HTMLTextAreaElement).value).toBe('recover after browser restart')
     await waitFor(() => expect(launchButton().disabled).toBe(false))
-    expect(modeSelect().textContent).toBe('Standard')
+    expect(modeSelect().textContent).toContain('Standard')
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ task: 'recover after browser restart', mode: 'tui', model: 'draft-model' })))
     expect(useStore.getState().launchDraft).toBeNull()
@@ -542,7 +542,7 @@ describe('saved launch draft', () => {
     resume()
     expect((await screen.findByLabelText('Task') as HTMLTextAreaElement).value).toBe('retry this task')
     expect(screen.getByText('server refused this launch')).toBeTruthy()
-    expect(launchButton().disabled).toBe(false)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
   })
 
   it('keeps the draft repository when the sidebar changes workspace after collapse', async () => {
@@ -710,7 +710,11 @@ describe('saved launch draft', () => {
 })
 
 describe('child runs option', () => {
-  const childSwitch = () => screen.getByRole('checkbox', { name: 'Subsessions' })
+  const childSwitch = () => {
+    const trigger = screen.getByRole('button', { name: /^Subsessions:/ })
+    if (trigger.getAttribute('aria-expanded') === 'false') fireEvent.click(trigger)
+    return screen.getByRole('checkbox', { name: 'Subsessions' })
+  }
   beforeEach(() => {
     useStore.setState({ capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     vi.mocked(api.childSettings).mockResolvedValue({ enabled: true, fallback: 'ask', shared_when_missing: false, configured: true, nudge: 'show' } as never)
@@ -886,7 +890,7 @@ describe('new run', () => {
     vi.mocked(api.agentList).mockResolvedValue([claude({ login_problem: signedOut, login_blocks_launch: true })])
     await open()
 
-    expect(agentSelect().textContent).toBe('Claude CodeSigned out')
+    expect(agentSelect().textContent).toContain('Claude CodeSigned out')
     expect(screen.queryByRole('combobox', { name: 'Account' })).toBeNull()
     const note = screen.getByText('Claude Code is signed out').closest('[role="status"]')!
     expect(note.textContent).toContain(signedOut)
@@ -922,6 +926,7 @@ describe('new run', () => {
   it('continues the default branch in isolation without sending a new name or reading the list', async () => {
     useStore.setState({ info: { ...serverInfo, features: ['branch-start'] }, runs: runRecords(run({ working_branch: 'main' })) })
     await open()
+    await userEvent.click(screen.getByRole('button', { name: /^Branch:/ }))
     fireEvent.change(screen.getByLabelText('New branch name'), { target: { value: 'private/topic' } })
     fireEvent.click(screen.getByRole('radio', { name: 'Continue' }))
     expect(screen.queryByLabelText('New branch name')).toBeNull()
@@ -937,6 +942,7 @@ describe('new run', () => {
     vi.mocked(api.workspaceMirrorStatus).mockResolvedValueOnce({ enabled: true, branch: 'release' })
     vi.mocked(api.workspaceBranches).mockResolvedValueOnce({ branches: [{ name: 'release' }, { name: 'main' }] })
     await open()
+    await userEvent.click(screen.getByRole('button', { name: /^Branch:/ }))
     await userEvent.click(await screen.findByRole('button', { name: 'Starting point: from release' }))
     const original = await screen.findByRole('option', { name: 'main' })
     const adopted = screen.getByRole('option', { name: 'release Default' })
@@ -953,6 +959,7 @@ describe('new run', () => {
       .mockResolvedValueOnce({ branches: [{ name: 'release', workspace: true }] })
     vi.mocked(api.runLaunchOrWait).mockRejectedValueOnce(new TypeError('Lost reply')).mockResolvedValueOnce({ run: run() })
     await open()
+    await userEvent.click(screen.getByRole('button', { name: /^Branch:/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Starting point: from main' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Load more' }))
     const option = await screen.findByRole('option', { name: 'release Workspace' })
@@ -978,6 +985,7 @@ describe('new run', () => {
       branches: [], pull_requests: query === '#42' ? [{ number: 42, title: 'Fix docs', repository: 'team/project', head_repository: 'dev/project', head_branch: 'topic', base_branch: 'release' }] : [],
     }))
     await open()
+    await userEvent.click(screen.getByRole('button', { name: /^Branch:/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Starting point: from main' }))
     const input = await screen.findByLabelText('Search branches and pull requests')
     await userEvent.type(input, '#42')
@@ -989,6 +997,7 @@ describe('new run', () => {
     vi.mocked(api.workspaceBranches).mockClear()
     useStore.setState({ launchDraft: saved })
     await open()
+    await userEvent.click(screen.getByRole('button', { name: /^Branch:/ }))
     expect(screen.getByRole('button', { name: 'Starting point: Continue #42 dev/project:topic → team/project:release' })).toBeTruthy()
     expect(api.workspaceBranches).not.toHaveBeenCalled()
     fireEvent.click(launchButton())
@@ -1001,13 +1010,13 @@ describe('new run', () => {
     expect(retry).toEqual(first)
   })
 
-  it('opens a draft that continues a branch with More options open, and names the start in its row', async () => {
+  it('opens a draft that continues a branch and names the start in its row', async () => {
     useStore.setState({ info: { ...serverInfo, features: ['branch-start'] }, launchDraft: draft({ start: { name: 'orders', continue: true } }) })
     await open({ options: false })
-    const more = screen.getByRole('button', { name: /^More options/ })
-    expect(more.getAttribute('aria-expanded')).toBe('true')
+
+    await userEvent.click(screen.getByRole('button', { name: /^Branch:/ }))
     expect(screen.getByText('Separate checkout. No automatic push.')).toBeDefined()
-    expect(more.textContent).toContain('on orders')
+    expect(screen.getByRole('button', { name: /Starting point: on orders/ })).toBeDefined()
   })
 
   it('requires a fresh selection for a PR draft missing its repository', async () => {
@@ -1022,6 +1031,7 @@ describe('new run', () => {
     useStore.setState({ info: { ...serverInfo, features: ['branch-start'] }, workspaces: { [workspace.id]: workspace, [otherWorkspace.id]: otherWorkspace } })
     vi.mocked(api.workspaceBranches).mockRejectedValue(new Error('Upstream unavailable'))
     await open()
+    await userEvent.click(screen.getByRole('button', { name: /^Branch:/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Starting point: from main' }))
     await userEvent.type(await screen.findByLabelText('Search branches and pull requests'), 'exact/Topic')
     await screen.findByText('Upstream unavailable')
@@ -1035,11 +1045,12 @@ describe('new run', () => {
 
   it('sends a typed branch name trimmed, none while blank, and shows the server refusing it', async () => {
     await open()
+    await userEvent.click(screen.getByRole('button', { name: /^Branch:/ }))
     expect(screen.queryByRole('button', { name: /^Starting point:/ })).toBeNull()
     const field = screen.getByLabelText('New branch name') as HTMLInputElement
-    expect(field.placeholder).toBe('Leave blank to let the agent name it')
+    expect(field.placeholder).toBe('Automatic')
     expect(document.getElementById('launch-branch-help')?.textContent).toBe('The agent will name a new branch off main.')
-    await userEvent.type(screen.getByLabelText('Task'), 'fix the login redirect')
+    fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'fix the login redirect' } })
     await userEvent.type(field, '   ')
     await userEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledTimes(1))
@@ -1049,7 +1060,8 @@ describe('new run', () => {
     const refusal = 'cannot name the branch "main": it is a protected branch name. Choose another name.'
     vi.mocked(api.runLaunch).mockRejectedValueOnce(new Error(refusal))
     await open()
-    await userEvent.type(screen.getByLabelText('Task'), 'fix the login redirect')
+    fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'fix the login redirect' } })
+    await userEvent.click(screen.getByRole('button', { name: /^Branch:/ }))
     await userEvent.type(screen.getByLabelText('New branch name'), ' main ')
     await userEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenLastCalledWith(expect.objectContaining({ branch: 'main' })))
@@ -1063,17 +1075,32 @@ describe('new run', () => {
       .mockRejectedValueOnce(Object.assign(new Error(refusal), { code: -32602 }))
       .mockRejectedValueOnce(Object.assign(new Error(refusal), { code: -32602, data: { reason: 'invalid_branch_name', field: 'branch' } }))
     await open()
+    await userEvent.click(screen.getByRole('button', { name: /^Branch:/ }))
     const field = screen.getByLabelText('New branch name')
-    await userEvent.type(screen.getByLabelText('Task'), 'fix the login redirect')
+    fireEvent.change(screen.getByLabelText('Task'), { target: { value: 'fix the login redirect' } })
     await userEvent.type(field, 'main')
     await userEvent.click(launchButton())
     expect((await screen.findByRole('alert')).textContent).toContain(refusal)
     expect(field.getAttribute('aria-invalid')).toBeNull()
     await userEvent.click(launchButton())
-    await waitFor(() => expect(field.getAttribute('aria-invalid')).toBe('true'))
+    const reopened = await screen.findByLabelText('New branch name')
+    await waitFor(() => expect(reopened.getAttribute('aria-invalid')).toBe('true'))
     expect(screen.getByRole('alert').textContent).toContain(refusal)
-    await userEvent.type(field, '-2')
-    expect(field.getAttribute('aria-invalid')).toBeNull()
+    await userEvent.type(reopened, '-2')
+    expect(reopened.getAttribute('aria-invalid')).toBeNull()
+  })
+
+  it.each([
+    ['Session limits', 'CPUs', '2', { limits: { cpus: 2 } }],
+    ['Branch', 'New branch name', 'fix/topic', { branch: 'fix/topic' }],
+  ] as const)('launches with Ctrl+Enter inside %s', async (option, label, value, expected) => {
+    useStore.setState({ capabilities: { gateway: 'remote', methods: ['*'], ws: [] }, info: { ...serverInfo, features: ['launch-limits'] } })
+    await open()
+    await userEvent.type(screen.getByLabelText('Task'), 'write the changelog')
+    await userEvent.click(screen.getByRole('button', { name: new RegExp('^' + option) }))
+    await userEvent.type(screen.getByLabelText(label), value)
+    await userEvent.keyboard('{Control>}{Enter}{/Control}')
+    await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining(expected)))
   })
 
   it('tells a member which typed limits are above the server limit, and still launches with them', async () => {
@@ -1342,8 +1369,8 @@ describe('new run', () => {
 
   it('launches a never-launched agent in Enhanced when available and remembers the choice', async () => {
     await open()
-    expect(agentSelect().textContent).toBe('Claude Code')
-    expect(modeSelect().textContent).toBe('Enhanced')
+    expect(agentSelect().textContent).toContain('Claude Code')
+    expect(modeSelect().textContent).toContain('Enhanced')
     const [first] = within(await openSelect(modeSelect())).getAllByRole('option')
     expect(first.textContent).toBe('EnhancedMessages, approvals and progress as Cloudfield controls.')
     fireEvent.keyDown(first, { key: 'Escape' })
@@ -1377,13 +1404,13 @@ describe('new run', () => {
     expect(useStore.getState().launchDefaults.claude.mode).toBe('tui')
     cleanup()
     await open()
-    expect(modeSelect().textContent).toBe('Standard')
+    expect(modeSelect().textContent).toContain('Standard')
   })
 
   it('defaults to Standard when the agent has no Enhanced available', async () => {
     vi.mocked(api.agentList).mockResolvedValue([claude({ enhanced_installed: false })])
     await open()
-    expect(modeSelect().textContent).toBe('Standard')
+    expect(modeSelect().textContent).toContain('Standard')
   })
 
   it('sends a model picked from the agent\'s discovered list', async () => {
@@ -1406,21 +1433,21 @@ describe('new run', () => {
     expect(useStore.getState().launchDefaults.claude.model).toBe('opus')
     cleanup()
     await open()
-    expect(screen.getByRole('combobox', { name: 'Model' }).textContent).toBe('opus')
+    expect(screen.getByRole('combobox', { name: 'Model' }).textContent).toContain('opus')
   })
 
   it('sends a picked effort, and offers none and forgets it for an agent without effort levels', async () => {
     vi.mocked(api.agentList).mockResolvedValue([claude({ effort_levels: ['low', 'high', 'max'] }), agentInfo({ name: 'codex', display_name: 'Codex', login_found: true })])
     await open()
     const effort = () => screen.getByRole('combobox', { name: 'Effort' })
-    expect(effort().textContent).toBe('Default effort')
+    expect(effort().textContent).toContain('Default effort')
     await pickOption(effort(), 'max')
     // A closing list hands focus back to its trigger a task later; the next select waits for it.
     await waitFor(() => expect(document.activeElement).toBe(effort()))
     await pickOption(agentSelect(), 'Codex')
     expect(screen.queryByRole('combobox', { name: 'Effort' })).toBeNull()
     await pickOption(agentSelect(), 'Claude Code')
-    expect(effort().textContent).toBe('Default effort')
+    expect(effort().textContent).toContain('Default effort')
     await waitFor(() => expect(document.activeElement).toBe(agentSelect()))
 
     await pickOption(effort(), 'high')
@@ -1437,6 +1464,7 @@ describe('new run', () => {
     vi.mocked(api.runLaunch).mockRejectedValueOnce(new Error(refusal))
     useStore.setState({ launchDraft: draft({ model }) })
     await open()
+    await userEvent.click(screen.getByRole('button', { name: /^Branch:/ }))
     fireEvent.change(screen.getByLabelText('New branch name'), { target: { value: branch } })
     const launch = launchButton()
     fireEvent.click(launch)
@@ -1446,36 +1474,36 @@ describe('new run', () => {
     expect(launch.form!.contains(alert)).toBe(true)
     expect(alert.compareDocumentPosition(screen.getByLabelText('Task')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('keep this prompt')
-    expect(screen.getByRole('combobox', { name: 'Model' }).textContent).toBe(model)
+    expect(screen.getByRole('combobox', { name: 'Model' }).textContent).toContain(model)
   })
 
-  it('shows the saved model and permission with More options shut', async () => {
+  it('shows the saved model and permission in the panel', async () => {
     atViewport(390, { pointer: 'coarse' })
     useStore.setState({ info: { ...serverInfo, features: ['permission'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 3, defaults: { agent: 'claude', agents: { claude: { mode: 'acp', model: 'saved-model' } }, permission: 'isolated' } })
     await open({ options: false })
-    const more = screen.getByRole('button', { name: /^More options/ })
-    expect(more.getAttribute('aria-expanded')).toBe('false')
-    expect(screen.getByRole('combobox', { name: 'Model' }).textContent).toBe('saved-model')
+    const more = screen.getByRole('button', { name: /^Sandbox:/ })
+
+    expect(screen.getByRole('combobox', { name: 'Model' }).textContent).toContain('saved-model')
     expect(more.textContent).toContain('Isolated')
     expect(launchButton('Model saved-model Sandbox Isolated').disabled).toBe(false)
   })
 
-  it('shows the reported default on a shared account and follows edits in More options', async () => {
+  it('shows the reported default on a shared account and follows edits in the panel', async () => {
     atViewport(390, { pointer: 'coarse' })
     useStore.setState({ info: { ...serverInfo, features: ['permission'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: { account_member_id: bob.id } })
     vi.mocked(api.agentModels).mockResolvedValueOnce({ source: 'agent', models: [], default_label: 'Reported model' })
     await open({ options: false })
-    const more = screen.getByRole('button', { name: /^More options/ })
-    expect(more.textContent).toContain("Bob's account")
+    const more = screen.getByRole('button', { name: /^Sandbox:/ })
+    expect(screen.getByRole('button', { name: 'Account: Bob' })).toBeDefined()
     await screen.findByRole('button', { name: 'Launch', description: 'Model Agent default / Reported model Sandbox Default' })
     await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'custom-id')
     fireEvent.click(more)
     fireEvent.click(screen.getByRole('radio', { name: 'Root access' }))
     fireEvent.click(more)
-    expect(more.getAttribute('aria-expanded')).toBe('false')
+
     expect(more.textContent).toContain('Root access')
     expect(api.agentModels).toHaveBeenCalledExactlyOnceWith('claude', bob.id, false)
     fireEvent.click(launchButton('Model custom-id Sandbox Root access'))
@@ -1486,6 +1514,7 @@ describe('new run', () => {
     useStore.setState({ info: { ...serverInfo, features: ['permission'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 3, defaults: { permission: 'isolated' } })
     await open()
+    fireEvent.click(await screen.findByRole('button', { name: /^Sandbox:/ }))
     const tier = (name: RegExp) => within(screen.getByRole('radiogroup', { name: 'Permission' })).getByRole('radio', { name })
     await waitFor(() => expect(tier(/^Isolated/).getAttribute('aria-checked')).toBe('true'))
     await userEvent.click(tier(/^Root access/))
@@ -1504,7 +1533,7 @@ describe('new run', () => {
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: { permission: 'isolated' }, permission_prompts: { state: 'allow', set_at: '2026-11-28T10:00:00Z', sessions: 1 } })
     await open({ options: false })
     expect(launchButton('Model Agent default Sandbox Isolated Prompts Always allow').disabled).toBe(false)
-    const more = screen.getByRole('button', { name: /^More options/ })
+    const more = screen.getByRole('button', { name: /^Permission prompts:/ })
     fireEvent.click(more)
     fireEvent.click(screen.getByRole('radio', { name: 'Ask me' }))
     fireEvent.click(more)
@@ -1517,6 +1546,7 @@ describe('new run', () => {
     vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: { account_member_id: bob.id }, permission_prompts: { state: 'allow', sessions: 0 } })
     await open()
+    fireEvent.click(await screen.findByRole('button', { name: /^Permission prompts:/ }))
     const group = within(await screen.findByRole('radiogroup', { name: 'Permission prompts' }))
     expect(group.getByRole('radio', { name: 'Auto-allow' }).getAttribute('aria-checked')).toBe('true')
     expect(launchButton('Model Agent default Prompts Auto-allow').disabled).toBe(false)
@@ -1542,6 +1572,7 @@ describe('new run', () => {
     await open()
     setTask('Check the build')
     await pickMode(name)
+    fireEvent.click(await screen.findByRole('button', { name: /^Permission prompts:/ }))
     const group = within(await screen.findByRole('radiogroup', { name: 'Permission prompts' }))
     await userEvent.click(group.getByRole('radio', { name: label }))
     if (state === 'ask') expect(screen.getByText(/can still act without asking/)).toBeDefined()
@@ -1549,7 +1580,7 @@ describe('new run', () => {
       expect(screen.getByText(/Attached subsessions can inherit this choice/)).toBeDefined()
       expect(screen.queryByText(/if you switch to Enhanced/)).toBeNull()
     }
-    if (mode === 'headless') expect(modeSelect().textContent).toBe('Background')
+    if (mode === 'headless') expect(modeSelect().textContent).toContain('Background')
     if (mode !== 'tui' && state === 'ask') expect(screen.getByText(/wait in Needs you/)).toBeDefined()
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ mode, permission_prompts: state, client: 'dashboard' })))
@@ -1563,6 +1594,7 @@ describe('new run', () => {
     vi.mocked(api.agentList).mockResolvedValue([agent])
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'ask', sessions: 0 } })
     await open()
+    fireEvent.click(await screen.findByRole('button', { name: /^Permission prompts:/ }))
     const group = await screen.findByRole('radiogroup', { name: 'Permission prompts' })
     expect(within(group).getByRole('radio', { name: /^Ask me/ }).getAttribute('aria-checked')).toBe('true')
     expect(document.getElementById(group.getAttribute('aria-describedby')!)?.textContent).toMatch(caveat)
@@ -1572,6 +1604,7 @@ describe('new run', () => {
     enablePromptDefaults()
     vi.mocked(api.launchDefaultsGet).mockRejectedValue(new Error('launch.defaults.get: connection refused'))
     await open()
+    fireEvent.click(await screen.findByRole('button', { name: /^Permission prompts:/ }))
     expect(screen.getByText(/will use your setting for tool requests/)).toBeDefined()
     expect(launchButton('Model Agent default Prompts Default').disabled).toBe(false)
     await userEvent.click(screen.getByRole('radio', { name: 'Ask me' }))
@@ -1583,6 +1616,7 @@ describe('new run', () => {
     useStore.setState({ info: { ...serverInfo, features: ['auto-allow'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'ask', sessions: 0 } })
     await open()
+    fireEvent.click(await screen.findByRole('button', { name: /^Permission prompts:/ }))
     const choice = (name: RegExp) => within(screen.getByRole('radiogroup', { name: 'Permission prompts' })).getByRole('radio', { name })
     await waitFor(() => expect(choice(/^Ask me/).getAttribute('aria-checked')).toBe('true'))
     expect(screen.queryByText(stillAsked)).toBeNull()
@@ -1595,6 +1629,7 @@ describe('new run', () => {
     useStore.setState({ info: { ...serverInfo, features: ['auto-allow'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'ask', sessions: 0 } })
     await open()
+    fireEvent.click(await screen.findByRole('button', { name: /^Permission prompts:/ }))
     const group = await screen.findByRole('radiogroup', { name: 'Permission prompts' })
     await userEvent.click(await within(group).findByRole('radio', { name: /^Always allow/ }))
     expect(document.getElementById(group.getAttribute('aria-describedby')!)?.textContent).toBe(stillAsked)
@@ -1606,6 +1641,7 @@ describe('new run', () => {
     useStore.setState({ info: { ...serverInfo, features: ['auto-allow'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'ask', sessions: 0 } })
     await open()
+    fireEvent.click(await screen.findByRole('button', { name: /^Permission prompts:/ }))
     const group = await screen.findByRole('radiogroup', { name: 'Permission prompts' })
     await userEvent.click(await within(group).findByRole('radio', { name: /^Always allow/ }))
     await userEvent.click(within(group).getByRole('radio', { name: /^Ask me/ }))
@@ -1624,6 +1660,7 @@ describe('new run', () => {
     useStore.setState({ info: { ...serverInfo, features: ['auto-allow'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', sessions: 0 } })
     await open()
+    fireEvent.click(await screen.findByRole('button', { name: /^Permission prompts:/ }))
     const group = await screen.findByRole('radiogroup', { name: 'Permission prompts' })
     await userEvent.click(within(group).getByRole('radio', { name: 'Ask me' }))
     await pickMode('Background')
@@ -1645,24 +1682,24 @@ describe('new run', () => {
     vi.mocked(api.agentList).mockResolvedValue([claude(), agentInfo({ name: 'codex', display_name: 'Codex' })])
     useStore.setState({ launchDefaults: { claude: { mode: 'tui', at: 1 }, codex: { mode: 'headless', at: 2 } } })
     renderDialog()
-    await waitFor(() => expect(agentSelect().textContent).toMatch(/^Codex/))
-    expect(modeSelect().textContent).toBe('Background')
+    await waitFor(() => expect(agentSelect().textContent).toMatch(/^AgentCodex/))
+    expect(modeSelect().textContent).toContain('Background')
 
     await pickOption(agentSelect(), 'Claude Code')
-    expect(modeSelect().textContent).toBe('Standard')
+    expect(modeSelect().textContent).toContain('Standard')
   })
 
   it('falls back to the newest run when nothing is remembered', async () => {
     vi.mocked(api.agentList).mockResolvedValue([claude(), agentInfo({ name: 'codex', display_name: 'Codex' })])
     useStore.setState({ runs: runRecords(run({ harness: 'codex' })) })
     await open()
-    expect(agentSelect().textContent).toMatch(/^Codex/)
+    expect(agentSelect().textContent).toMatch(/^AgentCodex/)
   })
 
   it('starts in the agent\'s default mode', async () => {
     vi.mocked(api.agentList).mockResolvedValue([agentInfo({ name: 'opencode', display_name: 'OpenCode', enhanced: 'native', enhanced_installed: true, default_mode: 'acp' })])
     await open()
-    expect(modeSelect().textContent).toBe('Enhanced')
+    expect(modeSelect().textContent).toContain('Enhanced')
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'opencode', mode: 'acp' }))
   })
@@ -1672,7 +1709,7 @@ describe('new run', () => {
     useStore.setState({ launchDefaults: { claude: { mode: 'acp', at: 1 } } })
     await open()
     // A remembered mode the agent cannot use shows as Standard, never as a silent downgrade at launch.
-    expect(modeSelect().textContent).toBe('Standard')
+    expect(modeSelect().textContent).toContain('Standard')
     const list = await openSelect(modeSelect())
     const enhanced = within(list).getByRole('option', { name: 'Enhanced' })
     expect(enhanced.getAttribute('aria-disabled')).toBe('true')
@@ -1935,7 +1972,7 @@ describe('new run', () => {
     await open()
     const picker = screen.getByRole('combobox', { name: 'Workspace' })
     expect(picker.textContent).toContain(workspace.name)
-    expect(within(picker).getByText(workspace.base_branch).tagName).toBe('CODE')
+    expect(screen.getByRole('button', { name: /^Branch:/ }).textContent).toContain(workspace.base_branch)
     await pickOption(picker, otherWorkspace.name)
     setTask('in the other one')
     fireEvent.click(launchButton())
@@ -1979,7 +2016,7 @@ describe('new run', () => {
         account === bob.id ? [agentInfo({ name: 'bob-agent', source: 'member', install_script: undefined })] : [claude()])
       await open()
       await pickOption(accountSelect(), 'Bob')
-      await waitFor(() => expect(agentSelect().textContent).toMatch(/^bob-agent/))
+      await waitFor(() => expect(agentSelect().textContent).toMatch(/^Agentbob-agent/))
       const help = screen.getByText("Uses Bob's bob-agent login and quota. Runs in your environment with your GitHub login.")
       expect(accountSelect().getAttribute('aria-describedby')).toBe(help.id)
       fireEvent.click(launchButton())
@@ -2059,7 +2096,7 @@ describe('new run', () => {
       expect(note.textContent).toContain(signedOut)
       expect(note.textContent).toContain('Bob signs in again on their Agents page or with cloudfield agent login claude.')
       expect(within(note).queryByRole('button')).toBeNull()
-      expect(agentSelect().textContent).toBe('Claude CodeSigned out')
+      expect(agentSelect().textContent).toContain('Claude CodeSigned out')
     })
 
     it('gives the server\'s reasons an installed agent cannot launch there', async () => {
@@ -2078,7 +2115,7 @@ describe('new run', () => {
       expect(screen.getAllByRole('status').map((note) => note.textContent)).toEqual([
         'Pick an agent to launch.',
         'Bob is not signed in to Claude Code on this account.Bob signs in from their own Environment terminal; then open New session again.',
-        'Your own agent definitions run only on your own account: myagent.Pick your own account under More options > Account.',
+        'Your own agent definitions run only on your own account: myagent.Pick your own account under Account.',
         `codex cannot launch on this account: ${refusal}`,
       ])
       expect(launchButton().disabled).toBe(true)
@@ -2107,8 +2144,6 @@ describe('extra repos', () => {
     const list = within(await screen.findByRole('dialog', { name: 'Add repos' }))
     expect(list.queryByText('main-repo')).toBeNull()
     await userEvent.click(list.getByRole('checkbox', { name: /docs-site/ }))
-    await userEvent.keyboard('{Escape}')
-
     expect(screen.getByRole('button', { name: 'Remove docs-site' })).toBeTruthy()
     expect(screen.getByText(/at \/repos\/<name>/)).toBeTruthy()
     fireEvent.click(launchButton())
@@ -2120,7 +2155,6 @@ describe('extra repos', () => {
     await open()
     await userEvent.click(screen.getByRole('button', { name: 'Add repos' }))
     await userEvent.click(within(await screen.findByRole('dialog', { name: 'Add repos' })).getByRole('checkbox', { name: /guides/ }))
-    await userEvent.keyboard('{Escape}')
     await userEvent.click(screen.getByRole('button', { name: 'Remove guides' }))
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalled())
@@ -2159,9 +2193,9 @@ describe('saved launch defaults', () => {
   it('preselects the server\'s saved agent, mode and model over this browser\'s, and saves the launch there', async () => {
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 3, defaults: { agent: 'claude', agents: { claude: { mode: 'tui', model: 'opus' } }, account_member_id: '' } })
     await open()
-    expect(agentSelect().textContent).toMatch(/^Claude Code/)
-    expect(modeSelect().textContent).toBe('Standard')
-    expect(screen.getByRole('combobox', { name: 'Model' }).textContent).toBe('opus')
+    expect(agentSelect().textContent).toMatch(/^AgentClaude Code/)
+    expect(modeSelect().textContent).toContain('Standard')
+    expect(screen.getByRole('combobox', { name: 'Model' }).textContent).toContain('opus')
 
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'tui', model: 'opus' }))
@@ -2174,8 +2208,8 @@ describe('saved launch defaults', () => {
   it('uses this browser\'s choices when the server keeps none', async () => {
     useStore.setState({ capabilities: { gateway: 'remote', methods: ['run.launch', 'agent.list', 'account.list'], ws: [] } })
     renderDialog()
-    await waitFor(() => expect(agentSelect().textContent).toMatch(/^Codex/))
-    expect(modeSelect().textContent).toBe('Background')
+    await waitFor(() => expect(agentSelect().textContent).toMatch(/^AgentCodex/))
+    expect(modeSelect().textContent).toContain('Background')
     expect(api.launchDefaultsGet).not.toHaveBeenCalled()
   })
 
@@ -2183,15 +2217,15 @@ describe('saved launch defaults', () => {
     vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
     vi.mocked(api.launchDefaultsGet).mockRejectedValue(new Error('launch.defaults.get: connection refused'))
     renderDialog()
-    await waitFor(() => expect(agentSelect().textContent).toMatch(/^Codex/))
+    await waitFor(() => expect(agentSelect().textContent).toMatch(/^AgentCodex/))
     const alert = (await screen.findByText('Your saved launch choices could not be read.')).closest<HTMLElement>('[role="alert"]')!
     expect(alert.textContent).toContain('connection refused')
     expect(alert.textContent).toContain('this browser\'s last launch')
 
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 2, defaults: { agent: 'claude', agents: { claude: { mode: 'tui' } }, account_member_id: bob.id } })
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
-    await waitFor(() => expect(agentSelect().textContent).toMatch(/^Claude Code/))
-    expect(modeSelect().textContent).toBe('Standard')
+    await waitFor(() => expect(agentSelect().textContent).toMatch(/^AgentClaude Code/))
+    expect(modeSelect().textContent).toContain('Standard')
     await waitFor(() => expect(api.agentList).toHaveBeenCalledWith(bob.id))
     expect(screen.queryByText('Your saved launch choices could not be read.')).toBeNull()
   })
@@ -2224,7 +2258,7 @@ describe('saved launch defaults', () => {
     setTask('fix the cart')
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: { agent: 'codex', agents: { codex: { mode: 'tui' } } } })
     act(() => useStore.getState().setIdentityKey('identity-b'))
-    await waitFor(() => expect(agentSelect().textContent).toMatch(/^Codex/))
+    await waitFor(() => expect(agentSelect().textContent).toMatch(/^AgentCodex/))
     expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('')
   })
 
@@ -2297,7 +2331,7 @@ describe('saved launch defaults across devices', () => {
     useLaunchDefaults.setState({ result: { revision: 1, defaults: { agent: 'codex' } }, error: null })
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 2, defaults: { agent: 'claude' } })
     await open()
-    expect(agentSelect().textContent).toMatch(/^Claude Code/)
+    expect(agentSelect().textContent).toMatch(/^AgentClaude Code/)
   })
 
   it('switches to the saved account before picking the saved agent there', async () => {
@@ -2307,7 +2341,7 @@ describe('saved launch defaults across devices', () => {
       : [claude()])
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: { agent: 'codex', account_member_id: bob.id } })
     renderDialog()
-    await waitFor(() => expect(agentSelect().textContent).toMatch(/^Codex/))
+    await waitFor(() => expect(agentSelect().textContent).toMatch(/^AgentCodex/))
   })
 
   it('saves the Run tab\'s fallback without the account it runs on', async () => {
@@ -2347,7 +2381,7 @@ describe('login', () => {
 
   it('shows the Login field to a member with one login and sends no login on Automatic', async () => {
     await open()
-    expect((await screen.findByRole('combobox', { name: 'Login' })).textContent).toBe('Automatic')
+    expect((await screen.findByRole('combobox', { name: 'Login' })).textContent).toContain('Automatic')
     setTask('one login')
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalled())
@@ -2372,6 +2406,7 @@ describe('login', () => {
       useStore.setState({ info: { ...serverInfo, features } })
       const view = renderDialog()
       await waitFor(() => expect(launchButton().disabled).toBe(false))
+      showOptions()
       const fallback = screen.getByRole('button', { name: /^Fallback/ })
       expect(fallback.textContent).toBe('FallbackAutomatic, ifAliceruns out')
       fireEvent.click(fallback)
@@ -2407,10 +2442,10 @@ describe('login', () => {
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
     await open()
     const picker = await screen.findByRole('combobox', { name: 'Login' })
-    expect(picker.textContent).toBe('Automatic')
+    expect(picker.textContent).toContain('Automatic')
     expect(screen.queryByText(/^Starts on/)).toBeNull()
     expect(screen.getByText(/^Can move to/).textContent).toBe('Can move to console, billed per use to Alice API.')
-    // The switch in More options is the one control for moving; with no other account there is no Fallback to open.
+    // The switch in the panel is the one control for moving; with no other account there is no Fallback to open.
     expect(screen.getByRole('checkbox', { name: 'Move to another login when one runs out' })).toBeDefined()
     expect(screen.queryByRole('button', { name: /^Fallback/ })).toBeNull()
     const menu = await openSelect(picker)
@@ -2421,9 +2456,10 @@ describe('login', () => {
     expect(within(menu).getByRole('option', { name: 'default' }).textContent).toBe('defaultSubscription / Automatic off')
     fireEvent.keyDown(within(menu).getByRole('option', { name: 'Automatic' }), { key: 'Escape' })
     await pickOption(picker, 'console')
-    expect(picker.textContent).toBe('console')
+    expect(picker.textContent).toContain('console')
     expect(screen.getByText(/is billed per use to/).textContent).toBe('console is billed per use to Alice API.')
     expect(screen.getByText(/^No usage windows/).textContent).toBe("No usage windows: it moves on only if Anthropic reports it out of credit; otherwise it stops with Anthropic's error.")
+    showOptions()
     expect(screen.getByRole('checkbox', { name: 'Move to another login when one runs out' })).toBeDefined()
     expect(screen.queryByText(/^Can move to/)).toBeNull()
     setTask('on console')
@@ -2431,35 +2467,26 @@ describe('login', () => {
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ login: 'lgn-console0001' })))
   })
 
-  it('says Billed per use in the More options summary while the launch can reach a login billed per use', async () => {
+  it('says Billed per use in the panel while the launch can reach a login billed per use', async () => {
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
     await open()
     const picker = await screen.findByRole('combobox', { name: 'Login' })
-    const summary = () => screen.getByRole('button', { name: /^More options/ }).textContent
+    const summary = () => document.querySelector('[data-slot=launch-options]')?.textContent
     expect(summary()).toContain('Billed per use')
     await pickOption(picker, 'work')
     expect(summary()).toContain('Billed per use')
+    showOptions()
     fireEvent.click(screen.getByRole('checkbox', { name: 'Move to another login when one runs out' }))
     expect(summary()).not.toContain('Billed per use')
     await pickOption(picker, 'console')
     expect(summary()).toContain('Billed per use')
   })
 
-  it('ends a full More options summary in one ellipsis, so no fact is squeezed to nothing or cut without one', async () => {
-    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
-    await open()
-    await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'work')
-    const summary = screen.getByRole('button', { name: /^More options/ }).lastElementChild as HTMLElement
-    expect(summary.textContent).toContain('work/Billed per use')
-    expect(summary.className.split(' ')).toContain('truncate')
-    expect(summary.className.split(' ')).not.toContain('flex')
-  })
-
-  it('keeps the Login pill in the options row and what it costs in sight with More options shut, and the switch for moving inside it', async () => {
+  it('keeps the Login pill in the options row and what it costs in sight in the panel, and the switch for moving inside it', async () => {
     atViewport(390, { pointer: 'coarse' })
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
     await open({ options: false })
-    const more = () => screen.getByRole('button', { name: /^More options/ })
+    const more = () => screen.getByRole('button', { name: /^Account:/ })
     const picker = await screen.findByRole('combobox', { name: 'Login' })
     expect(picker.closest('[data-slot="launch-options"]')).not.toBeNull()
     expect(more().getAttribute('aria-expanded')).toBe('false')
@@ -2490,6 +2517,7 @@ describe('login', () => {
     expect(moves.getAttribute('aria-checked')).toBe('true')
     await pickOption(screen.getByRole('combobox', { name: 'Login' }), 'work')
     expect(screen.getByText(/^Can move to/).textContent).toBe('Can move to console, billed per use to Alice API.')
+    showOptions()
     fireEvent.click(screen.getByRole('checkbox', { name: 'Move to another login when one runs out' }))
     setTask('stays on work')
     fireEvent.click(launchButton())
@@ -2548,7 +2576,7 @@ describe('login', () => {
   it('sends no login for Automatic with several logins', async () => {
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
     await open()
-    expect((await screen.findByRole('combobox', { name: 'Login' })).textContent).toBe('Automatic')
+    expect((await screen.findByRole('combobox', { name: 'Login' })).textContent).toContain('Automatic')
     setTask('automatic')
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalled())
@@ -2570,7 +2598,7 @@ describe('login', () => {
     act(() => useStore.getState().openLaunch())
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     showOptions()
-    expect((await screen.findByRole('combobox', { name: 'Login' })).textContent).toBe('work')
+    expect((await screen.findByRole('combobox', { name: 'Login' })).textContent).toContain('work')
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith(expect.objectContaining({ task: 'on work', login: 'lgn-work0000001' })))
   })
@@ -2608,7 +2636,7 @@ describe('login', () => {
     expect(vi.mocked(api.runLaunch).mock.calls[0]![0]).not.toHaveProperty('login')
   })
 
-  it('points a phone to the Login above More options once the picked login is gone', async () => {
+  it('points a phone to the Login in the panel once the picked login is gone', async () => {
     atViewport(390, { pointer: 'coarse' })
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
     render(<LaunchHost />)
@@ -2679,6 +2707,7 @@ describe('login', () => {
     const view = renderDialog()
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     await screen.findByRole('combobox', { name: 'Login' })
+    showOptions()
     fireEvent.click(screen.getByRole('button', { name: /^Fallback accounts/ }))
     fireEvent.click(screen.getByRole('checkbox', { name: new RegExp(`^${bob.display_name}`) }))
     expect(screen.getByRole('checkbox', { name: 'Move to another login or account when one runs out' }).getAttribute('aria-checked')).toBe('true')
@@ -2750,6 +2779,7 @@ describe('login', () => {
     let view = renderDialog()
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     await pickOption(agentSelect(), 'Codex')
+    showOptions()
     expect(screen.getByRole('button', { name: /^Fallback/ }).textContent).toBe('FallbackOff, ifAliceruns out')
     fireEvent.click(screen.getByRole('button', { name: 'Save as default' }))
     await waitFor(() => expect(api.launchDefaultsSet).toHaveBeenCalledWith(expect.objectContaining({ defaults: expect.objectContaining(saved) })))
@@ -2760,6 +2790,7 @@ describe('login', () => {
     view = renderDialog()
     await waitFor(() => expect(launchButton().disabled).toBe(false))
     await waitFor(() => expect(api.agentLoginState).toHaveBeenCalled())
+    showOptions()
     expect(screen.getByRole('button', { name: /^Fallback/ }).textContent).toBe('FallbackOff, ifAliceruns out')
     fireEvent.click(screen.getByRole('button', { name: 'Save as default' }))
     await waitFor(() => expect(api.launchDefaultsSet).toHaveBeenCalledWith(expect.objectContaining({ defaults: expect.objectContaining(saved) })))
@@ -2784,11 +2815,11 @@ describe('login', () => {
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: [logins[0]!, logins[1]!, gone] })
     await open()
     const picker = await screen.findByRole('combobox', { name: 'Login' })
-    expect(agentSelect().textContent).toBe('Claude CodeSign in after launch')
+    expect(agentSelect().textContent).toContain('Claude CodeSign in after launch')
     await pickOption(picker, 'work')
-    await waitFor(() => expect(agentSelect().textContent).toBe('Claude Code'))
+    await waitFor(() => expect(agentSelect().textContent).toContain('Claude Code'))
     await pickOption(picker, /^gone/)
-    await waitFor(() => expect(agentSelect().textContent).toBe('Claude CodeSigned out'))
+    await waitFor(() => expect(agentSelect().textContent).toContain('Claude CodeSigned out'))
   })
 
   it('lets a picked signed-in added login outrank a signed-out default, in the row and the note', async () => {
@@ -2800,7 +2831,7 @@ describe('login', () => {
     // The Agent pill names a state only when it is not Ready.
     const status = () => agentSelect().querySelector('[title]')
     expect(status()?.textContent).toBe('Signed out')
-    expect(picker.textContent).toBe('Automatic')
+    expect(picker.textContent).toContain('Automatic')
     expect(note.textContent).toContain('Until you sign in again, a launch on your default login is refused')
     await pickOption(picker, 'work')
     await waitFor(() => expect(status()).toBeNull())
@@ -2857,12 +2888,12 @@ describe('login', () => {
       await pickOption(picker, 'Add a login…')
       const target = useSignInDialog.getState().target!
       expect(target).toMatchObject({ agent: 'claude', mode: 'add' })
-      expect(picker.textContent).toBe('Automatic')
+      expect(picker.textContent).toContain('Automatic')
 
       vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: [logins[0]!, logins[1]!] })
       act(() => target.onAdded!(logins[1]!))
       act(() => useSignInDialog.setState({ target: null }))
-      await waitFor(() => expect(screen.getByRole('combobox', { name: 'Login' }).textContent).toBe('work'))
+      await waitFor(() => expect(screen.getByRole('combobox', { name: 'Login' }).textContent).toContain('work'))
       setTask('on the new login')
       fireEvent.click(launchButton())
       await waitFor(() => expect(api.runLaunch).toHaveBeenCalled())
@@ -3097,7 +3128,7 @@ describe('named Codex launch', () => {
     expect(params).not.toHaveProperty('fallback_account_member_ids')
   })
 
-  it('keeps Login on the phone above More options and restores it from the draft', async () => {
+  it('keeps Login on the phone in the panel and restores it from the draft', async () => {
     atViewport(390, { pointer: 'coarse' })
     await open()
     await pickOption(await screen.findByRole('combobox', { name: 'Login' }), /^work/)

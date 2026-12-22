@@ -58,7 +58,8 @@ test('a press never blanks the page or moves what it did not change', async ({ p
     const launchMotion = { moving: ['section[aria-label="New session"]'] }
     await press('New session', page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session', exact: true }), launchMotion)
     const launch = page.getByRole('region', { name: 'New session' })
-    await press('More options', launch.getByRole('button', { name: /^More options/ }), launchMotion)
+    await press('Sandbox', launch.getByRole('button', { name: /^Sandbox:/ }), launchMotion)
+    await page.keyboard.press('Escape')
     await press('Cancel', launch.getByRole('button', { name: 'Cancel' }), launchMotion)
     await expect(launch).toBeHidden()
   }

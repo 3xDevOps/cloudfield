@@ -142,6 +142,17 @@ func newCoordStack(t *testing.T) *coordStack {
 	return s
 }
 
+func TestBridgeRejectsEmptyPeerLookup(t *testing.T) {
+	stack := newCoordStack(t)
+	agent := session(t, stack.sockB, nil)
+	for _, key := range []string{"peer", "file", "search"} {
+		res, err := agent.CallTool(t.Context(), &mcp.CallToolParams{Name: toolStatus, Arguments: map[string]string{key: ""}})
+		if err == nil && !res.IsError {
+			t.Fatalf("empty %s lookup returned unrelated peers: %+v", key, res)
+		}
+	}
+}
+
 // TestBridgeAgainstRealCoordination drives the spec's integration case end
 // to end: two agents, each on its own bridge, exchanging a message over
 // real sockets, with the send published as a typed coord.message event.
@@ -197,6 +208,13 @@ func TestBridgeAgainstRealCoordination(t *testing.T) {
 	readUntilEmpty(t, agentA, &inbox)
 	if len(inbox.Messages) != 0 {
 		t.Fatalf("second inbox = %+v, want empty", inbox)
+	}
+
+	var receipt protocol.CoordStatusResult
+	callTool(t, agentB, toolStatus, protocol.CoordStatusParams{Peer: string(stack.runA)}, &receipt)
+	if receipt.MatchTotal != 1 || len(receipt.Peers) != 1 || receipt.Peers[0].LastSent == nil ||
+		receipt.Peers[0].LastSent.MessageID != sent.MessageID || receipt.Peers[0].LastSent.State != protocol.CoordSentStateAcked {
+		t.Fatalf("targeted receipt after inbox drain = %+v", receipt)
 	}
 
 	ev := waitForMessageEvent(t, sub, sent.MessageID)
@@ -401,6 +419,15 @@ func TestBridgeInstructionsFollowTheRun(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// If the status call fails, don't inject a second, generic card that could
+// contradict a fixed branch or capabilities in the actual launch prompt.
+func TestBridgeStatusFailureWithLaunchCard(t *testing.T) {
+	t.Setenv(coordtransport.RoleCardEnv, "1")
+	if got := instructions(t.Context(), t.TempDir()+"/missing.sock", coordhooks.NewCLI); got != "" {
+		t.Errorf("bridge repeated guidance without status: %q", got)
 	}
 }
 

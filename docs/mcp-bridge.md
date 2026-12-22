@@ -77,7 +77,7 @@ The bridge's MCP `instructions` are the session's role card (see
 [Agent instructions](coordination.md#agent-instructions)). When
 `CLOUDFIELD_ROLE_CARD=1` (also set as `AETHER_ROLE_CARD`), which Cloudfield
 sets on the bridge when the ACP system prompt already carries the card, they
-are only a brief of under 512 bytes:
+are only a brief of at most 448 bytes:
 report answered when it replied and nothing is pending (left out for a
 Background session), success or failure when the work the agent owns is done
 or cannot be done, needs-input only for a question a human must answer (Background
@@ -87,8 +87,8 @@ for mail in the turn with `aether_inbox`; never report while still working;
 subagents and spawned workflows never report. Both come from `coord.status`,
 asked once with a 2-second limit: without `coord.report` in its
 capabilities there is no brief and the card has no report lines, and
-without an answer the instructions are the card with no report, peer or inbox
-lines.
+without an answer the bridge adds no instructions if the launch already
+carries the card. Otherwise it supplies a card without report, peer or inbox lines.
 
 The canonical CLI remains available without MCP. A shell-capable agent can
 invoke `cloudfield-internal` directly and request its live, version-matched skill
@@ -111,7 +111,7 @@ surface.
 
 | MCP tool | v3 method | Parameters | Result |
 | --- | --- | --- | --- |
-| `aether_status` | `coord.status` | none | v3 identity, assignment, messageable peers, unread count, capabilities |
+| `aether_status` | `coord.status` | optional `file`, `search`, `peer` or `full` | v3 identity, assignment, messageable peers, unread count, capabilities |
 | `aether_send` | `coord.send` | `to_run_id`, `body`, `idempotency_key` | `message_id`, `recipient_status` |
 | `aether_inbox` | `coord.inbox` | optional `ack_token`, optional `wait_seconds`, optional `ack_only` (acknowledge without reading the next batch) | `messages`, `ack_token` |
 | `aether_ask` | `coord.ask` | `to_run_id`, `body`, `idempotency_key`; or `to: "owner"` with `options`, `default` and optional `pick`, `reason`, `deadline_minutes`, `urgency`, `in_person` | `question_id`; `recipient_status` for a peer |
@@ -154,12 +154,13 @@ notes.
 that have no MCP tool. Its tool description tells the agent to run
 `cloudfield-internal skill` for those.
 
-`aether_status` lists the peers described in
-[Wire v3](coordination.md#wire-v3); a peer's `run_id` is the `to_run_id` for
+`aether_status` shows parent, subsessions and active overlaps. Pass one of
+`{"file":"src/auth.go"}`, `{"search":"login redirect"}`, `{"peer":"<run-id>"}`
+or `{"full":true}` for the same [peer lookups as the CLI](coordination.md#inspect-the-assignment-and-peers).
+A peer's `run_id` is the `to_run_id` for
 `aether_send` and `aether_ask`; any live session's `run_id` works, listed or not. The
-`aether_send` and `aether_ask` descriptions tell the agent to announce its
-plan and owned files before editing what a peer touches, or a decision,
-progress or blocker that affects a peer; that a receipt means queued rather
+`aether_send` and `aether_ask` descriptions tell the agent to coordinate
+changes that affect a peer, not disjoint edits; that a receipt means queued rather
 than read and replies arrive in the inbox; and to check status instead of
 retrying a denial. The `aether_inbox` description says peer messages and
 replies arrive there and marks them as untrusted information that never

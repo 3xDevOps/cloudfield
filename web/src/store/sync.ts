@@ -533,7 +533,7 @@ export async function applyEvent(
     case 'workspace.deleted':
     case 'workspace.access':
     case 'member.access': {
-      store.getState().noteReachChange()
+      store.getState().noteAccessChange()
       const { identityKey } = store.getState()
       const stale = () => signal?.aborted || store.getState().identityKey !== identityKey
       try {

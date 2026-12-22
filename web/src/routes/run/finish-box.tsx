@@ -1,3 +1,5 @@
+import { NoticeActions, noticeFold } from '@/components/ui/notice-actions'
+import { Archive, ArchiveRestore, Download, Check, TriangleAlert } from '@/components/icons'
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { toast } from 'sonner'
@@ -267,7 +269,7 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
 
   const pr = tracked.feedback?.pull_request
   const into = pr?.state === 'merged' ? pr.base_branch : run.base_branch
-  const title = <><span className="font-medium text-text">{owner ? `${owner}’s session` : 'Finished'}</span> / {fact(shown, settled, run, into, pr && tracked.feedback ? { number: pr.number, text: summarizePR(pr, tracked.feedback).text } : undefined)}</>
+  const title = <><span data-notice-title className="font-medium text-text">{owner ? `${owner}’s session` : 'Finished'}</span> / {fact(shown, settled, run, into, pr && tracked.feedback ? { number: pr.number, text: summarizePR(pr, tracked.feedback).text } : undefined)}</>
   if (run.review === 'later' && !reviewing) {
     return (
       <div className={className}>
@@ -292,20 +294,21 @@ function Review({ run, owner, complete, merged, resumes, canResume, notYet, late
           {summary && <p className="whitespace-pre-wrap">The agent’s report: {summary}</p>}
         </div>
         <div className={cn(finishRow, 'coarse:gap-y-1.5')}>
+          <Check aria-hidden className="size-4 shrink-0 text-state-done" />
           <div className="min-w-0 flex-1">
             {/* On touch the row hugs its text and keeps a 44px target in ::after; the relative button group stays above that target. */}
-            <WorkGroup wrap className="relative coarse:min-h-0 coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2" summary={<span className="line-clamp-2">{title}</span>} expanded={open} controls={panel} opensUp onToggle={() => setOpen(!open)} />
+            <WorkGroup wrap className="relative coarse:min-h-0 coarse:after:absolute coarse:after:inset-x-0 coarse:after:top-1/2 coarse:after:h-11 coarse:after:-translate-y-1/2" summary={<span className="block truncate">{title}</span>} expanded={open} controls={panel} opensUp onToggle={() => setOpen(!open)} />
           </div>
-          <div data-flow className={cn(finishActions, 'relative')}>
+          <NoticeActions>
             {stale && <span className="text-ui-sm text-muted">Reconnect to act</span>}
-            <Button size="sm" variant={shown && !warned ? 'primary' : 'secondary'} aria-describedby={asleep ? `${does} ${sleeps}` : does} hint={shown ? [description, asleep].filter(Boolean).join(' ') : undefined} disabled={!shown || busy || command.disabled} onClick={(event) => void press(event.currentTarget)}>
-              {!shown ? 'Checking…' : busy ? 'Closing…' : confirms ? `${label}…` : label}
+            <Button fold={noticeFold} size="sm" variant={shown && !warned ? 'primary' : 'secondary'} aria-describedby={asleep ? `${does} ${sleeps}` : does} hint={shown ? [description, asleep].filter(Boolean).join(' ') : undefined} disabled={!shown || busy || command.disabled} onClick={(event) => void press(event.currentTarget)}>
+              <Check aria-hidden />{!shown ? 'Checking…' : busy ? 'Closing…' : confirms ? `${label}…` : label}
             </Button>
-            {canResume && <ResumeButton run={run} disabled={busy} />}
-            {notYet && <Button size="sm" variant="secondary" hint="Keep working and return to Chat" fold="pointer-fine:@max-[22rem]/finish:sr-only" disabled={busy || notYet.disabled} onClick={() => void perform(notYet)}><Undo2 aria-hidden />Not yet</Button>}
-            {(later || run.review === 'later') && <Button size="sm" variant="ghost" hint="Keep the result for review without asking the agent to continue" fold="pointer-fine:@min-[34rem]/finish:@max-[38rem]/finish:sr-only pointer-fine:@max-[27rem]/finish:sr-only" disabled={busy || later?.disabled} onClick={() => (later ? void perform(later) : setReviewing(false))}><Clock aria-hidden />Review later</Button>}
+            {canResume && <ResumeButton fold={noticeFold} run={run} disabled={busy} />}
+            {notYet && <Button size="sm" variant="secondary" hint="Keep working and return to Chat" fold={noticeFold} disabled={busy || notYet.disabled} onClick={() => void perform(notYet)}><Undo2 aria-hidden />Not yet</Button>}
+            {(later || run.review === 'later') && <Button size="sm" variant="ghost" hint="Keep the result for review without asking the agent to continue" fold={noticeFold} disabled={busy || later?.disabled} onClick={() => (later ? void perform(later) : setReviewing(false))}><Clock aria-hidden />Review later</Button>}
             {actions}
-          </div>
+          </NoticeActions>
         </div>
         {shown?.error && (
           <p role="alert" className="flex flex-wrap items-center gap-x-3 break-words pl-5.5 text-ui-sm text-state-failed">
@@ -327,9 +330,7 @@ const panelLines = 'flex max-h-[min(40dvh,20rem)] flex-col gap-1.5 overflow-y-au
  * the bar always stacks and its actions keep their words, flowing onto a second line where they must.
  */
 const finishBar = '@container/finish flex min-w-0 flex-col gap-1 rounded-control border border-seam bg-chrome px-2 py-1'
-const finishRow = 'flex min-w-0 items-center gap-x-3 gap-y-1 @max-[34rem]/finish:flex-col @max-[34rem]/finish:items-stretch coarse:flex-col coarse:items-stretch'
-/** Under the line they sit past its 22px chevron; beside it, or on a phone that needs the room, they take no inset. */
-const finishActions = 'flex shrink-0 items-center gap-2 pl-5.5 pointer-fine:@min-[34rem]/finish:pl-0 @max-[22rem]/finish:pl-0 coarse:flex-wrap'
+const finishRow = 'flex min-w-0 items-center gap-x-3 gap-y-1 '
 
 /** What the check says of the session's own work, as the row states it. */
 function fact(check: RunCloseCheck | undefined, settled: boolean, run: RunRecord, into: string | undefined, pr?: { number: number; text: string }) {
@@ -400,7 +401,7 @@ function Ended({ run, canResume, archive, restore, pull, stale, queue, className
   }
   const line = (
     <>
-      <span className={failed ? 'text-state-failed' : 'text-text'}>{what}</span> <RelativeTime at={run.archived_at ?? (run.review === 'accepted' ? run.review_changed_at : undefined) ?? run.finished_at ?? run.stateChangedAt} />
+      <span data-notice-title className={failed ? 'text-state-failed' : 'text-text'}>{what}</span> <RelativeTime at={run.archived_at ?? (run.review === 'accepted' ? run.review_changed_at : undefined) ?? run.finished_at ?? run.stateChangedAt} />
       {failed && run.reason && <span className="break-words"> / {plainReason(run.reason)}</span>}
       {onBranch && <span className="break-words"> / {run.working_branch ? 'Cloudfield backup' : 'Work is on'} <Code>{run.branch}</Code> at <Code>{run.last_commit!.slice(0, 8)}</Code>.</span>}
       {run.archived_at && ' / hidden from the sidebar and lists'}
@@ -418,11 +419,12 @@ function Ended({ run, canResume, archive, restore, pull, stale, queue, className
           </div>
         )}
         <div className={finishRow}>
+          {failed ? <TriangleAlert aria-hidden className="size-4 shrink-0 text-state-failed" /> : <Check aria-hidden className="size-4 shrink-0 text-state-done" />}
           {listed ? (
             <div className="min-w-0 flex-1">
               <WorkGroup
                 wrap
-                summary={<span className="line-clamp-2">{line} / {blocked && 'archive blocked: '}{phrases(listed.warnings.filter((w) => !w.subsession), run)}</span>}
+                summary={<span className="block truncate">{line} / {blocked && 'archive blocked: '}{phrases(listed.warnings.filter((w) => !w.subsession), run)}</span>}
                 expanded={expanded}
                 controls={panel}
                 opensUp
@@ -430,20 +432,20 @@ function Ended({ run, canResume, archive, restore, pull, stale, queue, className
               />
             </div>
           ) : (
-            <p className="min-w-0 flex-1 text-ui-sm text-muted">{line}</p>
+            <p className="min-w-0 flex-1 truncate text-ui-sm text-muted">{line}</p>
           )}
-          <div data-flow className={cn(finishActions, 'empty:hidden')}>
+          <NoticeActions>
             {stale && <span className="text-ui-sm text-muted">Reconnect to act</span>}
-            {canResume && <ResumeButton run={run} />}
-            {pull && ownWork && <Button size="sm" variant="secondary" disabled={pull.disabled} hint="Fetches the session branch into the linked repository, to continue from it." onClick={() => void perform(pull)}>Pull branch</Button>}
-            {restore && <Button size="sm" variant="secondary" disabled={restore.disabled} onClick={() => void perform(restore)}>Restore</Button>}
+            {canResume && <ResumeButton fold={noticeFold} run={run} />}
+            {pull && ownWork && <Button fold={noticeFold} size="sm" variant="secondary" disabled={pull.disabled} hint="Fetches the session branch into the linked repository, to continue from it." onClick={() => void perform(pull)}><Download aria-hidden />Pull branch</Button>}
+            {restore && <Button fold={noticeFold} size="sm" variant="secondary" disabled={restore.disabled} onClick={() => void perform(restore)}><ArchiveRestore aria-hidden />Restore</Button>}
             {archive && !held && (
-              <Button size="sm" variant="secondary" disabled={archive.disabled || (completed && !holds)} hint="Hides it from the sidebar and lists. Restore brings it back." onClick={() => void shelve(archive)}>
-                Archive
+              <Button fold={noticeFold} size="sm" variant="secondary" disabled={archive.disabled || (completed && !holds)} hint="Hides it from the sidebar and lists. Restore brings it back." onClick={() => void shelve(archive)}>
+                <Archive aria-hidden />Archive
               </Button>
             )}
             {blocked && <Button size="sm" variant="link" onClick={again}>Check again</Button>}
-          </div>
+          </NoticeActions>
         </div>
         {failed && last && (last.evidence || separateReason) && (
           <div className="max-h-24 overflow-y-auto text-ui-sm text-muted [overflow-wrap:anywhere]">

@@ -168,7 +168,7 @@ func TestKnowledgeSwitchOffKeepsTheBrief(t *testing.T) {
 				// The task route builds its instructions before the session exists.
 				self = ""
 			}
-			brief, err := h.Brief(t.Context(), e.ws.ID, e.member.ID, e.member.ID, self)
+			brief, err := h.LaunchBrief(t.Context(), e.ws.ID, e.member.ID, self)
 			if err != nil {
 				t.Fatal(err)
 			}

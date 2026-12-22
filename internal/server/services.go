@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/memberevent"
 	"github.com/3xDevOps/cloudfield/internal/memory"
+	"github.com/3xDevOps/cloudfield/internal/overlap"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/scheduler"
@@ -40,6 +41,7 @@ type Deps struct {
 	Spares store.Store
 	Bus    events.Bus
 	Events events.EventLog
+	Radar  *overlap.Index
 	Runs   *scheduler.Scheduler
 	// Ledger is the data filesystem's ledger.
 	Ledger  *disk.Ledger
@@ -96,6 +98,7 @@ type namedService struct {
 }
 
 func (s *Server) buildServices(d Deps) error {
+	d.Radar = overlap.NewIndex(d.Bus, d.Store, d.Events)
 	for _, b := range serviceBuilders {
 		svc, err := b.build(d)
 		if err != nil {

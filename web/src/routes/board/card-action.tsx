@@ -1,3 +1,4 @@
+import { Play } from '@/components/icons'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { create } from 'zustand'
@@ -51,6 +52,7 @@ export function useRowResume(run: RunRecord): { label: string; busy: boolean; ac
 }
 
 interface ResumeProps {
+  fold?: string
   run: RunRecord
   variant?: 'secondary' | 'link'
   size?: 'sm' | 'card'
@@ -61,12 +63,13 @@ interface ResumeProps {
 }
 
 /** A visible Resume, drawn where useCanResume allows it. No surface it sits on holds a refusal, so that is a toast. */
-export function ResumeButton({ run, variant = 'secondary', size = 'sm', tabIndex, disabled, title }: ResumeProps) {
+export function ResumeButton({ run, fold, variant = 'secondary', size = 'sm', tabIndex, disabled, title }: ResumeProps) {
   const { label, busy, act } = useRowResume(run)
   const stale = useStale()
   const released = !isTerminal(run.status) && run.sandbox?.released_at
   return (
     <Button
+      fold={fold}
       variant={variant}
       size={size}
       tabIndex={tabIndex}
@@ -79,7 +82,7 @@ export function ResumeButton({ run, variant = 'secondary', size = 'sm', tabIndex
         act()
       }}
     >
-      {label}
+      {fold && <Play aria-hidden />}{label}
     </Button>
   )
 }

@@ -113,6 +113,11 @@ func TestAnyRunMessagesARunInAnotherWorkspace(t *testing.T) {
 	if err != nil || len(st.Peers) != 0 || st.PeerTotal != 0 {
 		t.Fatalf("status = %+v (err %v), want the foreign run unlisted", st, err)
 	}
+	for _, query := range []protocol.CoordStatusParams{{Peer: string(foreign.ID)}, {Search: "foreign"}} {
+		if got := discover(t, h, query); len(got.Peers) != 0 || got.PeerTotal != 0 || got.MatchTotal != 0 {
+			t.Fatalf("lookup %+v listed a foreign run: %+v", query, got)
+		}
+	}
 }
 
 // TestSendReceiptCarriesRecipientStatus shows a sender that its message is
