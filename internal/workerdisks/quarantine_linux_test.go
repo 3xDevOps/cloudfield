@@ -1,6 +1,7 @@
 package workerdisks
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -83,8 +84,16 @@ func TestQuarantineMovesTheDisksOfOneCreateAndDeletesNone(t *testing.T) {
 	if err := os.WriteFile(base, []byte("base"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// With nothing that says the session has disks, none are said to be
+	// aside.
+	if err := p.Quarantine(ctx, teamA, "run-1", 1, "create-1", asideA); err == nil {
+		t.Fatal("a session with no binding and no claim was answered as put aside")
+	}
 	a, b := bindingOf(teamA, 1), bindingOf(teamB, 1)
 	rootA, rootB := bind(t, p, a), bind(t, p, b)
+	if there(t, filepath.Join(filepath.Dir(rootA), "quarantine")) {
+		t.Fatal("a quarantine with nothing to hold left a folder")
+	}
 	checkedOut(t, rootA, base, a)
 	checkedOut(t, rootB, base, b)
 
@@ -202,7 +211,7 @@ func TestQuarantineGoesOnFromWhatAStopLeftAndTakesNoOtherDisks(t *testing.T) {
 	if err := os.MkdirAll(dst, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	began := []byte(`{"team":"taaaaaaaaaaaa","run":"run-1","generation":1,"create":"create-1","done":false}`)
+	began := []byte(`{"team":"taaaaaaaaaaaa","run":"run-1","generation":1,"create":"create-1","parts":["binding.json","checkout.json","checkout","state","claim.json"],"done":false}`)
 	if err := os.WriteFile(filepath.Join(dst, "aside.json"), began, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -241,5 +250,58 @@ func TestQuarantineGoesOnFromWhatAStopLeftAndTakesNoOtherDisks(t *testing.T) {
 	}
 	if !there(t, filepath.Join(checkoutPath(rootB, checkoutKey(teamB, "run-1")), "disk.qcow2")) || there(t, filepath.Join(filepath.Dir(rootB), "quarantine")) {
 		t.Error("a refused quarantine moved the checkout or left a folder")
+	}
+}
+
+// A part that is lost between a quarantine's start and its repeat, and a
+// part that lies behind a link, stop the quarantine: it is not said to be
+// done, and nothing is moved through the link.
+func TestQuarantineStopsAtALostPartAndAtALink(t *testing.T) {
+	ctx := t.Context()
+	base := filepath.Join(t.TempDir(), "disk.raw")
+	if err := os.WriteFile(base, []byte("base"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := bindingOf(teamA, 1)
+
+	dir := t.TempDir()
+	p := New(dir, nil, "var/lib/state", "/var/lib/state")
+	root := bind(t, p, a)
+	checkedOut(t, root, base, a)
+	dst := filepath.Join(filepath.Dir(root), "quarantine", asideA, folder)
+	if err := os.MkdirAll(dst, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	began := []byte(`{"team":"taaaaaaaaaaaa","run":"run-1","generation":1,"create":"create-1","parts":["binding.json","checkout.json","checkout","state","claim.json"],"done":false}`)
+	if err := os.WriteFile(filepath.Join(dst, "aside.json"), began, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(statePath(root, "run-1", 1)); err != nil {
+		t.Fatal(err)
+	}
+	for _, provider := range []*Provider{p, New(dir, nil, "var/lib/state", "/var/lib/state")} {
+		if err := provider.Quarantine(ctx, teamA, "run-1", 1, "create-1", asideA); err == nil {
+			t.Fatal("a quarantine with a part lost was answered as done")
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(dst, "aside.json")); err != nil || bytes.Contains(raw, []byte(`"done":true`)) {
+		t.Errorf("after a lost part the folder says %s, %v", raw, err)
+	}
+
+	p = New(t.TempDir(), nil, "var/lib/state", "/var/lib/state")
+	root = bind(t, p, a)
+	checkedOut(t, root, base, a)
+	states, elsewhere := filepath.Dir(statePath(root, "run-1", 1)), filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.Rename(states, elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, states); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Quarantine(ctx, teamA, "run-1", 1, "create-1", asideA); err == nil {
+		t.Fatal("disks behind a link were put aside")
+	}
+	if !there(t, filepath.Join(elsewhere, "1", stateDisk)) || !there(t, recordPath(root, "run-1")) || there(t, filepath.Join(filepath.Dir(root), "quarantine")) {
+		t.Error("a quarantine refused for a link moved a part or left a folder")
 	}
 }
