@@ -67,7 +67,7 @@ func (s *Service) choices(ctx context.Context, p *policy) ([]protocol.ChildChoic
 				continue
 			}
 			var inherited domain.LoginID
-			if account == p.parent.AccountMember() && c.Harness == p.parent.Harness && p.parent.HomeMember() == p.owner {
+			if c.Harness != "claude" && account == p.parent.AccountMember() && c.Harness == p.parent.Harness && p.parent.HomeMember() == p.owner {
 				inherited = cmp.Or(p.parent.AccountLogin, domain.DefaultLogin)
 			}
 			keeps, err := s.keepsLogins(ctx, account, c.Harness, inherited)
@@ -266,7 +266,7 @@ func (s *Service) choose(ctx context.Context, p *policy, req protocol.ChildStart
 		login = p.parent.AccountLogin
 	case req.AccountMemberID != "":
 		account = domain.MemberID(req.AccountMemberID)
-	case req.Harness == p.parent.Harness && p.parent.HomeMember() == p.owner:
+	case req.Harness != "claude" && req.Harness == p.parent.Harness && p.parent.HomeMember() == p.owner:
 		account, login = p.parent.AccountMember(), cmp.Or(p.parent.AccountLogin, domain.DefaultLogin)
 	}
 	if err := s.admit(ctx, p, account); err != nil {
@@ -290,6 +290,26 @@ func (s *Service) choose(ctx context.Context, p *policy, req protocol.ChildStart
 	for _, c := range choices {
 		if c.Harness != req.Harness || (c.Status != choiceNotInstalled && c.Status != choiceNotSignedIn) || (keeps && c.Status == choiceNotSignedIn) {
 			continue
+		}
+		// A parent on a shared account may have no sign-in of its own.
+		// Try allowed shares in order, without inheriting the parent's login.
+		if req.Harness == "claude" && req.AccountMemberID == "" && c.Status == choiceNotSignedIn && !p.parent.Fallback.Disabled {
+			order := p.parent.Fallback.Order
+			if len(order) == 0 {
+				order, err = s.sharedAccounts(ctx, p.owner)
+				if err != nil {
+					return launchSpec{}, rpcErr(protocol.MethodChildStart, err)
+				}
+			}
+			for _, member := range order {
+				if member == p.owner || member == "" {
+					continue
+				}
+				req.AccountMemberID = string(member)
+				if spec, refusal := s.choose(ctx, p, req); refusal == nil {
+					return spec, nil
+				}
+			}
 		}
 		return launchSpec{}, denied("%s", c.Detail)
 	}

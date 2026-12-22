@@ -1100,9 +1100,11 @@ goes to the next login in the order that can serve it, such as one [billed per
 use](#when-a-login-runs-out), and is then billed. A login billed per use that
 you name with `--login` starts the session whatever the others have left,
 except for 30 minutes after your own session on it reported a usage limit: it
-is then passed over like any login at its limit. A
-subsession tries the login it would start on first, its parent's where it
-inherits one, then the order.
+is then passed over like any login at its limit.
+
+Cloudfield starts a Claude Code subsession on the owner's first login that can
+serve its model, then tries shared accounts. A login billed per use comes
+last. An agent does not choose or name a login.
 
 When none can serve the model and the login the launch would start on reads 95%
 or more of the model's own limit, the launch is refused:
@@ -1187,8 +1189,8 @@ That is a Console login and, once you have added a login, a default login
 kept as an API key or a Console profile, or signed in by an `apiKeyHelper` or
 a key in `~/.claude/settings.json`. Unless you name it or launch with
 `--no-fallback`, a session reaches one, at launch or by a move, only when no
-login it may use has usage known to be left, and a subsession does not
-inherit its parent's login when that is billed per use. Landing on it adds
+subscription it may use has usage left. Cloudfield tries subscriptions
+whose usage it cannot read before a login billed per use. Landing on it adds
 `Ada (console)'s account is billed per use.` to the session's log and notes,
 and `cloudfield sessions` shows `billed per use`.
 

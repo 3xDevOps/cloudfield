@@ -1349,11 +1349,9 @@ ask the owner to fix what `<why>` names.
 - A session on a login that is off for shares is handed off only to that
   login's owner: `cannot hand off to <name>: the session is on a login its
   owner keeps out of shares`.
-- A subsession that names no account, runs its parent's agent and belongs to
-  the member whose home its parent mounts starts on its parent's login when
-  its owner owns that login or the login is on for shares, the login is automatic and can still serve
-  it, and it is not billed per use. Otherwise it starts on the first login
-  that serves it, as a launch that names none.
+- Cloudfield starts a Claude Code subsession on the owner's first login that
+  can serve its model, then tries shared accounts. A login billed per use
+  comes last. An agent does not choose or name a login.
 
 ### Usage fallback
 
@@ -1514,9 +1512,10 @@ wrote. A subsession can orchestrate its own subagents. Agents keep most tasks
 in one session, split across their own subagents or workflows, and start a
 subsession only for a large, independent stream of work that needs its own
 branch or pull request, would run for hours, or needs another agent, model, or
-harness, and whenever you ask for subsessions. A subsession of the parent's
-agent starts on the parent's account, so a session you launched on an account shared with you delegates on it too;
-any other agent starts on your own account. A session handed to you refuses
+harness, and whenever you ask for subsessions.
+Cloudfield starts a Claude Code subsession on the owner's first login that can
+serve its model, then tries shared accounts. A login billed per use comes
+last. An agent does not choose or name a login. A session handed to you refuses
 subsessions, because it still runs the previous owner's agent on their home;
 launch a session of your own to use them. The
 agent can pick your account or any account shared with you whose owner reaches

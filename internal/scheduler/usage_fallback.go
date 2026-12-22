@@ -940,7 +940,8 @@ func (s *Scheduler) selectFallbackMove(ctx context.Context, run *domain.Run, fro
 		off = settings.Off
 	}
 	payer := sync.OnceValues(func() (string, error) { return s.LoginPayer(ctx, run.WorkspaceID, home, run.Harness, mode) })
-	to, excluded := fallback.Select(ctx, s.cfg.Store, measured, run.MemberID, from, run.Harness, workspaces, run.Fallback, func(ctx context.Context, account domain.Account) (bool, error) {
+	choice := fallback.ModelLaunch{UsageUnknown: s.LoginUsageUnknown}
+	to, excluded, _ := choice.Select(ctx, s.cfg.Store, measured, run.MemberID, from, run.Harness, workspaces, run.Fallback, func(ctx context.Context, account domain.Account) (bool, error) {
 		if off.Covers(run.Harness, account.Member) {
 			return false, nil
 		}

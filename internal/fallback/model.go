@@ -19,6 +19,9 @@ type ModelLaunch struct {
 	// Payer names what signs the agent in whatever the login, empty when
 	// nothing does. Where something does, no login's usage limits a model.
 	Payer func() (string, error)
+	// UsageUnknown checks the local billing kind, independently of the
+	// usage response. Per-use and unidentified logins come last.
+	UsageUnknown func(context.Context, domain.MemberID, domain.Account, string) (bool, error)
 
 	// asked: the usage of Model counts in this measure.
 	asked bool

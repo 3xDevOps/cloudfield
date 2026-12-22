@@ -496,7 +496,7 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 		}
 	}
 	account := cmp.Or(domain.MemberID(p.AccountMemberID), member)
-	asked := &fallback.ModelLaunch{Model: p.Model, Payer: payer}
+	asked := &fallback.ModelLaunch{Model: p.Model, Payer: payer, UsageUnknown: s.cfg.Runs.LoginUsageUnknown}
 	measure := func() (fallback.Measured, error) {
 		if p.Login != "" {
 			return asked.Measure(ctx, s.cfg.Store, s.cfg.Services.Usage, member, domain.Account{Member: account, Login: login}, p.Harness, policy)

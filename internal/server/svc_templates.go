@@ -53,7 +53,7 @@ func (g guardedRuns) LaunchWithOptions(ctx context.Context, workspace domain.Wor
 	// The run keeps the template's own fallback for later moves.
 	policy := domain.AccountFallback{Order: []domain.MemberID{account}}
 	payer := sync.OnceValues(func() (string, error) { return g.ssh.Runs.LoginPayer(ctx, workspace, member, harness, mode) })
-	asked := &fallback.ModelLaunch{Model: opts.Model, Payer: payer}
+	asked := &fallback.ModelLaunch{Model: opts.Model, Payer: payer, UsageUnknown: g.ssh.Runs.LoginUsageUnknown}
 	if len(logins) == 0 {
 		// The default login alone leaves nothing to choose, only a model it
 		// may have no usage left for. A payer that cannot be read is the

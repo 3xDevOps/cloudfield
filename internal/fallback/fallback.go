@@ -398,13 +398,20 @@ func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measu
 	var (
 		failures []error
 		unknown  *domain.Account
+		perUse   *domain.Account
 		best     *domain.Account
 		bestUsed float64
 		credits  *domain.Account
 		served   = map[domain.MemberID]bool{}
 	)
 	if used == Unknown {
-		unknown = &requested
+		// Only an unnamed start billed per use or of unknown kind enters
+		// Select as Unknown. A named login keeps its explicit priority.
+		if harness == "claude" && m.UsageUnknown != nil {
+			perUse = &requested
+		} else {
+			unknown = &requested
+		}
 	}
 	for _, c := range candidates {
 		if c.account == requested || (c.group == otherAccounts && served[c.account.Member]) {
@@ -436,6 +443,19 @@ func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measu
 				continue
 			}
 		}
+		if harness == "claude" && m.UsageUnknown != nil {
+			last, err := m.UsageUnknown(ctx, launcher, c.account, harness)
+			if err != nil {
+				failures = append(failures, &Skip{Account: c.account, Reason: ReasonAgent, Err: err})
+				continue
+			}
+			if last {
+				if perUse == nil {
+					perUse = &c.account
+				}
+				continue
+			}
+		}
 		if used == Unknown {
 			unknown = &c.account
 			continue
@@ -461,6 +481,8 @@ func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measu
 		return *credits, errors.Join(failures...), nil
 	case unknown != nil:
 		return *unknown, errors.Join(failures...), nil
+	case perUse != nil:
+		return *perUse, errors.Join(failures...), nil
 	}
 	if len(failures) == 0 && m.spent != "" {
 		refusal = &NoModelUsageError{Model: m.spent}

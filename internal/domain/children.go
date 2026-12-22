@@ -60,10 +60,8 @@ type ChildReservation struct {
 	WorkspaceID WorkspaceID
 	OwnerID     MemberID
 	AccountID   MemberID
-	// AccountLogin is the parent's login of AccountID the child would
-	// inherit ("default" for its default login), checked again at
-	// dispatch; empty when the child named the account and starts from its
-	// first eligible login.
+	// AccountLogin is empty for Claude, which always starts at the top of
+	// the login order. A named Codex login stays with the child.
 	AccountLogin   LoginID
 	Harness        string
 	Mode           LaunchMode

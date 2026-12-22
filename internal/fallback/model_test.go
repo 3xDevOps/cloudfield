@@ -62,6 +62,9 @@ func (w *loginWorld) launch(t *testing.T, l modelLaunch) (string, error) {
 		usage[w.logins[name]] = used
 	}
 	m := &ModelLaunch{Model: l.model, Payer: func() (string, error) { return l.payer, nil }}
+	m.UsageUnknown = func(_ context.Context, _ domain.MemberID, account domain.Account, _ string) (bool, error) {
+		return slices.Contains(l.perUse, w.name(account)), nil
+	}
 	lena, requested := w.ids["Lena"], w.logins[cmp.Or(l.requested, "Lena/default")]
 	measured, err := m.MeasureStart(t.Context(), w.db, usage, lena, requested, "claude", l.policy, slices.Contains(l.perUse, w.name(requested)) && l.payer == "")
 	if err != nil {
@@ -133,6 +136,9 @@ func TestALoginBilledPerUseServesAModelLast(t *testing.T) {
 		credits []string
 		want    string
 	}{
+		{"after an unreadable subscription", modelLaunch{model: "opus", usage: figures{"Lena/default": out, "Ada/default": spent, "Bo/default": spent}}, nil, "Lena/work"},
+		{"even with a spurious usage reading", modelLaunch{model: "opus", usage: figures{"Lena/default": out, "Lena/console": left, "Lena/work": left}}, nil, "Lena/work"},
+		{"as the start before an unreadable subscription", modelLaunch{model: "opus", requested: "Lena/console", usage: figures{"Lena/default": out, "Ada/default": spent, "Bo/default": spent}}, nil, "Lena/work"},
 		{"after a later subscription", modelLaunch{model: "opus", usage: figures{"Lena/default": out, "Lena/work": left}}, nil, "Lena/work"},
 		{"after a later login on credits", modelLaunch{model: "opus", usage: figures{"Lena/default": out, "Lena/work": out}}, []string{"Lena/work"}, "Lena/work"},
 		{"after another account", modelLaunch{model: "opus", usage: figures{"Lena/default": out, "Lena/work": out, "Ada/default": left, "Bo/default": spent}}, nil, "Ada/default"},
