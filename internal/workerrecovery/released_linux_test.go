@@ -17,6 +17,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/store/storetest"
 	"github.com/3xDevOps/cloudfield/internal/workercapture"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
@@ -40,6 +41,10 @@ type releaseCase struct {
 	unreadable bool
 	// lostAnswer keeps the operation with no confirmation.
 	lostAnswer bool
+	// record changes the release the session's record keeps, and
+	// noRecord unplaces the session with none kept.
+	record   func(*store.WorkerReturn)
+	noRecord bool
 	// stored runs after the release is stored and before the session
 	// leaves its worker.
 	stored func(t *testing.T, f *returning)
@@ -163,7 +168,20 @@ func newReturning(t *testing.T, c releaseCase) *returning {
 	if err = db.BeginWorkerRelease(ctx, r.ID, 1, releasedAt); err != nil {
 		t.Fatal(err)
 	}
-	if err = db.UnplaceRun(ctx, r.ID, 1, "released", releasedAt); err != nil {
+	digest, err := workerrelease.OperationDigest(f.op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := store.WorkerReturn{Generation: 1, Worker: f.src.Worker, Operation: f.op.ID, Digest: digest, Wake: releaseWake}
+	if c.record != nil {
+		c.record(&record)
+	}
+	if c.noRecord {
+		err = db.UnplaceRun(ctx, r.ID, 1, "released", releasedAt)
+	} else {
+		err = db.UnplaceReleasedRun(ctx, r.ID, record, releasedAt)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	f.reserve(t, 1)
@@ -338,6 +356,30 @@ func TestReleasedReturnWaitsForTheWorkersConfirmation(t *testing.T) {
 	}
 	if err = f.refuse(t, f.dst); !errors.Is(err, workerrelease.ErrUnconfirmed) {
 		t.Fatalf("another operation's confirmation: %v", err)
+	}
+}
+
+func TestReleasedReturnGoesOnTheSessionsRecordedRelease(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		release releaseCase
+		given   func(*Released)
+	}{
+		{"no release recorded", releaseCase{noRecord: true}, nil},
+		{"another operation's digest", releaseCase{record: func(r *store.WorkerReturn) { r.Digest[0] ^= 1 }}, nil},
+		{"another wake recorded", releaseCase{record: func(r *store.WorkerReturn) { r.Wake++ }}, nil},
+		{"another wake recorded and given", releaseCase{record: func(r *store.WorkerReturn) { r.Wake++ }}, func(d *Released) { d.Wake++ }},
+		{"another operation recorded", releaseCase{record: func(r *store.WorkerReturn) { r.Operation = "release-2" }}, nil},
+		{"another operation recorded and given", releaseCase{record: func(r *store.WorkerReturn) { r.Operation = "release-2" }}, func(d *Released) { d.Operation = "release-2" }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newReturning(t, c.release)
+			if c.given != nil {
+				c.given(&f.dst)
+			}
+			f.refuse(t, f.dst)
+			f.saved(t)
+		})
 	}
 }
 

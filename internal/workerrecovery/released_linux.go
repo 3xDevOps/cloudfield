@@ -31,8 +31,8 @@ type Released struct {
 	// Controller and Create are those of the create statement Source was
 	// first admitted with.
 	Controller, Create string
-	// Operation is the ID of the release the worker confirmed, and Wake
-	// the wake that release stored the sandbox at.
+	// Operation and Wake are those of the release the session's record
+	// keeps as the one it returns from (store.WorkerReturn).
 	Operation string
 	Wake      uint64
 	// Worker and Generation are of the create the session is placing
@@ -56,13 +56,13 @@ type stored struct {
 // and has not sent its create. The destination may be the worker that
 // removed the sandbox: nothing here takes that worker to be lost.
 //
-// The session's row, its placement, the release operation with its stored
-// confirmation, the newest point and the selected park are read before
-// install and again after it, and must say the same both times. Any
-// error leaves every record and every stored object as it was. An error
-// that wraps workerrelease.ErrUnconfirmed is a release whose outcome is
-// not known here. On failure the caller discards any partial
-// installation before retrying.
+// The session's row, its placement, the release its record returns from,
+// that operation with its stored confirmation, the newest point and the
+// selected park are read before install and again after it, and must say
+// the same both times. Any error leaves every record and every stored
+// object as it was. An error that wraps workerrelease.ErrUnconfirmed is a
+// release whose outcome is not known here. On failure the caller discards
+// any partial installation before retrying.
 func (c *Controller) RestoreReleased(ctx context.Context, dst Released, install Install) (point artifact.Point, err error) {
 	if install == nil {
 		return point, errors.New("workerrecovery: missing installer")
@@ -171,12 +171,21 @@ func (c *Controller) released(ctx context.Context, dst Released) (stored, error)
 		return stored{}, fmt.Errorf("workerrecovery: the newest sandbox made was of generation %d, not the released %d", made, src.Generation)
 	}
 
+	record, err := c.db.WorkerReturnOf(ctx, src.Run)
+	if err != nil {
+		return stored{}, fmt.Errorf("workerrecovery: the release session %s returns from: %w", src.Run, err)
+	}
+	if record.Generation != src.Generation || record.Worker != src.Worker || record.Operation != dst.Operation || record.Wake != dst.Wake {
+		return stored{}, errors.New("workerrecovery: the session's record keeps another release as the one it returns from")
+	}
+
 	op, confirmation, err := dst.Kept.Delivered(dst.Operation)
 	if err != nil {
 		return stored{}, fmt.Errorf("workerrecovery: the release of session %s: %w", src.Run, err)
 	}
 	q := op.Request
-	if op.ID != dst.Operation || confirmation.ID != dst.Operation || op.Wake != dst.Wake ||
+	if confirmation != (workerrelease.Confirmation{ID: record.Operation, OperationDigest: record.Digest}) ||
+		op.Wake != dst.Wake ||
 		q.Team != src.Team || q.Controller != dst.Controller || q.Worker != src.Worker ||
 		q.Run != src.Run || q.Generation != src.Generation || q.CreateID != dst.Create {
 		return stored{}, errors.New("workerrecovery: the confirmed release is of another sandbox or another wake")
