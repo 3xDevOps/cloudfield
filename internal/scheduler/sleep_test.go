@@ -1004,9 +1004,6 @@ func TestBrowserStatusAnswersWhileAStepHoldsTheBrowser(t *testing.T) {
 	e, _ := newACPEnv(t, func(cfg *Config) { cfg.Control = control.New(control.Config{}) })
 	run := e.launchACP(t, "say pong")
 	waitItems(t, e.sched, run.ID, "the task's turn", turnEnded("end_turn", 1))
-	// The turn's end is logged before the session parks, and a park during
-	// a status call answers "session lifecycle changed; retry".
-	e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
 	watcher := control.Principal{Kind: control.PrincipalMember, MemberID: e.member.ID}
 	raw := json.RawMessage(`{"run_id":"` + string(run.ID) + `"}`)
 	waitFor(t, "the browser status", func() bool {
