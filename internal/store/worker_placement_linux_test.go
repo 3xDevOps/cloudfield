@@ -276,28 +276,28 @@ func TestWorkerCallsAreNumberedAfterTheCreate(t *testing.T) {
 	if _, err := db.ReserveWorkerGeneration(ctx, run, 0, workerNow); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.NextWorkerCall(ctx, run, 1, "pause", workerNow); !errors.Is(err, ErrConflict) {
+	if _, err := db.NextWorkerCall(ctx, run, 1, 3, "pause", workerNow); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a call on a session that is placing: %v; want ErrConflict", err)
 	}
 	if err := db.PlaceRunOnWorker(ctx, run, 1, "worker-a", workerNow); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.NextWorkerCall(ctx, run, 2, "pause", workerNow); !errors.Is(err, ErrConflict) {
+	if _, err := db.NextWorkerCall(ctx, run, 2, 3, "pause", workerNow); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a call on another generation: %v; want ErrConflict", err)
 	}
 	if n, err := db.WorkerCallCount(ctx, run, 1); err != nil || n != 0 {
 		t.Fatalf("WorkerCallCount = %d, %v; want 0", n, err)
 	}
 
-	pause, err := db.NextWorkerCall(ctx, run, 1, "pause", workerNow)
+	pause, err := db.NextWorkerCall(ctx, run, 1, 3, "pause", workerNow)
 	if err != nil || pause.Seq != 4 || pause.Op != "pause" || pause.ID == "" {
 		t.Fatalf("the first call = %+v, %v; want a pause numbered 4", pause, err)
 	}
-	again, err := db.NextWorkerCall(ctx, run, 1, "pause", workerNow)
+	again, err := db.NextWorkerCall(ctx, run, 1, 3, "pause", workerNow)
 	if err != nil || again != pause {
 		t.Fatalf("the unanswered call again = %+v, %v; want %+v", again, err, pause)
 	}
-	if _, err = db.NextWorkerCall(ctx, run, 1, "resume", workerNow); !errors.Is(err, ErrConflict) {
+	if _, err = db.NextWorkerCall(ctx, run, 1, 3, "resume", workerNow); !errors.Is(err, ErrConflict) {
 		t.Fatalf("another call before the answer: %v; want ErrConflict", err)
 	}
 	open, err := db.WorkerCallOpen(ctx, run, 1)
@@ -313,7 +313,7 @@ func TestWorkerCallsAreNumberedAfterTheCreate(t *testing.T) {
 	if err = db.AnswerWorkerCall(ctx, pause.ID, HostOpFailed, "late", workerNow); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a second answer: %v; want ErrConflict", err)
 	}
-	resume, err := db.NextWorkerCall(ctx, run, 1, "resume", workerNow)
+	resume, err := db.NextWorkerCall(ctx, run, 1, 3, "resume", workerNow)
 	if err != nil || resume.Seq != 5 || resume.ID == pause.ID {
 		t.Fatalf("the next call = %+v, %v; want a new call numbered 5", resume, err)
 	}

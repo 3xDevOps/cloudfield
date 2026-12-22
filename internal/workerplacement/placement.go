@@ -27,6 +27,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
@@ -127,9 +128,10 @@ type Config struct {
 	Limits func(ctx context.Context, scope Scope, r Request) error
 	// Unused returns nil only while this controller's record of the calls
 	// it makes to machines holds none for generation of session. It is
-	// asked once, before the generation's calls are numbered and stored,
-	// and guards only that: the caller keeps every other caller off a
-	// generation it gives a Placer, for as long as the generation lasts.
+	// asked before the generation's calls are numbered and stored, and
+	// before a first boot its worker refused is numbered anew, and guards
+	// only that: the caller keeps every other caller off a generation it
+	// gives a Placer, for as long as the generation lasts.
 	Unused func(ctx context.Context, scope Scope, session string, generation int64) error
 	// Worker returns the calls of a link this controller holds to the
 	// worker of a, admitted under that assignment.
@@ -261,7 +263,13 @@ func (p *Placer) limits(ctx context.Context, r Reservation) error {
 // create made it. The worker must still be the team's under the order the
 // create was made under, for new creates: a worker kept only for what it
 // already runs first starts nothing. The boot is the same call at every
-// attempt, stored as about to leave before it does.
+// attempt, stored as about to leave before it does, until a stored answer
+// of the worker says it refused that call: the worker answers a call it
+// refused the same for ever, so the next attempt is a new call under the
+// next number, stored before it leaves. Any other answer, and none, keep
+// the call, as does a worker that has no record of it. A refused boot of
+// a generation something else has called for since is ErrLane: its next
+// number is not this placement's to give.
 func (p *Placer) FirstBoot(ctx context.Context, session string, generation int64) (*hostpb.CallReply, error) {
 	r, ok, err := p.cfg.Reservations.Load(p.cfg.Scope.key(session, generation))
 	switch {
@@ -286,11 +294,26 @@ func (p *Placer) FirstBoot(ctx context.Context, session string, generation int64
 	if err != nil {
 		return nil, fmt.Errorf("worker placement: the link to worker %q: %w", a.Worker, err)
 	}
+	if r.Boot.State == statusRefused {
+		// The next number is the generation's next only while nothing but
+		// this placement called for it.
+		if err = p.cfg.Unused(ctx, p.cfg.Scope, session, generation); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrLane, err)
+		}
+		if r, err = p.renumber(r); err != nil {
+			return nil, err
+		}
+	}
 	if err = p.record(r, bootOf, Sent); err != nil {
 		return nil, err
 	}
 	req := &hostpb.CallRequest{OpId: r.Boot.ID, RunId: session, Generation: generation, Seq: r.Boot.Seq, Op: "boot"}
-	return p.answer(r, bootOf, req)(calls.FirstBoot(ctx, req))
+	reply, err := calls.FirstBoot(ctx, req)
+	if err == nil && hostcall.NeverReceived(reply) {
+		// No refusal of the boot: the call may still reach the worker.
+		return nil, fmt.Errorf("worker placement: worker %q has no record of first boot %q", a.Worker, req.GetOpId())
+	}
+	return p.answer(r, bootOf, req)(reply, err)
 }
 
 // Reservation returns what is stored of the create of generation of
@@ -455,6 +478,35 @@ func (p *Placer) authorized(ctx context.Context, r Reservation) (Assignment, err
 	return a, nil
 }
 
+// renumber stores, in place of the first boot of r that its worker
+// refused, a call that worker has not seen, numbered after it. A boot
+// another caller numbered meanwhile is returned as it is stored.
+func (p *Placer) renumber(r Reservation) (Reservation, error) {
+	id := make([]byte, 16)
+	if _, err := rand.Read(id); err != nil {
+		return Reservation{}, fmt.Errorf("worker placement: %w", err)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	stored, ok, err := p.cfg.Reservations.Load(r.key())
+	switch {
+	case err != nil:
+		return Reservation{}, err
+	case !ok || stored.Operator != r.Operator || stored.Request != r.Request || stored.Worker != r.Worker:
+		return Reservation{}, fmt.Errorf("%w: the reservation changed while its first boot was numbered", ErrReserved)
+	case stored.Closed:
+		return Reservation{}, ErrExpired
+	case stored.Boot.State != statusRefused:
+		return stored, nil
+	}
+	stored.Boot = Call{ID: hex.EncodeToString(id), Seq: stored.Boot.Seq + 1}
+	stored.Revision++
+	if err = p.cfg.Reservations.Save(stored); err != nil {
+		return Reservation{}, err
+	}
+	return stored, nil
+}
+
 func createOf(r *Reservation) *Call { return &r.Create }
 
 func bootOf(r *Reservation) *Call { return &r.Boot }
@@ -474,6 +526,8 @@ func (p *Placer) record(r Reservation, call func(*Reservation) *Call, state stri
 		return fmt.Errorf("%w: the reservation changed while its call was made", ErrReserved)
 	case stored.Closed && state == Sent:
 		return ErrExpired
+	case call(&stored).ID != call(&r).ID:
+		return fmt.Errorf("%w: the call was numbered anew while it was made", ErrReserved)
 	}
 	c := call(&stored)
 	if c.State == state || c.State == statusDone || (state == Sent && c.State != "") {

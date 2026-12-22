@@ -27,8 +27,8 @@ type ledgerCall struct {
 	state string
 }
 
-func (l *ledger) NextWorkerCall(_ context.Context, _ domain.RunID, _ int64, op string, _ time.Time) (store.WorkerCall, error) {
-	seq := int64(3)
+func (l *ledger) NextWorkerCall(_ context.Context, _ domain.RunID, _, after int64, op string, _ time.Time) (store.WorkerCall, error) {
+	seq := max(after, 3)
 	if n := len(l.kept); n > 0 {
 		last := l.kept[n-1]
 		switch {
@@ -37,7 +37,7 @@ func (l *ledger) NextWorkerCall(_ context.Context, _ domain.RunID, _ int64, op s
 		case last.state == store.HostOpSent, last.state == store.HostOpInterrupted && last.Op != op:
 			return store.WorkerCall{}, store.ErrConflict
 		}
-		seq = last.Seq
+		seq = max(seq, last.Seq)
 	}
 	c := store.WorkerCall{ID: fmt.Sprintf("call-%d", len(l.kept)), Seq: seq + 1, Op: op}
 	l.kept = append(l.kept, ledgerCall{c, store.HostOpSent})
@@ -204,5 +204,21 @@ func TestOnlyAnInterruptedCallIsSentAnew(t *testing.T) {
 		if l.kept[0].state != want.state || len(w.calls) != 2 || (w.calls[0].GetOpId() == w.calls[1].GetOpId()) != (want.state == store.HostOpSent) {
 			t.Fatalf("answered %q: recorded %q, sent %v", status, l.states(), w.calls)
 		}
+	}
+}
+
+// The calls on a sandbox are numbered after its first boot, which is
+// numbered past 3 once its worker refused one: no number is sent twice.
+func TestCallsAreNumberedAfterAFirstBootThatWasNumberedAnew(t *testing.T) {
+	t.Parallel()
+	f, l, w := afterRestart(t, 0)
+	f.placer.reservation.Boot.Seq, w.last = 6, 6
+	for range 2 {
+		if err := f.life.Resume(t.Context(), testRun); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := l.states(); got != "7 resume done; 8 resume done; " {
+		t.Fatalf("the calls recorded are %q; want resumes numbered 7 and 8", got)
 	}
 }

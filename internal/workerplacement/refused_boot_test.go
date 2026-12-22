@@ -20,14 +20,20 @@ type journal struct {
 	// order, and done once they are used up.
 	answers []string
 	// cut drops the answer to the next first boot, which is kept.
-	cut   bool
-	kept  map[string]string
-	last  int64
-	boots []*hostpb.CallRequest
+	cut bool
+	// unseen answers every first boot as one this worker has no record
+	// of, and keeps nothing.
+	unseen bool
+	kept   map[string]string
+	last   int64
+	boots  []*hostpb.CallRequest
 }
 
 func (j *journal) FirstBoot(_ context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	j.boots = append(j.boots, req)
+	if j.unseen {
+		return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusRefused, Error: "the host never received op " + req.GetOpId()}, nil
+	}
 	status, seen := j.kept[req.GetOpId()]
 	switch {
 	case seen:
@@ -77,6 +83,12 @@ func journaled(t *testing.T, s *site, answers ...string) (*journal, func() *Plac
 		t.Fatal(err)
 	}
 	return j, placer
+}
+
+func TestTheRefusalReadIsTheWorkersOwn(t *testing.T) {
+	if statusRefused != hostcall.StatusRefused {
+		t.Fatalf("a refusal is read as %q, and a worker answers %q", statusRefused, hostcall.StatusRefused)
+	}
 }
 
 // A worker answers a first boot it refused the same for ever, and starts
@@ -180,7 +192,8 @@ func TestARefusedFirstBootIsNotNumberedAnewForABootThatIsNotSent(t *testing.T) {
 				s.t.Fatal(err)
 			}
 		}, ErrExpired},
-		"its reservation cannot be stored": {func(s *site) { s.store.failing = true }, nil},
+		"its reservation cannot be stored":         {func(s *site) { s.store.failing = true }, nil},
+		"something else called for its generation": {func(s *site) { s.used = errors.New("a call of this generation is recorded") }, ErrLane},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSite(t)
@@ -197,5 +210,50 @@ func TestARefusedFirstBootIsNotNumberedAnewForABootThatIsNotSent(t *testing.T) {
 				t.Fatalf("the worker took %v, and the first boot is stored as %+v; want nothing sent and %+v", j.boots, s.kept().Boot, refused)
 			}
 		})
+	}
+}
+
+// A worker that has no record of a first boot did not refuse it: the call
+// may still reach it. The boot stays the call it is, whatever the worker
+// says of it later.
+func TestAFirstBootTheWorkerHasNoRecordOfKeepsItsCall(t *testing.T) {
+	s := newSite(t)
+	j, placer := journaled(t, s)
+	j.unseen = true
+	for range 2 {
+		if reply, err := placer().FirstBoot(t.Context(), "run-1", 1); err == nil {
+			t.Fatalf("a first boot the worker has no record of was answered %v", reply)
+		}
+	}
+	j.unseen = false
+	reply, err := placer().FirstBoot(t.Context(), "run-1", 1)
+	if err != nil || reply.GetStatus() != hostcall.StatusDone || len(j.boots) != 3 || j.boots[0].GetSeq() != 3 || j.boots[2].GetSeq() != 3 ||
+		j.boots[0].GetOpId() != j.boots[2].GetOpId() || s.kept().Boot != (Call{ID: j.boots[0].GetOpId(), Seq: 3, State: hostcall.StatusDone}) {
+		t.Fatalf("the first boot = %v, %v, sent as %v and stored as %+v; want one call numbered 3", reply, err, j.boots, s.kept().Boot)
+	}
+}
+
+// An answer to a first boot that has been numbered anew since it left is
+// no answer to the new call, which stays as it is stored.
+func TestALateAnswerToARefusedFirstBootDoesNotChangeTheNewCall(t *testing.T) {
+	s := newSite(t)
+	j, placer := journaled(t, s, hostcall.StatusRefused)
+	if reply, err := placer().FirstBoot(t.Context(), "run-1", 1); err != nil || reply.GetStatus() != hostcall.StatusRefused {
+		t.Fatalf("the refused first boot = %v, %v", reply, err)
+	}
+	refused := s.kept()
+	j.cut = true
+	if _, err := placer().FirstBoot(t.Context(), "run-1", 1); err == nil {
+		t.Fatal("a first boot over a cut link was answered")
+	}
+	sent := s.kept().Boot
+	if sent.ID == refused.Boot.ID || sent.Seq != 4 || sent.State != Sent {
+		t.Fatalf("the first boot asked again is stored as %+v; want a new call numbered 4, sent", sent)
+	}
+	late := &hostpb.CallRequest{OpId: refused.Boot.ID, RunId: "run-1", Generation: 1, Seq: 3, Op: "boot"}
+	for _, status := range []string{hostcall.StatusRefused, hostcall.StatusDone, hostcall.StatusFailed} {
+		if _, err := placer().answer(refused, bootOf, late)(&hostpb.CallReply{OpId: late.GetOpId(), Status: status}, nil); !errors.Is(err, ErrReserved) || s.kept().Boot != sent {
+			t.Fatalf("a late %s answer to the refused call: %v, and the new call is stored as %+v; want ErrReserved and %+v", status, err, s.kept().Boot, sent)
+		}
 	}
 }

@@ -33,7 +33,7 @@ func TestAnInterruptedWorkerCallKeepsItsGenerationOpen(t *testing.T) {
 	db := openDurableDB(t, templateDBPath(t))
 	ctx := context.Background()
 	run := placedRun(t, db)
-	pause, err := db.NextWorkerCall(ctx, run, 1, "pause", workerNow)
+	pause, err := db.NextWorkerCall(ctx, run, 1, 3, "pause", workerNow)
 	if err != nil || pause.Seq != 4 {
 		t.Fatalf("the first call = %+v, %v; want a pause numbered 4", pause, err)
 	}
@@ -44,14 +44,14 @@ func TestAnInterruptedWorkerCallKeepsItsGenerationOpen(t *testing.T) {
 		if open, openErr := db.WorkerCallOpen(ctx, run, 1); openErr != nil || !open {
 			t.Fatalf("WorkerCallOpen after an interrupted call = %v, %v; want true", open, openErr)
 		}
-		if _, err = db.NextWorkerCall(ctx, run, 1, "resume", workerNow); !errors.Is(err, ErrConflict) {
+		if _, err = db.NextWorkerCall(ctx, run, 1, 3, "resume", workerNow); !errors.Is(err, ErrConflict) {
 			t.Fatalf("another op after an interrupted call: %v; want ErrConflict", err)
 		}
-		again, nextErr := db.NextWorkerCall(ctx, run, 1, "pause", workerNow)
+		again, nextErr := db.NextWorkerCall(ctx, run, 1, 3, "pause", workerNow)
 		if nextErr != nil || again.Seq != seq || again.Op != "pause" || again.ID == pause.ID {
 			t.Fatalf("the same op after an interrupted call = %+v, %v; want a new pause numbered %d", again, nextErr, seq)
 		}
-		if same, sameErr := db.NextWorkerCall(ctx, run, 1, "pause", workerNow); sameErr != nil || same != again {
+		if same, sameErr := db.NextWorkerCall(ctx, run, 1, 3, "pause", workerNow); sameErr != nil || same != again {
 			t.Fatalf("the unanswered call again = %+v, %v; want %+v", same, sameErr, again)
 		}
 		state := HostOpInterrupted
@@ -66,8 +66,26 @@ func TestAnInterruptedWorkerCallKeepsItsGenerationOpen(t *testing.T) {
 	if open, openErr := db.WorkerCallOpen(ctx, run, 1); openErr != nil || open {
 		t.Fatalf("WorkerCallOpen once the op was done = %v, %v; want false", open, openErr)
 	}
-	resume, err := db.NextWorkerCall(ctx, run, 1, "resume", workerNow)
+	resume, err := db.NextWorkerCall(ctx, run, 1, 3, "resume", workerNow)
 	if err != nil || resume.Seq != 7 {
 		t.Fatalf("the next op = %+v, %v; want a resume numbered 7", resume, err)
+	}
+}
+
+// A generation's calls are numbered after its first boot, which is past 3
+// once its worker refused one, and after its own last call.
+func TestWorkerCallsAreNumberedAfterTheFirstBoot(t *testing.T) {
+	t.Parallel()
+	db := openDurableDB(t, templateDBPath(t))
+	ctx := context.Background()
+	run := placedRun(t, db)
+	for i, c := range []struct{ after, want int64 }{{0, 4}, {6, 7}, {6, 8}, {3, 9}} {
+		call, err := db.NextWorkerCall(ctx, run, 1, c.after, "pause", workerNow)
+		if err != nil || call.Seq != c.want {
+			t.Fatalf("call %d after a first boot numbered %d = %+v, %v; want number %d", i, c.after, call, err, c.want)
+		}
+		if err = db.AnswerWorkerCall(ctx, call.ID, HostOpDone, "", workerNow); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
