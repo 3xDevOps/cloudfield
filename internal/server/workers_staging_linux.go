@@ -319,21 +319,21 @@ func (s *workerSessions) unstage(ctx context.Context, run domain.RunID, r worker
 	return s.packs.drop(string(run), r.Request.Generation)
 }
 
-// releasedCreate is the ID of the create statement of the generation
-// that src released, from released, the reservation this controller
-// stored for exactly that generation. It is refused unless that create
-// was answered as made, on the worker the release names, under a
-// statement of this controller's own scope: nothing of the reservation
-// the session is placing with now stands in for it.
-func releasedCreate(released workerplacement.Reservation, ok bool, scope workerplacement.Scope, run domain.RunID, src store.WorkerReturn) (string, error) {
-	statement, selected := released.Statement()
+// madeCreate is the ID of the create statement of generation of run on
+// worker, from made, the reservation this controller stored for exactly
+// that generation. It is refused unless that create was answered as
+// made, on that worker, under a statement of this controller's own
+// operator, cell, team and key: nothing of another generation's
+// reservation stands in for it.
+func madeCreate(made workerplacement.Reservation, ok bool, scope workerplacement.Scope, run domain.RunID, generation int64, worker string) (string, error) {
+	statement, selected := made.Statement()
 	switch {
-	case !ok || !selected || released.Create.State != hostcall.StatusDone:
-		return "", fmt.Errorf("no create is stored as made for generation %d of session %s, which its release names", src.Generation, run)
-	case released.Operator != scope.Operator || statement.Cell != scope.Cell || statement.Team != scope.Team || statement.Controller != scope.Controller:
-		return "", fmt.Errorf("the create of generation %d of session %s was not this controller's", src.Generation, run)
-	case statement.Session != string(run) || statement.Generation != src.Generation || statement.Worker != src.Worker || statement.CreateID == "":
-		return "", fmt.Errorf("the create stored for generation %d of session %s is not the one worker %s released", src.Generation, run, src.Worker)
+	case !ok || !selected || made.Create.State != hostcall.StatusDone:
+		return "", fmt.Errorf("no create is stored as made for generation %d of session %s", generation, run)
+	case made.Operator != scope.Operator || statement.Cell != scope.Cell || statement.Team != scope.Team || statement.Controller != scope.Controller:
+		return "", fmt.Errorf("the create of generation %d of session %s was not this controller's", generation, run)
+	case statement.Session != string(run) || statement.Generation != generation || statement.Worker != worker || statement.CreateID == "":
+		return "", fmt.Errorf("the create stored for generation %d of session %s is not one made on worker %s", generation, run, worker)
 	}
 	return statement.CreateID, nil
 }
@@ -351,7 +351,7 @@ func (s *workerSessions) stageSaved(ctx context.Context, run domain.RunID, r wor
 	if err != nil {
 		return err
 	}
-	create, err := releasedCreate(released, ok, s.placing, run, src)
+	create, err := madeCreate(released, ok, s.placing, run, src.Generation, src.Worker)
 	if err != nil {
 		return err
 	}

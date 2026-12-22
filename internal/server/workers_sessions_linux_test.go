@@ -410,31 +410,67 @@ func TestTheEligibleSetIsFixedAtStart(t *testing.T) {
 	}
 }
 
-// A create asked again keeps the end its reservation was stored with: the
-// placer takes that very time at a later clock, and refuses one counted
-// anew from it.
+// A create asked again keeps the end its reservation was stored with,
+// through the runtime's own call and the lifecycle: at a later clock the
+// adapter's create reaches the stage again, while the same create without
+// the adapter is refused by the placer for its new end.
 func TestACreateAskedAgainKeepsItsEnd(t *testing.T) {
-	e, r := newEvidenceSite(t)
+	e, _ := newEvidenceSite(t)
 	ctx := t.Context()
 	s := e.s
-	endBy, reserved, err := s.reservedEndBy("run-1", 1)
-	if err != nil || !reserved || !endBy.Equal(r.Request.EndBy.Time) {
-		t.Fatalf("the reserved end is %v, %v, %v; want %v", endBy, reserved, err, r.Request.EndBy.Time)
+	s.basePack = func(_ context.Context, _ domain.WorkspaceID, base string, w io.Writer) error {
+		_, err := w.Write([]byte("pack of " + base))
+		return err
 	}
-	if _, reserved, err = s.reservedEndBy("run-1", 2); err != nil || reserved {
-		t.Fatalf("a generation nothing is reserved for has an end: %v, %v", reserved, err)
+	ws := &domain.Workspace{Name: "proj"}
+	if err := s.db.CreateWorkspace(ctx, ws); err != nil {
+		t.Fatal(err)
 	}
-	_, spec := session("run-1", 1.5)
-	// As the adapter counted it before: the lifetime from a clock that
-	// moved on since the reservation.
-	later := workerplacement.Want{Session: "run-1", Generation: 1, Class: "standard", EndBy: endBy.Add(5 * time.Minute)}
-	if _, err = s.placer.Select(ctx, later, spec); err == nil {
-		t.Fatal("the placer took a create of the same generation with a later end")
+	member := &domain.Member{DisplayName: "Ada", TailnetLogin: "ada@example.test", Color: "#e6194b", Role: domain.RoleCollaborator}
+	if err := s.db.CreateMember(ctx, member); err != nil {
+		t.Fatal(err)
 	}
-	same := later
-	same.EndBy = endBy
-	again, err := s.placer.Select(ctx, same, spec)
-	if err != nil || again.Request.CreateID != r.Request.CreateID || !again.Request.EndBy.Equal(r.Request.EndBy.Time) {
-		t.Fatalf("the create asked again with its stored end is %+v, %v; want the reservation it was", again.Request, err)
+	run := &domain.Run{WorkspaceID: ws.ID, MemberID: member.ID, Task: "t", Harness: "codex", Mode: domain.LaunchTUI, Status: domain.RunQueued,
+		Branch: "work", BaseBranch: "main", BaseCommit: "c1"}
+	if err := s.db.CreateRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	id := string(run.ID)
+	if machine, err := s.Session(ctx, run); err != nil || machine != store.WorkersNone {
+		t.Fatalf("Session = %q, %v", machine, err)
+	}
+	hosts := s.hosts().(workerHosts)
+	checkout, err := hosts.Checkout(ctx, id, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkout.Target, checkout.Uid, checkout.Gid = "/work", 1000, 1000
+	// With its pack gone the create stops at its stage, after the worker
+	// was selected and before anything is sent.
+	if err = s.packs.drop(id, 1); err != nil {
+		t.Fatal(err)
+	}
+	req := &hostpb.CallRequest{OpId: "op-1", Op: "create", RunId: id, Generation: 1, Spec: &hostpb.HostSpec{
+		Image: "aether/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30, Checkouts: []*hostpb.CheckoutStage{checkout},
+	}}
+	staged := func(err error) bool { return err != nil && strings.Contains(err.Error(), "the pack of session") }
+	if _, err = hosts.Call(ctx, "", req); !staged(err) {
+		t.Fatalf("the first create = %v; want it stopped at its stage", err)
+	}
+	first, ok, err := s.placer.Reservation(id, 1)
+	if err != nil || !ok || first.Worker != "w1" {
+		t.Fatalf("the reservation after the first create is %+v, %v, %v", first, ok, err)
+	}
+	// The end is kept to the second.
+	time.Sleep(1100 * time.Millisecond)
+	if _, err = hosts.Hosts.Call(ctx, "", req); !errors.Is(err, workerplacement.ErrReserved) {
+		t.Fatalf("the create asked again with an end counted anew = %v; want the placer's refusal", err)
+	}
+	if _, err = hosts.Call(ctx, "", req); !staged(err) || errors.Is(err, workerplacement.ErrReserved) {
+		t.Fatalf("the create asked again through the adapter = %v; want it at its stage again", err)
+	}
+	again, ok, err := s.placer.Reservation(id, 1)
+	if err != nil || !ok || again.Request.CreateID != first.Request.CreateID || !again.Request.EndBy.Equal(first.Request.EndBy.Time) || again.Revision != first.Revision {
+		t.Fatalf("the reservation after the retries is %+v, %v, %v; want it as it was", again, ok, err)
 	}
 }

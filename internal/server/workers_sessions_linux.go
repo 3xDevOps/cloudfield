@@ -113,22 +113,6 @@ func (s *workerSessions) shown(ctx context.Context, worker string) error {
 	return nil
 }
 
-// selected is nil unless a worker is already selected for generation of
-// run and a create may not be staged on it now. A create that was sent
-// before is sent again without a stage: it does not leave for a worker
-// that is no longer shown to run this server's build. A boot is checked
-// in routed, on the worker the session's record names.
-func (s *workerSessions) selected(ctx context.Context, run string, generation int64) error {
-	r, ok, err := s.placer.Reservation(run, generation)
-	switch {
-	case err != nil:
-		return err
-	case !ok || r.Worker == "":
-		return nil
-	}
-	return s.eligible(ctx, r.Worker)
-}
-
 // eligible is nil only while a create may be staged on worker now: the
 // one build stands and worker is shown to run it.
 func (s *workerSessions) eligible(ctx context.Context, worker string) error {
@@ -143,7 +127,8 @@ func (s *workerSessions) eligible(ctx context.Context, worker string) error {
 // checkout. A session on workers has exactly one. A create whose worker
 // is already selected is passed on only while that worker is eligible,
 // and a create that is reserved already keeps the end its reservation
-// was stored with.
+// was stored with. A boot is checked in routed, on the worker the
+// session's record names.
 func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	if req.GetOp() != "create" {
 		return h.Hosts.Call(ctx, host, req)
@@ -155,30 +140,26 @@ func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.C
 	if err := h.s.packs.name(req.GetRunId(), req.GetGeneration(), checkouts[0]); err != nil {
 		return nil, err
 	}
-	if err := h.s.selected(ctx, req.GetRunId(), req.GetGeneration()); err != nil {
-		return nil, err
-	}
-	endBy, reserved, err := h.s.reservedEndBy(req.GetRunId(), req.GetGeneration())
+	// One read of what is reserved answers both: the worker a create that
+	// was sent before would leave for again without a stage, and the end
+	// that create was first asked with. A create asked again is asked
+	// with that very end, since one counted from the later clock would be
+	// another create.
+	r, reserved, err := h.s.placer.Reservation(req.GetRunId(), req.GetGeneration())
 	if err != nil {
 		return nil, err
 	}
 	hosts := h.Hosts
 	if reserved {
+		if r.Worker != "" {
+			if err = h.s.eligible(ctx, r.Worker); err != nil {
+				return nil, err
+			}
+		}
+		endBy := r.Request.EndBy.Time
 		hosts.EndBy = func(time.Time) time.Time { return endBy }
 	}
 	return hosts.Call(ctx, host, req)
-}
-
-// reservedEndBy is the latest the sandbox of generation of run may exist,
-// as its reservation stored it when the create was first asked, and false
-// while nothing is reserved. A create asked again is asked with that very
-// time: one counted from the later clock would be another create.
-func (s *workerSessions) reservedEndBy(run string, generation int64) (time.Time, bool, error) {
-	r, ok, err := s.placer.Reservation(run, generation)
-	if err != nil || !ok {
-		return time.Time{}, false, err
-	}
-	return r.Request.EndBy.Time, true, nil
 }
 
 // Checkout answers the checkout of run's create at generation from the
