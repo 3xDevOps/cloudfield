@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -57,8 +58,9 @@ func knownKind[K ~string](kind string, known []K) string {
 // to its person as Name. An entry of Kept reads by its own session: its
 // title as an item's, its branch as Reads.Head and its reason as Reads.Text
 // read them; one whose session is deleted since the item was built is left
-// out. built holds, by id, the runs the items were built from; an item
-// whose run it does not hold reads by the stored one.
+// out. built holds, by id, the runs the items were built from: an item's
+// reason reads by that run, or by the stored one where built holds none,
+// and its title by the stored one.
 func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, built map[domain.RunID]*domain.Run, lists ...[]protocol.AttentionItem) error {
 	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	if reads.HidesNothing() {
@@ -80,19 +82,16 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, bui
 		for i := range items {
 			it := &items[i]
 			id := domain.RunID(it.RunID)
-			// The line before the run, which is read even when built holds
-			// it: the store no longer says who reads a deleted session's text.
+			// Check, after the line is read, that the session still exists
+			// before using its saved status.
 			line := reads.Line(ctx, id)
-			run, err := get(id)
+			stored, err := get(id)
 			if err != nil {
 				return err
 			}
-			if b := built[id]; b != nil {
-				run = b
-			}
-			read := *run
-			reads.DomainRun(ctx, &read)
-			it.Title = push.RunTitle(&read)
+			titled := *stored
+			reads.DomainRun(ctx, &titled)
+			it.Title = push.RunTitle(&titled)
 			kept := it.Kept[:0]
 			for _, k := range it.Kept {
 				// Asked before the run is read, as for the item.
@@ -114,6 +113,9 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, bui
 			if line == "" {
 				continue
 			}
+			run := cmp.Or(built[id], stored)
+			read := *run
+			reads.DomainRun(ctx, &read)
 			if read.Reason != run.Reason && sessionReasonKinds[it.Kind] {
 				it.Reason = line
 			}

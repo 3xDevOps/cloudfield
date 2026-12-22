@@ -483,6 +483,77 @@ func TestAnItemReadsByTheStatusItWasBuiltFrom(t *testing.T) {
 	}
 }
 
+// TestAnItemsTitleFollowsTheStoredTitle: a session titled while the list is
+// read shows the new title in its item: as written for an ordinary session
+// and for one a person typed on a carried session, and as HiddenTitle for
+// one the carried session set.
+func TestAnItemsTitleFollowsTheStoredTitle(t *testing.T) {
+	c := newLiftEnv(t)
+	f := keptFamily{testEnv: c.testEnv, t: t}
+	_, bob := addMember(t, c.testEnv, "Bob", domain.RoleCollaborator, false)
+	other := f.session("other")
+	if err := c.store.CreateRun(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.db.AdoptCarriedTrees(t.Context(), c.member.ID, []domain.RunID{other.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the other tree: %v", err)
+	}
+	for _, tc := range []struct {
+		name           string
+		carried, typed bool
+		want           string
+	}{
+		{"ordinary", false, false, "Tests"},
+		{"carried", true, false, fmt.Sprintf(carry.HiddenTitle, "Ada")},
+		{"carried, typed", true, true, "Tests"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			run := f.session("")
+			run.Branch, run.Worktree = "cloudfield/"+tc.name, "/data/checkouts/"+tc.name
+			if err := c.store.CreateRun(ctx, run); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.db.SetRunTitle(ctx, run.ID, "Build"); err != nil {
+				t.Fatal(err)
+			}
+			if tc.typed {
+				if err := c.store.CreateRoomMessage(ctx, &store.RoomMessage{WorkspaceID: c.ws.ID, RunID: run.ID, ActorID: c.member.ID, ActorDisplayName: "Ada",
+					Kind: store.RoomMessageComment, Body: "Tests", IdempotencyKey: "m1"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := c.store.UpdateRunStatus(ctx, run.ID, domain.RunNeedsAttention, "blocked: a key is missing", domain.ActivityNeedsYou, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			if tc.carried {
+				if _, err := c.db.AdoptCarriedTrees(ctx, c.member.ID, []domain.RunID{run.ID}, "dev-test", time.Now()); err != nil {
+					t.Fatalf("carry the tree: %v", err)
+				}
+			}
+			if err := c.db.TransferRun(ctx, run.ID, bob.ID); err != nil {
+				t.Fatal(err)
+			}
+			changed := &changedCarryStore{CarryStore: c.db, change: func() {
+				if err := c.db.SetRunTitle(ctx, run.ID, "Tests"); err != nil {
+					t.Fatal(err)
+				}
+			}}
+			svc := carry.NewService(changed, c.marks, &carrytest.Sink{})
+			svc.SetSessions(c.sessions)
+			c.srv.cfg.Carry = svc
+			defer func() { c.srv.cfg.Carry = c.svc }()
+			items, _ := assistantItems(t, c.testEnv, bob.ID)
+			if it := items[run.ID]; it.Kind != protocol.AttentionKindBlocked || it.Title != tc.want {
+				t.Errorf("Bob's Assistant reads %+v, want the title %q", it, tc.want)
+			}
+			if changed.change != nil {
+				t.Fatal("the title did not change while the list was read")
+			}
+		})
+	}
+}
+
 // TestAnItemWhoseSessionIsGoneFailsTheList: a list whose item's session is
 // deleted once the item is built is refused, whatever run the item was
 // built from, also when the session goes as the list asks who reads its
