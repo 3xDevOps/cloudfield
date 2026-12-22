@@ -113,93 +113,119 @@ func (s *Service) messagingOwner(ctx context.Context, run *domain.Run) (*domain.
 	return owner, "", nil
 }
 
-// statusPeers lists the most relevant live runs self may message, bounded to
-// CoordMaxStatusPeers, with the unbounded total: parent and children, the radar's active/grace peers, then the other live runs in the
-// workspace that self's owner may message, most recently active first. Any
-// other live run on the server can be messaged by ID without being listed. A
-// run whose owner may not message lists none.
-func (s *Service) statusPeers(ctx context.Context, self *domain.Run, lineage []domain.RunID) ([]protocol.CoordPeer, int, error) {
-	peers := make([]protocol.CoordPeer, 0, protocol.CoordMaxStatusPeers)
+// statusPeers counts every distinct authorized live workspace peer, even
+// when a selector or the display budget leaves it out of the response.
+func (s *Service) statusPeers(ctx context.Context, self *domain.Run, lineage []domain.RunID, p protocol.CoordStatusParams) ([]protocol.CoordPeer, int, int, error) {
 	owner, _, err := s.messagingOwner(ctx, self)
 	if err != nil || owner == nil {
-		return peers, 0, err
+		return []protocol.CoordPeer{}, 0, 0, err
 	}
-	// One extra byte tells boundStatusText that the stored task is longer.
-	live, err := s.cfg.Store.ListLiveRunSummaries(ctx, self.WorkspaceID, protocol.CoordMaxStatusTaskBytes+1)
+	// The extra byte lets statusText back up to a valid UTF-8 boundary
+	// when a prefix ends part way through a rune.
+	taskBytes := protocol.CoordMaxStatusTaskBytes + 1
+	if p.Search != "" {
+		taskBytes = store.SearchRunSummaries
+	} else if !p.Full && p.Peer == "" {
+		taskBytes = compactTaskBytes + 1
+	}
+	live, err := s.cfg.Store.ListLiveRunSummaries(ctx, self.WorkspaceID, taskBytes)
 	if err != nil {
-		return nil, 0, err
-	}
-	byID := make(map[domain.RunID]*store.RunSummary, len(live))
-	for _, r := range live {
-		byID[r.ID] = r
+		return nil, 0, 0, err
 	}
 	ws, err := s.cfg.Store.GetWorkspace(ctx, self.WorkspaceID)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	radarPeers, err := s.radar.authorizedSet(ctx, self.ID)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
-	sent, err := s.cfg.Mail.LastSentRunMessages(ctx, self.ID)
-	if err != nil {
-		return nil, 0, err
+	// Preserve the original order for full status. A lineage peer may
+	// also have a live overlap; keep its paths under the lineage route.
+	routes := make(map[domain.RunID]peerRoute, len(radarPeers)+len(lineage))
+	for i, overlap := range radarPeers {
+		routes[overlap.run] = peerRoute{state: overlap.state, overlap: &radarPeers[i], order: len(lineage) + i}
 	}
-	overlaps := make(map[domain.RunID]authorizedPeer, len(radarPeers))
-	for _, p := range radarPeers {
-		overlaps[p.run] = p
+	for i, id := range lineage {
+		routes[id] = peerRoute{state: protocol.CoordPeerLineage, overlap: routes[id].overlap, order: i}
 	}
-	seen := make(map[domain.RunID]bool)
 	actor := permissions.ActorOf(owner)
 	reads := s.cfg.CarriedReads.Reads(carry.Viewer{Member: self.MemberID, Run: self.ID})
-	var addErr error
-	add := func(r *store.RunSummary, state string, overlap authorizedPeer) {
-		if r == nil || r.ID == self.ID || seen[r.ID] {
-			return
+	selection := newPeerSelection(p, len(live))
+	total := 0
+runs:
+	for _, r := range live {
+		if r.ID == self.ID {
+			continue
 		}
 		for _, extra := range r.Extras {
 			if !actor.Reaches(extra) {
-				return
+				continue runs
 			}
 		}
-		seen[r.ID] = true
-		if len(peers) == protocol.CoordMaxStatusPeers {
-			return
+		route, related := routes[r.ID]
+		if !related {
+			if checkMessage(owner, ws, r.MemberID, r.Protected, nil) != nil {
+				continue
+			}
+			route = peerRoute{state: protocol.CoordPeerWorkspace, order: len(lineage) + len(radarPeers)}
 		}
-		task, _, _ := boundStatusText(r.Task)
-		reason, _, reasonTrunc := boundStatusText(r.Reason)
+		total++
+		selection.consider(ctx, s, self.WorkspaceID, reads, r, route)
+	}
+	if len(selection.best) == 0 {
+		return []protocol.CoordPeer{}, total, 0, nil
+	}
+	sent, err := s.cfg.Mail.LastSentRunMessages(ctx, self.ID)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	peers := make([]protocol.CoordPeer, 0, len(selection.best))
+	for _, hit := range selection.best {
+		r := hit.run
 		peer := protocol.CoordPeer{
-			RunID: string(r.ID), MemberID: string(r.MemberID), Task: task, TaskBytes: r.TaskBytes,
-			TaskTruncated: r.TaskBytes > protocol.CoordMaxStatusTaskBytes, State: state,
-			Activity: string(r.Activity), Reason: reason, ReasonTruncated: reasonTrunc, RunStatus: string(r.Status),
+			RunID: string(r.ID), MemberID: string(r.MemberID), State: hit.state,
+			Activity: string(r.Activity), RunStatus: string(r.Status), Match: hit.match,
 		}
 		if r.Untasked {
-			peer.Task, peer.TaskRedacted = reads.Title(ctx, r.ID, peer.Task)
+			peer.Task, peer.TaskRedacted = reads.Title(ctx, r.ID, r.Task)
 		} else {
-			peer.Task, peer.TaskRedacted = reads.Task(ctx, r.Parent, peer.Task)
+			peer.Task, peer.TaskRedacted = reads.Task(ctx, r.Parent, r.Task)
 		}
-		peer.Reason, peer.ReasonRedacted = reads.Reason(ctx, r.ID, peer.Reason, r.Activity)
-		if peer.TaskRedacted {
-			peer.TaskBytes, peer.TaskTruncated = 0, false
+		if !peer.TaskRedacted {
+			peer.TaskBytes = r.TaskBytes
 		}
-		if peer.ReasonRedacted {
-			peer.ReasonTruncated = false
+		detailed := p.Full || p.Peer != ""
+		if detailed {
+			peer.Task, _, _ = boundStatusText(peer.Task)
+			peer.TaskTruncated = peer.TaskBytes > protocol.CoordMaxStatusTaskBytes
+			peer.Reason, peer.ReasonRedacted = reads.Reason(ctx, r.ID, r.Reason, r.Activity)
+			peer.Reason, _, peer.ReasonTruncated = boundStatusText(peer.Reason)
+			if s.cfg.Waits != nil {
+				peer.Wait, _, _ = boundStatusText(reads.Wait(ctx, r.ID, s.cfg.Waits.Wait(r.ID, r.Activity)).Text(time.Now()))
+			}
+		} else {
+			peer.Task = compactTask(peer.Task)
+			peer.TaskTruncated = peer.TaskBytes > compactTaskBytes
 		}
-		if s.cfg.Waits != nil {
-			peer.Wait, _, _ = boundStatusText(reads.Wait(ctx, r.ID, s.cfg.Waits.Wait(r.ID, r.Activity)).Text(time.Now()))
+		if hit.overlap != nil && reads.Line(ctx, r.ID) == "" {
+			files := hit.overlap.files
+			if !detailed {
+				files = files[:min(len(files), 2)]
+			}
+			peer.Files, _, _ = boundStatusFiles(files)
+			peer.FileTotal = len(hit.overlap.files)
+			peer.FilesTruncated = peer.FileTotal > len(peer.Files)
 		}
-		if overlap.state != "" && reads.Line(ctx, r.ID) == "" {
-			peer.Files, peer.FileTotal, peer.FilesTruncated = boundStatusFiles(overlap.files)
-		}
-		if state == protocol.CoordPeerGrace {
-			peer.ExpiresAt = overlap.expiry.UTC().Format(time.RFC3339)
+		if hit.state == protocol.CoordPeerGrace {
+			peer.ExpiresAt = hit.overlap.expiry.UTC().Format(time.RFC3339)
 		}
 		if m := sent[r.ID]; m != nil {
 			last := &protocol.CoordSentMessage{
 				MessageID: m.ID, State: protocol.CoordSentStateSent, CreatedAt: m.CreatedAt.UTC().Format(time.RFC3339),
 			}
 			if held, heldErr := s.heldChild(ctx, r.ID); heldErr != nil {
-				addErr = heldErr
+				return nil, 0, 0, heldErr
 			} else if held {
 				last.State = protocol.CoordSentStateHeld
 			}
@@ -216,21 +242,7 @@ func (s *Service) statusPeers(ctx context.Context, self *domain.Run, lineage []d
 		}
 		peers = append(peers, peer)
 	}
-	for _, id := range lineage {
-		add(byID[id], protocol.CoordPeerLineage, overlaps[id])
-	}
-	for _, p := range radarPeers {
-		add(byID[p.run], p.state, p)
-	}
-	for _, r := range live {
-		if checkMessage(owner, ws, r.MemberID, r.Protected, nil) == nil {
-			add(r, protocol.CoordPeerWorkspace, authorizedPeer{})
-		}
-	}
-	if addErr != nil {
-		return nil, 0, addErr
-	}
-	return peers, len(seen), nil
+	return peers, total, selection.matches, nil
 }
 
 func checkMessage(owner *domain.Member, ws *domain.Workspace, targetOwner domain.MemberID, protected bool, extra []domain.WorkspaceID) error {

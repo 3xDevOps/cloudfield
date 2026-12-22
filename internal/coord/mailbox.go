@@ -60,8 +60,8 @@ var coordinationCapabilities = []string{
 
 // ownStatus is Status with what held the run's own VM back, for the
 // agent's status command. Hooks read Status and are not told.
-func (s *Service) ownStatus(ctx context.Context, run domain.RunID) (protocol.CoordStatusResult, *protocol.Error) {
-	status, rpcErr := s.Status(ctx, run)
+func (s *Service) ownStatus(ctx context.Context, run domain.RunID, p protocol.CoordStatusParams) (protocol.CoordStatusResult, *protocol.Error) {
+	status, rpcErr := s.status(ctx, run, p)
 	if rpcErr == nil && s.cfg.Held != nil {
 		status.VMHeldBack = s.cfg.Held.Held(run).Lines
 	}
@@ -78,6 +78,10 @@ func (s *Service) ownStatus(ctx context.Context, run domain.RunID) (protocol.Coo
 // Status answers coord.status for run: who it is, exactly the peers it
 // may message, and how many messages are waiting.
 func (s *Service) Status(ctx context.Context, run domain.RunID) (protocol.CoordStatusResult, *protocol.Error) {
+	return s.status(ctx, run, protocol.CoordStatusParams{Full: true})
+}
+
+func (s *Service) status(ctx context.Context, run domain.RunID, p protocol.CoordStatusParams) (protocol.CoordStatusResult, *protocol.Error) {
 	const method = protocol.MethodCoordStatus
 	if !s.enterRun(run) {
 		return protocol.CoordStatusResult{}, runClosing(method)
@@ -138,7 +142,7 @@ func (s *Service) Status(ctx context.Context, run domain.RunID) (protocol.CoordS
 			}
 		}
 	}
-	peers, total, err := s.statusPeers(ctx, self, lineage)
+	peers, total, matches, err := s.statusPeers(ctx, self, lineage, p)
 	if err != nil {
 		return protocol.CoordStatusResult{}, internalError(method, err)
 	}
@@ -168,7 +172,7 @@ func (s *Service) Status(ctx context.Context, run domain.RunID) (protocol.CoordS
 		WorkspaceID: string(self.WorkspaceID), MemberID: string(self.MemberID),
 		BranchFixed: self.BranchSource != "" || self.WorkingBranch != "", ReviewBase: self.BaseBranch, PullRequest: startPR,
 		Task: task, TaskBytes: taskBytes, TaskTruncated: taskTruncated,
-		ParentRunID: parent, Peers: peers, PeerTotal: total,
+		ParentRunID: parent, Peers: peers, PeerTotal: total, MatchTotal: matches,
 		PeersTruncated: total > len(peers), Unread: unread,
 		Capabilities: capabilities, Protected: self.Protected,
 	}, nil
@@ -295,7 +299,10 @@ func transportRateError(budget string) *protocol.Error {
 }
 
 func boundStatusText(value string) (string, int, bool) {
-	const max = protocol.CoordMaxStatusTaskBytes
+	return statusText(value, protocol.CoordMaxStatusTaskBytes)
+}
+
+func statusText(value string, max int) (string, int, bool) {
 	total := len(value)
 	if total <= max {
 		return cleanCoordText(value, max), total, false

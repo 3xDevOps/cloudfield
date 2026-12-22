@@ -202,10 +202,10 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        toolStatus,
-		Description: coordhooks.Named("Report this session's v3 identity, capabilities, and the peers it may message, each with state lineage, active, grace or workspace, task summary, overlapping files, activity (what it is doing: working, waiting-agents, waiting-ci, waiting-tools, waiting, answered, needs-you, finished, failed or disconnected) with its reason, wait while it shows a reported wait: the condition's last checked status, why Cloudfield cannot vouch for it, or not verified when the wait names no condition, which goes stale after 30 minutes with no activity by default, then run_status, where needs-attention only means parked, and, for peers you wrote to, last_sent: your newest message and whether it is sent, held (a person controls that subsession), delivered, acked or retired. A viewer-owned session has none. vm_held_back, when present, says this session's own VM was held back for CPU, frozen or saved to disk for memory. It lists the most relevant peers; any other live session's run_id works with aether_send and aether_ask. Capabilities with no MCP tool, such as dev.terminal.* and dev.browser.*, are aether-internal CLI commands; run the shell command `aether-internal skill` for how to use them.", cli),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, protocol.CoordStatusResult, error) {
+		Description: coordhooks.Named("Your state, capabilities, unread count, parent, subsessions and active overlaps. Choose at most one selector. Search and file return up to five matches with reasons. Use run_id with aether_send or aether_ask. For non-MCP capabilities use `aether-internal skill`.", cli),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.CoordStatusParams) (*mcp.CallToolResult, protocol.CoordStatusResult, error) {
 		out := protocol.CoordStatusResult{Peers: []protocol.CoordPeer{}, Capabilities: []string{}}
-		if err := coordtransport.Call(ctx, socket, protocol.MethodCoordStatus, nil, &out); err != nil {
+		if err := coordtransport.Call(ctx, socket, protocol.MethodCoordStatus, in, &out); err != nil {
 			return failed(err), out, nil
 		}
 		if out.Peers == nil {

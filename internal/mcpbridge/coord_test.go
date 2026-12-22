@@ -199,6 +199,13 @@ func TestBridgeAgainstRealCoordination(t *testing.T) {
 		t.Fatalf("second inbox = %+v, want empty", inbox)
 	}
 
+	var receipt protocol.CoordStatusResult
+	callTool(t, agentB, toolStatus, protocol.CoordStatusParams{Peer: string(stack.runA)}, &receipt)
+	if receipt.MatchTotal != 1 || len(receipt.Peers) != 1 || receipt.Peers[0].LastSent == nil ||
+		receipt.Peers[0].LastSent.MessageID != sent.MessageID || receipt.Peers[0].LastSent.State != protocol.CoordSentStateAcked {
+		t.Fatalf("targeted receipt after inbox drain = %+v", receipt)
+	}
+
 	ev := waitForMessageEvent(t, sub, sent.MessageID)
 	p := ev.Payload.(events.CoordMessagePayload)
 	if ev.RunID != stack.runB || p.WorkspaceID != stack.workspace ||

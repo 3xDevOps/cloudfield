@@ -111,7 +111,7 @@ surface.
 
 | MCP tool | v3 method | Parameters | Result |
 | --- | --- | --- | --- |
-| `aether_status` | `coord.status` | none | v3 identity, assignment, messageable peers, unread count, capabilities |
+| `aether_status` | `coord.status` | optional `file`, `search`, `peer` or `full` | v3 identity, assignment, messageable peers, unread count, capabilities |
 | `aether_send` | `coord.send` | `to_run_id`, `body`, `idempotency_key` | `message_id`, `recipient_status` |
 | `aether_inbox` | `coord.inbox` | optional `ack_token`, optional `wait_seconds`, optional `ack_only` (acknowledge without reading the next batch) | `messages`, `ack_token` |
 | `aether_ask` | `coord.ask` | `to_run_id`, `body`, `idempotency_key`; or `to: "owner"` with `options`, `default` and optional `pick`, `reason`, `deadline_minutes`, `urgency`, `in_person` | `question_id`; `recipient_status` for a peer |
@@ -152,8 +152,10 @@ notes.
 that have no MCP tool. Its tool description tells the agent to run
 `cloudfield-internal skill` for those.
 
-`aether_status` lists the peers described in
-[Wire v3](coordination.md#wire-v3); a peer's `run_id` is the `to_run_id` for
+`aether_status` shows parent, subsessions and active overlaps. Pass one of
+`{"file":"src/auth.go"}`, `{"search":"login redirect"}`, `{"peer":"<run-id>"}`
+or `{"full":true}` for the same [peer lookups as the CLI](coordination.md#inspect-the-assignment-and-peers).
+A peer's `run_id` is the `to_run_id` for
 `aether_send` and `aether_ask`; any live session's `run_id` works, listed or not. The
 `aether_send` and `aether_ask` descriptions tell the agent to announce its
 plan and owned files before editing what a peer touches, or a decision,

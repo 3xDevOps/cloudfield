@@ -576,7 +576,18 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 	}
 	switch req.Method {
 	case protocol.MethodCoordStatus:
-		result, rpcErr = s.ownStatus(ctx, run)
+		p := protocol.CoordStatusParams{Full: true}
+		if len(req.Params) != 0 && !bytes.Equal(bytes.TrimSpace(req.Params), []byte("null")) {
+			p, rpcErr = decodeParams[protocol.CoordStatusParams](req.Method, req.Params)
+			if rpcErr != nil {
+				break
+			}
+			if err := p.Validate(); err != nil {
+				rpcErr = invalidParams(req.Method, err.Error())
+				break
+			}
+		}
+		result, rpcErr = s.ownStatus(ctx, run, p)
 	case protocol.MethodCoordHookStatus:
 		if !hookWaitRequest(req) {
 			result, rpcErr = s.commandHookStatus(ctx, run, hookContextRequest(bytes.TrimSpace(req.Params)))

@@ -183,6 +183,38 @@ const (
 	CoordMaxStatusPathBytes = 512
 )
 
+// CoordStatusParams selects one view of the caller's live peers. An empty
+// object requests compact status. A v3 client sending no params expects the
+// detailed roster, even after the server has been upgraded.
+type CoordStatusParams struct {
+	Full   bool   `json:"full,omitempty" jsonschema:"detailed roster (up to 32 peers)"`
+	File   string `json:"file,omitempty" jsonschema:"exact repository-relative path to check before editing"`
+	Search string `json:"search,omitempty" jsonschema:"words in tasks or titles or branches or changed paths"`
+	Peer   string `json:"peer,omitempty" jsonschema:"one run_id for details and last_sent delivery state"`
+}
+
+func (p CoordStatusParams) Validate() error {
+	n := 0
+	if p.Full {
+		n++
+	}
+	for _, value := range []string{p.File, p.Search, p.Peer} {
+		if value != "" {
+			n++
+			if strings.TrimSpace(value) == "" || len(value) > CoordMaxStatusPathBytes || strings.IndexByte(value, 0) >= 0 {
+				return fmt.Errorf("selector must be nonblank and at most %d bytes without NUL", CoordMaxStatusPathBytes)
+			}
+		}
+	}
+	if n > 1 {
+		return errors.New("choose only one of file, search, peer or full")
+	}
+	if len(strings.Fields(p.Search)) > 16 {
+		return errors.New("search takes at most 16 words")
+	}
+	return nil
+}
+
 // CoordPeer is one run the caller is authorized to message. Files are the
 // paths both runs touch, empty once the overlap has cleared; ExpiresAt is
 // set only in the grace state and is RFC3339. RunStatus is the peer run's
@@ -211,6 +243,7 @@ type CoordPeer struct {
 	Wait      string            `json:"wait,omitempty"`
 	RunStatus string            `json:"run_status,omitempty"`
 	LastSent  *CoordSentMessage `json:"last_sent,omitempty"`
+	Match     string            `json:"match,omitempty"`
 }
 
 // CoordSentMessage is the newest message the caller sent one peer and how
@@ -252,6 +285,7 @@ type CoordStatusResult struct {
 	ParentRunID    string      `json:"parent_run_id,omitempty"`
 	Peers          []CoordPeer `json:"peers"`
 	PeerTotal      int         `json:"peer_total,omitempty"`
+	MatchTotal     int         `json:"match_total,omitempty"`
 	PeersTruncated bool        `json:"peers_truncated,omitempty"`
 	Unread         int         `json:"unread"`
 	Capabilities   []string    `json:"capabilities"`

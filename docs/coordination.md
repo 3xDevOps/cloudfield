@@ -117,7 +117,7 @@ line. The base coordination method set is:
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `coord.status` | none | v3 wire version, this session's identity and assignment, authorized peers, unread count, capabilities, and `vm_held_back` |
+| `coord.status` | `{}` for compact status or one of `file`, `search`, `peer`, `full` | v3 wire version, this session's identity and assignment, authorized peers, unread count, capabilities, and `vm_held_back` |
 | `coord.send` | `to_run_id`, `body`, `idempotency_key` | `message_id`, `recipient_status` |
 | `coord.inbox` | optional `ack_token`, optional `wait_seconds`, optional `ack_only` | oldest-first `messages`, the `ack_token` for that batch, and `more`, the unacknowledged messages after it |
 | `coord.ask` | `to_run_id`, `body`, `idempotency_key`; or `to: "owner"`, `body`, `options`, `default`, optional `pick`, `reason`, `deadline_minutes`, `urgency`, `in_person`, `group` and `replaces`, `idempotency_key` | `question_id`; `version` for the owner; `recipient_status` for a peer |
@@ -183,7 +183,7 @@ came from), `title`, `body`, `files`, `author_id` and `author_name`, `run_id`,
 `pinned_by_name`, `pinned_at`, `created_at` and `updated_at`.
 
 `coord.status` reports `wire_version: "v3"`, the session, workspace, and member
-IDs, the recorded task, each currently authorized peer, and the six base
+IDs, the recorded task, a selection of authorized peers, and the six base
 coordination capabilities when conflict coordination is enabled. Assignment
 capabilities extend that baseline; they do not replace it. Development
 capabilities come from the live development service, not the assignment.
@@ -210,10 +210,13 @@ the sender's workspace or subsession tree. Three checks are made in order:
 
 The owner's role is re-read on every send.
 
-A finished session cannot be messaged. Status lists the most relevant peers in
+A finished session cannot be messaged. Compact status shows the parent,
+subsessions and current overlaps. A request without params or with `null`
+keeps the detailed roster for existing v3 clients. `full: true` selects that
+roster explicitly. It lists peers in
 this order: parent and subsessions with `state: "lineage"`; radar peers with `state: "active"` or `"grace"`; then other
 live sessions in the sender's workspace with `state: "workspace"`, most recently
-active first. Sending never requires a session to be listed. Every peer
+active first. Sending never requires a session to be listed. Each detailed peer
 carries its task summary (its session title when it was launched without a
 task), its `activity` (what it is doing) with its
 `reason` (`reason_truncated` when cut at 512 bytes), `wait` while it shows a
@@ -933,12 +936,30 @@ CLI), `first message` (an agent with no other route, given a task), or
 ### Inspect the assignment and peers
 
 ```sh
-/usr/local/bin/aether-internal status
-/usr/local/bin/aether-internal skill
+cloudfield-internal status
+cloudfield-internal status --file src/auth.go
+cloudfield-internal status --search "login redirect"
+cloudfield-internal status --peer <run-id>
+cloudfield-internal status --full
 ```
 
-`status` always emits the v3 JSON envelope; `--json` remains accepted but is
-optional. Unknown flags and positional arguments are rejected. `skill` prints
+Start with `status` for capabilities, unread mail, parent, subsessions and
+current overlaps. `peer_total` counts all workspace peers you can message;
+`peers_truncated` means some are outside this view. Pick one option:
+
+- `--file` finds sessions with a change to that exact repository-relative
+  path in their latest primary checkout snapshot, even before you edit it.
+- `--search` matches words in tasks, titles, branches and changed paths.
+  Quote multiple words together (at most 16). Both searches consider the
+  whole authorized live workspace before returning up to five matches.
+  `match` says why, `match_total` how many matched (absent for zero).
+- `--peer` takes a `run_id`, even one outside the first 32. Read `activity`,
+  `reason` and `last_sent` for that peer. An empty list means no live match
+  you can message here. Acknowledgement records receipt, not agreement.
+- `--full` lists up to 32 detailed peers, including recently cleared overlaps.
+
+A selector value can be at most 512 bytes. `status` always emits the v3 JSON
+envelope; `--json` is optional. `cloudfield-internal skill` prints
 the CLI build version, the task summary and the session's
 [role card](#agent-instructions) built from live `coord.status`. `skill terminal`, `skill browser`, and `skill git` load focused
 development guidance when the relevant live capabilities are advertised.
@@ -1605,7 +1626,7 @@ building the project's sources until
 
 The result contains `message_id` and `recipient_status`. The receipt means the
 message is durably queued, not read; a `needs-attention` recipient may not
-read it soon. The peer's `last_sent` in `status` shows when it is delivered
+read it soon. `status --peer <run-id>` shows when `last_sent` was delivered
 and acknowledged. A denial states its reason; check `status` instead of retrying.
 `--body-file path` reads a body from a file, and `--body-file -` reads it from
 standard input. A body can also be positional text: `send run-peer 'text'`
