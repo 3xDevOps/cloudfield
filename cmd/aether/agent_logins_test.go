@@ -1080,6 +1080,40 @@ func TestAgentLoginsCredits(t *testing.T) {
 	}
 }
 
+// Usage credits are spent only at the plan limit, which a lower usage limit
+// keeps a login from being chosen at, so each command says what the other
+// setting makes of its own.
+func TestTheUsageLimitAndCreditsCommandsSayHowTheyMeet(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		work  protocol.AgentLogin
+		args  []string
+		wants string
+	}{
+		{"credits on below 100", protocol.AgentLogin{UsageLimit: 60}, []string{"credits", "work", "on"},
+			named("login work: usage credits are on, but have no effect until its usage limit is back at 100%: cloudfield agent logins limit work 100\n")},
+		{"credits off below 100", protocol.AgentLogin{UsageCredits: true, UsageLimit: 60}, []string{"credits", "work", "off"},
+			"login work: at its plan limit Cloudfield passes it over when another login has usage left\n"},
+		{"100 with credits on", protocol.AgentLogin{UsageCredits: true, UsageLimit: 60}, []string{"limit", "work", "100"},
+			"login work: no usage limit; at its plan limit Cloudfield keeps choosing it, and its sessions spend the account's usage credits\n"},
+		{"below 100 with credits on", protocol.AgentLogin{UsageCredits: true, UsageLimit: 100}, []string{"limit", "work", "60"},
+			"login work: once its 5 hour or 7 day usage reads 60% or more, Cloudfield passes it over when another login has usage left, and does not keep choosing it to spend usage credits; a session already running there keeps going\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.work.ID, tc.work.Name = "lgn-work000000", "work"
+			fakeLinkedServer(t, map[string]*fakeReply{
+				protocol.MethodAgentLoginList:         {result: protocol.AgentLoginListResult{Agent: "claude", Logins: []protocol.AgentLogin{{ID: "default", Name: "default", UsageLimit: 100}, tc.work}}},
+				protocol.MethodAgentLoginUsageCredits: {result: struct{}{}},
+				protocol.MethodAgentLoginUsageLimit:   {result: struct{}{}},
+			})
+			out, err := captureStdout(t, func() error { return agentLogins(tc.args) })
+			if err != nil || out != tc.wants {
+				t.Errorf("agent logins %v = %q, %v; want %q", tc.args, out, err, tc.wants)
+			}
+		})
+	}
+}
+
 // Without a terminal, --console names the Console command and every command
 // printed to run again keeps it, while --attach names no command, as the
 // sign-in it returns to may run either. An agent whose listing has no

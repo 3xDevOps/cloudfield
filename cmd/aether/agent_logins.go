@@ -858,7 +858,12 @@ func creditsLogin(args []string) error {
 		if err := c.Call(protocol.MethodAgentLoginUsageCredits, protocol.AgentLoginUsageCreditsParams{Agent: addedLoginsAgent, LoginID: id, UsageCredits: &on}, nil); err != nil {
 			return olderServer(err)
 		}
-		if on {
+		limited := slices.ContainsFunc(logins, func(l protocol.AgentLogin) bool {
+			return l.ID == id && l.UsageLimit != 0 && l.UsageLimit < domain.NoUsageLimit
+		})
+		if on && limited {
+			fmt.Printf(named("login %s: usage credits are on, but have no effect until its usage limit is back at 100%%: cloudfield agent logins limit %s 100\n"), args[0], args[0])
+		} else if on {
 			fmt.Printf("login %s: at its plan limit Cloudfield keeps choosing it, and its sessions spend the account's usage credits; turn those on for the account at claude.ai, Settings > Usage\n", args[0])
 		} else {
 			fmt.Printf("login %s: at its plan limit Cloudfield passes it over when another login has usage left\n", args[0])
@@ -884,9 +889,17 @@ func limitLogin(args []string) error {
 		if err := c.Call(protocol.MethodAgentLoginUsageLimit, protocol.AgentLoginUsageLimitParams{Agent: addedLoginsAgent, LoginID: id, UsageLimit: &percent}, nil); err != nil {
 			return olderServer(err)
 		}
-		if percent < domain.NoUsageLimit {
-			fmt.Printf("login %s: once its 5 hour or 7 day usage reads %d%% or more, Cloudfield passes it over when another login has usage left; a session already running there keeps going\n", args[0], percent)
-		} else {
+		credits := slices.ContainsFunc(logins, func(l protocol.AgentLogin) bool { return l.ID == id && l.UsageCredits })
+		switch {
+		case percent < domain.NoUsageLimit:
+			passed := fmt.Sprintf("login %s: once its 5 hour or 7 day usage reads %d%% or more, Cloudfield passes it over when another login has usage left", args[0], percent)
+			if credits {
+				passed += ", and does not keep choosing it to spend usage credits"
+			}
+			fmt.Println(passed + "; a session already running there keeps going")
+		case credits:
+			fmt.Printf("login %s: no usage limit; at its plan limit Cloudfield keeps choosing it, and its sessions spend the account's usage credits\n", args[0])
+		default:
 			fmt.Printf("login %s: no usage limit; sessions start on it until its plan limit\n", args[0])
 		}
 		return nil
