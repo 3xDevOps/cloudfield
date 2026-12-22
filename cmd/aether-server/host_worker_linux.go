@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"maps"
 	"net"
@@ -480,52 +479,6 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		}()
 		return fleetlink.Serve(serving, dir, sessions.Options(opts))
 	})
-}
-
-// workerScratch makes the two directories under dir that only this service
-// writes: where an export flattens a checkout, and where a stage step
-// keeps the images it receives. It first removes what a stop of the
-// service cut off there, and is run before any link opens, so nothing it
-// removes is in use.
-func workerScratch(dir string) (exporting, staging string, err error) {
-	exporting, staging = filepath.Join(dir, "host", "exports"), filepath.Join(dir, "host", "stages")
-	if err = clearScratch(exporting, "export-", fs.ModeDir); err != nil {
-		return "", "", err
-	}
-	if err = clearScratch(staging, "received-", 0); err != nil {
-		return "", "", err
-	}
-	return exporting, staging, nil
-}
-
-// clearScratch makes dir and removes its entries of type kind whose names
-// start with prefix, which is all its one writer makes there. Every other
-// entry is kept.
-func clearScratch(dir, prefix string, kind fs.FileMode) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	// A link here would have the removal reach another directory.
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("host serve: %s is not a directory, so what a stop left in it is not removed", dir)
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		if entry.Type() != kind || !strings.HasPrefix(entry.Name(), prefix) {
-			continue
-		}
-		if err = os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
-			return fmt.Errorf("host serve: remove what a stop left in %s: %w", dir, err)
-		}
-	}
-	return nil
 }
 
 // A failed feed starts a freeze of the parent group. Only startup can
