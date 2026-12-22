@@ -46,6 +46,10 @@ type SessionStager interface {
 	// generation: its pack, its base and its branches, the same at every
 	// call. Where the VM sees it and whose it is are the create's to set.
 	Checkout(ctx context.Context, run string, generation int64) (*hostpb.CheckoutStage, error)
+	// StateTarget is where every one of its machines has a VM see its
+	// state disk, from this server's own trusted settings: a spec says
+	// only that there is one. Empty where that is not known.
+	StateTarget() string
 	// Serve has this server answer the streams the VM of run at
 	// generation opens to it: the file service's with files, nil for a
 	// VM with no home, and each port of ports at its socket here. It is
@@ -604,6 +608,23 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 		return refuse("a user that is not a numeric uid:gid")
 	}
 	if spec.WorktreeHostPath != "" {
+		// Its machine makes a checkout only with a state disk, and puts
+		// that disk where its own settings say, not where a spec would.
+		var state []runtime.Mount
+		for _, mount := range spec.Mounts {
+			if mount.Kind == runtime.MountState {
+				state = append(state, mount)
+			}
+		}
+		target := stager.StateTarget()
+		switch {
+		case len(state) != 1 || state[0].Subpath != "0":
+			return refuse("a checkout and not exactly one state directory")
+		case target == "":
+			return refuse("a state directory, which its machine is not known to keep anywhere")
+		case state[0].ContainerPath != target:
+			return refuse("a state directory at " + state[0].ContainerPath + ", where its machine keeps none")
+		}
 		stage, stageErr := stager.Checkout(ctx, run, generation)
 		if stageErr == nil && stage == nil {
 			stageErr = errors.New("no stage was given")
