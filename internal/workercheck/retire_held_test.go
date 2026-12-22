@@ -1,0 +1,348 @@
+package workercheck
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
+	"github.com/3xDevOps/cloudfield/wire/signed"
+)
+
+const heldTeam = "taaaaaaaaaaaa"
+
+var (
+	firstController   = base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, ed25519.PublicKeySize))
+	currentController = base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{2}, ed25519.PublicKeySize))
+)
+
+func heldRecord(team, session, controller string, generation, epoch int64) VMRecord {
+	return VMRecord{
+		Team: team, Session: session, Controller: controller, Kind: "session", Class: "standard", Generation: generation, Grant: "create0000000001",
+		Admission: Admission{Under: UnderOrder, GrantID: "order-ref", Epoch: epoch, Seq: 1, CreateID: "create0000000001", CreatedAt: signed.At(t0)},
+	}
+}
+
+// heldWorld is a worker whose team was withdrawn at epoch 2, by the
+// order numbered 3, with no link open. The team's controller at that
+// epoch, which the worker last checked a link of, holds another key than
+// the one run-1 and run-2 were made under at epoch 1. run-3 is that
+// controller's own, and another team has a run-1 of the first key too.
+type heldWorld struct {
+	t     *testing.T
+	s     signers
+	store FileStore
+	w     *Worker
+	// asked is each VM the worker asked to have put aside.
+	asked []HeldVM
+	// aside answers each such ask, after during has run.
+	aside  error
+	during func()
+}
+
+func newHeldWorld(t *testing.T, edit func(*State)) *heldWorld {
+	t.Helper()
+	h := &heldWorld{t: t, s: keys(t), store: FileStore{Path: filepath.Join(t.TempDir(), "worker.json")}}
+	state := State{
+		Epochs: map[string]int64{heldTeam: 2, otherTeam: 2},
+		Serve: map[string]ServeOrder{heldTeam: {
+			Version: 1, Operator: "o", CellID: "c", WorkerID: "w", TeamID: heldTeam, Epoch: 2, Action: ActionWithdraw, Seq: 3, IssuedAt: signed.At(t0),
+		}},
+		VMs: []VMRecord{
+			heldRecord(heldTeam, "run-1", firstController, 2, 1),
+			heldRecord(heldTeam, "run-2", firstController, 1, 1),
+			heldRecord(heldTeam, "run-3", currentController, 1, 2),
+			heldRecord(otherTeam, "run-1", firstController, 2, 1),
+		},
+		Inventory: &InventoryJournal{Linked: map[string]LinkSeen{heldTeam: {Controller: currentController, Epoch: 2}}},
+	}
+	if edit != nil {
+		edit(&state)
+	}
+	if err := h.store.Save(state); err != nil {
+		t.Fatal(err)
+	}
+	h.start()
+	return h
+}
+
+// start is the worker as it starts over what its file holds.
+func (h *heldWorld) start() {
+	h.t.Helper()
+	cfg := h.s.config(h.store)
+	cfg.InventoryClock = func() time.Time { return t0 }
+	w, err := New(cfg)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.w = w
+}
+
+// order is the signed order to retire run-1 as the world holds it, once
+// change has had its say.
+func (h *heldWorld) order(change func(*RetireHeldVMOrder)) string {
+	o := RetireHeldVMOrder{
+		Version: 1, Operator: "o", CellID: "c", WorkerID: "w", OrderID: "retire-1", Action: ActionRetireHeldVM, TeamID: heldTeam, Epoch: 2,
+		WithdrawalSeq: 3, Session: "run-1", Generation: 2, CreateID: "create0000000001", AdmissionEpoch: 1, CurrentController: currentController,
+		Actor: "operator-7", IssuedAt: signed.At(t0), NotAfter: signed.At(t0.Add(time.Hour)),
+	}
+	if change != nil {
+		change(&o)
+	}
+	return checktest.Sign(h.s.placement, signed.MachineOrder, o)
+}
+
+func (h *heldWorld) retire(envelope string) (HeldVM, error) {
+	return h.w.RetireHeldVM(context.Background(), "o", "c", string(signed.MachineOrder), envelope,
+		[]ed25519.PublicKey{h.s.placement.Public().(ed25519.PublicKey)}, t0, func(_ context.Context, vm HeldVM) error {
+			h.asked = append(h.asked, vm)
+			if h.during != nil {
+				h.during()
+			}
+			return h.aside
+		})
+}
+
+// stored is the worker's file as it is now.
+func (h *heldWorld) stored() []byte {
+	h.t.Helper()
+	raw, err := os.ReadFile(h.store.Path)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return raw
+}
+
+func (h *heldWorld) state() State {
+	h.t.Helper()
+	state, err := h.store.Load()
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return state
+}
+
+func recorded(records []VMRecord, team, session string) bool {
+	return slices.ContainsFunc(records, func(r VMRecord) bool { return r.Team == team && r.Session == session })
+}
+
+var quarantineName = regexp.MustCompile(`^held-[0-9a-f]{32}$`)
+
+// An order to retire a held VM ends that VM's record alone, once the VM
+// was put aside: the team's other sessions, its current controller's VM
+// and the other team's session of the same name stand. The end is kept
+// with the generation's floor, and the same order again, also after a
+// restart, does nothing.
+func TestAHeldVMIsRetiredOnceAndAlone(t *testing.T) {
+	h := newHeldWorld(t, nil)
+	envelope := h.order(nil)
+	vm, err := h.retire(envelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := HeldVM{Team: heldTeam, Session: "run-1", Generation: 2, CreateID: "create0000000001", OrderID: "retire-1", Actor: "operator-7", Quarantine: vm.Quarantine}
+	if vm != want || !quarantineName.MatchString(vm.Quarantine) || !slices.Equal(h.asked, []HeldVM{want}) {
+		t.Fatalf("the VM retired is %+v, and %+v were put aside; want %+v once", vm, h.asked, want)
+	}
+	state := h.state()
+	if recorded(state.VMs, heldTeam, "run-1") || !recorded(state.Ended, heldTeam, "run-1") {
+		t.Errorf("run-1 is not ended: records %+v, ended %+v", state.VMs, state.Ended)
+	}
+	for _, kept := range [][2]string{{heldTeam, "run-2"}, {heldTeam, "run-3"}, {otherTeam, "run-1"}} {
+		if !recorded(state.VMs, kept[0], kept[1]) {
+			t.Errorf("%s of %s lost its record", kept[1], kept[0])
+		}
+	}
+	if len(state.VMs) != 3 || len(state.Ended) != 1 || state.Generations[heldTeam+"/run-1"] != 2 {
+		t.Errorf("after the retirement: %d records, %d ended, floor %d", len(state.VMs), len(state.Ended), state.Generations[heldTeam+"/run-1"])
+	}
+	if state.Inventory == nil || state.Inventory.Gap != "" || len(state.Inventory.Events) != 1 {
+		t.Errorf("the journal after the retirement: %+v", state.Inventory)
+	}
+	if _, done := state.Orders["retire-1"]; !done {
+		t.Error("the order is not written down")
+	}
+
+	after := h.stored()
+	for _, when := range []string{"again", "after a restart"} {
+		if again, againErr := h.retire(envelope); againErr != nil || again != want {
+			t.Errorf("the same order %s: %+v, %v", when, again, againErr)
+		}
+		h.start()
+	}
+	if len(h.asked) != 1 || !bytes.Equal(h.stored(), after) {
+		t.Errorf("the same order again put %d VMs aside or wrote the file", len(h.asked))
+	}
+	other := h.order(func(o *RetireHeldVMOrder) { o.Session, o.Generation = "run-2", 1 })
+	if _, err = h.retire(other); !errors.Is(err, ErrConflict) {
+		t.Errorf("another order under the same id: %v", err)
+	}
+	if len(h.asked) != 1 || !bytes.Equal(h.stored(), after) {
+		t.Error("another order under the same id put a VM aside or wrote the file")
+	}
+}
+
+// Every order that is not exactly of a held VM this machine can tell is
+// displaced is refused, puts nothing aside and writes nothing.
+func TestAnOrderToRetireIsRefusedUnlessEverythingItCountsOnHolds(t *testing.T) {
+	type refusal struct {
+		name  string
+		state func(*State)
+		order func(*RetireHeldVMOrder)
+		world func(*heldWorld)
+		want  error
+	}
+	cases := []refusal{
+		{name: "another worker", order: func(o *RetireHeldVMOrder) { o.WorkerID = "w2" }, want: ErrScope},
+		{name: "another cell", order: func(o *RetireHeldVMOrder) { o.CellID = "c2" }, want: ErrScope},
+		{name: "another operator", order: func(o *RetireHeldVMOrder) { o.Operator = "o2" }, want: ErrScope},
+		{name: "a team that is not withdrawn here", order: func(o *RetireHeldVMOrder) { o.TeamID = otherTeam }, want: ErrStale},
+		{name: "a team assigned again", state: func(s *State) {
+			o := s.Serve[heldTeam]
+			o.Action, o.Seq, o.Address = ActionAssign, 4, "a:1"
+			s.Serve[heldTeam] = o
+		}, want: ErrStale},
+		{name: "a team removed", state: func(s *State) { s.Removed = map[string]string{heldTeam: "remove-1"} }, want: ErrStale},
+		{name: "another withdrawal", order: func(o *RetireHeldVMOrder) { o.WithdrawalSeq = 2 }, want: ErrStale},
+		{name: "another epoch", order: func(o *RetireHeldVMOrder) { o.Epoch = 3 }, want: ErrStale},
+		{name: "an epoch raised here", state: func(s *State) { s.Epochs[heldTeam] = 3 }, want: ErrStale},
+		{name: "a link of the team open", world: func(h *heldWorld) {
+			h.w.links[&Link{Team: heldTeam, Controller: currentController, Epoch: 2}] = struct{}{}
+		}, want: ErrLinked},
+		{name: "no journal of links", state: func(s *State) { s.Inventory = nil }, want: ErrUncertain},
+		{name: "no link of the team seen", state: func(s *State) { s.Inventory.Linked = nil }, want: ErrUncertain},
+		{name: "the last link at an old epoch", state: func(s *State) { s.Inventory.Linked[heldTeam] = LinkSeen{Controller: currentController, Epoch: 1} }, want: ErrUncertain},
+		{name: "the last link of the first key", state: func(s *State) {
+			s.Inventory.Linked[heldTeam] = LinkSeen{Controller: firstController, Epoch: 2}
+		}, want: ErrUncertain},
+		{name: "another current controller named", order: func(o *RetireHeldVMOrder) { o.CurrentController = firstController }, want: ErrUncertain},
+		{name: "two records of the session", state: func(s *State) {
+			s.VMs = append(s.VMs, heldRecord(heldTeam, "run-1", currentController, 3, 2))
+		}, want: ErrUncertain},
+		{name: "no such session", order: func(o *RetireHeldVMOrder) { o.Session = "run-9" }, want: ErrNoSuchSession},
+		{name: "the current controller's VM", order: func(o *RetireHeldVMOrder) { o.Session, o.Generation = "run-3", 1 }, want: ErrCurrentKey},
+		{name: "a record of no controller", state: func(s *State) { s.VMs[0].Controller = "" }, want: ErrCurrentKey},
+		{name: "another generation", order: func(o *RetireHeldVMOrder) { o.Generation = 3 }, want: ErrGeneration},
+		{name: "another create", order: func(o *RetireHeldVMOrder) { o.CreateID = "create0000000002" }, want: ErrGrant},
+		{name: "a record of another create", state: func(s *State) { s.VMs[0].Grant = "create0000000002" }, want: ErrGrant},
+		{name: "another admission epoch", state: func(s *State) { s.VMs[0].Admission.Epoch = 2 }, want: ErrGrant},
+		{name: "an admission epoch that is not earlier", order: func(o *RetireHeldVMOrder) { o.AdmissionEpoch = 2 }, want: ErrDocument},
+		{name: "no actor", order: func(o *RetireHeldVMOrder) { o.Actor = "" }, want: ErrDocument},
+		{name: "no order id", order: func(o *RetireHeldVMOrder) { o.OrderID = "" }, want: ErrDocument},
+		{name: "no current controller", order: func(o *RetireHeldVMOrder) { o.CurrentController = "" }, want: ErrDocument},
+		{name: "the action of a team's removal", order: func(o *RetireHeldVMOrder) { o.Action = ActionRemoveTeam }, want: ErrDocument},
+		{name: "another version", order: func(o *RetireHeldVMOrder) { o.Version = 2 }, want: ErrDocument},
+		{name: "a team key that is none", order: func(o *RetireHeldVMOrder) { o.TeamID = "team" }, want: ErrDocument},
+		{name: "expired", order: func(o *RetireHeldVMOrder) {
+			o.IssuedAt, o.NotAfter = signed.At(t0.Add(-3*time.Hour)), signed.At(t0.Add(-2*time.Hour))
+		}, want: ErrExpired},
+		{name: "not yet valid", order: func(o *RetireHeldVMOrder) {
+			o.IssuedAt, o.NotAfter = signed.At(t0.Add(2*time.Hour)), signed.At(t0.Add(3*time.Hour))
+		}, want: ErrNotYetValid},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHeldWorld(t, c.state)
+			if c.world != nil {
+				c.world(h)
+			}
+			before := h.stored()
+			vm, err := h.retire(h.order(c.order))
+			if !errors.Is(err, c.want) {
+				t.Errorf("the order: %+v, %v; want %v", vm, err, c.want)
+			}
+			if len(h.asked) != 0 || !bytes.Equal(h.stored(), before) {
+				t.Errorf("a refused order put %d VMs aside or wrote the file", len(h.asked))
+			}
+		})
+	}
+}
+
+// An order is a machine order under a placement key and nothing else, and
+// neither it nor a team's removal is read as the other.
+func TestAnOrderToRetireIsNoOtherDocument(t *testing.T) {
+	h := newHeldWorld(t, nil)
+	before := h.stored()
+	placement := []ed25519.PublicKey{h.s.placement.Public().(ed25519.PublicKey)}
+	nothing := func(context.Context, HeldVM) error {
+		t.Error("a VM was put aside")
+		return nil
+	}
+	o := RetireHeldVMOrder{
+		Version: 1, Operator: "o", CellID: "c", WorkerID: "w", OrderID: "retire-1", Action: ActionRetireHeldVM, TeamID: heldTeam, Epoch: 2,
+		WithdrawalSeq: 3, Session: "run-1", Generation: 2, CreateID: "create0000000001", AdmissionEpoch: 1, CurrentController: currentController,
+		Actor: "operator-7", IssuedAt: signed.At(t0), NotAfter: signed.At(t0.Add(time.Hour)),
+	}
+	remove := checktest.Sign(h.s.placement, signed.MachineOrder, RemoveTeamOrder{
+		Version: 1, Operator: "o", CellID: "c", WorkerID: "w", OrderID: "remove-1", Action: ActionRemoveTeam, TeamID: heldTeam, Epoch: 2, WithdrawalSeq: 3,
+		IssuedAt: signed.At(t0), NotAfter: signed.At(t0.Add(time.Hour)),
+	})
+	for _, c := range []struct{ name, kind, envelope string }{
+		{"under an identity key", string(signed.MachineOrder), checktest.Sign(h.s.identity, signed.MachineOrder, o)},
+		{"signed as a serve order", string(signed.ServeOrder), checktest.Sign(h.s.placement, signed.ServeOrder, o)},
+		{"handed over as a serve order", string(signed.ServeOrder), h.order(nil)},
+		{"the order that removes a team", string(signed.MachineOrder), remove},
+	} {
+		if _, err := h.w.RetireHeldVM(context.Background(), "o", "c", c.kind, c.envelope, placement, t0, nothing); !errors.Is(err, ErrDocument) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+	if err := h.w.RemoveTeam(context.Background(), "o", "c", string(signed.MachineOrder), h.order(nil), placement, t0); !errors.Is(err, ErrDocument) {
+		t.Errorf("an order to retire a VM read as a team's removal: %v", err)
+	}
+	// The team's removal is as it was: refused for the VMs still here.
+	if err := h.w.RemoveTeam(context.Background(), "o", "c", string(signed.MachineOrder), remove, placement, t0); !errors.Is(err, ErrResident) {
+		t.Errorf("the team's removal with its VMs here: %v", err)
+	}
+	if !bytes.Equal(h.stored(), before) {
+		t.Error("a document that is no order to retire wrote the file")
+	}
+}
+
+// A VM that could not be put aside keeps its record, and the order is
+// not written down: sent again, it is carried out, for the same place
+// aside. A link that opens while the VM is put aside stops the record's
+// end as well.
+func TestARetirementCutShortLeavesTheRecordForItsRepeat(t *testing.T) {
+	h := newHeldWorld(t, nil)
+	envelope, before := h.order(nil), h.stored()
+	h.aside = errors.New("the VM's unit is up")
+	if _, err := h.retire(envelope); !errors.Is(err, ErrNotRetired) {
+		t.Fatalf("an order whose VM was not put aside: %v", err)
+	}
+	if !bytes.Equal(h.stored(), before) {
+		t.Error("an order whose VM was not put aside wrote the file")
+	}
+
+	h.aside = nil
+	link := &Link{Team: teamkey.Key(heldTeam), Controller: currentController, Epoch: 2}
+	h.during = func() { h.w.links[link] = struct{}{} }
+	if _, err := h.retire(envelope); !errors.Is(err, ErrLinked) {
+		t.Fatalf("an order during which a link of the team opened: %v", err)
+	}
+	if !bytes.Equal(h.stored(), before) {
+		t.Error("an order during which a link opened wrote the file")
+	}
+
+	h.during = nil
+	delete(h.w.links, link)
+	h.start()
+	if _, err := h.retire(envelope); err != nil {
+		t.Fatalf("the order again: %v", err)
+	}
+	if len(h.asked) != 3 || h.asked[0] != h.asked[1] || h.asked[1] != h.asked[2] {
+		t.Errorf("the VM was put aside as %+v", h.asked)
+	}
+	if state := h.state(); recorded(state.VMs, heldTeam, "run-1") || len(state.VMs) != 3 {
+		t.Errorf("after the repeat the records are %+v", state.VMs)
+	}
+}
