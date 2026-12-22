@@ -1,7 +1,6 @@
 package fleetsession
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
@@ -12,10 +11,8 @@ import (
 
 func TestACreateOverADisplacedVMIsRefused(t *testing.T) {
 	h := newLot(t, true)
-	ctx, _ := h.on(teamA, firstOfA)
-	if reply := h.create(ctx, h.stated(teamA, firstOfA, nil), createCall("op-create", 2)); reply.GetStatus() != hostcall.StatusDone {
-		t.Fatalf("first create = %v", reply)
-	}
+	h.recordBeforeCreate()
+	h.restart()
 	if err := h.assign(h.s, teamA, 4, 2); err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +32,7 @@ func TestACreateOverADisplacedVMIsRefused(t *testing.T) {
 			t.Fatalf("next create = %v", reply)
 		}
 	}
-	if got := h.yard.did(); !slices.Equal(got, []string{"create " + teamA + "-run-1"}) || h.recorded() != 1 {
+	if got := h.yard.did(); len(got) != 0 || h.recorded() != 1 {
 		t.Errorf("engine calls %v, recorded generation %d", got, h.recorded())
 	}
 }

@@ -763,24 +763,30 @@ func TestAFirstBootStartsOnlyItsOwnControllersVM(t *testing.T) {
 	}
 }
 
-// A machine that stopped once the checks wrote a create down, before it
-// took the create itself, has made nothing. The statement is used: sent
-// again it is refused and makes nothing, under any call ID.
-func TestACreateTheChecksHoldIsNotMadeAfterAStop(t *testing.T) {
-	h := newLot(t, true)
+func (h *lot) recordBeforeCreate() string {
+	h.t.Helper()
 	_, l := h.on(teamA, firstOfA)
 	statement := h.stated(teamA, firstOfA, nil)
 	s, err := placementv1.OpenStatement(statement, firstOfA.Public().(ed25519.PublicKey))
 	if err != nil {
-		t.Fatal(err)
+		h.t.Fatal(err)
 	}
 	// What Create has the checks write down for createCall, and no more.
 	created, err := h.s.worker.CreateUnderOrder(l, statement, workercheck.Request{
 		Session: "run-1", Kind: "session", Class: s.Class, Shape: s.Shape, EndsAt: s.EndBy.Time,
 	}, h.clock)
 	if err != nil || created.Repeat {
-		t.Fatalf("the checks took the create as %+v, %v", created, err)
+		h.t.Fatalf("the checks took the create as %+v, %v", created, err)
 	}
+	return statement
+}
+
+// A machine that stopped once the checks wrote a create down, before it
+// took the create itself, has made nothing. The statement is used: sent
+// again it is refused and makes nothing, under any call ID.
+func TestACreateTheChecksHoldIsNotMadeAfterAStop(t *testing.T) {
+	h := newLot(t, true)
+	statement := h.recordBeforeCreate()
 	h.restart()
 
 	ctx, _ := h.on(teamA, firstOfA)
