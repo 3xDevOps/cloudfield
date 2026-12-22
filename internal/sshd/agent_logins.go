@@ -122,7 +122,7 @@ func addedLogin(logins []domain.AgentLogin, id string) (domain.AgentLogin, *prot
 }
 
 func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
-	p, perr := decodeParams[protocol.AgentLoginParams](raw)
+	p, perr := decodeParams[protocol.AgentLoginListParams](raw)
 	if perr != nil {
 		return nil, perr
 	}
@@ -135,6 +135,21 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 	logins, perr := s.agentLoginCaller(ctx, member, p.Agent)
 	if perr != nil {
 		return nil, perr
+	}
+	if p.WorkspaceID != "" {
+		workspace := domain.WorkspaceID(p.WorkspaceID)
+		actor, err := resolveActor(ctx, s.cfg.Store, member)
+		if err == nil {
+			err = checkLaunchIn(actor, []domain.WorkspaceID{workspace})
+		}
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		paidBy, err := s.cfg.Runs.LoginPayer(ctx, workspace, member, p.Agent, "")
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		out.PaidBy = &paidBy
 	}
 	if len(logins) == 0 {
 		logins = []domain.AgentLogin{{MemberID: member, Agent: p.Agent, ID: domain.DefaultLogin, Name: string(domain.DefaultLogin), Automatic: true, Shared: true, UsageLimit: domain.NoUsageLimit}}

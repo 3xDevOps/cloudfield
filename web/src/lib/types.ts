@@ -895,6 +895,8 @@ export interface AgentLoginListResult {
   share_new?: boolean
   /** Why no added login of this agent can start on this server, verbatim; absent when one can. */
   added_refused?: string
+  /** What signs the agent in, whatever the login, in the workspace the request names; empty when nothing does, absent on older servers. */
+  paid_by?: string
 }
 export type UsageProviderName = 'claude' | 'codex'
 

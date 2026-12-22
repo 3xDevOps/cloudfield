@@ -9,7 +9,7 @@ import { AccountPicker, readiness, useAccountStatus } from '@/components/launch/
 import { agentLabel } from '@/components/launch/modes'
 import { loginAgent } from '@/components/agents/agent-logins'
 import { useCodexPicker } from '@/components/launch/codex-login-picker'
-import { billedPerUse, LoginHelp, LoginPicker, MoveChoice, useOwnLogins } from '@/components/launch/login-picker'
+import { billedPerUse, LoginHelp, LoginPicker, MoveChoice, perUseStart, useOwnLogins, usePayer } from '@/components/launch/login-picker'
 import { automaticFallback, BranchField, ChildRunsOption, type ChildRunsChoice, fallbackParams, FallbackOptions, ownLoginsOnly, RunLimitsOption, WorkspacePicker } from '@/components/launch/launch-options'
 import { useModelSelection } from '@/components/launch/model-picker'
 import { LaunchNote } from '@/components/launch/launch-note'
@@ -622,6 +622,12 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     ? { default: accountStatus[ownAccountID]?.usage?.find((provider) => provider.provider === loginAgent) }
     : Object.fromEntries(Object.entries(ownUsage).map(([id, read]) => [id, read.provider]))
   const moves = !fallbackParams(fallback, accounts, account, ownForm).no_fallback
+  const loginHelp = {
+    logins: ownLogins ?? [], value: login?.id ?? '', usage: loginUsage, now, model: choice.model.trim(), moves,
+    otherAccounts: accounts.length > 1 && !ownLoginsOnly(fallback, accounts, account),
+  }
+  // A Console login cannot run an Isolated session, and no added login runs where the server refuses them.
+  const paidBy = usePayer(api, loginsOffered && !addedRefused && permission !== 'isolated' && !!perUseStart(loginHelp), workspaceID)
   const setMoves = (on: boolean) => { fallbackPicked.current = true; setFallback({ ...fallback, off: !on }) }
   const moveChoice = severalLogins && <MoveChoice accounts={accounts.length > 1} moves={moves} onMoves={setMoves} disabled={launching} />
   const claudePill = loginsOffered && ownLogins && (
@@ -630,8 +636,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const claudeChoice = loginsOffered && (ownLogins
     ? (
       <>
-        <LoginHelp logins={ownLogins} value={login?.id ?? ''} usage={loginUsage} now={now} model={choice.model.trim()} moves={moves}
-          otherAccounts={accounts.length > 1 && !ownLoginsOnly(fallback, accounts, account)} />
+        <LoginHelp {...loginHelp} paidBy={paidBy} />
         {loginWait === 'gone' && login && <p role="alert" className="text-ui-sm text-state-failed">You have no login {login.name} any more. Pick another to launch.</p>}
       </>
     )

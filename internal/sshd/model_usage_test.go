@@ -3,6 +3,7 @@ package sshd
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -88,5 +89,42 @@ func TestALaunchGoesByTheUsageOfItsModel(t *testing.T) {
 				t.Fatalf("run.launch = %v with launches %+v; want one on login %q for model %q", perr, launches, tc.want, tc.model)
 			}
 		})
+	}
+}
+
+// agent.login.list says what pays instead of the logins in a workspace the
+// caller names and may launch in, so New session names no login that would.
+func TestAgentLoginListSaysWhatPaysInAWorkspace(t *testing.T) {
+	e := newLoginEnv(t)
+	list := func(member domain.MemberID, params string) (json.RawMessage, *protocol.Error) {
+		t.Helper()
+		raw, perr := e.srv.dispatch(t.Context(), member, protocol.MethodAgentLoginList, json.RawMessage(params))
+		if perr != nil {
+			return nil, perr
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			t.Fatal(err)
+		}
+		return fields["paid_by"], nil
+	}
+	in := `{"agent":"claude","workspace_id":"` + string(e.ws.ID) + `"}`
+	if got, perr := list(e.member.ID, `{"agent":"claude"}`); perr != nil || got != nil {
+		t.Errorf("paid_by with no workspace = %s, %v; want it left out", got, perr)
+	}
+	if got, perr := list(e.member.ID, in); perr != nil || string(got) != `""` {
+		t.Errorf("paid_by where nothing pays = %s, %v; want an empty one", got, perr)
+	}
+	e.runs.mu.Lock()
+	e.runs.environmentPays = true
+	e.runs.mu.Unlock()
+	if got, perr := list(e.member.ID, in); perr != nil || string(got) != `"a workspace or server variable signs the agent in"` {
+		t.Errorf("paid_by where a variable pays = %s, %v; want what does", got, perr)
+	}
+	_, outsider := addKeyMember(t, e.testEnv, "Grace", domain.RoleCollaborator, false)
+	// The test store lets every member reach every workspace; the real one does not.
+	e.srv.cfg.Store = e.db
+	if got, perr := list(outsider.ID, in); perr == nil || perr.Code != protocol.CodeNotFound {
+		t.Errorf("paid_by of a workspace the caller cannot reach = %s, %v; want not found", got, perr)
 	}
 }

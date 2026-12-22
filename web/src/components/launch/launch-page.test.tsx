@@ -2742,7 +2742,7 @@ describe('login', () => {
     const general = (used_percent: number): UsageWindow => ({ id: 'five_hour', label: '5 hours', used_percent })
     const opus = (used_percent: number): UsageWindow => ({ id: 'seven_day_opus', label: '7 days (Opus)', model: 'Opus', used_percent })
     const own: AgentLogin[] = [{ ...logins[0]!, automatic: true }, { ...logins[1]!, automatic: true }]
-    const refusal = 'No login has Opus usage left; choose another model'
+    const alone = [{ ...own[0]!, automatic: false }, own[1]!]
     const show = (props: Partial<Parameters<typeof LoginHelp>[0]>) =>
       render(<LoginHelp logins={own} value="lgn-work0000001" now={Date.parse(at)} moves model="opus" usage={{ default: read([general(5), opus(5)]), 'lgn-work0000001': read([general(10), opus(100)]) }} {...props} />)
 
@@ -2750,47 +2750,76 @@ describe('login', () => {
       ['out of it', {}, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
       ['at its own usage limit', { logins: [own[0]!, { ...own[1]!, usage_limit: 60 }], usage: { 'lgn-work0000001': read([general(10), opus(65)]) } }, 'At its 60% Opus limit, so the session may start on your first other automatic login with usage left.'],
       ['on usage credits', { logins: [own[0]!, { ...own[1]!, usage_credits: true }] }, 'At its Opus limit, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.'],
+      ['on usage credits Claude refused', { logins: [own[0]!, { ...own[1]!, usage_credits: true, credits_refused_until: '2026-12-21T14:10:00Z' }] }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
+      ['with another account to go to', { logins: alone, otherAccounts: true }, 'At its Opus limit, and you have no other automatic login, so the session may start on another account with usage left.'],
+      ['with no other login', { logins: alone }, 'At its Opus limit, but you have no other automatic login, so the launch may be refused.'],
+      ['at every limit, with no other login', { logins: alone, usage: { 'lgn-work0000001': read([general(100), opus(100)]) } }, 'At its limit, but you have no other automatic login, so the launch may be refused.'],
+      ['at its own usage limit, with no other login', { logins: [alone[0]!, { ...own[1]!, usage_limit: 60 }], usage: { 'lgn-work0000001': read([general(10), opus(65)]) } }, 'At its 60% Opus limit, but you have no other automatic login, so the session starts here.'],
+      ['with every login out', { usage: { default: read([general(97)]), 'lgn-work0000001': read([general(10), opus(100)]) } }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
       ['at every limit', { usage: { 'lgn-work0000001': read([general(100), opus(100)]) } }, 'At its limit, so the session may start on your first other automatic login with usage left.'],
       ['with another model asked for', { model: 'sonnet' }, 'Moves to your first other automatic login with usage left when this one runs out.'],
       ['with no model asked for', { model: '' }, 'Moves to your first other automatic login with usage left when this one runs out.'],
     ])('says what a picked login %s does', (_, props, words) => {
       show(props)
       expect(screen.getByText(words)).toBeDefined()
-      expect(screen.queryByText(refusal)).toBeNull()
+      expect(screen.queryByText(/^No login has/)).toBeNull()
     })
 
-    const out = { default: read([general(97)]), 'lgn-work0000001': read([general(10), opus(100)]) }
-    it.each<[string, Partial<Parameters<typeof LoginHelp>[0]>, boolean]>([
-      ['for a picked login', { usage: out }, true],
-      ['for Automatic', { usage: out, value: '' }, true],
-      ['not while a login is unread', { usage: { 'lgn-work0000001': out['lgn-work0000001'] } }, false],
-      ['not on a stale read', { usage: { ...out, default: read([general(97)], 'stale') } }, false],
-      ['not with a login billed per use', { usage: { ...out, default: read([], 'unsupported') } }, false],
-      ['not with a login on usage credits', { usage: out, logins: [{ ...own[0]!, usage_credits: true }, own[1]!] }, false],
-      ['not where another account may serve', { usage: out, otherAccounts: true }, false],
-      ['not where the session stays on its login', { usage: out, moves: false }, false],
-      ['not when only the general limits are reached', { usage: { default: read([general(97)]), 'lgn-work0000001': read([general(97), opus(5)]) } }, false],
-      ["not when only the owner's limit holds it back", { logins: own.map((login) => ({ ...login, usage_limit: 60 })), usage: { default: read([general(97)]), 'lgn-work0000001': read([general(5), opus(70)]) } }, false],
-      ['past a login that is not automatic', { usage: { ...out, default: read([general(5)]) }, logins: [{ ...own[0]!, automatic: false }, own[1]!] }, true],
-    ])('says a launch no login can serve is refused, %s', (_, props, refused) => {
-      show(props)
-      expect(screen.queryByText(refusal) !== null).toBe(refused)
-    })
+    describe('and a login billed per use', () => {
+      const costs = 'No subscription login has Opus usage left, so the session starts on console, billed per use to Test Org.'
+      const three: AgentLogin[] = [...own, { ...logins[2]!, automatic: true, organization_name: 'Test Org' }]
+      const out = { default: read([general(97)]), 'lgn-work0000001': read([general(10), opus(100)]) }
+      const consoleID = three[2]!.id
+      const starts = (props: Partial<Parameters<typeof LoginHelp>[0]>) => show({ logins: three, usage: out, paidBy: '', ...props })
 
-    it("names a model as its figure does", () => {
-      const fable: UsageWindow = { id: 'model_scoped_0', label: 'Fable 5', model: 'Fable 5', used_percent: 100 }
-      show({ model: 'claude-fable-5-1[1m]', usage: { default: read([general(97)]), 'lgn-work0000001': read([general(10), fable]) } })
-      expect(screen.getByText('No login has Fable 5 usage left; choose another model')).toBeDefined()
+      it.each([['lgn-work0000001'], ['default'], ['']])('says it starts there with login %j picked', (value) => {
+        starts({ value })
+        expect(screen.getByText(costs)).toBeDefined()
+        expect(screen.queryByText(/^(At its|Can move|Can start)/)).toBeNull()
+      })
+
+      it.each<[string, Partial<Parameters<typeof LoginHelp>[0]>]>([
+        ['a login is unread', { usage: { 'lgn-work0000001': out['lgn-work0000001'] } }],
+        ['a workspace variable pays', { paidBy: 'a workspace or server variable signs the agent in' }],
+        ['the server does not say what pays', { paidBy: undefined }],
+        ['a login on credits takes it', { logins: [{ ...three[0]!, usage_credits: true }, three[1]!, three[2]!] }],
+        ['a later login on credits takes it', { logins: [three[1]!, three[2]!, { ...three[0]!, usage_credits: true }] }],
+        ['a subscription has the model left', { usage: { ...out, default: read([general(5)]) } }],
+        ['only the general limits are reached', { usage: { default: read([general(97)]), 'lgn-work0000001': read([general(97), opus(5)]) } }],
+        ["a login is held only by its owner's limit", { logins: [{ ...three[0]!, usage_limit: 60 }, three[1]!, three[2]!], usage: { ...out, default: read([general(65)]) } }],
+        ['another account may serve', { otherAccounts: true }],
+        ['the session stays on its login', { moves: false }],
+        ['the login billed per use is not automatic', { logins: [three[0]!, three[1]!, { ...three[2]!, automatic: false }] }],
+        ['the login billed per use has a problem', { logins: [three[0]!, three[1]!, { ...three[2]!, problem: 'signed out' }] }],
+        ['the login billed per use is picked', { value: consoleID }],
+        ['no model is asked for', { model: '' }],
+      ])('does not say so when %s', (_, props) => {
+        starts(props)
+        expect(screen.queryByText(/^No subscription login has/)).toBeNull()
+      })
+
+      it.each([['', true], ['a workspace or server variable signs the agent in', false]])('asks the server what pays in the workspace: %j', async (paid_by, said) => {
+        vi.mocked(api.agentLoginState).mockImplementation(async (_, workspaceID) => ({ agent: 'claude', logins: three, ...(workspaceID === workspace.id && { paid_by }) }))
+        vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [params.login ? out['lgn-work0000001'] : out.default] }))
+        await open()
+        await screen.findByRole('combobox', { name: 'Login' })
+        expect(api.agentLoginState).not.toHaveBeenCalledWith('claude', workspace.id)
+        await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'opus')
+        await waitFor(() => expect(api.agentLoginState).toHaveBeenCalledWith('claude', workspace.id))
+        await act(async () => {})
+        expect(screen.queryByText(costs) !== null).toBe(said)
+      })
     })
 
     it('goes by the model chosen in the form', async () => {
       vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: own })
       vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [read([general(10), opus(100)])] }))
       await open()
-      await screen.findByRole('combobox', { name: 'Login' })
-      expect(screen.queryByText(refusal)).toBeNull()
+      await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'work')
+      expect(screen.queryByText(/^At its Opus limit/)).toBeNull()
       await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'opus')
-      expect(await screen.findByText(refusal)).toBeDefined()
+      expect(await screen.findByText(/^At its Opus limit/)).toBeDefined()
+      expect(screen.queryByText(/^No login has/)).toBeNull()
     })
   })
 

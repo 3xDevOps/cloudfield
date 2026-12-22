@@ -67,17 +67,22 @@ export const exhaustedPercent = 95
 /** The windows internal/fallback judges a Claude Code login on, and only from a current read; a model's own window counts for a session that asks for it. */
 const startWindows = ['five_hour', 'seven_day']
 
-/** A model's words, less "claude", and its version numbers. */
+/** A model's words, less "claude", and its version; none for one with a bracket other than a context suffix such as [1m]. */
 function modelName(name: string): { words: string; version: string[] } {
-  const parts = name.toLowerCase().split('[')[0]!.split(/[^a-z0-9]+/).filter((part) => part && part !== 'claude')
+  const plain = name.toLowerCase().replace(/\[\d+m\]$/, '')
+  const parts = /[[\]]/.test(plain) ? [] : plain.split(/[^a-z0-9]+/).filter((part) => part && part !== 'claude')
   return { words: parts.filter((part) => !/^\d+$/.test(part)).join(' '), version: parts.filter((part) => /^\d+$/.test(part)) }
 }
 
-/** Whether a window is the limit of `model` alone, as internal/quota's Window.For matches them. */
-export function windowFor(window: UsageWindow, model: string): boolean {
-  const own = modelName(window.model ?? '')
+/** Those of a login's current windows that limit `model` alone, matched as internal/quota's ModelWindows does. */
+export function modelWindows(windows: UsageWindow[], model: string): UsageWindow[] {
   const asked = modelName(model)
-  return own.words !== '' && own.words === asked.words && (asked.version.length === 0 || own.version.every((part, i) => part === asked.version[i]))
+  if (!asked.words) return []
+  const own = windows.flatMap((window) => {
+    const { words, version } = modelName(window.model ?? '')
+    return words === asked.words && (asked.version.length === 0 || version.every((part, i) => part === asked.version[i])) ? [{ window, version: version.join('.') }] : []
+  })
+  return asked.version.length === 0 && new Set(own.map(({ version }) => version)).size > 1 ? [] : own.map(({ window }) => window)
 }
 
 /** A login's run-out: `own` where only its usage limit, set by its owner below the plan's, passes it over, which is no fault; `model` where only that model's own windows are run out. */
@@ -89,7 +94,9 @@ export type LoginLimit = { words: string; own?: number; model?: string }
  */
 export function loginLimit(provider: UsageProvider | undefined, now: number, own = 100, model = ''): LoginLimit | null {
   if (provider?.status !== 'ok') return null
-  const from = (percent: number) => currentWindows(provider, now).filter((window) => (startWindows.includes(window.id) || windowFor(window, model)) && window.used_percent >= percent)
+  const windows = currentWindows(provider, now)
+  const counted = [...windows.filter((window) => startWindows.includes(window.id)), ...modelWindows(windows, model)]
+  const from = (percent: number) => counted.filter((window) => window.used_percent >= percent)
   const plan = from(exhaustedPercent)
   const spent = plan.length ? plan : from(own)
   if (spent.length === 0) return null

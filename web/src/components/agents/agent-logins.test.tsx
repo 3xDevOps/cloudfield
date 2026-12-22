@@ -500,7 +500,7 @@ describe('login list', () => {
     })
 
     it('explains what the limit counts and lets through under How it works, where a login has one to set', () => {
-      const words = "Use only up to counts 5 hour and 7 day usage, and a model's own usage for a session that asks for that model. A running session keeps going past it, and a session still starts here when no other login has usage left."
+      const words = "Use only up to counts 5 hour and 7 day usage, and a model's own usage for a session that asks for that model. A running session keeps going past it. When no other login has usage left, a session still starts here, unless the plan's own limit of the model it asks for is used up."
       const { unmount } = withWork({})
       fireEvent.click(screen.getByRole('button', { name: 'How it works' }))
       expect(screen.getByText(words)).toBeDefined()

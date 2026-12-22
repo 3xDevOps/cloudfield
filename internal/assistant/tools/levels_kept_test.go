@@ -543,7 +543,7 @@ var outsidePaths = func() map[string][]string {
 			runs[].warnings[].url`,
 		protocol.MethodAccountUsage: `account_member_id login providers[].checked_at providers[].error providers[].plan
 			providers[].provider providers[].retry_at providers[].status providers[].updated_at providers[].windows[].id
-			providers[].windows[].label providers[].windows[].resets_at`,
+			providers[].windows[].label providers[].windows[].model providers[].windows[].resets_at`,
 		protocol.MethodDailyEnvironment: "error removed[]",
 		protocol.MethodRunRoomList:      under("messages[].", message) + " next_before",
 		protocol.MethodRunRoomPost:      under("message.", message) + " " + posted,
@@ -627,7 +627,7 @@ var outsidePaths = func() map[string][]string {
 			connectors[].scopes[] universal_url universal_urls[] url`,
 		protocol.MethodSlackStatus: "bot error link.linked_at link.team_id link.user_id team",
 		protocol.MethodAgentLoginList: `added_refused agent logins[].email logins[].id logins[].kind
-			logins[].organization_id logins[].organization_name logins[].plan logins[].problem sign_in.login_id
+			logins[].organization_id logins[].organization_name logins[].plan logins[].problem paid_by sign_in.login_id
 			sign_in.replaces`,
 		protocol.MethodHostList: `hosts[].fingerprint hosts[].link hosts[].mode hosts[].name hosts[].refusal hosts[].release
 			hosts[].report.vm_host_error hosts[].workspaces[]`,

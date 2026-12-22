@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { UsageSection, windowFor } from '@/routes/settings/usage'
+import { modelWindows, UsageSection } from '@/routes/settings/usage'
 import { ApiError, type Api } from '@/lib/api'
 import type { UsageResult } from '@/lib/types'
 import { alice, bob, serverInfo } from '@/test/fixtures'
@@ -12,11 +12,12 @@ import { closeSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 
 it("matches a model to its window as the server does", () => {
   const file = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../../internal/quota/testdata/model_windows.json')
-  const cases = JSON.parse(readFileSync(file, 'utf8')) as { window: string; model: string; for: boolean }[]
-  for (const { window, model, for: want } of cases) {
-    expect(windowFor({ id: 'w', label: window, model: window, used_percent: 1 }, model), `${window} for ${model}`).toBe(want)
+  const cases = JSON.parse(readFileSync(file, 'utf8')) as { windows: string[]; model: string; counts: string[] }[]
+  for (const { windows, model, counts } of cases) {
+    const reported = windows.map((name) => ({ id: 'w', label: name, model: name, used_percent: 1 }))
+    expect(modelWindows(reported, model).map((window) => window.model), `${windows.join(', ')} for ${model}`).toEqual(counts)
   }
-  expect(windowFor({ id: 'w', label: 'Opus', used_percent: 1 }, 'opus')).toBe(false)
+  expect(modelWindows([{ id: 'w', label: 'Opus', used_percent: 1 }], 'opus')).toEqual([])
 })
 
 function seed() {

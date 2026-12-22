@@ -3884,13 +3884,20 @@ session may start on another account with usage left." where one is ticked), or,
 with `usage_credits` on, no `usage_limit` below 100 and no live `credits_refused_until`, "At its limit,
 but set to use usage credits: the session starts here, and moves on or
 stops if Claude refuses." Where the chosen model has a window of its own
-(`model` in `account.usage`, matched by `windowFor` in `usage.tsx` as the
-server's `quota.Window.For` does) and only that is reached, "limit" reads
-"Opus limit" in these lines. Once the page has read every automatic login and
-the picked one, none can serve the model, and one reads 95% of the model's own
-window, a warning note with the server's refusal replaces the line, for
-Automatic too: "No login has Opus usage left; choose another model". Launch
-stays on: the server decides. Where another account may serve, no note shows.
+(`model` in `account.usage`, matched by `modelWindows` in `usage.tsx` as the
+server's `quota.ModelWindows` does) and only that is reached, "limit" reads
+"Opus limit" in these lines. With no other login on Automatic and the model's
+own window at 95%, the ending is "…, but you have no other automatic login, so
+the launch may be refused.": the server refuses it, unless something outside
+the logins pays, and its refusal shows on **Launch**. Once every subscription
+login the launch could start on is read and at its plan limit, one of them on
+the model's own window and none on usage credits, and a login billed per use
+is on Automatic, one line replaces the others, for Automatic and a picked
+subscription alike (`perUseStart`): "No subscription login has Opus usage left,
+so the session starts on console, billed per use to Test Org.", led by the
+coins icon. It shows only after `agent.login.list` with `workspace_id` answered
+an empty `paid_by`, asked once the line would show (`usePayer`), and never for
+an Isolated session, or where another account may serve.
 Automatic otherwise has no line while moves are on. A move goes only
 to a login with Automatic on, whatever the session started on. With
 automatic changes off the server weighs no usage, so Automatic and a picked
