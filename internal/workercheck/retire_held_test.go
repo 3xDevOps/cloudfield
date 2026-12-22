@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -344,5 +345,72 @@ func TestARetirementCutShortLeavesTheRecordForItsRepeat(t *testing.T) {
 	}
 	if state := h.state(); recorded(state.VMs, heldTeam, "run-1") || len(state.VMs) != 3 {
 		t.Errorf("after the repeat the records are %+v", state.VMs)
+	}
+}
+
+// From an order's first checks until its VM's record is ended or the
+// order failed, no link of the team opens, by either way a link opens.
+// Before and after, the withdrawn team's controller links as it did.
+func TestNoLinkOfTheTeamOpensWhileItsHeldVMIsPutAside(t *testing.T) {
+	h := newHeldWorld(t, func(s *State) {
+		delete(s.Epochs, heldTeam)
+		s.Serve, s.Inventory.Linked = nil, nil
+	})
+	identity := []ed25519.PublicKey{h.s.identity.Public().(ed25519.PublicKey)}
+	for _, o := range []ServeOrder{
+		{Version: 1, Operator: "o", CellID: "c", WorkerID: "w", TeamID: heldTeam, Epoch: 2, Action: ActionAssign, Address: "a:1", Seq: 2, IssuedAt: signed.At(t0)},
+		{Version: 1, Operator: "o", CellID: "c", WorkerID: "w", TeamID: heldTeam, Epoch: 2, Action: ActionWithdraw, Seq: 3, IssuedAt: signed.At(t0)},
+	} {
+		if err := h.w.ApplyAssignment(context.Background(), "o", "c", string(signed.ServeOrder), checktest.Sign(h.s.identity, signed.ServeOrder, o), identity, t0); err != nil {
+			t.Fatalf("serve order %d: %v", o.Seq, err)
+		}
+	}
+	at := slices.IndexFunc(h.w.DialTargets(), func(target DialTarget) bool { return target.Team == heldTeam })
+	if at < 0 {
+		t.Fatal("the withdrawn team has no controller to dial")
+	}
+	target := h.w.DialTargets()[at]
+	certificate := checktest.Sign(h.s.identity, signed.TeamCertificate, TeamCertificate{
+		Version: 1, Operator: "o", CellID: "c", TeamID: heldTeam, Epoch: 2, PublicKey: currentController,
+		IssuedAt: signed.At(t0), NotAfter: signed.At(t0.Add(time.Hour)),
+	})
+	key := bytes.Repeat([]byte{2}, ed25519.PublicKeySize)
+	links := func(when string) {
+		t.Helper()
+		l, _, err := h.w.OpenLinkFor(target, certificate, key, t0)
+		if err != nil {
+			t.Fatalf("a link of the withdrawn team %s: %v", when, err)
+		}
+		h.w.CloseLink(l)
+	}
+	links("before the order")
+
+	h.during = func() {
+		var opening sync.WaitGroup
+		opening.Go(func() {
+			if l, _, err := h.w.OpenLinkFor(target, certificate, key, t0); !errors.Is(err, ErrRetiring) {
+				t.Errorf("a link dialed while the VM is put aside: %v, %v", l, err)
+			}
+		})
+		opening.Go(func() {
+			if l, _, err := h.w.OpenLink(certificate, key, t0); !errors.Is(err, ErrRetiring) {
+				t.Errorf("a link opened while the VM is put aside: %v, %v", l, err)
+			}
+		})
+		opening.Wait()
+	}
+	envelope := h.order(nil)
+	h.aside = errors.New("the VM's unit is up")
+	if _, err := h.retire(envelope); !errors.Is(err, ErrNotRetired) {
+		t.Fatalf("an order whose VM was not put aside: %v", err)
+	}
+	links("after an order that failed")
+	h.aside = nil
+	if _, err := h.retire(envelope); err != nil {
+		t.Fatalf("the order again: %v", err)
+	}
+	links("after the retirement")
+	if len(h.asked) != 2 {
+		t.Errorf("the VM was put aside %d times", len(h.asked))
 	}
 }

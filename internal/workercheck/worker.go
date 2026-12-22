@@ -76,6 +76,9 @@ type Worker struct {
 	// for each team. It is not stored: after a restart nothing is in
 	// force until Reconcile.
 	inForce map[string]uint64
+	// retiring is each team a held VM of which is being put aside
+	// (RetireHeldVM): no link of it opens meanwhile.
+	retiring map[teamkey.Key]struct{}
 }
 
 // Link is one live, checked connection to a team's controller.
@@ -228,6 +231,9 @@ func (w *Worker) OpenLink(certificate string, hostKey []byte, now time.Time) (li
 	defer w.mu.Unlock()
 	if w.denied(l) {
 		return nil, nil, fmt.Errorf("%w: team %s, controller %s", ErrDenied, l.Team, l.Controller)
+	}
+	if _, retiring := w.retiring[l.Team]; retiring {
+		return nil, nil, fmt.Errorf("%w: %s", ErrRetiring, l.Team)
 	}
 	if _, served := w.held(id); !served {
 		return nil, nil, fmt.Errorf("%w: %s", ErrNotServed, l.Team)
