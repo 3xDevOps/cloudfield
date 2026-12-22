@@ -111,17 +111,19 @@ func (s *Server) checkFinished(ctx context.Context, actor permissions.Actor, run
 	ctx = context.WithValue(ctx, prRefreshedKey{}, refreshed)
 	ctx = context.WithValue(ctx, landedByKey{}, time.Now().Add(s.cfg.closeLimits.finished))
 	ctx = context.WithValue(ctx, closeSlotsKey{}, make(closeSlots, closeChecksAtOnce))
+	// The last part is the refresh, which resolves only what the checks do.
+	parts, join := notesApart(ctx, len(runs)+1)
 	go func() {
 		defer close(refreshed)
-		s.refreshPullRequests(ctx, actor, ids, false)
+		s.refreshPullRequests(parts[len(runs)], actor, ids, false)
 	}()
 	rows := make([]protocol.RunReviewFinished, len(runs))
 	var checks errgroup.Group
 	checks.SetLimit(closeChecksAtOnce)
 	for i, run := range runs {
 		checks.Go(func() error {
-			row := s.finishedRow(ctx, actor, run)
-			row.Warnings, row.Error = s.finishedWarnings(ctx, actor, run)
+			row := s.finishedRow(parts[i], actor, run)
+			row.Warnings, row.Error = s.finishedWarnings(parts[i], actor, run)
 			row.Acknowledge = acknowledgements(row.Warnings)
 			rows[i] = row
 			return nil
@@ -129,6 +131,7 @@ func (s *Server) checkFinished(ctx context.Context, actor permissions.Actor, run
 	}
 	_ = checks.Wait()
 	<-refreshed
+	join()
 	return rows
 }
 

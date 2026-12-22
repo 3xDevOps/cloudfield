@@ -68,13 +68,15 @@ func (s *Server) runCloseCheck(ctx context.Context, member domain.MemberID, para
 	out := protocol.RunCloseCheckResult{Runs: make([]protocol.RunCloseCheck, len(ids))}
 	var checks errgroup.Group
 	checks.SetLimit(closeChecksAtOnce)
+	parts, join := notesApart(ctx, len(ids))
 	for i, id := range ids {
 		checks.Go(func() error {
-			out.Runs[i] = s.closeCheck(ctx, actor, domain.RunID(id), outcome)
+			out.Runs[i] = s.closeCheck(parts[i], actor, domain.RunID(id), outcome)
 			return nil
 		})
 	}
 	_ = checks.Wait()
+	join()
 	return out, nil
 }
 
