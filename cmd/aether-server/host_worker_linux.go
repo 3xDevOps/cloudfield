@@ -63,7 +63,10 @@ type workerParts struct {
 	// no such set lets no VM run.
 	Addresses func() ([]netip.Addr, error)
 	// Inventory carries this machine's inventory to the fleet service.
-	Inventory workerinventory.Exchange
+	Inventory interface {
+		workerinventory.Exchange
+		HeldSnapshot(context.Context, fleetlink.HeldWorker, func(context.Context) ([]fleetlink.HeldRecord, error)) error
+	}
 	// StateName and StateTarget are the one directory every session's
 	// state disk holds: the name a controller gives it, and where it
 	// appears in the VM.
@@ -451,6 +454,11 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	opts.RetireHeldVM, err = sessions.RetireHeldVM(held)
 	if err != nil {
 		return fmt.Errorf("host serve: prepare to retire held VMs: %w", err)
+	}
+	opts.ReportHeld = func(reporting context.Context, worker fleetlink.HeldWorker) error {
+		return parts.Inventory.HeldSnapshot(reporting, worker, func(capture context.Context) ([]fleetlink.HeldRecord, error) {
+			return sessions.HeldRecords(capture, teams, accounts)
+		})
 	}
 	exporting, staging, err := workerScratch(dir)
 	if err != nil {

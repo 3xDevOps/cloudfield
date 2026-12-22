@@ -240,6 +240,10 @@ func TestATeamWithNoKnownPartIsHeldToNothing(t *testing.T) {
 // noInventory is an exchange no test here expects a call on.
 type noInventory struct{}
 
+func (noInventory) HeldSnapshot(context.Context, fleetlink.HeldWorker, func(context.Context) ([]fleetlink.HeldRecord, error)) error {
+	return errors.New("no held snapshot is expected in this test")
+}
+
 func (noInventory) Request(context.Context, inventoryv1.RequestBody) (inventoryv1.Reply, error) {
 	return inventoryv1.Reply{}, errors.New("no inventory request is expected in this test")
 }
