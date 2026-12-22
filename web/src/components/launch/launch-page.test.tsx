@@ -1671,7 +1671,8 @@ describe('new run', () => {
     const lead = (group: string) => screen.getByRole('radiogroup', { name: group }).closest('[data-slot=launch-options] .grid-cols-subgrid')!.querySelector('svg')!.classList
     const name = (radio: HTMLElement) => radio.firstElementChild!.classList
     expect(lead('Sandbox access')).not.toContain('text-state-done')
-    expect(lead('Permission prompts')).not.toContain('text-state-done')
+    expect(lead('Permission prompts')).toContain('text-state-warning')
+    expect(name(prompts.getByRole('radio', { name: 'Auto-allow' }))).toContain('dark:text-state-warning')
     fireEvent.click(sandboxTier('Isolated'))
     expect(lead('Sandbox access')).toContain('text-state-done')
     fireEvent.click(sandboxTier('Root access'))
@@ -1964,6 +1965,25 @@ describe('new run', () => {
     expect(await within(rows[1]).findByText('a sandbox is not released during a turn')).toBeDefined()
     expect(within(rows[1]).getByRole('button', { name: 'Free sandbox' })).toBeDefined()
     expect(api.runLaunch).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a Free sandbox that answers while the notes are closed', async () => {
+    useStore.setState({ info: { ...serverInfo, features: ['release'] } })
+    atLimit()
+    const release = Promise.withResolvers<Record<string, never>>()
+    vi.mocked(api.runRelease).mockReturnValueOnce(release.promise)
+    await open()
+    fireEvent.click(launchButton())
+    const holdingList = () => screen.queryByRole('list', { name: 'Sessions that hold a sandbox' })
+    await waitFor(() => expect(holdingList()).not.toBeNull())
+    fireEvent.click(within(holdingList()!).getAllByRole('button', { name: 'Free sandbox' })[0])
+    fireEvent.click(screen.getByRole('button', { name: /^Notes: / }))
+    await waitFor(() => expect(holdingList()).toBeNull())
+    await act(async () => release.resolve({}))
+    await openNotes()
+    expect(await screen.findByText('A sandbox is free. Press Launch to try again.')).toBeDefined()
+    expect(within(holdingList()!).getAllByRole('listitem')[0].textContent).toBe('Fix the flaky upload testFreed')
+    expect(api.runRelease).toHaveBeenCalledTimes(1)
   })
 
   it('offers no Free sandbox in the list from a server without the release feature', async () => {

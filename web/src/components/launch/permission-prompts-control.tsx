@@ -16,7 +16,7 @@ const choices: { value: State; label: string }[] = [
 const tones: Record<State | 'default', LevelTone> = { ask: 'safe', default: 'plain', allow: 'warning' }
 
 /** How much the chosen value lets the agent do without asking. */
-export const promptTone = (selection: ReturnType<typeof permissionPromptSelection>) => tones[selection.selected ?? 'default']
+export const promptTone = (selection: ReturnType<typeof permissionPromptSelection>) => tones[selection.allows ? 'allow' : selection.selected ?? 'default']
 
 function promptDetail(agent: AgentInfo | undefined, mode: LaunchMode, choice: State | null, explicit: boolean) {
   const native = agent?.source !== 'shipped'
@@ -53,13 +53,15 @@ export function permissionPromptSelection({ value, setting, mode, agent, default
   const detail = !setting && !value
     ? 'The server will use your setting for tool requests sent to Cloudfield.'
     : defaults ? promptDetail(agent, mode, selected, value !== null) : selected === 'allow' && stillAsked
+  // The default entry allows as Always allow does wherever the server answers for the member's untouched setting.
+  const allows = selected === 'allow' || (!selected && !!setting && (label === 'Auto-allow' || mode === 'headless'))
   // What the chosen value does, short enough for one tooltip line; `detail` is the whole sentence.
   const hint = !detail ? '' : !setting && !value ? 'Follows your setting for tool requests.'
     : mode === 'tui' ? 'Leaves terminal prompts as they are.'
     : selected === 'ask' ? 'Tool requests wait for you in Needs you.'
-    : selected === 'allow' || label === 'Auto-allow' || mode === 'headless' ? 'Allows eligible tool requests once each.'
+    : allows ? 'Allows eligible tool requests once each.'
     : 'Custom agents keep their own launch commands.'
-  return { memberChoice, selected, defaultLabel, label, detail, hint }
+  return { memberChoice, selected, defaultLabel, label, detail, hint, allows }
 }
 
 /** The choice as a segmented switch: a line on what it does is its tooltip, the whole sentence its description. */
@@ -81,7 +83,9 @@ export function PermissionPromptsControl({ selection, onChange, disabled }: {
           onValueChange={(next) => onChange(next === 'default' ? null : next as State)}
           disabled={disabled}
         >
-          {!memberChoice && <RadioPillsItem value="default">{defaultLabel}</RadioPillsItem>}
+          {!memberChoice && (
+            <RadioPillsItem value="default"><span className={cn(!selected && levelTones[promptTone(selection)].name)}>{defaultLabel}</span></RadioPillsItem>
+          )}
           {choices.map((choice) => (
             <RadioPillsItem
               key={choice.value}

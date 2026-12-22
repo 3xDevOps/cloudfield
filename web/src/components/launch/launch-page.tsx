@@ -24,7 +24,7 @@ import { LaunchStations } from '@/components/launch/launch-stations'
 import { emptyLimits, loweredText, parseLimits, useServerRunLimits } from '@/components/launch/run-limits'
 import { useWarmBase } from '@/components/launch/warm-base'
 import { fallbackFromSaved, fallbackToSaved, SaveAccountDefault, SavedIssues, savedOwnLogins } from '@/components/launch/saved-defaults'
-import { HoldingSandboxes, holdingSandboxes } from '@/components/launch/holding-sandboxes'
+import { HoldingSandboxes, holdingSandboxes, useReleases } from '@/components/launch/holding-sandboxes'
 import { AdoptCommand, adoptCommand, SetupOutput, setupOutput } from '@/components/launch/setup-output'
 import { X } from '@/components/icons'
 import { StreamField } from '@/components/stream-field'
@@ -197,7 +197,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const [branchRefused, setBranchRefused] = useState(false)
   // A draft that starts from a branch or pull request opens with its starting point and its warnings in view.
   const [holding, setHolding] = useState<ReturnType<typeof holdingSandboxes>>(null)
-  const [holdingFreed, setHoldingFreed] = useState(false)
+  const release = useReleases(holding)
   const [unadopted, setUnadopted] = useState<{ workspace: string; command: string } | null>(null)
   const isAdmin = useIsWorkspaceAdmin(unadopted?.workspace)
   const cli = useCommandName()
@@ -510,7 +510,6 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     setError(null)
     setSetup(null)
     setHolding(null)
-    setHoldingFreed(false)
     setUnadopted(null)
     try {
       await launchRun()
@@ -564,15 +563,15 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const signInAgain = (target: AgentLogin) => openSignIn({ agent: loginAgent, mode: 'again', login: target.id, name: target.name })
   const failure: Note | null = error ? {
     key: 'failure',
-    tone: holdingFreed ? 'done' : 'failed',
-    title: holdingFreed ? 'A sandbox is free. Press Launch to try again.' : `Launch failed: ${error}`,
+    tone: release.freed ? 'done' : 'failed',
+    title: release.freed ? 'A sandbox is free. Press Launch to try again.' : `Launch failed: ${error}`,
     quick: signedOut && !addedRefused && quickAction('Sign in', `Sign in to ${signedOut.name} again`, () => signInAgain(signedOut)),
     full: (
       <Callout
         ref={errorCallout}
-        tone={holdingFreed ? 'done' : 'failed'}
+        tone={release.freed ? 'done' : 'failed'}
         role="alert"
-        title={holdingFreed ? 'A sandbox is free. Press Launch to try again.' : 'Launch failed'}
+        title={release.freed ? 'A sandbox is free. Press Launch to try again.' : 'Launch failed'}
         actions={signedOut ? (addedRefused ? <span className="font-code text-ui-sm break-words">{addedRefused}</span> : (
           <Button type="button" size="sm" variant="secondary" onClick={() => signInAgain(signedOut)}>Sign in to {signedOut.name} again</Button>
         )) : unadopted && (isAdmin
@@ -581,7 +580,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
       >
         {unadopted && error.endsWith(' ' + unadopted.command) ? error.slice(0, -unadopted.command.length - 1) : error}
         {setup && <SetupOutput output={setup} />}{unadopted && <AdoptCommand command={unadopted.command} />}
-        {holding && <HoldingSandboxes sessions={holding} onFreed={setHoldingFreed} />}
+        {holding && <HoldingSandboxes sessions={holding} releases={release.releases} onFree={release.free} />}
       </Callout>
     ),
   } : null

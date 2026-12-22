@@ -485,9 +485,10 @@ Write the task, pick agent, model, mode and workspace, launch.
     (plain), Root access (`TriangleAlert`, warning), each stop's meaning in its tooltip, with what the agent can still
     change; the track fills up to the chosen stop in its tone's soft fill, so it reads as how much access. Permission
     prompts as a segmented control: Ask me (safe) and Always allow (warning), after the default entry (Default or
-    Auto-allow, plain) unless your own setting chooses; its tooltip says in one line what the choice does, and its
-    description is the whole sentence. The chosen value's tone colours its icon, its name in the dark theme, and the
-    line's own icon (`Shield`, `MessagesSquare`). The Subsessions checkbox, the enabled
+    Auto-allow) unless your own setting chooses. The default entry takes the warning tone where it allows tool requests
+    as Always allow does (Auto-allow, and Default in Background), plain otherwise. Its tooltip says in one line what the
+    choice does, and its description is the whole sentence. The chosen value's tone colours its icon, its name in the
+    dark theme, and the line's own icon (`Shield`, `MessagesSquare`). The Subsessions checkbox, the enabled
     subsession agents after it while it is on (two logos overlapping slightly, +N for the rest, `TriangleAlert` when one
     needs attention; their count on a shorter line, and on a shorter one still only Settings > Subsessions reaches
     them), and Session limits at the line's end:
