@@ -2728,8 +2728,10 @@ export interface UpdateStatus {
   auto_apply?: boolean
   /** What on this computer stops such an update: something the person can mend, or an attempt already made. */
   auto_blocked?: string
-  /** An update.apply is under way in this gateway. */
+  /** An automatic update is under way on this computer, in this gateway or another. */
   installing?: boolean
+  /** The release one left on disk for this client's next start. */
+  installed?: string
   /** An installed update whose restart waits for `tab`; `rebuilding` until only the restart is left. */
   held_update?: { version: string; tab: string; rebuilding: boolean }
   /** This client's version, in the first answer after update.apply installed it. */

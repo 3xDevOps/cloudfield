@@ -154,8 +154,10 @@ func (g *Gateway) localUpdateCheck(r *http.Request, body []byte) (any, *protocol
 		AutoApply bool `json:"auto_apply"`
 		// AutoBlocked is what stops such an update on this computer.
 		AutoBlocked string `json:"auto_blocked,omitempty"`
-		// Installing reports an update.apply under way in this gateway.
-		Installing bool `json:"installing,omitempty"`
+		// Installing reports an automatic update under way on this
+		// computer, and Installed the release one left for the next start.
+		Installing bool   `json:"installing,omitempty"`
+		Installed  string `json:"installed,omitempty"`
 		// Held is an installed update whose restart a page holds.
 		Held *heldUpdate `json:"held_update,omitempty"`
 		// UpdatedTo is this CLI's version, in the first answer after
@@ -182,11 +184,11 @@ func (g *Gateway) localUpdateCheck(r *http.Request, body []byte) (any, *protocol
 		out.TargetVersion, out.ServerFirst = "", true
 	}
 	if err == nil {
-		out.AutoApply, out.AutoBlocked = offerAutomatic(automaticTarget(info), access)
+		auto := g.automaticUpdate(automaticTarget(info), access)
+		out.AutoApply, out.AutoBlocked = auto.Offer, auto.Blocked
+		out.Installing, out.Installed = auto.Installing, auto.Installed
 	}
-	// In this order, so an install that ends the offer above shows as under
-	// way or as held, never as neither.
-	out.Installing = g.updating.Load()
+	// Last, so an install that ended meanwhile shows as held.
 	out.Held = g.heldUpdate()
 	if err != nil {
 		out.ServerError = err.Error()
@@ -325,8 +327,10 @@ func (g *Gateway) install(ctx context.Context, tag string, automatic bool) (*ins
 		}
 		got, err := installAutomatic(ctx, g.cfg.Update.BaseURL(), self, tag)
 		if err != nil {
+			g.endTry("")
 			return nil, err
 		}
+		g.endTry(got.Version)
 		got.Unlock()
 		return &installedRelease{tag: tag, version: got.Version, paths: []string{self}}, nil
 	}

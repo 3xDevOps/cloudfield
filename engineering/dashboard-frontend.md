@@ -11873,6 +11873,11 @@ that runs a newer release than a client refuses that client
   **Restart now**. A page that finds a `held_update` follows it: its own to
   the end, another tab's with the button only.
 
+  While an automatic update runs, the gate is titled *Updating Cloudfield*
+  and leaves out the terminal command. An update that another gateway on the
+  computer runs shows the same way (`installing`), then as installed
+  (`installed`).
+
   `unsentWork()` counts the drafts, files and sends the stores keep, any
   field on the page with text a person typed (`src/lib/unsent.ts`), and an
   open dialog. A component whose unsent work lives only in itself registers

@@ -62,6 +62,8 @@ export interface UpdatesSlice {
   clientBuild: UpdateBuildStatus | null
   /** The update is installed and its restart waits for unsent work. */
   restartHeld: boolean
+  /** The update under way was started by nobody's click. */
+  autoUpdating: boolean
   /** An automatic update runs with the shell still up, because it holds unsent work. */
   updateBehindShell: boolean
 }
@@ -75,6 +77,7 @@ export const createUpdatesSlice: SliceCreator<UpdatesSlice> = (set) => ({
   clientApply: { name: 'idle' },
   clientBuild: null,
   restartHeld: false,
+  autoUpdating: false,
   updateBehindShell: false,
 })
 
@@ -201,7 +204,7 @@ export async function checkForUpdates(
  * ends it waits for this tab; `auto` says no person asked.
  */
 export async function applyClientUpdate(store: Store, client: Api, hold?: RestartHold & { auto?: boolean }): Promise<void> {
-  store.setState({ clientApply: { name: 'applying' }, clientBuild: null })
+  store.setState({ clientApply: { name: 'applying' }, clientBuild: null, autoUpdating: hold?.auto === true })
   let result: UpdateApplyResult
   let version = ''
   try {
@@ -265,7 +268,7 @@ export async function applyClientUpdate(store: Store, client: Api, hold?: Restar
 /** Picks up an update the gateway holds: this page was reloaded, or another tab started it. */
 export async function followHeldUpdate(store: Store, client: Api, held: NonNullable<UpdateStatus['held_update']>, hold: RestartHold): Promise<void> {
   const result = { updated: [], version: held.version, restarting: true, rebuilding: held.rebuilding, held_by: held.tab }
-  store.setState({ clientApply: { name: 'done', result } })
+  store.setState({ clientApply: { name: 'done', result }, autoUpdating: true })
   await finishUpdate(store, client, result, hold)
 }
 

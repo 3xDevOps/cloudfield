@@ -202,7 +202,8 @@ test('a server that refuses this client gates the dashboard until it updates', a
   await expect(page.getByRole('heading', { name: 'Update Cloudfield to keep using this server' })).toHaveCount(0)
 })
 
-const gateOf = (page: Page) => page.getByRole('region', { name: 'Update Cloudfield to keep using this server' })
+/** Titled "Updating Cloudfield" while an update nobody asked for runs. */
+const gateOf = (page: Page) => page.getByRole('region', { name: /^(Update Cloudfield to keep using this server|Updating Cloudfield)$/ })
 
 /**
  * A client update.check calls too old once `refused`, and records of what the
@@ -240,6 +241,8 @@ test('a refused client updates and restarts by itself, once', async ({ page, aet
   const state = await routeRefusal(page, { auto_apply: true }, (route) => json(route, rebuilding))
   await page.goto(alice.url)
   await expect(gateOf(page).getByRole('status')).toHaveText('Restarting the dashboard on the new version…')
+  await expect(gateOf(page).getByRole('heading', { name: 'Updating Cloudfield' })).toBeVisible()
+  await expect(gateOf(page).getByText(/from a terminal/)).toHaveCount(0)
   await expect.poll(() => state.restarts).toBe(1)
   expect(state.applies).toEqual([{ auto: true, hold: expect.any(String) }])
 })
@@ -336,12 +339,12 @@ test('the dashboard that comes back says which version it was updated to', async
   await routeServerStatus(page, serverCurrent)
   let said = false
   await routeUpdateCheck(page, () => {
-    const extra = said ? {} : { updated_to: 'v0.7.0' }
+    const extra = said ? {} : { updated_to: 'v0.8.0' }
     said = true
-    return clientStatus('v0.7.0', {}, extra)
+    return clientStatus('v0.8.0', { version: 'v0.8.0', update_available: false }, { server_version: 'v0.8.0', ...extra })
   })
   await page.goto(alice.url)
-  await expect(page.getByText('Updated to v0.7.0', { exact: true })).toBeVisible()
+  await expect(page.getByText('Updated to v0.8.0', { exact: true })).toBeVisible()
 })
 
 test('the server updates before its clients, and only an admin can start it', async ({ page, browser, aether }) => {

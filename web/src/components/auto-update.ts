@@ -5,6 +5,7 @@ import { inModal } from '@/lib/keys'
 import { anyLaunchImages } from '@/components/launch/launch-images'
 import { useWordDrafts } from '@/components/focus/decision'
 import { heldWork } from '@/lib/unsent'
+import type { UpdateStatus } from '@/lib/types'
 import { randomID } from '@/lib/utils'
 import { anyReview } from '@/routes/diff/review'
 import { anyComposerDraft } from '@/routes/run/composer-state'
@@ -57,6 +58,25 @@ const apply = () => useStore.getState().clientApply.name
 /** The gate would unmount unsent work, so the shell stays while there is any. */
 const keepsShell = () => useStore.getState().updateBehindShell && !useStore.getState().gatewayRestarting && unsentWork()
 
+/** Follows an install another page or gateway runs until it ends. One poll that fails is not the end of it. */
+async function otherInstall(client: Api, status: UpdateStatus): Promise<UpdateStatus> {
+  useStore.setState({ clientApply: { name: 'applying' }, autoUpdating: true })
+  try {
+    for (let missed = false; status.installing;) {
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+      const next = await checkClient(useStore, client).catch((err: unknown) => {
+        if (missed) throw err
+        return null
+      })
+      if (!missed && (!next || next.server_error)) missed = true
+      else if (next) [status, missed] = [next, false]
+    }
+    return status
+  } finally {
+    useStore.setState({ clientApply: { name: 'idle' } })
+  }
+}
+
 async function attempt(client: Api): Promise<void> {
   // Why there is no update yet, on the shell that stays.
   const fail = (detail: string) => {
@@ -68,18 +88,22 @@ async function attempt(client: Api): Promise<void> {
     let status = known?.client_update_required || known?.held_update ? known : await checkClient(useStore, client)
     if (status.auto_apply && apply() === 'idle') {
       await applyClientUpdate(useStore, client, { ...restartHold(), auto: true })
-      if (apply() !== 'idle') return
-      // Its own check found the offer gone.
-      status = useStore.getState().update ?? status
+      if (apply() !== 'idle' && apply() !== 'failed') return
+      // The offer can be gone, or the call refused, because another install came first: that is no failure.
+      if (apply() === 'failed') status = await checkClient(useStore, client)
+      else status = useStore.getState().update ?? status
+      if (apply() === 'failed' && !status.installing && !status.installed && !status.held_update) return
+      useStore.setState({ clientApply: { name: 'idle' } })
+      if (status.auto_apply) return await attempt(client)
     }
-    // Another page's install took the offer; its hold shows once it is done.
-    while (status.installing && keepsShell()) {
-      await new Promise((resolve) => setTimeout(resolve, 1000))
-      status = await checkClient(useStore, client)
+    if (status.installing && apply() === 'idle') {
+      status = await otherInstall(client, status)
       if (status.auto_apply) return await attempt(client)
     }
     if (status.held_update && apply() !== 'applying' && apply() !== 'done') await followHeldUpdate(useStore, client, status.held_update, restartHold())
-    else if (status.server_error || status.auto_blocked) fail(status.server_error || status.auto_blocked || '')
+    else if (status.installed && apply() === 'idle') {
+      useStore.setState({ clientApply: { name: 'done', result: { updated: [], version: status.installed, restarting: false, rebuilding: false } } })
+    } else if (status.server_error || status.auto_blocked) fail(status.server_error || status.auto_blocked || '')
   } catch (err) {
     fail(message(err))
   }

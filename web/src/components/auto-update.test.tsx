@@ -3,6 +3,7 @@ import { autoUpdate, restartHold, safeToRestart } from '@/components/auto-update
 import { useWordDrafts } from '@/components/focus/decision'
 import { handLaunchImages, takeLaunchImages } from '@/components/launch/launch-images'
 import { UpdateChecks } from '@/components/update-checks'
+import { UpdateGate } from '@/components/update-gate'
 import { api } from '@/lib/api'
 import type { UpdateStatus } from '@/lib/types'
 import { patchReview } from '@/routes/diff/review'
@@ -177,4 +178,28 @@ test('text in an open editor stays while another tab claims the update, installs
   expect(client.localUpdateApply).not.toHaveBeenCalled()
   expect(client.localUpdateRestart).not.toHaveBeenCalled()
   await restartClient(useStore, client)
+}, 15_000)
+
+test("another gateway's install shows as under way, then as installed, and never as failed", async () => {
+  useStore.setState({ clientApply: { name: 'idle' }, clientBuild: null })
+  const gated = { client_update_required: true, target_version: 'v1.3.0' }
+  let answer: () => UpdateStatus = () => updateStatus({ ...gated, installing: true })
+  const client = fakeApi({ localUpdateCheck: vi.fn(async () => answer()) })
+  const states: string[] = []
+  const stop = useStore.subscribe((s) => states.push(s.clientApply.name))
+  onTestFinished(stop)
+  render(<UpdateGate client={client} />)
+  const done = autoUpdate(client)
+  expect(await screen.findByRole('heading', { name: 'Updating Cloudfield' })).toBeDefined()
+  expect(screen.queryByText(/from a terminal/)).toBeNull()
+  // One poll fails before the install ends.
+  let polls = 0
+  answer = () => {
+    if (++polls === 1) throw new Error('gateway did not answer')
+    return updateStatus({ ...gated, installed: 'v1.3.0' })
+  }
+  expect(await screen.findByText('Cloudfield v1.3.0 is installed.', {}, { timeout: 5000 })).toBeDefined()
+  await done
+  expect(states).not.toContain('failed')
+  expect(client.localUpdateApply).not.toHaveBeenCalled()
 }, 15_000)

@@ -17,6 +17,7 @@ import { useStore } from '@/store'
 import { useCapability, useCommandName } from '@/store/hooks'
 import { applyClientUpdate, clientTarget, installTarget, manualCommand, restartClient } from '@/store/updates'
 
+const updatingTitle = 'Updating Cloudfield'
 const notAutomatic = 'Not updated automatically:'
 
 const buildStep: Record<string, string> = {
@@ -68,6 +69,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
     </>
   )
   const busy = target.state === 'applying' || target.state === 'restarting'
+  const automatic = useStore((s) => s.autoUpdating) && busy
   const error = target.state === 'failed' ? target.error : ''
   const others = savedServers(link).filter((server) => !server.active)
   const details = [
@@ -102,7 +104,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
           </IconTile>
           <p className="text-ui-sm text-muted">Update required</p>
           <h1 id="update-gate-title" ref={headingRef} tabIndex={-1} className="text-page-title outline-none">
-            Update Cloudfield to keep using this server
+            {automatic ? updatingTitle : 'Update Cloudfield to keep using this server'}
           </h1>
         </header>
 
@@ -172,11 +174,15 @@ export function UpdateGate({ client = api }: { client?: Api }) {
                   </>
                 )}
               </div>
-              <p className="text-ui-sm text-muted">
-                {canApply ? 'Or update from a terminal on this computer:' : 'Update from a terminal on this computer:'}
-              </p>
-              <div className="w-full"><CopyableCommand command={command} /></div>
-              <p className="text-ui-sm text-muted">{afterTerminal}</p>
+              {!automatic && (
+                <>
+                  <p className="text-ui-sm text-muted">
+                    {canApply ? 'Or update from a terminal on this computer:' : 'Update from a terminal on this computer:'}
+                  </p>
+                  <div className="w-full"><CopyableCommand command={command} /></div>
+                  <p className="text-ui-sm text-muted">{afterTerminal}</p>
+                </>
+              )}
             </div>
           )}
 

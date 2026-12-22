@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/localops"
@@ -52,6 +54,7 @@ func (g *Gateway) endUpdate(built bool, step func()) bool {
 		g.hold.step = step
 	default:
 		g.hold.tab, g.hold.release = "", ""
+		g.endTry("")
 		return false
 	}
 	return true
@@ -90,7 +93,13 @@ func (g *Gateway) localUpdateRestart(*http.Request, []byte) (any, *protocol.Erro
 // another port, so the page's own storage starts empty.
 type updateRecord struct {
 	// Tried is the release last installed automatically, or tried to be.
-	Tried string `json:"tried,omitempty"`
+	Tried   string    `json:"tried,omitempty"`
+	TriedAt time.Time `json:"tried_at,omitzero"`
+	// Got is what that try left on disk, and Failed says it left nothing or
+	// an app that did not build. With neither it is under way, or its
+	// gateway is gone.
+	Got    string `json:"got,omitempty"`
+	Failed bool   `json:"failed,omitempty"`
 	// Installed is the release update.apply installed, until the dashboard
 	// of that release has said so.
 	Installed string `json:"installed,omitempty"`
@@ -181,23 +190,63 @@ func automaticTarget(info protocol.ServerInfoResult) string {
 	return cli.MatchServer(selfupdate.Running(), cli.ServerRelease(info))
 }
 
-// offerAutomatic reports whether the dashboard may call update.apply
-// without a click, and why not where this client could but for a fault the
-// person can mend or an attempt already made.
-func offerAutomatic(target string, access selfupdate.Access) (offer bool, reason string) {
+// endTry records how the automatic update ended: with got on disk, or with
+// nothing as failed. An update a person asked for keeps no record.
+func (g *Gateway) endTry(got string) {
+	if err := g.changeUpdateRecord(func(rec *updateRecord) { rec.Got, rec.Failed = got, got == "" }); err != nil {
+		slog.Warn("could not record how the automatic update ended", "error", err)
+	}
+}
+
+// automaticUpdate is where an update without a click stands on this
+// computer, whichever of its gateways runs it. At most one field is set.
+type automaticUpdate struct {
+	Offer      bool
+	Installing bool
+	// Installed is on disk for the next start of this client.
+	Installed string
+	// Blocked is a fault the person can mend, or a try that failed.
+	Blocked string
+}
+
+// claimGrace covers the moment between a claim and the install's own lock.
+const claimGrace = time.Minute
+
+func (g *Gateway) automaticUpdate(target string, access selfupdate.Access) automaticUpdate {
 	if target == "" || access.Method != selfupdate.MethodDirect {
-		return false, ""
+		return automaticUpdate{}
 	}
 	if _, err := autoUpdateAllowed(); errors.Is(err, cli.ErrAutoUpdateOff) {
-		return false, ""
+		return automaticUpdate{}
 	} else if err != nil {
-		return false, err.Error()
+		return automaticUpdate{Blocked: err.Error()}
 	}
+	// Read before the record: an update.apply that ended by now has written
+	// both the record and the hold.
+	updating := g.updating.Load()
 	rec, err := readUpdateRecord()
-	if err == nil && rec.Tried == target {
-		return false, alreadyTried(target)
+	switch {
+	case err != nil:
+		return automaticUpdate{}
+	case rec.Tried != target:
+		return automaticUpdate{Offer: true}
+	case updating:
+		return automaticUpdate{Installing: true}
+	case rec.Failed:
+		return automaticUpdate{Blocked: alreadyTried(target)}
+	case rec.Got != "":
+		return automaticUpdate{Installed: rec.Got}
+	case time.Since(rec.TriedAt) < claimGrace:
+		return automaticUpdate{Installing: true}
 	}
-	return err == nil, ""
+	unlock, err := lockBinary(access.Path, 10*time.Millisecond)
+	if errors.Is(err, selfupdate.ErrLocked) {
+		return automaticUpdate{Installing: true}
+	}
+	if err == nil {
+		unlock()
+	}
+	return automaticUpdate{Blocked: alreadyTried(target)}
 }
 
 func alreadyTried(target string) string {
@@ -220,7 +269,11 @@ func (g *Gateway) claimAutomatic(target string) (self string, err error) {
 		return "", err
 	}
 	tried := false
-	if err = g.changeUpdateRecord(func(rec *updateRecord) { tried, rec.Tried = rec.Tried == target, target }); err != nil {
+	if err = g.changeUpdateRecord(func(rec *updateRecord) {
+		if tried = rec.Tried == target; !tried {
+			rec.Tried, rec.TriedAt, rec.Got, rec.Failed = target, time.Now(), "", false
+		}
+	}); err != nil {
 		return "", fmt.Errorf("record the automatic update: %w", err)
 	}
 	if tried {

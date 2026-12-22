@@ -348,29 +348,60 @@ func TestASecondAutomaticApplyFollowsTheFirstTabsHold(t *testing.T) {
 	assertHeld(t, g)
 }
 
-// From the claim on, another page must see the install, or it would take
-// the missing offer for a no.
-func TestUpdateCheckShowsAnInstallUnderWay(t *testing.T) {
+// Both of this computer's gateways must tell an install under way or done
+// from one that failed.
+func TestUpdateCheckTellsHowAnAutomaticUpdateStands(t *testing.T) {
 	type answer struct {
-		AutoApply  bool        `json:"auto_apply"`
-		Installing bool        `json:"installing"`
-		Held       *heldUpdate `json:"held_update"`
+		AutoApply   bool   `json:"auto_apply"`
+		AutoBlocked string `json:"auto_blocked"`
+		Installing  bool   `json:"installing"`
+		Installed   string `json:"installed"`
 	}
-	var g *Gateway
-	var during answer
-	stubAutomatic(t, nil, func(tag string) (string, error) {
-		local(t, g, "update.check", "{}", &during)
-		return tag, nil
-	})
-	stubRebuild(t, "/bin/true", false)
-	g = updateGateway(t, refusing(), true)
-	local(t, g, "update.apply", `{"auto":true,"hold":"tab-1"}`, &applyResult{})
-	if during != (answer{Installing: true}) {
-		t.Fatalf("during the install = %+v", during)
+	for name, tc := range map[string]struct {
+		fails error
+		after answer
+	}{
+		"installed": {nil, answer{Installed: releaseTag}},
+		"failed":    {errors.New("checksum mismatch"), answer{AutoBlocked: alreadyTried(releaseTag)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var g, second *Gateway
+			var during, duringSecond, after answer
+			stubAutomatic(t, nil, func(tag string) (string, error) {
+				local(t, g, "update.check", "{}", &during)
+				local(t, second, "update.check", "{}", &duringSecond)
+				return tag, tc.fails
+			})
+			stubRebuild(t, "/bin/true", false)
+			g, second = updateGateway(t, refusing(), true), updateGateway(t, refusing(), true)
+			do(g, http.MethodPost, "/local/v1/update.apply", `{"auto":true,"hold":"tab-1"}`, true)
+			if want := (answer{Installing: true}); during != want || duringSecond != want {
+				t.Fatalf("during the install = %+v and %+v, want %+v", during, duringSecond, want)
+			}
+			if local(t, second, "update.check", "{}", &after); after != tc.after {
+				t.Fatalf("after the install = %+v, want %+v", after, tc.after)
+			}
+		})
 	}
-	var after answer
-	if local(t, g, "update.check", "{}", &after); after.Installing || after.AutoApply || after.Held == nil {
-		t.Fatalf("after the install = %+v, want only the hold", after)
+}
+
+// A gateway that was closed mid-install leaves a try with no end.
+func TestAnAutomaticUpdateWithNoEndIsUnderWayOnlyWhileLocked(t *testing.T) {
+	for name, locked := range map[string]error{"locked": selfupdate.ErrLocked, "free": nil} {
+		t.Run(name, func(t *testing.T) {
+			stubAutomatic(t, nil, func(tag string) (string, error) { return tag, nil })
+			lockBinary = func(string, time.Duration) (func(), error) { return func() {}, locked }
+			g := updateGateway(t, refusing(), true)
+			if err := g.changeUpdateRecord(func(rec *updateRecord) {
+				rec.Tried, rec.TriedAt = releaseTag, time.Now().Add(-time.Hour)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			got := g.automaticUpdate(releaseTag, selfupdate.Access{Path: "/x/aether", Method: selfupdate.MethodDirect})
+			if got.Installing != (locked != nil) || (got.Blocked != "") != (locked == nil) {
+				t.Fatalf("automaticUpdate = %+v", got)
+			}
+		})
 	}
 }
 
