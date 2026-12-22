@@ -51,6 +51,15 @@ func TestLanded(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		kept := e.landed.seen
+		e.landed.seen = nil
+		restore := refuseBatches(t, e)
+		single, err := e.Landed(ctx, ws, "main", tip, "")
+		restore()
+		e.landed.seen = kept
+		if err != nil || single != got {
+			t.Errorf("one commit a process: landed = %v, %v, want %v", single, err, got)
+		}
 		return got
 	}
 

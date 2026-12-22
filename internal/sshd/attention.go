@@ -262,7 +262,7 @@ func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.Atten
 	if err != nil {
 		return protocol.AttentionItem{}, err
 	}
-	if !s.workMerged(ctx, run, prs, false) {
+	if merged, _ := s.workMerged(ctx, run, prs, false); !merged {
 		reason = lead + " with unmerged work on " + run.Branch + " · open it to continue from the branch"
 	}
 	return item()

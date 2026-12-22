@@ -72,12 +72,16 @@ func (row RunReviewFinished) Shown(acknowledge bool) ReviewFinishedClose {
 }
 
 // Acknowledgement is what acknowledging w covers: its kind, for the
-// subsession it is about and the count shown, so a warning that appears
-// or grows after the check is not covered.
+// subsession it is about, whether the check could confirm it, and the count
+// shown, so a warning that appears, grows or changes what it says of the
+// work after the check is not covered.
 func (w CloseWarning) Acknowledgement() string {
 	key := w.Kind
 	if w.Subsession != "" {
 		key += "/" + w.Subsession
+	}
+	if w.Unconfirmed {
+		key += ":unconfirmed"
 	}
 	if w.Count > 0 {
 		key += "#" + strconv.Itoa(w.Count)
