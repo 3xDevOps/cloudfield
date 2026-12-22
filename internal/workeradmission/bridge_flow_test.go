@@ -42,9 +42,12 @@ type bridgeBench struct {
 	// afterEnd, when set, gives the lines the child writes after it
 	// answered an end.
 	afterEnd func() []any
-	begins   int
-	hangUp   func()
-	stopped  chan struct{}
+	// beforeBegin, when set, gives the lines the child writes just before
+	// it answers a begin.
+	beforeBegin func() []any
+	begins      int
+	hangUp      func()
+	stopped     chan struct{}
 }
 
 func newBridgeBench(t *testing.T) *bridgeBench {
@@ -104,7 +107,10 @@ func (k *bridgeBench) child(requests *bufio.Scanner, replies io.Writer) {
 		switch req.Op {
 		case "begin":
 			k.begins++
-			lines = []any{map[string]any{"id": req.ID, "ok": true, "channel": fmt.Sprintf("%064x", k.begins), "peer": pinned}}
+			if k.beforeBegin != nil {
+				lines = k.beforeBegin()
+			}
+			lines = append(lines, map[string]any{"id": req.ID, "ok": true, "channel": fmt.Sprintf("%064x", k.begins), "peer": pinned})
 		case "end":
 			lines = []any{map[string]any{"id": req.ID, "ok": true}}
 			if k.afterEnd != nil {

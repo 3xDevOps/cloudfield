@@ -108,6 +108,8 @@ type exchangeRun struct {
 	// atReview is the bridge's count of signals when the links were last
 	// reviewed, with b.mu held.
 	atReview uint64
+	// lastRead is the error of the last failed read that was logged.
+	lastRead string
 }
 
 func startExchange(dir string, in exchangeInput, child io.Reader, requests io.Writer, now func() time.Time) (*exchangeRun, error) {
@@ -224,7 +226,11 @@ func (x *exchangeRun) affected(first State) (string, error) {
 func (x *exchangeRun) read(ctx context.Context, logf func(string, ...any)) (st State, confirmed bool, err error) {
 	readErr := x.f.Refresh(ctx)
 	if readErr != nil {
-		logf("read: %v", readErr)
+		// A read that fails as the one before it is not logged again.
+		if text := readErr.Error(); text != x.lastRead {
+			x.lastRead = text
+			logf("read: %v", readErr)
+		}
 		if _, ended := x.signals(); ended != nil {
 			return State{}, false, ended
 		}
@@ -494,6 +500,30 @@ func TestAdmissionChangeWithAScriptedChild(t *testing.T) {
 	changed := map[string]any{"event": "changed"}
 	type step = func(k *bridgeBench) func(bridgeRequest) []any
 	denial := func(k *bridgeBench) func(bridgeRequest) []any { return k.superseded(8, "w2") }
+	// twice is one denial as an issuer that commits it in two steps shows
+	// it: a read left unconfirmed by the change, a second signal just
+	// before the next begin is answered, a third inside the answer to the
+	// read after that, and only then a read nothing overtakes.
+	twice := func(k *bridgeBench) func(bridgeRequest) []any {
+		reads, begins := 0, 0
+		k.beforeBegin = func() []any {
+			if begins++; begins == 2 {
+				return []any{changed}
+			}
+			return nil
+		}
+		return func(req bridgeRequest) []any {
+			switch reads++; reads {
+			case 1:
+				return k.current("view-a", 7, 12, false, 1)(req)
+			case 2:
+				return k.superseded(8, "w2")(req)
+			case 3:
+				return append([]any{changed}, k.superseded(8, "w2")(req)...)
+			}
+			return k.superseded(8, "w2")(req)
+		}
+	}
 	for _, tc := range []struct {
 		name string
 		// early is a signal beside the first answer and late one after the
@@ -508,6 +538,12 @@ func TestAdmissionChangeWithAScriptedChild(t *testing.T) {
 			func(k *bridgeBench) func(bridgeRequest) []any {
 				return k.withdrawn("w2", false, "w2")
 			}, true, ""},
+		{"one denial signalled twice, around a begin and inside a read", false, true, twice,
+			func(k *bridgeBench) func(bridgeRequest) []any { return k.withdrawn("w2", false, "w2") }, true, ""},
+		{"signals without end and no denial read", false, true, func(k *bridgeBench) func(bridgeRequest) []any {
+			k.beforeBegin = func() []any { return []any{changed} }
+			return k.current("view-a", 7, 12, false, 1)
+		}, nil, false, "no read held"},
 		{"a signal before the install alone", true, false, nil, nil, false, "no change was signalled"},
 		{"the child gone after the install", false, false, nil, nil, false, "the exchange ended"},
 		{"the same revision confirmed again", false, true,
@@ -572,6 +608,7 @@ func TestAdmissionChangeWithAScriptedChild(t *testing.T) {
 		var marks []string
 		mark := func(line string) {
 			marks = append(marks, line)
+			k.beforeBegin = nil
 			if tc.final != nil {
 				k.read = tc.final(k)
 			}
