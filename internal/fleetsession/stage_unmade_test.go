@@ -135,7 +135,7 @@ func TestADiscardRetiresACreateTheMachineRefused(t *testing.T) {
 			if got := h.yard.did(); len(got) != 0 {
 				t.Fatalf("the engine was asked %v", got)
 			}
-			if reply := h.create(ctx, h.laterStated(firstOfA), laterCall("op-later")); reply.GetStatus() != hostcall.StatusDone {
+			if reply := h.create(ctx, h.laterStated(firstOfA), laterCall("op-next")); reply.GetStatus() != hostcall.StatusDone {
 				t.Errorf("the session's next generation = %v", reply)
 			}
 		})
