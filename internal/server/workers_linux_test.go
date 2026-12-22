@@ -21,11 +21,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/provision/provisiontest"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/workeradmission"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
@@ -212,7 +215,7 @@ func newWorkerSite(t *testing.T) *workerSite {
 		},
 		Service:     fleetlink.Endpoint{URL: srv.URL, Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(pin[:])},
 		Certificate: tls.Certificate{Certificate: [][]byte{der}, PrivateKey: s.host}, Path: "/test/select",
-	}, t.TempDir(), s.host, s.policy, func(context.Context, string, int64) error { return s.used }, func(error) {})
+	}, t.TempDir(), s.host, s.policy, func(context.Context, workerplacement.Scope, string, int64) error { return s.used }, func(error) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,7 +421,7 @@ func TestWorkersSelectNothingOutsideTheSignedLimits(t *testing.T) {
 
 func TestNewWorkersRefusesWhatLacksAPart(t *testing.T) {
 	s := newWorkerSite(t)
-	unused := func(context.Context, string, int64) error { return nil }
+	unused := func(context.Context, workerplacement.Scope, string, int64) error { return nil }
 	whole := WorkerSessions{
 		Anchor: s.issuer.Anchor(), Operator: workersOperator, Cell: workersCell, Team: workersTeam, Epoch: 3, Reader: workersReader,
 		Source: func(workeradmission.Reports) (workeradmission.Source, error) { return s.source, nil },
@@ -443,5 +446,43 @@ func TestNewWorkersRefusesWhatLacksAPart(t *testing.T) {
 		if _, err := newWorkers[*workerEnd](cfg, t.TempDir(), s.host, s.policy, unused, func(error) {}); err == nil {
 			t.Errorf("newWorkers with %s made workers", name)
 		}
+	}
+}
+
+// A server's worker sessions start with its own host key, a database that
+// syncs every commit and its recovery storage, and admit no connection
+// before the controller read its view. Without the host key nothing
+// starts.
+func TestWorkerSessionsStartClosed(t *testing.T) {
+	site := newWorkerSite(t)
+	dir := t.TempDir()
+	cfg := WorkerSessions{
+		Anchor: site.issuer.Anchor(), Operator: workersOperator, Cell: workersCell, Team: workersTeam, Epoch: 3, Reader: workersReader,
+		Source:  func(workeradmission.Reports) (workeradmission.Source, error) { return site.source, nil },
+		Service: fleetlink.Endpoint{URL: "https://selection.example", Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(make([]byte, sha256.Size))},
+		Path:    "/test/select",
+	}
+	db, err := store.OpenDurable(StorePath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	objects, err := artifact.OpenLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = startWorkerSessions(cfg, dir, site.policy, db, objects); err == nil {
+		t.Fatal("worker sessions started with no host key")
+	}
+	if _, err = sshd.LoadOrCreateHostKey(HostKeyPath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	links, err := startWorkerSessions(cfg, dir, site.policy, db, objects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificate, ended, err := links.admit(t.Context(), nil, site.presents())
+	if err == nil || certificate != "" || ended != nil {
+		t.Fatalf("a connection was admitted before any view was read: %q, %v", certificate, err)
 	}
 }

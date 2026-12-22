@@ -6,22 +6,32 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/tls"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/fleetlink"
+	"golang.org/x/crypto/ssh"
+
+	"github.com/3xDevOps/cloudfield/internal/artifact"
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/operator"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/sshd/workerlink"
+	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/teamlimit"
 	"github.com/3xDevOps/cloudfield/internal/workeradmission"
 	"github.com/3xDevOps/cloudfield/internal/workercapture"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/3xDevOps/cloudfield/internal/workerlifecycle"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
 	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
+	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+	"github.com/3xDevOps/cloudfield/internal/workerreplace"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 )
 
@@ -32,28 +42,6 @@ const (
 	// workerReadTimeout bounds one read, from its dial to its answer.
 	workerReadTimeout = 30 * time.Second
 )
-
-// WorkerSessions is what a controller creates its team's sessions on
-// workers with. Nothing sets one yet: a server made without it runs every
-// session as it always has, and opens nothing to a worker.
-type WorkerSessions struct {
-	// Anchor is the operator's root key, pinned apart from anything a
-	// connection brings.
-	Anchor ed25519.PublicKey
-	// Operator, Cell, Team and Epoch are the scope of this controller's
-	// team certificate. Its key is the server's SSH host key.
-	Operator, Cell, Team string
-	Epoch                int64
-	// Reader is the pinned identity of the current-state reader, and
-	// Source makes its client.
-	Reader string
-	Source func(workeradmission.Reports) (workeradmission.Source, error)
-	// Service, Certificate and Path are the selection service, as
-	// workerplacement.Parts has them.
-	Service     fleetlink.Endpoint
-	Certificate tls.Certificate
-	Path        string
-}
 
 // workerConn is what the controller asks of a worker's connection, beside
 // a create and a first boot.
@@ -71,26 +59,27 @@ type workerConn interface {
 // on them.
 type workers[C workerConn] struct {
 	scope   workeradmission.Scope
+	placing workerplacement.Scope
 	control *workeradmission.Control[C]
 	placer  *workerplacement.Placer
 }
 
 // newWorkers composes the admission and placement of cfg under dataDir.
-// hostKey is the private half of the server's SSH host key. unused is nil
-// only while the record of calls made on admitted links holds none for the
-// generation, and failed is told each read of the team's view that
-// installed none. It dials nothing: Control.Run reads, and the placer asks
-// only when it is called.
+// hostKey is the private half of the server's SSH host key. unused is
+// workerplacement.Config.Unused, and failed is told each read of the
+// team's view that installed none. It dials nothing: Control.Run reads,
+// and the placer asks only when it is called.
 func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed25519.PrivateKey, policy *operator.Policy,
-	unused func(ctx context.Context, session string, generation int64) error, failed func(error)) (*workers[C], error) {
+	unused func(ctx context.Context, scope workerplacement.Scope, session string, generation int64) error, failed func(error)) (*workers[C], error) {
 	if len(hostKey) != ed25519.PrivateKeySize || cfg.Epoch < 1 || unused == nil {
 		return nil, errors.New("sessions on workers need the server's Ed25519 host key, an epoch from 1 and the record of calls made on worker links")
 	}
 	public := hostKey.Public().(ed25519.PublicKey)
 	name := placementv1.ControllerName(public)
-	w := &workers[C]{scope: workeradmission.Scope{
-		Operator: cfg.Operator, Cell: cfg.Cell, Team: cfg.Team, ControllerKey: name, Epoch: uint64(cfg.Epoch),
-	}}
+	w := &workers[C]{
+		scope:   workeradmission.Scope{Operator: cfg.Operator, Cell: cfg.Cell, Team: cfg.Team, ControllerKey: name, Epoch: uint64(cfg.Epoch)},
+		placing: workerplacement.Scope{Operator: cfg.Operator, Cell: cfg.Cell, Team: cfg.Team, Controller: name, Epoch: cfg.Epoch},
+	}
 	dir := filepath.Join(dataDir, "workers")
 	admission := filepath.Join(dir, "admission")
 	if err := os.MkdirAll(admission, 0o700); err != nil {
@@ -104,15 +93,9 @@ func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed2551
 		return nil, err
 	}
 	if w.placer, err = workerplacement.Compose(workerplacement.Parts[C]{
-		On:    true,
-		Scope: workerplacement.Scope{Operator: cfg.Operator, Cell: cfg.Cell, Team: cfg.Team, Controller: name, Epoch: cfg.Epoch},
-		Key:   hostKey, Service: cfg.Service, Certificate: cfg.Certificate, Path: cfg.Path,
+		On: true, Scope: w.placing, Key: hostKey, Service: cfg.Service, Certificate: cfg.Certificate, Path: cfg.Path,
 		Reservations: workerplacement.Dir(filepath.Join(dir, "reservations")), Links: w.control.Links,
-		Limits: placementLimits(policy),
-		Unused: func(ctx context.Context, _ workerplacement.Scope, session string, generation int64) error {
-			return unused(ctx, session, generation)
-		},
-		Now: time.Now,
+		Limits: placementLimits(policy), Unused: unused, Now: time.Now,
 	}); err != nil {
 		return nil, err
 	}
@@ -232,3 +215,88 @@ func (w *workers[C]) reserved(_ context.Context, dst workerrecovery.Target) erro
 	}
 	return nil
 }
+
+// The waits of one export of a session's disks from a worker.
+var workerExport = linkwire.ExportBudgets{Header: 10 * time.Minute, Idle: time.Minute, Answer: 10 * time.Minute}
+
+// workerSessions is a controller's links to its workers, its placer and
+// the lifecycle of its sessions on them.
+type workerSessions struct {
+	*workers[*sshd.HostConn]
+	lifecycle *workerlifecycle.Lifecycle
+}
+
+// startWorkerSessions composes cfg for the server whose data is under
+// dataDir. db syncs every commit and objects is the server's recovery
+// storage: the lifecycle refuses every create on any other.
+func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Policy, db *store.DB, objects *artifact.Folder) (workerLinks, error) {
+	dataDir, err := filepath.Abs(dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("sessions on workers: %w", err)
+	}
+	raw, err := os.ReadFile(HostKeyPath(dataDir))
+	if err != nil {
+		return nil, fmt.Errorf("sessions on workers: read the host key: %w", err)
+	}
+	parsed, err := ssh.ParseRawPrivateKey(raw)
+	if err != nil {
+		return nil, fmt.Errorf("sessions on workers: read the host key: %w", err)
+	}
+	hostKey, ok := parsed.(*ed25519.PrivateKey)
+	if !ok {
+		return nil, errors.New("sessions on workers: the server's host key is no Ed25519 key")
+	}
+	w, err := newWorkers[*sshd.HostConn](cfg, dataDir, *hostKey, policy, workerlifecycle.Unused(db), func(err error) {
+		slog.Warn("server: no current view of this team's workers was read; no new worker link or create is admitted", "error", err)
+	})
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(dataDir, "workers")
+	scratch := filepath.Join(dir, "scratch")
+	if err = os.MkdirAll(scratch, 0o700); err != nil {
+		return nil, fmt.Errorf("sessions on workers: %w", err)
+	}
+	recovery, err := workerrecovery.New(cfg.Team, db, objects, scratch)
+	if err != nil {
+		return nil, err
+	}
+	kept, err := workerrelease.OpenDeliveries(filepath.Join(dir, "releases"), workerrelease.LocalDisk)
+	if err != nil {
+		return nil, err
+	}
+	s := &workerSessions{workers: w}
+	if s.lifecycle, err = workerlifecycle.New(workerlifecycle.Config{
+		On: true, Scope: w.placing, Records: db, Placer: w.placer,
+		Reach: func(ctx context.Context, worker string) (workerlifecycle.Worker, bool, error) {
+			_, residentOnly, reachErr := w.reach(ctx, worker)
+			if reachErr != nil {
+				return nil, false, reachErr
+			}
+			return workerlink.Resident{Links: w.control.Links, Scope: w.scope, Worker: worker, Budgets: workerExport}, residentOnly, nil
+		},
+		Recovery: recovery, Points: db,
+		Admitted: func(ctx context.Context, run domain.RunID, generation int64) (workercapture.Admitted, error) {
+			return w.admitted(ctx, string(run), generation)
+		},
+		DB: db, Objects: objects, Kept: kept,
+		// Nothing this controller reads proves a worker lost, so no
+		// session is replaced: the lifecycle asks Lost first.
+		Lost: func(context.Context, workerrecovery.Session) (time.Time, error) {
+			return time.Time{}, errors.New("this controller reads no proof that a worker is lost")
+		},
+		Replacement: func(context.Context, workerrecovery.Session) (workerrecovery.Target, workerreplace.Replacement, error) {
+			return workerrecovery.Target{}, workerreplace.Replacement{}, errors.New("this controller chooses no worker for a replacement")
+		},
+		Now: time.Now,
+	}); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *workerSessions) admit(_ context.Context, conn *sshd.HostConn, p workeradmission.Presented) (string, func(), error) {
+	return s.workers.admit(p, conn)
+}
+
+func (s *workerSessions) run(ctx context.Context) { s.control.Run(ctx) }
