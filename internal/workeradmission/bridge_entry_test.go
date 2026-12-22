@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 )
 
@@ -221,6 +222,17 @@ func (x *exchangeRun) affected(first State) (string, error) {
 	return rows[1].Worker, nil
 }
 
+// names reports whether the deny list the Trust verified and stored names
+// worker itself. Denied is also true with no list, after a failed write
+// and for a list that names the team or the controller: none of those
+// shows that this worker was denied.
+func (x *exchangeRun) names(worker string) bool {
+	x.tr.mu.Lock()
+	defer x.tr.mu.Unlock()
+	d := x.tr.st.DenyList
+	return !x.tr.unsaved && d != nil && slices.Contains(d.Workers, worker)
+}
+
 // read makes one read and returns what is stored after it. confirmed says
 // the read ended with a current view installed and nothing held.
 func (x *exchangeRun) read(ctx context.Context, logf func(string, ...any)) (st State, confirmed bool, err error) {
@@ -246,10 +258,10 @@ func (x *exchangeRun) read(ctx context.Context, logf func(string, ...any)) (st S
 //  1. a signal from the child that came after that install, and the hold
 //     it raises;
 //  2. a read with no usable view, that raised the lowest revision a view
-//     may have above the installed one, with worker denied by a deny list
-//     verified here, and still held: then mark(markHeld);
+//     may have above the installed one, with worker named in the deny list
+//     verified and stored here, and still held: then mark(markHeld);
 //  3. a confirmed view, at or above that revision, in which worker is
-//     withdrawn with no cover for residents and still denied.
+//     withdrawn with no cover for residents and still named in that list.
 //
 // A confirmed view before step 2 ended, another worker, cover for
 // residents, the end of the exchange and ctx running out are errors.
@@ -285,7 +297,7 @@ func (x *exchangeRun) change(ctx context.Context, first State, worker string, ma
 			return err
 		case confirmed:
 			return fmt.Errorf("revision %d was confirmed before any read held a higher lowest revision with %s denied", st.Bound.Revision, worker)
-		case st.MinRevision > first.Bound.Revision && x.tr.Denied(worker) && x.f.Held():
+		case st.MinRevision > first.Bound.Revision && x.names(worker) && x.f.Held():
 			floor = st.MinRevision
 		case ctx.Err() != nil:
 			return fmt.Errorf("no read held a lowest revision above %d with %s denied", first.Bound.Revision, worker)
@@ -312,8 +324,8 @@ func (x *exchangeRun) change(ctx context.Context, first State, worker string, ma
 			return fmt.Errorf("revision %d does not withdraw %s", st.Bound.Revision, worker)
 		case e.ResidentOnly:
 			return fmt.Errorf("revision %d withdraws %s with cover for residents", st.Bound.Revision, worker)
-		case !x.tr.Denied(worker):
-			return fmt.Errorf("%s is no longer denied at revision %d", worker, st.Bound.Revision)
+		case !x.names(worker):
+			return fmt.Errorf("the deny list no longer names %s at revision %d", worker, st.Bound.Revision)
 		}
 		logf("worker %s is withdrawn at revision %d and denied", worker, st.Bound.Revision)
 		return nil
@@ -494,6 +506,18 @@ func (k *bridgeBench) superseded(min uint64, denied ...string) func(bridgeReques
 	}
 }
 
+// supersededWith is superseded at revision 8 beside deny list number 2 as
+// change makes it.
+func (k *bridgeBench) supersededWith(change func(*fleetv1.DenyList)) func(bridgeRequest) []any {
+	return func(req bridgeRequest) []any {
+		e := k.c.evidence(k.identity, 1, 1, 2)
+		e.DenyList = k.c.deny(k.identity, 2, change)
+		return []any{childAnswer(req, map[string]any{"status": "superseded", "min_revision": 8, "reason": "superseded", "evidence": map[string]any{
+			"key_certificate": e.KeyCertificate, "floor": e.Floor, "team_certificate": e.TeamCertificate, "deny_list": e.DenyList,
+		}})}
+	}
+}
+
 // The change the second opt-in test follows, in the two steps of its
 // harness, and what must not pass for it or bring its second mark early.
 func TestAdmissionChangeWithAScriptedChild(t *testing.T) {
@@ -554,6 +578,14 @@ func TestAdmissionChangeWithAScriptedChild(t *testing.T) {
 			}, nil, false, "was confirmed before"},
 		{"a denial of the other worker", false, true,
 			func(k *bridgeBench) func(bridgeRequest) []any { return k.superseded(8, "w1") }, nil, false, "no read held"},
+		{"a list that names the worker's team and not the worker", false, true,
+			func(k *bridgeBench) func(bridgeRequest) []any {
+				return k.supersededWith(func(d *fleetv1.DenyList) { d.Teams = []string{k.c.scope.Team} })
+			}, nil, false, "no read held"},
+		{"a list that names this controller and not the worker", false, true,
+			func(k *bridgeBench) func(bridgeRequest) []any {
+				return k.supersededWith(func(d *fleetv1.DenyList) { d.Controllers = []string{k.c.scope.ControllerKey} })
+			}, nil, false, "no read held"},
 		{"a denial with no higher lowest revision", false, true,
 			func(k *bridgeBench) func(bridgeRequest) []any { return k.superseded(7, "w2") }, nil, false, "no read held"},
 		{"the other worker withdrawn", false, true, denial,
