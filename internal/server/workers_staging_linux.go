@@ -303,7 +303,7 @@ func (s *workerSessions) stageSaved(ctx context.Context, run domain.RunID, r wor
 		return fmt.Errorf("no create is kept for generation %d of session %s on worker %s, which its release names", src.Generation, run, src.Worker)
 	}
 	_, err = s.recovery.RestoreReleased(ctx, workerrecovery.Released{
-		Source: workerrecovery.Session{Team: s.placing.Team, Worker: src.Worker, Run: run, Generation: src.Generation},
+		Source:     workerrecovery.Session{Team: s.placing.Team, Worker: src.Worker, Run: run, Generation: src.Generation},
 		Controller: s.placing.Controller, Create: released.Request.CreateID,
 		Operation: src.Operation, Wake: src.Wake,
 		Worker: r.Worker, Generation: r.Request.Generation, Kept: s.kept,
