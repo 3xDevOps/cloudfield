@@ -16,8 +16,8 @@ var (
 // output it does not fully understand is false.
 //
 // The mode ends in "+" for a list. It ends in "@" for extended attributes,
-// which hides the "+" but not the entries: Apple's file_cmds, ls/ls.c lines
-// 1090-1095 and ls/print.c lines 456-462.
+// which hides the "+" but not the entries: see Apple's file_cmds, where
+// ls/ls.c chooses the mark and ls/print.c prints the entries.
 func deniesOnly(out, dir string) bool {
 	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
 	mode, entries := aclMode.FindStringSubmatch(lines[0]), lines[1:]
