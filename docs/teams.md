@@ -1363,7 +1363,10 @@ session on another account with usage left.
 Other agents always launch as requested, and so does an account whose usage
 cannot be read (an API-key login, signed out, or a vendor read over 3 seconds),
 unless a launch that names no login chose a login billed per use, which yields
-to one with usage left ([agents.md](agents.md#when-a-login-runs-out)). A Claude
+to one with usage left ([agents.md](agents.md#when-a-login-runs-out)). A launch
+that asks for a model the plan reports a figure for goes by that figure too,
+and is refused when it leaves no login to serve the model
+([agents.md](agents.md#when-a-plan-limits-one-model)). A Claude
 Code login set to [spend usage
 credits](agents.md#spend-usage-credits-at-the-plan-limit) counts as having usage
 left. On your own account, your own login on credits is used before any
@@ -1404,7 +1407,8 @@ cfd session "triage the failures" --agent claude --no-fallback
 
 Passing both flags fails with `--fallback and --no-fallback cannot be used
 together`. With no qualifying account
-the session launches on the requested one. A session that fell back stays owned by its
+the session launches on the requested one, unless [a model's own
+limit](agents.md#when-a-plan-limits-one-model) refuses it. A session that fell back stays owned by its
 launcher. Its header reads **On `<name>`'s account (fallback)**, and `cfd
 sessions` appends ` (fallback)` to the `ACCOUNT` column.
 

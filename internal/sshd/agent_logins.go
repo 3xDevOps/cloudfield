@@ -736,9 +736,9 @@ func (s *Server) launchLogin(ctx context.Context, workspace domain.WorkspaceID, 
 // login billed per use, or whose kind cannot be read, is taken only when no
 // candidate with readable usage is left. An account whose owner keeps no
 // login rows is measured as before logins existed, and so is a launch where
-// something else signs the agent in (payer, a RunController.LoginPayer
-// answer): that pays on every account.
-func MeasureUnnamed(ctx context.Context, cfg *Config, member domain.MemberID, login domain.Account, harness string, policy domain.AccountFallback, payer func() (string, error)) (fallback.Measured, error) {
+// something else signs the agent in (asked.Payer): that pays on every
+// account.
+func MeasureUnnamed(ctx context.Context, cfg *Config, member domain.MemberID, login domain.Account, harness string, policy domain.AccountFallback, asked *fallback.ModelLaunch) (fallback.Measured, error) {
 	rows, err := cfg.Store.ListAgentLogins(ctx, login.Member, harness)
 	if err != nil {
 		return nil, err
@@ -750,13 +750,22 @@ func MeasureUnnamed(ctx context.Context, cfg *Config, member domain.MemberID, lo
 		}
 	}
 	if unknown {
-		paidBy, payerErr := payer()
+		paidBy, payerErr := asked.Payer()
 		if payerErr != nil {
 			return nil, payerErr
 		}
 		unknown = paidBy == ""
 	}
-	return fallback.MeasureStart(ctx, cfg.Store, cfg.Services.Usage, member, login, harness, policy, unknown)
+	return asked.MeasureStart(ctx, cfg.Store, cfg.Services.Usage, member, login, harness, policy, unknown)
+}
+
+// AskedModel is the model member's launch of harness asks for, empty for
+// the agent's default, with how its logins are billed. payer is a
+// RunController.LoginPayer answer.
+func AskedModel(runs RunController, member domain.MemberID, harness, model string, payer func() (string, error)) *fallback.ModelLaunch {
+	return &fallback.ModelLaunch{Model: model, Payer: payer, PerUse: func(ctx context.Context, login domain.Account) (bool, error) {
+		return runs.LoginPerUse(ctx, member, login, harness)
+	}}
 }
 
 // Launchable is the fallback.Launchable of member's launch on requested: a

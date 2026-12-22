@@ -64,8 +64,11 @@ type Provider struct {
 // Window is one vendor-reported rolling quota window. UsedPercent is retained
 // only when the vendor actually reported a finite value in [0, 100].
 type Window struct {
-	ID          string
-	Label       string
+	ID    string
+	Label string
+	// Model is the model whose own limit this is, empty for a limit every
+	// model draws on.
+	Model       string
 	UsedPercent float64
 	ResetsAt    *time.Time
 }

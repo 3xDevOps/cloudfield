@@ -1,3 +1,4 @@
+import { LaunchNote } from './launch-note'
 import { OptionValue } from './option-value'
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { creditsRefused, kindWords, loginAgent, usageLimited } from '@/components/agents/agent-logins'
@@ -8,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, Sele
 import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { AgentLogin, UsageProvider } from '@/lib/types'
-import { loginLimit } from '@/routes/settings/usage'
+import { currentWindows, exhaustedPercent, loginLimit, windowFor } from '@/routes/settings/usage'
 
 const automatic = '@automatic'
 const addLogin = '@add'
@@ -83,9 +84,9 @@ export function billedPerUse(logins: AgentLogin[], value: string, moves: boolean
 /**
  * Which of the member's own logins a launch starts on, as a pill in New session's options row; '' lets the server choose.
  * A `value` the list no longer holds shows no choice. `usage` is any login's usage already read, by login id, for its
- * limit state. `onAdd` makes the last entry Add a login…, disabled with `addRefused` when the server refuses added logins.
+ * limit state, `model` the one the session asks for. `onAdd` makes the last entry Add a login…, disabled with `addRefused` when the server refuses added logins.
  */
-export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage = {}, now, disabled }: {
+export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage = {}, now, model, disabled }: {
   logins: AgentLogin[]
   value: string
   onChange: (login: string) => void
@@ -93,11 +94,12 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
   addRefused?: string
   usage?: Record<string, UsageProvider | undefined>
   now: number
+  model?: string
   disabled?: boolean
 }) {
   const first = logins.find((login) => login.automatic)
   const known = value === '' || logins.some((login) => login.id === value)
-  const detail = (login: AgentLogin) => [kindWords(login), login.per_use && 'billed per use', !login.automatic && 'Automatic off', loginLimit(usage[login.id], now, login.usage_limit)?.words].filter(Boolean).join(' / ')
+  const detail = (login: AgentLogin) => [kindWords(login), login.per_use && 'billed per use', !login.automatic && 'Automatic off', loginLimit(usage[login.id], now, login.usage_limit, model)?.words].filter(Boolean).join(' / ')
   // Radix's typeahead on the closed field picks items too, and Add a login… is an action, not a value.
   const listOpen = useRef(false)
   return (
@@ -121,19 +123,35 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
   )
 }
 
-/** What LoginPicker's choice does: where the session starts and moves, given `moves` and whether it may go to `otherAccounts`, and what it can be billed per use. */
-export function LoginHelp({ logins, value, usage = {}, now, moves, otherAccounts = false }: {
+/** Whether a login at its plan limit keeps its place, since its sessions spend usage credits. */
+function onCredits(login: AgentLogin, now: number): boolean {
+  return !!login.usage_credits && !usageLimited(login) && !creditsRefused(login, now)
+}
+
+/** Whether the usage read shows that no login of `logins` can serve `model` and one is out of that model's own limit, which the server refuses. */
+function noneServes(logins: AgentLogin[], usage: Record<string, UsageProvider | undefined>, now: number, model: string): boolean {
+  return logins.every((login) => loginLimit(usage[login.id], now, login.usage_limit, model) && !onCredits(login, now))
+    && logins.some((login) => currentWindows(usage[login.id], now).some((window) => windowFor(window, model) && window.used_percent >= exhaustedPercent))
+}
+
+/** What LoginPicker's choice does: where a session asking for `model` starts and moves, given `moves` and whether it may go to `otherAccounts`, and what it can be billed per use. */
+export function LoginHelp({ logins, value, usage = {}, now, model = '', moves, otherAccounts = false }: {
   logins: AgentLogin[]
   value: string
   usage?: Record<string, UsageProvider | undefined>
   now: number
+  model?: string
   moves: boolean
   otherAccounts?: boolean
 }) {
   const first = logins.find((login) => login.automatic)
   const picked = logins.find((login) => login.id === value)
   if (value !== '' && !picked) return null
-  const pickedLimit = picked && loginLimit(usage[picked.id], now, picked.usage_limit)
+  if (moves && !otherAccounts && noneServes(logins.filter((login) => login.automatic || login === picked), usage, now, model)) {
+    return <LaunchNote tone="warning" title={`No login has ${model} usage left; choose another model`} />
+  }
+  const pickedLimit = picked && loginLimit(usage[picked.id], now, picked.usage_limit, model)
+  const limitName = pickedLimit?.model ? `${pickedLimit.model} limit` : 'limit'
   const passedOver = logins.some((login) => login.automatic && login !== picked)
     ? ', so the session may start on your first other automatic login with usage left.'
     : otherAccounts
@@ -145,9 +163,9 @@ export function LoginHelp({ logins, value, usage = {}, now, moves, otherAccounts
     ? !moves
       ? `Stays on this login${never}.`
       : pickedLimit
-        ? picked.usage_credits && !usageLimited(picked) && !creditsRefused(picked, now)
-          ? 'At its limit, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.'
-          : `At its ${pickedLimit.own === undefined ? '' : `${pickedLimit.own}% `}limit${passedOver}`
+        ? onCredits(picked, now)
+          ? `At its ${limitName}, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.`
+          : `At its ${pickedLimit.own === undefined ? '' : `${pickedLimit.own}% `}${limitName}${passedOver}`
         : picked.per_use
           ? "No usage windows: it moves on only if Anthropic reports it out of credit; otherwise it stops with Anthropic's error."
           : 'Moves to your first other automatic login with usage left when this one runs out.'

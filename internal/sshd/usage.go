@@ -95,6 +95,7 @@ func (s *Server) accountUsage(ctx context.Context, member domain.MemberID, raw j
 			wireWindow := protocol.UsageWindow{
 				ID:          window.ID,
 				Label:       window.Label,
+				Model:       window.Model,
 				UsedPercent: window.UsedPercent,
 			}
 			if window.ResetsAt != nil {

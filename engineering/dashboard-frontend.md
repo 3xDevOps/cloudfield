@@ -3881,8 +3881,15 @@ session starts here.", or "…, and you have no other automatic login, so the
 session may start on another account with usage left." where one is ticked), or,
 with `usage_credits` on, no `usage_limit` below 100 and no live `credits_refused_until`, "At its limit,
 but set to use usage credits: the session starts here, and moves on or
-stops if Claude refuses." Automatic
-has no line while moves are on. A move goes only
+stops if Claude refuses." Where the chosen model has a window of its own
+(`model` in `account.usage`, matched by `windowFor` in `usage.tsx` as the
+server's `quota.Window.For` does) and only that is reached, "limit" reads
+"Opus limit" in these lines. Once the page has read every automatic login and
+the picked one, none can serve the model, and one reads 95% of the model's own
+window, a warning note with the server's refusal replaces the line, for
+Automatic too: "No login has opus usage left; choose another model". Launch
+stays on: the server decides. Where another account may serve, no note shows.
+Automatic otherwise has no line while moves are on. A move goes only
 to a login with Automatic on, whatever the session started on. With
 automatic changes off the server weighs no usage, so Automatic and a picked
 login read "Starts on your first automatic login, even at its limit, and
@@ -9203,7 +9210,8 @@ and, with a warning triangle, "At its limit (<window>),
 resets in …" while its 5-hour or 7-day window is at 95% or more (the
 server's `ExhaustedPercent`) in a current (`ok`) read, naming the window that
 resets last: those are the windows and the read the server starts and moves
-a session on, so a per-model window or a `stale` read shows as usage only. At
+every session on, so a `stale` read, or a model's own window, which counts
+only for a launch that asks for that model, shows as usage only. At
 only its own `usage_limit` it reads "At its 60% limit (<window>), …", muted
 with no triangle, and that alone leaves the agent's row **Ready** and out of the "needs
 attention" count (`loginLimit`, `LimitLine`); email and

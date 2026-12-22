@@ -625,12 +625,12 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const setMoves = (on: boolean) => { fallbackPicked.current = true; setFallback({ ...fallback, off: !on }) }
   const moveChoice = severalLogins && <MoveChoice accounts={accounts.length > 1} moves={moves} onMoves={setMoves} disabled={launching} />
   const claudePill = loginsOffered && ownLogins && (
-    <LoginPicker logins={ownLogins} value={login?.id ?? ''} onChange={(id) => setLogin(id ? { id, name: ownLogins.find((item) => item.id === id)?.name ?? id } : null)} onAdd={canSignIn ? () => openSignIn({ agent: loginAgent, mode: 'add', onAdded: pickAdded }) : undefined} addRefused={addedRefused} usage={loginUsage} now={now} disabled={launching} />
+    <LoginPicker logins={ownLogins} value={login?.id ?? ''} onChange={(id) => setLogin(id ? { id, name: ownLogins.find((item) => item.id === id)?.name ?? id } : null)} onAdd={canSignIn ? () => openSignIn({ agent: loginAgent, mode: 'add', onAdded: pickAdded }) : undefined} addRefused={addedRefused} usage={loginUsage} now={now} model={choice.model.trim()} disabled={launching} />
   )
   const claudeChoice = loginsOffered && (ownLogins
     ? (
       <>
-        <LoginHelp logins={ownLogins} value={login?.id ?? ''} usage={loginUsage} now={now} moves={moves}
+        <LoginHelp logins={ownLogins} value={login?.id ?? ''} usage={loginUsage} now={now} model={choice.model.trim()} moves={moves}
           otherAccounts={accounts.length > 1 && !ownLoginsOnly(fallback, accounts, account)} />
         {loginWait === 'gone' && login && <p role="alert" className="text-ui-sm text-state-failed">You have no login {login.name} any more. Pick another to launch.</p>}
       </>

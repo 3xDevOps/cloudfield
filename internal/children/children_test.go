@@ -234,6 +234,10 @@ func (f *fakeRuns) LoginUsageUnknown(context.Context, domain.MemberID, domain.Ac
 	return f.perUse, nil
 }
 
+func (f *fakeRuns) LoginPerUse(context.Context, domain.MemberID, domain.Account, string) (bool, error) {
+	return f.perUse, nil
+}
+
 type reservedLaunch struct {
 	account domain.MemberID
 	opts    domain.LaunchOptions

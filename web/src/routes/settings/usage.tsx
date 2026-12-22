@@ -62,21 +62,34 @@ function resetsIn(resetsAt: string | undefined, now: number, days = false): stri
 }
 
 /** The server's ExhaustedPercent (internal/fallback): a window used this far counts as run out. */
-const exhaustedPercent = 95
+export const exhaustedPercent = 95
 
-/** The windows internal/fallback judges a Claude Code login on, and only from a current read; a per-model window shows usage alone. */
+/** The windows internal/fallback judges a Claude Code login on, and only from a current read; a model's own window counts for a session that asks for it. */
 const startWindows = ['five_hour', 'seven_day']
 
-/** A login's run-out: `own` where only its usage limit, set by its owner below the plan's, passes it over, which is no fault. */
-export type LoginLimit = { words: string; own?: number }
+/** A model's words, less "claude", and its version numbers. */
+function modelName(name: string): { words: string; version: string[] } {
+  const parts = name.toLowerCase().split('[')[0]!.split(/[^a-z0-9]+/).filter((part) => part && part !== 'claude')
+  return { words: parts.filter((part) => !/^\d+$/.test(part)).join(' '), version: parts.filter((part) => /^\d+$/.test(part)) }
+}
+
+/** Whether a window is the limit of `model` alone, as internal/quota's Window.For matches them. */
+export function windowFor(window: UsageWindow, model: string): boolean {
+  const own = modelName(window.model ?? '')
+  const asked = modelName(model)
+  return own.words !== '' && own.words === asked.words && (asked.version.length === 0 || own.version.every((part, i) => part === asked.version[i]))
+}
+
+/** A login's run-out: `own` where only its usage limit, set by its owner below the plan's, passes it over, which is no fault; `model` where only that model's own windows are run out. */
+export type LoginLimit = { words: string; own?: number; model?: string }
 
 /**
  * "At its limit (7 days), resets in 1d 16h" while a window the server judges is run out, or "At its 60% limit (…)" where only the login's
- * usage_limit, `own`, is reached; the window that resets last says when the login serves again.
+ * usage_limit, `own`, is reached; the window that resets last says when the login serves again. With `model`, that model's own windows count too.
  */
-export function loginLimit(provider: UsageProvider | undefined, now: number, own = 100): LoginLimit | null {
+export function loginLimit(provider: UsageProvider | undefined, now: number, own = 100, model = ''): LoginLimit | null {
   if (provider?.status !== 'ok') return null
-  const from = (percent: number) => currentWindows(provider, now).filter((window) => startWindows.includes(window.id) && window.used_percent >= percent)
+  const from = (percent: number) => currentWindows(provider, now).filter((window) => (startWindows.includes(window.id) || windowFor(window, model)) && window.used_percent >= percent)
   const plan = from(exhaustedPercent)
   const spent = plan.length ? plan : from(own)
   if (spent.length === 0) return null
@@ -84,7 +97,8 @@ export function loginLimit(provider: UsageProvider | undefined, now: number, own
   const last = spent.reduce((latest, window) => (resets(window) > resets(latest) ? window : latest))
   const reset = resetsIn(last.resets_at, now, true)
   const rest = `limit (${last.label})${reset ? `, ${reset}` : ''}`
-  return plan.length ? { words: `At its ${rest}` } : { words: `At its ${own}% ${rest}`, own }
+  const ofModel = spent.every((window) => window.model) ? { model: last.model } : {}
+  return plan.length ? { words: `At its ${rest}`, ...ofModel } : { words: `At its ${own}% ${rest}`, own, ...ofModel }
 }
 
 type MeterTone = 'warning' | 'normal'

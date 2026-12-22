@@ -517,7 +517,8 @@ Which agent CLIs are installed and ready, which need a sign-in, and the defaults
   login, Use usage credits as compact [switches](forms.md#switches), and there the Use only up to
   [slider](controls.md#sliders); its sign-in action. Above the list one
   line of help with How logins work, the sharing line, and a How it works fold.
-- **Meters** read the share used ("42% used") over the reset time, in `--state-warning` from 80%.
+- **Meters** read the share used ("42% used") over the reset time, in `--state-warning` from 80%. A login has one for
+  every window its plan reports, each model's own included; the agent's row shows the 5 hour and 7 day ones alone.
 - **Set up** is a page of numbered steps (how sessions show it, install and log in, check); a step that is done takes
   the Check mark in place of its number. The mode choice is two [choice cards](forms.md#radios-and-choice-cards) with a
   still preview each.

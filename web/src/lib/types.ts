@@ -909,6 +909,8 @@ export type UsageProviderStatus =
 export interface UsageWindow {
   id: string
   label: string
+  /** The model whose own limit this is; absent for a limit every model draws on, and on older servers. */
+  model?: string
   used_percent: number
   resets_at?: string
 }

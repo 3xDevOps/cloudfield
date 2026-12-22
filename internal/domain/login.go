@@ -65,9 +65,10 @@ type AgentLogin struct {
 	// UsageCredits is whether sessions keep choosing the login at its plan
 	// limit, where Claude Code spends the account's paid usage credits.
 	UsageCredits bool
-	// UsageLimit is the used percent of its five-hour or seven-day window at
-	// which sessions stop choosing a Claude subscription login; NoUsageLimit
-	// leaves that to its plan limit.
+	// UsageLimit is the used percent of its five-hour or seven-day window, or
+	// of the own limit of the model a session asks for, at which sessions stop
+	// choosing a Claude subscription login; NoUsageLimit leaves that to its
+	// plan limit.
 	UsageLimit int
 	CreatedAt  time.Time
 }

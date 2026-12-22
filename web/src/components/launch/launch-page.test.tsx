@@ -11,7 +11,7 @@ import { endLeave } from '@/components/launch/launch-leave'
 import { ResumeDraftButton } from '@/components/shell/new-run-button'
 import { DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
-import type { AgentLogin } from '@/lib/types'
+import type { AgentLogin, UsageProvider, UsageWindow } from '@/lib/types'
 import { useStore } from '@/store'
 import { closeSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 import { useChildSettings } from '@/store/children'
@@ -2734,6 +2734,58 @@ describe('login', () => {
     }
     help({ usage_limit: 65 })
     expect(screen.getByText('Moves to your first other automatic login with usage left when this one runs out.')).toBeDefined()
+  })
+
+  describe('with a model that has a limit of its own', () => {
+    const at = '2026-12-21T14:00:00Z'
+    const read = (windows: UsageWindow[], status: UsageProvider['status'] = 'ok'): UsageProvider => ({ provider: 'claude', status, checked_at: at, windows })
+    const general = (used_percent: number): UsageWindow => ({ id: 'five_hour', label: '5 hours', used_percent })
+    const opus = (used_percent: number): UsageWindow => ({ id: 'seven_day_opus', label: '7 days (Opus)', model: 'Opus', used_percent })
+    const own: AgentLogin[] = [{ ...logins[0]!, automatic: true }, { ...logins[1]!, automatic: true }]
+    const refusal = 'No login has opus usage left; choose another model'
+    const show = (props: Partial<Parameters<typeof LoginHelp>[0]>) =>
+      render(<LoginHelp logins={own} value="lgn-work0000001" now={Date.parse(at)} moves model="opus" usage={{ default: read([general(5), opus(5)]), 'lgn-work0000001': read([general(10), opus(100)]) }} {...props} />)
+
+    it.each<[string, Partial<Parameters<typeof LoginHelp>[0]>, string]>([
+      ['out of it', {}, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
+      ['at its own usage limit', { logins: [own[0]!, { ...own[1]!, usage_limit: 60 }], usage: { 'lgn-work0000001': read([general(10), opus(65)]) } }, 'At its 60% Opus limit, so the session may start on your first other automatic login with usage left.'],
+      ['on usage credits', { logins: [own[0]!, { ...own[1]!, usage_credits: true }] }, 'At its Opus limit, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.'],
+      ['at every limit', { usage: { 'lgn-work0000001': read([general(100), opus(100)]) } }, 'At its limit, so the session may start on your first other automatic login with usage left.'],
+      ['with another model asked for', { model: 'sonnet' }, 'Moves to your first other automatic login with usage left when this one runs out.'],
+      ['with no model asked for', { model: '' }, 'Moves to your first other automatic login with usage left when this one runs out.'],
+    ])('says what a picked login %s does', (_, props, words) => {
+      show(props)
+      expect(screen.getByText(words)).toBeDefined()
+      expect(screen.queryByText(refusal)).toBeNull()
+    })
+
+    const out = { default: read([general(97)]), 'lgn-work0000001': read([general(10), opus(100)]) }
+    it.each<[string, Partial<Parameters<typeof LoginHelp>[0]>, boolean]>([
+      ['for a picked login', { usage: out }, true],
+      ['for Automatic', { usage: out, value: '' }, true],
+      ['not while a login is unread', { usage: { 'lgn-work0000001': out['lgn-work0000001'] } }, false],
+      ['not on a stale read', { usage: { ...out, default: read([general(97)], 'stale') } }, false],
+      ['not with a login billed per use', { usage: { ...out, default: read([], 'unsupported') } }, false],
+      ['not with a login on usage credits', { usage: out, logins: [{ ...own[0]!, usage_credits: true }, own[1]!] }, false],
+      ['not where another account may serve', { usage: out, otherAccounts: true }, false],
+      ['not where the session stays on its login', { usage: out, moves: false }, false],
+      ['not when only the general limits are reached', { usage: { default: read([general(97)]), 'lgn-work0000001': read([general(97), opus(5)]) } }, false],
+      ["not when only the owner's limit holds it back", { logins: own.map((login) => ({ ...login, usage_limit: 60 })), usage: { default: read([general(97)]), 'lgn-work0000001': read([general(5), opus(70)]) } }, false],
+      ['past a login that is not automatic', { usage: { ...out, default: read([general(5)]) }, logins: [{ ...own[0]!, automatic: false }, own[1]!] }, true],
+    ])('says a launch no login can serve is refused, %s', (_, props, refused) => {
+      show(props)
+      expect(screen.queryByText(refusal) !== null).toBe(refused)
+    })
+
+    it('goes by the model chosen in the form', async () => {
+      vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: own })
+      vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [read([general(10), opus(100)])] }))
+      await open()
+      await screen.findByRole('combobox', { name: 'Login' })
+      expect(screen.queryByText(refusal)).toBeNull()
+      await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'opus')
+      expect(await screen.findByText(refusal)).toBeDefined()
+    })
   })
 
   it.each([
