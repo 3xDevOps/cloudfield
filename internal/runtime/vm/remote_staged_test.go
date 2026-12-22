@@ -197,11 +197,67 @@ func TestAStagedSessionNamesNoPathOfThisServer(t *testing.T) {
 	}
 }
 
+// A coordination directory that holds a file beside its socket, as a
+// terminal session's does, gives the session's own socket one port and is
+// still shared read-only. Without the socket, or with it where others may
+// write, the session is refused before its machine is asked anything.
+func TestAStagedSessionReachesItsOwnCoordinationSocket(t *testing.T) {
+	coord := socketDir(t, coordtransport.SocketName)
+	if err := os.WriteFile(filepath.Join(coord, "AGENTS.md"), []byte("instructions"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mount := runtime.Mount{HostPath: coord, ContainerPath: coordtransport.MountDir, ReadOnly: true}
+	hosts := newStagerHosts()
+	r := stagedRuntime(t, hosts, coord)
+	spec := stagedSessionSpec(t)
+	spec.Mounts = append(spec.Mounts, mount)
+	if _, err := r.Create(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	got := hosts.specs[0]
+	if s := got.GetSockets(); len(s) != 1 || s[0].GetPort() != 1025 || s[0].GetPath() != coordtransport.SocketPath || s[0].GetLoopback() {
+		t.Errorf("sockets = %v; want the coordination socket alone on port 1025", s)
+	}
+	if h := got.GetHome(); len(h) != 1 || h[0].GetTarget() != coordtransport.MountDir || !h[0].GetReadOnly() {
+		t.Errorf("home = %v; want the directory shared read-only", h)
+	}
+	if want := filepath.Join(coord, coordtransport.SocketName); len(hosts.ports) != 1 || hosts.ports[1025] != want {
+		t.Errorf("served ports = %v; want port 1025 at this run's socket %s", hosts.ports, want)
+	}
+	if hosts.files == nil || len(hosts.files.Shares) != 1 || hosts.files.Shares[0] != (home.Share{Source: coord, ReadOnly: true}) {
+		t.Errorf("served files = %+v; want the directory read-only", hosts.files)
+	}
+
+	empty := t.TempDir()
+	other := socketDir(t, "other.sock")
+	for name, tc := range map[string]struct {
+		mount   runtime.Mount
+		trusted []string
+	}{
+		"no socket":                {runtime.Mount{HostPath: empty, ContainerPath: coordtransport.MountDir, ReadOnly: true}, []string{empty}},
+		"another socket":           {runtime.Mount{HostPath: other, ContainerPath: coordtransport.MountDir, ReadOnly: true}, []string{other}},
+		"a directory others write": {mount, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			refused := newStagerHosts()
+			r := stagedRuntime(t, refused, tc.trusted...)
+			spec := stagedSessionSpec(t)
+			spec.Mounts = append(spec.Mounts, tc.mount)
+			if _, err := r.Create(t.Context(), spec); err == nil || !strings.Contains(err.Error(), "no coordination socket") {
+				t.Fatalf("create = %v; want a refusal for the coordination socket", err)
+			}
+			if len(refused.sent()) != 0 {
+				t.Errorf("sent %v; want no call to the machine", refused.sent())
+			}
+		})
+	}
+}
+
 func TestAStagedSpecIsTheSameAtEveryAttempt(t *testing.T) {
 	hosts := newStagerHosts()
 	coord := socketDir(t, "b.sock", "a.sock")
 	spec := stagedSessionSpec(t)
-	spec.Mounts = append(spec.Mounts, runtime.Mount{HostPath: coord, ContainerPath: "/run/aether"})
+	spec.Mounts = append(spec.Mounts, runtime.Mount{HostPath: coord, ContainerPath: "/run/tools"})
 	trusted := func(dir string) bool { return dir == coord }
 	first, _, _, err := stagedSpec(t.Context(), hosts, "run-a", 3, spec, trusted)
 	if err != nil {
@@ -216,7 +272,7 @@ func TestAStagedSpecIsTheSameAtEveryAttempt(t *testing.T) {
 	if string(a) != string(b) {
 		t.Errorf("two attempts of one create differ:\n%s\n%s", prototext.Format(first), prototext.Format(second))
 	}
-	if s := first.GetSockets(); len(s) != 2 || s[0].GetPath() != "/run/aether/a.sock" || s[1].GetPath() != "/run/aether/b.sock" {
+	if s := first.GetSockets(); len(s) != 2 || s[0].GetPath() != "/run/tools/a.sock" || s[1].GetPath() != "/run/tools/b.sock" {
 		t.Errorf("sockets = %v; want them in name order", s)
 	}
 }

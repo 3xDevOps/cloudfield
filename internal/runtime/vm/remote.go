@@ -708,6 +708,12 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 			ports[port] = host
 			hs.Sockets = append(hs.Sockets, &hostpb.GuestSocket{Port: port, Path: f.targets[i], Loopback: loopback})
 		}
+		// A session's coordination directory without its socket, or with one
+		// in a directory others may write, would start a session that
+		// reaches nothing.
+		if mount.ContainerPath == coordtransport.MountDir && !slices.Contains(f.targets, coordtransport.SocketPath) {
+			return refuse("no coordination socket in a directory only root writes")
+		}
 		if f.whole {
 			continue
 		}
