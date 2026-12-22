@@ -58,6 +58,12 @@ type workerParts struct {
 	Basis   func() (fleetsession.Basis, error)
 	Share   func(team teamkey.Key) (fleetsession.Share, bool, error)
 	Project fleetsession.Projection
+	// Addresses is every address no VM of this machine may reach, whole
+	// and from what the fleet verified: each machine of the cell, and each
+	// service and controller of every team, those being retired too. The
+	// orders this machine holds do not name them all, so a machine with
+	// no such set lets no VM run.
+	Addresses func() ([]netip.Addr, error)
 	// Inventory carries this machine's inventory to the fleet service.
 	Inventory workerinventory.Exchange
 	// StateName and StateTarget are the one directory every session's
@@ -70,6 +76,9 @@ func (p workerParts) check() error {
 	var missing []string
 	if p.Slices == nil || p.Basis == nil || p.Share == nil || p.Project == nil {
 		missing = append(missing, "the operator's values for a team's slice and its part of this machine")
+	}
+	if p.Addresses == nil {
+		missing = append(missing, "the addresses its VMs must not reach")
 	}
 	if p.Inventory == nil {
 		missing = append(missing, "where the fleet service takes its inventory")
@@ -306,23 +315,32 @@ func workerThaw(ctx context.Context, hold, cover, prepare, lift func(context.Con
 	return nil
 }
 
-// starting keeps the VMs off the fleet service and off the controller of
-// every order this machine holds, in one call, before any VM runs. One
-// controller that cannot be resolved fails it with nothing set.
-func (k *keptApart) starting(ctx context.Context, service []netip.Addr, targets []workercheck.DialTarget) error {
-	all := slices.Clone(service)
+// starting keeps the VMs off every address of whole, which is the set
+// the fleet verified, off the fleet service and off the controller of
+// every order this machine holds, in one call, before any VM runs. A set
+// that cannot be read or is empty, and one controller that cannot be
+// resolved, fail it with nothing set.
+func (k *keptApart) starting(ctx context.Context, whole func() ([]netip.Addr, error), service []netip.Addr, targets []workercheck.DialTarget) error {
+	all, err := whole()
+	if err == nil && (len(all) == 0 || slices.ContainsFunc(all, func(a netip.Addr) bool { return !a.IsValid() })) {
+		err = errors.New("it is empty or names what is no address")
+	}
+	if err != nil {
+		return fmt.Errorf("host serve: the addresses this machine's VMs must not reach: %w", err)
+	}
+	all = slices.Concat(all, service)
 	for _, target := range targets {
-		host, _, err := net.SplitHostPort(target.Address)
-		if err != nil {
-			return fmt.Errorf("host serve: the address of team %s's controller: %w", target.Team, err)
+		host, _, splitErr := net.SplitHostPort(target.Address)
+		if splitErr != nil {
+			return fmt.Errorf("host serve: the address of team %s's controller: %w", target.Team, splitErr)
 		}
-		found, err := k.resolve(ctx, host)
-		if err != nil || len(found) == 0 {
-			return fmt.Errorf("host serve: resolve team %s's controller, which the VMs must not reach: %w", target.Team, errors.Join(err, errors.New("it has no address")))
+		found, resolveErr := k.resolve(ctx, host)
+		if resolveErr != nil || len(found) == 0 {
+			return fmt.Errorf("host serve: resolve team %s's controller, which the VMs must not reach: %w", target.Team, errors.Join(resolveErr, errors.New("it has no address")))
 		}
 		all = append(all, found...)
 	}
-	if err := k.cover(ctx, all); err != nil {
+	if err = k.cover(ctx, all); err != nil {
 		return fmt.Errorf("host serve: keep the VMs off the fleet service and the controllers: %w", err)
 	}
 	return nil
@@ -514,7 +532,9 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		}
 	}()
 	err = workerThaw(ctx, sessions.Recover,
-		func(covering context.Context) error { return apart.starting(covering, service, sessions.HeldTargets()) },
+		func(covering context.Context) error {
+			return apart.starting(covering, parts.Addresses, service, sessions.HeldTargets())
+		},
 		func(preparing context.Context) error {
 			_, prepareErr := proxy.Prepare(preparing)
 			prepared = prepareErr == nil

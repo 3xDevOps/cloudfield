@@ -57,7 +57,7 @@ func TestAWorkerThatLacksAPartServesNoSession(t *testing.T) {
 	}
 	for _, want := range []string{
 		workerSessionsEnv, "the operator's values for a team's slice and its part of this machine",
-		"where the fleet service takes its inventory", "the directory a session's state disk holds",
+		"the addresses its VMs must not reach", "where the fleet service takes its inventory", "the directory a session's state disk holds",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal does not name %q: %v", want, err)
@@ -350,20 +350,27 @@ func TestAStartKeepsEveryControllerFromTheVMsAtOnce(t *testing.T) {
 	}
 	kept := open()
 	service := []netip.Addr{netip.MustParseAddr("192.0.2.1")}
+	// What the fleet verified names a machine of the cell and a
+	// controller being retired, which no order this machine holds does.
+	verified := []netip.Addr{netip.MustParseAddr("198.51.100.7"), netip.MustParseAddr("198.51.100.9")}
+	whole := func() ([]netip.Addr, error) { return verified, nil }
 	held := []workercheck.DialTarget{
 		{Team: "team-a", Address: "a.example:443"}, {Team: "team-b", Address: "b.example:443", Withdrawn: true},
 	}
 	unknown := append(slices.Clone(held), workercheck.DialTarget{Team: "team-c", Address: "gone.example:443"})
-	if err := kept.starting(t.Context(), service, unknown); err == nil || len(sets) != 0 {
+	if err := kept.starting(t.Context(), whole, service, unknown); err == nil || len(sets) != 0 {
 		t.Fatalf("a start with a controller it cannot resolve = %v, after %d sets", err, len(sets))
 	}
 	refuse = errors.New("the firewall took nothing")
-	if err := kept.starting(t.Context(), service, held); !errors.Is(err, refuse) {
+	if err := kept.starting(t.Context(), whole, service, held); !errors.Is(err, refuse) {
 		t.Fatalf("a start whose set was not taken = %v", err)
 	}
 	refuse = nil
-	want := []netip.Addr{netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.10"), netip.MustParseAddr("192.0.2.20")}
-	if err := kept.starting(t.Context(), service, held); err != nil || len(sets) != 2 || !slices.Equal(sets[1], want) {
+	want := []netip.Addr{
+		netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.10"), netip.MustParseAddr("192.0.2.20"),
+		netip.MustParseAddr("198.51.100.7"), netip.MustParseAddr("198.51.100.9"),
+	}
+	if err := kept.starting(t.Context(), whole, service, held); err != nil || len(sets) != 2 || !slices.Equal(sets[1], want) {
 		t.Fatalf("the start made again = %v, with %v", err, sets)
 	}
 	// Nothing is left for the first dial to set.
@@ -374,17 +381,36 @@ func TestAStartKeepsEveryControllerFromTheVMsAtOnce(t *testing.T) {
 	// The next start holds an order for team A alone: team B's address,
 	// which no order names now, is kept, and set is given it again by
 	// this process whatever the last one set.
+	// The verified set names one address fewer too: nothing here
+	// retires it.
 	kept = open()
-	if err := kept.starting(t.Context(), service, held[:1]); err != nil || len(sets) != 3 || !slices.Equal(sets[2], want) {
+	fewer := func() ([]netip.Addr, error) { return verified[:1], nil }
+	if err := kept.starting(t.Context(), fewer, service, held[:1]); err != nil || len(sets) != 3 || !slices.Equal(sets[2], want) {
 		t.Fatalf("a start after a restart = %v, with %v", err, sets)
+	}
+	// A start with no verified set, or an empty or invalid one, sets
+	// nothing.
+	for name, none := range map[string]struct {
+		addrs []netip.Addr
+		err   error
+	}{
+		"unread":  {nil, errors.New("the set cannot be read")},
+		"empty":   {nil, nil},
+		"invalid": {[]netip.Addr{verified[0], {}}, nil},
+	} {
+		kept = open()
+		read := func() ([]netip.Addr, error) { return none.addrs, none.err }
+		if err := kept.starting(t.Context(), read, service, held); err == nil || len(sets) != 3 {
+			t.Fatalf("a start with an %s verified set = %v, after %d sets", name, err, len(sets))
+		}
 	}
 	// A name that resolves no longer gives nothing up either.
 	kept = open()
-	if err := kept.starting(t.Context(), service, unknown); err == nil || len(sets) != 3 {
+	if err := kept.starting(t.Context(), whole, service, unknown); err == nil || len(sets) != 3 {
 		t.Fatalf("a start after a restart with a controller it cannot resolve = %v, after %d sets", err, len(sets))
 	}
 	kept = open()
-	if err := kept.starting(t.Context(), nil, nil); err != nil || len(sets) != 4 || !slices.Equal(sets[3], want) {
+	if err := kept.starting(t.Context(), fewer, nil, nil); err != nil || len(sets) != 4 || !slices.Equal(sets[3], want) {
 		t.Fatalf("a start that holds no order = %v, with %v", err, sets)
 	}
 
@@ -410,7 +436,7 @@ func TestAStartKeepsEveryControllerFromTheVMsAtOnce(t *testing.T) {
 		return nil
 	}, resolve)
 	if err == nil {
-		err = unwritten.starting(t.Context(), service, held)
+		err = unwritten.starting(t.Context(), whole, service, held)
 	}
 	if err == nil {
 		t.Error("a start that could not write its addresses down went on")
