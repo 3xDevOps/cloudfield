@@ -140,13 +140,34 @@ func TestAScreenRepeatsAfterAResize(t *testing.T) {
 }
 
 func TestAScreenBoundsRepeatsInInsertMode(t *testing.T) {
-	const cols, rows = 1000, 48
-	screen := sizedScreen(t, cols, rows)
-	screen.write([]byte("\x1b[H\x1b[4hx\x1b[40000b"))
-	requireOn(t, screen)
-	copies := maxInsertMoves/cols + 1
-	if x, y := screen.term.CursorX(), screen.term.CursorY(); x != copies%cols || y != copies/cols {
-		t.Fatalf("cursor = %d,%d, want %d,%d after %d copies", x, y, copies%cols, copies/cols, copies)
+	for _, output := range []string{
+		"\x1b[4hx\x1b[300000b", "\x1b[4h日\x1b[300000b", "\x1b[?7l\x1b[4hx\x1b[300000b", "\x1b[?7l\x1b[4h日\x1b[300000b",
+		"\x1b[2;5r\x1b[9H\x1b[4hx\x1b[300000b", "\x1b[2;5r\x1b[9H\x1b[4h日\x1b[300000b",
+	} {
+		for _, buffer := range []string{"", "\x1b[?1049h"} {
+			t.Run(fmt.Sprintf("%q", buffer+output), func(t *testing.T) {
+				screen, plain := sizedScreen(t, 200, 12), plainTerminal(t, 200, 12)
+				before := []byte(buffer + strings.Repeat("some text 日本 ", 100))
+				screen.write(before)
+				_, _ = plain.Write(before)
+				for _, cols := range []int{41, 200} {
+					if err := screen.resize(uint(cols), 12); err != nil {
+						t.Fatal(err)
+					}
+					plain.Resize(cols, 12)
+					requireSame(t, screen, plain)
+					if cols == 200 {
+						break
+					}
+					got := allocated(func() { screen.write([]byte("\r" + output)) })
+					all := allocated(func() { _, _ = plain.Write([]byte("\r" + output)) })
+					if got > all/4 {
+						t.Fatalf("rendering allocated %d KiB, want at most a quarter of the %d KiB all copies take", got>>10, all>>10)
+					}
+					requireSame(t, screen, plain)
+				}
+			})
+		}
 	}
 }
 

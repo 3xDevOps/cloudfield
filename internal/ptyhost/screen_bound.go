@@ -9,10 +9,6 @@ import (
 )
 
 const (
-	// maxInsertMoves is how many cells one repeat sequence may move in insert
-	// mode. A 120x30 screen and its scrollback are filled with a ninth of it.
-	maxInsertMoves = 1 << 25
-
 	// maxCellText is the bytes of text one cell keeps, more than 250 combining
 	// marks. Unicode's stream-safe format has at most 30 in a row.
 	maxCellText = 1 << 10
@@ -60,11 +56,11 @@ func (s *terminalScreen) bound() {
 
 // repeats is how many of count copies the library is to print. The screen, its
 // scrollback and the cursor are as after count copies, except that
-//   - a cell the copies combine into stops growing at about maxCellText,
-//   - copies that together pass maxCombinedText have an equal share of it,
-//   - insert mode stops after maxInsertMoves,
-//   - in the last column, in the first write after a resize, they stop as soon
-//     as copies of either cell before the cursor would.
+//   - a cell the copies combine into has maxCellText of their text,
+//   - copies that together pass maxCombinedText have an equal share of it.
+//
+// With the cursor in the last column after a resize, a cell before it that
+// holds only combining characters can stop the copies of its neighbor early.
 func (s *terminalScreen) repeats(count int) int {
 	buf, cols := s.term.Buffer(), s.term.Cols()
 	line := buf.Lines.Get(buf.YBase + buf.Y)
@@ -86,16 +82,10 @@ func (s *terminalScreen) repeats(count int) int {
 		sources = sources[width-1 : width]
 	}
 
-	perRow := cols / width
-	if most := (2*s.term.Rows() + snapshotScrollback + 1) * perRow; count > most {
-		// This many go down the screen, then scroll everything before them out
-		// of the scrollback. More only move the cursor along its row.
-		count = most + (count-most)%perRow
-	}
-	if insert {
-		count = min(count, maxInsertMoves/cols)
-	}
-	longest, most := 1, 0
+	// Past settled copies, period more leave everything as it is. Past filled
+	// copies, the cell they combine into has its maxCellText.
+	settled, period, filled := 0, 1, math.MaxInt
+	longest := 1
 	for _, x := range sources {
 		cutCell(line, x, maxCellText)
 		text := line.GetString(x)
@@ -104,29 +94,41 @@ func (s *terminalScreen) repeats(count int) int {
 		}
 		longest = max(longest, len(text))
 		base, size := utf8.DecodeRuneInString(text)
-		useful := count
 		switch wide := characters.Wcwidth(base); {
 		case wide == 0:
-			// Such copies all combine into one cell.
-			useful = maxCellText/len(text) + 1
-		case wraps, wide == 1 && insert:
+			filled = min(filled, maxCellText/len(text)+1)
+		case wraps:
+			// The copies go down the screen, then scroll everything before
+			// them out of the scrollback. From then on they only move the
+			// cursor along its row.
+			perRow := cols / wide
+			most := (2*s.term.Rows() + snapshotScrollback + 1) * perRow
+			if insert {
+				// The alternate screen keeps the columns it had when it was
+				// wider, and these copies move them.
+				most += maxScreenCols
+			}
+			settled = max(settled, most)
+			if period%perRow != 0 {
+				period *= perRow
+			}
 		case wide == 1:
-			// Past the last column a copy is written over the one before it.
-			// In insert mode it also moves cells past that column, which the
-			// alternate screen keeps when it gets narrower.
-			useful = cols - buf.X + 1
+			// Past the last column, a copy is written over the one before it,
+			// and in insert mode moves the columns kept from a wider screen.
+			settled = max(settled, line.Len-buf.X+1)
 		default:
-			// Past the last column what follows the first character of a copy
-			// combines into the one before it.
-			useful = (cols-buf.X)/2 + maxCellText/max(len(text)-size, 1) + 1
-		}
-		// A cell the cursor left in a resize can hold any text.
-		if most == 0 || (useful < most) == s.resized {
-			most = useful
+			// Past the last column, only what follows the first character of
+			// a copy is kept, combined into the copy before it.
+			settled = max(settled, (cols-buf.X)/2+1)
+			if size < len(text) {
+				filled = min(filled, (cols-buf.X)/2+maxCellText/(len(text)-size)+1)
+			}
 		}
 	}
-	if most > 0 {
-		count = min(count, most)
+	if filled < math.MaxInt {
+		count = min(count, filled)
+	} else if count > settled {
+		count = settled + (count-settled)%period
 	}
 	if count*longest > maxCombinedText {
 		longest = maxCombinedText / count
