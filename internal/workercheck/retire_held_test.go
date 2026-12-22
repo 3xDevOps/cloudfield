@@ -50,11 +50,13 @@ type heldWorld struct {
 	// the question before it.
 	aside, unready error
 	during         func()
+	// now is the time each order is handed over at.
+	now time.Time
 }
 
 func newHeldWorld(t *testing.T, edit func(*State)) *heldWorld {
 	t.Helper()
-	h := &heldWorld{t: t, s: keys(t), store: FileStore{Path: filepath.Join(t.TempDir(), "worker.json")}}
+	h := &heldWorld{t: t, s: keys(t), store: FileStore{Path: filepath.Join(t.TempDir(), "worker.json")}, now: t0}
 	state := State{
 		Epochs: map[string]int64{heldTeam: 2, otherTeam: 2},
 		Serve: map[string]ServeOrder{heldTeam: {
@@ -106,7 +108,7 @@ func (h *heldWorld) order(change func(*RetireHeldVMOrder)) string {
 
 func (h *heldWorld) retire(envelope string) (HeldVM, error) {
 	return h.w.RetireHeldVM(context.Background(), "o", "c", string(signed.MachineOrder), envelope,
-		[]ed25519.PublicKey{h.s.placement.Public().(ed25519.PublicKey)}, t0, func(context.Context, HeldVM) error { return h.unready }, func(_ context.Context, vm HeldVM) error {
+		[]ed25519.PublicKey{h.s.placement.Public().(ed25519.PublicKey)}, h.now, func(context.Context, HeldVM) error { return h.unready }, func(_ context.Context, vm HeldVM) error {
 			h.asked = append(h.asked, vm)
 			if h.during != nil {
 				h.during()
@@ -315,7 +317,7 @@ func TestAnOrderToRetireIsNoOtherDocument(t *testing.T) {
 // nothing, bind nothing. A move that failed otherwise leaves the order
 // bound to its team: no other order to retire is taken for the team, and
 // after a restart the same order ends what it began, for the same place
-// aside.
+// aside, also once its own time is over.
 func TestARetirementCutShortStaysBoundUntilItsOwnOrderEndsIt(t *testing.T) {
 	h := newHeldWorld(t, nil)
 	envelope, before := h.order(nil), h.stored()
@@ -352,9 +354,11 @@ func TestARetirementCutShortStaysBoundUntilItsOwnOrderEndsIt(t *testing.T) {
 	if _, err := h.retire(other); !errors.Is(err, ErrRetiring) {
 		t.Errorf("another order for the team while one is bound, after a restart: %v", err)
 	}
-	h.aside = nil
+	// The bound order was in its time when it began, and ends what it
+	// began after that time. No order begins then.
+	h.aside, h.now = nil, t0.Add(2*time.Hour)
 	if _, err := h.retire(envelope); err != nil {
-		t.Fatalf("the bound order again, after a restart: %v", err)
+		t.Fatalf("the bound order again, after a restart and its end: %v", err)
 	}
 	if len(h.asked) != 3 || h.asked[0] != h.asked[1] || h.asked[1] != h.asked[2] {
 		t.Errorf("the VM was put aside as %+v", h.asked)
@@ -363,6 +367,10 @@ func TestARetirementCutShortStaysBoundUntilItsOwnOrderEndsIt(t *testing.T) {
 	if len(state.Retiring) != 0 || recorded(state.VMs, heldTeam, "run-1") || len(state.VMs) != 3 || !recorded(state.Ended, heldTeam, "run-1") {
 		t.Errorf("after the bound order ended: bound %+v, records %+v", state.Retiring, state.VMs)
 	}
+	if _, err := h.retire(other); !errors.Is(err, ErrExpired) {
+		t.Errorf("an order that begins after its end: %v", err)
+	}
+	h.now = t0
 	if _, err := h.retire(other); err != nil {
 		t.Errorf("the team's other held VM, once the first is retired: %v", err)
 	}
@@ -379,12 +387,18 @@ func TestNoLinkOfTheTeamOpensWhileItsHeldVMIsPutAside(t *testing.T) {
 		s.Serve, s.Inventory.Linked = nil, nil
 	})
 	identity := []ed25519.PublicKey{h.s.identity.Public().(ed25519.PublicKey)}
-	for _, o := range []ServeOrder{
-		{Version: 1, Operator: "o", CellID: "c", WorkerID: "w", TeamID: heldTeam, Epoch: 2, Action: ActionAssign, Address: "a:1", Seq: 2, IssuedAt: signed.At(t0)},
-		{Version: 1, Operator: "o", CellID: "c", WorkerID: "w", TeamID: heldTeam, Epoch: 2, Action: ActionWithdraw, Seq: 3, IssuedAt: signed.At(t0)},
-	} {
-		if err := h.w.ApplyAssignment(context.Background(), "o", "c", string(signed.ServeOrder), checktest.Sign(h.s.identity, signed.ServeOrder, o), identity, t0); err != nil {
-			t.Fatalf("serve order %d: %v", o.Seq, err)
+	serve := func(epoch, seq int64, action, address string) string {
+		return checktest.Sign(h.s.identity, signed.ServeOrder, ServeOrder{
+			Version: 1, Operator: "o", CellID: "c", WorkerID: "w", TeamID: heldTeam, Epoch: epoch, Action: action, Address: address, Seq: seq, IssuedAt: signed.At(t0),
+		})
+	}
+	take := func(order string) error {
+		return h.w.ApplyAssignment(context.Background(), "o", "c", string(signed.ServeOrder), order, identity, t0)
+	}
+	withdrawal := serve(2, 3, ActionWithdraw, "")
+	for _, order := range []string{serve(2, 2, ActionAssign, "a:1"), withdrawal} {
+		if err := take(order); err != nil {
+			t.Fatal(err)
 		}
 	}
 	at := slices.IndexFunc(h.w.DialTargets(), func(target DialTarget) bool { return target.Team == heldTeam })
@@ -436,6 +450,16 @@ func TestNoLinkOfTheTeamOpensWhileItsHeldVMIsPutAside(t *testing.T) {
 	refused()
 	h.start()
 	refused()
+	// The withdrawal the order began under stands: it is taken again,
+	// and no order after it.
+	if err := take(withdrawal); err != nil {
+		t.Errorf("the withdrawal again while the order is bound: %v", err)
+	}
+	for _, order := range []string{serve(2, 4, ActionAssign, "a:1"), serve(3, 4, ActionAssign, "a:1"), serve(2, 4, ActionWithdraw, "")} {
+		if err := take(order); !errors.Is(err, ErrRetiring) {
+			t.Errorf("a later serve order while the order is bound: %v", err)
+		}
+	}
 
 	h.aside = nil
 	if _, err := h.retire(envelope); err != nil {

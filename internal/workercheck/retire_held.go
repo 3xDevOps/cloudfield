@@ -102,10 +102,11 @@ func (w *Worker) gated(team teamkey.Key) bool {
 // unbound, in one write.
 //
 // A quarantine that failed leaves the order bound: the team's links stay
-// refused, also after a restart, and only the same signed order is taken
-// for the team, which is carried on without its withdrawal being read
-// again. The one exception is an error that wraps ErrNothingMoved from
-// the call that bound the order, which unbinds it. The same order again,
+// refused, also after a restart, the team takes no other serve order, and
+// only the same signed order is taken for the team: it is carried on
+// under every check again but its time, which held when it was bound. The
+// one exception is an error that wraps ErrNothingMoved from the call that
+// bound the order, which unbinds it. The same order again,
 // once done, returns nil and does nothing. The VM named is returned once
 // the order is verified as this machine's, also with an error.
 func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time, ready, quarantine func(context.Context, HeldVM) error) (HeldVM, error) {
@@ -152,14 +153,16 @@ func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envel
 	case begun && !mine:
 		err = fmt.Errorf("%w: %s, by machine order %s", ErrRetiring, team, bound.OrderID)
 	case mine:
-		_, err = w.boundVM(bound, team)
+		// Verified and in its time when it was bound: it is carried on
+		// past its end, under every other check again.
+		_, err = w.heldAs(o, team, bound.Controller)
 	case now.Before(o.IssuedAt.Add(-signed.ClockTolerance)):
 		err = fmt.Errorf("%w: machine order", ErrNotYetValid)
 	case now.After(o.NotAfter.Add(signed.ClockTolerance)):
 		err = fmt.Errorf("%w: machine order", ErrExpired)
 	default:
 		var at int
-		if at, err = w.heldVM(o, team); err == nil {
+		if at, err = w.heldAs(o, team, ""); err == nil {
 			bound = HeldRetirement{OrderID: o.OrderID, Digest: digest, Session: o.Session, Generation: o.Generation, CreateID: o.CreateID, Controller: w.state.VMs[at].Controller}
 		}
 	}
@@ -195,7 +198,7 @@ func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envel
 		return vm, err
 	}
 	// Read again: the record that was bound is the one that goes.
-	at, err := w.boundVM(bound, team)
+	at, err := w.heldAs(o, team, bound.Controller)
 	if err != nil {
 		return vm, err
 	}
@@ -212,31 +215,14 @@ func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envel
 	})
 }
 
-// boundVM is the place in VMs of the one record bound names, while no
-// link of the team is open. Its caller holds w.mu.
-func (w *Worker) boundVM(bound HeldRetirement, team teamkey.Key) (int, error) {
-	for l := range w.links {
-		if l.Team == team {
-			return -1, fmt.Errorf("%w: %s", ErrLinked, team)
-		}
+// heldAs is heldVM for a record of controller, the key an order was
+// bound with, or of any displaced key where controller is empty.
+func (w *Worker) heldAs(o RetireHeldVMOrder, team teamkey.Key, controller string) (int, error) {
+	at, err := w.heldVM(o, team)
+	if err == nil && controller != "" && w.state.VMs[at].Controller != controller {
+		return -1, fmt.Errorf("%w: %s of %s is not the record the order began with", ErrUncertain, o.Session, team)
 	}
-	at := -1
-	for i, r := range w.state.VMs {
-		if r.Team != team.String() || r.Session != bound.Session {
-			continue
-		}
-		if at >= 0 {
-			return -1, fmt.Errorf("%w: %s of %s has more than one record here", ErrUncertain, bound.Session, team)
-		}
-		at = i
-	}
-	if at < 0 {
-		return -1, fmt.Errorf("%w: %s of %s", ErrNoSuchSession, bound.Session, team)
-	}
-	if r := w.state.VMs[at]; r.Generation != bound.Generation || r.Grant != bound.CreateID || r.Admission.CreateID != bound.CreateID || r.Controller != bound.Controller {
-		return -1, fmt.Errorf("%w: %s of %s is not the record the order began with", ErrUncertain, bound.Session, team)
-	}
-	return at, nil
+	return at, err
 }
 
 // heldVM is the place in VMs of the record o names, while everything o

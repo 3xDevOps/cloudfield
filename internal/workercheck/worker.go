@@ -385,6 +385,11 @@ func (w *Worker) assign(o ServeOrder, team teamkey.Key, ref string, now time.Tim
 			return nil, fmt.Errorf("%w: serve order %d for %s, holding %d", ErrStale, o.Seq, team, held.Seq)
 		}
 	}
+	// The withdrawal an order to retire a held VM began under stands
+	// until that order has ended.
+	if _, retiring := w.state.Retiring[o.TeamID]; retiring {
+		return nil, fmt.Errorf("%w: %s takes no other serve order until then", ErrRetiring, team)
+	}
 	if o.Epoch < highest {
 		return nil, fmt.Errorf("%w: serve order at epoch %d, team %s is at %d", ErrStaleEpoch, o.Epoch, team, highest)
 	}
