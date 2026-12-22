@@ -44,6 +44,19 @@ slower. Enhanced sessions of Claude Code, OpenCode and omp report their cost to
 [Insights](insights.md#cost) and budgets; Standard sessions report none. Both modes
 act without asking by default.
 
+Enhanced is needed for full functionality. In a Standard session:
+
+- **Chat** leaves out the agent's messages, tool calls and diffs. Follow its
+  work in the terminal.
+- Cloudfield cannot show or answer the agent's permission prompts. Answer them
+  in the terminal.
+- A running session has no model, effort or session mode controls. Change them
+  in the terminal.
+
+For an agent **Set up** suggests Enhanced for, it lists Enhanced first with the
+tag **Recommended**, and shows these limits while Standard is selected. **Use
+Enhanced** there selects Enhanced.
+
 The dashboard remembers the mode you last chose for each agent, in **Set up**,
 in **New session** or in the **Default mode** select on the **Agents** page, and
 **New session** starts on it. A launch from **New session** saves the
@@ -52,10 +65,10 @@ agent, mode and model on the server, so every device starts from them
 otherwise; `cfd session` and the connector do so
 whenever no mode is named. **New session** lists Enhanced first. Before an
 agent's Enhanced mode is installed, **Set up**
-suggests Enhanced for Codex, oh-my-pi, OpenCode, Copilot, Gemini and Cursor,
-and Standard for the rest; it suggests Standard for Claude Code because its
-adapter runs on the Claude Agent SDK. Once it is installed, Set up starts on
-Enhanced.
+suggests Enhanced for Claude Code, Codex, oh-my-pi, OpenCode, Copilot, Gemini
+and Cursor, and Standard for the rest and for an agent whose command an
+administrator [overrode](harnesses.md#custom-and-unlisted-agents). Once it is installed, Set up starts on
+Enhanced. A mode the dashboard remembers for the agent comes first.
 
 ## Launch an Enhanced session
 

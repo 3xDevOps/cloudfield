@@ -1,6 +1,6 @@
 name: CI ready
 
-# The four integration jobs and dashboard-e2e of ci-suite.yml on one branch,
+# The six integration jobs and dashboard-e2e of ci-suite.yml on one branch,
 # started by hand: `gh workflow run ci-ready.yml --ref <branch>`. The merge
 # queue runs these jobs on every entry, so nothing starts this by itself.
 on:

@@ -72,6 +72,20 @@ test('setting an agent up installs it, opens its login, and checks it', async ({
   await expect(wizard.firstRun.section.getByRole('combobox', { name: 'Agent' })).toContainText('Codex')
 })
 
+test('Claude Code starts on Enhanced, and Standard says what it leaves out', async ({ page, aether }) => {
+  const { wizard } = await toAgentStep(page, aether)
+  const agent = wizard.agent
+
+  await agent.setUp('Claude Code').click()
+  await expect(agent.mode('Enhanced')).toHaveAttribute('aria-checked', 'true')
+  await expect(agent.mode('Enhanced')).toContainText('Recommended')
+  await agent.mode('Standard').click()
+  await expect(agent.section).toContainText('Standard leaves out parts of Cloudfield')
+  await agent.section.getByRole('button', { name: 'Use Enhanced' }).click()
+  await expect(agent.mode('Enhanced')).toHaveAttribute('aria-checked', 'true')
+  await expect(agent.section).not.toContainText('Standard leaves out parts of Cloudfield')
+})
+
 test('choosing Enhanced installs the adapter with the agent and seeds the first run', async ({ page, aether }) => {
   const { wizard, id, home } = await toAgentStep(page, aether)
   const agent = wizard.agent
