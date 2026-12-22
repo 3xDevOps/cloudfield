@@ -107,28 +107,6 @@ func hasACL(p string) bool {
 	return len(fields) == 0 || strings.HasSuffix(fields[0], "+")
 }
 
-// grantsACL is hasACL, except that on macOS an access control list that
-// only denies does not count: home directories carry one against deletion.
-func grantsACL(p string) bool {
-	if runtime.GOOS != "darwin" {
-		return hasACL(p)
-	}
-	out, err := exec.Command("/bin/ls", "-lde", p).Output()
-	return err != nil || listsGrant(string(out))
-}
-
-// listsGrant reports whether macOS `ls -lde` output, one line for the
-// directory and one per entry, has an entry that is not a plain denial.
-func listsGrant(out string) bool {
-	_, entries, _ := strings.Cut(strings.TrimSpace(out), "\n")
-	for _, entry := range strings.Split(entries, "\n") {
-		if entry != "" && (!strings.Contains(entry, " deny ") || strings.Contains(entry, " allow ")) {
-			return true
-		}
-	}
-	return false
-}
-
 // Update replaces the running binary - and aether-server beside it on a
 // Linux server host - with tag's release assets from baseURL, returning
 // the paths it replaced in order. It prints nothing: callers report. It
@@ -439,10 +417,10 @@ func CheckSoleOwner(self string) error {
 		return fmt.Errorf("%s belongs to another user", self)
 	}
 	dir := filepath.Dir(self)
-	if !dirOwnedOnlyBy(dir, grantsACL, currentUID()) {
+	if !dirOwnedOnlyBy(dir, carriesACL, currentUID()) {
 		return fmt.Errorf("%s is not yours alone to write; `ls -ld` shows its owner and who else can write it", dir)
 	}
-	if shared := firstShared(dir, soleOwnerTop, grantsACL, currentUID(), 0); shared != "" {
+	if shared := firstShared(dir, soleOwnerTop, carriesACL, currentUID(), 0); shared != "" {
 		return fmt.Errorf("users other than you and root may write %s, which holds %s; a sticky bit, as on /tmp, does not change that", shared, self)
 	}
 	return nil

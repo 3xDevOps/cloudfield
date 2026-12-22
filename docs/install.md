@@ -2132,7 +2132,8 @@ cfd: updated v0.11.0-nightly.226 to v0.11.0-nightly.227
 It does so only for a CLI file you own, in a directory you own, when only you
 and root can write that directory and every one above it; on Windows, for one under `%LOCALAPPDATA%`.
 Where new directories are group-writable (umask 002), run `chmod go-w ~/.local/bin`,
-and the same for `~/.local` if the reason names it. When the update fails or is not allowed,
+and the same for `~/.local` if the reason names it. On a Mac whose home folder
+carries an access list (`ls -lde ~` shows its entries), the CLI does not update itself for now. When the update fails or is not allowed,
 nothing is replaced, and the reason comes before the refusal:
 
 ```

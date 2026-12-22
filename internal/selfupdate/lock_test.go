@@ -45,17 +45,3 @@ func TestCheckSoleOwnerRefusesAnotherUsersBinary(t *testing.T) {
 		t.Fatalf("another user's binary = %v, want it refused", err)
 	}
 }
-
-func TestListsGrantIgnoresDenials(t *testing.T) {
-	const line = "drwxr-x---+ 40 me  staff  1280 Dec 22 10:00 /Users/me\n"
-	for entries, want := range map[string]bool{
-		"":                                 false,
-		" 0: group:everyone deny delete\n": false,
-		" 0: user:other allow add_file\n":  true,
-		" 0: group:everyone deny delete\n 1: user:other inherited allow write\n": true,
-	} {
-		if got := listsGrant(line + entries); got != want {
-			t.Errorf("listsGrant(%q) = %v, want %v", entries, got, want)
-		}
-	}
-}
