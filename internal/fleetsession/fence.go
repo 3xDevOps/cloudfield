@@ -20,12 +20,16 @@ import (
 // link opens. Each team is watched from when its controller's first link
 // opens, a link's Guard tells f of the heartbeats its controller answered,
 // and a controller's thaw lifts its own team's fence and no other. An
-// operation on a VM is refused while its team is held. Without a fence no
-// link has a Guard and no controller thaws anything.
+// operation on a VM is refused while its team is held. The fence holds a
+// team for as long as the checks read one of its VMs as displaced. Without
+// a fence no link has a Guard and no controller thaws anything.
 func (s *Sessions) BindFence(f *workercheck.Fence) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fence = f
+	if f != nil {
+		f.Guard(s.worker)
+	}
 }
 
 func (s *Sessions) fenced() *workercheck.Fence {

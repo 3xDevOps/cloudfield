@@ -117,8 +117,17 @@ func (w *Worker) OpenLinkFor(target DialTarget, certificate string, hostKey []by
 	case w.denied(l):
 		return nil, nil, fmt.Errorf("%w: team %s, controller %s", ErrDenied, l.Team, l.Controller)
 	}
-	if w.unseen(l) {
-		if err = w.update(func(s *State) { saw(s, l) }); err != nil {
+	id := l.Team.String()
+	unseen, arrived := w.unseen(l), !slices.Contains(w.state.Current[id], l.Controller)
+	if unseen || arrived {
+		if err = w.update(func(s *State) {
+			if unseen {
+				saw(s, l)
+			}
+			if arrived {
+				put(&s.Current, id, append(slices.Clone(s.Current[id]), l.Controller))
+			}
+		}); err != nil {
 			return nil, nil, err
 		}
 	}
