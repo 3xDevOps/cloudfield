@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -51,6 +52,9 @@ type Config struct {
 	// write attach and only after the keystrokes reached the PTY. Bytes a
 	// terminal sends by itself do not count; see input.go.
 	OnInput func(key SessionKey, member domain.MemberID)
+	// OnFailed reports that the host ended the session because it failed to
+	// handle the session's terminal.
+	OnFailed func(key SessionKey, err error)
 }
 
 // readBufferBytes is one read from an attach. It also bounds what the
@@ -352,7 +356,17 @@ func (h *Host) ResumeDevelopmentSession(ctx context.Context, key SessionKey, att
 	}
 }
 
-func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Attachment, development, fresh bool, initialCols, initialRows uint, resume *TerminalPosition, quiet TerminalSequence) error {
+func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Attachment, development, fresh bool, initialCols, initialRows uint, resume *TerminalPosition, quiet TerminalSequence) (err error) {
+	contain.Run("start a terminal", string(key), func() {
+		err = h.openSession(ctx, key, att, development, fresh, initialCols, initialRows, resume, quiet)
+	}, func(failure error) {
+		h.unreserve(key)
+		err = fmt.Errorf("ptyhost: start terminal: %w", failure)
+	})
+	return err
+}
+
+func (h *Host) openSession(ctx context.Context, key SessionKey, att runtime.Attachment, development, fresh bool, initialCols, initialRows uint, resume *TerminalPosition, quiet TerminalSequence) error {
 	// Reserve the key before touching the transcript file so a losing
 	// duplicate StartSession can never truncate the winner's transcript.
 	if err := h.reserve(key); err != nil {
@@ -515,6 +529,12 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 			}
 		}
 	}
+	if h.cfg.OnFailed != nil {
+		s.onFailed = func(err error) { h.cfg.OnFailed(key, err) }
+	}
+	tr.mu.Lock()
+	tr.failed = s.fail
+	tr.mu.Unlock()
 	if resume != nil {
 		// The output before position is not retained here.
 		s.ring.seed(nil, position)
@@ -574,10 +594,10 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 	h.mu.Unlock()
 
 	if development {
-		go s.respond()
+		contain.Go("answer a terminal's queries", string(key), s.respond, s.fail)
 	}
-	go s.pump()
-	go s.checkpointLoop()
+	contain.Go("handle terminal output", string(key), s.pump, s.fail)
+	contain.Go("checkpoint a terminal", string(key), s.checkpointLoop, s.fail)
 	return nil
 }
 
@@ -888,6 +908,9 @@ func (h *Host) replayWindow(run domain.RunID, maxBytes int) (ReplayWindow, error
 	return window, nil
 }
 
+// repairTranscript is a variable so tests can make a repair fail.
+var repairTranscript = repairColdSnapshot
+
 func (h *Host) startSnapshotRepair(key SessionKey, path string) *snapshotResult {
 	h.mu.Lock()
 	if existing := h.snapshots[key]; existing != nil {
@@ -899,7 +922,11 @@ func (h *Host) startSnapshotRepair(key SessionKey, path string) *snapshotResult 
 	h.mu.Unlock()
 
 	go func() {
-		snapshot, err := repairColdSnapshot(path)
+		var snapshot ScreenSnapshot
+		err := contain.Call("repair a terminal's transcript", string(key), func() (err error) {
+			snapshot, err = repairTranscript(path)
+			return err
+		})
 		if err != nil {
 			err = errors.Join(ErrSnapshotUnavailable, fmt.Errorf("ptyhost: repair terminal snapshot: %w", err))
 		}
@@ -1053,7 +1080,7 @@ func (h *Host) reportInput(key SessionKey, member domain.MemberID) {
 	if h.cfg.OnInput == nil {
 		return
 	}
-	go h.cfg.OnInput(key, member)
+	contain.Go("report terminal input", string(key), func() { h.cfg.OnInput(key, member) }, nil)
 }
 
 // AttachClient is what one attach declares about itself: the geometry it
@@ -1279,16 +1306,16 @@ func (h *Host) Attach(ctx context.Context, key SessionKey, a AttachClient, conn 
 
 	readErr := make(chan error, 1)
 	readDone := make(chan struct{})
-	go func() {
-		defer close(readDone)
+	report := func(err error) {
+		if err != nil && !errors.Is(err, io.EOF) {
+			readErr <- err
+		}
+		close(readDone)
+	}
+	contain.Go("read a viewer's input", string(key), func() {
 		buf := make([]byte, readBufferBytes)
 		var scan inputScanner
 		typed := false
-		report := func(err error) {
-			if err != nil && !errors.Is(err, io.EOF) {
-				readErr <- err
-			}
-		}
 		for {
 			if a.InputGuard != nil {
 				if err := a.InputGuard(); err != nil {
@@ -1304,6 +1331,7 @@ func (h *Host) Attach(ctx context.Context, key SessionKey, a AttachClient, conn 
 				}
 			}
 			if c.isClosed() {
+				report(nil)
 				return
 			}
 			if n > 0 && s.clientWritable(c) {
@@ -1330,9 +1358,9 @@ func (h *Host) Attach(ctx context.Context, key SessionKey, a AttachClient, conn 
 				return
 			}
 		}
-	}()
+	}, report)
 	writeDone := make(chan error, 1)
-	go func() { writeDone <- c.writeLoop() }()
+	go func() { writeDone <- contain.Call("write to a viewer", string(key), c.writeLoop) }()
 
 	for {
 		select {

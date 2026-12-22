@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/3xDevOps/cloudfield/internal/contain"
 )
 
 const (
@@ -102,6 +104,8 @@ type castWriter struct {
 	// sessionPrefixBytes is prefixOutputBytes when the session started.
 	sessionStart       int64
 	sessionPrefixBytes uint64
+	// failed ends the session whose output the writer failed to flush.
+	failed func(error)
 }
 
 func newCastWriter(path string, cols, rows uint) (*castWriter, error) {
@@ -161,7 +165,7 @@ func newCastWriter(path string, cols, rows uint) (*castWriter, error) {
 		_ = f.Close()
 		return nil, fmt.Errorf("ptyhost: flush transcript header: %w", err)
 	}
-	go w.flushLoop()
+	contain.Go("flush a transcript", filepath.Base(path), w.flushLoop, w.flushFailed)
 	return w, nil
 }
 
@@ -352,13 +356,17 @@ func (w *castWriter) flushLoop() {
 		case <-w.stop:
 			return
 		case <-t.C:
-			w.mu.Lock()
-			if !w.closed {
-				_ = w.flushStagedLocked()
-				_ = w.bw.Flush()
-			}
-			w.mu.Unlock()
+			_ = w.flush()
 		}
+	}
+}
+
+func (w *castWriter) flushFailed(err error) {
+	w.mu.Lock()
+	failed := w.failed
+	w.mu.Unlock()
+	if failed != nil {
+		failed(err)
 	}
 }
 
@@ -974,8 +982,8 @@ func (w *castWriter) close() error {
 		lifecycle.release()
 	}()
 	w.mu.Lock()
+	defer w.mu.Unlock()
 	if w.closed {
-		w.mu.Unlock()
 		return nil
 	}
 	w.closed = true
@@ -986,7 +994,6 @@ func (w *castWriter) close() error {
 	}
 	_ = w.flushStagedLocked()
 	_ = w.bw.Flush()
-	w.mu.Unlock()
 	_ = w.f.Sync()
 	return w.f.Close()
 }

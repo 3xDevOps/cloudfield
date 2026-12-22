@@ -622,6 +622,11 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 		OnInput: func(key ptyhost.SessionKey, member domain.MemberID) {
 			forwardRunSteer(s.sched, key, member)
 		},
+		OnFailed: func(key ptyhost.SessionKey, err error) {
+			if run, ok := key.Run(); ok {
+				s.sched.SessionUnhandled(run, "terminal", err)
+			}
+		},
 	}); err != nil {
 		return nil, err
 	}

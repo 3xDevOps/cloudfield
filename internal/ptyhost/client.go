@@ -229,11 +229,11 @@ func (c *client) enqueueResizeBoundary(b *resizeBoundary) bool {
 	return true
 }
 
-// resolveResizeBoundary releases a barrier after the runtime call. If a
+// resolveResizeBoundary sets a barrier's result after the runtime call. If a
 // later accepted geometry has no output between it and this barrier, update
 // the earlier event instead and drop this one so consecutive changes
 // coalesce. A failed or redundant resize simply drops its barrier.
-func (c *client) resolveResizeBoundary(b *resizeBoundary, cols, rows uint, tell bool) []*resizeBoundary {
+func (c *client) resolveResizeBoundary(b *resizeBoundary, cols, rows uint, tell bool) {
 	c.mu.Lock()
 	index := -1
 	for i, event := range c.events {
@@ -257,7 +257,7 @@ func (c *client) resolveResizeBoundary(b *resizeBoundary, cols, rows uint, tell 
 			c.mu.Unlock()
 			previous.setResult(cols, rows, true)
 			b.setResult(cols, rows, false)
-			return []*resizeBoundary{previous, b}
+			return
 		}
 		if !tell {
 			c.events[index] = clientEvent{}
@@ -273,7 +273,6 @@ func (c *client) resolveResizeBoundary(b *resizeBoundary, cols, rows uint, tell 
 	}
 	c.mu.Unlock()
 	b.setResult(cols, rows, tell)
-	return []*resizeBoundary{b}
 }
 
 func (c *client) closeSlowLocked() {

@@ -113,7 +113,7 @@ func (s *terminalScreen) write(p []byte) {
 	if s.term != nil {
 		s.guard(func() { _, _ = s.term.Write(p) })
 	}
-	s.trackContinuation(p)
+	s.guard(func() { s.trackContinuation(p) })
 }
 
 func isCSIContinuationState(state xterm.ParserState) bool {

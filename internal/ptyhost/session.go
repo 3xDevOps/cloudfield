@@ -2,6 +2,7 @@ package ptyhost
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/attribution"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -144,6 +146,8 @@ type session struct {
 	// forget, set for a sign-in tab, removes what was recorded of it once
 	// it ends or stops: its output can show a sign-in link and code.
 	forget func()
+	// onFailed is told of a failure to handle the terminal, once it ended.
+	onFailed func(error)
 }
 
 // currentPositionLocked returns the terminal boundary represented by screen.
@@ -191,27 +195,31 @@ type OutputObserver interface {
 	AgentOutput([]byte, time.Time)
 }
 
-func (s *session) deliver(p []byte) (ok bool) {
+func (s *session) deliver(p []byte) bool {
 	if len(p) == 0 {
 		return true
 	}
 	now := time.Now()
+	observer, ok := s.take(p, now)
+	if ok && observer != nil {
+		observer.AgentOutput(p, now)
+	}
+	return ok
+}
+
+// take gives p, read at now, to the session, and returns who is told that
+// the agent wrote it, nil for nobody.
+func (s *session) take(p []byte, now time.Time) (observer OutputObserver, ok bool) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.stopped || s.ended {
-		s.mu.Unlock()
-		return true
+		return nil, true
 	}
 	// These scanners and clocks describe when bytes arrived from the PTY,
 	// rather than when a slow geometry RPC eventually lets the emulator
 	// consume them.
 	if s.consumeEcho(p, now) {
-		if observer, observes := s.att.(OutputObserver); observes {
-			defer func() {
-				if ok {
-					observer.AgentOutput(p, now)
-				}
-			}()
-		}
+		observer, _ = s.att.(OutputObserver)
 		if now.After(s.paintQuietUntil) {
 			s.lastOut = now
 		}
@@ -227,23 +235,17 @@ func (s *session) deliver(p []byte) (ok bool) {
 			// live screen has not consumed.
 			if len(s.pendingScreen)+len(p) > maxClientBuffer {
 				done := s.resizeDone
-				s.mu.Unlock()
 				if done == nil {
 					// resizeActive and resizeDone are kept in lockstep. Be
 					// defensive if a hand-built test session violates it.
-					s.mu.Lock()
-					if s.stopped || s.ended {
-						s.mu.Unlock()
-						return true
-					}
 					s.resizeActive = false
 					continue
 				}
+				s.mu.Unlock()
 				<-done
 				s.mu.Lock()
 				if s.stopped || s.ended {
-					s.mu.Unlock()
-					return true
+					return observer, true
 				}
 				continue
 			}
@@ -251,8 +253,7 @@ func (s *session) deliver(p []byte) (ok bool) {
 			// from Resize. Buffer it here and publish after syncing the geometry.
 			if s.tr != nil && s.tr.durable {
 				s.pendingScreen = append(s.pendingScreen, p...)
-				s.mu.Unlock()
-				return true
+				return observer, true
 			}
 			s.queuePendingOutputLocked(p, true, "")
 			// Raw consumers (notably the adapter tap) must remain live while
@@ -262,16 +263,13 @@ func (s *session) deliver(p []byte) (ok bool) {
 			for c := range s.clients {
 				c.enqueue(p)
 			}
-			s.mu.Unlock()
-			return true
+			return observer, true
 		}
-		err := s.commitOutputLocked(p, "")
-		s.mu.Unlock()
-		if err != nil {
+		if err := s.commitOutputLocked(p, ""); err != nil {
 			slog.Error("ptyhost: recording terminal output", "session", s.run, "err", err)
-			return false
+			return nil, false
 		}
-		return true
+		return observer, true
 	}
 }
 
@@ -391,6 +389,19 @@ func (s *session) commitPendingOutputLocked(p []byte) {
 // and every attachment drains to EOF, but the session stays queryable until
 // StopSession.
 func (s *session) end() {
+	s.endWith(nil)
+}
+
+// fail ends a session whose terminal the server failed to handle. Its
+// observations carry err, and the output that waits for a resize is dropped
+// unhandled.
+func (s *session) fail(err error) {
+	if s.endWith(err) && s.onFailed != nil {
+		s.onFailed(err)
+	}
+}
+
+func (s *session) endWith(failure error) bool {
 	// Finalization must not race an in-flight Resize: otherwise the resize
 	// applier could write to a nil ring or the final snapshot could capture
 	// the old grid while deferred output is still outstanding.
@@ -399,7 +410,11 @@ func (s *session) end() {
 	if s.ended || s.stopped {
 		s.mu.Unlock()
 		s.resizeMu.Unlock()
-		return
+		return false
+	}
+	if failure != nil {
+		s.protocolErr = failure
+		s.pendingScreen, s.pendingEvents = nil, nil
 	}
 	s.ended = true
 	s.exited = true
@@ -415,13 +430,7 @@ func (s *session) end() {
 	finishDone := s.finishDone
 	s.mu.Unlock()
 	s.resizeMu.Unlock()
-	_ = s.persistCheckpoint(capture)
-	if tr != nil {
-		_ = tr.close()
-	}
-	if s.forget != nil {
-		s.forget()
-	}
+	s.saveFinished(capture, tr, func() {})
 	s.mu.Lock()
 	// EOF must not expose a transcript whose final output is still buffered.
 	for c := range s.clients {
@@ -430,26 +439,47 @@ func (s *session) end() {
 	s.finishDone = nil
 	close(finishDone)
 	s.mu.Unlock()
+	return true
 }
 
+// saveFinished writes what finishLocked left of the session, and calls
+// release before it forgets a sign-in tab.
+func (s *session) saveFinished(capture *checkpointCapture, tr *castWriter, release func()) {
+	contain.Run("save an ended terminal", string(s.run), func() {
+		if s.forget != nil {
+			defer s.forget()
+		}
+		defer release()
+		if tr != nil {
+			defer func() { _ = tr.close() }()
+		}
+		_ = s.persistCheckpoint(capture)
+	}, nil)
+}
+
+// finishLocked takes the last output and the final screen. The session ends
+// whether or not that succeeds, so a failure is contained here, where the
+// caller's locks and the waiters on finishDone depend on its return.
 func (s *session) finishLocked() (*checkpointCapture, *castWriter) {
-	if len(s.pendingScreen) > 0 {
-		s.commitPendingOutputLocked(s.pendingScreen)
-		s.pendingEvents = nil
-		s.pendingScreen = nil
-	}
 	var capture *checkpointCapture
-	if s.screen != nil {
+	contain.Run("finish a terminal", string(s.run), func() {
+		if len(s.pendingScreen) > 0 {
+			s.commitPendingOutputLocked(s.pendingScreen)
+		}
+		if s.screen == nil {
+			return
+		}
 		capture, _ = s.captureCheckpointLocked()
 		if capture != nil {
 			s.finalSnapshot = capture.snapshot
 		} else {
 			s.finalSnapshot = s.screenSnapshotLocked()
 		}
-		if !s.development || s.stopped {
-			s.screen.dispose()
-			s.screen = nil
-		}
+	}, func(err error) { s.protocolErr = cmp.Or(s.protocolErr, err) })
+	s.pendingEvents, s.pendingScreen = nil, nil
+	if s.screen != nil && (!s.development || s.stopped) {
+		s.screen.dispose()
+		s.screen = nil
 	}
 	tr := s.tr
 	s.tr = nil
@@ -507,19 +537,14 @@ func (s *session) stop() error {
 		finishDone := s.finishDone
 		s.mu.Unlock()
 		s.resizeMu.Unlock()
-		_ = s.persistCheckpoint(capture)
-		if tr != nil {
-			_ = tr.close()
-		}
-		for c := range clients {
-			c.close(nil)
-		}
-		if att != nil {
-			_ = att.Close()
-		}
-		if s.forget != nil {
-			s.forget()
-		}
+		s.saveFinished(capture, tr, func() {
+			for c := range clients {
+				c.close(nil)
+			}
+			if att != nil {
+				_ = att.Close()
+			}
+		})
 		close(finishDone)
 		return nil
 	}
@@ -602,56 +627,57 @@ func (s *session) addClientCommitted(ctx context.Context, c *client) error {
 			}
 			return ErrSessionEnded
 		}
-		c.replayCols, c.replayRows = s.acceptedCols, s.acceptedRows
-		if c.replayCols == 0 || c.replayRows == 0 {
-			c.replayCols, c.replayRows = s.cols, s.rows
-		}
-		// A resumed terminal can consume a raw gap only when its position
-		// belongs to this exact terminal epoch and no accepted resize occurred
-		// before that gap. Resize events are not in the raw ring, so a
-		// non-empty gap crossing one must rebuild the screen.
-		if c.resume && c.position.Epoch != "" {
-			if missed, ok := s.ring.since(c.position); ok &&
-				((!c.snapshot && !s.development) || c.position.Sequence >= s.lastResizeSequence) {
-				c.setReplay(missed)
-				c.resumed = true
-			}
-		}
-		if !c.resumed {
-			if c.screen || s.development {
-				c.setReplay(s.screenSnapshotLocked().Data)
-			} else if _, isRun := s.run.Run(); isRun {
-				replay, replayBytes, err := s.tr.snapshot(c.sessionReplay)
-				if err != nil {
-					s.mu.Unlock()
-					return fmt.Errorf("ptyhost: snapshot session transcript: %w", err)
-				}
-				c.replay = replay
-				c.replayBytes = replayBytes
-			} else if c.snapshot {
-				c.setReplay(s.screenSnapshotLocked().Data)
-			} else {
-				// A raw byte tail no longer carries modes set at startup.
-				c.setReplay(append(s.modes.preamble(), s.ring.bytes()...))
-			}
-		}
-		// The replay and this position are captured under the same lock. New
-		// output is queued only after the client is registered below.
-		c.position = s.ring.position()
-		s.clients[c] = struct{}{}
-		if err := ctx.Err(); err != nil {
-			delete(s.clients, c)
-			s.mu.Unlock()
-			c.close(nil)
-			return err
-		}
-		// Any join can change who imposes, not just this client: the mirror
-		// that was alone here a moment ago no longer is. Raw replay needs
-		// a redraw; snapshots and successful resumes already hold the screen.
-		s.reconcileLocked((!s.development || !c.readOnly) && !c.snapshot && !c.resumed && c.cols != 0 && c.rows != 0)
-		s.mu.Unlock()
-		return nil
+		defer s.mu.Unlock()
+		return s.admitLocked(ctx, c)
 	}
+}
+
+func (s *session) admitLocked(ctx context.Context, c *client) error {
+	c.replayCols, c.replayRows = s.acceptedCols, s.acceptedRows
+	if c.replayCols == 0 || c.replayRows == 0 {
+		c.replayCols, c.replayRows = s.cols, s.rows
+	}
+	// A resumed terminal can consume a raw gap only when its position
+	// belongs to this exact terminal epoch and no accepted resize occurred
+	// before that gap. Resize events are not in the raw ring, so a
+	// non-empty gap crossing one must rebuild the screen.
+	if c.resume && c.position.Epoch != "" {
+		if missed, ok := s.ring.since(c.position); ok &&
+			((!c.snapshot && !s.development) || c.position.Sequence >= s.lastResizeSequence) {
+			c.setReplay(missed)
+			c.resumed = true
+		}
+	}
+	if !c.resumed {
+		if c.screen || s.development {
+			c.setReplay(s.screenSnapshotLocked().Data)
+		} else if _, isRun := s.run.Run(); isRun {
+			replay, replayBytes, err := s.tr.snapshot(c.sessionReplay)
+			if err != nil {
+				return fmt.Errorf("ptyhost: snapshot session transcript: %w", err)
+			}
+			c.replay = replay
+			c.replayBytes = replayBytes
+		} else if c.snapshot {
+			c.setReplay(s.screenSnapshotLocked().Data)
+		} else {
+			// A raw byte tail no longer carries modes set at startup.
+			c.setReplay(append(s.modes.preamble(), s.ring.bytes()...))
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		c.close(nil)
+		return err
+	}
+	// The replay and this position are captured under the same lock. New
+	// output is queued only after the client is registered here.
+	c.position = s.ring.position()
+	s.clients[c] = struct{}{}
+	// Any join can change who imposes, not just this client: the mirror
+	// that was alone here a moment ago no longer is. Raw replay needs
+	// a redraw; snapshots and successful resumes already hold the screen.
+	s.reconcileLocked((!s.development || !c.readOnly) && !c.snapshot && !c.resumed && c.cols != 0 && c.rows != 0)
+	return nil
 }
 
 func (s *session) setClientReadOnly(c *client, readOnly bool) error {
@@ -715,12 +741,12 @@ func (s *session) writeClientStdinContext(ctx context.Context, c *client, p []by
 // draft there. Alt+Enter, ESC CR, is a newline in the draft.
 func (s *session) noteTyped(p []byte) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if p[len(p)-1] == '\r' && !bytes.HasSuffix(p, []byte("\x1b\r")) {
 		s.draftAt = time.Time{}
 	} else {
 		s.draftAt = time.Now()
 	}
-	s.mu.Unlock()
 }
 
 func (s *session) removeClient(c *client) {
@@ -810,8 +836,32 @@ func (s *session) applyResize() {
 	_ = s.applyResizeContext(context.Background())
 }
 
-func (s *session) applyResizeContext(parent context.Context) error {
+func (s *session) applyResizeContext(parent context.Context) (err error) {
+	var next bool
+	var historyErr error
+	contain.Run("resize a terminal", string(s.run), func() {
+		next, historyErr, err = s.resizeTerminal(parent)
+	}, func(failure error) {
+		err = failure
+		s.fail(failure)
+	})
+	if historyErr != nil {
+		slog.Error("ptyhost: recording terminal resize", "session", s.run, "err", historyErr)
+		s.end()
+		return historyErr
+	}
+	if next {
+		go s.applyResize()
+	}
+	return err
+}
+
+// resizeTerminal applies the latest geometry and reports whether another
+// one waits, what kept the change out of the history, and what the runtime
+// answered.
+func (s *session) resizeTerminal(parent context.Context) (next bool, historyErr, rpcErr error) {
 	s.resizeMu.Lock()
+	defer s.resizeMu.Unlock()
 	s.mu.Lock()
 	if s.geoApplied == s.geoGen || s.ended || s.stopped || s.att == nil {
 		done := s.resizeDone
@@ -821,8 +871,7 @@ func (s *session) applyResizeContext(parent context.Context) error {
 			close(done)
 		}
 		s.mu.Unlock()
-		s.resizeMu.Unlock()
-		return ErrSessionEnded
+		return false, nil, ErrSessionEnded
 	}
 	gen := s.geoGen
 	s.geoApplied = gen
@@ -842,20 +891,28 @@ func (s *session) applyResizeContext(parent context.Context) error {
 		}
 	}
 	s.mu.Unlock()
+	// Signal only after results are installed, but before releasing resizeMu:
+	// end/stop can then safely finalize immediately after this operation. A
+	// boundary a result coalesced into was signaled by its own operation.
+	defer func() {
+		for _, target := range targets {
+			target.boundary.signal()
+		}
+	}()
 
 	ctx, cancel := context.WithTimeout(parent, resizeTimeout)
+	defer cancel()
 	if rows > 1 && !s.development {
 		_ = att.Resize(ctx, cols, rows-1)
 	}
-	rpcErr := att.Resize(ctx, cols, rows)
+	rpcErr = att.Resize(ctx, cols, rows)
 	rpcOK := rpcErr == nil
-	cancel()
 
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	applied := rpcOK && !s.ended && !s.stopped
 	s.paintQuietUntil = time.Now().Add(paintQuiet)
 	changed := cols != s.acceptedCols || rows != s.acceptedRows
-	var historyErr error
 	if applied && changed && s.tr != nil {
 		s.tr.resize(cols, rows)
 		if s.tr.durable {
@@ -898,9 +955,8 @@ func (s *session) applyResizeContext(parent context.Context) error {
 	if tell {
 		s.geoTold = [2]uint{cols, rows}
 	}
-	signals := make([]*resizeBoundary, 0, len(targets))
 	for _, target := range targets {
-		signals = append(signals, target.client.resolveResizeBoundary(target.boundary, cols, rows, tell)...)
+		target.client.resolveResizeBoundary(target.boundary, cols, rows, tell)
 	}
 	// Every completed RPC releases its boundary and lets output between this
 	// operation and a newer one use the geometry the runtime just accepted.
@@ -909,30 +965,14 @@ func (s *session) applyResizeContext(parent context.Context) error {
 	if done != nil {
 		close(done)
 	}
-	next := s.geoGen != gen && !s.ended && !s.stopped && s.att != nil
+	next = s.geoGen != gen && !s.ended && !s.stopped && s.att != nil
 	if next {
 		// Reserve the next applier before dropping s.mu; otherwise a resize
 		// update in this small handoff window could launch a duplicate
 		// applier that closes the next generation's boundary.
 		s.resizeDone = make(chan struct{})
 	}
-	s.mu.Unlock()
-
-	// Signal only after results are installed, but before releasing resizeMu:
-	// end/stop can then safely finalize immediately after this operation.
-	for _, boundary := range signals {
-		boundary.signal()
-	}
-	s.resizeMu.Unlock()
-	if historyErr != nil {
-		slog.Error("ptyhost: recording terminal resize", "session", s.run, "err", historyErr)
-		s.end()
-		return historyErr
-	}
-	if next {
-		go s.applyResize()
-	}
-	return rpcErr
+	return next, historyErr, rpcErr
 }
 
 // stdinWriteTimeout is an upper bound supplied to context-aware runtime
@@ -1000,30 +1040,31 @@ func (s *session) annotateInjection(ctx context.Context, actorName, actorColor, 
 	safeActor, safeMessage := bannerText(actorName), bannerText(message)
 	banner := renderBanner(safeActor, actorColor, safeMessage)
 	marker := "inject by " + safeActor + ": " + safeMessage
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for {
-		s.mu.Lock()
 		if s.stopped {
-			s.mu.Unlock()
 			return ErrNoSession
 		}
 		if s.ended {
-			s.mu.Unlock()
 			return ErrSessionEnded
 		}
 		if s.resizeActive && ((s.tr != nil && s.tr.durable) || len(s.pendingScreen)+len(banner) > maxClientBuffer) {
 			done := s.resizeDone
 			if done == nil {
 				s.resizeActive = false
-				s.mu.Unlock()
 				continue
 			}
 			s.mu.Unlock()
 			select {
 			case <-done:
-				continue
 			case <-ctx.Done():
-				return ctx.Err()
 			}
+			s.mu.Lock()
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			continue
 		}
 		if s.resizeActive {
 			s.queuePendingOutputLocked(banner, true, marker)
@@ -1034,11 +1075,9 @@ func (s *session) annotateInjection(ctx context.Context, actorName, actorColor, 
 			}
 		} else {
 			if err := s.commitOutputLocked(banner, marker); err != nil {
-				s.mu.Unlock()
 				return err
 			}
 		}
-		s.mu.Unlock()
 		return nil
 	}
 }
@@ -1053,24 +1092,30 @@ const (
 	submitAfterPaste = 200 * time.Millisecond
 )
 
-func (s *session) inject(ctx context.Context, actorName, actorColor, message, submit string, pasted bool) error {
-	s.stdinMu.Lock()
-	defer s.stdinMu.Unlock()
+// pasteMode reports whether the terminal of a session that takes input has
+// bracketed paste mode on, and the transcript its input is recorded in.
+func (s *session) pasteMode() (bracketed bool, tr *castWriter, err error) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.stopped || s.stdin == nil {
-		s.mu.Unlock()
-		return ErrNoSession
+		return false, nil, ErrNoSession
 	}
 	if s.ended {
-		s.mu.Unlock()
-		return ErrSessionEnded
+		return false, nil, ErrSessionEnded
 	}
 	// Output held behind a resize has not reached s.modes yet.
 	modes := modeScanner{state: s.modes.state, params: slices.Clone(s.modes.params), set: maps.Clone(s.modes.set)}
 	modes.scan(s.pendingScreen)
-	bracketed := modes.set[2004]
-	tr := s.tr
-	s.mu.Unlock()
+	return modes.set[2004], s.tr, nil
+}
+
+func (s *session) inject(ctx context.Context, actorName, actorColor, message, submit string, pasted bool) error {
+	s.stdinMu.Lock()
+	defer s.stdinMu.Unlock()
+	bracketed, tr, err := s.pasteMode()
+	if err != nil {
+		return err
+	}
 	if pasted && !bracketed {
 		return ErrPasteModeOff
 	}

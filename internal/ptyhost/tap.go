@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
@@ -48,7 +49,7 @@ func (h *Host) TapOutput(run domain.RunID) (io.ReadCloser, error) {
 	s.tapped = true
 	s.mu.Unlock()
 	go func() {
-		err := c.writeLoop()
+		err := contain.Call("copy terminal output to a tap", string(key), c.writeLoop)
 		s.removeClient(c)
 		_ = pw.CloseWithError(err) // nil means a clean end: reader gets io.EOF
 	}()
