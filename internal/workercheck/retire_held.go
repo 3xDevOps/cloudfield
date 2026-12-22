@@ -176,7 +176,9 @@ func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envel
 	if err != nil || seen {
 		return vm, err
 	}
-	err = ready(ctx, vm)
+	if err = ready(ctx, vm); err != nil {
+		err = fmt.Errorf("%w: %w", ErrNotRetired, err)
+	}
 	w.mu.Lock()
 	if err == nil && !mine {
 		err = w.update(func(s *State) { put(&s.Retiring, o.TeamID, bound) })
