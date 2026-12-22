@@ -121,7 +121,7 @@ func TestQuarantineMovesOneStoppedVMOfOneTeamAsideAndRemovesNothing(t *testing.T
 			t.Error("bind was asked after the quarantine changed something")
 		}
 		return kept
-	}); !errors.Is(err, kept) {
+	}); !errors.Is(err, kept) || !errors.Is(err, ErrQuarantineRefused) {
 		t.Fatalf("a quarantine bind refused = %v", err)
 	}
 	if len(bound) != 0 {
@@ -178,11 +178,11 @@ func TestQuarantineMovesOneStoppedVMOfOneTeamAsideAndRemovesNothing(t *testing.T
 	if err = host.Quarantine(t.Context(), keyA, testHeld, bind); err != nil || !slices.Equal(bound, []string{instanceA, instanceA}) {
 		t.Fatalf("the same quarantine again = %v, bind asked for %q", err, bound)
 	}
-	if err = host.Quarantine(t.Context(), keyA, testHeld, func(string) error { return kept }); !errors.Is(err, kept) {
+	if err = host.Quarantine(t.Context(), keyA, testHeld, func(string) error { return kept }); !errors.Is(err, kept) || errors.Is(err, ErrQuarantineRefused) {
 		t.Fatalf("the same quarantine again with a bind that refuses = %v", err)
 	}
 	// Under another ID there is nothing here and nothing moved.
-	if err = host.Quarantine(t.Context(), keyA, otherHeld, bind); !errors.Is(err, runtime.ErrNotFound) || len(bound) != 2 {
+	if err = host.Quarantine(t.Context(), keyA, otherHeld, bind); !errors.Is(err, runtime.ErrNotFound) || !errors.Is(err, ErrQuarantineRefused) || len(bound) != 2 {
 		t.Fatalf("a quarantine of the same VM under another ID = %v, bind asked for %q", err, bound)
 	}
 	// Another session's VM is not what this ID moved.
@@ -200,7 +200,7 @@ func TestQuarantineMovesOneStoppedVMOfOneTeamAsideAndRemovesNothing(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = host.Quarantine(t.Context(), keyA, testHeld, bind); err == nil || len(bound) != 3 {
+	if err = host.Quarantine(t.Context(), keyA, testHeld, bind); err == nil || errors.Is(err, ErrQuarantineRefused) || len(bound) != 3 {
 		t.Fatalf("the same quarantine with a later VM under the key = %v, bind asked for %q", err, bound)
 	}
 	if now, readErr := os.ReadFile(h.engine.recordPath(keyA)); readErr != nil || !bytes.Equal(now, later) || h.units.vmm(keyA) == nil {
@@ -223,8 +223,8 @@ func TestQuarantineRefusesWhatIsNotOneStoppedVMMadeWhole(t *testing.T) {
 	}
 	refused := func(when string) {
 		t.Helper()
-		if err := host.Quarantine(t.Context(), key, testHeld, bind); err == nil {
-			t.Fatalf("a quarantine of a VM %s was done", when)
+		if err := host.Quarantine(t.Context(), key, testHeld, bind); !errors.Is(err, ErrQuarantineRefused) {
+			t.Fatalf("a quarantine of a VM %s = %v", when, err)
 		}
 		if asked != 0 || !exists(t, h.engine.dir(key)) || exists(t, h.engine.path(key, quarantineFile)) || exists(t, h.quarantined(teamA, testHeld)) {
 			t.Fatalf("a quarantine of a VM %s changed it, bind asked %d times", when, asked)
@@ -366,7 +366,7 @@ func TestAQuarantineCutShortGoesOnUnderItsIDAndTheVMNeverRunsAgain(t *testing.T)
 	if err == nil || errors.Is(err, ErrReleaseBegun) || asked != 0 || !exists(t, h.engine.path(key, rootDisk)) {
 		t.Fatalf("a release of a VM whose quarantine has begun = %v, decide asked %d times", err, asked)
 	}
-	if err = host.Quarantine(t.Context(), key, otherHeld, bind); err == nil || len(bound) != 0 || !exists(t, h.engine.dir(key)) {
+	if err = host.Quarantine(t.Context(), key, otherHeld, bind); err == nil || errors.Is(err, ErrQuarantineRefused) || len(bound) != 0 || !exists(t, h.engine.dir(key)) {
 		t.Fatalf("a quarantine under another ID over the one that began = %v, bind asked for %q", err, bound)
 	}
 	// The VM is another once a disk it has is another file.
@@ -377,7 +377,7 @@ func TestAQuarantineCutShortGoesOnUnderItsIDAndTheVMNeverRunsAgain(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = host.Quarantine(t.Context(), key, testHeld, bind); err == nil || len(bound) != 0 || !exists(t, h.engine.dir(key)) {
+	if err = host.Quarantine(t.Context(), key, testHeld, bind); err == nil || errors.Is(err, ErrQuarantineRefused) || len(bound) != 0 || !exists(t, h.engine.dir(key)) {
 		t.Fatalf("a quarantine went on over a VM that is not the one it began on: %v, bind asked for %q", err, bound)
 	}
 	if err = os.Rename(disk+".was", disk); err != nil {
@@ -421,7 +421,7 @@ func TestAQuarantineCutShortGoesOnUnderItsIDAndTheVMNeverRunsAgain(t *testing.T)
 		t.Fatal(err)
 	}
 	asks := len(bound)
-	if err = host.Quarantine(t.Context(), key, testHeld, bind); err == nil || len(bound) != asks {
+	if err = host.Quarantine(t.Context(), key, testHeld, bind); err == nil || errors.Is(err, ErrQuarantineRefused) || len(bound) != asks {
 		t.Fatalf("a repeat over a folder with another claim = %v, bind asked for %q", err, bound)
 	}
 	if !exists(t, filepath.Join(moved, rootDisk)) {

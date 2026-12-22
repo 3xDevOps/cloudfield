@@ -48,16 +48,19 @@ func (e *quarantiningEngine) Quarantine(_ context.Context, key, id string, bind 
 		return errors.New("a VM is under the key and another in the quarantine")
 	case there != "":
 		return bind(there)
-	case removing:
-		return vm.ErrReleaseBegun
-	case v == nil:
-		return fmt.Errorf("no VM: %w", runtime.ErrNotFound)
-	case v.UnitActive && !v.Exited:
-		return errors.New("the VM is running")
 	case began != "" && began != id+" "+instance:
 		return errors.New("not the VM this quarantine began on")
+	case removing:
+		return fmt.Errorf("%w: %w", vm.ErrQuarantineRefused, vm.ErrReleaseBegun)
+	case v == nil:
+		return fmt.Errorf("%w: no VM: %w", vm.ErrQuarantineRefused, runtime.ErrNotFound)
+	case v.UnitActive && !v.Exited:
+		return fmt.Errorf("%w: the VM is running", vm.ErrQuarantineRefused)
 	}
 	if err := bind(instance); err != nil {
+		if began == "" {
+			return fmt.Errorf("%w: %w", vm.ErrQuarantineRefused, err)
+		}
 		return err
 	}
 	e.mu.Lock()
@@ -110,7 +113,6 @@ func TestQuarantineMovesOneGenerationOfOneTeamAndFinishForgetsOnlyThat(t *testin
 	}{
 		{"another generation", teamA, "run-1", 2, heldA},
 		{"no generation", teamA, "run-1", 0, heldA},
-		{"a running VM", teamB, "run-1", 1, heldA},
 		{"a session with no VM", teamA, "run-2", 1, heldA},
 		{"a session that is a path", teamA, "../run-1", 1, heldA},
 		{"a team that is none", "No/Team", "run-1", 1, heldA},
@@ -123,6 +125,19 @@ func TestQuarantineMovesOneGenerationOfOneTeamAndFinishForgetsOnlyThat(t *testin
 		}
 		if err := f.teams.FinishQuarantine(ctx, call.team, call.run, call.generation, call.id); err == nil {
 			t.Fatalf("a quarantine of %s was finished", call.why)
+		}
+	}
+	// A refusal that changed nothing, with nothing bound, says so.
+	for _, call := range []struct {
+		why        string
+		team       teamkey.Key
+		generation int64
+	}{
+		{"a running VM", teamB, 1},
+		{"another generation", teamA, 2},
+	} {
+		if err := f.teams.Quarantine(ctx, call.team, "run-1", call.generation, heldA); !errors.Is(err, ErrQuarantineRefused) {
+			t.Fatalf("a quarantine of %s = %v", call.why, err)
 		}
 	}
 	if f.bound(teamA, heldA) || f.bound(teamB, heldA) || len(e.moved) != 0 {
@@ -238,7 +253,7 @@ func TestAQuarantineCutShortGoesOnOnlyOverTheVMItBound(t *testing.T) {
 	e.ids[v] = "instance-other"
 	delete(e.claims, keyA)
 	e.mu.Unlock()
-	if err := f.teams.Quarantine(ctx, teamA, "run-1", 1, heldA); err == nil || len(e.moved) != 0 {
+	if err := f.teams.Quarantine(ctx, teamA, "run-1", 1, heldA); err == nil || errors.Is(err, ErrQuarantineRefused) || len(e.moved) != 0 {
 		t.Fatalf("a quarantine went on over another instance: %v, moved %v", err, e.moved)
 	}
 	e.mu.Lock()
@@ -283,7 +298,7 @@ func TestQuarantineRefusesAVMWhoseRemovalHasBegun(t *testing.T) {
 	e.mu.Lock()
 	delete(e.remains, keyA)
 	e.mu.Unlock()
-	if err := f.teams.Quarantine(t.Context(), teamA, "run-1", 1, heldA); err == nil || f.bound(teamA, heldA) || len(e.moved) != 0 {
+	if err := f.teams.Quarantine(t.Context(), teamA, "run-1", 1, heldA); !errors.Is(err, ErrQuarantineRefused) || f.bound(teamA, heldA) || len(e.moved) != 0 {
 		t.Fatalf("a quarantine of a VM whose removal has begun = %v, recorded %t, moved %v", err, f.bound(teamA, heldA), e.moved)
 	}
 }
