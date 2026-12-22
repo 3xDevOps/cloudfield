@@ -118,12 +118,18 @@ func (u unread) Unwrap() error { return u.error }
 // a reply may hold. status, when set, is called with the status once it
 // arrived, before the body is read.
 func (e Endpoint) post(ctx context.Context, client *http.Client, path string, req, reply any, status func(int)) error {
+	return e.postUpTo(ctx, client, path, req, reply, status, fleet.MaxRequest)
+}
+
+// postUpTo is post for a path whose service takes requests of up to limit
+// bytes.
+func (e Endpoint) postUpTo(ctx context.Context, client *http.Client, path string, req, reply any, status func(int), limit int) error {
 	body, err := json.Marshal(req)
 	if err != nil {
 		return err
 	}
-	if len(body) > fleet.MaxRequest {
-		return fmt.Errorf("the request to %s is %d bytes, limit %d", path, len(body), fleet.MaxRequest)
+	if len(body) > limit {
+		return fmt.Errorf("the request to %s is %d bytes, limit %d", path, len(body), limit)
 	}
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(e.URL, "/")+path, bytes.NewReader(body))
 	if err != nil {

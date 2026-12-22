@@ -20,10 +20,9 @@ import (
 
 const stagedRun = "run-9"
 
-// fresh asks the machine, on one stage stream, for a fresh checkout of
-// stagedRun from pack under create, and returns its two answers: to the
-// bytes and to the commit.
-func (e *teamEnd) fresh(t *testing.T, create string, pack []byte) (received, kept string) {
+// freshHeader is the header of a fresh checkout of stagedRun from pack
+// under create.
+func (*teamEnd) freshHeader(t *testing.T, create string, pack []byte) linkwire.Header {
 	t.Helper()
 	sum := sha256.Sum256(pack)
 	checkout, err := proto.Marshal(&hostpb.CheckoutStage{
@@ -33,12 +32,20 @@ func (e *teamEnd) fresh(t *testing.T, create string, pack []byte) (received, kep
 	if err != nil {
 		t.Fatal(err)
 	}
-	ch := e.open(t, linkwire.StageStream)
-	h := linkwire.Header{
+	return linkwire.Header{
 		Op: linkwire.OpFresh, Run: stagedRun, Generation: 1, Create: create, Checkout: checkout,
 		Pack: linkwire.ImageOf(int64(len(pack)), sum),
 	}
-	if err = linkwire.WriteHeader(ch, h); err != nil {
+}
+
+// fresh asks the machine, on one stage stream, for a fresh checkout of
+// stagedRun from pack under create, and returns its two answers: to the
+// bytes and to the commit.
+func (e *teamEnd) fresh(t *testing.T, create string, pack []byte) (received, kept string) {
+	t.Helper()
+	ch := e.open(t, linkwire.StageStream)
+	err := linkwire.WriteHeader(ch, e.freshHeader(t, create, pack))
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = ch.Write(pack); err != nil {

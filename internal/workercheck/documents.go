@@ -182,4 +182,7 @@ var (
 	ErrUnmade       = errors.New("the machine refused the generation's create before it made a VM")
 	ErrNoStatements = errors.New("this machine takes a create only with a placement grant")
 	ErrNoReference  = errors.New("this machine stored it without what it was admitted under, and nothing is made up in its place")
+	// ErrDisplaced is a team with a VM here that its epoch rose above and
+	// whose own controller has not linked at that epoch.
+	ErrDisplaced = errors.New("the team has a VM here of a controller its epoch displaced")
 )

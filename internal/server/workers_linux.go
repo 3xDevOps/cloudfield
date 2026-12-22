@@ -368,6 +368,54 @@ func (w *workers[C]) recordOf(ctx context.Context, r workerplacement.Reservation
 	return workercapture.Admitted{Statement: statement, OrderRef: r.OrderRef, Admission: a}, nil
 }
 
+// earlierAdmitted is admitted for a sandbox the team's controller made at
+// an earlier epoch under the key this one holds, read only to take that
+// sandbox off its worker: to stop it, store its points and release it.
+// The reservation is read as that controller stored it. It is answered
+// only where the session's record has the sandbox on exactly that worker
+// at exactly that generation, the stored create was answered as made and
+// its first boot as done, and the worker's own record, read on the link
+// this controller holds now, is of exactly that create at the epoch it
+// was admitted at. Another key's reservation, a sandbox that never
+// started and a record that differs are refused, and nothing is created,
+// first started, staged or discarded under what it returns.
+func (s *workerSessions) earlierAdmitted(ctx context.Context, run domain.RunID, generation int64) (workercapture.Admitted, error) {
+	none := workercapture.Admitted{}
+	r, ok, err := s.placer.Superseded(string(run), generation)
+	if err != nil {
+		return none, err
+	}
+	p, err := s.db.WorkerPlacement(ctx, run)
+	if err != nil {
+		return none, err
+	}
+	statement, selected := r.Statement()
+	switch {
+	case !ok || !selected || statement.CreateID == "":
+		return none, workerplacement.ErrNoSelection
+	case r.Operator != s.placing.Operator || statement.Cell != s.placing.Cell || statement.Team != s.placing.Team ||
+		statement.Controller != s.placing.Controller || statement.Epoch >= s.placing.Epoch:
+		return none, fmt.Errorf("%w: the create of generation %d of session %s is not one this controller's key made at an earlier epoch", workerplacement.ErrReserved, generation, run)
+	case r.Create.State != hostcall.StatusDone || r.Boot.State != hostcall.StatusDone:
+		return none, fmt.Errorf("%w: the sandbox of generation %d of session %s is not stored as made and first started", workerplacement.ErrSuperseded, generation, run)
+	case (p.State != store.WorkerPlaced && p.State != store.WorkerReleasing) || p.Worker != r.Worker || p.Generation != generation:
+		return none, fmt.Errorf("%w: the session's record does not have generation %d of session %s on worker %s", workerplacement.ErrSuperseded, generation, run, r.Worker)
+	}
+	conn, _, err := s.reach(ctx, r.Worker)
+	if err != nil {
+		return none, err
+	}
+	a, err := conn.Made(ctx, string(run), generation)
+	switch {
+	case err != nil:
+		return none, fmt.Errorf("worker %s's record of the create: %w", r.Worker, err)
+	case a.Under != workercheck.UnderOrder || a.GrantID != r.OrderRef || a.LeaseID != "" ||
+		a.CreateID != statement.CreateID || a.Epoch != statement.Epoch || a.Seq != statement.Seq || a.CreatedAt.IsZero():
+		return none, fmt.Errorf("worker %s's record is not of the create stored for generation %d of session %s at epoch %d", r.Worker, generation, run, statement.Epoch)
+	}
+	return workercapture.Admitted{Statement: statement, OrderRef: r.OrderRef, Admission: a}, nil
+}
+
 // reserved is nil only while dst is the worker this controller's stored,
 // open reservation of dst's session selected for dst's generation. The
 // create need not have left yet.
@@ -516,11 +564,21 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			_, readErr := w.madeOf(ctx, r)
 			return readErr
 		},
+		LeftNothing: func(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error {
+			if r.Request.Session != string(run) {
+				return workerplacement.ErrReserved
+			}
+			return s.leftNothing(ctx, r)
+		},
 		Routed: s.routed, HandedOver: s.handedOver, Ended: s.streams.Ended, Released: s.released,
 		Held:     linkwire.IsTeamHeld,
 		Recovery: recovery, Points: db, State: state,
 		Admitted: func(ctx context.Context, run domain.RunID, generation int64) (workercapture.Admitted, error) {
-			return w.admitted(ctx, string(run), generation)
+			a, admitErr := w.admitted(ctx, string(run), generation)
+			if errors.Is(admitErr, workerplacement.ErrSuperseded) {
+				return s.earlierAdmitted(ctx, run, generation)
+			}
+			return a, admitErr
 		},
 		DB: db, Objects: objects, Kept: kept,
 		Lost: s.lost, Replacement: s.replacement,

@@ -156,3 +156,52 @@ unimplemented.
 
 A stream to any other port connects to that port in the VM, for a session
 the worker records as the link's controller's at that generation.
+
+## Changing a controller key or epoch
+
+This is an operator action. The worker never rotates a controller key
+on its own. Before a planned change, stop new placements for the team,
+drain its workers and use the existing controller to stop and release
+each session. Check the release receipts and the worker inventory before
+withdrawing the old assignment. Keep the old controller available until
+those checks agree.
+
+A controller that keeps its key can recover its own sessions after an
+epoch change. A different key cannot take them over. The worker keeps the
+team frozen while it holds a displaced VM. Leave the capacity charged
+even if a link ends, a report goes missing or the VM has never booted.
+
+### Retire one held VM
+
+This procedure needs an operator service that accepts held snapshots and
+issues signed machine orders. There is no local command that grants that
+authority. Without that service, leave the team held.
+
+1. Count the records in the worker's fresh held snapshot. List the worker,
+   team, session, generation, create ID and time held for each record.
+   Treat a missing snapshot as unknown. Keep controller keys out of the
+   operator view.
+2. Match one record to the intended session. Confirm the worker has
+   acknowledged the exact withdrawal at the current epoch. Check that
+   the team is frozen and disconnected, the VM is stopped and its
+   capacity is counted. Stop if any evidence is missing or the current
+   controller can still manage the VM.
+3. Request one `retire-held-vm` order for that worker, team, session,
+   generation and create ID. Check the authenticated actor and order ID
+   against the worker's `host/retired-held.jsonl` under its data directory.
+   The worker moves the VM and disks into quarantine. It deletes neither.
+4. Check for a `retired` outcome, the ended generation in inventory and
+   the change in the worker's accounts. A report acknowledgement alone
+   proves none of these. For `retired, still counted`, keep the capacity
+   charged until the accounts agree.
+
+If the result is unclear, check the audit and the worker first. While
+the order is still valid, an operator can repeat the same selection with
+fresh evidence for the identical order. Repeating a completed order does
+not move another VM. Never issue a replacement to extend a deadline.
+
+On restart the worker checks a bound operation once before links open.
+It can finish after expiry only if the signed order still verifies and
+the worker proves that the same VM already moved to its quarantine.
+A claim alone is insufficient. A missing or conflicting record leaves
+the team held. Never remove a binding or edit the journal to unblock it.

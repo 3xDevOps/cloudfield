@@ -57,11 +57,16 @@ type Stage struct {
 	// ctx names the whole request (fleetsession.StageRequest): a step that
 	// was kept and is asked again as it was is answered nil without keep.
 	Turn func(ctx context.Context, link *workercheck.Link, b hostvm.Binding, op string, keep func() error) error
+	// Room books the n bytes a stream is about to bring, named what in a
+	// refusal, on the ledger of the machine's disks, until release: its
+	// (*disk.Ledger).Book for a new session's growth.
+	Room func(n uint64, what string) (release func(), err error)
 }
 
 // serve takes one stage stream of link's connection. The team is the
 // link's: a stream names none. What it refuses it answers only as
-// refused, since the reason may name this machine's paths.
+// refused, since the reason may name this machine's paths. A stream that
+// admit refuses is answered so before any of its images' bytes are read.
 func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewChannel) {
 	ch, reqs, err := nc.Accept()
 	if err != nil {
@@ -86,6 +91,13 @@ func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewCha
 		answer("header", err)
 		return
 	}
+	release, err := s.admit(ctx, link, h, b)
+	if err != nil {
+		answer(h.Op, err)
+		return
+	}
+	// Last, once nothing received is held under Scratch.
+	defer release()
 	held, err := s.receive(ctx, ch, h, b)
 	defer func() {
 		for _, path := range held {
@@ -116,6 +128,54 @@ func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewCha
 		asked = fleetsession.StateOnly(asked, h.State.Size, digest)
 	}
 	answer(h.Op, s.Turn(asked, link, b, h.Op, func() error { return s.keep(ctx, h, b, held) }))
+}
+
+// errChecked ends the turn admit takes: the checks let the step go on,
+// and the turn keeps nothing.
+var errChecked = errors.New("the step is checked and not kept")
+
+// admit is what a stream passes on its header alone, before a byte of an
+// image is read: each image is no longer than the disk it is of may be,
+// the checks of the step's turn hold for b now, and the machine's ledger
+// books room for all the bytes the stream writes, until release: a pack
+// once, and a disk image twice, since Disks writes its own copy of what
+// is held under Scratch before that is removed. The turn
+// is asked without the request, so a step kept before is checked as any
+// other and nothing is written down. A step that brings no bytes passes
+// with nothing checked or booked: its turn at the commit checks it.
+func (s *Stage) admit(ctx context.Context, link *workercheck.Link, h linkwire.Header, b hostvm.Binding) (release func(), err error) {
+	var need uint64
+	for _, image := range []struct {
+		name   string
+		of     *linkwire.Image
+		most   int64
+		copies uint64
+	}{
+		{"state", h.State, linkwire.ExportMaxState, 2},
+		{"park", h.Park, linkwire.ExportMaxCheckout, 2},
+		{"pack", h.Pack, linkwire.ExportMaxCheckout, 1},
+	} {
+		if image.of == nil {
+			continue
+		}
+		if image.of.Size <= 0 || image.of.Size > image.most {
+			return nil, fmt.Errorf("a %s image of %d bytes is out of bounds", image.name, image.of.Size)
+		}
+		need += image.copies * uint64(image.of.Size)
+	}
+	if need == 0 {
+		return func() {}, nil
+	}
+	if s.Room == nil {
+		return nil, errors.New("this machine books no room for a stage stream's bytes")
+	}
+	switch err = s.Turn(ctx, link, b, h.Op, func() error { return errChecked }); {
+	case err == nil:
+		return nil, errors.New("the step's turn checked nothing")
+	case !errors.Is(err, errChecked):
+		return nil, err
+	}
+	return s.Room(need, "the disks a stage stream brings")
 }
 
 // requestDigest names all a step asks for: its step, session, generation
