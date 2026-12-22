@@ -79,33 +79,21 @@ func planMounts(checkouts, mounts []runtime.Mount, nestedDocker bool, dir string
 			p.mounts = append(p.mounts, guest.Mount{Volume: guest.VolumeHelper, Source: ".", Target: m.ContainerPath, ReadOnly: true})
 			continue
 		}
-		if m.Subpath == "" {
-			info, err := os.Stat(m.HostPath)
-			if err != nil {
-				return plan{}, fmt.Errorf("vm runtime: mount %s at %s: %w", m.HostPath, m.ContainerPath, err)
+		f, err := forwardedOf(m, trusted)
+		if err != nil {
+			return plan{}, err
+		}
+		for i, host := range f.hosts {
+			forward(host, f.targets[i])
+		}
+		if f.dir && m.Port != 0 {
+			if len(f.hosts) != 1 {
+				return plan{}, fmt.Errorf("vm runtime: mount %s with a loopback port holds %d sockets, not one", m.HostPath, len(f.hosts))
 			}
-			if info.Mode()&fs.ModeSocket != 0 && trusted(filepath.Dir(m.HostPath)) {
-				forward(m.HostPath, m.ContainerPath)
-				continue
-			}
-			if info.IsDir() && trusted(m.HostPath) {
-				sockets, others, err := topSockets(m.HostPath)
-				if err != nil {
-					return plan{}, err
-				}
-				for _, name := range sockets {
-					forward(filepath.Join(m.HostPath, name), filepath.Join(m.ContainerPath, name))
-				}
-				if m.Port != 0 {
-					if len(sockets) != 1 {
-						return plan{}, fmt.Errorf("vm runtime: mount %s with a loopback port holds %d sockets, not one", m.HostPath, len(sockets))
-					}
-					p.loopbacks = append(p.loopbacks, guest.Loopback{Port: m.Port, Path: filepath.Join(m.ContainerPath, sockets[0])})
-				}
-				if len(sockets) > 0 && !others {
-					continue
-				}
-			}
+			p.loopbacks = append(p.loopbacks, guest.Loopback{Port: m.Port, Path: f.targets[0]})
+		}
+		if f.whole {
+			continue
 		}
 		overlay := m.Overlay != ""
 		pinned := m.Kind == runtime.MountPinned && m.Subpath != "" && !m.ReadOnly && !overlay
@@ -119,6 +107,42 @@ func planMounts(checkouts, mounts []runtime.Mount, nestedDocker bool, dir string
 		p.mounts = append(p.mounts, guest.Mount{Volume: guest.VolumeData, Source: "docker", Target: "/var/lib/docker"})
 	}
 	return p, nil
+}
+
+// forwarded is the unix sockets of one mount that are forwarded, each
+// host path with where the VM sees it.
+type forwarded struct {
+	hosts, targets []string
+	// dir is a mount that is a trusted directory.
+	dir bool
+	// whole is a mount with nothing left to share.
+	whole bool
+}
+
+func forwardedOf(m runtime.Mount, trusted func(dir string) bool) (forwarded, error) {
+	if m.Subpath != "" {
+		return forwarded{}, nil
+	}
+	info, err := os.Stat(m.HostPath)
+	if err != nil {
+		return forwarded{}, fmt.Errorf("vm runtime: mount %s at %s: %w", m.HostPath, m.ContainerPath, err)
+	}
+	if info.Mode()&fs.ModeSocket != 0 && trusted(filepath.Dir(m.HostPath)) {
+		return forwarded{hosts: []string{m.HostPath}, targets: []string{m.ContainerPath}, whole: true}, nil
+	}
+	if !info.IsDir() || !trusted(m.HostPath) {
+		return forwarded{}, nil
+	}
+	sockets, others, err := topSockets(m.HostPath)
+	if err != nil {
+		return forwarded{}, err
+	}
+	f := forwarded{dir: true, whole: len(sockets) > 0 && !others}
+	for _, name := range sockets {
+		f.hosts = append(f.hosts, filepath.Join(m.HostPath, name))
+		f.targets = append(f.targets, filepath.Join(m.ContainerPath, name))
+	}
+	return f, nil
 }
 
 func rootOnly(dir string) bool {

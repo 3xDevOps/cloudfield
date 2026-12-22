@@ -161,6 +161,9 @@ type Config struct {
 	// Egress points a run of a workspace with egress control on at the egress
 	// proxy; nil fails such a launch.
 	Egress EgressProxy
+	// WorkerSessions has workers make the sandboxes of the sessions it
+	// takes; nil has this server make every sandbox.
+	WorkerSessions WorkerSessions
 	// Carry confines carried sessions; nil confines none.
 	Carry Confiner
 	// CarryStarts asks the owner of a session held to a carried start that
