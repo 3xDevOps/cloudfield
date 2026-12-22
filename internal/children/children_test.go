@@ -73,6 +73,8 @@ type fakeRuns struct {
 	// attempts counts the launches asked for.
 	full     error
 	attempts int
+	// failTask is a task whose launch fails at run time.
+	failTask string
 	// beside is how many times HelperPlacement answers that the
 	// subsession runs beside its parent, before it answers with a reason.
 	beside int
@@ -133,6 +135,9 @@ func (f *fakeRuns) RunCLI(_ context.Context, run domain.RunID) string {
 func (f *fakeRuns) LaunchWithOptions(ctx context.Context, ws domain.WorkspaceID, member, account domain.MemberID, task, harness string, mode domain.LaunchMode, opts domain.LaunchOptions) (*domain.Run, error) {
 	f.inflight.Add(1)
 	defer f.inflight.Add(-1)
+	if f.failTask != "" && strings.Contains(task, f.failTask) {
+		panic("task not handled")
+	}
 	f.mu.Lock()
 	f.attempts++
 	full := f.full
@@ -1193,6 +1198,26 @@ func TestNoticesSurviveAFailedDelivery(t *testing.T) {
 	}
 	if notices != 1 {
 		t.Fatalf("parent got %d ended notices after a failed delivery, want 1", notices)
+	}
+}
+
+func TestALaunchTheServerFailsToHandleIsRefused(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
+	h.runs.failTask = "review the failing commit"
+	failing := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: h.runs.failTask})
+	other := h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex"})
+	h.settle()
+	const want = "Cloudfield could not handle its launch: task not handled"
+	if c, err := h.db.GetChild(h.ctx, domain.RunID(failing.RunID)); err != nil || c.State != domain.ChildRefused || c.Error != want {
+		t.Errorf("failing subsession = %+v, %v; want it refused: %s", c, err, want)
+	}
+	if c, err := h.db.GetChild(h.ctx, domain.RunID(other.RunID)); err != nil || c.State != domain.ChildStarted {
+		t.Errorf("other subsession = %+v, %v; want it started", c, err)
+	}
+	if len(h.mail.sent) != 1 || !strings.Contains(h.mail.sent[0].body, want) {
+		t.Errorf("notices = %+v, want one that says why", h.mail.sent)
 	}
 }
 

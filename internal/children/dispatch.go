@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/fallback"
 	"github.com/3xDevOps/cloudfield/internal/linear"
@@ -142,8 +143,24 @@ func (s *Service) triable(ctx context.Context, list []*domain.ChildReservation, 
 // launch starts a reserved child, again while its attempt asks for that.
 func (s *Service) launch(ctx context.Context, c *domain.ChildReservation, waitLimit time.Duration) {
 	defer s.setInFlight(c.RunID, false)
-	for s.attempt(ctx, c, waitLimit) {
+	contain.Run("launch a subsession", string(c.RunID), func() {
+		for s.attempt(ctx, c, waitLimit) {
+		}
+	}, func(err error) { s.refuse(ctx, c, "Cloudfield could not handle its launch: "+err.Error()) })
+}
+
+// refuse ends c, which was launching, for reason, and tells its parent.
+func (s *Service) refuse(ctx context.Context, c *domain.ChildReservation, reason string) {
+	if err := s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildRefused, reason, domain.ChildLaunching); err != nil {
+		slog.Warn("subsessions: refuse subsession", "child", c.RunID, "error", err)
+		return
 	}
+	s.cfg.Runs.DropReservedSpare(c.OwnerID, c.RunID)
+	s.countWaitEnd(ctx, c, "refused", s.cfg.Now())
+	s.publish(ctx, c.ParentRunID, "")
+	// A child that never started has no run to send from.
+	_ = s.notify(ctx, c.ParentRunID, c.ParentRunID,
+		fmt.Sprintf("Subsession %s (%s) did not start: %s", c.RunID, c.Purpose, reason), "child-refused:"+string(c.RunID))
 }
 
 // attempt re-admits a reserved child exactly as a run launch is admitted,
@@ -166,18 +183,7 @@ func (s *Service) attempt(ctx context.Context, c *domain.ChildReservation, waitL
 			s.countWaitEnd(ctx, c, "cancelled", s.cfg.Now())
 		}
 	}
-	refuse := func(reason string) {
-		if err := s.cfg.Store.SetChildState(ctx, c.RunID, domain.ChildRefused, reason, domain.ChildLaunching); err != nil {
-			slog.Warn("subsessions: refuse subsession", "child", c.RunID, "error", err)
-			return
-		}
-		s.cfg.Runs.DropReservedSpare(c.OwnerID, c.RunID)
-		s.countWaitEnd(ctx, c, "refused", s.cfg.Now())
-		s.publish(ctx, c.ParentRunID, "")
-		// A child that never started has no run to send from.
-		_ = s.notify(ctx, c.ParentRunID, c.ParentRunID,
-			fmt.Sprintf("Subsession %s (%s) did not start: %s", c.RunID, c.Purpose, reason), "child-refused:"+string(c.RunID))
-	}
+	refuse := func(reason string) { s.refuse(ctx, c, reason) }
 	// Room that comes after its wait is over starts it no more.
 	waitOver := func() string {
 		if c.Error == "" || s.cfg.Now().Sub(c.CreatedAt) < waitLimit {
