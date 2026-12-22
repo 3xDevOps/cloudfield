@@ -22,6 +22,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/internal/wakepool"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 )
@@ -64,6 +65,8 @@ type Residents struct {
 	removals *workerrelease.Removals
 	// stages is set by BindStages.
 	stages *stages
+	// accounts is set by BindAccounts.
+	accounts *Accounts
 }
 
 // outlet opens a stream on one link's connection, which ends with ctx.
@@ -107,8 +110,10 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 		return reply, nil
 	}
 	// A boot waits the turn the session's exports and releases take, so
-	// none reads or removes the VM while it starts.
-	if req.GetOp() == "boot" {
+	// none reads or removes the VM while it starts. Where the machine
+	// keeps accounts, every call that wakes a VM or puts it to sleep
+	// takes it, so the accounts are told of each in the order it happened.
+	if op := req.GetOp(); op == "boot" || op != "" && r.accounted() != nil {
 		leave, turnErr := r.turn(ctx, l.Team.String()+"/"+req.GetRunId())
 		if turnErr != nil {
 			return nil, status.FromContextError(turnErr).Err()
@@ -145,11 +150,32 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 		ctx = hostvm.LaterBoot(ctx, record.Generation, func() error { return r.wakes(l, record) })
 	}
 	id := callID(record.Controller, req)
+	settle := func(Outcome) {}
+	if op := req.GetOp(); (op == "boot" || op == "resume") && r.accounted() != nil {
+		// A wake this machine answered before asks for no floor again.
+		earlier, askErr := r.teams.Call(ctx, &hostpb.CallRequest{OpId: id, RunId: req.GetRunId(), Generation: req.GetGeneration()})
+		if askErr != nil {
+			return nil, errUntaken
+		}
+		if !earlier.GetRepeat() {
+			var noFloor *errNoFloor
+			if settle, err = r.floor(l.Team, req.GetRunId(), req.GetGeneration(), wakepool.Wake, id, 0); errors.As(err, &noFloor) {
+				reply.Error, reply.RefusedClass = noFloor.Error(), string(noFloor.class)
+				return reply, nil
+			} else if err != nil {
+				return nil, errUntaken
+			}
+		}
+	}
 	answer, err := r.teams.Call(ctx, &hostpb.CallRequest{
 		OpId: id, RunId: req.GetRunId(), Generation: req.GetGeneration(), Seq: req.GetSeq(), Op: req.GetOp(),
 	})
+	settle(outcome(answer.GetStatus(), err))
 	if err != nil {
 		return nil, errUntaken
+	}
+	if op := req.GetOp(); (op == "pause" || op == "stop") && answer.GetStatus() == hostcall.StatusDone {
+		r.slept(l.Team, req.GetRunId(), req.GetGeneration())
 	}
 	reply.Status, reply.Repeat, reply.State, reply.RefusedClass = answer.GetStatus(), answer.GetRepeat(), answer.GetState(), answer.GetRefusedClass()
 	// The machine's own words name its paths and its other VMs.

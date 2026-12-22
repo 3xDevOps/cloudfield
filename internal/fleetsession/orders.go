@@ -19,6 +19,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
+	"github.com/3xDevOps/cloudfield/internal/wakepool"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
@@ -109,7 +110,8 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 	defer done()
 
 	// A create the checks already hold is answered from the record, also
-	// while this machine takes no new VM.
+	// while this machine takes no new VM, and asks for no floor.
+	settle := func(Outcome) {}
 	record, err := r.sessions.worker.VM(l, run)
 	switch {
 	case err != nil && !errors.Is(err, workercheck.ErrNoSuchSession):
@@ -129,14 +131,29 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 			reply.Error = "the session has a VM on this machine, which is removed before another is made for it"
 			return reply, nil
 		}
+		// Before the checks write the create down: a create the machine's
+		// accounts give no floor uses no generation.
+		var noFloor *errNoFloor
+		if settle, err = r.floor(l.Team, run, generation, wakepool.Start, s.CreateID, 1); errors.As(err, &noFloor) {
+			reply.Error, reply.RefusedClass = noFloor.Error(), string(noFloor.class)
+			return reply, nil
+		} else if err != nil {
+			return nil, errUntaken
+		}
 	}
+	// What is not known to have failed leaves the floor held, for the
+	// first boot or for whoever finds out what became of the create.
+	became := OutcomePending
+	defer func() { settle(became) }()
 	created, err := r.sessions.worker.CreateUnderOrder(l, statement, workercheck.Request{
 		Session: run, Kind: string(vmkind.Session), Class: s.Class, Shape: shape, EndsAt: s.EndBy.Time,
 	}, r.now())
 	switch {
 	case errors.Is(err, workercheck.ErrLinkClosed):
+		became = OutcomeFailed
 		return nil, refused(err)
 	case slices.ContainsFunc(orderRefusals, func(refusal error) bool { return errors.Is(err, refusal) }):
+		became = OutcomeFailed
 		reply.Error = err.Error()
 		if errors.Is(err, workercheck.ErrOverLimits) {
 			reply.RefusedClass = string(hostcall.ClassTeam)
@@ -166,6 +183,9 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 		return nil, errUntaken
 	}
 	if admitted.GetStatus() != hostcall.StatusDone {
+		if made := outcome(admitted.GetStatus(), nil); made == OutcomeFailed {
+			became = OutcomeFailed
+		}
 		relay(reply, admitted, generation)
 		return reply, nil
 	}
@@ -185,6 +205,10 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 	})
 	if err != nil {
 		return nil, errUntaken
+	}
+	// A VM that was made keeps its floor until its first boot.
+	if outcome(answer.GetStatus(), nil) == OutcomeFailed {
+		became = OutcomeFailed
 	}
 	relay(reply, answer, generation)
 	return reply, nil
@@ -244,10 +268,24 @@ func (r *Residents) FirstBoot(ctx context.Context, req *hostpb.CallRequest) (*ho
 		return nil, err
 	}
 	defer done()
+	// The floor its create was given: the same attempt, asked again.
+	settle, err := r.floor(l.Team, record.Session, record.Generation, wakepool.Start, record.Grant, 0)
+	var noFloor *errNoFloor
+	if errors.As(err, &noFloor) {
+		reply.Error, reply.RefusedClass = noFloor.Error(), string(noFloor.class)
+		return reply, nil
+	} else if err != nil {
+		return nil, errUntaken
+	}
 	ctx = hostvm.FirstBoot(ctx, record.Generation, record.EndsAt, func() error { return r.stands(l, record) })
 	answer, err := r.teams.Call(ctx, &hostpb.CallRequest{
 		OpId: callID(record.Controller, req), RunId: req.GetRunId(), Generation: req.GetGeneration(), Seq: req.GetSeq(), Op: "boot",
 	})
+	// A first boot that did not start the VM leaves it as it was made,
+	// with its floor.
+	if err == nil && answer.GetStatus() == hostcall.StatusDone {
+		settle(OutcomeUp)
+	}
 	if err != nil {
 		return nil, errUntaken
 	}
