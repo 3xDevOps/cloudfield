@@ -1,6 +1,6 @@
 import { isAdminRole } from '@/lib/permissions'
 import { memberName as storeMemberName } from '@/lib/member-name'
-import { diskLimitPrefix, guestStoppedPrefix, needsInputPrefix, plainReason, sandboxNotStartedPrefix } from '@/lib/reasons'
+import { diskLimitPrefix, guestStoppedPrefix, needsInputPrefix, plainReason, sandboxNotStartedPrefix, terminalFailedPrefix } from '@/lib/reasons'
 import { isSudo } from '@/lib/run-requests'
 import type {
   EdgeNotice,
@@ -139,8 +139,14 @@ export function agentNotRunning(run: Pick<Run, 'mode' | 'conversation_error'>): 
 
 export const terminalAction: PrimaryAction = { kind: 'open', label: 'Open terminal' }
 
+const terminalFailed = (run: RunRecord) => run.reason?.startsWith(terminalFailedPrefix) === true
+
 const answerIn = (run: RunRecord, enhancedLabel: string): PrimaryAction =>
-  isEnhanced(run) ? { kind: 'open', label: enhancedLabel } : terminalAction
+  isEnhanced(run) ? { kind: 'open', label: enhancedLabel } : terminalFailed(run) ? openAction : terminalAction
+
+// A request the session's terminal takes the answer to, or why that terminal ended.
+const inTerminal = (run: RunRecord, request: string) =>
+  terminalFailed(run) ? run.reason! : `${request}: answer in the terminal`
 
 // `outcome_unseen` is owner-scoped on the server.
 export function awaitingReview(run: Pick<Run, 'status' | 'outcome_unseen' | 'state'>): boolean {
@@ -274,7 +280,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     background: true,
     holds: (run) => nativeRequests(run, ['permission']).length > 0,
     resolvers: (run, ctx) => [run.member_id, controller(run, ctx)],
-    reason: (run) => (isEnhanced(run) ? 'Permission requested' : 'Permission: answer in the terminal'),
+    reason: (run) => (isEnhanced(run) ? 'Permission requested' : inTerminal(run, 'Permission')),
     action: (run) => answerIn(run, 'Answer'),
     since: requestOpened,
   }),
@@ -283,7 +289,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
     target: 'request',
     holds: (run) => nativeRequests(run, questionKinds).length > 0,
     resolvers: (run, ctx) => [run.member_id, controller(run, ctx)],
-    reason: (run) => (isEnhanced(run) ? 'Question from the agent' : 'Question: answer in the terminal'),
+    reason: (run) => (isEnhanced(run) ? 'Question from the agent' : inTerminal(run, 'Question')),
     action: (run) => answerIn(run, 'Answer'),
     since: requestOpened,
   }),
@@ -381,7 +387,7 @@ export const needsYouConditions: NeedsYouCondition[] = [
       // Only owed-wake's reason leaves out what to do, and a Background session takes no reply.
       if (stalled) return `Stalled: ${(run.reason ?? '').replace(/^(wait broken|Stalled): /, '')}${stalled === 'owed-wake' && run.mode !== 'headless' ? ' · reply to continue' : ''}`
       if (waitBroken(run)) return `Wait broken: ${run.reason!.slice(waitBrokenPrefix.length)} · reply to continue`
-      return asks(run) || leftAccount(run) || diskLimited(run) || guestStopped(run) || sandboxNotStarted(run) ? plainReason(run.reason!) : 'Open the session to see its request'
+      return asks(run) || leftAccount(run) || diskLimited(run) || guestStopped(run) || sandboxNotStarted(run) || terminalFailed(run) ? plainReason(run.reason!) : 'Open the session to see its request'
     },
     // A Background run takes no input.
     action: (run) => {

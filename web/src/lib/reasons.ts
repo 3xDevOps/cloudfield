@@ -11,6 +11,8 @@ export const diskLimitPrefix = 'disk limit: '
 export const guestStoppedPrefix = 'VM stopped: '
 // Mirrors domain.SandboxNotStartedReasonPrefix.
 export const sandboxNotStartedPrefix = 'sandbox did not start: '
+// Mirrors domain.TerminalFailedReasonPrefix.
+export const terminalFailedPrefix = "Cloudfield could not handle this session's terminal: "
 
 // Mirrors the reason strings internal/scheduler, internal/agentstatus and internal/coord write.
 const stopReasons: Record<string, string> = {

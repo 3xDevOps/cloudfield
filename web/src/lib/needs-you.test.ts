@@ -605,6 +605,18 @@ describe('needs you conditions', () => {
     const parked = record({ status: 'needs-attention', state: 'needs-you', reason: 'sandbox did not start: fake runtime: no room to start' })
     expect(presentRun(parked, stateContext())).toMatchObject({ state: 'needs-you', reason: 'Sandbox did not start: fake runtime: no room to start' })
   })
+
+  it.each([
+    ['no request', []],
+    ['a permission', [{ id: 'request_1', session_id: 's', kind: 'permission' }]],
+    ['a question', [{ id: 'request_1', session_id: 's', kind: 'question' }]],
+  ] satisfies [string, Run['pending_inputs']][])("words a session whose terminal ended with the server's error, with %s open", (_, pending_inputs) => {
+    const reason = "Cloudfield could not handle this session's terminal: title not handled"
+    const parked = record({ status: 'needs-attention', state: 'needs-you', reason, pending_inputs })
+    const shown = presentRun(parked, stateContext())
+    expect(shown).toMatchObject({ state: 'needs-you', reason })
+    expect(shown.needsYou?.action(parked)).toEqual({ kind: 'open', label: 'Open' })
+  })
 })
 
 describe('viewer scoping', () => {

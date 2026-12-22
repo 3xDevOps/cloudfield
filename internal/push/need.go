@@ -231,7 +231,7 @@ func needsOf(run *domain.Run, inputs []domain.RunInputRequest, held bool) []*nee
 		}
 	}
 	for _, request := range agentInputs(inputs, "permission") {
-		body := "Permission: answer in the terminal"
+		body := inTerminal(run, "Permission")
 		if run.ACP {
 			body = "Permission requested"
 		}
@@ -239,7 +239,7 @@ func needsOf(run *domain.Run, inputs []domain.RunInputRequest, held bool) []*nee
 	}
 	if !background {
 		for _, request := range agentInputs(inputs, "question", "form", "extension_ui") {
-			body := "Question: answer in the terminal"
+			body := inTerminal(run, "Question")
 			if run.ACP {
 				body = "Question from the agent"
 			}
@@ -264,6 +264,15 @@ func needsOf(run *domain.Run, inputs []domain.RunInputRequest, held bool) []*nee
 		n.began = *run.StatusChangedAt
 	}
 	return []*need{n}
+}
+
+// inTerminal words a request run's terminal takes the answer to, or why that
+// terminal ended.
+func inTerminal(run *domain.Run, request string) string {
+	if strings.HasPrefix(run.Reason, domain.TerminalFailedReasonPrefix) {
+		return clip(run.Reason, maxBodyRunes)
+	}
+	return request + ": answer in the terminal"
 }
 
 // finishedOf announces a success ready for review once and quietly: it asks
@@ -314,7 +323,7 @@ func statusBody(run *domain.Run) string {
 		if rest, ok := strings.CutPrefix(run.Reason, needsInputPrefix); ok {
 			return rest
 		}
-		if strings.HasPrefix(run.Reason, usageLimitPrefix) {
+		if strings.HasPrefix(run.Reason, usageLimitPrefix) || strings.HasPrefix(run.Reason, domain.TerminalFailedReasonPrefix) {
 			return run.Reason
 		}
 		if run.Reason == interrupted {

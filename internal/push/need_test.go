@@ -33,6 +33,8 @@ func TestNeedOf(t *testing.T) {
 	carriedOnly := domain.CarriedOnlyReasonPrefix + " It cannot right now: a repository uses Git LFS. Fix that, or start a new session."
 	carriedChild := domain.CarriedParentReasonPrefix + " and it cannot right now: a repository uses Git LFS. Fix that, or start a new session."
 
+	const terminalFailed = "Cloudfield could not handle this session's terminal: title not handled"
+
 	for _, tc := range []struct {
 		name   string
 		run    *domain.Run
@@ -55,6 +57,9 @@ func TestNeedOf(t *testing.T) {
 		{name: "a summary that reads like a stopped VM", run: parked(domain.ActivityWaitingAgents, "VM stopped: waiting on the rebuild", enhanced)},
 		{name: "a summary that reads like a failed start", run: parked(domain.ActivityWaitingTools, "sandbox did not start: retrying", enhanced)},
 		{name: "sandbox did not start", run: parked(needsYou, "sandbox did not start: fake runtime: no room to start"), want: "Sandbox did not start: fake runtime: no room to start"},
+		{name: "terminal failed", run: parked(needsYou, terminalFailed), want: terminalFailed},
+		{name: "terminal failed with a permission open", run: parked(needsYou, terminalFailed), inputs: permission, want: terminalFailed},
+		{name: "terminal failed with a question open", run: parked(needsYou, terminalFailed), inputs: question, want: terminalFailed},
 		{name: "enhanced turn ended", run: parked(waiting, "turn ended without a report", enhanced)},
 		{name: "stalled", run: parked(waiting, "stalled: no output for 10m0s", enhanced)},
 		{name: "stale wait", run: parked(waiting, "no update for 30m", enhanced)},

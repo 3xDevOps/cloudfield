@@ -450,6 +450,15 @@ func (r *attentionRun) firstInput(kinds ...string) *domain.RunInputRequest {
 	return nil
 }
 
+// inTerminal words a request the session's terminal takes the answer to, or
+// why that terminal ended.
+func (r *attentionRun) inTerminal(request string) string {
+	if strings.HasPrefix(r.run.Reason, domain.TerminalFailedReasonPrefix) {
+		return r.run.Reason
+	}
+	return request + ": answer in the terminal"
+}
+
 type carryRequest struct {
 	input domain.RunInputRequest
 	req   carry.Request
@@ -569,7 +578,7 @@ var attentionRows = []attentionRow{
 		holds:      func(r *attentionRun, _ attentionViewer) bool { return r.firstInput("permission") != nil },
 		resolvers:  ownerOrController,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
-			item.Reason = "Permission: answer in the terminal"
+			item.Reason = r.inTerminal("Permission")
 			if r.run.ACP {
 				item.Reason = "Permission requested"
 			}
@@ -581,7 +590,7 @@ var attentionRows = []attentionRow{
 		holds:     func(r *attentionRun, _ attentionViewer) bool { return r.firstInput(questionKinds...) != nil },
 		resolvers: ownerOrController,
 		fill: func(r *attentionRun, _ attentionViewer, item *protocol.AttentionItem) {
-			item.Reason = "Question: answer in the terminal"
+			item.Reason = r.inTerminal("Question")
 			if r.run.ACP {
 				item.Reason = "Question from the agent"
 			}
@@ -687,7 +696,8 @@ var attentionRows = []attentionRow{
 			case strings.HasPrefix(reason, waitBrokenPrefix):
 				item.Reason = "Wait broken: " + strings.TrimPrefix(reason, waitBrokenPrefix) + warning + " · reply to continue"
 			case strings.HasPrefix(reason, needsInputPrefix), strings.HasPrefix(reason, usageLimitPrefix), strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix),
-				strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix), strings.HasPrefix(reason, domain.DiskLimitReasonPrefix):
+				strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix), strings.HasPrefix(reason, domain.DiskLimitReasonPrefix),
+				strings.HasPrefix(reason, domain.TerminalFailedReasonPrefix):
 				item.Reason = plainReason(reason) + warning
 			default:
 				item.Reason = "Open the session to see its request"
