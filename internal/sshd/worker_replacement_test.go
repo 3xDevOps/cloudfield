@@ -210,4 +210,24 @@ func TestAReplacementStagesOnItsDestinationsAdmittedLink(t *testing.T) {
 	if strings.Join(sent, " ") != "create-2 boot-2" || calls != "create-2 boot-2" {
 		t.Fatalf("the replacement sent %q and the worker took %q", sent, calls)
 	}
+
+	// A VM that is made and not started: the create alone, under the
+	// same checks, and nothing for another replacement.
+	asked := len(checks)
+	if err = worker.Make(ctx, dst); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	calls = strings.Join(b.calls, " ")
+	b.mu.Unlock()
+	if strings.Join(sent, " ") != "create-2 boot-2 create-2" || calls != "create-2 boot-2 create-2" || len(checks) != asked+2 {
+		t.Fatalf("Make sent %q, the worker took %q, after %d checks; want the create alone, checked before and after", sent, calls, len(checks)-asked)
+	}
+	if err = worker.Make(ctx, other); err == nil || len(sent) != 3 {
+		t.Fatalf("Make for another replacement = %v, after %d calls", err, len(sent))
+	}
+	failAt = len(checks) + 1
+	if err = worker.Make(ctx, dst); err == nil || len(sent) != 3 {
+		t.Fatalf("Make with the destination no longer reserved = %v, after %d calls", err, len(sent))
+	}
 }

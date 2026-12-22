@@ -219,14 +219,22 @@ func (s *workerSessions) replacement(ctx context.Context, src workerrecovery.Ses
 		return none, nothing, err
 	}
 	target := workerrecovery.Target{Source: src, Worker: dst.Worker, Generation: generation}
+	// hold has the streams serve the made destination in place of the
+	// lost sandbox, whose record they keep, once the pair is confirmed
+	// again.
+	hold := func(ctx context.Context) error {
+		if confirmErr := confirm(ctx); confirmErr != nil {
+			return confirmErr
+		}
+		return s.streams.Hold(ctx, src.Run, src.Generation, dst.Worker, generation, dst.Spec)
+	}
 	worker, err := sshd.Replacement{
 		Links: s.control.Links, Scope: s.scope, Order: order, Dst: target, Create: dst.Request.CreateID,
 		SendCreate: func(ctx context.Context) (*hostpb.CallReply, error) { return s.placer.Create(ctx, want, prepared.Spec) },
-		// A sandbox that is made again boots with its home: the streams
-		// hold it in place of the lost one, whose record they keep, just
-		// before its first boot.
+		// A sandbox that is made again boots with its home: it is held
+		// just before its first boot.
 		SendFirstBoot: func(ctx context.Context) (*hostpb.CallReply, error) {
-			if holdErr := s.streams.Hold(ctx, src.Run, src.Generation, dst.Worker, generation, dst.Spec); holdErr != nil {
+			if holdErr := hold(ctx); holdErr != nil {
 				return nil, holdErr
 			}
 			return s.placer.FirstBoot(ctx, run, generation)
@@ -244,7 +252,7 @@ func (s *workerSessions) replacement(ctx context.Context, src workerrecovery.Ses
 	}
 	return target, workerreplace.Replacement{
 		Recovery: s.recovery, Engine: engine, Records: s.db, Now: time.Now,
-		Worker: heldReplacement{Worker: worker, unhold: func(ctx context.Context) error { return s.streams.Unhold(ctx, src.Run, generation) }},
+		Worker: heldReplacement{Worker: worker, hold: hold, unhold: func(ctx context.Context) error { return s.streams.Unhold(ctx, src.Run, generation) }},
 		Reserved: func(ctx context.Context, to workerrecovery.Target) error {
 			if to != target {
 				return fmt.Errorf("server: the replacement of session %s is on %s at generation %d, not what is asked", run, target.Worker, target.Generation)
@@ -254,12 +262,21 @@ func (s *workerSessions) replacement(ctx context.Context, src workerrecovery.Ses
 	}, nil
 }
 
-// heldReplacement is a replacement's worker whose discard also gives up
-// the streams held for the sandbox it made: what is stored of the sandbox
-// it would have replaced stays for the next attempt.
+// heldReplacement is a replacement's worker with the streams of the
+// sandbox it makes. A sandbox that is made and not started is held at
+// once, so the handover finds it held as one that was started is. Its
+// discard also gives up what was held: what is stored of the sandbox it
+// would have replaced stays for the next attempt.
 type heldReplacement struct {
 	workerreplace.Worker
-	unhold func(ctx context.Context) error
+	hold, unhold func(ctx context.Context) error
+}
+
+func (h heldReplacement) Make(ctx context.Context, dst workerrecovery.Target) error {
+	if err := h.Worker.Make(ctx, dst); err != nil {
+		return err
+	}
+	return h.hold(ctx)
 }
 
 func (h heldReplacement) Discard(ctx context.Context, dst workerrecovery.Target) error {

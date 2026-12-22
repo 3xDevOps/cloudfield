@@ -8,11 +8,14 @@ import (
 	"io"
 	"maps"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
@@ -23,6 +26,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/workerlifecycle"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
 	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
+	"github.com/3xDevOps/cloudfield/internal/workerreplace"
 )
 
 // replacementCase is a session whose sandbox of generation 2 on worker-a
@@ -211,13 +215,26 @@ func (p *replacementProof) replace(run string) *WorkerReplace {
 	}
 }
 
-// A replacement is assembled only on proof: the exact stored create of
-// the lost sandbox, a loss its authority confirms, a destination selected
-// for exactly what was prepared and shown to run this server's build, and
-// the pair confirmed before anything is sent and again afterwards, also
-// once the destination's create left. Without proof nothing is selected,
-// and a replacement that cannot restore leaves the session where it was.
-func TestAReplacementIsAssembledOnlyOnProof(t *testing.T) {
+// lostCase is a real controller with a session whose sandbox of
+// generation 1 is made, placed and served on w0, the worker that is lost,
+// and what a create of generation 2 would send.
+type lostCase struct {
+	e          *evidenceSite
+	run        domain.RunID
+	id         string
+	src        workerrecovery.Session
+	want       workerrecovery.Target
+	ports      map[uint32]string
+	layout     string
+	next       *hostpb.HostSpec
+	nextLayout string
+	made       workerplacement.Reservation
+	// keep stores a reservation anew with its create in state.
+	keep func(r workerplacement.Reservation, state string)
+}
+
+func newLostCase(t *testing.T) *lostCase {
+	t.Helper()
 	e, _ := newEvidenceSite(t)
 	ctx := t.Context()
 	s := e.s
@@ -295,6 +312,21 @@ func TestAReplacementIsAssembledOnlyOnProof(t *testing.T) {
 	}
 	src := workerrecovery.Session{Team: workersTeam, Worker: "w0", Run: run, Generation: 1}
 	want := workerrecovery.Target{Source: src, Worker: "w1", Generation: 2}
+	return &lostCase{e: e, run: run, id: id, src: src, want: want, ports: ports, layout: layout, next: next, nextLayout: nextLayout, made: made, keep: store1}
+}
+
+// A replacement is assembled only on proof: the exact stored create of
+// the lost sandbox, a loss its authority confirms, a destination selected
+// for exactly what was prepared and shown to run this server's build, and
+// the pair confirmed before anything is sent and again afterwards, also
+// once the destination's create left. Without proof nothing is selected,
+// and a replacement that cannot restore leaves the session where it was.
+func TestAReplacementIsAssembledOnlyOnProof(t *testing.T) {
+	c := newLostCase(t)
+	ctx := t.Context()
+	e, s, run, id, src, want := c.e, c.e.s, c.run, c.id, c.src, c.want
+	ports, layout, next, nextLayout, made, store1 := c.ports, c.layout, c.next, c.nextLayout, c.made, c.keep
+	var err error
 
 	// With no proof configured nothing is asked or selected.
 	selected := e.site.selected.Load()
@@ -414,5 +446,143 @@ func TestAReplacementIsAssembledOnlyOnProof(t *testing.T) {
 	s.routes.mu.Unlock()
 	if left.Worker != "w0" || left.Generation != 1 || left.Held != nil || !left.Stopped || !maps.Equal(left.Sockets, ports) {
 		t.Fatalf("after the failed replacement the route is %+v with %+v; want w0's, stopped, nothing held", left, left.Held)
+	}
+}
+
+// A sandbox that was made and held in place of a lost one becomes the
+// session's own only with its handover recorded, also when the hold or
+// the handover was cut short: the lifecycle's own retry holds nothing
+// anew, takes the held sandbox from the stored handover and confirms its
+// streams, which is what a later boot asks first. One that was never
+// held, as after a handover nobody checked, is handed nothing.
+func TestAHeldReplacementIsHandedOverFromItsRecord(t *testing.T) {
+	c := newLostCase(t)
+	ctx := t.Context()
+	s, run, id := c.e.s, c.run, c.id
+	dst, err := s.placer.Select(ctx, workerplacement.Want{Session: id, Generation: 2, Class: "std", EndBy: time.Now().Add(time.Hour)}, c.next)
+	if err != nil || dst.Worker != "w1" {
+		t.Fatalf("the destination's selection is %+v, %v", dst, err)
+	}
+	route := func() workerRoute {
+		s.routes.mu.Lock()
+		defer s.routes.mu.Unlock()
+		return s.routes.routes[id]
+	}
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	handover := store.Handover{
+		Run: run, FromMachine: "w0", FromGeneration: 1, ToMachine: "w1", ToGeneration: 2, LostAt: at, At: at,
+		Point: artifact.Point{Capture: artifact.Capture{Run: run, Generation: 1, Wake: 1, At: at}, Manifest: artifact.Digest{1}, Size: 1, Disk: artifact.Digest{2}},
+	}
+
+	// Not made yet: nothing is held, and nothing is handed over.
+	if err = s.streams.Hold(ctx, run, 1, "w1", 2, dst.Spec); err == nil {
+		t.Fatal("a destination that is not made was held")
+	}
+	c.keep(dst, hostcall.StatusDone)
+	if err = s.handedOver(ctx, run, 1, 2); err == nil {
+		t.Fatal("a sandbox that was never held was handed the route")
+	}
+	if got := route(); got.Worker != "w0" || got.Generation != 1 || got.Held != nil {
+		t.Fatalf("a refused handover changed the route to %+v", got)
+	}
+
+	// Made and held, as a parked checkout's sandbox is at once and a
+	// started one before its first boot: still the lost sandbox's record.
+	if err = s.streams.Hold(ctx, run, 1, "w1", 2, dst.Spec); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.handedOver(ctx, run, 1, 2); err == nil {
+		t.Fatal("a held sandbox was handed the route with no handover recorded")
+	}
+	if got := route(); got.Worker != "w0" || got.Generation != 1 || got.Held == nil || got.Held.Worker != "w1" || got.Held.Generation != 2 || got.Held.Spec != dst.Spec {
+		t.Fatalf("the held route is %+v with %+v", got, got.Held)
+	}
+	// The boot of the lost sandbox, and a boot of the held one before its
+	// handover, are served nothing.
+	if err = s.routed(ctx, run, "w0", 1); err == nil {
+		t.Fatal("the lost sandbox was served again while another is held")
+	}
+	if err = s.routed(ctx, run, "w1", 2); err == nil {
+		t.Fatal("the held sandbox's boot was confirmed before its handover")
+	}
+
+	// The handover is recorded and its answer lost: the lifecycle's retry
+	// reads the placed row and the stored handover, and confirms the held
+	// sandbox's streams.
+	if err = s.db.HandOverRun(ctx, handover); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.lifecycle.Route(ctx, run); err != nil {
+		t.Fatalf("Route after the handover: %v", err)
+	}
+	got := route()
+	if got.Worker != "w1" || got.Generation != 2 || got.Spec != dst.Spec || got.Held != nil || got.Stopped || !maps.Equal(got.Sockets, c.ports) {
+		t.Fatalf("after the handover the route is %+v with %+v; want w1's own", got, got.Held)
+	}
+	// Asked again, as after another interruption, it changes nothing, and
+	// what a boot asks first is confirmed.
+	if err = s.lifecycle.Route(ctx, run); err != nil {
+		t.Fatalf("Route asked again: %v", err)
+	}
+	if err = s.routed(ctx, run, "w1", 2); err != nil {
+		t.Fatalf("the streams of the sandbox that took over: %v", err)
+	}
+	if again := route(); !reflect.DeepEqual(again, got) {
+		t.Fatalf("a repeated Route changed the route to %+v", again)
+	}
+	if err = s.routed(ctx, run, "w0", 1); err == nil {
+		t.Fatal("the sandbox that left was served after the handover")
+	}
+	if _, err = s.streams.DialGuest(ctx, id, 1, 1024); err == nil {
+		t.Fatal("the generation that left was dialed after the handover")
+	}
+}
+
+// madeWorker stands in for a replacement's worker: it records each step
+// and fails the one named.
+type madeWorker struct {
+	workerreplace.Worker
+	steps []string
+	fail  string
+}
+
+func (w *madeWorker) step(name string) error {
+	w.steps = append(w.steps, name)
+	if w.fail == name {
+		return errors.New(name + " failed")
+	}
+	return nil
+}
+
+func (w *madeWorker) Make(context.Context, workerrecovery.Target) error    { return w.step("make") }
+func (w *madeWorker) Discard(context.Context, workerrecovery.Target) error { return w.step("discard") }
+
+// A sandbox that is made and not started is held as soon as its worker
+// made it, and never before. Giving a replacement up gives up what was
+// held for it and discards it, each attempted whatever the other did.
+func TestAMadeReplacementIsHeldAndGivenUpWithItsStreams(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		fail string
+		call func(heldReplacement) error
+		want string
+	}{
+		"made":               {"", func(h heldReplacement) error { return h.Make(t.Context(), workerrecovery.Target{}) }, "make hold"},
+		"not made":           {"make", func(h heldReplacement) error { return h.Make(t.Context(), workerrecovery.Target{}) }, "make"},
+		"made and not held":  {"hold", func(h heldReplacement) error { return h.Make(t.Context(), workerrecovery.Target{}) }, "make hold"},
+		"given up":           {"", func(h heldReplacement) error { return h.Discard(t.Context(), workerrecovery.Target{}) }, "unhold discard"},
+		"still held":         {"unhold", func(h heldReplacement) error { return h.Discard(t.Context(), workerrecovery.Target{}) }, "unhold discard"},
+		"given up, not gone": {"discard", func(h heldReplacement) error { return h.Discard(t.Context(), workerrecovery.Target{}) }, "unhold discard"},
+	} {
+		w := &madeWorker{fail: tc.fail}
+		h := heldReplacement{
+			Worker: w,
+			hold:   func(context.Context) error { return w.step("hold") },
+			unhold: func(context.Context) error { return w.step("unhold") },
+		}
+		err := tc.call(h)
+		if got := strings.Join(w.steps, " "); got != tc.want || (err != nil) != (tc.fail != "") {
+			t.Fatalf("%s: steps %q, %v; want %q", name, got, err, tc.want)
+		}
 	}
 }

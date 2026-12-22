@@ -242,6 +242,26 @@ func (w *replacementWorker) exchange(ctx context.Context, h linkwire.Header, bod
 	return nil
 }
 
+// Make has the destination make the session's VM under the create's
+// statement, and starts nothing.
+func (w *replacementWorker) Make(ctx context.Context, dst workerrecovery.Target) error {
+	if _, err := w.header("make", dst); err != nil {
+		return err
+	}
+	on, err := w.current(ctx)
+	if err != nil {
+		return err
+	}
+	made, err := w.r.SendCreate(ctx)
+	if err == nil {
+		err = answeredDone("create", made)
+	}
+	if err == nil {
+		err = w.still(ctx, on)
+	}
+	return err
+}
+
 // Guest has the destination make the session's VM under the create's
 // statement and start it for the first time, and returns its git service
 // as the connection of the admitted link reaches it. Every stream of that

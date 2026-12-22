@@ -61,6 +61,22 @@ func (stageChannel) SetDeadline(time.Time) error      { return nil }
 func (stageChannel) SetReadDeadline(time.Time) error  { return nil }
 func (stageChannel) SetWriteDeadline(time.Time) error { return nil }
 
+// Make has the destination make the session's VM under the create's
+// statement, and starts nothing.
+func (w *stageWorker) Make(ctx context.Context, dst workerrecovery.Target) error {
+	h, err := w.header("make", dst)
+	if err != nil {
+		return err
+	}
+	on, err := w.current(ctx)
+	if err != nil {
+		return err
+	}
+	req := &hostpb.CallRequest{OpId: stageStatementKey + "-" + h.Create, RunId: h.Run, Generation: h.Generation}
+	_, err = on.Calls().Call(metadata.AppendToOutgoingContext(ctx, stageStatementKey, h.Create), req)
+	return err
+}
+
 // Guest has the destination make the session's VM under the create's
 // statement and start it for the first time with its agent held, and
 // returns its git service as the connection of the admitted link reaches
