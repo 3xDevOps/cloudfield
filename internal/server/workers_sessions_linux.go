@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
@@ -30,7 +31,7 @@ import (
 // sessionStreams is what the sessions on workers ask of the controller's
 // end of their streams: *workerStreams.
 type sessionStreams interface {
-	Serve(ctx context.Context, run string, generation int64, files *home.Config, ports map[uint32]string) error
+	Serve(ctx context.Context, run string, generation int64, spec string, files *home.Config, ports map[uint32]string) error
 	Routed(ctx context.Context, run domain.RunID, worker string, generation int64) error
 	HandedOver(ctx context.Context, run domain.RunID, from int64, worker string, to int64) error
 	Ended(ctx context.Context, run domain.RunID, generation int64) error
@@ -132,8 +133,30 @@ func (h workerHosts) Checkout(ctx context.Context, run string, generation int64)
 // server's own configuration.
 func (h workerHosts) StateTarget() string { return h.s.state.Target }
 
-func (h workerHosts) Serve(ctx context.Context, run string, generation int64, files *home.Config, ports map[uint32]string) error {
-	return h.s.streams.Serve(ctx, run, generation, files, ports)
+// Serve serves the home and the sockets files and ports name to the
+// sandbox of generation of run. The streams are given the sum of spec,
+// the spec that create sent and files and ports were read with, and never
+// the spec, which holds the session's environment.
+func (h workerHosts) Serve(ctx context.Context, run string, generation int64, spec *hostpb.HostSpec, files *home.Config, ports map[uint32]string) error {
+	sum, err := specSum(spec)
+	if err != nil {
+		return fmt.Errorf("server: serve the streams of session %s: %w", run, err)
+	}
+	return h.s.streams.Serve(ctx, run, generation, sum, files, ports)
+}
+
+// specSum is the sum a reservation keeps of the spec its create asks for
+// (workerplacement.Reservation.Spec).
+func specSum(spec *hostpb.HostSpec) (string, error) {
+	if spec == nil {
+		return "", errors.New("no spec was sent")
+	}
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(spec)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // takes is nil for a session a worker can make the sandbox of: one
