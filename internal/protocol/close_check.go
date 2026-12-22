@@ -41,8 +41,7 @@ type RunCloseCheck struct {
 // CloseWarning.Subsession names the subsession a warning is about, when
 // it is one that closes with the checked run; Detail does not repeat it.
 // EndedRunIDs are those of a subsessions warning's RunIDs that have ended;
-// its Count is the open ones. A live one that delivered its result to its
-// parent counts as ended, unless it failed.
+// its Count is the open ones.
 // OtherSessions counts the sessions of the warning the caller does not reach,
 // which RunIDs leaves out. Unconfirmed marks an unmerged_work warning whose
 // check of the repository failed or did not end in time.

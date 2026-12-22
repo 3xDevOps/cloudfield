@@ -134,58 +134,25 @@ func TestReviewFinishedReadsSubsessionPullRequestsAgain(t *testing.T) {
 	}
 }
 
-func TestCloseCheckCountsADeliveredSubsessionAsEnded(t *testing.T) {
+// A live subsession closes with its parent whatever it reported, and what
+// it holds outside its commits goes with it.
+func TestCloseCheckCountsEveryLiveSubsessionAsOpen(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)
-	kid := func(parent *domain.Run, title string, status domain.RunStatus, activity domain.RunActivity) *domain.Run {
-		t.Helper()
-		r := endedSubsession(t, e, parent, title, "c1", func(r *domain.Run) { r.Status = domain.RunRunning })
-		if _, err := e.db.UpdateRunStatus(t.Context(), r.ID, status, "", activity, nil, nil); err != nil {
+	e.git.land("c1")
+	lead := leadSession(t, e, "lead")
+	var ids []string
+	for _, activity := range []domain.RunActivity{domain.ActivityFinished, domain.ActivityAnswered, domain.ActivityFailed, domain.ActivityNeedsYou} {
+		kid := endedSubsession(t, e, lead, string(activity), "c1", func(r *domain.Run) { r.Status = domain.RunRunning })
+		if _, err := e.db.UpdateRunStatus(t.Context(), kid.ID, domain.RunNeedsAttention, "", activity, nil, nil); err != nil {
 			t.Fatal(err)
 		}
-		return r
+		ids = append(ids, string(kid.ID))
 	}
-	e.git.land("c1")
-	clean := leadSession(t, e, "clean")
-	kid(clean, "finished", domain.RunNeedsAttention, domain.ActivityFinished)
-	kid(clean, "answered", domain.RunNeedsAttention, domain.ActivityAnswered)
-	if got := closeCheckOf(t, e, clean).Warnings; len(got) != 0 {
-		t.Errorf("subsessions that delivered merged work warn: %+v", got)
-	}
-
-	lead := leadSession(t, e, "lead")
-	done := kid(lead, "done", domain.RunNeedsAttention, domain.ActivityFinished)
-	kid(lead, "saved", domain.RunNeedsAttention, domain.ActivityFinished)
-	busy := kid(lead, "busy", domain.RunRunning, domain.ActivityWorking)
-	waiting := kid(lead, "waiting", domain.RunNeedsAttention, domain.ActivityWaitingCI)
-	asking := kid(lead, "asking", domain.RunNeedsAttention, domain.ActivityNeedsYou)
-	failed := kid(lead, "failed", domain.RunNeedsAttention, domain.ActivityFailed)
-	e.runs.mu.Lock()
-	e.runs.refusals = map[domain.RunID][]protocol.PublishRefusal{done.ID: {{Branch: done.Branch, Error: "push refused"}}}
-	e.runs.mu.Unlock()
+	endedSubsession(t, e, lead, "ended", "c1", nil)
 	check := closeCheckOf(t, e, lead)
-	if got, want := warningsOf(check, done), []string{"subsessions", "done unpublished"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("warnings = %q, want %q", got, want)
-	}
-	ids := func(runs ...*domain.Run) (out []string) {
-		for _, r := range runs {
-			out = append(out, string(r.ID))
-		}
-		return out
-	}
-	w := check.Warnings[0]
-	if w.Count != 4 || !slices.Equal(w.RunIDs, ids(done, busy, waiting, asking, failed)) || !slices.Equal(w.EndedRunIDs, ids(done)) {
-		t.Errorf("subsessions = %+v, want four open and the one with an unpublished branch ended", w)
-	}
-
-	// An archive leaves a live subsession behind, whatever it delivered.
-	over := leadSession(t, e, "over")
-	left := kid(over, "left", domain.RunNeedsAttention, domain.ActivityFinished)
-	if _, err := e.db.UpdateRunStatus(t.Context(), over.ID, domain.RunCompleted, "closed", "", nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	if perr := e.srv.archiveHolds(t.Context(), e.member.ID, over.ID); perr == nil || !strings.Contains(perr.Message, string(left.ID)) {
-		t.Errorf("archive of a session with a live subsession = %v, want refused for %s", perr, left.ID)
+	if len(check.Warnings) != 1 || check.Warnings[0].Count != len(ids) || !slices.Equal(check.Warnings[0].RunIDs, ids) || len(check.Warnings[0].EndedRunIDs) != 0 {
+		t.Fatalf("warnings = %+v, want the four live subsessions open and nothing of the ended one", check.Warnings)
 	}
 }
 

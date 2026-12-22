@@ -490,9 +490,8 @@ and list what the close affects: protection, an open pull request, commits that
 are not merged, mail from other sessions, sessions waiting for this one to
 finish, and subsessions that close with it and what closing each of those
 affects. Mail the agent read before it reported success does not count,
-except a question it never answered. A subsession that finished or answered
-is listed only when it has a warning of its own, and its unmerged commits
-have none when the session above it holds them. With any of these closing turns into a danger button
+except a question it never answered. A subsession's unmerged commits have no
+warning of their own when the session above it holds them. With any of these closing turns into a danger button
 (**Close as abandoned**, or **Close anyway** for Mark complete from the
 actions menu) and Cancel holds the focus. The row on the session page names
 the same warnings itself and asks only over those other than an open pull

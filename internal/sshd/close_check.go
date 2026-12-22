@@ -140,10 +140,6 @@ type closeAsk struct {
 	// own includes the run's own pull requests and unmerged commits, and
 	// reads whether its work is merged.
 	own bool
-	// deliveredOpen counts as open a live subsession that delivered its
-	// result to its parent (domain.RunActivity.Delivered). One that failed
-	// always does: nobody may have looked at it.
-	deliveredOpen bool
 }
 
 // closeWarnings also reports whether the run's work is merged, when ask.own
@@ -192,22 +188,15 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 			childOut = append(childOut, w)
 		}
 	}
-	open := deps.Live
-	if !ask.deliveredOpen {
-		open = slices.DeleteFunc(slices.Clone(deps.Live), func(c domain.RunID) bool {
-			r := known[c]
-			return r != nil && r.Status.Live() && r.Activity.Delivered() && r.Activity != domain.ActivityFailed
-		})
-	}
-	// Count names the open subsessions; any other is listed for the
+	// Count names the open subsessions; an ended one is listed for the
 	// warnings of its own that close with the parent.
 	listed := slices.DeleteFunc(slices.Clone(deps.Children), func(c domain.RunID) bool {
-		return !slices.Contains(open, c) && !slices.ContainsFunc(childOut, func(w protocol.CloseWarning) bool { return w.Subsession == string(c) })
+		return !slices.Contains(deps.Live, c) && !slices.ContainsFunc(childOut, func(w protocol.CloseWarning) bool { return w.Subsession == string(c) })
 	})
 	if len(listed) > 0 {
 		ids, labels, others := s.visibleRuns(ctx, actor, known, listed, true)
-		ended := slices.DeleteFunc(slices.Clone(ids), func(c string) bool { return slices.Contains(open, domain.RunID(c)) })
-		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningSubsessions, Count: len(open), RunIDs: ids, EndedRunIDs: ended,
+		ended := slices.DeleteFunc(slices.Clone(ids), func(c string) bool { return slices.Contains(deps.Live, domain.RunID(c)) })
+		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningSubsessions, Count: len(deps.Live), RunIDs: ids, EndedRunIDs: ended,
 			OtherSessions: others, Detail: subsessionsDetail(len(listed), labels)})
 	}
 	return append(out, childOut...), merged, nil
@@ -522,7 +511,7 @@ func (s *Server) archiveHolds(ctx context.Context, member domain.MemberID, id do
 	if err != nil {
 		return rpcError(err)
 	}
-	warnings, _, perr := s.closeWarnings(ctx, actor, id, closeAsk{outcome: domain.RunCompleted, deliveredOpen: true})
+	warnings, _, perr := s.closeWarnings(ctx, actor, id, closeAsk{outcome: domain.RunCompleted})
 	if perr != nil {
 		return perr
 	}
