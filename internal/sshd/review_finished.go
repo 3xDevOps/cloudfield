@@ -108,13 +108,13 @@ func (s *Server) checkFinished(ctx context.Context, actor permissions.Actor, run
 		ids[i] = string(run.ID)
 	}
 	refreshed := make(chan struct{})
+	ctx = context.WithValue(ctx, prRefreshedKey{}, refreshed)
+	ctx = context.WithValue(ctx, landedByKey{}, time.Now().Add(landedRequestBudget))
+	ctx = context.WithValue(ctx, closeSlotsKey{}, make(closeSlots, closeChecksAtOnce))
 	go func() {
 		defer close(refreshed)
 		s.refreshPullRequests(ctx, actor, ids, false)
 	}()
-	ctx = context.WithValue(ctx, prRefreshedKey{}, refreshed)
-	ctx = context.WithValue(ctx, landedByKey{}, time.Now().Add(landedRequestBudget))
-	ctx = context.WithValue(ctx, closeSlotsKey{}, make(closeSlots, closeChecksAtOnce))
 	rows := make([]protocol.RunReviewFinished, len(runs))
 	var checks errgroup.Group
 	checks.SetLimit(closeChecksAtOnce)
