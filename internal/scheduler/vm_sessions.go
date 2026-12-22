@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
@@ -58,6 +59,95 @@ func PinnedLogin(homes, logins string) func(runtime.Mount) bool {
 // (vm.Runtime.Layout), and answers false for any other sandbox.
 type layoutRuntime interface {
 	Layout(runtime.ID) (string, bool)
+}
+
+// replacementPreparer prepares, and sends nowhere, the sandbox that would
+// replace one it made on another machine (vm.Runtime.PrepareReplacement):
+// it refuses one laid out otherwise than layout says, and holds what it
+// prepared itself.
+type replacementPreparer interface {
+	PrepareReplacement(ctx context.Context, spec runtime.Spec, generation int64, layout string) error
+}
+
+// PrepareWorkerReplacement prepares, at generation, the sandbox that would
+// replace the one session id has on a worker, and sends it nowhere. Only
+// an Enhanced Codex session of one repository is prepared, from its row
+// and its own record alone: nothing is held, reserved, reopened or
+// provisioned for it, and the sandbox it has, its record and its
+// coordination socket stay as they are. A session whose record keeps no
+// layout, or whose new sandbox would be laid out otherwise, is refused.
+func (s *Scheduler) PrepareWorkerReplacement(ctx context.Context, id domain.RunID, generation int64) error {
+	preparing, ok := s.cfg.Runtime.(replacementPreparer)
+	if !ok || s.cfg.WorkerSessions == nil {
+		return errors.New("scheduler: this server replaces no sandbox on a worker")
+	}
+	run, err := s.cfg.Store.GetRun(ctx, id)
+	if err != nil {
+		return err
+	}
+	machine, err := s.cfg.WorkerSessions.Session(ctx, run)
+	switch {
+	case err != nil:
+		return fmt.Errorf("prepare a sandbox in place of session %s's: %w", id, err)
+	case machine == "":
+		return fmt.Errorf("prepare a sandbox in place of session %s's: it is not a session on workers", id)
+	case run.Spare || !run.ACP || run.Mode != domain.LaunchACP || run.Harness != "codex" || len(run.Extras) > 0:
+		return fmt.Errorf("prepare a sandbox in place of session %s's: only an Enhanced Codex session of one repository is replaced", id)
+	}
+	sc, err := s.readSidecar(id)
+	switch {
+	case err != nil:
+		return fmt.Errorf("prepare a sandbox in place of session %s's: %w", id, err)
+	case sc.WorkerLayout == "":
+		return fmt.Errorf("prepare a sandbox in place of session %s's: its record keeps no layout of the sandbox it has", id)
+	case sc.BridgePath == "" || sc.CoordDir == "":
+		return fmt.Errorf("prepare a sandbox in place of session %s's: its record names no coordination assets", id)
+	}
+	ws, err := s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	home, err := s.cfg.Store.GetMember(ctx, run.HomeMember())
+	if err != nil {
+		return err
+	}
+	profile, _, err := s.launchProfile(ctx, home.ID, run.AccountMember(), run.Harness)
+	if err != nil {
+		return err
+	}
+	plan, err := s.BuildEnvironmentPlan(ctx, run, ws, home, profile, EnvironmentPurposeRun)
+	if err != nil {
+		return err
+	}
+	// The assets the session's record names, which its start provisioned:
+	// they are read, and no socket is bound again.
+	mounts := sessionCoordinationMounts(sc.BridgePath, sc.CoordDir, run, cliMounts(sc.BridgePath), nil, s.sessionVMs())
+	if err = checkCoordinationMounts(mounts); err != nil {
+		return err
+	}
+	var native harness.NativeLaunch
+	seam := s.coordinationSeam()
+	launch, err := newCoordinationLaunch(seam != nil && seam.enabled, s.createdDir(), run, profile, native, "", false)
+	if err != nil {
+		return err
+	}
+	argv, err := joinCoordination(plan, nil, mounts, launch.args, launch.env, native, false, false)
+	if err != nil {
+		return err
+	}
+	if run.ParentRunID != "" {
+		plan.Env[coordtransport.SubsessionEnv] = "1"
+	}
+	limits, err := s.runLimits(ctx, run)
+	if err != nil {
+		return err
+	}
+	spec := s.sandboxSpec(run, home, argv, plan, limits, bootNotice{})
+	spec.Env = sessionEnv(spec.Env)
+	if err = preparing.PrepareReplacement(ctx, spec, generation, sc.WorkerLayout); err != nil {
+		return fmt.Errorf("prepare a sandbox in place of session %s's: %w", id, err)
+	}
+	return nil
 }
 
 // elsewhere reports whether r's VM is on another machine. This server's

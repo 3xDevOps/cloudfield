@@ -84,6 +84,16 @@ type remote struct {
 
 	mu  sync.Mutex
 	vms map[string]*remoteVM
+	// replacements is what PrepareReplacement last prepared for each run,
+	// until it is taken.
+	replacements map[string]replacement
+}
+
+// replacement is what was prepared for the VM that would replace a run's,
+// at one generation.
+type replacement struct {
+	generation int64
+	prepared   Prepared
 }
 
 type remoteVM struct {
@@ -122,7 +132,7 @@ func newRemote(ctx context.Context, hosts Hosts) (*remote, error) {
 	if err != nil {
 		return nil, fmt.Errorf("vm runtime: read the sessions that run on other machines: %w", err)
 	}
-	m := &remote{hosts: hosts, newHelper: tunnelHelper, trusted: rootOnly, vms: map[string]*remoteVM{}}
+	m := &remote{hosts: hosts, newHelper: tunnelHelper, trusted: rootOnly, vms: map[string]*remoteVM{}, replacements: map[string]replacement{}}
 	for _, r := range runs {
 		m.vms[r.Run] = &remoteVM{run: r.Run, host: r.Host, generation: r.Generation}
 	}
@@ -827,4 +837,42 @@ func (r *Runtime) Prepare(ctx context.Context, spec runtime.Spec, generation int
 		return Prepared{}, err
 	}
 	return p, nil
+}
+
+// PrepareReplacement prepares, as Prepare does, the VM that would replace
+// the one spec's session has on another machine, at generation, and holds
+// it for TakeReplacement. layout is the layout the session's VM was
+// created with: without one, or where the prepared VM would be laid out
+// otherwise, it is an error and nothing is held. The VM it would replace
+// stays routed as it is.
+func (r *Runtime) PrepareReplacement(ctx context.Context, spec runtime.Spec, generation int64, layout string) error {
+	p, err := r.Prepare(ctx, spec, generation)
+	switch {
+	case err != nil:
+		return err
+	case layout == "":
+		return fmt.Errorf("vm runtime: nothing kept says how the VM of session %s was laid out, so none is prepared in its place", spec.CreationKey)
+	case p.Layout != layout:
+		return fmt.Errorf("vm runtime: the VM prepared in place of session %s's would not be laid out as that one was", spec.CreationKey)
+	}
+	r.remote.mu.Lock()
+	defer r.remote.mu.Unlock()
+	r.remote.replacements[spec.CreationKey] = replacement{generation: generation, prepared: p}
+	return nil
+}
+
+// TakeReplacement is what PrepareReplacement last held for run, once, and
+// false unless that was for generation.
+func (r *Runtime) TakeReplacement(run string, generation int64) (Prepared, bool) {
+	if r.remote == nil {
+		return Prepared{}, false
+	}
+	r.remote.mu.Lock()
+	defer r.remote.mu.Unlock()
+	held, ok := r.remote.replacements[run]
+	if !ok || held.generation != generation {
+		return Prepared{}, false
+	}
+	delete(r.remote.replacements, run)
+	return held.prepared, true
 }

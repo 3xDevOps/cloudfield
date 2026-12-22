@@ -309,28 +309,7 @@ func (s *Scheduler) provisionCoordination(ctx context.Context, c *coordination, 
 	s.mu.Unlock()
 	reporter := launch.reporter
 	launchArgs, launchEnv = launch.args, launch.env
-	mounts = []runtime.Mount{
-		{HostPath: bin, ContainerPath: coordtransport.BinaryPath, ReadOnly: true, Kind: runtime.MountServerBinary},
-		{HostPath: bin, ContainerPath: coordtransport.CloudfieldBinaryPath, ReadOnly: true, Kind: runtime.MountServerBinary},
-	}
-	for _, m := range cliMounts {
-		m.Kind = runtime.MountServerBinary
-		mounts = append(mounts, m)
-	}
-	mounts = append(mounts, runtime.Mount{HostPath: dir, ContainerPath: coordtransport.MountDir, ReadOnly: true})
-	if !s.sessionVMs() {
-		mounts = append(mounts, runtime.Mount{HostPath: dir, ContainerPath: coordtransport.CloudfieldMountDir, ReadOnly: true})
-	}
-	if run.Permission != domain.PermissionRoot {
-		mounts = append(mounts, runtime.Mount{HostPath: bin, ContainerPath: coordtransport.SudoPath, ReadOnly: true, Kind: runtime.MountServerBinary})
-	}
-	for _, id := range slices.Sorted(maps.Keys(native.DiscoveryFiles)) {
-		mounts = append(mounts, runtime.Mount{
-			HostPath:      filepath.Join(dir, native.DiscoveryFiles[id]),
-			ContainerPath: filepath.Join(harness.OpenCodeNativeDiscoveryRoot, id+"-"+string(run.ID), "index.js"),
-			ReadOnly:      true,
-		})
-	}
+	mounts = sessionCoordinationMounts(bin, dir, run, cliMounts, native.DiscoveryFiles, s.sessionVMs())
 	if err = checkCoordinationMounts(mounts); err != nil {
 		return nil, nil, nil, err
 	}
@@ -493,6 +472,36 @@ func (s *Scheduler) containerDir(ctx context.Context, cid runtime.ID) string {
 		return coordtransport.MountDir
 	}
 	return coordtransport.CloudfieldMountDir
+}
+
+// sessionCoordinationMounts is the mounts of a session's coordination
+// assets: the staged binary bin at every path a session has it at, cli
+// among them, and the session's directory dir with the files of discovery
+// in it. vms is whether sessions run in VMs.
+func sessionCoordinationMounts(bin, dir string, run *domain.Run, cli []runtime.Mount, discovery map[string]string, vms bool) []runtime.Mount {
+	mounts := []runtime.Mount{
+		{HostPath: bin, ContainerPath: coordtransport.BinaryPath, ReadOnly: true, Kind: runtime.MountServerBinary},
+		{HostPath: bin, ContainerPath: coordtransport.CloudfieldBinaryPath, ReadOnly: true, Kind: runtime.MountServerBinary},
+	}
+	for _, m := range cli {
+		m.Kind = runtime.MountServerBinary
+		mounts = append(mounts, m)
+	}
+	mounts = append(mounts, runtime.Mount{HostPath: dir, ContainerPath: coordtransport.MountDir, ReadOnly: true})
+	if !vms {
+		mounts = append(mounts, runtime.Mount{HostPath: dir, ContainerPath: coordtransport.CloudfieldMountDir, ReadOnly: true})
+	}
+	if run.Permission != domain.PermissionRoot {
+		mounts = append(mounts, runtime.Mount{HostPath: bin, ContainerPath: coordtransport.SudoPath, ReadOnly: true, Kind: runtime.MountServerBinary})
+	}
+	for _, id := range slices.Sorted(maps.Keys(discovery)) {
+		mounts = append(mounts, runtime.Mount{
+			HostPath:      filepath.Join(dir, discovery[id]),
+			ContainerPath: filepath.Join(harness.OpenCodeNativeDiscoveryRoot, id+"-"+string(run.ID), "index.js"),
+			ReadOnly:      true,
+		})
+	}
+	return mounts
 }
 
 func cliMounts(bin string) []runtime.Mount {
