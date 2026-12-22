@@ -341,6 +341,11 @@ func TestWorkersCreateOnlyOnAnAdmittedLink(t *testing.T) {
 	if end.thawed() != 1 {
 		t.Fatalf("the worker was thawed %d times after its link opened", end.thawed())
 	}
+	// A connection that is not the worker's admitted link is told nothing.
+	stale := &workerEnd{}
+	if err = s.thaw(ctx, "w1", stale); err == nil || stale.thawed() != 0 {
+		t.Fatalf("a thaw on a connection that is not the admitted link = %v, sent %d times", err, stale.thawed())
+	}
 	if _, err = s.placer.Create(ctx, want, spec); err != nil {
 		t.Fatal(err)
 	}

@@ -273,3 +273,64 @@ func TestNewClientRefusesWhatLacksAPart(t *testing.T) {
 		}
 	}
 }
+
+// A read needs a watched cursor, and is confirmed only while that cursor
+// is still the one armed and a fresh sample still returns it.
+func TestConfirmNeedsTheCursorStillWatchedAndCommitted(t *testing.T) {
+	c := newCell(t)
+	s := newService(t)
+	tr := c.trust(&trustStore{})
+	client, err := NewClient(ClientConfig{
+		Scope: c.scope, Connect: s.connect, Host: "reader.example", Rand: rand.Reader, Timeout: 10 * time.Second, Retry: time.Second,
+		Reports: Reports{
+			Snapshot: func(e SnapshotEvidence) (admissionv1.Snapshot, error) {
+				taken, _, applyErr := tr.ApplySnapshot(e, t0)
+				return taken, applyErr
+			},
+			View: tr.View, Changed: func() {}, Hold: func() {},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	read := func() (Answer, error) {
+		x, dialErr := client.Dial(ctx)
+		if dialErr != nil {
+			t.Fatal(dialErr)
+		}
+		defer func() { _ = x.Close() }()
+		return x.Current(ctx, Query{Scope: c.scope, Channel: x.Channel(), Nonce: [16]byte{1}})
+	}
+	s.commit(cursorA, admissionv1.StatusCurrent, c.committed(1, cursorA))
+	_, err = read()
+	wantErr(t, err, ErrNoCursor)
+
+	client.arm(cursorA)
+	a, err := read()
+	if err != nil || a.Kind != Current || a.Head.Revision != 7 {
+		t.Fatalf("a read at the watched cursor = %+v, %v", a, err)
+	}
+	if err = client.Confirm(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+
+	// The committed cursor moves after the read, before the watch says so.
+	if a, err = read(); err != nil {
+		t.Fatal(err)
+	}
+	s.commit(cursorB, admissionv1.StatusCurrent, c.committed(2, cursorB))
+	wantErr(t, client.Confirm(ctx, a), ErrChangePending)
+
+	// The watch moves on after the read.
+	client.arm(cursorB)
+	if a, err = read(); err != nil {
+		t.Fatal(err)
+	}
+	client.arm(cursorC)
+	wantErr(t, client.Confirm(ctx, a), ErrChangePending)
+
+	// A read answered as changed is no answer.
+	_, err = read()
+	wantErr(t, err, ErrChangePending)
+}
