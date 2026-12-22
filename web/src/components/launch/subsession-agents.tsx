@@ -122,7 +122,7 @@ export function SubsessionAgents({ settings, id, inline, disabled, onSignIn, cli
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button id={id} type="button" variant="ghost" disabled={disabled} className={cn(pill, 'gap-1 font-normal', stationFold.agents)}
+        <Button id={id} type="button" variant="ghost" disabled={disabled} className={cn(pill, 'gap-1 font-normal coarse:min-w-11 coarse:justify-center', stationFold.agents)}
           aria-label={`Subsession agents: ${summary}${attention}`}
           hint={[`Subsession agents: ${summary}`, ...warnings.map((c) => `${rowLabel(c)}: ${stateWords(c)}`)].join('\n')}>
           <span className={cn('flex items-center gap-1', stationFold.agentLogos)}>
