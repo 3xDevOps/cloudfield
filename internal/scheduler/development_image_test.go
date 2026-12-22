@@ -9,12 +9,14 @@ import (
 	"image/gif"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 func tmpImageHandle(path string) string {
@@ -121,5 +123,52 @@ func TestTmpImageLiveArtifactValidatesAndReauthorizes(t *testing.T) {
 		if _, _, err := e.sched.OpenDevelopmentArtifact(t.Context(), run.ID, p, handle, auth); err == nil {
 			t.Fatalf("published invalid sandbox response (%d bytes)", len(data))
 		}
+	}
+}
+
+type afterRowRead struct{}
+
+// rowReadStore runs the call's afterRowRead function once GetRun has the row.
+type rowReadStore struct{ store.Store }
+
+func (s rowReadStore) GetRun(ctx context.Context, id domain.RunID) (*domain.Run, error) {
+	run, err := s.Store.GetRun(ctx, id)
+	if then, ok := ctx.Value(afterRowRead{}).(func()); ok {
+		then()
+	}
+	return run, err
+}
+
+func TestTmpImageReadsAsTheSessionsStatusChanges(t *testing.T) {
+	for _, tc := range []struct {
+		to   domain.RunStatus
+		read bool
+	}{{domain.RunNeedsAttention, true}, {domain.RunCompleted, false}} {
+		t.Run(string(tc.to), func(t *testing.T) {
+			var rt *tmpImageRuntime
+			e := newTestEnv(t, func(c *Config) {
+				c.Control = control.New(control.Config{})
+				c.Store = rowReadStore{c.Store}
+				rt = &tmpImageRuntime{fakeRuntime: c.Runtime.(*fakeRuntime)}
+				c.Runtime = rt
+			})
+			run, _ := e.launchFake(t, "picture at the end of a turn")
+			var img bytes.Buffer
+			if err := gif.Encode(&img, image.NewRGBA(image.Rect(0, 0, 1, 1)), nil); err != nil {
+				t.Fatal(err)
+			}
+			rt.data = img.Bytes()
+			ctx := context.WithValue(t.Context(), afterRowRead{}, sync.OnceFunc(func() {
+				e.sched.mu.Lock()
+				defer e.sched.mu.Unlock()
+				if err := e.sched.transitionLocked(t.Context(), run.ID, run.WorkspaceID, domain.RunRunning, tc.to, "", ""); err != nil {
+					t.Error(err)
+				}
+			}))
+			artifact, _, err := e.sched.openTmpImage(ctx, run.ID, tmpImageHandle("/tmp/shot.png"), func() error { return nil })
+			if (err == nil) != tc.read || tc.read && artifact.Bytes != int64(img.Len()) {
+				t.Fatalf("read as the session became %s = %+v, %v", tc.to, artifact, err)
+			}
+		})
 	}
 }

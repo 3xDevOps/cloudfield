@@ -5003,6 +5003,40 @@ CREATE TABLE run_handovers (
 	PRIMARY KEY (run_id, from_generation)
 );
 `,
+	// v212: the sessions whose VM is made on workers the server does not
+	// choose (store/worker_placement_linux.go). Such a session's
+	// runs.machine is never '': it is its worker's name while one holds
+	// its VM and 'workers:none' while none does, so nothing takes the
+	// session for one of this server. worker_calls is the calls the
+	// server makes on such a VM after its first boot, numbered from 4. A
+	// machine that joins takes no ID such a session's machine holds, so a
+	// worker's name never reads as a joined machine. Times are nanoseconds.
+	`
+CREATE TABLE worker_placements (
+	run_id     TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+	state      TEXT NOT NULL CHECK (state IN ('unplaced', 'placing', 'placed', 'releasing')),
+	cause      TEXT NOT NULL DEFAULT '',
+	changed_at INTEGER NOT NULL
+);
+CREATE TABLE worker_calls (
+	id          TEXT PRIMARY KEY,
+	run_id      TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+	generation  INTEGER NOT NULL CHECK (generation > 0),
+	seq         INTEGER NOT NULL CHECK (seq > 3),
+	op          TEXT NOT NULL CHECK (op != ''),
+	state       TEXT NOT NULL,
+	error       TEXT NOT NULL DEFAULT '',
+	sent_at     INTEGER NOT NULL,
+	answered_at INTEGER,
+	UNIQUE (run_id, generation, seq)
+);
+CREATE TRIGGER hosts_not_a_worker BEFORE INSERT ON hosts
+WHEN new.id = 'workers:none' OR EXISTS (
+	SELECT 1 FROM worker_placements p JOIN visible_runs r ON r.id = p.run_id WHERE r.machine = new.id)
+BEGIN
+	SELECT RAISE(ABORT, 'a session on workers holds that machine name');
+END;
+`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

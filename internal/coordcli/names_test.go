@@ -108,12 +108,20 @@ func TestHookContextNamesTheContainersCommand(t *testing.T) {
 		t.Fatalf("SessionStart names the old command: %s", start)
 	}
 	subagent := hook("SubagentStart", `{"hook_event_name":"SubagentStart","agent_id":"a1"}`)
-	if !strings.Contains(subagent, "`cloudfield-internal status`") || strings.Contains(subagent, coordhooks.OldCLI) {
+	if !strings.Contains(subagent, "`cloudfield-internal status --file") || strings.Contains(subagent, coordhooks.OldCLI) {
 		t.Fatalf("SubagentStart: %s", subagent)
 	}
 	newCLIPath = ""
 	if old := hook("SessionStart", `{"hook_event_name":"SessionStart","source":"clear"}`); strings.Contains(old, coordhooks.NewCLI) || !strings.Contains(old, "`aether-internal skill`") {
 		t.Fatalf("SessionStart in a container without the new path: %s", old)
+	}
+}
+
+func TestOverlapEvidenceKeepsOriginalCommandNames(t *testing.T) {
+	n := hookNotices{Overlap: `[{"files":["cmd/aether-internal/main.go"],"task":"rename aether-internal"}]`}
+	text := hookContext(n, false, coordhooks.NewCLI)
+	if !strings.Contains(text, n.Overlap) || !strings.Contains(text, "cloudfield-internal send") {
+		t.Fatalf("quoted evidence was rewritten: %s", text)
 	}
 }
 

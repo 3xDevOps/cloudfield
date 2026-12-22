@@ -39,8 +39,9 @@ replaced, farthest first, then the notes that replaced it.
 
 ## What sessions see automatically
 
-A session is told only about pinned notes and recent sessions. It gets a short **brief**
-once, when it launches. The brief holds:
+At launch a session gets a short **brief**: pinned titles and counts, not
+other sessions' tasks. Run `cloudfield-internal memory brief` inside the
+session to include recent work. The full brief holds:
 
 - the titles of the notes members pinned for the workspace, and of the notes
   the session's owner pinned for themselves
@@ -60,13 +61,13 @@ Recent sessions (48h):
 ```
 
 The brief is at most 3072 bytes. When it is full, the oldest session lines go
-first. With nothing pinned, no recent session and no notes, a session gets no brief. A
+first. With no notes, a session gets no launch brief. A
 brief that cannot be built fails the launch with its error.
 [Agents](harnesses.md#agent-instructions-and-the-team-memory-brief) shows how
 each agent receives it. In a workspace whose knowledge switch is on, a
 session's launch, and every later open, gives the
 [context pack](knowledge.md#the-context-pack) instead, which names the
-same pins and recent sessions.
+same pins and can also include recent sessions.
 
 Every other note, including unpinned notes and outcome summaries, reaches an
 agent only when it searches for it.

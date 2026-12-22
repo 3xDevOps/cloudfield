@@ -154,6 +154,11 @@ type Config struct {
 	Bus events.Bus
 	// Peers is the radar index sends are authorized against.
 	Peers Peers
+	// PeerFiles looks up changed paths independently of whether the caller
+	// has edited them yet. A match never confers permission to message.
+	PeerFiles    func(domain.WorkspaceID, string, []string) map[domain.RunID][]string
+	PeerRisks    func(context.Context, domain.RunID, domain.RunID) map[string]string
+	SteerOverlap func(context.Context, domain.RunID, string) (bool, error)
 	// Children is the optional child-run authority. It owns the child
 	// methods, lets a parent and child message each other, and routes a
 	// child's reports to its parent.

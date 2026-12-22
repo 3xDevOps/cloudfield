@@ -13,7 +13,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/evidence"
 	"github.com/3xDevOps/cloudfield/internal/overlap"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
-	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -43,6 +42,10 @@ func init() {
 		if !ok {
 			return nil, errors.New("coordination needs the collaboration service, which must register before it")
 		}
+		var risks func(context.Context, domain.RunID, domain.RunID) map[string]string
+		if d.Git != nil {
+			risks = overlap.NewChecker(d.Radar, d.Git.CompareSnapshots).Risks
+		}
 		svc, err := coord.New(coord.Config{
 			Dir:              filepath.Join(d.DataDir, "coord"),
 			Disabled:         d.Config.CoordinationDisabled,
@@ -51,7 +54,10 @@ func init() {
 			RetainsContainer: d.Runs.RetainsContainer,
 			Mail:             mail,
 			Bus:              d.Bus,
-			Peers:            lazyRadar{ssh: d.SSH},
+			Peers:            d.Radar,
+			PeerFiles:        d.Radar.MatchingFiles,
+			PeerRisks:        risks,
+			SteerOverlap:     d.Runs.SteerOverlap,
 			// The scheduler is the single writer of run statuses, so the
 			// agent's own status reports land on it.
 			Reports:      d.Runs,
@@ -120,20 +126,6 @@ func (c coordEvidenceCapture) Capture(ctx context.Context, req evidence.Request)
 		return protocol.EvidencePacket{}, errors.New("server: evidence service is unavailable")
 	}
 	return c.service.Capture(ctx, req)
-}
-
-// lazyRadar reads the conflict radar seam at call time. The overlap index
-// attaches itself to the same sshd config from its own builder, which may
-// run after this one; authorization is only ever consulted long after
-// every builder has run.
-type lazyRadar struct{ ssh *sshd.Config }
-
-func (r lazyRadar) Overlaps(ctx context.Context) ([]overlap.Entry, error) {
-	idx := r.ssh.Services.Overlaps
-	if idx == nil {
-		return nil, errors.New("server: the conflict radar is not enabled")
-	}
-	return idx.Overlaps(ctx)
 }
 
 // controlled reports whether a member holds a run's control lease.

@@ -291,7 +291,7 @@ func sessionMemoryBrief(ctx context.Context, socket string, status protocol.Coor
 		return ""
 	}
 	var out protocol.MemoryBriefResult
-	if err := coordtransport.Call(ctx, socket, protocol.MethodMemoryBrief, nil, &out); err != nil {
+	if err := coordtransport.Call(ctx, socket, protocol.MethodMemoryBrief, protocol.MemoryBriefAgentParams{Launch: true}, &out); err != nil {
 		return "Team memory brief unavailable: " + err.Error()
 	}
 	return strings.TrimSuffix(out.Text, "\n")
