@@ -178,6 +178,7 @@ func neverHeldVMs(dataDir string) error {
 // aether-host.service it keeps the session VMs' slice frozen, as a host
 // does until its server thaws it.
 func hostFleetServe(ctx context.Context, dir string) error {
+	var freezer *hostfreeze.Freezer
 	if underHostService() {
 		f, err := hostfreeze.New(dir)
 		if err != nil {
@@ -187,6 +188,7 @@ func hostFleetServe(ctx context.Context, dir string) error {
 			return err
 		}
 		go f.FeedWhileFrozen(ctx)
+		freezer = f
 	}
 	opts := fleetlink.Options{
 		Machine:  fleetMachine(dir),
@@ -202,7 +204,7 @@ func hostFleetServe(ctx context.Context, dir string) error {
 		},
 	}
 	if workerSessions() {
-		return hostWorkerServe(ctx, dir, opts, workerParts{})
+		return hostWorkerServe(ctx, dir, opts, freezer, workerParts{})
 	}
 	return fleetlink.Serve(ctx, dir, opts)
 }

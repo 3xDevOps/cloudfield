@@ -44,7 +44,7 @@ func TestAWorkerThatLacksAPartServesNoSession(t *testing.T) {
 		served = true
 		return 0, nil
 	}}
-	err = hostWorkerServe(t.Context(), dir, opts, workerParts{})
+	err = hostWorkerServe(t.Context(), dir, opts, nil, workerParts{})
 	if err == nil {
 		t.Fatal("a machine with none of its parts served sessions")
 	}

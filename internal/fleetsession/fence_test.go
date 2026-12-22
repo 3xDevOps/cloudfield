@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -179,9 +180,10 @@ func TestASilentTeamIsFrozenWhileItsNeighbourRuns(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
+	var moves atomic.Int32
 	go func() {
 		defer close(done)
-		h.s.KeepFence(ctx)
+		h.s.KeepFence(ctx, func() { moves.Add(1) })
 	}()
 	beat := time.NewTicker(50 * time.Millisecond)
 	defer beat.Stop()
@@ -198,6 +200,9 @@ func TestASilentTeamIsFrozenWhileItsNeighbourRuns(t *testing.T) {
 	}
 	cancel()
 	<-done
+	if moves.Load() == 0 {
+		t.Error("the fence moved and its keeper was not told")
+	}
 	for _, act := range w.did() {
 		if strings.HasSuffix(act, " "+teamB) {
 			t.Errorf("the fence acted on a team whose controller answers: %s", act)

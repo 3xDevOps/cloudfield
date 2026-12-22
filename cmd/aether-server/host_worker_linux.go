@@ -20,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/egress"
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/fleetsession"
+	"github.com/3xDevOps/cloudfield/internal/hostfreeze"
 	"github.com/3xDevOps/cloudfield/internal/hoststage"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
@@ -119,8 +120,16 @@ const inventoryEvery = 15 * time.Second
 // bound, before the first connection is made. When
 // ctx ends the fleet link stops first, then the connections and the
 // inventory, and the session path closes before the VMs' records do.
-func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, parts workerParts) (err error) {
+func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, freezer *hostfreeze.Freezer, parts workerParts) (err error) {
 	if err = parts.check(); err != nil {
+		return err
+	}
+	// The unit's watchdog and its freeze service are what stop every VM
+	// when this process stops or its fence no longer works.
+	if freezer == nil || os.Getenv("WATCHDOG_USEC") == "" {
+		return fmt.Errorf("host serve: a machine makes session VMs only under %s.service with its watchdog, which freezes them when this process stops", serversetup.HostServiceName)
+	}
+	if err = checkServiceWatchdogs(ctx, runSystemctl); err != nil {
 		return err
 	}
 	if err = serversetup.CheckKVM(kvmDevice); err != nil {
@@ -196,11 +205,15 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, pa
 		return err
 	}
 	sessions.BindFence(parts.Fence)
-	// Every team with a VM here is held until its own controller thaws
-	// it. Nothing here lifts the freeze of the machine's whole group that
-	// host serve began with, so no VM runs yet either way.
+	// Every team with a VM here is held, in its own slice, while the
+	// group above them is still frozen as host serve began. Only then is
+	// the group let run: each team stays held until its own controller
+	// thaws it.
 	if err = sessions.Recover(ctx); err != nil {
 		return fmt.Errorf("host serve: hold the VMs this machine already has: %w", err)
+	}
+	if err = freezer.Lift(ctx); err != nil {
+		return fmt.Errorf("host serve: let the teams' slices run under their own holds: %w", err)
 	}
 	teams := hostvm.NewTeams(engine, pushedEgress{pushed}, nil, measure, dir, sessions.Team,
 		func(key string) (func(), error) { return fleetlink.Admit(dir, key) })
@@ -255,7 +268,15 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, pa
 	var running sync.WaitGroup
 	running.Go(func() { sessions.KeepLinks(background, connect) })
 	running.Go(func() { sendInventory(background, dir, sender) })
-	running.Go(func() { sessions.KeepFence(background) })
+	// Fed from the fence alone: when it stops moving, or fails, the
+	// watchdog ends this process and the freeze service freezes the group.
+	running.Go(func() {
+		sessions.KeepFence(background, func() {
+			if feedErr := freezer.Feed(); feedErr != nil {
+				slog.Error("host serve: the watchdog is not fed, and the VMs are being frozen", "error", feedErr)
+			}
+		})
+	})
 	defer func() {
 		stop()
 		running.Wait()

@@ -54,8 +54,11 @@ const fenceEvery = time.Second
 
 // KeepFence moves the fence every fenceEvery until ctx ends: a team whose
 // controller answered nothing for long enough opens no new connection,
-// and then is frozen. It returns at once on a machine with no fence.
-func (s *Sessions) KeepFence(ctx context.Context) {
+// and then is frozen. It calls moved after each move that left no team's
+// fence failing, so what stops every VM of the machine when the fence no
+// longer works can tell that it does. It returns at once on a machine
+// with no fence.
+func (s *Sessions) KeepFence(ctx context.Context, moved func()) {
 	f := s.fenced()
 	if f == nil {
 		return
@@ -67,9 +70,13 @@ func (s *Sessions) KeepFence(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-tick.C:
-			if err := f.Tick(ctx, now); err != nil && ctx.Err() == nil {
-				slog.Warn("fleet sessions: a team's fence did not move", "error", err)
+			if err := f.Tick(ctx, now); err != nil {
+				if ctx.Err() == nil {
+					slog.Warn("fleet sessions: a team's fence did not move", "error", err)
+				}
+				continue
 			}
+			moved()
 		}
 	}
 }
