@@ -206,7 +206,7 @@ export function LoginHelp({ paidBy, ...props }: LoginHelpProps & { paidBy?: stri
   return (
     <>
       {perUseModel
-        ? <CostLine>No subscription login has {perUseModel} usage left, so the session starts on a login billed per use.</CostLine>
+        ? <CostLine>No subscription login has {perUseModel} usage left, so the session can only start on a login billed per use.</CostLine>
         : help && <p className="text-ui-sm text-muted">{help}</p>}
       {picked?.per_use && <CostLine>{picked.name} is billed per use to {payers([picked])}.</CostLine>}
       {!picked && first?.per_use && <CostLine>Can start on {first.name}, billed per use to {payers([first])}.</CostLine>}

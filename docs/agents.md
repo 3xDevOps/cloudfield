@@ -1129,7 +1129,7 @@ that mixes models such as `opusplan`, the five-hour and seven-day windows
 decide alone.
 
 Once **New session** has read every subscription login of yours and none can
-serve the model, it says that the session starts on a login billed per use, and
+serve the model, it says that the session can only start on a login billed per use, and
 names each login it can bill.
 
 A running session does not go by the model's figure: it moves as below, and

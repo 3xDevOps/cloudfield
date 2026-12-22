@@ -2766,7 +2766,7 @@ describe('login', () => {
     })
 
     describe('and a login billed per use', () => {
-      const costs = 'No subscription login has Opus usage left, so the session starts on a login billed per use.'
+      const costs = 'No subscription login has Opus usage left, so the session can only start on a login billed per use.'
       const three: AgentLogin[] = [...own, { ...logins[2]!, automatic: true, organization_name: 'Test Org' }]
       const out = { default: read([general(97)]), 'lgn-work0000001': read([general(10), opus(100)]) }
       const consoleID = three[2]!.id

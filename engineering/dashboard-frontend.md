@@ -3894,7 +3894,7 @@ login the launch could start on is read and at its plan limit, one of them on
 the model's own window and none on usage credits, and a login billed per use
 is on Automatic, one line takes the place of what a picked login does, for
 Automatic and a picked subscription alike (`perUseStart`): "No subscription
-login has Opus usage left, so the session starts on a login billed per use.",
+login has Opus usage left, so the session can only start on a login billed per use.",
 led by the coins icon. It names no login, since the page is not told of one
 that ran out; the lines below it still name every login the session can bill.
 It shows only after `agent.login.list` with `workspace_id` answered
