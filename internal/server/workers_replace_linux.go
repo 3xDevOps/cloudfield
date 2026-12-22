@@ -568,7 +568,9 @@ const replacementWalk = 4
 //     list of the sandbox, whole at that generation, with its own record
 //     of exactly that create settles it as made, its worker's confirmed
 //     loss passes it over, and with neither the replacement is held on
-//     it.
+//     it;
+//   - a create this team's controller stored at an earlier epoch: never
+//     that generation, and passed over only as leftNothing allows.
 //
 // What passed a generation over is kept, so a later attempt does not ask a
 // worker that has since gone again.
@@ -584,6 +586,12 @@ func (s *workerSessions) destination(ctx context.Context, src workerrecovery.Ses
 			ok bool
 		)
 		r, ok, err = s.placer.Reservation(run, generation)
+		earlier := errors.Is(err, workerplacement.ErrSuperseded)
+		if earlier {
+			if r, ok, err = s.placer.Superseded(run, generation); err == nil && !ok {
+				err = fmt.Errorf("server: what is reserved for generation %d of session %s changed while it was read", generation, run)
+			}
+		}
 		switch {
 		case err != nil:
 			return 0, err
@@ -598,6 +606,10 @@ func (s *workerSessions) destination(ctx context.Context, src workerrecovery.Ses
 			continue
 		}
 		switch state := r.Create.State; {
+		case earlier:
+			if err = s.leftNothing(ctx, r); err != nil {
+				return 0, err
+			}
 		case state == "" && !r.Expired(time.Now()):
 			return generation, nil
 		case state == "":
@@ -635,6 +647,35 @@ func (s *workerSessions) destination(ctx context.Context, src workerrecovery.Ses
 		}
 	}
 	return 0, fmt.Errorf("server: %d generations of session %s after %d were given up, and no more are tried in one replacement", replacementWalk, run, src.Generation)
+}
+
+// leftNothing is nil once r, a create this team's controller stored at an
+// earlier epoch, is shown to have left nothing on a worker: it never left,
+// its time to start has passed and nothing was staged for it, or the
+// authority of losses confirms its worker lost. No worker is asked or
+// sent anything for it: this controller never takes r up, closes it,
+// settles it or discards under the order it was selected with. That the
+// epoch rose shows none of this. A create that may still start, one that
+// was staged for and one that left hold the replacement until that
+// worker's loss is confirmed.
+func (s *workerSessions) leftNothing(ctx context.Context, r workerplacement.Reservation) error {
+	run, generation := r.Request.Session, r.Request.Generation
+	if r.Create.State == "" {
+		if !r.Expired(time.Now()) {
+			return fmt.Errorf("server: the create of generation %d of session %s may still start: %w", generation, run, workerplacement.ErrSuperseded)
+		}
+		if r.Worker == "" {
+			return nil
+		}
+		// Nothing is staged before the create's checkout is named.
+		if _, named, err := s.namedCheckout(run, generation); err != nil || !named {
+			return err
+		}
+	}
+	if err := s.lostNow(ctx, r); err != nil {
+		return fmt.Errorf("server: the create of generation %d of session %s was reserved on %s at epoch %d, and that worker is not confirmed lost: %w", generation, run, r.Worker, r.Request.Epoch, err)
+	}
+	return nil
 }
 
 // unheld gives up what the streams hold for generation of run in place
