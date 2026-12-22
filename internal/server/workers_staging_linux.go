@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
@@ -240,7 +241,7 @@ func (s *workerSessions) first(run domain.RunID, r workerplacement.Reservation) 
 	if err != nil {
 		return none, err
 	}
-	order, err := s.control.Links.Assigned(s.scope, r.Worker)
+	order, err := s.control.Assigned(s.scope, r.Worker)
 	switch {
 	case err != nil:
 		return none, err
@@ -286,6 +287,25 @@ func (s *workerSessions) unstage(ctx context.Context, run domain.RunID, r worker
 	return s.packs.drop(string(run), r.Request.Generation)
 }
 
+// releasedCreate is the ID of the create statement of the generation
+// that src released, from released, the reservation this controller
+// stored for exactly that generation. It is refused unless that create
+// was answered as made, on the worker the release names, under a
+// statement of this controller's own scope: nothing of the reservation
+// the session is placing with now stands in for it.
+func releasedCreate(released workerplacement.Reservation, ok bool, scope workerplacement.Scope, run domain.RunID, src store.WorkerReturn) (string, error) {
+	statement, selected := released.Statement()
+	switch {
+	case !ok || !selected || released.Create.State != hostcall.StatusDone:
+		return "", fmt.Errorf("no create is stored as made for generation %d of session %s, which its release names", src.Generation, run)
+	case released.Operator != scope.Operator || statement.Cell != scope.Cell || statement.Team != scope.Team || statement.Controller != scope.Controller:
+		return "", fmt.Errorf("the create of generation %d of session %s was not this controller's", src.Generation, run)
+	case statement.Session != string(run) || statement.Generation != src.Generation || statement.Worker != src.Worker || statement.CreateID == "":
+		return "", fmt.Errorf("the create stored for generation %d of session %s is not the one worker %s released", src.Generation, run, src.Worker)
+	}
+	return statement.CreateID, nil
+}
+
 // stageSaved is workerlifecycle.Config.StageSaved: the recovery reads
 // what the confirmed release src stored, under the create statement of
 // the generation that was released, and the worker r selected takes
@@ -296,15 +316,16 @@ func (s *workerSessions) stageSaved(ctx context.Context, run domain.RunID, r wor
 		return err
 	}
 	released, ok, err := s.placer.Reservation(string(run), src.Generation)
-	switch {
-	case err != nil:
+	if err != nil {
 		return err
-	case !ok || released.Request.CreateID == "" || released.Worker != src.Worker:
-		return fmt.Errorf("no create is kept for generation %d of session %s on worker %s, which its release names", src.Generation, run, src.Worker)
+	}
+	create, err := releasedCreate(released, ok, s.placing, run, src)
+	if err != nil {
+		return err
 	}
 	_, err = s.recovery.RestoreReleased(ctx, workerrecovery.Released{
 		Source:     workerrecovery.Session{Team: s.placing.Team, Worker: src.Worker, Run: run, Generation: src.Generation},
-		Controller: s.placing.Controller, Create: released.Request.CreateID,
+		Controller: s.placing.Controller, Create: create,
 		Operation: src.Operation, Wake: src.Wake,
 		Worker: r.Worker, Generation: r.Request.Generation, Kept: s.kept,
 	}, func(ctx context.Context, to workerrecovery.Target, disks workerrecovery.Restore) error {
