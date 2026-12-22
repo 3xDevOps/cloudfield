@@ -15,7 +15,10 @@ import (
 type CloseDependents struct {
 	// Messages counts the mail from other runs that asks it something and
 	// it has not acknowledged, and any mail since the recent cutoff from
-	// runs other than its parent and subsessions. While its success stands,
+	// runs other than its parent and subsessions. Mail an inbox read
+	// returned before the success now awaiting review is not counted: only a
+	// further read acknowledges it, and the agent makes none once it is done.
+	// While its success stands,
 	// it leaves out the quiet mail of attached subsessions that ended: that
 	// mail is held from waking it (RunMessage.Quiet).
 	Messages int
@@ -49,7 +52,9 @@ func (d *DB) CloseDependents(ctx context.Context, run domain.RunID, recent time.
 	rows, err := d.db.QueryContext(ctx, `SELECT from_run, COUNT(*) FROM run_messages
 		WHERE to_run = ?1 AND from_run <> ?1 AND ((acked_at IS NULL AND retired_at IS NULL AND kind <> 'reply'
 				AND NOT (?3 AND quiet = 1 AND from_run IN (SELECT rc.run_id FROM run_children rc
-					WHERE rc.parent_run_id = ?1 AND rc.detached = 0 AND NOT (`+openChild+`))))
+					WHERE rc.parent_run_id = ?1 AND rc.detached = 0 AND NOT (`+openChild+`)))
+				AND NOT COALESCE(delivered_at < (SELECT r.review_changed_at FROM visible_runs r
+					WHERE r.id = ?1 AND r.review IN ('ready', 'later')), 0))
 			OR (created_at > ?2 AND from_run NOT IN (SELECT parent_run_id FROM run_children WHERE run_id = ?1
 				UNION SELECT run_id FROM run_children WHERE parent_run_id = ?1)))
 		GROUP BY from_run ORDER BY MIN(created_at), from_run`, run, since, successStands)
@@ -96,8 +101,9 @@ const closingChildren = `WITH RECURSIVE tree(run_id, created_at) AS (
 	`
 
 func (d *DB) RunWaiters(ctx context.Context, run domain.RunID) ([]domain.RunID, error) {
+	// wait_target_run <> '' lets SQLite use the partial index on it.
 	ids, err := d.runIDs(ctx, `SELECT DISTINCT w.owner_run_id FROM watches w JOIN visible_runs r ON r.id = w.owner_run_id
-		WHERE w.wait_target_run = ?1 AND w.wait_state = 'pending' AND w.owner_run_id <> ?1 AND r.status NOT IN (`+terminalStatuses+`)
+		WHERE w.wait_target_run = ?1 AND w.wait_target_run <> '' AND w.wait_state = 'pending' AND w.owner_run_id <> ?1 AND r.status NOT IN (`+terminalStatuses+`)
 		ORDER BY w.owner_run_id`, run)
 	if err != nil {
 		return nil, fmt.Errorf("store: session waiters: %w", err)
