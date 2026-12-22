@@ -3,8 +3,11 @@ package scheduler
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
+
+	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -128,6 +131,26 @@ func TestABrokenWaitsConditionReadsAsItsSessionsText(t *testing.T) {
 	for _, enhanced := range []bool{true, false} {
 		if reason := stalledReason(domain.RunLiveness{Phase: domain.PhaseToolRunning}, enhanced, time.Hour); carry.SessionReason(reason, domain.ActivityWaiting) {
 			t.Errorf("%q reads as the session's text", reason)
+		}
+	}
+}
+
+// TestATurnsStopReasonReadsAsItsSessionsText: the reason of a turn that
+// stopped short is the session's text when its agent gave a stop reason the
+// protocol does not define, and the server's when it gave one it does.
+func TestATurnsStopReasonReadsAsItsSessionsText(t *testing.T) {
+	t.Parallel()
+	for _, stop := range []acp.StopReason{acp.StopReasonEndTurn, acp.StopReasonMaxTokens, acp.StopReasonMaxTurnRequests,
+		acp.StopReasonRefusal, acp.StopReasonCancelled, "interrupted", "error"} {
+		for _, reason := range []string{acpIdleReason(string(stop)), acpStoppedReason + string(stop)} {
+			if carry.SessionReason(publicRunStatusReason(reason), domain.ActivityNeedsYou) {
+				t.Errorf("%q reads as the session's text", reason)
+			}
+		}
+	}
+	for _, stop := range []string{"linker failed", "max_tokens: linker failed", "MAX_TOKENS", "the setup script stopped", strings.Repeat("linker failed ", 40)} {
+		if reason := publicRunStatusReason(acpIdleReason(stop)); !carry.SessionReason(reason, domain.ActivityNeedsYou) {
+			t.Errorf("%q reads as the server's", reason)
 		}
 	}
 }

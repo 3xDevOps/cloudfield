@@ -97,6 +97,11 @@ var serverWait = regexp.MustCompile(`^(?:` +
 
 const reasonTime = `\d{4}-\d\d-\d\d \d\d:\d\d UTC`
 
+// serverStopReasons are the stop reasons of a turn ACP defines and those the
+// server sets itself. An agent may answer a prompt with any other string,
+// which goes on from domain.StoppedShortReasonPrefix.
+var serverStopReasons = []string{"end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled", "interrupted", "error"}
+
 // Viewer is who reads what a session wrote. A person, built by Person,
 // reads everything. Every other Viewer is an agent: a session, with Run
 // set, which reads as a session of its own tree whatever member it runs
@@ -167,8 +172,9 @@ func (s *Service) PullRequestWriter(ctx context.Context, runs []domain.RunID) do
 // activity that shows one gives), a blocked or needs-input report, a
 // reporter's own text, an agent's usage-limit message, a stale wait with
 // its summary, a broken wait or a stall that names a condition its agent
-// chose, a failed reset's error (domain.ResetFailed), or what its agent
-// printed or answered as it failed (agentPrinted).
+// chose, a stop reason of its agent's own, a failed reset's error
+// (domain.ResetFailed), or what its agent printed or answered as it failed
+// (agentPrinted).
 func SessionReason(reason string, activity domain.RunActivity) bool {
 	if reason == "" {
 		return false
@@ -183,6 +189,9 @@ func SessionReason(reason string, activity domain.RunActivity) bool {
 	}
 	if broken, ok := strings.CutPrefix(reason, domain.WaitBrokenReasonPrefix); ok {
 		return !serverWait.MatchString(broken)
+	}
+	if stop, ok := strings.CutPrefix(reason, domain.StoppedShortReasonPrefix); ok {
+		return !slices.Contains(serverStopReasons, stop)
 	}
 	return strings.HasPrefix(reason, waitedSummary) && strings.Contains(reason, ": ") || agentPrinted(reason)
 }

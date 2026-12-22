@@ -296,6 +296,9 @@ func TestSessionReasonIsTextTheSessionWrote(t *testing.T) {
 		{"wait broken: a message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress: interrupt the turn, or wait for it", domain.ActivityNeedsYou, false},
 		{"Stalled: 2 queued messages have waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.", domain.ActivityNeedsYou, false},
 		{"stalled: no output or file changes for 5m0s", domain.ActivityWaiting, false},
+		{"turn ended: ibex", domain.ActivityNeedsYou, true},
+		{"turn ended: max_tokens and ibex", domain.ActivityNeedsYou, true},
+		{"turn ended: max_tokens", domain.ActivityNeedsYou, false},
 	} {
 		if got := carry.SessionReason(c.reason, c.activity); got != c.want {
 			t.Errorf("SessionReason(%q, %q) = %v, want %v", c.reason, c.activity, got, c.want)
@@ -435,6 +438,8 @@ func TestAStatusReasonWithTheSessionsWordsReadsAsTheLineOutsideItsTree(t *testin
 			{"agent exited 1", "", false},
 			{"wait broken: pr:acme/ibex#7:checks resolved, but the agent was not woken", domain.ActivityNeedsYou, true},
 			{"wait broken: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou, false},
+			{"turn ended: ibex", domain.ActivityNeedsYou, true},
+			{"turn ended: max_tokens", domain.ActivityNeedsYou, false},
 		} {
 			for _, run := range []*domain.Run{root, outside} {
 				want, hidden := c.reason, false

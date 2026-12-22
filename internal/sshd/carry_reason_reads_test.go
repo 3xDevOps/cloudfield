@@ -33,6 +33,8 @@ func TestACarriedSessionsStatusReasonReadsByKind(t *testing.T) {
 		{"a stall on a condition", "wait broken: pr:acme/quokka#7:checks resolved; the agent was told at 2026-11-29 03:12 UTC and started no turn", domain.RunNeedsAttention, domain.ActivityNeedsYou, true},
 		{"a stall on mail", "wait broken: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn", domain.RunNeedsAttention, domain.ActivityNeedsYou, false},
 		{"a stall behind a turn", "Stalled: a queued message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.", domain.RunNeedsAttention, domain.ActivityNeedsYou, false},
+		{"a turn's stop reason of the agent's own", "turn ended: quokka", domain.RunNeedsAttention, domain.ActivityNeedsYou, true},
+		{"a turn's stop reason of the protocol's", "turn ended: max_tokens", domain.RunNeedsAttention, domain.ActivityNeedsYou, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newChangesEnv(t, "")
