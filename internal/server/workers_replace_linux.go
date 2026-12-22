@@ -590,6 +590,11 @@ func (s *workerSessions) destination(ctx context.Context, src workerrecovery.Ses
 		case !ok:
 			return generation, nil
 		case passed[generation] == r.Request.CreateID && r.Request.CreateID != "":
+			// What was held for it may have outlived the record that it
+			// was passed over, as across a stop of this controller.
+			if err = s.unheld(ctx, src.Run, generation); err != nil {
+				return 0, err
+			}
 			continue
 		}
 		switch state := r.Create.State; {
@@ -622,11 +627,28 @@ func (s *workerSessions) destination(ctx context.Context, src workerrecovery.Ses
 				return 0, fmt.Errorf("server: the create of generation %d of session %s left for %s and nothing says what became of it: %w", generation, run, r.Worker, errors.Join(unshown, lost))
 			}
 		}
+		if err = s.unheld(ctx, src.Run, generation); err != nil {
+			return 0, err
+		}
 		if err = s.replacements().pass(run, generation, r.Request.CreateID); err != nil {
 			return 0, err
 		}
 	}
 	return 0, fmt.Errorf("server: %d generations of session %s after %d were given up, and no more are tried in one replacement", replacementWalk, run, src.Generation)
+}
+
+// unheld gives up what the streams hold for generation of run in place
+// of its sandbox, where they hold exactly that generation: a destination
+// that is passed over takes no route with it, and leaves none in the way
+// of the next. What is kept of the sandbox it would have replaced stays.
+func (s *workerSessions) unheld(ctx context.Context, run domain.RunID, generation int64) error {
+	s.routes.mu.Lock()
+	held := s.routes.routes[string(run)].Held
+	s.routes.mu.Unlock()
+	if held == nil || held.Generation != generation {
+		return nil
+	}
+	return s.streams.Unhold(ctx, run, generation)
 }
 
 // madeWhole is nil only where the worker of r, a create that left, lists
