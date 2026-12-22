@@ -183,7 +183,7 @@ func automaticTarget(info protocol.ServerInfoResult) string {
 
 // offerAutomatic reports whether the dashboard may call update.apply
 // without a click, and why not where this client could but for a fault the
-// person can mend.
+// person can mend or an attempt already made.
 func offerAutomatic(target string, access selfupdate.Access) (offer bool, reason string) {
 	if target == "" || access.Method != selfupdate.MethodDirect {
 		return false, ""
@@ -194,7 +194,10 @@ func offerAutomatic(target string, access selfupdate.Access) (offer bool, reason
 		return false, err.Error()
 	}
 	rec, err := readUpdateRecord()
-	return err == nil && rec.Tried != target, ""
+	if err == nil && rec.Tried == target {
+		return false, alreadyTried(target)
+	}
+	return err == nil, ""
 }
 
 func alreadyTried(target string) string {

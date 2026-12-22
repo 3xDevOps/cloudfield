@@ -348,6 +348,32 @@ func TestASecondAutomaticApplyFollowsTheFirstTabsHold(t *testing.T) {
 	assertHeld(t, g)
 }
 
+// From the claim on, another page must see the install, or it would take
+// the missing offer for a no.
+func TestUpdateCheckShowsAnInstallUnderWay(t *testing.T) {
+	type answer struct {
+		AutoApply  bool        `json:"auto_apply"`
+		Installing bool        `json:"installing"`
+		Held       *heldUpdate `json:"held_update"`
+	}
+	var g *Gateway
+	var during answer
+	stubAutomatic(t, nil, func(tag string) (string, error) {
+		local(t, g, "update.check", "{}", &during)
+		return tag, nil
+	})
+	stubRebuild(t, "/bin/true", false)
+	g = updateGateway(t, refusing(), true)
+	local(t, g, "update.apply", `{"auto":true,"hold":"tab-1"}`, &applyResult{})
+	if during != (answer{Installing: true}) {
+		t.Fatalf("during the install = %+v", during)
+	}
+	var after answer
+	if local(t, g, "update.check", "{}", &after); after.Installing || after.AutoApply || after.Held == nil {
+		t.Fatalf("after the install = %+v, want only the hold", after)
+	}
+}
+
 func TestAHeldInstallShowsARebuildThatCannotStart(t *testing.T) {
 	stubAutomatic(t, nil, func(tag string) (string, error) { return tag, nil })
 	stubRebuild(t, "/bin/true", true)

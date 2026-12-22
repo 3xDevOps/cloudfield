@@ -54,18 +54,32 @@ export const restartHold = (): RestartHold => ({ tab: tab(), safe: safeToRestart
 
 const apply = () => useStore.getState().clientApply.name
 
+/** The gate would unmount unsent work, so the shell stays while there is any. */
+const keepsShell = () => useStore.getState().updateBehindShell && !useStore.getState().gatewayRestarting && unsentWork()
+
 async function attempt(client: Api): Promise<void> {
-  // The gate would take the unsent work with it, so the shell stays and says why there is no update yet.
+  // Why there is no update yet, on the shell that stays.
   const fail = (detail: string) => {
     const s = useStore.getState()
     if (s.updateBehindShell && apply() === 'idle') useStore.setState({ clientApply: { name: 'failed', detail, version: installTarget(s.update, true) } })
   }
   try {
     const known = useStore.getState().update
-    const status = known?.client_update_required || known?.held_update ? known : await checkClient(useStore, client)
+    let status = known?.client_update_required || known?.held_update ? known : await checkClient(useStore, client)
+    if (status.auto_apply && apply() === 'idle') {
+      await applyClientUpdate(useStore, client, { ...restartHold(), auto: true })
+      if (apply() !== 'idle') return
+      // Its own check found the offer gone.
+      status = useStore.getState().update ?? status
+    }
+    // Another page's install took the offer; its hold shows once it is done.
+    while (status.installing && keepsShell()) {
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+      status = await checkClient(useStore, client)
+      if (status.auto_apply) return await attempt(client)
+    }
     if (status.held_update && apply() !== 'applying' && apply() !== 'done') await followHeldUpdate(useStore, client, status.held_update, restartHold())
-    else if (status.auto_apply && apply() === 'idle') await applyClientUpdate(useStore, client, { ...restartHold(), auto: true })
-    else if (status.server_error) fail(status.server_error)
+    else if (status.server_error || status.auto_blocked) fail(status.server_error || status.auto_blocked || '')
   } catch (err) {
     fail(message(err))
   }
@@ -76,12 +90,11 @@ async function attempt(client: Api): Promise<void> {
  * once it can show without unmounting work.
  */
 export async function autoUpdate(client: Api): Promise<void> {
-  const keep = () => useStore.getState().updateBehindShell && !useStore.getState().gatewayRestarting && unsentWork()
   do {
     await attempt(client)
     if (apply() === 'idle') break
-    while (keep() && apply() !== 'idle') await new Promise((resolve) => setTimeout(resolve, 1000))
+    while (keepsShell() && apply() !== 'idle') await new Promise((resolve) => setTimeout(resolve, 1000))
     // A later check that names another release clears a failure, which is worth another look.
-  } while (keep())
+  } while (keepsShell())
   if (!useStore.getState().gatewayRestarting) useStore.setState({ updateBehindShell: false })
 }

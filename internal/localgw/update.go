@@ -154,6 +154,8 @@ func (g *Gateway) localUpdateCheck(r *http.Request, body []byte) (any, *protocol
 		AutoApply bool `json:"auto_apply"`
 		// AutoBlocked is what stops such an update on this computer.
 		AutoBlocked string `json:"auto_blocked,omitempty"`
+		// Installing reports an update.apply under way in this gateway.
+		Installing bool `json:"installing,omitempty"`
 		// Held is an installed update whose restart a page holds.
 		Held *heldUpdate `json:"held_update,omitempty"`
 		// UpdatedTo is this CLI's version, in the first answer after
@@ -162,7 +164,6 @@ func (g *Gateway) localUpdateCheck(r *http.Request, body []byte) (any, *protocol
 	}{
 		CLI: check, CLIBuild: running.Build, CLIHotfix: running.Hotfix, Supervised: g.cfg.Supervised, ShellBuildError: localops.LastDesktopBuildError(),
 		CanSelfUpdate: check.CanSelfUpdate && !check.Dev && g.cfg.Packaged == "",
-		Held:          g.heldUpdate(),
 		UpdatedTo:     g.takeUpdatedTo(),
 	}
 	if perr != nil {
@@ -180,6 +181,13 @@ func (g *Gateway) localUpdateCheck(r *http.Request, body []byte) (any, *protocol
 	if g.serverFirst(r, info, target) {
 		out.TargetVersion, out.ServerFirst = "", true
 	}
+	if err == nil {
+		out.AutoApply, out.AutoBlocked = offerAutomatic(automaticTarget(info), access)
+	}
+	// In this order, so an install that ends the offer above shows as under
+	// way or as held, never as neither.
+	out.Installing = g.updating.Load()
+	out.Held = g.heldUpdate()
 	if err != nil {
 		out.ServerError = err.Error()
 		return out, nil
@@ -190,7 +198,6 @@ func (g *Gateway) localUpdateCheck(r *http.Request, body []byte) (any, *protocol
 	out.MinClientVersion = info.MinClientVersion
 	out.MinClientBuild, out.MinClientHotfix = info.MinClientBuild, info.MinClientHotfix
 	out.ClientUpdateRequired = cli.UpgradeRequired(info) != nil
-	out.AutoApply, out.AutoBlocked = offerAutomatic(automaticTarget(info), access)
 	return out, nil
 }
 

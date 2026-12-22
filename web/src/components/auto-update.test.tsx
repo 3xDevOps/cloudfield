@@ -1,4 +1,4 @@
-import { act, render, renderHook, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { autoUpdate, restartHold, safeToRestart } from '@/components/auto-update'
 import { useWordDrafts } from '@/components/focus/decision'
 import { handLaunchImages, takeLaunchImages } from '@/components/launch/launch-images'
@@ -9,6 +9,7 @@ import { patchReview } from '@/routes/diff/review'
 import { saveComposerDraft } from '@/routes/run/composer-state'
 import { useSendLaunchImages } from '@/routes/run/launch-images'
 import { useRunRoom } from '@/routes/run/room'
+import { EntryEditor } from '@/routes/settings/memory-document'
 import { useStore } from '@/store'
 import type { AcpSession } from '@/store/sessions'
 import { applyClientUpdate, restartClient } from '@/store/updates'
@@ -150,3 +151,30 @@ test('a reloaded page finishes its own held update while the server is away', as
   await waitFor(() => expect(client.localUpdateRestart).toHaveBeenCalledOnce(), { timeout: 5000 })
   expect(client.localUpdateApply).not.toHaveBeenCalled()
 }, 10_000)
+
+test('text in an open editor stays while another tab claims the update, installs it and holds the restart', async () => {
+  useStore.setState({ clientApply: { name: 'idle' }, clientBuild: null })
+  render(<EntryEditor initial="old" phone={false} onSave={vi.fn(async () => {})} onCancel={vi.fn()} />)
+  const body = screen.getByLabelText<HTMLTextAreaElement>('Body')
+  fireEvent.input(body, { target: { value: 'half an entry' } })
+  const claimed = { client_update_required: true, target_version: 'v1.3.0', auto_blocked: 'already tried', installing: true }
+  let answer: Partial<UpdateStatus> = offer
+  const client = fakeApi({
+    localUpdateCheck: vi.fn(async () => {
+      const now = updateStatus(answer)
+      if (answer === offer) answer = claimed
+      return now
+    }),
+  })
+  useStore.setState({ updateRequired: { message: 'too old', client_version: 'v1.2.3', server_version: 'v1.3.0', min_client_version: 'v1.3.0' } as never })
+  void autoUpdate(client)
+  await waitFor(() => expect(vi.mocked(client.localUpdateCheck).mock.calls.length).toBeGreaterThan(2), { timeout: 5000 })
+  expect(useStore.getState().updateBehindShell).toBe(true)
+  answer = { client_update_required: true, target_version: 'v1.3.0', auto_blocked: 'already tried', held_update: { version: 'v1.3.0', tab: 'other', rebuilding: false } }
+  await waitFor(() => expect(useStore.getState().restartHeld).toBe(true), { timeout: 5000 })
+  expect(useStore.getState().updateBehindShell).toBe(true)
+  expect(body.value).toBe('half an entry')
+  expect(client.localUpdateApply).not.toHaveBeenCalled()
+  expect(client.localUpdateRestart).not.toHaveBeenCalled()
+  await restartClient(useStore, client)
+}, 15_000)
