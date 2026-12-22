@@ -106,6 +106,7 @@ test('a member shares their agent account and a teammate launches on it', async 
     // in her home, both refused until Alice has a login.
     dialog = await openLaunch()
     await chooseAliceAccount(dialog)
+    await dialog.getByRole('button', { name: /^Notes: / }).click()
     const refusal = dialog.getByRole('status').filter({ hasText: 'is not signed in to' })
     await expect(refusal).toContainText(`${aliceName} is not signed in to Claude Code, Codex on this account.`)
     await expect(refusal).toContainText(`${aliceName} signs in from their own Environment terminal; then open New session again.`)
@@ -125,6 +126,7 @@ test('a member shares their agent account and a teammate launches on it', async 
     dialog = await openLaunch()
     await chooseAliceAccount(dialog)
     await expect(dialog.getByRole('radiogroup', { name: 'Agent', exact: true }).getByRole('radio', { name: 'Claude Code' })).toBeChecked()
+    await dialog.getByRole('button', { name: /^Notes: / }).click()
     await expect(dialog.getByRole('status').filter({ hasText: 'is not signed in to' })).toContainText(`${aliceName} is not signed in to Codex on this account.`)
     await dialog.getByLabel('Task').fill(task)
     await dialog.getByRole('button', { name: 'Launch', exact: true }).click()

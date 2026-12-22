@@ -1,6 +1,6 @@
 import { signedOutState, signedOutTitle } from '@/components/agents/agent-copy'
 import { Ellipsis, Plus } from '@/components/icons'
-import { LaunchNote } from '@/components/launch/launch-note'
+import { note, quickAction, type Note } from '@/components/launch/launch-note'
 import { agentLabel } from '@/components/launch/modes'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
@@ -8,7 +8,7 @@ import { FormField } from '@/components/ui/form-field'
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { AgentInfo } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { openSignIn, useCanSignIn } from '@/store/sign-in-dialog'
+import { openSignIn } from '@/store/sign-in-dialog'
 
 export function launchable(agent: AgentInfo): boolean {
   return agent.installed === true && agent.login_missing !== true && agent.own_account_only !== true && !agent.unavailable
@@ -127,44 +127,35 @@ export function InstallMoreItem() {
   )
 }
 
-export function RefusalNotes({ agents, accountName, accountPlace }: { agents: AgentInfo[]; accountName: string; accountPlace: string }) {
+export function refusalNotes(agents: AgentInfo[], accountName: string, accountPlace: string): Note[] {
   const loggedOut = agents.filter((agent) => agent.installed && agent.login_missing)
   const ownOnly = agents.filter((agent) => agent.installed && agent.own_account_only)
   const unavailable = agents.filter((agent) => agent.installed && agent.unavailable)
   const names = (list: AgentInfo[]) => list.map((agent) => agentLabel(agent, agent.name)).join(', ')
-  return (
-    <>
-      {loggedOut.length > 0 && (
-        <LaunchNote tone="warning" title={`${accountName} is not signed in to ${names(loggedOut)} on this account.`}>
-          {accountName} signs in from their own Environment terminal; then open New session again.
-        </LaunchNote>
-      )}
-      {ownOnly.length > 0 && (
-        <LaunchNote tone="warning" title={`Your own agent definitions run only on your own account: ${names(ownOnly)}.`}>
-          Pick your own account under {accountPlace}.
-        </LaunchNote>
-      )}
-      {unavailable.map((agent) => (
-        <LaunchNote key={agent.name} tone="warning" title={`${agentLabel(agent, agent.name)} cannot launch on this account: ${agent.unavailable}`} />
-      ))}
-    </>
-  )
+  return [
+    ...(loggedOut.length ? [note('logged-out', { tone: 'warning', title: `${accountName} is not signed in to ${names(loggedOut)} on this account.`, children: `${accountName} signs in from their own Environment terminal; then open New session again.` })] : []),
+    ...(ownOnly.length ? [note('own-only', { tone: 'warning', title: `Your own agent definitions run only on your own account: ${names(ownOnly)}.`, children: `Pick your own account under ${accountPlace}.` })] : []),
+    ...unavailable.map((agent) => note(`unavailable:${agent.name}`, { tone: 'warning', title: `${agentLabel(agent, agent.name)} cannot launch on this account: ${agent.unavailable}` })),
+  ]
 }
 
 /** `owner` is the shared account's owner; without it the account is the member's own. `signedIn`: a picked added login signs the agent in. */
-export function SignedOutNote({ agent, owner, signedIn = false }: { agent: AgentInfo | undefined; owner?: string; signedIn?: boolean }) {
-  const canSignIn = useCanSignIn()
+export function signedOutNote(agent: AgentInfo | undefined, owner: string | undefined, signedIn: boolean, canSignIn: boolean): Note | null {
   if (!agent?.installed || !agent.login_problem) return null
   const blocks = agent.login_blocks_launch && !signedIn
-  return (
-    <LaunchNote
-      tone="warning"
-      title={signedOutTitle(agent, owner)}
-      action={!owner && canSignIn && <Button type="button" size="card" variant="secondary" aria-label={`Sign in to ${agentLabel(agent, agent.name)} again`} hint={`Sign in to ${agentLabel(agent, agent.name)} again`} onClick={() => openSignIn({ agent: agent.name, mode: 'again' })}>Sign in again</Button>}
-    >
-      <p className="font-code">{agent.login_problem}</p>
-      {owner && <p className="mt-0.5">{owner} signs in again on their Agents page or with <code className="font-code">cloudfield agent login {agent.name}</code>.</p>}
-      {blocks && <p className="mt-0.5">{owner ? 'Until then a launch here is refused' : 'Until you sign in again, a launch on your default login is refused'}, unless a workspace variable signs the agent in.</p>}
-    </LaunchNote>
-  )
+  const name = `Sign in to ${agentLabel(agent, agent.name)} again`
+  const signIn = !owner && canSignIn ? () => openSignIn({ agent: agent.name, mode: 'again' }) : undefined
+  return note('signed-out', {
+    tone: 'warning',
+    title: signedOutTitle(agent, owner),
+    action: signIn && <Button type="button" size="card" variant="secondary" aria-label={name} hint={name} onClick={signIn}>Sign in again</Button>,
+    quick: signIn && quickAction('Sign in', name, signIn),
+    children: (
+      <>
+        <p className="font-code">{agent.login_problem}</p>
+        {owner && <p className="mt-0.5">{owner} signs in again on their Agents page or with <code className="font-code">cloudfield agent login {agent.name}</code>.</p>}
+        {blocks && <p className="mt-0.5">{owner ? 'Until then a launch here is refused' : 'Until you sign in again, a launch on your default login is refused'}, unless a workspace variable signs the agent in.</p>}
+      </>
+    ),
+  })
 }

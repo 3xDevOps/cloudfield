@@ -498,23 +498,29 @@ Write the task, pick agent, model, mode and workspace, launch.
   the trailing end, under the middle of Launch, into the box; its last fifth is drawn twice, so it brightens as it
   arrives. Stacked, it runs down the lane, fading at both ends. Its motion is on
   [motion.md](motion.md#route-line).
-- **Notes,** under the stations: one line per note, failures first, then warnings (a signed-out agent or login among
-  them) and facts, so the worst comes first. A note is a 14px sign in its tone (`CircleX` failed, `TriangleAlert`
-  warning, `Info` in `--icon-faint` for a fact), the sentence in `text-ui-sm` `--text`, the detail under it in
-  `--text-muted` (a login's problem in code font), and its one action as a card-size secondary button at the trailing
-  end: Retry account read, Retry subsessions read, Sign in again, Set up an agent, Add a workspace. The parts are
-  `LaunchNote` (`web/src/components/launch/launch-note.tsx`). The starting point's notes follow: a pull request's head →
-  target in code font, a branch another live session uses, a fork's risk, or "Separate checkout. No automatic push."
-- **The login's lines,** under the notes, inside the panel: what the picked login does and what it
-  can cost ("Can move to console, billed per use to Acme."), or why it cannot be used and its Retry.
+- **Notes,** under the stations, as a drawer (`NotesDrawer`, `web/src/components/launch/launch-note.tsx`) that opens
+  downward only, so the box never moves. Closed, it is one line, 30px (44px on a touch screen), only while there is a
+  note: the most urgent note's sign, its first short sentence cut at a whole word, that note's likeliest action as a
+  card-size secondary button (Retry, Sign in, Set up, Clear, its full name in its tooltip), "+2" when more wait, and
+  a chevron. The line is the toggle, named "Notes: 3"; a fact alone reads in `--text-muted` with no count. A press
+  opens every note in full with the collapsible glide (at once under reduced motion); Esc inside closes it and stays
+  on the page. Urgency is one order the line and the list share: failures (the refused launch, read errors), then
+  warnings (a signed-out agent or login, an agent that cannot launch, a mode refusal with no Set up, a fork, saved
+  defaults not used), then facts (Billed per use, the login's lines, the starting point, the last session). A note
+  arriving while it is closed only changes the line; a failure there is still read out as an alert. A note is a 14px
+  sign in its tone (`CircleX` failed, `TriangleAlert` warning, `Info` in `--icon-faint` for a fact), the sentence in
+  `text-ui-sm` `--text`, the detail under it in `--text-muted` (a login's problem in code font), and its action at the
+  trailing end (`LaunchNote`). The starting point's note names a branch another live session uses, a fork's risk or
+  "Separate checkout. No automatic push.", then a pull request's head → target in code font. Billed per use lists
+  whom each reachable login bills, each line with `Coins`.
 - **Leaving:** Esc, an action that goes to another page (Set up an agent, Add a workspace, Open workspace settings) or
   a launch in flight keeps the form as the current draft. Leaving by any other way (a tab, the sidebar, Back) keeps a
   form with a task, images, dictation or a launch in flight, and drops a blank one, remembering the agent, mode and
   model. A kept draft stays mounted, images and a launch in flight included; **Resume new session draft** (`FilePen`)
   then takes its own line under New session in the sidebar, or sits beside it in the top bar.
 - **Launched:** the new session, or the waiting launch, takes the page's place, so Back from it returns to where New
-  session was opened. A refused launch stays on the page with the server's words in a failed callout first among the
-  notes, read out as an alert and scrolled into view,
+  session was opened. A refused launch stays on the page and opens the notes drawer at once, with the server's words in
+  a failed callout first among the notes, read out as an alert and scrolled into view,
   the setup script's output, the adopt command, Sign in again for a signed-out login, or the sessions that hold a
   sandbox with Free sandbox; the draft is kept.
 - **Waiting launch page:** a launch the server keeps until it has room opens its own page: a soft-filled block

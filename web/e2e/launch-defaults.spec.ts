@@ -84,6 +84,7 @@ test('saved launch choices follow a member to every device, and each member keep
 
   await bobDesktop.reload()
   dialog = await openLaunch(bobDesktop, false)
+  await dialog.getByRole('button', { name: /^Notes: / }).click()
   await expect(dialog.getByText('Saved defaults not used')).toBeVisible()
   await expect(dialog.getByText(new RegExp(reason))).toBeVisible()
   await dialog.getByText('Saved defaults not used').scrollIntoViewIfNeeded()

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronDown, GitBranch, GitPullRequest, Users } from '@/components/icons'
+import { ChevronDown, GitBranch, GitPullRequest } from '@/components/icons'
 import type { BranchStart } from '@/components/launch/draft'
+import { note, type Note } from '@/components/launch/launch-note'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
@@ -91,14 +92,14 @@ function prRoute(pr: Extract<BranchStart, { number: number }>): string {
   return `${pr.head_repository ? `${pr.head_repository}:` : ''}${pr.head_branch} → ${pr.repository ? `${pr.repository}:${pr.base_branch}` : pr.base_branch}`
 }
 
-/** What the starting point means for the session: the pull request's branches, a branch another live session works on,
- * a fork's risk, or a separate checkout. */
-export function BranchNotes({ workspaceID, defaultBranch, start, branch }: {
+/** What the starting point means for the session: a branch another live session works on, a separate checkout or a
+ * fork's risk, then the pull request's branches. */
+export function useBranchNote({ workspaceID, defaultBranch, start, branch }: {
   workspaceID: string
   defaultBranch?: string
   start?: BranchStart
   branch: string
-}) {
+}): Note | null {
   const { pr, source, name, continuing } = parts(start, defaultBranch)
   const working = pr ? pr.head_branch : continuing ? name : branch
   const shared = useStore((s) => {
@@ -109,21 +110,19 @@ export function BranchNotes({ workspaceID, defaultBranch, start, branch }: {
     }
     return false
   })
-  return (
-    <>
-      {pr?.head_branch && <p className="font-code text-ui-sm text-muted [overflow-wrap:anywhere]">{prRoute(pr)}</p>}
-      {(shared || continuing || source?.workspace) && (
-        <p className="flex items-start gap-1 text-ui-sm text-muted">
-          {shared && <span className="flex h-lh shrink-0 items-center"><Users className="size-3.5 text-accent" aria-hidden /></span>}
-          <span className="min-w-0">
-            {shared && 'Another live session uses this branch. '}
-            {source?.workspace && 'Uses the copy saved in this workspace. '}
-            {pr && pr.head_repository !== pr.repository ? 'From a fork. Only launch code you trust: setup scripts can run.' : continuing && 'Separate checkout. No automatic push.'}
-          </span>
-        </p>
-      )}
-    </>
-  )
+  const fork = !!pr && pr.head_repository !== pr.repository
+  const [title, ...rest] = [
+    shared && 'Another live session uses this branch.',
+    source?.workspace && 'Uses the copy saved in this workspace.',
+    fork ? 'From a fork. Only launch code you trust: setup scripts can run.' : continuing && 'Separate checkout. No automatic push.',
+    pr?.head_branch && prRoute(pr),
+  ].filter((line): line is string => !!line)
+  if (!title) return null
+  return note('branch', {
+    tone: fork ? 'warning' : 'neutral',
+    title,
+    children: rest.length > 0 && rest.map((line) => <p key={line} className={cn(pr && line === prRoute(pr) && 'font-code [overflow-wrap:anywhere]')}>{line}</p>),
+  })
 }
 
 /** The starting point in words: "from main", "on orders" or "Continue #12". */

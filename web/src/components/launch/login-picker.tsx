@@ -5,6 +5,7 @@ import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tooltip } from '@/components/ui/tooltip'
+import { note, type Note } from '@/components/launch/launch-note'
 import { stationFold } from '@/components/launch/station-fold'
 import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
@@ -74,13 +75,6 @@ function perUseReach(logins: AgentLogin[], start: AgentLogin | undefined) {
   return logins.filter((login) => login.automatic && login.per_use && login !== start)
 }
 
-/** Whether a launch with this Login choice can be billed per use, which LoginPicker spells out in its cost lines. */
-export function billedPerUse(logins: AgentLogin[], value: string, moves: boolean) {
-  const start = value ? logins.find((login) => login.id === value) : logins.find((login) => login.automatic)
-  if (value && !start) return false
-  return !!start?.per_use || (moves && perUseReach(logins, start).length > 0)
-}
-
 /**
  * Which of the member's own logins a launch starts on, as a pill in New session's options row; '' lets the server choose.
  * A `value` the list no longer holds shows no choice. `usage` is any login's usage already read, by login id, for its
@@ -138,17 +132,18 @@ export function LoginTrigger({ value }: { value: string }) {
   )
 }
 
-/** What LoginPicker's choice does: where the session starts and moves, given `moves`, and what it can be billed per use. */
-export function LoginHelp({ logins, value, usage = {}, now, moves }: {
+/** What LoginPicker's choice does: where the session starts and moves, given `moves`, then whether it can be billed per use,
+ * and to whom. */
+export function loginNotes({ logins, value, usage = {}, now, moves }: {
   logins: AgentLogin[]
   value: string
   usage?: Record<string, UsageProvider | undefined>
   now: number
   moves: boolean
-}) {
+}): Note[] {
   const first = logins.find((login) => login.automatic)
   const picked = logins.find((login) => login.id === value)
-  if (value !== '' && !picked) return null
+  if (value !== '' && !picked) return []
   const pickedLimit = picked && limitWords(usage[picked.id], now)
   const reach = perUseReach(logins, picked ?? first)
   const never = reach.length ? `: it never moves to ${orList(reach.map((login) => login.name))}` : ''
@@ -163,12 +158,13 @@ export function LoginHelp({ logins, value, usage = {}, now, moves }: {
     : moves
       ? ''
       : `Starts on your first automatic login, even at its limit, and stays on it${never}.`
-  return (
-    <>
-      {help && <p className="text-ui-sm text-muted">{help}</p>}
-      {picked?.per_use && <CostLine>{picked.name} is billed per use to {payers([picked])}.</CostLine>}
-      {!picked && first?.per_use && <CostLine>Can start on {first.name}, billed per use to {payers([first])}.</CostLine>}
-      {moves && reach.length > 0 && <CostLine>Can move to {orList(reach.map((login) => login.name))}, billed per use to {payers(reach)}.</CostLine>}
-    </>
-  )
+  const costs = [
+    picked?.per_use && `${picked.name} is billed per use to ${payers([picked])}.`,
+    !picked && first?.per_use && `Can start on ${first.name}, billed per use to ${payers([first])}.`,
+    moves && reach.length > 0 && `Can move to ${orList(reach.map((login) => login.name))}, billed per use to ${payers(reach)}.`,
+  ].filter((line): line is string => !!line)
+  return [
+    ...(help ? [note('login-help', { tone: 'neutral', title: help })] : []),
+    ...(costs.length ? [note('billed', { tone: 'neutral', title: 'Billed per use', children: costs.map((line) => <CostLine key={line}>{line}</CostLine>) })] : []),
+  ]
 }

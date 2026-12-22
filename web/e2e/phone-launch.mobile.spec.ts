@@ -33,6 +33,7 @@ test('+ New launches on the last session\'s repository with the saved agent', as
   const sheet = page.getByRole('region', { name: 'New session' })
   await expect(sheet.getByRole('combobox', { name: 'Workspace' })).toContainText('docs')
   await expect(sheet.getByRole('radiogroup', { name: 'Agent', exact: true }).getByRole('radio', { name: 'Claude Code' })).toBeChecked()
+  await sheet.getByRole('button', { name: /^Notes: / }).tap()
   await expect(sheet.getByText('Workspace from your last session.')).toBeVisible()
   await sheet.getByLabel('Task').fill('write the changelog')
   await sheet.getByRole('button', { name: 'Launch', exact: true }).tap()

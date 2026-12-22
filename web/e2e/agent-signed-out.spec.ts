@@ -78,6 +78,7 @@ test('a signed-out login warns everywhere, refuses a launch with the way back in
   await expect(claude).toBeEnabled()
   await claude.hover()
   await expect(tooltip).toContainText(fileProblem)
+  await dialog.getByRole('button', { name: /^Notes: / }).click()
   await expect(dialog.getByRole('status').filter({ hasText: 'Claude Code is signed out' })).toContainText(fileProblem)
   await dialog.getByLabel('Task').fill('demo')
   await dialog.getByRole('button', { name: 'Launch', exact: true }).click()

@@ -47,6 +47,7 @@ for (const width of [390, 1440]) {
     await expect(login).toHaveText('Default login')
     await login.click()
     await page.getByRole('option', { name: /^project/ }).click()
+    await launch.getByRole('button', { name: /^Notes: / }).click()
     await expect(launch.getByText(/Private login \/ API key \/ billed per use/)).toBeVisible()
     await expect(launch.getByRole('meter')).toHaveCount(0)
     const sent = page.waitForRequest('**/api/v1/run.launch')

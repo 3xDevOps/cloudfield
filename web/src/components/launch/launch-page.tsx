@@ -2,16 +2,16 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import { toast } from 'sonner'
 import { useDictating } from '@/components/dictation/state'
 import { launchDraftGatewayPending, type BranchStart, type LaunchDraft } from '@/components/launch/draft'
-import { BranchNotes, BranchPicker } from '@/components/launch/branch-picker'
-import { RefusalNotes, SignedOutNote } from '@/components/launch/agent-picker'
+import { BranchPicker, useBranchNote } from '@/components/launch/branch-picker'
+import { refusalNotes, signedOutNote } from '@/components/launch/agent-picker'
 import { AccountPicker, readiness, useAccountStatus } from '@/components/launch/account-picker'
 import { agentLabel, refusals } from '@/components/launch/modes'
 import { loginAgent } from '@/components/agents/agent-logins'
 import { useCodexPicker } from '@/components/launch/codex-login-picker'
-import { billedPerUse, LoginHelp, LoginPicker, MoveChoice, useOwnLogins } from '@/components/launch/login-picker'
+import { LoginPicker, loginNotes, MoveChoice, useOwnLogins } from '@/components/launch/login-picker'
 import { automaticFallback, BranchField, ChildRunsOption, type ChildRunsChoice, fallbackParams, FallbackOptions, ownLoginsOnly, RunLimitsOption, WorkspacePicker } from '@/components/launch/launch-options'
 import { useModelSelection } from '@/components/launch/model-picker'
-import { LaunchNote } from '@/components/launch/launch-note'
+import { note, NotesDrawer, quickAction, type Note } from '@/components/launch/launch-note'
 import { PermissionTrack, permissionFeature, permissionLabel } from '@/components/launch/permission-control'
 import { PermissionPromptsControl, permissionPromptSelection } from '@/components/launch/permission-prompts-control'
 import { ExtraRepos } from '@/components/launch/extra-repos'
@@ -26,11 +26,11 @@ import { useWarmBase } from '@/components/launch/warm-base'
 import { fallbackFromSaved, fallbackToSaved, SaveAccountDefault, SavedIssues, savedOwnLogins } from '@/components/launch/saved-defaults'
 import { HoldingSandboxes, holdingSandboxes } from '@/components/launch/holding-sandboxes'
 import { AdoptCommand, adoptCommand, SetupOutput, setupOutput } from '@/components/launch/setup-output'
-import { Coins, X } from '@/components/icons'
+import { X } from '@/components/icons'
 import { StreamField } from '@/components/stream-field'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { AgentsError, offersAgents, SubsessionAgents } from '@/components/launch/subsession-agents'
+import { offersAgents, SubsessionAgents } from '@/components/launch/subsession-agents'
 import { Kbd } from '@/components/ui/kbd'
 import { ViewHeader } from '@/components/view-header'
 import { api, ApiError, codeUnavailable, type RunLaunchParams } from '@/lib/api'
@@ -532,96 +532,6 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const childRunsRefused = mode === 'headless' ? 'Background sessions cannot start subsessions.' : undefined
   const lastSessionNote = !last || pickedWorkspace !== null || workspaceID !== last.workspace_id ? null
     : harness === last.harness ? 'Same workspace and agent as your last session.' : 'Workspace from your last session.'
-  const notes = (
-    <>
-      {launchDraftError && (
-        <LaunchNote
-          tone="failed"
-          title={launchDraftError === launchDraftGatewayPending ? 'Draft recovery is waiting for the gateway.' : 'Your saved launch draft could not be read or saved.'}
-          action={<Button type="button" size="card" variant="secondary" onClick={clearLaunchDraftError}>{launchDraftError === launchDraftGatewayPending ? 'Continue in memory' : 'Start a new draft'}</Button>}
-        >
-          {launchDraftError}
-          {launchDraftError === launchDraftGatewayPending ? ' A reload would lose this form until it answers.' : ''}
-        </LaunchNote>
-      )}
-      {accountsReadError && (
-        <LaunchNote
-          tone="failed"
-          title="Accounts could not be read."
-          action={<Button type="button" size="card" variant="secondary" onClick={() => setAccountAttempt((attempt) => attempt + 1)}>Retry account read</Button>}
-        >
-          {accountsReadError}
-        </LaunchNote>
-      )}
-      {workspaceID && !workspace && <LaunchNote tone="failed" title="This workspace no longer exists.">Pick another workspace; your task is kept.</LaunchNote>}
-      {agentError && <LaunchNote tone="failed" title={agentError} />}
-      {listMatters && ownRead?.error && (
-        <LaunchNote
-          tone="failed"
-          title="Your logins could not be read."
-          action={<Button type="button" size="card" variant="secondary" onClick={() => setLoginAttempt((n) => n + 1)}>Retry login read</Button>}
-        >
-          {ownRead.error}{login && ` Launch waits for them, since you picked ${login.name}.`}
-        </LaunchNote>
-      )}
-      {savedRead.error && (
-        <LaunchNote
-          tone="failed"
-          title="Your saved launch choices could not be read."
-          action={<Button type="button" size="card" variant="secondary" onClick={() => setSavedAttempt((n) => n + 1)}>Try again</Button>}
-        >
-          {savedRead.error} {saved ? 'Showing the choices last read from the server.' : 'Showing this browser\'s last launch.'}
-        </LaunchNote>
-      )}
-      {childRunsOffered && childReadError && !childSettings && (
-        <LaunchNote
-          tone="failed"
-          title="Your subsessions setting could not be read."
-          action={<Button type="button" size="card" variant="secondary" onClick={() => setChildAttempt((n) => n + 1)}>Retry subsessions read</Button>}
-        >
-          {childReadError}
-        </LaunchNote>
-      )}
-      {agents && agentError === null && !codex.selected && <SignedOutNote agent={choice.agent} owner={sharedAccount ? accountName : undefined} signedIn={!!pickedAdded && !pickedAdded.problem} />}
-      {pickedAdded?.problem && (
-        <LaunchNote
-          tone="warning"
-          title={`Your login ${pickedAdded.name} is signed out`}
-          action={addedRefused
-            ? undefined
-            : canSignIn && <Button type="button" size="card" variant="secondary" onClick={() => openSignIn({ agent: loginAgent, mode: 'again', login: pickedAdded.id, name: pickedAdded.name })}>Sign in to {pickedAdded.name} again</Button>}
-        >
-          <p className="font-code">{pickedAdded.problem}</p>
-          {addedRefused && <p className="font-code">{addedRefused}</p>}
-        </LaunchNote>
-      )}
-      {loginsOffered && ownLogins?.length === 1 && !ownLogins[0]!.automatic && (
-        <LaunchNote tone="warning" title="Your only login has Automatic off, so a launch that names no login is refused.">
-          Turn Automatic on, on Agents or with <code className="font-code">{cli} agent logins auto {ownLogins[0]!.name} on</code>.
-        </LaunchNote>
-      )}
-      {agents && agentError === null && <RefusalNotes agents={agents} accountName={accountName} accountPlace="Account" />}
-      {/* Touch never opens a dimmed mode's tooltip; a refusal setup can fix has Set up beside the switch instead. */}
-      {agents && agentError === null && harness && Object.values(refusals(choice.agent, harness)).filter((refusal) => !refusal.setUp).map((refusal) => <LaunchNote key={refusal.reason} tone="neutral" title={refusal.reason} />)}
-      {childRunsOffered && childRunsRefused && <LaunchNote tone="neutral" title={childRunsRefused} />}
-      {saved && <SavedIssues title="Saved defaults not used" issues={(saved.invalid ?? []).filter((issue) => !issue.field.startsWith('agents.') || issue.field.split('.')[1] === harness)} />}
-      {noAgents && (
-        <LaunchNote
-          tone="neutral"
-          title={sharedAccount ? `Neither you nor ${accountName} has an agent installed.` : 'No agent is installed in your environment.'}
-          action={<Button type="button" size="card" variant="secondary" onClick={setUp}>Set up an agent</Button>}
-        >
-          {sharedAccount && `A session on ${accountName}'s account uses ${accountName}'s login and your installation of the agent, or ${accountName}'s when you have none.`}
-        </LaunchNote>
-      )}
-      {allWorkspaces.length === 0 && (
-        <LaunchNote tone="neutral" title="No workspace to launch in yet." action={<Button type="button" size="card" variant="secondary" onClick={() => goTo('workspaces')}>Add a workspace</Button>}>
-          A session runs on a workspace&apos;s repository.
-        </LaunchNote>
-      )}
-      {lastSessionNote && <LaunchNote tone="neutral" title={lastSessionNote} />}
-    </>
-  )
   // Ticks while open, so a usage window that resets drops out.
   useClock()
   const now = Date.now()
@@ -635,28 +545,6 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const claudePill = loginsOffered && ownLogins && (
     <LoginPicker logins={ownLogins} value={login?.id ?? ''} onChange={(id) => setLogin(id ? { id, name: ownLogins.find((item) => item.id === id)?.name ?? id } : null)} onAdd={canSignIn ? () => openSignIn({ agent: loginAgent, mode: 'add', onAdded: pickAdded }) : undefined} addRefused={addedRefused} usage={loginUsage} now={now} disabled={launching} />
   )
-  const claudeChoice = loginsOffered && (ownLogins
-    ? (
-      <>
-        <LoginHelp logins={ownLogins} value={login?.id ?? ''} usage={loginUsage} now={now} moves={moves} />
-        {loginWait === 'gone' && login && <p role="alert" className="text-ui-sm text-state-failed">You have no login {login.name} any more. Pick another to launch.</p>}
-      </>
-    )
-    : listMatters
-      ? (login || ownRead === null) && (
-        <p className="flex flex-col gap-1 text-ui-sm text-muted">
-          <span className="text-ui font-medium text-text">Login</span>
-          {login ? `${login.name}: ${ownRead === null ? 'reading your logins…' : 'your logins could not be read.'}` : 'Reading your logins…'}
-        </p>
-      )
-      : canSignIn && ownRead?.error && (
-        <div className="flex flex-col items-start gap-1">
-          <span className="text-ui font-medium text-text">Login</span>
-          <p role="alert" className="text-ui-sm text-state-failed">Your logins could not be read: {ownRead.error}</p>
-          <Button type="button" size="sm" variant="secondary" onClick={() => setLoginAttempt((n) => n + 1)}>Retry login read</Button>
-        </div>
-      ))
-  const loginChoice = codex.field ?? claudeChoice
   const fallbackOffered = accounts.length > 1 || severalLogins
   const accountChoice = fallbackOffered && (
     <div className="flex flex-col gap-4">
@@ -665,7 +553,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
       {!codex.pick && (
         <>
           <FallbackOptions accounts={accounts} ownAccountID={ownAccountID} account={account} logins={ownForm} fallback={fallback} onFallback={(next) => { fallbackPicked.current = true; setFallback(next) }} status={accountReadiness} />
-          {savesDefaults && <SaveAccountDefault choice={JSON.stringify([account, fallback])} onSave={saveAccountDefault} saves={severalLogins || loginChoice ? 'For every device. The login is not saved.' : 'For every device.'} />}
+          {savesDefaults && <SaveAccountDefault choice={JSON.stringify([account, fallback])} onSave={saveAccountDefault} saves={severalLogins || loginsOffered || codex.pill || codex.pick ? 'For every device. The login is not saved.' : 'For every device.'} />}
         </>
       )}
     </div>
@@ -673,23 +561,30 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
 
   const signedOutName = canSignIn && loginsOffered ? error?.match(signedOutLogin)?.[1] : undefined
   const signedOut = signedOutName ? ownLogins?.find((item) => item.name === signedOutName || item.id === signedOutName) : undefined
-  const failure = error && (
-    <Callout
-      ref={errorCallout}
-      tone={holdingFreed ? 'done' : 'failed'}
-      role="alert"
-      title={holdingFreed ? 'A sandbox is free. Press Launch to try again.' : 'Launch failed'}
-      actions={signedOut ? (addedRefused ? <span className="font-code text-ui-sm break-words">{addedRefused}</span> : (
-        <Button type="button" size="sm" variant="secondary" onClick={() => openSignIn({ agent: loginAgent, mode: 'again', login: signedOut.id, name: signedOut.name })}>Sign in to {signedOut.name} again</Button>
-      )) : unadopted && (isAdmin
-        ? <Button type="button" size="sm" variant="secondary" onClick={() => goTo('workspace', { workspaceId: unadopted.workspace })}>Open workspace settings</Button>
-        : <span className="text-ui-sm text-text">Ask a workspace admin to open Workspace settings &gt; Repository &gt; Review commit.</span>)}
-    >
-      {unadopted && error.endsWith(' ' + unadopted.command) ? error.slice(0, -unadopted.command.length - 1) : error}
-      {setup && <SetupOutput output={setup} />}{unadopted && <AdoptCommand command={unadopted.command} />}
-      {holding && <HoldingSandboxes sessions={holding} onFreed={setHoldingFreed} />}
-    </Callout>
-  )
+  const signInAgain = (target: AgentLogin) => openSignIn({ agent: loginAgent, mode: 'again', login: target.id, name: target.name })
+  const failure: Note | null = error ? {
+    key: 'failure',
+    tone: holdingFreed ? 'done' : 'failed',
+    title: holdingFreed ? 'A sandbox is free. Press Launch to try again.' : `Launch failed: ${error}`,
+    quick: signedOut && !addedRefused && quickAction('Sign in', `Sign in to ${signedOut.name} again`, () => signInAgain(signedOut)),
+    full: (
+      <Callout
+        ref={errorCallout}
+        tone={holdingFreed ? 'done' : 'failed'}
+        role="alert"
+        title={holdingFreed ? 'A sandbox is free. Press Launch to try again.' : 'Launch failed'}
+        actions={signedOut ? (addedRefused ? <span className="font-code text-ui-sm break-words">{addedRefused}</span> : (
+          <Button type="button" size="sm" variant="secondary" onClick={() => signInAgain(signedOut)}>Sign in to {signedOut.name} again</Button>
+        )) : unadopted && (isAdmin
+          ? <Button type="button" size="sm" variant="secondary" onClick={() => goTo('workspace', { workspaceId: unadopted.workspace })}>Open workspace settings</Button>
+          : <span className="text-ui-sm text-text">Ask a workspace admin to open Workspace settings &gt; Repository &gt; Review commit.</span>)}
+      >
+        {unadopted && error.endsWith(' ' + unadopted.command) ? error.slice(0, -unadopted.command.length - 1) : error}
+        {setup && <SetupOutput output={setup} />}{unadopted && <AdoptCommand command={unadopted.command} />}
+        {holding && <HoldingSandboxes sessions={holding} onFreed={setHoldingFreed} />}
+      </Callout>
+    ),
+  } : null
   const permissionChoice = permissionOffered && <PermissionTrack value={permission} onChange={choosePermission} disabled={launching} />
   const childrenOn = childRunsOffered && mode !== 'headless' && (childRuns ? childRuns === 'on' : childSettings?.enabled)
   const showAgents = childrenOn && childSettings && offersAgents(childSettings)
@@ -701,6 +596,77 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const branchChoice = !continuing && <BranchField value={branch} onChange={(next) => { setError(null); setBranch(next) }} base={start && 'name' in start ? start.name : defaultBranch} extras={reposOffered && pickedExtras.length > 0} refused={branchRefused && error !== null} disabled={launching} />
   const reposChoice = reposOffered && <ExtraRepos options={extraOptions} value={extras} onChange={setExtras} disabled={launching} />
   const limitsChoice = limitsOffered && <RunLimitsOption value={limits} onChange={setLimits} effective={serverLimits.limits?.effective} disabled={launching} />
+  const retryLogins = () => setLoginAttempt((n) => n + 1)
+  const savedIssues = (saved?.invalid ?? []).filter((issue) => !issue.field.startsWith('agents.') || issue.field.split('.')[1] === harness)
+  const branchNote = useBranchNote({ workspaceID, defaultBranch, start, branch: branch.trim() })
+  const notes = [
+    failure,
+    launchDraftError && note('draft', {
+      tone: 'failed',
+      title: launchDraftError === launchDraftGatewayPending ? 'Draft recovery is waiting for the gateway.' : 'Your saved launch draft could not be read or saved.',
+      action: <Button type="button" size="card" variant="secondary" onClick={clearLaunchDraftError}>{launchDraftError === launchDraftGatewayPending ? 'Continue in memory' : 'Start a new draft'}</Button>,
+      children: `${launchDraftError}${launchDraftError === launchDraftGatewayPending ? ' A reload would lose this form until it answers.' : ''}`,
+    }),
+    accountsReadError && note('accounts', {
+      tone: 'failed', title: 'Accounts could not be read.', children: accountsReadError,
+      action: <Button type="button" size="card" variant="secondary" onClick={() => setAccountAttempt((attempt) => attempt + 1)}>Retry account read</Button>,
+      quick: quickAction('Retry', 'Retry account read', () => setAccountAttempt((attempt) => attempt + 1)),
+    }),
+    workspaceID && !workspace && note('workspace', { tone: 'failed', title: 'This workspace no longer exists.', children: 'Pick another workspace; your task is kept.' }),
+    agentError && note('agents', { tone: 'failed', title: agentError }),
+    // Picked or listed before, the logins decide what Launch sends, so it waits for them.
+    loginsOffered && ownRead?.error && (listMatters || (canSignIn && !ownLogins)) && note('logins', {
+      tone: 'failed', title: 'Your logins could not be read.', children: `${ownRead.error}${login && listMatters ? ` Launch waits for them, since you picked ${login.name}.` : ''}`,
+      action: <Button type="button" size="card" variant="secondary" onClick={retryLogins}>Retry login read</Button>,
+      quick: quickAction('Retry', 'Retry login read', retryLogins),
+    }),
+    savedRead.error && note('saved', {
+      tone: 'failed', title: 'Your saved launch choices could not be read.',
+      children: `${savedRead.error} ${saved ? 'Showing the choices last read from the server.' : 'Showing this browser\'s last launch.'}`,
+      action: <Button type="button" size="card" variant="secondary" onClick={() => setSavedAttempt((n) => n + 1)}>Try again</Button>,
+    }),
+    childRunsOffered && childReadError && !childSettings && note('subsessions', {
+      tone: 'failed', title: 'Your subsessions setting could not be read.', children: childReadError,
+      action: <Button type="button" size="card" variant="secondary" onClick={() => setChildAttempt((n) => n + 1)}>Retry subsessions read</Button>,
+      quick: quickAction('Retry', 'Retry subsessions read', () => setChildAttempt((n) => n + 1)),
+    }),
+    showAgents && childSettings.choices_error && note('subsession-agents', { tone: 'failed', title: childSettings.choices_error }),
+    loginsOffered && ownLogins && loginWait === 'gone' && login && note('login-gone', { tone: 'failed', title: `You have no login ${login.name} any more. Pick another to launch.` }),
+    agents && agentError === null && !codex.selected && signedOutNote(choice.agent, sharedAccount ? accountName : undefined, !!pickedAdded && !pickedAdded.problem, canSignIn),
+    pickedAdded?.problem && note('added-login', {
+      tone: 'warning',
+      title: `Your login ${pickedAdded.name} is signed out`,
+      action: !addedRefused && canSignIn && <Button type="button" size="card" variant="secondary" onClick={() => signInAgain(pickedAdded)}>Sign in to {pickedAdded.name} again</Button>,
+      quick: !addedRefused && canSignIn && quickAction('Sign in', `Sign in to ${pickedAdded.name} again`, () => signInAgain(pickedAdded)),
+      children: <><p className="font-code">{pickedAdded.problem}</p>{addedRefused && <p className="font-code">{addedRefused}</p>}</>,
+    }),
+    loginsOffered && ownLogins?.length === 1 && !ownLogins[0]!.automatic && note('automatic', {
+      tone: 'warning',
+      title: 'Your only login has Automatic off, so a launch that names no login is refused.',
+      children: <>Turn Automatic on, on Agents or with <code className="font-code">{cli} agent logins auto {ownLogins[0]!.name} on</code>.</>,
+    }),
+    ...(agents && agentError === null ? refusalNotes(agents, accountName, 'Account') : []),
+    // Touch never opens a dimmed mode's tooltip; a refusal setup can fix has Set up beside the switch instead.
+    ...(agents && agentError === null && harness ? Object.values(refusals(choice.agent, harness)).filter((refusal) => !refusal.setUp).map((refusal) => note(`mode:${refusal.reason}`, { tone: 'warning', title: refusal.reason })) : []),
+    savedIssues.length > 0 && { key: 'saved-issues', tone: 'warning' as const, title: 'Saved defaults not used', full: <SavedIssues title="Saved defaults not used" issues={savedIssues} /> },
+    noAgents && note('no-agents', {
+      tone: 'neutral',
+      title: sharedAccount ? `Neither you nor ${accountName} has an agent installed.` : 'No agent is installed in your environment.',
+      action: <Button type="button" size="card" variant="secondary" onClick={setUp}>Set up an agent</Button>,
+      quick: quickAction('Set up', 'Set up an agent', setUp),
+      children: sharedAccount && `A session on ${accountName}'s account uses ${accountName}'s login and your installation of the agent, or ${accountName}'s when you have none.`,
+    }),
+    allWorkspaces.length === 0 && note('no-workspace', {
+      tone: 'neutral', title: 'No workspace to launch in yet.', children: 'A session runs on a workspace\'s repository.',
+      action: <Button type="button" size="card" variant="secondary" onClick={() => goTo('workspaces')}>Add a workspace</Button>,
+    }),
+    childRunsOffered && childRunsRefused && note('background', { tone: 'neutral', title: childRunsRefused }),
+    branchStart && branchNote,
+    ...(loginsOffered && ownLogins ? loginNotes({ logins: ownLogins, value: login?.id ?? '', usage: loginUsage, now, moves }) : []),
+    loginsOffered && !ownLogins && listMatters && ownRead === null && note('login-reading', { tone: 'neutral', title: login ? `${login.name}: reading your logins…` : 'Reading your logins…' }),
+    ...codex.notes,
+    lastSessionNote && note('last-session', { tone: 'neutral', title: lastSessionNote }),
+  ].filter((item): item is Note => !!item)
   // agents is null while the chosen account's list is read, and harness may still be the last account's.
   const blocked = !workspace ? (allWorkspaces.length ? 'Pick a workspace to launch in.' : 'Add a workspace to launch in.')
     : !accountsRead ? 'Reading accounts…'
@@ -841,14 +807,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
               choices={[JSON.stringify([workspaceID, selectedStart, extras]), JSON.stringify([harness, model, effort, mode, account, login?.id, codex.pick?.id]), JSON.stringify([permission, prompts, childRuns])]}
               onKeyDownCapture={optionKeyDown}
             >
-              <div data-slot="launch-notes" className="flex flex-col gap-1 px-3 py-2 text-ui-sm text-muted empty:hidden">
-                {failure}
-                {notes}
-                {branchStart && <BranchNotes workspaceID={workspaceID} defaultBranch={defaultBranch} start={start} branch={branch.trim()} />}
-                {showAgents && <AgentsError settings={childSettings} />}
-                {loginChoice}
-                {loginsOffered && ownLogins && billedPerUse(ownLogins, login?.id ?? '', moves) && <span className="inline-flex items-center gap-1"><Coins aria-hidden className="size-3.5" />Billed per use</span>}
-              </div>
+              <NotesDrawer notes={notes} openOn={error} />
             </LaunchStations>
           </div>
           {summary}
