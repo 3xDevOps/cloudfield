@@ -61,6 +61,8 @@ type workerEnd struct {
 	// admission and refuses are what Admitted answers.
 	admission workercheck.Admission
 	refuses   error
+	// unmade is what Made answers beside them.
+	unmade error
 }
 
 func (e *workerEnd) Create(_ context.Context, statement string, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
@@ -81,6 +83,12 @@ func (e *workerEnd) Admitted(context.Context, string, int64) (workercheck.Admiss
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.admission, e.refuses
+}
+
+func (e *workerEnd) Made(context.Context, string, int64) (workercheck.Admission, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.admission, errors.Join(e.refuses, e.unmade)
 }
 
 func (e *workerEnd) Linked(context.Context) error { return nil }
@@ -743,6 +751,17 @@ func TestClosedWorkerCreateCanBeDiscardedOrSettled(t *testing.T) {
 	if _, err := s.admissionOf(ctx, r); err != nil {
 		t.Fatalf("evidence for a lost answer: %v", err)
 	}
+	if _, err := s.madeOf(ctx, r); err != nil {
+		t.Fatalf("a made create's evidence for a lost answer: %v", err)
+	}
+	end.unmade = errors.New("the create was not answered as made")
+	if _, err := s.admissionOf(ctx, r); err != nil {
+		t.Fatalf("the admission of a create that was cut short: %v", err)
+	}
+	if _, err := s.madeOf(ctx, r); err == nil {
+		t.Fatal("an admitted create that was cut short counted as made")
+	}
+	end.unmade = nil
 	r.Create.State = hostcall.StatusDone
 	save()
 	if err := check(ctx); err == nil {

@@ -253,6 +253,22 @@ func (r *Residents) Admitted(ctx context.Context, run string, generation int64) 
 	return admission, nil
 }
 
+// Made returns the admission only when first boot would accept the
+// create. A listed VM can survive a crash before the worker records
+// that the create finished.
+func (r *Residents) Made(ctx context.Context, run string, generation int64) (workercheck.Admission, error) {
+	l, err := r.sessions.link(ctx)
+	if err != nil {
+		return workercheck.Admission{}, refused(err)
+	}
+	if _, refusal, err := r.madeUnderOrder(ctx, l, run, generation); err != nil {
+		return workercheck.Admission{}, err
+	} else if refusal != "" {
+		return workercheck.Admission{}, status.Error(codes.FailedPrecondition, refusal)
+	}
+	return r.Admitted(ctx, run, generation)
+}
+
 func (r *Residents) Egress(ctx context.Context, req *hostpb.EgressRequest) (*hostpb.EgressReply, error) {
 	l, err := r.sessions.link(ctx)
 	if err != nil {

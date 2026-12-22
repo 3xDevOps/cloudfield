@@ -466,6 +466,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		},
 		Export:   &teamend.Export{Source: exports, Budgets: workerExportBudgets},
 		Admitted: residents.Admitted,
+		Made:     residents.Made,
 		Vsock:    engine.VsockPath,
 	})
 

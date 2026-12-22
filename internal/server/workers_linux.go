@@ -60,6 +60,9 @@ type workerConn interface {
 	// Admitted is the worker's own stored record of the create of
 	// generation of run, for the link's team and controller only.
 	Admitted(ctx context.Context, run string, generation int64) (workercheck.Admission, error)
+	// Made is Admitted answered only where the worker would first start
+	// the VM that create made.
+	Made(ctx context.Context, run string, generation int64) (workercheck.Admission, error)
 	// Linked returns nil once the connection carries calls, and Thaw
 	// lifts the worker's hold on the VMs it has for this controller.
 	Linked(ctx context.Context) error
@@ -324,9 +327,26 @@ func (w *workers[C]) admitted(ctx context.Context, session string, generation in
 	return w.admissionOf(ctx, r)
 }
 
-// admissionOf also serves reconciliation, where the worker may have
-// admitted the create before the controller lost its reply.
+// admissionOf is the worker's stored admission of the create r is of,
+// which says that the worker accepted the create and not that it made
+// the VM.
 func (w *workers[C]) admissionOf(ctx context.Context, r workerplacement.Reservation) (workercapture.Admitted, error) {
+	return w.recordOf(ctx, r, func(conn C, session string, generation int64) (workercheck.Admission, error) {
+		return conn.Admitted(ctx, session, generation)
+	})
+}
+
+// madeOf is admissionOf answered only where the worker's own record says
+// the create was answered as made, as its first boot requires: what a
+// create whose answer was lost is settled on. An older worker refuses the
+// ask, and nothing falls back to the admission.
+func (w *workers[C]) madeOf(ctx context.Context, r workerplacement.Reservation) (workercapture.Admitted, error) {
+	return w.recordOf(ctx, r, func(conn C, session string, generation int64) (workercheck.Admission, error) {
+		return conn.Made(ctx, session, generation)
+	})
+}
+
+func (w *workers[C]) recordOf(ctx context.Context, r workerplacement.Reservation, read func(conn C, session string, generation int64) (workercheck.Admission, error)) (workercapture.Admitted, error) {
 	statement, selected := r.Statement()
 	if !selected || r.Operator != w.placing.Operator || statement.Cell != w.placing.Cell || statement.Team != w.placing.Team ||
 		statement.Controller != w.placing.Controller || statement.Epoch != w.placing.Epoch || statement.CreateID == "" {
@@ -337,7 +357,7 @@ func (w *workers[C]) admissionOf(ctx context.Context, r workerplacement.Reservat
 	if err != nil {
 		return workercapture.Admitted{}, err
 	}
-	a, err := conn.Admitted(ctx, session, generation)
+	a, err := read(conn, session, generation)
 	switch {
 	case err != nil:
 		return workercapture.Admitted{}, fmt.Errorf("worker %s's record of the create: %w", r.Worker, err)
@@ -493,7 +513,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			if r.Request.Session != string(run) {
 				return workerplacement.ErrReserved
 			}
-			_, readErr := w.admissionOf(ctx, r)
+			_, readErr := w.madeOf(ctx, r)
 			return readErr
 		},
 		Routed: s.routed, HandedOver: s.handedOver, Ended: s.streams.Ended, Released: s.released,
