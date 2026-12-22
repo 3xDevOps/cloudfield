@@ -1560,7 +1560,8 @@ it.
           "forward.status","forward.stop","forward.watch","git.identity","link.apply","link.repo",
           "link.reset","link.status","link.switch","pull","pull.switch","repo.fast-forward",
           "repo.push","sync.start","sync.status","sync.stop",
-          "update.apply","update.check","update.status","workspace.selection"],
+          "update.apply","update.auto","update.check","update.restart","update.status",
+          "workspace.selection"],
  "version":"v1.2.3","commit":"abc1234"}
 ```
 
@@ -3288,9 +3289,11 @@ authority.
 | `forward.start` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"state":"active"}`; idempotent for the same target and port |
 | `forward.stop` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"state":"stopped"}` |
 | `forward.status` | `{}` | `{"forwards":[{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"conns":1}]}` sorted by target, then port |
-| `update.check` | `{"refresh":bool}` (optional; `true` skips the cached release lookup) | `{"cli":{...},"cli_build":412,"cli_error":"...","server_version":"v1.2.9","server_build":412,"server_behind":bool,"server_error":"...","client_update_required":bool,"min_client_version":"v1.2.9","min_client_build":412,"supervised":bool,"shell_build_error":"...","cli_path":"/usr/local/bin/aether","install_method":"direct"\|"admin-prompt"\|"manual","update_command":"cfd update"\|"cloudfield update"\|"aether update","target_version":"v1.3.0","target_build":420,"server_first":bool,"can_self_update":bool}` (`target_version` empty when there is no release to move to or `server_first` is true; `cli_error` only when the release lookup failed; `server_error` only when the server did not answer; `shell_build_error` only when the last in-app desktop rebuild failed; `cli_path`, `install_method` and `update_command` absent when the binary could not be probed; `update_command` is `cfd update` where the `cfd` a shell runs, first on `PATH`, is the link beside this binary, else `cloudfield update` where the same holds for `cloudfield`, else `aether update`) |
-| `update.apply` | `{}` | `{"updated":["/usr/local/bin/aether"],"version":"v1.3.0","restarting":bool,"rebuilding":bool,"note":"...","restart_command":"..."}` (`restart_command` only when `cloudfield-server` was replaced too) |
+| `update.check` | `{"refresh":bool}` (optional; `true` skips the cached release lookup) | `{"cli":{...},"cli_build":412,"cli_error":"...","server_version":"v1.2.9","server_build":412,"server_behind":bool,"server_error":"...","client_update_required":bool,"min_client_version":"v1.2.9","min_client_build":412,"supervised":bool,"shell_build_error":"...","cli_path":"/usr/local/bin/aether","install_method":"direct"\|"admin-prompt"\|"manual","update_command":"cfd update"\|"cloudfield update"\|"aether update","target_version":"v1.3.0","target_build":420,"server_first":bool,"can_self_update":bool,"auto_apply":bool,"updated_to":"v1.3.0"}` (`target_version` empty when there is no release to move to or `server_first` is true; `cli_error` only when the release lookup failed; `server_error` only when the server did not answer; `shell_build_error` only when the last in-app desktop rebuild failed; `cli_path`, `install_method` and `update_command` absent when the binary could not be probed; `update_command` is `cfd update` where the `cfd` a shell runs, first on `PATH`, is the link beside this binary, else `cloudfield update` where the same holds for `cloudfield`, else `aether update`) |
+| `update.apply` | `{"auto":bool,"hold":bool}` (both optional) | `{"updated":["/usr/local/bin/aether"],"version":"v1.3.0","restarting":bool,"rebuilding":bool,"note":"...","restart_command":"..."}` (`restart_command` only when `cloudfield-server` was replaced too) |
 | `update.status` | `{}` | `{"phase":"packaging","lines_tail":["..."],"error":"..."}` - the desktop-app rebuild `update.apply` started (`error` only when `phase` is `error`) |
+| `update.restart` | `{}` | `{}`; ends the hold `update.apply` was given |
+| `update.auto` | `{}` reads; `{"enabled":bool}` saves | `{"enabled":bool,"forced_off_by":"CLOUDFIELD_NO_AUTO_UPDATE"}` (`forced_off_by` only when a variable turns automatic updates off) |
 | `workspace.selection` | `{}` reads; `{"workspace_id":"..."}` saves; an empty ID clears | `{"workspace_id":"..."}` |
 
 `link.apply` saves the link and swaps the gateway connection in place, so
@@ -3689,6 +3692,20 @@ the server snapshot from loading.
   updating itself: `target_version` is then empty and `update.apply`
   refuses with `-32002` and `update the server first: cloudfield server
   update`, the rule `cfd update` applies.
+- `auto_apply` is true when a dashboard the server refuses may call
+  `update.apply` without a click: `can_self_update` is true, there is a
+  `target_version`, `install_method` is `direct`, automatic updates are on,
+  no `aether-server` sits beside the CLI, only you and root can write the
+  CLI's directory and those above it, and this release was not tried
+  automatically before. `update.apply` with `auto` records the release as
+  tried in `auto-update.json`, beside `config.json`, before it downloads
+  anything, so a failed one waits for **Update now**. `updated_to` is this
+  CLI's own version, in the first answer after `update.apply` installed it.
+- `update.auto` reads and saves `auto_update` in `config.json`, the setting
+  `cfd update --auto` saves; **Settings > This computer** shows it as
+  **Update automatically**. `CLOUDFIELD_NO_AUTO_UPDATE` and
+  `CLOUDFIELD_NO_UPDATE_CHECK` turn it off whatever was saved. A packaged
+  gateway has no such verb. Saving needs a linked server.
 - `cli_path` is the binary `update.apply` would replace, symlinks resolved,
   and `install_method` how: `direct` when its directory is writable by this
   user, so the swap just happens; `admin-prompt` when it is not and the
@@ -3841,7 +3858,11 @@ the temp directory so it never holds the app directory open), and exits
   to `<user cache>/aether/desktop-build/last-error.txt`, which the next
   gateway's `update.check` returns as `shell_build_error` so the dashboard
   can show what went wrong; the next successful `cfd gui build` removes
-  it. An *unsupervised* gateway never exits: it rebuilds the app and the
+  it. After `update.apply` with `hold`, a supervised gateway does its last
+  step, the Windows helper included, only when `update.restart` is called;
+  called during the rebuild, the restart follows the build. If you quit the
+  Windows app while its restart is held, the staged app is not installed,
+  and the next start says the desktop app is out of date. An *unsupervised* gateway never exits: it rebuilds the app and the
   note tells the user to restart it.
 - `update.apply` errors, each carrying the underlying message verbatim:
   - `-32001` (denied, 403): the user cancelled the dialog, or macOS refused
