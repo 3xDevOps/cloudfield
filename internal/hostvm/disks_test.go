@@ -231,7 +231,6 @@ func TestOnlyOneCheckoutWithAStateDiskIsTakenOnDisks(t *testing.T) {
 		"a relative target":   func(h *hostpb.HostSpec) { h.Checkouts[0].Target = "workspace" },
 		"an unclean target":   func(h *hostpb.HostSpec) { h.Checkouts[0].Target = "/workspace/../etc" },
 		"another owner":       func(h *hostpb.HostSpec) { h.Checkouts[0].Uid = 0 },
-		"a cache as well":     func(h *hostpb.HostSpec) { h.Cache = true },
 		"a home as well":      func(h *hostpb.HostSpec) { h.Home = []*hostpb.HomeShare{{Target: "/home/aether"}} },
 		"another session":     func(h *hostpb.HostSpec) { h.Env = []string{"AETHER_RUN_ID=run-ffffffffff"} },
 	} {
@@ -444,5 +443,27 @@ func TestOnlyARefusedCreateWithNoVMEndsItsStreams(t *testing.T) {
 	}
 	if !slices.Equal(streams.ended, ended) {
 		t.Errorf("ended %v; want the streams of the VM that exists kept", streams.ended)
+	}
+}
+
+// A VM on disks gets a cache that is this one create's own: its pool is
+// named by the team, the session and the generation, and it is published
+// to nobody. A machine that binds no disks takes no cache.
+func TestACacheOnDisksIsTheCreatesOwn(t *testing.T) {
+	const run = "run-diskscache"
+	f := newDisksFixture(t)
+	spec := diskSpec(run)
+	spec.Cache = true
+	if err := f.teams.Takes(run, 1, spec); err == nil || !strings.Contains(err.Error(), "does not take a VM with") {
+		t.Fatalf("Takes with no disks bound = %v", err)
+	}
+	f.bound(run)
+	if r := f.create(Stated(t.Context(), "create-1"), run, spec); r.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("create = %v", r)
+	}
+	made := f.engine.specs[0]
+	want := runtime.Mount{HostPath: filepath.Join(f.dir, "teams", disksTeam.String(), "caches", run, "1"), ContainerPath: "/aether-cache", Kind: runtime.MountCache}
+	if !made.CacheUnpublished || !slices.Contains(made.Mounts, want) {
+		t.Errorf("unpublished %v, mounts %+v; want the unpublished cache %+v", made.CacheUnpublished, made.Mounts, want)
 	}
 }

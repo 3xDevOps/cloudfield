@@ -634,8 +634,13 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 			hs.StateDisk = true
 			continue
 		case runtime.MountCache:
-			if hs.Cache || mount.Overlay != "" {
+			// Its machine gives it a cache of its own there, which starts
+			// empty and is published to nobody.
+			switch {
+			case hs.Cache || mount.Overlay != "":
 				return refuse("a cache it does not publish")
+			case mount.ContainerPath != runtime.SessionCache:
+				return refuse("a cache at " + mount.ContainerPath)
 			}
 			hs.Cache = true
 			continue

@@ -240,6 +240,7 @@ func TestAStagedSessionWithWhatNoSpecSaysIsRefusedBeforeAnyCall(t *testing.T) {
 		"no server binary":         {func(s *runtime.Spec) { s.Mounts = s.Mounts[:2] }, "the server's binary at other paths"},
 		"a sudo shim for root":     {func(s *runtime.Spec) { s.Sudo = true }, "the server's binary at other paths"},
 		"overlaid cache":           {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/aether-cache", Kind: runtime.MountCache, Overlay: homeDir}), "a cache it does not publish"},
+		"cache elsewhere":          {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/var/cache", Kind: runtime.MountCache}), "a cache at /var/cache"},
 		"unpublished cache":        {func(s *runtime.Spec) { s.CacheUnpublished = true }, "a cache it does not publish"},
 		"second state directory": {add(
 			runtime.Mount{HostPath: homeDir, Subpath: "0", ContainerPath: "/a", Kind: runtime.MountState},

@@ -60,6 +60,9 @@ type Bound struct {
 	// runtime.SessionSettingsTarget. It is the machine's to set, not a
 	// Disks'.
 	settings string
+	// cache names the cache of this one create, which no other VM reads
+	// or adds to. Nothing is kept at the path.
+	cache string
 	// streams is the mounts of the home and the sockets the create's VM
 	// reaches its controller by, which Streams carries.
 	streams []runtime.Mount
@@ -234,6 +237,7 @@ func (t *Teams) bind(team teamkey.Key) func(ctx context.Context, run string, gen
 		if err == nil {
 			b.settings, err = sessionSettings(settings)
 		}
+		b.cache = filepath.Join(own, "caches", run, strconv.FormatInt(generation, 10))
 		if err == nil && onStreams(h) {
 			var sockets map[uint32]string
 			if b.streams, sockets, err = streamMounts(filepath.Join(own, "streams", run, strconv.FormatInt(generation, 10)), h); err == nil {
@@ -302,12 +306,12 @@ func diskShape(h *hostpb.HostSpec) error {
 	return nil
 }
 
-// withoutDisks is h with no checkout and no state disk, as the checks of
-// every other VM read it, and with no home and no sockets where streams
+// withoutDisks is h with no checkout, no state disk and no cache, as the
+// checks of every other VM read it, and with no home and no sockets where streams
 // carry them: a machine that binds none still refuses both.
 func withoutDisks(h *hostpb.HostSpec, streams bool) *hostpb.HostSpec {
 	h = proto.CloneOf(h)
-	h.Checkouts, h.StateDisk = nil, false
+	h.Checkouts, h.StateDisk, h.Cache = nil, false, false
 	if streams {
 		h.Home, h.Sockets = nil, nil
 	}
@@ -337,6 +341,13 @@ func (s *Service) asked(ctx context.Context, req *hostpb.CallRequest) (runtime.S
 	}
 	spec.WorktreeHostPath, spec.WorktreeMountPath = b.Checkout, h.GetCheckouts()[0].GetTarget()
 	spec.Mounts = append([]runtime.Mount{{HostPath: b.State, Subpath: stateSubpath, ContainerPath: b.StateTarget, Kind: runtime.MountState}}, sessionMounts(b, spec.Sudo)...)
+	if h.GetCache() {
+		// The engine names a VM's pool of caches by this path alone, and
+		// one that is not published adds nothing to it: the cache starts
+		// empty and goes with the VM.
+		spec.Mounts = append(spec.Mounts, runtime.Mount{HostPath: b.cache, ContainerPath: runtime.SessionCache, Kind: runtime.MountCache})
+		spec.CacheUnpublished = true
+	}
 	spec.Mounts = append(spec.Mounts, b.streams...)
 	return spec, spec.Validate()
 }
