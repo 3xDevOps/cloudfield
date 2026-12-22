@@ -514,21 +514,21 @@ function InterruptTurn({ run, held, note, onError }: { run: RunRecord; held: boo
 }
 
 /** A kept checkout's Discard, which asks first in the same dialog as the session's own Discard. */
-function DiscardKept({ run }: { run: RunRecord }) {
+function DiscardKept({ run, title }: { run: RunRecord; title?: string }) {
   const may = useMayDiscard(run)
-  return may ? <RequestAction label="Discard…" onClick={() => useStore.getState().openPaletteDialog('discard', run.id)} /> : null
+  return may ? <RequestAction label="Discard…" aria-label={title && `Discard… ${title}`} onClick={() => useStore.getState().openPaletteDialog('discard', run.id)} /> : null
 }
 
 type Kept = NonNullable<AttentionItem['kept']>[number]
 
 /** One session's kept checkouts, with the Resume and Discard that act on that session once its record loads. */
-function KeptRow({ runID, title, checkouts }: { runID: string; title?: string; checkouts: Pick<Kept, 'branch' | 'reason' | 'repository'>[] }) {
+function KeptRow({ runID, title, own = false, checkouts }: { runID: string; title: string; own?: boolean; checkouts: Pick<Kept, 'branch' | 'reason' | 'repository'>[] }) {
   const run = useStore((s) => s.runs[runID])
   const navigate = useStore((s) => s.navigate)
   return (
-    <InsetListItem aria-label={title} className="flex-col items-stretch gap-2.5 @min-[34rem]:flex-row @min-[34rem]:items-start">
+    <InsetListItem aria-label={own ? undefined : title} className="flex-col items-stretch gap-2.5 @min-[34rem]:flex-row @min-[34rem]:items-start">
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-        {title && (
+        {!own && (
           <Button variant="quiet" onClick={() => navigate('run', { runId: runID })} className="self-start text-left font-medium whitespace-normal text-text">
             <span className="line-clamp-2">{title}</span>
           </Button>
@@ -541,8 +541,8 @@ function KeptRow({ runID, title, checkouts }: { runID: string; title?: string; c
       </div>
       {run && (
         <div className="flex shrink-0 gap-2 coarse:gap-3 max-md:[&>*]:flex-1">
-          <ResumeIfAllowed run={run} />
-          <DiscardKept run={run} />
+          <ResumeIfAllowed run={run} title={title} />
+          <DiscardKept run={run} title={title} />
         </div>
       )}
     </InsetListItem>
@@ -553,7 +553,7 @@ const keptSection = 'md:@min-[21rem]:pl-14.5'
 const keptShown = 5
 
 /** The checkouts kept for an ended session's subsessions, one row a subsession, after its own. */
-function KeptGroup({ kept, own, runID }: { kept: Kept[]; own: Pick<Kept, 'branch' | 'reason'>[]; runID: string }) {
+function KeptGroup({ kept, own, runID, title }: { kept: Kept[]; own: Pick<Kept, 'branch' | 'reason'>[]; runID: string; title: string }) {
   const [all, setAll] = useState(false)
   const subsessions = new Map<string, Kept[]>()
   for (const entry of kept) subsessions.set(entry.run_id, [...(subsessions.get(entry.run_id) ?? []), entry])
@@ -561,7 +561,7 @@ function KeptGroup({ kept, own, runID }: { kept: Kept[]; own: Pick<Kept, 'branch
     <>
       {own.length > 0 && (
         <RequestSection label="This session" className={keptSection}>
-          <InsetList><KeptRow runID={runID} checkouts={own} /></InsetList>
+          <InsetList><KeptRow runID={runID} title={title} own checkouts={own} /></InsetList>
         </RequestSection>
       )}
       <RequestSection label="Subsessions" count={subsessions.size} className={keptSection}>
@@ -693,7 +693,7 @@ export function AttentionCard({ item, focus }: { item: AttentionItem; focus?: ob
           </RequestFooter>
         )}
       >
-        {item.kept && <KeptGroup kept={item.kept} own={own} runID={item.run_id} />}
+        {item.kept && <KeptGroup kept={item.kept} own={own} runID={item.run_id} title={item.title} />}
       </RequestCard>
     </li>
   )

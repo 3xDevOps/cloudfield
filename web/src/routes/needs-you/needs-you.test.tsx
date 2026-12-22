@@ -88,10 +88,10 @@ describe('Needs you cards', () => {
       const docs = cards.getByRole('listitem', { name: 'Write the docs' })
       expect(buttons(docs)).toEqual(['Write the docs', 'Check local work', 'Resume', 'Discard…'])
       expect(buttons(cards.getByLabelText('Ship the parser')).slice(-2)).toEqual(['Open', expect.stringMatching(/^Later/)])
-      fireEvent.click(within(docs).getByRole('button', { name: 'Discard…' }))
+      fireEvent.click(within(docs).getByRole('button', { name: 'Discard… Write the docs' }))
       expect(useStore.getState()).toMatchObject({ paletteDialog: 'discard', paletteRunID: 'run_b' })
       act(() => useStore.getState().closePaletteDialog())
-      fireEvent.click(within(docs).getByRole('button', { name: 'Resume' }))
+      fireEvent.click(within(docs).getByRole('button', { name: 'Resume Write the docs' }))
       const { alone, choose } = useStore.getState().resumeChoice!
       await act(async () => {
         useStore.getState().setResumeChoice(null)
@@ -108,6 +108,7 @@ describe('Needs you cards', () => {
       expect(within(own!).getByRole('heading').textContent).toBe('This session')
       expect(within(own!).getByText('cloudfield/parser')).toBeDefined()
       expect(within(own!).getByRole('button', { name: 'Check local work' })).toBeDefined()
+      for (const name of ['Resume Ship the parser', 'Discard… Ship the parser']) expect(within(own!).getByRole('button', { name })).toBeDefined()
       expect(buttons(own!)).toEqual(['Check local work', 'Resume', 'Discard…'])
       expect(within(subsessions!).getAllByRole('listitem')).toHaveLength(2)
       expect(buttons(card).slice(-2)).toEqual(['Open', expect.stringMatching(/^Later/)])
