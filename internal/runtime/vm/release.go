@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"golang.org/x/sys/unix"
 
@@ -25,9 +26,39 @@ import (
 var ErrReleaseBegun = errors.New("vm runtime: a VM's removal has begun")
 
 // releaseFile, in a VM's directory, holds the mark of the removal that has
-// begun there. It is written whole before the record goes and goes last,
-// with the directory.
+// begun there. It is written whole before the record goes, and the
+// directory is renamed to releasedDir before anything in it is removed.
 const releaseFile = "releasing"
+
+// releasedPrefix starts the name of a directory a removal took. No VM's
+// key starts with a dot, so none is read as a VM's.
+const releasedPrefix = ".released-"
+
+// releasedDir is where key's directory is from the time the removal of
+// mark takes it until the last of it is gone, beside the VMs' directories.
+// The name holds the mark through that removal, whatever is left inside,
+// and leaves key's own name to a VM made since.
+func (e *engine) releasedDir(key, mark string) string {
+	h := e.place(key)
+	return filepath.Join(h.root, releasedPrefix+h.name+"-"+mark)
+}
+
+// taken reports whether a removal, under any mark, holds a directory it
+// took from key. A mark holds no dash, so another key's is not read as
+// key's.
+func (e *engine) taken(key string) (bool, error) {
+	h := e.place(key)
+	entries, err := os.ReadDir(h.root)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("vm runtime: VM %s: %w", key, err)
+	}
+	for _, entry := range entries {
+		if mark, ok := strings.CutPrefix(entry.Name(), releasedPrefix+h.name+"-"); ok && markPattern.MatchString(mark) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
 
 // markPattern is a mark as a file's whole content: no caller's mark is a
 // path, and none is empty.
@@ -89,12 +120,15 @@ func (h *Host) Release(ctx context.Context, key string, decide func(Held) (mark 
 // FinishRelease goes on with the removal of key's VM that a Release began
 // with mark, and then calls gone, with the VM's lock held throughout.
 // Whatever is at key that does not hold exactly mark is another VM, or one
-// whose removal never began: it is an error and is left as it is.
+// whose removal never began: it is an error and is left as it is. So is a
+// VM made at key since the removal took its directory, which the finish
+// of that removal leaves whole.
 //
 // Where it finds what holds mark it calls marked before it removes
-// anything. With nothing at key it calls gone alone: nothing here tells a
-// VM that this removal took from one that never was, so gone answers an
-// error unless its caller's own record says the mark was once in place.
+// anything. With nothing at key and nothing any removal took from it, it
+// calls gone alone: nothing here tells a VM that this removal took from
+// one that never was, so gone answers an error unless its caller's own
+// record says the mark was once in place.
 func (h *Host) FinishRelease(ctx context.Context, key, mark string, marked, gone func() error) error {
 	return h.e.finishRelease(ctx, key, mark, marked, gone)
 }
@@ -109,6 +143,13 @@ func (e *engine) release(ctx context.Context, key string, decide func(Held) (str
 	}
 	defer unlock()
 	if _, err = os.Stat(e.dir(key)); errors.Is(err, fs.ErrNotExist) {
+		left, readErr := e.taken(key)
+		if readErr != nil {
+			return readErr
+		}
+		if left {
+			return fmt.Errorf("%w: VM %s", ErrReleaseBegun, key)
+		}
 		return fmt.Errorf("vm runtime: VM %q: %w", key, runtime.ErrNotFound)
 	} else if err != nil {
 		return fmt.Errorf("vm runtime: VM %s: %w", key, err)
@@ -180,7 +221,7 @@ func (e *engine) release(ctx context.Context, key string, decide func(Held) (str
 		err = marked()
 	}
 	if err == nil {
-		err = e.removeReleased(ctx, key, rec)
+		err = e.removeReleased(ctx, key, mark, rec)
 	}
 	if err == nil {
 		err = gone()
@@ -231,7 +272,7 @@ func (e *engine) beginRelease(key, mark string) (begun bool, err error) {
 // removeReleased removes what is left of key's stopped VM, as destroy
 // does: the records first, so that a removal cut short leaves no VM that
 // starts. rec is nil once the record is gone.
-func (e *engine) removeReleased(ctx context.Context, key string, rec *record) error {
+func (e *engine) removeReleased(ctx context.Context, key, mark string, rec *record) error {
 	e.stopRelay(key)
 	e.stopHelperRelays(key)
 	e.forgetHelper(key)
@@ -249,16 +290,29 @@ func (e *engine) removeReleased(ctx context.Context, key string, rec *record) er
 	if err := syncDir(filepath.Dir(e.recordPath(key))); err != nil {
 		return fmt.Errorf("vm runtime: remove VM %s: %w", key, err)
 	}
-	if err := removeAll(e.dir(key)); err != nil {
+	released := e.releasedDir(key, mark)
+	if err := os.Rename(e.dir(key), released); err != nil {
 		return fmt.Errorf("vm runtime: remove VM %s: %w", key, err)
 	}
-	if err := syncDir(filepath.Dir(e.dir(key))); err != nil {
+	if err := syncDir(filepath.Dir(released)); err != nil {
 		return fmt.Errorf("vm runtime: remove VM %s: %w", key, err)
 	}
 	e.mu.Lock()
 	delete(e.fresh, key)
 	delete(e.events, key)
 	e.mu.Unlock()
+	return e.removeTaken(key, released)
+}
+
+// removeTaken removes released, the directory a removal took from key. It
+// touches nothing under key's own name, which a VM made since may hold.
+func (e *engine) removeTaken(key, released string) error {
+	if err := removeAll(released); err != nil {
+		return fmt.Errorf("vm runtime: remove VM %s: %w", key, err)
+	}
+	if err := syncDir(filepath.Dir(released)); err != nil {
+		return fmt.Errorf("vm runtime: remove VM %s: %w", key, err)
+	}
 	if err := e.cfg.Images.Sweep(); err != nil {
 		slog.Warn("vm runtime: delete the disks only a removed VM used", "vm", key, "error", err)
 	}
@@ -277,9 +331,28 @@ func (e *engine) finishRelease(ctx context.Context, key, mark string, marked, go
 		return err
 	}
 	defer unlock()
+	released := e.releasedDir(key, mark)
+	if _, err = os.Lstat(released); err == nil {
+		if err = marked(); err == nil {
+			err = e.removeTaken(key, released)
+		}
+		if err == nil {
+			err = gone()
+		}
+		return begunErr(key, err)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("vm runtime: VM %s: %w", key, err)
+	}
 	_, err = os.Stat(e.dir(key))
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
+		other, readErr := e.taken(key)
+		if readErr != nil {
+			return readErr
+		}
+		if other {
+			return fmt.Errorf("vm runtime: VM %s is not the one whose removal began", key)
+		}
 		return begunErr(key, gone())
 	case err != nil:
 		return fmt.Errorf("vm runtime: VM %s: %w", key, err)
@@ -303,7 +376,7 @@ func (e *engine) finishRelease(ctx context.Context, key, mark string, marked, go
 		}
 	}
 	if err = marked(); err == nil {
-		err = e.removeReleased(ctx, key, rec)
+		err = e.removeReleased(ctx, key, mark, rec)
 	}
 	if err == nil {
 		err = gone()
