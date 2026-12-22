@@ -76,7 +76,7 @@ func TestCloseChecksNoteTheFirstSessionsWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || string(entries[0].WorkspaceID) != check.Runs[0].WorkspaceID {
+	if len(entries) != 1 || entries[0].WorkspaceID != check.Runs[0].WorkspaceID {
 		t.Errorf("audit = %+v, want one entry in the first session's workspace, %q", entries, check.Runs[0].WorkspaceID)
 	}
 }
