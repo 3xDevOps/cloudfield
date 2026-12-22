@@ -356,6 +356,9 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 		Stage: func(context.Context, domain.RunID, workerplacement.Reservation) error {
 			return errors.New("this controller stages no checkout on a worker")
 		},
+		Unstage: func(context.Context, domain.RunID, workerplacement.Reservation) error {
+			return errors.New("this controller staged no checkout on a worker")
+		},
 		Held:     linkwire.IsTeamHeld,
 		Recovery: recovery, Points: db,
 		Admitted: func(ctx context.Context, run domain.RunID, generation int64) (workercapture.Admitted, error) {
