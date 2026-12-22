@@ -603,6 +603,11 @@ const FeatureLoginsPerUseUnshared = "logins-per-use-unshared"
 // ignores shared and adds the login by FeatureLoginsPerUseUnshared's rule.
 const FeatureLoginsShareChoice = "logins-share-choice"
 
+// FeatureLoginsUsageCredits marks a server that serves
+// agent.login.usage_credits. An older server refuses it as an unknown
+// method.
+const FeatureLoginsUsageCredits = "logins-usage-credits"
+
 // FeatureLaunchWait marks a server whose run.launch takes wait and that
 // serves launch.waiting.*. An older server refuses wait as an unknown
 // param.

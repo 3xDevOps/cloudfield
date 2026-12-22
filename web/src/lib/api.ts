@@ -1335,6 +1335,8 @@ export const api = {
   /** Off moves teammates' sessions off the login. */
   agentLoginShare: (agent: string, loginID: string, shared: boolean) =>
     call<unknown>('agent.login.share', { agent, login_id: loginID, shared }),
+  agentLoginUsageCredits: (agent: string, loginID: string, usageCredits: boolean) =>
+    call<unknown>('agent.login.usage_credits', { agent, login_id: loginID, usage_credits: usageCredits }),
   agentModels: (name: string, accountMemberID?: string, refresh?: boolean) =>
     call<AgentModelsResult>('agent.models', {
       name,

@@ -163,6 +163,41 @@ async function signOut(aether: Aether, member: Member, id: string) {
   writeFileSync(file, JSON.stringify({ claudeAiOauth: { accessToken: 'test-access', expiresAt: Date.now() - 60_000, scopes: ['user:inference'], subscriptionType: 'max' } }) + '\n', { mode: 0o600 })
 }
 
+test('a login is set to use usage credits and back, and shows what its sessions reported', async ({ page, aether }) => {
+  const alice = await memberWithStandIn(aether, 'alice')
+  await openAgents(page, alice)
+  await addLogin(page, 'work', 'sub-work')
+  await claudeRow(page).getByRole('button', { name: /^Manage logins, / }).click()
+  const row = page.getByRole('listitem', { name: 'Login work' })
+  const credits = row.getByRole('switch', { name: 'Use usage credits' })
+  type Credits = { logins: { name: string; usage_credits?: boolean }[] }
+  const saved = async () => (await alice.api.rpc<Credits>('agent.login.list', { agent: 'claude' })).logins.find((login) => login.name === 'work')?.usage_credits
+  await expect(credits).not.toBeChecked()
+  await credits.click()
+  await expect(credits).toBeChecked()
+  expect(await saved()).toBe(true)
+  await expect(row).not.toContainText('Claude refused at the limit')
+  await expect(row).not.toContainText('Using usage credits')
+
+  // Only a real Claude Code session reports either, so the server's list gets them here.
+  const planted = { credits_refused_until: new Date(Date.now() + 20 * 60_000).toISOString(), using_credits_at: new Date().toISOString() }
+  await page.route('**/api/v1/agent.login.list', async (route) => {
+    const response = await route.fetch()
+    const list = await response.json() as Credits
+    await route.fulfill({ response, json: { ...list, logins: list.logins.map((login) => (login.name === 'work' ? { ...login, ...planted } : login)) } })
+  })
+  await page.reload()
+  await claudeRow(page).getByRole('button', { name: /^Manage logins, / }).click()
+  await expect(row).toContainText(/Claude refused at the limit\. Passed over until .+\./)
+  await expect(row.getByText('Using usage credits', { exact: true })).toBeVisible()
+  await expect(row).toContainText(/A session on this login reported using usage credits at .+\./)
+  await page.unroute('**/api/v1/agent.login.list')
+
+  await credits.click()
+  await expect(credits).not.toBeChecked()
+  expect(await saved()).toBeUndefined()
+})
+
 test('the share choice made on one add is where the next add starts', async ({ page, aether }) => {
   const alice = await memberWithStandIn(aether, 'alice')
   const bob = await aether.member('bob')

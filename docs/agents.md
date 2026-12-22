@@ -646,8 +646,7 @@ cloudfield session "fix the flaky test" --agent claude --login work
 Notes, reasons and prompts name a login as its member's name with an added
 login's name after it, `Ada (work)`; a default login is the member's name
 alone. The dashboard's **Agents** page lists the same logins with the same
-controls, except [usage credits](#spend-usage-credits-at-the-plan-limit),
-which only the CLI sets, and the **Login** menu on the **New session** page names one or,
+controls, and the **Login** menu on the **New session** page names one or,
 with **Add a login…**, adds one and picks it. The CLI prints a
 server's refusal as `rpc error <code>: <message>`, and the dashboard shows the
 same message after `agent.login.result: `; the quotes below are the message.
@@ -668,7 +667,8 @@ member whose role may not launch sessions sees the server's refusal under
 **Sign-in not started** when they choose **Start sign-in**.
 
 In the dashboard, **Name** takes the login's name and shows the rule below as
-you type; **Sign in with** picks **Claude subscription** or **Anthropic
+you type. Here and in **Rename**, a typed space becomes `-` and capitals become
+lowercase. **Sign in with** picks **Claude subscription** or **Anthropic
 Console**; **Use for shares** is set there, but it is disabled, with "Your account is not shared with anyone, so this has no effect until you share it.", while your account is shared with nobody, and **Start sign-in** starts it. The
 sign-in step is described in [Sign in from the
 dashboard](#sign-in-from-the-dashboard). **Done** shows the kind, email and
@@ -919,10 +919,10 @@ Cloudfield: cloudfield agent logins remove personal --yes`.
 The default login is not renamed or removed here. Order and the switches
 cover it once you have added a login; before that they fail with `you have
 only the default login; add a login first`. A switch you changed on the
-default login stays so after you remove your last added login, though the
-dashboard then shows no switches: `cloudfield agent logins auto default on`,
-`cloudfield agent logins share default on` and `cloudfield agent logins
-credits default off` set them back.
+default login stays so after you remove your last added login. The dashboard
+lists the default login until you set it back, there or with `cloudfield
+agent logins auto default on`, `cloudfield agent logins share default on` and
+`cloudfield agent logins credits default off`.
 
 ### Spend usage credits at the plan limit
 
@@ -934,16 +934,33 @@ To keep sessions on a login at its plan limit rather than pass it over:
 1. Turn usage credits on for the account at claude.ai, **Settings** >
    **Usage**; `/usage-credits` in Claude Code opens that page. On a Team or
    Enterprise plan an admin turns them on.
-2. Turn the login's switch on:
+2. Turn the login's switch on: in the dashboard, **Agents**, the login count on
+   the Claude Code row, then **Use usage credits** on the login; or with the
+   CLI:
 
    ```sh
    cloudfield agent logins credits work on
    ```
 
-`cloudfield agent logins` then shows `on` under `CREDITS`. The switch neither
+`cloudfield agent logins` then shows `on` under `CREDITS`. The dashboard shows
+the switch only when the server lists the `logins-usage-credits` feature, and
+only on a login of kind `subscription`, or of another kind while the switch is
+still on, where it does nothing and you can turn it off. The switch neither
 turns usage credits on for the account nor buys them, and Cloudfield shows no
 balance. When the account has them off, Claude Code refuses the session's
-first turn and the session [moves on](#when-a-login-runs-out).
+first turn and the session [moves on or stops](#when-a-login-runs-out).
+
+On a subscription login the dashboard also shows what sessions reported, as of
+when the list and its usage loaded:
+
+| The login shows | Meaning |
+| --- | --- |
+| `Claude refused at the limit. Passed over until <time>.` | The switch is on, your own session on the login got a usage-limit message, and the login is [counted as spent](#when-a-login-runs-out) until then. It goes early once a later usage read shows the login below its limit, unless the newest read failed. |
+| **Using usage credits**, and `A session on this login reported using usage credits at <time>.` | Claude Code said so in an Enhanced or Background session, yours or a teammate's, whether the switch is on or off. It goes once a session there reports otherwise, your own session there gets a usage-limit message, or a later usage read shows every window below 95%, and stays away until a session reports it again. A Standard session reports nothing here. |
+
+Loading the list asks Anthropic for nothing: it goes by usage already read, as
+by the dashboard's usage bars or a launch. The server keeps both in memory, so a restart forgets them. `agent.login.list`
+returns them as `credits_refused_until` and `using_credits_at`.
 
 Teammates' sessions spend them too on a login with **Automatic** and **Use for
 shares** on. The switch turns on only for a login signed in with a Claude

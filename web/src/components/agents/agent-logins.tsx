@@ -20,14 +20,15 @@ import {
 } from '@/components/ui/alert-dialog'
 import type { Api } from '@/lib/api'
 import { useClock } from '@/lib/clock'
-import { message } from '@/lib/format'
+import { clockTime, message } from '@/lib/format'
 import { handOverFocus, useReturnFocus } from '@/lib/hooks'
+import { typedLoginName } from '@/lib/login-name'
 import type { AgentLogin, AgentLoginListResult, Member } from '@/lib/types'
 import { currentWindows, limitWords } from '@/routes/settings/usage'
 import { cn, focusRing } from '@/lib/utils'
 import { useStore } from '@/store'
 import { codexBusy } from './codex-login'
-import { useCommandName } from '@/store/hooks'
+import { useCommandName, useUsageCreditsServer } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import type { Usage } from './agent-usage'
 import { LoginMeters } from './login-meters'
@@ -37,7 +38,7 @@ export const loginAgent = 'claude'
 
 const loginsGuide = 'https://github.com/3xDevOps/cloudfield/blob/main/docs/agents.md#several-logins'
 
-export type LoginsClient = Pick<Api, 'agentLoginRename' | 'agentLoginRemove' | 'agentLoginOrder' | 'agentLoginAutomatic' | 'agentLoginShare'>
+export type LoginsClient = Pick<Api, 'agentLoginRename' | 'agentLoginRemove' | 'agentLoginOrder' | 'agentLoginAutomatic' | 'agentLoginShare' | 'agentLoginUsageCredits'>
 
 /** The signed-in member's logins, running sign-in and remembered share choice: a read made for another identity never shows. */
 export function useAgentLogins(client: Pick<Api, 'agentLoginState'>, enabled: boolean, agent = loginAgent) {
@@ -129,6 +130,28 @@ export function reach(login: AgentLogin, sharedWith: Member[] | null): string | 
   return sharedWith?.length ? shareWords(login, sharedWith) : null
 }
 
+const creditsLabel = 'Use usage credits'
+const creditsDetail = "When this plan's limit is reached, sessions stay on this login and spend its usage credits. Turn usage credits on for this account at claude.ai first."
+const creditsNoSubscription = 'Does nothing here: only a Claude subscription login spends usage credits.'
+
+/** What Use usage credits does for a login; while on, also that sessions of teammates it serves spend them. */
+function creditsWords(login: AgentLogin, sharedWith: Member[] | null): string {
+  if (login.kind !== 'subscription') return creditsNoSubscription
+  if (!login.usage_credits || !login.shared || !login.automatic || !sharedWith?.length) return creditsDetail
+  return `${creditsDetail} Sessions of ${names(sharedWith)} here spend them too.`
+}
+
+/** Whether a switch is not as it starts, which keeps a lone default login's row on the server. */
+export function switchesChanged(login: AgentLogin): boolean {
+  return !login.automatic || !login.shared || !!login.usage_credits
+}
+
+/** Until when the server passes over a login on usage credits, after Claude refused it at its limit. */
+export function creditsRefused(login: AgentLogin, now: number): string | undefined {
+  const until = login.credits_refused_until
+  return until && Date.parse(until) > now ? until : undefined
+}
+
 /** What Automatic does for a login, where it adds a fact: a login billed per use charges for the sessions that move to it. */
 export function automaticWords(login: AgentLogin): string | null {
   return login.per_use ? `Sessions can move here when the automatic logins above it run out, charged per use to ${perUsePayer(login)}.` : null
@@ -157,7 +180,7 @@ function RenameForm({ login, client, onDone, onFailed, onCancel }: { login: Agen
         event.preventDefault()
         setBusy(true)
         setError(null)
-        client.agentLoginRename(loginAgent, login.id, name.trim()).then(onDone, (err: unknown) => {
+        client.agentLoginRename(loginAgent, login.id, name).then(onDone, (err: unknown) => {
           setBusy(false)
           setError(message(err))
           onFailed()
@@ -166,8 +189,8 @@ function RenameForm({ login, client, onDone, onFailed, onCancel }: { login: Agen
     >
       <label htmlFor={id} className="sr-only">New name for {login.name}</label>
       <span className="flex flex-wrap items-center gap-2">
-        <Input id={id} value={name} autoFocus autoComplete="off" spellCheck={false} className="min-w-28 flex-1" onChange={(event) => setName(event.target.value)} />
-        <Button size="sm" type="submit" variant="secondary" disabled={busy || !name.trim()}>{late ? stillWaiting : busy ? 'Saving…' : 'Save'}</Button>
+        <Input id={id} value={name} autoFocus autoComplete="off" spellCheck={false} className="min-w-28 flex-1" onChange={(event) => setName(typedLoginName(event.target))} />
+        <Button size="sm" type="submit" variant="secondary" disabled={busy || !name}>{late ? stillWaiting : busy ? 'Saving…' : 'Save'}</Button>
         <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
       </span>
       {error && <p role="alert" className="font-code text-ui-sm break-words text-state-failed">{error}</p>}
@@ -331,9 +354,9 @@ export function AddedSwitches({ login, sharedWith, client, onChanged }: {
   )
 }
 
-type Control = 'automatic' | 'shared'
+type Control = 'automatic' | 'shared' | 'credits'
 
-function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedWith, ordering, moving, pending, onMove, onAutomatic, onShare, onRename, onRemove, onSignIn, signInRefusedBy, renaming }: {
+function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedWith, ordering, moving, pending, onMove, onAutomatic, onShare, onCredits, unset, onRename, onRemove, onSignIn, signInRefusedBy, renaming }: {
   login: AgentLogin
   /** Why the login cannot sign its agent in, verbatim. */
   problem?: string
@@ -351,6 +374,10 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
   onMove: (by: number) => void
   onAutomatic: (on: boolean) => void
   onShare: (on: boolean) => void
+  /** Absent where the server has no usage-credits switch. */
+  onCredits?: (on: boolean) => void
+  /** The only login, with every switch as it starts: the server keeps no row for it and refuses to change one. */
+  unset: boolean
   onRename: () => void
   onRemove: () => void
   /** Opens its sign-in, which for a signed-in default login switches its account; absent where no sign-in can run. */
@@ -371,6 +398,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
   const who = [login.email, login.organization_name].filter(Boolean).join(' / ')
   const shares = reach(login, sharedWith)
   const automatic = login.automatic && !firstAutomatic ? automaticWords(login) : null
+  const refusedUntil = creditsRefused(login, now)
   const more = useRef<HTMLButtonElement>(null)
   const editing = !!renaming
   useEffect(() => {
@@ -386,6 +414,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-ui font-medium text-text">{login.name}</span>
           {firstAutomatic && <StateBadge tone="done">Tried first</StateBadge>}
+          {login.using_credits_at && <StateBadge tone="working" still>Using usage credits</StateBadge>}
         </div>
         <Button variant="ghost" size="icon" label={`Move ${login.name} up`} disabled={ordering || index === 0} onClick={() => onMove(-1)}>
           <ArrowUp />
@@ -415,6 +444,8 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
         {!added && <span className="text-ui-sm text-muted">Your default login, kept in your home. It cannot be renamed or removed.</span>}
         {problem && <span className="font-code text-ui-sm text-state-warning">{problem}</span>}
         {limit && <span className="inline-flex items-center gap-1.5 text-ui-sm text-text"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />{login.name}: {limit}</span>}
+        {refusedUntil && <span className="inline-flex items-center gap-1.5 text-ui-sm text-text"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />Claude refused at the limit. Passed over until {clockTime(refusedUntil, now)}.</span>}
+        {login.using_credits_at && <span className="text-ui-sm text-muted">A session on this login reported using usage credits at {clockTime(login.using_credits_at, now)}.</span>}
         {(perUseWindows || usageError || windows.length > 0) && (
           <div className="mt-1 flex min-w-0 flex-col gap-1 text-ui-sm text-muted">
             {perUseWindows && <span>No usage windows</span>}
@@ -423,10 +454,17 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
             {windows.length > 0 && <LoginMeters label={`Login ${login.name}`} windows={windows} now={now} compact />}
           </div>
         )}
-        <div className="mt-1 grid items-start gap-x-6 @min-[19rem]:grid-cols-2 [&_[data-slot=switch]]:after:absolute [&_[data-slot=switch]]:after:-inset-x-2.25 [&_[data-slot=switch]]:after:-inset-y-1.5">
-          <SwitchRow label="Automatic" loginName={login.name} detail={automatic ?? undefined} checked={login.automatic} pending={!!pending.automatic} onChange={onAutomatic} />
-          <SwitchRow label="Use for shares" loginName={login.name} detail={shares ?? undefined} checked={login.shared} pending={!!pending.shared} onChange={onShare} />
-        </div>
+        {!(unset && login.using_credits_at) && (
+          <div className="mt-1 grid items-start gap-x-6 @min-[19rem]:grid-cols-2 [&_[data-slot=switch]]:after:absolute [&_[data-slot=switch]]:after:-inset-x-2.25 [&_[data-slot=switch]]:after:-inset-y-1.5">
+            <SwitchRow label="Automatic" loginName={login.name} detail={automatic ?? undefined} checked={login.automatic} pending={!!pending.automatic} onChange={onAutomatic} />
+            <SwitchRow label="Use for shares" loginName={login.name} detail={shares ?? undefined} checked={login.shared} pending={!!pending.shared} onChange={onShare} />
+            {onCredits && !unset && (login.kind === 'subscription' || login.usage_credits) && (
+              <div className="col-span-full">
+                <SwitchRow label={creditsLabel} loginName={login.name} detail={creditsWords(login, sharedWith)} checked={!!login.usage_credits} pending={!!pending.credits} onChange={onCredits} />
+              </div>
+            )}
+          </div>
+        )}
         {onSignIn && (
           <Button
             variant="quiet"
@@ -484,6 +522,7 @@ export function LoginList({ headingRef, readError, back, launch, mode, addLogin,
 }) {
   const cli = useCommandName()
   useClock()
+  const creditsServer = useUsageCreditsServer()
   const { pending, error, act, unread, setUnread } = edits
   const [renaming, setRenaming] = useState<string | null>(null)
   const [removing, setRemoving] = useState<AgentLogin | null>(null)
@@ -533,10 +572,12 @@ export function LoginList({ headingRef, readError, back, launch, mode, addLogin,
             sharedWith={sharedWith}
             ordering={'order' in pending || unread}
             moving={pending.order === login.id}
-            pending={{ ...(`automatic:${login.id}` in pending && { automatic: true }), ...(`shared:${login.id}` in pending && { shared: true }) }}
+            pending={{ ...(`automatic:${login.id}` in pending && { automatic: true }), ...(`shared:${login.id}` in pending && { shared: true }), ...(`credits:${login.id}` in pending && { credits: true }) }}
             onMove={(by) => move(index, by)}
             onAutomatic={(on) => act(`automatic:${login.id}`, '', client.agentLoginAutomatic(loginAgent, login.id, on))}
             onShare={(on) => act(`shared:${login.id}`, '', client.agentLoginShare(loginAgent, login.id, on))}
+            onCredits={creditsServer ? (on) => act(`credits:${login.id}`, '', client.agentLoginUsageCredits(loginAgent, login.id, on)) : undefined}
+            unset={!!lone && !switchesChanged(lone)}
             onRename={() => setRenaming(login.id)}
             onRemove={() => setRemoving(login)}
             onSignIn={onSignIn?.(login)}

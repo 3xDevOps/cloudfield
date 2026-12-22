@@ -181,6 +181,10 @@ type AgentLoginSignIn struct {
 // PerUse is a login billed per use rather than by a subscription's windows.
 // Shared is whether the caller's account shares reach the login.
 // UsageCredits is whether sessions keep choosing it at its plan limit.
+// CreditsRefusedUntil is set while Cloudfield passes such a login over at
+// that limit, after its owner's session was refused there. UsingCreditsAt is
+// when a session last reported spending the account's usage credits, unset
+// once one reports otherwise or the login's usage reads below its limit.
 // Problem is why an added login cannot sign its agent in, the words a launch on it is
 // refused with; empty when it can.
 type AgentLogin struct {
@@ -197,4 +201,7 @@ type AgentLogin struct {
 	UsageCredits     bool   `json:"usage_credits,omitempty"`
 	Position         int    `json:"position"`
 	Problem          string `json:"problem,omitempty"`
+
+	CreditsRefusedUntil *time.Time `json:"credits_refused_until,omitempty"`
+	UsingCreditsAt      *time.Time `json:"using_credits_at,omitempty"`
 }
