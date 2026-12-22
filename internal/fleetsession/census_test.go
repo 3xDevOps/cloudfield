@@ -58,7 +58,7 @@ func TestTheCensusCountsEveryTeamsVMsOnce(t *testing.T) {
 	if got := read(); got[a].State != VMPaused {
 		t.Errorf("a paused VM reads as %+v", got[a])
 	}
-	h.stop(teamA)
+	h.stop()
 	h.yard.mu.Lock()
 	h.yard.vms[teamA+"-run-1"].Paused = false
 	h.yard.mu.Unlock()

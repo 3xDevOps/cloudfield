@@ -20,11 +20,11 @@ func laterBoot(id string, seq int64) *hostpb.CallRequest {
 	return &hostpb.CallRequest{OpId: id, RunId: "run-1", Generation: 1, Seq: seq, Op: "boot"}
 }
 
-// stop has the engine read team's VM of run-1 as one that exited.
-func (h *lot) stop(team string) {
+// stop has the engine read team A's VM of run-1 as one that exited.
+func (h *lot) stop() {
 	h.yard.mu.Lock()
 	defer h.yard.mu.Unlock()
-	v := h.yard.vms[team+"-run-1"]
+	v := h.yard.vms[teamA+"-run-1"]
 	v.Exited, v.UnitActive = true, false
 }
 
@@ -70,7 +70,7 @@ func TestAStoppedVMIsBootedAgainByItsOwnController(t *testing.T) {
 		t.Fatalf("a boot of a VM that runs = %v, with %d starts", reply, h.starts(teamA))
 	}
 
-	h.stop(teamA)
+	h.stop()
 	for name, c := range map[string]struct {
 		on  context.Context
 		req *hostpb.CallRequest
@@ -125,7 +125,7 @@ func TestABootWaitsTheSessionsTurn(t *testing.T) {
 	if reply := h.boot(ctx, bootCall("op-boot", 3)); reply.GetStatus() != hostcall.StatusDone {
 		t.Fatalf("the first boot = %v", reply)
 	}
-	h.stop(teamA)
+	h.stop()
 
 	leave, err := h.service.turn(ctx, l.Team.String()+"/run-1")
 	if err != nil {
