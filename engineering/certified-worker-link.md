@@ -55,7 +55,9 @@ this page's messages.
 
 A stream that a VM opens itself (`cloudfield-host-stream@1`) goes to
 `sshd.Config.WorkerStreams` once the connection is admitted, and is
-refused while that is unset.
+refused while that is unset. The controller carries it only on the
+worker's current admitted link, for a session it routed to that worker at
+that generation, and refuses any other as `no such session`.
 
 ## Calls on the down channel
 
