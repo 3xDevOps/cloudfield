@@ -20,19 +20,13 @@ func stagedFor(team string) hostvm.Binding {
 	return hostvm.Binding{Team: teamkey.Key(team), Run: "run-1", Generation: 1, Create: orderCreate}
 }
 
-// kept counts how often a step's keep ran.
-type kept struct{ runs int }
-
-func (k *kept) keep() error {
-	k.runs++
-	return nil
-}
-
 // step asks for one step and reports its error and whether keep ran.
 func (h *lot) step(l *workercheck.Link, b hostvm.Binding, step string) (ran bool, err error) {
-	k := &kept{}
-	err = h.service.Staged(h.t.Context(), l, b, step, k.keep)
-	return k.runs == 1, err
+	err = h.service.Staged(h.t.Context(), l, b, step, func() error {
+		ran = true
+		return nil
+	})
+	return ran, err
 }
 
 // A controller stages only for a session of its own team that has nothing
