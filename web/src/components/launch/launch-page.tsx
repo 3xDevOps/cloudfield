@@ -50,6 +50,7 @@ import { Tip } from '@/routes/run/composer-box'
 import { type RootState, sameIdentity, useStore } from '@/store'
 import { useChildSettings, useChildSettingsRead } from '@/store/children'
 import { rememberChoice, saveLaunchDefaults, useLaunchDefaultsRead } from '@/store/launch-defaults'
+import { useLoginUsage } from '@/components/agents/agent-usage'
 import { useCapability, useCommandName, useIsWorkspaceAdmin, useLoginsServer, useSelf } from '@/store/hooks'
 import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
@@ -251,6 +252,9 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   // Launch waits while it is read, and a failed read keeps the several-logins form, so the saved choice is sent and saved unchanged.
   const listMatters = loginsOffered && (savedOwnLogins(saved?.defaults, ownAccountID) || knewSeveral || !!login)
   const ownForm = severalLogins || (listMatters && !ownLogins)
+  // A lone default login has no other login to start on instead, so its usage changes nothing here.
+  const ownUsage = useLoginUsage(api, severalLogins && accountsRead && !accountsReadError && accounts.length === 1 && cap.hasMethod('account.usage')
+    ? ownLogins.filter((item) => item.kind === 'subscription') : undefined)
   const accountName = accounts.find((member) => member.id === account)?.display_name ?? account
   const taskMissing = needsTask(mode, task)
   const promptSetting = saved?.permission_prompts
@@ -613,8 +617,10 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const now = Date.now()
   const accountReadiness = (member: Member) => codex.pick && member.id === ownAccountID
     ? null : readiness(accountStatus[member.id], harness, member.id === ownAccountID ? undefined : member.display_name, now)
-  // Claude Code only reads default usage, with the account's when there are several accounts.
-  const loginUsage = { default: accountStatus[ownAccountID]?.usage?.find((provider) => provider.provider === loginAgent) }
+  // With several accounts, only the default login's usage is read, with the accounts'.
+  const loginUsage = accounts.length > 1
+    ? { default: accountStatus[ownAccountID]?.usage?.find((provider) => provider.provider === loginAgent) }
+    : Object.fromEntries(Object.entries(ownUsage).map(([id, read]) => [id, read.provider]))
   const moves = !fallbackParams(fallback, accounts, account, ownForm).no_fallback
   const setMoves = (on: boolean) => { fallbackPicked.current = true; setFallback({ ...fallback, off: !on }) }
   const moveChoice = severalLogins && <MoveChoice accounts={accounts.length > 1} moves={moves} onMoves={setMoves} disabled={launching} />

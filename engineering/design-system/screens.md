@@ -495,7 +495,7 @@ Which agent CLIs are installed and ready, which need a sign-in, and the defaults
   `secondary` See why where the server signs the agent in nowhere) and `⋯` (Set up again; Remove… in
   `--state-failed`). A signed-out login's real error sits under the row, indented to the name, in code and in full.
 - **Badges:** Ready, Installed and Login found are Done; Sign-in in progress is Working; No login found, Signed out,
-  Sign-in refused and Needs attention (a limit, Automatic off, a read error) are warning tags.
+  Sign-in refused and Needs attention (a plan limit, Automatic off, a read error) are warning tags.
 - **Under a row**, indented to the name: Claude Code's logins line ("Automatic / Tries work first", **N logins**),
   Codex's default and private logins, the default login's [meters](surfaces.md#loading), a limit line, and **Switch
   account**, **Add named login** and **Add private login** as ghost Small buttons; then its notices: a running

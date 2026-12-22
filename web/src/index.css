@@ -286,6 +286,7 @@ div.xterm .xterm-viewport {
   --tone-strong: 22%;
   --lane-tint: 16%;
   --field-focus-ring: 60%;
+  --slider-track: 56%;
   --mark-tile-dim: 68%;
   --mark-tile-mid: 84%;
 
@@ -370,6 +371,7 @@ div.xterm .xterm-viewport {
   --tone-strong: 33%;
   --lane-tint: 26%;
   --field-focus-ring: 45%;
+  --slider-track: 42%;
   --mark-tile-dim: 49%;
   --mark-tile-mid: 72%;
 
@@ -549,7 +551,7 @@ div.xterm .xterm-viewport {
     appearance: none;
     background: transparent;
     outline: none !important;
-    --track: linear-gradient(to right, var(--accent-mark) var(--filled), var(--seam) 0);
+    --track: linear-gradient(to right, var(--accent-mark) var(--filled), color-mix(in srgb, var(--text) var(--slider-track), transparent) 0);
     &::-webkit-slider-runnable-track {
       height: 0.25rem;
       border-radius: var(--radius-control);

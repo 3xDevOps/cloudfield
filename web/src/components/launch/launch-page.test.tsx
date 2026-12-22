@@ -2550,6 +2550,36 @@ describe('login', () => {
     expect(api.accountUsage).not.toHaveBeenCalledWith(expect.objectContaining({ login: expect.anything() }))
   })
 
+  it("reads your logins' usage with only your own account, for the menu and the help", async () => {
+    const mine = [{ ...logins[0]!, automatic: true, usage_limit: 50 }, { ...logins[1]!, usage_credits: true }, logins[2]!]
+    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: mine })
+    vi.mocked(api.accountUsage).mockClear().mockImplementation(async (params = {}) => ({
+      account_member_id: alice.id, login: params.login,
+      providers: [{ provider: 'claude', status: 'ok', checked_at: '2026-12-21T14:00:00Z', windows: [{ id: 'five_hour', label: '5 hours', used_percent: params.login ? 100 : 60 }] }],
+    }))
+    await open()
+    const picker = await screen.findByRole('combobox', { name: 'Login' })
+    await waitFor(() => expect(vi.mocked(api.accountUsage).mock.calls.map(([params]) => params)).toEqual([{}, { login: 'lgn-work0000001' }]))
+    await act(async () => {})
+    const menu = await openSelect(picker)
+    expect(within(menu).getByRole('option', { name: 'default' }).textContent).toContain('At its 50% limit (5 hours)')
+    expect(within(menu).getByRole('option', { name: 'work' }).textContent).toContain('At its limit (5 hours)')
+    fireEvent.keyDown(menu, { key: 'Escape' })
+    await pickOption(picker, 'default')
+    expect(screen.getByText('At its 50% limit, so the session may start on your first other automatic login with usage left.')).toBeDefined()
+    await pickOption(picker, 'work')
+    expect(screen.getByText('At its limit, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.')).toBeDefined()
+  })
+
+  it('reads no usage with only your own account and its default login', async () => {
+    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: [{ ...logins[0]!, usage_limit: 50 }] })
+    vi.mocked(api.accountUsage).mockClear()
+    await open()
+    await screen.findByRole('combobox', { name: 'Login' })
+    await act(async () => {})
+    expect(api.accountUsage).not.toHaveBeenCalled()
+  })
+
   it('says nothing of a limit for a per-model window or a stale read, which the server does not start a session on', async () => {
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
     vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
@@ -2699,7 +2729,7 @@ describe('login', () => {
         usage={{ 'lgn-work0000001': { provider: 'claude', status: 'ok', checked_at: '2026-12-21T14:00:00Z', windows: [{ id: 'five_hour', label: '5 hours', used_percent: 60 }] } }} />)
     for (const usage_credits of [false, true]) {
       const { unmount } = help({ usage_credits, usage_limit: 60 })
-      expect(screen.getByText('At its limit, so the session may start on your first other automatic login with usage left.')).toBeDefined()
+      expect(screen.getByText('At its 60% limit, so the session may start on your first other automatic login with usage left.')).toBeDefined()
       unmount()
     }
     help({ usage_limit: 65 })

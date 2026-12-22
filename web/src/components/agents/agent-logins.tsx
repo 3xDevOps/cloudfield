@@ -25,14 +25,14 @@ import { clockTime, message } from '@/lib/format'
 import { handOverFocus, useReturnFocus } from '@/lib/hooks'
 import { typedLoginName } from '@/lib/login-name'
 import type { AgentLogin, AgentLoginListResult, Member } from '@/lib/types'
-import { currentWindows, limitWords } from '@/routes/settings/usage'
+import { currentWindows, loginLimit } from '@/routes/settings/usage'
 import { cn, focusRing } from '@/lib/utils'
 import { useStore } from '@/store'
 import { codexBusy } from './codex-login'
 import { useCommandName, useUsageCreditsServer, useUsageLimitServer } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import type { Usage } from './agent-usage'
-import { LoginMeters } from './login-meters'
+import { LimitLine, LoginMeters } from './login-meters'
 
 /** Agent with automatic login order and sharing. */
 export const loginAgent = 'claude'
@@ -142,17 +142,24 @@ export function usageLimited(login: AgentLogin): boolean {
   return (login.usage_limit ?? 100) < 100
 }
 
+const limitHow = `${limitLabel} counts 5 hour and 7 day usage. A running session keeps going past it, and a session still starts here when no other login has usage left.`
+
+/** Whether a login's row offers its usage limit: one that is no longer a subscription only to set it back. */
+function offersLimit(login: AgentLogin): boolean {
+  return login.kind === 'subscription' || usageLimited(login)
+}
+
 /** What a login's usage limit of `percent` does. */
 function limitDetail(login: AgentLogin, percent: number): string {
   if (login.kind !== 'subscription') return 'Does nothing here: only a Claude subscription login has plan usage to limit. Set it back to 100%.'
-  if (percent === 100) return 'Sessions start on this login until its plan limit.'
-  return `Cloudfield passes this login over once its 5 hour or 7 day usage reads ${percent}% or more, when another login has usage left. A session already running here keeps going.`
+  if (percent < 100) return `From ${percent}% used, new sessions start on another login with usage left.`
+  return login.usage_credits ? 'Sessions start on this login up to its plan limit, then spend usage credits.' : 'Sessions start on this login until its plan limit.'
 }
 
-/** What Use usage credits does for a login; while on, also what keeps it from acting, or that sessions of teammates it serves spend them. */
+/** What Use usage credits does for a login; while on, also that sessions of teammates it serves spend them. */
 function creditsWords(login: AgentLogin, sharedWith: Member[] | null): string {
   if (login.kind !== 'subscription') return creditsNoSubscription
-  if (login.usage_credits && usageLimited(login)) return `${creditsDetail} No effect while ${limitLabel} is below 100%.`
+  if (usageLimited(login)) return `No effect while ${limitLabel} is below 100%.`
   if (!login.usage_credits || !login.shared || !login.automatic || !sharedWith?.length) return creditsDetail
   return `${creditsDetail} Sessions of ${names(sharedWith)} here spend them too.`
 }
@@ -331,7 +338,7 @@ function UsageLimitRow({ login, pending, onChange }: { login: AgentLogin; pendin
   return (
     <div className="flex flex-col">
       <label htmlFor={id} className="pt-1.5 text-ui-sm text-text">{limitLabel}</label>
-      <span className="flex items-center gap-5 text-ui-sm text-muted">
+      <span className="flex items-center gap-5 text-ui-sm">
         <Slider
           id={id}
           value={percent}
@@ -350,10 +357,12 @@ function UsageLimitRow({ login, pending, onChange }: { login: AgentLogin; pendin
           }}
           onCancel={() => { if (!pending) setDraft(null) }}
         />
-        <span className="min-w-9 text-right tabular-nums">{percent}%</span>
+        <span className="min-w-9 text-right text-text tabular-nums">{percent}%</span>
       </span>
-      {pending && <Pending label="Saving…" />}
-      <span id={`${id}-detail`} className="text-ui-sm text-muted">{limitDetail(login, percent)}</span>
+      <span className="grid text-ui-sm">
+        <span id={`${id}-detail`} className={cn('col-start-1 row-start-1 text-muted', pending && 'invisible')}>{limitDetail(login, percent)}</span>
+        {pending && <span className="col-start-1 row-start-1"><Pending label="Saving…" /></span>}
+      </span>
     </div>
   )
 }
@@ -448,7 +457,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
 }) {
   const now = Date.now()
   const windows = currentWindows(usage?.provider, now)
-  const limit = limitWords(usage?.provider, now, login.usage_limit)
+  const limit = loginLimit(usage?.provider, now, login.usage_limit)
   // A Console login has no usage windows by design; the server says so with `unsupported`.
   const perUseWindows = login.per_use && !usage?.error && usage?.provider?.status === 'unsupported'
   const usageError = perUseWindows ? undefined : usage?.error ?? (windows.length === 0 ? usage?.provider?.error : undefined)
@@ -503,7 +512,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
         </div>
         {!added && <span className="text-ui-sm text-muted">Your default login, kept in your home. It cannot be renamed or removed.</span>}
         {problem && <span className="font-code text-ui-sm text-state-warning">{problem}</span>}
-        {limit && <span className="inline-flex items-center gap-1.5 text-ui-sm text-text"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />{login.name}: {limit}</span>}
+        {limit && <LimitLine name={login.name} limit={limit} />}
         {refusedUntil && <span className="inline-flex items-center gap-1.5 text-ui-sm text-text"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />Claude refused at the limit. Passed over until {clockTime(refusedUntil, now)}.</span>}
         {login.using_credits_at && <span className="text-ui-sm text-muted">A session on this login reported using usage credits at {clockTime(login.using_credits_at, now)}.</span>}
         {(perUseWindows || usageError || windows.length > 0) && (
@@ -518,7 +527,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
           <div className="mt-1 grid items-start gap-x-6 @min-[19rem]:grid-cols-2 [&_[data-slot=switch]]:after:absolute [&_[data-slot=switch]]:after:-inset-x-2.25 [&_[data-slot=switch]]:after:-inset-y-1.5">
             <SwitchRow label="Automatic" loginName={login.name} detail={automatic ?? undefined} checked={login.automatic} pending={!!pending.automatic} onChange={onAutomatic} />
             <SwitchRow label="Use for shares" loginName={login.name} detail={shares ?? undefined} checked={login.shared} pending={!!pending.shared} onChange={onShare} />
-            {onLimit && !unset && (login.kind === 'subscription' || usageLimited(login)) && (
+            {onLimit && !unset && offersLimit(login) && (
               <div className="col-span-full">
                 <UsageLimitRow login={login} pending={!!pending.limit} onChange={onLimit} />
               </div>
@@ -599,6 +608,8 @@ export function LoginList({ headingRef, readError, back, launch, mode, addLogin,
   }
   // A session that names no login, as the launch dialog's Automatic does, starts nothing on a lone login with Automatic off.
   const lone = logins.length === 1 ? logins[0] : undefined
+  const unset = !!lone && !switchesChanged(lone)
+  const limitOffered = limitServer && !unset && logins.some(offersLimit)
   return (
     <LoginPanel title="Claude Code logins" headingRef={headingRef} back={back} launch={launch} mode={mode} addLogin={addLogin}>
       <div className="mt-3 mb-1.5 flex flex-col gap-1.5 text-ui-sm text-muted">
@@ -614,11 +625,12 @@ export function LoginList({ headingRef, readError, back, launch, mode, addLogin,
             : 'Your account is not shared with anyone.')}
           {!sharedWith && sharedError && <>Whom your account is shared with was not read: <span className="font-code">{sharedError}</span></>}
         </p>
-        {!lone && (
+        {(!lone || limitOffered) && (
           <Collapsible>
             <CollapsibleTrigger className="-ml-1 w-auto text-ui-sm text-muted">How it works</CollapsibleTrigger>
-            <CollapsibleContent className="pt-1 pl-4">
-              <p>A running session can switch automatically only with fallback enabled and a recognized usage-limit response.</p>
+            <CollapsibleContent className="flex flex-col gap-1.5 pt-1 pl-4">
+              {!lone && <p>A running session can switch automatically only with fallback enabled and a recognized usage-limit response.</p>}
+              {limitOffered && <p>{limitHow}</p>}
             </CollapsibleContent>
           </Collapsible>
         )}
@@ -644,7 +656,7 @@ export function LoginList({ headingRef, readError, back, launch, mode, addLogin,
             onShare={(on) => act(`shared:${login.id}`, '', client.agentLoginShare(loginAgent, login.id, on))}
             onCredits={creditsServer ? (on) => act(`credits:${login.id}`, '', client.agentLoginUsageCredits(loginAgent, login.id, on)) : undefined}
             onLimit={limitServer ? (percent) => act(`limit:${login.id}`, '', client.agentLoginUsageLimit(loginAgent, login.id, percent)) : undefined}
-            unset={!!lone && !switchesChanged(lone)}
+            unset={unset}
             onRename={() => setRenaming(login.id)}
             onRemove={() => setRemoving(login)}
             onSignIn={onSignIn?.(login)}

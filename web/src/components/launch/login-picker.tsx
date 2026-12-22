@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, Sele
 import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { AgentLogin, UsageProvider } from '@/lib/types'
-import { limitWords } from '@/routes/settings/usage'
+import { loginLimit } from '@/routes/settings/usage'
 
 const automatic = '@automatic'
 const addLogin = '@add'
@@ -97,7 +97,7 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
 }) {
   const first = logins.find((login) => login.automatic)
   const known = value === '' || logins.some((login) => login.id === value)
-  const detail = (login: AgentLogin) => [kindWords(login), login.per_use && 'billed per use', !login.automatic && 'Automatic off', limitWords(usage[login.id], now, login.usage_limit)].filter(Boolean).join(' / ')
+  const detail = (login: AgentLogin) => [kindWords(login), login.per_use && 'billed per use', !login.automatic && 'Automatic off', loginLimit(usage[login.id], now, login.usage_limit)?.words].filter(Boolean).join(' / ')
   // Radix's typeahead on the closed field picks items too, and Add a login… is an action, not a value.
   const listOpen = useRef(false)
   return (
@@ -132,7 +132,7 @@ export function LoginHelp({ logins, value, usage = {}, now, moves }: {
   const first = logins.find((login) => login.automatic)
   const picked = logins.find((login) => login.id === value)
   if (value !== '' && !picked) return null
-  const pickedLimit = picked && limitWords(usage[picked.id], now, picked.usage_limit)
+  const pickedLimit = picked && loginLimit(usage[picked.id], now, picked.usage_limit)
   const reach = perUseReach(logins, picked ?? first)
   const never = reach.length ? `: it never moves to ${orList(reach.map((login) => login.name))}` : ''
   const help = picked
@@ -141,7 +141,7 @@ export function LoginHelp({ logins, value, usage = {}, now, moves }: {
       : pickedLimit
         ? picked.usage_credits && !usageLimited(picked) && !creditsRefused(picked, now)
           ? 'At its limit, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.'
-          : 'At its limit, so the session may start on your first other automatic login with usage left.'
+          : `At its ${pickedLimit.own === undefined ? '' : `${pickedLimit.own}% `}limit, so the session may start on your first other automatic login with usage left.`
         : picked.per_use
           ? "No usage windows: it moves on only if Anthropic reports it out of credit; otherwise it stops with Anthropic's error."
           : 'Moves to your first other automatic login with usage left when this one runs out.'

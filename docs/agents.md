@@ -943,7 +943,9 @@ five-hour or seven-day usage reads 60% or more, Cloudfield passes it over as it
 does any login at 95%, for your sessions and your teammates': a session
 [starts on](#which-login-a-session-starts-on) or
 [moves to](#when-a-login-runs-out) another login or account with usage left.
-The dashboard marks the login **At its 60% limit**.
+The dashboard then says **At its 60% limit** on the login and in **New
+session**, without a warning, since you chose it; from 95% it warns **At its
+limit**.
 
 The limit does not cap what the login spends:
 
@@ -971,8 +973,9 @@ subscription first`.
 its plan limit
 ([Claude Code's documentation](https://code.claude.com/docs/en/costs#add-usage-credits-to-your-subscription)).
 To keep sessions on a login at its plan limit rather than pass it over, with
-its [usage limit](#use-only-part-of-a-plan) at 100% (below that the switch has
-no effect, since the login is passed over from its limit on):
+its [usage limit](#use-only-part-of-a-plan) at 100% (below that the switch is
+kept but has no effect, since the login is passed over from its limit on; back
+at 100% it acts again):
 
 1. Turn usage credits on for the account at claude.ai, **Settings** >
    **Usage**; `/usage-credits` in Claude Code opens that page. On a Team or

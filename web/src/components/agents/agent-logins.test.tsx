@@ -358,7 +358,7 @@ describe('login list', () => {
 
   describe('usage limit', () => {
     const at100 = 'Sessions start on this login until its plan limit.'
-    const below = (percent: number) => `Cloudfield passes this login over once its 5 hour or 7 day usage reads ${percent}% or more, when another login has usage left. A session already running here keeps going.`
+    const below = (percent: number) => `From ${percent}% used, new sessions start on another login with usage left.`
     const slider = (name: string) => screen.getByRole<HTMLInputElement>('slider', { name: `Use only up to, ${name}` })
     const withWork = (work: Partial<AgentLogin>, client = fakeApi(), onChanged = async () => true) =>
       render(<LoginsWithUsage logins={[logins[0]!, { ...logins[1]!, ...work }, logins[2]!]} sharedWith={[bob]} client={client} onChanged={onChanged} />)
@@ -393,6 +393,8 @@ describe('login list', () => {
       expect(limit.mock.calls).toEqual([['claude', 'lgn-work0000001', 65]])
       expect(work.getAttribute('aria-disabled')).toBe('true')
       expect(within(row('work')).getByRole('status').textContent).toBe('Saving…')
+      // Its place is kept, so nothing below moves.
+      expect(within(row('work')).getByText(below(65)).className).toContain('invisible')
       fireEvent.change(work, { target: { value: '40' } })
       fireEvent.keyUp(work)
       expect(work.value).toBe('65')
@@ -428,6 +430,24 @@ describe('login list', () => {
       expect(client.agentLoginUsageLimit).not.toHaveBeenCalled()
     })
 
+    it('saves what the finger that drags lets go of, whatever another finger does', () => {
+      const limit = vi.fn<Api['agentLoginUsageLimit']>(() => new Promise<unknown>(() => {}))
+      withWork({ usage_limit: 60 }, fakeApi({ agentLoginUsageLimit: limit }))
+      const work = slider('work')
+      fireEvent.pointerDown(work, { pointerId: 1, isPrimary: true })
+      fireEvent.change(work, { target: { value: '40' } })
+      fireEvent.pointerDown(document.body, { pointerId: 2 })
+      fireEvent.pointerUp(document.body, { pointerId: 2 })
+      fireEvent.pointerDown(work, { pointerId: 3 })
+      fireEvent.pointerCancel(work, { pointerId: 3 })
+      fireEvent.pointerUp(work, { pointerId: 3 })
+      fireEvent.blur(work)
+      expect(limit).not.toHaveBeenCalled()
+      fireEvent.change(work, { target: { value: '25' } })
+      fireEvent.pointerUp(document.body, { pointerId: 1 })
+      expect(limit.mock.calls).toEqual([['claude', 'lgn-work0000001', 25]])
+    })
+
     it("shows the server's refusal verbatim and goes back to the stored value", async () => {
       const refusal = 'login "work" is billed per use, so it has no plan usage to limit'
       withWork({ usage_limit: 80 }, fakeApi({ agentLoginUsageLimit: vi.fn(async () => { throw new Error(refusal) }) }))
@@ -447,31 +467,55 @@ describe('login list', () => {
       expect(screen.queryByRole('slider')).toBeNull()
     })
 
-    it('says usage credits have no effect only while they are on and the limit is below 100%', () => {
-      const words = 'No effect while Use only up to is below 100%.'
-      for (const [work, shown] of [
-        [{ usage_credits: true, usage_limit: 80 }, true],
-        [{ usage_credits: true, usage_limit: 100 }, false],
-        [{ usage_credits: false, usage_limit: 80 }, false],
-      ] as const) {
-        const { unmount } = withWork({ ...work, shared: true })
-        expect(screen.getByRole('switch', { name: 'Use usage credits, work' }).getAttribute('aria-disabled')).toBe(null)
-        expect(row('work').textContent?.includes(words)).toBe(shown)
-        if (shown) expect(row('work').textContent).not.toContain('here spend them too')
+    it('says only that usage credits have no effect while the limit is below 100%, on or off', () => {
+      for (const usage_credits of [true, false]) {
+        const { unmount } = withWork({ usage_credits, usage_limit: 80, shared: true })
+        const credits = screen.getByRole('switch', { name: 'Use usage credits, work', description: 'No effect while Use only up to is below 100%.' })
+        expect(credits.getAttribute('aria-disabled')).toBe(null)
         unmount()
       }
+      withWork({ usage_credits: true, usage_limit: 100, shared: true })
+      expect(row('work').textContent).toContain('sessions stay on this login and spend its usage credits')
+      expect(row('work').textContent).not.toContain('No effect')
     })
 
-    it('says a login at its own limit is there, with that limit', async () => {
-      const windows = [{ id: 'five_hour', label: '5 hours', used_percent: 62 }]
+    it('says at 100% that sessions go on to spend usage credits where they are on', () => {
+      withWork({ usage_credits: true })
+      expect(screen.getByRole('slider', { name: 'Use only up to, work', description: 'Sessions start on this login up to its plan limit, then spend usage credits.' })).toBeDefined()
+      expect(screen.getByRole('slider', { name: 'Use only up to, default', description: at100 })).toBeDefined()
+    })
+
+    it('explains what the limit counts and lets through under How it works, where a login has one to set', () => {
+      const words = 'Use only up to counts 5 hour and 7 day usage. A running session keeps going past it, and a session still starts here when no other login has usage left.'
+      const { unmount } = withWork({})
+      fireEvent.click(screen.getByRole('button', { name: 'How it works' }))
+      expect(screen.getByText(words)).toBeDefined()
+      unmount()
+      const lone = render(<LoginsWithUsage logins={[{ ...logins[0]!, usage_limit: 60 }]} sharedWith={[]} client={fakeApi()} onChanged={async () => true} />)
+      fireEvent.click(screen.getByRole('button', { name: 'How it works' }))
+      expect(screen.getByText(words)).toBeDefined()
+      lone.unmount()
+      act(() => useStore.setState({ info: { ...serverInfo, features: ['logins'] } }))
+      withWork({})
+      fireEvent.click(screen.getByRole('button', { name: 'How it works' }))
+      expect(screen.queryByText(words)).toBeNull()
+    })
+
+    it.each([
+      [62, 'work: At its 60% limit (5 hours)', 'text-muted'],
+      [96, 'work: At its limit (5 hours)', 'text-text'],
+    ])('says a login limited to 60%% that reads %i%% is there, and warns only at the plan limit', async (used, words, tone) => {
+      const windows = [{ id: 'five_hour', label: '5 hours', used_percent: used }]
       withWork({ usage_limit: 60 }, fakeApi({
         accountUsage: vi.fn(async (params: { login?: string } = {}) => ({
           account_member_id: alice.id, login: params.login,
           providers: [{ provider: 'claude' as const, status: 'ok' as const, windows, checked_at: new Date().toISOString() }],
         })),
       }))
-      expect(await within(row('work')).findByText('work: At its 60% limit (5 hours)')).toBeDefined()
-      expect(row('default').textContent).not.toContain('At its')
+      const line = await within(row('work')).findByText(words)
+      expect(line.className.split(' ')).toContain(tone)
+      expect(!!line.querySelector('svg')).toBe(used >= 95)
+      expect(row('default').textContent?.includes('At its')).toBe(used >= 95)
     })
   })
 

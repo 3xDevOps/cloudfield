@@ -3,7 +3,8 @@ import { cn, focusRingInset } from '@/lib/utils'
 
 /**
  * A native range input, its drawing in `slider` (index.css). `onChange` hears every step of a drag, `onRelease` its end:
- * the pointer let go anywhere, a key let go or the focus leaving. `onCancel` hears the browser take the pointer to scroll.
+ * the pointer that drags let go anywhere, or without a drag a key let go or the focus leaving. `onCancel` hears the
+ * browser take that pointer to scroll.
  */
 export function Slider({ value, min, max, onChange, onRelease, onCancel, className, ...props }: Omit<ComponentProps<'input'>, 'type' | 'value' | 'min' | 'max' | 'onChange'> & {
   value: number
@@ -15,8 +16,14 @@ export function Slider({ value, min, max, onChange, onRelease, onCancel, classNa
 }) {
   const release = useRef(onRelease)
   useEffect(() => { release.current = onRelease })
-  const held = useRef<AbortController>(undefined)
-  useEffect(() => () => held.current?.abort(), [])
+  // The pointer that drags, until it is let go; the release can land off the track.
+  const drag = useRef<{ pointer: number; stop: () => void }>(undefined)
+  const endDrag = () => {
+    drag.current?.stop()
+    drag.current = undefined
+  }
+  useEffect(() => endDrag, [])
+  const releaseUnlessDragged = () => { if (!drag.current) onRelease() }
   return (
     <input
       type="range"
@@ -31,14 +38,25 @@ export function Slider({ value, min, max, onChange, onRelease, onCancel, classNa
         className,
       )}
       onChange={(event) => onChange(event.target.valueAsNumber)}
-      onPointerDown={() => {
-        held.current?.abort()
-        held.current = new AbortController()
-        window.addEventListener('pointerup', () => release.current(), { once: true, signal: held.current.signal })
+      onPointerDown={(event) => {
+        if (drag.current && !event.isPrimary) return
+        endDrag()
+        const pointer = event.pointerId
+        const up = (released: PointerEvent) => {
+          if (released.pointerId !== pointer) return
+          endDrag()
+          release.current()
+        }
+        window.addEventListener('pointerup', up)
+        drag.current = { pointer, stop: () => window.removeEventListener('pointerup', up) }
       }}
-      onPointerCancel={() => { held.current?.abort(); onCancel() }}
-      onKeyUp={onRelease}
-      onBlur={onRelease}
+      onPointerCancel={(event) => {
+        if (event.pointerId !== drag.current?.pointer) return
+        endDrag()
+        onCancel()
+      }}
+      onKeyUp={releaseUnlessDragged}
+      onBlur={releaseUnlessDragged}
       {...props}
     />
   )

@@ -651,6 +651,29 @@ describe('Claude Code logins', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Manage logins, 2 logins' }))
   })
 
+  it.each([
+    ['only past its own limit', 60, undefined, true],
+    ['at the plan limit too', 97, undefined, false],
+    ['past its own limit beside a signed-out one', 60, 'it holds no sign-in right now', false],
+  ])('keeps Claude Code ready while a login is %s only if its owner chose that', async (_, used, problem, ready) => {
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ ...two[0]!, usage_limit: 50 }, { ...two[1]!, problem }]))
+    const read = vi.mocked(api.accountUsage)
+    read.mockImplementation(async ({ login } = {}) => ({
+      account_member_id: 'alice',
+      providers: [{ provider: 'claude', status: 'ok', checked_at: '2026-11-26T10:00:00Z', windows: [{ id: 'five_hour', label: '5 hours', used_percent: login ? 20 : used }] }],
+    }))
+    onTestFinished(() => { read.mockResolvedValue({ account_member_id: 'alice', providers: [] }) })
+    mount()
+    await flush()
+    const own = used < 95
+    const line = within(claudeRow()).getByText(`default: At its ${own ? '50% ' : ''}limit (5 hours)`)
+    expect(line.className.split(' ')).toContain(own ? 'text-muted' : 'text-text')
+    expect(!!line.querySelector('svg')).toBe(!own)
+    expect(!!within(claudeRow()).queryByText('Ready')).toBe(ready)
+    expect(!!within(claudeRow()).queryByText('Needs attention')).toBe(!ready)
+    expect(!!screen.queryByText(/needs? attention/)).toBe(!ready)
+  })
+
   it('keeps a failed agent list read in view while the logins are open', async () => {
     useStore.getState().setAgentList(useStore.getState().identityKey, [agentInfo({ display_name: 'Claude Code', glyph: 'claude', login_found: true })])
     vi.mocked(api.agentList).mockRejectedValue(new Error('agent.list: connection refused'))

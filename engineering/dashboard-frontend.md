@@ -3874,7 +3874,8 @@ automatic login with usage left when this one runs out.", or, for a login billed
 use, which has no usage windows, "No usage windows: it moves on only if
 Anthropic reports it out of credit; otherwise it stops with Anthropic's
 error.", or, when the dialog read it at its limit, "At its limit, so the
-session may start on your first other automatic login with usage left.", or,
+session may start on your first other automatic login with usage left." (at
+only its own `usage_limit`, "At its 50% limit, so the session …"), or,
 with `usage_credits` on, no `usage_limit` below 100 and no live `credits_refused_until`, "At its limit,
 but set to use usage credits: the session starts here, and moves on or
 stops if Claude refuses." Automatic
@@ -3901,8 +3902,10 @@ Fallback. The menu is 288px wide and its options wrap; each shows as muted detai
 for Automatic, and for a login its kind and plan ("Subscription / pro",
 "Console · billed per use"), an Automatic that is off, and
 "At its limit (<window>), resets in …", by the same rule as the Agents
-page, when the dialog already read its usage (the default login's, read with the account's when there are several
-accounts; the dialog reads no usage per login). A teammate's account never
+page, when the dialog read its usage: with several accounts the default
+login's alone, read with the accounts'; with only the member's own account
+and several logins, each subscription login's (`account.usage`, one request a
+login). A lone default login's is not read. A teammate's account never
 shows it: only a login's owner names one.
 
 The picked login, id and name, is kept in the launch draft, so it survives
@@ -9193,11 +9196,14 @@ until **Retry** lands a list. "Logins not read" and **Retry** appear above
 the login list or on the Claude Code row when no list is visible.
 Each login shows its name, kind and plan, "Tried first" on the
 first eligible automatic login, a **Billed per use** badge,
-and, in the needs-you colour with a gauge icon, "At its limit (<window>),
+and, with a warning triangle, "At its limit (<window>),
 resets in …" while its 5-hour or 7-day window is at 95% or more (the
 server's `ExhaustedPercent`) in a current (`ok`) read, naming the window that
 resets last: those are the windows and the read the server starts and moves
-a session on, so a per-model window or a `stale` read shows as usage only; email and
+a session on, so a per-model window or a `stale` read shows as usage only. At
+only its own `usage_limit` it reads "At its 60% limit (<window>), …", muted
+with no triangle, and that alone leaves the agent's row **Ready** and out of the "needs
+attention" count (`loginLimit`, `LimitLine`); email and
 organisation; with Use for shares on, a line only where it adds a fact
 beyond the switch: whom the share serves, "Sessions of <teammates> can run
 here too." (the teammates from `account.list` `shared_with`), which for a
@@ -9216,11 +9222,16 @@ per use to <organisation>"; its
 `logins-usage-limit`, on a subscription login or one with `usage_limit` still
 below 100, the **Use only up to** slider (`agent.login.usage_limit`), across
 both switch columns, whose value and line follow a drag and which saves once,
-on release (`Slider`); and, where
+when the pointer that drags is let go (`Slider`). Its line reads "Sessions
+start on this login until its plan limit." at 100 ("Sessions start on this
+login up to its plan limit, then spend usage credits." with `usage_credits`
+on) and "From 60% used, new sessions start on another login with usage left."
+below; "Saving…" takes its place while it saves, and **How it works** in the
+list's lead says what the limit counts and lets through; and, where
 `server.info` lists `logins-usage-credits`, on a subscription login or one
 with `usage_credits` still on, **Use usage credits**
-(`agent.login.usage_credits`), across both switch columns, whose line adds "No effect while Use only up to is
-below 100%." while it is on and the limit is lower, or else
+(`agent.login.usage_credits`), across both switch columns, whose line is only "No effect while Use only up to
+is below 100%." while the limit is lower, and otherwise adds
 "Sessions of <teammates> here spend them too." while it, Automatic and Use for
 shares are on and the account is shared; "Claude refused at the limit. Passed over until
 <time>." while `credits_refused_until` is ahead; with `using_credits_at`, a
