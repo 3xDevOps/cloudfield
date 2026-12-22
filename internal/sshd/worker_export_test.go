@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,10 +49,23 @@ const (
 	exportMaxAsk    = 512
 	exportMaxHeader = 4096
 	exportMaxLine   = 1024
-	// exportMaxBytes bounds each image a header may name.
-	exportMaxBytes = 64 << 30
-	exportEnded    = 0x06
+	// exportMaxState and exportMaxCheckout bound the image a header may
+	// name of each disk, by the size the engine makes that disk at:
+	// stateDiskBytes in internal/runtime/vm, and vmCheckoutDiskBytes in
+	// internal/gitengine, which a flattened checkout has in full.
+	exportMaxState    = 1 << 30
+	exportMaxCheckout = 128 << 30
+	exportEnded       = 0x06
 )
+
+// exportBudgets bounds the waits of one export. Header is how long the
+// controller waits for the worker's header, which the worker writes only
+// once it has flattened the checkout and read every byte of both images
+// for their digests. Idle is how long either end waits for the other
+// while header, request and bytes are exchanged. Answer is how long the
+// worker waits, once it sent its last byte, for the controller to store
+// and check what it received.
+type exportBudgets struct{ header, idle, answer time.Duration }
 
 type exportAsk struct {
 	Export     int    `json:"export"`
@@ -100,34 +114,45 @@ func exportReadLine(r *bufio.Reader) (exportLine, error) {
 	return line, json.Unmarshal(raw, &line)
 }
 
-// exportIdle is a stream that ends once nothing was read or written on it
-// for wait: neither end is left waiting on a peer that stopped.
+// exportIdle is a stream that ends once a read or a write on it waited
+// for the peer longer than the bound it was last given: neither end is
+// left waiting on a peer that stopped. Time an end spends on its own work,
+// between two calls, is not counted.
 type exportIdle struct {
 	ch    ssh.Channel
-	wait  time.Duration
+	wait  atomic.Int64
 	timer *time.Timer
 }
 
 func newExportIdle(ch ssh.Channel, wait time.Duration) *exportIdle {
-	return &exportIdle{ch: ch, wait: wait, timer: time.AfterFunc(wait, func() { _ = ch.Close() })}
+	i := &exportIdle{ch: ch, timer: time.AfterFunc(time.Hour, func() { _ = ch.Close() })}
+	i.timer.Stop()
+	i.wait.Store(int64(wait))
+	return i
 }
 
+// bound sets how long the next reads and writes may wait.
+func (i *exportIdle) bound(wait time.Duration) { i.wait.Store(int64(wait)) }
+
 func (i *exportIdle) Read(p []byte) (int, error) {
+	i.timer.Reset(time.Duration(i.wait.Load()))
 	n, err := i.ch.Read(p)
-	i.timer.Reset(i.wait)
+	i.timer.Stop()
 	return n, err
 }
 
 func (i *exportIdle) Write(p []byte) (int, error) {
+	i.timer.Reset(time.Duration(i.wait.Load()))
 	n, err := i.ch.Write(p)
-	i.timer.Reset(i.wait)
+	i.timer.Stop()
 	return n, err
 }
 
 // exportSend is the worker's end of one export, as the take of
 // fleetsession.Exports.Export: it returns nil only once the controller
-// said it kept the export.
-func exportSend(ch io.ReadWriter, e fleetsession.Export) error {
+// said it kept the export. Once the last byte is sent the controller has
+// answer to say so.
+func exportSend(ch *exportIdle, answer time.Duration, e fleetsession.Export) error {
 	head, err := json.Marshal(exportHeader{
 		Kind: int(e.Kind), Inventory: e.Inventory, Instance: e.Instance, Clean: e.Clean, StateName: e.StateName, StateTarget: e.StateTarget,
 		Size: e.Size, CheckoutSize: e.CheckoutSize, CheckoutDigest: e.CheckoutDigest,
@@ -162,6 +187,7 @@ func exportSend(ch io.ReadWriter, e fleetsession.Export) error {
 				return fmt.Errorf("send the export's bytes: %w", copyErr)
 			}
 		}
+		ch.bound(answer)
 		line, err = exportReadLine(lines)
 	}
 	switch {
@@ -185,8 +211,8 @@ type exportSource interface {
 // exportTunnel is the host's end: a guest stream whose payload asks for
 // an export is answered from source, and any other is refused.
 type exportTunnel struct {
-	source exportSource
-	wait   time.Duration
+	source  exportSource
+	budgets exportBudgets
 }
 
 func (x exportTunnel) Guest(ctx context.Context, nc ssh.NewChannel) {
@@ -201,12 +227,17 @@ func (x exportTunnel) Guest(ctx context.Context, nc ssh.NewChannel) {
 	}
 	go ssh.DiscardRequests(reqs)
 	defer func() { _ = raw.Close() }()
-	ch := newExportIdle(raw, x.wait)
-	defer ch.timer.Stop()
-	// A refusal writes no header: the stream's end is the answer.
+	// A refusal writes no header: the stream's end is the answer. The
+	// worker's own reads before its header are not the stream's idle time:
+	// the controller bounds them, and the stream is bounded from the
+	// header on.
 	_ = x.source.Export(ctx, fleetsession.ExportRequest{
 		Run: domain.RunID(ask.Run), Generation: ask.Generation, CreateID: ask.Create, Epoch: ask.Epoch, Kind: fleetsession.ExportKind(ask.Kind), Finish: ask.Finish,
-	}, func(e fleetsession.Export) error { return exportSend(ch, e) })
+	}, func(e fleetsession.Export) error {
+		ch := newExportIdle(raw, x.budgets.idle)
+		defer ch.timer.Stop()
+		return exportSend(ch, x.budgets.answer, e)
+	})
 }
 
 func (exportTunnel) Linked(context.Context, func([]byte) (ssh.Channel, error)) {}
@@ -270,10 +301,10 @@ func (p exportPart) Read(buf []byte) (int, error) {
 // the admission gate for the link the worker's residents are reached on,
 // and rides one stream of the connection that link was admitted on.
 type exportWorker struct {
-	links  *workeradmission.Links[carrier]
-	scope  workeradmission.Scope
-	worker string
-	wait   time.Duration
+	links   *workeradmission.Links[carrier]
+	scope   workeradmission.Scope
+	worker  string
+	budgets exportBudgets
 	// beforeAnswer, when set, runs once the export is kept and before
 	// the worker is told.
 	beforeAnswer func(on *sshd.Greeted)
@@ -299,13 +330,14 @@ func (w exportWorker) Export(ctx context.Context, req fleetsession.ExportRequest
 	defer func() { _ = raw.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = raw.Close() })
 	defer stop()
-	ch := newExportIdle(raw, w.wait)
+	ch := newExportIdle(raw, w.budgets.header)
 	defer ch.timer.Stop()
 
 	var size uint32
 	if err = binary.Read(ch, binary.BigEndian, &size); err != nil {
 		return fmt.Errorf("the worker answered no export: %w", err)
 	}
+	ch.bound(w.budgets.idle)
 	if size == 0 || size > exportMaxHeader {
 		return fmt.Errorf("an export header of %d bytes is not one", size)
 	}
@@ -322,9 +354,9 @@ func (w exportWorker) Export(ctx context.Context, req fleetsession.ExportRequest
 	switch {
 	case h.Kind != int(req.Kind):
 		err = errors.New("the header is of another kind of export")
-	case h.Size <= 0 || h.Size > exportMaxBytes:
+	case h.Size <= 0 || h.Size > exportMaxState:
 		err = fmt.Errorf("a state disk of %d bytes is out of bounds", h.Size)
-	case parked && (h.CheckoutSize <= 0 || h.CheckoutSize > exportMaxBytes), !parked && h.CheckoutSize != 0:
+	case parked && (h.CheckoutSize <= 0 || h.CheckoutSize > exportMaxCheckout), !parked && h.CheckoutSize != 0:
 		err = fmt.Errorf("a checkout of %d bytes is out of bounds", h.CheckoutSize)
 	}
 	if err != nil {
@@ -372,6 +404,8 @@ type exportDisk struct {
 	wake    uint64
 	stopped bool
 	clean   bool
+	// checkout is the flattened checkout a parked export sends.
+	checkout string
 	// finishes is the wake each export named as the one its checkout's
 	// work was done at, and zero for one that named none.
 	finishes []uint64
@@ -424,6 +458,9 @@ func (d *exportDisk) Export(_ context.Context, req fleetsession.ExportRequest, t
 		},
 		Size: int64(len(d.data)), State: exportCounted{d, strings.NewReader(string(d.data))},
 	}
+	if req.Kind == fleetsession.ExportParked {
+		e.Checkout, e.CheckoutSize, e.CheckoutDigest = strings.NewReader(d.checkout), int64(len(d.checkout)), sha256.Sum256([]byte(d.checkout))
+	}
 	if d.change != nil {
 		d.change(&e)
 	}
@@ -466,6 +503,9 @@ func (d *exportDisk) freed(t *testing.T, n int) []error {
 	}
 }
 
+// exportRoomy is the budgets of a test that stalls nothing.
+var exportRoomy = exportBudgets{header: 30 * time.Second, idle: 30 * time.Second, answer: 30 * time.Second}
+
 // exportBed is a server and a host joined to it, linked on a pinned
 // connection, with the admission gate and a controller's records of one
 // session on that host.
@@ -486,7 +526,7 @@ type exportBed struct {
 	held int
 }
 
-func newExportBed(t *testing.T, wait time.Duration) *exportBed {
+func newExportBed(t *testing.T, budgets exportBudgets) *exportBed {
 	t.Helper()
 	b := &exportBed{t: t, env: sshd.NewAdmissionEnv(t), now: time.Unix(600, 0).UTC()}
 	dir := t.TempDir()
@@ -583,12 +623,12 @@ func newExportBed(t *testing.T, wait time.Duration) *exportBed {
 		CreateID: "create-1", Epoch: int64(b.scope.Epoch),
 	}
 	b.disk = &exportDisk{worker: row.Worker, run: r.ID, data: []byte("agent database, first"), wake: 2}
-	b.worker = exportWorker{links: b.links, scope: b.scope, worker: row.Worker, wait: wait}
+	b.worker = exportWorker{links: b.links, scope: b.scope, worker: row.Worker, budgets: budgets}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
 	go func() {
-		served <- hostlink.Serve(ctx, dir, 0, hostlink.ServeOptions{Calls: &hostEnd{}, Tunnel: exportTunnel{source: b.disk, wait: wait}})
+		served <- hostlink.Serve(ctx, dir, 0, hostlink.ServeOptions{Calls: &hostEnd{}, Tunnel: exportTunnel{source: b.disk, budgets: budgets}})
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -647,7 +687,7 @@ func (b *exportBed) linked(not *sshd.Greeted) *sshd.Greeted {
 
 func TestAnExportStreamStoresAWorkersPointsOnItsController(t *testing.T) {
 	t.Parallel()
-	b := newExportBed(t, 30*time.Second)
+	b := newExportBed(t, exportRoomy)
 	p := b.points()
 
 	// Greeted and not admitted: nothing is asked of the host.
@@ -725,7 +765,7 @@ func TestAnExportStreamStoresAWorkersPointsOnItsController(t *testing.T) {
 
 func TestAnExportCutMidStreamKeepsNothingAndFreesTheWorker(t *testing.T) {
 	t.Parallel()
-	b := newExportBed(t, 30*time.Second)
+	b := newExportBed(t, exportRoomy)
 	p := b.points()
 	first := b.linked(nil)
 	// A disk of several stream windows, cut once half of it was read.
@@ -791,7 +831,7 @@ func TestAnExportCutMidStreamKeepsNothingAndFreesTheWorker(t *testing.T) {
 
 func TestAStalledExportEndsOnBothEnds(t *testing.T) {
 	t.Parallel()
-	b := newExportBed(t, 2*time.Second)
+	b := newExportBed(t, exportBudgets{header: 2 * time.Second, idle: 2 * time.Second, answer: 2 * time.Second})
 	p := b.points()
 	on := b.linked(nil)
 
@@ -844,7 +884,7 @@ func TestAStalledExportEndsOnBothEnds(t *testing.T) {
 
 func TestAnAnswerLostAfterAStoredPointIsToldFromAFailedTransfer(t *testing.T) {
 	t.Parallel()
-	b := newExportBed(t, 30*time.Second)
+	b := newExportBed(t, exportRoomy)
 	first := b.linked(nil)
 	b.disk.set(func(d *exportDisk) { d.stopped, d.clean = true, true })
 	// The connection ends once the point is stored, before the worker is
@@ -881,12 +921,12 @@ func TestAnAnswerLostAfterAStoredPointIsToldFromAFailedTransfer(t *testing.T) {
 
 func TestAnExportHeaderIsBoundedBeforeAnyByteIsAskedFor(t *testing.T) {
 	t.Parallel()
-	b := newExportBed(t, 30*time.Second)
+	b := newExportBed(t, exportRoomy)
 	p := b.points()
 	b.linked(nil)
 	n := 0
 	for name, change := range map[string]func(e *fleetsession.Export){
-		"a state disk over the bound":      func(e *fleetsession.Export) { e.Size = exportMaxBytes + 1 },
+		"a state disk over the bound":      func(e *fleetsession.Export) { e.Size = exportMaxState + 1 },
 		"a state disk of no bytes":         func(e *fleetsession.Export) { e.Size = 0 },
 		"a state disk of a negative size":  func(e *fleetsession.Export) { e.Size = -1 },
 		"a checkout nobody asked for":      func(e *fleetsession.Export) { e.CheckoutSize = 1 },
@@ -911,4 +951,75 @@ func TestAnExportHeaderIsBoundedBeforeAnyByteIsAskedFor(t *testing.T) {
 		}
 		b.kept()
 	}
+}
+
+// The bound of each image is the size the engine makes its disk at: a
+// header is taken at exactly that length and refused a byte above it,
+// before any byte of an image is asked for.
+func TestAnExportHeaderIsBoundedByTheSizeOfEachDisk(t *testing.T) {
+	t.Parallel()
+	b := newExportBed(t, exportRoomy)
+	b.linked(nil)
+	b.disk.set(func(d *exportDisk) { d.stopped, d.clean, d.checkout = true, true, "the session's checkout, flattened" })
+	n := 0
+	ask := func(kind fleetsession.ExportKind, state, checkout int64) (*fleetsession.Export, error) {
+		t.Helper()
+		b.disk.set(func(d *exportDisk) {
+			d.sent = 0
+			d.change = func(e *fleetsession.Export) { e.Size, e.CheckoutSize = state, checkout }
+		})
+		var seen *fleetsession.Export
+		err := b.worker.Export(t.Context(), fleetsession.ExportRequest{Run: b.s.Run, Generation: 3, CreateID: "create-1", Epoch: b.s.Epoch, Kind: kind},
+			func(e fleetsession.Export) error {
+				seen = &e
+				return nil
+			})
+		n++
+		b.disk.freed(t, n)
+		if _, sent, _, _ := b.disk.read(); sent != 0 {
+			t.Fatalf("%d bytes of a disk were sent for a header alone", sent)
+		}
+		return seen, err
+	}
+
+	// The lengths are written out: they are the disks' own, whatever the
+	// stream's bounds are set to.
+	const state, checkout = 1 << 30, 128 << 30
+	whole, err := ask(fleetsession.ExportParked, state, checkout)
+	if err != nil || whole == nil || whole.Size != state || whole.CheckoutSize != checkout {
+		t.Fatalf("a header of a whole state disk and a whole checkout = %+v, %v", whole, err)
+	}
+	for name, sizes := range map[string]struct {
+		kind            fleetsession.ExportKind
+		state, checkout int64
+	}{
+		"a checkout a byte over its disk":     {fleetsession.ExportParked, state, checkout + 1},
+		"a state disk a byte over its disk":   {fleetsession.ExportParked, state + 1, checkout},
+		"a state disk the size of a checkout": {fleetsession.ExportStopped, checkout, 0},
+		"a checkout of no bytes":              {fleetsession.ExportParked, state, 0},
+	} {
+		if seen, askErr := ask(sizes.kind, sizes.state, sizes.checkout); askErr == nil || seen != nil {
+			t.Errorf("%s: the header was taken: %+v, %v", name, seen, askErr)
+		}
+	}
+}
+
+// A worker that needs longer than the stream may stay idle before it can
+// write its header, as one that flattens a checkout does, is waited for
+// up to the header's own bound.
+func TestAnExportWaitsForItsHeaderLongerThanForItsBytes(t *testing.T) {
+	t.Parallel()
+	b := newExportBed(t, exportBudgets{header: 30 * time.Second, idle: time.Second, answer: 30 * time.Second})
+	b.linked(nil)
+	block := make(chan struct{})
+	b.disk.set(func(d *exportDisk) { d.block = block })
+	time.AfterFunc(3*time.Second, func() { close(block) })
+	live, err := b.points().Live(t.Context(), b.s)
+	if err != nil {
+		t.Fatalf("a point whose worker took three idle bounds to answer = %v", err)
+	}
+	if ended := b.disk.freed(t, 1); ended[0] != nil {
+		t.Fatalf("the worker's end ended with %v", ended[0])
+	}
+	b.kept(live)
 }
