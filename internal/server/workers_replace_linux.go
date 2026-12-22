@@ -165,7 +165,7 @@ func (s *workerSessions) replacement(ctx context.Context, src workerrecovery.Ses
 		return none, nothing, errors.New("server: the git engine is not started")
 	}
 	run, generation := string(src.Run), src.Generation+1
-	prepared, layout, err := s.replace.Prepared(ctx, run, generation)
+	prepared, layout, err := s.replace.Prepared(ctx, run, src.Generation, generation)
 	if err != nil {
 		return none, nothing, fmt.Errorf("server: prepare the replacement of session %s at generation %d: %w", run, generation, err)
 	}

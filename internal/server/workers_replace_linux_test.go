@@ -223,8 +223,8 @@ func (p *replacementProof) replace(run string) *WorkerReplace {
 			p.allow--
 			return nil
 		},
-		Prepared: func(_ context.Context, asked string, generation int64) (vm.Prepared, string, error) {
-			if !p.armed || asked != run || generation != 2 {
+		Prepared: func(_ context.Context, asked string, source, generation int64) (vm.Prepared, string, error) {
+			if !p.armed || asked != run || source != 1 || generation != 2 {
 				return vm.Prepared{}, "", errors.New("nothing is prepared")
 			}
 			p.armed = false
