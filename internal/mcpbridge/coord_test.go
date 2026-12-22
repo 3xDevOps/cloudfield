@@ -142,6 +142,17 @@ func newCoordStack(t *testing.T) *coordStack {
 	return s
 }
 
+func TestBridgeRejectsEmptyPeerLookup(t *testing.T) {
+	stack := newCoordStack(t)
+	agent := session(t, stack.sockB, nil)
+	for _, key := range []string{"peer", "file", "search"} {
+		res, err := agent.CallTool(t.Context(), &mcp.CallToolParams{Name: toolStatus, Arguments: map[string]string{key: ""}})
+		if err == nil && !res.IsError {
+			t.Fatalf("empty %s lookup returned unrelated peers: %+v", key, res)
+		}
+	}
+}
+
 // TestBridgeAgainstRealCoordination drives the spec's integration case end
 // to end: two agents, each on its own bridge, exchanging a message over
 // real sockets, with the send published as a typed coord.message event.

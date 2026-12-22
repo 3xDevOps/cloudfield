@@ -582,6 +582,20 @@ func (s *Service) handleParsed(ctx context.Context, run domain.RunID, req protoc
 			if rpcErr != nil {
 				break
 			}
+			var selectors map[string]json.RawMessage
+			if err := json.Unmarshal(req.Params, &selectors); err != nil {
+				rpcErr = invalidParams(req.Method, err.Error())
+				break
+			}
+			for key := range selectors {
+				if key != "full" && !(key == "search" && p.Search != "" || key == "file" && p.File != "" || key == "peer" && p.Peer != "") {
+					rpcErr = invalidParams(req.Method, "expected full or a nonempty file, search or peer selector")
+					break
+				}
+			}
+			if rpcErr != nil {
+				break
+			}
 			if err := p.Validate(); err != nil {
 				rpcErr = invalidParams(req.Method, err.Error())
 				break

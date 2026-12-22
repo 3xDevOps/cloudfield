@@ -146,6 +146,31 @@ func TestDiscoveryRanksCoverageThenRelationshipAndRecency(t *testing.T) {
 	}
 }
 
+func TestDiscoveryHonorsOutboundMailRestrictions(t *testing.T) {
+	carried := &fakeCarryMail{confined: map[domain.RunID]bool{}}
+	h := newHarness(t, 3, func(c *Config) { c.CarryMail = carried })
+	carried.confined[h.run(0)], carried.confined[h.run(1)] = true, true
+	h.peers.pair(h.run(0), h.run(2), "secret.go")
+	for _, p := range []protocol.CoordStatusParams{{Full: true}, {Search: "task"}, {Peer: string(h.run(2))}} {
+		st := discover(t, h, p)
+		if st.PeerTotal != 1 || p.Peer != "" && len(st.Peers) != 0 || p.Peer == "" && (len(st.Peers) != 1 || st.Peers[0].RunID != string(h.run(1))) {
+			t.Fatalf("confined lookup %+v: %+v", p, st)
+		}
+	}
+	if len(carried.asked) != 0 {
+		t.Fatal("read-only status recorded a refusal")
+	}
+	isolated := *h.runs[0]
+	isolated.ID, isolated.Permission = "", domain.PermissionIsolated
+	if err := h.db.CreateRun(t.Context(), &isolated); err != nil {
+		t.Fatal(err)
+	}
+	st, err := h.svc.ownStatus(t.Context(), isolated.ID, protocol.CoordStatusParams{Search: "task"})
+	if err != nil || st.PeerTotal != 0 || st.MatchTotal != 0 || len(st.Peers) != 0 {
+		t.Fatalf("isolated lookup: %+v, %v", st, err)
+	}
+}
+
 func TestCompactStatusChecksPersonTitleBeforeShortening(t *testing.T) {
 	h := newHarness(t, 2)
 	ctx := t.Context()

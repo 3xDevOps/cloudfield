@@ -38,7 +38,7 @@ func (s *Service) Brief(ctx context.Context, workspace domain.WorkspaceID, membe
 // parts that survived its byte limit.
 func (s *Service) DescribeBrief(ctx context.Context, workspace domain.WorkspaceID, member domain.MemberID, reader carry.Viewer) (protocol.MemoryBriefResult, error) {
 	var parts protocol.MemoryBriefContext
-	text, err := s.buildBrief(ctx, workspace, member, reader, true, &parts)
+	text, err := s.buildBrief(ctx, workspace, member, reader, false, &parts)
 	return protocol.MemoryBriefResult{Text: text, Context: &parts}, err
 }
 
@@ -97,9 +97,6 @@ func (s *Service) buildBrief(ctx context.Context, workspace domain.WorkspaceID, 
 	if parts != nil {
 		for _, m := range in.Pinned[:len(b.pins)] {
 			parts.Pins = append(parts.Pins, protocol.MemoryBriefPin{ID: m.ID, Title: inline(m.Title, 0), Scope: string(m.Scope)})
-		}
-		for _, line := range b.runs {
-			parts.Recent = append(parts.Recent, strings.TrimPrefix(line, "- "))
 		}
 	}
 	return b.String(), nil

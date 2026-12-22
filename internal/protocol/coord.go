@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
 	"time"
@@ -194,6 +195,9 @@ type CoordStatusParams struct {
 }
 
 func (p CoordStatusParams) Validate() error {
+	if p.File != "" && (p.File == "." || !fs.ValidPath(p.File)) {
+		return errors.New("file must be a repository-relative path like src/auth.go, without ./ or ../")
+	}
 	n := 0
 	if p.Full {
 		n++

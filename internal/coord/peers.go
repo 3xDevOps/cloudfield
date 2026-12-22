@@ -116,6 +116,9 @@ func (s *Service) messagingOwner(ctx context.Context, run *domain.Run) (*domain.
 // statusPeers counts every distinct authorized live workspace peer, even
 // when a selector or the display budget leaves it out of the response.
 func (s *Service) statusPeers(ctx context.Context, self *domain.Run, lineage []domain.RunID, p protocol.CoordStatusParams) ([]protocol.CoordPeer, int, int, error) {
+	if self.Permission == domain.PermissionIsolated {
+		return []protocol.CoordPeer{}, 0, 0, nil
+	}
 	owner, _, err := s.messagingOwner(ctx, self)
 	if err != nil || owner == nil {
 		return []protocol.CoordPeer{}, 0, 0, err
@@ -151,6 +154,13 @@ func (s *Service) statusPeers(ctx context.Context, self *domain.Run, lineage []d
 	}
 	actor := permissions.ActorOf(owner)
 	reads := s.cfg.CarriedReads.Reads(carry.Viewer{Member: self.MemberID, Run: self.ID})
+	var confined bool
+	if s.cfg.CarryMail != nil {
+		confined, err = s.cfg.CarryMail.Confined(ctx, self.ID)
+		if err != nil {
+			return nil, 0, 0, err
+		}
+	}
 	selection := newPeerSelection(p, len(live))
 	total := 0
 runs:
@@ -169,6 +179,15 @@ runs:
 				continue
 			}
 			route = peerRoute{state: protocol.CoordPeerWorkspace, order: len(lineage) + len(radarPeers)}
+		}
+		if confined {
+			allowed, cerr := s.cfg.CarryMail.Confined(ctx, r.ID)
+			if cerr != nil {
+				return nil, 0, 0, cerr
+			}
+			if !allowed {
+				continue
+			}
 		}
 		total++
 		selection.consider(ctx, s, self.WorkspaceID, reads, r, route)

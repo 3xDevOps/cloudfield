@@ -467,6 +467,8 @@ func TestCLIFlagParseErrorsAreInvalidParams(t *testing.T) {
 		{name: "conflicting peer selectors", args: []string{"status", "--search", "login", "--file", "auth.go"}},
 		{name: "conflicting roster selectors", args: []string{"status", "--full", "--peer", "run-a"}},
 		{name: "empty peer lookup", args: []string{"status", "--peer="}},
+		{name: "absolute file", args: []string{"status", "--file", "/workspace/src/auth.go"}},
+		{name: "noncanonical file", args: []string{"status", "--file", "./src/auth.go"}},
 		{name: "status json positional", args: []string{"status", "--json", "extra"}},
 		{name: "skill unknown", args: []string{"skill", "--unknown"}},
 		{name: "send unknown", args: []string{"send", "--unknown"}},

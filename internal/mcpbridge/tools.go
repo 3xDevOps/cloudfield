@@ -200,7 +200,15 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 	if owner {
 		needsInput = "needs-input is only for a question a human must answer before anything can proceed: "
 	}
+	statusSchema, err := jsonschema.For[protocol.CoordStatusParams](nil)
+	if err != nil {
+		return fmt.Errorf("mcpbridge: status schema: %w", err)
+	}
+	for _, key := range []string{"file", "search", "peer"} {
+		statusSchema.Properties[key].MinLength = new(1)
+	}
 	mcp.AddTool(srv, &mcp.Tool{
+		InputSchema: statusSchema,
 		Name:        toolStatus,
 		Description: coordhooks.Named("Your state, capabilities, unread count, parent, subsessions and active overlaps. Choose at most one selector. Search and file return up to five matches with reasons. Use run_id with aether_send or aether_ask. For non-MCP capabilities use `aether-internal skill`.", cli),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.CoordStatusParams) (*mcp.CallToolResult, protocol.CoordStatusResult, error) {
