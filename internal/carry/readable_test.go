@@ -299,6 +299,18 @@ func TestSessionReasonIsTextTheSessionWrote(t *testing.T) {
 		{"turn ended: ibex", domain.ActivityNeedsYou, true},
 		{"turn ended: max_tokens and ibex", domain.ActivityNeedsYou, true},
 		{"turn ended: max_tokens", domain.ActivityNeedsYou, false},
+		{"Usage limit reached on Ada's account; the session is on Grace's account and its conversation could not be restored: open the agent conversation: EOF; stderr: ibex panic", domain.ActivityNeedsYou, true},
+		{`account share revoked: Grace revoked access to their account; the session is on Ada's account and its conversation could not be restored: acphost: session/load: {"code":-32603,"message":"ibex"}`, domain.ActivityNeedsYou, true},
+		{"login share revoked: Grace turned use for shares off for login work; the session is on ... ibex panic", domain.ActivityNeedsYou, true},
+		{"Usage limit reached on Ada's account; continuing on Grace's account failed: check out ... '/ibex'", "", true},
+		{"codex app-server unavailable: ... ibex panic", domain.ActivityWaiting, true},
+		{"sandbox did not start: vm runtime: set up the checkouts ... '/ibex'", domain.ActivityNeedsYou, true},
+		{"Usage limit reached on Ada's account; the session is on Grace's account and its conversation could not be restored: exec: no such file", domain.ActivityNeedsYou, false},
+		{"account share revoked: Grace revoked access to their account; cannot continue on another account: the session is paused", "", false},
+		{"provisioning: create checkout: ... no space left on device", "", false},
+		{"provisioning: runtime: setup script exited 3", "", false},
+		{"sandbox did not start: vm runtime: not enough memory", domain.ActivityNeedsYou, false},
+		{"sandbox did not start: " + domain.CarriedOnlyReasonPrefix + " It cannot right now: ... start a new session.", domain.ActivityNeedsYou, false},
 	} {
 		if got := carry.SessionReason(c.reason, c.activity); got != c.want {
 			t.Errorf("SessionReason(%q, %q) = %v, want %v", c.reason, c.activity, got, c.want)
@@ -440,6 +452,8 @@ func TestAStatusReasonWithTheSessionsWordsReadsAsTheLineOutsideItsTree(t *testin
 			{"wait broken: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn", domain.ActivityNeedsYou, false},
 			{"turn ended: ibex", domain.ActivityNeedsYou, true},
 			{"turn ended: max_tokens", domain.ActivityNeedsYou, false},
+			{"Usage limit reached on Ada's account; the session is on Grace's account and its conversation could not be restored: EOF; stderr: ibex panic", domain.ActivityNeedsYou, true},
+			{"Usage limit reached on Ada's account; the session is on Grace's account and its conversation could not be restored: EOF", domain.ActivityNeedsYou, false},
 		} {
 			for _, run := range []*domain.Run{root, outside} {
 				want, hidden := c.reason, false

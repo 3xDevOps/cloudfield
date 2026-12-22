@@ -71,17 +71,21 @@ var serverStop = regexp.MustCompile(`^(?:` +
 // appServerFailedReason once the app-server was reached).
 var agentAnswers = []string{"enhanced turn failed: ", "codex app-server unavailable: codex app-server: "}
 
-// agentOutput are in a reason that holds what an agent printed on its error
-// output (the scheduler's adapterError), a JSON-RPC error it answered, or
-// the guest kernel's line that names the process it killed.
+// agentOutput are in any reason that holds what an agent printed on its
+// error output (the scheduler's adapterError), a JSON-RPC error it answered,
+// or the guest kernel's line that names the process it killed.
 var agentOutput = []string{"; stderr: ", `{"code":`, ": Killed process "}
 
-// agentStops start the reasons that may hold agentOutput. The scheduler
-// leaves out the middle of a long reason (publicRunStatusReason), with
-// leftOut in its place, and the mark of agentOutput may go with it.
-var agentStops = []string{"enhanced session ended: ", "enhanced session failed: ", domain.AgentNotRunningReasonPrefix}
-
-const leftOut = " ... "
+// leftOut stands where the scheduler left out the middle of a long reason
+// (publicRunStatusReason). The words that tell the session's part, such as
+// agentOutput or domain.ResetFailed, may go with it, so such a reason reads
+// as the session's, but for one that starts with launchFailed, written
+// before the session's agent ran, and a refused start
+// (domain.CarriedRefusal).
+const (
+	leftOut      = " ... "
+	launchFailed = "provisioning: "
+)
 
 // serverWait matches what the scheduler writes after
 // domain.WaitBrokenReasonPrefix when it names no wait condition: a pull
@@ -197,15 +201,18 @@ func SessionReason(reason string, activity domain.RunActivity) bool {
 }
 
 // agentPrinted reports whether reason, of an agent or a sandbox that
-// failed, holds what the agent printed or answered.
+// failed, holds what the agent printed or answered, or may have before its
+// middle was left out.
 func agentPrinted(reason string) bool {
 	if cause, ok := strings.CutPrefix(reason, sandboxStopped); ok {
 		return !serverStop.MatchString(cause)
 	}
-	starts := func(prefix string) bool { return strings.HasPrefix(reason, prefix) }
-	holds := func(mark string) bool { return strings.Contains(reason, mark) }
-	return exitedLine.MatchString(reason) || slices.ContainsFunc(agentAnswers, starts) ||
-		slices.ContainsFunc(agentStops, starts) && (holds(leftOut) || slices.ContainsFunc(agentOutput, holds))
+	if strings.Contains(reason, leftOut) && !strings.HasPrefix(reason, launchFailed) && !domain.CarriedRefusal(reason) {
+		return true
+	}
+	return exitedLine.MatchString(reason) ||
+		slices.ContainsFunc(agentAnswers, func(prefix string) bool { return strings.HasPrefix(reason, prefix) }) ||
+		slices.ContainsFunc(agentOutput, func(mark string) bool { return strings.Contains(reason, mark) })
 }
 
 // Reads is what one reader reads of what sessions wrote. It reads each

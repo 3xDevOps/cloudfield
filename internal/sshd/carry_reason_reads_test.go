@@ -35,6 +35,8 @@ func TestACarriedSessionsStatusReasonReadsByKind(t *testing.T) {
 		{"a stall behind a turn", "Stalled: a queued message has waited since 2026-11-29 03:12 UTC behind a turn that shows no progress. Interrupt the turn, or wait for it.", domain.RunNeedsAttention, domain.ActivityNeedsYou, false},
 		{"a turn's stop reason of the agent's own", "turn ended: quokka", domain.RunNeedsAttention, domain.ActivityNeedsYou, true},
 		{"a turn's stop reason of the protocol's", "turn ended: max_tokens", domain.RunNeedsAttention, domain.ActivityNeedsYou, false},
+		{"a restore error with the agent's output", "Usage limit reached on Ada's account; the session is on Grace's account and its conversation could not be restored: EOF; stderr: quokka panic", domain.RunNeedsAttention, domain.ActivityNeedsYou, true},
+		{"a restore error of the server's", "Usage limit reached on Ada's account; the session is on Grace's account and its conversation could not be restored: EOF", domain.RunNeedsAttention, domain.ActivityNeedsYou, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newChangesEnv(t, "")

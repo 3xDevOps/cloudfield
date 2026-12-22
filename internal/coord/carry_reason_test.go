@@ -30,6 +30,8 @@ func TestACarriedPeersStatusReasonReadsByTheReadRule(t *testing.T) {
 		{"wait broken: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn", domain.RunNeedsAttention, domain.ActivityNeedsYou, false},
 		{"turn ended: quokka", domain.RunNeedsAttention, domain.ActivityNeedsYou, true},
 		{"turn ended: max_tokens", domain.RunNeedsAttention, domain.ActivityNeedsYou, false},
+		{"Usage limit reached on Ada's account; the session is on Grace's account and its conversation could not be restored: EOF; stderr: quokka panic", domain.RunNeedsAttention, domain.ActivityNeedsYou, true},
+		{"Usage limit reached on Ada's account; the session is on Grace's account and its conversation could not be restored: EOF", domain.RunNeedsAttention, domain.ActivityNeedsYou, false},
 	} {
 		for _, carried := range []bool{true, false} {
 			h := newHarness(t, 2)
