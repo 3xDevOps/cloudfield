@@ -125,13 +125,14 @@ func (e *Engine) keptRepo(key domain.RunID) (runMeta, string, error) {
 	return meta, repo, err
 }
 
-// keepPlan is a checkout whose git work archive holds under digest, and the
+// keepPlan is a checkout whose git work the server's repository source
+// holds, its private archive for all but a VM's HEAD alone, and the
 // branches that are to hold it in repo.
 type keepPlan struct {
-	key           domain.RunID
-	meta          runMeta
-	repo, archive string
-	branches      []KeptBranch
+	key                   domain.RunID
+	meta                  runMeta
+	repo, archive, source string
+	branches              []KeptBranch
 }
 
 // KeepWork puts everything the last check found in run's kept checkouts,
@@ -195,8 +196,9 @@ func (e *Engine) KeepRefusal(run domain.RunID) error {
 	return errors.Join(one(run), e.eachExtra(run, false, one))
 }
 
-// planKeep is what KeepWork does with key's checkout, nil when it has none
-// or its VM's last check found nothing.
+// planKeep is what KeepWork does with key's checkout, nil when it has none.
+// Of a VM's disk on which the last check found nothing, only the HEAD the
+// VM sent may need a branch.
 func (e *Engine) planKeep(ctx context.Context, key domain.RunID) (*keepPlan, error) {
 	if _, err := e.existingCheckoutPath(key); errors.Is(err, ErrCheckoutNotFound) {
 		return nil, nil
@@ -221,15 +223,24 @@ func (e *Engine) planKeep(ctx context.Context, key domain.RunID) (*keepPlan, err
 	}
 	run, _ := domain.ParentRun(key)
 	p := &keepPlan{key: key, meta: meta, repo: repo, archive: savedRepo(repo, run)}
+	p.source = p.archive
 	var m carryManifest
 	if meta.VM {
-		if _, err = os.Stat(filepath.Join(store, uncarriedFile)); errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		} else if err != nil {
-			return nil, err
-		}
 		if _, err = e.vmGit(ctx, key); !errors.Is(err, guest.ErrVMNotRunning) {
 			return nil, fmt.Errorf("the VM of session %s is not known to be stopped: %w", key, errors.Join(ErrVMRunning, err))
+		}
+		if _, err = os.Stat(filepath.Join(store, uncarriedFile)); errors.Is(err, fs.ErrNotExist) {
+			_, head, reported, headErr := e.stagedHead(ctx, key, meta)
+			// A HEAD that never reached the server keeps the disk
+			// (keepUnpublished).
+			if headErr != nil || head == "" || reported != "" && reported != head {
+				return nil, headErr
+			}
+			p.source, m.Head.ID = store, head
+			p.branches, err = e.keptBranchesOf(ctx, p, store, m)
+			return p, err
+		} else if err != nil {
+			return nil, err
 		}
 		copied, copyErr := readKeptCopy(store)
 		if copyErr != nil {
@@ -324,7 +335,7 @@ func (e *Engine) keptBranchesOf(ctx context.Context, p *keepPlan, store string, 
 		if !made && e.workspaceHolds(ctx, p.repo, p.meta, UncarriedWork{Kind: kind, Commit: commit}) {
 			return nil
 		}
-		nested, err := e.movesGitlink(ctx, p.archive, []string{commit}, append(held, p.meta.Base))
+		nested, err := e.movesGitlink(ctx, p.source, []string{commit}, append(held, p.meta.Base))
 		if err != nil {
 			return err
 		}
@@ -376,7 +387,7 @@ func (e *Engine) keptBranchesOf(ctx context.Context, p *keepPlan, store string, 
 	return branches, nil
 }
 
-// makeKeptBranches makes p's branches from the private archive, as
+// makeKeptBranches makes p's branches from its source, as
 // RestoreBranch makes one, and returns once each is read back.
 func (e *Engine) makeKeptBranches(ctx context.Context, p *keepPlan) error {
 	lock := e.repoLock(p.meta.Workspace)
@@ -399,7 +410,7 @@ func (e *Engine) makeKeptBranches(ctx context.Context, p *keepPlan) error {
 		if err = e.launchBranchTaken(ctx, p.repo, b.Branch); err != nil {
 			return err
 		}
-		if err = e.receiveSessionPack(ctx, run, p.repo, p.archive, b.Commit, "", bound, packFromSavedBranch); err != nil {
+		if err = e.receiveSessionPack(ctx, run, p.repo, p.source, b.Commit, "", bound, packFromSavedBranch); err != nil {
 			return fmt.Errorf("make branch %s: %w", b.Branch, err)
 		}
 		if _, err = e.git(ctx, p.repo, "--no-replace-objects", "rev-list", "--objects", "--quiet", b.Commit, "--not", "--branches", "--tags"); err != nil {

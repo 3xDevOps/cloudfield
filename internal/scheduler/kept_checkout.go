@@ -416,7 +416,12 @@ func (s *Scheduler) KeepForParent(ctx context.Context, run, parent domain.RunID,
 	if err != nil {
 		return nil, refuse("the checkout of session %s stays, with all it holds: %s", run, gitengine.ReasonText(err))
 	}
-	if err = s.removeCheckoutByRule(ctx, r, s.cleanupEvidenceKey(r), func(context.Context, domain.RunID) error { return nil }); err != nil {
+	// The rule goes over one repository's checkout at a time: none goes
+	// unless it would let every one go.
+	if err = s.cfg.Git.PublishKept(ctx, run); err == nil {
+		err = s.removeCheckoutByRule(ctx, r, s.cleanupEvidenceKey(r), func(context.Context, domain.RunID) error { return nil })
+	}
+	if err != nil {
 		if len(made) > 0 {
 			return nil, refuse("the work of session %s is on branches, but its checkout stays: %s%s", run, gitengine.ReasonText(err), list.String())
 		}

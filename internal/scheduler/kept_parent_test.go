@@ -18,25 +18,33 @@ import (
 // a folder on the server, is kept for what leave put in it.
 func keptChild(t *testing.T, e *testEnv, leave func(checkout string)) (parent, child *domain.Run) {
 	t.Helper()
-	launch := func(task string) *domain.Run {
-		t.Helper()
-		run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, task, "fake", domain.LaunchTUI)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return run
-	}
-	parent, child = launch("lead"), launch("review")
-	if _, _, err := e.db.ReserveChild(t.Context(), &domain.ChildReservation{RunID: child.ID, ParentRunID: parent.ID, RootRunID: parent.ID,
-		TreeKey: string(parent.ID), WorkspaceID: e.ws.ID, OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "fake", Mode: domain.LaunchTUI,
-		IdempotencyKey: "review", RequestHash: "review"}); err != nil {
-		t.Fatal(err)
-	}
+	parent, child = childOf(t, e, domain.LaunchOptions{})
 	leave(child.Worktree)
 	child = closeEnded(t, e, child)
 	e.sched.sweepKept(t, t.Context())
 	if rows := e.refusals(t, child.ID); len(rows) != 1 || rows[0].Outcome != domain.PublishCheckoutKept {
 		t.Fatalf("rows after the end %+v, want the checkout kept", rows)
+	}
+	return parent, child
+}
+
+// childOf is a parent session and its running subsession, launched with
+// opts.
+func childOf(t *testing.T, e *testEnv, opts domain.LaunchOptions) (parent, child *domain.Run) {
+	t.Helper()
+	launch := func(task string, opts domain.LaunchOptions) *domain.Run {
+		t.Helper()
+		run, err := e.sched.LaunchWithOptions(t.Context(), e.ws.ID, e.member.ID, e.member.ID, task, "fake", domain.LaunchTUI, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	parent, child = launch("lead", domain.LaunchOptions{}), launch("review", opts)
+	if _, _, err := e.db.ReserveChild(t.Context(), &domain.ChildReservation{RunID: child.ID, ParentRunID: parent.ID, RootRunID: parent.ID,
+		TreeKey: string(parent.ID), WorkspaceID: e.ws.ID, OwnerID: e.member.ID, AccountID: e.member.ID, Harness: "fake", Mode: domain.LaunchTUI,
+		IdempotencyKey: "review", RequestHash: "review"}); err != nil {
+		t.Fatal(err)
 	}
 	return parent, child
 }

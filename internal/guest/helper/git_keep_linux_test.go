@@ -133,9 +133,8 @@ func (p *gitPair) endVM(t *testing.T) {
 	if _, err := p.host.CommitAll(ctx, testRun, "wip: a task", removalAuthor, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.host.PublishRunBranch(ctx, testRun); err != nil {
-		t.Fatal(err)
-	}
+	// One a member's push overtook is refused, as at a session's end.
+	_, _ = p.host.PublishRunBranch(ctx, testRun)
 	if err := p.host.CheckUncarried(ctx, testRun); err != nil {
 		t.Fatal(err)
 	}
@@ -200,5 +199,29 @@ func TestAnOlderGuestVouchesForNoLinkedWorktree(t *testing.T) {
 	}
 	if _, err := p.host.KeepWork(ctx, testRun); err == nil || !strings.Contains(err.Error(), "older than the server") {
 		t.Fatalf("KeepWork = %v, want the older guest named", err)
+	}
+}
+
+// A VM's HEAD its branch cannot take, since a member moved the branch, is
+// put on a branch from what the VM sent, though the check found nothing
+// else on the disk.
+func TestAVMsDivergedHeadIsKept(t *testing.T) {
+	p := newGitPair(t, nil)
+	ctx := testContext(t)
+	head := p.commitWork(t, ctx)
+	member := t.TempDir()
+	runGit(t, member, "clone", "--quiet", "-b", "main", p.repo, ".")
+	runGit(t, member, "commit", "--quiet", "--allow-empty", "-m", "member")
+	runGit(t, member, "push", "--quiet", "--force", "origin", "HEAD:refs/heads/"+p.branch)
+	p.endVM(t)
+	if err := p.host.RemoveRunCheckout(ctx, testRun); !errors.Is(err, gitengine.ErrCheckoutKept) {
+		t.Fatalf("removal = %v, want the disk kept for its HEAD", err)
+	}
+	made, err := p.host.KeepWork(ctx, testRun)
+	if err != nil || len(made) != 1 || made[0].Commit != head || runGit(t, p.repo, "rev-parse", gitengine.KeptBranchRoot+string(testRun)+"/head") != head {
+		t.Fatalf("KeepWork = %+v, %v; want HEAD %s on a branch", made, err, head)
+	}
+	if err = p.host.RemoveRunCheckout(ctx, testRun); err != nil {
+		t.Fatalf("removal once HEAD is on a branch: %v", err)
 	}
 }
