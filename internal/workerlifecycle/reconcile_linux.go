@@ -120,7 +120,7 @@ func (l *Lifecycle) reconcile(ctx context.Context, run domain.RunID, lists worke
 		case !kept:
 			finding.Note = "no create was asked for yet"
 			return finding, nil
-		case r.Worker == "" && (r.Closed || l.cfg.Now().After(r.Request.CreateBy.Time)):
+		case r.Worker == "" && r.Expired(l.cfg.Now()):
 			if err = l.cfg.Records.UnplaceRun(ctx, run, p.Generation, CauseNotMade, l.cfg.Now()); err != nil {
 				return Finding{}, err
 			}

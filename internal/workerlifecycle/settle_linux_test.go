@@ -142,3 +142,30 @@ func TestALateCreateIsDiscardedOnlyPastEveryWorkersClock(t *testing.T) {
 		})
 	}
 }
+
+// A held create has no time to start until its window is opened: with no
+// worker held yet, and with one held and nothing sent, no clock expires
+// it and nothing staged for it is discarded.
+func TestAHoldWithNoWindowIsNotExpired(t *testing.T) {
+	t.Parallel()
+	placing := store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1}
+	held := workerplacement.Reservation{Held: true, Request: workerplacement.Request{Session: string(testRun), Generation: 1, CreateID: "create-1"}}
+	selectedHold := held
+	selectedHold.Worker, selectedHold.HoldID = "worker-a", "hold-1"
+	for name, r := range map[string]workerplacement.Reservation{"no worker held": held, "a worker held": selectedHold} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.records.placements[testRun] = placing
+			f.placer.reservation, f.placer.reserved = r, true
+			findings, err := f.life.Reconcile(t.Context())
+			if err != nil || len(findings) != 1 || findings[0].Now != placing {
+				t.Fatalf("Reconcile = %+v, %v; want the session left placing", findings, err)
+			}
+			f.want(t, placing)
+			if len(f.unstaged) != 0 || f.placer.reservation.Closed {
+				t.Fatalf("discards %d, closed %v; want the hold as it was", len(f.unstaged), f.placer.reservation.Closed)
+			}
+		})
+	}
+}

@@ -113,8 +113,14 @@ type Calls interface {
 type Config struct {
 	Scope Scope
 	// Key is the private key of the team certificate Scope names.
-	Key          ed25519.PrivateKey
-	Selector     Selector
+	Key      ed25519.PrivateKey
+	Selector Selector
+	// Holder is nil unless the caller sets it, and every create's window
+	// then opens at its selection. With it, Select holds a worker and
+	// opens no window: the Create that follows opens it, so what the
+	// create starts from is staged outside the window. A Create with no
+	// Select before it is selected by Selector as without a Holder.
+	Holder       Holder
 	Reservations Reservations
 	// Authorized returns the team's assignment to worker as the
 	// controller's verified, current view of its assignments has it when
@@ -180,7 +186,7 @@ func New(cfg Config) (*Placer, error) {
 // leave is stored before it does, and its answer once the worker gave
 // one. An error leaves the reservation as it is.
 func (p *Placer) Create(ctx context.Context, want Want, spec *hostpb.HostSpec) (*hostpb.CallReply, error) {
-	r, statement, a, err := p.choose(ctx, want, spec)
+	r, statement, a, err := p.choose(ctx, want, spec, false)
 	if err != nil {
 		return nil, err
 	}
@@ -204,15 +210,21 @@ func (p *Placer) Create(ctx context.Context, want Want, spec *hostpb.HostSpec) (
 // sends no worker anything. It returns the reservation with the selection
 // stored: Create, asked afterwards for the same VM, is sent the same
 // selection.
+//
+// With a Holder the worker is held and no window to start is opened: the
+// reservation's IssuedAt and CreateBy stay zero until that Create, however
+// long after. A hold that fails selects nothing, and nothing falls back
+// to a selection with a window.
 func (p *Placer) Select(ctx context.Context, want Want, spec *hostpb.HostSpec) (Reservation, error) {
-	r, _, _, err := p.choose(ctx, want, spec)
+	r, _, _, err := p.choose(ctx, want, spec, true)
 	return r, err
 }
 
 // choose is a Create up to its signature: the reservation with the
 // selection stored, the statement to sign and the assignment the
-// selection was checked against.
-func (p *Placer) choose(ctx context.Context, want Want, spec *hostpb.HostSpec) (Reservation, placementv1.Statement, Assignment, error) {
+// selection was checked against. With staged set it is a Select, which a
+// held create answers with no statement.
+func (p *Placer) choose(ctx context.Context, want Want, spec *hostpb.HostSpec, staged bool) (Reservation, placementv1.Statement, Assignment, error) {
 	fail := func(err error) (Reservation, placementv1.Statement, Assignment, error) {
 		return Reservation{}, placementv1.Statement{}, Assignment{}, err
 	}
@@ -220,11 +232,18 @@ func (p *Placer) choose(ctx context.Context, want Want, spec *hostpb.HostSpec) (
 	if err != nil {
 		return fail(err)
 	}
-	r, err := p.reserve(ctx, want, shape, digest)
+	r, err := p.reserve(ctx, want, shape, digest, staged && p.cfg.Holder != nil)
 	if err != nil {
 		return fail(err)
 	}
-	if r.Closed || p.cfg.Now().After(r.Request.CreateBy.Time) {
+	switch {
+	case r.Held && staged:
+		r, err = p.hold(ctx, r)
+		return r, placementv1.Statement{}, Assignment{}, err
+	case r.Held:
+		return p.finalize(ctx, r)
+	}
+	if r.Expired(p.cfg.Now()) {
 		return fail(p.close(r))
 	}
 	if err = p.limits(ctx, r); err != nil {
@@ -238,7 +257,7 @@ func (p *Placer) choose(ctx context.Context, want Want, spec *hostpb.HostSpec) (
 	if err != nil {
 		return fail(err)
 	}
-	if r, err = p.keep(r, statement, reply.OrderRef); err != nil {
+	if r, err = p.keep(r, statement.Worker, statement.Seq, reply.OrderRef, ""); err != nil {
 		return fail(err)
 	}
 	a, err := p.authorized(ctx, r)
@@ -327,7 +346,7 @@ func (p *Placer) Close(session string, generation int64) (Reservation, error) {
 		return Reservation{}, ErrNoSelection
 	case r.Closed:
 		return r, nil
-	case !p.cfg.Now().After(r.Request.CreateBy.Time):
+	case !r.Expired(p.cfg.Now()):
 		return Reservation{}, errors.New("worker placement: the create's time to start has not passed")
 	}
 	r.Closed = true
@@ -403,8 +422,9 @@ func (s Scope) key(session string, generation int64) Key {
 // reserve returns the reservation of want, which it stores first where
 // there is none: a create ID and two call IDs of its own, the calls'
 // numbers and the window to start in, from now. A stored one is for the
-// same VM, in this controller's name, with its calls.
-func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape, spec string) (Reservation, error) {
+// same VM, in this controller's name, with its calls. With held set a new
+// reservation is of a held create, whose window is opened later.
+func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape, spec string, held bool) (Reservation, error) {
 	scope := p.cfg.Scope
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -437,7 +457,7 @@ func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape
 	}
 	now := p.cfg.Now()
 	r = Reservation{
-		Operator: scope.Operator, Revision: 1, Spec: spec,
+		Operator: scope.Operator, Revision: 1, Spec: spec, Held: held,
 		Admit: admitSeq, Create: Call{ID: ids[1], Seq: createSeq}, Boot: Call{ID: ids[2], Seq: bootSeq},
 		Request: Request{
 			Version: placementv1.Version, Cell: scope.Cell, Team: scope.Team, Controller: scope.Controller, Epoch: scope.Epoch,
@@ -447,6 +467,9 @@ func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape
 	}
 	if !r.Request.EndBy.After(r.Request.CreateBy.Time) {
 		return Reservation{}, errors.New("worker placement: a VM ends after its create's time to start")
+	}
+	if held {
+		r.Request.IssuedAt, r.Request.CreateBy = signed.Time{}, signed.Time{}
 	}
 	if err = p.cfg.Reservations.Save(r); err != nil {
 		return Reservation{}, err
@@ -477,8 +500,9 @@ func (p *Placer) close(r Reservation) error {
 }
 
 // keep stores the selection of r's create, the first time it is made, and
-// refuses one that differs from the selection stored.
-func (p *Placer) keep(r Reservation, s placementv1.Statement, ref string) (Reservation, error) {
+// refuses one that differs from the selection stored. hold is the name of
+// a held create's hold, and empty for any other.
+func (p *Placer) keep(r Reservation, worker string, seq int64, ref, hold string) (Reservation, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	stored, ok, err := p.cfg.Reservations.Load(r.key())
@@ -489,12 +513,12 @@ func (p *Placer) keep(r Reservation, s placementv1.Statement, ref string) (Reser
 		return Reservation{}, fmt.Errorf("%w: the reservation changed while the selection service was asked", ErrReserved)
 	case stored.Closed:
 		return Reservation{}, ErrExpired
-	case stored.selected() && (stored.Worker != s.Worker || stored.Seq != s.Seq || stored.OrderRef != ref):
-		return Reservation{}, fmt.Errorf("%w: worker %q under order %d was selected, and now %q under order %d", ErrMoved, stored.Worker, stored.Seq, s.Worker, s.Seq)
+	case stored.selected() && (stored.Worker != worker || stored.Seq != seq || stored.OrderRef != ref || stored.HoldID != hold):
+		return Reservation{}, fmt.Errorf("%w: worker %q under order %d was selected, and now %q under order %d", ErrMoved, stored.Worker, stored.Seq, worker, seq)
 	case stored.selected():
 		return stored, nil
 	}
-	stored.Worker, stored.Seq, stored.OrderRef = s.Worker, s.Seq, ref
+	stored.Worker, stored.Seq, stored.OrderRef, stored.HoldID = worker, seq, ref, hold
 	stored.Revision++
 	if err = p.cfg.Reservations.Save(stored); err != nil {
 		return Reservation{}, err

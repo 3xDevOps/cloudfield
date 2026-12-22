@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
@@ -32,6 +33,13 @@ type Reservation struct {
 	Worker   string `json:"worker"`
 	Seq      int64  `json:"seq"`
 	OrderRef string `json:"order_ref"`
+	// Held is set for a create whose worker is held before its window to
+	// start is opened, so that what it starts from is staged outside that
+	// window: the request's IssuedAt and CreateBy are zero until the
+	// create is first asked for, and are stored then, once. HoldID is the
+	// service's name for the hold, once it answered.
+	Held   bool   `json:"held,omitempty"`
+	HoldID string `json:"hold_id,omitempty"`
 	// Closed is set once the create was asked for past its time to start.
 	// No worker is selected and no create sent under a closed reservation.
 	// A first boot leaves under one only for a create stored as made.
@@ -80,6 +88,14 @@ const (
 )
 
 func (r Reservation) selected() bool { return r.Worker != "" }
+
+// Expired reports whether r's create can no longer start at now: r is
+// closed, or its window to start has passed. A held create whose window
+// was not opened yet has no time to start, and is not expired by any
+// clock.
+func (r Reservation) Expired(now time.Time) bool {
+	return r.Closed || !r.Request.CreateBy.IsZero() && now.After(r.Request.CreateBy.Time)
+}
 
 // numbered reports whether r holds the calls of a generation that was
 // this controller's placement's to number from its first call.
