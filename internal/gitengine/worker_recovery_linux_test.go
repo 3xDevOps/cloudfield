@@ -233,6 +233,65 @@ func TestRecoverFilesTheCheckoutIgnores(t *testing.T) {
 	}
 }
 
+// A head can track a path its own rule ignores. A tree without the path is
+// the checkout's only once the file is gone, also where the tree's other
+// files are there already.
+func TestApplyCheckoutTreeRemovesAFileTheHeadTracksAndIgnores(t *testing.T) {
+	ctx := t.Context()
+	s := newProofSession(t)
+	const key domain.RunID = "run1"
+	git := func(args ...string) string {
+		t.Helper()
+		return runCheckoutGit(t, s.checkout, append(strings.Fields(testAuthor), args...)...)
+	}
+	out, work := filepath.Join(s.checkout, "dist", "out.js"), filepath.Join(s.checkout, "work")
+	writeCarryFile(t, filepath.Join(s.checkout, ".gitignore"), "dist/\n")
+	if err := os.Mkdir(filepath.Dir(out), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeCarryFile(t, out, "built\n")
+	git("add", ".gitignore")
+	git("add", "-f", "dist/out.js")
+	git("commit", "--quiet", "-m", "built")
+	head := git("rev-parse", "HEAD")
+	git("rm", "--quiet", "--cached", "dist/out.js")
+	alone := git("write-tree")
+	writeCarryFile(t, work, "edited\n")
+	git("add", "work")
+	edited := git("write-tree")
+	git("reset", "--quiet", "--hard", head)
+
+	wrote := 0
+	for i := range 2 {
+		err := s.e.ApplyCheckoutTree(ctx, key, head, alone, func() error {
+			wrote++
+			return os.Remove(out)
+		})
+		if err != nil {
+			t.Fatalf("apply %d: %v", i, err)
+		}
+		if _, statErr := os.Lstat(out); !os.IsNotExist(statErr) || wrote != 1 {
+			t.Fatalf("apply %d: %d writes, and the file: %v", i, wrote, statErr)
+		}
+	}
+
+	unwritten := func() error {
+		t.Error("files that are not the head's were written over")
+		return nil
+	}
+	writeCarryFile(t, out, "built\n")
+	writeCarryFile(t, work, "edited\n")
+	if err := s.e.ApplyCheckoutTree(ctx, key, head, edited, unwritten); err == nil {
+		t.Fatal("files written in part were answered as the tree's")
+	}
+	if err := os.Remove(out); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.e.ApplyCheckoutTree(ctx, key, head, edited, unwritten); err != nil {
+		t.Fatalf("the tree's files were not answered as the tree's: %v", err)
+	}
+}
+
 func TestRecoverPublishedFilesAndGitWork(t *testing.T) {
 	ctx := t.Context()
 	s := newCarriedSession(t)
