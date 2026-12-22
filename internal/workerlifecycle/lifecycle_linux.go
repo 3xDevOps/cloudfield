@@ -321,16 +321,14 @@ func (l *Lifecycle) Route(ctx context.Context, run domain.RunID) error {
 	case err != nil && !errors.Is(err, store.ErrNotFound):
 		return err
 	}
-	_, err = l.routed(ctx, run, p)
-	return err
+	return l.routed(ctx, run, p)
 }
 
 func (l *Lifecycle) handedOver(ctx context.Context, run domain.RunID, from int64, p store.WorkerPlacement) error {
 	if err := l.cfg.HandedOver(ctx, run, from, p.Generation); err != nil {
 		return fmt.Errorf("%w: carry the streams of session %s from generation %d to %d: %w", ErrUnsettled, run, from, p.Generation, err)
 	}
-	_, err := l.routed(ctx, run, p)
-	return err
+	return l.routed(ctx, run, p)
 }
 
 // EndStreams stops the streams of run's stopped sandbox, as Stop does,
@@ -491,14 +489,14 @@ func (l *Lifecycle) create(ctx context.Context, run domain.RunID, spec *hostpb.H
 	return store.WorkerPlacement{State: store.WorkerPlaced, Worker: r.Worker, Generation: p.Generation}, nil
 }
 
-// routed answers a placed session once its streams are taken. A failure
+// routed is nil once the streams of a placed session are taken. A failure
 // leaves the session placed and its sandbox as it is, and is an error:
 // the boot it came before is not sent, and the same call asks again.
-func (l *Lifecycle) routed(ctx context.Context, run domain.RunID, p store.WorkerPlacement) (store.WorkerPlacement, error) {
+func (l *Lifecycle) routed(ctx context.Context, run domain.RunID, p store.WorkerPlacement) error {
 	if err := l.cfg.Routed(ctx, run, p.Worker, p.Generation); err != nil {
-		return p, fmt.Errorf("%w: take the streams of session %s generation %d on %s: %w", ErrUnsettled, run, p.Generation, p.Worker, err)
+		return fmt.Errorf("%w: take the streams of session %s generation %d on %s: %w", ErrUnsettled, run, p.Generation, p.Worker, err)
 	}
-	return p, nil
+	return nil
 }
 
 // dispatched reports whether the create of generation of run was stored
@@ -559,7 +557,7 @@ func (l *Lifecycle) FirstBoot(ctx context.Context, run domain.RunID) error {
 	if err != nil {
 		return err
 	}
-	if _, err = l.routed(ctx, run, p); err != nil {
+	if err = l.routed(ctx, run, p); err != nil {
 		return err
 	}
 	reply, err := l.cfg.Placer.FirstBoot(ctx, string(run), p.Generation)
@@ -736,7 +734,7 @@ func (l *Lifecycle) Boot(ctx context.Context, run domain.RunID) error {
 	if !started {
 		return fmt.Errorf("%w: session %s generation %d never started", ErrState, run, p.Generation)
 	}
-	if _, err = l.routed(ctx, run, p); err != nil {
+	if err = l.routed(ctx, run, p); err != nil {
 		return err
 	}
 	_, err = l.call(ctx, run, "boot")
