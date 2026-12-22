@@ -5007,14 +5007,8 @@ CREATE TABLE run_handovers (
 );
 `,
 	// v213: a subsession's kept checkout is its open parent's to settle.
-	// parent_told_at, in nanoseconds, is when that parent was told of it;
-	// its owner, told by an earlier version, is told once the parent ends.
-	`
-ALTER TABLE run_publish_refusals ADD COLUMN parent_told_at INTEGER;
-UPDATE run_publish_refusals SET told_at = NULL WHERE outcome = 'checkout-kept' AND run_id IN (
-	SELECT rc.run_id FROM run_children rc JOIN runs parent ON parent.id = rc.parent_run_id
-	WHERE rc.detached = 0 AND parent.status NOT IN ('completed', 'merged', 'abandoned', 'failed', 'interrupted'));
-`,
+	// parent_told_at, in nanoseconds, is when that parent was told of it.
+	`ALTER TABLE run_publish_refusals ADD COLUMN parent_told_at INTEGER;`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

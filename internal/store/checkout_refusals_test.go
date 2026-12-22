@@ -169,9 +169,8 @@ func TestCheckoutsKeptBeforeTheUpgradeAreToldAlready(t *testing.T) {
 }
 
 // The upgrade that has a parent settle its subsessions' kept checkouts has
-// each open parent told of those it finds, and their owner untold, so that
-// the person hears of them once the parent ends. An ended parent's stay
-// told to the owner, and no parent is told of them.
+// each open parent told of those it finds. No ended parent is told of
+// them, and what their owner was told stays as it was.
 func TestTheUpgradeLeavesKeptCheckoutsToTheirOpenParents(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "aether.db")
@@ -201,8 +200,8 @@ func TestTheUpgradeLeavesKeptCheckoutsToTheirOpenParents(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	rows, err := db.KeptUntoldParents(t.Context())
-	if err != nil || len(rows) != 1 || rows[0].Run != "c1" || rows[0].Told {
-		t.Fatalf("parents to tell after the upgrade = %+v, %v; want c1's alone, its owner untold", rows, err)
+	if err != nil || len(rows) != 1 || rows[0].Run != "c1" || !rows[0].Told {
+		t.Fatalf("parents to tell after the upgrade = %+v, %v; want c1's alone, its owner told still", rows, err)
 	}
 	if err = db.TellKeptParent(t.Context(), "c1", []domain.RunID{"c1"}, time.Now()); err != nil {
 		t.Fatal(err)
