@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -189,12 +190,9 @@ func TestAReleaseCutShortIsFinishedByItsMarkAlone(t *testing.T) {
 	if _, err := os.Stat(h.engine.recordPath("run-a")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("a release cut short left the record: %v", err)
 	}
-	began, err := os.ReadFile(h.engine.path("run-a", releaseFile))
-	if err != nil || string(began) != testMark {
-		t.Fatalf("the removal that began is recorded as %q, %v", began, err)
-	}
 	removeAll = os.RemoveAll
-	if err = host.Release(t.Context(), "run-a", let, marked, gone); !errors.Is(err, ErrReleaseBegun) || asked != 1 {
+	err := host.Release(t.Context(), "run-a", let, marked, gone)
+	if !errors.Is(err, ErrReleaseBegun) || asked != 1 {
 		t.Fatalf("a release over a removal that has begun = %v, decide asked %d times", err, asked)
 	}
 	for _, other := range []string{"", testMark + "0"} {
@@ -224,6 +222,66 @@ func TestAReleaseCutShortIsFinishedByItsMarkAlone(t *testing.T) {
 	}
 	if err = host.FinishRelease(t.Context(), "run-b", testMark, marked, gone); err != nil || ended != 2 {
 		t.Fatalf("the finish after gone failed = %v, gone asked %d times", err, ended)
+	}
+}
+
+func TestAReleaseCutInsideTheDirectoryIsFinishedOnceByItsMark(t *testing.T) {
+	h := newHarness(t)
+	host := &Host{e: h.engine}
+	h.stoppedWithState("run-a")
+	asked, ended := 0, 0
+	marked := func() error { return nil }
+	let := func(Held) (string, error) {
+		asked++
+		return testMark, nil
+	}
+	gone := func() error {
+		ended++
+		return nil
+	}
+	// The machine stops with the mark's file unlinked and the directory it
+	// was in still there.
+	cut := errors.New("the machine stopped")
+	removeAll = func(dir string) error {
+		if err := os.Remove(filepath.Join(dir, releaseFile)); err != nil {
+			return err
+		}
+		return cut
+	}
+	t.Cleanup(func() { removeAll = os.RemoveAll })
+	if err := host.Release(t.Context(), "run-a", let, marked, gone); !errors.Is(err, ErrReleaseBegun) || !errors.Is(err, cut) || ended != 0 {
+		t.Fatalf("a release cut inside the directory = %v, gone asked %d times", err, ended)
+	}
+	removeAll = os.RemoveAll
+	h.engine = h.newEngine(filepath.Dir(h.engine.root))
+	host = &Host{e: h.engine}
+
+	err := host.Release(t.Context(), "run-a", let, marked, gone)
+	if !errors.Is(err, ErrReleaseBegun) || asked != 1 {
+		t.Fatalf("a release over a removal cut inside the directory = %v, decide asked %d times", err, asked)
+	}
+	if err = host.FinishRelease(t.Context(), "run-a", testMark+"0", marked, gone); err == nil || ended != 0 {
+		t.Fatalf("a finish under another mark = %v, gone asked %d times", err, ended)
+	}
+	// A VM made since under the same key is not what the removal began on.
+	h.createStarted("run-a", sessionSpec("run-a"))
+	if err = host.FinishRelease(t.Context(), "run-a", testMark, marked, gone); err != nil || ended != 1 {
+		t.Fatalf("the finish = %v, gone asked %d times", err, ended)
+	}
+	if _, err = h.engine.load("run-a"); err != nil || h.units.vmm("run-a") == nil {
+		t.Fatalf("the finish touched the VM made since: %v", err)
+	}
+	if err = host.FinishRelease(t.Context(), "run-a", testMark, marked, gone); err == nil || ended != 1 {
+		t.Fatalf("a second finish = %v, gone asked %d times", err, ended)
+	}
+	entries, err := os.ReadDir(h.engine.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Name() != "run-a" && strings.Contains(entry.Name(), "run-a") {
+			t.Fatalf("the finish left %s", entry.Name())
+		}
 	}
 }
 

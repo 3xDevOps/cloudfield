@@ -3,8 +3,10 @@ package workerpoint
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -108,6 +110,7 @@ func (w *fakeWorker) Export(_ context.Context, req fleetsession.ExportRequest, t
 }
 
 type trial struct {
+	root    string
 	db      *store.DB
 	objects *artifact.Folder
 	s       Session
@@ -143,7 +146,7 @@ func newTrial(t *testing.T) *trial {
 		t.Fatal(err)
 	}
 	f := &trial{
-		db: db, objects: objects, now: time.Unix(600, 0).UTC(),
+		root: root, db: db, objects: objects, now: time.Unix(600, 0).UTC(),
 		s: Session{Session: workerrecovery.Session{Team: "team-a", Worker: "first", Run: r.ID, Generation: 3}, CreateID: "create-1", Epoch: 7},
 	}
 	f.worker = &fakeWorker{name: "first", data: "agent database, first", wake: 2, name0: fixedState.Dir, target: fixedState.Target, log: &f.log}
@@ -195,6 +198,50 @@ func (f *trial) kept(t *testing.T, want ...artifact.Point) {
 }
 
 func (f *trial) after(d time.Duration) { f.now = f.now.Add(d) }
+
+// lose removes one stored object from the controller's disk.
+func (f *trial) lose(t *testing.T, id artifact.Digest) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(f.root, "*", hex.EncodeToString(id[:])))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("the stored object: %v, %v", files, err)
+	}
+	if err = os.Remove(files[0]); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// reopen is the controller after a restart, over the same files.
+func (f *trial) reopen(t *testing.T) Points {
+	t.Helper()
+	if err := f.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := storetest.OpenDurable(filepath.Join(f.root, "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	objects, err := artifact.Open(f.root, "team-a", [32]byte{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.db, f.objects = db, objects
+	return f.points(t)
+}
+
+// restores fails the test unless point restores as the disk data.
+func (f *trial) restores(t *testing.T, point artifact.Point, data string) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "state")
+	if err := f.objects.RestoreState(t.Context(), point, dir); err != nil {
+		t.Fatalf("point %+v does not restore: %v", point, err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "disk.img"))
+	if err != nil || string(got) != data {
+		t.Fatalf("point %+v restored %q, %v", point, got, err)
+	}
+}
 
 func TestALivePointIsOptionalAndAPausedOneIsNot(t *testing.T) {
 	f := newTrial(t)
@@ -251,6 +298,26 @@ func TestALivePointIsOptionalAndAPausedOneIsNot(t *testing.T) {
 	}
 	f.kept(t, paused, live)
 
+	// The controller restarts with the paused point's manifest lost. The
+	// pause asked again answers a point that restores, stored from the same
+	// disk, and the older good point keeps its place.
+	f.lose(t, paused.Manifest)
+	p = f.reopen(t)
+	f.after(time.Minute)
+	repaired, err := p.Paused(t.Context(), f.s)
+	if err != nil || repaired.Live || repaired.Wake != 2 || repaired.Disk != paused.Disk {
+		t.Fatalf("a paused point over a lost manifest = %+v, %v", repaired, err)
+	}
+	f.restores(t, repaired, f.worker.data)
+	f.kept(t, repaired, live)
+	// Asked once more, the point that restores is answered as it is.
+	f.after(time.Minute)
+	read = f.worker.read
+	if again, againErr := p.Paused(t.Context(), f.s); againErr != nil || again != repaired || f.worker.read != read {
+		t.Fatalf("the repaired paused disk again = %+v, %v, after reading %d more bytes", again, againErr, f.worker.read-read)
+	}
+	f.kept(t, repaired, live)
+
 	// After the resume the session's next live point is taken as before.
 	f.after(10 * time.Minute)
 	f.worker.data = "agent database, third"
@@ -258,7 +325,7 @@ func TestALivePointIsOptionalAndAPausedOneIsNot(t *testing.T) {
 	if err != nil || !resumed.Live || resumed.Wake != 2 {
 		t.Fatalf("a live point after the resume = %+v, %v", resumed, err)
 	}
-	f.kept(t, resumed, paused)
+	f.kept(t, resumed, repaired)
 }
 
 func TestAStoppedDiskIsStoredOnce(t *testing.T) {
@@ -287,6 +354,28 @@ func TestAStoppedDiskIsStoredOnce(t *testing.T) {
 			t.Fatalf("the same stopped disk again = %+v, %v", again, againErr)
 		}
 		f.kept(t, stopped, live)
+	}
+
+	// The disk's one block, which both kept points hold, is lost. The stop
+	// asked again answers a point that restores, and every point kept after
+	// it does.
+	f.lose(t, stopped.Disk)
+	f.after(time.Hour)
+	repaired, err := p.Stopped(t.Context(), f.s)
+	if err != nil || repaired.Live || !repaired.Clean || repaired.Disk != stopped.Disk {
+		t.Fatalf("a stopped point over a lost block = %+v, %v", repaired, err)
+	}
+	points, err := f.db.StatePoints(t.Context(), f.s.Run)
+	if err != nil || len(points) != 2 || points[0] != repaired {
+		t.Fatalf("points after the repair = %+v, %v", points, err)
+	}
+	for _, point := range points {
+		f.restores(t, point, f.worker.data)
+	}
+	f.after(time.Hour)
+	read := f.worker.read
+	if again, againErr := p.Stopped(t.Context(), f.s); againErr != nil || again != repaired || f.worker.read != read {
+		t.Fatalf("the repaired stopped disk again = %+v, %v, after reading %d more bytes", again, againErr, f.worker.read-read)
 	}
 
 	// A sandbox its worker keeps up for its checkout's work is not read
