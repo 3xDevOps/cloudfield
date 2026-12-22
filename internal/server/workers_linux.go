@@ -21,6 +21,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/operator"
@@ -33,6 +34,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workerlifecycle"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
+	"github.com/3xDevOps/cloudfield/internal/workerpoint"
 	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 	"github.com/3xDevOps/cloudfield/internal/workerreplace"
@@ -71,6 +73,9 @@ type workers[C workerConn] struct {
 	placing workerplacement.Scope
 	control *workeradmission.Control[C]
 	placer  *workerplacement.Placer
+	// opened is told each worker whose new link carries calls and is
+	// thawed; nil is told nothing.
+	opened func(worker string)
 }
 
 // newWorkers composes the admission and placement of cfg under dataDir.
@@ -195,8 +200,12 @@ func (w *workers[C]) admit(p workeradmission.Presented, conn C) (teamCertificate
 	ctx, cancel := context.WithTimeout(context.Background(), workerReadTimeout)
 	go func() {
 		defer cancel()
-		if thawErr := w.thaw(ctx, k.Worker, conn); thawErr != nil && ctx.Err() == nil {
+		thawErr := w.thaw(ctx, k.Worker, conn)
+		switch {
+		case thawErr != nil && ctx.Err() == nil:
 			slog.Warn("server: the team's VMs on a worker were not thawed after its link opened", "worker", k.Worker, "error", thawErr)
+		case thawErr == nil && w.opened != nil:
+			w.opened(k.Worker)
 		}
 	}()
 	return teamCertificate, func() {
@@ -299,12 +308,30 @@ var workerExport = linkwire.ExportBudgets{Header: 10 * time.Minute, Idle: time.M
 type workerSessions struct {
 	*workers[*sshd.HostConn]
 	lifecycle *workerlifecycle.Lifecycle
+	db        *store.DB
+	// git is the server's git engine, which starts after this does.
+	git      func() *gitengine.Engine
+	recovery *workerrecovery.Controller
+	kept     *workerrelease.Deliveries
+	streams  sessionStreams
+	packs    *checkoutPacks
+	specs    *specCheckouts
+	state    workerpoint.Mapping
+	class    string
+	lifetime time.Duration
 }
 
 // startWorkerSessions composes cfg for the server whose data is under
 // dataDir. db syncs every commit and objects is the server's recovery
-// storage: the lifecycle refuses every create on any other.
-func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Policy, db *store.DB, objects *artifact.Folder) (workerLinks, error) {
+// storage: the lifecycle refuses every create on any other. git answers
+// the server's git engine once that started, and homes runs the file
+// service of each session's home.
+func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Policy, db *store.DB, objects *artifact.Folder,
+	git func() *gitengine.Engine, homes sessionHomes) (workerLinks, error) {
+	state := workerpoint.Mapping{Dir: cfg.StateDir, Target: cfg.StateTarget}
+	if state.Dir == "" || state.Target == "" || cfg.Class == "" || cfg.Lifetime <= 0 || git == nil || homes == nil {
+		return nil, errors.New("sessions on workers need the directory of a session's state disk, the class and the lifetime of a sandbox, the git engine and the homes")
+	}
 	dataDir, err := filepath.Abs(dataDir)
 	if err != nil {
 		return nil, fmt.Errorf("sessions on workers: %w", err)
@@ -341,7 +368,22 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 	if err != nil {
 		return nil, err
 	}
-	s := &workerSessions{workers: w}
+	packs := filepath.Join(dir, "packs")
+	if err = os.MkdirAll(packs, 0o700); err != nil {
+		return nil, fmt.Errorf("sessions on workers: %w", err)
+	}
+	s := &workerSessions{
+		workers: w, db: db, git: git, recovery: recovery, kept: kept,
+		packs: &checkoutPacks{dir: packs}, specs: &specCheckouts{held: map[domain.RunID]specCheckout{}},
+		state: state, class: cfg.Class, lifetime: cfg.Lifetime,
+	}
+	if s.streams, err = newWorkerStreams[*sshd.HostConn](dataDir, filepath.Join(dir, "streams"), homes, w.reach,
+		func(session string, generation int64) (string, error) {
+			r, madeErr := w.made(session, generation)
+			return r.Worker, madeErr
+		}, s.handed); err != nil {
+		return nil, err
+	}
 	if s.lifecycle, err = workerlifecycle.New(workerlifecycle.Config{
 		On: true, Scope: w.placing, Records: db, Placer: w.placer,
 		Reach: func(ctx context.Context, worker string) (workerlifecycle.Worker, bool, error) {
@@ -351,16 +393,10 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			}
 			return workerlink.Resident{Links: w.control.Links, Scope: w.scope, Worker: worker, Budgets: workerExport}, residentOnly, nil
 		},
-		// Nothing sends a first checkout to a worker yet, so no create
-		// leaves: the lifecycle stages before it creates.
-		Stage: func(context.Context, domain.RunID, workerplacement.Reservation) error {
-			return errors.New("this controller stages no checkout on a worker")
-		},
-		Unstage: func(context.Context, domain.RunID, workerplacement.Reservation) error {
-			return errors.New("this controller staged no checkout on a worker")
-		},
+		Stage: s.stage, StageSaved: s.stageSaved, Unstage: s.unstage,
+		Routed: s.routed, HandedOver: s.handedOver, Ended: s.streams.Ended, Released: s.streams.Released,
 		Held:     linkwire.IsTeamHeld,
-		Recovery: recovery, Points: db,
+		Recovery: recovery, Points: db, State: state,
 		Admitted: func(ctx context.Context, run domain.RunID, generation int64) (workercapture.Admitted, error) {
 			return w.admitted(ctx, string(run), generation)
 		},
@@ -377,6 +413,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 	}); err != nil {
 		return nil, err
 	}
+	w.opened = s.reconcile
 	return s, nil
 }
 

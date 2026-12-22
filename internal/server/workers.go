@@ -4,8 +4,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
+	"time"
+
+	"golang.org/x/crypto/ssh"
 
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/workeradmission"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
@@ -38,12 +43,25 @@ type WorkerSessions struct {
 	// no default: workerrelease.LocalDisk is for a controller whose one
 	// required copy is its own disk.
 	Mark workerrelease.Mark
+	// StateDir is the one directory a session's state disk holds, a
+	// relative path, and StateTarget where a worker mounts it in the
+	// sandbox: what this server's own configuration gives every create.
+	StateDir, StateTarget string
+	// Class is the class every sandbox is asked for in, and Lifetime how
+	// long after its create is first asked a sandbox may exist on its
+	// worker. Neither has a default.
+	Class    string
+	Lifetime time.Duration
 }
 
 // workerLinks is a server's running WorkerSessions: admit is
-// sshd.Config.WorkerAdmit, and run keeps the team's view current until ctx
-// ends.
+// sshd.Config.WorkerAdmit and streamsOf sshd.Config.WorkerStreams, run
+// keeps the team's view current until ctx ends, hosts is the VM runtime's
+// vm.Config.Hosts, and its Session the scheduler's.
 type workerLinks interface {
+	scheduler.WorkerSessions
 	admit(ctx context.Context, conn *sshd.HostConn, p workeradmission.Presented) (teamCertificate string, ended func(), err error)
+	streamsOf(ctx context.Context, conn *sshd.HostConn, nc ssh.NewChannel)
+	hosts() vm.Hosts
 	run(ctx context.Context)
 }
