@@ -33,6 +33,7 @@ var orderRefusals = []error{
 	workercheck.ErrNoStatements, workercheck.ErrDocument, workercheck.ErrStaleEpoch, workercheck.ErrStale,
 	workercheck.ErrNoReference, workercheck.ErrGrant, workercheck.ErrGrantUsed, workercheck.ErrWithdrawn,
 	workercheck.ErrOverLimits, workercheck.ErrHeld, workercheck.ErrReader, workercheck.ErrLimitsPending,
+	workercheck.ErrDisplaced,
 }
 
 // Create makes, and does not start, the session VM a controller asks for
