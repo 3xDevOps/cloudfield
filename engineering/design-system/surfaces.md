@@ -336,6 +336,13 @@ and it may show in two places only: behind an empty Enhanced conversation
 - A usage window of an agent login (`LoginMeters`, `web/src/components/agents/login-meters.tsx`) reads its share
   used ("42% used") in place of " of {limit}", with its reset time under the bar in `text-ui-sm` `text-muted`; its
   track is the fill's colour at `--tone-ring`.
+- A limit a person sets below a meter's end is a line across its bar: 2px wide, `--text`, `rounded-full`, with a 1px
+  `--canvas` ring that parts it from the fill, half the bar's height past each edge, at the limit's share of the bar.
+  A login's usage limit is 8px tall on a 4px bar (`LoginMeters` `limit`), a machine's launch line 16px on 8px (`Room`,
+  `web/src/routes/settings/room.tsx`). The line is hidden from a screen reader, and the meter's `aria-valuetext` says
+  it ("62% used; use only up to 60%"). The placement is that of
+  [ui-dsn](https://github.com/3xDevOps/ui-dsn)'s Context Compaction (`components/context-compaction`). The colour is
+  not its orange: peach means Needs you and yellow warns here, and a limit its owner chose is no fault.
 
 ## Steps
 

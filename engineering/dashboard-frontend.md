@@ -9241,7 +9241,10 @@ shares are on and the account is shared; "Claude refused at the limit. Passed ov
 "Using usage credits" badge and "A session on this login reported using usage
 credits at <time>." (each `account.usage` answer for a login with either field
 reads the list again, once); and its usage windows
-(`account.usage` with `login`), whose reset reads in days and hours past 24
+(`account.usage` with `login`), with a line at the stored `usage_limit`
+below 100 on a subscription login's 5-hour and 7-day bars, which the meter
+reads as "62% used; use only up to 60%" and which stays put while the slider
+is dragged (the Agents row, the Codex logins and New session draw none), whose reset reads in days and hours past 24
 hours ("resets in 1d 16h"), as New session's limit lines do; Settings →
 Usage reads hours ("resets in 76h"). A Console login, whose usage the server
 reports `unsupported`, reads "No usage windows"; any other

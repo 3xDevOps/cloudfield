@@ -520,7 +520,8 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
             {perUseWindows && <span>No usage windows</span>}
             {usageError && <span>Usage not read: <span className="font-code">{usageError}</span></span>}
             {staleError && <span>Last read, not current: <span className="font-code">{staleError}</span></span>}
-            {windows.length > 0 && <LoginMeters label={`Login ${login.name}`} windows={windows} now={now} compact />}
+            {windows.length > 0 && <LoginMeters label={`Login ${login.name}`} windows={windows} now={now} compact
+              limit={onLimit && login.kind === 'subscription' ? login.usage_limit : undefined} />}
           </div>
         )}
         {!(unset && login.using_credits_at) && (

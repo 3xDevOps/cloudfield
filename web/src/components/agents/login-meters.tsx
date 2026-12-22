@@ -2,7 +2,7 @@ import { TriangleAlert } from '@/components/icons'
 import { ProgressBar } from '@/components/ui/progress-bar'
 import type { UsageWindow } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import type { LoginLimit } from '@/routes/settings/usage'
+import { type LoginLimit, startWindows } from '@/routes/settings/usage'
 
 const warnFrom = 80
 
@@ -25,8 +25,11 @@ export function LimitLine({ name, limit }: { name?: string; limit: LoginLimit })
   )
 }
 
-/** One meter per usage window of a login, reading the share used; `compact` sets two to a row in a narrow panel. */
-export function LoginMeters({ label, windows, now, compact }: { label: string; windows: UsageWindow[]; now: number; compact?: boolean }) {
+/**
+ * One meter per usage window of a login, reading the share used; `compact` sets two to a row in a narrow panel. `limit` is the
+ * login's usage_limit, marked below 100 on the windows it counts.
+ */
+export function LoginMeters({ label, windows, now, compact, limit = 100 }: { label: string; windows: UsageWindow[]; now: number; compact?: boolean; limit?: number }) {
   return (
     <ul className={cn('grid min-w-0 gap-x-5 gap-y-3 text-ui-sm tabular-nums', compact ? 'grid-cols-2' : 'grid-cols-[repeat(auto-fill,minmax(10rem,1fr))]')}>
       {windows.map((window) => {
@@ -34,6 +37,17 @@ export function LoginMeters({ label, windows, now, compact }: { label: string; w
         const rounded = Number(used.toFixed(2))
         const percent = rounded === 0 && used > 0 ? '<0.01' : rounded === 100 && used < 100 ? '>99.99' : rounded
         const warn = used >= warnFrom
+        const marked = limit < 100 && startWindows.includes(window.id)
+        const bar = (
+          <ProgressBar
+            role="meter"
+            aria-label={`${label} ${window.label} used`}
+            aria-valuetext={`${percent}% used${marked ? `; use only up to ${limit}%` : ''}`}
+            value={used}
+            className={warn ? 'bg-state-warning/(--tone-ring)' : 'bg-accent/(--tone-ring)'}
+            fillClassName={warn ? 'bg-state-warning' : undefined}
+          />
+        )
         return (
           <li key={window.id} className="flex min-w-0 flex-col gap-1.5">
             <div aria-hidden className="flex items-baseline justify-between gap-2">
@@ -42,14 +56,12 @@ export function LoginMeters({ label, windows, now, compact }: { label: string; w
                 <span className={cn('font-medium', warn ? 'text-state-warning' : 'text-text')}>{percent}%</span> used
               </span>
             </div>
-            <ProgressBar
-              role="meter"
-              aria-label={`${label} ${window.label} used`}
-              aria-valuetext={`${percent}% used`}
-              value={used}
-              className={warn ? 'bg-state-warning/(--tone-ring)' : 'bg-accent/(--tone-ring)'}
-              fillClassName={warn ? 'bg-state-warning' : undefined}
-            />
+            {marked ? (
+              <div className="relative">
+                {bar}
+                <span aria-hidden data-slot="limit-line" className="absolute -top-0.5 h-2 w-0.5 -translate-x-1/2 rounded-full bg-text ring-1 ring-canvas" style={{ left: `${limit}%` }} />
+              </div>
+            ) : bar}
             {window.resets_at && <span className="text-muted">resets in {resetIn(window.resets_at, now)}</span>}
           </li>
         )
