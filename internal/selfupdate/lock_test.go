@@ -178,3 +178,19 @@ func TestInstallAutomaticRefusesABinaryThatMoved(t *testing.T) {
 		t.Fatalf("InstallAutomatic = %v, want it refused for %s", err, now)
 	}
 }
+
+func TestTryLockDoesNotWait(t *testing.T) {
+	self := filepath.Join(t.TempDir(), "aether")
+	unlock, err := Lock(self, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = TryLock(self); !errors.Is(err, ErrLocked) {
+		t.Fatalf("TryLock of a held lock = %v, want ErrLocked", err)
+	}
+	unlock()
+	if unlock, err = TryLock(self); err != nil {
+		t.Fatalf("TryLock of a free lock = %v", err)
+	}
+	unlock()
+}

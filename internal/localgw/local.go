@@ -371,14 +371,7 @@ func (g *Gateway) adoptLink(result cli.LinkResult, requested string) *protocol.E
 			return &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
 		}
 	}
-	// The link started from an older read; the setting can have changed
-	// while it dialed.
-	current, err := cli.Saved()
-	if err == nil {
-		saved.AutoUpdate = current.AutoUpdate
-		err = cli.Save(saved)
-	}
-	if err != nil {
+	if err := cli.SaveLink(saved); err != nil {
 		_ = result.Conn.Close()
 		return &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
 	}
@@ -460,7 +453,7 @@ func (g *Gateway) localLinkSwitch(_ *http.Request, body []byte) (any, *protocol.
 		return nil, unreachableError(err)
 	}
 	saved.GUIServer, target.GUIServer = params.Name, params.Name
-	if err := cli.Save(saved); err != nil {
+	if err := cli.SaveLink(saved); err != nil {
 		_ = conn.Close()
 		return nil, &protocol.Error{Code: protocol.CodeInternal, Message: "save link config: " + err.Error()}
 	}

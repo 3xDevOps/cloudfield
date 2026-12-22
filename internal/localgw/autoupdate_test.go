@@ -358,11 +358,14 @@ func TestUpdateCheckTellsHowAnAutomaticUpdateStands(t *testing.T) {
 		Installed   string `json:"installed"`
 	}
 	for name, tc := range map[string]struct {
-		fails error
-		after answer
+		fails  error
+		onDisk string
+		after  answer
 	}{
-		"installed": {nil, answer{Installed: releaseTag}},
-		"failed":    {errors.New("checksum mismatch"), answer{AutoBlocked: alreadyTried(releaseTag)}},
+		"installed": {nil, releaseTag, answer{Installed: releaseTag}},
+		// Another copy of the CLI that shares this config.
+		"installed elsewhere": {nil, runningTag, answer{AutoBlocked: alreadyTried(releaseTag)}},
+		"failed":              {errors.New("checksum mismatch"), runningTag, answer{AutoBlocked: alreadyTried(releaseTag)}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var g, second *Gateway
@@ -372,6 +375,7 @@ func TestUpdateCheckTellsHowAnAutomaticUpdateStands(t *testing.T) {
 				local(t, second, "update.check", "{}", &duringSecond)
 				return tag, tc.fails
 			})
+			reportedVersion = func(string) (string, error) { return tc.onDisk, nil }
 			stubRebuild(t, "/bin/true", false)
 			g, second = updateGateway(t, refusing(), true), updateGateway(t, refusing(), true)
 			do(g, http.MethodPost, "/local/v1/update.apply", `{"auto":true,"hold":"tab-1"}`, true)
@@ -387,19 +391,33 @@ func TestUpdateCheckTellsHowAnAutomaticUpdateStands(t *testing.T) {
 
 // A gateway that was closed mid-install leaves a try with no end.
 func TestAnAutomaticUpdateWithNoEndIsUnderWayOnlyWhileLocked(t *testing.T) {
-	for name, locked := range map[string]error{"locked": selfupdate.ErrLocked, "free": nil} {
+	for name, tc := range map[string]struct {
+		ago        time.Duration
+		locked     error
+		installing bool
+	}{
+		"just claimed":     {time.Second, nil, true},
+		"locked":           {time.Hour, selfupdate.ErrLocked, true},
+		"free":             {time.Hour, nil, false},
+		"clock set back":   {-time.Hour, nil, false},
+		"set back, locked": {-time.Hour, selfupdate.ErrLocked, true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			stubAutomatic(t, nil, func(tag string) (string, error) { return tag, nil })
-			lockBinary = func(string, time.Duration) (func(), error) { return func() {}, locked }
+			tryLockBinary = func(string) (func(), error) { return func() {}, tc.locked }
 			g := updateGateway(t, refusing(), true)
 			if err := g.changeUpdateRecord(func(rec *updateRecord) {
-				rec.Tried, rec.TriedAt = releaseTag, time.Now().Add(-time.Hour)
+				rec.Tried, rec.TriedAt = releaseTag, time.Now().Add(-tc.ago)
 			}); err != nil {
 				t.Fatal(err)
 			}
+			lockBinary = func(string, time.Duration) (func(), error) {
+				t.Error("a read waited for the lock")
+				return func() {}, nil
+			}
 			got := g.automaticUpdate(releaseTag, selfupdate.Access{Path: "/x/aether", Method: selfupdate.MethodDirect})
-			if got.Installing != (locked != nil) || (got.Blocked != "") != (locked == nil) {
-				t.Fatalf("automaticUpdate = %+v", got)
+			if got.Installing != tc.installing || (got.Blocked != "") == tc.installing {
+				t.Fatalf("automaticUpdate = %+v, want installing %v", got, tc.installing)
 			}
 		})
 	}
@@ -551,5 +569,25 @@ func TestLinkingKeepsASettingChangedMeanwhile(t *testing.T) {
 	}
 	if saved, err := cli.Saved(); err != nil || saved.AutoUpdates() || saved.ServerID != "ab" {
 		t.Fatalf("saved = %+v, %v, want the link with automatic updates off", saved, err)
+	}
+}
+
+func TestSwitchingServersKeepsASettingChangedMeanwhile(t *testing.T) {
+	testhome.Isolate(t)
+	saved := cli.Config{Addr: "example.com:2222", Links: []cli.NamedLink{{Name: "lab", Addr: "lab.example.com:2222"}}}
+	if err := cli.Save(saved); err != nil {
+		t.Fatal(err)
+	}
+	g := updateGateway(t, &verbStubBackend{}, true)
+	old := dialLink
+	t.Cleanup(func() { dialLink = old })
+	dialLink = func(context.Context, cli.Config) (*cli.Conn, error) {
+		changed := saved
+		changed.AutoUpdate = "off"
+		return nil, cli.Save(changed)
+	}
+	local(t, g, "link.switch", `{"name":"lab"}`, &struct{}{})
+	if got, err := cli.Saved(); err != nil || got.AutoUpdates() || got.GUIServer != "lab" {
+		t.Fatalf("saved = %+v, %v, want lab with automatic updates off", got, err)
 	}
 }

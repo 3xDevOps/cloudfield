@@ -470,3 +470,23 @@ func TestLinkRepoReturnsGitsGuidanceOnSuccess(t *testing.T) {
 		t.Fatalf("output %q lacks the command that repairs core.sshCommand", out)
 	}
 }
+
+// `cfd link --repo` links the clone after a call to the server.
+func TestLinkRepoKeepsAnUpdateSettingChangedMeanwhile(t *testing.T) {
+	requireGit(t)
+	useTempConfigDir(t)
+	repo := t.TempDir()
+	git(t, repo, "init")
+	read := cli.Config{Addr: "host:2222", User: "alice"}
+	changed := read
+	changed.AutoUpdate = "off"
+	if err := cli.Save(changed); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := LinkRepo(read, repo, "ws_1"); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := cli.Saved(); err != nil || saved.AutoUpdates() {
+		t.Fatalf("saved = %+v, %v, want automatic updates off", saved, err)
+	}
+}

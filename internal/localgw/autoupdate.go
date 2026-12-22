@@ -235,11 +235,18 @@ func (g *Gateway) automaticUpdate(target string, access selfupdate.Access) autom
 	case rec.Failed:
 		return automaticUpdate{Blocked: alreadyTried(target)}
 	case rec.Got != "":
-		return automaticUpdate{Installed: rec.Got}
-	case time.Since(rec.TriedAt) < claimGrace:
+		// The record is shared by every copy of the CLI with this config,
+		// and an old build can have been put back.
+		if got, rerr := reportedVersion(access.Path); rerr == nil && got == rec.Got {
+			return automaticUpdate{Installed: got}
+		}
+		return automaticUpdate{Blocked: alreadyTried(target)}
+	}
+	// A clock set back can leave the claim in the future.
+	if since := time.Since(rec.TriedAt); since >= 0 && since < claimGrace {
 		return automaticUpdate{Installing: true}
 	}
-	unlock, err := lockBinary(access.Path, 10*time.Millisecond)
+	unlock, err := tryLockBinary(access.Path)
 	if errors.Is(err, selfupdate.ErrLocked) {
 		return automaticUpdate{Installing: true}
 	}

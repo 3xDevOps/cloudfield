@@ -37,6 +37,7 @@ var applyUpdate = func(ctx context.Context, baseURL, tag string) ([]string, erro
 // its version starts it.
 var (
 	lockBinary      = selfupdate.Lock
+	tryLockBinary   = selfupdate.TryLock
 	reportedVersion = selfupdate.ReportedVersion
 	installedBehind = selfupdate.InstalledBehind
 )

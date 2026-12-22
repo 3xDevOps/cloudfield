@@ -77,7 +77,7 @@ func LinkRepo(cfg cli.Config, repo, workspaceID string) (cli.Config, Remote, str
 		cfg = cli.WithRepo(cfg, workspaceID, abs)
 		saved = cfg
 	}
-	if err := cli.Save(saved); err != nil {
+	if err := cli.SaveLink(saved); err != nil {
 		return cfg, Remote{}, "", err
 	}
 	return cfg, remote, buf.String(), nil

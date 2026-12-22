@@ -49,12 +49,13 @@ func stubApply(t *testing.T, fn func(context.Context, string, string) ([]string,
 	t.Helper()
 	testhome.Isolate(t)
 	old, oldLink, oldUnit := applyUpdate, linkBinaries, restartUnit
-	oldLock, oldReported, oldBehind := lockBinary, reportedVersion, installedBehind
+	oldLock, oldTry, oldReported, oldBehind := lockBinary, tryLockBinary, reportedVersion, installedBehind
 	t.Cleanup(func() {
 		applyUpdate, linkBinaries, restartUnit = old, oldLink, oldUnit
-		lockBinary, reportedVersion, installedBehind = oldLock, oldReported, oldBehind
+		lockBinary, tryLockBinary, reportedVersion, installedBehind = oldLock, oldTry, oldReported, oldBehind
 	})
 	lockBinary = func(string, time.Duration) (func(), error) { return func() {}, nil }
+	tryLockBinary = func(string) (func(), error) { return func() {}, nil }
 	reportedVersion = func(string) (string, error) { return version.Version, nil }
 	applyUpdate = fn
 	linkBinaries = func([]string) error { return nil }
