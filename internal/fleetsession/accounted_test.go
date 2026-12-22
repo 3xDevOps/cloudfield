@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
@@ -14,6 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
 	"github.com/3xDevOps/cloudfield/internal/wakepool"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 )
 
 // accounted binds to h's machine accounts of one floor, kept over the
@@ -373,5 +376,122 @@ func TestARestartSettlesEachOpenAttemptFromItsVM(t *testing.T) {
 	}
 	if _, held := a.Holding(id); !held {
 		t.Error("settling one team's start gave up another team's floor")
+	}
+}
+
+// A start or a wake that a restart found had started nothing is over: the
+// controller's retry with the same key is refused for good, as a reply
+// and not as a machine that cannot answer, and makes or starts nothing. A
+// new generation, or a new call, is new work and gets its floor.
+func TestARetryOfAnAttemptARestartGaveUpIsRefusedForGood(t *testing.T) {
+	h := newLot(t, true)
+	_, b := accounted(t, h, teamA)
+	b.basis.Machine.PhysicalCores = 4
+	a := reopened(t, h, b)
+	ctx, l := h.on(teamA, firstOfA)
+	id := wakepool.ID{Team: teamA, Session: "run-1"}
+
+	// Stopped after the floor was given and before the checks wrote the
+	// create down.
+	if _, _, err := a.Admit(Ask{ID: id, Generation: 1, Kind: wakepool.Start, Key: orderCreate, Sandboxes: 1, Now: h.clock}); err != nil {
+		t.Fatal(err)
+	}
+	a = reopened(t, h, b)
+	if err := h.service.SettleAccounts(t.Context(), h.yard.List); err != nil {
+		t.Fatal(err)
+	}
+	retry := h.create(ctx, h.stated(teamA, firstOfA, nil), createCall("op-create", 2))
+	if retry.GetStatus() != hostcall.StatusRefused || retry.GetRefusedClass() != "" || !strings.Contains(retry.GetError(), "ended") || h.recorded() != 0 || len(h.yard.did()) != 0 {
+		t.Fatalf("the retry of a create a restart gave up = %v, recorded generation %d, engine asked %v", retry, h.recorded(), h.yard.did())
+	}
+	if again := h.create(ctx, h.stated(teamA, firstOfA, nil), createCall("op-create", 2)); again.GetStatus() != hostcall.StatusRefused {
+		t.Fatalf("the same retry again = %v", again)
+	}
+	next := h.stated(teamA, firstOfA, func(s *placementv1.Statement) { s.Generation, s.CreateID = 2, "create0000000002" })
+	call := createCall("op-create-2", 2)
+	call.Generation = 2
+	if made := h.create(ctx, next, call); made.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("a create under a new generation = %v", made)
+	}
+	held, ok := a.Holding(id)
+	if !ok || held.Generation != 2 {
+		t.Fatalf("the new generation's create holds %+v, %v", held, ok)
+	}
+
+	// A sleep of the generation that is gone gives up nothing of this one.
+	h.service.slept(teamA, "run-1", 1)
+	if now, still := a.Holding(id); !still || now != held {
+		t.Errorf("an older generation's sleep left the floor %+v, held: %v", now, still)
+	}
+
+	// A wake that was admitted and never reached the machine's record of
+	// calls: the same call again is refused for good, a new call wakes.
+	boot := &hostpb.CallRequest{OpId: "op-boot", RunId: "run-1", Generation: 2, Seq: 3, Op: "boot"}
+	if reply := h.boot(ctx, boot); reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("the first boot = %v", reply)
+	}
+	if reply, err := h.service.Call(ctx, &hostpb.CallRequest{OpId: "op-stop", RunId: "run-1", Generation: 2, Seq: 4, Op: "stop"}); err != nil || reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("the stop = %v, %v", reply, err)
+	}
+	h.stop()
+	record, err := h.s.worker.VM(l, "run-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lost := &hostpb.CallRequest{OpId: "op-wake", RunId: "run-1", Generation: 2, Seq: 5, Op: "boot"}
+	if _, _, err = a.Admit(Ask{ID: id, Generation: 2, Kind: wakepool.Wake, Key: callID(record.Controller, lost), Now: h.clock}); err != nil {
+		t.Fatal(err)
+	}
+	a = reopened(t, h, b)
+	if err = h.service.SettleAccounts(t.Context(), h.yard.List); err != nil {
+		t.Fatal(err)
+	}
+	starts := h.starts(teamA)
+	if reply, callErr := h.service.Call(ctx, lost); callErr != nil || reply.GetStatus() != hostcall.StatusRefused || !strings.Contains(reply.GetError(), "ended") || h.starts(teamA) != starts {
+		t.Fatalf("the retry of a wake a restart gave up = %v, %v, with %d more starts", reply, callErr, h.starts(teamA)-starts)
+	}
+	fresh := &hostpb.CallRequest{OpId: "op-wake-2", RunId: "run-1", Generation: 2, Seq: 5, Op: "boot"}
+	if reply, callErr := h.service.Call(ctx, fresh); callErr != nil || reply.GetStatus() != hostcall.StatusDone || h.starts(teamA) != starts+1 {
+		t.Fatalf("a new wake after that = %v, %v, with %d more starts", reply, callErr, h.starts(teamA)-starts)
+	}
+	if _, still := a.Holding(id); !still {
+		t.Error("the new wake holds no floor")
+	}
+}
+
+// A create that stopped after the checks wrote it down and before any VM
+// was made is over too: its retry is answered from the record, as a
+// create this machine never carried out, and makes nothing with no floor.
+func TestARetryOfACreateWrittenDownAndNeverMadeMakesNothing(t *testing.T) {
+	h := newLot(t, true)
+	_, b := accounted(t, h, teamA)
+	b.basis.Machine.PhysicalCores = 4
+	a := reopened(t, h, b)
+	ctx, l := h.on(teamA, firstOfA)
+	id := wakepool.ID{Team: teamA, Session: "run-1"}
+	statement := h.stated(teamA, firstOfA, nil)
+	if _, _, err := a.Admit(Ask{ID: id, Generation: 1, Kind: wakepool.Start, Key: orderCreate, Sandboxes: 1, Now: h.clock}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.s.worker.CreateUnderOrder(l, statement, workercheck.Request{
+		Session: "run-1", Kind: "session", Class: "standard", Shape: workercheck.Shape{CPUMillis: 2000, MemoryBytes: 2 << 30}, EndsAt: h.now.Add(time.Hour),
+	}, h.clock); err != nil {
+		t.Fatal(err)
+	}
+	a = reopened(t, h, b)
+	if err := h.service.SettleAccounts(t.Context(), h.yard.List); err != nil {
+		t.Fatal(err)
+	}
+	if _, held := a.Holding(id); held {
+		t.Fatal("a create that made nothing kept its floor across the restart")
+	}
+	for range 2 {
+		retry := h.create(ctx, statement, createCall("op-create", 2))
+		if retry.GetStatus() != hostcall.StatusRefused || len(h.yard.did()) != 0 {
+			t.Fatalf("the retry of a create written down and never made = %v, engine asked %v", retry, h.yard.did())
+		}
+	}
+	if _, held := a.Holding(id); held {
+		t.Error("the refused retry took a floor")
 	}
 }
