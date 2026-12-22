@@ -27,7 +27,7 @@ test('pictures load before they scroll into view, and scrolling back does not lo
   const box = page.getByRole('combobox', { name: 'Message the agent' })
   const file = (n: number) => `echo ${png} | base64 -d > /tmp/shot-${n}.png`
 
-  // While its pictures load, a table is no wider than the column.
+  // While its pictures load, a table is as wide as with them.
   let release = () => {}
   const held = new Promise<void>((resolve) => { release = resolve })
   await page.route('**/artifacts/**', async (route) => {
@@ -39,9 +39,11 @@ test('pictures load before they scroll into view, and scrolling back does not lo
   await box.press('Enter')
   const table = log.getByRole('table')
   await expect(table.getByText('Loading New…')).toBeVisible()
-  expect(await table.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
+  const width = () => table.getByRole('cell').last().evaluate((node) => node.clientWidth)
+  const loading = await width()
   release()
   await expect(table.getByRole('img', { name: 'New' })).toBeVisible()
+  expect(Math.abs(await width() - loading)).toBeLessThan(5)
   await page.unroute('**/artifacts/**')
 
   for (let n = 1; n <= pictures; n++) {

@@ -5775,9 +5775,12 @@ scroll back, as in a group chat:
   picture scrolled past is finished and kept, unless one on the page needs its
   turn.
 - A picture is decoded before it shows, so its row grows once. Until then a 16:9
-  box holds its place.
-- A change of member, of who may read what (`accessChanges`), or of the server's
-  terminal cache epoch releases every kept picture. Deleting a session does not.
+  box holds its place, and keeps it with the error and **Retry** if the read
+  fails. A picture nothing can read, such as one of a session whose checkout is
+  gone, is one line from the start.
+- A change of member, of a member's or a workspace's access (`accessChanges`),
+  or of the server's terminal cache epoch releases every kept picture. Deleting a
+  session does not.
 
 ### Dictation
 

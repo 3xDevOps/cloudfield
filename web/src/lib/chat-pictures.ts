@@ -110,10 +110,17 @@ function next() {
   }
 }
 
+let asked = false
+
 function queue(read: Read) {
   waiting.add(read)
-  // Once every picture mounted together waits, so they are compared.
-  queueMicrotask(next)
+  if (asked) return
+  asked = true
+  // Once every picture mounted together waits: each start measures them all, and a reply can hold thousands.
+  queueMicrotask(() => {
+    asked = false
+    next()
+  })
 }
 
 function watch(key: string, load: Load | undefined, place: Place, changed: () => void): () => void {

@@ -10,6 +10,8 @@ import { loadPictures } from '@/test/pictures'
 const preview = (text: string, id = 'run_1', message?: string) => (
   <RunFileLinks run={run({ id })}><PictureMessage value={message}><Markdown text={text} /></PictureMessage></RunFileLinks>
 )
+/** A download that ends only when it is cut short. */
+const endless = (signal?: AbortSignal) => new Promise<never>((_, reject) => signal!.addEventListener('abort', () => reject(signal!.reason)))
 const handle = (path: string) => 'tmp:' + Buffer.from(path).toString('base64url')
 
 beforeEach(() => {
@@ -96,26 +98,39 @@ test('a later message shows what its path holds by then, and the earlier one kee
   await vi.waitFor(() => expect(screen.getAllByAltText('Shot').map((image) => image.getAttribute('src'))).toEqual(['blob:1', 'blob:2']))
 })
 
+test('a reply full of pictures measures each once to start the first', async () => {
+  vi.mocked(api.devArtifactDownload).mockImplementation((_, signal) => endless(signal))
+  const measured = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+  render(preview(Array.from({ length: 50 }, (_, shot) => `![${shot}](/tmp/${shot}.png)`).join('\n\n')))
+  await vi.waitFor(() => expect(api.devArtifactDownload).toHaveBeenCalledTimes(4))
+  expect(measured).toHaveBeenCalledTimes(50)
+})
+
+test('a picture of a session without a checkout says so without a request', () => {
+  render(<RunFileLinks run={run({ status: 'merged' })}><Markdown text="![Chart](/tmp/a.png)" /></RunFileLinks>)
+  expect(screen.getByText('Chart / The session no longer has a live checkout.')).toBeDefined()
+  expect(api.devArtifactDownload).not.toHaveBeenCalled()
+})
+
 test.each(['/tmp', '/workspace'])('%s pictures nearest the screen load first, in the place of those scrolled past', async (root) => {
   const signals = new Map<string, AbortSignal>()
-  const read = (path: string, signal?: AbortSignal) => new Promise<never>((_, reject) => {
+  const read = (path: string, signal?: AbortSignal) => {
     signals.set(/\d+/.exec(path)![0], signal!)
-    signal!.addEventListener('abort', () => reject(signal!.reason))
-  })
+    return endless(signal)
+  }
   vi.mocked(api.devArtifactDownload).mockImplementation(({ artifact_id }, signal) => read(atob(artifact_id.slice(4)), signal))
   vi.mocked(api.filesDownload).mockImplementation(({ path }, signal) => read(path, signal))
-  const tops: Record<string, number> = {}
+  let tops = Array.from({ length: 6 }, (_, shot) => -500 * (6 - shot))
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    const top = tops[/\d+/.exec(this.textContent)![0]]!
+    const top = tops[[...document.querySelectorAll('p')].indexOf(this.closest('p')!)]!
     return { top, bottom: top } as DOMRect
   })
   const shots = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `![${from + i}](${root}/${from + i}.png)`).join('\n\n')
-  for (let shot = 0; shot < 6; shot++) tops[shot] = -500 * (6 - shot)
   const passed = render(preview(shots(0, 6)))
   await vi.waitFor(() => expect([...signals.keys()]).toEqual(['5', '4', '3', '2']))
   passed.unmount()
   expect([...signals.values()].some((signal) => signal.aborted)).toBe(false)
-  Object.assign(tops, { 6: 3000, 7: 400 })
+  tops = [3000, 400]
   render(preview(shots(6, 8)))
   await vi.waitFor(() => expect([...signals.keys()].slice(4)).toEqual(['7', '6']))
   expect([...signals.values()].filter((signal) => signal.aborted)).toHaveLength(2)
