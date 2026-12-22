@@ -783,4 +783,26 @@ func TestWorkerRouteStopsAndIsServedAgain(t *testing.T) {
 			t.Fatalf("port %d answered %q; want %q", port, got, want)
 		}
 	}
+
+	// A release of another generation leaves the route, a stop asked
+	// twice is one stop, and the release of this one forgets it.
+	if err = b.streams.Released(ctx, "run-a", 2); err != nil {
+		t.Fatal(err)
+	}
+	if got := askStream(t, ch, "still"); !strings.HasSuffix(got, ":still") {
+		t.Fatalf("after another generation's release the stream answered %q", got)
+	}
+	for range 2 {
+		if err = b.streams.Ended(ctx, "run-a", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closesWithin(t, "the stream of a route stopped twice", ch)
+	if err = b.streams.Released(ctx, "run-a", 1); err != nil {
+		t.Fatal(err)
+	}
+	b.restart(t)
+	if err = b.streams.Routed(ctx, "run-a", "worker-a", 1); err == nil {
+		t.Fatal("a released route was served again after a restart")
+	}
 }

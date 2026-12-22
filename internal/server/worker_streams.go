@@ -309,6 +309,21 @@ func (s *workerStreams[C]) End(ctx context.Context, run string) error {
 	return s.end(ctx, run, path)
 }
 
+// Released does End for run once its VM of generation is released or
+// handed over. What is stored for another generation is left alone.
+func (s *workerStreams[C]) Released(ctx context.Context, run domain.RunID, generation int64) error {
+	path, err := s.file(string(run))
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r, ok := s.routes[string(run)]; !ok || r.Generation != generation {
+		return nil
+	}
+	return s.end(ctx, string(run), path)
+}
+
 // EndWorker does End for every session served on worker: when the worker
 // is removed or confirmed lost, never because its connection ended.
 func (s *workerStreams[C]) EndWorker(ctx context.Context, worker string) error {
