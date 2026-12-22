@@ -342,11 +342,13 @@ func TestKVMWorkerStart(t *testing.T) {
 // is made.
 func TestKVMWorkerHeldWake(t *testing.T) {
 	e := kvmEngine(t)
-	if links, err := net.Interfaces(); err == nil {
-		for _, l := range links {
-			if strings.HasPrefix(l.Name, tapPrefix) {
-				t.Fatalf("VM tap %s is up: this test replaces the host's VM firewall, so it needs a host where no other VM runs", l.Name)
-			}
+	links, err := net.Interfaces()
+	if err != nil {
+		t.Fatalf("read the machine's links, to see that no other VM runs: %v", err)
+	}
+	for _, l := range links {
+		if strings.HasPrefix(l.Name, tapPrefix) {
+			t.Fatalf("VM tap %s is up: this test replaces the host's VM firewall, so it needs a host where no other VM runs", l.Name)
 		}
 	}
 	t.Cleanup(func() {
@@ -368,7 +370,7 @@ func TestKVMWorkerHeldWake(t *testing.T) {
 		},
 		SameFilesystem: disk.SameFilesystem,
 	}
-	if err := e.cfg.Teams.check(dataDir); err != nil {
+	if err = e.cfg.Teams.check(dataDir); err != nil {
 		t.Fatal(err)
 	}
 	const held, other = teamkey.Key("tkvmwakaaaa22"), teamkey.Key("tkvmwakbbbb22")
@@ -382,7 +384,7 @@ func TestKVMWorkerHeldWake(t *testing.T) {
 	probeVM(t, e, heldGuarded, true)
 	probeVM(t, e, otherGuarded, true)
 	splitRoutes(t)
-	if err := e.ensureNetwork(t.Context()); err != nil {
+	if err = e.ensureNetwork(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -468,9 +470,15 @@ func TestKVMWorkerHeldWake(t *testing.T) {
 			t.Fatalf("save %s while its team is held: %v", key, err)
 		}
 		rec, loadErr := e.load(key)
+		if loadErr != nil {
+			t.Fatalf("after its save the record of %s cannot be read: %v", key, loadErr)
+		}
 		st, stateErr := e.units.State(t.Context(), unitName(key))
-		if loadErr != nil || stateErr != nil || !rec.Saved || st.Active {
-			t.Fatalf("after its save %s is saved: %v, with its unit active: %v (%v, %v)", key, rec.Saved, st.Active, loadErr, stateErr)
+		if stateErr != nil {
+			t.Fatalf("after its save the unit of %s cannot be read: %v", key, stateErr)
+		}
+		if !rec.Saved || st.Active {
+			t.Fatalf("after its save %s is saved: %v, with its unit active: %v", key, rec.Saved, st.Active)
 		}
 	}
 	runs("beside a held team's saved VMs", otherGuarded, otherVM)
