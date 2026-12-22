@@ -20,6 +20,7 @@ import (
 
 	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
 // What a harness sets to run TestAdmissionOverAnInheritedExchange. Every
@@ -486,8 +487,14 @@ func TestAdmissionOverPipesWithAScriptedChild(t *testing.T) {
 // withdrawn is k.current's answer at revision 8, beside deny list number 2,
 // with worker withdrawn under a new order.
 func (k *bridgeBench) withdrawn(worker string, residentOnly bool, denied ...string) func(bridgeRequest) []any {
+	return k.withdrawnAt("view-b", 8, 13, worker, residentOnly, denied...)
+}
+
+// withdrawnAt is withdrawn in the view named envelope at revision and
+// issuance.
+func (k *bridgeBench) withdrawnAt(envelope string, revision, issuance uint64, worker string, residentOnly bool, denied ...string) func(bridgeRequest) []any {
 	return func(req bridgeRequest) []any {
-		lines := k.current("view-b", 8, 13, true, 2, denied...)(req)
+		lines := k.current(envelope, revision, issuance, true, 2, denied...)(req)
 		rows := lines[0].(map[string]any)["view"].(map[string]any)["workers"].([]any)
 		for i, row := range rows {
 			if row.(map[string]any)["worker"] == worker {
@@ -576,6 +583,18 @@ func TestAdmissionChangeWithAScriptedChild(t *testing.T) {
 			func(k *bridgeBench) func(bridgeRequest) []any {
 				return k.withdrawn("w2", false, "w2")
 			}, nil, false, "was confirmed before"},
+		{"a confirmed view dated ahead beside the denial, then a withdrawal above it", false, true,
+			func(k *bridgeBench) func(bridgeRequest) []any {
+				read := k.current("view-b", 8, 13, true, 2, "w2")
+				return func(req bridgeRequest) []any {
+					lines := read(req)
+					lines[0].(map[string]any)["view"].(map[string]any)["issued_at"] = signed.At(k.c.at.Add(2 * time.Second))
+					return lines
+				}
+			},
+			func(k *bridgeBench) func(bridgeRequest) []any {
+				return k.withdrawnAt("view-c", 9, 14, "w2", false, "w2")
+			}, false, "no read held"},
 		{"a denial of the other worker", false, true,
 			func(k *bridgeBench) func(bridgeRequest) []any { return k.superseded(8, "w1") }, nil, false, "no read held"},
 		{"a list that names the worker's team and not the worker", false, true,

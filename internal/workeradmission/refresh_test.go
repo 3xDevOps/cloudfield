@@ -586,3 +586,87 @@ func TestRunReadsAtStartOnChangeAndWhenDue(t *testing.T) {
 		t.Fatal("NewRefresher took an incomplete config")
 	}
 }
+
+// An answer that is not confirmed holds, and Run makes the read again at
+// the next Every and no sooner: only a signalled change brings one before.
+func TestRunWaitsAfterAnUnconfirmedAnswer(t *testing.T) {
+	h := newHarness(t)
+	rd := &reader{peer: pinned, views: map[string]*View{"view-7-12": v712()}}
+	rd.say = rd.current("view-7-12")
+	var mu sync.Mutex
+	confirm := errors.New("the second sample differs")
+	failed, reviewed := make(chan error, 64), make(chan struct{}, 4)
+	f, err := NewRefresher(RefresherConfig{
+		Reader: h.r, Scope: scope, Dial: rd.dial, Open: rd.open,
+		Confirm: func(context.Context, Answer) error {
+			mu.Lock()
+			defer mu.Unlock()
+			return confirm
+		},
+		Review: func() { reviewed <- struct{}{} },
+		Failed: func(failure error) {
+			select {
+			case failed <- failure:
+			default:
+			}
+		},
+		Now: func() time.Time { return t0 }, Every: time.Hour, Timeout: time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopped := make(chan struct{})
+	go func() {
+		f.Run(ctx)
+		close(stopped)
+	}()
+	dials := func() int {
+		rd.mu.Lock()
+		defer rd.mu.Unlock()
+		return rd.dials
+	}
+
+	select {
+	case failure := <-failed:
+		wantErr(t, failure, ErrChangePending)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the unconfirmed read was not reported")
+	}
+	if !f.Held() {
+		t.Fatal("not held after an unconfirmed answer")
+	}
+	select {
+	case failure := <-failed:
+		t.Fatalf("Run read again with no change signalled and long before Every: %v", failure)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if n := dials(); n != 1 || !f.Held() {
+		t.Fatalf("%d connections were made, held %v", n, f.Held())
+	}
+
+	mu.Lock()
+	confirm = nil
+	mu.Unlock()
+	f.Invalidate()
+	select {
+	case <-reviewed:
+	case failure := <-failed:
+		t.Fatalf("the read after a signalled change failed: %v", failure)
+	case <-time.After(30 * time.Second):
+		t.Fatal("no read after a signalled change")
+	}
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(30 * time.Second):
+		t.Fatal("Run went on after its context ended")
+	}
+	if n := dials(); n != 2 || f.Held() {
+		t.Fatalf("%d connections were made, held %v after a confirmed read installed", n, f.Held())
+	}
+	if _, err = h.admit("w1"); err != nil {
+		t.Fatal(err)
+	}
+}

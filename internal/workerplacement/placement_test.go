@@ -468,6 +468,23 @@ func TestCreateSignsNothingOverTheTeamsLimits(t *testing.T) {
 	if len(s.limited) != 1 || len(s.linked) != 0 || len(s.machine.stated) != 0 {
 		t.Fatal("a statement was signed")
 	}
+	// Limits that refuse, or cannot be read, before the service is asked
+	// leave no worker reserved for a create that nothing will send.
+	if len(s.service.asked) != 0 || len(s.service.reserved) != 0 {
+		t.Fatalf("the service was asked %d times and reserved %d workers for a create over the limits", len(s.service.asked), len(s.service.reserved))
+	}
+
+	// Limits that change while the service selects are read again before
+	// anything is signed.
+	s.over = nil
+	since := errors.New("over the team's memory since the selection")
+	s.service.edit = func(*Reply) { s.over = since }
+	if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, since) {
+		t.Fatalf("Create with limits that changed during the selection = %v", err)
+	}
+	if len(s.limited) != 3 || len(s.service.asked) != 1 || len(s.linked) != 0 || len(s.machine.stated) != 0 {
+		t.Fatalf("limits were read %d times around %d selections, and a statement was signed", len(s.limited), len(s.service.asked))
+	}
 }
 
 // Past its time to start a create asks nobody, and a generation is not

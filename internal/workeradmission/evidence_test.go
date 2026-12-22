@@ -1,12 +1,14 @@
 package workeradmission
 
 import (
+	"context"
 	"crypto/ed25519"
 	"errors"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
@@ -138,53 +140,217 @@ func TestTrustAnswersOnlyFromVerifiedEvidence(t *testing.T) {
 
 	// A worker's certificate and this controller's own, checked with what
 	// the Trust answers.
-	h := newHarness(t)
-	cfg := h.config(c.scope)
-	cfg.Denied = tr.Denied
-	r, err := New(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	links, err := NewLinks[*conn](LinksConfig{Reader: r, Identity: tr.Identity, Controller: tr.Controller, Held: func() bool { return false }, Now: func() time.Time { return t0 }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	row := func(worker string) Entry {
-		return Entry{Worker: worker, Action: Assign, OrderEpoch: c.scope.Epoch, OrderSeq: 5, OrderRef: ref(worker, Assign, 5)}
-	}
-	req, err := r.Begin("chan-1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	v := &View{Scope: c.scope, Head: h712, IssuedAt: t0, ExpiresAt: t0.Add(MaxLife), Complete: true, Workers: []Entry{row("w1"), row("w9")}}
-	if err = r.Apply(Response{Channel: req.Channel, Peer: pinned, Nonce: req.Nonce, Scope: c.scope, Kind: Current, Head: h712, View: v}); err != nil {
-		t.Fatal(err)
-	}
-	presents := func(worker string, seed byte) Presented {
-		return Presented{
-			PeerKey: public(testKey(seed)),
-			MachineCertificate: seal(t, identity, signed.MachineCertificate, fleetv1.MachineCertificate{
-				Version: fleetv1.Version, Operator: c.scope.Operator, CellID: c.scope.Cell, WorkerID: worker,
-				PublicKey: placementv1.ControllerName(public(testKey(seed))), Classes: []string{},
-				IssuedAt: signed.At(t0.Add(-time.Hour)), NotAfter: signed.At(t0.Add(23 * time.Hour)),
-			}),
-			OrderAction: Assign, OrderRef: ref(worker, Assign, 5), OrderEpoch: c.scope.Epoch, OrderSeq: 5,
-		}
-	}
+	k := c.links(tr)
+	links, row := k.links, k.row
 	on := &conn{}
-	if _, err = links.Open(presents("w1", 11), on, on.shut); err != nil {
+	if _, err = links.Open(k.presents(identity, "w1", 11), on, on.shut); err != nil {
 		t.Fatal(err)
 	}
-	_, err = links.Open(presents("w9", 19), on, on.shut)
+	_, err = links.Open(k.presents(identity, "w9", 19), on, on.shut)
 	wantErr(t, err, ErrDenied)
 
-	// A deny list that now names w1 ends its link at the next review.
-	if restricted, err = tr.Apply(c.evidence(identity, 1, 1, 2, "w1", "w9"), t0); err != nil || !restricted {
+	// The floor rises with a new identity key, and the view still assigns
+	// w1. The link w1 opened under the first key stays for what w1 already
+	// holds and takes nothing new.
+	second := testKey(2)
+	if restricted, err = tr.Apply(c.evidence(second, 2, 2, 2, "w9"), t0); err != nil || !restricted {
 		t.Fatalf("Apply = %v, %v", restricted, err)
 	}
 	links.Review()
+	ctx, req := context.Background(), &hostpb.CallRequest{OpId: "op-1"}
+	_, err = links.Assigned(c.scope, "w1")
+	wantErr(t, err, ErrEvidence)
+	_, err = Creates(links, c.scope, row("w1")).Create(ctx, "statement-1", req)
+	wantErr(t, err, ErrEvidence)
+	_, err = Creates(links, c.scope, row("w1")).FirstBoot(ctx, req)
+	wantErr(t, err, ErrEvidence)
+	if _, residentOnly, residentErr := links.ForResident(c.scope, "w1"); residentErr != nil || residentOnly || on.shuts != 0 || len(on.sent) != 0 {
+		t.Fatalf("the link of before the new key: %v, resident-only %v, shut %d times, sent %q", residentErr, residentOnly, on.shuts, on.sent)
+	}
+
+	// A connection certified under the new key takes the link's place and
+	// the creates.
+	next := &conn{}
+	_, err = links.Open(k.presents(identity, "w1", 11), next, next.shut)
+	wantErr(t, err, ErrEvidence)
+	if _, err = links.Open(k.presents(second, "w1", 11), next, next.shut); err != nil {
+		t.Fatal(err)
+	}
+	e, err := links.Assigned(c.scope, "w1")
+	if err != nil || e != row("w1") {
+		t.Fatalf("Assigned(w1) on the new link = %+v, %v", e, err)
+	}
+	if _, err = Creates(links, c.scope, e).Create(ctx, "statement-2", req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Creates(links, c.scope, e).FirstBoot(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if on.shuts != 1 || len(on.sent) != 0 || len(next.sent) != 2 || next.sent[0] != "create statement-2" {
+		t.Fatalf("the first link shut %d times and sent %q; the second sent %q", on.shuts, on.sent, next.sent)
+	}
+
+	// A deny list that now names w1 ends its link at the next review.
+	if restricted, err = tr.Apply(c.evidence(second, 2, 2, 3, "w1", "w9"), t0); err != nil || !restricted {
+		t.Fatalf("Apply = %v, %v", restricted, err)
+	}
+	links.Review()
+	if next.shuts != 1 {
+		t.Fatalf("the link of a worker the deny list names was shut %d times", next.shuts)
+	}
+}
+
+// trusted is the links of a controller that asks a Trust, on a Reader whose
+// installed view assigns w1 and w9. h.now is the clock of both.
+type trusted struct {
+	c     *cell
+	h     *harness
+	links *Links[*conn]
+	// afterIdentity, when set, runs once, after the Trust named its
+	// identity keys and before the links have them.
+	afterIdentity func()
+}
+
+func (c *cell) links(tr *Trust) *trusted {
+	c.t.Helper()
+	k := &trusted{c: c, h: newHarness(c.t)}
+	cfg := k.h.config(c.scope)
+	cfg.Denied = tr.Denied
+	r, err := New(cfg)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	k.links, err = NewLinks[*conn](LinksConfig{
+		Reader: r,
+		Identity: func(now time.Time) []ed25519.PublicKey {
+			named := tr.Identity(now)
+			if after := k.afterIdentity; after != nil {
+				k.afterIdentity = nil
+				after()
+			}
+			return named
+		},
+		Controller: tr.Controller, Held: func() bool { return false }, Now: func() time.Time { return k.h.now },
+	})
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	req, err := r.Begin("chan-1")
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	v := &View{Scope: c.scope, Head: h712, IssuedAt: t0, ExpiresAt: t0.Add(MaxLife), Complete: true, Workers: []Entry{k.row("w1"), k.row("w9")}}
+	if err = r.Apply(Response{Channel: req.Channel, Peer: pinned, Nonce: req.Nonce, Scope: c.scope, Kind: Current, Head: h712, View: v}); err != nil {
+		c.t.Fatal(err)
+	}
+	return k
+}
+
+func (k *trusted) row(worker string) Entry {
+	return Entry{Worker: worker, Action: Assign, OrderEpoch: k.c.scope.Epoch, OrderSeq: 5, OrderRef: ref(worker, Assign, 5)}
+}
+
+// presents is what a connection of worker brings: the key of seed and a
+// certificate for it that signer signed.
+func (k *trusted) presents(signer ed25519.PrivateKey, worker string, seed byte) Presented {
+	k.c.t.Helper()
+	return Presented{
+		PeerKey: public(testKey(seed)),
+		MachineCertificate: seal(k.c.t, signer, signed.MachineCertificate, fleetv1.MachineCertificate{
+			Version: fleetv1.Version, Operator: k.c.scope.Operator, CellID: k.c.scope.Cell, WorkerID: worker,
+			PublicKey: placementv1.ControllerName(public(testKey(seed))), Classes: []string{},
+			IssuedAt: signed.At(t0.Add(-time.Hour)), NotAfter: signed.At(t0.Add(23 * time.Hour)),
+		}),
+		OrderAction: Assign, OrderRef: ref(worker, Assign, 5), OrderEpoch: k.c.scope.Epoch, OrderSeq: 5,
+	}
+}
+
+// The identity key changes while a link opens, after the worker's
+// certificate was read under the first key: the link is not registered and
+// its connection carries nothing.
+func TestOpenAcrossAnIdentityKeyChange(t *testing.T) {
+	c := newCell(t)
+	first, second := testKey(1), testKey(2)
+	tr := c.trust(&trustStore{})
+	if _, err := tr.Apply(c.evidence(first, 1, 1, 1), t0); err != nil {
+		t.Fatal(err)
+	}
+	k := c.links(tr)
+	k.afterIdentity = func() {
+		if _, err := tr.Apply(c.evidence(second, 2, 2, 2), t0); err != nil {
+			t.Error(err)
+		}
+		k.links.Review()
+	}
+	on := &conn{}
+	_, err := k.links.Open(k.presents(first, "w1", 11), on, on.shut)
+	wantErr(t, err, ErrEvidence)
+	_, _, err = k.links.ForResident(c.scope, "w1")
+	wantErr(t, err, ErrNoLink)
+	_, err = Creates(k.links, c.scope, k.row("w1")).Create(context.Background(), "statement-1", &hostpb.CallRequest{})
+	wantErr(t, err, ErrNoLink)
+	if on.shuts != 0 || len(on.sent) != 0 {
+		t.Fatalf("the refused connection was shut %d times and sent %q", on.shuts, on.sent)
+	}
+	if _, err = k.links.Open(k.presents(second, "w1", 11), on, on.shut); err != nil {
+		t.Fatalf("Open under the new key: %v", err)
+	}
+}
+
+// The identity key's own certificate runs out with nothing read since, no
+// denial, no removal and no change of epoch: the link a worker has stays for
+// what the worker holds and nothing new starts on it, and a denial read
+// afterwards still ends it.
+func TestALinkOutlivesTheIdentityKeyCertificate(t *testing.T) {
+	c := newCell(t)
+	identity := testKey(1)
+	tr := c.trust(&trustStore{})
+	ends := t0.Add(2 * time.Hour)
+	e := c.evidence(identity, 1, 1, 1)
+	e.KeyCertificate = c.keyCertificate(c.root, 1, identity, func(k *fleetv1.KeyCertificate) { k.NotAfter = signed.At(ends) })
+	if _, err := tr.Apply(e, t0); err != nil {
+		t.Fatal(err)
+	}
+	k := c.links(tr)
+	on := &conn{}
+	link, err := k.links.Open(k.presents(identity, "w1", 11), on, on.shut)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	k.h.now = ends
+	if keys(tr, k.h.now) != 0 {
+		t.Fatal("the identity key answered past its certificate")
+	}
+	k.links.Review()
+	got, residentOnly, err := k.links.ForResident(c.scope, "w1")
+	if err != nil || got != link || residentOnly || on.shuts != 0 {
+		t.Fatalf("ForResident past the identity key's certificate = %v, %v, %v, shut %d times", got, residentOnly, err, on.shuts)
+	}
+	other := c.scope
+	other.Epoch++
+	_, _, err = k.links.ForResident(other, "w1")
+	wantErr(t, err, ErrScope)
+	_, err = k.links.Assigned(c.scope, "w1")
+	wantErr(t, err, ErrEvidence)
+	_, err = Creates(k.links, c.scope, k.row("w1")).Create(context.Background(), "statement-1", &hostpb.CallRequest{})
+	wantErr(t, err, ErrEvidence)
+	again := &conn{}
+	_, err = k.links.Open(k.presents(identity, "w1", 11), again, again.shut)
+	wantErr(t, err, ErrEvidence)
+	if got, _, err = k.links.ForResident(c.scope, "w1"); err != nil || got != link || on.shuts != 0 || len(on.sent) != 0 {
+		t.Fatalf("after what was refused: %v, %v, shut %d times, sent %q", got, err, on.shuts, on.sent)
+	}
+
+	// The key is certified again and its deny list names w1.
+	if restricted, applyErr := tr.Apply(c.evidence(identity, 1, 1, 2, "w1"), k.h.now); applyErr != nil || !restricted {
+		t.Fatalf("Apply = %v, %v", restricted, applyErr)
+	}
+	k.links.Review()
+	_, _, err = k.links.ForResident(c.scope, "w1")
+	wantErr(t, err, ErrNoLink)
 	if on.shuts != 1 {
-		t.Fatalf("the link of a worker the deny list names was shut %d times", on.shuts)
+		t.Fatalf("the link of a denied worker was shut %d times", on.shuts)
 	}
 }
 
