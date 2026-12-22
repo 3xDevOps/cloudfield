@@ -62,6 +62,9 @@ type workerConn interface {
 	// Admitted is the worker's own stored record of the create of
 	// generation of run, for the link's team and controller only.
 	Admitted(ctx context.Context, run string, generation int64) (workercheck.Admission, error)
+	// Abort closes the connection. It waits for nothing of the
+	// controller's.
+	Abort()
 }
 
 // workers is one controller's admitted links and the placer that creates
@@ -144,6 +147,22 @@ func placementLimits(policy *operator.Policy) func(context.Context, workerplacem
 		}
 		return nil
 	}
+}
+
+// admit opens the link of a worker's connection that brought p, and
+// returns the team certificate the worker is to be shown and what ends the
+// link once the connection is gone. p.PeerKey is the key the connection's
+// own handshake proved. An error admits nothing: the connection is closed
+// having been told nothing of the team.
+func (w *workers[C]) admit(p workeradmission.Presented, conn C) (teamCertificate string, ended func(), err error) {
+	if teamCertificate, err = w.control.TeamCertificate(time.Now()); err != nil {
+		return "", nil, err
+	}
+	k, err := w.control.Open(p, conn, conn.Abort)
+	if err != nil {
+		return "", nil, err
+	}
+	return teamCertificate, func() { w.control.Close(k) }, nil
 }
 
 // reach is the connection of the link worker has open now, and whether it

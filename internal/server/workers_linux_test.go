@@ -51,7 +51,7 @@ type workerEnd struct {
 	mu         sync.Mutex
 	statements []string
 	boots      int
-	shuts      int
+	aborts     int
 	// admission and refuses are what Admitted answers.
 	admission workercheck.Admission
 	refuses   error
@@ -77,10 +77,10 @@ func (e *workerEnd) Admitted(context.Context, string, int64) (workercheck.Admiss
 	return e.admission, e.refuses
 }
 
-func (e *workerEnd) shut() {
+func (e *workerEnd) Abort() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.shuts++
+	e.aborts++
 }
 
 // viewSource stands in for the current-state reader's client: it hands
@@ -239,12 +239,12 @@ func (s *workerSite) allow(seq uint64, vcpus int, memory int64, held bool) {
 	}
 }
 
-// link opens w1's link once the controller read its view, on end.
-func (s *workerSite) link(end *workerEnd) {
+// presents is what a connection of w1 brings.
+func (s *workerSite) presents() workeradmission.Presented {
 	s.t.Helper()
 	_, key, _ := ed25519.GenerateKey(nil)
 	public := key.Public().(ed25519.PublicKey)
-	p := workeradmission.Presented{
+	return workeradmission.Presented{
 		PeerKey: public,
 		MachineCertificate: checktest.Sign(s.identity, signed.MachineCertificate, fleetv1.MachineCertificate{
 			Version: fleetv1.Version, Operator: workersOperator, CellID: workersCell, WorkerID: "w1",
@@ -253,13 +253,25 @@ func (s *workerSite) link(end *workerEnd) {
 		}),
 		OrderAction: workeradmission.Assign, OrderRef: workersRef, OrderEpoch: 3, OrderSeq: 5,
 	}
+}
+
+// link admits w1's connection end once the controller read its view, and
+// returns what ends the link.
+func (s *workerSite) link(end *workerEnd) (ended func()) {
+	s.t.Helper()
+	p, shown := s.presents(), s.source.evidence.TeamCertificate
 	var err error
 	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-		if _, err = s.control.Open(p, end, end.shut); err == nil {
-			return
+		var certificate string
+		if certificate, ended, err = s.admit(p, end); err == nil {
+			if certificate != shown {
+				s.t.Fatalf("w1 was shown %q, not the controller's team certificate", certificate)
+			}
+			return ended
 		}
 	}
 	s.t.Fatalf("w1's link did not open: %v", err)
+	return nil
 }
 
 func session(run string, cpus float64) (workerplacement.Want, *hostpb.HostSpec) {
@@ -284,12 +296,15 @@ func TestWorkersCreateOnlyOnAnAdmittedLink(t *testing.T) {
 	if _, _, err = s.reach(ctx, "w1"); !errors.Is(err, workeradmission.ErrNoLink) {
 		t.Fatalf("reach with no link open = %v", err)
 	}
+	if certificate, _, admitErr := s.admit(s.presents(), end); admitErr == nil || certificate != "" {
+		t.Fatalf("a connection was admitted before the controller read its view, and shown %q", certificate)
+	}
 	if _, err = s.admitted(ctx, "run-1", 1); !errors.Is(err, workerplacement.ErrUnsettled) {
 		t.Fatalf("admitted before the create was made = %v", err)
 	}
 
 	go s.control.Run(ctx)
-	s.link(end)
+	ended := s.link(end)
 	if _, err = s.placer.Create(ctx, want, spec); err != nil {
 		t.Fatal(err)
 	}
@@ -350,6 +365,13 @@ func TestWorkersCreateOnlyOnAnAdmittedLink(t *testing.T) {
 		if err = s.reserved(ctx, dst); err == nil {
 			t.Errorf("reserved held for %s", name)
 		}
+	}
+
+	// The connection is gone: its link is ended, which closes the
+	// connection once, and carries nothing more.
+	ended()
+	if _, _, err = s.reach(ctx, "w1"); !errors.Is(err, workeradmission.ErrNoLink) || end.aborts != 1 {
+		t.Fatalf("reach after the connection ended = %v, and it was closed %d times", err, end.aborts)
 	}
 }
 
