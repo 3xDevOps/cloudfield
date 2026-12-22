@@ -56,7 +56,10 @@ type workerStreams[C streamConn] struct {
 	// holds the made VM of generation of session on.
 	placed func(session string, generation int64) (worker string, err error)
 	// handed is the kept handover this controller's records hold of run
-	// from the generation from, and an error where they hold none.
+	// from the generation from, and an error where they hold none. It is
+	// also an error unless the VM the handover made presents the sockets
+	// and home entries the source's did: what was served is carried over
+	// as it is.
 	handed func(ctx context.Context, run domain.RunID, from int64) (workerHandover, error)
 	homes  sessionHomes
 	// dir holds one file a served session, so that a restarted controller
