@@ -61,17 +61,26 @@ func (s *Service) findings(ctx context.Context, run domain.RunID, peer authorize
 		return "unknown", peer.files, len(peer.files)
 	}
 	risks := s.cfg.PeerRisks(ctx, run, peer.run)
-	var ordered []string
+	if risks == nil {
+		return "", nil, 0
+	}
+	ordered := make([]string, 0, min(len(peer.files), protocol.CoordMaxStatusFiles))
 	var strongest string
 	var count int
 	for _, level := range []string{"conflict", "warning", "unknown", "info"} {
 		for _, path := range peer.files {
 			if r := risks[path]; r == level || r == "" && level == "unknown" {
+				if len(ordered) == cap(ordered) {
+					break
+				}
 				ordered = append(ordered, path)
 			}
 		}
 		if count == 0 && len(ordered) > 0 {
 			strongest, count = level, len(ordered)
+		}
+		if len(ordered) == cap(ordered) {
+			break
 		}
 	}
 	return strongest, ordered, count
@@ -79,16 +88,16 @@ func (s *Service) findings(ctx context.Context, run domain.RunID, peer authorize
 
 // overlapAlerts is shared by native hooks and server-driven sessions. A
 // viewer may receive a warning but never the task or a suggestion to send.
-func (s *Service) overlapAlerts(ctx context.Context, run domain.RunID, active []authorizedPeer) []protocol.CoordOverlap {
+func (s *Service) overlapAlerts(ctx context.Context, run domain.RunID, active []authorizedPeer) ([]protocol.CoordOverlap, bool) {
 	if s.cfg.PeerRisks == nil || !slices.ContainsFunc(active, func(p authorizedPeer) bool { return len(p.files) != 0 }) {
-		return nil
+		return nil, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, comparisonBudget)
 	defer cancel()
 	const method = protocol.MethodCoordHookStatus
 	self, err := s.resolveRun(ctx, method, run)
-	if err != nil || self.Status.Terminal() || s.ownerReaches(ctx, method, self) != nil {
-		return nil
+	if err != nil || self.Status.Terminal() || self.Permission == domain.PermissionIsolated || s.ownerReaches(ctx, method, self) != nil {
+		return nil, false
 	}
 	reads := s.cfg.CarriedReads.Reads(carry.Viewer{Member: self.MemberID, Run: run})
 	var alerts []protocol.CoordOverlap
@@ -97,11 +106,11 @@ func (s *Service) overlapAlerts(ctx context.Context, run domain.RunID, active []
 			continue
 		}
 		risk, paths, n := s.findings(ctx, run, peer)
+		if risk == "" || ctx.Err() != nil {
+			return nil, true
+		}
 		if risk != "conflict" && risk != "warning" {
 			continue
-		}
-		if ctx.Err() != nil {
-			break
 		}
 		target, e := s.resolvePeer(ctx, method, peer.run)
 		if e != nil || target.Status.Terminal() || s.reachable(ctx, method, self, target) != nil || reads.Line(ctx, peer.run) != "" {
@@ -109,7 +118,7 @@ func (s *Service) overlapAlerts(ctx context.Context, run domain.RunID, active []
 		}
 		files, _, _ := boundStatusFiles(paths[:min(n, 2)])
 		alert := protocol.CoordOverlap{RunID: string(peer.run), Files: files, Risk: risk}
-		alert.Contactable = self.Permission != domain.PermissionIsolated && s.authorize(ctx, protocol.MethodCoordSend, self, target) == nil
+		alert.Contactable = s.authorize(ctx, protocol.MethodCoordSend, self, target) == nil
 		if alert.Contactable && s.cfg.CarryMail != nil {
 			confined, mailErr := s.cfg.CarryMail.Confined(ctx, run)
 			if mailErr != nil {
@@ -136,7 +145,7 @@ func (s *Service) overlapAlerts(ctx context.Context, run domain.RunID, active []
 			break
 		}
 	}
-	return alerts
+	return alerts, ctx.Err() != nil
 }
 
 func (s *Service) peerRisks(ctx context.Context, run domain.RunID, status *protocol.CoordStatusResult) {
@@ -158,6 +167,9 @@ func (s *Service) peerRisks(ctx context.Context, run domain.RunID, status *proto
 		for _, peer := range active {
 			if string(peer.run) == p.RunID && len(peer.files) > 0 {
 				risk, files, _ := s.findings(ctx, run, peer)
+				if risk == "" {
+					break
+				}
 				p.Risk = risk
 				p.Files, _, _ = boundStatusFiles(files[:min(len(files), len(p.Files))])
 				break

@@ -60,6 +60,7 @@ func Helper(kind string, args []string) int {
 			return 1
 		}
 		cfg := coordcli.Config{Socket: socket}
+		var trace *os.File
 		if kind == helperTrace {
 			// Separate files keep concurrent commands' output from interleaving.
 			pattern := "output-*"
@@ -71,10 +72,16 @@ func Helper(kind string, args []string) int {
 				fmt.Fprintln(os.Stderr, err)
 				return 1
 			}
-			defer out.Close()
+			trace = out
 			cfg.Out = io.MultiWriter(os.Stdout, out)
 		}
 		code, err := coordcli.Run(context.Background(), args, cfg)
+		if trace != nil {
+			if closeErr := trace.Close(); closeErr != nil {
+				fmt.Fprintln(os.Stderr, closeErr)
+				return 1
+			}
+		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}

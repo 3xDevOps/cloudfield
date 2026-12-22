@@ -30,6 +30,10 @@ func TestEnhancedOverlapDoesNotNeedAWakeableMailbox(t *testing.T) {
 	}
 	waker.inFlight = true
 	h.svc.steerEnhancedOverlap(self)
+	check := h.svc.cfg.PeerRisks
+	h.svc.cfg.PeerRisks = func(context.Context, domain.RunID, domain.RunID) map[string]string { return nil }
+	h.svc.steerEnhancedOverlap(self)
+	h.svc.cfg.PeerRisks = check
 	h.svc.steerEnhancedOverlap(self)
 	if len(got) != 1 || !strings.Contains(got[0], "shared.go") || !strings.Contains(got[0], "send --to") {
 		t.Fatalf("want exactly one in-turn alert: %q", got)

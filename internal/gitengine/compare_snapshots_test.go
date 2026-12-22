@@ -49,7 +49,7 @@ func TestCompareSnapshots(t *testing.T) {
 	git(left, "", "update-ref", snapshotPublishedRef, l)
 	git(right, "", "update-ref", snapshotPublishedRef, r)
 	paths := []string{clean, "edit", "add", "remove", "shared", "unchanged", "missing"}
-	want := map[string]string{clean: "info", "edit": "conflict", "add": "conflict", "remove": "conflict", "shared": "warning"}
+	want := map[string]string{clean: "info", "edit": "conflict", "add": "conflict", "remove": "conflict", "shared": "info"}
 	beforeLeft, beforeRight := git(left, "", "count-objects", "-v"), git(right, "", "count-objects", "-v")
 	for _, from := range []string{commit, base} {
 		got, err := e.CompareSnapshots(ctx, "one", "two", from, l, r, paths)
@@ -78,7 +78,7 @@ func TestCompareSnapshots(t *testing.T) {
 		git(dir, "", "update-ref", snapshotPublishedRef, tip)
 	}
 	got, err := e.CompareSnapshots(ctx, "one", "two", base, tip, tip, []string{"new", "absent", "binary", "text"})
-	if err != nil || !maps.Equal(got, map[string]string{"new": "warning", "text": "warning"}) {
+	if err != nil || !maps.Equal(got, map[string]string{"new": "info", "text": "info", "binary": "info"}) {
 		t.Fatalf("identical additions: %v, %v", got, err)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -26,15 +27,20 @@ type Checker struct {
 	compare Compare
 	slots   chan struct{}
 	mu      sync.Mutex
-	results map[pair]map[string]string
+	results map[pair]*comparison
+}
+
+type comparison struct {
+	done     chan struct{}
+	findings map[string]string
 }
 
 func NewChecker(index *Index, compare Compare) *Checker {
-	return &Checker{index: index, compare: compare, slots: make(chan struct{}, 2), results: make(map[pair]map[string]string)}
+	return &Checker{index: index, compare: compare, slots: make(chan struct{}, 2), results: make(map[pair]*comparison)}
 }
 
-// Risks returns findings for shared files only. No finding means unknown,
-// not a successful merge. Both directions use the same snapshot order.
+// Risks returns nil while checking or busy. A completed check with no
+// finding means unknown, not a successful merge. Results are immutable.
 func (c *Checker) Risks(ctx context.Context, a, b domain.RunID) map[string]string {
 	if b < a {
 		a, b = b, a
@@ -43,62 +49,63 @@ func (c *Checker) Risks(ctx context.Context, a, b domain.RunID) map[string]strin
 	left, right := c.index.state[a], c.index.state[b]
 	if left == nil || right == nil || !left.live || !right.live || left.workspace == "" || left.workspace != right.workspace {
 		c.index.mu.Unlock()
-		return nil
+		return map[string]string{}
 	}
 	l, r := *left, *right
 	c.index.mu.Unlock()
+	if l.base == "" || l.base != r.base || l.tree == "" || r.tree == "" {
+		return map[string]string{}
+	}
 	key := pair{a, b, l.base, l.tree, r.tree, l.revision, r.revision}
-	comparable := l.base != "" && l.base == r.base && l.tree != "" && r.tree != ""
-	if comparable {
-		c.mu.Lock()
-		result, found := c.results[key]
-		c.mu.Unlock()
-		if found {
-			return result
+	c.mu.Lock()
+	check := c.results[key]
+	if check == nil && ctx.Err() == nil {
+		select {
+		case c.slots <- struct{}{}:
+			if len(c.results) >= 256 {
+				clear(c.results)
+			}
+			check = &comparison{done: make(chan struct{})}
+			c.results[key] = check
+			// A short hook deadline must not restart the same comparison
+			// on every call. Finish it once, with its own bounded deadline.
+			go c.check(key, l.files, r.files, check)
+		default:
 		}
 	}
-	// Use the whole intersection, not a sampled event. Structural changes
-	// are actionable even without a comparable patch.
-	if len(l.files) > len(r.files) {
-		l.files, r.files = r.files, l.files
+	c.mu.Unlock()
+	if check == nil {
+		return nil
 	}
-	result := make(map[string]string)
+	select {
+	case <-check.done:
+		return check.findings
+	case <-ctx.Done():
+		return nil
+	}
+}
+
+func (c *Checker) check(key pair, left, right map[string]string, check *comparison) {
+	defer close(check.done)
+	defer func() { <-c.slots }()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if len(left) > len(right) {
+		left, right = right, left
+	}
 	var shared []string
-	for path, x := range l.files {
-		y, ok := r.files[path]
-		if !ok {
-			continue
-		}
-		if x == "added" && y == "added" || x == "deleted" && y == "modified" || y == "deleted" && x == "modified" {
-			result[path] = "warning"
-		}
-		if comparable {
+	for path := range left {
+		if _, ok := right[path]; ok {
 			shared = append(shared, path)
 		}
 	}
-	if len(shared) == 0 || ctx.Err() != nil {
-		return result
-	}
-	select {
-	case c.slots <- struct{}{}:
-		defer func() { <-c.slots }()
-	default:
-		return result
-	}
 	slices.Sort(shared)
-	verified, err := c.compare(ctx, a, b, key.base, key.left, key.right, shared)
-	for path, risk := range verified {
-		result[path] = risk
-	}
+	verified, err := c.compare(ctx, key.a, key.b, key.base, key.left, key.right, shared)
 	if err != nil {
-		slog.Debug("overlap: compare snapshots", "left", a, "right", b, "error", err)
-		return result
+		slog.Debug("overlap: compare snapshots", "left", key.a, "right", key.b, "error", err)
 	}
-	c.mu.Lock()
-	if len(c.results) >= 256 {
-		clear(c.results)
+	if verified == nil {
+		verified = make(map[string]string)
 	}
-	c.results[key] = result
-	c.mu.Unlock()
-	return result
+	check.findings = verified
 }

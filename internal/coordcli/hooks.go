@@ -167,10 +167,8 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 		if !stopping && !hasNewMail(notices, seen.Mail) {
 			notices.Unread = 0
 		}
-		if stopping || notices.Overlap == seen.Overlap {
+		if stopping || status.OverlapsPending || notices.Overlap == seen.Overlap {
 			notices.Overlap = ""
-		}
-		if stopping {
 			announced.Overlap = seen.Overlap
 		}
 		defer writeHookNotices(path, announced)

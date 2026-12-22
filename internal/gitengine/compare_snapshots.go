@@ -83,7 +83,8 @@ func (e *Engine) compareTrees(ctx context.Context, call gitCall, baseTree, leftT
 	if leftTree == rightTree {
 		trees = trees[:1]
 	}
-	var changes [2]map[string]string
+	type change struct{ kind, mode, oid string }
+	var changes [2]map[string]change
 	for i, tree := range trees {
 		// merge-tree has no path filter. Bound the entire *change*, not
 		// just the paths of interest, before Git inflates any file bodies.
@@ -91,7 +92,7 @@ func (e *Engine) compareTrees(ctx context.Context, call gitCall, baseTree, leftT
 		if err != nil || over {
 			return nil, err
 		}
-		changes[i] = make(map[string]string)
+		changes[i] = make(map[string]change)
 		for raw != "" {
 			var header, path string
 			header, raw, _ = strings.Cut(raw, "\x00")
@@ -100,7 +101,7 @@ func (e *Engine) compareTrees(ctx context.Context, call gitCall, baseTree, leftT
 			if len(fields) != 5 || path == "" {
 				return nil, errors.New("gitengine: malformed raw snapshot diff")
 			}
-			changes[i][path] = fields[4]
+			changes[i][path] = change{fields[4], fields[1], fields[3]}
 			for j, mode := range fields[:2] {
 				if mode != "000000" && mode != "160000" {
 					blobs.WriteString(fields[j+2])
@@ -116,18 +117,21 @@ func (e *Engine) compareTrees(ctx context.Context, call gitCall, baseTree, leftT
 	pathBytes := 0
 	for _, path := range paths {
 		l, r := changes[0][path], changes[1][path]
-		if l == "" || r == "" {
+		if l.kind == "" || r.kind == "" {
 			continue
 		}
 		switch {
-		case l != "M" || r != "M":
+		case l == r:
+			// A session may already have integrated its peer's work.
+			risk[path] = "info"
+		case l.kind != "M" || r.kind != "M":
 			risk[path] = "warning"
 		case pathBytes+len(path)+1 <= 64<<10 && len(modified) < 1024:
 			modified = append(modified, path)
 			pathBytes += len(path) + 1
 		}
 	}
-	if len(risk)+len(modified) == 0 {
+	if leftTree == rightTree || len(risk)+len(modified) == 0 {
 		return risk, nil
 	}
 	sizes, over, err := e.runGitWith(ctx, call, blobs.Bytes(), DefaultPatchBytes, "cat-file", "--batch-check=%(objectsize)")
@@ -136,16 +140,13 @@ func (e *Engine) compareTrees(ctx context.Context, call gitCall, baseTree, leftT
 	}
 	budget := countBytesCap
 	for size := range strings.FieldsSeq(sizes) {
-		n, err := strconv.Atoi(size)
-		if err != nil || n < 0 || n > budget {
+		n, parseErr := strconv.Atoi(size)
+		if parseErr != nil || n < 0 || n > budget {
 			return risk, nil
 		}
 		budget -= n
 	}
-	var conflicts map[string]bool
-	if leftTree != rightTree {
-		conflicts, err = e.snapshotConflicts(ctx, call, baseTree, leftTree, rightTree)
-	}
+	conflicts, err := e.snapshotConflicts(ctx, call, baseTree, leftTree, rightTree)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -153,7 +154,7 @@ func (e *Engine) compareTrees(ctx context.Context, call gitCall, baseTree, leftT
 	// independent evidence from the two zero-context diffs.
 	if err == nil {
 		for _, path := range paths {
-			if conflicts[path] && changes[0][path] != "" && changes[1][path] != "" {
+			if conflicts[path] && changes[0][path].kind != "" && changes[1][path].kind != "" {
 				risk[path] = "conflict"
 			}
 		}
@@ -175,9 +176,6 @@ func (e *Engine) compareTrees(ctx context.Context, call gitCall, baseTree, leftT
 			return risk, err
 		}
 		sides[i] = snapshotSpans(patch)
-	}
-	if leftTree == rightTree {
-		sides[1] = sides[0]
 	}
 	for _, path := range remaining {
 		l, r := sides[0][path], sides[1][path]
@@ -218,15 +216,15 @@ func (e *Engine) comparisonObjects(ctx context.Context, run domain.RunID, tree s
 	}
 	if len(alternate) != 0 && strings.TrimSuffix(string(alternate), "\n") != filepath.Join(store, checkoutReaderDir, "objects") {
 		// VM and detached stores can borrow the workspace repository.
-		repo, err := e.borrowedRepo(store)
-		if err != nil {
-			return "", err
+		repo, repoErr := e.borrowedRepo(store)
+		if repoErr != nil {
+			return "", repoErr
 		}
 		if repo == "" {
 			return "", ErrSnapshotTreeMissing
 		}
 	}
-	if _, err := os.Stat(objects); err != nil {
+	if _, err = os.Stat(objects); err != nil {
 		return "", fmt.Errorf("%w: %w", ErrSnapshotTreeMissing, err)
 	}
 	recorded, err := e.snapshotRangeRecorded(ctx, store, tree)

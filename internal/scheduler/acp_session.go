@@ -514,6 +514,16 @@ func (s *Scheduler) RunCLI(ctx context.Context, run domain.RunID) string {
 // its guards pass: they refuse every second while a notice is overdue, and
 // the name can cost a container inspect.
 func (s *Scheduler) Wake(ctx context.Context, run domain.RunID, prompt string) error {
+	// A standalone Codex overlap notice must never revive an idle session.
+	// Mail accompanied by an overlap still follows normal mail admission.
+	if strings.HasPrefix(prompt, protocol.CoordOverlapLead) {
+		if s.attachedAppServer(run) {
+			if client := s.appServer.connected(run); client != nil {
+				return client.SteerOnly(ctx, s.wakeNamed(ctx, run, prompt))
+			}
+		}
+		return domain.ErrPromptNotSent
+	}
 	if s.agentNotRunning(run) {
 		return errors.New("scheduler: wake dropped: the agent is not running and its terminal runs a shell")
 	}

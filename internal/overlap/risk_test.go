@@ -9,6 +9,35 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 )
 
+func TestRiskSharesInFlightCheckPastCallerDeadline(t *testing.T) {
+	idx := NewIndex(nil, oneWorkspace, nil)
+	for _, run := range []domain.RunID{"a", "b"} {
+		idx.apply(events.Event{WorkspaceID: "shop", RunID: run, Payload: events.RunDiffPayload{
+			Base: "base", Tree: string(run), Files: []events.FileDiffStat{{Path: "shared"}},
+		}})
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	release := make(chan struct{})
+	calls := 0
+	checker := NewChecker(idx, func(ctx context.Context, _, _ domain.RunID, _, _, _ string, _ []string) (map[string]string, error) {
+		calls++
+		cancel()
+		select {
+		case <-release:
+			return map[string]string{"shared": "conflict"}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	first := checker.Risks(ctx, "a", "b")
+	close(release)
+	got := checker.Risks(t.Context(), "b", "a")
+	if first != nil || !maps.Equal(got, map[string]string{"shared": "conflict"}) || calls != 1 {
+		t.Fatalf("first %v, second %v after %d comparisons", first, got, calls)
+	}
+}
+
 func TestRiskTracksSnapshotsEvenWhenPathsDoNotChange(t *testing.T) {
 	idx := NewIndex(nil, oneWorkspace, nil)
 	diff := func(run domain.RunID, base, tree, kind string) {
@@ -26,7 +55,7 @@ func TestRiskTracksSnapshotsEvenWhenPathsDoNotChange(t *testing.T) {
 		return map[string]string{"a.go": "conflict"}, nil
 	})
 	ctx := t.Context()
-	if got := checker.Risks(ctx, "a", "b"); !maps.Equal(got, map[string]string{"a.go": "warning", "new.go": "warning"}) || calls != 0 {
+	if got := checker.Risks(ctx, "a", "b"); len(got) != 0 || calls != 0 {
 		t.Fatalf("incomparable snapshots: %v, checks %d", got, calls)
 	}
 	diff("b", "other", "b1", "modified")
@@ -42,7 +71,7 @@ func TestRiskTracksSnapshotsEvenWhenPathsDoNotChange(t *testing.T) {
 		t.Fatal("later edits to the same file did not escalate")
 	}
 	diff("b", "base", "b2", "deleted")
-	if got := checker.Risks(ctx, "a", "b"); calls != 3 || got["new.go"] != "warning" {
+	if got := checker.Risks(ctx, "a", "b"); calls != 3 || got["a.go"] != "conflict" {
 		t.Fatalf("same tree but changed file stats reused stale evidence: %v (%d checks)", got, calls)
 	}
 	idx.clear("b")

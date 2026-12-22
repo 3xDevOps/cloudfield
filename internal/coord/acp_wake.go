@@ -358,7 +358,13 @@ func (s *Service) overlapState(ctx context.Context, run domain.RunID) string {
 		slog.Debug("coord: enhanced wake: read overlaps", "run", run, "error", err)
 		return ""
 	}
-	return protocol.CoordOverlapState(s.overlapAlerts(ctx, run, active))
+	alerts, pending := s.overlapAlerts(ctx, run, active)
+	if pending {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.enhancedOverlaps[run]
+	}
+	return protocol.CoordOverlapState(alerts)
 }
 
 // wakeRefusal is a wake the agent refused. It counts as delivered only to

@@ -97,7 +97,7 @@ func (s *Service) hookRunStatus(ctx context.Context, run domain.RunID) (protocol
 	if err != nil {
 		return status, internalError(protocol.MethodCoordHookStatus, err)
 	}
-	status.Overlaps = s.overlapAlerts(ctx, run, active)
+	status.Overlaps, status.OverlapsPending = s.overlapAlerts(ctx, run, active)
 	return status, nil
 }
 
