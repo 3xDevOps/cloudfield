@@ -65,16 +65,17 @@ func readLogin(ctx context.Context, usage fallback.QuotaReader, account domain.A
 	return providers, err
 }
 
-// spentWindows is the windows of agent's usage that read 95% or more and
-// have not reset, every window included; ok is false when none was read.
-func spentWindows(providers []quota.Provider, agent string, now time.Time) (spent []quota.Window, ok bool) {
+// spentWindows is the windows of agent's usage that are spent for a login
+// with the usage limit and have not reset, every window included; ok is
+// false when none was read.
+func spentWindows(providers []quota.Provider, agent string, limit int, now time.Time) (spent []quota.Window, ok bool) {
 	for _, p := range providers {
 		if p.Provider != agent || p.Status != "ok" {
 			continue
 		}
 		ok = true
 		for _, w := range p.Windows {
-			if w.UsedPercent >= fallback.ExhaustedPercent && (w.ResetsAt == nil || w.ResetsAt.After(now)) {
+			if fallback.Spent(w, agent, limit, now) {
 				spent = append(spent, w)
 			}
 		}
@@ -85,7 +86,9 @@ func spentWindows(providers []quota.Provider, agent string, now time.Time) (spen
 // checkTeammateSignal reads a login afresh before a move acts on a signal
 // from a session its owner does not own: the signal comes from inside the
 // container and can be forged. It returns why the session stays when the
-// read shows no window spent, and "" when the move may go on.
+// read shows no window spent, and "" when the move may go on. The signal
+// says the vendor stopped the agent, so the owner's usage limit, which stops
+// none, does not confirm it.
 func (s *Scheduler) checkTeammateSignal(ctx context.Context, f *UsageFallback, run *domain.Run, from domain.Account) string {
 	if run.MemberID == from.Member && run.HomeMember() == from.Member {
 		return ""
@@ -100,7 +103,7 @@ func (s *Scheduler) checkTeammateSignal(ctx context.Context, f *UsageFallback, r
 				providers[i].Status = "ok"
 			}
 		}
-		if spent, _ := spentWindows(providers, run.Harness, now); len(spent) > 0 {
+		if spent, _ := spentWindows(providers, run.Harness, domain.NoUsageLimit, now); len(spent) > 0 {
 			return ""
 		}
 	}
@@ -116,7 +119,7 @@ func (s *Scheduler) noteRunOut(ctx context.Context, f *UsageFallback, run *domai
 	}
 	providers, err := readLogin(ctx, f.Usage, from, false)
 	if err == nil {
-		if _, read := spentWindows(providers, run.Harness, time.Now()); read {
+		if _, read := spentWindows(providers, run.Harness, domain.NoUsageLimit, time.Now()); read {
 			return
 		}
 	}
@@ -190,8 +193,9 @@ func (s *Scheduler) triedLogins(ctx context.Context, f *UsageFallback, run *doma
 	for i, account := range tried {
 		names[i] = s.accountLabel(ctx, account, run.Harness)
 		providers, err := readLogin(ctx, f.Usage, account, false)
-		spent, _ := spentWindows(providers, run.Harness, now)
-		if err != nil || len(spent) == 0 {
+		login, loginErr := fallback.LoginSettings(ctx, s.cfg.Store, account, run.Harness)
+		spent, _ := spentWindows(providers, run.Harness, login.UsageLimit, now)
+		if err != nil || loginErr != nil || len(spent) == 0 {
 			known = false
 			continue
 		}

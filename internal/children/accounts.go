@@ -96,6 +96,14 @@ func (s *Service) choices(ctx context.Context, p *policy) ([]protocol.ChildChoic
 			}
 			if ok && used >= fallback.ExhaustedPercent {
 				list[i].Status, list[i].Detail = choiceExhausted, fmt.Sprintf("%s's %s usage is at %.0f%%", c.AccountName, c.Harness, used)
+				// Exhausted, dispatch stays on the login it starts from.
+				login, err := fallback.LoginSettings(ctx, s.cfg.Store, start, c.Harness)
+				if err != nil {
+					return nil, err
+				}
+				if login.UsageLimit < domain.NoUsageLimit {
+					list[i].Detail = fmt.Sprintf("%s's %s usage is at its %d%% usage limit", c.AccountName, c.Harness, login.UsageLimit)
+				}
 			}
 		}
 		out = append(out, list...)
