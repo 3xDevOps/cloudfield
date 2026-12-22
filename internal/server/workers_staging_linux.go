@@ -355,6 +355,12 @@ func (s *workerSessions) stageSaved(ctx context.Context, run domain.RunID, r wor
 		return err
 	}
 	released, ok, err := s.placer.Reservation(string(run), src.Generation)
+	// A confirmed release of a sandbox the team's controller made at an
+	// earlier epoch is read as that controller stored it: madeCreate
+	// refuses one of another key.
+	if errors.Is(err, workerplacement.ErrSuperseded) {
+		released, ok, err = s.placer.Superseded(string(run), src.Generation)
+	}
 	if err != nil {
 		return err
 	}
