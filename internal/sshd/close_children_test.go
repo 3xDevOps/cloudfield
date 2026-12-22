@@ -189,19 +189,28 @@ func TestCloseCheckCountsADeliveredSubsessionAsEnded(t *testing.T) {
 	}
 }
 
-// gaugedGit notes how many reads run at once.
+// gaugedGit notes how many reads run at once. The first waits for a second
+// beside it, so checks that run side by side always show it.
 type gaugedGit struct {
 	*fakeGit
 	gauge    sync.Mutex
 	now, max int
+	beside   chan struct{}
 }
 
 func (g *gaugedGit) Landed(ctx context.Context, ws domain.WorkspaceID, base, tip, since string) (bool, error) {
 	g.gauge.Lock()
 	g.now++
+	if g.max < 2 && g.now == 2 {
+		close(g.beside)
+	}
 	g.max = max(g.max, g.now)
+	beside := g.beside
 	g.gauge.Unlock()
-	time.Sleep(5 * time.Millisecond)
+	select {
+	case <-beside:
+	case <-time.After(30 * time.Second):
+	}
 	defer func() {
 		g.gauge.Lock()
 		g.now--
@@ -212,7 +221,7 @@ func (g *gaugedGit) Landed(ctx context.Context, ws domain.WorkspaceID, base, tip
 
 func TestCloseChecksRunSideBySideInOrder(t *testing.T) {
 	t.Parallel()
-	git := &gaugedGit{}
+	git := &gaugedGit{beside: make(chan struct{})}
 	e := newTestEnv(t, func(c *Config) {
 		git.fakeGit = c.Git.(*fakeGit)
 		c.Git = git
@@ -249,7 +258,7 @@ func TestCloseChecksRunSideBySideInOrder(t *testing.T) {
 		if git.max < 2 || git.max > closeChecksAtOnce {
 			t.Errorf("%s made %d reads at once, want 2 to %d", method, git.max, closeChecksAtOnce)
 		}
-		git.max = 0
+		git.max, git.beside = 0, make(chan struct{})
 	}
 	res, perr := e.srv.runReviewFinished(t.Context(), e.member.ID, json.RawMessage(`{}`))
 	if perr != nil {

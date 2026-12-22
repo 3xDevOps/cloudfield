@@ -136,7 +136,7 @@ func (s *Server) workHeld(ctx context.Context, parent, child *domain.Run) (held 
 	if !ok || parent.WorkspaceID != child.WorkspaceID {
 		return false, ""
 	}
-	bounded, cancel := context.WithTimeout(ctx, landedLeft(ctx))
+	bounded, cancel := context.WithTimeout(ctx, s.landedLeft(ctx))
 	defer cancel()
 	held, err := git.Holds(bounded, child.WorkspaceID, parent.LastCommit, child.LastCommit, child.BaseCommit)
 	if err != nil {

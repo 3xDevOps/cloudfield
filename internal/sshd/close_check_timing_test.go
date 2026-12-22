@@ -138,9 +138,10 @@ func seedFinishedSessions(t *testing.T, e *testEnv, git *gitengine.Engine, sessi
 }
 
 // TestCloseCheckOfManyFinishedSessions reads real commits. It logs how long
-// each check takes; CLOSE_CHECK_TIMING=100x4x50 sets the sessions, the
+// each check takes, without limits; CLOSE_CHECK_TIMING=100x4x50 sets the sessions, the
 // subsessions of each and the commits on main that write their files (0 when
-// left out), and then a check may leave some work unread in time.
+// left out) and keeps production's limits, so a check may leave some work
+// unread in time.
 func TestCloseCheckOfManyFinishedSessions(t *testing.T) {
 	sessions, kids, history := 3, 4, 2
 	timing := os.Getenv("CLOSE_CHECK_TIMING")
@@ -159,7 +160,12 @@ func TestCloseCheckOfManyFinishedSessions(t *testing.T) {
 		return git
 	}
 	git := engine()
-	e := newTestEnv(t, func(c *Config) { c.Git = git })
+	e := newTestEnv(t, func(c *Config) {
+		c.Git = git
+		if timing != "" {
+			c.closeLimits = defaultCloseLimits
+		}
+	})
 	leads, unmerged := seedFinishedSessions(t, e, git, sessions, kids, history)
 	// A new engine remembers nothing, as after a restart.
 	restart := func() {
@@ -180,8 +186,7 @@ func TestCloseCheckOfManyFinishedSessions(t *testing.T) {
 				if !want[w.Subsession] {
 					wrong++
 				}
-				// Read as JSON, so the test also builds where the field is not there.
-				if raw, err := json.Marshal(w); err == nil && strings.Contains(string(raw), `"unconfirmed":true`) {
+				if w.Unconfirmed {
 					unconfirmed++
 				}
 			}

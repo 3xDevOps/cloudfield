@@ -34,11 +34,10 @@ const (
 	// fills them over its next searches.
 	prBranchReadsPerSearch = 10
 	// prRefreshReads bounds the pull requests one run.close_check reads
-	// again, prRefreshAtOnce how many at a time and prRefreshWait how long
-	// it waits for them; one is read at most every prRefreshEvery.
+	// again and prRefreshAtOnce how many at a time; one is read at most
+	// every prRefreshEvery.
 	prRefreshReads  = 20
 	prRefreshAtOnce = 5
-	prRefreshWait   = 3 * time.Second
 	prRefreshEvery  = 30 * time.Second
 	prTriedLimit    = 1024
 	// prReadsAtOnce and prReadsPerMinute are the close check reads of a
@@ -279,7 +278,7 @@ func (s *Server) refreshPullRequests(ctx context.Context, actor permissions.Acto
 		}
 	}
 	slices.SortStableFunc(open, func(a, b read) int { return a.tried.Compare(b.tried) })
-	bounded, cancel := context.WithTimeout(ctx, prRefreshWait)
+	bounded, cancel := context.WithTimeout(ctx, s.cfg.closeLimits.pullRequests)
 	defer cancel()
 	if len(open) == 0 || !s.beginHandler() {
 		return

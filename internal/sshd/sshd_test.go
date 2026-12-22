@@ -1533,6 +1533,11 @@ func newScopedTestEnv(t *testing.T, mod func(*Config)) *testEnv {
 // so tests in parallel ran out of memory under -race.
 var testSealing = make(chan struct{}, 1)
 
+// roomyCloseLimits never run out, so what a test's close check warns of does
+// not depend on how busy the machine is.
+var roomyCloseLimits = closeLimits{session: 10 * time.Minute, request: 10 * time.Minute, finished: 10 * time.Minute,
+	fetch: time.Minute, pullRequests: time.Minute}
+
 func buildTestEnv(t *testing.T, mod func(*Config), signer ssh.Signer, seed, scoped bool) *testEnv {
 	t.Helper()
 	ctx := context.Background()
@@ -1593,6 +1598,7 @@ func buildTestEnv(t *testing.T, mod func(*Config), signer ssh.Signer, seed, scop
 		Git:         e.git,
 		PTY:         e.pty,
 		Runs:        e.runs,
+		closeLimits: roomyCloseLimits,
 	}
 	cfg.Services.Rooms = &persistentRoomService{db: db}
 	if mod != nil {

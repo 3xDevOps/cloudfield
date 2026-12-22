@@ -57,7 +57,7 @@ func (s *Server) runCloseCheck(ctx context.Context, member domain.MemberID, para
 		return nil, rpcError(err)
 	}
 	s.refreshPullRequests(ctx, actor, p.RunIDs, true)
-	ctx = context.WithValue(ctx, landedByKey{}, time.Now().Add(landedRequestBudget))
+	ctx = context.WithValue(ctx, landedByKey{}, time.Now().Add(s.cfg.closeLimits.request))
 	ctx = context.WithValue(ctx, closeSlotsKey{}, make(closeSlots, closeChecksAtOnce))
 	var ids []string
 	for _, id := range p.RunIDs {
@@ -267,27 +267,35 @@ type WorkLander interface {
 	Holds(ctx context.Context, ws domain.WorkspaceID, holder, tip, since string) (bool, error)
 }
 
-const (
-	// landedBudget bounds one session's read of the repository for merged
-	// work, and landedRequestBudget those of one request; a later check
-	// goes on from where a read stopped.
-	landedBudget        = 2 * time.Second
-	landedRequestBudget = 8 * time.Second
-	// landedRefreshWait is how long a check waits for the base branch to
-	// be fetched, and landedRefreshEvery how often a workspace's is.
-	landedRefreshWait  = 3 * time.Second
-	landedRefreshEvery = 30 * time.Second
-)
+// landedRefreshEvery is how often a workspace's base branch is fetched for
+// close checks at most.
+const landedRefreshEvery = 30 * time.Second
+
+// closeLimits are how long the parts of a close check may take.
+type closeLimits struct {
+	// session bounds one session's read of the repository for merged work,
+	// and request those of one request; a later check goes on from where a
+	// read stopped. finished is request for a check of Mark all complete: a
+	// person waits for it, while its close has all of request, since a
+	// warning it has no time to clear refuses it.
+	session, request, finished time.Duration
+	// fetch is how long a check waits for the base branch to be fetched,
+	// and pullRequests for pull requests to be read again from GitHub.
+	fetch, pullRequests time.Duration
+}
+
+var defaultCloseLimits = closeLimits{session: 2 * time.Second, request: 8 * time.Second, finished: 3 * time.Second,
+	fetch: 3 * time.Second, pullRequests: 3 * time.Second}
 
 // landedByKey holds the time by which a request's reads of merged work end.
 type landedByKey struct{}
 
 // landedLeft is how long one session's read of merged work may take now.
-func landedLeft(ctx context.Context) time.Duration {
+func (s *Server) landedLeft(ctx context.Context) time.Duration {
 	if by, ok := ctx.Value(landedByKey{}).(time.Time); ok {
-		return min(landedBudget, time.Until(by))
+		return min(s.cfg.closeLimits.session, time.Until(by))
 	}
-	return landedBudget
+	return s.cfg.closeLimits.session
 }
 
 // fetchlessKey marks a check that only reads what the server holds, as a
@@ -316,7 +324,7 @@ func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.R
 	}
 	onward := s.onwardBranches(ctx, run, prs)
 	landed := func() bool {
-		left := landedLeft(ctx)
+		left := s.landedLeft(ctx)
 		if left <= 0 {
 			doubt = mergeNotInTime
 			return false
@@ -343,12 +351,12 @@ func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.R
 		return true, ""
 	}
 	by, bounded := ctx.Value(landedByKey{}).(time.Time)
-	if !refresh || s.cfg.Services.Mirrors == nil || bounded && time.Until(by) < landedRefreshWait {
+	if !refresh || s.cfg.Services.Mirrors == nil || bounded && time.Until(by) < s.cfg.closeLimits.fetch {
 		return false, doubt
 	}
 	fetched, started := s.refreshLanded(ctx, run.WorkspaceID)
 	// At least a millisecond, so a fetch that ended is always seen.
-	timeout := time.NewTimer(max(time.Until(started.Add(landedRefreshWait)), time.Millisecond))
+	timeout := time.NewTimer(max(time.Until(started.Add(s.cfg.closeLimits.fetch)), time.Millisecond))
 	defer timeout.Stop()
 	select {
 	case <-fetched:
