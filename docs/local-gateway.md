@@ -1398,7 +1398,12 @@ waiting 3 seconds; a workspace with no mirror knows only what members
 pushed. One session's read of the repository takes at most 2 seconds over
 all its branches and one call's reads 8 seconds; a read cut short, or
 one that fails, answers not merged, and the next call goes on from where it
-stopped. Git before 2.38 on the server cannot read a squash. A merged pull request recorded for the session's own
+stopped. Such a read cut short leaves `"unconfirmed":true` on the
+`unmerged_work` warning, which then says to check again. A subsession has no
+`unmerged_work` of its own when the last commit of the session it was started
+under holds its work, by the same rule, and that session's own work is
+merged or warned of, or `outcome` is `completed`. Finding that takes at most 2 more seconds, within the
+call's 8. The server checks 8 sessions at a time. Git before 2.38 on the server cannot read a squash. A merged pull request recorded for the session's own
 repository after its last commit counts too. `idle_since` is when a person
 last used the session ([Idle release](failure-handling.md#idle-release)),
 or, for a session no server has recorded that for, when its status, reason
@@ -1407,7 +1412,9 @@ is optional: `merged`, `abandoned` or `completed` (Mark complete); `merged`
 skips `unmerged_work`. It reads like `run.get`, so any approved
 member may call it; a session that does not exist answers with its own
 `error` and leaves the others unaffected. Each warning has a `kind`, a `detail`
-sentence and, where it applies, `url`, `count` and `run_ids`. A subsession that
+sentence and, where it applies, `url`, `count` and `run_ids`. `other_sessions`
+counts the sessions of the warning you cannot reach, which `run_ids` leaves
+out. A subsession that
 closes with the session adds its own `pull_request`, `unmerged_work`,
 `unpublished` and `awaited` warnings, with `subsession` naming it; their `detail` does not repeat the subsession:
 
@@ -1415,11 +1422,11 @@ closes with the session adds its own `pull_request`, `unmerged_work`,
 | --- | --- |
 | `protected` | The session is protected (`cfd protect`). |
 | `pull_request` | A pull request recorded for it was neither merged nor closed when Cloudfield last checked it; `url` links it and `observed_at` is when that was. The check first reads such pull requests of the session and of the subsessions that close with it again from GitHub, with the GitHub login of each session's home, longest untried first, at most 20 for one call and waiting 3 seconds in all. A session's pull request is read at most once every 30 seconds, by all checks together and whether or not the read succeeds, and one login makes at most 40 of these reads at once and 10 more each minute. One the check did not read, or could not, still warns with its old `observed_at`. The check does not wait for the search for pull requests the agent opened with `gh`: it starts one, at most once a minute and otherwise when that minute ends, and a later check reads what it records. |
-| `unmerged_work` | Its branch has commits past its base, `merged_pull_request` is false and no open pull request is recorded for its own repository. |
+| `unmerged_work` | Its branch has commits past its base, `merged_pull_request` is false and no open pull request is recorded for its own repository. `unconfirmed` is true when the check ran out of time. |
 | `unpublished` | A branch of a subsession Cloudfield has not published, or a checkout it kept for one, whose work may be in no commit; `detail` has git's error. Only `run.review_finished` lists the session's own. |
-| `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. While its reported success stands, the reports and notices of its attached subsessions that have ended do not count: they do not wake a finished session, so they wait unread for its next turn. |
+| `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, without what an inbox read returned before it reported the success awaiting review, unless that is a question it never answered; or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. While its reported success stands, the reports and notices of its attached subsessions that have ended do not count: they do not wake a finished session, so they wait unread for its next turn. |
 | `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |
-| `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `run_ids`. One that has ended is listed only for a warning of its own: `ended_run_ids` names those, and `count` is the open ones. |
+| `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `run_ids`. One that has ended, or is live and finished or answered, is listed only for a warning of its own: `ended_run_ids` names those, and `count` is the open ones. |
 
 Closing stays allowed: `run.close` and `run.review` do not read the check.
 The dashboard, `cfd close` and the connector's close tools show the
@@ -1444,7 +1451,9 @@ lists only the sessions Needs you shows under Finished. `warnings` are
 `run.close_check`'s for `completed`, without the session's own
 `pull_request` and `unmerged_work`, plus kind `unpublished` for each branch
 Cloudfield has not published or kept a checkout for; a check that fails is
-the row's `error`. `acknowledge` has one entry for each warning: its kind,
+the row's `error`. The check fetches no base branch. It reads the
+subsessions' open pull requests again from GitHub, within the limits of
+`run.close_check`; `close` does not. `acknowledge` has one entry for each warning: its kind,
 then `/` and the subsession it is about, then `#` and its count, if any.
 `{"close":[{"run_id":"...","status_seq":N,"acknowledge":["messages#1"]}, ...]}`,
 up to 200 sessions, each with the `status_seq` and, to close it despite its
