@@ -16,10 +16,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/egress"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/vmkind"
-	"github.com/3xDevOps/cloudfield/internal/workercheck"
 )
-
-var _ workercheck.Taps = (*TeamTaps)(nil)
 
 // nftLog stands in for nft: it keeps each table it loaded, and loads none
 // while told to fail.
