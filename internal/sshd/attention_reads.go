@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	acp "github.com/coder/acp-go-sdk"
+
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
@@ -23,6 +25,23 @@ var sessionReasonKinds = map[string]bool{
 	protocol.AttentionKindEnded:        true,
 }
 
+// toolKinds and optionKinds are the kinds ACP defines of a tool call and of
+// a permission option.
+var (
+	toolKinds = []acp.ToolKind{acp.ToolKindRead, acp.ToolKindEdit, acp.ToolKindDelete, acp.ToolKindMove, acp.ToolKindSearch,
+		acp.ToolKindExecute, acp.ToolKindThink, acp.ToolKindFetch, acp.ToolKindSwitchMode, acp.ToolKindOther}
+	optionKinds = []acp.PermissionOptionKind{acp.PermissionOptionKindAllowOnce, acp.PermissionOptionKindAllowAlways,
+		acp.PermissionOptionKindRejectOnce, acp.PermissionOptionKindRejectAlways}
+)
+
+// knownKind is kind when known holds it, else "".
+func knownKind[K ~string](kind string, known []K) string {
+	if slices.Contains(known, K(kind)) {
+		return kind
+	}
+	return ""
+}
+
 // attentionReads puts in each item, in place of what a carried session
 // wrote that member's agent does not read, what it reads: its title as Reads
 // reads the run, and the line for a status reason the session wrote, the
@@ -32,7 +51,8 @@ var sessionReasonKinds = map[string]bool{
 // question it asks (hideQuestion) and the label of a default it
 // took, and its agent's request: its id and its options' ids as
 // Reads.RequestID and Reads.OptionID give them, its title and its
-// options' labels, with no form or link. A request the
+// options' labels, with no form or link, and its tool kind and its options'
+// kinds where ACP defines them (knownKind). A request the
 // server raised for it reads as the server wrote it, a carried session's
 // to its person as Name. An entry of Kept reads by its own session: its
 // title as an item's, its branch as Reads.Head and its reason as Reads.Text
@@ -120,8 +140,10 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, bui
 			default:
 				r.ID = reads.RequestID(id, r.ID)
 				r.Title, r.Schema, r.URL = line, nil, ""
-				for o := range r.Options {
-					r.Options[o].ID, r.Options[o].Label = reads.OptionID(id, r.Options[o].ID), line
+				r.ToolKind = knownKind(r.ToolKind, toolKinds)
+				for i := range r.Options {
+					o := &r.Options[i]
+					o.ID, o.Label, o.Kind = reads.OptionID(id, o.ID), line, knownKind(o.Kind, optionKinds)
 				}
 			}
 		}

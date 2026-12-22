@@ -491,3 +491,77 @@ func TestAnItemWhoseSessionIsGoneFailsTheList(t *testing.T) {
 		t.Errorf("the list reads %+v, %v, want the session not found", items, err)
 	}
 }
+
+// TestARequestsKindsReadAsTheProtocolsWords: an outsider's Assistant reads
+// a carried session's request with its tool kind and its options' kinds
+// where the protocol defines them, and with an empty one in place of any
+// other; the session's owner in person, and that Assistant for an ordinary
+// session, read every kind as written.
+func TestARequestsKindsReadAsTheProtocolsWords(t *testing.T) {
+	c := newLiftEnv(t)
+	f := keptFamily{testEnv: c.testEnv, t: t}
+	_, bob := addMember(t, c.testEnv, "Bob", domain.RoleCollaborator, false)
+	request := func(tool string, options ...string) acphost.Request {
+		r := acphost.Request{ID: "ask-1", Kind: acphost.RequestPermission, Title: "run", ToolKind: tool}
+		for i, kind := range options {
+			r.Options = append(r.Options, acphost.Option{ID: fmt.Sprint("o", i), Name: "option", Kind: kind})
+		}
+		return r
+	}
+	kinds := func(r *protocol.AttentionRequest) []string {
+		if r == nil {
+			return nil
+		}
+		out := []string{r.ToolKind}
+		for _, o := range r.Options {
+			out = append(out, o.Kind)
+		}
+		return out
+	}
+	var known []acphost.Request
+	for _, tool := range []string{"read", "edit", "delete", "move", "search", "execute", "think", "fetch", "switch_mode", "other"} {
+		known = append(known, request(tool, "allow_once", "allow_always", "reject_once", "reject_always"))
+	}
+	for _, ordinary := range []bool{false, true} {
+		run := f.session("typed")
+		if err := c.store.CreateRun(t.Context(), run); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.store.UpdateRunStatus(t.Context(), run.ID, domain.RunNeedsAttention, "", domain.ActivityNeedsYou, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if !ordinary {
+			if _, err := c.db.AdoptCarriedTrees(t.Context(), c.member.ID, []domain.RunID{run.ID}, "dev-test", time.Now()); err != nil {
+				t.Fatalf("carry the tree: %v", err)
+			}
+		}
+		if err := c.db.TransferRun(t.Context(), run.ID, bob.ID); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range append(slices.Clone(known), request("quokka", "allow_once", "quokka"), request("Execute", "", "allow_once ")) {
+			c.runs.mu.Lock()
+			c.runs.acpPending = map[domain.RunID][]acphost.Request{run.ID: {r}}
+			c.runs.mu.Unlock()
+			written := []string{r.ToolKind}
+			for _, o := range r.Options {
+				written = append(written, o.Kind)
+			}
+			want := written
+			if !ordinary {
+				switch r.ToolKind {
+				case "quokka":
+					want = []string{"", "allow_once", ""}
+				case "Execute":
+					want = []string{"", "", ""}
+				}
+			}
+			if got := kinds(attentionItems(t, c.testEnv, bob.ID, protocol.AttentionListParams{})[run.ID].Request); !slices.Equal(got, written) {
+				t.Errorf("ordinary %v: Bob reads the kinds %q, want %q", ordinary, got, written)
+			}
+			items, _ := assistantItems(t, c.testEnv, bob.ID)
+			if got := kinds(items[run.ID].Request); !slices.Equal(got, want) {
+				t.Errorf("ordinary %v: Bob's Assistant reads the kinds %q, want %q", ordinary, got, want)
+			}
+		}
+	}
+}
