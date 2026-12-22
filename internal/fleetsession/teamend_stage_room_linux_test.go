@@ -3,9 +3,11 @@
 package fleetsession_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -15,6 +17,8 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/fleetsession"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
+	"github.com/3xDevOps/cloudfield/internal/hostlink/teamend"
+	"github.com/3xDevOps/cloudfield/internal/hostvm"
 )
 
 // room stands in for the machine's disk ledger: it keeps what each stage
@@ -160,13 +164,16 @@ func TestAStageStreamIsRefusedBeforeItsBytes(t *testing.T) {
 // The machine books room for all the bytes a stage stream names before it
 // reads one, and holds it until the stream ends, however it ends: kept,
 // left before its commit, or refused for bytes that are not the ones
-// named.
+// named. A step kept before and asked again books its bytes again and is
+// answered as kept, and has its bytes read only while the machine would
+// take the step anew.
 func TestAStageStreamBooksItsBytesUntilItEnds(t *testing.T) {
 	e := newTeamEnd(t, nil)
 	if err := e.b.Limit(); err != nil {
 		t.Fatal(err)
 	}
 	e.b.Sessions().LocalReady(true)
+	e.b.Residents().BindStages(filepath.Join(e.b.Dir(), "staged"), func(context.Context, hostvm.Binding) error { return nil })
 	pack, disk := []byte("the pack of the session's base commit\n"), []byte("the session's state disk\n")
 	booked := func(what string, want ...uint64) {
 		t.Helper()
@@ -183,10 +190,24 @@ func TestAStageStreamBooksItsBytesUntilItEnds(t *testing.T) {
 		t.Fatalf("a fresh checkout was answered %q then %q", received, kept)
 	}
 	booked("a kept pack", uint64(len(pack)))
+	if received, kept := e.fresh(t, "create-a", pack); received != linkwire.Taken || kept != linkwire.Taken || len(e.disks.made()) != 1 {
+		t.Fatalf("the same checkout, its answer lost, was answered %q then %q, with %d made", received, kept, len(e.disks.made()))
+	}
+	booked("the same pack asked again", uint64(len(pack)), uint64(len(pack)))
+	e.b.Sessions().LocalReady(false)
+	again := e.open(t, linkwire.StageStream)
+	if err := linkwire.WriteHeader(again, e.freshHeader(t, "create-a", pack)); err != nil {
+		t.Fatal(err)
+	}
+	if got := answered(t, again); got != linkwire.Refused {
+		t.Fatalf("a kept checkout asked again on a machine that takes no new VM was answered %q before its bytes", got)
+	}
+	e.b.Sessions().LocalReady(true)
+	booked("a kept pack refused its bytes", uint64(len(pack)), uint64(len(pack)))
 	if received, kept := e.state(t, "create-a", disk); received != linkwire.Taken || kept != linkwire.Taken {
 		t.Fatalf("a state disk was answered %q then %q", received, kept)
 	}
-	booked("a kept state disk", uint64(len(pack)), uint64(len(disk)))
+	booked("a kept state disk", uint64(len(pack)), uint64(len(pack)), uint64(len(disk)))
 
 	left := e.open(t, linkwire.StageStream)
 	other := []byte("another state disk\n")
@@ -209,7 +230,7 @@ func TestAStageStreamBooksItsBytesUntilItEnds(t *testing.T) {
 	if err := left.Close(); err != nil {
 		t.Fatal(err)
 	}
-	booked("a stream left before its commit", uint64(len(pack)), uint64(len(disk)), uint64(len(other)))
+	booked("a stream left before its commit", uint64(len(pack)), uint64(len(pack)), uint64(len(disk)), uint64(len(other)))
 
 	wrong := e.open(t, linkwire.StageStream)
 	h.State = linkwire.ImageOf(int64(len(other)), sha256.Sum256(disk))
@@ -222,8 +243,28 @@ func TestAStageStreamBooksItsBytesUntilItEnds(t *testing.T) {
 	if got := answered(t, wrong); got != linkwire.Refused {
 		t.Fatalf("bytes that are not of their digest were answered %q", got)
 	}
-	booked("bytes that are not of their digest", uint64(len(pack)), uint64(len(disk)), uint64(len(other)), uint64(len(other)))
+	booked("bytes that are not of their digest", uint64(len(pack)), uint64(len(pack)), uint64(len(disk)), uint64(len(other)), uint64(len(other)))
 	if e.disks.staged() != 1 {
 		t.Errorf("%d state disks were staged, want the one that was kept", e.disks.staged())
+	}
+}
+
+// A machine whose stage end books no room refuses a stream that brings
+// bytes on its header, and makes nothing.
+func TestAStageStreamIsRefusedWhereTheMachineBooksNoRoom(t *testing.T) {
+	e := newTeamEndWith(t, nil, func(s *teamend.Stage) { s.Room = nil })
+	if err := e.b.Limit(); err != nil {
+		t.Fatal(err)
+	}
+	e.b.Sessions().LocalReady(true)
+	ch := e.open(t, linkwire.StageStream)
+	if err := linkwire.WriteHeader(ch, e.freshHeader(t, "create-a", []byte("the pack\n"))); err != nil {
+		t.Fatal(err)
+	}
+	if got := answered(t, ch); got != linkwire.Refused {
+		t.Fatalf("the header was answered %q", got)
+	}
+	if made := e.disks.made(); len(made) != 0 {
+		t.Errorf("the refused stream made %+v", made)
 	}
 }
