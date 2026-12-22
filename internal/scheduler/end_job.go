@@ -764,9 +764,6 @@ func (s *Scheduler) saveForEnd(ctx context.Context, entry *supervised, intent *e
 			err = s.checkUncarried(ctx, run)
 		}
 	}
-	if err == nil && vmCheckout && intent.Kind != endKindReleasing {
-		s.copyForParent(ctx, run)
-	}
 	if err != nil {
 		slog.Warn("scheduler: check what a commit cannot carry", "run", run, "error", err)
 	} else if intent.Timed == nil && saved && cid != "" && s.parks != nil && s.cfg.WorkProof != nil {
@@ -996,7 +993,7 @@ func (s *Scheduler) dropCheckout(ctx context.Context, entry *supervised, evidenc
 	}
 	r, err := s.cfg.Store.GetRun(ctx, entry.runID)
 	if err == nil {
-		err = s.removeCheckoutByRule(ctx, r, evidenceKey, s.checkUncarried)
+		err = s.removeCheckoutByRule(ctx, r, evidenceKey)
 	}
 	if err != nil {
 		slog.Warn("scheduler: remove the checkout of an ended session", "run", entry.runID, "error", err)

@@ -48,8 +48,7 @@ func TestAParentCannotDiscardAFailedFinalCommit(t *testing.T) {
 
 // A subsession's kept checkout does not let its parent discard another
 // repository's work that was never saved, which the parent was not told of:
-// nothing is deleted, and the refusal names the repository. A keep of files
-// no commit holds is refused the same way.
+// nothing is deleted, and the refusal names the repository.
 func TestAParentsDiscardRefusesUnsavedWorkOfAnotherRepository(t *testing.T) {
 	t.Parallel()
 	for outcome, spoil := range map[domain.PublishOutcome]func(t *testing.T, repo string, extra domain.RunRepo) string{
@@ -84,24 +83,17 @@ func TestAParentsDiscardRefusesUnsavedWorkOfAnotherRepository(t *testing.T) {
 			if len(before) != 2 || before[0].Outcome != domain.PublishCheckoutKept || before[1].Outcome != outcome {
 				t.Fatalf("rows after the end %+v, want the kept checkout and %s", before, outcome)
 			}
-			attached := func() error { return nil }
-			_, err := e.sched.DiscardKeptForParent(t.Context(), child.ID, parent.ID, attached)
-			refusals := map[string]error{"discard": err}
-			if outcome == domain.PublishCommitFailed {
-				_, refusals["keep"] = e.sched.KeepForParent(t.Context(), child.ID, parent.ID, attached)
-			}
-			for what, err := range refusals {
-				if err == nil || !strings.Contains(err.Error(), `repository "docs", branch `+extra.Branch+" ("+string(outcome)+")") {
-					t.Errorf("%s = %v, want it refused with docs and %s named", what, err, outcome)
-				}
+			_, err := e.sched.DiscardKeptForParent(t.Context(), child.ID, parent.ID, func() error { return nil })
+			if err == nil || !strings.Contains(err.Error(), `repository "docs", branch `+extra.Branch+" ("+string(outcome)+")") {
+				t.Errorf("discard = %v, want it refused with docs and %s named", err, outcome)
 			}
 			for _, kept := range []string{work, child.Worktree} {
 				if _, err := os.Stat(kept); err != nil {
-					t.Errorf("a refusal deleted a checkout: %v", err)
+					t.Errorf("the refused discard deleted a checkout: %v", err)
 				}
 			}
 			if after := e.refusals(t, child.ID); len(after) != 2 {
-				t.Errorf("rows after the refusals %+v, want both", after)
+				t.Errorf("rows after the refused discard %+v, want both", after)
 			}
 		})
 	}

@@ -1,7 +1,6 @@
 package children
 
 import (
-	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -12,57 +11,58 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
-// A parent settles the kept checkout of its own attached subsession once
+// A parent discards the kept checkout of its own attached subsession once
 // that ended. Any other session's is refused with why: an open subsession's,
 // one a handoff detached, one never started, and a session that is not its
 // subsession.
-func TestAParentSettlesOnlyItsEndedSubsessionsCheckout(t *testing.T) {
-	for _, method := range []string{"child.discard", "child.keep"} {
-		t.Run(method, func(t *testing.T) {
-			h := newHarness(t)
-			h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
-			parent, other := h.run(h.ada.ID, domain.LaunchACP, "parent"), h.run(h.ada.ID, domain.LaunchACP, "other")
-			child := domain.RunID(h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "review"}).RunID)
-			call := func(from domain.RunID) (any, error) {
-				return h.svc.HandleAgent(h.ctx, from, method, json.RawMessage(`{"run_id":"`+string(child)+`"}`))
-			}
-			refused := func(from domain.RunID, want int, words string) {
-				t.Helper()
-				if _, err := call(from); code(err) != want || !strings.Contains(err.Error(), words) {
-					t.Fatalf("%s from %s = %v, want %d with %q", method, from, err, want, words)
-				}
-				if len(h.runs.settledKept) != 0 {
-					t.Fatalf("a refused %s reached the scheduler: %v", method, h.runs.settledKept)
-				}
-			}
-			refused(parent.ID, protocol.CodeInvalidState, "never started")
-			h.settle()
-			refused(parent.ID, protocol.CodeInvalidState, "has not ended (running); end it first with aether-internal subsession cancel --run-id "+string(child))
-			h.end(child, domain.RunCompleted, "")
-			refused(other.ID, protocol.CodeNotFound, "is not a subsession of session "+string(other.ID))
-
-			if _, err := call(parent.ID); err != nil {
-				t.Fatal(err)
-			}
-			if want := []domain.RunID{parent.ID + " " + domain.RunID(strings.TrimPrefix(method, "child.")) + "s " + child}; !slices.Equal(h.runs.settledKept, want) {
-				t.Fatalf("the scheduler was asked %v, want %v", h.runs.settledKept, want)
-			}
-			h.runs.settledKept = nil
-			if err := h.db.TransferRun(h.ctx, child, h.bob.ID); err != nil {
-				t.Fatal(err)
-			}
-			refused(parent.ID, protocol.CodeDenied, "is detached from session")
-		})
+func TestAParentDiscardsOnlyItsEndedSubsessionsCheckout(t *testing.T) {
+	h := newHarness(t)
+	h.enable(h.ada.ID, protocol.ChildSettingsParams{Enabled: on()})
+	parent, other := h.run(h.ada.ID, domain.LaunchACP, "parent"), h.run(h.ada.ID, domain.LaunchACP, "other")
+	child := domain.RunID(h.mustStart(parent.ID, protocol.ChildStartParams{Harness: "codex", Task: "review"}).RunID)
+	call := func(from domain.RunID) error {
+		_, err := h.svc.HandleAgent(h.ctx, from, "child.discard", json.RawMessage(`{"run_id":"`+string(child)+`"}`))
+		return err
 	}
+	refused := func(from domain.RunID, want int, words string) {
+		t.Helper()
+		if err := call(from); code(err) != want || !strings.Contains(err.Error(), words) {
+			t.Fatalf("discard from %s = %v, want %d with %q", from, err, want, words)
+		}
+		if len(h.runs.discarded) != 0 {
+			t.Fatalf("a refused discard reached the scheduler: %v", h.runs.discarded)
+		}
+	}
+	refused(parent.ID, protocol.CodeInvalidState, "never started")
+	h.settle()
+	refused(parent.ID, protocol.CodeInvalidState, "has not ended (running); end it first with aether-internal subsession cancel --run-id "+string(child))
+	h.end(child, domain.RunCompleted, "")
+	refused(other.ID, protocol.CodeNotFound, "is not a subsession of session "+string(other.ID))
+
+	if err := call(parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if want := []domain.RunID{parent.ID + " discards " + child}; !slices.Equal(h.runs.discarded, want) {
+		t.Fatalf("the scheduler was asked %v, want %v", h.runs.discarded, want)
+	}
+	h.runs.discarded = nil
+	if err := h.db.TransferRun(h.ctx, child, h.bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	refused(parent.ID, protocol.CodeDenied, "is detached from session")
 }
 
-// A session that may start subsessions may settle what they leave.
-func TestCapabilitiesNameTheKeptCheckoutActions(t *testing.T) {
+// A session that may start subsessions may discard what they leave, and has
+// no method that saves it.
+func TestAParentCanDiscardButNotKeep(t *testing.T) {
 	h := newHarness(t)
 	parent := h.run(h.ada.ID, domain.LaunchACP, "parent")
-	caps, err := h.svc.Capabilities(context.Background(), parent.ID)
-	if err != nil || !slices.Contains(caps, "child.discard") || !slices.Contains(caps, "child.keep") {
-		t.Fatalf("capabilities = %v, %v; want child.discard and child.keep", caps, err)
+	caps, err := h.svc.Capabilities(h.ctx, parent.ID)
+	if err != nil || !slices.Contains(caps, "child.discard") || slices.Contains(caps, "child.keep") {
+		t.Fatalf("capabilities = %v, %v; want child.discard and no child.keep", caps, err)
+	}
+	if _, err = h.svc.HandleAgent(h.ctx, parent.ID, "child.keep", json.RawMessage(`{"run_id":"run-b"}`)); code(err) != protocol.CodeMethodNotFound {
+		t.Fatalf("child.keep = %v, want an unknown method", err)
 	}
 }
 
@@ -127,14 +127,13 @@ func TestAParentIsToldOnceOfAKeptCheckout(t *testing.T) {
 	if len(bodies) != 1 || h.mail.stored != stored+1 {
 		t.Fatalf("the parent was told %d times, %d as a notice that starts no sandbox, want once: %q", len(bodies), h.mail.stored-stored, bodies)
 	}
-	for _, want := range []string{
-		"subsession " + string(kept) + " (adversarial review)", "aether-internal subsession keep --run-id " + string(kept),
-		"cannot save " + protocol.ChildNotKept, "aether-internal subsession discard --run-id " + string(kept),
-		"Branch cloudfield/" + string(kept) + ": " + reason, "Branch cloudfield/" + string(kept) + "-docs: a stash",
-	} {
-		if !strings.Contains(bodies[0], want) {
-			t.Errorf("the notice lacks %q:\n%s", want, bodies[0])
-		}
+	want := "Cloudfield keeps the checkout of your subsession " + string(kept) + " (adversarial review), which ended: it holds work no branch has.\n" +
+		"To delete the checkout with that work, which cannot be undone: aether-internal subsession discard --run-id " + string(kept) + "\n" +
+		"If the work matters, leave it: Cloudfield keeps the checkout, and asks your session's owner about it once your session ends. They can resume the subsession to save the work.\n" +
+		"Branch cloudfield/" + string(kept) + ": " + reason + "\n" +
+		"Branch cloudfield/" + string(kept) + "-docs: a stash"
+	if bodies[0] != want {
+		t.Errorf("the notice reads\n%s\nwant\n%s", bodies[0], want)
 	}
 
 	h.keep(kept, kept, "the check did not finish in time")
@@ -145,17 +144,13 @@ func TestAParentIsToldOnceOfAKeptCheckout(t *testing.T) {
 	if err := h.db.DeletePublishRefusal(h.ctx, kept, kept); err != nil {
 		t.Fatal(err)
 	}
-	h.runs.keepRefusal = "no copy of it was made"
 	h.now = h.now.Add(time.Hour)
 	h.end(kept, domain.RunCompleted, "")
 	h.keep(kept, kept, reason)
 	h.settle()
-	if again := told(); len(again) == 2 && !strings.Contains(again[1], "-docs: a stash") {
-		t.Fatalf("the second notice leaves out the checkout still kept from before:\n%s", again[1])
-	}
 	if again := told(); len(again) != 2 {
 		t.Fatalf("a checkout kept again told the parent %d times in all, want 2", len(again))
-	} else if strings.Contains(again[1], "subsession keep --run-id") || !strings.Contains(again[1], "cannot put this work on branches (subsession keep): no copy of it was made.") {
-		t.Fatalf("the notice of work that cannot be kept offers keep, or lacks why not:\n%s", again[1])
+	} else if !strings.Contains(again[1], "-docs: a stash") {
+		t.Fatalf("the second notice leaves out the checkout still kept from before:\n%s", again[1])
 	}
 }

@@ -277,7 +277,7 @@ func TestARescueThatCannotReadTheCheckoutsParksThemWhole(t *testing.T) {
 				if err = s.checkParkSelection(ctx, f.run.ID, other); !errors.Is(err, errIncompletePark) {
 					t.Errorf("selected a park at another wake: %v", err)
 				}
-				if err = s.removeCheckoutByRule(ctx, &f.run, "cleanup:park", s.checkUncarried); err != nil || len(capture.reqs) != 0 || len(f.git.removed) != 2 {
+				if err = s.removeCheckoutByRule(ctx, &f.run, "cleanup:park"); err != nil || len(capture.reqs) != 0 || len(f.git.removed) != 2 {
 					t.Errorf("park cleanup: removed %v, evidence requests %d, %v", f.git.removed, len(capture.reqs), err)
 				}
 			}

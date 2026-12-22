@@ -1339,14 +1339,6 @@ func (g *fakeGit) RemoveRunCheckout(_ context.Context, run domain.RunID) error {
 
 func (g *fakeGit) CheckUncarried(context.Context, domain.RunID) error { return nil }
 
-func (g *fakeGit) CopyUncarried(context.Context, domain.RunID) error { return nil }
-
-func (g *fakeGit) KeepWork(context.Context, domain.RunID) ([]gitengine.KeptBranch, error) {
-	return nil, nil
-}
-
-func (g *fakeGit) KeepRefusal(domain.RunID) error { return nil }
-
 func (g *fakeGit) DiscardRunCheckout(_ context.Context, run domain.RunID) error {
 	g.mu.Lock()
 	if g.discarded == nil {

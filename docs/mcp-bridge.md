@@ -126,7 +126,6 @@ surface.
 | `aether_subsessions` | `child.list` | optional `run_id` | `children` |
 | `aether_subsession_cancel` | `child.cancel` | `run_id` | the subsession |
 | `aether_subsession_discard` | `child.discard` | `run_id` | `run_id`, and in `discarded` the `branch` and `reason` of each checkout it deleted |
-| `aether_subsession_keep` | `child.keep` | `run_id` | `run_id`; in `branches` each `branch` with its `commit`, what it `holds` and, for a subsession of several repositories, its `repository`; and `not_kept` |
 
 The bridge returns the established structured result directly. This
 presentation differs from any CLI envelope, but it does not add operations.

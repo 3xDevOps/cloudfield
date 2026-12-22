@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -44,7 +43,7 @@ func (s *Service) noticeKept(ctx context.Context) error {
 		for _, row := range kept {
 			key += ":" + string(row.Key)
 		}
-		// The commands settle every kept checkout of the subsession, so the
+		// A discard deletes every kept checkout of the subsession, so the
 		// notice names those the parent was told of before too.
 		all, err := s.cfg.Store.ListPublishRefusals(ctx, c.RunID)
 		if err != nil {
@@ -61,19 +60,14 @@ func (s *Service) noticeKept(ctx context.Context) error {
 	return nil
 }
 
-// keptNotice puts the commands before the reasons, which can pass the
+// keptNotice puts the command before the reasons, which can pass the
 // mailbox's body limit.
 func (s *Service) keptNotice(ctx context.Context, c *domain.ChildReservation, kept []domain.PublishRefusal) string {
 	cli := s.cfg.Runs.RunCLI(ctx, c.ParentRunID)
 	var b strings.Builder
 	fmt.Fprintf(&b, "Cloudfield keeps the checkout of your subsession %s (%s), which ended: it holds work no branch has.", c.RunID, c.Purpose)
-	if why := s.cfg.Runs.KeepRefusal(c.RunID); why != "" {
-		fmt.Fprintf(&b, "\nCloudfield cannot put this work on branches (subsession keep): %s.", why)
-	} else {
-		fmt.Fprintf(&b, "\nTo put the work on branches under cloudfield/kept/%s/ and remove the checkout: %s subsession keep --run-id %s. It cannot save %s. If it finds anything else it cannot save, it says what and removes nothing.", c.RunID, cli, c.RunID, protocol.ChildNotKept)
-	}
 	fmt.Fprintf(&b, "\nTo delete the checkout with that work, which cannot be undone: %s subsession discard --run-id %s", cli, c.RunID)
-	b.WriteString("\nIf you leave it, Cloudfield keeps the checkout, and asks your session's owner about it once your session ends.")
+	b.WriteString("\nIf the work matters, leave it: Cloudfield keeps the checkout, and asks your session's owner about it once your session ends. They can resume the subsession to save the work.")
 	for _, row := range kept {
 		fmt.Fprintf(&b, "\nBranch %s: %s", row.Branch, row.Failure)
 	}

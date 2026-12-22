@@ -18,7 +18,7 @@ const (
 	maxChildRequestBytes = 60 << 10
 )
 
-const childUsage = `usage: aether-internal subsession <options|start|list|cancel|fetch|discard|keep> [options]
+const childUsage = `usage: aether-internal subsession <options|start|list|cancel|fetch|discard> [options]
 
 Dispatch fresh-context subsessions on other agents and models, within what this
 session's owner allows, and manage them. A subsession cannot start subsessions.
@@ -38,11 +38,6 @@ session's owner allows, and manage them. A subsession cannot start subsessions.
                                 and account
   cancel --run-id <subsession>  stop a subsession, or drop it from the queue
   fetch --run-id <subsession>   copy its branch to refs/remotes/children/<subsession>
-  keep --run-id <subsession>    put the work Cloudfield keeps an ended subsession's
-                                checkout for on branches of the workspace under
-                                cloudfield/kept/<subsession>/, then remove the
-                                checkout; it refuses, and removes nothing, when
-                                it cannot put all of it on branches
   discard --run-id <subsession> delete the checkout Cloudfield keeps for an ended
                                 subsession, with the work no branch holds: this
                                 cannot be undone
@@ -80,7 +75,7 @@ func childCommand(ctx context.Context, socket string, args []string, in io.Reade
 		var out protocol.ChildListResult
 		err := coordtransport.Call(ctx, socket, protocol.MethodChildList, protocol.ChildListParams{RunID: *runID}, &out)
 		return out, err
-	case "cancel", "fetch", "discard", "keep":
+	case "cancel", "fetch", "discard":
 		fs := newFlags("subsession " + args[0])
 		runID := fs.String("run-id", "", "the subsession's session ID")
 		if err := parseFlags(fs, args[1:]); err != nil {
@@ -101,10 +96,6 @@ func childCommand(ctx context.Context, socket string, args []string, in io.Reade
 		case "discard":
 			var out protocol.ChildDiscardResult
 			err := coordtransport.Call(ctx, socket, protocol.MethodChildDiscard, child, &out)
-			return out, err
-		case "keep":
-			var out protocol.ChildKeepResult
-			err := coordtransport.Call(ctx, socket, protocol.MethodChildKeep, child, &out)
 			return out, err
 		}
 		var out protocol.Child
@@ -211,11 +202,10 @@ Steps:
    while any subsession is open, even one that reported; other outcomes are not.
    Nothing refuses a subsession you start after your success: end it too.
 6. Cloudfield keeps an ended subsession's checkout while it holds work no
-   branch has. Settle it: aether-internal subsession keep --run-id <id> puts
-   the work on branches under cloudfield/kept/<id>/ and removes the checkout;
-   aether-internal subsession discard --run-id <id> deletes the checkout with
-   that work, which cannot be undone. Left alone, it is put to your session's
-   owner once your session ends.
+   branch has: leave it if the work matters, since your session's owner is
+   asked about it once your session ends and can resume the subsession to save
+   the work, or delete it with that work, which cannot be undone:
+   aether-internal subsession discard --run-id <id>.
 Accounts: a subsession of this session's agent starts on this session's
 account; any other agent starts on your session owner's own sign-in.
 --account picks the owner's account or one a teammate shared with the owner,
