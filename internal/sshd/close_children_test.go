@@ -119,6 +119,7 @@ func TestReviewFinishedReadsSubsessionPullRequestsAgain(t *testing.T) {
 	recordPR(t, e, lead, 4, "open", lead.Branch, "main", old)
 	merged := endedSubsession(t, e, lead, "merged", "c1", nil)
 	recordPR(t, e, merged, 1, "open", merged.Branch, "main", old)
+	e.git.land("c1")
 	open := endedSubsession(t, e, lead, "open", "c2", nil)
 	recordPR(t, e, open, 2, "open", open.Branch, "main", old)
 	closed := endedSubsession(t, e, lead, "closed", "c3", nil)
@@ -131,6 +132,49 @@ func TestReviewFinishedReadsSubsessionPullRequestsAgain(t *testing.T) {
 	me := string(e.member.ID)
 	if got, reads := gh.taken(), []string{me + " acme/api#1", me + " acme/api#2", me + " acme/api#3"}; !reflect.DeepEqual(got, reads) {
 		t.Errorf("reads = %q, want the subsessions' only: %q", got, reads)
+	}
+}
+
+// A pull request that merged after a subsession's last commit can lack it:
+// the subsession pushed, then committed again to its backup only.
+func TestReviewFinishedWarnsOfACommitItsMergedPullRequestLacks(t *testing.T) {
+	t.Parallel()
+	gh := newPRAnswers(map[int]string{1: "merged"})
+	e := newTestEnv(t, func(c *Config) { c.Services.GitHub = gh })
+	lead := finishedLead(t, e, "lead", "p1")
+	kid := endedSubsession(t, e, lead, "kid", "b", nil)
+	recordPR(t, e, kid, 1, "open", kid.Branch, "main", time.Now().Add(-time.Hour))
+	e.git.land("a")
+	for range 2 {
+		if got, want := finishedWarningsOf(t, e, lead, kid), []string{"subsessions", "kid unmerged_work"}; !reflect.DeepEqual(got, want) {
+			t.Fatalf("warnings = %q, want %q", got, want)
+		}
+	}
+	if got := gh.taken(); len(got) != 1 {
+		t.Fatalf("reads = %q, want the pull request read again as merged", got)
+	}
+	left := roomyCloseLimits.request
+	row := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{})[lead.ID]
+	if row = e.srv.closeOneFinished(t.Context(), e.member.ID, row.Shown(false), &left); row.Closed || row.Error == nil {
+		t.Fatalf("a close that acknowledged nothing = %+v, want refused", row)
+	}
+	e.git.land("b")
+	if got := finishedWarningsOf(t, e, lead, kid); len(got) != 0 {
+		t.Fatalf("warnings once main holds the commit = %q, want none", got)
+	}
+}
+
+// A session above whose own work reads as merged only by when its pull
+// request merged has no warning to cover its subsession's.
+func TestCloseCheckCoversNothingWithAMergeByTime(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	lead := finishedLead(t, e, "lead", "p1")
+	recordPR(t, e, lead, 1, "merged", lead.Branch, "main", time.Now())
+	kid := endedSubsession(t, e, lead, "kid", "c1", nil)
+	e.git.hold("p1", "c1")
+	if got, want := warningsOf(closeCheckOf(t, e, lead), kid), []string{"subsessions", "kid unmerged_work"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("warnings = %q, want %q", got, want)
 	}
 }
 

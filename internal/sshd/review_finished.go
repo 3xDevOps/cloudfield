@@ -355,7 +355,7 @@ func (s *Server) finishedRow(ctx context.Context, actor permissions.Actor, run *
 // unmerged commits, and each branch Cloudfield has not published or kept a
 // checkout for.
 func (s *Server) finishedWarnings(ctx context.Context, actor permissions.Actor, run *domain.Run) ([]protocol.CloseWarning, *protocol.Error) {
-	warnings, _, perr := s.closeWarnings(ctx, actor, run.ID, closeAsk{outcome: domain.RunCompleted})
+	warnings, _, perr := s.closeWarnings(ctx, actor, run.ID, closeAsk{outcome: domain.RunCompleted, proven: true})
 	if perr != nil {
 		return []protocol.CloseWarning{}, perr
 	}

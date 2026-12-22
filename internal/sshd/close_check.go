@@ -140,6 +140,10 @@ type closeAsk struct {
 	// own includes the run's own pull requests and unmerged commits, and
 	// reads whether its work is merged.
 	own bool
+	// proven counts a subsession's commits as merged only when the
+	// repository shows it, not by when its pull request merged
+	// (mergedAfterCommit).
+	proven bool
 }
 
 // closeWarnings also reports whether the run's work is merged, when ask.own
@@ -168,7 +172,7 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 		}
 		merged, out = landed, append(out, withCloseEffect(work)...)
 	}
-	children, err := s.closingChildren(ctx, actor, run, known, deps.Children, ask.outcome, slots)
+	children, err := s.closingChildren(ctx, actor, run, known, deps.Children, ask, slots)
 	if err != nil {
 		return nil, false, rpcError(err)
 	}
@@ -298,15 +302,27 @@ type fetchlessKey struct{}
 // again. A repository that cannot be read, or not to the end in time, leaves
 // the work not merged, in doubt.
 func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.RunPullRequest, refresh bool) (merged bool, doubt mergeDoubt) {
-	refresh = refresh && ctx.Value(fetchlessKey{}) == nil
-	// On a shared branch someone else can merge the PR while the session's
-	// latest commit exists only on its backup. The recorded PR has no head
-	// SHA, so require independent evidence from a base branch below.
-	if run.StartPR == nil && run.WorkingBranch == "" && slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
-		return pr.RepoWorkspace == "" && pr.State == "merged" && (pr.MergedAt == nil || !pr.MergedAt.Before(run.LastCommitAt))
-	}) {
+	if mergedAfterCommit(run, prs) {
 		return true, ""
 	}
+	return s.workLanded(ctx, run, prs, refresh)
+}
+
+// mergedAfterCommit reports whether a pull request for run's own branch
+// merged after its last commit. That commit can still be missing from it, as
+// when it was made after the last push.
+func mergedAfterCommit(run *domain.Run, prs []*store.RunPullRequest) bool {
+	// On a shared branch someone else can merge the PR while the session's
+	// latest commit exists only on its backup. The recorded PR has no head
+	// SHA, so only a base branch is evidence there.
+	return run.StartPR == nil && run.WorkingBranch == "" && slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
+		return pr.RepoWorkspace == "" && pr.State == "merged" && (pr.MergedAt == nil || !pr.MergedAt.Before(run.LastCommitAt))
+	})
+}
+
+// workLanded is workMerged by the repository alone.
+func (s *Server) workLanded(ctx context.Context, run *domain.Run, prs []*store.RunPullRequest, refresh bool) (merged bool, doubt mergeDoubt) {
+	refresh = refresh && ctx.Value(fetchlessKey{}) == nil
 	git, ok := s.cfg.Git.(WorkLander)
 	if !ok || run.LastCommit == "" || run.LastCommit == run.BaseCommit {
 		return false, ""
