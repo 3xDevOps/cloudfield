@@ -456,7 +456,7 @@ func TestHeldStatusUsesTheAuthenticatedInventoryConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := unbound.HeldSnapshot(t.Context(), testHeldWorker, captures(nil)); err == nil || len(s.seen()) != 0 {
+	if err = unbound.HeldSnapshot(t.Context(), testHeldWorker, captures(nil)); err == nil || len(s.seen()) != 0 {
 		t.Fatalf("held status without a machine certificate: %v", err)
 	}
 	shown, key := heldCertificate(t)
