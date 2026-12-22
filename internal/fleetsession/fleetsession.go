@@ -193,20 +193,34 @@ func Start(ctx context.Context, dataDir string, joined *fleetlink.Joined, parts 
 		denyPending: true, links: map[*workercheck.Link]*conn{}, clock: parts.InventoryClock,
 	}
 	var err error
-	s.worker, err = workercheck.New(workercheck.Config{
-		Operator: joined.Operator, Cell: joined.CellID, Worker: joined.WorkerID,
-		Identity: parts.Identity, Placement: parts.Placement, Enforcer: s.limits,
-		Store:  workercheck.FileStore{Path: filepath.Join(dataDir, "host", "checks.json")},
-		Closed: s.cutLink, StatementCreates: parts.Statements, InventoryClock: parts.InventoryClock,
-	})
+	s.worker, err = workercheck.New(checksOf(dataDir, joined, parts, s.limits, s.cutLink))
 	if err != nil {
 		return nil, err
 	}
 	if err = s.worker.Reconcile(ctx); err != nil {
+		if ctx.Err() == nil {
+			err = fmt.Errorf("%w: %w", ErrNotInForce, err)
+		}
 		return nil, fmt.Errorf("fleet sessions: put back in force what this machine holds: %w", err)
 	}
 	return s, nil
 }
+
+// checksOf is the worker's checks of the machine that joined as joined
+// says, kept under dataDir, acting through enforcer.
+func checksOf(dataDir string, joined *fleetlink.Joined, parts Parts, enforcer workercheck.Enforcer, closed func(*workercheck.Link)) workercheck.Config {
+	return workercheck.Config{
+		Operator: joined.Operator, Cell: joined.CellID, Worker: joined.WorkerID,
+		Identity: parts.Identity, Placement: parts.Placement, Enforcer: enforcer,
+		Store:  workercheck.FileStore{Path: filepath.Join(dataDir, "host", "checks.json")},
+		Closed: closed, StatementCreates: parts.Statements, InventoryClock: parts.InventoryClock,
+	}
+}
+
+// ErrNotInForce is a start whose checks loaded what the machine stored
+// and could not put it in force again. The machine has no session path:
+// StartSettling takes the documents that may let it have one.
+var ErrNotInForce = errors.New("what this machine stored is not in force")
 
 // StartLinked is Start with the keys the fleet link's Serve trusts, for
 // the one Serve at a time that runs with the Options of what it returns.
