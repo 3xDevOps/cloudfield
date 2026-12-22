@@ -761,6 +761,81 @@ func TestAgentLoginUsageCredits(t *testing.T) {
 	}
 }
 
+// The list says what sessions reported about a login's usage credits: a
+// refusal only while the switch is on, credits in use either way.
+func TestAgentLoginListReportsCredits(t *testing.T) {
+	e := newLoginEnv(t)
+	e.seed(t, e.member.ID, "lgn-work000000", "work", "ada@work.example.test")
+	e.seed(t, e.member.ID, "lgn-spare00000", "spare", "ada@spare.example.test")
+	work, spare := domain.Account{Member: e.member.ID, Login: "lgn-work000000"}, domain.Account{Member: e.member.ID, Login: "lgn-spare00000"}
+	usage := &vendorUsage{used: 100}
+	installUsageStub(e.testEnv, usage)
+	t.Cleanup(func() { fallback.ForgetRunOuts(e.member.ID, "claude") })
+	at := time.Now().Add(-time.Minute).Truncate(time.Second)
+	if _, raw := e.list(t, e.member.ID); strings.Contains(raw, "credits_") {
+		t.Fatalf("before any report: %s; want no credits state", raw)
+	}
+	fallback.NoteRunOut(work, "claude", at)
+	fallback.NoteCredits(spare, "claude", true, at)
+	out, raw := e.list(t, e.member.ID)
+	if out.Logins[1].CreditsRefusedUntil != nil || out.Logins[2].UsingCreditsAt == nil || !out.Logins[2].UsingCreditsAt.Equal(at) || out.Logins[1].UsingCreditsAt != nil {
+		t.Fatalf("with the switch off: %s; want credits in use on spare alone", raw)
+	}
+	if err := e.db.SetAgentLoginUsageCredits(t.Context(), e.member.ID, "claude", work.Login, true); err != nil {
+		t.Fatal(err)
+	}
+	if out, raw = e.list(t, e.member.ID); out.Logins[1].CreditsRefusedUntil == nil || !out.Logins[1].CreditsRefusedUntil.Equal(at.Add(30*time.Minute)) {
+		t.Fatalf("with the switch on: %s; want work refused until 30 minutes after %s", raw, at)
+	}
+	if n := usage.reads; n != 0 {
+		t.Fatalf("the list read the vendor's usage %d times; want none", n)
+	}
+
+	usage.used = 10
+	if _, perr := dispatchUsage(t, e.testEnv, e.member.ID, json.RawMessage(`{"login":"lgn-spare00000"}`)); perr != nil {
+		t.Fatal(perr)
+	}
+	if out, raw = e.list(t, e.member.ID); out.Logins[2].UsingCreditsAt != nil {
+		t.Fatalf("after spare's usage read below its limit: %s; want no credits in use", raw)
+	}
+}
+
+// Signed in again without a subscription, a login spends no usage credits,
+// whatever its switch and earlier sessions say.
+func TestALoginWithoutASubscriptionReportsNoCredits(t *testing.T) {
+	e := newLoginEnv(t)
+	e.seed(t, e.member.ID, "lgn-work000000", "work", "ada@work.example.test")
+	work := domain.Account{Member: e.member.ID, Login: "lgn-work000000"}
+	t.Cleanup(func() { fallback.ForgetRunOuts(e.member.ID, "claude") })
+	if err := e.db.SetAgentLoginUsageCredits(t.Context(), e.member.ID, "claude", work.Login, true); err != nil {
+		t.Fatal(err)
+	}
+	fallback.NoteRunOut(work, "claude", time.Now())
+	fallback.NoteCredits(work, "claude", true, time.Now())
+	if err := e.logins.Settle(e.member.ID, "claude", work.Login, memberhome.LoginIdentity{Kind: memberhome.LoginConsole}); err != nil {
+		t.Fatal(err)
+	}
+	if out, raw := e.list(t, e.member.ID); !out.Logins[1].UsageCredits || out.Logins[1].UsingCreditsAt != nil || out.Logins[1].CreditsRefusedUntil != nil {
+		t.Fatalf("a Console login with the switch on: %s; want the switch and no credits state", raw)
+	}
+}
+
+// vendorUsage answers every login with one used share, read now, and counts
+// the reads.
+type vendorUsage struct {
+	used  float64
+	reads int
+}
+
+func (u *vendorUsage) Read(ctx context.Context, member domain.MemberID, refresh bool) ([]quota.Provider, error) {
+	return u.ReadLogin(ctx, domain.AccountOf(member), refresh)
+}
+
+func (u *vendorUsage) ReadLogin(context.Context, domain.Account, bool) ([]quota.Provider, error) {
+	u.reads++
+	return []quota.Provider{{Provider: "claude", Status: "ok", CheckedAt: time.Now(), Windows: []quota.Window{{ID: "five_hour", UsedPercent: u.used}}}}, nil
+}
+
 type unreadableUsage struct{}
 
 func (unreadableUsage) Read(context.Context, domain.MemberID, bool) ([]quota.Provider, error) {

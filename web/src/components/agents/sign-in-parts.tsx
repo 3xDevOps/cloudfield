@@ -4,7 +4,7 @@ import { SignInTerminal } from '@/components/assistant/sign-in'
 import { Code, CodeBlock } from '@/components/ui/code'
 import { CopyButton } from '@/components/ui/copy-button'
 import { Input } from '@/components/ui/input'
-import { maxLoginNameLength } from '@/lib/login-name'
+import { maxLoginNameLength, typedLoginName } from '@/lib/login-name'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Label } from '@/components/ui/label'
@@ -323,7 +323,7 @@ export function LoginName({ name, problem, onChange }: { name: string; problem: 
         spellCheck={false}
         aria-invalid={problem ? true : undefined}
         aria-describedby={`${field}-rule`}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={(event) => onChange(typedLoginName(event.target))}
       />
       <p id={`${field}-rule`} className={cn('text-ui-sm', problem ? 'text-state-failed' : 'text-muted')}>{problem ?? <>1 to {maxLoginNameLength} lowercase letters, digits and <Code>-</Code>, starting with a letter or digit</>}</p>
     </div>
