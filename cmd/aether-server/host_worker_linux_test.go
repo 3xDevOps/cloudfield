@@ -61,6 +61,7 @@ func TestAWorkerThatLacksAPartServesNoSession(t *testing.T) {
 	for _, want := range []string{
 		workerSessionsEnv, "the operator's values for a team's slice and its part of this machine",
 		"the addresses its VMs must not reach", "where the fleet service takes its inventory", "the directory a session's state disk holds",
+		"Unset it to test and report this machine only",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal does not name %q: %v", want, err)
