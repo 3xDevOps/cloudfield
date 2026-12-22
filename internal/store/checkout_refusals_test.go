@@ -118,7 +118,7 @@ func TestAKeptCheckoutIsToldOnceInTheStore(t *testing.T) {
 	}
 	keep(run.ID, domain.PublishCheckoutKept)
 	keep(run.ID+"-x", domain.PublishCheckoutKept)
-	if err := db.TellKeptCheckouts(ctx, []domain.PublishRefusal{{Run: run.ID, Key: run.ID}}, time.Now()); err != nil {
+	if err := db.TellKeptCheckouts(ctx, run.ID, []domain.RunID{run.ID}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	keep(run.ID, domain.PublishCheckoutKept)
@@ -204,7 +204,7 @@ func TestTheUpgradeLeavesKeptCheckoutsToTheirOpenParents(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].Run != "c1" || rows[0].Told {
 		t.Fatalf("parents to tell after the upgrade = %+v, %v; want c1's alone, its owner untold", rows, err)
 	}
-	if err = db.TellKeptParent(t.Context(), rows, time.Now()); err != nil {
+	if err = db.TellKeptParent(t.Context(), "c1", []domain.RunID{"c1"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if rows, err = db.KeptUntoldParents(t.Context()); err != nil || len(rows) != 0 {

@@ -3,6 +3,7 @@ package sshd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 
@@ -138,7 +139,7 @@ func (s *Server) keptItems(ctx context.Context, ws domain.WorkspaceID, actor per
 			listed[k.RunID], subsessions[k.RunID] = true, true
 		}
 		reason := g.own
-		switch n := push.Subsessions(len(subsessions)); {
+		switch n := countSubsessions(len(subsessions)); {
 		case len(g.below) == 0:
 		case g.own != "":
 			reason += ", and for " + n
@@ -156,4 +157,11 @@ func (s *Server) keptItems(ctx context.Context, ws domain.WorkspaceID, actor per
 		})
 	}
 	return items
+}
+
+func countSubsessions(n int) string {
+	if n == 1 {
+		return "1 subsession"
+	}
+	return fmt.Sprintf("%d subsessions", n)
 }

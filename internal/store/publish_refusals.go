@@ -87,16 +87,6 @@ func (d *DB) ListPublishRefusals(ctx context.Context, run domain.RunID) ([]domai
 	return d.publishRefusals(ctx, ` WHERE p.run_id = ? ORDER BY p.repo_key`, run)
 }
 
-// KeptSubsessions lists the checkout-kept rows of the attached, ended and
-// unarchived subsessions of parent, which may be deleted, the oldest
-// subsession first.
-func (d *DB) KeptSubsessions(ctx context.Context, parent domain.RunID) ([]domain.PublishRefusal, error) {
-	return d.publishRefusals(ctx, ` JOIN run_children rc ON rc.run_id = p.run_id JOIN visible_runs r ON r.id = p.run_id
-		WHERE rc.parent_run_id = ? AND rc.detached = 0 AND p.outcome = ? AND r.status IN (`+terminalStatuses+`)
-			AND r.archived_at IS NULL AND r.worktree <> ''
-		ORDER BY rc.created_at, rc.run_id, p.repo_key`, parent, domain.PublishCheckoutKept)
-}
-
 // KeptUntoldParents lists the checkout-kept rows of attached, ended
 // subsessions whose parent is open and was not told of them, the oldest
 // subsession first.

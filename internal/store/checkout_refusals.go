@@ -111,30 +111,29 @@ func (d *DB) TellCheckoutRefusal(ctx context.Context, run, key domain.RunID, sin
 	return nil
 }
 
-// TellKeptCheckouts records that the owner is told, at at, of the kept
-// checkouts of the rows kept.
-func (d *DB) TellKeptCheckouts(ctx context.Context, kept []domain.PublishRefusal, at time.Time) error {
-	return d.tellKept(ctx, "told_at", kept, at)
+// TellKeptCheckouts records that run's owner is told, at at, of the
+// checkouts kept of its repositories keys.
+func (d *DB) TellKeptCheckouts(ctx context.Context, run domain.RunID, keys []domain.RunID, at time.Time) error {
+	return d.tellKept(ctx, "told_at", run, keys, at)
 }
 
-// TellKeptParent records that the parent session is told, at at, of the
-// kept checkouts of the rows kept.
-func (d *DB) TellKeptParent(ctx context.Context, kept []domain.PublishRefusal, at time.Time) error {
-	return d.tellKept(ctx, "parent_told_at", kept, at)
+// TellKeptParent is TellKeptCheckouts for run's parent session.
+func (d *DB) TellKeptParent(ctx context.Context, run domain.RunID, keys []domain.RunID, at time.Time) error {
+	return d.tellKept(ctx, "parent_told_at", run, keys, at)
 }
 
-func (d *DB) tellKept(ctx context.Context, column string, kept []domain.PublishRefusal, at time.Time) error {
+func (d *DB) tellKept(ctx context.Context, column string, run domain.RunID, keys []domain.RunID, at time.Time) error {
 	now, err := encodeTime(at)
 	if err != nil {
 		return fmt.Errorf("store: tell kept checkouts: %w", err)
 	}
-	args := []any{now, domain.PublishCheckoutKept}
-	for _, k := range kept {
-		args = append(args, k.Run, k.Key)
+	args := []any{now, run, domain.PublishCheckoutKept}
+	for _, key := range keys {
+		args = append(args, key)
 	}
 	if _, err = d.db.ExecContext(ctx,
-		`UPDATE run_publish_refusals SET `+column+` = ? WHERE outcome = ? AND `+column+` IS NULL AND (run_id, repo_key) IN (VALUES `+
-			strings.TrimSuffix(strings.Repeat("(?, ?), ", len(kept)), ", ")+`)`,
+		`UPDATE run_publish_refusals SET `+column+` = ? WHERE run_id = ? AND outcome = ? AND `+column+` IS NULL AND repo_key IN (`+
+			strings.TrimSuffix(strings.Repeat("?, ", len(keys)), ", ")+`)`,
 		args...,
 	); err != nil {
 		return fmt.Errorf("store: tell kept checkouts: %w", err)

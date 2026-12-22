@@ -40,7 +40,9 @@ func (s *Service) noticeKept(ctx context.Context) error {
 		if run.FinishedAt != nil {
 			key += ":" + run.FinishedAt.UTC().Format(time.RFC3339Nano)
 		}
-		for _, row := range kept {
+		keys := make([]domain.RunID, len(kept))
+		for i, row := range kept {
+			keys[i] = row.Key
 			key += ":" + string(row.Key)
 		}
 		// A discard deletes every kept checkout of the subsession, so the
@@ -53,7 +55,7 @@ func (s *Service) noticeKept(ctx context.Context) error {
 		if err = s.mailTo(ctx, c.RunID, c.ParentRunID, s.keptNotice(ctx, c, all), "child-kept:"+digest(key), true); err != nil && !errors.Is(err, store.ErrIdempotencyConflict) {
 			continue
 		}
-		if err = s.cfg.Store.TellKeptParent(ctx, kept, s.cfg.Now()); err != nil {
+		if err = s.cfg.Store.TellKeptParent(ctx, c.RunID, keys, s.cfg.Now()); err != nil {
 			return err
 		}
 	}

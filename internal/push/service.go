@@ -22,7 +22,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -65,8 +64,7 @@ type Store interface {
 	ListPublishRefusals(ctx context.Context, run domain.RunID) ([]domain.PublishRefusal, error)
 	CheckoutRefusal(ctx context.Context, run domain.RunID) (store.CheckoutRefusal, bool, error)
 	TellCheckoutRefusal(ctx context.Context, run, key domain.RunID, since, at time.Time) error
-	KeptSubsessions(ctx context.Context, parent domain.RunID) ([]domain.PublishRefusal, error)
-	TellKeptCheckouts(ctx context.Context, kept []domain.PublishRefusal, at time.Time) error
+	TellKeptCheckouts(ctx context.Context, run domain.RunID, keys []domain.RunID, at time.Time) error
 	UntoldCheckouts(ctx context.Context) ([]domain.RunID, error)
 	store.PushStore
 }
@@ -420,8 +418,6 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 	// stamped is every need this watcher recorded told, as it set out to
 	// hand it on.
 	stamped := map[string]bool{}
-	// inFlight is the need recorded told last, until it is handed on.
-	var inFlight string
 	// settled is whether devices and the sink show nothing of the run but
 	// its stamped need: no other need was read since it was stamped or
 	// what showed in its place was cleared.
@@ -432,36 +428,11 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 		var holding time.Duration
 		if err == nil {
 			s.carrySeen(ctx, id, inputs)
-			// What the server keeps of an ended subsession is its parent's
-			// need, and no longer once it is resumed or detached.
-			switch {
-			case run == nil || run.ParentRunID == "":
-			case run.OutcomeHeld() && run.Status.Terminal():
-				s.changed(ctx, run.ParentRunID)
-			default:
-				s.signal(run.ParentRunID)
-			}
 			n, holding = s.pick(ctx, run, needs, announced, pushNow)
 			s.markRefused(id, run, n)
 		}
 		if n != nil && n.stamp == nil {
 			settled = false
-		}
-		// One recorded told and not handed on to every device yet can become
-		// another of its kind, as a session's kept checkouts become its
-		// subsessions' too: that one is handed on in its place, to the devices
-		// not sent the first.
-		if n != nil && n.told && !stamped[n.key] && inFlight != "" && needClass(inFlight) == needClass(n.key) {
-			moved := map[[2]string]domain.MemberID{}
-			for device, member := range offered {
-				if device[0] == inFlight {
-					moved[[2]string{n.key, device[1]}] = member
-					delete(offered, device)
-				}
-			}
-			maps.Copy(offered, moved)
-			clear(stamped)
-			stamped[n.key], inFlight = true, n.key
 		}
 		// A need the store keeps was told when it says so; pick judges any
 		// other one entered before this server started.
@@ -511,7 +482,6 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 			}
 			if n == nil {
 				clear(stamped)
-				inFlight = ""
 			}
 			// A device still to be told keeps its entry for the next try.
 			for device, member := range offered {
@@ -565,7 +535,7 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 					// At most one refusal push an hour for a session,
 					// on every device.
 					clear(stamped)
-					stamped[n.key], settled, inFlight = true, true, n.key
+					stamped[n.key], settled = true, true
 					continue
 				}
 			} else if !announced[n.key] && s.offer(ctx, run, n, offered) {
@@ -577,7 +547,7 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 				if !announced[n.key] {
 					s.pushed(ctx, run, n)
 				}
-				announced[n.key], shown, inFlight = true, n.key, ""
+				announced[n.key], shown = true, n.key
 			}
 		}
 		if wake == nil && holding > 0 {

@@ -118,7 +118,7 @@ type Store interface {
 	store.ChildStore
 	ReleasedTree(ctx context.Context, run domain.RunID) (artifact.Receipt, bool, error)
 	KeptUntoldParents(ctx context.Context) ([]domain.PublishRefusal, error)
-	TellKeptParent(ctx context.Context, kept []domain.PublishRefusal, at time.Time) error
+	TellKeptParent(ctx context.Context, run domain.RunID, keys []domain.RunID, at time.Time) error
 	GetRunMessageByIdempotency(ctx context.Context, from domain.RunID, key string) (*store.RunMessage, error)
 }
 
