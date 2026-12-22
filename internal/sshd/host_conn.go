@@ -207,3 +207,14 @@ func (h *HostConn) List(ctx context.Context) (*hostpb.ListReply, error) {
 	}
 	return calls.List(ctx, &hostpb.ListRequest{})
 }
+
+// Group freezes, thaws or reads the VMs the worker holds for this
+// connection's controller. A controller thaws after each link opens,
+// before it creates or boots anything on it.
+func (h *HostConn) Group(ctx context.Context, req *hostpb.GroupRequest) (*hostpb.GroupReply, error) {
+	calls, err := h.client()
+	if err != nil {
+		return nil, err
+	}
+	return calls.Group(ctx, req)
+}

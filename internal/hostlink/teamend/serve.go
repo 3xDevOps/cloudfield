@@ -27,7 +27,7 @@ import (
 const dialTimeout = 30 * time.Second
 
 // Conn is one connection this machine makes to the controller of Target.
-// Every field but Guard is set.
+// Every field is set.
 type Conn struct {
 	Target workercheck.DialTarget
 	// Key is the key the machine certificate Certificate names: the
@@ -43,9 +43,10 @@ type Conn struct {
 	Open func(controllerCertificate string, shut func()) (*workercheck.Link, error)
 	// Closed is told when the connection of a link Open returned ended.
 	Closed func(*workercheck.Link)
-	// Guard, when not nil, is told that the link is up, of each heartbeat
-	// the controller answered on it, and of its end.
-	Guard   hostlink.Guard
+	// Guard is the fence of the link Open returned: it is told that the
+	// link is up, of each heartbeat the controller answered on it, and of
+	// its end. A link with none is served nothing.
+	Guard   func(*workercheck.Link) (hostlink.Guard, error)
 	Streams Streams
 }
 
@@ -107,6 +108,10 @@ func Serve(ctx context.Context, c Conn) error {
 		return &hostlink.Refused{Reason: fmt.Sprintf("this machine does not take the controller at %s: %v", c.Target.Address, err)}
 	}
 	defer c.Closed(link)
+	guard, err := c.Guard(link)
+	if err != nil {
+		return fmt.Errorf("this machine has no fence for the link: %w", err)
+	}
 	tunnel := c.Streams.Tunnel(link)
 	tunnels <- tunnel
 
@@ -127,12 +132,10 @@ func Serve(ctx context.Context, c Conn) error {
 	hostpb.RegisterHostServer(calls, Calls(c.Streams.Residents, link))
 	go func() { _ = calls.Serve(chanconn.Listen(down)) }()
 	defer calls.Stop()
-	if c.Guard != nil {
-		if err = c.Guard.Up(); err != nil {
-			return err
-		}
-		defer c.Guard.Down()
+	if err = guard.Up(); err != nil {
+		return err
 	}
+	defer guard.Down()
 	tunnel.Linked(ctx, func(extra []byte) (ssh.Channel, error) {
 		ch, chReqs, openErr := client.OpenChannel(hostproto.ChannelStream, extra)
 		if openErr != nil {
@@ -148,7 +151,7 @@ func Serve(ctx context.Context, c Conn) error {
 		<-down.Done()
 		lost <- errors.New("the down channel closed")
 	}()
-	return ended(ctx, beat(ctx, hostpb.NewPrimaryClient(beats), c.Guard, lost))
+	return ended(ctx, beat(ctx, hostpb.NewPrimaryClient(beats), guard, lost))
 }
 
 // ended is nil once ctx ended, and err otherwise.
@@ -244,10 +247,8 @@ func beat(ctx context.Context, primary hostpb.PrimaryClient, guard hostlink.Guar
 			}
 			heard = time.Now()
 			silence.Reset(hostproto.Grace)
-			if guard != nil {
-				if err := guard.Answered(); err != nil {
-					return err
-				}
+			if err := guard.Answered(); err != nil {
+				return err
 			}
 		}
 	}
