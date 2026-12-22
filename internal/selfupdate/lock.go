@@ -8,6 +8,9 @@ import (
 	"time"
 )
 
+// LockWait is how long an update waits for Lock.
+const LockWait = 2 * time.Minute
+
 // ErrLocked is a lock another process still held when the wait ended.
 var ErrLocked = errors.New("another update of this binary is still running")
 

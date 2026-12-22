@@ -7,10 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"runtime"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
@@ -32,8 +30,6 @@ const (
 // that id, and on Windows it is the parent's. A value from anywhere else,
 // such as a workspace variable, does not count.
 const rerunEnv = "AETHER_AUTO_UPDATE_RERUN"
-
-const updateLockWait = 2 * time.Minute
 
 var (
 	isRerun         bool
@@ -64,11 +60,17 @@ func takeRerunMark() bool {
 // again, which on success does not return. Otherwise it returns err, after
 // printing why an update it tried failed.
 func autoUpdate(err error) error {
-	if !protocol.IsUpgradeRequired(err) || isRerun || autoUpdateTried || unrepeatable || protocol.Served() || !mayAutoUpdate() {
+	if !protocol.IsUpgradeRequired(err) || isRerun || autoUpdateTried || unrepeatable || protocol.Served() {
+		return err
+	}
+	self, uerr := cli.AutoUpdateAllowed()
+	if errors.Is(uerr, cli.ErrAutoUpdateOff) {
 		return err
 	}
 	autoUpdateTried = true
-	uerr := updateAndRerun()
+	if uerr == nil {
+		uerr = updateAndRerun(self)
+	}
 	var done exitCode
 	if errors.As(uerr, &done) {
 		return done
@@ -77,88 +79,40 @@ func autoUpdate(err error) error {
 	return err
 }
 
-// mayAutoUpdate is false for a build that is no release, a CLI an app
-// installs, and one with aether-server beside it, whose update is the
-// server's.
-func mayAutoUpdate() bool {
-	if !selfupdate.ValidTag(version.Version) || envname.Getenv(selfupdate.PackagedEnv) != "" || cli.AutoUpdateOffEnv() != "" {
-		return false
-	}
-	cfg, err := cli.Saved()
-	if err != nil || !cfg.AutoUpdates() {
-		return false
-	}
-	self, err := executablePath()
-	return err == nil && !selfupdate.ServerBeside(self)
-}
-
-// updateAndRerun replaces this binary with the linked server's release and
-// runs this process's command line on it. It returns an exitCode when the
-// person must run the command again, and any other error when no new client
-// took over.
-func updateAndRerun() error {
-	self, err := executablePath()
-	if err != nil {
-		return err
-	}
-	if err = selfupdate.CheckWritable(filepath.Dir(self)); err != nil {
-		return err
-	}
-	if err = selfupdate.CheckSoleOwner(self); err != nil {
-		return err
-	}
-	unlock, err := selfupdate.Lock(self, updateLockWait)
-	if err != nil {
-		return err
-	}
-	unlock = sync.OnceFunc(unlock)
-	defer unlock()
-	installed, restore, err := installServerRelease(self)
-	if err != nil {
-		return err
-	}
-	if stdinRead.Load() {
-		selfupdate.RemoveKept(self)
-		_, _ = fmt.Fprintf(os.Stderr, autoUpdateAgainLine, cli.SelfCommand(), installed)
-		return exitCode(1)
-	}
-	_, _ = fmt.Fprintf(os.Stderr, autoUpdatedLine, cli.SelfCommand(), version.Version, installed)
-	err = rerun(self, unlock)
-	if restore == nil {
-		return err
-	}
-	if rerr := restore(); rerr != nil {
-		return fmt.Errorf("%w; putting %s back failed: %w", err, version.Version, rerr)
-	}
-	return fmt.Errorf("%w; %s was put back", err, version.Version)
-}
-
-// installServerRelease replaces the binary at self with the linked server's
-// release and returns that version, with the way back. When another process
-// already installed one as new, it replaces nothing and restore is nil.
-func installServerRelease(self string) (installed string, restore func() error, err error) {
+// updateAndRerun replaces the binary at self with the linked server's
+// release and runs this process's command line on it. It returns an exitCode
+// when the person must run the command again, and any other error when no
+// new client took over.
+func updateAndRerun(self string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	server := probeLinkedServer(ctx)
 	if !server.reachable {
-		return "", nil, errors.New("the linked server did not say which release it runs")
+		return errors.New("the linked server did not say which release it runs")
 	}
 	tag := matchServer(server)
 	if tag == "" {
-		return "", nil, fmt.Errorf("the linked server runs %s, which is not a release newer than %s", server.version, version.Version)
+		return fmt.Errorf("the linked server runs %s, which is not a release newer than %s", server.version, version.Version)
 	}
-	installed, behind, err := selfupdate.InstalledBehind(ctx, releaseBase, self, tag)
+	got, err := selfupdate.InstallAutomatic(ctx, releaseBase, self, tag)
 	if err != nil {
-		return "", nil, err
+		return err
 	}
-	if installed != version.Version && !behind {
-		return installed, nil, nil
+	defer got.Unlock()
+	if stdinRead.Load() {
+		selfupdate.RemoveKept(self)
+		_, _ = fmt.Fprintf(os.Stderr, autoUpdateAgainLine, cli.SelfCommand(), got.Version)
+		return exitCode(1)
 	}
-	if restore, err = selfupdate.UpdateStarted(ctx, releaseBase, tag); err != nil {
-		return "", nil, err
+	_, _ = fmt.Fprintf(os.Stderr, autoUpdatedLine, cli.SelfCommand(), version.Version, got.Version)
+	err = rerun(self, got.Unlock)
+	if got.Restore == nil {
+		return err
 	}
-	_ = linkBinaries([]string{self})
-	return tag, restore, nil
+	if rerr := got.Restore(); rerr != nil {
+		return fmt.Errorf("%w; putting %s back failed: %w", err, version.Version, rerr)
+	}
+	return fmt.Errorf("%w; %s was put back", err, version.Version)
 }
 
 // rerun runs this process's command line on the binary at self, and calls

@@ -169,7 +169,7 @@ func runUpdate(args []string) error {
 // updateLocked is selfUpdate under the lock automatic updates take. A
 // directory that takes no lock file does not stop an update asked for.
 func updateLocked(ctx context.Context, base, tag, self string) ([]string, error) {
-	unlock, err := selfupdate.Lock(self, updateLockWait)
+	unlock, err := selfupdate.Lock(self, selfupdate.LockWait)
 	if errors.Is(err, selfupdate.ErrLocked) {
 		return nil, err
 	}

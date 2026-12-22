@@ -291,7 +291,7 @@ func TestAutoUpdateDownloadsOnceForTwoCommands(t *testing.T) {
 			results <- result{stdout, stderr, code}
 		}()
 	}
-	o.awaitRefusals(t, 2)
+	o.awaitCalls(t, 4)
 	unlock()
 	for range 2 {
 		if got := <-results; got != (result{"reran workspace list\n", "aether: updated v1.0.0 to v1.1.0\n", 0}) {
@@ -316,12 +316,13 @@ func (o *outdated) resolved(t *testing.T) string {
 	return self
 }
 
-// awaitRefusals waits until n commands have reached the server.
-func (o *outdated) awaitRefusals(t *testing.T, n int) {
+// awaitCalls waits for n control connections: each command makes one that is
+// refused and one that asks for the server's release.
+func (o *outdated) awaitCalls(t *testing.T, n int) {
 	t.Helper()
 	for start := time.Now(); len(o.asked()) < n; time.Sleep(10 * time.Millisecond) {
 		if time.Since(start) > time.Minute {
-			t.Fatalf("%d of %d commands reached the server", len(o.asked()), n)
+			t.Fatalf("%d of %d connections reached the server", len(o.asked()), n)
 		}
 	}
 }
@@ -338,7 +339,7 @@ func TestAutoUpdateKeepsANewerClientInstalledMeanwhile(t *testing.T) {
 		stdout, stderr, _ := o.run(t, "", "workspace", "list")
 		done <- stdout + stderr
 	}()
-	o.awaitRefusals(t, 1)
+	o.awaitCalls(t, 2)
 	newer := strings.ReplaceAll(releasedAsset, "v1.1.0", "v1.2.0")
 	tmp := o.bin + ".new"
 	if err := errors.Join(os.WriteFile(tmp, []byte(newer), 0o755), os.Rename(tmp, o.bin)); err != nil {

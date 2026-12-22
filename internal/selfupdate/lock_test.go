@@ -45,3 +45,23 @@ func TestCheckSoleOwnerRefusesAnotherUsersBinary(t *testing.T) {
 		t.Fatalf("another user's binary = %v, want it refused", err)
 	}
 }
+
+func TestCheckRootHomeRefusesAnotherUsersHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", "")
+	if os.Geteuid() == 0 {
+		if err := os.Chown(home, 1, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	was := currentUID
+	currentUID = func() uint32 { return 0 }
+	t.Cleanup(func() { currentUID = was })
+	if err := CheckRootHome(); err == nil || !strings.Contains(err.Error(), "the home of another user") {
+		t.Fatalf("root in another user's home = %v, want it refused", err)
+	}
+	if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
+		t.Fatalf("home holds %v (%v), want nothing made", entries, err)
+	}
+}
