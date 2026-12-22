@@ -178,7 +178,8 @@ func TestAMarkLeavesTheDisksBound(t *testing.T) {
 }
 
 func TestStageStateKeepsOnlyTheBytesItWasSent(t *testing.T) {
-	p := New(t.TempDir(), nil, "var/lib/state", "/var/lib/state")
+	dataDir := t.TempDir()
+	p := New(dataDir, nil, "var/lib/state", "/var/lib/state")
 	ctx := t.Context()
 	b := bindingOf(teamA, 2)
 	root, err := p.root(teamA)
@@ -217,6 +218,30 @@ func TestStageStateKeepsOnlyTheBytesItWasSent(t *testing.T) {
 		t.Fatal("a second state image took the place of the first")
 	}
 
+	// A state disk staged and not bound yet is its create's alone, also
+	// once the machine has started again: another create of the session,
+	// at this generation or another, neither removes it nor stages over
+	// it.
+	p = New(dataDir, nil, "var/lib/state", "/var/lib/state")
+	other := b
+	other.Create = "create-2"
+	later := other
+	later.Generation = 3
+	for name, not := range map[string]hostvm.Binding{"another create": other, "another create of a later generation": later} {
+		if err = p.Discard(ctx, not); err == nil {
+			t.Fatalf("a discard of %s took a state disk staged for this one", name)
+		}
+		if err = p.StageState(ctx, not, dirs, image(data)); err == nil {
+			t.Fatalf("%s staged its state beside this one's", name)
+		}
+	}
+	if kept, readErr := os.ReadFile(filepath.Join(dir, stateDisk)); readErr != nil || !bytes.Equal(kept, data) {
+		t.Fatalf("after another create's discard the staged state disk: %d bytes, %v", len(kept), readErr)
+	}
+	if _, err = os.Lstat(statePath(root, "run-1", 3)); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the state folder of a refused generation: %v", err)
+	}
+
 	// What was staged and never bound goes with a discard of that create,
 	// and another create's disks do not.
 	if err = p.Discard(ctx, b); err != nil {
@@ -229,8 +254,6 @@ func TestStageStateKeepsOnlyTheBytesItWasSent(t *testing.T) {
 	if err = p.StageState(ctx, b, dirs, image(data)); err == nil {
 		t.Fatal("a state image was staged over disks that are bound")
 	}
-	other := b
-	other.Create = "create-2"
 	if err = p.Discard(ctx, other); err == nil {
 		t.Fatal("another create's disks were discarded")
 	}

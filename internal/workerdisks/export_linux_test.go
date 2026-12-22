@@ -68,6 +68,17 @@ func (d *fileDisks) RestoreCheckoutDisk(context.Context, string, string, string)
 // commit and returns the binding of run-1 at generation over it.
 func stagedBinding(t *testing.T, dataDir string, team teamkey.Key, generation int64) hostvm.Binding {
 	t.Helper()
+	return hostvm.Binding{
+		Team: team, Run: "run-1", Generation: generation, Create: "create-" + team.String(),
+		Checkout: stagedCheckout(t, dataDir, team, "of "+team.String()+"\n"),
+	}
+}
+
+// stagedCheckout stages, for team, the pack of a new repository's one
+// commit, of a file holding text, and returns the checkout a create of that
+// commit names.
+func stagedCheckout(t *testing.T, dataDir string, team teamkey.Key, text string) *hostpb.CheckoutStage {
+	t.Helper()
 	work := t.TempDir()
 	git := func(stdin []byte, args ...string) []byte {
 		t.Helper()
@@ -81,7 +92,7 @@ func stagedBinding(t *testing.T, dataDir string, team teamkey.Key, generation in
 		return out
 	}
 	git(nil, "init", "--quiet", "--initial-branch=main")
-	if err := os.WriteFile(filepath.Join(work, "file.txt"), []byte("of "+team.String()+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(work, "file.txt"), []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	git(nil, "add", "-A")
@@ -100,9 +111,9 @@ func stagedBinding(t *testing.T, dataDir string, team teamkey.Key, generation in
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(pack)
-	return hostvm.Binding{Team: team, Run: "run-1", Generation: generation, Create: "create-" + team.String(), Checkout: &hostpb.CheckoutStage{
+	return &hostpb.CheckoutStage{
 		PackDigest: "sha256:" + hex.EncodeToString(sum[:]), Commit: commit, Branch: "work", BaseBranch: "main", Target: "/workspace", Uid: 1000, Gid: 1000,
-	}}
+	}
 }
 
 // Two teams' sessions of one ID have two checkouts on the machine. Each is
