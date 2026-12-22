@@ -27,7 +27,9 @@ import (
 type sessionStreams interface {
 	Serve(ctx context.Context, run string, generation int64, files *home.Config, ports map[uint32]string) error
 	Routed(ctx context.Context, run domain.RunID, worker string, generation int64) error
+	HandedOver(ctx context.Context, run domain.RunID, from, to int64) error
 	Ended(ctx context.Context, run domain.RunID, generation int64) error
+	Released(ctx context.Context, run domain.RunID, generation int64) error
 	Stream(ctx context.Context, conn *sshd.HostConn, nc ssh.NewChannel)
 	DialGuest(ctx context.Context, run string, port uint32) (net.Conn, error)
 }
@@ -130,15 +132,17 @@ func (s *workerSessions) routed(ctx context.Context, run domain.RunID, worker st
 	return s.packs.drop(string(run), generation)
 }
 
-// ended is workerlifecycle.Config.Ended, which takes no answer: a route
-// that did not end is logged, and carries no stream once its create no
-// longer stands.
-func (s *workerSessions) ended(run domain.RunID, generation int64) {
-	ctx, cancel := context.WithTimeout(context.Background(), workerReadTimeout)
-	defer cancel()
-	if err := s.streams.Ended(ctx, run, generation); err != nil {
-		slog.Warn("server: the streams of a session that left its worker were not ended", "session", run, "generation", generation, "error", err)
+// handed is nil only while this controller's records hold a handover of
+// run from the generation from to the generation to.
+func (s *workerSessions) handed(ctx context.Context, run domain.RunID, from, to int64) error {
+	h, err := s.db.RunHandover(ctx, run, from)
+	switch {
+	case err != nil:
+		return fmt.Errorf("server: the handover of session %s from generation %d: %w", run, from, err)
+	case h.ToGeneration != to:
+		return fmt.Errorf("server: session %s was handed over from generation %d to %d, not to %d", run, from, h.ToGeneration, to)
 	}
+	return nil
 }
 
 // dial is workerlifecycle.Hosts.Dial: a stream into the sandbox of
