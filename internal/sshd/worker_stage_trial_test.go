@@ -422,13 +422,13 @@ func TestStageOnAnAdmittedLinkToAnEmptyDestination(t *testing.T) {
 	if err = w.Stage(ctx, stageDst, parked); err != nil {
 		t.Fatal(err)
 	}
-	if kept := s.staged(t); !bytes.Equal(kept, state) || !bytes.Equal(s.provider.checkout(stageCreate), checkout) {
-		t.Fatalf("the worker keeps %d bytes of state and %d of the checkout", len(kept), len(s.provider.checkout(stageCreate)))
+	if kept := s.staged(t); !bytes.Equal(kept, state) || !bytes.Equal(s.provider.checkout(), checkout) {
+		t.Fatalf("the worker keeps %d bytes of state and %d of the checkout", len(kept), len(s.provider.checkout()))
 	}
 	if err = w.Discard(ctx, stageDst); err != nil {
 		t.Fatal(err)
 	}
-	if kept := s.staged(t); kept != nil || s.provider.checkout(stageCreate) != nil {
+	if kept := s.staged(t); kept != nil || s.provider.checkout() != nil {
 		t.Fatal("the discard left a staged disk")
 	}
 	s.nothingHeld(t)
@@ -463,8 +463,8 @@ func TestStageAParkedCheckoutFirstOnAnEmptyDestination(t *testing.T) {
 		_, refused := s.end.seen()
 		t.Fatalf("a parked checkout staged first: %v, the worker refused %v", err, refused)
 	}
-	if kept := s.staged(t); !bytes.Equal(kept, state) || !bytes.Equal(s.provider.checkout(stageCreate), checkout) {
-		t.Fatalf("the worker keeps %d bytes of state and %d of the checkout", len(kept), len(s.provider.checkout(stageCreate)))
+	if kept := s.staged(t); !bytes.Equal(kept, state) || !bytes.Equal(s.provider.checkout(), checkout) {
+		t.Fatalf("the worker keeps %d bytes of state and %d of the checkout", len(kept), len(s.provider.checkout()))
 	}
 	if pack, err := os.ReadFile(staged); err != nil || !bytes.Equal(pack, w.pack) {
 		t.Fatalf("the staged pack: %d bytes, %v", len(pack), err)
@@ -489,7 +489,7 @@ func TestStageAParkedCheckoutFirstOnAnEmptyDestination(t *testing.T) {
 	if err = w.Discard(ctx, stageDst); err != nil {
 		t.Fatal(err)
 	}
-	if kept := s.staged(t); kept != nil || s.provider.checkout(stageCreate) != nil {
+	if kept := s.staged(t); kept != nil || s.provider.checkout() != nil {
 		t.Fatal("the discard left a staged disk")
 	}
 }

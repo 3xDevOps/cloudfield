@@ -16,14 +16,13 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
 )
 
-// branchAt is the commit branch names in team's repository under root, and
+// branchAt is the commit branch names in teamA's repository under root, and
 // "" where the repository has no such branch.
-func branchAt(t *testing.T, root string, team teamkey.Key, branch string) string {
+func branchAt(t *testing.T, root, branch string) string {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "git", "--git-dir", repoPath(root, team.String()), "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	cmd := exec.CommandContext(t.Context(), "git", "--git-dir", repoPath(root, teamA.String()), "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null"}
 	out, err := cmd.Output()
 	var exit *exec.ExitError
@@ -470,7 +469,7 @@ func TestADiscardCutShortGoesOnWhereItStopped(t *testing.T) {
 			if present(t, claimPath(root, mine.Run)) || present(t, checkoutPath(root, checkoutKey(teamA, mine.Run))) {
 				t.Fatal("the discard went on and left the session's claim or its checkout")
 			}
-			if at := branchAt(t, root, teamA, mine.Checkout.GetBranch()); at != "" {
+			if at := branchAt(t, root, mine.Checkout.GetBranch()); at != "" {
 				t.Fatalf("the discard went on and left the session's branch at %s", at)
 			}
 			if err = p.StageState(ctx, other, dirs, image()); err != nil {
@@ -516,7 +515,7 @@ func TestAHeldBranchIsNoOtherCheckoutsBase(t *testing.T) {
 	}
 	asItWas := func(when string) {
 		t.Helper()
-		if branch, base := branchAt(t, root, teamA, "develop"), branchAt(t, root, teamA, "main"); branch != commit || base != commit {
+		if branch, base := branchAt(t, root, "develop"), branchAt(t, root, "main"); branch != commit || base != commit {
 			t.Fatalf("%s the first session's branch is at %q and its base at %q, not %s", when, branch, base, commit)
 		}
 		if after, heldErr := p.Held(teamA, first.Run, first.Generation); heldErr != nil || after != held {
@@ -553,7 +552,7 @@ func TestAHeldBranchIsNoOtherCheckoutsBase(t *testing.T) {
 	if err = p.Prepare(ctx, third); err == nil {
 		t.Fatal("a checkout was made on the first session's base branch")
 	}
-	if at := branchAt(t, root, teamA, "trunk"); at != "" {
+	if at := branchAt(t, root, "trunk"); at != "" {
 		t.Fatalf("a refused create left its base branch at %s", at)
 	}
 	if err = p.Discard(ctx, third); err != nil {
@@ -569,7 +568,7 @@ func TestAHeldBranchIsNoOtherCheckoutsBase(t *testing.T) {
 	if err = p.Prepare(ctx, fourth); err == nil {
 		t.Fatal("a checkout was made on its own base branch")
 	}
-	if at := branchAt(t, root, teamA, "same"); at != "" {
+	if at := branchAt(t, root, "same"); at != "" {
 		t.Fatalf("a refused create left its branch at %s", at)
 	}
 
@@ -583,7 +582,7 @@ func TestAHeldBranchIsNoOtherCheckoutsBase(t *testing.T) {
 	if _, err = p.Bound(ctx, fifth); err != nil {
 		t.Fatal(err)
 	}
-	if branch, base := branchAt(t, root, teamA, "develop"), branchAt(t, root, teamA, "main"); branch != commit || base != shared.GetCommit() {
+	if branch, base := branchAt(t, root, "develop"), branchAt(t, root, "main"); branch != commit || base != shared.GetCommit() {
 		t.Fatalf("with a second session from its base the first one's branch is at %q and the base at %q", branch, base)
 	}
 	if _, err = p.Bound(ctx, first); err != nil {
@@ -597,7 +596,7 @@ func TestAHeldBranchIsNoOtherCheckoutsBase(t *testing.T) {
 	if err = p.Prepare(ctx, second); err != nil {
 		t.Fatalf("a create from a base branch of the released session's name: %v", err)
 	}
-	if at := branchAt(t, root, teamA, "develop"); at != elsewhere.GetCommit() {
+	if at := branchAt(t, root, "develop"); at != elsewhere.GetCommit() {
 		t.Fatalf("the base branch of the create that followed is at %q, not %s", at, elsewhere.GetCommit())
 	}
 
@@ -620,7 +619,7 @@ func TestAHeldBranchIsNoOtherCheckoutsBase(t *testing.T) {
 	if _, err = p.Bound(ctx, again); err != nil {
 		t.Fatal(err)
 	}
-	if at := branchAt(t, root, teamA, "develop"); at != commit {
+	if at := branchAt(t, root, "develop"); at != commit {
 		t.Fatalf("the first session's branch is at %q, not %s", at, commit)
 	}
 	if err = p.Close(); err != nil {
@@ -631,11 +630,11 @@ func TestAHeldBranchIsNoOtherCheckoutsBase(t *testing.T) {
 	if err = p.Discard(ctx, again); err != nil {
 		t.Fatalf("the discard of that create: %v", err)
 	}
-	if present(t, claimPath(root, again.Run)) || branchAt(t, root, teamA, "develop") != "" {
+	if present(t, claimPath(root, again.Run)) || branchAt(t, root, "develop") != "" {
 		t.Fatal("the discard left the session's claim or its branch")
 	}
 	// The base branch the remaining session was made from is kept.
-	if at := branchAt(t, root, teamA, "main"); at == "" {
+	if at := branchAt(t, root, "main"); at == "" {
 		t.Fatal("the discard took the base branch of a session that is still held")
 	}
 	if _, err = p.Bound(ctx, fifth); err != nil {
@@ -692,7 +691,7 @@ func TestAReleasedBranchLeavesNoNameBehind(t *testing.T) {
 			if _, err = p.Bound(ctx, second); err != nil {
 				t.Fatal(err)
 			}
-			if at := branchAt(t, root, teamA, branches[1]); at != nested.GetCommit() {
+			if at := branchAt(t, root, branches[1]); at != nested.GetCommit() {
 				t.Fatalf("the second session's branch is at %q, not %s", at, nested.GetCommit())
 			}
 			if err = p.Discard(ctx, second); err != nil {
