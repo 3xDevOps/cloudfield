@@ -3886,26 +3886,29 @@ but set to use usage credits: the session starts here, and moves on or
 stops if Claude refuses." Where the chosen model has a window of its own
 (`model` in `account.usage`, matched by `modelWindows` in `usage.tsx` as the
 server's `quota.ModelWindows` does) and only that is reached, "limit" reads
-"Opus limit" in these lines. With no other login on Automatic and the model's
-own window at 95%, the ending is "…, but you have no other automatic login, so
-the launch may be refused.": the server refuses it, unless something outside
-the logins pays, and its refusal shows on **Launch**. Once every subscription
-login the launch could start on is read and at its plan limit, one of them on
-the model's own window and none on usage credits, and a login billed per use
-is on Automatic, one line takes the place of what a picked login does, for
-Automatic and a picked subscription alike (`modelOut`): "No subscription
-login has Opus usage left, so the session can only start on a login billed per use.",
-a warning note, so the closed notes line shows it ahead of quieter ones. It
-names no login, since the page is not told of one that ran out; the **Billed
-per use** note under it still names every login the session can bill.
-It shows only after `agent.login.list` with `workspace_id` answered
-an empty `paid_by`, asked once the line would show (`usePayer`), and never where
-another account may serve, or where an Isolated session has only added Console
-logins billed per use, on which it cannot run. In the same state with no login
-billed per use to start on, and the login the launch starts from itself out of
-the model, the warning reads "No login has Opus usage left, so the launch may be
-refused."; a picked login that is the only one on Automatic keeps its own line
-above.
+"Opus limit" in these lines. Three warnings, with their consequence first since
+the closed notes line cuts the end off, take the place of what a login does once
+none can serve the model (`modelOut`): every subscription login the launch could
+start on is read and at its plan limit, one of them on the model's own window
+and none on usage credits, and no other account may serve.
+
+- "Starts on a login billed per use: no subscription login has Opus usage left."
+  when a login billed per use that the session can run on is on Automatic: an
+  Isolated session cannot run on an added Console login. It names no login,
+  since the page is not told of one that ran out; the **Billed per use** note
+  right under it, a warning too, still names every login the session can bill.
+- "Launch may be refused: no login has Opus usage left." when there is none, and
+  the login the launch starts from is itself out of the model: the picked one,
+  or the first on Automatic that has no problem and can run the session.
+- "Launch may be refused: at its Opus limit, and you have no other automatic
+  login." for a picked login that is the only one on Automatic; "at its limit"
+  where its five-hour or seven-day window is reached too.
+
+With one of them, the page lists the login notes ahead of its other warnings.
+Nothing of a model's own window shows, in these notes or in the menu, until
+`agent.login.list` with `workspace_id` answers an empty `paid_by`: it is asked
+once such a window is reached (`modelLimited`, `usePayer`). Where a variable or
+setting pays instead, the notes and the menu read as with no model chosen.
 Automatic otherwise has no line while moves are on. A move goes only
 to a login with Automatic on, whatever the session started on. With
 automatic changes off the server weighs no usage, so Automatic and a picked
