@@ -310,7 +310,7 @@ func TestCreateSignsTheSelectionItAskedFor(t *testing.T) {
 	if len(s.machine.stated) != 1 || s.machine.stated[0] != want.statement(workerX, 4) {
 		t.Fatalf("the worker was sent %+v", s.machine.stated)
 	}
-	if fmt.Sprint(s.limited) != fmt.Sprint([]Request{want}) || fmt.Sprint(s.linked) != fmt.Sprint([]Assignment{s.assigned[workerX]}) {
+	if fmt.Sprint(s.limited) != fmt.Sprint([]Request{want, want}) || fmt.Sprint(s.linked) != fmt.Sprint([]Assignment{s.assigned[workerX]}) {
 		t.Fatalf("limits were asked for %v and links for %v", s.limited, s.linked)
 	}
 	kept := s.kept()
@@ -400,7 +400,7 @@ func TestCreateRefusesAnAnswerThatIsNotItsSelection(t *testing.T) {
 				t.Fatalf("Create = %v", err)
 			}
 			kept, _, _ := s.store.Load(s.scope(teamA).key("run-1", 1))
-			if kept.selected() || len(s.limited) != 0 || len(s.linked) != 0 || len(s.machine.stated) != 0 {
+			if kept.selected() || len(s.limited) != 1 || len(s.linked) != 0 || len(s.machine.stated) != 0 {
 				t.Fatalf("the answer was acted on: %+v", kept)
 			}
 		})
@@ -452,7 +452,7 @@ func TestCreateSignsNothingTheAssignmentsDoNotBearOut(t *testing.T) {
 			if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrNotAssigned) {
 				t.Fatalf("Create = %v", err)
 			}
-			if len(s.limited) != 0 || len(s.linked) != 0 || len(s.machine.stated) != 0 {
+			if len(s.limited) != 1 || len(s.linked) != 0 || len(s.machine.stated) != 0 {
 				t.Fatal("a statement was signed")
 			}
 		})

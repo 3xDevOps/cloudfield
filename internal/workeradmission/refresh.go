@@ -11,6 +11,10 @@ import (
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
+// ErrNoCurrentView ends a read whose answer the Reader took and that
+// brought no current view: a lowest revision alone, or no facts.
+var ErrNoCurrentView = errors.New("the reader holds no current view for this controller")
+
 // Query is one request for the current head of Scope. Channel and Nonce are
 // those of the Reader's Begin.
 type Query struct {
@@ -51,7 +55,8 @@ type RefresherConfig struct {
 	// Confirm is asked once a Current answer arrived and before the Reader
 	// is offered it. It returns nil only when the answer agrees with
 	// whatever else was read with it and nothing has signalled a change
-	// since the read began. Its error holds as Invalidate does, and the
+	// since the read began. Its error holds as Invalidate does, with the
+	// next read left to the next Every or a signalled change, and the
 	// answer is not handed on. An answer that only restricts is handed on
 	// without it.
 	Confirm func(ctx context.Context, a Answer) error
@@ -107,11 +112,17 @@ func (f *Refresher) Changed() {
 // answer or its save takes. It asks Run for that read. A reconnect to
 // whatever signals changes is one: a signal may have been missed.
 func (f *Refresher) Invalidate() {
+	f.hold()
+	f.Changed()
+}
+
+// hold closes new links and creates as Invalidate does and asks for no
+// read: Run makes the next when one is due.
+func (f *Refresher) hold() {
 	f.gate.Lock()
 	f.generation++
 	f.held = true
 	f.gate.Unlock()
-	f.Changed()
 }
 
 // Held reports a change signalled since the last read that could answer
@@ -196,7 +207,7 @@ func (f *Refresher) Refresh(ctx context.Context) error {
 	if ans.Kind == Current {
 		if err = f.cfg.Confirm(ctx, ans); err != nil {
 			f.cfg.Reader.Abandon(channel)
-			f.Invalidate()
+			f.hold()
 			return fmt.Errorf("%w: %w", ErrChangePending, err)
 		}
 	}
@@ -218,7 +229,7 @@ func (f *Refresher) Refresh(ctx context.Context) error {
 	case err != nil:
 		return err
 	case ans.Kind != Current:
-		return fmt.Errorf("the reader holds no current view for this controller (answer kind %d)", ans.Kind)
+		return fmt.Errorf("%w (answer kind %d)", ErrNoCurrentView, ans.Kind)
 	case !f.release(generation):
 		return fmt.Errorf("%w: the view was installed and stays held", ErrChangePending)
 	}

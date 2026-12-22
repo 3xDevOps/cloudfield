@@ -51,6 +51,9 @@ type Link[C any] struct {
 	Worker string
 
 	candidate Candidate
+	// presented is what the connection brought, read again under the
+	// identity keys in force before each create.
+	presented Presented
 	admission Admission
 	shut      func()
 	// residentOnly is what the last Review said, with Links.mu held.
@@ -96,7 +99,9 @@ func (r *Reader) row(worker string) (Entry, bool) {
 // and registers its link. An earlier link from the same worker ends. shut
 // shuts the connection: it runs once, with no lock held, when the link
 // ends, and never for a link that was refused. Until Open returned a link
-// the connection carries nothing and is told nothing of the team.
+// the connection carries nothing and is told nothing of the team. The
+// certificate is read again just before the link is registered, so an
+// identity key that changed while Open ran opens no link.
 func (l *Links[C]) Open(p Presented, conn C, shut func()) (*Link[C], error) {
 	if shut == nil {
 		return nil, errors.New("workeradmission: a link needs what shuts its connection")
@@ -110,7 +115,7 @@ func (l *Links[C]) Open(p Presented, conn C, shut func()) (*Link[C], error) {
 	if err != nil {
 		return nil, fmt.Errorf("this controller's certificate: %w", err)
 	}
-	k := &Link[C]{Conn: conn, Worker: m.worker, shut: shut, candidate: Candidate{
+	k := &Link[C]{Conn: conn, Worker: m.worker, shut: shut, presented: p, candidate: Candidate{
 		Controller: scope, ControllerCert: cert,
 		Worker: m.worker, WorkerOperator: m.operator, WorkerCell: m.cell, WorkerCert: m.valid,
 		OrderAction: p.OrderAction, OrderRef: p.OrderRef, OrderEpoch: p.OrderEpoch, OrderSeq: p.OrderSeq,
@@ -123,6 +128,9 @@ func (l *Links[C]) Open(p Presented, conn C, shut func()) (*Link[C], error) {
 	}
 	if l.cfg.Held() {
 		return nil, ErrChangePending
+	}
+	if _, err = machineCertificate(p.MachineCertificate, p.PeerKey, l.cfg.Identity(l.cfg.Now())); err != nil {
+		return nil, err
 	}
 	k.residentOnly = k.admission.ResidentOnly
 	if old := l.links[k.Worker]; old != nil {
@@ -206,15 +214,18 @@ func (l *Links[C]) Assigned(scope Scope, worker string) (Entry, error) {
 // ForCreate returns the link to send a new create on, under exactly the
 // order e, which Assigned returned or a selection named. It asks as Open
 // did, now: a view confirmed current and inside its life, both
-// certificates in date, no denial, and the worker's row an assignment
-// equal to e in reference, epoch and number.
+// certificates in date and under an identity key in force, no denial, and
+// the worker's row an assignment equal to e in reference, epoch and
+// number. A link whose certificate a retired key signed stays for
+// ForResident and takes no create.
 func (l *Links[C]) ForCreate(scope Scope, e Entry) (*Link[C], error) {
 	k, _, err := l.creating(scope, e.Worker, &e)
 	return k, err
 }
 
 func (l *Links[C]) creating(scope Scope, worker string, claim *Entry) (*Link[C], Entry, error) {
-	own, cert, err := l.cfg.Controller(l.cfg.Now())
+	now := l.cfg.Now()
+	own, cert, err := l.cfg.Controller(now)
 	switch {
 	case err != nil:
 		return nil, Entry{}, fmt.Errorf("this controller's certificate: %w", err)
@@ -227,6 +238,9 @@ func (l *Links[C]) creating(scope Scope, worker string, claim *Entry) (*Link[C],
 	k := l.links[worker]
 	if k == nil {
 		return nil, Entry{}, fmt.Errorf("%w: %s", ErrNoLink, worker)
+	}
+	if _, err = machineCertificate(k.presented.MachineCertificate, k.presented.PeerKey, l.cfg.Identity(now)); err != nil {
+		return nil, Entry{}, err
 	}
 	e, ok := l.cfg.Reader.row(worker)
 	if claim != nil {
@@ -258,18 +272,16 @@ func (l *Links[C]) creating(scope Scope, worker string, claim *Entry) (*Link[C],
 
 // ForResident returns the link to reach what worker already holds for this
 // team, while the Reader lets the link stay. residentOnly says no create
-// may go on it.
+// may go on it. scope is checked against the Reader's own, which admitted
+// the link, and no certificate is read again: one that ran out, or an
+// identity key that did, ends no link.
 func (l *Links[C]) ForResident(scope Scope, worker string) (k *Link[C], residentOnly bool, err error) {
-	own, _, err := l.cfg.Controller(l.cfg.Now())
-	switch {
-	case err != nil:
-		return nil, false, fmt.Errorf("this controller's certificate: %w", err)
-	case own != scope:
-		return nil, false, fmt.Errorf("%w: the call is for another controller scope", ErrScope)
-	}
 	defer l.shutCut()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if scope != l.cfg.Reader.cfg.Scope {
+		return nil, false, fmt.Errorf("%w: the call is for another controller scope", ErrScope)
+	}
 	if k = l.links[worker]; k == nil {
 		return nil, false, fmt.Errorf("%w: %s", ErrNoLink, worker)
 	}
