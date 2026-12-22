@@ -3,6 +3,8 @@ package workerrelease
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"reflect"
 	"testing"
@@ -91,6 +93,9 @@ func TestResumeSendsNothingItDidNotKeepWhole(t *testing.T) {
 	l := &link{}
 	_, c, err := d.Resume(context.Background(), op.ID, l.send)
 	wantUnconfirmed(t, "an id nothing was kept under", c, err)
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("an id nothing was kept under does not read as one: %v", err)
+	}
 	_, c, err = d.Resume(context.Background(), op.ID, nil)
 	wantUnconfirmed(t, "no way to send", c, err)
 

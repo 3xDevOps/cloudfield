@@ -1,0 +1,55 @@
+package fleetsession
+
+import (
+	"context"
+	"crypto/ed25519"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/workercheck"
+)
+
+// What a test outside the package needs of the release tests' machine: the
+// stopped VM of ReleaseRun, generation 2, that team ReleaseTeam's
+// controller made on ReleaseWorker under ReleaseCreate.
+const (
+	ReleaseTeam   = teamA
+	ReleaseWorker = testWorker
+	ReleaseRun    = releaseRun
+	ReleaseCreate = "create0000000001"
+)
+
+// ReleaseBench is the release tests' machine for a test outside the
+// package, which can import what imports this package.
+type ReleaseBench struct{ r *releasing }
+
+func NewReleaseBench(t *testing.T) *ReleaseBench { return &ReleaseBench{newReleasing(t)} }
+
+func (b *ReleaseBench) Residents() *Residents { return b.r.service }
+
+// Link is the context of a call on the controller's link, and the link's
+// epoch.
+func (b *ReleaseBench) Link() (context.Context, int64) { return b.r.ctx, b.r.link.Epoch }
+
+func (b *ReleaseBench) Dir() string { return b.r.dir }
+
+func (b *ReleaseBench) Now() time.Time { return b.r.now }
+
+// Controller is the key of the controller that made the VM.
+func (b *ReleaseBench) Controller() ed25519.PrivateKey { return firstOfA }
+
+// Admission is what the checks recorded of the VM's create.
+func (b *ReleaseBench) Admission() workercheck.Admission { return admitted(b.r.now) }
+
+// State is the bytes of the VM's state disk.
+func (b *ReleaseBench) State() []byte { return releaseState }
+
+// Left is whether the machine still holds the VM, and the checks its
+// generation.
+func (b *ReleaseBench) Left() (held, recorded bool) {
+	return b.r.holds(teamA), b.r.records(teamA, 2)
+}
+
+// Asked is every call made on the machine's engine for a release or an
+// export.
+func (b *ReleaseBench) Asked() []string { return b.r.machine.called() }
