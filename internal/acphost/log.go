@@ -537,7 +537,7 @@ scan:
 			if it.Kind == KindTurnStart || it.Kind == KindReset {
 				break scan
 			}
-			if it.Kind != KindMessage || it.Message.Role != "assistant" || it.Message.ParentID != "" ||
+			if it.Kind != KindMessage || it.Message == nil || it.Message.Role != "assistant" || it.Message.ParentID != "" ||
 				(id != "" && it.Message.MessageID != id) {
 				continue
 			}
@@ -569,7 +569,7 @@ func RunningTaskCalls(log *Log) ([]Item, error) {
 			if it.Kind == KindReset {
 				return running, nil
 			}
-			if it.Kind != KindToolCall || it.ToolCall.Task == nil || seen[it.ToolCall.Task.ID] {
+			if it.Kind != KindToolCall || it.ToolCall == nil || it.ToolCall.Task == nil || seen[it.ToolCall.Task.ID] {
 				continue
 			}
 			seen[it.ToolCall.Task.ID] = true
@@ -597,7 +597,7 @@ func PendingRequests(log *Log) []Request {
 				slices.Reverse(pending)
 				return pending
 			}
-			if it.Kind != KindRequest || seen[it.Request.ID] {
+			if it.Kind != KindRequest || it.Request == nil || seen[it.Request.ID] {
 				continue
 			}
 			seen[it.Request.ID] = true
@@ -637,7 +637,7 @@ func LoggedRequestRPCs(log *Log) (ids map[string]bool, ok bool) {
 			case it.Kind == KindTurnStart:
 				lastTurn = false
 			case it.Kind != KindRequest:
-			case it.Request.RPCID == "":
+			case it.Request == nil || it.Request.RPCID == "":
 				// It cannot be told from a request sent again.
 				return ids, false
 			case lastTurn || it.Request.Auto == nil:
