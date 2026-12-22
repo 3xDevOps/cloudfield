@@ -299,12 +299,12 @@ func refuseUnkeepable(found guest.UncarriedList) error {
 }
 
 // describeNested says of holder that it has the nested repository at p
-// checked out or, with moves, that its commits move it. p is "" for commits
-// that could not be read.
+// checked out or, with moves, that its commits move it. p is "" when
+// the search failed.
 func describeNested(holder, p string, moves bool) string {
 	switch {
 	case p == "":
-		return holder + " has commits that could not be read for nested repositories"
+		return holder + " could not be searched for nested repositories"
 	case moves:
 		return fmt.Sprintf("%s moves nested repository %q to a commit that may be in the checkout alone", holder, p)
 	}

@@ -3671,8 +3671,7 @@ capture that fails, keeps them all:
   workspace was deleted keeps nothing.
 - **Work a commit cannot carry** that no branch or tag of the workspace
   holds: a stash, a local branch other than the one checked out, a linked worktree
-  with uncommitted or staged changes, with a submodule or other repository
-  checked out in it, or at a commit that moves one, a merge, rebase,
+  that holds more than its commit, a merge, rebase,
   cherry-pick or revert in progress, and what a repository inside the
   checkout at a path its index records as a gitlink holds, such as a
   submodule or a repository cloned or created there: a commit records it as
@@ -3751,7 +3750,10 @@ on a separate branch or original commits after a squash. It saves the commit
 of a linked worktree that holds nothing else the same way, such as a pull
 request's head checked out for a review, as `worktree/<name>`, or
 `worktree/<first 12 characters of the commit>` when git refuses the name in a
-branch. The session owner
+branch. A linked worktree keeps the checkout when it also has uncommitted,
+staged or ignored files, a submodule or other repository checked out in it, a
+commit that moves one, a ref of its own or an unfinished operation. The session
+owner
 can open **Branch and pull requests → Saved branches**, select **Restore…**,
 enter an unused name and choose **Create branch**. This makes that history
 visible to the workspace. It does not push upstream. To use it, start a

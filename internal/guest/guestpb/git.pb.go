@@ -3170,8 +3170,8 @@ type UncarriedWork struct {
 	Name   string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Commit string                 `protobuf:"bytes,3,opt,name=commit,proto3" json:"commit,omitempty"`
 	// plain says that a linked worktree holds nothing but its commit: no
-	// uncommitted or staged change, no repository of its own checked out in
-	// it, and no commit that moves one.
+	// uncommitted, staged or ignored change, no repository checked out in it,
+	// no commit that moves one, and nothing else in git's record of it.
 	Plain         bool `protobuf:"varint,4,opt,name=plain,proto3" json:"plain,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

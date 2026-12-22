@@ -497,8 +497,8 @@ message UncarriedWork {
   string name = 2;
   string commit = 3;
   // plain says that a linked worktree holds nothing but its commit: no
-  // uncommitted or staged change, no repository of its own checked out in
-  // it, and no commit that moves one.
+  // uncommitted, staged or ignored change, no repository checked out in it,
+  // no commit that moves one, and nothing else in git's record of it.
   bool plain = 4;
 }
 

@@ -54,6 +54,10 @@ func moveLib(t *testing.T, dir string) {
 // alone, which is saved.
 func TestALinkedWorktreesSubmoduleKeepsTheCheckout(t *testing.T) {
 	inside := func(checkout string) string { return filepath.Join(checkout, "wt") }
+	outside := func(string) string { return filepath.Join(t.TempDir(), "wt") }
+	record := func(wt, name string) string {
+		return filepath.Join(runCheckoutGit(t, wt, "rev-parse", "--absolute-git-dir"), name)
+	}
 	for _, tc := range []struct {
 		name  string
 		at    func(checkout string) string
@@ -76,7 +80,7 @@ func TestALinkedWorktreesSubmoduleKeepsTheCheckout(t *testing.T) {
 			commitRandom(t, lib, "side.txt", 64)
 			agentGit(t, lib, "switch", "--quiet", "--detach", "side~1")
 		}, false},
-		{"a side branch outside the checkout", func(string) string { return filepath.Join(t.TempDir(), "wt") }, func(t *testing.T, wt string) {
+		{"a side branch outside the checkout", outside, func(t *testing.T, wt string) {
 			updateSubmodules(t, wt)
 			lib := filepath.Join(wt, "lib")
 			agentGit(t, lib, "switch", "--quiet", "-c", "side")
@@ -90,6 +94,31 @@ func TestALinkedWorktreesSubmoduleKeepsTheCheckout(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, false},
+		{"what is staged outside the checkout", outside, func(t *testing.T, wt string) {
+			addFile(t, wt, "staged.txt")
+			agentGit(t, wt, "add", "staged.txt")
+		}, false},
+		{"an ignored file", inside, func(t *testing.T, wt string) {
+			if err := os.WriteFile(filepath.Join(filepath.Dir(wt), ".git", "info", "exclude"), []byte("*.log\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			addFile(t, wt, "notes.log")
+		}, false},
+		{"a ref of its own", inside, func(t *testing.T, wt string) {
+			made := runCheckoutGit(t, wt, append(strings.Fields(testAuthor), "commit-tree", "-p", "HEAD", "-m", "only here", "HEAD^{tree}")...)
+			agentGit(t, wt, "update-ref", "refs/worktree/kept", made)
+		}, false},
+		{"a bisect in progress", inside, func(t *testing.T, wt string) {
+			agentGit(t, wt, "bisect", "start")
+		}, false},
+		{"a commit it was reset from", inside, func(t *testing.T, wt string) {
+			commitRandom(t, wt, "dropped", 64)
+			agentGit(t, wt, "reset", "--quiet", "--hard", "HEAD~1")
+		}, false},
+		{"a file git keeps for an unknown reason", inside, func(t *testing.T, wt string) {
+			addFile(t, filepath.Dir(record(wt, "x")), "UNKNOWN_STATE")
+		}, false},
+		{"never checked out outside the checkout", outside, func(*testing.T, string) {}, true},
 		{"never checked out", inside, func(*testing.T, string) {}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
