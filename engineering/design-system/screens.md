@@ -488,8 +488,8 @@ Write the task, pick agent, model, mode and workspace, launch.
     and Always allow, after the default entry (Default or Auto-allow) unless your own setting chooses; its tooltip says
     in one line what the choice does, and its description is the whole sentence. The Subsessions checkbox, the enabled
     subsession agents after it while it is on (two logos overlapping slightly, +N for the rest, `TriangleAlert` when one
-    needs attention; their count on a shorter line, and on a shorter one still only Settings > Subsessions and
-    assistive technology reach them), and Session limits at the line's end:
+    needs attention; their count on a shorter line, and on a shorter one still only Settings > Subsessions reaches
+    them), and Session limits at the line's end:
     "Limits" or the limits set, in full in its tooltip. A Background session cannot start subsessions, and the notes say so.
 - **Route line:** `RouteLine` (`web/src/components/launch/route-line.tsx`, `web/src/route-line.css`), decoration
   hidden from assistive technology that takes no pointer events: a 1px line in the stream field's colours at

@@ -63,9 +63,10 @@ export function PermissionPromptsControl({ selection, onChange, disabled }: {
 }) {
   const id = useId()
   const { memberChoice, selected, defaultLabel, detail, hint } = selection
+  // The switch unfolds only when this box grows, so it takes the line's width, not the switch's.
   return (
     <Tooltip content={hint}>
-      <span className="flex min-w-0">
+      <span className="flex min-w-0 flex-1">
         <RadioPills
           aria-label="Permission prompts"
           aria-describedby={detail ? `${id}-detail` : undefined}

@@ -908,6 +908,51 @@ describe('new run', () => {
     expect(useStore.getState().route.name).toBe('agents')
   })
 
+  it('keeps the agent rail\'s count at every width, though one logo draws wider than the rest', async () => {
+    vi.mocked(api.agentList).mockResolvedValue([claude(), ...[['codex', 'Codex'], ['omp', 'oh-my-pi'], ['pi', 'pi'], ['gemini', 'Gemini CLI'], ['opencode', 'OpenCode']]
+      .map(([name, display_name]) => agentInfo({ name, display_name }))])
+    // A layout where what the rail draws moves More: a logo segment is 29px, Gemini CLI's image 30px, the chosen
+    // segment adds a 40px name, and More is 30px. A count read from what is drawn never settles in it.
+    const segment = (radio: Element) => (radio.querySelector('img') ? 30 : 29) + (radio.getAttribute('aria-checked') === 'true' ? 40 : 0)
+    const rect = (width: number, right = width) => ({ width, right, left: right - width, top: 0, bottom: 0, height: 0, x: right - width, y: 0 }) as DOMRect
+    const railIn = (el: Element | null) => el?.querySelector(':scope > [role=radiogroup][aria-label="Agent"]')
+    let room = 0
+    const rects = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const rail = railIn(this.parentElement)
+      if (railIn(this)) return rect(room)
+      if (rail && this === this.parentElement!.lastElementChild) return rect(30, [...rail.querySelectorAll('[role=radio]')].reduce((sum, radio) => sum + segment(radio), 30))
+      if (this.matches('[data-slot=agent-glyph]')) return rect(this.tagName === 'IMG' ? 30 : 29)
+      return rect(this.parentElement?.classList.contains('invisible') ? 40 : 0)
+    })
+    const offset = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.getAttribute('role') === 'radio' ? segment(this) : 0 })
+    const observers = new Set<{ callback: ResizeObserverCallback; targets: Element[] }>()
+    const realObserver = globalThis.ResizeObserver
+    globalThis.ResizeObserver = class {
+      targets: Element[] = []
+      constructor(readonly callback: ResizeObserverCallback) {}
+      observe(target: Element) { this.targets.push(target); observers.add(this) }
+      unobserve() {}
+      disconnect() { observers.delete(this) }
+    } as unknown as typeof ResizeObserver
+    const deliver = () => {
+      act(() => observers.forEach((observer) => observer.targets.some(railIn) && observer.callback([], observer as unknown as ResizeObserver)))
+      return within(agentRail()).getAllByRole('radio').length
+    }
+    try {
+      room = 260
+      await open()
+      // Every width here is whole, so whole steps land in each pixel-wide window where one more logo would just fit.
+      for (; room >= 120; room--) {
+        const count = deliver()
+        expect(deliver(), `${room}px`).toBe(count)
+      }
+    } finally {
+      rects.mockRestore()
+      offset.mockRestore()
+      globalThis.ResizeObserver = realObserver
+    }
+  })
+
   it('ends the phone Agent list with Install more agents, which sends the person to Agents', async () => {
     atViewport(390, { pointer: 'coarse' })
     await open()
@@ -1613,6 +1658,13 @@ describe('new run', () => {
     act(() => within(group).getByRole('radio', { name: 'Auto-allow' }).focus())
     expect((await screen.findByRole('tooltip')).textContent).toBe('Allows eligible tool requests once each.')
     expect(document.getElementById(group.getAttribute('aria-describedby')!)?.textContent).toMatch(/Allow once for each eligible tool request on your own and shared accounts/)
+  })
+
+  it('lets the permission prompts take their line, so a switch folded on a narrow line unfolds as it widens', async () => {
+    enablePromptDefaults()
+    await open()
+    // useOverflowFold unfolds only when the switch's parent grows; a parent that wraps the switch never does.
+    expect((await screen.findByRole('radiogroup', { name: 'Permission prompts' })).parentElement!.className).toContain('flex-1')
   })
 
   it.each([

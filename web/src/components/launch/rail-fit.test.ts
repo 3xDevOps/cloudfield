@@ -6,12 +6,10 @@ const parts = { logo: 29, chrome: 35, longest: 73.3125, others: 5 }
 const frame = 42
 
 for (const [chosen, own] of [['the longest name', 73.3125], ['a short name', 37]] as const) {
-  it(`draws ${chosen} and the logos that fit at every width from 150px to 400px, and the same again once drawn`, () => {
+  it(`draws ${chosen} and the logos that fit at every width from 150px to 400px`, () => {
     for (let box = 150; box <= 400; box += 0.25) {
       const widths = { ...parts, own, space: box - frame }
       const fit = railFit(widths)
-      // The widths it reads after drawing are the same, since none of them is the rail's own.
-      expect(railFit(widths), `${box}px`).toEqual(fit)
       const segment = (name: number) => (name ? parts.chrome + name : parts.logo)
       const drawn = segment(fit.name) + fit.beside * parts.logo
       expect(drawn, `${box}px`).toBeLessThanOrEqual(widths.space)
