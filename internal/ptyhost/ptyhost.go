@@ -451,6 +451,7 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 			recoveredTranscript = true
 		}
 	}
+	screen.logAs(key)
 	initialCols, initialRows = screen.cols, screen.rows
 
 	tr, err := newCastWriter(path, initialCols, initialRows)

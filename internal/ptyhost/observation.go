@@ -285,10 +285,12 @@ func (h *Host) WaitSession(ctx context.Context, key SessionKey, request WaitRequ
 		_, missing, truncated := s.outputBoundaryLocked(request.AfterOutput)
 		outputMatch := request.AfterOutput != nil && (missing || truncated || s.currentPositionLocked() != *request.AfterOutput)
 		matched := (request.AfterRevision != 0 && s.revision != request.AfterRevision) || outputMatch || (request.Ended && s.ended)
+		noScreen := false
 		if request.Contains != "" && s.screen != nil {
-			matched = matched || strings.Contains(s.visibleTextLocked(), request.Contains)
+			noScreen = s.screen.term == nil
+			matched = matched || (!noScreen && strings.Contains(s.visibleTextLocked(), request.Contains))
 		}
-		if matched || timedOut || s.ended {
+		if matched || timedOut || s.ended || noScreen {
 			o, err := s.observationLocked()
 			s.mu.Unlock()
 			return WaitObservation{Screen: o, Matched: matched && !timedOut, TimedOut: timedOut,
