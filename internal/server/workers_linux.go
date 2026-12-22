@@ -6,9 +6,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"time"
@@ -85,9 +89,21 @@ func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed2551
 	if err := os.MkdirAll(admission, 0o700); err != nil {
 		return nil, fmt.Errorf("sessions on workers: %w", err)
 	}
+	source := cfg.Source
+	if source == nil {
+		connect, host, err := readerConnection(cfg)
+		if err != nil {
+			return nil, err
+		}
+		source = func(r workeradmission.Reports) (workeradmission.Source, error) {
+			return workeradmission.NewClient(workeradmission.ClientConfig{
+				Scope: w.scope, Connect: connect, Host: host, Reports: r, Rand: rand.Reader, Timeout: workerReadTimeout, Retry: workerReadEvery,
+			})
+		}
+	}
 	var err error
 	if w.control, err = workeradmission.NewControl[C](workeradmission.ControlConfig{
-		Anchor: cfg.Anchor, Scope: w.scope, HostKey: public, Reader: cfg.Reader, Dir: admission, Source: cfg.Source,
+		Anchor: cfg.Anchor, Scope: w.scope, HostKey: public, Reader: cfg.Reader.Pin, Dir: admission, Source: source,
 		Failed: failed, Every: workerReadEvery, Timeout: workerReadTimeout, Rand: rand.Reader, Now: time.Now,
 	}); err != nil {
 		return nil, err
@@ -100,6 +116,32 @@ func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed2551
 		return nil, err
 	}
 	return w, nil
+}
+
+// readerConnection is workeradmission.ClientConfig's Connect and Host for
+// cfg.Reader: a connection of its own for each request, accepted only
+// from the pinned key, that shows cfg.Certificate.
+func readerConnection(cfg WorkerSessions) (connect func(context.Context) (*tls.Conn, error), host string, err error) {
+	client, err := cfg.Reader.ClientAs(cfg.Certificate)
+	if err != nil {
+		return nil, "", err
+	}
+	u, err := url.Parse(cfg.Reader.URL)
+	if err != nil {
+		return nil, "", err
+	}
+	address := u.Host
+	if u.Port() == "" {
+		address = net.JoinHostPort(u.Hostname(), "443")
+	}
+	dialer := &tls.Dialer{Config: client.Transport.(*http.Transport).TLSClientConfig}
+	return func(ctx context.Context) (*tls.Conn, error) {
+		conn, dialErr := dialer.DialContext(ctx, "tcp", address)
+		if dialErr != nil {
+			return nil, dialErr
+		}
+		return conn.(*tls.Conn), nil
+	}, u.Host, nil
 }
 
 // placementLimits is workerplacement.Config.Limits over the team's signed

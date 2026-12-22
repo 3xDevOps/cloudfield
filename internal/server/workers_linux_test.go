@@ -120,6 +120,7 @@ func (s *viewSource) Open(string, time.Time) (*workeradmission.View, error) {
 }
 
 func (*viewSource) Confirm(context.Context, workeradmission.Answer) error { return nil }
+func (*viewSource) Watch(ctx context.Context)                             { <-ctx.Done() }
 
 // workerSite is a controller of one team with its signed limits applied, a
 // selection service that gives worker w1 under order 5, and a reader's
@@ -208,7 +209,7 @@ func newWorkerSite(t *testing.T) *workerSite {
 
 	s.workers, err = newWorkers[*workerEnd](WorkerSessions{
 		Anchor: s.issuer.Anchor(), Operator: workersOperator, Cell: workersCell, Team: workersTeam, Epoch: 3,
-		Reader: workersReader,
+		Reader: fleetlink.Endpoint{Pin: workersReader},
 		Source: func(r workeradmission.Reports) (workeradmission.Source, error) {
 			s.source.reports = r
 			return s.source, nil
@@ -222,16 +223,16 @@ func newWorkerSite(t *testing.T) *workerSite {
 	return s
 }
 
-// allow applies signed limits number seq to the team: at most vcpus vCPUs
-// and memory bytes for the team, with the operator's hold when held.
-func (s *workerSite) allow(seq uint64, vcpus int, memory int64, held bool) {
+// allow applies signed limits number seq to the team: at most 4 vCPUs and
+// memory bytes for the team, with the operator's hold when held.
+func (s *workerSite) allow(seq uint64, memory int64, held bool) {
 	s.t.Helper()
 	_, key, _ := ed25519.GenerateKey(nil)
 	issuer := *s.issuer
 	issuer.CellID = ""
 	doc := limitsv1.Document{
 		Version: limitsv1.Version, MinReader: 1, Operator: workersOperator, TeamID: workersTeam, Seq: seq,
-		IssuedAt: signed.At(s.now), NotAfter: signed.At(s.now.Add(24 * time.Hour)), Limits: limitsv1.Limits{VCPUs: vcpus, MemoryBytes: memory},
+		IssuedAt: signed.At(s.now), NotAfter: signed.At(s.now.Add(24 * time.Hour)), Limits: limitsv1.Limits{VCPUs: 4, MemoryBytes: memory},
 	}
 	if held {
 		doc.Hold = &limitsv1.Hold{ReasonCode: "test"}
@@ -287,7 +288,7 @@ func session(run string, cpus float64) (workerplacement.Want, *hostpb.HostSpec) 
 // stored and what the worker it placed it on recorded.
 func TestWorkersCreateOnlyOnAnAdmittedLink(t *testing.T) {
 	s := newWorkerSite(t)
-	s.allow(1, 4, 8<<30, false)
+	s.allow(1, 8<<30, false)
 	ctx := t.Context()
 	end := &workerEnd{}
 	want, spec := session("run-1", 1.5)
@@ -401,9 +402,9 @@ func TestWorkersSelectNothingOutsideTheSignedLimits(t *testing.T) {
 		}
 	}
 	refused("with no signed limits applied", "run-1", 1)
-	s.allow(1, 4, 1<<30, false)
+	s.allow(1, 1<<30, false)
 	refused("above the team's memory limit", "run-5", 1)
-	s.allow(2, 4, 8<<30, false)
+	s.allow(2, 8<<30, false)
 	refused("above the team's vCPU limit", "run-2", 4.5)
 	s.used = errors.New("a call is recorded for the generation")
 	want, spec := session("run-3", 1)
@@ -411,10 +412,10 @@ func TestWorkersSelectNothingOutsideTheSignedLimits(t *testing.T) {
 		t.Fatalf("Create of a generation with calls recorded = %v, and the service was asked %d times", err, s.selected.Load())
 	}
 	s.used = nil
-	s.allow(3, 4, 8<<30, true)
+	s.allow(3, 8<<30, true)
 	refused("under the operator's hold", "run-4", 1)
 
-	s.allow(4, 4, 8<<30, false)
+	s.allow(4, 8<<30, false)
 	want, spec = session("run-6", 1)
 	if _, err := s.placer.Create(ctx, want, spec); !errors.Is(err, workerplacement.ErrNotAssigned) || s.selected.Load() != 1 {
 		t.Fatalf("Create inside the limits with no link open = %v, and the service was asked %d times", err, s.selected.Load())
@@ -425,7 +426,7 @@ func TestNewWorkersRefusesWhatLacksAPart(t *testing.T) {
 	s := newWorkerSite(t)
 	unused := func(context.Context, workerplacement.Scope, string, int64) error { return nil }
 	whole := WorkerSessions{
-		Anchor: s.issuer.Anchor(), Operator: workersOperator, Cell: workersCell, Team: workersTeam, Epoch: 3, Reader: workersReader,
+		Anchor: s.issuer.Anchor(), Operator: workersOperator, Cell: workersCell, Team: workersTeam, Epoch: 3, Reader: fleetlink.Endpoint{Pin: workersReader},
 		Source: func(workeradmission.Reports) (workeradmission.Source, error) { return s.source, nil },
 	}
 	if _, err := newWorkers[*workerEnd](whole, t.TempDir(), s.host, s.policy, nil, func(error) {}); err == nil {
@@ -441,7 +442,7 @@ func TestNewWorkersRefusesWhatLacksAPart(t *testing.T) {
 		"no source":        func(c *WorkerSessions) { c.Source = nil },
 		"epoch zero":       func(c *WorkerSessions) { c.Epoch = 0 },
 		"no anchor":        func(c *WorkerSessions) { c.Anchor = nil },
-		"no pinned reader": func(c *WorkerSessions) { c.Reader = "" },
+		"no pinned reader": func(c *WorkerSessions) { c.Reader = fleetlink.Endpoint{} },
 	} {
 		cfg := whole
 		edit(&cfg)
@@ -459,7 +460,7 @@ func TestWorkerSessionsStartClosed(t *testing.T) {
 	site := newWorkerSite(t)
 	dir := t.TempDir()
 	cfg := WorkerSessions{
-		Anchor: site.issuer.Anchor(), Operator: workersOperator, Cell: workersCell, Team: workersTeam, Epoch: 3, Reader: workersReader,
+		Anchor: site.issuer.Anchor(), Operator: workersOperator, Cell: workersCell, Team: workersTeam, Epoch: 3, Reader: fleetlink.Endpoint{Pin: workersReader},
 		Source:  func(workeradmission.Reports) (workeradmission.Source, error) { return site.source, nil },
 		Service: fleetlink.Endpoint{URL: "https://selection.example", Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(make([]byte, sha256.Size))},
 		Path:    "/test/select",

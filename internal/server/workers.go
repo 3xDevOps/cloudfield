@@ -21,15 +21,17 @@ type WorkerSessions struct {
 	// team certificate. Its key is the server's SSH host key.
 	Operator, Cell, Team string
 	Epoch                int64
-	// Reader is the pinned identity of the current-state reader, and
-	// Source makes its client.
-	Reader string
+	// Reader is the service that reads this controller's snapshot of its
+	// workers, and the key it is pinned by.
+	Reader fleetlink.Endpoint
+	// Source overrides the client of Reader, primarily for tests.
 	Source func(workeradmission.Reports) (workeradmission.Source, error)
-	// Service, Certificate and Path are the selection service, as
-	// workerplacement.Parts has them.
+	// Service and Path are the selection service, as
+	// workerplacement.Parts has them. Certificate is what this controller
+	// shows both services.
 	Service     fleetlink.Endpoint
-	Certificate tls.Certificate
 	Path        string
+	Certificate tls.Certificate
 }
 
 // workerLinks is a server's running WorkerSessions: admit is
