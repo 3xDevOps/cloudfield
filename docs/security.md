@@ -1327,11 +1327,12 @@ member's session, Assistant or connector, reads this line instead: "Only
 <your name> and this session's own sessions' agents can read what a
 carried session writes." A title the session set reads as "<your
 name>'s carried session". The rule covers its reports, status, titles,
-conversation errors, subsession tasks, questions, requests, mail and
-transcripts. It also covers what the session wrote before its tree was
+subsession tasks, questions, requests, mail and transcripts, and why its
+conversation is not open, in its record, on Needs you and in the answer
+to a retry. It also covers what the session wrote before its tree was
 carried, except team memory and knowledge, which stay as they were
-written. It holds after the tree stops being carried. After a handoff, the new owner reads
-the text in person, but only the first owner's agents read it. An agent
+written. It holds after the tree stops being carried. After a handoff,
+the new owner reads the text in person, but only the first owner's agents read it. An agent
 that uses your teammate's signed-in CLI on their own machine reads as
 that teammate. In the API, the field holds the line and a
 `<field>_redacted` flag beside it is `true`. That agent's search skips

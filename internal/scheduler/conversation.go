@@ -179,7 +179,7 @@ func (s *Scheduler) OpenConversation(ctx context.Context, run domain.RunID, acto
 		case syncErr != nil:
 			return false, fmt.Errorf("%w: %w", ErrInvalidTransition, syncErr)
 		case !runs:
-			return false, fmt.Errorf("%w: the session started from its disk on the conversation it records: %s", ErrInvalidTransition, s.Sleep(run).ConversationError)
+			return false, fmt.Errorf("%w: %s%s", ErrInvalidTransition, domain.ConversationFromDisk, s.Sleep(run).ConversationError)
 		}
 		return true, nil
 	case standard:

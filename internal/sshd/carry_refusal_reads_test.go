@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
 )
 
 // TestAConversationItemReadsAsItsSessionRecordDoes: the conversation item
@@ -62,6 +64,73 @@ func TestAConversationItemReadsAsItsSessionRecordDoes(t *testing.T) {
 			}
 			if got := assistantRun(t, c.testEnv, bob.ID, run.ID).ConversationError; got != tc.agent {
 				t.Errorf("Bob's Assistant reads the record's conversation error %q, want %q", got, tc.agent)
+			}
+		})
+	}
+}
+
+// TestARefusedRetryReadsAsItsSessionRecordDoes: a refused run.conversation
+// gives, to an Assistant that does not read the carried session, why no
+// conversation opened as run.get gives it, with the error's code: the line,
+// or the server's own words as written. The session's owner and their
+// Assistant, its new owner, and every reader of an ordinary session read
+// the error as written.
+func TestARefusedRetryReadsAsItsSessionRecordDoes(t *testing.T) {
+	c := newLiftEnv(t)
+	f := keptFamily{testEnv: c.testEnv, t: t}
+	ada := c.member.ID
+	_, bob := addMember(t, c.testEnv, "Bob", domain.RoleCollaborator, false)
+	line := fmt.Sprintf(carry.HiddenLine, "Ada")
+	const restore, shell = "open the agent conversation: restore conversation quokka-1: quokka words", "the agent exited with code 0; no conversation was recorded"
+	const disk = ": the session started from its disk on the conversation it records: "
+	fromDisk := scheduler.ErrInvalidTransition.Error() + disk
+	refused := func(why string) error { return fmt.Errorf("%w%s", scheduler.ErrInvalidTransition, disk+why) }
+	for _, tc := range []struct {
+		name            string
+		mode            domain.LaunchMode
+		ordinary        bool
+		record          string
+		err             error
+		code            int
+		lead, why, want string
+	}{
+		{"restore", domain.LaunchACP, false, restore, errors.New(restore), protocol.CodeInternal, "", restore, line},
+		{"started from disk", domain.LaunchTUI, false, shell, refused(shell), protocol.CodeInvalidState, fromDisk, shell, shell},
+		{"started from disk, kept error", domain.LaunchTUI, false, restore, refused(restore), protocol.CodeInvalidState, fromDisk, restore, line},
+		{"ordinary", domain.LaunchACP, true, restore, errors.New(restore), protocol.CodeInternal, "", restore, restore},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := f.session(tc.name)
+			run.Mode, run.ACP = tc.mode, tc.mode == domain.LaunchACP
+			if err := c.store.CreateRun(t.Context(), run); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.ordinary {
+				if _, err := c.db.AdoptCarriedTrees(t.Context(), ada, []domain.RunID{run.ID}, "dev-test", time.Now()); err != nil {
+					t.Fatalf("carry the tree: %v", err)
+				}
+			}
+			c.runs.mu.Lock()
+			c.runs.conversationErrs = map[domain.RunID]string{run.ID: tc.record}
+			c.runs.mu.Unlock()
+			params, _ := json.Marshal(protocol.RunConversationParams{RunID: string(run.ID), Action: protocol.RunConversationRetry})
+			retry := func(who string, local *Local, want string) {
+				t.Helper()
+				c.runs.setErr(tc.err)
+				defer c.runs.setErr(nil)
+				if _, perr := local.Call(t.Context(), protocol.MethodRunConversation, params); perr == nil || perr.Code != tc.code || perr.Message != want {
+					t.Errorf("%s reads the refused retry %+v, want code %d with %q", who, perr, tc.code, want)
+				}
+			}
+			retry("Ada", c.srv.Local(ada), tc.lead+tc.why)
+			retry("Ada's Assistant", c.srv.AssistantLocal(ada), tc.lead+tc.why)
+			if err := c.db.TransferRun(t.Context(), run.ID, bob.ID); err != nil {
+				t.Fatal(err)
+			}
+			retry("Bob", c.srv.Local(bob.ID), tc.lead+tc.why)
+			retry("Bob's Assistant", c.srv.AssistantLocal(bob.ID), tc.lead+tc.want)
+			if got := assistantRun(t, c.testEnv, bob.ID, run.ID).ConversationError; got != tc.want {
+				t.Errorf("Bob's Assistant reads the record's conversation error %q, want %q", got, tc.want)
 			}
 		})
 	}

@@ -227,6 +227,10 @@ const (
 	ConversationNewAsked   = "a new conversation was asked for"
 )
 
+// ConversationFromDisk comes before one of those words in the refusal of a
+// retry whose session started from its disk with no conversation open.
+const ConversationFromDisk = "the session started from its disk on the conversation it records: "
+
 // SandboxNotStartedReasonPrefix starts the reason of a session whose sandbox
 // did not start: nothing starts one again until a person resumes it.
 const SandboxNotStartedReasonPrefix = "sandbox did not start: "

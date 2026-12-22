@@ -853,9 +853,23 @@ func (s *Server) runConversation(ctx context.Context, member domain.MemberID, pa
 	if perr = s.admitAgentStart(ctx, member, domain.RunID(p.RunID), protocol.MethodRunConversation); perr != nil {
 		return nil, perr
 	}
-	restored, err := s.cfg.Runs.OpenConversation(ctx, domain.RunID(p.RunID), member, p.Action == protocol.RunConversationNew)
+	run := domain.RunID(p.RunID)
+	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
+	// Asked before the open, while the store holds the session; reads keeps it.
+	line := reads.Line(ctx, run)
+	restored, err := s.cfg.Runs.OpenConversation(ctx, run, member, p.Action == protocol.RunConversationNew)
 	if err != nil {
-		return nil, s.agentStartError(ctx, err, domain.RunID(p.RunID), protocol.MethodRunConversation)
+		perr = s.agentStartError(ctx, err, run, protocol.MethodRunConversation)
+		var held *scheduler.ControlHeldError
+		if line == "" || errors.As(err, &held) {
+			return nil, perr
+		}
+		lead := errInvalidTransition.Error() + ": " + domain.ConversationFromDisk
+		why, fromDisk := strings.CutPrefix(perr.Message, lead)
+		if !fromDisk {
+			lead = ""
+		}
+		return nil, &protocol.Error{Code: perr.Code, Message: lead + reads.ConversationError(ctx, run, why)}
 	}
 	opened := protocol.RunConversationNew
 	if restored {
