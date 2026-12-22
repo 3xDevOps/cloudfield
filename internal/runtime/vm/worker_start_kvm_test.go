@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -80,28 +81,50 @@ func TestKVMWorkerStart(t *testing.T) {
 	if !held.Valid() || !other.Valid() {
 		t.Fatalf("%s or %s is no team key", held, other)
 	}
-	// Each team has a VM with egress control, and the team that is let run
-	// an open one too.
-	heldGuarded, otherGuarded, otherVM := held.String()+"-run-wrkg", other.String()+"-run-wrkg", other.String()+"-run-wrk"
+	// Each team has an open VM and one with egress control.
+	heldVM, otherVM := held.String()+"-run-wrk", other.String()+"-run-wrk"
+	heldGuarded, otherGuarded := held.String()+"-run-wrkg", other.String()+"-run-wrkg"
+	probeVM(t, e, heldVM, false)
+	probeVM(t, e, otherVM, false)
 	probeVM(t, e, heldGuarded, true)
 	probeVM(t, e, otherGuarded, true)
-	probeVM(t, e, otherVM, false)
+	// inventory fails the test unless each VM's record reads and names a
+	// tap that is on the machine: a hold that names no tap holds nothing.
+	inventory := func(of *engine, when string) {
+		t.Helper()
+		for _, key := range []string{heldVM, otherVM, heldGuarded, otherGuarded} {
+			rec, err := of.load(key)
+			if err != nil {
+				t.Fatalf("%s, the record of %s cannot be read: %v", when, key, err)
+			}
+			if _, err = net.InterfaceByName(tapName(rec.Net, rec.Egress)); err != nil {
+				t.Fatalf("%s, the tap of %s is not on the machine: %v", when, key, err)
+			}
+		}
+	}
+	inventory(e, "before the start")
 	splitRoutes(t)
 	if err := e.ensureNetwork(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
-	// The server beyond the machine stands for a controller being retired
-	// that no order names: only the verified set holds its address.
-	const beyond = "198.51.100.1"
-	through := beyond + ":8080"
+	// The server beyond the machine answers at two addresses. One stands
+	// for a controller being retired that no order names: only the
+	// verified set holds it. The other is in no set, and is what a VM
+	// that runs free reaches throughout.
+	const beyond, free = "198.51.100.1", "198.51.100.129"
+	through, control := beyond+":8080", free+":8080"
 	machine := netip.AddrPortFrom(proxyAddr, egress.Port).String()
-	if got := probe(t, e, otherVM, "dial "+through); !strings.HasPrefix(got, "connected:") {
-		t.Fatalf("before the start an open VM does not reach the server beyond the machine: %s", got)
+	for _, key := range []string{heldVM, otherVM} {
+		for _, server := range []string{through, control} {
+			if got := probe(t, e, key, "dial "+server); !strings.HasPrefix(got, "connected:") {
+				t.Fatalf("before the start %s does not reach %s beyond the machine: %q", key, server, got)
+			}
+		}
 	}
-	service := []netip.Addr{netip.MustParseAddr("192.0.2.1")}
-	verified := []netip.Addr{netip.MustParseAddr(beyond), netip.MustParseAddr("192.0.2.50")}
-	orders := []workerstart.Controller{{Team: held, Address: "192.0.2.10:443"}, {Team: other, Address: "192.0.2.20:443"}}
+	service := []netip.Addr{netip.MustParseAddr("203.0.113.1")}
+	verified := []netip.Addr{netip.MustParseAddr(beyond), netip.MustParseAddr("203.0.113.50")}
+	orders := []workerstart.Controller{{Team: held, Address: "203.0.113.10:443"}, {Team: other, Address: "203.0.113.20:443"}}
 	// No name is resolved: every controller is at an address.
 	resolve := func(_ context.Context, host string) ([]netip.Addr, error) {
 		addr, err := netip.ParseAddr(host)
@@ -111,22 +134,41 @@ func TestKVMWorkerStart(t *testing.T) {
 		return []netip.Addr{addr}, nil
 	}
 
-	frozenFile := filepath.Join(e.cgroupRoot, runtime.SessionSlice, above, "cgroup.freeze")
-	freeze := func(on string) {
-		t.Helper()
-		if err := os.WriteFile(frozenFile, []byte(on), 0o600); err != nil {
-			t.Fatalf("write %s: %v", frozenFile, err)
-		}
-	}
+	group := filepath.Join(e.cgroupRoot, runtime.SessionSlice, above)
+	// frozen reads what the kernel says of the slice above the teams, not
+	// what was asked of it.
 	frozen := func() bool {
 		t.Helper()
-		state, err := os.ReadFile(frozenFile)
+		events, err := os.ReadFile(filepath.Join(group, "cgroup.events"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		return strings.TrimSpace(string(state)) == "1"
+		for line := range strings.Lines(string(events)) {
+			if state, ok := strings.CutPrefix(strings.TrimSpace(line), "frozen "); ok {
+				return state == "1"
+			}
+		}
+		t.Fatalf("%s names no frozen state:\n%s", filepath.Join(group, "cgroup.events"), events)
+		return false
 	}
-	t.Cleanup(func() { _ = os.WriteFile(frozenFile, []byte("0"), 0o600) })
+	// freeze asks for the slice to be frozen or let run, and waits until
+	// it is.
+	freeze := func(on bool) {
+		t.Helper()
+		ask := "0"
+		if on {
+			ask = "1"
+		}
+		if err := os.WriteFile(filepath.Join(group, "cgroup.freeze"), []byte(ask), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(10 * time.Second); frozen() != on; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the slice above the teams reads frozen %v ten seconds after it was asked to be %v", !on, on)
+			}
+		}
+	}
+	t.Cleanup(func() { _ = os.WriteFile(filepath.Join(group, "cgroup.freeze"), []byte("0"), 0o600) })
 	written := filepath.Join(dataDir, "host", "kept-apart.json")
 	t.Cleanup(func() { _ = os.Remove(written) })
 	kept := func() []netip.Addr {
@@ -144,7 +186,7 @@ func TestKVMWorkerStart(t *testing.T) {
 		}
 		return addrs
 	}
-	ws := &domain.Workspace{ID: "ws-wrk", Environment: domain.WorkspaceEnvironment{Egress: domain.EgressPolicy{On: true, Hosts: []string{beyond}}}}
+	ws := &domain.Workspace{ID: "ws-wrk", Environment: domain.WorkspaceEnvironment{Egress: domain.EgressPolicy{On: true, Hosts: []string{beyond, free}}}}
 	store := probeStore{domain.RunID(heldGuarded): ws, domain.RunID(otherGuarded): ws}
 
 	// start is one start of the machine's service over of, as hostWorkerServe
@@ -175,30 +217,48 @@ func TestKVMWorkerStart(t *testing.T) {
 				return prepareErr
 			},
 			func(context.Context) error {
-				freeze("0")
+				freeze(false)
 				return nil
 			})
 	}
 	// proxied is what a VM with egress control is answered when it asks the
-	// proxy for the server beyond the machine.
-	proxied := func(key string) string {
+	// proxy for server.
+	proxied := func(key, server string) string {
 		t.Helper()
-		return probe(t, e, key, "connect "+machine+" "+through)
+		return probe(t, e, key, "connect "+machine+" "+server)
 	}
-	apartFromBoth := func(when string) {
+	// runs fails the test unless team's VMs reach what a team that runs
+	// free reaches, and are kept off the retiring controller: the proxy
+	// serves the one and refuses the other, and so does the firewall.
+	runs := func(when string, guarded, plain string) {
 		t.Helper()
-		if got := proxied(otherGuarded); !strings.Contains(got, " 403 ") {
-			t.Errorf("%s, the proxy did not refuse the running team's VM the retiring controller: %s", when, got)
+		if got := proxied(guarded, control); !strings.Contains(got, " 200 ") {
+			t.Errorf("%s, the proxy did not connect %s to a server in no set: %q", when, guarded, got)
 		}
-		if got := probe(t, e, otherVM, "dial "+through); !strings.HasPrefix(got, "error:") {
-			t.Errorf("%s, the running team's open VM reaches the retiring controller: %s", when, got)
+		if got := proxied(guarded, through); !strings.Contains(got, " 403 ") {
+			t.Errorf("%s, the proxy did not refuse %s the retiring controller: %q", when, guarded, got)
 		}
-		if got := proxied(heldGuarded); strings.Contains(got, " 200 ") || strings.Contains(got, " 403 ") {
-			t.Errorf("%s, the held team's VM reached the proxy: %s", when, got)
+		if got := probe(t, e, plain, "dial "+control); !strings.HasPrefix(got, "connected:") {
+			t.Errorf("%s, %s does not reach a server in no set: %q", when, plain, got)
+		}
+		if got := probe(t, e, plain, "dial "+through); !strings.HasPrefix(got, "error:") {
+			t.Errorf("%s, %s was not refused the retiring controller: %q", when, plain, got)
+		}
+	}
+	// cut fails the test unless team's VMs are told they reach nothing:
+	// neither the proxy nor a server in no set. A probe that says nothing
+	// is no such answer.
+	cut := func(when string, guarded, plain string) {
+		t.Helper()
+		if got := proxied(guarded, control); !strings.HasPrefix(got, "error:") {
+			t.Errorf("%s, %s was not refused at the proxy: %q", when, guarded, got)
+		}
+		if got := probe(t, e, plain, "dial "+control); !strings.HasPrefix(got, "error:") {
+			t.Errorf("%s, %s was not refused a server in no set: %q", when, plain, got)
 		}
 	}
 
-	freeze("1")
+	freeze(true)
 	unread := errors.New("the verified set cannot be read")
 	if _, _, err := start(e, func() ([]netip.Addr, error) { return nil, unread }, orders); !errors.Is(err, unread) {
 		t.Fatalf("a start with no verified set = %v", err)
@@ -211,36 +271,38 @@ func TestKVMWorkerStart(t *testing.T) {
 		t.Fatalf("the start made again: %v", err)
 	}
 	first := []netip.Addr{
-		netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.10"), netip.MustParseAddr("192.0.2.20"),
-		netip.MustParseAddr("192.0.2.50"), netip.MustParseAddr(beyond),
+		netip.MustParseAddr(beyond), netip.MustParseAddr("203.0.113.1"), netip.MustParseAddr("203.0.113.10"),
+		netip.MustParseAddr("203.0.113.20"), netip.MustParseAddr("203.0.113.50"),
 	}
 	if frozen() || !slices.Equal(kept(), first) {
 		t.Fatalf("after the start the slice above the teams is frozen: %v, with %v written down, want %v", frozen(), kept(), first)
 	}
 	// Both teams are held still: the lift above them let neither run free.
-	if got := proxied(otherGuarded); strings.Contains(got, " 200 ") || strings.Contains(got, " 403 ") {
-		t.Errorf("a team that is held reached the proxy after the start: %s", got)
-	}
+	cut("after the start", heldGuarded, heldVM)
+	cut("after the start", otherGuarded, otherVM)
 
 	if err = taps.Restore(other); err != nil {
 		t.Fatal(err)
 	}
-	apartFromBoth("with one team let run")
+	runs("let run beside a held team", otherGuarded, otherVM)
+	cut("beside a team let run", heldGuarded, heldVM)
 
-	dialed, err := apart.Dialing(t.Context(), workerstart.Controller{Team: other, Address: "192.0.2.30:443"})
-	grown := slices.Insert(slices.Clone(first), 3, netip.MustParseAddr("192.0.2.30"))
-	if err != nil || dialed != "192.0.2.30:443" || !slices.Equal(kept(), grown) {
+	dialed, err := apart.Dialing(t.Context(), workerstart.Controller{Team: other, Address: "203.0.113.30:443"})
+	grown := slices.Insert(slices.Clone(first), 4, netip.MustParseAddr("203.0.113.30"))
+	if err != nil || dialed != "203.0.113.30:443" || !slices.Equal(kept(), grown) {
 		t.Fatalf("the dial of a new controller = %q, %v, with %v written down, want %v", dialed, err, kept(), grown)
 	}
-	apartFromBoth("after the set grew")
+	runs("after the set grew", otherGuarded, otherVM)
+	cut("after the set grew", heldGuarded, heldVM)
 
 	// The service stops and starts: the slice is frozen again, a new
 	// process holds nothing in memory, fewer addresses are verified and
 	// no order is held.
 	stop()
 	stop = func() {}
-	freeze("1")
+	freeze(true)
 	again := newEngine(e.cfg, SystemdUnits{}, dialHelper)
+	inventory(again, "at the next start")
 	restarted, _, err := start(again, func() ([]netip.Addr, error) { return verified[1:], nil }, nil)
 	if err != nil {
 		t.Fatalf("the next start: %v", err)
@@ -248,11 +310,18 @@ func TestKVMWorkerStart(t *testing.T) {
 	if frozen() || !slices.Equal(kept(), grown) {
 		t.Fatalf("after the next start the slice above the teams is frozen: %v, with %v written down, want %v", frozen(), kept(), grown)
 	}
+	cut("after the next start", heldGuarded, heldVM)
+	cut("after the next start", otherGuarded, otherVM)
 	if err = restarted.Restore(other); err != nil {
 		t.Fatal(err)
 	}
-	apartFromBoth("after the next start")
+	runs("let run after the next start", otherGuarded, otherVM)
+	cut("beside a team let run after the next start", heldGuarded, heldVM)
+	// The held team, let run last, reaches what the other does: its VMs
+	// answered nothing before because they were held, not because they
+	// could not.
 	if err = restarted.Restore(held); err != nil {
 		t.Fatal(err)
 	}
+	runs("let run last", heldGuarded, heldVM)
 }
