@@ -564,6 +564,23 @@ func TestAdmissionChangeWithAScriptedChild(t *testing.T) {
 			return k.superseded(8, "w2")(req)
 		}
 	}
+	// bare is the denial read beside a view that is not confirmed, and after
+	// it floors that carry no evidence: all of them, or those before read
+	// number whole, which carries the evidence itself.
+	bare := func(whole int) step {
+		return func(k *bridgeBench) func(bridgeRequest) []any {
+			reads := 0
+			return func(req bridgeRequest) []any {
+				switch reads++; {
+				case reads == 1:
+					return k.current("view-b", 8, 13, false, 2, "w2")(req)
+				case whole == 0 || reads < whole:
+					return []any{childAnswer(req, map[string]any{"status": "superseded", "min_revision": 8})}
+				}
+				return k.superseded(8, "w2")(req)
+			}
+		}
+	}
 	for _, tc := range []struct {
 		name string
 		// early is a signal beside the first answer and late one after the
@@ -604,6 +621,14 @@ func TestAdmissionChangeWithAScriptedChild(t *testing.T) {
 			func(k *bridgeBench) func(bridgeRequest) []any {
 				return k.withdrawnAt("view-c", 9, 14, "w2", false, "w2")
 			}, false, "no read held"},
+		{"a denial read beside an unconfirmed view, then floors with no evidence", false, true, bare(0),
+			func(k *bridgeBench) func(bridgeRequest) []any {
+				return k.withdrawnAt("view-c", 9, 14, "w2", false, "w2")
+			}, false, "no read held"},
+		{"floors with no evidence, then one with the denial beside it", false, true, bare(4),
+			func(k *bridgeBench) func(bridgeRequest) []any {
+				return k.withdrawnAt("view-c", 9, 14, "w2", false, "w2")
+			}, true, ""},
 		{"a denial of the other worker", false, true,
 			func(k *bridgeBench) func(bridgeRequest) []any { return k.superseded(8, "w1") }, nil, false, "no read held"},
 		{"a list that names the worker's team and not the worker", false, true,
