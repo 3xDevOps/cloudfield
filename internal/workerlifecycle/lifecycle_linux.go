@@ -796,10 +796,31 @@ func answered(op string, run domain.RunID, p store.WorkerPlacement, reply *hostp
 // alone.
 func (l *Lifecycle) session(ctx context.Context, run domain.RunID, p store.WorkerPlacement) (workerpoint.Session, error) {
 	r, ok, err := l.reserved(ctx, run, p)
-	switch {
-	case err != nil:
+	if err != nil {
 		return workerpoint.Session{}, err
-	case !ok || r.Worker != p.Worker || r.Request.CreateID == "":
+	}
+	return l.sessionOf(run, p, r, ok)
+}
+
+// releasing is session for a release already begun, from what the
+// controller stored alone: the worker may have removed the sandbox, and
+// then answers nothing of its create. A reservation of an earlier epoch
+// is read as it was stored, only to tell whether the operation kept for
+// the release is of its create; Config.Admitted answered for it before
+// that operation was kept.
+func (l *Lifecycle) releasing(run domain.RunID, p store.WorkerPlacement) (workerpoint.Session, error) {
+	r, ok, err := l.cfg.Placer.Reservation(string(run), p.Generation)
+	if errors.Is(err, workerplacement.ErrSuperseded) {
+		r, ok, err = l.cfg.Placer.Superseded(string(run), p.Generation)
+	}
+	if err != nil {
+		return workerpoint.Session{}, err
+	}
+	return l.sessionOf(run, p, r, ok)
+}
+
+func (l *Lifecycle) sessionOf(run domain.RunID, p store.WorkerPlacement, r workerplacement.Reservation, ok bool) (workerpoint.Session, error) {
+	if !ok || r.Worker != p.Worker || r.Request.CreateID == "" {
 		return workerpoint.Session{}, fmt.Errorf("worker lifecycle: no create is kept for session %s generation %d on %s", run, p.Generation, p.Worker)
 	}
 	return workerpoint.Session{
