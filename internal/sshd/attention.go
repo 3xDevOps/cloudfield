@@ -112,6 +112,8 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	items := []protocol.AttentionItem{}
 	var defaulted []protocol.AttentionItem
 	asked := false
+	// built are the runs the items' status reasons were read from.
+	built := map[domain.RunID]*domain.Run{}
 	for _, ws := range workspaces {
 		role, _ := actor.RoleIn(ws.ID)
 		viewer := attentionViewer{id: member, admin: role == domain.RoleAdmin, name: names, person: person}
@@ -137,6 +139,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			if r == nil {
 				continue
 			}
+			built[run.ID] = r.run
 			if item, ok := attentionItem(r, viewer); ok && (item.Kind != protocol.AttentionKindNeedsInput || !asks.replacesNeedsInput(run)) {
 				items = append(items, item)
 			}
@@ -167,6 +170,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 			if err != nil {
 				return nil, rpcError(err)
 			}
+			built[run.ID] = run
 			items = append(items, item)
 		}
 		items = s.keptItems(ctx, ws.ID, actor, member, kept, items)
@@ -198,7 +202,7 @@ func (s *Server) attentionList(ctx context.Context, member domain.MemberID, raw 
 	if recErr := s.markRecommends(ctx, member, items); recErr != nil {
 		return nil, rpcError(recErr)
 	}
-	if readErr := s.attentionReads(ctx, member, items, defaulted); readErr != nil {
+	if readErr := s.attentionReads(ctx, member, built, items, defaulted); readErr != nil {
 		return nil, rpcError(readErr)
 	}
 	result := protocol.AttentionListResult{Items: items, Defaulted: defaulted}

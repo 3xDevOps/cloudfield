@@ -37,8 +37,9 @@ var sessionReasonKinds = map[string]bool{
 // to its person as Name. An entry of Kept reads by its own session: its
 // title as an item's, its branch as Reads.Head and its reason as Reads.Text
 // read them; one whose session is deleted since the item was built is left
-// out.
-func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lists ...[]protocol.AttentionItem) error {
+// out. built holds, by id, the runs the items were built from; an item
+// whose run it does not hold reads by the stored one.
+func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, built map[domain.RunID]*domain.Run, lists ...[]protocol.AttentionItem) error {
 	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	if reads.HidesNothing() {
 		return nil
@@ -59,9 +60,14 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lis
 		for i := range items {
 			it := &items[i]
 			id := domain.RunID(it.RunID)
+			// Read even when built holds the run: the store no longer says
+			// who reads a deleted session's text.
 			run, err := get(id)
 			if err != nil {
 				return err
+			}
+			if b := built[id]; b != nil {
+				run = b
 			}
 			read := *run
 			reads.DomainRun(ctx, &read)

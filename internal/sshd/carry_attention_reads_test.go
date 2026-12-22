@@ -1,7 +1,9 @@
 package sshd
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/carry/carrytest"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -353,5 +356,138 @@ func TestCarriedSudoRequestReadsByKind(t *testing.T) {
 	if _, perr := c.srv.AssistantLocal(ann.ID).Call(t.Context(), protocol.MethodRunInputRespond, respond); perr == nil ||
 		perr.Code != protocol.CodeDenied || perr.Message != fmt.Sprintf(carry.HiddenLine, "Ada") {
 		t.Errorf("Ann's Assistant answers the carried sudo request = %v, want CodeDenied with the line", perr)
+	}
+}
+
+// changedCarryStore runs change once, when a list first asks whether the
+// store carries anything: after its items are built and before they are read.
+type changedCarryStore struct {
+	store.CarryStore
+	change func()
+}
+
+func (c *changedCarryStore) CarriesNothing() bool {
+	if change := c.change; change != nil {
+		c.change = nil
+		change()
+	}
+	return c.CarryStore.CarriesNothing()
+}
+
+// TestAnItemReadsByTheStatusItWasBuiltFrom: an item built from a carried
+// session's status reads to an outsider's Assistant by that status when
+// the session's changes while the list is read: the line for a reason the
+// session wrote and the reason as written for one the server wrote, as it
+// reads while the status stays. An ordinary session reads as written.
+func TestAnItemReadsByTheStatusItWasBuiltFrom(t *testing.T) {
+	c := newLiftEnv(t)
+	f := keptFamily{testEnv: c.testEnv, t: t}
+	ada := c.member.ID
+	_, bob := addMember(t, c.testEnv, "Bob", domain.RoleCollaborator, false)
+	line := fmt.Sprintf(carry.HiddenLine, "Ada")
+	type status struct {
+		status   domain.RunStatus
+		reason   string
+		activity domain.RunActivity
+	}
+	working := status{domain.RunRunning, "", domain.ActivityWorking}
+	blocked := status{domain.RunNeedsAttention, "blocked: quokka later", domain.ActivityNeedsYou}
+	const stopped = " before it finished · open it to see where it stopped"
+	for _, tc := range []struct {
+		name, kind     string
+		built, later   status
+		written, agent string
+	}{
+		{"disconnected, the session's reason", protocol.AttentionKindDisconnected, status{domain.RunNeedsAttention, "agent: quokka", domain.ActivityDisconnected}, working, "agent: quokka", line},
+		{"disconnected, the server's reason", protocol.AttentionKindDisconnected, status{domain.RunNeedsAttention, "enhanced session ended: eof", domain.ActivityDisconnected}, blocked, "Agent disconnected: eof", "Agent disconnected: eof"},
+		{"blocked", protocol.AttentionKindBlocked, status{domain.RunNeedsAttention, "blocked: quokka", domain.ActivityNeedsYou}, working, "Blocked: quokka", line},
+		{"needs-input, the session's reason", protocol.AttentionKindNeedsInput, status{domain.RunNeedsAttention, "needs input: quokka", domain.ActivityNeedsYou}, working, "Agent asks: quokka", line},
+		{"needs-input, the server's reason", protocol.AttentionKindNeedsInput, status{domain.RunNeedsAttention, "turn interrupted", domain.ActivityNeedsYou}, blocked, "Turn interrupted · reply to continue", "Turn interrupted · reply to continue"},
+		{"failed, the session's reason", protocol.AttentionKindFailed, status{domain.RunNeedsAttention, "agent: quokka", domain.ActivityFailed}, working, "agent: quokka", line},
+		{"ended, the session's reason", protocol.AttentionKindEnded, status{domain.RunFailed, "agent: quokka", ""}, working, "Ended: agent: quokka" + stopped, line},
+		{"ended, the server's reason", protocol.AttentionKindEnded, status{domain.RunInterrupted, "server restarted", ""}, blocked, "Ended by a server restart" + stopped, "Ended by a server restart" + stopped},
+	} {
+		for _, ordinary := range []bool{false, true} {
+			name, want := tc.name, tc.agent
+			if ordinary {
+				name, want = name+", ordinary session", tc.written
+			}
+			t.Run(name, func(t *testing.T) {
+				ctx := t.Context()
+				run := f.session("typed")
+				if err := c.store.CreateRun(ctx, run); err != nil {
+					t.Fatal(err)
+				}
+				if !ordinary {
+					if _, err := c.db.AdoptCarriedTrees(ctx, ada, []domain.RunID{run.ID}, "dev-test", time.Now()); err != nil {
+						t.Fatalf("carry the tree: %v", err)
+					}
+				}
+				set := func(s status) {
+					t.Helper()
+					write := c.store.UpdateRunStatus
+					if s.activity == domain.ActivityFailed {
+						write = c.store.FinishRunReported
+					}
+					var finished *time.Time
+					if s.status.Terminal() {
+						now := time.Now().UTC()
+						finished = &now
+					}
+					if _, err := write(ctx, run.ID, s.status, s.reason, s.activity, nil, finished); err != nil {
+						t.Fatal(err)
+					}
+				}
+				set(tc.built)
+				if err := c.db.TransferRun(ctx, run.ID, bob.ID); err != nil {
+					t.Fatal(err)
+				}
+				if it := attentionItems(t, c.testEnv, bob.ID, protocol.AttentionListParams{})[run.ID]; it.Kind != tc.kind || it.Reason != tc.written {
+					t.Fatalf("Bob reads %+v, want %s %q", it, tc.kind, tc.written)
+				}
+				read := func(when string) {
+					t.Helper()
+					items, _ := assistantItems(t, c.testEnv, bob.ID)
+					if it := items[run.ID]; it.Kind != tc.kind || it.Reason != want {
+						t.Errorf("%s, Bob's Assistant reads %+v, want %s %q", when, it, tc.kind, want)
+					}
+				}
+				read("while the status stays")
+				changed := &changedCarryStore{CarryStore: c.db, change: func() { set(tc.later) }}
+				svc := carry.NewService(changed, c.marks, &carrytest.Sink{})
+				svc.SetSessions(c.sessions)
+				c.srv.cfg.Carry = svc
+				defer func() { c.srv.cfg.Carry = c.svc }()
+				read("when the status changes")
+				if changed.change != nil {
+					t.Fatal("the status did not change while the list was read")
+				}
+			})
+		}
+	}
+}
+
+// TestAnItemWhoseSessionIsGoneFailsTheList: a list whose item's session is
+// deleted once the item is built is refused, whatever run the item was
+// built from.
+func TestAnItemWhoseSessionIsGoneFailsTheList(t *testing.T) {
+	c := newLiftEnv(t)
+	f := keptFamily{testEnv: c.testEnv, t: t}
+	run, other := f.session("typed"), f.session("other")
+	for _, r := range []*domain.Run{run, other} {
+		if err := c.store.CreateRun(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := c.db.AdoptCarriedTrees(t.Context(), c.member.ID, []domain.RunID{run.ID, other.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the trees: %v", err)
+	}
+	if err := c.store.DeleteRun(t.Context(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	items := []protocol.AttentionItem{{Kind: protocol.AttentionKindBlocked, RunID: string(run.ID), Reason: "Blocked: quokka"}}
+	err := c.srv.attentionReads(context.WithValue(t.Context(), assistantCallKey{}, true), c.member.ID, map[domain.RunID]*domain.Run{run.ID: run}, items)
+	if !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("the list reads %+v, %v, want the session not found", items, err)
 	}
 }
