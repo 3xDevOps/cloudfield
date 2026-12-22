@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -31,10 +32,10 @@ type Settling struct {
 // StartSettling loads the checks StartServing would, for the one fleet
 // link Serve that runs with the Options of what it returns. A machine
 // whose checks cannot be loaded settles nothing.
-func StartSettling(ctx context.Context, dataDir string, joined *fleetlink.Joined, enforcer workercheck.Enforcer, clock func() time.Time) (*Settling, error) {
+func StartSettling(ctx context.Context, dataDir string, joined *fleetlink.Joined, enforcer workercheck.Enforcer, clock func() time.Time, loaded func(records func() []workercheck.Resident) error) (*Settling, error) {
 	keys := &fleetlink.LiveKeys{}
 	g, err := startSettling(ctx, dataDir, joined, Parts{
-		Identity: keys.Identity, Placement: keys.Placement, Enforcer: enforcer, Statements: true, InventoryClock: clock,
+		Identity: keys.Identity, Placement: keys.Placement, Enforcer: enforcer, Statements: true, InventoryClock: clock, Loaded: loaded,
 	})
 	if err != nil {
 		return nil, err
@@ -53,6 +54,11 @@ func startSettling(ctx context.Context, dataDir string, joined *fleetlink.Joined
 	worker, err := workercheck.New(checksOf(dataDir, joined, parts, parts.Enforcer, nil))
 	if err != nil {
 		return nil, err
+	}
+	if parts.Loaded != nil {
+		if err = parts.Loaded(worker.Residents); err != nil {
+			return nil, fmt.Errorf("fleet sessions: make ready what this machine's limits are set from: %w", err)
+		}
 	}
 	g := &Settling{worker: worker, settled: make(chan struct{})}
 	// What could not be put in force a moment ago may be by now.
@@ -102,6 +108,10 @@ func (g *Settling) reconcile(ctx context.Context) error {
 // counts for the session path that start makes.
 func (g *Settling) Settled() <-chan struct{} { return g.settled }
 
+// settleEvery is how often a machine that is settling tries again, by
+// itself, to put in force what it stores.
+var settleEvery = 15 * time.Second
+
 // errNotSettled is what a machine's self-test finds while it is settling,
 // so its fleet is told that it is not ready.
 var errNotSettled = errors.New("limits or settings this machine stored are not in force on it")
@@ -114,18 +124,18 @@ var errNotSettled = errors.New("limits or settings this machine stored are not i
 // start. It returns the session path of a start that passed, and an error
 // for any other failure and when ctx ends first. No link opens, no VM
 // starts and no order is taken before it returns.
-func StartSettled(ctx context.Context, dataDir string, enforcer workercheck.Enforcer, clock func() time.Time, opts fleetlink.Options) (*Sessions, error) {
+func StartSettled(ctx context.Context, dataDir string, enforcer workercheck.Enforcer, clock func() time.Time, loaded func(records func() []workercheck.Resident) error, opts fleetlink.Options) (*Sessions, error) {
 	for {
 		joined, err := fleetlink.ReadJoined(dataDir)
 		if err != nil {
 			return nil, err
 		}
-		s, err := StartServing(ctx, dataDir, joined, enforcer, clock)
+		s, err := StartServing(ctx, dataDir, joined, enforcer, clock, loaded)
 		if !errors.Is(err, ErrNotInForce) {
 			return s, err
 		}
 		slog.Warn("fleet sessions: this machine serves no session until what it stored is in force", "error", err)
-		settling, err := StartSettling(ctx, dataDir, joined, enforcer, clock)
+		settling, err := StartSettling(ctx, dataDir, joined, enforcer, clock, loaded)
 		if err != nil {
 			return nil, err
 		}
@@ -142,10 +152,20 @@ func (g *Settling) serve(ctx context.Context, dataDir string, opts fleetlink.Opt
 	serving, stop := context.WithCancel(ctx)
 	defer stop()
 	go func() {
-		select {
-		case <-g.settled:
-			stop()
-		case <-serving.Done():
+		// What a team's limits are set from may be put right with no
+		// document of the fleet link, so the machine tries again by itself.
+		again := time.NewTicker(settleEvery)
+		defer again.Stop()
+		for {
+			select {
+			case <-g.settled:
+				stop()
+				return
+			case <-serving.Done():
+				return
+			case <-again.C:
+				_ = g.reconcile(serving)
+			}
 		}
 	}()
 	if err := fleetlink.Serve(serving, dataDir, g.Options(opts)); err != nil {

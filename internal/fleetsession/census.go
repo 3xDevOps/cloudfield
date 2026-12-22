@@ -7,6 +7,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/wakepool"
+	"github.com/3xDevOps/cloudfield/internal/workercheck"
 )
 
 // Census counts what every team has on this machine now, for the
@@ -26,10 +27,17 @@ import (
 // A team's sandboxes are its VMs the engine lists. A worker makes no
 // member VM.
 func (r *Residents) Census(list func(context.Context) ([]vm.VM, error)) func() (Census, error) {
+	return CensusOf(r.sessions.worker.Residents, list)
+}
+
+// CensusOf is Residents.Census over records, which reads the VM records
+// the machine's checks hold: for what counts the machine before it has a
+// session path, as Parts.Loaded is given it.
+func CensusOf(records func() []workercheck.Resident, list func(context.Context) ([]vm.VM, error)) func() (Census, error) {
 	return func() (Census, error) {
 		// The records first: a VM made between the two reads is in the
 		// list with no record, and is reported, not missed.
-		recorded := r.sessions.worker.Residents()
+		recorded := records()
 		vms, err := list(context.Background())
 		if err != nil {
 			return Census{}, fmt.Errorf("fleet sessions: this machine cannot list its VMs: %w", err)

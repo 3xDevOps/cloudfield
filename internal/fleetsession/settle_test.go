@@ -176,7 +176,7 @@ func settlingOn(t *testing.T, f *service) (done chan start, cancel context.Cance
 	t.Cleanup(cancel)
 	done = make(chan start, 1)
 	go func() {
-		s, err := StartSettled(ctx, f.dir, f.machine, func() time.Time { return f.now }, f.machined(fleetlink.Options{}, nil))
+		s, err := StartSettled(ctx, f.dir, f.machine, func() time.Time { return f.now }, nil, f.machined(fleetlink.Options{}, nil))
 		done <- start{s, err}
 	}()
 	f.status("that the machine is refused while it settles", func(status fleetlink.Status) bool {
