@@ -8,6 +8,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/workeradmission"
+	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 )
 
 // WorkerSessions is what a controller creates its team's sessions on
@@ -32,6 +33,11 @@ type WorkerSessions struct {
 	Service     fleetlink.Endpoint
 	Path        string
 	Certificate tls.Certificate
+	// Mark says when what the controller stored of a session is on every
+	// copy this deployment requires before a worker removes it. There is
+	// no default: workerrelease.LocalDisk is for a controller whose one
+	// required copy is its own disk.
+	Mark workerrelease.Mark
 }
 
 // workerLinks is a server's running WorkerSessions: admit is

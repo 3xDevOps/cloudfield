@@ -34,6 +34,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
 	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
+	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
@@ -54,6 +55,7 @@ type workerEnd struct {
 	mu         sync.Mutex
 	statements []string
 	boots      int
+	thaws      int
 	aborts     int
 	// admission and refuses are what Admitted answers.
 	admission workercheck.Admission
@@ -78,6 +80,21 @@ func (e *workerEnd) Admitted(context.Context, string, int64) (workercheck.Admiss
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.admission, e.refuses
+}
+
+func (e *workerEnd) Linked(context.Context) error { return nil }
+
+func (e *workerEnd) Thaw(context.Context) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.thaws++
+	return nil
+}
+
+func (e *workerEnd) thawed() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.thaws
 }
 
 func (e *workerEnd) Abort() {
@@ -316,6 +333,14 @@ func TestWorkersCreateOnlyOnAnAdmittedLink(t *testing.T) {
 
 	go s.control.Run(ctx)
 	ended := s.link(end)
+	// The worker held the team's VMs while it had no link: they are thawed
+	// once, on the admitted link.
+	for deadline := time.Now().Add(time.Minute); end.thawed() == 0 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	if end.thawed() != 1 {
+		t.Fatalf("the worker was thawed %d times after its link opened", end.thawed())
+	}
 	if _, err = s.placer.Create(ctx, want, spec); err != nil {
 		t.Fatal(err)
 	}
@@ -464,6 +489,7 @@ func TestWorkerSessionsStartClosed(t *testing.T) {
 		Source:  func(workeradmission.Reports) (workeradmission.Source, error) { return site.source, nil },
 		Service: fleetlink.Endpoint{URL: "https://selection.example", Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(make([]byte, sha256.Size))},
 		Path:    "/test/select",
+		Mark:    workerrelease.LocalDisk,
 	}
 	db, err := store.OpenDurable(StorePath(dir))
 	if err != nil {
@@ -479,6 +505,11 @@ func TestWorkerSessionsStartClosed(t *testing.T) {
 	}
 	if _, err = sshd.LoadOrCreateHostKey(HostKeyPath(dir)); err != nil {
 		t.Fatal(err)
+	}
+	unmarked := cfg
+	unmarked.Mark = nil
+	if _, err = startWorkerSessions(unmarked, dir, site.policy, db, objects); err == nil {
+		t.Fatal("worker sessions started with nothing that says when a release is durable")
 	}
 	links, err := startWorkerSessions(cfg, dir, site.policy, db, objects)
 	if err != nil {

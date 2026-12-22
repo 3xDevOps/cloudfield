@@ -50,10 +50,15 @@ const (
 // workerConn is what the controller asks of a worker's connection, beside
 // a create and a first boot.
 type workerConn interface {
+	comparable
 	workeradmission.Calls
 	// Admitted is the worker's own stored record of the create of
 	// generation of run, for the link's team and controller only.
 	Admitted(ctx context.Context, run string, generation int64) (workercheck.Admission, error)
+	// Linked returns nil once the connection carries calls, and Thaw
+	// lifts the worker's hold on the VMs it has for this controller.
+	Linked(ctx context.Context) error
+	Thaw(ctx context.Context) error
 	// Abort closes the connection. It waits for nothing of the
 	// controller's.
 	Abort()
@@ -187,7 +192,35 @@ func (w *workers[C]) admit(p workeradmission.Presented, conn C) (teamCertificate
 	if err != nil {
 		return "", nil, err
 	}
-	return teamCertificate, func() { w.control.Close(k) }, nil
+	ctx, cancel := context.WithTimeout(context.Background(), workerReadTimeout)
+	go func() {
+		defer cancel()
+		if thawErr := w.thaw(ctx, k.Worker, conn); thawErr != nil && ctx.Err() == nil {
+			slog.Warn("server: the team's VMs on a worker were not thawed after its link opened", "worker", k.Worker, "error", thawErr)
+		}
+	}()
+	return teamCertificate, func() {
+		cancel()
+		w.control.Close(k)
+	}, nil
+}
+
+// thaw lifts worker's hold on the team's VMs once conn carries calls: a
+// worker holds them from its own restart, and from the time its link to
+// this controller was lost, until the controller is back on an admitted
+// link. Nothing is thawed on a connection that is no longer the link the
+// controller admits for worker.
+func (w *workers[C]) thaw(ctx context.Context, worker string, conn C) error {
+	if err := conn.Linked(ctx); err != nil {
+		return err
+	}
+	switch on, _, err := w.reach(ctx, worker); {
+	case err != nil:
+		return err
+	case on != conn:
+		return errors.New("the worker's admitted link is another connection now")
+	}
+	return conn.Thaw(ctx)
 }
 
 // reach is the connection of the link worker has open now, and whether it
@@ -303,7 +336,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 	if err != nil {
 		return nil, err
 	}
-	kept, err := workerrelease.OpenDeliveries(filepath.Join(dir, "releases"), workerrelease.LocalDisk)
+	kept, err := workerrelease.OpenDeliveries(filepath.Join(dir, "releases"), cfg.Mark)
 	if err != nil {
 		return nil, err
 	}
