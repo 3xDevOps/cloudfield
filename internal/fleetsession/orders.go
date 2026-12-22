@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"slices"
 
@@ -150,7 +151,7 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 	became := OutcomePending
 	defer func() { settle(became) }()
 	created, err := r.sessions.worker.CreateUnderOrder(l, statement, workercheck.Request{
-		Session: run, Kind: string(vmkind.Session), Class: s.Class, Shape: shape, EndsAt: s.EndBy.Time,
+		Session: run, Kind: string(vmkind.Session), Class: s.Class, Shape: shape, EndsAt: s.EndBy.Time, Call: admit,
 	}, r.now())
 	switch {
 	case errors.Is(err, workercheck.ErrLinkClosed):
@@ -190,6 +191,9 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 		if made := outcome(admitted.GetStatus(), nil); made == OutcomeFailed {
 			became = OutcomeFailed
 		}
+		if admitted.GetStatus() == hostcall.StatusRefused {
+			r.refusedUnmade(ctx, l, record, admit)
+		}
 		relay(reply, admitted, generation)
 		return reply, nil
 	}
@@ -214,8 +218,31 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 	if outcome(answer.GetStatus(), nil) == OutcomeFailed {
 		became = OutcomeFailed
 	}
+	if answer.GetStatus() == hostcall.StatusRefused {
+		r.refusedUnmade(ctx, l, record, "create")
+	}
 	relay(reply, answer, generation)
 	return reply, nil
+}
+
+// refusedUnmade has the checks write down that the machine refused the
+// create they hold as record before it made a VM, once the team's record
+// of calls and answers holds a refusal as its answer to op, that create's
+// own admit or create: the machine refuses either before it makes
+// anything, and makes nothing under that create afterwards. A failure, a
+// call the machine stopped during, and a refusal the record does not hold
+// are not written down. The checks keep the admit's name with the create
+// (workercheck.Request.Call), written before the machine is asked, so a
+// discard finds the refusal too where this machine stopped before it
+// wrote it down. The session's turn is held.
+func (r *Residents) refusedUnmade(ctx context.Context, l *workercheck.Link, record workercheck.VMRecord, op string) {
+	answer, err := r.teams.Call(context.WithoutCancel(ctx), &hostpb.CallRequest{OpId: orderCallID(record, op), RunId: record.Session, Generation: record.Generation})
+	if err != nil || !answer.GetRepeat() || answer.GetStatus() != hostcall.StatusRefused {
+		return
+	}
+	if err = r.sessions.worker.Unmade(l, record.Session, record.Generation, record.Grant); err != nil {
+		slog.Warn("fleet sessions: a create the machine refused is not written down as having made nothing, and what was staged for it stays held", "team", l.Team, "session", record.Session, "generation", record.Generation, "error", err)
+	}
 }
 
 // FirstBoot starts, for the first time and never again, the VM that a

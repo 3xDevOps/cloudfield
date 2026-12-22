@@ -231,8 +231,9 @@ func callID(controller string, req *hostpb.CallRequest) string {
 // controller. It is answered for a generation that stands, was replaced or
 // was removed, until the checks settled it. A session of another team, of
 // the team's other controller and a generation this machine has no record
-// of are refused alike. It is not a Host call, and nothing carries one to
-// it yet.
+// of are refused alike, and so is a generation whose create this machine
+// refused before it made a VM. It is not a Host call, and nothing carries
+// one to it yet.
 func (r *Residents) Admitted(ctx context.Context, run string, generation int64) (workercheck.Admission, error) {
 	l, err := r.sessions.link(ctx)
 	if err != nil {
@@ -244,6 +245,8 @@ func (r *Residents) Admitted(ctx context.Context, run string, generation int64) 
 		return workercheck.Admission{}, errNoSession
 	case errors.Is(err, workercheck.ErrNoReference):
 		return workercheck.Admission{}, status.Error(codes.FailedPrecondition, "this machine stored no admission for that generation")
+	case errors.Is(err, workercheck.ErrUnmade):
+		return workercheck.Admission{}, status.Error(codes.FailedPrecondition, "this machine refused that generation's create before it made a VM")
 	case err != nil:
 		return workercheck.Admission{}, refused(err)
 	}

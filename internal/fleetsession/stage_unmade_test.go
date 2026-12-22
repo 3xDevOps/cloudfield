@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
@@ -33,8 +36,8 @@ var noRoom = scheduler.MachineStatus{MemoryTotalBytes: 8 << 30, MemoryAvailableB
 // VM was made and none ever is under that create. A discard for exactly
 // that create is kept and the checks retire the create's record, so the
 // session is its controller's to place again. What the checks keep of the
-// create stays: its generation and its statement are used, and the
-// generation's admission is still answered.
+// create stays: its generation and its statement are used. No admission
+// is answered for the generation, which made nothing.
 func TestADiscardRetiresACreateTheMachineRefused(t *testing.T) {
 	for name, refuse := range map[string]func(h *lot){
 		"at its admit, for want of room": func(h *lot) { h.room = noRoom },
@@ -95,7 +98,7 @@ func TestADiscardRetiresACreateTheMachineRefused(t *testing.T) {
 				if len(state.VMs) != 0 {
 					t.Errorf("%s the checks still record %+v", when, state.VMs)
 				}
-				if len(state.Ended) != 1 || state.Ended[0].Session != "run-1" || state.Ended[0].Generation != 1 || state.Ended[0].Grant != orderCreate {
+				if len(state.Ended) != 1 || state.Ended[0].Session != "run-1" || state.Ended[0].Generation != 1 || state.Ended[0].Grant != orderCreate || !state.Ended[0].Unmade {
 					t.Errorf("%s the checks keep %+v of the generation that ended", when, state.Ended)
 				}
 				if state.Generations[teamA+"/run-1"] != 1 || len(state.Grants) != 1 {
@@ -103,8 +106,8 @@ func TestADiscardRetiresACreateTheMachineRefused(t *testing.T) {
 				}
 			}
 			evidence("after the discard")
-			if _, err := h.service.Admitted(ctx, "run-1", 1); err != nil {
-				t.Errorf("the retired generation's admission: %v", err)
+			if _, err := h.service.Admitted(ctx, "run-1", 1); status.Code(err) != codes.FailedPrecondition {
+				t.Errorf("the admission of a generation that made nothing was answered: %v", err)
 			}
 
 			// Its answer may have been lost: asked again it is kept again.
@@ -139,6 +142,54 @@ func TestADiscardRetiresACreateTheMachineRefused(t *testing.T) {
 	}
 }
 
+// A machine may stop once it refused a create and before its checks wrote
+// that down. The checks kept the name of the create's admit before the
+// machine was asked, so a discard reads the refusal from the machine's
+// record of calls and answers and is kept all the same.
+func TestADiscardFindsARefusalTheChecksDidNotWriteDown(t *testing.T) {
+	for name, refuse := range map[string]func(h *lot){
+		"at its admit": func(h *lot) { h.room = noRoom },
+		"at its turn": func(h *lot) {
+			h.entering = func(entered int) {
+				if entered == 2 {
+					h.s.LocalReady(false)
+				}
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newLot(t, true)
+			ctx, _ := h.on(teamA, firstOfA)
+			refuse(h)
+			if reply := h.create(ctx, h.stated(teamA, firstOfA, nil), createCall("op-create", 2)); reply.GetStatus() != hostcall.StatusRefused {
+				t.Fatalf("the create = %v", reply)
+			}
+			h.entering, h.room = nil, scheduler.MachineStatus{}
+			state := h.checks()
+			if len(state.VMs) != 1 || !state.VMs[0].Unmade {
+				t.Fatalf("the checks record %+v of the refused create", state.VMs)
+			}
+			// As a machine that stopped before that was written leaves it.
+			h.s.Close()
+			if err := h.teams.Close(); err != nil {
+				t.Fatal(err)
+			}
+			state.VMs[0].Unmade = false
+			if err := (workercheck.FileStore{Path: filepath.Join(h.dir, "host", "checks.json")}).Save(state); err != nil {
+				t.Fatal(err)
+			}
+			h.open(true)
+			_, l := h.on(teamA, firstOfA)
+			if ran, err := h.step(l, stagedFor(teamA), DiscardStep); err != nil || !ran {
+				t.Fatalf("the discard = %v, kept: %v", err, ran)
+			}
+			if state = h.checks(); len(state.VMs) != 0 || len(state.Ended) != 1 || !state.Ended[0].Unmade {
+				t.Errorf("after the discard the checks record %+v, and %+v as ended", state.VMs, state.Ended)
+			}
+		})
+	}
+}
+
 // Nothing is discarded for a create that is written down and not known to
 // have been refused by the machine: one the machine never answered, one it
 // stopped in the middle of, and one whose session has a VM here all the
@@ -160,8 +211,13 @@ func TestNothingIsDiscardedForACreateNotKnownToBeRefused(t *testing.T) {
 		statement := h.stated(teamA, firstOfA, nil)
 		// As a machine that stopped once its checks had written the create
 		// down leaves them.
-		if _, err := h.s.worker.CreateUnderOrder(l, statement, workercheck.Request{
-			Session: "run-1", Kind: "session", Class: "standard", Shape: workercheck.Shape{CPUMillis: 2000, MemoryBytes: 2 << 30}, EndsAt: signed.At(h.now.Add(time.Hour)).Time,
+		admit, err := admitOf(createCall("op-create", 2).GetSpec())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = h.s.worker.CreateUnderOrder(l, statement, workercheck.Request{
+			Session: "run-1", Kind: "session", Class: "standard", Shape: workercheck.Shape{CPUMillis: 2000, MemoryBytes: 2 << 30},
+			EndsAt: signed.At(h.now.Add(time.Hour)).Time, Call: admit,
 		}, h.now); err != nil {
 			t.Fatal(err)
 		}
