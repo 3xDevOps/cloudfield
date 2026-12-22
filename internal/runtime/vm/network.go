@@ -132,14 +132,17 @@ func (e *engine) allocateNet() (int, error) {
 			}
 		}
 		if errors.Is(loadErr, errRecordRefused) {
-			// Its unit may still hold the tap its last launch named; a launch
-			// that named none was an offline VM's.
-			l, launchErr := readLaunch(e.dir(key))
-			tap, _ := argField(l.Args, "--net", "tap")
+			// Its unit may still hold the tap its last launch named. A cold
+			// boot that named none was an offline VM's; a launch that woke the
+			// VM names none either way, as it names no processors.
+			l, _ := readLaunch(e.dir(key))
+			tap, named := argField(l.Args, "--net", "tap")
+			_, booted := argField(l.Args, "--cpus", "boot")
 			if index, atoiErr := strconv.Atoi(strings.TrimPrefix(strings.TrimPrefix(tap, egressTapPrefix), tapPrefix)); atoiErr == nil {
-				used[index] = true
+				used[index], known = true, true
+			} else if booted && !named {
+				known = true
 			}
-			known = known || launchErr == nil
 		}
 		if teams && !known {
 			return 0, fmt.Errorf("vm runtime: no VM is given a network while the record of VM %s cannot be read, since the network its unit may still run on would count as free; destroy that VM or restore its record: %w", key, loadErr)
