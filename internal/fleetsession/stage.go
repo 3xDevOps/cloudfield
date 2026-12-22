@@ -144,10 +144,10 @@ type stageStateKey struct{}
 // disks with finds them by StateOnlyOf: the create has no checkout yet,
 // so its state disk alone is what the step made.
 func StateOnly(ctx context.Context, size int64, digest [sha256.Size]byte) context.Context {
-	return context.WithValue(ctx, stageStateKey{}, stateOnly{size, digest})
+	return context.WithValue(ctx, stageStateKey{}, stagedState{size, digest})
 }
 
-type stateOnly struct {
+type stagedState struct {
 	size   int64
 	digest [sha256.Size]byte
 }
@@ -155,7 +155,7 @@ type stateOnly struct {
 // StateOnlyOf is the state disk a step under ctx brings alone, and false
 // for any other step.
 func StateOnlyOf(ctx context.Context) (size int64, digest [sha256.Size]byte, ok bool) {
-	state, ok := ctx.Value(stageStateKey{}).(stateOnly)
+	state, ok := ctx.Value(stageStateKey{}).(stagedState)
 	return state.size, state.digest, ok
 }
 
