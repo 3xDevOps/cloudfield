@@ -87,5 +87,11 @@ func TestWorkerCallsAreNumberedAfterTheFirstBoot(t *testing.T) {
 		if err = db.AnswerWorkerCall(ctx, call.ID, HostOpDone, "", workerNow); err != nil {
 			t.Fatal(err)
 		}
+		if last, lastErr := db.LastWorkerCall(ctx, run, 1); lastErr != nil || last != c.want {
+			t.Fatalf("LastWorkerCall = %d, %v; want %d", last, lastErr, c.want)
+		}
+	}
+	if last, err := db.LastWorkerCall(ctx, run, 2); err != nil || last != 0 {
+		t.Fatalf("LastWorkerCall of a generation with no call = %d, %v; want 0", last, err)
 	}
 }

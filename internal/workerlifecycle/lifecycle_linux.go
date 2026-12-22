@@ -66,6 +66,7 @@ type Records interface {
 	WorkerReturnOf(ctx context.Context, run domain.RunID) (store.WorkerReturn, error)
 	WorkerCallCount(ctx context.Context, run domain.RunID, generation int64) (int, error)
 	WorkerCallOpen(ctx context.Context, run domain.RunID, generation int64) (bool, error)
+	LastWorkerCall(ctx context.Context, run domain.RunID, generation int64) (int64, error)
 	CancelWorkerRelease(ctx context.Context, run domain.RunID, generation int64, now time.Time) error
 	// GetHost is the joined machine of that ID, and store.ErrNotFound
 	// where there is none.
@@ -84,6 +85,22 @@ func Unused(records Records) func(ctx context.Context, scope workerplacement.Sco
 			err = fmt.Errorf("worker lifecycle: %d calls are recorded for session %s generation %d", n, session, generation)
 		}
 		return err
+	}
+}
+
+// Called is workerplacement.Config.Called over records: the number of the
+// last call recorded for generation of session, and an error while what a
+// call of it did is not known.
+func Called(records Records) func(ctx context.Context, scope workerplacement.Scope, session string, generation int64) (int64, error) {
+	return func(ctx context.Context, _ workerplacement.Scope, session string, generation int64) (int64, error) {
+		open, err := records.WorkerCallOpen(ctx, domain.RunID(session), generation)
+		if err == nil && open {
+			err = fmt.Errorf("worker lifecycle: what a call on session %s generation %d did is not known", session, generation)
+		}
+		if err != nil {
+			return 0, err
+		}
+		return records.LastWorkerCall(ctx, domain.RunID(session), generation)
 	}
 }
 

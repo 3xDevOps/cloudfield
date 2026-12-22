@@ -246,7 +246,7 @@ func newWorkerSite(t *testing.T) *workerSite {
 		Service:     fleetlink.Endpoint{URL: srv.URL, Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(pin[:])},
 		Certificate: tls.Certificate{Certificate: [][]byte{der}, PrivateKey: s.host}, Path: "/test/select",
 	}
-	s.workers, err = newWorkers[*workerEnd](s.cfg, t.TempDir(), s.host, s.policy, func(context.Context, workerplacement.Scope, string, int64) error { return s.used }, func(error) {})
+	s.workers, err = newWorkers[*workerEnd](s.cfg, t.TempDir(), s.host, s.policy, func(context.Context, workerplacement.Scope, string, int64) error { return s.used }, noneCalled, func(error) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -475,6 +475,9 @@ func TestWorkersSelectNothingOutsideTheSignedLimits(t *testing.T) {
 	}
 }
 
+// noneCalled is a record that holds no call of any generation.
+func noneCalled(context.Context, workerplacement.Scope, string, int64) (int64, error) { return 0, nil }
+
 func TestNewWorkersRefusesWhatLacksAPart(t *testing.T) {
 	s := newWorkerSite(t)
 	unused := func(context.Context, workerplacement.Scope, string, int64) error { return nil }
@@ -482,13 +485,16 @@ func TestNewWorkersRefusesWhatLacksAPart(t *testing.T) {
 		Anchor: s.issuer.Anchor(), Operator: workersOperator, Cell: workersCell, Team: workersTeam, Epoch: 3, Reader: fleetlink.Endpoint{Pin: workersReader},
 		Source: func(workeradmission.Reports) (workeradmission.Source, error) { return s.source, nil },
 	}
-	if _, err := newWorkers[*workerEnd](whole, t.TempDir(), s.host, s.policy, nil, func(error) {}); err == nil {
+	if _, err := newWorkers[*workerEnd](whole, t.TempDir(), s.host, s.policy, nil, noneCalled, func(error) {}); err == nil {
 		t.Error("newWorkers with no record of calls made workers")
 	}
-	if _, err := newWorkers[*workerEnd](whole, t.TempDir(), s.host[:8], s.policy, unused, func(error) {}); err == nil {
+	if _, err := newWorkers[*workerEnd](whole, t.TempDir(), s.host, s.policy, unused, nil, func(error) {}); err == nil {
+		t.Error("newWorkers with no numbers of the calls made made workers")
+	}
+	if _, err := newWorkers[*workerEnd](whole, t.TempDir(), s.host[:8], s.policy, unused, noneCalled, func(error) {}); err == nil {
 		t.Error("newWorkers with no host key made workers")
 	}
-	if _, err := newWorkers[*workerEnd](whole, t.TempDir(), s.host, s.policy, unused, func(error) {}); err == nil {
+	if _, err := newWorkers[*workerEnd](whole, t.TempDir(), s.host, s.policy, unused, noneCalled, func(error) {}); err == nil {
 		t.Error("newWorkers with no selection service made workers")
 	}
 	for name, edit := range map[string]func(*WorkerSessions){
@@ -499,7 +505,7 @@ func TestNewWorkersRefusesWhatLacksAPart(t *testing.T) {
 	} {
 		cfg := whole
 		edit(&cfg)
-		if _, err := newWorkers[*workerEnd](cfg, t.TempDir(), s.host, s.policy, unused, func(error) {}); err == nil {
+		if _, err := newWorkers[*workerEnd](cfg, t.TempDir(), s.host, s.policy, unused, noneCalled, func(error) {}); err == nil {
 			t.Errorf("newWorkers with %s made workers", name)
 		}
 	}

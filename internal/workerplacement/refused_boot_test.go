@@ -192,8 +192,8 @@ func TestARefusedFirstBootIsNotNumberedAnewForABootThatIsNotSent(t *testing.T) {
 				s.t.Fatal(err)
 			}
 		}, ErrExpired},
-		"its reservation cannot be stored":         {func(s *site) { s.store.failing = true }, nil},
-		"something else called for its generation": {func(s *site) { s.used = errors.New("a call of this generation is recorded") }, ErrLane},
+		"its reservation cannot be stored":       {func(s *site) { s.store.failing = true }, nil},
+		"a call of its generation has no answer": {func(s *site) { s.last, s.unknown = 4, errors.New("what a call did is not known") }, ErrLane},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSite(t)
@@ -255,5 +255,28 @@ func TestALateAnswerToARefusedFirstBootDoesNotChangeTheNewCall(t *testing.T) {
 		if _, err := placer().answer(refused, bootOf, late)(&hostpb.CallReply{OpId: late.GetOpId(), Status: status}, nil); !errors.Is(err, ErrReserved) || s.kept().Boot != sent {
 			t.Fatalf("a late %s answer to the refused call: %v, and the new call is stored as %+v; want ErrReserved and %+v", status, err, s.kept().Boot, sent)
 		}
+	}
+}
+
+// A refused first boot is numbered after the generation's other calls
+// too: after a stop that was answered took the next number, the boot
+// asked again takes the one after it, and the VM starts. The record of
+// calls made for the generation since its reservation does not stop it.
+func TestARefusedFirstBootIsNumberedAfterTheGenerationsOtherCalls(t *testing.T) {
+	s := newSite(t)
+	j, placer := journaled(t, s, hostcall.StatusRefused)
+	if reply, err := placer().FirstBoot(t.Context(), "run-1", 1); err != nil || reply.GetStatus() != hostcall.StatusRefused {
+		t.Fatalf("the refused first boot = %v, %v", reply, err)
+	}
+	// A stop numbered 4 and 5 after it, as the worker and the record have them.
+	j.last, s.last = 5, 5
+	s.used = errors.New("calls of this generation are recorded")
+	reply, err := placer().FirstBoot(t.Context(), "run-1", 1)
+	sent := j.boots[len(j.boots)-1]
+	if err != nil || reply.GetStatus() != hostcall.StatusDone || sent.GetSeq() != 6 || j.started() != 1 || s.kept().Boot != (Call{ID: sent.GetOpId(), Seq: 6, State: hostcall.StatusDone}) {
+		t.Fatalf("the first boot after a stop = %v, %v, sent as %v and stored as %+v; want it done as a new call numbered 6", reply, err, sent, s.kept().Boot)
+	}
+	if s.numbered != 1 {
+		t.Fatalf("the record was asked %d times whether the generation is unused; want once, at its reservation", s.numbered)
 	}
 }

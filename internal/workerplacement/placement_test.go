@@ -191,8 +191,11 @@ type site struct {
 	mu sync.Mutex
 	// numbered counts the times Unused was asked.
 	numbered int
-	limited  []Request
-	linked   []Assignment
+	// last and unknown are the answer of Called.
+	last    int64
+	unknown error
+	limited []Request
+	linked  []Assignment
 }
 
 func newSite(t *testing.T) *site {
@@ -245,6 +248,12 @@ func (s *site) placer(team string) *Placer {
 			defer s.mu.Unlock()
 			s.numbered++
 			return s.used
+		},
+		Called: func(_ context.Context, scope Scope, session string, generation int64) (int64, error) {
+			if scope != s.scope(team) || session != "run-1" || generation != 1 {
+				s.t.Errorf("the numbers of generation %d of %q were asked for %+v", generation, session, scope)
+			}
+			return s.last, s.unknown
 		},
 		Worker: func(_ context.Context, scope Scope, a Assignment) (Calls, error) {
 			if scope != s.scope(team) {
@@ -675,6 +684,7 @@ func TestNewRefusesAPlacerThatLacksAPart(t *testing.T) {
 		"no assignments":       func(c *Config) { c.Authorized = nil },
 		"no limits":            func(c *Config) { c.Limits = nil },
 		"no record of calls":   func(c *Config) { c.Unused = nil },
+		"no numbers of calls":  func(c *Config) { c.Called = nil },
 		"no workers":           func(c *Config) { c.Worker = nil },
 		"no clock":             func(c *Config) { c.Now = nil },
 		"no operator":          func(c *Config) { c.Scope.Operator = "" },

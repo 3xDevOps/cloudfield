@@ -81,13 +81,14 @@ type workers[C workerConn] struct {
 }
 
 // newWorkers composes the admission and placement of cfg under dataDir.
-// hostKey is the private half of the server's SSH host key. unused is
-// workerplacement.Config.Unused, and failed is told each read of the
+// hostKey is the private half of the server's SSH host key. unused and
+// called are workerplacement.Config's, and failed is told each read of the
 // team's view that installed none. It dials nothing: Control.Run reads,
 // and the placer asks only when it is called.
 func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed25519.PrivateKey, policy *operator.Policy,
-	unused func(ctx context.Context, scope workerplacement.Scope, session string, generation int64) error, failed func(error)) (*workers[C], error) {
-	if len(hostKey) != ed25519.PrivateKeySize || cfg.Epoch < 1 || unused == nil {
+	unused func(ctx context.Context, scope workerplacement.Scope, session string, generation int64) error,
+	called func(ctx context.Context, scope workerplacement.Scope, session string, generation int64) (int64, error), failed func(error)) (*workers[C], error) {
+	if len(hostKey) != ed25519.PrivateKeySize || cfg.Epoch < 1 || unused == nil || called == nil {
 		return nil, errors.New("sessions on workers need the server's Ed25519 host key, an epoch from 1 and the record of calls made on worker links")
 	}
 	public := hostKey.Public().(ed25519.PublicKey)
@@ -123,7 +124,7 @@ func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed2551
 	if w.placer, err = workerplacement.Compose(workerplacement.Parts[C]{
 		On: true, Scope: w.placing, Key: hostKey, Service: cfg.Service, Certificate: cfg.Certificate, Path: cfg.Path,
 		Reservations: workerplacement.Dir(filepath.Join(dir, "reservations")), Links: w.control.Links,
-		Limits: placementLimits(policy), Unused: unused, Now: time.Now,
+		Limits: placementLimits(policy), Unused: unused, Called: called, Now: time.Now,
 	}); err != nil {
 		return nil, err
 	}
@@ -390,7 +391,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 	if !ok {
 		return nil, errors.New("sessions on workers: the server's host key is no Ed25519 key")
 	}
-	w, err := newWorkers[*sshd.HostConn](cfg, dataDir, *hostKey, policy, workerlifecycle.Unused(db), func(err error) {
+	w, err := newWorkers[*sshd.HostConn](cfg, dataDir, *hostKey, policy, workerlifecycle.Unused(db), workerlifecycle.Called(db), func(err error) {
 		slog.Warn("server: no current view of this team's workers was read; no new worker link or create is admitted", "error", err)
 	})
 	if err != nil {

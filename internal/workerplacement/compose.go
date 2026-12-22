@@ -33,9 +33,10 @@ type Parts[C workeradmission.Calls] struct {
 	// the calls numbered with them are kept in.
 	Reservations Dir
 	Links        *workeradmission.Links[C]
-	// Limits, Unused and Now are those of Config.
+	// Limits, Unused, Called and Now are those of Config.
 	Limits func(ctx context.Context, scope Scope, r Request) error
 	Unused func(ctx context.Context, scope Scope, session string, generation int64) error
+	Called func(ctx context.Context, scope Scope, session string, generation int64) (int64, error)
 	Now    func() time.Time
 }
 
@@ -56,6 +57,6 @@ func Compose[C workeradmission.Calls](parts Parts[C]) (*Placer, error) {
 	}
 	return New(Admitted(Config{
 		Scope: parts.Scope, Key: parts.Key, Selector: service, Reservations: parts.Reservations,
-		Limits: parts.Limits, Unused: parts.Unused, Now: parts.Now,
+		Limits: parts.Limits, Unused: parts.Unused, Called: parts.Called, Now: parts.Now,
 	}, parts.Links))
 }

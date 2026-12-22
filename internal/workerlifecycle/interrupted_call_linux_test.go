@@ -59,6 +59,17 @@ func (l *ledger) WorkerCallOpen(context.Context, domain.RunID, int64) (bool, err
 	return n > 0 && (l.kept[n-1].state == store.HostOpSent || l.kept[n-1].state == store.HostOpInterrupted), nil
 }
 
+func (l *ledger) LastWorkerCall(context.Context, domain.RunID, int64) (int64, error) {
+	if n := len(l.kept); n > 0 {
+		return l.kept[n-1].Seq, nil
+	}
+	return 0, nil
+}
+
+func (r *records) LastWorkerCall(context.Context, domain.RunID, int64) (int64, error) {
+	return int64(len(r.calls)) + 3, nil
+}
+
 // states is each call's number, op and state, in order.
 func (l *ledger) states() string {
 	var out string
@@ -220,5 +231,37 @@ func TestCallsAreNumberedAfterAFirstBootThatWasNumberedAnew(t *testing.T) {
 	}
 	if got := l.states(); got != "7 resume done; 8 resume done; " {
 		t.Fatalf("the calls recorded are %q; want resumes numbered 7 and 8", got)
+	}
+}
+
+// A first boot its worker refused is numbered anew after the calls made
+// on the sandbox since, once each has an answer that says what it did.
+// While one has none, or was interrupted, no number is given.
+func TestTheNumbersOfCallsAreGivenOnlyOnceEachIsAnswered(t *testing.T) {
+	t.Parallel()
+	f, l, w := afterRestart(t, 0)
+	called := Called(l)
+	scope := f.life.cfg.Scope
+	if last, err := called(t.Context(), scope, string(testRun), 1); err != nil || last != 0 {
+		t.Fatalf("the numbers of a generation with no call = %d, %v; want 0", last, err)
+	}
+	w.held, w.thawErr = true, errors.New("the link ended")
+	if _, err := f.life.Stop(t.Context(), testRun); !errors.Is(err, ErrUnsettled) {
+		t.Fatalf("Stop with no answer: %v; want ErrUnsettled", err)
+	}
+	if last, err := called(t.Context(), scope, string(testRun), 1); err == nil {
+		t.Fatalf("the numbers while a stop has no answer = %d; want an error", last)
+	}
+	// The worker stopped during the stop, twice: still not known.
+	w.thawErr, w.interrupts = nil, 2
+	if _, err := f.life.Stop(t.Context(), testRun); !errors.Is(err, ErrUnsettled) {
+		t.Fatalf("Stop on a worker that stopped twice: %v; want ErrUnsettled", err)
+	}
+	if last, err := called(t.Context(), scope, string(testRun), 1); err == nil {
+		t.Fatalf("the numbers after an interrupted stop = %d; want an error", last)
+	}
+	_, _ = f.life.Stop(t.Context(), testRun)
+	if last, err := called(t.Context(), scope, string(testRun), 1); err != nil || last != 6 || l.states() != "4 stop interrupted; 5 stop interrupted; 6 stop done; " {
+		t.Fatalf("the numbers once the stop was done = %d, %v, of %q; want 6", last, err, l.states())
 	}
 }
