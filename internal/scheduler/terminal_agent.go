@@ -440,7 +440,7 @@ func (s *Scheduler) startAgent(ctx context.Context, entry *supervised, actor dom
 	case err != nil:
 		return err
 	case job != "":
-		return fmt.Errorf("%w: %s runs in the agent's terminal, and starting the agent would end it; quit it there first", ErrInvalidTransition, job)
+		return fmt.Errorf("%w: %s%s", ErrInvalidTransition, job, domain.TerminalProgramRuns)
 	}
 	if err = s.checkMountedCodex(ctx, run, cid, home); err != nil {
 		return err

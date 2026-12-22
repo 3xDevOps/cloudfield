@@ -839,6 +839,18 @@ func (s *Server) agentStartError(ctx context.Context, err error, run domain.RunI
 	return rpcError(err)
 }
 
+// serverRefusal reports whether err, of a start of a session's agent, is one
+// of the scheduler's typed refusals that hold the server's own words alone.
+// The one that names the program in the session's terminal is left out, and
+// so is ErrNoLiveEnvironment, which can hold why a sandbox did not start.
+func serverRefusal(err error) bool {
+	var held *scheduler.ControlHeldError
+	return errors.As(err, &held) || scheduler.IsCapacityRefusal(err) ||
+		errors.Is(err, errInvalidTransition) && !strings.HasSuffix(err.Error(), domain.TerminalProgramRuns) ||
+		errors.Is(err, scheduler.ErrSwitching) || errors.Is(err, scheduler.ErrMoving) ||
+		errors.Is(err, scheduler.ErrSignedOut) || errors.Is(err, scheduler.ErrNoAddedLogins) || errors.Is(err, scheduler.ErrEnvironmentPays)
+}
+
 func (s *Server) runConversation(ctx context.Context, member domain.MemberID, params json.RawMessage) (any, *protocol.Error) {
 	p, perr := decodeParams[protocol.RunConversationParams](params)
 	if perr != nil {
@@ -865,12 +877,11 @@ func (s *Server) runConversation(ctx context.Context, member domain.MemberID, pa
 			reads = s.cfg.Carry.Reads(carryViewer(ctx, member))
 			line = reads.Line(ctx, run)
 		}
-		var held *scheduler.ControlHeldError
-		if line == "" || errors.As(err, &held) {
-			return nil, perr
-		}
 		lead := errInvalidTransition.Error() + ": " + domain.ConversationFromDisk
 		why, fromDisk := strings.CutPrefix(perr.Message, lead)
+		if line == "" || !fromDisk && serverRefusal(err) {
+			return nil, perr
+		}
 		if !fromDisk {
 			lead = ""
 		}

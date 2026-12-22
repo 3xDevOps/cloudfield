@@ -136,6 +136,63 @@ func TestARefusedRetryReadsAsItsSessionRecordDoes(t *testing.T) {
 	}
 }
 
+// TestARetrysServerRefusalReadsAsWritten: a run.conversation the server
+// itself refuses gives an Assistant that does not read the carried session
+// the refusal as the session's owner reads it; a refusal that names what the
+// session runs, and a failed open, give it the line.
+func TestARetrysServerRefusalReadsAsWritten(t *testing.T) {
+	c := newLiftEnv(t)
+	_, bob := addMember(t, c.testEnv, "Bob", domain.RoleCollaborator, false)
+	if _, err := c.db.AdoptCarriedTrees(t.Context(), c.member.ID, []domain.RunID{c.run.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatalf("carry the tree: %v", err)
+	}
+	const restore = "open the agent conversation: restore conversation quokka-1: quokka words"
+	c.runs.mu.Lock()
+	c.runs.conversationErrs = map[domain.RunID]string{c.run.ID: restore}
+	c.runs.mu.Unlock()
+	line := fmt.Sprintf(carry.HiddenLine, "Ada")
+	params, _ := json.Marshal(protocol.RunConversationParams{RunID: string(c.run.ID), Action: protocol.RunConversationRetry})
+	invalid := func(why string) error { return fmt.Errorf("%w: %s", scheduler.ErrInvalidTransition, why) }
+	for _, tc := range []struct {
+		name   string
+		err    error
+		code   int
+		hidden bool
+	}{
+		{"paused", invalid("session is paused; resume it first"), protocol.CodeInvalidState, false},
+		{"agent running", invalid("the agent is running"), protocol.CodeInvalidState, false},
+		{"conversation open", invalid("the session's conversation is open"), protocol.CodeInvalidState, false},
+		{"switching", scheduler.ErrSwitching, protocol.CodeInternal, false},
+		{"moving", scheduler.ErrMoving, protocol.CodeInternal, false},
+		{"awake limit", fmt.Errorf("wake the session: %w", &scheduler.AwakeRefusal{Awake: 2, Limit: 2}), protocol.CodeUnavailable, false},
+		{"memory", fmt.Errorf("wake the session: %w", scheduler.ErrMemoryPressure), protocol.CodeUnavailable, false},
+		{"disk", fmt.Errorf("wake the session: %w", scheduler.ErrDiskFull), protocol.CodeUnavailable, false},
+		{"signed out", fmt.Errorf("scheduler: Ada's Claude Code %w: no sign-in", scheduler.ErrSignedOut), protocol.CodeInvalidState, false},
+		{"no added logins", scheduler.ErrNoAddedLogins, protocol.CodeInvalidState, false},
+		{"environment pays", scheduler.EnvironmentPays("work", "ANTHROPIC_API_KEY"), protocol.CodeInvalidState, false},
+		{"terminal program", invalid("quokka" + domain.TerminalProgramRuns), protocol.CodeInvalidState, true},
+		{"restore", errors.New(restore), protocol.CodeInternal, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c.runs.setErr(tc.err)
+			defer c.runs.setErr(nil)
+			want := tc.err.Error()
+			if tc.hidden {
+				want = line
+			}
+			for _, reader := range []struct {
+				who   string
+				local *Local
+				want  string
+			}{{"Ada", c.srv.Local(c.member.ID), tc.err.Error()}, {"Bob's Assistant", c.srv.AssistantLocal(bob.ID), want}} {
+				if _, perr := reader.local.Call(t.Context(), protocol.MethodRunConversation, params); perr == nil || perr.Code != tc.code || perr.Message != reader.want {
+					t.Errorf("%s reads the refused retry %+v, want code %d with %q", reader.who, perr, tc.code, reader.want)
+				}
+			}
+		})
+	}
+}
+
 // TestARetryReadsAsTheTreeIsWhenItReturns: a refused run.conversation of a
 // session whose tree is carried while the conversation opens gives, to an
 // Assistant outside the tree, the line.

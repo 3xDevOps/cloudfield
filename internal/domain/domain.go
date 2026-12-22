@@ -231,6 +231,10 @@ const (
 // retry whose session started from its disk with no conversation open.
 const ConversationFromDisk = "the session started from its disk on the conversation it records: "
 
+// TerminalProgramRuns ends the refusal to start a Standard session's agent
+// while a program runs in its terminal, after the name that program set.
+const TerminalProgramRuns = " runs in the agent's terminal, and starting the agent would end it; quit it there first"
+
 // SandboxNotStartedReasonPrefix starts the reason of a session whose sandbox
 // did not start: nothing starts one again until a person resumes it.
 const SandboxNotStartedReasonPrefix = "sandbox did not start: "
