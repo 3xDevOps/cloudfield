@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -43,7 +44,7 @@ func ReserveOf(cgroupRoot, dataDir string) func(context.Context, []teamkey.Key) 
 			return err
 		})
 		if cpuErr == nil {
-			r.CPUUsec = &cpu
+			r.CPUUsec, r.CPUReadAt = &cpu, time.Now()
 		}
 		memErr := outsideTeams(cgroupRoot, teams, func(dir string) error {
 			held, err := cgroupHeld(dir)

@@ -50,6 +50,8 @@ type Sources struct {
 type ReserveReading struct {
 	// CPUUsec is its CPU time since boot.
 	CPUUsec *uint64
+	// CPUReadAt is when CPUUsec was read, if earlier than the return.
+	CPUReadAt time.Time
 	// MemoryBytes is the memory it holds less its file cache, which the
 	// machine reads as unused.
 	MemoryBytes *uint64
@@ -123,7 +125,7 @@ const (
 type seriesKey struct {
 	kind       seriesKind
 	team       teamkey.Key
-	vm         string
+	id         string
 	generation int64
 	unit       uint64
 }
@@ -234,8 +236,9 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 	}
 	keys := slices.Sorted(maps.Keys(groups))
 	m, machineErr := s.src.Machine()
+	machineGaps := s.machine(&sample, m, machineErr)
 	gaps := s.reserve(ctx, &sample, keys, m.DiskHeldBackBytes)
-	gaps = append(gaps, s.machine(&sample, m, machineErr)...)
+	gaps = append(gaps, machineGaps...)
 
 	for _, key := range keys {
 		if err = ctx.Err(); err != nil {
@@ -246,7 +249,7 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 			gaps = append(gaps, Gap{Source: SourceSlice, Team: key, Err: sliceErr})
 		} else {
 			team.Slice.MemoryBytes = &slice.MemoryBytes
-			team.Slice.CPUMillicores = s.usecRate(seriesKey{kind: sliceSeries, team: key}, slice.CPUUsec)
+			team.Slice.CPUMillicores = s.usecRate(seriesKey{kind: sliceSeries, team: key}, slice.CPUUsec, s.now())
 		}
 		if err = ctx.Err(); err != nil {
 			return Sample{}, nil, err
@@ -272,7 +275,7 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 				vm.Helpers = use.Helpers
 				vm.Use.MemoryBytes, vm.Use.DiskBytes = use.MemoryBytes, use.DiskBytes
 				if use.CPUUsec != nil {
-					vm.Use.CPUMillicores = s.usecRate(seriesKey{vmSeries, key, session.ID, session.Generation, use.UnitInode}, *use.CPUUsec)
+					vm.Use.CPUMillicores = s.usecRate(seriesKey{vmSeries, key, session.ID, session.Generation, use.UnitInode}, *use.CPUUsec, s.now())
 				}
 			}
 			team.VMs = append(team.VMs, vm)
@@ -300,7 +303,10 @@ func (s *Sampler) reserve(ctx context.Context, sample *Sample, teams []teamkey.K
 	r, err := s.src.Reserve(ctx, teams)
 	sample.Reserve.MemoryBytes = r.MemoryBytes
 	if r.CPUUsec != nil {
-		sample.Reserve.CPUMillicores = s.usecRate(seriesKey{kind: reserveSeries}, *r.CPUUsec)
+		// A withdrawn team's entire counter enters the sum. Only compare
+		// readings that excluded the same sorted list of team keys.
+		key := seriesKey{kind: reserveSeries, id: fmt.Sprint(teams)}
+		sample.Reserve.CPUMillicores = s.usecRate(key, *r.CPUUsec, cmp.Or(r.CPUReadAt, s.now()))
 	}
 	if r.DiskBytes != nil && heldBack != nil && *r.DiskBytes <= math.MaxUint64-*heldBack {
 		disk := *r.DiskBytes + *heldBack
@@ -335,8 +341,8 @@ func (s *Sampler) machine(sample *Sample, m MachineReading, err error) []Gap {
 
 // usecRate is the thousandths of a CPU that the counter of key, in
 // microseconds of CPU time, has used over the last Window, or nil.
-func (s *Sampler) usecRate(key seriesKey, usec uint64) *uint64 {
-	p := point{at: s.now(), value: usec}
+func (s *Sampler) usecRate(key seriesKey, usec uint64, at time.Time) *uint64 {
+	p := point{at: at, value: usec}
 	base, ok := s.window(key, p)
 	if !ok {
 		return nil

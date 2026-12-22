@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -207,5 +208,37 @@ func TestReserveDiskCountsEachFileOutsideATeamOnce(t *testing.T) {
 	}
 	if at, rootErr := fileSystemRoot(data); rootErr != nil || !strings.HasPrefix(root, at) {
 		t.Errorf("file system root of %s = %s, %v, want a folder above it", data, at, rootErr)
+	}
+}
+
+func TestReserveCPUTracksTeamSetAndReadTime(t *testing.T) {
+	w := twoTeams()
+	s := w.sampler(t)
+	start := w.now
+	s.src.Reserve = func(_ context.Context, teams []teamkey.Key) (ReserveReading, error) {
+		at := w.now
+		cpu := uint64(at.Sub(start).Microseconds())
+		if !slices.Contains(teams, teamB) {
+			cpu += 600_000_000
+		}
+		if at.Sub(start) == Window {
+			w.now = w.now.Add(4 * time.Second)
+		}
+		return ReserveReading{CPUUsec: &cpu, CPUReadAt: at}, nil
+	}
+	observe(t, s)
+	if full := watch(t, w, s, Window); full.Reserve.CPUMillicores == nil || *full.Reserve.CPUMillicores != 1000 {
+		t.Fatalf("one core with a slow final disk walk = %s", encode(t, full))
+	}
+	w.assigned = []teamkey.Key{teamA}
+	if next := watch(t, w, s, Interval); next.Reserve.CPUMillicores != nil || next.Teams[0].Slice.CPUMillicores == nil {
+		t.Fatalf("after withdrawal = %s, want only reserve CPU reset", encode(t, next))
+	}
+	if full := watch(t, w, s, Window); full.Reserve.CPUMillicores == nil || *full.Reserve.CPUMillicores != 1000 {
+		t.Fatalf("after another window = %s", encode(t, full))
+	}
+	w.assigned = nil
+	if empty := watch(t, w, s, Interval); empty.Reserve.CPUMillicores != nil {
+		t.Fatalf("after all teams left = %s", encode(t, empty))
 	}
 }
