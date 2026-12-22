@@ -131,13 +131,17 @@ type Config struct {
 	// Kept keeps each release operation and its confirmation.
 	Kept *workerrelease.Deliveries
 
-	// Lost answers when src's worker was found lost, and an error unless
-	// that worker is fenced from the team now (workerreplace.Replacement).
+	// Lost answers when src's worker was first found lost, the same time
+	// at every call, and an error unless that worker is fenced from the
+	// team now (workerreplace.Replacement). It is asked of the source
+	// alone, before any destination is.
 	Lost func(ctx context.Context, src workerrecovery.Session) (time.Time, error)
-	// Replacement is the machine and the generation a session leaving src
-	// is restored on, and the rest of its workerreplace.Replacement. Its
-	// Fenced is set to Lost.
-	Replacement func(ctx context.Context, src workerrecovery.Session) (workerrecovery.Target, workerreplace.Replacement, error)
+	// Replacement is the machine and the generation a session leaving
+	// src, lost at lostAt as Lost answered, is restored on, and the rest
+	// of its workerreplace.Replacement: its Reserved checks that exact
+	// pair under that loss at every call. Its Fenced is set to Lost,
+	// held to lostAt.
+	Replacement func(ctx context.Context, src workerrecovery.Session, lostAt time.Time) (workerrecovery.Target, workerreplace.Replacement, error)
 
 	Now func() time.Time
 }

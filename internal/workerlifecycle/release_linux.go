@@ -154,7 +154,7 @@ func (l *Lifecycle) Replace(ctx context.Context, run domain.RunID) (artifact.Poi
 	if err != nil {
 		return artifact.Point{}, fmt.Errorf("%w: session %s on %s: %w", ErrNotLost, run, p.Worker, err)
 	}
-	dst, replacement, err := l.cfg.Replacement(ctx, src)
+	dst, replacement, err := l.cfg.Replacement(ctx, src, lostAt)
 	if err != nil {
 		return artifact.Point{}, fmt.Errorf("worker lifecycle: the replacement of session %s: %w", run, err)
 	}
@@ -168,6 +168,14 @@ func (l *Lifecycle) Replace(ctx context.Context, run domain.RunID) (artifact.Poi
 		}
 		return artifact.Point{}, fmt.Errorf("worker lifecycle: replace session %s on %s: a joined machine has that name as its ID: %w", run, dst.Worker, err)
 	}
-	replacement.Fenced = l.cfg.Lost
+	// The loss the replacement goes on is the one it began on: a later
+	// answer with another time is not that loss.
+	replacement.Fenced = func(ctx context.Context, s workerrecovery.Session) (time.Time, error) {
+		again, lostErr := l.cfg.Lost(ctx, s)
+		if lostErr == nil && !again.Equal(lostAt) {
+			lostErr = errors.New("worker lifecycle: the loss is not the one the replacement began on")
+		}
+		return again, lostErr
+	}
 	return replacement.Replace(ctx, dst)
 }

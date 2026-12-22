@@ -246,8 +246,11 @@ func newFixture(t *testing.T) *fixture {
 		},
 		DB: new(store.DB), Objects: new(artifact.Folder), Kept: new(workerrelease.Deliveries),
 		Lost: func(ctx context.Context, src workerrecovery.Session) (time.Time, error) { return f.lost(ctx, src) },
-		Replacement: func(context.Context, workerrecovery.Session) (workerrecovery.Target, workerreplace.Replacement, error) {
+		Replacement: func(_ context.Context, _ workerrecovery.Session, lostAt time.Time) (workerrecovery.Target, workerreplace.Replacement, error) {
 			f.asked++
+			if !lostAt.Equal(testNow) {
+				t.Errorf("the replacement was asked for under a loss at %v; want %v", lostAt, testNow)
+			}
 			if f.target.Worker != "" {
 				return f.target, workerreplace.Replacement{}, nil
 			}
