@@ -4,7 +4,7 @@ import { toast } from 'sonner'
 import { SignInSheet } from '@/components/agents/sign-in-dialog'
 import { setDictationState } from '@/components/dictation/state'
 import { readClosedLaunchDrafts, readLaunchDraft, saveLaunchDraft, type LaunchDraft } from '@/components/launch/draft'
-import { takeLaunchImages } from '@/components/launch/launch-images'
+import { handLaunchImages, takeLaunchImages } from '@/components/launch/launch-images'
 import { LaunchHost, LaunchPage } from '@/components/launch/launch-page'
 import { NotesDrawer } from '@/components/launch/launch-note'
 import { loginNotes } from '@/components/launch/login-picker'
@@ -13,7 +13,7 @@ import { stationFold } from '@/components/launch/station-fold'
 import { ResumeDraftButton } from '@/components/shell/new-run-button'
 import { DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
-import type { AgentLogin, UsageProvider, UsageWindow } from '@/lib/types'
+import type { AgentLogin, Run, UsageProvider, UsageWindow } from '@/lib/types'
 import { useStore } from '@/store'
 import { closeSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 import { useChildSettings } from '@/store/children'
@@ -1952,17 +1952,71 @@ describe('new run', () => {
       await waitFor(() => expect(useStore.getState().route).toMatchObject({ name: 'run', params: { runId: id } }))
     })
 
+    const elsewhere = () => act(() => useStore.setState({ route: { name: 'memory', params: {} } }))
+    const offersOpen = ['Session launched', { action: expect.objectContaining({ label: 'Open' }) }] as const
+
     it('leaves the person where they went, and keeps no draft of what it launched', async () => {
       const launched = vi.spyOn(toast, 'success')
       await press()
       await waitFor(() => expect(useStore.getState().launchDraft).toBeNull())
       fireEvent.click(screen.getByRole('button', { name: 'Close' }))
-      act(() => useStore.setState({ route: { name: 'memory', params: {} } }))
-      await waitFor(() => expect(launched).toHaveBeenCalledWith('Session launched'))
+      elsewhere()
+      await waitFor(() => expect(launched).toHaveBeenCalledWith(...offersOpen))
       await agentUp()
       expect(useStore.getState().route.name).toBe('memory')
       expect(useStore.getState().closedLaunchDrafts).toEqual([])
     })
+
+    it('leaves the person where they went at the earlier checkpoints too', async () => {
+      const launched = vi.spyOn(toast, 'success')
+      const answer = Promise.withResolvers<Run>()
+      id += '_next'
+      StubSocket.install()
+      vi.mocked(api.runLaunch).mockReturnValueOnce(answer.promise)
+      useStore.setState({ route: { name: 'launch', params: {} } })
+      const view = render(<LaunchPage open />)
+      await waitFor(() => expect(launchButton().disabled).toBe(false))
+      setTask('Round the totals')
+      await pickMode('Enhanced')
+      fireEvent.click(launchButton())
+      elsewhere()
+      view.rerender(<LaunchPage open={false} />)
+      await act(async () => answer.resolve(starting()))
+      await waitFor(() => expect(launched).toHaveBeenCalledWith(...offersOpen))
+      expect(useStore.getState().route.name).toBe('memory')
+    })
+
+    it('still sends the images once the agent has the task', async () => {
+      await press()
+      handLaunchImages(id, [new File(['png'], 'a.png', { type: 'image/png' })])
+      elsewhere()
+      const stream = await agentUp()
+      expect(api.runInject).not.toHaveBeenCalled()
+      stream.items(item('turn_start', 1), say(1, 'user', 'Round the totals'))
+      await waitFor(() => expect(api.runInject).toHaveBeenCalledWith(id, '', expect.any(String), expect.objectContaining({ attachments: [expect.any(String)] })))
+    })
+
+    it('does not keep what it launched when a closed draft is restored over it', async () => {
+      act(() => { useStore.getState().closeLaunchDraft(draft({ id: 'older', task: 'an older task' })) })
+      await press()
+      await waitFor(() => expect(useStore.getState().launchDraft).toBeNull())
+      fireEvent.click(screen.getByRole('button', { name: /^Restore/ }))
+      expect(useStore.getState().closedLaunchDrafts.map((kept) => kept.task)).not.toContain('Round the totals')
+    })
+  })
+
+  it('clears the draft of an accepted launch that was closed and restored meanwhile', async () => {
+    const answer = Promise.withResolvers<Run>()
+    vi.mocked(api.runLaunch).mockReturnValueOnce(answer.promise)
+    await open()
+    setTask('Round the totals')
+    fireEvent.click(launchButton())
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    const [kept] = useStore.getState().closedLaunchDrafts
+    act(() => { useStore.getState().restoreClosedLaunchDraft(kept!.id, null) })
+    expect(useStore.getState().launchDraft?.task).toBe('Round the totals')
+    await act(async () => answer.resolve(run()))
+    await waitFor(() => expect(useStore.getState().launchDraft).toBeNull())
   })
 
   it('shows where a launch that takes a moment is, until it is refused', async () => {

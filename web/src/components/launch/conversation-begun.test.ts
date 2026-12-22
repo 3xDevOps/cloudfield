@@ -51,6 +51,26 @@ it('waits until the agent has taken the task, and keeps the stream open until it
   expect(sessionStreamOpen(id)).toBe(false)
 })
 
+it('counts a conversation replayed without its start as begun', async () => {
+  const { begun, stream } = launch()
+  stream.open({ oldest_seq: 40, seq: 60 }, [say(1, 'assistant', 'Still on it')].map((it) => ({ ...it, seq: 60 })))
+  await vi.waitFor(() => expect(begun).toHaveBeenCalled())
+})
+
+it('goes on after New session is left when asked to', async () => {
+  useStore.setState({ route: { name: 'board', params: {} } })
+  useStore.getState().upsertRun(run({ id, mode: 'acp', acp: true, status: 'running', task: 'Round the totals' }))
+  const begun = vi.fn()
+  void conversationBegun(id, true).then((done) => {
+    release = done
+    begun()
+  })
+  await settle()
+  expect(begun).not.toHaveBeenCalled()
+  new ScriptedSession(StubSocket.last()).open({}, [item('turn_start', 1), say(1, 'user', 'Round the totals')])
+  await vi.waitFor(() => expect(begun).toHaveBeenCalled())
+})
+
 it('needs only a live agent when there is no task', async () => {
   const { begun, stream } = launch({ task: '' })
   stream.open({})

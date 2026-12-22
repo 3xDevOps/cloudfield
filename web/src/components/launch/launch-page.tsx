@@ -16,7 +16,7 @@ import { PermissionTrack, permissionFeature, permissionLabel, permissionTone } f
 import { PermissionPromptsControl, permissionPromptSelection, promptTone } from '@/components/launch/permission-prompts-control'
 import { conversationBegun } from '@/components/launch/conversation-begun'
 import { ExtraRepos } from '@/components/launch/extra-repos'
-import { handLaunchImages, useLaunchImages } from '@/components/launch/launch-images'
+import { handLaunchImages, hasLaunchImages, useLaunchImages } from '@/components/launch/launch-images'
 import { ClosedDrafts, LinkedIssue, OfferedFollowUp, OfferedIssue } from '@/components/launch/linked-issue'
 import { LaunchBox } from '@/components/launch/launch-box'
 import { beginLeave, endLeave, fieldLeave, useLaunchHeld, useLaunchLeave } from '@/components/launch/launch-leave'
@@ -37,6 +37,7 @@ import { Kbd } from '@/components/ui/kbd'
 import { ViewHeader } from '@/components/view-header'
 import { api, ApiError, codeUnavailable, type RunLaunchParams } from '@/lib/api'
 import { launchWaitFeature, type PermissionPrompts } from '@/lib/types'
+import { sendLaunchImages } from '@/routes/run/launch-images'
 import { autoAllowFeature, permissionPromptDefaultsFeature } from '@/routes/run/auto-allow'
 import { useClock } from '@/lib/clock'
 import { mobileScreen, useIsMobile } from '@/lib/breakpoints'
@@ -352,8 +353,6 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
 
   /** Ends the form; `keep` adds a form with a task to the closed drafts New session offers to restore, or collapses one with images, which a closed draft cannot hold. */
   const discard = (keep: boolean) => {
-    // The session has it now.
-    if (ended.current) return
     if (keep && pictures.images.length) {
       kept.current = true
       return collapse()
@@ -393,8 +392,10 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
 
   const restoreClosed = (id: string) => {
     if (useStore.getState().identityKey !== identityKey) return
+    // Its session has the task while the agent starts.
+    const launched = ended.current
     ended.current = true
-    const failure = useStore.getState().restoreClosedLaunchDraft(id, task.trim() ? current() : null)
+    const failure = useStore.getState().restoreClosedLaunchDraft(id, task.trim() && !launched ? current() : null)
     if (failure) toast.error(`Draft could not be saved in this browser: ${failure}`)
   }
 
@@ -500,12 +501,20 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     if (useStore.getState().launchDraft?.id === draftID) discard(false)
     ended.current = true
     const session = { name: 'run', params: { runId: run?.id ?? waiting?.id ?? '' } }
-    const release = run?.acp && mode === 'acp' && shown.current ? await conversationBegun(run.id) : undefined
+    const enhanced = run?.acp && mode === 'acp'
+    const release = enhanced && shown.current ? await conversationBegun(run.id) : undefined
     // The session's page has the stream by then.
     if (release) setTimeout(release, 2000)
     if (!signedIn()) return
-    // Left while the agent started, the person stays where they went.
-    if (!release || useStore.getState().route.name === 'launch') {
+    // Left while its session started, New session leaves the person where they went.
+    const left = enhanced && (!shown.current || useStore.getState().route.name !== 'launch')
+    if (left && hasLaunchImages(run.id)) {
+      void conversationBegun(run.id, true).then(async (done) => {
+        await sendLaunchImages(run.id)
+        done()
+      })
+    }
+    if (!left) {
       // The session takes the page's place in history, so Back from it returns to where New session was opened from.
       if (shown.current) window.history.replaceState({ ...window.history.state, entered: historyDepth() }, '', hrefFor(window.location.href, session))
       if (run && shown.current && page.current) beginLeave(page.current, run.id, mode)
@@ -513,7 +522,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     }
     const lowered = asked && given ? loweredText(asked, given) : ''
     const held = lowered ? `, within the server limit: ${lowered}` : ''
-    if (run) toast.success(lowered ? `Session launched within the server limit: ${lowered}.` : 'Session launched')
+    if (run) toast.success(lowered ? `Session launched within the server limit: ${lowered}.` : 'Session launched', ...(left ? [{ action: { label: 'Open', onClick: () => navigate(session.name, session.params) } }] : []))
     else if (waiting?.refusal) toast.message(`The launch waits and starts by itself${held}.`, { description: waiting.refusal })
     else toast.message(`The server has no room yet. The launch waits and starts by itself${held}.`)
     // A waiting launch may still end without starting, so its question stays open until the person dismisses it.
@@ -772,7 +781,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
       {reopened
         ? <Button type="button" size="sm" variant="danger" onClick={() => { discard(false); leave() }} disabled={launching}>Delete draft</Button>
         : <Button type="button" size="sm" variant="secondary" className="max-md:hidden" onClick={() => { discard(false); leave() }}>Cancel</Button>}
-      <Button type="button" variant="ghost" size="icon" label="Close" hint="Close, keeping a task among the closed drafts" onClick={() => { discard(true); leave() }}>
+      <Button type="button" variant="ghost" size="icon" label="Close" hint="Close, keeping a task among the closed drafts" onClick={() => { if (!ended.current) discard(true); leave() }}>
         <X />
       </Button>
     </>

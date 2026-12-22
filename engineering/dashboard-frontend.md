@@ -2123,7 +2123,7 @@ where a resend is deduped or refused and the eventual result still shows:
 | Composer **Send** and the Enhanced pill's Send, Steer and Queue | Sending… | Yes: the draft keeps its idempotency key, so a resend delivers once |
 | Enhanced pill's **Interrupt**, **Stop waiting** and **Resume**, and a session option | None: the pill dims | No: these carry no key, so a late interrupt could stop the turn sent after it |
 | **Create workspace** | Creating… | No: `workspace.add` carries no idempotency key |
-| **Launch** (New session) | The checkpoints of the start over the box | Leaving the page, or its **Cancel**, works at any time; the request keeps going, a success still opens the session, unless it was an Enhanced one left while its agent started, and a refusal shows as a toast |
+| **Launch** (New session) | The checkpoints of the start over the box | Leaving the page, or its **Cancel**, works at any time; the request keeps going, a success still opens the session, except an Enhanced one, whose toast offers **Open** instead and whose images are still sent, and a refusal shows as a toast |
 | Close dialog **Merged** / **Abandoned**, over another verb's pending prediction | Closing… | The dialog's **Cancel** closes it at any time; the answer shows as a toast |
 | Workspace settings **Save**, budget **Set** / **Clear budget** | Saving… / Clearing… | The dialog's own **Cancel** closes it at any time; the call sets values, so a repeat is harmless |
 | **Save identity** | Saving… | No: a second save could reach the server before the first and be overwritten by it |
