@@ -252,7 +252,7 @@ func (x *exchangeRun) read(ctx context.Context, logf func(string, ...any)) (st S
 		}
 	}
 	x.b.mu.Lock()
-	if m := x.b.read; errors.Is(readErr, ErrNoCurrentView) && m != nil && m.Status == "superseded" && x.b.refused == nil {
+	if m := x.b.read; errors.Is(readErr, ErrNoCurrentView) && m != nil && m.Status == "superseded" && m.Evidence != nil && x.b.refused == nil {
 		superseded = m.MinRevision
 	}
 	x.b.mu.Unlock()
