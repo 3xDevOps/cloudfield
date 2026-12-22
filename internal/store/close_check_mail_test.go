@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ func TestCloseDependentsLeavesOutMailReadBeforeTheSuccess(t *testing.T) {
 	member := mustCreateMember(t, db)
 	sender := mustCreateRun(t, db, workspace.ID, member.ID, domain.RunRunning)
 	run := mustCreateRun(t, db, workspace.ID, member.ID, domain.RunRunning)
+	reports := 0
 	old := time.Now().Add(-48 * time.Hour)
 	send := func(m *RunMessage) string {
 		t.Helper()
@@ -43,13 +45,27 @@ func TestCloseDependentsLeavesOutMailReadBeforeTheSuccess(t *testing.T) {
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	success := func() {
+	report := func() {
+		t.Helper()
+		reports++
+		if err := db.AppendCoordReport(ctx, &CoordReport{WorkspaceID: workspace.ID, RunID: run.ID, Outcome: CoordOutcomeSuccess, Summary: "done",
+			IdempotencyKey: fmt.Sprintf("done-%d", reports)}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	endTurn := func() {
 		t.Helper()
 		stamp, err := db.FinishRunReported(ctx, run.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil)
 		if err != nil || stamp.Review != domain.ReviewReady {
 			t.Fatalf("report success: review %q (%v), want ready", stamp.Review, err)
 		}
 		time.Sleep(2 * time.Millisecond)
+	}
+	success := func() {
+		t.Helper()
+		report()
+		endTurn()
 	}
 	counts := func(want int, why string) {
 		t.Helper()
@@ -91,10 +107,13 @@ func TestCloseDependentsLeavesOutMailReadBeforeTheSuccess(t *testing.T) {
 	time.Sleep(2 * time.Millisecond)
 	success()
 	counts(0, "mail read before a later success")
-	if _, err := db.HoldRunForOwner(ctx, run.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil, ""); err != nil {
-		t.Fatal(err)
-	}
-	counts(1, "a success whose time a held start moved")
+
+	run = mustCreateRun(t, db, workspace.ID, member.ID, domain.RunRunning)
+	report()
+	mail(old)
+	read()
+	endTurn()
+	counts(1, "mail read after the report, in the turn that made it")
 	run = mustCreateRun(t, db, workspace.ID, member.ID, domain.RunRunning)
 	mail(time.Now())
 	read()
