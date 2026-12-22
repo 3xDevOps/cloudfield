@@ -261,6 +261,29 @@ func (d *DB) AnswerWorkerCall(ctx context.Context, id, state, errText string, no
 	return nil
 }
 
+// CancelWorkerRelease moves a session releasing at generation back to
+// placed. ErrConflict is a session that is not releasing at it.
+func (d *DB) CancelWorkerRelease(ctx context.Context, run domain.RunID, generation int64, now time.Time) error {
+	return d.workerWrite(ctx, run, now, func(tx *sql.Tx, at int64) (bool, error) {
+		return changed(tx.ExecContext(ctx,
+			`UPDATE worker_placements SET state = ?, changed_at = ? WHERE run_id = ? AND state = ?
+			 AND EXISTS (SELECT 1 FROM `+d.runTable()+` r WHERE r.id = worker_placements.run_id AND r.vm_generation = ?)`,
+			WorkerPlaced, at, run, WorkerReleasing, generation))
+	})
+}
+
+// WorkerCallOpen reports whether a call of generation of run has no
+// answer recorded: the worker may have carried it out.
+func (d *DB) WorkerCallOpen(ctx context.Context, run domain.RunID, generation int64) (bool, error) {
+	var open bool
+	if err := d.db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM worker_calls WHERE run_id = ? AND generation = ? AND state = ?)`,
+		run, generation, HostOpSent).Scan(&open); err != nil {
+		return false, fmt.Errorf("store: read the open worker call of %s: %w", run, err)
+	}
+	return open, nil
+}
+
 // WorkerCallCount is how many calls are recorded for generation of run.
 func (d *DB) WorkerCallCount(ctx context.Context, run domain.RunID, generation int64) (int, error) {
 	var n int
