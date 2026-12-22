@@ -220,6 +220,11 @@ func (t *Teams) VMKey(ctx context.Context, run string, generation int64) (string
 // create that made no VM leaves none, though its generation stays
 // recorded; a VM that is being made, or was left half made, is its
 // create's. A VM it holds with no generation recorded is an error.
+//
+// A VM that a Release took, with its removal not yet ended, is still the
+// session's: Made answers its generation until Finish has ended the
+// removal, so that nothing makes another VM for the session meanwhile.
+// VMKey answers for no such VM.
 func (t *Teams) Made(ctx context.Context, run string) (int64, error) {
 	s, sc, err := t.team(ctx)
 	if err != nil {
@@ -228,7 +233,15 @@ func (t *Teams) Made(ctx context.Context, run string) (int64, error) {
 	if !sc.fits(run) {
 		return 0, fmt.Errorf("no session %q", run)
 	}
-	return s.made(ctx, run)
+	generation, err := s.made(ctx, run)
+	if err != nil || generation != 0 {
+		return generation, err
+	}
+	last, ok, err := s.removed.of(run)
+	if err != nil || !ok || !last.Marked || last.Done {
+		return 0, err
+	}
+	return last.Generation, nil
 }
 
 // scope names what one team has on the machine. A team key holds no "-",
