@@ -310,6 +310,9 @@ type fixture struct {
 	// leftErr the answer: nil where it is shown to have left nothing.
 	left    []workerplacement.Reservation
 	leftErr error
+	// admitErr is the answer to an ask for the admission kept of a
+	// create.
+	admitErr error
 	// madeErr is what the worker's record says of a create: nil where it
 	// is of exactly that create.
 	madeErr error
@@ -334,6 +337,7 @@ func newFixture(t *testing.T) *fixture {
 		workers: map[string]*worker{"worker-a": {status: hostcall.StatusDone}},
 	}
 	f.madeErr = errors.New("the worker keeps no record of that create")
+	f.admitErr = errors.New("no admission is kept")
 	f.lost = func(context.Context, workerrecovery.Session) (time.Time, error) {
 		return time.Time{}, errors.New("no fence is confirmed")
 	}
@@ -367,7 +371,7 @@ func newFixture(t *testing.T) *fixture {
 		},
 		Recovery: noPoints{}, Points: noPoints{}, State: workerpoint.Mapping{Dir: "state", Target: "/state"},
 		Admitted: func(context.Context, domain.RunID, int64) (workercapture.Admitted, error) {
-			return workercapture.Admitted{}, errors.New("no admission is kept")
+			return workercapture.Admitted{}, f.admitErr
 		},
 		DB: new(store.DB), Objects: new(artifact.Folder), Kept: new(workerrelease.Deliveries),
 		Lost: func(ctx context.Context, src workerrecovery.Session) (time.Time, error) { return f.lost(ctx, src) },
