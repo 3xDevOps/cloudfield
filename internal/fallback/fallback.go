@@ -556,6 +556,16 @@ func usedPercent(ctx context.Context, usage QuotaReader, account domain.Account,
 	if ids == nil {
 		return 0, false
 	}
+	provider, ok := readUsage(ctx, usage, account, harness)
+	if !ok {
+		return 0, false
+	}
+	return highestUsed(provider, ids, time.Now())
+}
+
+// readUsage reads account's current quota for harness, waiting at most
+// ReadTimeout.
+func readUsage(ctx context.Context, usage QuotaReader, account domain.Account, harness string) (quota.Provider, bool) {
 	ctx, cancel := context.WithTimeout(ctx, ReadTimeout)
 	defer cancel()
 	var (
@@ -565,36 +575,36 @@ func usedPercent(ctx context.Context, usage QuotaReader, account domain.Account,
 	if account.Login.Added() {
 		logins, ok := usage.(LoginReader)
 		if !ok {
-			return 0, false
+			return quota.Provider{}, false
 		}
 		providers, err = logins.ReadLogin(ctx, account, false)
 	} else {
 		providers, err = usage.Read(ctx, account.Member, false)
 	}
 	if err != nil {
-		return 0, false
+		return quota.Provider{}, false
 	}
-	now := time.Now()
-	for _, provider := range providers {
-		if provider.Provider != harness {
+	NoteUsage(account, providers)
+	i := slices.IndexFunc(providers, func(p quota.Provider) bool { return p.Provider == harness })
+	if i < 0 || providers[i].Status != "ok" {
+		return quota.Provider{}, false
+	}
+	return providers[i], true
+}
+
+// highestUsed is the highest used share of provider's windows ids that have
+// not reset; reported is false when it holds none of them.
+func highestUsed(provider quota.Provider, ids []string, now time.Time) (used float64, reported bool) {
+	for _, window := range provider.Windows {
+		if !slices.Contains(ids, window.ID) {
 			continue
 		}
-		if provider.Status != "ok" {
-			return 0, false
+		reported = true
+		if window.ResetsAt == nil || window.ResetsAt.After(now) {
+			used = max(used, window.UsedPercent)
 		}
-		reported := false
-		for _, window := range provider.Windows {
-			if !slices.Contains(ids, window.ID) {
-				continue
-			}
-			reported = true
-			if window.ResetsAt == nil || window.ResetsAt.After(now) {
-				used = max(used, window.UsedPercent)
-			}
-		}
-		return used, reported
 	}
-	return 0, false
+	return used, reported
 }
 
 // ResolveRunLogin is ResolveLaunchAccountIn for the login a run is on: an
@@ -648,15 +658,18 @@ type runOut struct {
 
 var runOuts = struct {
 	sync.Mutex
-	at map[runOut]time.Time
-}{at: map[runOut]time.Time{}}
+	at    map[runOut]time.Time
+	using map[runOut]time.Time
+}{at: map[runOut]time.Time{}, using: map[runOut]time.Time{}}
 
 // NoteRunOut records that account's login of agent ran out at, for one whose
 // usage cannot be read or that spends usage credits, which no read shows.
+// It has none left to spend.
 func NoteRunOut(account domain.Account, agent string, at time.Time) {
 	runOuts.Lock()
 	defer runOuts.Unlock()
 	runOuts.at[runOut{account, agent}] = at
+	delete(runOuts.using, runOut{account, agent})
 }
 
 // ForgetRunOuts drops what NoteRunOut recorded of member's logins of agent,

@@ -518,12 +518,15 @@ Which agent CLIs are installed and ready, which need a sign-in, and the defaults
   page, in half the page up to 640px after a `--seam` line, its 44px head sticking while it scrolls; below 900px they
   open as a full page with **All agents**. The row whose logins are open takes `bg-selection`. A login row: its rank,
   the name, a Tried first badge, **Move up** and **Move down**, `⋯` (Rename, Remove); kind and account on one line;
-  on the default login, that it cannot be renamed or removed; meters; Automatic and Use for shares as compact [switches](forms.md#switches); its sign-in action. Above the list one
+  on the default login, that it cannot be renamed or removed; meters; Automatic, Use for shares and, on a subscription
+  login, Use usage credits as compact [switches](forms.md#switches); its sign-in action. Above the list one
   line of help with How logins work, the sharing line, and a How it works fold.
 - **Meters** read the share used ("42% used") over the reset time, in `--state-warning` from 80%.
 - **Set up** is a page of numbered steps (how sessions show it, install and log in, check); a step that is done takes
   the Check mark in place of its number. The mode choice is two [choice cards](forms.md#radios-and-choice-cards) with a
-  still preview each.
+  still preview each. Where Set up suggests Enhanced, its card comes first with a Recommended tag, one line above the
+  cards says why, and choosing Standard shows a warning [callout](surfaces.md#banners-and-callouts) under them that
+  lists what it leaves out, with **Use Enhanced**.
 - **Sign-in dialog:** 640px, a [step bar](surfaces.md#steps) (Name, Sign in, Done), a spinner beside every wait, the
   sign-in link and Paste code in a well over the terminal. Where the server keeps a default sign-in out of the
   dashboard, the dialog and Set up show the `cloudfield agent login <agent>` command in a code well with Copy, or the

@@ -101,6 +101,11 @@ type updateHead struct {
 		Origin *struct {
 			Kind string `json:"kind"`
 		} `json:"_claude/origin"`
+		// RateLimit is the rate_limit_info of Claude Code's
+		// rate_limit_event, which Claude's adapter puts on a usage_update.
+		RateLimit *struct {
+			IsUsingOverage bool `json:"isUsingOverage"`
+		} `json:"_claude/rateLimit"`
 		ClaudeCode struct {
 			ParentToolUseID string `json:"parentToolUseId"`
 		} `json:"claudeCode"`

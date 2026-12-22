@@ -89,10 +89,10 @@ func TestAgentListReportsEnhancedModeAndLogin(t *testing.T) {
 	check(own, map[string]state{
 		"codex": {true, true, "acp", true},
 		"omp":   {true, false, "acp", true},
-		// Claude's adapter is the owner's, not the grantee's. OpenCode
-		// prefers enhanced before it is installed, and defaults to it only
-		// after.
-		"claude":   {false, false, "tui", false},
+		// Claude's adapter is the owner's, not the grantee's. Claude and
+		// OpenCode prefer enhanced before it is installed, and default to
+		// it only after.
+		"claude":   {false, false, "tui", true},
 		"opencode": {false, false, "tui", true},
 	})
 	codex, _ := harness.Lookup("codex")
@@ -109,7 +109,7 @@ func TestAgentListReportsEnhancedModeAndLogin(t *testing.T) {
 	check(list(owner.ID), map[string]state{
 		// The grantee's own claude runs, so the owner's adapter is not
 		// on the launch's PATH.
-		"claude": {false, true, "tui", false},
+		"claude": {false, true, "tui", true},
 		// The grantee has no pi, so the launch borrows the owner's pi and
 		// its adapter together, and an installed adapter is the default
 		// whether or not the agent prefers it.
@@ -118,6 +118,25 @@ func TestAgentListReportsEnhancedModeAndLogin(t *testing.T) {
 		// owner's, who has none.
 		"codex": {true, false, "acp", true},
 	})
+}
+
+// A server definition replaces the shipped command and may have no ACP one, so
+// setup must not start on Enhanced for it.
+func TestAgentListRecommendsNoEnhancedForAnOverriddenAgent(t *testing.T) {
+	t.Parallel()
+	s, member := newAgentTestServer(t)
+	s.cfg.Runs = &fakeRuns{overridden: map[string]bool{"claude": true}}
+	agents, err := s.ListAgents(t.Context(), member.ID, member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, agent := range agents {
+		got[agent.Name] = agent.EnhancedDefault
+	}
+	if got["claude"] || !got["codex"] {
+		t.Fatalf("enhanced_default = claude %v, codex %v; want false for the overridden claude and true for codex", got["claude"], got["codex"])
+	}
 }
 
 // Claude Code keeps an Anthropic Console sign-in outside its login file. It

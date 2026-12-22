@@ -38,6 +38,8 @@ type engine struct {
 	unreadable map[string]error
 	// failing fails every call that changes a VM.
 	failing error
+	// removing, when set, is how the engine releases a VM.
+	removing *removing
 }
 
 func (e *engine) did(call, key string) error {

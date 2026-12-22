@@ -3649,8 +3649,9 @@ way.
 **Mode**, under Agent, is a row of pills: **Enhanced** (`acp`, see
 [enhanced-sessions.md](../docs/enhanced-sessions.md)), **Standard** (`tui`) and
 **Background** (`headless`). A line under it describes the chosen one:
-"Native messages, approvals and progress.", "Your agent's own terminal." or
-"Runs the task once without a chat composer.". Enhanced is disabled, with the reason
+"Messages, approvals and progress as Cloudfield controls.",
+"Your agent's own terminal. Its conversation stays there, not in Chat." or
+"Runs the task once, without a chat.". Enhanced is disabled, with the reason
 as its tooltip and under the control, when the agent reports
 `enhanced: none` ("<agent> has no Enhanced support.") or the adapter is not
 installed ("The Enhanced adapter for <agent> is not installed.", with
@@ -3772,7 +3773,8 @@ it, without the selected account. **Run**, **Default mode** and **Set up** on
 Agents, and the onboarding wizard, save their agent and mode the same way
 (`rememberChoice`); **Default mode** leaves the preselected agent alone.
 Agents reads the saved choices too, and its **Default mode** and **Run** use
-the saved mode, else this browser's. Saves
+the saved mode, else this browser's. **Default mode** tags Enhanced as
+Recommended for an agent whose setup suggests it. Saves
 run one at a time, each from the last one's answer; a save after the
 signed-in member changes is refused, and a failed save reads the choices
 again. A read's answer is dropped when another read or a save started or
@@ -3878,7 +3880,10 @@ automatic login with usage left when this one runs out.", or, for a login billed
 use, which has no usage windows, "No usage windows: it moves on only if
 Anthropic reports it out of credit; otherwise it stops with Anthropic's
 error.", or, when the dialog read it at its limit, "At its limit, so the
-session may start on your first other automatic login with usage left." Automatic
+session may start on your first other automatic login with usage left.", or,
+with `usage_credits` on and no live `credits_refused_until`, "At its limit,
+but set to use usage credits: the session starts here, and moves on or
+stops if Claude refuses." Automatic
 has no line while moves are on. A move goes only
 to a login with Automatic on, whatever the session started on. With
 automatic changes off the server weighs no usage, so Automatic and a picked
@@ -3964,10 +3969,10 @@ skips too, and "No saved login" for "Sign in after launch", whose tooltip
 says a launch may still fall back there, last, but a running session moves
 there only with an API key),
 and **Move `<name>` up** / **Move `<name>` down**. A hint names the rule: "At
-95% of <owner>'s usage at launch, or the vendor's limit mid-session, the
+95% of <owner>'s usage at launch, unless the login uses usage credits, or the vendor's limit mid-session, the
 session moves to the ticked account with the most usage left.", with "the
 first ticked account, top to bottom, with usage left" once the list was
-changed; with several logins, "Moves at 95% usage at launch, or at the
+changed; with several logins, "Moves at 95% usage at launch, unless the login uses usage credits, or at the
 vendor's limit mid-session.", since the caption already gives the order.
 Untouched,
 the form sends neither field and the server
@@ -9152,7 +9157,10 @@ refusal keeps the dialog open with the server error.
 terminal socket, **Add named login** on the Claude Code row opens
 the sign-in dialog. **Sign in** still signs in the default login.
 The login count opens the list when there are several logins or a lone
-default login has a switch off. With Automatic off there, the list's lead says that a
+default login has a switch off or usage credits on, or its `using_credits_at`
+is set. A lone login with every switch as it starts has no **Use usage
+credits**, and with `using_credits_at` no switch at all, since the server
+refuses to change one. With Automatic off there, the list's lead says that a
 session that names no login is refused until Automatic is on, here or with
 `cfd agent logins auto default on`, since New session's
 **Automatic** names none. Turned back on, the server drops the row; the page keeps
@@ -9214,7 +9222,16 @@ nobody, which the lead says. The other two do not wait for it.
 The badge's tooltip and accessible name name the payer, "Billed
 per use to <organisation>"; its
 **Automatic** (`agent.login.automatic`) and **Use for shares**
-(`agent.login.share`) switches; and its usage windows
+(`agent.login.share`) switches, and, where
+`server.info` lists `logins-usage-credits`, on a subscription login or one
+with `usage_credits` still on, **Use usage credits**
+(`agent.login.usage_credits`), across both switch columns, whose line adds
+"Sessions of <teammates> here spend them too." while it, Automatic and Use for
+shares are on and the account is shared; "Claude refused at the limit. Passed over until
+<time>." while `credits_refused_until` is ahead; with `using_credits_at`, a
+"Using usage credits" badge and "A session on this login reported using usage
+credits at <time>." (each `account.usage` answer for a login with either field
+reads the list again, once); and its usage windows
 (`account.usage` with `login`), whose reset reads in days and hours past 24
 hours ("resets in 1d 16h"), as New session's limit lines do; Settings →
 Usage reads hours ("resets in 76h"). A Console login, whose usage the server
@@ -9563,7 +9580,7 @@ its configuration.
 **Set up** opens `agent-setup.tsx`, three numbered steps: **Choose how sessions
 show it**, **Install and log in** and **Check**. The first is
 `mode-comparison.tsx`: a `radiogroup` of two cards (`ModeOverview` draws the
-same cards as a static list with agent-neutral notes), side by side
+same cards as a static list, Enhanced first, with agent-neutral notes), side by side
 when its container is at least 640px wide and stacked below, each with a mock
 at least 160px tall above its description, trade-off and note. The mocks
 draw one canned item log (`mock-moment.ts`, `SessionItem` shapes): the
@@ -9579,7 +9596,21 @@ the Enhanced card disabled with the reason as its note; otherwise the note
 is `permissionNote` from `agent-copy.ts`, which says per shipped agent how it
 runs without asking and whether a session mode can ask. The selection starts
 on the remembered default, else Enhanced when `enhanced_default` is set,
-else `default_mode`.
+else `default_mode`. Setup reads the saved launch choices itself, and a read
+that lands late moves the selection until the member picks a mode. **Done**
+saves the picked mode. With none picked it keeps the remembered mode,
+Background included, or saves the shown one when none is remembered; while the
+read is pending or has failed it saves nothing.
+
+For an agent with `enhanced_default` and Enhanced support (`suggestsEnhanced`),
+the Enhanced card comes first with the tag **Recommended**, and a line above
+the cards says Enhanced is needed for full functionality. While Standard is
+selected, a warning callout under the cards lists what it lacks
+(`standardLosses` in `agent-copy.ts`; the cost line is for Claude Code only),
+and its **Use Enhanced** selects Enhanced and moves the focus to that card.
+Other agents get Standard first and none of these. For every agent the
+Standard card's trade-off says that Chat shows none of the agent's messages,
+tool calls or diffs, since on a phone the callout is below the fold.
 
 **Install and log in** calls `agent.install` with `enhanced` set when Enhanced
 is chosen and shows the answer: the log tail in an **Install output**

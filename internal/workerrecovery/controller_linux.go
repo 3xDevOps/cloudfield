@@ -97,6 +97,14 @@ func validDirs(dirs []string) bool {
 	return len(dirs) > 0
 }
 
+// CheckState is nil when the manifest and every block of the kept point p
+// read back whole. A lost object wraps fs.ErrNotExist and a damaged one
+// artifact.ErrCorrupt.
+func (c *Controller) CheckState(ctx context.Context, p artifact.Point) error {
+	defer c.objects.Hold()()
+	return c.objects.CheckState(ctx, p)
+}
+
 // SaveState accepts a running clone or a mandatory quiescent image. For a
 // stopped release with a parked checkout, workercapture.Capture saves both.
 func (c *Controller) SaveState(ctx context.Context, src Session, state State) (artifact.Point, error) {
