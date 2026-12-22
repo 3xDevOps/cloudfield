@@ -9575,8 +9575,9 @@ runs without asking and whether a session mode can ask. The selection starts
 on the remembered default, else Enhanced when `enhanced_default` is set,
 else `default_mode`. Setup reads the saved launch choices itself, and a read
 that lands late moves the selection until the member picks a mode. **Done**
-before a successful read, with no mode picked, is kept on this browser only,
-so it never replaces a saved mode the member was not shown.
+saves the picked mode. With none picked it keeps the remembered mode,
+Background included, or saves the shown one when none is remembered; while the
+read is pending or has failed it saves nothing.
 
 For an agent with `enhanced_default` and Enhanced support (`suggestsEnhanced`),
 the Enhanced card comes first with the tag **Recommended**, and a line above
@@ -9584,7 +9585,9 @@ the cards says Enhanced is needed for full functionality. While Standard is
 selected, a warning callout under the cards lists what it lacks
 (`standardLosses` in `agent-copy.ts`; the cost line is for Claude Code only),
 and its **Use Enhanced** selects Enhanced and moves the focus to that card.
-Other agents get Standard first and none of these.
+Other agents get Standard first and none of these. For every agent the
+Standard card's trade-off says that Chat shows none of the agent's messages,
+tool calls or diffs, since on a phone the callout is below the fold.
 
 **Install and log in** calls `agent.install` with `enhanced` set when Enhanced
 is chosen and shows the answer: the log tail in an **Install output**

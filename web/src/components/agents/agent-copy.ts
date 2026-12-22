@@ -120,13 +120,12 @@ export const standardNoteTitle = 'Standard leaves out parts of Cloudfield'
 
 /** What a Standard session of the agent lacks next to an Enhanced one. */
 export function standardLosses(agent: AgentInfo): string[] {
-  const name = label(agent)
   const losses = [
-    `None of ${name}'s messages, tool calls or diffs in Chat. Its work shows in its terminal.`,
-    `Cloudfield cannot show or answer ${name}'s permission prompts. You answer them in the terminal.`,
-    'No model, effort or session mode controls in a running session. You change them in the terminal.',
+    'No agent messages, tool calls or diffs in Chat',
+    'Permission prompts cannot be answered from Cloudfield',
+    'No model, effort or session mode controls in a running session',
   ]
-  if (agent.name === 'claude') losses.push('No cost in Insights or budgets.')
+  if (agent.name === 'claude') losses.push('No cost in Insights or budgets')
   return losses
 }
 

@@ -128,7 +128,8 @@ export function AgentSetup({
   const [opened] = useState(initial)
   const saved = useLaunchDefaultsRead(client)
   const [picked, setPicked] = useState<SetupMode | null>(null)
-  const mode = requireEnhanced ? 'acp' : picked ?? setupMode(opened, rememberedChoice(opened.name, saved.result).mode)
+  const remembered = rememberedChoice(opened.name, saved.result).mode
+  const mode = requireEnhanced ? 'acp' : picked ?? setupMode(opened, remembered)
   const [installing, setInstalling] = useState(false)
   const [result, setResult] = useState<AgentInstallResult | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -202,10 +203,10 @@ export function AgentSetup({
   const finish = (done = agent) => {
     if (!requireEnhanced) {
       const chosen = enhanced && done.enhanced_installed ? 'acp' : 'tui'
-      const read = saved.fresh && (saved.result || !caps.hasMethod('launch.defaults.get'))
-      // Unread saved choices may hold another mode, which a mode nobody picked must not replace.
-      if (picked || read) rememberChoice(done.name, chosen)
-      else useStore.getState().rememberLaunch(done.name, chosen)
+      const known = !caps.hasMethod('launch.defaults.get') || (saved.fresh && !saved.error && saved.result !== null)
+      // A mode nobody picked never replaces a saved one: neither one just read, Background included, nor one that could not be read.
+      if (picked) rememberChoice(done.name, chosen)
+      else if (known) rememberChoice(done.name, remembered ?? chosen)
     }
     onDone(done)
   }

@@ -18,7 +18,7 @@ const copy = {
   tui: {
     title: 'Standard',
     description: "Your agent runs in its own terminal.",
-    tradeOff: 'Built-in agents can act without asking. Custom commands use their own settings.',
+    tradeOff: "Chat shows none of the agent's messages, tool calls or diffs. Built-in agents can act without asking. Custom commands use their own settings.",
   },
   acp: {
     title: 'Enhanced',
@@ -142,6 +142,7 @@ export function ModeComparison({
           tone="warning"
           role="status"
           title={standardNoteTitle}
+          blockDetail
           actions={
             <Button size="sm" variant="secondary" onClick={() => {
               // Choosing Enhanced removes this button, which would drop the focus.

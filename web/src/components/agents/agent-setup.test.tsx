@@ -30,6 +30,9 @@ beforeEach(() => {
   useStore.setState(useStore.getInitialState(), true)
   useStore.setState({ capabilities: caps })
   useLaunchDefaults.setState({ result: null, error: null })
+  // Saves go through the shared client, not the one a test passes.
+  vi.spyOn(api, 'launchDefaultsGet').mockReset().mockResolvedValue({ revision: 0, defaults: {} })
+  vi.spyOn(api, 'launchDefaultsSet').mockReset().mockImplementation(async ({ revision, defaults }) => ({ revision: revision + 1, defaults: defaults ?? {} }))
 })
 
 function setUp(agent: AgentInfo, client: Api = fakeApi()) {
@@ -48,7 +51,7 @@ describe('the Standard and Enhanced comparison', () => {
     expect(standard.getAttribute('aria-checked')).toBe('true')
     expect(standard.getAttribute('aria-describedby')).toBeTruthy()
     expect(group.textContent).toContain("Your agent runs in its own terminal.")
-    expect(group.textContent).toContain('Built-in agents can act without asking. Custom commands use their own settings.')
+    expect(group.textContent).toContain("Chat shows none of the agent's messages, tool calls or diffs. Built-in agents can act without asking. Custom commands use their own settings.")
     expect(group.textContent).toContain('Runs through an adapter, not the agent\'s own screen; some agent-specific commands and screens are missing; starts a few seconds slower.')
     expect(enhanced.getAttribute('aria-disabled')).toBeNull()
 
@@ -146,10 +149,10 @@ describe('an agent whose setup recommends Enhanced', () => {
     expect(checked('Standard')).toBe('true')
     const callout = note()!.closest('[data-slot="callout"]') as HTMLElement
     expect(within(callout).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
-      "None of Claude Code's messages, tool calls or diffs in Chat. Its work shows in its terminal.",
-      "Cloudfield cannot show or answer Claude Code's permission prompts. You answer them in the terminal.",
-      'No model, effort or session mode controls in a running session. You change them in the terminal.',
-      'No cost in Insights or budgets.',
+      'No agent messages, tool calls or diffs in Chat',
+      'Permission prompts cannot be answered from Cloudfield',
+      'No model, effort or session mode controls in a running session',
+      'No cost in Insights or budgets',
     ])
 
     fireEvent.click(within(callout).getByRole('button', { name: 'Use Enhanced' }))
@@ -165,35 +168,55 @@ describe('an agent whose setup recommends Enhanced', () => {
     expect(note()).not.toBeNull()
   })
 
-  it('starts on a Standard saved on the server that this browser does not know, and Done keeps it', async () => {
-    const ready = { ...fresh, installed: true, login_found: true }
-    const client = fakeApi({
-      launchDefaultsGet: vi.fn(async () => ({ revision: 2, defaults: { agents: { claude: { mode: 'tui' as const } } } })),
-      agentList: vi.fn(async () => [ready]),
-    })
-    const { onDone } = setUp(ready, client)
-    await waitFor(() => expect(checked('Standard')).toBe('true'))
-    fireEvent.click(screen.getByRole('button', { name: 'Check' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Done' }))
-    expect(onDone).toHaveBeenCalledTimes(1)
-    expect(useStore.getState().launchDefaults.claude.mode).toBe('tui')
-  })
+  describe('what Done saves', () => {
+    const installed: AgentInfo = { ...fresh, installed: true, enhanced_installed: true, login_found: true }
+    const client = (launchDefaultsGet: Api['launchDefaultsGet']) => fakeApi({ launchDefaultsGet: vi.fn(launchDefaultsGet), agentList: vi.fn(async () => [installed]) })
+    const finish = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Check' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Done' }))
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+    }
 
-  it('saves no unpicked mode on the server while the saved choices are unread', async () => {
-    const save = vi.spyOn(api, 'launchDefaultsSet').mockResolvedValue({ revision: 1, defaults: {} })
-    const ready = { ...fresh, installed: true, enhanced_installed: true, login_found: true }
-    const client = fakeApi({
-      launchDefaultsGet: vi.fn(async () => { throw new Error('launch.defaults.get: connection refused') }),
-      agentList: vi.fn(async () => [ready]),
+    it.each(['tui', 'headless'] as const)('keeps a %s saved on the server that this browser does not know', async (mode) => {
+      const { onDone } = setUp(installed, client(async () => ({ revision: 2, defaults: { agents: { claude: { mode } } } })))
+      await waitFor(() => expect(checked('Standard')).toBe('true'))
+      await finish()
+      expect(onDone).toHaveBeenCalledTimes(1)
+      expect(api.launchDefaultsSet).toHaveBeenCalledExactlyOnceWith({ defaults: { agent: 'claude', agents: { claude: { mode } } }, revision: 2 })
+      expect(useStore.getState().launchDefaults.claude.mode).toBe(mode)
     })
-    const { onDone } = setUp(ready, client)
-    fireEvent.click(screen.getByRole('button', { name: 'Check' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Done' }))
-    expect(onDone).toHaveBeenCalledTimes(1)
-    expect(useStore.getState().launchDefaults.claude.mode).toBe('acp')
-    await act(async () => {})
-    expect(save).not.toHaveBeenCalled()
-    save.mockRestore()
+
+    it('saves the suggested mode when none is remembered', async () => {
+      setUp(installed, client(async () => ({ revision: 2, defaults: {} })))
+      await waitFor(() => expect(useLaunchDefaults.getState().result).not.toBeNull())
+      await finish()
+      expect(api.launchDefaultsSet).toHaveBeenCalledExactlyOnceWith({ defaults: { agent: 'claude', agents: { claude: { mode: 'acp' } } }, revision: 2 })
+    })
+
+    it('saves no unpicked mode when the saved choices cannot be read again', async () => {
+      useLaunchDefaults.setState({ result: { revision: 1, defaults: {} }, error: null })
+      const { onDone } = setUp(installed, client(async () => { throw new Error('launch.defaults.get: connection refused') }))
+      await waitFor(() => expect(useLaunchDefaults.getState().error).not.toBeNull())
+      await finish()
+      expect(onDone).toHaveBeenCalledTimes(1)
+      expect(api.launchDefaultsSet).not.toHaveBeenCalled()
+      expect(useStore.getState().launchDefaults.claude).toBeUndefined()
+    })
+
+    it('saves no unpicked mode while the saved choices are still being read', async () => {
+      const { onDone } = setUp(installed, client(() => new Promise<never>(() => {})))
+      await finish()
+      expect(onDone).toHaveBeenCalledTimes(1)
+      expect(api.launchDefaultsSet).not.toHaveBeenCalled()
+      expect(useStore.getState().launchDefaults.claude).toBeUndefined()
+    })
+
+    it('saves a picked mode even when the saved choices cannot be read', async () => {
+      setUp(installed, client(async () => { throw new Error('launch.defaults.get: connection refused') }))
+      fireEvent.click(screen.getByRole('radio', { name: 'Standard' }))
+      await finish()
+      expect(api.launchDefaultsSet).toHaveBeenCalledExactlyOnceWith({ defaults: { agent: 'claude', agents: { claude: { mode: 'tui' } } }, revision: 0 })
+    })
   })
 
   it('leaves cost out of the note for Codex, which reports none in Enhanced either', () => {
