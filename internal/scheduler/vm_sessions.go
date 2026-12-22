@@ -58,6 +58,16 @@ func PinnedLogin(homes, logins string) func(runtime.Mount) bool {
 // sweeps leave its row, sidecar and checkout as they are.
 func elsewhere(r *domain.Run) bool { return r.Machine != "" }
 
+// WorkerSessions is the sessions whose sandboxes workers make, and never
+// this server.
+type WorkerSessions interface {
+	// Session is the machine run's row names when run is a session on
+	// workers. A session that never had a sandbox and is theirs to take
+	// is made one first. It is "" for every other session, whose row is
+	// left as it is. After an error no sandbox is started anywhere.
+	Session(ctx context.Context, run *domain.Run) (machine string, err error)
+}
+
 // vmDatabasesDirName holds, in the scheduler's state directory, a directory
 // per session for the disk with its own copy of each agent database
 // directory. No container can write there: a disk path a guest could plant

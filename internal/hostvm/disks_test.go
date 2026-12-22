@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -160,9 +161,17 @@ func TestACreateOnDisksGetsExactlyTheDisksBoundToIt(t *testing.T) {
 	if made.CreationKey != disksTeam.String()+"-"+run || made.WorktreeHostPath != disks.bound.Checkout || made.WorktreeMountPath != "/workspace" {
 		t.Errorf("made %s with the checkout %s at %s", made.CreationKey, made.WorktreeHostPath, made.WorktreeMountPath)
 	}
-	want := runtime.Mount{HostPath: disks.bound.State, Subpath: "0", ContainerPath: "/var/lib/state", Kind: runtime.MountState}
-	if len(made.Mounts) != 1 || made.Mounts[0] != want {
+	settings := filepath.Join(f.dir, "session-settings", "managed-settings.json")
+	want := []runtime.Mount{
+		{HostPath: disks.bound.State, Subpath: "0", ContainerPath: "/var/lib/state", Kind: runtime.MountState},
+		{HostPath: disks.bound.State, ContainerPath: "/tmp", Kind: runtime.MountScratch},
+		{HostPath: settings, ContainerPath: "/etc/claude-code/managed-settings.d/cloudfield.json", ReadOnly: true, Kind: runtime.MountRootFile},
+	}
+	if !slices.Equal(made.Mounts, want) {
 		t.Errorf("mounts = %+v, want %+v", made.Mounts, want)
+	}
+	if kept, err := os.ReadFile(settings); err != nil || string(kept) != `{"cleanupPeriodDays":3650}` {
+		t.Errorf("the managed settings this machine keeps = %q, %v", kept, err)
 	}
 }
 

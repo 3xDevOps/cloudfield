@@ -394,6 +394,11 @@ func TestNoSpareIsMadeWithoutAnEligibleLaunchOrARuntimeThatKeepsItsCache(t *test
 		e, _ := newSpareEnv(t)
 		settled(t, e, e.launchClaude(t, "say pong", domain.LaunchOptions{Scheduled: true}).ID)
 	})
+	t.Run("a server whose workers may take a session", func(t *testing.T) {
+		t.Parallel()
+		e, _ := newSpareEnv(t, func(cfg *Config) { cfg.WorkerSessions = &fakeWorkerSessions{} })
+		settled(t, e, e.launchClaude(t, "say pong", domain.LaunchOptions{}).ID)
+	})
 	t.Run("a runtime that publishes every cache", func(t *testing.T) {
 		t.Parallel()
 		e, _ := newACPEnv(t, withServerBinary(fakeServerBinary(t, "#!/bin/sh\necho aether\n")), func(cfg *Config) {

@@ -1,17 +1,22 @@
 package vm
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"net"
+	"os"
 	"slices"
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/guest/home"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -32,6 +37,23 @@ type Hosts interface {
 	DialGuest(ctx context.Context, run string, port uint32) (net.Conn, error)
 }
 
+// SessionStager is a Hosts whose machines take a session with a checkout,
+// a state disk, a cache, a home and sockets. What this server holds of
+// them it stages or serves itself: no create names a path on it.
+type SessionStager interface {
+	// Checkout is the stage of run's checkout for the create of
+	// generation: its pack, its base and its branches, the same at every
+	// call. Where the VM sees it and whose it is are the create's to set.
+	Checkout(ctx context.Context, run string, generation int64) (*hostpb.CheckoutStage, error)
+	// Serve has this server answer the streams the VM of run at
+	// generation opens to it: the file service's with files, nil for a
+	// VM with no home, and each port of ports at its socket here. It is
+	// called once the create of that generation is answered as made, with
+	// the same values at every call, and the VM is not booted by this
+	// runtime before it answered nil.
+	Serve(ctx context.Context, run string, generation int64, files *home.Config, ports map[uint32]string) error
+}
+
 // HostRun is a run whose VM lives on a host, at a generation.
 type HostRun struct {
 	Run        string
@@ -49,6 +71,8 @@ type remote struct {
 	// newHelper is a helper client over a dialer, as dialHelper is over a
 	// vsock path.
 	newHelper func(guest.Dialer) (helper, error)
+	// trusted is rootOnly, as planMounts takes it.
+	trusted func(dir string) bool
 
 	mu  sync.Mutex
 	vms map[string]*remoteVM
@@ -67,6 +91,9 @@ type remoteVM struct {
 	// fresh is a boot this server asked for whose Main no attach has
 	// seen yet, as the engine's fresh.
 	fresh bool
+	// unserved is a VM a create of this runtime made whose home and
+	// sockets its SessionStager does not serve yet.
+	unserved bool
 	// groupFrozen is the host's last answer that its VM group is frozen, so a
 	// routed exec would stall on a frozen monitor; set from each List.
 	groupFrozen bool
@@ -84,7 +111,7 @@ func newRemote(ctx context.Context, hosts Hosts) (*remote, error) {
 	if err != nil {
 		return nil, fmt.Errorf("vm runtime: read the sessions that run on other machines: %w", err)
 	}
-	m := &remote{hosts: hosts, newHelper: tunnelHelper, vms: map[string]*remoteVM{}}
+	m := &remote{hosts: hosts, newHelper: tunnelHelper, trusted: rootOnly, vms: map[string]*remoteVM{}}
 	for _, r := range runs {
 		m.vms[r.Run] = &remoteVM{run: r.Run, host: r.Host, generation: r.Generation}
 	}
@@ -276,11 +303,22 @@ func (m *remote) gitClient(ctx context.Context, v *remoteVM) (*guest.Git, error)
 
 // create admits run's VM on host and makes it.
 func (m *remote) create(ctx context.Context, run string, host domain.HostID, generation int64, spec runtime.Spec) error {
-	hs, err := hostSpec(spec)
+	var (
+		hs    *hostpb.HostSpec
+		files *home.Config
+		ports map[uint32]string
+		err   error
+	)
+	stager, staged := m.hosts.(SessionStager)
+	if staged {
+		hs, files, ports, err = stagedSpec(ctx, stager, run, generation, spec, m.trusted)
+	} else {
+		hs, err = hostSpec(spec)
+	}
 	if err != nil {
 		return err
 	}
-	v := &remoteVM{run: run, host: host, generation: generation, spec: hs}
+	v := &remoteVM{run: run, host: host, generation: generation, spec: hs, unserved: staged}
 	m.mu.Lock()
 	m.vms[run] = v
 	m.mu.Unlock()
@@ -288,7 +326,7 @@ func (m *remote) create(ctx context.Context, run string, host domain.HostID, gen
 	// before an answer that never came, and only a destroy there ends it. A
 	// definitive refusal made no VM, so forget the run and its spec (which
 	// carries the session's secret env) rather than route to it.
-	if err := m.call(ctx, v, "create"); err != nil {
+	if err = m.call(ctx, v, "create"); err != nil {
 		if errors.Is(err, errRefused) {
 			m.forget(run)
 		}
@@ -296,16 +334,44 @@ func (m *remote) create(ctx context.Context, run string, host domain.HostID, gen
 	}
 	// Where the machine is chosen by the create itself, it is known only
 	// now: every later call goes to the machine the record names.
-	made, generation, err := m.hosts.Machine(ctx, run)
+	made, placed, err := m.hosts.Machine(ctx, run)
 	if err != nil {
 		return fmt.Errorf("vm runtime: find the machine that made session %s: %w", run, err)
 	}
+	// What is served was made for the create of generation alone: a
+	// record that names no machine or another generation is served
+	// nothing, and its VM stays unbooted.
+	if staged && (made == "" || placed != generation) {
+		return fmt.Errorf("vm runtime: session %s was created at generation %d, and its record now names machine %q at generation %d", run, generation, made, placed)
+	}
 	if made != "" && made != host {
 		m.mu.Lock()
-		v.host, v.generation = made, generation
+		v.host, v.generation = made, placed
+		m.mu.Unlock()
+	}
+	// A create asked again is answered by its machine as made and makes
+	// nothing, so a Serve that failed is tried again by the same create.
+	if staged {
+		if err = stager.Serve(ctx, run, generation, files, ports); err != nil {
+			return fmt.Errorf("vm runtime: serve the home and sockets of session %s: %w", run, err)
+		}
+		m.mu.Lock()
+		v.unserved = false
 		m.mu.Unlock()
 	}
 	return nil
+}
+
+// boot boots v's VM, which a create of this runtime made only once its
+// home and sockets are served.
+func (m *remote) boot(ctx context.Context, v *remoteVM) error {
+	m.mu.Lock()
+	unserved := v.unserved
+	m.mu.Unlock()
+	if unserved {
+		return fmt.Errorf("vm runtime: boot VM %s on machine %s: its home and sockets are not served yet", v.run, v.host)
+	}
+	return m.call(ctx, v, "boot")
 }
 
 // call sends op for v and, when the host says it came back interrupted or
@@ -497,4 +563,129 @@ func hostSpec(spec runtime.Spec) (*hostpb.HostSpec, error) {
 		SetupScript: spec.SetupScript, SecretEnv: spec.SecretEnv, NestedDocker: spec.NestedDocker, Sudo: spec.Sudo,
 		CpuLimit: spec.CPULimit, MemoryLimitBytes: spec.MemoryLimitBytes, PidsLimit: spec.PidsLimit, Fingerprint: spec.Fingerprint,
 	}, nil
+}
+
+// stagedSpec is the spec a SessionStager's machines take for run's VM at
+// generation, with what this server serves to that VM: the files of its
+// home and the socket here of each port. It reads this server's files
+// once, as planMounts does at a boot, and names none of them in the spec.
+// What a session holds that no field of a HostSpec says is refused: the
+// host would make the VM without it.
+func stagedSpec(ctx context.Context, stager SessionStager, run string, generation int64, spec runtime.Spec, trusted func(dir string) bool) (*hostpb.HostSpec, *home.Config, map[uint32]string, error) {
+	refuse := func(what string) (*hostpb.HostSpec, *home.Config, map[uint32]string, error) {
+		return nil, nil, nil, fmt.Errorf("vm runtime: a session with %s does not run on another machine yet", what)
+	}
+	if len(spec.ExtraWorktrees) > 0 {
+		return refuse("more than one repository")
+	}
+	if spec.CacheUnpublished {
+		return refuse("a cache it does not publish")
+	}
+	// A program with no disk loads from the home, which is how every
+	// program reaches a VM on another machine.
+	plain := spec
+	plain.WorktreeHostPath, plain.WorktreeMountPath, plain.Mounts, plain.Programs = "", "", nil, nil
+	hs, err := hostSpec(plain)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var uid, gid uint32
+	if _, err = fmt.Sscanf(spec.User, "%d:%d", &uid, &gid); err != nil || spec.User != fmt.Sprintf("%d:%d", uid, gid) {
+		return refuse("a user that is not a numeric uid:gid")
+	}
+	if spec.WorktreeHostPath != "" {
+		stage, stageErr := stager.Checkout(ctx, run, generation)
+		if stageErr == nil && stage == nil {
+			stageErr = errors.New("no stage was given")
+		}
+		if stageErr != nil {
+			return nil, nil, nil, fmt.Errorf("vm runtime: stage the checkout of session %s: %w", run, stageErr)
+		}
+		stage = proto.CloneOf(stage)
+		stage.Target, stage.Uid, stage.Gid = spec.WorktreeMountPath, uid, gid
+		hs.Checkouts = []*hostpb.CheckoutStage{stage}
+	}
+	files := &home.Config{UID: uid, GID: gid}
+	ports := map[uint32]string{}
+	// Its machine gives every such session scratch space and the managed
+	// settings file itself, and nothing in a spec says either: a session
+	// runs there only with exactly those two.
+	var scratch, settings bool
+	next := uint32(firstSocketPort)
+	for _, mount := range spec.Mounts {
+		switch mount.Kind {
+		case runtime.MountState:
+			// The one directory a host's state disk holds is its first.
+			if hs.StateDisk || mount.Subpath != "0" {
+				return refuse("more than one state directory")
+			}
+			hs.StateDisk = true
+			continue
+		case runtime.MountCache:
+			if hs.Cache || mount.Overlay != "" {
+				return refuse("a cache it does not publish")
+			}
+			hs.Cache = true
+			continue
+		case runtime.MountScratch:
+			if scratch || mount.ContainerPath != runtime.SessionScratch {
+				return refuse("scratch space at " + mount.ContainerPath)
+			}
+			scratch = true
+			continue
+		case runtime.MountSeed:
+			return refuse("a file copied onto its state disk at each boot")
+		case runtime.MountRootFile:
+			data, readErr := os.ReadFile(mount.HostPath)
+			if readErr != nil {
+				return nil, nil, nil, fmt.Errorf("vm runtime: read the file a session gets at %s: %w", mount.ContainerPath, readErr)
+			}
+			if settings || mount.ContainerPath != runtime.SessionSettingsTarget || !bytes.Equal(data, runtime.SessionSettings()) {
+				return refuse("a file written as root at " + mount.ContainerPath)
+			}
+			settings = true
+			continue
+		case runtime.MountServerBinary:
+			return refuse("the server's binary at " + mount.ContainerPath)
+		}
+		f, readErr := forwardedOf(mount, trusted)
+		if readErr != nil {
+			return nil, nil, nil, readErr
+		}
+		loopback := f.dir && mount.Port != 0
+		if loopback && len(f.hosts) != 1 {
+			return nil, nil, nil, fmt.Errorf("vm runtime: mount %s with a loopback port holds %d sockets, not one", mount.HostPath, len(f.hosts))
+		}
+		for i, host := range f.hosts {
+			port := next
+			if loopback {
+				port = uint32(mount.Port)
+			} else {
+				next++
+			}
+			if _, used := ports[port]; used || port == home.Port || port == guest.APIPort || port == guest.GitPort {
+				return nil, nil, nil, fmt.Errorf("vm runtime: port %d of a forwarded socket is taken", port)
+			}
+			ports[port] = host
+			hs.Sockets = append(hs.Sockets, &hostpb.GuestSocket{Port: port, Path: f.targets[i], Loopback: loopback})
+		}
+		if f.whole {
+			continue
+		}
+		switch {
+		case mount.Overlay != "":
+			return refuse("a home it writes over without changing")
+		case mount.Kind == runtime.MountPinned && mount.Subpath != "" && !mount.ReadOnly:
+			return refuse("a login file rewritten in place")
+		}
+		hs.Home = append(hs.Home, &hostpb.HomeShare{Target: mount.ContainerPath, ReadOnly: mount.ReadOnly})
+		files.Shares = append(files.Shares, home.Share{Source: mount.HostPath, Subpath: mount.Subpath, ReadOnly: mount.ReadOnly, NoSymlinks: mount.NoSymlinks, Hidden: mount.Hidden})
+	}
+	if !scratch || !settings {
+		return refuse("no scratch space at " + runtime.SessionScratch + " or no managed settings file")
+	}
+	if len(files.Shares) == 0 {
+		files = nil
+	}
+	return hs, files, ports, nil
 }
