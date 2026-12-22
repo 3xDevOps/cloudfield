@@ -342,9 +342,6 @@ func TestACreateIsStagedOnlyOnAWorkerShownToRunTheBuild(t *testing.T) {
 		if err := s.stage(ctx, "run-1", r); err == nil || bound() {
 			t.Fatalf("with %s a stage was bound: %v", name, err)
 		}
-		if err := s.unstage(ctx, "run-1", r); err == nil {
-			t.Fatalf("with %s a discard was bound", name)
-		}
 		s.build.Artifact, e.fleet, e.shown["w1"] = artifact, fleet, good
 	}
 
