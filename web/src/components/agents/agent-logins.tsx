@@ -134,6 +134,13 @@ const creditsLabel = 'Use usage credits'
 const creditsDetail = "When this plan's limit is reached, sessions stay on this login and spend its usage credits. Turn usage credits on for this account at claude.ai first."
 const creditsNoSubscription = 'Does nothing here: only a Claude subscription login spends usage credits.'
 
+/** What Use usage credits does for a login; while on, also that sessions of teammates it serves spend them. */
+function creditsWords(login: AgentLogin, sharedWith: Member[] | null): string {
+  if (login.kind !== 'subscription') return creditsNoSubscription
+  if (!login.usage_credits || !login.shared || !login.automatic || !sharedWith?.length) return creditsDetail
+  return `${creditsDetail} Sessions of ${names(sharedWith)} here spend them too.`
+}
+
 /** Whether a switch is not as it starts, which keeps a lone default login's row on the server. */
 export function switchesChanged(login: AgentLogin): boolean {
   return !login.automatic || !login.shared || !!login.usage_credits
@@ -452,7 +459,9 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
             <SwitchRow label="Automatic" loginName={login.name} detail={automatic ?? undefined} checked={login.automatic} pending={!!pending.automatic} onChange={onAutomatic} />
             <SwitchRow label="Use for shares" loginName={login.name} detail={shares ?? undefined} checked={login.shared} pending={!!pending.shared} onChange={onShare} />
             {onCredits && !unset && (login.kind === 'subscription' || login.usage_credits) && (
-              <SwitchRow label={creditsLabel} loginName={login.name} detail={login.kind === 'subscription' ? creditsDetail : creditsNoSubscription} checked={!!login.usage_credits} pending={!!pending.credits} onChange={onCredits} />
+              <div className="col-span-full">
+                <SwitchRow label={creditsLabel} loginName={login.name} detail={creditsWords(login, sharedWith)} checked={!!login.usage_credits} pending={!!pending.credits} onChange={onCredits} />
+              </div>
             )}
           </div>
         )}

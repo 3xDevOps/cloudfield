@@ -284,6 +284,24 @@ describe('login list', () => {
       expect(onChanged).toHaveBeenCalledTimes(2)
     })
 
+    it("says teammates' sessions spend the credits too, only where they can run on a login with the switch on", () => {
+      const carol = { ...bob, id: 'member-carol', display_name: 'Carol' }
+      const on = { usage_credits: true, automatic: true, shared: true }
+      for (const [work, sharedWith, added] of [
+        [on, [bob], ` Sessions of ${bob.display_name} here spend them too.`],
+        [on, [bob, carol], ` Sessions of ${bob.display_name} and Carol here spend them too.`],
+        [{ ...on, usage_credits: false }, [bob], ''],
+        [{ ...on, shared: false }, [bob], ''],
+        [{ ...on, automatic: false }, [bob], ''],
+        [on, [], ''],
+        [on, null, ''],
+      ] as const) {
+        const { unmount } = render(<LoginsWithUsage logins={[logins[0]!, { ...logins[1]!, ...work }]} sharedWith={sharedWith && [...sharedWith]} client={fakeApi()} onChanged={async () => true} />)
+        expect(screen.getByRole('switch', { name: 'Use usage credits, work', description: `${detail}${added}` })).toBeDefined()
+        unmount()
+      }
+    })
+
     it('turns the switch off on a login that has it on', async () => {
       const user = userEvent.setup()
       const credits = vi.fn<Api['agentLoginUsageCredits']>().mockResolvedValue({})
