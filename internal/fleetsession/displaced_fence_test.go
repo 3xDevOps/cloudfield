@@ -35,7 +35,7 @@ func TestADisplacedVMHoldsItsTeamOnTheSessionPath(t *testing.T) {
 	census := h.service.Census(h.yard.List, nil)
 	counted := func(what string) {
 		t.Helper()
-		got, err := census()
+		got, err := census(t.Context())
 		if err != nil {
 			t.Fatalf("%s the census: %v", what, err)
 		}

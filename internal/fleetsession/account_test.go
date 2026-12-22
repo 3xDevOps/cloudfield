@@ -1,6 +1,7 @@
 package fleetsession
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"sync"
@@ -63,7 +64,7 @@ func (b *accountBench) open() *Accounts {
 			s, ok := b.shares[team]
 			return s, ok, nil
 		},
-		Census: func() (Census, error) { return b.census, nil },
+		Census: func(context.Context) (Census, error) { return b.census, nil },
 	})
 	if err != nil {
 		b.t.Fatal(err)

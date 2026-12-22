@@ -2,6 +2,7 @@ package fleetsession
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -79,7 +80,7 @@ type AccountParts struct {
 	// Share is the part verified for team: false where the machine holds
 	// none, which is not a part of zero.
 	Share  func(team teamkey.Key) (Share, bool, error)
-	Census func() (Census, error)
+	Census func(ctx context.Context) (Census, error)
 }
 
 var (
@@ -291,7 +292,7 @@ func (a *Accounts) read() (Basis, Census, error) {
 	if basis.Revision == "" {
 		return Basis{}, Census{}, errors.New("fleet sessions: this machine's figures name no revision")
 	}
-	census, err := a.parts.Census()
+	census, err := a.parts.Census(context.Background())
 	if err != nil {
 		return Basis{}, Census{}, fmt.Errorf("fleet sessions: what the teams have on this machine is not known: %w", err)
 	}
@@ -798,25 +799,60 @@ func (a *Accounts) Team(team teamkey.Key) (teamslice.Team, error) {
 }
 
 // Counted is the generation at which the accounts count each session a
-// team has on the machine now: every session of the census they are kept
-// with, once the count they draw from it for a placement is whole. An
-// error is a census that cannot be read or does not add up, as with a
+// team has on the machine now, and the generation each session holds a
+// floor at, both under one turn: every session of the census they are
+// kept with, once the count they draw from it for a placement is whole.
+// An error is a census that cannot be read or does not add up, as with a
 // session awake that holds no floor: nothing is then known to be counted.
-func (a *Accounts) Counted() (map[wakepool.ID]uint64, error) {
-	a.mu.Lock()
+//
+// It waits for its turn and for the census no longer than ctx: a start
+// whose own census waits on a VM that stopped answering holds the turn
+// for as long, and a read that ended with ctx is an error too.
+func (a *Accounts) Counted(ctx context.Context) (counted, floors map[wakepool.ID]uint64, err error) {
+	if err = a.lock(ctx); err != nil {
+		return nil, nil, fmt.Errorf("fleet sessions: what the teams have on this machine is not known: %w", err)
+	}
 	defer a.mu.Unlock()
-	census, err := a.parts.Census()
+	census, err := a.parts.Census(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("fleet sessions: what the teams have on this machine is not known: %w", err)
+		return nil, nil, fmt.Errorf("fleet sessions: what the teams have on this machine is not known: %w", err)
 	}
 	if _, err = a.count(census, nil); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	counted := make(map[wakepool.ID]uint64, len(census.Sessions))
+	counted = make(map[wakepool.ID]uint64, len(census.Sessions))
 	for _, v := range census.Sessions {
 		counted[v.ID] = v.Generation
 	}
-	return counted, nil
+	floors = map[wakepool.ID]uint64{}
+	for id, e := range a.attempts {
+		if e.floor() {
+			floors[id] = e.Generation
+		}
+	}
+	return counted, floors, nil
+}
+
+// lock takes the accounts' turn, or gives up when ctx ends first.
+func (a *Accounts) lock(ctx context.Context) error {
+	if a.mu.TryLock() {
+		return nil
+	}
+	locked := make(chan struct{})
+	go func() {
+		a.mu.Lock()
+		select {
+		case locked <- struct{}{}:
+		case <-ctx.Done():
+			a.mu.Unlock()
+		}
+	}()
+	select {
+	case <-locked:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Use is the pool's counts and headroom.

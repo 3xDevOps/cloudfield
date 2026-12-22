@@ -51,6 +51,9 @@ var ErrHeldChanged = errors.New("fleet sessions: the held records changed while 
 //     generation (Accounts.Counted). A count that cannot be drawn is not
 //     known for any record, and neither is a session that holds a floor
 //     for another generation than it is counted at.
+//
+// Every read that can wait ends with ctx, and a capture ctx ended is an
+// error. A machine that holds no record reads no VM and no account.
 func (s *Sessions) HeldRecords(ctx context.Context, teams *hostvm.Teams, accounts *Accounts) ([]fleetlink.HeldRecord, error) {
 	if teams == nil || accounts == nil {
 		return nil, errors.New("fleet sessions: the held records need the VMs' call service and the accounts")
@@ -63,7 +66,10 @@ func (s *Sessions) HeldRecords(ctx context.Context, teams *hostvm.Teams, account
 		kept[l.Team] = true
 	}
 	s.linksMu.Unlock()
-	counted, countErr := accounts.Counted()
+	if len(held) == 0 {
+		return []fleetlink.HeldRecord{}, nil
+	}
+	counted, floors, countErr := accounts.Counted(ctx)
 
 	records := make([]fleetlink.HeldRecord, 0, len(held))
 	for _, h := range held {
@@ -87,8 +93,8 @@ func (s *Sessions) HeldRecords(ctx context.Context, teams *hostvm.Teams, account
 			r.Running, r.RunningKnown = running, true
 		}
 		id := wakepool.ID{Team: h.Team, Session: h.Session}
-		floor, floored := accounts.Holding(id)
-		if at, ok := counted[id]; countErr == nil && h.Generation >= 1 && (!floored || floor.Generation == at) {
+		floor, floored := floors[id]
+		if at, ok := counted[id]; countErr == nil && h.Generation >= 1 && (!floored || floor == at) {
 			r.CapacityCounted, r.CapacityCountedKnown = ok && at == uint64(h.Generation), true
 		}
 		records = append(records, r)
