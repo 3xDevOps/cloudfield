@@ -4,6 +4,8 @@ import { Coins, KeyRound, Plus } from '@/components/icons'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Tooltip } from '@/components/ui/tooltip'
+import { stationFold } from '@/components/launch/station-fold'
 import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { AgentLogin, UsageProvider } from '@/lib/types'
@@ -101,10 +103,7 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
   const listOpen = useRef(false)
   return (
     <Select value={known ? value || automatic : ''} onOpenChange={(open) => { listOpen.current = open }} onValueChange={(next) => next === addLogin ? listOpen.current && onAdd?.() : onChange(next === automatic ? '' : next)} disabled={disabled}>
-      <SelectTrigger look="pill" aria-label="Login">
-        <KeyRound aria-hidden className="size-3.5 text-icon-faint" />
-        <SelectValue placeholder="Pick a login" />
-      </SelectTrigger>
+      <LoginTrigger value={!known ? 'Pick a login' : logins.find((login) => login.id === value)?.name ?? 'Automatic'} />
       <SelectContent className="w-72 max-w-[calc(100vw-16px)]">
         <SelectItem value={automatic} description={first ? `Tries ${first.name} first` : undefined}>Automatic</SelectItem>
         {logins.map((login) => (
@@ -118,6 +117,24 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
         )}
       </SelectContent>
     </Select>
+  )
+}
+
+/**
+ * The login as a pill on New session's mode line: its key, then the login, which folds away where the line has no
+ * room for it whole and is then said by the tooltip.
+ */
+export function LoginTrigger({ value }: { value: string }) {
+  return (
+    // On a wrapper, since a trigger takes the tooltip's open state as its own.
+    <Tooltip content={`Login: ${value}`}>
+      <span className="flex min-w-0">
+        <SelectTrigger look="pill" aria-label="Login" fold={stationFold.login} className="coarse:min-w-11 coarse:justify-center">
+          <KeyRound aria-hidden className="size-3.5" />
+          <span className={stationFold.login}><SelectValue placeholder="Pick a login" /></span>
+        </SelectTrigger>
+      </span>
+    </Tooltip>
   )
 }
 

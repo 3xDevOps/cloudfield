@@ -793,16 +793,15 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
       />
       <div className="@container/chat relative isolate min-h-0 flex-1 overflow-y-auto pb-[var(--keyboard-inset,0px)] [scrollbar-gutter:stable_both-edges]">
         <PageField page={page} />
-        {/* Placed by the window's height alone, so a note or error appearing below never moves the box. */}
+        {/* Placed by the window's size alone, so a note or error appearing below never moves the box. */}
         <form
           id="launch-form"
-          className="mx-auto flex w-full max-w-250 flex-col px-3 pt-[max(--spacing(5),calc(40dvh_-_--spacing(40)))] pb-5 max-md:pt-5"
+          className="mx-auto flex w-full max-w-250 flex-col px-3 pt-[max(--spacing(5),calc(40dvh_-_--spacing(40)))] pb-5 stacked:pt-5"
           onSubmit={(event) => { event.preventDefault(); submitIfReady() }}
         >
           <h2 data-slot="launch-heading" className="mb-6 text-center text-page-title text-text max-md:mb-4">What should the agent do?</h2>
           <div data-slot="launch-notes" className="mb-2.5 flex flex-col gap-2.5 empty:hidden">
             {offers}
-            {failure}
           </div>
           <div className="rounded-composer border border-seam bg-canvas shadow-field">
             <div data-slot="launch-box" className="sticky top-0 z-10 rounded-composer bg-canvas px-1 pt-1">
@@ -836,13 +835,14 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
                 login: codex.pill ?? claudePill,
               }}
               guardrails={{
-                sandbox: permissionChoice, root: permission === 'root', prompts: promptsChoice, subsessions: childRunsChoice, limits: limitsChoice,
+                sandbox: permissionChoice, prompts: promptsChoice, subsessions: childRunsChoice, limits: limitsChoice,
                 agents: showAgents && <SubsessionAgents id="launch-child-agents" settings={childSettings} onSignIn={setUp} disabled={launching} />,
               }}
               choices={[JSON.stringify([workspaceID, selectedStart, extras]), JSON.stringify([harness, model, effort, mode, account, login?.id, codex.pick?.id]), JSON.stringify([permission, prompts, childRuns])]}
               onKeyDownCapture={optionKeyDown}
             >
               <div data-slot="launch-notes" className="flex flex-col gap-1 px-3 py-2 text-ui-sm text-muted empty:hidden">
+                {failure}
                 {notes}
                 {branchStart && <BranchNotes workspaceID={workspaceID} defaultBranch={defaultBranch} start={start} branch={branch.trim()} />}
                 {showAgents && <AgentsError settings={childSettings} />}

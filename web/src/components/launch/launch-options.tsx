@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { WorkspaceIcon } from '@/components/ui/workspace-icon'
 import { accessLabel, asFallback, type Readiness, ReadinessText } from '@/components/launch/account-picker'
 import { heldLimits, limitsText, type LimitsDraft, loweredText, parseLimits, RunLimitsFields } from '@/components/launch/run-limits'
+import { stationFold } from '@/components/launch/station-fold'
 import { launchLimitsFeature, type Member, type RunLimits, type Workspace } from '@/lib/types'
 import { cn, pill } from '@/lib/utils'
 import { useStore } from '@/store'
@@ -191,7 +192,7 @@ export function ChildRunsOption({ value, onChange, enabled, readError, unavailab
             onChange(enabled !== undefined && next === enabled ? '' : next ? 'on' : 'off')
           }}
         />
-        <Label htmlFor="launch-child-runs" className="font-normal whitespace-nowrap">Subsessions</Label>
+        <Label htmlFor="launch-child-runs" className={cn('font-normal whitespace-nowrap', stationFold.subsessions)}>Subsessions</Label>
         <span id="launch-child-runs-help" className="sr-only">{help}</span>
       </span>
     </Tooltip>
@@ -302,9 +303,9 @@ export function RunLimitsOption({ value, onChange, effective, disabled }: {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" aria-label={`Session limits: ${summary || 'Default'}`} hint={`Session limits: ${summary || 'Default'}`} className={cn(pill, 'shrink font-normal')}>
+        <Button type="button" variant="ghost" aria-label={`Session limits: ${summary || 'Default'}`} hint={`Session limits: ${summary || 'Default'}`} fold={cn('min-w-0 truncate', stationFold.limits)} className={cn(pill, 'shrink font-normal')}>
           <SlidersHorizontal aria-hidden />
-          <span className="min-w-0 truncate">{summary || 'Default'}</span>
+          {summary || 'Limits'}
         </Button>
       </PopoverTrigger>
       <PopoverContent data-launch-option="" aria-label="Session limits" className="flex flex-col gap-2">

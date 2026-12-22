@@ -12,7 +12,9 @@ import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import { Tooltip } from '@/components/ui/tooltip'
 import { hintOn } from '@/test/tooltip'
+import { useState } from 'react'
 
 test('an icon-only button is named by its label and shows it as a tooltip', async () => {
   render(
@@ -262,6 +264,27 @@ test('a segment fills the 44px track on a coarse pointer and is at least 44px wi
   for (const token of ['coarse:min-w-11', 'coarse:after:absolute', 'coarse:after:-inset-y-0.75']) {
     expect(segment).toContain(token)
   }
+})
+
+test('a segmented control with a tooltip on each segment still enters on its chosen segment after a press', async () => {
+  function Modes() {
+    const [mode, setMode] = useState('acp')
+    return (
+      <RadioPills value={mode} onValueChange={setMode} aria-label="Mode">
+        {['acp', 'tui'].map((value) => (
+          <Tooltip key={value} content={`About ${value}`}>
+            <RadioPillsItem value={value}>{value}</RadioPillsItem>
+          </Tooltip>
+        ))}
+      </RadioPills>
+    )
+  }
+  render(<><button type="button">Before</button><Modes /></>)
+  await userEvent.click(screen.getByRole('radio', { name: 'tui' }))
+  screen.getByRole('button', { name: 'Before' }).focus()
+  // One Tab lands on the chosen segment, where the focus ring shows, not on the group around it.
+  await userEvent.tab()
+  expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'tui' }))
 })
 
 test('a segmented control whose segments do not fit on one line shows as a select with the same name and choices', () => {

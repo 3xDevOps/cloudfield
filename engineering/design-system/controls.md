@@ -244,18 +244,19 @@ A level on a short, ordered scale is drawn as the scale, filled from its lowest 
 changes it and its place on the scale shows. It is a radio group: one tab stop, arrows move the choice. Never use one
 for a number, which stays a number field ([Sliders](#sliders)).
 
-- **Bars** (`LevelBars`, `level-bars.tsx`) when the steps need no printed names, such as effort: one 4px bar a step,
-  rising in height, `--text` up to the chosen one and `--opacity-track` after it (`--opacity-muted` under the pointer).
-  The chosen step's name follows the bars in a place as wide as the longest and changes by
-  [content swap](motion.md#content-swap); each bar's tooltip is its name. Pressing the chosen bar again clears the
-  choice and prints the empty label, such as Default. A value that is not a step on the scale, such as auto, sits
-  after the bars as a chip. On a coarse pointer each bar's target is 44px square. Where the bars do not fit on their
-  line they fold to a select, drawn as small bars and the chosen name.
+- **Bars** (`LevelBars`, `level-bars.tsx`) when the steps need no printed names, such as effort: the scale's `icon`
+  first, then one 6px bar a step in a 12px target, rising in height, `--text` up to the chosen one and `--icon-faint`
+  after it (`--text` under the pointer). The chosen step's name follows the bars in a place as wide as the longest and
+  changes by [content swap](motion.md#content-swap); each bar's tooltip is its name. Pressing the chosen bar again
+  clears the choice and prints the empty label, such as Default. A value that is not a step on the scale, such as
+  auto, sits after the bars as a chip. Where the bars do not fit on their line, and always on a coarse pointer, they
+  fold to a select pill: the bars drawn small to the chosen step, then its name, which a `fold` container query can
+  hide; its tooltip says the level.
 - **Track** (`LevelTrack`, `level-track.tsx`) when each step has a name, such as sandbox access: a
-  [segmented control](#segmented-controls) whose stops rise from the start, its track filled up to the chosen stop with
-  `--text` at `--tone-soft` under the chosen look. A warning stop, chosen, fills in `bg-state-warning-soft` and draws its
-  icon in `--state-warning`. Each stop's tooltip is its meaning in one line. Where the stops do not fit it folds to a
-  select, each meaning under its choice.
+  [segmented control](#segmented-controls) whose stops rise from the start, its track filled in `bg-chosen` from its
+  start up to the chosen stop, which takes the chosen look and meets the fill square, so the two read as one band. A
+  warning stop, chosen, draws its icon and name in `--state-warning`. Each stop's tooltip is its meaning in one line.
+  Where the stops do not fit it folds to a select, each meaning under its choice.
 
 ## Tabs
 

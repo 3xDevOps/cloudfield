@@ -120,6 +120,7 @@ export function RouteLine({ stops, changed, enter = false, over }: {
           </linearGradient>
         </defs>
         <path className="route-trace" pathLength={1} />
+        <path className="route-arrive" pathLength={1} />
         <path className="route-light" pathLength={1} />
       </svg>
       {Array.from({ length: stops }, (_, i) => (

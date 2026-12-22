@@ -18,9 +18,10 @@ export type LevelStop<T extends string> = {
 }
 
 /**
- * A level on a short scale: a segmented control whose stops rise from the start, its track filled up to the chosen
- * stop. A chosen warning stop draws its icon and the fill in the warning colour. Where the stops do not fit on one
- * line it shows as a select with the same name, value and choices, each hint under its choice.
+ * A level on a short scale: a segmented control whose stops rise from the start, its track filled in the chosen tone
+ * from the start up to the chosen stop, which takes the chosen ring. A chosen warning stop draws its icon and name in
+ * the warning colour. Where the stops do not fit on one line it shows as a select with the same name, value and
+ * choices, each hint under its choice.
  */
 export function LevelTrack<T extends string>({
   label,
@@ -42,8 +43,8 @@ export function LevelTrack<T extends string>({
   const reach = stops.findIndex((stop) => stop.value === value)
   const change = (next: string) => onValueChange(next as T)
   const face = (stop: LevelStop<T>) => (
-    <span className="flex items-center gap-1.5">
-      {stop.icon && <stop.icon className={cn('size-3.5', stop.tone === 'warning' && stop.value === value && 'text-state-warning')} />}
+    <span className={cn('flex items-center gap-1.5', stop.tone === 'warning' && stop.value === value && 'text-state-warning')}>
+      {stop.icon && <stop.icon className="size-3.5" />}
       {stop.label}
     </span>
   )
@@ -74,20 +75,14 @@ export function LevelTrack<T extends string>({
       className={cn(segmented.track, 'grid', className)}
       ref={setNode}
     >
-      {/* The fill's glide target: it spans the stops below the chosen one. */}
+      {/* The fill's glide target: the stops below the chosen one, which it meets square so the two read as one band. */}
       <span
         data-indicator-key={`fill:${value}`}
         className={cn('self-stretch', reach < 1 && 'w-0')}
         style={{ gridArea: `1 / 1 / 2 / ${Math.max(reach, 1) + 1}` }}
       />
-      <SlidingIndicator
-        activeKey={`fill:${value}`}
-        className={cn(
-          'rounded-chip transition-colors duration-glide ease-glide motion-reduce:transition-none',
-          stops[reach]?.tone === 'warning' ? 'bg-state-warning-soft' : 'bg-text/(--tone-soft)',
-        )}
-      />
-      <SlidingIndicator activeKey={value} className={segmented.thumb} />
+      <SlidingIndicator activeKey={`fill:${value}`} className="rounded-l-chip bg-chosen" />
+      <SlidingIndicator activeKey={value} className={cn(segmented.thumb, reach > 0 && 'rounded-l-none')} />
       {stops.map((stop, index) => (
         <Tooltip key={stop.value} content={stop.hint}>
           <RadioPillsItem value={stop.value} data-tone={stop.tone} style={{ gridArea: `1 / ${index + 1}` }}>

@@ -1,25 +1,31 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import * as React from 'react'
+import { Gauge } from '@/components/icons'
 import { type Level, LevelBars } from '@/components/ui/level-bars'
 import { openSelect, pickOption } from '@/test/select'
 import { hintOn } from '@/test/tooltip'
+import { atViewport } from '@/test/viewport'
 
 const levels: Level[] = ['low', 'medium', 'high', 'xhigh', 'max'].map((value) => ({ value, label: value }))
 
-function Effort({ initial = '', offScale, disabled }: { initial?: string; offScale?: Level[]; disabled?: boolean }) {
+function Effort({ initial = '', offScale, disabled, fold }: { initial?: string; offScale?: Level[]; disabled?: boolean; fold?: string }) {
   const [value, setValue] = React.useState(initial)
-  return <LevelBars label="Effort" levels={levels} value={value} onValueChange={setValue} emptyLabel="Default" offScale={offScale} disabled={disabled} />
+  return <LevelBars label="Effort" levels={levels} value={value} onValueChange={setValue} emptyLabel="Default" offScale={offScale} icon={Gauge} fold={fold} disabled={disabled} />
 }
 
 const group = () => screen.getByRole('radiogroup', { name: 'Effort' })
 const radio = (name: string) => within(group()).getByRole('radio', { name })
 const checked = () => within(group()).queryAllByRole('radio', { checked: true }).map((choice) => choice.textContent || choice.getAttribute('aria-label'))
 const printed = () => group().querySelector('[data-slot=swap]')?.textContent
-const filled = () => levels.map(({ value }) => !radio(value).firstElementChild?.classList.contains('opacity-track'))
+const filled = () => levels.map(({ value }) => radio(value).firstElementChild!.classList.contains('bg-text'))
 
 test('draws each level as a named radio under the label, filled up to the chosen one, with its name after the bars', async () => {
   render(<Effort initial="high" />)
+  // The scale's own icon comes first, then 12px bars whose empty ones stay visible in the faint icon colour.
+  expect(group().firstElementChild!.classList).toContain('lucide-gauge')
+  expect(radio('low').classList).toContain('w-3')
+  expect(radio('max').firstElementChild!.classList).toContain('bg-icon-faint')
   expect(within(group()).getAllByRole('radio').map((choice) => choice.getAttribute('aria-label'))).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
   expect(checked()).toEqual(['high'])
   expect(filled()).toEqual([true, true, true, false, false])
@@ -103,4 +109,18 @@ test('bars that do not fit on their line show as a select with the same name, va
     scroll.mockRestore()
     client.mockRestore()
   }
+})
+
+test('folds to its select on a touch screen, whose bars are too narrow for a finger, and says the level in a tooltip', async () => {
+  atViewport(412, { pointer: 'coarse' })
+  render(<Effort initial="high" fold="@max-[17em]/line:sr-only" />)
+  expect(screen.queryByRole('radiogroup')).toBeNull()
+  const select = screen.getByRole('combobox', { name: 'Effort' })
+  expect(select.textContent).toBe('high')
+  // A short line folds the level's name away, leaving the drawing, so the tooltip says it.
+  expect(select.querySelector('[data-slot=select-value]')!.parentElement!.classList).toContain('@max-[17em]/line:sr-only')
+  // The tooltip hangs on a wrapper, so focus on the trigger inside opens it.
+  fireEvent.keyDown(document.body, { key: 'Tab' })
+  act(() => select.focus())
+  expect((await screen.findByRole('tooltip')).textContent).toBe('Effort: high')
 })

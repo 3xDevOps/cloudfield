@@ -65,6 +65,15 @@ it('runs across its drawing and turns up at the trailing end, or straight down w
   expect(mount().trace.getAttribute('d')).toBe('M8 0L8 300')
 })
 
+it('draws its last stretch twice, so the line brightens as it turns up under Launch', () => {
+  observeAt({ width: 400, height: 64 })
+  const { line, trace } = mount()
+  expect(line.querySelector('.route-arrive')!.getAttribute('d')).toBe(trace.getAttribute('d'))
+  expect(sheet).toMatch(/\.route-arrive \{\s*stroke-dasharray: 0 0\.8 1;/)
+  // The drawing ends short of the block's trailing edge, under the middle of Launch.
+  expect(sheet).toMatch(/width: calc\(100% \+ var\(--route-overhang\) - var\(--route-arrive\)\)/)
+})
+
 it('listens only for the pointer, and does nothing until the mouse moves', () => {
   const asked = frames()
   const host = document.createElement('div')

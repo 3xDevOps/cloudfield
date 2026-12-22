@@ -1,15 +1,24 @@
 /* New session's route line (components/launch/route-line.tsx) and the stations block it runs along. The line spans
    the block's tracks as a subgrid, so each stop sits at the start of its station's track: one row of columns, or
-   stacked down the leading edge where the page is narrow. */
+   stacked down the leading edge where the page has no room for three columns of about 200px. */
+@custom-variant stacked (@container chat (width < 54em));
+
 @layer components {
   .route-stations {
     --route-lane: --spacing(4);
     --route-stop: --spacing(2);
     --route-overhang: --spacing(6);
     --route-rise: --spacing(6);
+    /* From the drawing's trailing edge to about the middle of Launch, where the turn ends. */
+    --route-arrive: --spacing(12);
     display: grid;
     grid-auto-columns: minmax(0, 1fr);
-    gap: --spacing(2) --spacing(6);
+    gap: --spacing(2) clamp(--spacing(4), 2.5cqw, --spacing(6));
+
+    @variant stacked {
+      grid-template-columns: var(--route-lane) minmax(0, 1fr);
+      gap: --spacing(4) --spacing(3);
+    }
   }
 
   .route-line {
@@ -19,21 +28,47 @@
     grid-template-columns: subgrid;
     height: var(--route-lane);
     pointer-events: none;
+
+    @variant stacked {
+      grid-column: 1;
+      grid-row: 1 / span var(--route-stops);
+      grid-template-columns: none;
+      grid-template-rows: subgrid;
+      height: auto;
+    }
   }
 
-  /* The drawing's box holds the faded overhang and the rise, since a mask clips to it. */
+  /* The drawing's box holds the faded overhang and the rise, since a mask clips to it. The rise ends under the box,
+     which covers it. */
   .route-line > svg {
     position: absolute;
     top: calc(-1 * var(--route-rise));
     left: calc(-1 * var(--route-overhang));
-    width: calc(100% + var(--route-overhang));
+    width: calc(100% + var(--route-overhang) - var(--route-arrive));
     height: calc(100% + 2 * var(--route-rise));
-    mask-image: linear-gradient(to right, transparent, #000 var(--route-overhang)), linear-gradient(transparent, #000 var(--route-rise));
-    mask-composite: intersect;
+    mask-image: linear-gradient(to right, transparent, #000 var(--route-overhang));
+
+    @variant stacked {
+      top: calc(-1 * var(--route-overhang));
+      left: 0;
+      width: 100%;
+      height: calc(100% + 2 * var(--route-overhang));
+      mask-image: linear-gradient(transparent, #000 var(--route-overhang) calc(100% - var(--route-overhang)), transparent);
+    }
   }
 
-  .route-trace {
+  .route-trace,
+  .route-arrive {
     stroke-opacity: var(--tone-strong);
+  }
+
+  /* The last stretch is drawn twice, so the line brightens as it reaches Launch. */
+  .route-arrive {
+    stroke-dasharray: 0 0.8 1;
+
+    @variant stacked {
+      display: none;
+    }
   }
 
   .route-light {
@@ -58,33 +93,15 @@
     background: var(--canvas);
   }
 
-  @container chat (width < 960px) {
-    .route-stations {
-      grid-template-columns: var(--route-lane) minmax(0, 1fr);
-      gap: --spacing(4) --spacing(3);
-    }
-
-    .route-line {
-      grid-column: 1;
-      grid-row: 1 / span var(--route-stops);
-      grid-template-columns: none;
-      grid-template-rows: subgrid;
-      height: auto;
-    }
-
-    .route-line > svg {
-      top: calc(-1 * var(--route-overhang));
-      left: 0;
-      width: 100%;
-      height: calc(100% + 2 * var(--route-overhang));
-      mask-image: linear-gradient(transparent, #000 var(--route-overhang) calc(100% - var(--route-overhang)), transparent);
-    }
-  }
-
   @media (prefers-reduced-motion: no-preference) {
     .route-line[data-enter] {
       .route-trace {
         animation: route-draw var(--duration-route-draw) var(--ease-linear) backwards;
+      }
+
+      .route-arrive {
+        animation: var(--animate-fade-in) backwards;
+        animation-delay: calc(var(--duration-route-draw) * 0.8);
       }
 
       .route-stop {

@@ -1,17 +1,16 @@
 import { useState } from 'react'
 import { useLoginUsage } from '@/components/agents/agent-usage'
-import { KeyRound } from '@/components/icons'
 import { codexMethod, useCodexLogin, useNamedCodex } from '@/components/agents/codex-login'
 import { LoginMeters } from '@/components/agents/login-meters'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Select, SelectContent, SelectItem } from '@/components/ui/select'
 import { api } from '@/lib/api'
 import type { AgentInfo, Permission } from '@/lib/types'
 import { currentWindows } from '@/routes/settings/usage'
 import { useCapability } from '@/store/hooks'
 import type { LaunchDraft } from './draft'
-import { useOwnLogins } from './login-picker'
+import { LoginTrigger, useOwnLogins } from './login-picker'
 
 export function useCodexPicker({ agent, owner, account, permission, open, initial, disabled, onChange }: {
   agent?: AgentInfo
@@ -73,10 +72,7 @@ export function useCodexPicker({ agent, owner, account, permission, open, initia
       setPick({ id, name: item.name, owner, kind: item.kind })
       onChange()
     }}>
-      <SelectTrigger look="pill" aria-label="Login">
-        <KeyRound aria-hidden className="size-3.5 text-icon-faint" />
-        <SelectValue placeholder="Pick a login" />
-      </SelectTrigger>
+      <LoginTrigger value={pick ? selected?.name ?? 'Pick a login' : 'Default login'} />
       <SelectContent className="w-72 max-w-[calc(100vw-16px)]">
         <SelectItem value="default">Default login</SelectItem>
         {named.map((item) => (

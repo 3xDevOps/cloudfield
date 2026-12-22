@@ -74,14 +74,28 @@ test('a disabled track takes no choice', () => {
   expect(radio('Default').getAttribute('aria-checked')).toBe('true')
 })
 
-test('the warning stop is marked, and draws its icon in the warning colour only while chosen', () => {
+test('the warning stop is marked, and draws its icon and name in the warning colour only while chosen', () => {
   render(<Track />)
   const root = radio('Root access')
   expect(root.dataset.tone).toBe('warning')
   expect(radio('Default').hasAttribute('data-tone')).toBe(false)
-  expect(root.querySelector('svg')!.getAttribute('class')).not.toContain('text-state-warning')
+  expect(root.firstElementChild!.classList).not.toContain('text-state-warning')
   fireEvent.click(root)
-  expect(root.querySelector('svg')!.getAttribute('class')).toContain('text-state-warning')
+  expect(root.firstElementChild!.classList).toContain('text-state-warning')
+  expect(root.firstElementChild!.textContent).toBe('Root access')
+})
+
+test('fills the track in the chosen tone from its start up to the chosen stop, which it meets square', () => {
+  render(<Track />)
+  const group = screen.getByRole('radiogroup', { name: 'Sandbox access' })
+  const fill = group.querySelector<HTMLElement>('[data-indicator-key="fill:default"]')!
+  expect(fill.style.gridArea).toBe('1 / 1 / 2 / 2')
+  const [band, thumb] = [...group.querySelectorAll('[data-slot=sliding-indicator]')]
+  expect(band.classList).toContain('bg-chosen')
+  expect(thumb.classList).toContain('rounded-l-none')
+  fireEvent.click(radio('Isolated'))
+  expect(group.querySelector('[data-indicator-key="fill:isolated"]')!.classList).toContain('w-0')
+  expect(thumb.classList).not.toContain('rounded-l-none')
 })
 
 test('each stop says what it means in its tooltip', async () => {

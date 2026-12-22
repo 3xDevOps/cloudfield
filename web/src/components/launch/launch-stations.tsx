@@ -1,11 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { AppWindow, Bot, GitBranch, Layers2, MessagesSquare, Network, Pencil, Shield, TriangleAlert } from '@/components/icons'
+import { AppWindow, Bot, Gauge, GitBranch, Layers2, MessagesSquare, Network, Pencil, Shield } from '@/components/icons'
 import { AgentPicker, agentRows, customAgent, type PickedLogin } from '@/components/launch/agent-picker'
 import { ModeSwitch } from '@/components/launch/mode-control'
 import { ModelPicker } from '@/components/launch/model-picker'
 import { refusals } from '@/components/launch/modes'
 import { RouteLine, type RouteChange } from '@/components/launch/route-line'
 import type { useAgentChoice } from '@/components/launch/run-fields'
+import { stationFold } from '@/components/launch/station-fold'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -42,7 +43,7 @@ export function LaunchStations({ workspace, where, agent, guardrails, choices, o
   workspace?: Workspace
   where: { workspace?: ReactNode; branch?: ReactNode; name?: ReactNode; repos?: ReactNode }
   agent: AgentStation
-  guardrails: { sandbox?: ReactNode; root: boolean; prompts?: ReactNode; subsessions?: ReactNode; agents?: ReactNode; limits?: ReactNode }
+  guardrails: { sandbox?: ReactNode; prompts?: ReactNode; subsessions?: ReactNode; agents?: ReactNode; limits?: ReactNode }
   /** One key per station that changes with its choices; typed names and limits stay out, so typing pops no stop. */
   choices: string[]
   onKeyDownCapture: (event: KeyboardEvent<HTMLElement>) => void
@@ -69,7 +70,7 @@ export function LaunchStations({ workspace, where, agent, guardrails, choices, o
     ]],
     ['Agent', agentLines(agent)],
     ['Guardrails', [
-      { icon: guardrails.sandbox && (guardrails.root ? <TriangleAlert className="text-state-warning" /> : <Shield />), content: guardrails.sandbox },
+      { icon: guardrails.sandbox && <Shield />, content: guardrails.sandbox },
       { icon: guardrails.prompts && <MessagesSquare />, content: guardrails.prompts },
       { icon: guardrails.subsessions && <Network />, content: <>{guardrails.subsessions}{guardrails.agents}</>, end: guardrails.limits },
     ]],
@@ -97,7 +98,8 @@ function Station({ name, lines, delay }: { name: string; lines: Line[]; delay: (
       {lines.map((line, row) => (
         <div key={row} className={cn('col-span-2 grid h-7.5 grid-cols-subgrid items-center coarse:h-11', rise)} style={{ animationDelay: delay(row + 1) }}>
           <span aria-hidden className="flex justify-center text-icon-faint [&_svg]:size-3.5">{line.icon}</span>
-          <div className="flex min-w-0 items-center gap-1.5">
+          {/* Its width is what station-fold.ts reads; stacked, it stays a column's width, so what ends a line stays near. */}
+          <div className="@container/line flex min-w-0 items-center gap-1.5 stacked:max-w-96">
             {line.content}
             {line.end && <div className="ml-auto flex min-w-0 items-center">{line.end}</div>}
           </div>
@@ -134,13 +136,13 @@ function agentLines({ choice, onSetUp, onChoice, owner, picked, disabled, accoun
       icon: <Layers2 />,
       content: (
         <>
-          {/* The model's place fills the line, so effort stands at its end whatever the model's name; below its minimum, effort folds. */}
-          <span className="flex min-w-24 flex-1">
+          {/* The model's place fills the line, so effort stands at its end; it holds "Agent default" whole, and below that effort folds. */}
+          <span className="flex min-w-[9.25em] flex-1">
             <ModelPicker look="pill" aria-label="Model" harness={harness} accountMemberID={choice.accountMemberID} value={choice.model} onChange={(next) => { onChoice(); choice.setModel(next) }} disabled={disabled} />
           </span>
           {effortLevels.length > 0 && (
             <LevelBars label="Effort" emptyLabel="Default" levels={effortLevels.filter((value) => value !== 'auto').map(level)} offScale={offScale.map(level)}
-              value={choice.effort} onValueChange={(next) => { onChoice(); choice.setEffort(next) }} disabled={disabled} />
+              icon={Gauge} fold={stationFold.effort} value={choice.effort} onValueChange={(next) => { onChoice(); choice.setEffort(next) }} disabled={disabled} />
           )}
         </>
       ),

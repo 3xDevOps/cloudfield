@@ -50,7 +50,8 @@ export function BranchPicker({ workspaceID, defaultBranch, start, disabled, phon
   )
   return (
     <>
-      <RadioPills aria-label="Session branch" disabled={disabled} value={continuing ? 'continue' : 'new'} className="shrink-0"
+      {/* It gives way first, to its select, so the starting point keeps its name. */}
+      <RadioPills aria-label="Session branch" disabled={disabled} value={continuing ? 'continue' : 'new'} className="min-w-0"
         onValueChange={(mode) => {
           if (pr) onChange(undefined)
           else if (name) choose(source ?? { name }, mode === 'continue')

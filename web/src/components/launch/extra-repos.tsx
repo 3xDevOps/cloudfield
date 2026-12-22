@@ -1,5 +1,6 @@
 import { Plus, X } from '@/components/icons'
 import { Badge } from '@/components/ui/badge'
+import { stationFold } from '@/components/launch/station-fold'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { CountBadge } from '@/components/ui/count-badge'
@@ -23,7 +24,7 @@ export function ExtraRepos({
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" aria-label="Add repos" className={cn(pill, 'font-normal')} hint={chosen.map((item) => item.name).join(' / ') || undefined} disabled={disabled}>
+        <Button type="button" variant="ghost" aria-label="Add repos" className={cn(pill, 'font-normal')} hint={chosen.map((item) => item.name).join(' / ') || undefined} fold={stationFold.repos} disabled={disabled}>
           <Plus aria-hidden />
           Add repos
           {chosen.length > 0 && <CountBadge>{chosen.length}</CountBadge>}

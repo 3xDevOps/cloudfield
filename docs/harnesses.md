@@ -1165,7 +1165,8 @@ owner's terminal is not running, the error says so.
 agent's effort or thinking level for the session. Empty keeps the agent's default.
 On **New session**, **Effort** is a row of rising bars at the end of the model's
 line: press a bar to pick its level, or the chosen bar again to go back to the
-default. Where the bars do not fit on that line, **Effort** is a list instead. The
+default. Where the bars do not fit on that line, and on a touch screen, **Effort**
+is one button that draws the bars small and names the level; it opens the list. The
 dashboard shows **Effort** only for an agent that has levels, and offers only
 those:
 

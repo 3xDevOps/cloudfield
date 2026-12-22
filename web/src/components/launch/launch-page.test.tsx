@@ -748,9 +748,26 @@ describe('child runs option', () => {
       { account_member_id: alice.id, account_name: 'Alice', harness: 'codex', display_name: 'Codex', status: 'ready' },
     ] })
     await open()
-    expect(await screen.findByRole('button', { name: 'Subsession agents: 1 off' })).toBeDefined()
+    const agents = await screen.findByRole('button', { name: 'Subsession agents: 1 off' })
+    // A compact cluster: the agents that are on, and no chevron to crowd the line.
+    expect(agents.querySelectorAll('[data-slot=agent-glyph]').length).toBe(1)
+    expect(agents.querySelector('.lucide-chevron-down')).toBeNull()
     fireEvent.click(childSwitch())
     expect(screen.queryByRole('button', { name: /^Subsession agents/ })).toBeNull()
+  })
+
+  it('sums up many subsession agents as two logos, a count and a warning, beside the word Limits', async () => {
+    useChildSettings.setState({ settings: null, error: null })
+    useStore.setState({ capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
+    vi.mocked(api.childSettings).mockResolvedValue({ enabled: true, choices: ['claude', 'codex', 'gemini', 'pi'].map((harness) => (
+      { account_member_id: alice.id, account_name: 'Alice', harness, status: harness === 'pi' ? 'not-signed-in' : 'ready' }
+    )) })
+    await open()
+    const agents = await screen.findByRole('button', { name: 'Subsession agents: All on, 1 needs attention' })
+    expect(agents.querySelectorAll('[data-slot=agent-glyph]')).toHaveLength(2)
+    expect(agents.textContent).toBe('+2')
+    expect(agents.querySelector('.lucide-triangle-alert')).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Session limits: Default' }).textContent).toBe('Limits')
   })
 
   it('is off and disabled for a Background run, and the notes say why', async () => {
@@ -1465,7 +1482,7 @@ describe('new run', () => {
     expect(useStore.getState().launchDefaults.claude).not.toHaveProperty('effort')
   })
 
-  it('shows a long refusal above the box, in the page that scrolls', async () => {
+  it('shows a long refusal under the stations, where it moves nothing above it, in the page that scrolls', async () => {
     atViewport(320, { pointer: 'coarse', height: 568 })
     const model = 'custom/' + 'long-id-'.repeat(14)
     const branch = 'invalid branch '.repeat(10)
@@ -1480,7 +1497,9 @@ describe('new run', () => {
     expect(alert.textContent).toContain(refusal)
     expect(launch.form!.parentElement!.classList).toContain('overflow-y-auto')
     expect(launch.form!.contains(alert)).toBe(true)
-    expect(alert.compareDocumentPosition(screen.getByLabelText('Task')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByRole('group', { name: 'Guardrails' }).compareDocumentPosition(alert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(launch.form!.querySelector('[data-slot=launch-notes]')!.contains(alert)).toBe(false)
+    await waitFor(() => expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(alert))
     expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('keep this prompt')
     expect(screen.getByRole('combobox', { name: 'Model' }).textContent).toContain(model)
   })
@@ -1523,6 +1542,15 @@ describe('new run', () => {
     await waitFor(() => expect(api.launchDefaultsSet).toHaveBeenCalledWith({ defaults: { permission: 'root' }, revision: 3 }))
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp', permission: 'root' }))
+  })
+
+  it('keeps the shield before the sandbox track at Root access, whose own stop carries the warning', async () => {
+    useStore.setState({ info: { ...serverInfo, features: ['permission'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
+    await open()
+    await userEvent.click(sandboxTier('Root access'))
+    const line = screen.getByRole('radiogroup', { name: 'Sandbox access' }).closest('.grid-cols-subgrid')!
+    expect(line.firstElementChild!.querySelector('svg')!.classList).toContain('lucide-shield')
+    expect(line.querySelectorAll('.lucide-triangle-alert')).toHaveLength(1)
   })
 
   it('says in a tier\'s tooltip what the agent can still change', async () => {

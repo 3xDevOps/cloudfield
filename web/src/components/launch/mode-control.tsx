@@ -1,18 +1,21 @@
 import { useId } from 'react'
 import { MessageSquare, Moon, SquareTerminal } from '@/components/icons'
 import { modes, type Refusal } from '@/components/launch/modes'
+import { stationFold } from '@/components/launch/station-fold'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { Tooltip } from '@/components/ui/tooltip'
 import type { LaunchMode } from '@/lib/types'
+import { cn } from '@/lib/utils'
 
 const icons = { acp: MessageSquare, tui: SquareTerminal, headless: Moon }
 
 /**
  * The mode as a segmented switch in New session's Agent station: each segment is its mode's icon, the chosen one also
- * its name, whose place keeps the width of the longest so the switch never changes width. A mode the agent cannot run
- * is off with its reason in the tooltip, and Set up follows the switch where setup can fix it.
+ * its name, whose place keeps the width of the longest so the switch never changes width; a short line folds the name
+ * away. A mode the agent cannot run is off with its reason in the tooltip, and Set up follows the switch where setup
+ * can fix it.
  */
 export function ModeSwitch({ value, onChange, refused = {}, onSetUp, disabled = false }: {
   value: LaunchMode
@@ -25,7 +28,7 @@ export function ModeSwitch({ value, onChange, refused = {}, onSetUp, disabled = 
   const setUp = Object.values(refused).find((refusal) => refusal.setUp)
   return (
     <>
-      {/* It cannot fold to a select, so what shares its line gives way. */}
+      {/* Never squeezed, so its track holds its segments; a short line folds the name instead. */}
       <span className="flex shrink-0">
         <RadioPills aria-label="Mode" value={value} onValueChange={(next) => onChange(next as LaunchMode)} disabled={disabled}>
           {modes.map((mode) => {
@@ -36,7 +39,7 @@ export function ModeSwitch({ value, onChange, refused = {}, onSetUp, disabled = 
                 <Icon aria-hidden />
                 {refusal && <span id={`${id}-${mode.value}`} hidden>{refusal.reason}</span>}
                 {mode.value === value && (
-                  <span className="grid">
+                  <span className={cn('grid', stationFold.mode)}>
                     {modes.map((other) => <span key={other.value} aria-hidden className="invisible col-start-1 row-start-1">{other.label}</span>)}
                     <span className="col-start-1 row-start-1">{mode.label}</span>
                   </span>

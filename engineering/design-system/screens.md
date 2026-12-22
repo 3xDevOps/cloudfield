@@ -418,8 +418,8 @@ Write the task, pick agent, model, mode and workspace, launch.
   (`X`); Close keeps a form with a task as a closed draft, which New session offers next time. A phone shows only
   Delete draft and Close, on their own row.
 - **Panel:** one rounded panel up to 1000px wide: the task box, the stations on their route, then the notes. Offers
-  and failures sit above it. The window's height alone places it, `max(20px, 40dvh - 160px)` from the top (20px on a
-  phone), so nothing that appears under the box moves it.
+  sit above it. The window's size alone places it, `max(20px, 40dvh - 160px)` from the top (20px where the stations
+  stack), so nothing that appears under the box moves it.
 - **Heading:** "What should the agent do?" in `text-page-title`, centred, 24px above the box (16px on a phone). It is
   the page's second heading: the toolbar's New session is the `h1`.
 - **Field:** the [stream field](surfaces.md#stream-field) at full strength behind the column, parting around the box,
@@ -428,8 +428,8 @@ Write the task, pick agent, model, mode and workspace, launch.
   ([motion.md](motion.md#stream-field)).
 - **Above the box,** so nothing pushes the box from below: the newest closed draft as a neutral
   [callout](surfaces.md#banners-and-callouts) with Restore and Discard, the older ones behind "2 more closed drafts";
-  a Linear issue or a Needs you follow-up offered while a draft is open ("Use ENG-9 instead", "Keep the draft"); a
-  refused launch, text shared from another app ("Shared from another app: review it before launching", with its size
+  a Linear issue or a Needs you follow-up offered while a draft is open ("Use ENG-9 instead", "Keep the draft"); text
+  shared from another app ("Shared from another app: review it before launching", with its size
   and "Nothing runs until you choose Launch."), an image that cannot be attached, and a dictation notice.
 - **Box:** the session chat's [composer](chat.md#the-composer), named Task, with "Describe the task" as its
   placeholder. The linked issue ("ENG-123 will be linked", with Unlink) and attached images sit as 30px chips above
@@ -444,16 +444,21 @@ Write the task, pick agent, model, mode and workspace, launch.
   line, as in a session's chat; a held Enter launches nothing. Enter in the branch name field launches too, and `⌘Enter`
   from anywhere on the page. On a touch screen Enter adds a line and the Launch button launches. An accepted launch
   hands the page over to the session ([motion.md](motion.md#launch-hand-off)); a refused one leaves it as it was, with
-  the server's reason above the box. Esc goes back to the page New session was opened from, keeping the draft. Esc,
+  the server's reason first among the notes. Esc goes back to the page New session was opened from, keeping the draft. Esc,
   Cancel, Delete draft and Close give focus back to what opened New session; the Resume new session draft row, which
   hides while the page shows, comes back as a new button that `data-launch-opener` finds.
 - **Stations:** the options stand in three named groups (`LaunchStations`,
   `web/src/components/launch/launch-stations.tsx`): Where, Agent and Guardrails. Each is a `SectionLabel` over exactly
   three lines, 30px tall (44px on a coarse pointer) and 4px apart, each led by a 14px icon in `--icon-faint` in a 16px
   column, which names the line in place of a caption. A control that does not apply to the agent, mode or account leaves
-  its place empty and its line stays, so the block keeps one height and nothing moves the box. Three equal columns 24px
-  apart; under a 960px `chat` container the stations stack 16px apart beside the route's 16px lane. No line wraps. Each
-  choice takes the control for its kind ([controls.md](controls.md#match-the-control-to-the-choice)).
+  its place empty and its line stays, so the block keeps one height and nothing moves the box. Three equal columns
+  16 to 24px apart (2.5% of the `chat` container) down to a 54em container, about 205px a station; under it the
+  stations stack 16px apart beside the route's 16px lane, each line at most 384px wide so what ends it stays near what
+  it belongs to. No line wraps: a short line lets words go first (`stationFold`,
+  `web/src/components/launch/station-fold.ts`): the login's name, then the chosen mode's name, the effort's name,
+  Limits, then Subsessions, which the line's icon names, and the words of Add repos; New | Continue, sandbox access
+  and permission prompts fold to their selects, and the agent rail holds fewer logos. Each choice takes the control for
+  its kind ([controls.md](controls.md#match-the-control-to-the-choice)).
   - **Where:** the workspace's name as a pill, its picture as the line's icon (plain text with one workspace); New |
     Continue, then the starting point as a pill ("from main", "on orders", "Continue #42") that opens Branches and
     pull requests, a sheet on a phone; in New, the branch name field, "auto-named" until typed in and as wide as its
@@ -464,22 +469,28 @@ Write the task, pick agent, model, mode and workspace, launch.
     agent list with every installed agent, custom (Server-defined, on the rail only while chosen) and Install more
     agents…. A shared account's avatar ends the line where one can be chosen and opens Account. Next, the model as a
     pill, "Agent default / Opus 4.5" until one is picked, whose popover searches, takes a typed id and refreshes the
-    list, and at that line's end effort as [level bars](controls.md#levels) when the agent lists levels, so a longer
-    model name never moves them. Last, the mode as a segmented control of its icons, the chosen one with its word; a
+    list, and at that line's end effort as [level bars](controls.md#levels) after the Effort gauge when the agent lists
+    levels, so a longer model name never moves them. The model keeps "Agent default" whole; where the bars do not fit
+    beside it, and always on a touch screen, effort is one pill, the bars drawn small to the chosen level and its name,
+    whose list starts with Default. Last, the mode as a segmented control of its icons, the chosen one with its word; a
     mode the agent cannot run is off with the reason in its tooltip and in the notes, and Set up follows where setup
     fixes it. The Login pill (`KeyRound`) ends that line for Claude Code (Automatic or a login; the list ends with Add a
-    login…) and for Codex with a private login (Default login or a login).
+    login…) and for Codex with a private login (Default login or a login); where the mode switch leaves no room for
+    Automatic, it is its key alone, the login in its tooltip.
   - **Guardrails:** sandbox access as a [level track](controls.md#levels): Isolated, Default, Root access, each stop's
-    meaning in its tooltip, with what the agent can still change; chosen, Root fills in the warning tone and the line's
-    shield turns to `TriangleAlert`. Permission prompts as a segmented control: Ask me and Always allow, after the
+    meaning in its tooltip, with what the agent can still change; the track fills in the chosen tone up to the chosen
+    stop, so it reads as how much access, and chosen, Root access draws its `TriangleAlert` and its name in
+    `--state-warning` while the line keeps its shield. Permission prompts as a segmented control: Ask me and Always allow, after the
     default entry (Default or Auto-allow) unless your own setting chooses; its sentence is the tooltip. The Subsessions
-    checkbox, the enabled subsession agents' logos after it while it is on, and Session limits at the line's end:
-    "Default" or the limits set. A Background session cannot start subsessions, and the notes say so.
+    checkbox, the enabled subsession agents after it while it is on (two logos overlapping slightly, +N for the rest,
+    `TriangleAlert` when one needs attention), and Session limits at the line's end: "Limits" or the limits set, in
+    full in its tooltip. A Background session cannot start subsessions, and the notes say so.
 - **Route line:** `RouteLine` (`web/src/components/launch/route-line.tsx`, `web/src/route-line.css`), decoration
   hidden from assistive technology that takes no pointer events: a 1px line in the stream field's colours at
   `--tone-strong`, with an 8px ring, a stop, at the start of each station above its name. In columns it crosses a 16px
-  row above the stations, fading in 24px past the panel's leading edge, and turns up a quarter circle at the trailing
-  end, fading into the box under Launch; stacked, it runs down the lane, fading at both ends. Its motion is on
+  row above the stations, fading in 24px past the panel's leading edge, and turns up a quarter circle 48px short of
+  the trailing end, under the middle of Launch, into the box; its last fifth is drawn twice, so it brightens as it
+  arrives. Stacked, it runs down the lane, fading at both ends. Its motion is on
   [motion.md](motion.md#route-line).
 - **Notes,** under the stations: one line per note, failures first, then warnings (a signed-out agent or login among
   them) and facts, so the worst comes first. A note is a 14px sign in its tone (`CircleX` failed, `TriangleAlert`
@@ -496,7 +507,8 @@ Write the task, pick agent, model, mode and workspace, launch.
   model. A kept draft stays mounted, images and a launch in flight included; **Resume new session draft** (`FilePen`)
   then takes its own line under New session in the sidebar, or sits beside it in the top bar.
 - **Launched:** the new session, or the waiting launch, takes the page's place, so Back from it returns to where New
-  session was opened. A refused launch stays on the page with the server's words in a failed callout above the box,
+  session was opened. A refused launch stays on the page with the server's words in a failed callout first among the
+  notes, read out as an alert and scrolled into view,
   the setup script's output, the adopt command, Sign in again for a signed-out login, or the sessions that hold a
   sandbox with Free sandbox; the draft is kept.
 - **Waiting launch page:** a launch the server keeps until it has room opens its own page: a soft-filled block
