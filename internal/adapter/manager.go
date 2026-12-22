@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sync"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 )
@@ -25,12 +26,14 @@ type OutputTap interface {
 
 // ResultSink receives the session a run's agent named in its output and
 // whether it reported spending the account's usage credits, each with the
-// account and login it ran on, and the result that output ended with;
-// satisfied by *scheduler.Scheduler.
+// account and login it ran on, and the result that output ended with. It is
+// told of a run whose output the manager failed to handle, and reads no
+// more. Satisfied by *scheduler.Scheduler.
 type ResultSink interface {
 	TurnEnded(run domain.RunID, message string)
 	AgentSession(run domain.RunID, account domain.Account, session string)
 	UsageCredits(account domain.Account, agent string, using bool)
+	SessionUnhandled(run domain.RunID, part string, err error)
 }
 
 // Manager attaches adapters to running headless runs. It subscribes to
@@ -208,14 +211,18 @@ func (m *Manager) attach(workspace domain.WorkspaceID, run domain.RunID, replace
 	}
 
 	m.wg.Add(1)
-	go m.pump(workspace, run, account, r.Harness, a, tap)
+	go func() {
+		defer m.wg.Done()
+		contain.Run("read an agent's results", string(run), func() {
+			m.pump(workspace, run, account, r.Harness, a, tap)
+		}, func(err error) { m.results.SessionUnhandled(run, "agent output", err) })
+	}()
 }
 
 // pump reads the tap to EOF (the PTY session ending), normalizing chunks
 // into lines and publishing what the adapter makes of them. account is the
 // account and login the tapped session ran on.
 func (m *Manager) pump(workspace domain.WorkspaceID, run domain.RunID, account domain.Account, harness string, a Adapter, tap io.ReadCloser) {
-	defer m.wg.Done()
 	defer func() {
 		m.mu.Lock()
 		if m.active[run] == tap {

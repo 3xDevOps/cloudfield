@@ -89,6 +89,14 @@ type fakeResults struct {
 	ended    map[domain.RunID]string
 	sessions map[domain.RunID]string
 	credits  []string
+	// failFor makes AgentSession fail for a run; unhandled is what
+	// SessionUnhandled was told.
+	failFor   domain.RunID
+	unhandled chan string
+}
+
+func (f *fakeResults) SessionUnhandled(run domain.RunID, part string, err error) {
+	f.unhandled <- fmt.Sprintf("%s %s: %v", run, part, err)
 }
 
 func (f *fakeResults) UsageCredits(account domain.Account, agent string, using bool) {
@@ -106,6 +114,9 @@ func (f *fakeResults) creditReports() []string {
 func (f *fakeResults) AgentSession(run domain.RunID, account domain.Account, session string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if run == f.failFor {
+		panic("session not handled")
+	}
 	if f.sessions == nil {
 		f.sessions = make(map[domain.RunID]string)
 	}
@@ -136,7 +147,7 @@ func (f *fakeResults) result(run domain.RunID) (string, bool) {
 
 func startManager(t *testing.T, bus events.Bus, runs RunLookup, tap OutputTap) *fakeResults {
 	t.Helper()
-	results := &fakeResults{}
+	results := &fakeResults{failFor: "run_failing", unhandled: make(chan string, 1)}
 	m := NewManager(bus, runs, tap, results)
 	if err := m.Start(t.Context()); err != nil {
 		t.Fatalf("Start: %v", err)
@@ -218,6 +229,36 @@ func TestManagerEndToEnd(t *testing.T) {
 		payloads = append(payloads, e.Payload)
 	}
 	assertPayloads(t, payloads, want)
+}
+
+func TestManagerReadsOnWhenOneRunsOutputFails(t *testing.T) {
+	data, err := os.ReadFile("testdata/claude_clean.jsonl")
+	if err != nil {
+		t.Fatalf("read fixture: %v", err)
+	}
+	const failing, other = domain.RunID("run_failing"), domain.RunID("run_other")
+	bus := newTestBus(t)
+	runs := &fakeRuns{runs: map[domain.RunID]*domain.Run{}}
+	tap := &fakeTap{output: map[domain.RunID][]byte{failing: data, other: data}}
+	for _, run := range []domain.RunID{failing, other} {
+		runs.runs[run] = &domain.Run{ID: run, WorkspaceID: "ws_1", MemberID: "mem_1", Harness: "claude", Mode: domain.LaunchHeadless, Status: domain.RunRunning}
+	}
+	results := startManager(t, bus, runs, tap)
+	publishRunning(t, bus, failing)
+	if got, want := <-results.unhandled, "run_failing agent output: session not handled"; got != want {
+		t.Errorf("told %q, want %q", got, want)
+	}
+	publishRunning(t, bus, other)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, ok := results.result(other); ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the other run's result was not handed over")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // A supervisor keeps the PTY open after the agent exits. The session the
