@@ -259,7 +259,7 @@ func replaceBinaries(ctx context.Context, baseURL, tag, self, primary string, co
 			in = filepath.Dir(t.dst)
 		}
 		if start {
-			removeStaleStaged(t.dst)
+			RemoveStaleStaged(t.dst)
 		}
 		s, serr := stageIn(ctx, m, t.asset, t.dst, in)
 		if serr != nil {
@@ -455,9 +455,9 @@ func InstalledBehind(ctx context.Context, baseURL, self, tag string) (installed 
 // before Lock stages here without taking it.
 const staleStaged = time.Hour
 
-// removeStaleStaged removes the files stageIn left beside dst in processes
-// that were killed.
-func removeStaleStaged(dst string) {
+// RemoveStaleStaged removes the files an update left beside dst when it was
+// killed. The caller holds Lock.
+func RemoveStaleStaged(dst string) {
 	dir := filepath.Dir(dst)
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {

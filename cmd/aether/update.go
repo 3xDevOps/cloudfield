@@ -175,6 +175,7 @@ func updateLocked(ctx context.Context, base, tag, self string) ([]string, error)
 	}
 	if err == nil {
 		defer unlock()
+		selfupdate.RemoveStaleStaged(self)
 	}
 	return selfUpdate(ctx, base, tag)
 }

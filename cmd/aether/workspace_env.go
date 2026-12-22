@@ -281,7 +281,7 @@ func readFileOrStdin(path string, stdin io.Reader) (string, error) {
 		}
 		return string(data), nil
 	}
-	data, err := os.ReadFile(path)
+	data, err := readNamedFile(path)
 	if err != nil {
 		return "", err
 	}

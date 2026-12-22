@@ -324,7 +324,7 @@ func readMirrorKnownHosts(path string) (string, error) {
 	if path == "" {
 		return "", nil
 	}
-	data, err := os.ReadFile(path)
+	data, err := readNamedFile(path)
 	if err != nil {
 		return "", fmt.Errorf("read known-hosts file %q: %w", path, err)
 	}

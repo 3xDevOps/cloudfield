@@ -20,11 +20,7 @@ var ErrLocked = errors.New("another update of this binary is still running")
 // release. The lock ends with the process that holds it.
 func Lock(self string, limit time.Duration) (func(), error) {
 	path := filepath.Join(filepath.Dir(self), "."+filepath.Base(self)+".update.lock")
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
-	if errors.Is(err, os.ErrPermission) {
-		// A sudo run made it; reading is enough to lock it.
-		f, err = os.Open(path)
-	}
+	f, err := openLock(path)
 	if err != nil {
 		return nil, fmt.Errorf("lock %s: %w", path, err)
 	}
@@ -48,6 +44,55 @@ func Lock(self string, limit time.Duration) (func(), error) {
 			_ = f.Close()
 		}, nil
 	case <-time.After(limit):
+		// The wait goes on in the kernel; give the lock up once it comes.
+		go func() {
+			if got := <-locked; got.err == nil {
+				got.unlock()
+			}
+			_ = f.Close()
+		}()
 		return nil, fmt.Errorf("%w after %v; it holds %s", ErrLocked, limit, path)
 	}
+}
+
+// chown is a variable so a test can see it without being root.
+var chown = (*os.File).Chown
+
+// openLock opens the lock file, which only its owner may open: whoever can
+// open it can hold it. A sudo run in another user's directory gives the file
+// it makes there to that user. An existing file is never followed through a
+// link, and its mode is changed only where nobody else could have put it.
+func openLock(path string) (*os.File, error) {
+	dir, err := os.Stat(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	owner, known := fileOwner(dir)
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		if known && owner != currentUID() && currentUID() == 0 {
+			err = chown(f, int(owner), -1)
+		}
+	} else if errors.Is(err, os.ErrExist) {
+		if f, err = os.OpenFile(path, os.O_RDWR|openExisting, 0); err != nil {
+			return nil, err
+		}
+		var info os.FileInfo
+		if info, err = f.Stat(); err == nil {
+			uid, _ := fileOwner(info)
+			switch {
+			case !info.Mode().IsRegular():
+				err = errors.New("it is not a regular file")
+			case known && owner == currentUID() && uid == owner && info.Mode().Perm() != 0o600:
+				err = f.Chmod(0o600)
+			}
+		}
+	} else {
+		return nil, err
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
 }

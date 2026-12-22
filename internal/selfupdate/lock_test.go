@@ -23,6 +23,94 @@ func TestLockGivesUpWhileAnotherHoldsIt(t *testing.T) {
 	unlock()
 }
 
+func TestLockIsFreeAfterAWaitThatGaveUp(t *testing.T) {
+	self := filepath.Join(t.TempDir(), "aether")
+	unlock, err := Lock(self, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Lock(self, 100*time.Millisecond); !errors.Is(err, ErrLocked) {
+		t.Fatalf("second lock = %v, want it to give up", err)
+	}
+	unlock()
+	unlock, err = Lock(self, 10*time.Second)
+	if err != nil {
+		t.Fatalf("lock after the holder finished: %v", err)
+	}
+	unlock()
+}
+
+func TestLockFileOpensForItsOwnerAlone(t *testing.T) {
+	for name, existing := range map[string]bool{"new": false, "existing": true} {
+		t.Run(name, func(t *testing.T) {
+			self := filepath.Join(t.TempDir(), "aether")
+			path := filepath.Join(filepath.Dir(self), ".aether.update.lock")
+			if existing {
+				if err := errors.Join(os.WriteFile(path, nil, 0o644), os.Chmod(path, 0o644)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			unlock, err := Lock(self, time.Minute)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer unlock()
+			if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+				t.Fatalf("lock file = %v, %v; want mode 0600", info, err)
+			}
+		})
+	}
+}
+
+// A run as root in a user's directory must leave a lock file that user can
+// open.
+func TestLockFileMadeByRootGoesToTheDirectorysOwner(t *testing.T) {
+	dir := t.TempDir()
+	want := os.Geteuid()
+	if want == 0 {
+		want = 1
+		if err := os.Chown(dir, want, -1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wasUID, wasChown := currentUID, chown
+	t.Cleanup(func() { currentUID, chown = wasUID, wasChown })
+	currentUID = func() uint32 { return 0 }
+	given := -1
+	chown = func(f *os.File, uid, gid int) error {
+		given = uid
+		return wasChown(f, uid, gid)
+	}
+	self := filepath.Join(dir, "aether")
+	unlock, err := Lock(self, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if given != want {
+		t.Fatalf("the lock file went to uid %d, want the directory's owner %d", given, want)
+	}
+	currentUID = func() uint32 { return uint32(want) }
+	if unlock, err = Lock(self, time.Minute); err != nil {
+		t.Fatalf("lock as the directory's owner: %v", err)
+	}
+	unlock()
+}
+
+func TestLockDoesNotFollowALink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	if err := errors.Join(os.WriteFile(target, nil, 0o644), os.Chmod(target, 0o644), os.Symlink(target, filepath.Join(dir, ".aether.update.lock"))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Lock(filepath.Join(dir, "aether"), time.Minute); err == nil {
+		t.Fatal("a lock file that is a link was opened")
+	}
+	if info, err := os.Stat(target); err != nil || info.Mode().Perm() != 0o644 {
+		t.Fatalf("target = %v, %v; want its mode unchanged", info, err)
+	}
+}
+
 func TestCheckSoleOwnerRefusesAnotherUsersBinary(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o700); err != nil {
