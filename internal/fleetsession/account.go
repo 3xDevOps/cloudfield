@@ -797,5 +797,27 @@ func (a *Accounts) Team(team teamkey.Key) (teamslice.Team, error) {
 	return weight, err
 }
 
+// Counted is the generation at which the accounts count each session a
+// team has on the machine now: every session of the census they are kept
+// with, once the count they draw from it for a placement is whole. An
+// error is a census that cannot be read or does not add up, as with a
+// session awake that holds no floor: nothing is then known to be counted.
+func (a *Accounts) Counted() (map[wakepool.ID]uint64, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	census, err := a.parts.Census()
+	if err != nil {
+		return nil, fmt.Errorf("fleet sessions: what the teams have on this machine is not known: %w", err)
+	}
+	if _, err = a.count(census, nil); err != nil {
+		return nil, err
+	}
+	counted := make(map[wakepool.ID]uint64, len(census.Sessions))
+	for _, v := range census.Sessions {
+		counted[v.ID] = v.Generation
+	}
+	return counted, nil
+}
+
 // Use is the pool's counts and headroom.
 func (a *Accounts) Use() (wakepool.Use, error) { return a.pool.Use() }

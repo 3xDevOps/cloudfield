@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
@@ -338,4 +339,83 @@ func (t *Teams) quarantining(team teamkey.Key, run string, generation int64, id 
 		return nil, scope{}, nil, err
 	}
 	return s, sc, engine, nil
+}
+
+// RunningReader is the part of *vm.Host that reads whether a VM runs.
+type RunningReader interface {
+	Running(ctx context.Context, key string) (bool, error)
+}
+
+var _ RunningReader = (*vm.Host)(nil)
+
+// Running reads whether the VM that session run of team has here at
+// exactly generation runs, as vm.Host.Running reads it. The team is the
+// caller's to name: no link is read. It changes nothing, and opens no
+// team's journal: a team with no call since this machine started is read
+// from the files its journal is kept beside.
+//
+// False is only that VM, read whole and confirmed stopped. A session
+// with no VM here, with one of another generation, one that is being
+// made, one whose removal or quarantine has begun to take it, one that
+// changed generation while it was read and one this machine cannot read
+// are errors, and say neither.
+func (t *Teams) Running(ctx context.Context, team teamkey.Key, run string, generation int64) (bool, error) {
+	sc := scope{team}
+	if !team.Valid() || !sc.fits(run) || generation < 1 {
+		return false, fmt.Errorf("no session %q of generation %d of team %q", run, generation, team)
+	}
+	engine, ok := t.engine.(RunningReader)
+	if !ok {
+		return false, errors.New("this machine's engine reads no VM's unit")
+	}
+	standing := func() error {
+		dir := filepath.Join(t.dataDir, "teams", team.String(), "host")
+		t.mu.Lock()
+		s, closed := t.of[team], t.closed
+		t.mu.Unlock()
+		if closed {
+			return errors.New("this machine's call service is closed")
+		}
+		removed, quarantined := &removals{path: filepath.Join(dir, "removals.json")}, &quarantines{path: filepath.Join(dir, "quarantines.json")}
+		if s != nil {
+			if left := s.standing(run, generation); left != nil {
+				return left
+			}
+			removed, quarantined = &s.removed, &s.quarantined
+		} else {
+			gens, err := openGenerations(filepath.Join(dir, "generations.json"))
+			if err != nil {
+				return err
+			}
+			if gens.get(run) != generation {
+				return fmt.Errorf("session %s has no VM of generation %d that this machine made whole", run, generation)
+			}
+		}
+		last, begun, err := removed.of(run)
+		if err != nil {
+			return err
+		}
+		if begun && last.Generation == generation && !last.Done {
+			return fmt.Errorf("session %s generation %d: the removal of its VM has begun", run, generation)
+		}
+		all, err := quarantined.read()
+		if err != nil {
+			return err
+		}
+		for id, q := range all {
+			if q.Run == run && q.Generation == generation {
+				return fmt.Errorf("session %s generation %d: the quarantine %s has begun on its VM", run, generation, id)
+			}
+		}
+		return nil
+	}
+	if err := standing(); err != nil {
+		return false, err
+	}
+	running, err := engine.Running(ctx, sc.key(run))
+	if err != nil {
+		return false, err
+	}
+	// Read again: a VM made, removed or moved meanwhile is not the one read.
+	return running, standing()
 }

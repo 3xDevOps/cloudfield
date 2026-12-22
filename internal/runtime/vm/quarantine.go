@@ -310,3 +310,46 @@ func quarantineClaim(dir string) (string, error) {
 	}
 	return string(claim), nil
 }
+
+// Running reads whether key's VM runs, as Quarantine reads it before it
+// moves one, with the VM's lock held, and changes nothing. It never
+// waits: a VM whose lock is held is starting, stopping, saving, restoring
+// or being moved, and is an error.
+//
+// True is a VM whose unit is up or frozen, or that boots or commits for
+// capture. False is only a VM read whole whose unit is not up and whose
+// record holds a guest that exited and no saved one. Anything else is an
+// error and says neither: a key with no VM, which is runtime.ErrNotFound,
+// a unit or a record that cannot be read, and a VM that is saved or has
+// not exited.
+func (h *Host) Running(ctx context.Context, key string) (bool, error) {
+	e := h.e
+	if err := checkKey(key); err != nil {
+		return false, err
+	}
+	l := e.keyLock(key)
+	select {
+	case l <- struct{}{}:
+	default:
+		return false, fmt.Errorf("vm runtime: VM %s is starting, stopping, saving, restoring or being moved", key)
+	}
+	defer func() { <-l }()
+	up, err := e.running(ctx, key)
+	if err != nil {
+		return false, fmt.Errorf("vm runtime: VM %s: %w", key, err)
+	}
+	if up || e.frozen(key) || e.flag(e.booting, key) || e.flag(e.capture, key) || e.flag(e.captured, key) {
+		return true, nil
+	}
+	_, held, err := e.held(key)
+	if err != nil {
+		return false, err
+	}
+	if held.State != nil {
+		_ = held.State.Close()
+	}
+	if !held.Stopped {
+		return false, fmt.Errorf("vm runtime: VM %s has not stopped", key)
+	}
+	return false, nil
+}
