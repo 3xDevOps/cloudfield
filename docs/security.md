@@ -1332,12 +1332,23 @@ conversation is not open, in its record, on Needs you and in the answer
 to a retry. It also covers what the session wrote before its tree was
 carried, except team memory and knowledge, which stay as they were
 written. It holds after the tree stops being carried. After a handoff,
-the new owner reads the text in person, but only the first owner's agents read it. An agent
-that uses your teammate's signed-in CLI on their own machine reads as
-that teammate. In the API, the field holds the line and a
-`<field>_redacted` flag beside it is `true`. That agent's search skips
-the words, and its live streams are refused. A carried session writes no
-team memory note or knowledge item.
+the new owner reads the text in person, but only the first owner's agents
+read it. An agent that uses your teammate's signed-in CLI on their own
+machine reads as that teammate. That agent's search skips the words, and
+its live streams are refused. A carried session writes no team memory note
+or knowledge item.
+
+In the API, a session record's title, status reason, task and branch, a
+subsession's purpose and error, and a report's or message's summary each
+have a `<field>_redacted` flag, `true` when the field holds the line or the
+replacement title, or, for a branch, when it is left out. Other fields
+have no flag. For such an agent:
+
+- `conversation_error` holds the line, or the server's own words as written,
+  such as `the agent exited with code 1`.
+- A Needs you item's fields hold the line where it applies. Its request's
+  `tool_kind` and its options' `kind` are left out when the Agent Client
+  Protocol (ACP) does not define them.
 
 ## Workspace secrets
 
