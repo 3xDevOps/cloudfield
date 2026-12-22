@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
+	"github.com/3xDevOps/cloudfield/internal/hostlink/teamend"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/workercheck"
 )
 
 // A machine that joined a fleet takes no team's orders unless both
@@ -49,7 +51,7 @@ func TestAWorkerThatLacksAPartServesNoSession(t *testing.T) {
 		t.Fatal("a machine with none of its parts served sessions")
 	}
 	for _, want := range []string{
-		workerSessionsEnv, "what holds a team to its limits", "what freezes a team that lost its controller", "what carries a controller's calls",
+		workerSessionsEnv, "the operator's values for a team's slice and its part of this machine", "what cuts one team's VMs off the network",
 		"where the fleet service takes its inventory", "the directory a session's state disk holds",
 	} {
 		if !strings.Contains(err.Error(), want) {
@@ -112,5 +114,40 @@ func TestAWorkerThatTookATeamsCallsHasNotShownItsReleases(t *testing.T) {
 	}
 	if err := workerNeverHeld(dir); err == nil || !strings.Contains(err.Error(), journal) {
 		t.Errorf("a machine one team has called: %v", err)
+	}
+}
+
+// A worker takes a settings document that says nothing of unloading a VM
+// or of a controller's sleep, and refuses one that sets either to any
+// value: nothing on a worker puts them in force.
+func TestAWorkerRefusesSettingsItCannotPutInForce(t *testing.T) {
+	t.Parallel()
+	floor, zero, off := int64(500), int64(0), false
+	if err := workerLifecycle(t.Context(), workercheck.Settings{CPUFloorMillicores: &floor, WakeAllowanceMilli: &floor}); err != nil {
+		t.Errorf("settings that set neither: %v", err)
+	}
+	for name, c := range map[string]workercheck.Settings{
+		"vm_unload_seconds": {VMUnloadSeconds: &floor},
+		"a zero unload":     {VMUnloadSeconds: &zero},
+		"controller_sleep":  {ControllerSleep: &off},
+	} {
+		if err := workerLifecycle(t.Context(), c); err == nil {
+			t.Errorf("settings with %s were taken", name)
+		}
+	}
+	both := workerLifecycle(t.Context(), workercheck.Settings{VMUnloadSeconds: &zero, ControllerSleep: &off})
+	if both == nil || !strings.Contains(both.Error(), "vm_unload_seconds") || !strings.Contains(both.Error(), "controller_sleep") {
+		t.Errorf("settings with both = %v, want both named", both)
+	}
+}
+
+// A connection is made only under an enrolment the machine holds: one
+// that joined nothing dials nobody.
+func TestAWorkerDialsOnlyUnderItsEnrolment(t *testing.T) {
+	t.Parallel()
+	connect := workerConnect(t.TempDir(), nil, teamend.Streams{})
+	err := connect(t.Context(), workercheck.DialTarget{Address: noServer}, nil)
+	if !errors.Is(err, fleetlink.ErrNotJoined) {
+		t.Errorf("a machine that joined nothing dialed, or failed otherwise: %v", err)
 	}
 }
