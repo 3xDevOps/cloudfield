@@ -115,6 +115,7 @@ func init() {
 			protocol.MethodAgentRemove, protocol.MethodAgentLoginAdd, protocol.MethodAgentLoginAPIKey, protocol.MethodAgentLoginAutomatic,
 			protocol.MethodAgentLoginCancel, protocol.MethodAgentLoginCheck, protocol.MethodAgentLoginList, protocol.MethodAgentLoginOrder,
 			protocol.MethodAgentLoginRemove, protocol.MethodAgentLoginRename, protocol.MethodAgentLoginResult, protocol.MethodAgentLoginShare,
+			protocol.MethodAgentLoginUsageCredits,
 			protocol.MethodAccountList, protocol.MethodAccountShare, protocol.MethodAccountRevoke, protocol.MethodAccountUsage,
 			protocol.MethodAssistantAccount,
 		},
