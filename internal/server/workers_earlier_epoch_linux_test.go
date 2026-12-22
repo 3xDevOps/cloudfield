@@ -132,6 +132,9 @@ func TestAFirstCreateMovesOnFromAnEarlierEpochsGeneration(t *testing.T) {
 	c := newFirstCreateCase(t)
 	s, id := c.e.s, string(c.run)
 	old := c.keep(t, c.reserved, func(r *workerplacement.Reservation) { r.Request.Epoch--; r.Closed = true })
+	if _, err := s.hosts().(workerHosts).Checkout(t.Context(), string(c.run), 1); err != nil {
+		t.Fatalf("retrying the checkout kept for an earlier epoch: %v", err)
+	}
 	if err := c.create(1); !errors.Is(err, workerplacement.ErrSuperseded) || errors.Is(err, workerlifecycle.ErrUnsettled) {
 		t.Fatalf("the create of the earlier epoch's generation = %v; want ErrSuperseded, settled", err)
 	}
@@ -197,6 +200,9 @@ func TestAFirstCreateIsHeldWhereNoCheckoutRecordIsKept(t *testing.T) {
 	old := c.keep(t, c.reserved, func(r *workerplacement.Reservation) { r.Request.Epoch--; r.Closed = true })
 	if err := os.RemoveAll(filepath.Join(s.packs.dir, id)); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := s.hosts().(workerHosts).Checkout(t.Context(), id, 1); !errors.Is(err, workerplacement.ErrSuperseded) {
+		t.Fatalf("retrying the checkout of an earlier epoch with no record: %v", err)
 	}
 	if err := c.create(1); !errors.Is(err, workerplacement.ErrSuperseded) || !errors.Is(err, workerlifecycle.ErrUnsettled) {
 		t.Fatalf("the create with no checkout record kept = %v; want ErrUnsettled of ErrSuperseded", err)

@@ -109,3 +109,46 @@ func TestADestinationOfAnEarlierEpochIsPassedOverOnlyOnItsWorkersLoss(t *testing
 		})
 	}
 }
+
+func TestReplacementAfterBothReservationsWereSuperseded(t *testing.T) {
+	c := newParkedCase(t)
+	s := c.e.s
+	c.preparing(t)
+	src, ok, err := s.placer.Reservation(c.id, 1)
+	if err != nil || !ok {
+		t.Fatalf("original sandbox: %+v, %v", src, err)
+	}
+	want := workerplacement.Want{Session: c.id, Generation: 2, Class: "std", EndBy: time.Now().Add(time.Hour)}
+	if _, err = s.placer.Select(c.ctx, want, c.specAt(2, "A=2")); err != nil {
+		t.Fatal(err)
+	}
+	previous := c.earlier(t, func(r *workerplacement.Reservation) { r.Closed = true })
+	c.keep(t, src, func(r *workerplacement.Reservation) {
+		r.Request.Epoch--
+		r.Request.Controller = "another-controller"
+	})
+	if _, err = s.lifecycle.Replace(c.ctx, c.run); err == nil || len(c.proof.losses) != 0 {
+		t.Fatalf("another key's source reached the loss check: %v, %v", c.proof.losses, err)
+	}
+	other, ok, err := s.placer.Superseded(c.id, 1)
+	if err != nil || !ok {
+		t.Fatalf("the previous source: %+v, %v", other, err)
+	}
+	c.keep(t, other, func(r *workerplacement.Reservation) { r.Request.Controller = src.Request.Controller })
+	c.proof.allow = 99
+	if _, err = s.lifecycle.Replace(c.ctx, c.run); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.proof.losses) == 0 || c.proof.losses[0] != createOf(src) {
+		t.Fatalf("loss checks: %+v, want the original sandbox", c.proof.losses)
+	}
+	if kept, readErr := s.db.RunHandover(c.ctx, c.run, 1); readErr != nil || kept.ToGeneration != 3 {
+		t.Fatalf("handover after an epoch change: %+v, %v", kept, readErr)
+	}
+	if calls, _ := c.taking.took(); calls != "create" || stagedOn(c.taking) != "stage 3" {
+		t.Fatalf("destination took %q and %q", calls, stagedOn(c.taking))
+	}
+	if now, found, readErr := s.placer.Superseded(c.id, 2); readErr != nil || !found || now != previous {
+		t.Fatalf("the earlier destination changed: %+v, %v", now, readErr)
+	}
+}
