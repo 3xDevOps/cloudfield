@@ -433,7 +433,7 @@ func TestCommandsReadStdinThroughTheSharedReader(t *testing.T) {
 
 // By version alone beta.2 sorts below nightly.9; their builds decide.
 func TestInstalledBehindOrdersByBuild(t *testing.T) {
-	rel := releasetest.Serve(t, "v1.1.0", nil)
+	rel := releasetest.Serve(t, "v1.1.0", map[string][]byte{assetFor(): []byte(releasedAsset)})
 	rel.SetBuild("v1.1.0-nightly.9", selfupdate.ChannelNightly, 420, 0)
 	rel.SetBuild("v1.1.0-beta.2", selfupdate.ChannelBeta, 430, 0)
 	for _, tc := range []struct {
