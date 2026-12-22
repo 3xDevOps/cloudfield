@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -20,7 +21,7 @@ const landedPathLimit = 500
 // dropped and read again.
 const landedCacheLimit = 4096
 
-type landedKey struct{ repo, base, tip string }
+type landedKey struct{ repo, base, tip, since string }
 
 // landedSeen is how far along the base branch a tip was tried.
 type landedSeen struct {
@@ -55,11 +56,16 @@ func (c *landedCache) put(key landedKey, seen landedSeen) {
 // mirror refresh or push brought. A repository, branch or commit the
 // server does not have is not landed.
 //
+// since, when set, is the commit tip's own work starts at, for a base that
+// work did not fork from. One commit of base must then hold both all tip
+// changed and what it changed from since, and tip may have put no file since
+// had changed back to what base forked from: nothing on base would show it.
+//
 // When ctx ends first the answer is false and the next call goes on from
 // where this one stopped.
-func (e *Engine) Landed(ctx context.Context, ws domain.WorkspaceID, base, tip string) (bool, error) {
+func (e *Engine) Landed(ctx context.Context, ws domain.WorkspaceID, base, tip, since string) (bool, error) {
 	ref, err := workspaceBranchRef(base)
-	if err != nil || !isSHA(tip) {
+	if err != nil || !isSHA(tip) || since != "" && !isSHA(since) {
 		return false, nil
 	}
 	repo, err := e.existingRepoPath(ws)
@@ -73,12 +79,12 @@ func (e *Engine) Landed(ctx context.Context, ws domain.WorkspaceID, base, tip st
 	if baseTip == "" || readRefBestEffort(ctx, e, repo, tip+"^{commit}") == "" {
 		return false, nil
 	}
-	key := landedKey{repo: repo, base: base, tip: tip}
+	key := landedKey{repo: repo, base: base, tip: tip, since: since}
 	seen := e.landed.get(key)
 	if seen.landed || seen.through == baseTip {
 		return seen.landed, nil
 	}
-	landed, through, err := e.landedSince(ctx, repo, baseTip, tip, seen.through)
+	landed, through, err := e.landedSince(ctx, repo, baseTip, tip, since, seen.through)
 	if through != "" {
 		e.landed.put(key, landedSeen{through: through, landed: landed})
 	}
@@ -94,13 +100,55 @@ var errNoMergeTree = errors.New("gitengine: git merge-tree has no --write-tree")
 
 // landedSince tries the tip of the base branch, then its commits after
 // from, oldest first, and returns the last one it tried.
-func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from string) (bool, string, error) {
+func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, since, from string) (bool, string, error) {
 	// A member can push refs/replace. Prove the original commits landed,
 	// never the replacements, including in merge-tree's scratch store.
 	env := append(e.gitEnv(), "GIT_NO_REPLACE_OBJECTS=1", "GIT_LITERAL_PATHSPECS=1")
 	git := func(args ...string) (string, error) { return e.gitIn(ctx, repo, env, args...) }
 	if _, ancestorErr := git("merge-base", "--is-ancestor", tip, baseTip); ancestorErr == nil {
 		return true, baseTip, nil
+	}
+	// mergeBase is "" for no common history, or more than one merge base.
+	mergeBase := func(a, b string) (string, error) {
+		bases, err := git("merge-base", "--all", a, b)
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 || strings.Contains(bases, "\n") {
+			return "", nil
+		}
+		return bases, err
+	}
+	changes := func(a, b string) ([]string, error) {
+		out, err := git("diff", "--no-renames", "--name-only", "-z", a, b)
+		return strings.FieldsFunc(out, func(r rune) bool { return r == 0 }), err
+	}
+	// A refusal here is not remembered: what base forked from moves with it.
+	if since != "" {
+		var err error
+		if since, err = mergeBase(since, tip); err != nil {
+			return false, "", err
+		}
+		if since == "" {
+			return false, "", nil
+		}
+		forked, err := mergeBase(since, baseTip)
+		if err != nil {
+			return false, "", err
+		}
+		if forked == "" {
+			return false, "", nil
+		}
+		own, err := changes(since, tip)
+		if err != nil {
+			return false, "", err
+		}
+		all, err := changes(forked, tip)
+		if err != nil {
+			return false, "", err
+		}
+		undone := func(path string) bool { return !slices.Contains(all, path) }
+		if len(own) == 0 || slices.ContainsFunc(own, undone) {
+			return false, "", nil
+		}
 	}
 	fork, err := git("merge-base", tip, baseTip)
 	if err != nil {
@@ -110,12 +158,12 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from strin
 		}
 		return false, "", err
 	}
-	changed, err := git("diff", "--no-renames", "--name-only", "-z", fork, tip)
+	paths, err := changes(fork, tip)
 	if err != nil {
 		return false, "", err
 	}
-	if changed == "" {
-		return true, baseTip, nil
+	if len(paths) == 0 {
+		return since == "", baseTip, nil
 	}
 	// A base branch rewritten since from starts over at the fork.
 	if from != "" {
@@ -127,7 +175,7 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from strin
 		from = fork
 	}
 	args := []string{"log", "--first-parent", "--reverse", "--format=%H %T", from + ".." + baseTip}
-	if paths := strings.Split(strings.TrimSuffix(changed, "\x00"), "\x00"); len(paths) <= landedPathLimit {
+	if len(paths) <= landedPathLimit {
 		// A squash after a rename may touch only the new path. Limit the
 		// walk to the original paths only if none disappeared since the fork.
 		removed, logErr := git(append([]string{"log", "--first-parent", "--no-renames", "--diff-filter=D", "-1", "--format=%H", fork + ".." + baseTip, "--"}, paths...)...)
@@ -141,6 +189,30 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from strin
 	commits, err := git(args...)
 	if err != nil {
 		return false, "", err
+	}
+	// A commit base had before it merged some of tip's history never held
+	// what tip may have undone, so one counts only if it has every merge base.
+	missing := map[string]bool{}
+	if since != "" {
+		forks, baseErr := git("merge-base", "--all", tip, baseTip)
+		if baseErr != nil {
+			return false, "", baseErr
+		}
+		for _, base := range strings.Fields(forks) {
+			descends, listErr := git("rev-list", "--ancestry-path", base+".."+baseTip)
+			if listErr != nil {
+				return false, "", listErr
+			}
+			after := map[string]bool{}
+			for _, commit := range strings.Fields(descends) {
+				after[commit] = true
+			}
+			for _, line := range strings.Split(commits, "\n") {
+				if commit, _, _ := strings.Cut(line, " "); !after[commit] {
+					missing[commit] = true
+				}
+			}
+		}
 	}
 	baseTree, err := git("rev-parse", baseTip+"^{tree}")
 	if err != nil {
@@ -166,8 +238,8 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from strin
 		return false, "", err
 	}
 	env = append(env, "GIT_OBJECT_DIRECTORY="+scratch)
-	holds := func(commit, tree string) (bool, error) {
-		merged, mergeErr := e.gitIn(ctx, repo, env, "merge-tree", "--write-tree", "--no-messages", commit, tip)
+	unchanged := func(commit, tree string) (bool, error) {
+		merged, mergeErr := git("merge-tree", "--write-tree", "--no-messages", commit, tip)
 		var exit *exec.ExitError
 		switch {
 		case mergeErr == nil:
@@ -181,6 +253,19 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from strin
 		}
 		return false, mergeErr
 	}
+	holds := func(commit, tree string) (bool, error) {
+		held, mergeErr := unchanged(commit, tree)
+		if !held || mergeErr != nil || since == "" {
+			return held, mergeErr
+		}
+		// The same files as a child of since make since the merge base;
+		// merge-tree takes one only from Git 2.40.
+		onto, commitErr := git("-c", "user.name=Cloudfield", "-c", "user.email=cloudfield@localhost", "commit-tree", tree, "-p", since, "-m", "landed")
+		if commitErr != nil {
+			return false, commitErr
+		}
+		return unchanged(onto, tree)
+	}
 	// Work merged a moment ago is in the newest commit, the last the walk
 	// would reach.
 	through := from
@@ -190,7 +275,7 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, from strin
 		if held || err != nil {
 			break
 		}
-		if !ok || commit == baseTip {
+		if !ok || commit == baseTip || missing[commit] {
 			continue
 		}
 		if held, err = holds(commit, tree); err == nil {

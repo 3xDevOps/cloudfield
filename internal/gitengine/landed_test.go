@@ -47,7 +47,7 @@ func TestLanded(t *testing.T) {
 	}
 	landed := func(tip string) bool {
 		t.Helper()
-		got, err := e.Landed(ctx, ws, "main", tip)
+		got, err := e.Landed(ctx, ws, "main", tip, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -133,10 +133,10 @@ func TestLanded(t *testing.T) {
 		t.Fatal("a branch with no changes reads as not landed")
 	}
 
-	if got, err := e.Landed(ctx, "ws-none", "main", feature); err != nil || got {
+	if got, err := e.Landed(ctx, "ws-none", "main", feature, ""); err != nil || got {
 		t.Fatalf("Landed in a workspace with no repository = %v, %v", got, err)
 	}
-	if got, err := e.Landed(ctx, ws, "main", "0123456789012345678901234567890123456789"); err != nil || got {
+	if got, err := e.Landed(ctx, ws, "main", "0123456789012345678901234567890123456789", ""); err != nil || got {
 		t.Fatalf("Landed of a commit the server does not have = %v, %v", got, err)
 	}
 }
@@ -177,10 +177,10 @@ func TestLandedAnswersNotLandedWhenItsTimeEnds(t *testing.T) {
 	}
 	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 	defer cancel()
-	if got, err := e.Landed(short, ws, "main", tip); err != nil || got {
+	if got, err := e.Landed(short, ws, "main", tip, ""); err != nil || got {
 		t.Fatalf("Landed past its time = %v, %v, want not landed and no error", got, err)
 	}
-	if got, err := e.Landed(ctx, ws, "main", tip); err != nil || !got {
+	if got, err := e.Landed(ctx, ws, "main", tip, ""); err != nil || !got {
 		t.Fatalf("Landed with time = %v, %v, want an empty branch landed", got, err)
 	}
 }
