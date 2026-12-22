@@ -123,6 +123,71 @@ func TestAnOutsideAgentReadsACarriedSessionsWaitAsTheLine(t *testing.T) {
 	}
 }
 
+// TestAnOutsideAgentReadsACarriedSessionsConversationErrorAsTheLine: in a
+// carried session's run.sleep event and its run an agent outside its tree
+// reads the line in place of why no conversation is open, and the server's
+// own words for it as written; people and the owner's own agents, and
+// every reader of an ordinary session, read each as written.
+func TestAnOutsideAgentReadsACarriedSessionsConversationErrorAsTheLine(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	root, ordinary := f.run(t, f.owner.ID), f.run(t, f.owner.ID)
+	if _, err := f.db.AdoptCarriedTrees(ctx, f.owner.ID, []domain.RunID{root.ID}, "dev-test", f.now); err != nil {
+		t.Fatal(err)
+	}
+	line := fmt.Sprintf(carry.HiddenLine, "Ada")
+	const lost = "the conversation was kept in this Isolated session's own copy of the home, which went with its sandbox"
+	for _, why := range []struct {
+		text  string
+		fixed bool
+	}{
+		{"", true},
+		{"no conversation was recorded", true},
+		{lost, true},
+		{"Cloudfield has no resume command for gemini", true},
+		{"the recorded conversation id is not one a command takes", true},
+		{"a new conversation was asked for", true},
+		{"the terminal runs a shell", true},
+		{"the terminal runs a shell; no conversation was recorded", true},
+		{"the agent exited with code 0", true},
+		{"the agent exited with code -1; " + lost, true},
+		{"the agent exited with code 1; Cloudfield has no resume command for gemini", true},
+		{"open the agent conversation: restore conversation ibex-1: acphost: session/load: ibex", false},
+		{"the agent exited with code 1: ibex", false},
+		{"the agent exited with code 1; ibex", false},
+		{"the terminal runs a shell\nibex", false},
+		{"no conversation was recorded; ibex", false},
+		{"Cloudfield has no resume command for gemini ibex", false},
+		{"ibex: no conversation was recorded", false},
+	} {
+		for _, c := range []struct {
+			who    string
+			reads  *carry.Reads
+			run    domain.RunID
+			hidden bool
+		}{
+			{"another member's Assistant", f.svc.Reads(carry.Viewer{Member: f.other.ID}), root.ID, !why.fixed},
+			{"another member's Assistant, of an ordinary session,", f.svc.Reads(carry.Viewer{Member: f.other.ID}), ordinary.ID, false},
+			{"the owner's Assistant", f.svc.Reads(carry.Viewer{Member: f.owner.ID}), root.ID, false},
+			{"another member", f.svc.Reads(carry.Person(f.other.ID)), root.ID, false},
+		} {
+			want := why.text
+			if c.hidden {
+				want = line
+			}
+			run := protocol.Run{ID: string(c.run), ConversationError: why.text}
+			c.reads.WireRefusals(ctx, &run)
+			if run.ConversationError != want {
+				t.Errorf("%s reads the run's conversation error %q as %q, want %q", c.who, why.text, run.ConversationError, want)
+			}
+			ev := c.reads.Event(ctx, events.Event{RunID: c.run, Payload: events.RunSleepPayload{ConversationError: why.text, Agent: events.AgentStopped}})
+			if got, sent := ev.Payload.(events.RunSleepPayload), (events.RunSleepPayload{ConversationError: want, Agent: events.AgentStopped}); got != sent {
+				t.Errorf("%s reads run.sleep as %+v, want %+v", c.who, got, sent)
+			}
+		}
+	}
+}
+
 // TestAnOutsideAgentReadsNoHoldTimeOfACarriedSession: in a carried
 // session's run.status event an agent outside its tree reads no hold time,
 // as it reads no wait; people and the owner's own agents read it.

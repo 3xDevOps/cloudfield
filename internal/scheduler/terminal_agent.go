@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,13 +35,13 @@ type shellWake struct{}
 func conversationReturns(profile harness.Profile, agent, session string, lost bool) (bool, string) {
 	switch {
 	case session == "":
-		return false, "no conversation was recorded"
+		return false, domain.ConversationUnrecorded
 	case lost:
-		return false, "the conversation was kept in this Isolated session's own copy of the home, which went with its sandbox"
+		return false, domain.ConversationLost
 	case len(profile.ResumeArgs) == 0:
-		return false, "Cloudfield has no resume command for " + agent
+		return false, domain.ConversationNoResume + agent
 	case !domain.ValidAgentSessionID(session):
-		return false, "the recorded conversation id is not one a command takes"
+		return false, domain.ConversationInvalidID
 	}
 	return true, ""
 }
@@ -94,7 +95,7 @@ func (s *Scheduler) terminalBoot(ctx context.Context, entry *supervised, run *do
 		session = ""
 	}
 	if ctx.Value(shellWake{}) != nil {
-		returns, why = false, "a new conversation was asked for"
+		returns, why = false, domain.ConversationNewAsked
 	}
 	if !returns {
 		s.mu.Lock()
@@ -208,9 +209,9 @@ func (s *Scheduler) syncTerminal(ctx context.Context, entry *supervised) (bool, 
 	why := recorded
 	code, exited := agentExit(state)
 	if exited {
-		why = fmt.Sprintf("the agent exited with code %d", code)
+		why = domain.AgentExited + strconv.Itoa(code)
 	} else if why == "" {
-		why = "the terminal runs a shell"
+		why = domain.TerminalShell
 	} else {
 		whyNot = ""
 	}

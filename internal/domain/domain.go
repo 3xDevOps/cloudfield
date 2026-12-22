@@ -213,6 +213,20 @@ const DiskLimitReasonPrefix = "disk limit: "
 // terminal runs no agent: mail does not start one, only a person does.
 const AgentNotRunningReasonPrefix = "agent not running: "
 
+// These are the words the server gives for why a Standard session has no
+// conversation open: AgentExited, before the exit code, or TerminalShell,
+// alone or before "; " and one of the others, or one of the others alone.
+// ConversationNoResume comes before the agent's name.
+const (
+	AgentExited            = "the agent exited with code "
+	TerminalShell          = "the terminal runs a shell"
+	ConversationUnrecorded = "no conversation was recorded"
+	ConversationLost       = "the conversation was kept in this Isolated session's own copy of the home, which went with its sandbox"
+	ConversationNoResume   = "Cloudfield has no resume command for "
+	ConversationInvalidID  = "the recorded conversation id is not one a command takes"
+	ConversationNewAsked   = "a new conversation was asked for"
+)
+
 // SandboxNotStartedReasonPrefix starts the reason of a session whose sandbox
 // did not start: nothing starts one again until a person resumes it.
 const SandboxNotStartedReasonPrefix = "sandbox did not start: "

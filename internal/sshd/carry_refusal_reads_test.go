@@ -11,6 +11,62 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
 
+// TestAConversationItemReadsAsItsSessionRecordDoes: the conversation item
+// of a carried session gives, to an Assistant that does not read the
+// session, the server's lead and then why no conversation is open as
+// run.get gives it: the line, or the server's own words as written. The
+// session's owner reads both as written, and so does their Assistant for
+// an ordinary session.
+func TestAConversationItemReadsAsItsSessionRecordDoes(t *testing.T) {
+	c := newLiftEnv(t)
+	f := keptFamily{testEnv: c.testEnv, t: t}
+	ada := c.member.ID
+	_, bob := addMember(t, c.testEnv, "Bob", domain.RoleCollaborator, false)
+	line := fmt.Sprintf(carry.HiddenLine, "Ada")
+	const restore, shell = "open the agent conversation: restore conversation quokka-1: quokka words", "the agent exited with code 0; no conversation was recorded"
+	for _, tc := range []struct {
+		name        string
+		mode        domain.LaunchMode
+		ordinary    bool
+		written     string
+		lead, agent string
+	}{
+		{"restore", domain.LaunchACP, false, restore, "Conversation not restored: ", line},
+		{"standard", domain.LaunchTUI, false, restore, "Agent not running: ", line},
+		{"shell", domain.LaunchTUI, false, shell, "Agent not running: ", shell},
+		{"ordinary", domain.LaunchACP, true, restore, "Conversation not restored: ", restore},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := f.session(tc.name)
+			run.Mode, run.ACP = tc.mode, tc.mode == domain.LaunchACP
+			if err := c.store.CreateRun(t.Context(), run); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.ordinary {
+				if _, err := c.db.AdoptCarriedTrees(t.Context(), ada, []domain.RunID{run.ID}, "dev-test", time.Now()); err != nil {
+					t.Fatalf("carry the tree: %v", err)
+				}
+			}
+			if err := c.db.TransferRun(t.Context(), run.ID, bob.ID); err != nil {
+				t.Fatal(err)
+			}
+			c.runs.mu.Lock()
+			c.runs.conversationErrs = map[domain.RunID]string{run.ID: tc.written}
+			c.runs.mu.Unlock()
+			if it := attentionItems(t, c.testEnv, bob.ID, protocol.AttentionListParams{})[run.ID]; it.Kind != protocol.AttentionKindConversation || it.Reason != tc.lead+tc.written {
+				t.Errorf("Bob reads %+v, want %q", it, tc.lead+tc.written)
+			}
+			items, _ := assistantItems(t, c.testEnv, bob.ID)
+			if it := items[run.ID]; it.Kind != protocol.AttentionKindConversation || it.Reason != tc.lead+tc.agent {
+				t.Errorf("Bob's Assistant reads %+v, want %q", it, tc.lead+tc.agent)
+			}
+			if got := assistantRun(t, c.testEnv, bob.ID, run.ID).ConversationError; got != tc.agent {
+				t.Errorf("Bob's Assistant reads the record's conversation error %q, want %q", got, tc.agent)
+			}
+		})
+	}
+}
+
 // TestRunGetReadsACarriedSessionsRefusalsByKind: run.get gives another
 // member's Assistant the line in place of git's error and the note of a
 // carried session's unpublished branch, no branch its agent named, and the
