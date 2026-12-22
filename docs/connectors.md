@@ -718,8 +718,9 @@ time on purpose, pass a new `idempotency_key`.
   `refused` when a launch on that account would be refused, such as an owner
   who is not signed in.
 - `fallback`: with neither `fallback_account_member_ids` nor `no_fallback`, a
-  launch whose account has used 95% of a usage window moves to the usable
-  account with the most usage left.
+  launch whose account has used 95% of a usage window, or its Claude Code
+  login the lower [usage limit](agents.md#use-only-part-of-a-plan) its owner set,
+  moves to the usable account with the most usage left.
 - With `workspace_id`, its templates, each with its `version` and `params`,
   every placeholder of its task with `required` when it has no default (the
   defaults and tasks are under `untrusted`); pass `version` to

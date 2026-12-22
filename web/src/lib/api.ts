@@ -1337,6 +1337,8 @@ export const api = {
     call<unknown>('agent.login.share', { agent, login_id: loginID, shared }),
   agentLoginUsageCredits: (agent: string, loginID: string, usageCredits: boolean) =>
     call<unknown>('agent.login.usage_credits', { agent, login_id: loginID, usage_credits: usageCredits }),
+  agentLoginUsageLimit: (agent: string, loginID: string, usageLimit: number) =>
+    call<unknown>('agent.login.usage_limit', { agent, login_id: loginID, usage_limit: usageLimit }),
   agentModels: (name: string, accountMemberID?: string, refresh?: boolean) =>
     call<AgentModelsResult>('agent.models', {
       name,

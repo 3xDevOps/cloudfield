@@ -238,9 +238,9 @@ func TestIntegrationSeveralLoginsEndToEnd(t *testing.T) {
 	second := domain.Account{Member: e.ada.id, Login: rows[1].ID}
 	usage.set(domain.AccountOf(e.ada.id), 30)
 	usage.set(second, 20)
-	if out := cli("agent", "logins"); out != "#  LOGIN    KIND          PLAN  EMAIL                    ORGANISATION  USAGE  AUTOMATIC  SHARES  CREDITS  BILLED  YOUR SESSIONS\n"+
-		"1  default  subscription  -     -                        -              30%   on         on      off      -       0\n"+
-		"2  second   subscription  max   ada@second.example.test  Second Org     20%   on         on      off      -       0\n" {
+	if out := cli("agent", "logins"); out != "#  LOGIN    KIND          PLAN  EMAIL                    ORGANISATION  USAGE  AUTOMATIC  SHARES  CREDITS  LIMIT  BILLED  YOUR SESSIONS\n"+
+		"1  default  subscription  -     -                        -              30%   on         on      off      100%   -       0\n"+
+		"2  second   subscription  max   ada@second.example.test  Second Org     20%   on         on      off      100%   -       0\n" {
 		t.Fatalf("agent logins after the add:\n%s", out)
 	}
 
@@ -490,6 +490,66 @@ func TestIntegrationSeveralLoginsUsageCredits(t *testing.T) {
 	}
 	if onDefault, _ := credits(); !onDefault {
 		t.Fatal("the default login's usage credits went off with the run-out; want the switch as Ada set it")
+	}
+}
+
+// TestIntegrationSeveralLoginsUsageLimit: Ada limits her default login, at
+// 60% of its window, to 50%. A launch starts on her second login while the
+// session already on the default one keeps going; back at 100%, a launch
+// starts on the default login again.
+func TestIntegrationSeveralLoginsUsageLimit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	rt := newCountedRuntime()
+	usage := &stubLoginUsage{used: map[domain.Account]float64{}}
+	e := &coordEnv{rt: rt, image: "e2e/fake", usage: usage}
+	srv := e.seed(ctx, t, false)
+	signInDefault(t, e.dataDir, e.ada.id)
+	second := domain.LoginID("lgn-second0000")
+	addLogin(ctx, t, srv, e.dataDir, e.ada.id, second, "second")
+	usage.set(domain.AccountOf(e.ada.id), 60)
+	usage.set(domain.Account{Member: e.ada.id, Login: second}, 20)
+	ada := newCLIUser(t, buildCLIBinary(t), srv.addr, e.keyPath)
+	cli := func(args ...string) string {
+		t.Helper()
+		out, stderr, code := ada.cli(args...)
+		if code != 0 {
+			t.Fatalf("cloudfield %v exited %d: %s", args, code, stderr)
+		}
+		return out
+	}
+	ctrl, client := srv.control(t, e.ada.key)
+	defer func() { _ = client.Close() }()
+	agent := newCuedClaude(t)
+	launches := 0
+	launch := func(task string) protocol.Run {
+		t.Helper()
+		rt.script(task, agent.run)
+		id := strings.Fields(cli("session", task, "--agent", "claude", "--mode", "background"))[1]
+		launches++
+		agent.started(t, launches)
+		return waitLoginRun(t, ctrl, id, func(r protocol.Run) bool { return r.Status == string(domain.RunRunning) })
+	}
+
+	before := launch("work with no limit")
+	if before.AccountLogin != "" {
+		t.Fatalf("with no limit the launch started on login %q; want the default login", before.AccountLogin)
+	}
+	if out := cli("agent", "logins", "limit", "default", "50"); !strings.HasPrefix(out, "login default: once its 5 hour or 7 day usage reads 50% or more") {
+		t.Fatalf("agent logins limit default 50 printed %q", out)
+	}
+	if out := cli("agent", "logins"); !strings.Contains(out, "60%   on         on      off      50%    -") {
+		t.Fatalf("agent logins with the default login limited to 50%%:\n%s", out)
+	}
+	if run := launch("work past the limit"); run.AccountLogin != string(second) {
+		t.Fatalf("with the default login limited to 50%% the launch started on login %q; want second", run.AccountLogin)
+	}
+	if run := waitLoginRun(t, ctrl, before.ID, func(protocol.Run) bool { return true }); run.Status != string(domain.RunRunning) || run.AccountLogin != "" || rt.runStarts(run.ID) != 1 {
+		t.Fatalf("the session is %s on login %q after %d containers; want it still running in its first, on the default login", run.Status, run.AccountLogin, rt.runStarts(run.ID))
+	}
+	cli("agent", "logins", "limit", "default", "100")
+	if run := launch("work with the limit gone"); run.AccountLogin != "" {
+		t.Fatalf("back at 100%% the launch started on login %q; want the default login", run.AccountLogin)
 	}
 }
 
