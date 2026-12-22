@@ -489,6 +489,7 @@ type sidecar struct {
 	ExitCode         int        `json:"exit_code"`
 	EvidenceIdentity string     `json:"evidence_identity,omitempty"`
 	BridgeDigest     string     `json:"bridge_digest,omitempty"`
+	WorkerLayout     string     `json:"worker_layout,omitempty"`
 	BridgePath       string     `json:"bridge_path,omitempty"`
 	CoordDir         string     `json:"coord_dir,omitempty"`
 	GitAuthorEmail   string     `json:"git_author_email,omitempty"`
@@ -674,6 +675,7 @@ func (e *supervised) sidecar() sidecar {
 		ExitCode:            e.exitCode,
 		EvidenceIdentity:    e.evidenceIdentity,
 		BridgeDigest:        e.bridgeDigest,
+		WorkerLayout:        e.workerLayout,
 		BridgePath:          e.bridgePath,
 		CoordDir:            e.coordDir,
 		GitAuthorEmail:      e.gitAuthorEmail,

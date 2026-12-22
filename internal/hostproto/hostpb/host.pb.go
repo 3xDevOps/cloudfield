@@ -1741,8 +1741,14 @@ func (x *GuestSocket) GetLoopback() bool {
 type HomeShare struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A guest path only.
-	Target        string `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
-	ReadOnly      bool   `protobuf:"varint,2,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`
+	Target   string `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
+	ReadOnly bool   `protobuf:"varint,2,opt,name=read_only,json=readOnly,proto3" json:"read_only,omitempty"`
+	// The VM keeps what the session writes over the share, and the primary
+	// serves it read-only.
+	Overlay bool `protobuf:"varint,3,opt,name=overlay,proto3" json:"overlay,omitempty"`
+	// The share is one file the agent rewrites in place: the VM holds a
+	// truncate of it until the first write.
+	Pinned        bool `protobuf:"varint,4,opt,name=pinned,proto3" json:"pinned,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1787,6 +1793,20 @@ func (x *HomeShare) GetTarget() string {
 func (x *HomeShare) GetReadOnly() bool {
 	if x != nil {
 		return x.ReadOnly
+	}
+	return false
+}
+
+func (x *HomeShare) GetOverlay() bool {
+	if x != nil {
+		return x.Overlay
+	}
+	return false
+}
+
+func (x *HomeShare) GetPinned() bool {
+	if x != nil {
+		return x.Pinned
 	}
 	return false
 }
@@ -2121,10 +2141,12 @@ const file_host_proto_rawDesc = "" +
 	"\vGuestSocket\x12\x12\n" +
 	"\x04port\x18\x01 \x01(\rR\x04port\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12\x1a\n" +
-	"\bloopback\x18\x03 \x01(\bR\bloopback\"@\n" +
+	"\bloopback\x18\x03 \x01(\bR\bloopback\"r\n" +
 	"\tHomeShare\x12\x16\n" +
 	"\x06target\x18\x01 \x01(\tR\x06target\x12\x1b\n" +
-	"\tread_only\x18\x02 \x01(\bR\breadOnly\"\xbd\x01\n" +
+	"\tread_only\x18\x02 \x01(\bR\breadOnly\x12\x18\n" +
+	"\aoverlay\x18\x03 \x01(\bR\aoverlay\x12\x16\n" +
+	"\x06pinned\x18\x04 \x01(\bR\x06pinned\"\xbd\x01\n" +
 	"\rCheckoutStage\x12\x1f\n" +
 	"\vpack_digest\x18\x01 \x01(\tR\n" +
 	"packDigest\x12\x16\n" +

@@ -66,6 +66,7 @@ func newAdmitting(h *lot, service *picking) *admitting {
 		Key:   firstOfA, Selector: service, Reservations: workerplacement.Dir(h.t.TempDir()),
 		Limits: func(context.Context, workerplacement.Scope, workerplacement.Request) error { return nil },
 		Unused: func(context.Context, workerplacement.Scope, string, int64) error { return nil },
+		Called: func(context.Context, workerplacement.Scope, string, int64) (int64, error) { return 0, nil },
 		Now:    func() time.Time { return h.clock },
 	}, c.links))
 	if err != nil {

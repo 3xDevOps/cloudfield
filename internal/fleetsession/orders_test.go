@@ -90,14 +90,25 @@ func (y *yard) Stop(context.Context, string, time.Duration) error { return nil }
 func (y *yard) End(context.Context, string) error                 { return nil }
 func (y *yard) Save(context.Context, string) error                { return nil }
 func (y *yard) Restore(context.Context, string) error             { return nil }
-func (y *yard) Pause(context.Context, string) error               { return nil }
-func (y *yard) Resume(context.Context, string) error              { return nil }
+func (y *yard) Pause(_ context.Context, key string) error         { return y.pause(key, true) }
+func (y *yard) Resume(_ context.Context, key string) error        { return y.pause(key, false) }
 func (y *yard) Destroy(context.Context, string) error             { return nil }
 func (y *yard) Freeze(string) (bool, error)                       { return true, nil }
 func (y *yard) Thaw(string) error                                 { return nil }
 func (y *yard) MemoryMiB(string) (int64, error)                   { return 0, nil }
 
 // did is every create and start the engine was asked for.
+func (y *yard) pause(key string, paused bool) error {
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	v := y.vms[key]
+	if v == nil {
+		return runtime.ErrNotFound
+	}
+	v.Paused = paused
+	return nil
+}
+
 func (y *yard) did() []string {
 	y.mu.Lock()
 	defer y.mu.Unlock()
@@ -114,6 +125,8 @@ type lot struct {
 	service *Residents
 	// clock is the service's time.
 	clock time.Time
+	// room is what the machine measures of itself for a start.
+	room scheduler.MachineStatus
 	// entering, when set, runs as a call that makes or first starts a VM
 	// passes the machine's gate, with the number of such calls so far.
 	entering func(entered int)
@@ -153,7 +166,7 @@ func (h *lot) open(statements bool) {
 		h.t.Fatal(err)
 	}
 	h.s, h.entered = s, 0
-	h.teams = hostvm.NewTeams(h.yard, &lists{}, &group{}, func() scheduler.MachineStatus { return scheduler.MachineStatus{} }, h.dir, s.Team,
+	h.teams = hostvm.NewTeams(h.yard, &lists{}, &group{}, func() scheduler.MachineStatus { return h.room }, h.dir, s.Team,
 		func(string) (func(), error) {
 			h.entered++
 			if h.entering != nil {

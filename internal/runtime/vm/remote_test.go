@@ -31,10 +31,36 @@ type fakeHosts struct {
 	listFails   int
 	unreachable bool
 	groupFrozen bool
+	// host and generation are where the test's VMs are, and moved what
+	// OnMoved was given.
+	host       domain.HostID
+	generation int64
+	moved      func(run string, host domain.HostID, generation int64)
+}
+
+func (f *fakeHosts) OnMoved(moved func(run string, host domain.HostID, generation int64)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.moved = moved
+}
+
+// move has every VM made again on host at generation, running, and tells
+// what OnMoved was given of run-a.
+func (f *fakeHosts) move(host domain.HostID, generation int64) {
+	f.mu.Lock()
+	f.host, f.generation = host, generation
+	for _, v := range f.vms {
+		v.Generation = generation
+	}
+	moved := f.moved
+	f.mu.Unlock()
+	if moved != nil {
+		moved("run-a", host, generation)
+	}
 }
 
 func newFakeHosts(runs ...string) *fakeHosts {
-	f := &fakeHosts{on: map[string]bool{}, vms: map[string]*hostpb.VMState{}}
+	f := &fakeHosts{on: map[string]bool{}, vms: map[string]*hostpb.VMState{}, host: "machine-1", generation: 3}
 	for _, run := range runs {
 		f.on[run] = true
 	}
@@ -46,7 +72,7 @@ func (f *fakeHosts) Machine(_ context.Context, run string) (domain.HostID, int64
 	defer f.mu.Unlock()
 	f.lookups++
 	if f.on[run] {
-		return "machine-1", 3, nil
+		return f.host, f.generation, nil
 	}
 	return "", 0, nil
 }
@@ -56,7 +82,7 @@ func (f *fakeHosts) Runs(context.Context) ([]HostRun, error) {
 	defer f.mu.Unlock()
 	var runs []HostRun
 	for run := range f.vms {
-		runs = append(runs, HostRun{Run: run, Host: "machine-1", Generation: 3})
+		runs = append(runs, HostRun{Run: run, Host: f.host, Generation: f.generation})
 	}
 	return runs, nil
 }
@@ -77,7 +103,7 @@ func (f *fakeHosts) Call(_ context.Context, host domain.HostID, req *hostpb.Call
 	if f.unreachable {
 		return nil, errors.New("machine-1 is unreachable")
 	}
-	if host != "machine-1" || req.GetGeneration() != 3 {
+	if host != f.host || req.GetGeneration() != f.generation {
 		return &hostpb.CallReply{Status: hostcall.StatusRefused, Error: "wrong machine or generation"}, nil
 	}
 	run := req.GetRunId()
@@ -93,7 +119,7 @@ func (f *fakeHosts) Call(_ context.Context, host domain.HostID, req *hostpb.Call
 			return &hostpb.CallReply{Status: hostcall.StatusRefused, Error: "no reservation"}, nil
 		}
 		f.specs = append(f.specs, req.GetSpec())
-		v = &hostpb.VMState{RunId: run, Generation: 3, Image: req.GetSpec().GetImage(), User: req.GetSpec().GetUser(), Env: req.GetSpec().GetEnv(),
+		v = &hostpb.VMState{RunId: run, Generation: f.generation, Image: req.GetSpec().GetImage(), User: req.GetSpec().GetUser(), Env: req.GetSpec().GetEnv(),
 			WorkingDir: req.GetSpec().GetWorkingDir(), Sudo: req.GetSpec().GetSudo()}
 		f.vms[run] = v
 	case "boot":
@@ -113,11 +139,11 @@ func (f *fakeHosts) Call(_ context.Context, host domain.HostID, req *hostpb.Call
 		return &hostpb.CallReply{Status: hostcall.StatusInterrupted}, nil
 	}
 	// A call's answer carries no environment or user.
-	st := &hostpb.VMState{RunId: run, Generation: 3, Booted: v.GetBooted(), Boots: v.GetBoots(), Saved: v.GetSaved(), Snapshot: v.GetSnapshot(), Exited: v.GetExited()}
+	st := &hostpb.VMState{RunId: run, Generation: f.generation, Booted: v.GetBooted(), Boots: v.GetBoots(), Saved: v.GetSaved(), Snapshot: v.GetSnapshot(), Exited: v.GetExited()}
 	return &hostpb.CallReply{Status: hostcall.StatusDone, State: st}, nil
 }
 
-func (f *fakeHosts) List(context.Context, domain.HostID) (*hostpb.ListReply, error) {
+func (f *fakeHosts) List(_ context.Context, host domain.HostID) (*hostpb.ListReply, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.listFails > 0 {
@@ -125,6 +151,10 @@ func (f *fakeHosts) List(context.Context, domain.HostID) (*hostpb.ListReply, err
 		return nil, errors.New("machine-1 is unreachable")
 	}
 	reply := &hostpb.ListReply{GroupFrozen: f.groupFrozen}
+	// Only the machine the VMs are on lists them.
+	if host != f.host {
+		return reply, nil
+	}
 	for _, v := range f.vms {
 		reply.Vms = append(reply.Vms, v)
 	}

@@ -233,7 +233,8 @@ func TestAComposedCreateIsSettledAsTheHoldingItStored(t *testing.T) {
 			}
 			return nil
 		},
-		Now: func() time.Time { return w.clock },
+		Called: func(context.Context, workerplacement.Scope, string, int64) (int64, error) { return 0, nil },
+		Now:    func() time.Time { return w.clock },
 	}
 	if placer, composeErr := workerplacement.Compose(parts); !errors.Is(composeErr, workerplacement.ErrOff) || placer != nil {
 		t.Fatalf("Compose of parts that are not switched on = %v, %v", placer, composeErr)

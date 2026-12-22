@@ -21,10 +21,14 @@ import (
 
 // hostIDExtension carries the id of the host a connection authenticated
 // as; hostJoinExtension marks a join whose code is spent once the
-// signature is verified.
+// signature is verified. hostKeyExtension carries, in authorized_keys
+// form, the key whose signature the handshake verified.
 const (
 	hostIDExtension   = "aether-host-id"
 	hostJoinExtension = "aether-host-join"
+	hostKeyExtension  = "aether-host-key"
+	// workerExtension marks the connection of a certified worker.
+	workerExtension = "aether-worker"
 )
 
 // The banners a host connection is refused with. A host shows them as
@@ -133,6 +137,11 @@ func (s *Server) verifiedKey(cm ssh.ConnMetadata, key ssh.PublicKey, perms *ssh.
 		if err := s.admitHost(ctx, cm, domain.HostID(id)); err != nil {
 			return nil, err
 		}
+		perms.Extensions[hostKeyExtension] = string(ssh.MarshalAuthorizedKey(key))
+		return perms, nil
+	}
+	if perms.Extensions[workerExtension] != "" {
+		perms.Extensions[hostKeyExtension] = string(ssh.MarshalAuthorizedKey(key))
 		return perms, nil
 	}
 	if perms.Extensions[hostJoinExtension] == "" {
@@ -148,7 +157,7 @@ func (s *Server) verifiedKey(cm ssh.ConnMetadata, key ssh.PublicKey, perms *ssh.
 		return nil, fmt.Errorf("sshd: host join: %w", err)
 	}
 	slog.Info("sshd: a host joined", "host", h.ID, "name", h.Name, "key", ssh.FingerprintSHA256(key), "addr", h.JoinedAddr)
-	return &ssh.Permissions{Extensions: map[string]string{hostIDExtension: string(h.ID), hostJoinExtension: "1"}}, nil
+	return &ssh.Permissions{Extensions: map[string]string{hostIDExtension: string(h.ID), hostJoinExtension: "1", hostKeyExtension: h.PublicKey}}, nil
 }
 
 func newJoinCode() string {

@@ -295,6 +295,14 @@ switch: they follow what a join wrote.
 
 The three sections below describe them.
 
+A second switch, `CLOUDFIELD_WORKER_SESSIONS=1`, asks `host serve` on a
+machine that joined a fleet to make session VMs for the teams the fleet
+assigns it. It counts only together with `CLOUDFIELD_WORKER_PREVIEW=1`. In
+this release it cannot serve: with both set, `host serve` names the parts
+it lacks and exits, and the machine reports nothing to its fleet. Leave it
+unset. Without it `host serve` tests and reports the machine as described
+below and takes no team's order.
+
 ## Check a machine
 
 `host selftest` reads the settings that decide whether a machine is fit

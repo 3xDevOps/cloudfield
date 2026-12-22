@@ -1,0 +1,559 @@
+//go:build linux
+
+package server
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/3xDevOps/cloudfield/internal/artifact"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/fleetlink"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
+	"github.com/3xDevOps/cloudfield/internal/operator"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/sshd/workerlink"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/teamlimit"
+	"github.com/3xDevOps/cloudfield/internal/workeradmission"
+	"github.com/3xDevOps/cloudfield/internal/workercapture"
+	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/3xDevOps/cloudfield/internal/workerlifecycle"
+	"github.com/3xDevOps/cloudfield/internal/workerplacement"
+	"github.com/3xDevOps/cloudfield/internal/workerpoint"
+	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
+	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
+)
+
+const (
+	// workerReadEvery is how soon a read of the team's view that is due,
+	// or that failed, is made again.
+	workerReadEvery = 10 * time.Second
+	// workerReadTimeout bounds one read, from its dial to its answer.
+	workerReadTimeout = 30 * time.Second
+)
+
+// workerConn is what the controller asks of a worker's connection, beside
+// a create and a first boot.
+type workerConn interface {
+	comparable
+	workeradmission.Calls
+	// Admitted is the worker's own stored record of the create of
+	// generation of run, for the link's team and controller only.
+	Admitted(ctx context.Context, run string, generation int64) (workercheck.Admission, error)
+	// Made is Admitted answered only where the worker would first start
+	// the VM that create made.
+	Made(ctx context.Context, run string, generation int64) (workercheck.Admission, error)
+	// Linked returns nil once the connection carries calls, and Thaw
+	// lifts the worker's hold on the VMs it has for this controller.
+	Linked(ctx context.Context) error
+	Thaw(ctx context.Context) error
+	// Abort closes the connection. It waits for nothing of the
+	// controller's.
+	Abort()
+}
+
+// workers is one controller's admitted links and the placer that creates
+// on them.
+type workers[C workerConn] struct {
+	scope   workeradmission.Scope
+	placing workerplacement.Scope
+	control *workeradmission.Control[C]
+	placer  *workerplacement.Placer
+	// opened is told each worker whose new link carries calls and is
+	// thawed; nil is told nothing.
+	opened func(worker string)
+}
+
+// newWorkers composes the admission and placement of cfg under dataDir.
+// hostKey is the private half of the server's SSH host key. unused and
+// called are workerplacement.Config's, and failed is told each read of the
+// team's view that installed none. It dials nothing: Control.Run reads,
+// and the placer asks only when it is called.
+func newWorkers[C workerConn](cfg WorkerSessions, dataDir string, hostKey ed25519.PrivateKey, policy *operator.Policy,
+	unused func(ctx context.Context, scope workerplacement.Scope, session string, generation int64) error,
+	called func(ctx context.Context, scope workerplacement.Scope, session string, generation int64) (int64, error), failed func(error)) (*workers[C], error) {
+	if len(hostKey) != ed25519.PrivateKeySize || cfg.Epoch < 1 || unused == nil || called == nil {
+		return nil, errors.New("sessions on workers need the server's Ed25519 host key, an epoch from 1 and the record of calls made on worker links")
+	}
+	public := hostKey.Public().(ed25519.PublicKey)
+	name := placementv1.ControllerName(public)
+	w := &workers[C]{
+		scope:   workeradmission.Scope{Operator: cfg.Operator, Cell: cfg.Cell, Team: cfg.Team, ControllerKey: name, Epoch: uint64(cfg.Epoch)},
+		placing: workerplacement.Scope{Operator: cfg.Operator, Cell: cfg.Cell, Team: cfg.Team, Controller: name, Epoch: cfg.Epoch},
+	}
+	dir := filepath.Join(dataDir, "workers")
+	admission := filepath.Join(dir, "admission")
+	if err := os.MkdirAll(admission, 0o700); err != nil {
+		return nil, fmt.Errorf("sessions on workers: %w", err)
+	}
+	source := cfg.Source
+	if source == nil {
+		connect, host, err := readerConnection(cfg)
+		if err != nil {
+			return nil, err
+		}
+		source = func(r workeradmission.Reports) (workeradmission.Source, error) {
+			return workeradmission.NewClient(workeradmission.ClientConfig{
+				Scope: w.scope, Connect: connect, Host: host, Reports: r, Rand: rand.Reader, Timeout: workerReadTimeout, Retry: workerReadEvery,
+			})
+		}
+	}
+	var err error
+	if w.control, err = workeradmission.NewControl[C](workeradmission.ControlConfig{
+		Anchor: cfg.Anchor, Scope: w.scope, HostKey: public, Reader: cfg.Reader.Pin, Dir: admission, Source: source,
+		Failed: failed, Every: workerReadEvery, Timeout: workerReadTimeout, Rand: rand.Reader, Now: time.Now,
+	}); err != nil {
+		return nil, err
+	}
+	if w.placer, err = workerplacement.Compose(workerplacement.Parts[C]{
+		On: true, Scope: w.placing, Key: hostKey, Service: cfg.Service, Certificate: cfg.Certificate, Path: cfg.Path,
+		HoldPath: cfg.HoldPath, FinalizePath: cfg.FinalizePath,
+		Reservations: workerplacement.Dir(filepath.Join(dir, "reservations")), Links: w.control.Links,
+		Limits: placementLimits(policy), Unused: unused, Called: called, Now: time.Now,
+	}); err != nil {
+		return nil, err
+	}
+	return w, nil
+}
+
+// readerConnection is workeradmission.ClientConfig's Connect and Host for
+// cfg.Reader: a connection of its own for each request, accepted only
+// from the pinned key, that shows cfg.Certificate.
+func readerConnection(cfg WorkerSessions) (connect func(context.Context) (*tls.Conn, error), host string, err error) {
+	client, err := cfg.Reader.ClientAs(cfg.Certificate)
+	if err != nil {
+		return nil, "", err
+	}
+	u, err := url.Parse(cfg.Reader.URL)
+	if err != nil {
+		return nil, "", err
+	}
+	address := u.Host
+	if u.Port() == "" {
+		address = net.JoinHostPort(u.Hostname(), "443")
+	}
+	dialer := &tls.Dialer{Config: client.Transport.(*http.Transport).TLSClientConfig}
+	return func(ctx context.Context) (*tls.Conn, error) {
+		conn, dialErr := dialer.DialContext(ctx, "tcp", address)
+		if dialErr != nil {
+			return nil, dialErr
+		}
+		return conn.(*tls.Conn), nil
+	}, u.Host, nil
+}
+
+// placementLimits is workerplacement.Config.Limits over the team's signed
+// limits: a VM is refused while no signed document is applied, while the
+// operator holds the team's starts, and when its own ceilings are above
+// the team's. The team's total is the scheduler's to hold and each
+// worker's to enforce.
+func placementLimits(policy *operator.Policy) func(context.Context, workerplacement.Scope, workerplacement.Request) error {
+	return func(_ context.Context, scope workerplacement.Scope, r workerplacement.Request) error {
+		st := policy.Status()
+		switch {
+		case st.SignedSeq == 0:
+			return errors.New("no signed limits document is applied to this controller")
+		case st.TeamID != scope.Team:
+			return fmt.Errorf("the signed limits applied are of team %q", st.TeamID)
+		}
+		if err := policy.CheckStart(); err != nil {
+			return err
+		}
+		cpu, err := teamlimit.MilliCores(int64(st.Limits.VCPUs))
+		switch {
+		case err != nil:
+			return err
+		case cpu > 0 && r.Shape.CPUMillis > cpu:
+			return fmt.Errorf("the VM's CPU ceiling is above the team's limit of %d vCPUs", st.Limits.VCPUs)
+		case st.Limits.MemoryBytes > 0 && r.Shape.MemoryBytes > st.Limits.MemoryBytes:
+			return fmt.Errorf("the VM's memory ceiling is above the team's limit of %d bytes", st.Limits.MemoryBytes)
+		}
+		return nil
+	}
+}
+
+// admit opens the link of a worker's connection that brought p, and
+// returns the team certificate the worker is to be shown and what ends the
+// link once the connection is gone. p.PeerKey is the key the connection's
+// own handshake proved. An error admits nothing: the connection is closed
+// having been told nothing of the team.
+func (w *workers[C]) admit(p workeradmission.Presented, conn C) (teamCertificate string, ended func(), err error) {
+	if teamCertificate, err = w.control.TeamCertificate(time.Now()); err != nil {
+		return "", nil, err
+	}
+	k, err := w.control.Open(p, conn, conn.Abort)
+	if err != nil {
+		return "", nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), workerReadTimeout)
+	go func() {
+		defer cancel()
+		thawErr := w.thaw(ctx, k.Worker, conn)
+		switch {
+		case thawErr != nil && ctx.Err() == nil:
+			slog.Warn("server: the team's VMs on a worker were not thawed after its link opened", "worker", k.Worker, "error", thawErr)
+		case thawErr == nil && w.opened != nil:
+			w.opened(k.Worker)
+		}
+	}()
+	return teamCertificate, func() {
+		cancel()
+		w.control.Close(k)
+	}, nil
+}
+
+// thaw lifts worker's hold on the team's VMs once conn carries calls: a
+// worker holds them from its own restart, and from the time its link to
+// this controller was lost, until the controller is back on an admitted
+// link. Nothing is thawed on a connection that is no longer the link the
+// controller admits for worker.
+func (w *workers[C]) thaw(ctx context.Context, worker string, conn C) error {
+	if err := conn.Linked(ctx); err != nil {
+		return err
+	}
+	switch on, _, err := w.reach(ctx, worker); {
+	case err != nil:
+		return err
+	case on != conn:
+		return errors.New("the worker's admitted link is another connection now")
+	}
+	return conn.Thaw(ctx)
+}
+
+// reach is the connection of the link worker has open now, and whether it
+// serves existing residents only. It is asked again before every call: a
+// link that a review ended carries no later one.
+func (w *workers[C]) reach(_ context.Context, worker string) (conn C, residentOnly bool, err error) {
+	k, residentOnly, err := w.control.ForResident(w.scope, worker)
+	if err != nil {
+		return conn, false, err
+	}
+	return k.Conn, residentOnly, nil
+}
+
+func (w *workers[C]) assignedOrder(r workerplacement.Reservation) (workeradmission.Entry, error) {
+	order, err := w.control.Assigned(w.scope, r.Worker)
+	switch {
+	case err != nil:
+		return workeradmission.Entry{}, err
+	case order.OrderRef != r.OrderRef || order.OrderSeq != uint64(r.Seq):
+		return workeradmission.Entry{}, fmt.Errorf("worker %s is not assigned under the order generation %d of session %s was selected with", r.Worker, r.Request.Generation, r.Request.Session)
+	}
+	return order, nil
+}
+
+// staging is what a stage for the create r is of goes out under: the
+// order the controller's view assigns the worker r selected now, which
+// must be the one r was selected under, and a check that holds only while
+// r is still the stored, open reservation of its generation, with the
+// same worker, order, create and spec.
+func (w *workers[C]) staging(run domain.RunID, r workerplacement.Reservation) (workeradmission.Entry, func(context.Context) error, error) {
+	return w.stageBinding(run, r, false)
+}
+
+// A closed selection still identifies what must be discarded. It never
+// authorizes a new transfer, and a made VM precludes a discard.
+func (w *workers[C]) stageBinding(run domain.RunID, r workerplacement.Reservation, discard bool) (workeradmission.Entry, func(context.Context) error, error) {
+	none := workeradmission.Entry{}
+	generation := r.Request.Generation
+	if r.Request.Session != string(run) || r.Worker == "" || r.Request.CreateID == "" || r.Seq < 1 || (r.Closed && !discard) {
+		return none, nil, fmt.Errorf("the reservation is no usable selection of a worker for session %s", run)
+	}
+	order, err := w.assignedOrder(r)
+	if err != nil {
+		return none, nil, err
+	}
+	return order, func(context.Context) error {
+		now, ok, readErr := w.placer.Reservation(string(run), generation)
+		switch {
+		case readErr != nil:
+			return readErr
+		case !ok || (now.Closed && !discard) || (discard && now.Create.State == hostcall.StatusDone) || now.Worker != r.Worker || now.OrderRef != r.OrderRef || now.Seq != r.Seq ||
+			now.Request.CreateID != r.Request.CreateID || now.Spec != r.Spec:
+			return fmt.Errorf("generation %d of session %s is no longer reserved on worker %s as it was staged for", generation, run, r.Worker)
+		}
+		return nil
+	}, nil
+}
+
+// made returns the stored reservation of generation of session once its
+// create is answered as made. Closing the dispatch window does not
+// invalidate a VM confirmed after its reply was lost.
+func (w *workers[C]) made(session string, generation int64) (workerplacement.Reservation, error) {
+	r, ok, err := w.placer.Reservation(session, generation)
+	switch {
+	case err != nil:
+		return workerplacement.Reservation{}, err
+	case !ok:
+		return workerplacement.Reservation{}, fmt.Errorf("no create is reserved for generation %d of session %s", generation, session)
+	case r.Closed && r.Create.State != hostcall.StatusDone:
+		return workerplacement.Reservation{}, workerplacement.ErrExpired
+	case r.Create.State != hostcall.StatusDone:
+		return workerplacement.Reservation{}, fmt.Errorf("%w: what is stored of its answer is %q", workerplacement.ErrUnsettled, r.Create.State)
+	}
+	return r, nil
+}
+
+// admitted is what the controller kept of the create of generation of
+// session and the record its worker made of it, read from that worker
+// alone on the link it has open. A record that is not of the stored
+// statement's create is refused: nothing in it is taken on the worker's
+// word but when the worker first accepted the create.
+func (w *workers[C]) admitted(ctx context.Context, session string, generation int64) (workercapture.Admitted, error) {
+	r, err := w.made(session, generation)
+	if err != nil {
+		return workercapture.Admitted{}, err
+	}
+	return w.admissionOf(ctx, r)
+}
+
+// admissionOf is the worker's stored admission of the create r is of,
+// which says that the worker accepted the create and not that it made
+// the VM.
+func (w *workers[C]) admissionOf(ctx context.Context, r workerplacement.Reservation) (workercapture.Admitted, error) {
+	return w.recordOf(ctx, r, func(conn C, session string, generation int64) (workercheck.Admission, error) {
+		return conn.Admitted(ctx, session, generation)
+	})
+}
+
+// madeOf is admissionOf answered only where the worker's own record says
+// the create was answered as made, as its first boot requires: what a
+// create whose answer was lost is settled on. An older worker refuses the
+// ask, and nothing falls back to the admission.
+func (w *workers[C]) madeOf(ctx context.Context, r workerplacement.Reservation) (workercapture.Admitted, error) {
+	return w.recordOf(ctx, r, func(conn C, session string, generation int64) (workercheck.Admission, error) {
+		return conn.Made(ctx, session, generation)
+	})
+}
+
+func (w *workers[C]) recordOf(ctx context.Context, r workerplacement.Reservation, read func(conn C, session string, generation int64) (workercheck.Admission, error)) (workercapture.Admitted, error) {
+	statement, selected := r.Statement()
+	if !selected || r.Operator != w.placing.Operator || statement.Cell != w.placing.Cell || statement.Team != w.placing.Team ||
+		statement.Controller != w.placing.Controller || statement.Epoch != w.placing.Epoch || statement.CreateID == "" {
+		return workercapture.Admitted{}, workerplacement.ErrNoSelection
+	}
+	session, generation := statement.Session, statement.Generation
+	conn, _, err := w.reach(ctx, r.Worker)
+	if err != nil {
+		return workercapture.Admitted{}, err
+	}
+	a, err := read(conn, session, generation)
+	switch {
+	case err != nil:
+		return workercapture.Admitted{}, fmt.Errorf("worker %s's record of the create: %w", r.Worker, err)
+	case a.Under != workercheck.UnderOrder || a.GrantID != r.OrderRef || a.LeaseID != "" ||
+		a.CreateID != statement.CreateID || a.Epoch != statement.Epoch || a.Seq != statement.Seq || a.CreatedAt.IsZero():
+		return workercapture.Admitted{}, fmt.Errorf("worker %s's record is not of the create this controller stored for generation %d of session %s", r.Worker, generation, session)
+	}
+	return workercapture.Admitted{Statement: statement, OrderRef: r.OrderRef, Admission: a}, nil
+}
+
+// reserved is nil only while dst is the worker this controller's stored,
+// open reservation of dst's session selected for dst's generation. The
+// create need not have left yet.
+func (w *workers[C]) reserved(_ context.Context, dst workerrecovery.Target) error {
+	r, ok, err := w.placer.Reservation(string(dst.Source.Run), dst.Generation)
+	switch {
+	case err != nil:
+		return err
+	case !ok || r.Closed || r.Worker == "" || r.Worker != dst.Worker:
+		return fmt.Errorf("worker %q is not where generation %d of session %s is reserved", dst.Worker, dst.Generation, dst.Source.Run)
+	}
+	return nil
+}
+
+// The waits of one export of a session's disks from a worker.
+var workerExport = linkwire.ExportBudgets{Header: 10 * time.Minute, Idle: time.Minute, Answer: 10 * time.Minute}
+
+// workerSessions is a controller's links to its workers, its placer and
+// the lifecycle of its sessions on them.
+type workerSessions struct {
+	*workers[*sshd.HostConn]
+	lifecycle *workerlifecycle.Lifecycle
+	db        *store.DB
+	// basePack writes the pack of base in ws's repository.
+	basePack func(ctx context.Context, ws domain.WorkspaceID, base string, w io.Writer) error
+	recovery *workerrecovery.Controller
+	kept     *workerrelease.Deliveries
+	streams  sessionStreams
+	packs    *checkoutPacks
+	state    workerpoint.Mapping
+	class    string
+	lifetime time.Duration
+	// build is what Config.Workers.Build gave, with running the SHA-256
+	// of the binary this process was started from; nil where none was
+	// given.
+	build   *WorkerBuild
+	running string
+	// replace is what Config.Workers.Replace gave, git the server's git
+	// engine once it started and routes the streams' own records.
+	replace *WorkerReplace
+	git     func() *gitengine.Engine
+	routes  *workerStreams[*sshd.HostConn]
+	// moved is what the VM runtime gave to be told of a session whose
+	// sandbox was handed over to another worker.
+	moved atomic.Pointer[func(run string, host domain.HostID, generation int64)]
+}
+
+// startWorkerSessions composes cfg for the server whose data is under
+// dataDir. db syncs every commit and objects is the server's recovery
+// storage: the lifecycle refuses every create on any other. git answers
+// the server's git engine once that started, and homes runs the file
+// service of each session's home.
+func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Policy, db *store.DB, objects *artifact.Folder,
+	git func() *gitengine.Engine, homes sessionHomes) (workerLinks, error) {
+	state := workerpoint.Mapping{Dir: cfg.StateDir, Target: cfg.StateTarget}
+	if state.Dir == "" || state.Target == "" || cfg.Class == "" || cfg.Lifetime <= 0 || git == nil || homes == nil {
+		return nil, errors.New("sessions on workers need the directory of a session's state disk, the class and the lifetime of a sandbox, the git engine and the homes")
+	}
+	dataDir, err := filepath.Abs(dataDir)
+	if err != nil {
+		return nil, fmt.Errorf("sessions on workers: %w", err)
+	}
+	raw, err := os.ReadFile(HostKeyPath(dataDir))
+	if err != nil {
+		return nil, fmt.Errorf("sessions on workers: read the host key: %w", err)
+	}
+	parsed, err := ssh.ParseRawPrivateKey(raw)
+	if err != nil {
+		return nil, fmt.Errorf("sessions on workers: read the host key: %w", err)
+	}
+	hostKey, ok := parsed.(*ed25519.PrivateKey)
+	if !ok {
+		return nil, errors.New("sessions on workers: the server's host key is no Ed25519 key")
+	}
+	w, err := newWorkers[*sshd.HostConn](cfg, dataDir, *hostKey, policy, workerlifecycle.Unused(db), workerlifecycle.Called(db), func(err error) {
+		slog.Warn("server: no current view of this team's workers was read; no new worker link or create is admitted", "error", err)
+	})
+	if err != nil {
+		return nil, err
+	}
+	w.control.OnHeld(linkwire.IsTeamHeld, func(ctx context.Context, conn *sshd.HostConn) error { return conn.Thaw(ctx) })
+	dir := filepath.Join(dataDir, "workers")
+	scratch := filepath.Join(dir, "scratch")
+	if err = os.MkdirAll(scratch, 0o700); err != nil {
+		return nil, fmt.Errorf("sessions on workers: %w", err)
+	}
+	recovery, err := workerrecovery.New(cfg.Team, db, objects, scratch)
+	if err != nil {
+		return nil, err
+	}
+	kept, err := workerrelease.OpenDeliveries(filepath.Join(dir, "releases"), cfg.Mark)
+	if err != nil {
+		return nil, err
+	}
+	packs := filepath.Join(dir, "packs")
+	if err = os.MkdirAll(packs, 0o700); err != nil {
+		return nil, fmt.Errorf("sessions on workers: %w", err)
+	}
+	s := &workerSessions{
+		workers: w, db: db, recovery: recovery, kept: kept, packs: &checkoutPacks{dir: packs}, git: git,
+		// The git engine starts after this does.
+		basePack: func(ctx context.Context, ws domain.WorkspaceID, base string, out io.Writer) error {
+			engine := git()
+			if engine == nil {
+				return errors.New("the git engine is not started")
+			}
+			return engine.BasePack(ctx, ws, base, out)
+		},
+		state: state, class: cfg.Class, lifetime: cfg.Lifetime,
+	}
+	if s.routes, err = newWorkerStreams[*sshd.HostConn](dataDir, filepath.Join(dir, "streams"), homes, w.reach,
+		func(session string, generation int64) (string, error) {
+			r, madeErr := w.made(session, generation)
+			return r.Worker, madeErr
+		},
+		func(ctx context.Context, session string, generation int64) (string, error) {
+			r, madeErr := w.made(session, generation)
+			if madeErr != nil {
+				return "", madeErr
+			}
+			switch p, rowErr := db.WorkerPlacement(ctx, domain.RunID(session)); {
+			case rowErr != nil:
+				return "", rowErr
+			case p.State != store.WorkerPlaced || p.Worker != r.Worker || p.Generation != generation:
+				return "", fmt.Errorf("session %s is not placed at generation %d on the worker that made it", session, generation)
+			}
+			return r.Spec, nil
+		}, s.handed); err != nil {
+		return nil, err
+	}
+	s.streams = s.routes
+	if s.lifecycle, err = workerlifecycle.New(workerlifecycle.Config{
+		On: true, Scope: w.placing, Records: db, Placer: w.placer,
+		Reach: func(ctx context.Context, worker string) (workerlifecycle.Worker, bool, error) {
+			_, residentOnly, reachErr := w.reach(ctx, worker)
+			if reachErr != nil {
+				return nil, false, reachErr
+			}
+			return workerlink.Resident{Links: w.control.Links, Scope: w.scope, Worker: worker, Budgets: workerExport}, residentOnly, nil
+		},
+		Stage: s.stage, StageSaved: s.stageSaved, Unstage: s.unstage,
+		Made: func(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error {
+			if r.Request.Session != string(run) {
+				return workerplacement.ErrReserved
+			}
+			_, readErr := w.madeOf(ctx, r)
+			return readErr
+		},
+		Routed: s.routed, HandedOver: s.handedOver, Ended: s.streams.Ended, Released: s.released,
+		Held:     linkwire.IsTeamHeld,
+		Recovery: recovery, Points: db, State: state,
+		Admitted: func(ctx context.Context, run domain.RunID, generation int64) (workercapture.Admitted, error) {
+			return w.admitted(ctx, string(run), generation)
+		},
+		DB: db, Objects: objects, Kept: kept,
+		Lost: s.lost, Replacement: s.replacement,
+		Now: time.Now,
+	}); err != nil {
+		return nil, err
+	}
+	if cfg.Replace != nil {
+		if cfg.Replace.Loss == nil || cfg.Replace.Confirm == nil || cfg.Replace.Prepared == nil {
+			return nil, errors.New("sessions on workers: a replacement needs the proof of a loss, its confirmation and what was prepared")
+		}
+		replace := *cfg.Replace
+		s.replace = &replace
+	}
+	if cfg.Build != nil {
+		if cfg.Build.Artifact == "" || cfg.Build.Fleet == nil || len(cfg.Build.Eligible) == 0 || cfg.Build.Worker == nil {
+			return nil, errors.New("sessions on workers: the build's evidence names its artifact and its workers, and reads the fleet's build and each worker's")
+		}
+		if s.running, err = fleetlink.BinarySHA256(); err != nil {
+			return nil, fmt.Errorf("sessions on workers: read this server's own binary: %w", err)
+		}
+		// The evidence and its set of workers are this server's from here
+		// on: nothing the caller changes later reaches them.
+		build := *cfg.Build
+		build.Eligible = slices.Clone(cfg.Build.Eligible)
+		s.build = &build
+	}
+	w.opened = s.reconcile
+	return s, nil
+}
+
+func (s *workerSessions) admit(_ context.Context, conn *sshd.HostConn, p workeradmission.Presented) (string, func(), error) {
+	return s.workers.admit(p, conn)
+}
+
+func (s *workerSessions) run(ctx context.Context) { s.control.Run(ctx) }
