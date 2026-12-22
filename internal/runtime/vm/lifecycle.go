@@ -573,7 +573,10 @@ var rebootEvent = regexp.MustCompile(`"event":\s*"rebooting"`)
 // lost records a booted VM whose unit is gone without an exit, and returns
 // -1 when the VM turns out to run again.
 func (e *engine) lost(ctx context.Context, key string) (int, error) {
-	unlock := e.lock(key)
+	unlock, err := e.lockCtx(ctx, key)
+	if err != nil {
+		return 0, err
+	}
 	defer unlock()
 	rec, err := e.load(key)
 	if err != nil {
