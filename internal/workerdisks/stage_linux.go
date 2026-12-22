@@ -91,7 +91,8 @@ func copySparse(dst *os.File, sum io.Writer, src io.Reader) (n int64, err error)
 
 // StageState keeps state as the state disk a create of exactly b finds,
 // before that create's disks are bound: it refuses a session that has
-// disks bound, at any generation, and a state disk that is there already.
+// disks bound, at any generation, one staged for another create, and a
+// state disk that is there already.
 // dirs is the directories the controller says the image holds, which are
 // this machine's one configured name and no other. Nothing is kept of an
 // image whose bytes are not the ones it names.
@@ -106,6 +107,9 @@ func (p *Provider) StageState(_ context.Context, b hostvm.Binding, dirs []string
 		return fmt.Errorf("worker disks: session %s of team %s has disks bound already", b.Run, b.Team)
 	case b.Generation < 1:
 		return errors.New("worker disks: a state disk is of a generation")
+	}
+	if err = p.claim(root, b); err != nil {
+		return err
 	}
 	dir := statePath(root, b.Run, b.Generation)
 	disk := filepath.Join(dir, stateDisk)
@@ -126,7 +130,7 @@ func (p *Provider) StageState(_ context.Context, b hostvm.Binding, dirs []string
 // image, a whole raw image of the session's checkout disk, in place of
 // one made anew from the base, and binds b's disks. The pack of the
 // checkout's base commit is staged first, as for Prepare. It refuses a
-// session that has disks bound already.
+// session that has disks bound already, and one staged for another create.
 func (p *Provider) StageCheckout(ctx context.Context, b hostvm.Binding, image Image) error {
 	c := b.Checkout
 	if c == nil || sharedhost.ByDigest(c.GetPackDigest(), nil) != nil || c.GetBranch() == "" || c.GetBaseBranch() == "" || b.Create == "" || b.Generation < 1 {
@@ -139,6 +143,9 @@ func (p *Provider) StageCheckout(ctx context.Context, b hostvm.Binding, image Im
 	key := checkoutKey(b.Team, b.Run)
 	if bound || !guest.ValidCheckoutKey(key) {
 		return fmt.Errorf("worker disks: session %s of team %s has disks bound already, or no usable checkout key", b.Run, b.Team)
+	}
+	if err = p.claim(root, b); err != nil {
+		return err
 	}
 	g, _, err := p.git(b.Team)
 	if err != nil {
@@ -179,35 +186,23 @@ func (p *Provider) StageCheckout(ctx context.Context, b hostvm.Binding, image Im
 
 // Discard removes what was staged or prepared for exactly the create b
 // names and that no VM was made on: its caller has removed any VM first.
-// Disks bound to another create, or of another generation, are kept.
+// A session staged for or bound to another create, or at another
+// generation, is an error and is kept as it is. A session with nothing
+// staged has nothing to remove.
 func (p *Provider) Discard(ctx context.Context, b hostvm.Binding) error {
 	rec, root, bound, err := p.binding(b.Team, b.Run)
 	if err != nil {
 		return err
 	}
 	if !bound {
-		// A checkout and a state disk staged before their binding was
-		// written.
-		key := checkoutKey(b.Team, b.Run)
-		if _, err = os.Lstat(checkoutPath(root, key)); err == nil {
-			g, _, gitErr := p.git(b.Team)
-			if gitErr != nil {
-				return gitErr
-			}
-			if err = p.whileStopped(domain.RunID(key), func() error { return g.DiscardRunCheckout(ctx, domain.RunID(key)) }); err != nil {
-				return fmt.Errorf("worker disks: remove the checkout of session %s: %w", b.Run, err)
-			}
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return err
+		claimed, isClaimed, claimErr := readClaim(root, b.Run)
+		switch {
+		case claimErr != nil || !isClaimed:
+			return claimErr
+		case claimed.Generation != b.Generation || claimed.Create != b.Create:
+			return fmt.Errorf("worker disks: session %s of team %s is staged for another create", b.Run, b.Team)
 		}
-		dir := statePath(root, b.Run, b.Generation)
-		if err = os.RemoveAll(dir); err != nil {
-			return err
-		}
-		if err = os.Remove(filepath.Dir(dir)); err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fs.ErrExist) {
-			return err
-		}
-		return nil
+		return p.clear(ctx, b.Team, b.Run, b.Generation, root, &claimed)
 	}
 	if rec.Generation != b.Generation || rec.Create != b.Create {
 		return fmt.Errorf("worker disks: the disks of session %s of team %s are bound to another create", b.Run, b.Team)
@@ -220,8 +215,8 @@ func (p *Provider) Discard(ctx context.Context, b hostvm.Binding) error {
 	return p.Drop(ctx, b.Team, b.Run, b.Generation, mark)
 }
 
-// bindRecord writes b's record, which is what makes its disks ready: last,
-// and never over another.
+// bindRecord publishes b's record, which is what makes its disks ready:
+// last, whole, and never over another.
 func bindRecord(root string, b hostvm.Binding) error {
 	if err := os.MkdirAll(statePath(root, b.Run, b.Generation), 0o700); err != nil {
 		return err
@@ -230,13 +225,5 @@ func bindRecord(root string, b hostvm.Binding) error {
 	if err != nil {
 		return err
 	}
-	if err = os.MkdirAll(filepath.Dir(recordPath(root, b.Run)), 0o700); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(recordPath(root, b.Run), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(raw)
-	return errors.Join(err, f.Sync(), f.Close())
+	return publishNew(recordPath(root, b.Run), raw)
 }

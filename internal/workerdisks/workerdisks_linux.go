@@ -64,6 +64,10 @@ type Provider struct {
 
 	mu   sync.Mutex
 	gits map[teamkey.Key]*gitengine.Engine
+
+	// staging is held while a session is claimed for a create, and while a
+	// ref of a team's repository is written here.
+	staging sync.Mutex
 }
 
 // New returns the provider of the machine whose data directory is dataDir
@@ -172,6 +176,10 @@ func (p *Provider) root(team teamkey.Key) (string, error) {
 
 func recordPath(root, run string) string { return filepath.Join(root, "bindings", run+".json") }
 
+// repoPath is the repository of team's git engine, which names it by the
+// engine's one workspace.
+func repoPath(root, team string) string { return filepath.Join(root, "repos", team+".git") }
+
 func checkoutPath(root, key string) string { return filepath.Join(root, "checkouts", key) }
 
 // checkoutKey is the key of the checkout of team's session run on this
@@ -249,9 +257,9 @@ func (p *Provider) load(team teamkey.Key, run string) (record, string, error) {
 // Prepare makes the disks of exactly the create b names ready on this
 // machine, from the pack b's team staged for the checkout's commit. The
 // machine's harness calls it before the create arrives. It refuses a pack
-// whose bytes are not of the digest the checkout names, and a session that
-// has disks bound already, at any generation: nothing here replaces or
-// removes a disk.
+// whose bytes are not of the digest the checkout names, a session that has
+// disks bound already, at any generation, and one staged for another
+// create: nothing here replaces or removes a disk.
 func (p *Provider) Prepare(ctx context.Context, b hostvm.Binding) error {
 	c := b.Checkout
 	switch {
@@ -272,6 +280,9 @@ func (p *Provider) Prepare(ctx context.Context, b hostvm.Binding) error {
 	}
 	if _, err = os.Lstat(recordPath(root, b.Run)); err == nil || !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("worker disks: session %s of team %s has disks bound already: %w", b.Run, b.Team, errors.Join(err, os.ErrExist))
+	}
+	if err = p.claim(root, b); err != nil {
+		return err
 	}
 	stage, err := sharedhost.StageDir(p.dataDir, b.Team)
 	if err != nil {
@@ -299,7 +310,9 @@ func (p *Provider) Prepare(ctx context.Context, b hostvm.Binding) error {
 }
 
 // unpack puts the objects of the staged pack at path into repo and points
-// the checkout's base branch at its commit. It reads a private copy of the
+// the checkout's base branch at its commit: the branch names the commit of
+// the newest checkout made from it, and a checkout made earlier keeps the
+// commit it was made at. It reads a private copy of the
 // pack, taken while its digest was counted, and gives git nothing when the
 // digest is not the one c names.
 func (p *Provider) unpack(ctx context.Context, repo, path string, c *hostpb.CheckoutStage) error {
@@ -333,12 +346,9 @@ func (p *Provider) unpack(ctx context.Context, repo, path string, c *hostpb.Chec
 	if err = runGit(ctx, repo, nil, "cat-file", "-e", c.GetCommit()+"^{commit}"); err != nil {
 		return fmt.Errorf("worker disks: the staged pack does not hold commit %s: %w", c.GetCommit(), err)
 	}
-	// The base branch is made at the commit, or must be there already.
-	ref := "refs/heads/" + c.GetBaseBranch()
-	if runGit(ctx, repo, nil, "update-ref", ref, c.GetCommit(), "") == nil {
-		return nil
-	}
-	return runGit(ctx, repo, nil, "update-ref", ref, c.GetCommit(), c.GetCommit())
+	p.staging.Lock()
+	defer p.staging.Unlock()
+	return runGit(ctx, repo, nil, "update-ref", "refs/heads/"+c.GetBaseBranch(), c.GetCommit())
 }
 
 // runGit runs git in the bare repository repo with no configuration but
