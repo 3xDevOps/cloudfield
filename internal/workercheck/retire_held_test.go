@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -45,9 +46,10 @@ type heldWorld struct {
 	w     *Worker
 	// asked is each VM the worker asked to have put aside.
 	asked []HeldVM
-	// aside answers each such ask, after during has run.
-	aside  error
-	during func()
+	// aside answers each such ask, after during has run, and unready
+	// the question before it.
+	aside, unready error
+	during         func()
 }
 
 func newHeldWorld(t *testing.T, edit func(*State)) *heldWorld {
@@ -104,7 +106,7 @@ func (h *heldWorld) order(change func(*RetireHeldVMOrder)) string {
 
 func (h *heldWorld) retire(envelope string) (HeldVM, error) {
 	return h.w.RetireHeldVM(context.Background(), "o", "c", string(signed.MachineOrder), envelope,
-		[]ed25519.PublicKey{h.s.placement.Public().(ed25519.PublicKey)}, t0, func(_ context.Context, vm HeldVM) error {
+		[]ed25519.PublicKey{h.s.placement.Public().(ed25519.PublicKey)}, t0, func(context.Context, HeldVM) error { return h.unready }, func(_ context.Context, vm HeldVM) error {
 			h.asked = append(h.asked, vm)
 			if h.during != nil {
 				h.during()
@@ -293,7 +295,7 @@ func TestAnOrderToRetireIsNoOtherDocument(t *testing.T) {
 		{"handed over as a serve order", string(signed.ServeOrder), h.order(nil)},
 		{"the order that removes a team", string(signed.MachineOrder), remove},
 	} {
-		if _, err := h.w.RetireHeldVM(context.Background(), "o", "c", c.kind, c.envelope, placement, t0, nothing); !errors.Is(err, ErrDocument) {
+		if _, err := h.w.RetireHeldVM(context.Background(), "o", "c", c.kind, c.envelope, placement, t0, nothing, nothing); !errors.Is(err, ErrDocument) {
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
@@ -309,48 +311,68 @@ func TestAnOrderToRetireIsNoOtherDocument(t *testing.T) {
 	}
 }
 
-// A VM that could not be put aside keeps its record, and the order is
-// not written down: sent again, it is carried out, for the same place
-// aside. A link that opens while the VM is put aside stops the record's
-// end as well.
-func TestARetirementCutShortLeavesTheRecordForItsRepeat(t *testing.T) {
+// A machine that is not fit to move the VM, and a move that changed
+// nothing, bind nothing. A move that failed otherwise leaves the order
+// bound to its team: no other order to retire is taken for the team, and
+// after a restart the same order ends what it began, for the same place
+// aside.
+func TestARetirementCutShortStaysBoundUntilItsOwnOrderEndsIt(t *testing.T) {
 	h := newHeldWorld(t, nil)
 	envelope, before := h.order(nil), h.stored()
-	h.aside = errors.New("the VM's unit is up")
+	h.unready = errors.New("the team's VMs are not frozen")
+	if _, err := h.retire(envelope); !errors.Is(err, h.unready) {
+		t.Fatalf("an order on a machine that is not fit to move the VM: %v", err)
+	}
+	if len(h.asked) != 0 || !bytes.Equal(h.stored(), before) {
+		t.Errorf("a machine that is not fit put %d VMs aside or wrote the file", len(h.asked))
+	}
+
+	h.unready, h.aside = nil, fmt.Errorf("%w: the VM's unit is up", ErrNothingMoved)
 	if _, err := h.retire(envelope); !errors.Is(err, ErrNotRetired) {
 		t.Fatalf("an order whose VM was not put aside: %v", err)
 	}
-	if !bytes.Equal(h.stored(), before) {
-		t.Error("an order whose VM was not put aside wrote the file")
+	if state := h.state(); len(state.Retiring) != 0 || !recorded(state.VMs, heldTeam, "run-1") || len(state.Orders) != 0 {
+		t.Errorf("a move that changed nothing left the order bound, ended the record or wrote the order down: %+v", state.Retiring)
 	}
 
-	h.aside = nil
-	link := &Link{Team: teamkey.Key(heldTeam), Controller: currentController, Epoch: 2}
-	h.during = func() { h.w.links[link] = struct{}{} }
-	if _, err := h.retire(envelope); !errors.Is(err, ErrLinked) {
-		t.Fatalf("an order during which a link of the team opened: %v", err)
+	h.aside = errors.New("the disks did not move")
+	if _, err := h.retire(envelope); !errors.Is(err, ErrNotRetired) {
+		t.Fatalf("an order whose disks did not move: %v", err)
 	}
-	if !bytes.Equal(h.stored(), before) {
-		t.Error("an order during which a link opened wrote the file")
+	state := h.state()
+	if bound := state.Retiring[heldTeam]; bound.OrderID != "retire-1" || bound.Session != "run-1" || bound.Generation != 2 || bound.Controller != firstController {
+		t.Fatalf("a move that failed left the order bound as %+v", state.Retiring)
+	}
+	if !recorded(state.VMs, heldTeam, "run-1") || len(state.Orders) != 0 {
+		t.Error("a move that failed ended the record or wrote the order down")
 	}
 
-	h.during = nil
-	delete(h.w.links, link)
+	other := h.order(func(o *RetireHeldVMOrder) { o.OrderID, o.Session, o.Generation = "retire-2", "run-2", 1 })
 	h.start()
+	if _, err := h.retire(other); !errors.Is(err, ErrRetiring) {
+		t.Errorf("another order for the team while one is bound, after a restart: %v", err)
+	}
+	h.aside = nil
 	if _, err := h.retire(envelope); err != nil {
-		t.Fatalf("the order again: %v", err)
+		t.Fatalf("the bound order again, after a restart: %v", err)
 	}
 	if len(h.asked) != 3 || h.asked[0] != h.asked[1] || h.asked[1] != h.asked[2] {
 		t.Errorf("the VM was put aside as %+v", h.asked)
 	}
-	if state := h.state(); recorded(state.VMs, heldTeam, "run-1") || len(state.VMs) != 3 {
-		t.Errorf("after the repeat the records are %+v", state.VMs)
+	state = h.state()
+	if len(state.Retiring) != 0 || recorded(state.VMs, heldTeam, "run-1") || len(state.VMs) != 3 || !recorded(state.Ended, heldTeam, "run-1") {
+		t.Errorf("after the bound order ended: bound %+v, records %+v", state.Retiring, state.VMs)
+	}
+	if _, err := h.retire(other); err != nil {
+		t.Errorf("the team's other held VM, once the first is retired: %v", err)
 	}
 }
 
-// From an order's first checks until its VM's record is ended or the
-// order failed, no link of the team opens, by either way a link opens.
-// Before and after, the withdrawn team's controller links as it did.
+// From an order's first checks until its VM's record is ended, or the
+// order failed with nothing moved, no link of the team opens, by either
+// way a link opens. An order whose move failed keeps them shut, also
+// after a restart. Before and after, the withdrawn team's controller
+// links as it did.
 func TestNoLinkOfTheTeamOpensWhileItsHeldVMIsPutAside(t *testing.T) {
 	h := newHeldWorld(t, func(s *State) {
 		delete(s.Epochs, heldTeam)
@@ -385,7 +407,7 @@ func TestNoLinkOfTheTeamOpensWhileItsHeldVMIsPutAside(t *testing.T) {
 	}
 	links("before the order")
 
-	h.during = func() {
+	refused := func() {
 		var opening sync.WaitGroup
 		opening.Go(func() {
 			if l, _, err := h.w.OpenLinkFor(target, certificate, key, t0); !errors.Is(err, ErrRetiring) {
@@ -399,18 +421,28 @@ func TestNoLinkOfTheTeamOpensWhileItsHeldVMIsPutAside(t *testing.T) {
 		})
 		opening.Wait()
 	}
+	h.during = refused
 	envelope := h.order(nil)
-	h.aside = errors.New("the VM's unit is up")
+	h.aside = fmt.Errorf("%w: the VM's unit is up", ErrNothingMoved)
 	if _, err := h.retire(envelope); !errors.Is(err, ErrNotRetired) {
 		t.Fatalf("an order whose VM was not put aside: %v", err)
 	}
-	links("after an order that failed")
+	links("after an order that moved nothing")
+
+	h.aside = errors.New("the disks did not move")
+	if _, err := h.retire(envelope); !errors.Is(err, ErrNotRetired) {
+		t.Fatalf("an order whose disks did not move: %v", err)
+	}
+	refused()
+	h.start()
+	refused()
+
 	h.aside = nil
 	if _, err := h.retire(envelope); err != nil {
 		t.Fatalf("the order again: %v", err)
 	}
 	links("after the retirement")
-	if len(h.asked) != 2 {
+	if len(h.asked) != 3 {
 		t.Errorf("the VM was put aside %d times", len(h.asked))
 	}
 }

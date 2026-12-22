@@ -68,6 +68,18 @@ var (
 	ErrRetiring   = errors.New("a held VM of the team is being put aside: no link of the team opens meanwhile")
 )
 
+// ErrNothingMoved wraps the error of a quarantine that changed nothing:
+// the order that had just bound its team is unbound again.
+var ErrNothingMoved = errors.New("nothing of the VM was put aside")
+
+// gated reports whether no link of team may open: an order to retire one
+// of its held VMs is being checked or has begun. Its caller holds w.mu.
+func (w *Worker) gated(team teamkey.Key) bool {
+	_, checking := w.retiring[team]
+	_, begun := w.state.Retiring[team.String()]
+	return checking || begun
+}
+
 // RetireHeldVM takes, from the fleet link, the machine order that ends
 // this machine's record of one VM made under a key its team's controller
 // no longer has. keys are the placement keys in force for operator at
@@ -80,15 +92,23 @@ var (
 // the current epoch and of CurrentController, a key the record is not of.
 // Anything else is refused and changes nothing.
 //
-// quarantine then puts the VM and its disks aside, deleting nothing, and
-// returns nil only once none of it is where a VM is made or counted from;
-// it is asked again for the same VM after an interruption. Only then,
-// with the same checks made again, is the record ended and the order
-// written down, in one write. From the first checks until then no link of
-// the team opens (ErrRetiring). The same order again returns nil and does
-// nothing. The VM named is returned once the order is verified as this
-// machine's, also with an error.
-func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time, quarantine func(context.Context, HeldVM) error) (HeldVM, error) {
+// From those checks on no link of the team opens (ErrRetiring). ready
+// then says whether the machine is fit to move the VM, and moves nothing:
+// its error is returned and binds nothing. The order is then bound to its
+// team with the record it is of, in one write, and quarantine puts the VM
+// and its disks aside, deleting nothing, and returns nil only once none
+// of it is where a VM is made or counted from. Only then, with the record
+// read again, is the record ended and the order written down and
+// unbound, in one write.
+//
+// A quarantine that failed leaves the order bound: the team's links stay
+// refused, also after a restart, and only the same signed order is taken
+// for the team, which is carried on without its withdrawal being read
+// again. The one exception is an error that wraps ErrNothingMoved from
+// the call that bound the order, which unbinds it. The same order again,
+// once done, returns nil and does nothing. The VM named is returned once
+// the order is verified as this machine's, also with an error.
+func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time, ready, quarantine func(context.Context, HeldVM) error) (HeldVM, error) {
 	if err := w.here(kind, operator, cellID); err != nil {
 		return HeldVM{}, err
 	}
@@ -123,21 +143,27 @@ func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envel
 	defer w.policy.Unlock()
 	w.mu.Lock()
 	done, seen := w.state.Orders[o.OrderID]
+	bound, begun := w.state.Retiring[o.TeamID]
+	mine := begun && bound.OrderID == o.OrderID && bound.Digest == digest
 	switch {
 	case seen && done != digest:
 		err = fmt.Errorf("%w: machine order %s", ErrConflict, o.OrderID)
 	case seen:
+	case begun && !mine:
+		err = fmt.Errorf("%w: %s, by machine order %s", ErrRetiring, team, bound.OrderID)
+	case mine:
+		_, err = w.boundVM(bound, team)
 	case now.Before(o.IssuedAt.Add(-signed.ClockTolerance)):
 		err = fmt.Errorf("%w: machine order", ErrNotYetValid)
 	case now.After(o.NotAfter.Add(signed.ClockTolerance)):
 		err = fmt.Errorf("%w: machine order", ErrExpired)
 	default:
-		_, err = w.heldVM(o, team)
+		var at int
+		if at, err = w.heldVM(o, team); err == nil {
+			bound = HeldRetirement{OrderID: o.OrderID, Digest: digest, Session: o.Session, Generation: o.Generation, CreateID: o.CreateID, Controller: w.state.VMs[at].Controller}
+		}
 	}
 	if err == nil && !seen {
-		// With no link of the team open, none opens until the VM is put
-		// aside and its record ended, or the order failed. A call still
-		// under way on a link that closed is refused at its next check.
 		if w.retiring == nil {
 			w.retiring = map[teamkey.Key]struct{}{}
 		}
@@ -147,22 +173,36 @@ func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envel
 	if err != nil || seen {
 		return vm, err
 	}
-	err = quarantine(ctx, vm)
+	err = ready(ctx, vm)
+	w.mu.Lock()
+	if err == nil && !mine {
+		err = w.update(func(s *State) { put(&s.Retiring, o.TeamID, bound) })
+	}
+	delete(w.retiring, team)
+	w.mu.Unlock()
+	if err != nil {
+		return vm, err
+	}
+
+	moved := quarantine(ctx, vm)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	delete(w.retiring, team)
-	if err != nil {
-		return vm, fmt.Errorf("%w: %w", ErrNotRetired, err)
+	if moved != nil {
+		err = fmt.Errorf("%w: %w", ErrNotRetired, moved)
+		if !mine && errors.Is(moved, ErrNothingMoved) {
+			err = errors.Join(err, w.update(func(s *State) { delete(s.Retiring, o.TeamID) }))
+		}
+		return vm, err
 	}
-	// Read again: what held before the VM was put aside holds as its
-	// record goes.
-	at, err := w.heldVM(o, team)
+	// Read again: the record that was bound is the one that goes.
+	at, err := w.boundVM(bound, team)
 	if err != nil {
 		return vm, err
 	}
 	floor := o.TeamID + "/" + o.Session
 	return vm, w.update(func(s *State) {
 		put(&s.Orders, o.OrderID, digest)
+		delete(s.Retiring, o.TeamID)
 		if s.Generations[floor] < o.Generation {
 			put(&s.Generations, floor, o.Generation)
 		}
@@ -170,6 +210,33 @@ func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envel
 		s.Ended = append(s.Ended, s.VMs[at])
 		s.VMs = slices.Delete(s.VMs, at, at+1)
 	})
+}
+
+// boundVM is the place in VMs of the one record bound names, while no
+// link of the team is open. Its caller holds w.mu.
+func (w *Worker) boundVM(bound HeldRetirement, team teamkey.Key) (int, error) {
+	for l := range w.links {
+		if l.Team == team {
+			return -1, fmt.Errorf("%w: %s", ErrLinked, team)
+		}
+	}
+	at := -1
+	for i, r := range w.state.VMs {
+		if r.Team != team.String() || r.Session != bound.Session {
+			continue
+		}
+		if at >= 0 {
+			return -1, fmt.Errorf("%w: %s of %s has more than one record here", ErrUncertain, bound.Session, team)
+		}
+		at = i
+	}
+	if at < 0 {
+		return -1, fmt.Errorf("%w: %s of %s", ErrNoSuchSession, bound.Session, team)
+	}
+	if r := w.state.VMs[at]; r.Generation != bound.Generation || r.Grant != bound.CreateID || r.Admission.CreateID != bound.CreateID || r.Controller != bound.Controller {
+		return -1, fmt.Errorf("%w: %s of %s is not the record the order began with", ErrUncertain, bound.Session, team)
+	}
+	return at, nil
 }
 
 // heldVM is the place in VMs of the record o names, while everything o

@@ -58,6 +58,21 @@ type State struct {
 	Settings *SettingsDocument            `json:"settings,omitempty"`
 	// Inventory is nil on a worker that never kept the journal.
 	Inventory *InventoryJournal `json:"inventory,omitempty"`
+	// Retiring is, for each team, the one order to retire a held VM that
+	// began to put the VM aside, until the VM's record is ended. No link
+	// of the team opens while it has an entry (RetireHeldVM).
+	Retiring map[string]HeldRetirement `json:"retiring,omitempty"`
+}
+
+// HeldRetirement is the order that began to put a held VM aside, by its
+// id and the digest of the signed order, and the record it is of.
+type HeldRetirement struct {
+	OrderID    string   `json:"order_id"`
+	Digest     [32]byte `json:"digest"`
+	Session    string   `json:"session"`
+	Generation int64    `json:"generation"`
+	CreateID   string   `json:"create_id"`
+	Controller string   `json:"controller"`
 }
 
 // WithdrawnRoute is the address of the last assignment a team had before
