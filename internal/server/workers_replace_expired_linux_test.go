@@ -30,9 +30,9 @@ func (c *parkedCase) preparing(t *testing.T) {
 	}
 }
 
-// ops is the operations of the stage streams end committed, each with its
+// stagedOn is the operations of the stage streams end committed, each with its
 // generation.
-func ops(end *linkEnd) string {
+func stagedOn(end *linkEnd) string {
 	_, stages := end.took()
 	var got []string
 	for _, h := range stages {
@@ -66,8 +66,8 @@ func TestAReplacementMovesOnFromADestinationThatExpired(t *testing.T) {
 	if _, err := s.lifecycle.Replace(ctx, run); err == nil {
 		t.Fatal("the first attempt went through")
 	}
-	if calls, _ := c.taking.took(); calls != "" || ops(c.taking) != "stage 2" {
-		t.Fatalf("the first attempt left w1 with the calls %q and the stages %q; want its disks staged and nothing made", calls, ops(c.taking))
+	if calls, _ := c.taking.took(); calls != "" || stagedOn(c.taking) != "stage 2" {
+		t.Fatalf("the first attempt left w1 with the calls %q and the stages %q; want its disks staged and nothing made", calls, stagedOn(c.taking))
 	}
 	// Its time to start passes.
 	expired, ok, err := s.placer.Reservation(id, 2)
@@ -85,8 +85,8 @@ func TestAReplacementMovesOnFromADestinationThatExpired(t *testing.T) {
 	if restored.Manifest != c.point.Manifest {
 		t.Fatalf("the next attempt was restored from %+v, not the stored point", restored)
 	}
-	if calls, _ := c.taking.took(); calls != "create" || ops(c.taking) != "stage 2, discard 2, stage 3" || len(c.taking.refusals()) != 0 {
-		t.Fatalf("w1 took the calls %q and the stages %q; want the first destination's stage discarded and the next one staged and made", calls, ops(c.taking))
+	if calls, _ := c.taking.took(); calls != "create" || stagedOn(c.taking) != "stage 2, discard 2, stage 3" || len(c.taking.refusals()) != 0 {
+		t.Fatalf("w1 took the calls %q and the stages %q; want the first destination's stage discarded and the next one staged and made", calls, stagedOn(c.taking))
 	}
 	if p, placedErr := s.db.WorkerPlacement(ctx, run); placedErr != nil || p.State != store.WorkerPlaced || p.Worker != "w1" || p.Generation != 3 {
 		t.Fatalf("after the next attempt the session is %+v, %v; want placed on w1 at generation 3", p, placedErr)
