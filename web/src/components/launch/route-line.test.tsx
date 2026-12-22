@@ -16,7 +16,7 @@ function observeAt(size: { width: number; height: number }) {
     }
     disconnect() {}
   })
-  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, ...size } as DOMRect)
+  return vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, ...size } as DOMRect)
 }
 
 /** Each frame asked for, to be run by the test. */
@@ -117,6 +117,51 @@ it('bows toward the mouse near it, and glides back flat when it leaves', () => {
   const commands = (d: string) => d.replace(/[^MLC]/g, '')
   expect(commands(from!.d)).toBe(commands(to!.d))
   expect(points(to!.d).every(([, y]) => y === 32)).toBe(true)
+})
+
+it('reads its place once per visit and asks one frame per burst of moves, and again after a scroll or once the mouse leaves', () => {
+  const reads = observeAt({ width: 400, height: 64 })
+  const asked = frames()
+  const { host, line } = mount()
+  const svg = line.querySelector('svg')!
+  const placeReads = () => reads.mock.contexts.filter((context) => context === svg).length
+  const burst = (y: number) => {
+    for (let x = 100; x < 300; x += 20) mouse(host, x, y)
+    expect(asked).toHaveLength(1)
+    act(() => asked.shift()!(0))
+  }
+  for (const y of [60, 64, 70, 76]) burst(y)
+  expect(placeReads()).toBe(1)
+  act(() => window.dispatchEvent(new Event('scroll')))
+  burst(60)
+  burst(64)
+  expect(placeReads()).toBe(2)
+  act(() => host.dispatchEvent(new MouseEvent('pointerleave')))
+  burst(60)
+  expect(placeReads()).toBe(3)
+  // The drawing's own box: a bow lays out the drawing alone, not the page.
+  expect(sheet).toMatch(/\.route-drawing \{\s*position: absolute;\s*contain: strict;/)
+})
+
+it('redraws nothing while the mouse moves out of the bow\'s reach, and lies flat once it moves out', () => {
+  observeAt({ width: 400, height: 64 })
+  const asked = frames()
+  const { host, trace } = mount()
+  const flat = trace.getAttribute('d')
+  const writes = vi.spyOn(Element.prototype, 'setAttribute')
+  mouse(host, 200, 32 + 104)
+  act(() => asked.shift()!(0))
+  expect(writes).not.toHaveBeenCalled()
+  mouse(host, 200, 68)
+  act(() => asked.shift()!(0))
+  expect(trace.getAttribute('d')).not.toBe(flat)
+  mouse(host, 220, 32 + 120)
+  act(() => asked.shift()!(0))
+  expect(trace.getAttribute('d')).toBe(flat)
+  writes.mockClear()
+  mouse(host, 240, 32 + 120)
+  act(() => asked.shift()!(0))
+  expect(writes).not.toHaveBeenCalled()
 })
 
 it('keeps the line still under reduced motion: no bow, and every animation is off', () => {

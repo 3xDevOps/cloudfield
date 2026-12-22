@@ -48,9 +48,10 @@
   }
 
   /* The drawing's box holds the faded overhang and the rise, since a mask clips to it. The rise ends under the box,
-     which covers it. */
-  .route-line > svg {
+     which covers it. Contained, so redrawing a bow lays out the drawing alone, not the page. */
+  .route-drawing {
     position: absolute;
+    contain: strict;
     top: calc(-1 * var(--route-rise));
     left: calc(-1 * var(--route-overhang));
     width: calc(100% + var(--route-overhang) - var(--route-arrive));

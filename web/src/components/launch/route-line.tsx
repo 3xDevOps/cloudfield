@@ -16,6 +16,9 @@ const quarter = 0.5523
 const step = 4
 const round = (n: number) => Math.round(n * 10) / 10
 
+/** How far the pointer at `bow` is from the line through a `width` by `height` drawing, across the line. */
+const reachOf = (width: number, height: number, bow: Bow) => (width > height ? bow.y - height / 2 : bow.x - width / 2)
+
 /**
  * The line through the middle of a `width` by `height` drawing, along its longer side: across, from the leading edge
  * to a quarter turn up to the top at the trailing edge; stacked, straight down. A `bow` pulls it toward the pointer
@@ -27,7 +30,7 @@ function routePath(width: number, height: number, bow?: Bow): string {
   const mid = (across ? height : width) / 2
   const end = across ? width - 0.5 - mid : height
   const along = bow ? (across ? bow.x : bow.y) : 0
-  const reach = bow ? (across ? bow.y : bow.x) - mid : 0
+  const reach = bow ? reachOf(width, height, bow) : 0
   const pull = (s: number) => {
     const r2 = (s - along) ** 2 + reach ** 2
     if (!bow || r2 >= bend.lens ** 2) return 0
@@ -47,8 +50,8 @@ const draw = (svg: SVGSVGElement, path: string) => {
 /**
  * New session's route: a line in the stream field's colours with a ring, a stop, at the start of each station. It is
  * the first child of a `route-stations` block (route-line.css), whose tracks it spans. Decoration only: it takes no
- * pointer events, listens only for the mouse moving over `over`, and runs a light once when an ancestor gets
- * `data-leaving`.
+ * pointer events, listens only for the mouse moving over `over` and for scrolling while it bows, and runs a light once
+ * when an ancestor gets `data-leaving`.
  */
 export function RouteLine({ stops, changed, enter = false, over }: {
   stops: number
@@ -60,10 +63,15 @@ export function RouteLine({ stops, changed, enter = false, over }: {
 }) {
   const svg = useRef<SVGSVGElement>(null)
   const ink = useId()
+  /** The drawing's place in the window, read again on the first bow after the mouse comes in, a resize or a scroll. */
+  const place = useRef<DOMRect | null>(null)
 
   useLayoutEffect(() => {
     const node = svg.current!
-    const observer = new ResizeObserver(([entry]) => draw(node, routePath(entry!.contentRect.width, entry!.contentRect.height)))
+    const observer = new ResizeObserver(([entry]) => {
+      place.current = null
+      draw(node, routePath(entry!.contentRect.width, entry!.contentRect.height))
+    })
     observer.observe(node)
     return () => observer.disconnect()
   }, [])
@@ -76,13 +84,24 @@ export function RouteLine({ stops, changed, enter = false, over }: {
     let pointer = { x: 0, y: 0 }
     let bowed: { box: DOMRect; bow: Bow } | null = null
     let settling: Animation[] = []
+    const moved = () => {
+      place.current = null
+      window.removeEventListener('scroll', moved, { capture: true })
+    }
     const bow = () => {
       frame = 0
       for (const glide of settling) glide.cancel()
       settling = []
-      const box = node.getBoundingClientRect()
-      bowed = { box, bow: { x: pointer.x - box.left, y: pointer.y - box.top, a: 1 } }
-      draw(node, routePath(box.width, box.height, bowed.bow))
+      if (!place.current) {
+        place.current = node.getBoundingClientRect()
+        window.addEventListener('scroll', moved, { capture: true, passive: true })
+      }
+      const box = place.current
+      const at = { x: pointer.x - box.left, y: pointer.y - box.top, a: 1 }
+      const near = Math.abs(reachOf(box.width, box.height, at)) < bend.lens
+      if (!near && !bowed) return
+      bowed = near ? { box, bow: at } : null
+      draw(node, routePath(box.width, box.height, bowed?.bow))
     }
     const move = (event: PointerEvent) => {
       if (event.pointerType !== 'mouse' || prefersReducedMotion()) return
@@ -92,6 +111,7 @@ export function RouteLine({ stops, changed, enter = false, over }: {
     const leave = () => {
       cancelAnimationFrame(frame)
       frame = 0
+      moved()
       if (!bowed) return
       const { box, bow: at } = bowed
       bowed = null
@@ -105,6 +125,7 @@ export function RouteLine({ stops, changed, enter = false, over }: {
     return () => {
       host.removeEventListener('pointermove', move)
       host.removeEventListener('pointerleave', leave)
+      moved()
       cancelAnimationFrame(frame)
       for (const glide of settling) glide.cancel()
     }
@@ -112,17 +133,19 @@ export function RouteLine({ stops, changed, enter = false, over }: {
 
   return (
     <div aria-hidden className="route-line" data-enter={enter || undefined} style={{ '--route-stops': stops } as CSSProperties}>
-      <svg ref={svg} fill="none" stroke={`url(#${ink})`}>
-        <defs>
-          {/* Corner to corner in the drawing's own pixels, so the run follows its longer side either way. */}
-          <linearGradient id={ink} gradientUnits="userSpaceOnUse" x2="100%" y2="100%">
-            {inks.map((name, i) => <stop key={name} offset={i / (inks.length - 1)} style={{ stopColor: `var(${name})` }} />)}
-          </linearGradient>
-        </defs>
-        <path className="route-trace" pathLength={1} />
-        <path className="route-arrive" pathLength={1} />
-        <path className="route-light" pathLength={1} />
-      </svg>
+      <div className="route-drawing">
+        <svg ref={svg} fill="none" stroke={`url(#${ink})`} className="size-full">
+          <defs>
+            {/* Corner to corner in the drawing's own pixels, so the run follows its longer side either way. */}
+            <linearGradient id={ink} gradientUnits="userSpaceOnUse" x2="100%" y2="100%">
+              {inks.map((name, i) => <stop key={name} offset={i / (inks.length - 1)} style={{ stopColor: `var(${name})` }} />)}
+            </linearGradient>
+          </defs>
+          <path className="route-trace" pathLength={1} />
+          <path className="route-arrive" pathLength={1} />
+          <path className="route-light" pathLength={1} />
+        </svg>
+      </div>
       {Array.from({ length: stops }, (_, i) => (
         <span key={i} className="route-stop" style={{ '--route-at': i / stops } as CSSProperties}>
           <span key={changed?.index === i ? changed.count : -1} data-changed={changed?.index === i || undefined} />
