@@ -89,6 +89,7 @@ func (l *Lifecycle) Release(ctx context.Context, run domain.RunID, work Work) (w
 	if err = l.cfg.Records.UnplaceReleasedRun(ctx, run, src, l.cfg.Now()); err != nil {
 		return none, fmt.Errorf("worker lifecycle: record the confirmed release of session %s generation %d: %w", run, p.Generation, err)
 	}
+	l.cfg.Ended(run, p.Generation)
 	return confirmation, nil
 }
 
@@ -186,5 +187,9 @@ func (l *Lifecycle) Replace(ctx context.Context, run domain.RunID) (artifact.Poi
 		}
 		return again, lostErr
 	}
-	return replacement.Replace(ctx, dst)
+	point, err := replacement.Replace(ctx, dst)
+	if err == nil {
+		l.cfg.Ended(run, src.Generation)
+	}
+	return point, err
 }
