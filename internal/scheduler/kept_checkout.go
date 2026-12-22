@@ -10,7 +10,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -378,10 +377,6 @@ func (s *Scheduler) copyForParent(ctx context.Context, run domain.RunID) {
 	}
 }
 
-// keepRefusalTimeout bounds KeepRefusal, which the message to a parent
-// waits for: one that says nothing leaves the answer to the keep.
-const keepRefusalTimeout = 15 * time.Second
-
 // maxBranchesNoted bounds the branches a keep names on a timeline.
 const maxBranchesNoted = 20
 
@@ -467,12 +462,10 @@ func (s *Scheduler) repositoryName(ctx context.Context, r *domain.Run, key domai
 	return ws.Name
 }
 
-// KeepRefusal is why KeepForParent would refuse run, as far as a look of
-// keepRefusalTimeout at its checkouts says, or "".
-func (s *Scheduler) KeepRefusal(ctx context.Context, run domain.RunID) string {
-	ctx, cancel := context.WithTimeout(ctx, keepRefusalTimeout)
-	defer cancel()
-	if err := s.cfg.Git.KeepRefusal(ctx, run); err != nil {
+// KeepRefusal is why KeepForParent would refuse run, as far as the server
+// has it on record, or "".
+func (s *Scheduler) KeepRefusal(run domain.RunID) string {
+	if err := s.cfg.Git.KeepRefusal(run); err != nil {
 		return boundedError(gitengine.ReasonText(err))
 	}
 	return ""

@@ -139,10 +139,8 @@ func TestKeepWorkRefusesANestedRepositorysWork(t *testing.T) {
 			if err := endCheckout(t, e, t.Context()); !errors.Is(err, ErrCheckoutKept) {
 				t.Fatalf("the end = %v, want the checkout kept", err)
 			}
-			for what, err := range map[string]error{"KeepRefusal": e.KeepRefusal(t.Context(), "run1"), "KeepWork": func() error { _, err := e.KeepWork(t.Context(), "run1"); return err }()} {
-				if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), `"lib"`) {
-					t.Errorf("%s = %v, want it refused with %s and \"lib\"", what, err, tc.want)
-				}
+			if _, err := e.KeepWork(t.Context(), "run1"); err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), `"lib"`) {
+				t.Errorf("KeepWork = %v, want it refused with %s and \"lib\"", err, tc.want)
 			}
 			if made := keptNames(t, repo); len(made) != 0 {
 				t.Errorf("a refused keep made %q", made)
@@ -226,11 +224,8 @@ func TestKeepWorkRefusesALinkedWorktreesOwnState(t *testing.T) {
 			if err := endCheckout(t, e, t.Context()); !errors.Is(err, ErrCheckoutKept) {
 				t.Fatalf("the end = %v, want the checkout kept", err)
 			}
-			_, keep := e.KeepWork(t.Context(), "run1")
-			for what, err := range map[string]error{"KeepRefusal": e.KeepRefusal(t.Context(), "run1"), "KeepWork": keep} {
-				if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "linked worktree") {
-					t.Errorf("%s = %v, want it refused with %s named", what, err, tc.want)
-				}
+			if _, err := e.KeepWork(t.Context(), "run1"); err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "linked worktree") {
+				t.Errorf("KeepWork = %v, want it refused with %s named", err, tc.want)
 			}
 			if made := keptNames(t, repo); len(made) != 0 {
 				t.Errorf("a refused keep made %q", made)
@@ -272,14 +267,12 @@ func TestWhyAKeepIsRefusedIsBounded(t *testing.T) {
 	if err := endCheckout(t, e, t.Context()); !errors.Is(err, ErrCheckoutKept) {
 		t.Fatalf("the end = %v, want the checkout kept", err)
 	}
-	_, keep := e.KeepWork(t.Context(), "run1")
-	for what, err := range map[string]error{"KeepRefusal": e.KeepRefusal(t.Context(), "run1"), "KeepWork": keep} {
-		if err == nil {
-			t.Fatalf("%s = nil, want a refusal", what)
-		}
-		if text := err.Error(); len(text) > 3<<10 || !utf8.ValidString(text) || !strings.Contains(text, "n0000-") || !strings.Contains(text, " more") {
-			t.Errorf("%s is %d bytes: %.300s", what, len(text), text)
-		}
+	_, err := e.KeepWork(t.Context(), "run1")
+	if err == nil {
+		t.Fatal("KeepWork = nil, want a refusal")
+	}
+	if text := err.Error(); len(text) > 3<<10 || !utf8.ValidString(text) || !strings.Contains(text, `nested repository "n`) || !strings.Contains(text, " more") {
+		t.Errorf("the refusal is %d bytes: %.300s", len(text), text)
 	}
 }
 
@@ -299,9 +292,10 @@ func TestTheSearchOfACheckLeavesItTime(t *testing.T) {
 	}
 }
 
-// The end of a session runs the git its check needs and none for a keep,
-// which only a parent asks for.
-func TestTheEndOfASessionDoesNotSearchForAKeep(t *testing.T) {
+// countedEngine is boundEngine whose every git is logged, and what reads
+// the log.
+func countedEngine(t *testing.T) (*Engine, func() string) {
+	t.Helper()
 	calls := filepath.Join(t.TempDir(), "calls")
 	script := filepath.Join(t.TempDir(), "git")
 	installed, err := exec.LookPath("git")
@@ -312,22 +306,58 @@ func TestTheEndOfASessionDoesNotSearchForAKeep(t *testing.T) {
 		t.Fatal(err)
 	}
 	e, _, _ := boundEngineWith(t, script)
+	return e, func() string {
+		t.Helper()
+		ran, readErr := os.ReadFile(calls)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		return string(ran)
+	}
+}
+
+// The end of a session runs the git its check needs and none for a keep,
+// which only a parent asks for.
+func TestTheEndOfASessionDoesNotSearchForAKeep(t *testing.T) {
+	e, ran := countedEngine(t)
 	checkout, _, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "review", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	addFile(t, checkout, "parked.txt")
 	agentGit(t, checkout, "stash", "--include-untracked")
-	kept := endCheckout(t, e, t.Context())
-	if !errors.Is(kept, ErrCheckoutKept) || !strings.Contains(kept.Error(), "a stash") {
+	if kept := endCheckout(t, e, t.Context()); !errors.Is(kept, ErrCheckoutKept) || !strings.Contains(kept.Error(), "a stash") {
 		t.Fatalf("the end = %v, want the checkout kept for its stash", kept)
 	}
-	ran, err := os.ReadFile(calls)
+	if strings.Contains(ran(), "--ignore-submodules=none") {
+		t.Error("the end read what commits move of nested repositories, which only a keep needs")
+	}
+}
+
+// What a parent is told of a checkout on the server costs no git, however
+// often the message is tried: it offers a keep, which looks and refuses.
+func TestTellingAParentOfACheckoutRunsNoGit(t *testing.T) {
+	e, ran := countedEngine(t)
+	checkout, _, err := e.CreateRunCheckout(t.Context(), "ws1", "run1", "main", "review", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(ran), "--ignore-submodules=none") {
-
-		t.Errorf("the end read what commits move of nested repositories, which only a keep needs")
+	agentGit(t, checkout, "worktree", "add", "--quiet", "--detach", "wt")
+	commitRandom(t, filepath.Join(checkout, "wt"), "theirs", 64)
+	agentGit(t, checkout, "init", "--quiet", filepath.Join(checkout, "wt", "nested"))
+	if err = endCheckout(t, e, t.Context()); !errors.Is(err, ErrCheckoutKept) {
+		t.Fatalf("the end = %v, want the checkout kept", err)
+	}
+	before := ran()
+	for range 5 {
+		if err = e.KeepRefusal("run1"); err != nil {
+			t.Errorf("KeepRefusal = %v, want a keep offered", err)
+		}
+	}
+	if after := ran(); after != before {
+		t.Errorf("telling the parent ran git:\n%s", strings.TrimPrefix(after, before))
+	}
+	if _, err = e.KeepWork(t.Context(), "run1"); err == nil || !strings.Contains(err.Error(), `"nested"`) {
+		t.Errorf("KeepWork = %v, want the nested repository named", err)
 	}
 }

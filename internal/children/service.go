@@ -46,9 +46,10 @@ type Runs interface {
 	DiscardKeptForParent(ctx context.Context, run, parent domain.RunID, attached func() error) ([]protocol.ChildKept, error)
 	// KeepForParent puts what those checkouts hold on workspace branches
 	// and removes them, or refuses with why and leaves them. KeepRefusal is
-	// why it would refuse run, as far as the server knows, or "".
+	// why it would refuse run, as far as the server has it on record, or
+	// "".
 	KeepForParent(ctx context.Context, run, parent domain.RunID, attached func() error) ([]protocol.ChildKeptBranch, error)
-	KeepRefusal(ctx context.Context, run domain.RunID) string
+	KeepRefusal(run domain.RunID) string
 	DefaultMode(ctx context.Context, member, account domain.MemberID, harnessName string) (domain.LaunchMode, error)
 	// ReserveSpare returns the session ID of a spare session of member that
 	// a subsession can start as, for it to be reserved under, or "". launch

@@ -184,7 +184,7 @@ func TestKeepWorkRefusesAFailedFinalCommit(t *testing.T) {
 	if _, err := e.KeepWork(t.Context(), "run1"); err == nil || !strings.Contains(err.Error(), "commit of its changes failed") {
 		t.Fatalf("KeepWork = %v, want the failed commit named", err)
 	}
-	if err := e.KeepRefusal(t.Context(), domain.RunID("run1")); err == nil || !strings.Contains(err.Error(), "commit of its changes failed") {
+	if err := e.KeepRefusal(domain.RunID("run1")); err == nil || !strings.Contains(err.Error(), "commit of its changes failed") {
 		t.Fatalf("KeepRefusal = %v, want the failed commit named", err)
 	}
 	if _, err := os.Stat(filepath.Join(checkout, "work")); err != nil {

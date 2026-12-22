@@ -185,11 +185,10 @@ func (e *Engine) KeepWork(ctx context.Context, run domain.RunID) ([]KeptBranch, 
 	return made, nil
 }
 
-// KeepRefusal is why KeepWork would refuse run, or nil: as the end of the
-// session left it for a VM's disk, and from the checkout itself for one on
-// this server. A checkout it cannot read in time is no refusal: KeepWork
-// looks again.
-func (e *Engine) KeepRefusal(ctx context.Context, run domain.RunID) error {
+// KeepRefusal is why KeepWork would refuse run, as far as the server has it
+// on record, or nil. It runs no git: of a checkout on this server it knows
+// only a failed final commit, and KeepWork looks at the rest.
+func (e *Engine) KeepRefusal(run domain.RunID) error {
 	one := func(key domain.RunID) error {
 		store, err := e.snapshotStorePath(key)
 		if err != nil {
@@ -198,15 +197,11 @@ func (e *Engine) KeepRefusal(ctx context.Context, run domain.RunID) error {
 		if _, err = os.Stat(filepath.Join(store, commitRefusedFile)); err == nil {
 			return e.keptMarks(key)
 		}
-		if e.IsVMCheckout(key) {
-			copied, copyErr := readKeptCopy(store)
-			return cmp.Or(copyErr, copied.refusal())
-		}
-		found, checked, err := e.uncarried(ctx, key, true)
-		if err != nil || !checked {
+		if !e.IsVMCheckout(key) {
 			return nil
 		}
-		return refuseUnkeepable(found)
+		copied, err := readKeptCopy(store)
+		return cmp.Or(err, copied.refusal())
 	}
 	return errors.Join(one(run), e.eachExtra(run, false, one))
 }

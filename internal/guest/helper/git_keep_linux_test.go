@@ -50,7 +50,7 @@ func TestAVMCheckoutsWorkIsKeptFromTheCopyOfItsEnd(t *testing.T) {
 		if _, err := p.host.KeepWork(ctx, testRun); !errors.Is(err, gitengine.ErrNoKeptCopy) {
 			t.Fatalf("KeepWork %s = %v, want %v", when, err, gitengine.ErrNoKeptCopy)
 		}
-		if err := p.host.KeepRefusal(ctx, testRun); !errors.Is(err, gitengine.ErrNoKeptCopy) {
+		if err := p.host.KeepRefusal(testRun); !errors.Is(err, gitengine.ErrNoKeptCopy) {
 			t.Fatalf("KeepRefusal %s = %v, want %v", when, err, gitengine.ErrNoKeptCopy)
 		}
 		if err := p.host.RemoveRunCheckout(ctx, testRun); !errors.Is(err, gitengine.ErrCheckoutKept) || !strings.Contains(err.Error(), "a stash") {
@@ -80,7 +80,7 @@ func TestAVMCheckoutsWorkIsKeptFromTheCopyOfItsEnd(t *testing.T) {
 	if err := p.host.CopyUncarried(ctx, testRun); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.host.KeepRefusal(ctx, testRun); err != nil {
+	if err := p.host.KeepRefusal(testRun); err != nil {
 		t.Fatalf("KeepRefusal with a copy = %v", err)
 	}
 	if _, err := p.host.KeepWork(ctx, testRun); !errors.Is(err, gitengine.ErrVMRunning) {
@@ -155,7 +155,7 @@ func TestAVMsNestedRepositoryKeepsItsDisk(t *testing.T) {
 	p.endVM(t)
 	ctx := testContext(t)
 	_, keep := p.host.KeepWork(ctx, testRun)
-	for what, err := range map[string]error{"KeepWork": keep, "KeepRefusal": p.host.KeepRefusal(ctx, testRun)} {
+	for what, err := range map[string]error{"KeepWork": keep, "KeepRefusal": p.host.KeepRefusal(testRun)} {
 		if err == nil || !strings.Contains(err.Error(), `linked worktree "wt"`) || !strings.Contains(err.Error(), `"lib"`) {
 			t.Errorf("%s = %v, want it refused with the worktree and lib named", what, err)
 		}
@@ -244,7 +244,7 @@ func TestAVMsHeadIsNotKeptWithoutANestedRepositorysWork(t *testing.T) {
 	runGit(t, member, "push", "--quiet", "--force", "origin", "HEAD:refs/heads/"+p.branch)
 	p.endVM(t)
 	_, keep := p.host.KeepWork(ctx, testRun)
-	for what, err := range map[string]error{"KeepWork": keep, "KeepRefusal": p.host.KeepRefusal(ctx, testRun)} {
+	for what, err := range map[string]error{"KeepWork": keep, "KeepRefusal": p.host.KeepRefusal(testRun)} {
 		if err == nil || !strings.Contains(err.Error(), `"lib"`) {
 			t.Errorf("%s = %v, want it refused with lib named", what, err)
 		}
