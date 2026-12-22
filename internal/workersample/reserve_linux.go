@@ -199,8 +199,7 @@ func fileSystemRoot(dir string) (string, error) {
 // each of folders it reads only what was quarantined there.
 func blocksOutside(ctx context.Context, root string, folders map[string]bool, files *disk.FileSet) (uint64, error) {
 	var st unix.Stat_t
-	err := unix.Lstat(root, &st)
-	if err != nil {
+	if err := unix.Lstat(root, &st); err != nil {
 		return 0, fmt.Errorf("lstat %s: %w", root, err)
 	}
 	dev := st.Dev
@@ -267,12 +266,12 @@ func blocksOutside(ctx context.Context, root string, folders map[string]bool, fi
 		}
 	}
 	for len(stack) > 0 {
-		if err = ctx.Err(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
 		dir := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		if err = read(dir); err != nil {
+		if err := read(dir); err != nil {
 			return 0, err
 		}
 	}
