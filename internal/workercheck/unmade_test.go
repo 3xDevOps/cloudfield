@@ -1,6 +1,12 @@
 package workercheck
 
-import "testing"
+import (
+	"fmt"
+	"slices"
+	"testing"
+
+	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
+)
 
 // The mark that the machine refused a create before it made a VM is
 // written only on the record that stands for exactly that create, on its
@@ -63,4 +69,35 @@ func TestOnlyTheStandingCreateIsWrittenDownAsUnmade(t *testing.T) {
 	again, _ := a.made(UnderOrder, 4, r, 3, 2)
 	_, err = w.CreateUnderOrder(la, again, r, vectorNow)
 	wantRefusal(t, "another create at the generation that made nothing", err, ErrGrant)
+}
+
+// A generation that made nothing is journaled as any other: its create,
+// then one end when it is retired, with the record held in between. The
+// mark adds no event and the end is not journaled twice.
+func TestAnUnmadeGenerationIsJournaledAsCreatedThenEndedOnce(t *testing.T) {
+	v := newInventoryWorld(t)
+	w := v.start(true)
+	v.serve(w)
+	l := v.link(w)
+	v.create(w, l, "s1", 1, 1, vectorNow)
+	if err := w.Unmade(l, "s1", 1, fmt.Sprintf("create%010d", 1)); err != nil {
+		t.Fatal(err)
+	}
+	events := func() []string {
+		var types []string
+		for _, e := range w.state.Inventory.Events {
+			types = append(types, e.Type)
+		}
+		return types
+	}
+	if got := events(); !slices.Equal(got, []string{inventoryv1.EventCreate}) || len(w.Residents()) != 1 {
+		t.Fatalf("before it is retired the journal holds %v, with %d records", got, len(w.Residents()))
+	}
+	if err := w.Destroy(l, "s1", 1); err != nil {
+		t.Fatal(err)
+	}
+	wantRefusal(t, "a second retirement", w.Destroy(l, "s1", 1), ErrNoSuchSession)
+	if got := events(); !slices.Equal(got, []string{inventoryv1.EventCreate, inventoryv1.EventEnd}) || len(w.Residents()) != 0 {
+		t.Errorf("once it is retired the journal holds %v, with %d records", got, len(w.Residents()))
+	}
 }
