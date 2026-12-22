@@ -55,6 +55,37 @@ type WorkerSessions struct {
 	// Build is what shows that the workers run this server's own binary.
 	// Nil, no session that has the server's binary is made on a worker.
 	Build *WorkerBuild
+	// Replace is what a session whose worker is lost is replaced on. Nil,
+	// no session is replaced.
+	Replace *WorkerReplace
+}
+
+// WorkerCreate is one create as this controller stored it: the worker it
+// was selected for, under which order, and the session, generation and
+// create ID its statement names.
+type WorkerCreate struct {
+	Worker, OrderRef string
+	Session          string
+	Generation       int64
+	CreateID         string
+}
+
+// WorkerReplace is the proof and the inputs a replacement goes on. Every
+// field is set, and none of it is read from a worker's link.
+type WorkerReplace struct {
+	// Loss answers when the worker of src, a create this controller
+	// stored as made, was first confirmed lost: the same time at every
+	// call, and an error unless that worker is confirmed lost and fenced
+	// from the team now.
+	Loss func(ctx context.Context, src WorkerCreate) (time.Time, error)
+	// Confirm is nil only while dst is the create that replaces src under
+	// the loss at lostAt. It is asked before anything is sent and again
+	// before the session is handed over.
+	Confirm func(ctx context.Context, src, dst WorkerCreate, lostAt time.Time) error
+	// Prepared hands out, once, what the create of generation of run
+	// would send and serve, with the layout its caller holds of the
+	// sandbox it replaces. It is false while nothing is prepared.
+	Prepared func(run string, generation int64) (prepared vm.Prepared, layout string, ok bool)
 }
 
 // WorkerBuild is the evidence a controller holds of the one build its

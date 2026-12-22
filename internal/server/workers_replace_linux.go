@@ -3,15 +3,22 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"reflect"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
+	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
+	"github.com/3xDevOps/cloudfield/internal/workerreplace"
 )
 
 // replacedSandbox is what this controller holds of the sandbox a session
@@ -32,19 +39,21 @@ type replacedSandbox struct {
 // checkReplacement is nil only where prepared, what a create of run at
 // the generation of dst would send and serve, may take the place of src
 // on the worker dst selected: src's create is stored as made on its
-// worker under this controller's own statement, dst is the open, unsent
+// worker under this controller's own statement, dst is the open
 // reservation of a later generation on another worker for exactly
-// prepared's spec, and prepared has src's layout, home and sockets. It
-// reads nothing and sends nothing: every input is the caller's own
-// record, and none comes from a worker.
-func checkReplacement(scope workerplacement.Scope, run domain.RunID, src replacedSandbox, dst workerplacement.Reservation, prepared vm.Prepared) error {
+// prepared's spec, and prepared has src's layout, home and sockets. A
+// create of dst that already left is taken only with sent, which is the
+// check made again once the replacement began. It reads nothing and sends
+// nothing: every input is the caller's own record, and none comes from a
+// worker.
+func checkReplacement(scope workerplacement.Scope, run domain.RunID, src replacedSandbox, dst workerplacement.Reservation, prepared vm.Prepared, sent bool) error {
 	if _, err := madeCreate(src.Reservation, src.Stored, scope, run, src.Generation, src.Worker); err != nil {
 		return fmt.Errorf("server: the sandbox to replace: %w", err)
 	}
 	statement, selected := dst.Statement()
 	switch {
-	case !selected || dst.Closed || dst.Create.State != "" || statement.CreateID == "":
-		return fmt.Errorf("server: no open, unsent create is reserved to replace generation %d of session %s", src.Generation, run)
+	case !selected || dst.Closed || statement.CreateID == "" || !sent && dst.Create.State != "":
+		return fmt.Errorf("server: no open create that may still be sent is reserved to replace generation %d of session %s", src.Generation, run)
 	case dst.Operator != scope.Operator || statement.Cell != scope.Cell || statement.Team != scope.Team || statement.Controller != scope.Controller:
 		return fmt.Errorf("server: the create reserved to replace generation %d of session %s is not this controller's", src.Generation, run)
 	case statement.Session != string(run) || statement.Generation <= src.Generation || statement.Worker == src.Worker:
@@ -73,4 +82,178 @@ func checkReplacement(scope workerplacement.Scope, run domain.RunID, src replace
 		return fmt.Errorf("server: the replacement of session %s would not be served the sockets generation %d was", run, src.Generation)
 	}
 	return nil
+}
+
+var errNoReplacement = errors.New("server: this controller holds no proof that a worker is lost, so it replaces no session")
+
+func createOf(r workerplacement.Reservation) WorkerCreate {
+	return WorkerCreate{Worker: r.Worker, OrderRef: r.OrderRef, Session: r.Request.Session, Generation: r.Request.Generation, CreateID: r.Request.CreateID}
+}
+
+// source is the reservation this controller stored for the sandbox src,
+// while it is a create of its own that was made on src's worker.
+func (s *workerSessions) source(src workerrecovery.Session) (workerplacement.Reservation, error) {
+	if src.Team != s.placing.Team {
+		return workerplacement.Reservation{}, fmt.Errorf("server: session %s is of another team than this controller's", src.Run)
+	}
+	r, ok, err := s.placer.Reservation(string(src.Run), src.Generation)
+	if err != nil {
+		return workerplacement.Reservation{}, err
+	}
+	if _, err = madeCreate(r, ok, s.placing, src.Run, src.Generation, src.Worker); err != nil {
+		return workerplacement.Reservation{}, fmt.Errorf("server: the sandbox to replace: %w", err)
+	}
+	return r, nil
+}
+
+// lost is workerlifecycle.Config.Lost: the loss is asked of the exact
+// create this controller stored for src, and of nothing a worker said.
+func (s *workerSessions) lost(ctx context.Context, src workerrecovery.Session) (time.Time, error) {
+	if s.replace == nil {
+		return time.Time{}, errNoReplacement
+	}
+	made, err := s.source(src)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return s.replace.Loss(ctx, createOf(made))
+}
+
+// served is the home and the sockets the streams of generation of run on
+// worker are served, as the streams' own record keeps them.
+func (s *workerSessions) served(run string, generation int64, worker string) (*home.Config, map[uint32]string, error) {
+	if s.routes == nil {
+		return nil, nil, errors.New("server: no streams are served here")
+	}
+	s.routes.mu.Lock()
+	defer s.routes.mu.Unlock()
+	r, ok := s.routes.routes[run]
+	if !ok || r.Generation != generation || r.Worker != worker {
+		return nil, nil, fmt.Errorf("server: nothing is kept of what generation %d of session %s was served on %s", generation, run, worker)
+	}
+	return r.Files, maps.Clone(r.Sockets), nil
+}
+
+// replacement is workerlifecycle.Config.Replacement. It selects the
+// worker of the next generation for exactly what was prepared for it,
+// and returns a replacement only once that worker is shown to run this
+// server's build, the prepared create matches the sandbox it replaces
+// and the loss's authority confirmed the pair. The same is asked again
+// before every step that sends and before the handover, then also for a
+// create that already left.
+func (s *workerSessions) replacement(ctx context.Context, src workerrecovery.Session, lostAt time.Time) (workerrecovery.Target, workerreplace.Replacement, error) {
+	none, nothing := workerrecovery.Target{}, workerreplace.Replacement{}
+	if s.replace == nil {
+		return none, nothing, errNoReplacement
+	}
+	made, err := s.source(src)
+	if err != nil {
+		return none, nothing, err
+	}
+	engine := s.git()
+	if engine == nil {
+		return none, nothing, errors.New("server: the git engine is not started")
+	}
+	run, generation := string(src.Run), src.Generation+1
+	prepared, layout, ok := s.replace.Prepared(run, generation)
+	if !ok || len(prepared.Spec.GetCheckouts()) != 1 {
+		return none, nothing, fmt.Errorf("server: nothing is prepared to replace session %s at generation %d with one checkout", run, generation)
+	}
+	files, ports, err := s.served(run, src.Generation, src.Worker)
+	if err != nil {
+		return none, nothing, err
+	}
+	replaced := replacedSandbox{Worker: src.Worker, Generation: src.Generation, Reservation: made, Stored: true, Layout: layout, Files: files, Ports: ports}
+	want := workerplacement.Want{Session: run, Generation: generation, Class: s.class, EndBy: time.Now().Add(s.lifetime)}
+	kept, reserved, err := s.placer.Reservation(run, generation)
+	if err != nil {
+		return none, nothing, err
+	}
+	if reserved {
+		want.EndBy = kept.Request.EndBy.Time
+	}
+	dst, err := s.placer.Select(ctx, want, prepared.Spec)
+	if err != nil {
+		return none, nothing, err
+	}
+	// confirm is asked with the destination as it is stored now: only its
+	// create may have left since it was selected.
+	confirm := func(ctx context.Context) error {
+		again, sourceErr := s.source(src)
+		if sourceErr != nil {
+			return sourceErr
+		}
+		now, stored, readErr := s.placer.Reservation(run, generation)
+		switch {
+		case readErr != nil:
+			return readErr
+		case !stored || createOf(now) != createOf(dst) || now.Seq != dst.Seq || now.Spec != dst.Spec || createOf(again) != createOf(made):
+			return fmt.Errorf("server: the replacement of session %s is no longer reserved as it was selected", run)
+		}
+		if checkErr := checkReplacement(s.placing, src.Run, replaced, now, prepared, true); checkErr != nil {
+			return checkErr
+		}
+		if eligibleErr := s.eligible(ctx, now.Worker); eligibleErr != nil {
+			return eligibleErr
+		}
+		return s.replace.Confirm(ctx, createOf(made), createOf(now), lostAt)
+	}
+	if err = checkReplacement(s.placing, src.Run, replaced, dst, prepared, dst.Create.State != ""); err != nil {
+		return none, nothing, err
+	}
+	if err = confirm(ctx); err != nil {
+		return none, nothing, err
+	}
+	order, check, err := s.staging(src.Run, dst)
+	if err != nil {
+		return none, nothing, err
+	}
+	checkout := prepared.Spec.GetCheckouts()[0]
+	if err = s.packs.name(run, generation, checkout); err != nil {
+		return none, nothing, err
+	}
+	pack, err := s.pack(run, generation, checkout)
+	if err != nil {
+		return none, nothing, err
+	}
+	target := workerrecovery.Target{Source: src, Worker: dst.Worker, Generation: generation}
+	worker, err := sshd.Replacement{
+		Links: s.control.Links, Scope: s.scope, Order: order, Dst: target, Create: dst.Request.CreateID,
+		SendCreate:    func(ctx context.Context) (*hostpb.CallReply, error) { return s.placer.Create(ctx, want, prepared.Spec) },
+		SendFirstBoot: func(ctx context.Context) (*hostpb.CallReply, error) { return s.placer.FirstBoot(ctx, run, generation) },
+		Checkout:      checkout, Dirs: []string{s.state.Dir}, Pack: pack,
+		Check: func(ctx context.Context) error {
+			if checkErr := check(ctx); checkErr != nil {
+				return checkErr
+			}
+			return confirm(ctx)
+		},
+	}.Worker()
+	if err != nil {
+		return none, nothing, err
+	}
+	return target, workerreplace.Replacement{
+		Recovery: s.recovery, Engine: engine, Worker: worker, Records: s.db, Now: time.Now,
+		Reserved: func(ctx context.Context, to workerrecovery.Target) error {
+			if to != target {
+				return fmt.Errorf("server: the replacement of session %s is on %s at generation %d, not what is asked", run, target.Worker, target.Generation)
+			}
+			return confirm(ctx)
+		},
+	}, nil
+}
+
+// pack is the bytes of the pack kept for the checkout of generation of
+// run.
+func (s *workerSessions) pack(run string, generation int64, checkout *hostpb.CheckoutStage) ([]byte, error) {
+	open, _, err := s.packs.open(run, generation, checkout.GetPackDigest())
+	if err != nil {
+		return nil, err
+	}
+	f, err := open()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	return io.ReadAll(f)
 }

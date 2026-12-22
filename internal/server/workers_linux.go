@@ -40,7 +40,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/workerpoint"
 	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
-	"github.com/3xDevOps/cloudfield/internal/workerreplace"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 )
 
@@ -357,6 +356,11 @@ type workerSessions struct {
 	// given.
 	build   *WorkerBuild
 	running string
+	// replace is what Config.Workers.Replace gave, git the server's git
+	// engine once it started and routes the streams' own records.
+	replace *WorkerReplace
+	git     func() *gitengine.Engine
+	routes  *workerStreams[*sshd.HostConn]
 }
 
 // startWorkerSessions composes cfg for the server whose data is under
@@ -411,7 +415,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 		return nil, fmt.Errorf("sessions on workers: %w", err)
 	}
 	s := &workerSessions{
-		workers: w, db: db, recovery: recovery, kept: kept, packs: &checkoutPacks{dir: packs},
+		workers: w, db: db, recovery: recovery, kept: kept, packs: &checkoutPacks{dir: packs}, git: git,
 		// The git engine starts after this does.
 		basePack: func(ctx context.Context, ws domain.WorkspaceID, base string, out io.Writer) error {
 			engine := git()
@@ -422,7 +426,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 		},
 		state: state, class: cfg.Class, lifetime: cfg.Lifetime,
 	}
-	if s.streams, err = newWorkerStreams[*sshd.HostConn](dataDir, filepath.Join(dir, "streams"), homes, w.reach,
+	if s.routes, err = newWorkerStreams[*sshd.HostConn](dataDir, filepath.Join(dir, "streams"), homes, w.reach,
 		func(session string, generation int64) (string, error) {
 			r, madeErr := w.made(session, generation)
 			return r.Worker, madeErr
@@ -442,6 +446,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 		}, s.handed); err != nil {
 		return nil, err
 	}
+	s.streams = s.routes
 	if s.lifecycle, err = workerlifecycle.New(workerlifecycle.Config{
 		On: true, Scope: w.placing, Records: db, Placer: w.placer,
 		Reach: func(ctx context.Context, worker string) (workerlifecycle.Worker, bool, error) {
@@ -459,17 +464,17 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			return w.admitted(ctx, string(run), generation)
 		},
 		DB: db, Objects: objects, Kept: kept,
-		// Nothing this controller reads proves a worker lost, so no
-		// session is replaced: the lifecycle asks Lost first.
-		Lost: func(context.Context, workerrecovery.Session) (time.Time, error) {
-			return time.Time{}, errors.New("this controller reads no proof that a worker is lost")
-		},
-		Replacement: func(context.Context, workerrecovery.Session, time.Time) (workerrecovery.Target, workerreplace.Replacement, error) {
-			return workerrecovery.Target{}, workerreplace.Replacement{}, errors.New("this controller chooses no worker for a replacement")
-		},
+		Lost: s.lost, Replacement: s.replacement,
 		Now: time.Now,
 	}); err != nil {
 		return nil, err
+	}
+	if cfg.Replace != nil {
+		if cfg.Replace.Loss == nil || cfg.Replace.Confirm == nil || cfg.Replace.Prepared == nil {
+			return nil, errors.New("sessions on workers: a replacement needs the proof of a loss, its confirmation and what was prepared")
+		}
+		replace := *cfg.Replace
+		s.replace = &replace
 	}
 	if cfg.Build != nil {
 		if cfg.Build.Artifact == "" || cfg.Build.Fleet == nil || len(cfg.Build.Eligible) == 0 || cfg.Build.Worker == nil {

@@ -200,6 +200,25 @@ type evidenceSite struct {
 	// given is the evidence the server was started with, as its caller
 	// still holds it.
 	given *WorkerBuild
+	site  *workerSite
+	// dir is the server's data directory.
+	dir string
+}
+
+// open opens worker's link on the controller's own links, with no
+// connection behind it.
+func (e *evidenceSite) open(t *testing.T, worker string) {
+	t.Helper()
+	p := e.site.presentsAs(worker)
+	var err error
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
+		if _, err = e.s.control.Open(p, nil, func() {}); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s's link did not open: %v", worker, err)
+		}
+	}
 }
 
 func newEvidenceSite(t *testing.T) (*evidenceSite, workerplacement.Reservation) {
@@ -230,7 +249,7 @@ func newEvidenceSite(t *testing.T) (*evidenceSite, workerplacement.Reservation) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &evidenceSite{fleet: running, shown: map[string]WorkerEvidence{"w1": {Build: running, StateDir: "state", StateTarget: "/state"}}}
+	e := &evidenceSite{site: site, dir: dir, fleet: running, shown: map[string]WorkerEvidence{"w1": {Build: running, StateDir: "state", StateTarget: "/state"}}}
 	cfg := site.cfg
 	cfg.Mark, cfg.StateDir, cfg.StateTarget, cfg.Class, cfg.Lifetime = workerrelease.LocalDisk, "state", "/state", "std", time.Hour
 	cfg.Build = &WorkerBuild{
@@ -253,15 +272,7 @@ func newEvidenceSite(t *testing.T) (*evidenceSite, workerplacement.Reservation) 
 	e.s = links.(*workerSessions)
 	ctx := t.Context()
 	go e.s.run(ctx)
-	p := site.presents()
-	for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
-		if _, err = e.s.control.Open(p, nil, func() {}); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("w1's link did not open: %v", err)
-		}
-	}
+	e.open(t, "w1")
 	want, spec := session("run-1", 1.5)
 	r, err := e.s.placer.Select(ctx, want, spec)
 	if err != nil || r.Worker != "w1" {
