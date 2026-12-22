@@ -494,8 +494,6 @@ func (p *Placer) renumber(r Reservation) (Reservation, error) {
 		return Reservation{}, err
 	case !ok || stored.Operator != r.Operator || stored.Request != r.Request || stored.Worker != r.Worker:
 		return Reservation{}, fmt.Errorf("%w: the reservation changed while its first boot was numbered", ErrReserved)
-	case stored.Closed:
-		return Reservation{}, ErrExpired
 	case stored.Boot.State != statusRefused:
 		return stored, nil
 	}
