@@ -13,7 +13,7 @@ import { AnswerRows, listedFooter, RequestAction, RequestActions, RequestFooter 
 import { RequestSection } from '@/components/ui/request-section'
 import { StateBadge, type Mark, type Tone } from '@/components/ui/status-dot'
 import { Textarea } from '@/components/ui/textarea'
-import { KeptCheckouts, keptReason, useMayDiscard } from '@/components/unpublished-branches'
+import { KeptCheckouts, KeptReason, useMayDiscard } from '@/components/unpublished-branches'
 import { type Always, api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { useCanResume } from '@/lib/resume'
@@ -534,10 +534,9 @@ function KeptRow({ runID, title, checkouts }: { runID: string; title?: string; c
           </Button>
         )}
         {checkouts.map(({ branch, reason, repository }, index) => (
-          <div key={index} className="flex min-w-0 flex-col items-start gap-0.5 text-ui-sm text-muted">
-            <p className="max-w-full wrap-anywhere"><Code>{branch}</Code>{repository && ` in ${repository}`}</p>
-            {reason && <Clamped className="max-h-[2lh]"><p className="wrap-anywhere">{keptReason(reason)}</p></Clamped>}
-          </div>
+          <KeptReason key={index} reason={reason}>
+            <p className="text-ui-sm wrap-anywhere text-muted"><Code>{branch}</Code>{repository && ` in ${repository}`}</p>
+          </KeptReason>
         ))}
       </div>
       {run && (
