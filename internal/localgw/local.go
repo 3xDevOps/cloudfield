@@ -57,18 +57,21 @@ var localHandlers = map[string]func(*Gateway, *http.Request, []byte) (any, *prot
 	"sync.status":         (*Gateway).localSyncStatus,
 	"sync.stop":           (*Gateway).localSyncStop,
 	"update.apply":        (*Gateway).localUpdateApply,
+	"update.auto":         (*Gateway).localUpdateAuto,
 	"update.check":        (*Gateway).localUpdateCheck,
+	"update.restart":      (*Gateway).localUpdateRestart,
 	"update.status":       (*Gateway).localUpdateStatus,
 	"workspace.selection": (*Gateway).localWorkspaceSelection,
 }
 
 // needsHost lists the verbs that need a git checkout or a service manager,
 // which a packaged gateway's phone has neither of, and the port forwards,
-// whose loopback listener every app on a phone can reach.
+// whose loopback listener every app on a phone can reach. update.auto is
+// here because a packaged app installs its own updates.
 var needsHost = []string{
 	"daemon.install", "daemon.status", "forward.site", "forward.start", "forward.status", "forward.stop", "forward.watch",
 	"git.identity", "link.repo", "pull", "pull.switch", "repo.fast-forward", "repo.push",
-	"sync.start", "sync.status", "sync.stop",
+	"sync.start", "sync.status", "sync.stop", "update.auto",
 }
 
 func localVerbsFor(packaged, connections bool) []string {

@@ -112,14 +112,22 @@ func (g *Gateway) localUpdateCheck(r *http.Request, body []byte) (any, *protocol
 		// CanSelfUpdate reports that update.apply can install a release
 		// here: false for a dev build and in a packaged app.
 		CanSelfUpdate bool `json:"can_self_update"`
+		// AutoApply reports that a dashboard the server refuses may call
+		// update.apply without a click.
+		AutoApply bool `json:"auto_apply"`
+		// UpdatedTo is this CLI's version, in the first answer after
+		// update.apply installed it.
+		UpdatedTo string `json:"updated_to,omitempty"`
 	}{
 		CLI: check, CLIBuild: running.Build, CLIHotfix: running.Hotfix, Supervised: g.cfg.Supervised, ShellBuildError: localops.LastDesktopBuildError(),
 		CanSelfUpdate: check.CanSelfUpdate && !check.Dev && g.cfg.Packaged == "",
+		UpdatedTo:     g.takeUpdatedTo(),
 	}
 	if perr != nil {
 		out.CLIError = perr.Message
 	}
-	if access, err := probeAccess(); err == nil {
+	access, err := probeAccess()
+	if err == nil {
 		out.CLIPath, out.InstallMethod = access.Path, access.Method
 		out.UpdateCommand = selfupdate.CommandName(access.Path) + " update"
 	}
@@ -130,6 +138,7 @@ func (g *Gateway) localUpdateCheck(r *http.Request, body []byte) (any, *protocol
 	if g.serverFirst(r, info, target) {
 		out.TargetVersion, out.ServerFirst = "", true
 	}
+	out.AutoApply = out.CanSelfUpdate && g.mayAutoApply(out.TargetVersion, access)
 	if err != nil {
 		out.ServerError = err.Error()
 		return out, nil
@@ -225,7 +234,16 @@ func targetRelease(check selfupdate.Check, info protocol.ServerInfoResult, targe
 // timeout, and one that closes the request under the user would leave the
 // dialog on screen with the password authorizing nothing. Closing the tab
 // or the app cancels the request, which kills the wait.
-func (g *Gateway) localUpdateApply(r *http.Request, _ []byte) (any, *protocol.Error) {
+func (g *Gateway) localUpdateApply(r *http.Request, body []byte) (any, *protocol.Error) {
+	var params struct {
+		// Auto says no person asked: the release is recorded as tried.
+		Auto bool `json:"auto"`
+		// Hold keeps a supervised gateway up until update.restart.
+		Hold bool `json:"hold"`
+	}
+	if perr := decodeParams(body, &params); perr != nil {
+		return nil, perr
+	}
 	// Refused from the config, before any lookup: a packaged binary is
 	// replaced only by its app, whether or not GitHub answers.
 	if app := g.cfg.Packaged; app != "" {
@@ -271,9 +289,15 @@ func (g *Gateway) localUpdateApply(r *http.Request, _ []byte) (any, *protocol.Er
 	// cost a download and, on macOS, a second password dialog for the
 	// same bytes, so the answer picks up after the swap instead.
 	var updated []string
+	held := false
 	if done := g.installed.Load(); done != nil && done.tag == target {
-		updated = done.paths
+		updated, held = done.paths, g.restartHeld()
 	} else {
+		if params.Auto {
+			if err := g.changeUpdateRecord(func(rec *updateRecord) { rec.Tried = target }); err != nil {
+				return nil, localError(fmt.Errorf("record the automatic update: %w", err))
+			}
+		}
 		var err error
 		updated, err = applyUpdate(r.Context(), g.cfg.Update.BaseURL(), target)
 		if err != nil {
@@ -284,15 +308,24 @@ func (g *Gateway) localUpdateApply(r *http.Request, _ []byte) (any, *protocol.Er
 			slog.Warn("could not give the updated binaries their second names", "error", err)
 		}
 		g.installed.Store(&installedRelease{tag: target, paths: updated})
+		if err = g.changeUpdateRecord(func(rec *updateRecord) { rec.Installed = target }); err != nil {
+			slog.Warn("the next dashboard will not say that this update was installed", "error", err)
+		}
+	}
+	// Only once a restart is certain: a hold with none to come would keep
+	// the next update from restarting.
+	if params.Hold {
+		g.holdRestart()
 	}
 
 	// The CLI is swapped; the Electron shell around the dashboard is not,
 	// and it is built from the sources inside the binary that just landed.
 	// updated[0] is that binary, symlinks already resolved. A rebuild this
 	// process already finished is not run again for a repeat click: the
-	// app on disk is new, and only the restart is left.
+	// app on disk is new, and only the restart is left. So it is when the
+	// restart is held, even after a build that failed.
 	outcome := rebuildNone
-	rebuilt := g.rebuild.builtRelease() == target
+	rebuilt := held || g.rebuild.builtRelease() == target
 	if len(updated) > 0 && !rebuilt {
 		outcome = g.startAppRebuild(updated[0], target)
 	}
@@ -328,7 +361,7 @@ func (g *Gateway) localUpdateApply(r *http.Request, _ []byte) (any, *protocol.Er
 		// running - this call's or an earlier one's - the exit waits for
 		// it, so the shell relaunches onto the new app rather than the old
 		// one, and never mid-swap.
-		g.requestExit(0)
+		g.finishUpdate(func() { g.requestExit(0) })
 	}
 	return struct {
 		Updated        []string `json:"updated"`

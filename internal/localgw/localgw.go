@@ -85,6 +85,8 @@ type Gateway struct {
 	// installed exists because the release check keeps reporting this
 	// process's own version, so a second tab would reinstall the same bytes.
 	installed atomic.Pointer[installedRelease]
+	hold      restartHold
+	recordMu  sync.Mutex
 	// ctx stops a rebuild from outliving the app the user just quit.
 	ctx    context.Context
 	cancel context.CancelFunc

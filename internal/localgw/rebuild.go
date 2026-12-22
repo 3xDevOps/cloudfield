@@ -210,11 +210,17 @@ func (g *Gateway) startAppRebuild(bin, tag string) rebuildOutcome {
 		defer g.builds.Done()
 		defer g.rebuild.release()
 		installed, err := g.runRebuild(argv)
-		if err == nil && handoff {
-			// The shell is this process's parent.
-			err = startHandoff(bin, []int{os.Getppid(), os.Getpid()})
+		if err != nil {
+			g.failRebuild(err)
+			if g.cfg.Supervised {
+				g.finishUpdate(func() { g.requestExit(0) })
+			}
+			return
 		}
-		g.finishRebuild(err, handoff, installed)
+		g.rebuild.setPhase(localops.PhaseDone)
+		if g.cfg.Supervised {
+			g.finishUpdate(func() { g.relaunch(bin, handoff, installed) })
+		}
 	}()
 	return rebuildStarted
 }
@@ -328,35 +334,41 @@ type errRebuild string
 
 func (e errRebuild) Error() string { return string(e) }
 
-// finishRebuild records the outcome and, on a supervised gateway, ends the
-// process the way the desktop shell needs: exit 75 says the app on disk is
-// new, so relaunch the shell, and 76 says a helper is installing the staged
-// app and restarting it, so just quit; a plain exit 0 leaves the shell respawning
-// the sidecar, which is right after a failure because the CLI half of the
-// update did land.
+// relaunch ends a supervised gateway after a build that worked, the way the
+// desktop shell needs: exit 75 says the app on disk is new, so relaunch the
+// shell, and 76 says a helper is installing the staged app and restarting
+// it, so just quit.
 //
 // Before exit 75 the gateway names the executable of the app the build
 // installed, which is not the running shell's when a renamed app went in
 // beside it; a shell that knows the line relaunches into that app.
-func (g *Gateway) finishRebuild(err error, handoff bool, installed string) {
-	if err == nil {
-		g.rebuild.setPhase(localops.PhaseDone)
-		switch {
-		case handoff:
-			g.requestExit(ExitUpdaterRestarts)
-		case g.cfg.Supervised:
-			if installed != "" {
-				line, _ := json.Marshal(struct {
-					Relaunch string `json:"relaunch"`
-				}{localops.DesktopAppExe(handoffOS, installed)})
-				if _, writeErr := fmt.Fprintln(shellOut, string(line)); writeErr != nil {
-					g.rebuild.addLine("could not name the installed app to the shell: " + writeErr.Error())
-				}
-			}
-			g.requestExit(ExitRelaunch)
+func (g *Gateway) relaunch(bin string, handoff bool, installed string) {
+	if handoff {
+		// The shell is this process's parent. The helper waits a minute for
+		// both to exit, so it starts only now.
+		if err := startHandoff(bin, []int{os.Getppid(), os.Getpid()}); err != nil {
+			g.failRebuild(err)
+			g.requestExit(0)
+			return
 		}
+		g.requestExit(ExitUpdaterRestarts)
 		return
 	}
+	if installed != "" {
+		line, _ := json.Marshal(struct {
+			Relaunch string `json:"relaunch"`
+		}{localops.DesktopAppExe(handoffOS, installed)})
+		if _, writeErr := fmt.Fprintln(shellOut, string(line)); writeErr != nil {
+			g.rebuild.addLine("could not name the installed app to the shell: " + writeErr.Error())
+		}
+	}
+	g.requestExit(ExitRelaunch)
+}
+
+// failRebuild records why the app was not rebuilt. A supervised gateway then
+// exits 0, which leaves the shell respawning the sidecar: the CLI half of
+// the update did land.
+func (g *Gateway) failRebuild(err error) {
 	msg := strings.TrimSpace(err.Error())
 	// A cancelled context means Close stopped the build, so the child's
 	// "signal: killed" is this gateway's own doing. Saying that on the next
@@ -370,8 +382,5 @@ func (g *Gateway) finishRebuild(err error, handoff bool, installed string) {
 	// the failure has to outlive this process.
 	if writeErr := localops.RecordDesktopBuildError(msg); writeErr != nil {
 		g.rebuild.addLine("could not record the build failure: " + writeErr.Error())
-	}
-	if g.cfg.Supervised {
-		g.requestExit(0)
 	}
 }
