@@ -44,6 +44,7 @@ export function UpdateChecks({ client = api }: { client?: Api }) {
   const serves = caps.hasLocal('update.check')
   const applies = caps.hasLocal('update.apply')
   const refused = useStore((s) => gatedBy(s, s.update))
+  const held = useStore((s) => s.update?.held_update !== undefined)
   const reads = caps.hasMethod('server.update_status')
   const gateway = useStore((s) => s.capabilities?.gateway)
   const serverVersion = useStore((s) => s.info?.server_version)
@@ -54,15 +55,15 @@ export function UpdateChecks({ client = api }: { client?: Api }) {
     onUpgradeRequired((required) => useStore.getState().setUpdateRequired(required))
   }, [])
 
-  // One automatic attempt for each refusal.
-  const tried = useRef(false)
+  // One automatic attempt for each refusal, and a look again when another tab's update turns up.
+  const tried = useRef('')
   useEffect(() => {
-    if (!refused) tried.current = false
-    else if (serves && applies && !tried.current) {
-      tried.current = true
-      void autoUpdate(client)
-    }
-  }, [refused, serves, applies, client])
+    const now = !refused ? '' : held ? 'held' : 'refused'
+    if (now === tried.current || !serves || !applies) return
+    const before = tried.current
+    tried.current = now
+    if (now === 'held' || (now && !before)) void autoUpdate(client)
+  }, [refused, held, serves, applies, client])
 
   useEffect(() => {
     if (!serves && !reads) return

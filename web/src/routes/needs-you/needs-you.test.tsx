@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { unsentWork } from '@/components/auto-update'
 import { AppShell } from '@/components/shell/app-shell'
 import { api } from '@/lib/api'
 import type { AttentionItem, RoomPostResult } from '@/lib/types'
@@ -509,7 +510,9 @@ describe('Needs you cards', () => {
       ...base, kind: 'room-question', run_id: 'run_q', title: 'pick a port', reason: 'Bob asked you: Which port?',
       message: { id: 'msg_q', body: 'Which port?', from: 'mem_bob' },
     }])
-    fireEvent.change(cards.getByRole('textbox', { name: 'Reply to pick a port' }), { target: { value: 'Use port 8080' } })
+    expect(unsentWork()).toBe(false)
+    fireEvent.input(cards.getByRole('textbox', { name: 'Reply to pick a port' }), { target: { value: 'Use port 8080' } })
+    expect(unsentWork(), 'an automatic restart waits for the reply').toBe(true)
     fireEvent.click(cards.getByRole('button', { name: /^Later/ }))
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(post).not.toHaveBeenCalled()

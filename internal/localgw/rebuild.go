@@ -212,8 +212,9 @@ func (g *Gateway) startAppRebuild(bin, tag string) rebuildOutcome {
 		installed, err := g.runRebuild(argv)
 		if err != nil {
 			g.failRebuild(err)
-			if g.cfg.Supervised {
-				g.finishUpdate(func() { g.requestExit(0) })
+			// A page that holds the restart keeps the error and its button.
+			if held := g.dropHold(); g.cfg.Supervised && !held {
+				g.requestExit(0)
 			}
 			return
 		}

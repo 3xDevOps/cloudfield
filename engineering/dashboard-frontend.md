@@ -11858,23 +11858,29 @@ that runs a newer release than a client refuses that client
   (`aether.update-gate-reloaded` in `sessionStorage`), so a server that
   keeps refusing leaves the gate up rather than looping.
 
-  **Without a click.** `src/components/auto-update.ts` starts one
+  **Without a click.** `src/components/auto-update.ts` starts one automatic
   `applyClientUpdate` for each refusal when `update.check` reports
   `auto_apply`. Otherwise, and after a failure, the gate and its button are
-  all there is. The gate always calls `update.apply` with `hold`, so the
-  relaunch waits for `update.restart`. The dashboard sends that once
-  `unsentWork()` is false: no unsaved file edit, no text, file, upload or
-  request in a session's box, no Assistant draft or send, no decision reply,
-  no New session task and no open dialog. While a restart waits it asks once
-  a second. The gate then says *Update ready. Restart to finish.* with
-  **Restart now**.
+  all there is, with `auto_blocked` above the button when the gateway names
+  one. That button sends a plain `update.apply`. The automatic one sends this
+  tab's id as `hold`, so the relaunch waits for `update.restart`. The tab
+  sends that once `unsentWork()` is false, and asks once a second while the
+  restart waits. The gate then says *Update ready. Restart to finish.* with
+  **Restart now**. A page that finds a `held_update` follows it: its own to
+  the end, another tab's with the button only.
+
+  `unsentWork()` counts the drafts, files and sends the stores keep, any
+  field on the page with text a person typed (`src/lib/unsent.ts`), and an
+  open dialog. A component whose unsent work lives only in itself registers
+  it with `useHoldRestart` or `holdWhile`.
 
   When there is unsent work at the refusal, `updateBehindShell` keeps the
   shell mounted, because the gate would unmount the box that holds the text.
   The update runs under a callout (`src/components/update-callout.tsx`) with
   the same line and button, or the real error. The gate takes over once
   nothing is unsent, or at once when `auto_apply` is false. After the
-  restart, `updated_to` raises one toast, *Updated to vX*.
+  restart, `updated_to` raises one toast, *Updated to vX*. A rebuild that
+  failed restarts nothing: its error and **Update now** stay.
 
   The way out is always there:
   - **Copy details** copies the versions, the message, the manual command

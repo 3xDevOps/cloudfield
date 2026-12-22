@@ -3,6 +3,7 @@ import { api, type Api } from '@/lib/api'
 import { errorSentence, message } from '@/lib/format'
 import { backoff } from '@/lib/stream'
 import type { RoomMessage, RoomMessageKind, RoomResolution, Run } from '@/lib/types'
+import { holdWhile } from '@/lib/unsent'
 import type { ControlMetadata } from '@/routes/terminal/attach'
 import { sameIdentity, useStore } from '@/store'
 import { isProvisional } from '@/store/collaboration'
@@ -225,7 +226,7 @@ export function useRunRoom(run: Run, control: ControlMetadata | undefined, clien
     }
     const outcome = await optimistic({
       apply: () => useStore.getState().upsertRoomMessage(provisional),
-      send: () => client.runRoomPost({ workspace_id: workspaceID, run_id: runID, kind: 'comment', body, idempotency_key: key }),
+      send: () => holdWhile(client.runRoomPost({ workspace_id: workspaceID, run_id: runID, kind: 'comment', body, idempotency_key: key })),
       confirm: (result) => same() && useStore.getState().upsertRoomMessage(result.message),
       revert: () => same() && useStore.getState().dropRoomMessage(runID, key),
     })

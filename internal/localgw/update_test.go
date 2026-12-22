@@ -49,7 +49,15 @@ func stubApply(t *testing.T, fn func(context.Context, string, string) ([]string,
 	t.Helper()
 	testhome.Isolate(t)
 	old, oldLink, oldUnit := applyUpdate, linkBinaries, restartUnit
-	t.Cleanup(func() { applyUpdate, linkBinaries, restartUnit = old, oldLink, oldUnit })
+	oldLock, oldBehind := lockBinary, installedBehind
+	t.Cleanup(func() {
+		applyUpdate, linkBinaries, restartUnit = old, oldLink, oldUnit
+		lockBinary, installedBehind = oldLock, oldBehind
+	})
+	lockBinary = func(string, time.Duration) (func(), error) { return func() {}, nil }
+	installedBehind = func(context.Context, string, string, string) (string, bool, error) {
+		return version.Version, true, nil
+	}
 	applyUpdate = fn
 	linkBinaries = func([]string) error { return nil }
 	restartUnit = func() string { return "aether-server" }

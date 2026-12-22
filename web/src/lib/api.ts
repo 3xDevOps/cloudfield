@@ -1520,7 +1520,7 @@ export const api = {
   localUpdateCheck: (refresh?: boolean) =>
     local<UpdateStatus>('update.check', { refresh }),
   /** Replaces the aether binary on this machine with the newest release. */
-  localUpdateApply: (params: { auto?: boolean; hold?: boolean } = {}) => local<UpdateApplyResult>('update.apply', params),
+  localUpdateApply: (params: { auto?: boolean; hold?: string } = {}) => local<UpdateApplyResult>('update.apply', params),
   /** Ends the hold `update.apply` was given, so the gateway restarts. */
   localUpdateRestart: () => local<object>('update.restart'),
   /** Reads the setting, and saves it first when `enabled` is given. */

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { CopyableCommand } from '@/components/copyable-command'
 import { ArrowUpCircle, CircleAlert, RefreshCw } from '@/components/icons'
-import { unsentWork } from '@/components/auto-update'
 import { OutsideFrame } from '@/components/shell/outside-frame'
 import { desktopBridge } from '@/components/shell/window-bar'
 import { Button } from '@/components/ui/button'
@@ -17,6 +16,8 @@ import { cn } from '@/lib/utils'
 import { useStore } from '@/store'
 import { useCapability, useCommandName } from '@/store/hooks'
 import { applyClientUpdate, clientTarget, installTarget, manualCommand, restartClient } from '@/store/updates'
+
+const notAutomatic = 'Not updated automatically:'
 
 const buildStep: Record<string, string> = {
   downloading: 'Downloading the desktop app…',
@@ -136,7 +137,7 @@ export function UpdateGate({ client = api }: { client?: Api }) {
                   Restart now
                 </Button>
               ) : canApply && (
-                <Button disabled={busy} onClick={() => void applyClientUpdate(useStore, client, { unsent: unsentWork })}>
+                <Button disabled={busy} onClick={() => void applyClientUpdate(useStore, client)}>
                   {busy ? <Spinner className="text-current" /> : <ArrowUpCircle aria-hidden />}
                   {target.state === 'applying' ? 'Updating…' : target.state === 'restarting' ? 'Relaunching…' : 'Update now'}
                 </Button>
@@ -151,6 +152,9 @@ export function UpdateGate({ client = api }: { client?: Api }) {
                 )}
                 {target.state === 'restarting' && (
                   <p className="text-muted">{held ? 'Update ready. Restart to finish.' : 'Restarting the dashboard on the new version…'}</p>
+                )}
+                {update?.auto_blocked && target.state === 'required' && (
+                  <p className="break-words text-muted">{notAutomatic} {update.auto_blocked}</p>
                 )}
                 {error && (
                   <>

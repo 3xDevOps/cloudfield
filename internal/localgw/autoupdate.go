@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
+	"github.com/3xDevOps/cloudfield/internal/localops"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/version"
@@ -18,9 +19,22 @@ import (
 // restartHold keeps the step that ends a supervised gateway after an update
 // until the dashboard has no unsent work, which only the dashboard can see.
 type restartHold struct {
-	mu   sync.Mutex
-	on   bool
-	step func()
+	mu sync.Mutex
+	// tab is the dashboard tab whose unsent work the restart waits for,
+	// empty when nothing is held.
+	tab string
+	// release is what was installed.
+	release string
+	step    func()
+}
+
+// heldUpdate is how a page finds an update it did not start: reloaded, or
+// another tab.
+type heldUpdate struct {
+	Version string `json:"version"`
+	Tab     string `json:"tab"`
+	// Rebuilding is false once only the restart is left.
+	Rebuilding bool `json:"rebuilding"`
 }
 
 // finishUpdate runs step, which ends this process, or keeps it for
@@ -28,33 +42,45 @@ type restartHold struct {
 func (g *Gateway) finishUpdate(step func()) {
 	g.hold.mu.Lock()
 	defer g.hold.mu.Unlock()
-	if g.hold.on {
+	if g.hold.tab != "" {
 		g.hold.step = step
 		return
 	}
 	step()
 }
 
-func (g *Gateway) holdRestart() {
+// setHold holds the restart of release for tab, or with no tab ends the
+// hold, and takes the step an earlier one left, for the caller to finish or
+// drop.
+func (g *Gateway) setHold(tab, release string) func() {
 	g.hold.mu.Lock()
 	defer g.hold.mu.Unlock()
-	g.hold.on = true
+	step := g.hold.step
+	g.hold.tab, g.hold.release, g.hold.step = tab, release, nil
+	return step
 }
 
-func (g *Gateway) restartHeld() bool {
+func (g *Gateway) heldUpdate() *heldUpdate {
 	g.hold.mu.Lock()
 	defer g.hold.mu.Unlock()
-	return g.hold.step != nil
+	if g.hold.tab == "" {
+		return nil
+	}
+	return &heldUpdate{Version: g.hold.release, Tab: g.hold.tab, Rebuilding: g.hold.step == nil}
+}
+
+// dropHold ends a hold with nothing to restart for, and reports whether
+// there was one.
+func (g *Gateway) dropHold() bool {
+	held := g.heldUpdate() != nil
+	g.setHold("", "")
+	return held
 }
 
 // localUpdateRestart ends the hold. While the desktop app is still being
 // rebuilt, the restart then follows the build.
 func (g *Gateway) localUpdateRestart(*http.Request, []byte) (any, *protocol.Error) {
-	g.hold.mu.Lock()
-	defer g.hold.mu.Unlock()
-	step := g.hold.step
-	g.hold.on, g.hold.step = false, nil
-	if step != nil {
+	if step := g.setHold("", ""); step != nil {
 		step()
 	}
 	return struct{}{}, nil
@@ -78,6 +104,9 @@ func updateRecordPath() (string, error) {
 	return filepath.Join(dir, "auto-update.json"), nil
 }
 
+// readUpdateRecord reads a file that does not parse as empty. That cannot
+// repeat an automatic update: update.apply replaces the file with a whole one
+// before it downloads, and installs nothing when it cannot.
 func readUpdateRecord() (updateRecord, error) {
 	var rec updateRecord
 	path, err := updateRecordPath()
@@ -91,8 +120,8 @@ func readUpdateRecord() (updateRecord, error) {
 	if err != nil {
 		return rec, err
 	}
-	if err = json.Unmarshal(raw, &rec); err != nil {
-		return rec, fmt.Errorf("parse %s: %w", path, err)
+	if json.Unmarshal(raw, &rec) != nil {
+		return updateRecord{}, nil
 	}
 	return rec, nil
 }
@@ -113,16 +142,20 @@ func (g *Gateway) changeUpdateRecord(change func(*updateRecord)) error {
 	if err != nil {
 		return err
 	}
-	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	return os.WriteFile(path, raw, 0o600)
+	return selfupdate.WriteFileAtomic(path, raw)
 }
 
 // takeUpdatedTo answers once with the release this gateway runs when
-// update.apply installed it.
+// update.apply installed it, and not while the desktop app of that release
+// failed to build. This gateway started, so the build it replaced can go.
 func (g *Gateway) takeUpdatedTo() string {
 	if rec, err := readUpdateRecord(); err != nil || rec.Installed != version.Version {
+		return ""
+	}
+	if access, err := probeAccess(); err == nil {
+		selfupdate.RemoveKept(access.Path)
+	}
+	if localops.LastDesktopBuildError() != "" {
 		return ""
 	}
 	took := ""
@@ -132,22 +165,61 @@ func (g *Gateway) takeUpdatedTo() string {
 	return took
 }
 
-// mayAutoApply reports whether the dashboard may install target without a
-// click: automatic updates are on, no password or command is needed, the
-// binary is this user's alone, and target was not tried before. A restart
-// still held from this process's own update is picked up again.
-func (g *Gateway) mayAutoApply(target string, access selfupdate.Access) bool {
-	if target == "" || access.Method != selfupdate.MethodDirect || cli.AutoUpdateOffEnv() != "" {
-		return false
+// The rule for an update nobody asked for and its install, both the command
+// line's, behind variables because they act on the running executable.
+var (
+	autoUpdateAllowed = cli.AutoUpdateAllowed
+	installAutomatic  = selfupdate.InstallAutomatic
+)
+
+// automaticTarget is the release an update nobody asked for installs: the
+// linked server's, while that server refuses this client.
+func automaticTarget(info protocol.ServerInfoResult) string {
+	if cli.UpgradeRequired(info) == nil {
+		return ""
 	}
-	if cfg, err := cli.Saved(); err != nil || !cfg.AutoUpdates() {
-		return false
+	return cli.MatchServer(selfupdate.Running(), cli.ServerRelease(info))
+}
+
+// offerAutomatic reports whether the dashboard may call update.apply
+// without a click, and why not where this client could but for a fault the
+// person can mend.
+func offerAutomatic(target string, access selfupdate.Access) (offer bool, reason string) {
+	if target == "" || access.Method != selfupdate.MethodDirect {
+		return false, ""
 	}
-	if selfupdate.ServerBeside(access.Path) || selfupdate.CheckSoleOwner(access.Path) != nil {
-		return false
+	if _, err := autoUpdateAllowed(); errors.Is(err, cli.ErrAutoUpdateOff) {
+		return false, ""
+	} else if err != nil {
+		return false, err.Error()
 	}
 	rec, err := readUpdateRecord()
-	return g.restartHeld() || err == nil && rec.Tried != target
+	return err == nil && rec.Tried != target, ""
+}
+
+// claimAutomatic records target as tried, under the binary's update lock so
+// that of two gateways only one installs it.
+func (g *Gateway) claimAutomatic(target string) (self string, err error) {
+	if self, err = autoUpdateAllowed(); err != nil {
+		return "", err
+	}
+	unlock, err := lockBinary(self, selfupdate.LockWait)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	// The setting can have changed during the wait.
+	if self, err = autoUpdateAllowed(); err != nil {
+		return "", err
+	}
+	tried := false
+	if err = g.changeUpdateRecord(func(rec *updateRecord) { tried, rec.Tried = rec.Tried == target, target }); err != nil {
+		return "", fmt.Errorf("record the automatic update: %w", err)
+	}
+	if tried {
+		return "", errors.New("an automatic update to " + target + " was already tried on this computer")
+	}
+	return self, nil
 }
 
 // localUpdateAuto reads the automatic-updates setting, and saves it first

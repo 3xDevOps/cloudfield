@@ -92,10 +92,12 @@ type Gateway struct {
 	cancel context.CancelFunc
 }
 
-// installedRelease paths are the binaries it replaced, in order.
+// installedRelease paths are the binaries it replaced, in order. version is
+// what is on disk for tag: tag, or a newer build another process installed.
 type installedRelease struct {
-	tag   string
-	paths []string
+	tag     string
+	version string
+	paths   []string
 }
 
 func New(cfg Config) (*Gateway, error) {

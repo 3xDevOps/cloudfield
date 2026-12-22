@@ -1,5 +1,5 @@
 import { useShallow } from 'zustand/react/shallow'
-import { unsentWork } from '@/components/auto-update'
+import { restartHold } from '@/components/auto-update'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
@@ -24,7 +24,7 @@ export function UpdateCallout({ client = api }: { client?: Api }) {
         role="alert"
         title="The update failed."
         className={className}
-        actions={restart || <Button size="sm" variant="secondary" onClick={() => void applyClientUpdate(useStore, client, { unsent: unsentWork })}>Update now</Button>}
+        actions={restart || <Button size="sm" variant="secondary" onClick={() => void applyClientUpdate(useStore, client, restartHold())}>Update now</Button>}
       >
         {target.error}
       </Callout>

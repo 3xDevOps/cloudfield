@@ -5,7 +5,7 @@
 // shipped dashboard.
 
 import type { Page, Route } from '@playwright/test'
-import type { ServerUpdateStatus, UpdateApplyResult, UpdateStatus } from '../src/lib/types'
+import type { ServerUpdateStatus, UpdateApplyResult, UpdateBuildStatus, UpdateStatus } from '../src/lib/types'
 import { expect, test } from './fixtures'
 import { join, seedWorkspace } from './harness/setup'
 
@@ -208,17 +208,17 @@ const gateOf = (page: Page) => page.getByRole('region', { name: 'Update Cloudfie
  * A client update.check calls too old once `refused`, and records of what the
  * dashboard then asked of the gateway. `apply` answers update.apply.
  */
-async function routeRefusal(page: Page, autoApply: boolean, apply: (route: Route) => Promise<void>) {
+async function routeRefusal(page: Page, extra: Partial<UpdateStatus>, apply: (route: Route) => Promise<void>, build: UpdateBuildStatus = { phase: 'done' }) {
   const state = { refused: true, applies: [] as unknown[], restarts: 0 }
   await routeServerStatus(page, serverCurrent)
   await routeUpdateCheck(page, () => state.refused
-    ? clientStatus('v0.8.0', {}, { client_update_required: true, min_client_version: 'v0.8.0', target_version: 'v0.8.0', server_version: 'v0.8.0', supervised: true, auto_apply: autoApply })
+    ? clientStatus('v0.8.0', {}, { client_update_required: true, min_client_version: 'v0.8.0', target_version: 'v0.8.0', server_version: 'v0.8.0', supervised: true, ...extra })
     : clientStatus('v0.7.0'))
   await page.route('**/local/v1/update.apply', async (route) => {
     state.applies.push(route.request().postDataJSON())
     await apply(route)
   })
-  await page.route('**/local/v1/update.status', (route) => json(route, { phase: 'done' }))
+  await page.route('**/local/v1/update.status', (route) => json(route, build))
   await page.route('**/local/v1/update.restart', (route) => {
     state.restarts += 1
     return json(route, {})
@@ -237,18 +237,18 @@ async function refocus(page: Page) {
 test('a refused client updates and restarts by itself, once', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  const state = await routeRefusal(page, true, (route) => json(route, rebuilding))
+  const state = await routeRefusal(page, { auto_apply: true }, (route) => json(route, rebuilding))
   await page.goto(alice.url)
   await expect(gateOf(page).getByRole('status')).toHaveText('Restarting the dashboard on the new version…')
   await expect.poll(() => state.restarts).toBe(1)
-  expect(state.applies).toEqual([{ auto: true, hold: true }])
+  expect(state.applies).toEqual([{ auto: true, hold: expect.any(String) }])
 })
 
 test('an automatic update that fails shows its error on the gate and is not tried again', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
   const error = 'install v0.8.0: checksum mismatch for aether-linux-amd64'
-  const state = await routeRefusal(page, true, (route) => json(route, { error: { code: -32004, message: error } }, 503))
+  const state = await routeRefusal(page, { auto_apply: true }, (route) => json(route, { error: { code: -32004, message: error } }, 503))
   await page.clock.install()
   await page.goto(alice.url)
   const gate = gateOf(page)
@@ -265,19 +265,50 @@ test('an automatic update that fails shows its error on the gate and is not trie
 test('a client that may not update by itself gets the gate and its button', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  const state = await routeRefusal(page, false, (route) => json(route, rebuilding))
+  const state = await routeRefusal(page, {}, (route) => json(route, rebuilding))
   await page.goto(alice.url)
   await expect(gateOf(page).getByRole('button', { name: 'Update now' })).toBeEnabled()
   expect(state.applies).toEqual([])
   await gateOf(page).getByRole('button', { name: 'Update now' }).click()
-  await expect.poll(() => state.restarts).toBe(1)
-  expect(state.applies).toEqual([{ hold: true }])
+  await expect(gateOf(page).getByRole('status')).toHaveText('Restarting the dashboard on the new version…')
+  // The gateway restarts by itself: a click asks for no hold.
+  expect(state.applies).toEqual([{}])
+  expect(state.restarts).toBe(0)
 })
+
+test('an app that does not rebuild keeps the error and the button', async ({ page, aether }) => {
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  const error = 'localops: npm install --no-audit --no-fund: exit status 1'
+  const state = await routeRefusal(page, { auto_apply: true }, (route) => json(route, rebuilding), { phase: 'error', error })
+  await page.goto(alice.url)
+  await expect(gateOf(page).getByRole('status')).toContainText(error)
+  await expect(gateOf(page).getByRole('button', { name: 'Update now' })).toBeEnabled()
+  expect(state.restarts).toBe(0)
+})
+
+for (const own of [true, false]) {
+  test(`a page that finds ${own ? 'its own' : "another tab's"} held update ${own ? 'finishes it' : 'leaves the restart to a person'}`, async ({ page, aether }) => {
+    const alice = await aether.member('alice')
+    await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+    await page.addInitScript(() => sessionStorage.setItem('aether.tab', 'mine'))
+    const held = { version: 'v0.8.0', tab: own ? 'mine' : 'other', rebuilding: true }
+    const state = await routeRefusal(page, { held_update: held }, (route) => json(route, rebuilding))
+    await page.goto(alice.url)
+    if (!own) {
+      await expect(gateOf(page).getByRole('status')).toHaveText('Update ready. Restart to finish.')
+      expect(state.restarts).toBe(0)
+      await gateOf(page).getByRole('button', { name: 'Restart now' }).click()
+    }
+    await expect.poll(() => state.restarts).toBe(1)
+    expect(state.applies).toEqual([])
+  })
+}
 
 test('unsent text keeps the dashboard up and holds the restart until it is gone', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
-  const state = await routeRefusal(page, true, (route) => json(route, rebuilding))
+  const state = await routeRefusal(page, { auto_apply: true }, (route) => json(route, rebuilding))
   state.refused = false
   await page.clock.install()
   await page.goto(alice.url)
@@ -296,7 +327,7 @@ test('unsent text keeps the dashboard up and holds the restart until it is gone'
 
   await task.fill('')
   await expect.poll(() => state.restarts).toBe(1)
-  expect(state.applies).toEqual([{ auto: true, hold: true }])
+  expect(state.applies).toEqual([{ auto: true, hold: expect.any(String) }])
 })
 
 test('the dashboard that comes back says which version it was updated to', async ({ page, aether }) => {

@@ -33,6 +33,36 @@ var applyUpdate = func(ctx context.Context, baseURL, tag string) ([]string, erro
 	return selfupdate.UpdateWithAuthorization(ctx, baseURL, tag)
 }
 
+// What the installed file is and its lock, behind variables because reading
+// its version starts it.
+var (
+	lockBinary      = selfupdate.Lock
+	installedBehind = selfupdate.InstalledBehind
+)
+
+// installAsked installs tag for a person who asked, and returns the release
+// now on disk. Another process can have replaced this gateway's file since
+// it started; a build as new as tag then stays. A directory that takes no
+// lock file, or a file that does not say what it is, does not stop it.
+func (g *Gateway) installAsked(ctx context.Context, tag string) (updated []string, installed string, err error) {
+	base := g.cfg.Update.BaseURL()
+	if access, perr := probeAccess(); perr == nil {
+		unlock, lerr := lockBinary(access.Path, selfupdate.LockWait)
+		if errors.Is(lerr, selfupdate.ErrLocked) {
+			return nil, "", lerr
+		}
+		if lerr == nil {
+			defer unlock()
+		}
+		got, behind, berr := installedBehind(ctx, base, access.Path, tag)
+		if berr == nil && got != version.Version && !behind {
+			return []string{access.Path}, got, nil
+		}
+	}
+	updated, err = applyUpdate(ctx, base, tag)
+	return updated, tag, err
+}
+
 // linkBinaries is selfupdate.LinkAll behind a variable, so a test can make
 // it fail and no test links the paths it hands to a stubbed applyUpdate.
 var linkBinaries = selfupdate.LinkAll
@@ -115,12 +145,17 @@ func (g *Gateway) localUpdateCheck(r *http.Request, body []byte) (any, *protocol
 		// AutoApply reports that a dashboard the server refuses may call
 		// update.apply without a click.
 		AutoApply bool `json:"auto_apply"`
+		// AutoBlocked is what stops such an update on this computer.
+		AutoBlocked string `json:"auto_blocked,omitempty"`
+		// Held is an installed update whose restart a page holds.
+		Held *heldUpdate `json:"held_update,omitempty"`
 		// UpdatedTo is this CLI's version, in the first answer after
 		// update.apply installed it.
 		UpdatedTo string `json:"updated_to,omitempty"`
 	}{
 		CLI: check, CLIBuild: running.Build, CLIHotfix: running.Hotfix, Supervised: g.cfg.Supervised, ShellBuildError: localops.LastDesktopBuildError(),
 		CanSelfUpdate: check.CanSelfUpdate && !check.Dev && g.cfg.Packaged == "",
+		Held:          g.heldUpdate(),
 		UpdatedTo:     g.takeUpdatedTo(),
 	}
 	if perr != nil {
@@ -138,7 +173,6 @@ func (g *Gateway) localUpdateCheck(r *http.Request, body []byte) (any, *protocol
 	if g.serverFirst(r, info, target) {
 		out.TargetVersion, out.ServerFirst = "", true
 	}
-	out.AutoApply = out.CanSelfUpdate && g.mayAutoApply(out.TargetVersion, access)
 	if err != nil {
 		out.ServerError = err.Error()
 		return out, nil
@@ -149,6 +183,7 @@ func (g *Gateway) localUpdateCheck(r *http.Request, body []byte) (any, *protocol
 	out.MinClientVersion = info.MinClientVersion
 	out.MinClientBuild, out.MinClientHotfix = info.MinClientBuild, info.MinClientHotfix
 	out.ClientUpdateRequired = cli.UpgradeRequired(info) != nil
+	out.AutoApply, out.AutoBlocked = offerAutomatic(automaticTarget(info), access)
 	return out, nil
 }
 
@@ -222,6 +257,76 @@ func targetRelease(check selfupdate.Check, info protocol.ServerInfoResult, targe
 	return selfupdate.Release{Version: target}
 }
 
+// refusingServer is the release of the linked server, which must answer and
+// refuse this client: the newest release never stands in for it.
+func (g *Gateway) refusingServer(r *http.Request) (string, *protocol.Error) {
+	info, err := g.serverInfo(r)
+	if err != nil {
+		return "", &protocol.Error{Code: protocol.CodeUnavailable, Message: "server.info: " + err.Error()}
+	}
+	if target := automaticTarget(info); target != "" {
+		return target, nil
+	}
+	return "", &protocol.Error{Code: protocol.CodeInvalidState, Message: "the server runs " + info.ServerVersion + " and does not need this client to update"}
+}
+
+// askedTarget is the release a person's click installs, or why there is
+// none.
+func (g *Gateway) askedTarget(r *http.Request) (string, *protocol.Error) {
+	check, lookupErr := g.checkRelease(r, true)
+	info, _ := g.serverInfo(r)
+	target := updateTarget(check, cli.ServerRelease(info))
+	switch {
+	case lookupErr != nil && target == "":
+		return "", lookupErr
+	case check.Dev:
+		return "", &protocol.Error{Code: protocol.CodeInvalidState,
+			Message: "this is a dev build with no release to update to; rebuild it with `make build`"}
+	case check.Disabled:
+		return "", &protocol.Error{Code: protocol.CodeInvalidState,
+			Message: "release checks are off: " + envname.SetName(os.Getenv, selfupdate.OptOutEnv) + " is set in this process's environment"}
+	case g.serverFirst(r, info, targetRelease(check, info, target)):
+		return "", &protocol.Error{Code: protocol.CodeInvalidState,
+			Message: "update the server first: cloudfield server update (the server runs " + info.ServerVersion + " and this installs " + target + ")"}
+	case target == "" && check.Latest == "":
+		return "", &protocol.Error{Code: protocol.CodeInvalidState,
+			Message: "no signed release is published yet; this cloudfield stays on " + check.Version}
+	case target == "":
+		// Nothing to install. Downloading the running version over itself
+		// would answer success for work that changed nothing, and on a
+		// supervised gateway it would restart the app for no reason.
+		return "", &protocol.Error{Code: protocol.CodeInvalidState,
+			Message: "already on " + check.Latest + ", the newest release"}
+	}
+	return target, nil
+}
+
+// install puts tag, or a newer build another process just installed, on
+// disk. An automatic one never opens the administrator dialog.
+func (g *Gateway) install(ctx context.Context, tag string, automatic bool) (*installedRelease, error) {
+	if automatic {
+		self, err := g.claimAutomatic(tag)
+		if err != nil {
+			return nil, err
+		}
+		got, err := installAutomatic(ctx, g.cfg.Update.BaseURL(), self, tag)
+		if err != nil {
+			return nil, err
+		}
+		got.Unlock()
+		return &installedRelease{tag: tag, version: got.Version, paths: []string{self}}, nil
+	}
+	updated, installed, err := g.installAsked(ctx, tag)
+	if err != nil {
+		return nil, err
+	}
+	// A second name that cannot be made never fails the update.
+	if err = linkBinaries(updated); err != nil {
+		slog.Warn("could not give the updated binaries their second names", "error", err)
+	}
+	return &installedRelease{tag: tag, version: installed, paths: updated}, nil
+}
+
 // localUpdateApply installs updateTarget's release over this CLI. This
 // process never gains privileges: on macOS a binary the user cannot write
 // is installed by the system's administrator dialog, one fixed command
@@ -238,8 +343,9 @@ func (g *Gateway) localUpdateApply(r *http.Request, body []byte) (any, *protocol
 	var params struct {
 		// Auto says no person asked: the release is recorded as tried.
 		Auto bool `json:"auto"`
-		// Hold keeps a supervised gateway up until update.restart.
-		Hold bool `json:"hold"`
+		// Hold keeps a supervised gateway up for this tab, until
+		// update.restart.
+		Hold string `json:"hold"`
 	}
 	if perr := decodeParams(body, &params); perr != nil {
 		return nil, perr
@@ -258,64 +364,44 @@ func (g *Gateway) localUpdateApply(r *http.Request, body []byte) (any, *protocol
 			Message: "a release lookup or install is already running in this gateway"}
 	}
 	defer g.updating.Store(false)
-	check, lookupErr := g.checkRelease(r, true)
-	info, _ := g.serverInfo(r)
-	target := updateTarget(check, cli.ServerRelease(info))
-	switch {
-	case lookupErr != nil && target == "":
-		return nil, lookupErr
-	case check.Dev:
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState,
-			Message: "this is a dev build with no release to update to; rebuild it with `make build`"}
-	case check.Disabled:
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState,
-			Message: "release checks are off: " + envname.SetName(os.Getenv, selfupdate.OptOutEnv) + " is set in this process's environment"}
-	case g.serverFirst(r, info, targetRelease(check, info, target)):
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState,
-			Message: "update the server first: cloudfield server update (the server runs " + info.ServerVersion + " and this installs " + target + ")"}
-	case target == "" && check.Latest == "":
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState,
-			Message: "no signed release is published yet; this cloudfield stays on " + check.Version}
-	case target == "":
-		// Nothing to install. Downloading the running version over itself
-		// would answer success for work that changed nothing, and on a
-		// supervised gateway it would restart the app for no reason.
-		return nil, &protocol.Error{Code: protocol.CodeInvalidState,
-			Message: "already on " + check.Latest + ", the newest release"}
+	resolve := g.askedTarget
+	if params.Auto {
+		resolve = g.refusingServer
+	}
+	target, perr := resolve(r)
+	if perr != nil {
+		return nil, perr
 	}
 
 	// A release this process already installed is on disk; only the
 	// rebuild or the restart is still to happen. Swapping it again would
 	// cost a download and, on macOS, a second password dialog for the
 	// same bytes, so the answer picks up after the swap instead.
-	var updated []string
-	held := false
-	if done := g.installed.Load(); done != nil && done.tag == target {
-		updated, held = done.paths, g.restartHeld()
-	} else {
-		if params.Auto {
-			if err := g.changeUpdateRecord(func(rec *updateRecord) { rec.Tried = target }); err != nil {
-				return nil, localError(fmt.Errorf("record the automatic update: %w", err))
-			}
-		}
+	done := g.installed.Load()
+	again := done != nil && done.tag == target
+	if !again {
 		var err error
-		updated, err = applyUpdate(r.Context(), g.cfg.Update.BaseURL(), target)
-		if err != nil {
+		if done, err = g.install(r.Context(), target, params.Auto); err != nil {
 			return nil, applyError(err, target, updateCommand())
 		}
-		// A second name that cannot be made never fails the update.
-		if err = linkBinaries(updated); err != nil {
-			slog.Warn("could not give the updated binaries their second names", "error", err)
-		}
-		g.installed.Store(&installedRelease{tag: target, paths: updated})
-		if err = g.changeUpdateRecord(func(rec *updateRecord) { rec.Installed = target }); err != nil {
-			slog.Warn("the next dashboard will not say that this update was installed", "error", err)
+		g.installed.Store(done)
+		if params.Hold != "" {
+			if err = g.changeUpdateRecord(func(rec *updateRecord) { rec.Installed = done.version }); err != nil {
+				slog.Warn("the next dashboard will not say that this update was installed", "error", err)
+			}
 		}
 	}
-	// Only once a restart is certain: a hold with none to come would keep
-	// the next update from restarting.
-	if params.Hold {
-		g.holdRestart()
+	updated := done.paths
+	// This update's own choice replaces an earlier hold: a restart kept for
+	// a page that is gone would otherwise never come. A step kept for another
+	// release is dropped, since this one ends with its own.
+	if !g.cfg.Supervised {
+		params.Hold = ""
+	}
+	step := g.setHold(params.Hold, done.version)
+	held := again && step != nil
+	if held {
+		g.finishUpdate(step)
 	}
 
 	// The CLI is swapped; the Electron shell around the dashboard is not,
@@ -323,7 +409,7 @@ func (g *Gateway) localUpdateApply(r *http.Request, body []byte) (any, *protocol
 	// updated[0] is that binary, symlinks already resolved. A rebuild this
 	// process already finished is not run again for a repeat click: the
 	// app on disk is new, and only the restart is left. So it is when the
-	// restart is held, even after a build that failed.
+	// restart is held.
 	outcome := rebuildNone
 	rebuilt := held || g.rebuild.builtRelease() == target
 	if len(updated) > 0 && !rebuilt {
@@ -371,7 +457,7 @@ func (g *Gateway) localUpdateApply(r *http.Request, body []byte) (any, *protocol
 		Note           string   `json:"note,omitempty"`
 		RestartCommand string   `json:"restart_command,omitempty"`
 	}{
-		Updated: updated, Version: target, Restarting: g.cfg.Supervised,
+		Updated: updated, Version: done.version, Restarting: g.cfg.Supervised,
 		Rebuilding: rebuilding, Note: note,
 		RestartCommand: restartCommand(updated),
 	}, nil

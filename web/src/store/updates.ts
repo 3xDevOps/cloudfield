@@ -197,16 +197,16 @@ export async function checkForUpdates(
 
 /**
  * update.apply after a fresh check, then update.status polls while the
- * desktop-app rebuild it may start is running. With `gate`, the restart that
- * ends it waits while `gate.unsent()`; `auto` says no person asked.
+ * desktop-app rebuild it may start is running. With `hold`, the restart that
+ * ends it waits for this tab; `auto` says no person asked.
  */
-export async function applyClientUpdate(store: Store, client: Api, gate?: { auto?: boolean; unsent: () => boolean }): Promise<void> {
+export async function applyClientUpdate(store: Store, client: Api, hold?: RestartHold & { auto?: boolean }): Promise<void> {
   store.setState({ clientApply: { name: 'applying' }, clientBuild: null })
   let result: UpdateApplyResult
   let version = ''
   try {
     const fresh = await checkClient(store, client, true)
-    if (gate?.auto && !fresh.auto_apply) {
+    if (hold?.auto && !fresh.auto_apply) {
       store.setState({ clientApply: { name: 'idle' } })
       return
     }
@@ -238,10 +238,10 @@ export async function applyClientUpdate(store: Store, client: Api, gate?: { auto
       return
     }
     store.getState().setInstallingUpdate(true)
-    result = await client.localUpdateApply(gate && { auto: gate.auto, hold: true })
+    result = await client.localUpdateApply(hold && { auto: hold.auto, hold: hold.tab })
     // Only `restarting` says the gateway is going away on purpose; an
     // unsupervised gateway stays, and the flag is never cleared.
-    if (result.restarting && !gate) store.getState().setGatewayRestarting(true)
+    if (result.restarting && !hold) store.getState().setGatewayRestarting(true)
     store.setState({ clientApply: { name: 'done', result } })
   } catch (err) {
     // 403 is the gateway's "administrator access was not granted"; a
@@ -257,19 +257,37 @@ export async function applyClientUpdate(store: Store, client: Api, gate?: { auto
   } finally {
     store.getState().setInstallingUpdate(false)
   }
+  await finishUpdate(store, client, result, hold)
+}
+
+/** Picks up an update the gateway holds: this page was reloaded, or another tab started it. */
+export async function followHeldUpdate(store: Store, client: Api, held: NonNullable<UpdateStatus['held_update']>, hold: RestartHold): Promise<void> {
+  const result = { updated: [], version: held.version, restarting: true, rebuilding: held.rebuilding }
+  store.setState({ clientApply: { name: 'done', result } })
+  await finishUpdate(store, client, result, held.tab === hold.tab ? hold : { ...hold, unsent: () => true })
+}
+
+/** The tab a restart waits for, and whether it would still lose something there. */
+export interface RestartHold {
+  tab: string
+  unsent: () => boolean
+}
+
+async function finishUpdate(store: Store, client: Api, result: UpdateApplyResult, hold?: RestartHold): Promise<void> {
   while (result.rebuilding) {
     await new Promise((resolve) => setTimeout(resolve, 1000))
     try {
       const build = await client.localUpdateStatus()
       store.setState({ clientBuild: build })
-      if (build.phase === 'done' || build.phase === 'error') break
+      if (build.phase === 'error') return
+      if (build.phase === 'done') break
     } catch {
       // A failed poll is transient; the next tick retries.
     }
   }
-  if (!gate || !result.restarting) return
-  store.setState({ restartHeld: gate.unsent() })
-  while (store.getState().restartHeld && gate.unsent()) {
+  if (!hold || !result.restarting) return
+  store.setState({ restartHeld: hold.unsent() })
+  while (store.getState().restartHeld && hold.unsent()) {
     await new Promise((resolve) => setTimeout(resolve, 1000))
   }
   // Restart now may have ended the hold already.

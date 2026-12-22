@@ -2726,6 +2726,10 @@ export interface UpdateStatus {
   can_self_update?: boolean
   /** A dashboard the server refuses may call update.apply without a click. */
   auto_apply?: boolean
+  /** What on this computer stops such an update, where the person can mend it. */
+  auto_blocked?: string
+  /** An installed update whose restart waits for `tab`; `rebuilding` until only the restart is left. */
+  held_update?: { version: string; tab: string; rebuilding: boolean }
   /** This client's version, in the first answer after update.apply installed it. */
   updated_to?: string
 }
