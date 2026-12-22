@@ -1495,8 +1495,9 @@ type AgentInfo struct {
 	// "acp" when enhanced mode is installed, else "tui": the mode a launch
 	// that names none starts in.
 	DefaultMode string `json:"default_mode"`
-	// EnhancedDefault: setup offers the enhanced install, and a background
-	// run uses it once installed.
+	// EnhancedDefault: setup recommends Enhanced and starts on it, installed
+	// yet or not. False for an agent a server definition overrides, whose
+	// command may serve no ACP.
 	EnhancedDefault bool `json:"enhanced_default"`
 	// EffortLevels are the effort or thinking levels a launch may pass;
 	// empty when the agent has no effort setting.

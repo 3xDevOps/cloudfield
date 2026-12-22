@@ -174,6 +174,19 @@ describe('agents page', () => {
     expect(options.getByRole('option', { name: 'Background' }).hasAttribute('data-disabled')).toBe(false)
   })
 
+  it('tags Enhanced as Recommended in Default mode only for an agent whose setup suggests it', async () => {
+    vi.mocked(api.agentList).mockResolvedValue([
+      agentInfo({ display_name: 'Claude Code', login_found: true, enhanced: 'adapter', enhanced_default: true }),
+      agentInfo({ name: 'pi', display_name: 'pi', login_found: true, enhanced: 'adapter' }),
+    ])
+    mount()
+    const options = within(await openSelect(await screen.findByRole('combobox', { name: 'Default mode for Claude Code' })))
+    expect(options.getAllByRole('option').map((option) => option.textContent)).toEqual(['EnhancedRecommended', 'Standard', 'Background'])
+    fireEvent.keyDown(options.getByRole('option', { name: 'Enhanced' }), { key: 'Escape' })
+    const others = within(await openSelect(await screen.findByRole('combobox', { name: 'Default mode for pi' })))
+    expect(others.getAllByRole('option').map((option) => option.textContent)).toEqual(['Enhanced', 'Standard', 'Background'])
+  })
+
   it('keeps custom registration and settings reachable on an empty server', async () => {
     vi.mocked(api.agentList).mockResolvedValue([])
     mount()
@@ -211,6 +224,8 @@ describe('agents page', () => {
     await user.click(compare)
     const dialog = within(screen.getByRole('dialog', { name: 'Standard or Enhanced' }))
     expect(dialog.getByText('Works with every agent.')).toBeDefined()
+    const [first] = within(dialog.getByRole('list', { name: 'Standard and Enhanced' })).getAllByRole('listitem')
+    expect(within(first).getByText('Enhanced')).toBeDefined()
     expect(dialog.queryByRole('radio')).toBeNull()
     await user.keyboard('{Escape}')
     await waitFor(() => expect(document.activeElement).toBe(compare))

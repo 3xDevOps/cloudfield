@@ -61,7 +61,9 @@ process, so a package with many of them fills one CPU however many the
 machine has; `make -j4 test-shards TEST_PKGS=./internal/scheduler` runs the
 four processes at once, and `-O` keeps their output apart.
 `make test-shards-1of2` and `make test-shards-2of2` run two of the four
-processes each.
+processes each. `make test-shards-1of4` to `make test-shards-4of4` run two
+each of eight processes, whose ranges, `TEST_SHARDS_8`, are those four cut in
+two.
 
 `make test-store` is `make test-shards` for `internal/store` alone, always
 under `-race`. CI leaves `internal/store` out of `build-and-test`'s
@@ -215,7 +217,7 @@ re-exec fails. When `INTEGRATION_RUN` is empty and the packages include
 its main `go test`, then runs it alone; it fails if either run failed. With
 `INTEGRATION_RUN` set, or with `INTEGRATION_PKGS=./...`, it runs beside the rest.
 
-CI splits the suite into four jobs. Each test of `./internal/server` runs in
+CI splits the suite into six jobs. Each test of `./internal/server` runs in
 exactly one of them: three jobs take tests by name, and
 `integration (server-rest, browser)` skips those names, so it runs every
 other test in the package, a new one included. The name lists are the
@@ -224,10 +226,12 @@ To repeat a job that failed:
 
 | CI job | Variables |
 | --- | --- |
-| `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate\|MailRead\|RepeatReports\|Restart)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then the browser runtime tests, then `INTEGRATION_PKGS=./internal/gitengine INTEGRATION_SHARDS=4` |
+| `integration (server-rest, browser)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_SKIP_PATTERN='^TestIntegration(Chaos\|Coordination\|EndToEnd\|MultiMember\|ServerUpdate\|MailRead\|RepeatReports\|Restart)'` with the [browser image](#the-browser-companion) variables, after `make browser-smoke`, then the browser runtime tests |
+| `integration (gitengine)` | `INTEGRATION_PKGS=./internal/gitengine INTEGRATION_SHARDS=4` |
 | `integration (server-restart, server-flows)` | `make test-integration-apart INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegration(MailRead\|RepeatReports\|Restart\|EndToEnd\|MultiMember)'`, which runs each test in a process of its own, one per CPU and at most six at once (`make test-integration` with the same variables runs them one after another), then `make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_RUN='^TestIntegrationServerUpdate'` |
 | `integration (scheduler, other packages)` | `INTEGRATION_PKGS=./internal/scheduler INTEGRATION_SHARDS=2` at the same time as `INTEGRATION_SKIP="./internal/gitengine ./internal/harness ./internal/hostfreeze ./internal/scheduler ./internal/server" INTEGRATION_SKIP_PATTERN='^TestDockerBrowser'`, then `INTEGRATION_PKGS=./internal/hostfreeze`, which runs the watchdog test alone after the rest |
-| `integration (server-chaos, agents, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN="^TestIntegration($SCHEDULER_IMAGE_TESTS)$"`, the [smoke tests](#real-agent-smoke-tests) (with the smoke image only in a run of the full suite) and [`make test-agents INTEGRATION_SHARDS=3`](#real-agents-against-a-mock-model) |
+| `integration (server-chaos, smoke)` | `INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 INTEGRATION_RUN='^TestIntegration(Chaos\|Coordination)'`, then `AETHER_ACP_IMAGE=aether-standard:local INTEGRATION_PKGS=./internal/scheduler INTEGRATION_RUN="^TestIntegration($SCHEDULER_IMAGE_TESTS)$"` and the [smoke tests](#real-agent-smoke-tests) (with the smoke image only in a run of the full suite) |
+| `integration (agents)` | [`make test-agents INTEGRATION_SHARDS=3`](#real-agents-against-a-mock-model) |
 
 The merge queue and `main` run the Docker suites on amd64, and a push to
 `main` also runs the `arm64` job: the standard-image and browser-image builds, the smoke tests,
@@ -666,7 +670,7 @@ catches it.
 with no credentials and passes when the session fails for want of a login, never
 for an unparseable command line. In a run of the full suite (the nightly run,
 a push to `main` that runs every job, a push to a `release/X.Y` branch), CI's
-`integration (server-chaos, agents, smoke)` job builds the standard image, adds
+`integration (server-chaos, smoke)` job builds the standard image, adds
 the agent CLIs at their current versions with `images/smoke/Dockerfile`, and
 runs it; `arm64` does the same on every push to `main`. The merge queue skips
 it: it tests the vendors' newest releases, not the change, so a broken vendor
@@ -918,7 +922,7 @@ approved API key and a trusted checkout. The Codex config also sets
 `model_auto_compact_token_limit`, so the `compaction` turn's claimed usage
 makes Codex compact.
 
-CI's `integration (server-chaos, agents, smoke)` job runs both as root. Run them the same way, with Docker and
+CI's `integration (agents)` job runs both as root. Run them the same way, with Docker and
 git:
 
 ```sh
@@ -978,7 +982,7 @@ AGENT_PINS_APP_KEY secret`.
 The assistant installs the adapters at the versions in `acpregistry.json`, and
 Codex at the `CLIVersion` next to its pin (`internal/harness/acp.go`). It
 refreshes its sign-ins with the endpoints and client ids in
-`internal/scheduler/assistant_container.go`. CI's `integration (server-chaos, agents, smoke)` job checks them
+`internal/scheduler/assistant_container.go`. CI's `integration (server-chaos, smoke)` job checks them
 with the test below; after moving any of them, run it yourself:
 
 ```sh
@@ -1522,9 +1526,10 @@ Playwright is the runner.
 ```sh
 (cd web && bunx playwright install chromium)        # once, from the repo root
 make test-e2e                                        # builds dist/ first
-make test-e2e E2E_ARGS="'/web/e2e/[a-f]'"            # CI's shard 1
-make test-e2e E2E_ARGS="'/web/e2e/[s-z]'"            # CI's shard 2
-make test-e2e E2E_ARGS="'/web/e2e/[^a-fs-z]'"        # CI's shard 3
+make test-e2e E2E_ARGS="'/web/e2e/[a-d]'"            # CI's shard 1
+make test-e2e E2E_ARGS="'/web/e2e/[f-p]'"            # CI's shard 2
+make test-e2e E2E_ARGS="'/web/e2e/[s-t]'"            # CI's shard 3
+make test-e2e E2E_ARGS="'/web/e2e/[^a-df-ps-t]'"     # CI's shard 4
 make test-e2e E2E_ARGS='--project=chromium run-files.spec.ts'
 cd web && bunx playwright test --project=mobile      # reuse the binaries already in dist/
 ```
@@ -1533,13 +1538,13 @@ cd web && bunx playwright test --project=mobile      # reuse the binaries alread
 the dashboard it embeds: a stale binary tests a stale dashboard.
 
 An argument that is not a flag is a regular expression matched against each
-spec file's path. CI's three `dashboard-e2e` jobs split the suite with two
-character classes in `.github/workflows/ci-suite.yml`: shards 1 and 2 each
+spec file's path. CI's four `dashboard-e2e` jobs split the suite with three
+character classes in `.github/workflows/ci-suite.yml`: shards 1 to 3 each
 run the files whose path under `web/e2e/` starts with a letter in their own
-class, and shard 3 negates both classes joined, so it runs every other file.
-A new spec is therefore always in a shard, and in exactly one while the two
-classes share no letter. The classes are chosen so the three take the same
-time. The job log prints each test's time; when the jobs drift apart, change
+class, and shard 4 negates the three classes joined, so it runs every other
+file. A new spec is therefore always in a shard, and in exactly one while the
+three classes share no letter. The classes are chosen so the four take the
+same time. The job log prints each test's time; when the jobs drift apart, change
 the classes in the workflow and in the commands above.
 
 Locally the suite runs in one worker, one test after another. In CI (`CI`
@@ -1917,7 +1922,7 @@ sudo env "PATH=$PATH" "HOME=$HOME" make test-kvm KVM_RUN='^TestKVMHelper$' KVM_S
 | `KVM_SHARD` | none | One shard of the table below; it sets the three above |
 | `KVM_TIMEOUT` | `40m` | Passed to `go test -timeout`; a CI shard uses `25m`, under its job's 30 minutes |
 
-CI's `kvm` job runs the tests in eight shards, each on a runner of its own
+CI's `kvm` job runs the tests in ten shards, each on a runner of its own
 and one package at a time there. A shard is the tests it names, so
 `make test-kvm KVM_SHARD=memory` runs on your host what that runner ran:
 
@@ -1929,7 +1934,9 @@ and one package at a time there. A shard is the tests it names, so
 | `mid` | `internal/runtime/vm` | `GuestConsoleFloodStaysBounded`, `BrowserInTheSessionVM`, `BrowserPagesSurviveASave`, `Network`, `SaveOfAFullVMNeverReachesTheUnitsMemoryLimit`, `ASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain`, `AResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack`, `ASwitchedSpareIsTheSessionAColdStartMakes`, `AGuestWithAnOlderHelperSleepsAndWakesUnpunched` |
 | `state` | `internal/runtime/vm` | `LoginFilesAreCurrentAcrossVMs`, `SavesAVMAnOlderServerLeftPaused`, `DiskUseFollowsWhatTheGuestKeeps`, `ClosedSessionStartsAgainFromItsDisks`, `GuestFullOfMemoryKeepsItsVM`, `HomeReadsFast`, `CacheStartsFromTheMembersLastSession`, `SaveEnvironmentWhileTheTerminalRuns`, `TeamSessionKeepsNamedValuesOnItsDisks`, `APinnedLoginRewriteIsNeverEmpty`, `ACaptureTakenBackHaltsTheSessionInMemory` |
 | `vm-rest` | `internal/runtime/vm` | Every test no row above names, which is where a test with a new name lands |
-| `scheduler` | `internal/scheduler` | All of them |
+| `scheduler-claim` | `internal/scheduler` | `ALaunchClaimsAPausedSpare` |
+| `scheduler-mid` | `internal/scheduler` | `EnhancedAgentOutlivesCommandsThatFillTheSessionsMemory`, `IdleSessionHaltsInMemoryAndWakesAtOnce`, `AReleaseRemovesAHaltedVMAndResumeBuildsOne`, `AClaimReturnsBeforeItsAgentTakesTheTask`, `DiskLimitFailsWritesAndKeepsTheSession`, `ARestartTakesUpHaltedSessions`, `ARestartKeepsAHaltedSpareForTheNextLaunch`, `ServerStopDoesNotWaitOnHaltedVMs`, `AHaltedSpareIsRemovedWithoutItsGuest` |
+| `scheduler` | `internal/scheduler` | Every test no `scheduler-` row names, which is where a test with a new name lands |
 | `packages` | Every other package | All of them, which is where a new package lands |
 
 The lists are the `KVM_TESTS_...` variables in `vm.mk`: change both
@@ -1942,8 +1949,7 @@ The target builds the test binaries and `aether-server` with
 libraries. It builds them, and keeps the disks, in a new private directory
 under `$TMPDIR` (default `/tmp`), the mount point of that XFS, and unmounts
 and removes both at the end: root runs that
-server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB; CI's slowest shard,
-`scheduler`, takes about ten minutes.
+server, so no other user may be able to replace it. A VM in the default run gets at most 5 GiB.
 
 `TestKVMASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain` runs
 `systemctl daemon-reload` during a save only when
@@ -2087,7 +2093,7 @@ branch and nightly on `main` at 08:00 UTC. A pull request, draft or ready, runs 
 a run that skips them shows one skipped `suite` check; in a run that calls it
 each job shows as `suite / <job>`.
 
-The `CI ready` workflow (`.github/workflows/ci-ready.yml`) runs the four
+The `CI ready` workflow (`.github/workflows/ci-ready.yml`) runs the six
 `integration` jobs and `dashboard-e2e` on a branch when someone starts it:
 `gh workflow run ci-ready.yml --ref <branch>`. Nothing starts it by itself,
 because the merge queue runs the same jobs on every entry; run it before
@@ -2100,7 +2106,7 @@ do a hand run of `kvm.yml` (`gh workflow run kvm.yml --ref <branch>`) and
 [`make test-kvm`](#vm-tests) on a KVM host.
 
 The merge queue runs the jobs a change is likely to break: the pull request
-jobs, the four `integration` jobs and `dashboard-e2e`, on the merge result,
+jobs, the six `integration` jobs and `dashboard-e2e`, on the merge result,
 before `main` moves. It also runs `kvm`, which boots VMs, when the change can
 affect the VM tests (the `vm` mode below). It leaves `arm64`, `edge-image`,
 `windows`, `windows-install` and `release-build` to the push to `main` that
@@ -2199,7 +2205,7 @@ collaborators are not asked). A fork can edit the workflows, so read its
 standard images without a build cache, so no cache another workflow wrote
 reaches a published image.
 
-On a hosted runner the four `integration` jobs, `arm64` and `dashboard-e2e`
+On a hosted runner the six `integration` jobs, `arm64` and `dashboard-e2e`
 delete about 22 GB of toolchains preinstalled on the runner
 (`.github/actions/free-disk`); an Azure runner has the room. The deletion
 runs as the systemd unit `free-disk` while the job restores its caches, and
@@ -2213,16 +2219,16 @@ the job's commands in a job that goes through `azure-job.yml`, prints
 | `lint` | Formatting, workflow lint, `make lint` (golangci-lint, which includes `go vet` and shadow, then `make vet-client`, `go vet` of the client and the packages it is built from for Windows and macOS); `make vulncheck` as advice on every session that is not a pull request's | `make fmt-check lint-workflows lint` |
 | `script-tests` | The script and native hook tests | `make test-scripts test-native-hooks` |
 | `build-and-test` | Unit tests with `-race`, except `internal/store` and the packages of `unit-tests`, and the tests of the `wire/` module (`make test-wire`), which `make test` runs when it is given no `TEST_PKGS`; then `make build` | `make test TEST_SKIP="..." build`, with the packages `ci.yml` skips |
-| `unit-tests (scheduler 1/2)`, `(scheduler 2/2)`, `(sshd 1/2)`, `(sshd 2/2)`, `(gitengine 1/2)`, `(gitengine 2/2)`, `(cli)` | The unit tests of the packages `.github/unit-test-packages.env` lists as `SCHEDULER_PKGS`, `SSHD_PKGS`, `GITENGINE_PKGS` and `CLI_PKGS`, with `-race`; the first three lists in four processes, two on each runner | `make -j4 -O test-shards TEST_PKGS=./internal/scheduler`, `make -j4 -O test-shards TEST_PKGS="./internal/sshd ./internal/children"`, `make -j4 -O test-shards TEST_PKGS=./internal/gitengine`, `make test TEST_PKGS="..."` |
+| `unit-tests (scheduler 1/4)` to `(scheduler 4/4)`, `(sshd 1/4)` to `(sshd 4/4)`, `(gitengine 1/2)`, `(gitengine 2/2)`, `(cli 1/2)`, `(cli 2/2)`, `(server)`, `(coord)` | The unit tests of the packages `.github/unit-test-packages.env` lists as `SCHEDULER_PKGS`, `SSHD_PKGS`, `GITENGINE_PKGS`, `CLI_PKGS`, `SERVER_PKGS` and `COORD_PKGS`, with `-race`; two processes on each runner for the first four lists, one for the last two | `make -j2 -O test-shards-1of4 TEST_PKGS="..."` to `test-shards-4of4` for the scheduler and sshd lists, `test-shards-1of2` and `test-shards-2of2` for gitengine and cli, `make test TEST_PKGS="..."` for the last two |
 | `store-tests (1/2)`, `store-tests (2/2)` | `internal/store`'s unit tests, always with `-race`, in four processes, two on each runner | `make -j4 -O test-store` |
-| `integration (server-rest, browser)`, `integration (server-restart, server-flows)`, `integration (scheduler, other packages)`, `integration (server-chaos, agents, smoke)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |
+| `integration (server-rest, browser)`, `integration (server-restart, server-flows)`, `integration (scheduler, other packages)`, `integration (server-chaos, smoke)`, `integration (agents)`, `integration (gitengine)` | [Integration tests](#integration-tests), the [smoke tests](#real-agent-smoke-tests), [real agents against a mock model](#real-agents-against-a-mock-model) and [the browser companion](#the-browser-companion), on amd64 | See the table under Integration tests |
 | `arm64` | Standard and browser image builds, smoke tests and browser runtime tests on arm64 | Same commands on an arm64 host |
 | `dashboard` | `bun run test` in three shards, the first after `bun run typecheck` | `bun run typecheck` and `bun run test`, from `web/` |
-| `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in three shards | `make test-e2e` with [one shard's filter](#the-dashboard-end-to-end-suite) |
+| `dashboard-e2e` | [End-to-end suite](#the-dashboard-end-to-end-suite) in four shards | `make test-e2e` with [one shard's filter](#the-dashboard-end-to-end-suite) |
 | `windows`, `windows (Defender scan of the release binaries)`, `windows-install` | [Windows](#windows); the scan job scans `release-build`'s Windows binaries with Defender once that job has ended, and the `windows-install` install (zip) and update legs package and launch the Windows desktop zip on amd64 and arm64 | |
 | `release-build (binaries, desktop, android)` | `make release-binaries`, `cfd gui build` on Linux with and without Node on `PATH`, `make android` | `make release-binaries`, [Desktop shell](../CONTRIBUTING.md#desktop-shell), `make android` |
 | `edge-image` | [The edge image](#the-edge-image) and [qualification](#edge-upgrade-qualification) | |
-| `kvm`: `guest kernel`, then `make test-kvm (<shard>)` for each of [eight shards](#vm-tests) | [VM tests](#vm-tests) on hosted runners, which have `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm KVM_SHARD=<shard>` as root |
+| `kvm`: `guest kernel`, then `make test-kvm (<shard>)` for each of [ten shards](#vm-tests) | [VM tests](#vm-tests) on hosted runners, which have `/dev/kvm` (`.github/workflows/kvm.yml`) | `make kernel`, then `make test-kvm KVM_SHARD=<shard>` as root |
 
 `.github/workflows/azure-job.yml` runs one Linux amd64 job on the
 organization's own Azure runners when the run is trusted (a push to `main`, a
@@ -2240,7 +2246,7 @@ pass or a failure.
 A job that passes `group` stays on a hosted runner while the repository
 variable `AZURE_HOSTED_GROUPS` lists that group. The `unit-tests` jobs pass
 `unit`: they are no faster on Azure.
-`script-tests`, `unit-tests`, `store-tests`, `dashboard`, the four
+`script-tests`, `unit-tests`, `store-tests`, `dashboard`, the six
 `integration` jobs and `dashboard-e2e` run through it, so their checks are
 named `<job> / run`.
 
