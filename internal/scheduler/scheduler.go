@@ -851,6 +851,10 @@ type supervised struct {
 	bridgeDigest string
 	bridgePath   string
 	coordDir     string
+	// workerLayout is the layout of the spec this session's sandbox on a
+	// worker was created from, as the runtime gave it. No sandbox is made
+	// in its place on another worker without one that matches.
+	workerLayout string
 	// gitAuthorEmail is fixed at container creation, so it tells the agent's
 	// own commits apart from Aether's even after a handoff or identity edit.
 	gitAuthorEmail string

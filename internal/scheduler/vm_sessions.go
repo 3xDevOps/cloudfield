@@ -53,6 +53,13 @@ func PinnedLogin(homes, logins string) func(runtime.Mount) bool {
 	}
 }
 
+// layoutRuntime keeps, for a sandbox it made on another machine, the sum
+// of what of its spec must stay the same in a sandbox that replaces it
+// (vm.Runtime.Layout), and answers false for any other sandbox.
+type layoutRuntime interface {
+	Layout(runtime.ID) (string, bool)
+}
+
 // elsewhere reports whether r's VM is on another machine. This server's
 // runtime and disks say nothing about such a session, so recovery and the
 // sweeps leave its row, sidecar and checkout as they are.

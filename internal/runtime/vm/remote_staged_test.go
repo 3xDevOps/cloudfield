@@ -473,3 +473,130 @@ func TestAPlainHostStillRefusesACheckoutOfThisServer(t *testing.T) {
 		t.Errorf("calls = %v; want none", calls)
 	}
 }
+
+// The layout of a spec is the same whatever its environment, secrets,
+// command, fingerprint and pack are, and another for any other change.
+func TestLayoutKeepsWhatAVMMadeAgainMustKeep(t *testing.T) {
+	spec := func() *hostpb.HostSpec {
+		return &hostpb.HostSpec{
+			Image: "aether/standard:1", User: "1000:1000", WorkingDir: "/workspace", Tty: true, SetupScript: "make deps",
+			Env: []string{"TOKEN=one"}, SecretEnv: []string{"TOKEN"}, Command: []string{"agent"}, Fingerprint: "fp-1",
+			CpuLimit: 2, MemoryLimitBytes: 4 << 30, PidsLimit: 4096, NestedDocker: true, StateDisk: true, Cache: true,
+			Checkouts: []*hostpb.CheckoutStage{{PackDigest: "sha256:aa", Commit: "c1", Branch: "work", BaseBranch: "main", Target: "/workspace", Uid: 1000, Gid: 1000}},
+			Home:      []*hostpb.HomeShare{{Target: "/root"}, {Target: "/root/.login.json", Pinned: true}},
+			Sockets:   []*hostpb.GuestSocket{{Port: 1025, Path: "/run/aether/coord3.sock"}},
+		}
+	}
+	layout := func(change func(*hostpb.HostSpec)) string {
+		t.Helper()
+		s := spec()
+		if change != nil {
+			change(s)
+		}
+		sum, err := Layout(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sum
+	}
+	want := layout(nil)
+	for name, change := range map[string]func(*hostpb.HostSpec){
+		"another environment": func(s *hostpb.HostSpec) { s.Env = []string{"TOKEN=two", "MORE=1"} },
+		"other secret names":  func(s *hostpb.HostSpec) { s.SecretEnv = nil },
+		"another command":     func(s *hostpb.HostSpec) { s.Command = []string{"agent", "resume"} },
+		"another fingerprint": func(s *hostpb.HostSpec) { s.Fingerprint = "fp-2" },
+		"another pack":        func(s *hostpb.HostSpec) { s.Checkouts[0].PackDigest = "sha256:bb" },
+	} {
+		if got := layout(change); got != want {
+			t.Errorf("%s: the layout changed", name)
+		}
+	}
+	for name, change := range map[string]func(*hostpb.HostSpec){
+		"another image":             func(s *hostpb.HostSpec) { s.Image = "aether/standard:2" },
+		"another user":              func(s *hostpb.HostSpec) { s.User = "1001:1001" },
+		"another setup script":      func(s *hostpb.HostSpec) { s.SetupScript = "make deps && make gen" },
+		"no setup script":           func(s *hostpb.HostSpec) { s.SetupScript = "" },
+		"another CPU ceiling":       func(s *hostpb.HostSpec) { s.CpuLimit = 4 },
+		"another memory ceiling":    func(s *hostpb.HostSpec) { s.MemoryLimitBytes = 8 << 30 },
+		"another process ceiling":   func(s *hostpb.HostSpec) { s.PidsLimit = 1 },
+		"sudo":                      func(s *hostpb.HostSpec) { s.Sudo = true },
+		"no nested Docker":          func(s *hostpb.HostSpec) { s.NestedDocker = false },
+		"no state disk":             func(s *hostpb.HostSpec) { s.StateDisk = false },
+		"no cache":                  func(s *hostpb.HostSpec) { s.Cache = false },
+		"another base commit":       func(s *hostpb.HostSpec) { s.Checkouts[0].Commit = "c2" },
+		"another branch":            func(s *hostpb.HostSpec) { s.Checkouts[0].Branch = "other" },
+		"another checkout target":   func(s *hostpb.HostSpec) { s.Checkouts[0].Target = "/src" },
+		"another checkout owner":    func(s *hostpb.HostSpec) { s.Checkouts[0].Uid = 0 },
+		"one part of the home less": func(s *hostpb.HostSpec) { s.Home = s.Home[:1] },
+		"a part no longer pinned":   func(s *hostpb.HostSpec) { s.Home[1].Pinned = false },
+		"a part read-only":          func(s *hostpb.HostSpec) { s.Home[0].ReadOnly = true },
+		"the home in another order": func(s *hostpb.HostSpec) { s.Home[0], s.Home[1] = s.Home[1], s.Home[0] },
+		"another socket port":       func(s *hostpb.HostSpec) { s.Sockets[0].Port = 1026 },
+		"another socket path":       func(s *hostpb.HostSpec) { s.Sockets[0].Path = "/run/aether/other.sock" },
+		"no socket":                 func(s *hostpb.HostSpec) { s.Sockets = nil },
+	} {
+		if got := layout(change); got == want {
+			t.Errorf("%s: the layout is the same", name)
+		}
+	}
+	if _, err := Layout(nil); err == nil {
+		t.Error("no spec has a layout")
+	}
+}
+
+// Prepare gives what a create at that generation sends and serves, and
+// asks its machine nothing. The runtime keeps the layout of what a create
+// of its own sent, and none for a session it did not create.
+func TestPrepareIsWhatACreateWouldSendAndAsksNothing(t *testing.T) {
+	hosts := newStagerHosts()
+	coord := socketDir(t, coordtransport.SocketName)
+	r := stagedRuntime(t, hosts, coord)
+	spec := stagedSessionSpec(t)
+	spec.Mounts = append(spec.Mounts, runtime.Mount{HostPath: coord, ContainerPath: coordtransport.MountDir, ReadOnly: true})
+	p, err := r.Prepare(t.Context(), spec, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls := hosts.sent(); len(calls) != 0 {
+		t.Fatalf("Prepare called %v; want nothing sent and nothing served", calls)
+	}
+	if _, ok := r.remote.on("run-a"); ok {
+		t.Fatal("Prepare routed the session to a machine")
+	}
+	if _, known := r.Layout("vm-run-a"); known {
+		t.Fatal("the runtime holds a layout for a session it never created")
+	}
+	id, err := r.Create(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !proto.Equal(p.Spec, hosts.specs[0]) || p.Ports[1025] != hosts.ports[1025] || len(p.Ports) != len(hosts.ports) || (p.Files == nil) != (hosts.files == nil) {
+		t.Errorf("Prepare gave another spec, home or sockets than the create sent and served")
+	}
+	sent, ok := r.Layout(id)
+	if want, _ := Layout(hosts.specs[0]); !ok || sent != want || p.Layout != want {
+		t.Errorf("layouts: prepared %q, kept %q (%v), of the spec sent %q", p.Layout, sent, ok, want)
+	}
+
+	// A session with other secrets and another command has the layout it
+	// had, and one with another image does not.
+	again := stagedSessionSpec(t)
+	again.Mounts = append(again.Mounts, runtime.Mount{HostPath: coord, ContainerPath: coordtransport.MountDir, ReadOnly: true})
+	again.Env["TOKEN"], again.Command = "another", []string{"/bin/sh", "-c", "agent resume"}
+	if next, prepErr := r.Prepare(t.Context(), again, 3); prepErr != nil || next.Layout != sent {
+		t.Errorf("a session with new secrets: layout %q, %v; want %q", next.Layout, prepErr, sent)
+	}
+	again.Image = "aether/standard:2"
+	if next, prepErr := r.Prepare(t.Context(), again, 3); prepErr != nil || next.Layout == sent {
+		t.Errorf("a session with another image: layout %q, %v; want another", next.Layout, prepErr)
+	}
+
+	again.Egress = true
+	if _, err = r.Prepare(t.Context(), again, 3); err == nil {
+		t.Error("prepared a session its create would refuse")
+	}
+	plain := stagedRuntime(t, newFakeHosts("run-a"))
+	if _, err = plain.Prepare(t.Context(), spec, 3); err == nil {
+		t.Error("prepared a session for machines that stage no disks")
+	}
+}
