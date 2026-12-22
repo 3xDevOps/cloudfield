@@ -6,7 +6,7 @@ import { setDictationState } from '@/components/dictation/state'
 import { readClosedLaunchDrafts, readLaunchDraft, saveLaunchDraft, type LaunchDraft } from '@/components/launch/draft'
 import { takeLaunchImages } from '@/components/launch/launch-images'
 import { LaunchHost, LaunchPage } from '@/components/launch/launch-page'
-import { LoginHelp } from '@/components/launch/login-picker'
+import { loginNotes } from '@/components/launch/login-picker'
 import { endLeave } from '@/components/launch/launch-leave'
 import { stationFold } from '@/components/launch/station-fold'
 import { ResumeDraftButton } from '@/components/shell/new-run-button'
@@ -2980,13 +2980,10 @@ describe('login', () => {
 
   it('says a picked login on usage credits starts the session at its limit, unless Claude refused it there', () => {
     const help = (over: Partial<AgentLogin>) =>
-      render(<LoginHelp logins={[{ ...logins[1]!, ...over }]} value="lgn-work0000001" now={Date.parse('2026-12-21T14:00:00Z')} moves
-        usage={{ 'lgn-work0000001': { provider: 'claude', status: 'ok', checked_at: '2026-12-21T14:00:00Z', windows: [{ id: 'five_hour', label: '5 hours', used_percent: 100 }] } }} />)
-    const { unmount } = help({ usage_credits: true })
-    expect(screen.getByText('At its limit, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.')).toBeDefined()
-    unmount()
-    help({ usage_credits: true, credits_refused_until: '2026-12-21T14:10:00Z' })
-    expect(screen.getByText('At its limit, so the session may start on your first other automatic login with usage left.')).toBeDefined()
+      loginNotes({ logins: [{ ...logins[1]!, ...over }], value: 'lgn-work0000001', now: Date.parse('2026-12-21T14:00:00Z'), moves: true,
+        usage: { 'lgn-work0000001': { provider: 'claude', status: 'ok', checked_at: '2026-12-21T14:00:00Z', windows: [{ id: 'five_hour', label: '5 hours', used_percent: 100 }] } } }).map((item) => item.title)
+    expect(help({ usage_credits: true })).toEqual(['At its limit, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.'])
+    expect(help({ usage_credits: true, credits_refused_until: '2026-12-21T14:10:00Z' })).toEqual(['At its limit, so the session may start on your first other automatic login with usage left.'])
   })
 
   it('keeps only the other accounts\' order under Fallback with several logins, and saves what the switch holds', async () => {
