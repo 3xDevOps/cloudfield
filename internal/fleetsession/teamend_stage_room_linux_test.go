@@ -22,10 +22,12 @@ import (
 )
 
 // room stands in for the machine's disk ledger: it keeps what each stage
-// stream booked, and how much of that is not released.
+// stream booked, and how much of that is not released. A room with free
+// bytes refuses a booking that, with what is held, is over them.
 type room struct {
 	mu     sync.Mutex
 	refuse error
+	free   uint64
 	asked  []uint64
 	held   uint64
 }
@@ -36,6 +38,9 @@ func (r *room) book(n uint64, _ string) (func(), error) {
 	r.asked = append(r.asked, n)
 	if r.refuse != nil {
 		return nil, r.refuse
+	}
+	if r.free != 0 && r.held+n > r.free {
+		return nil, errors.New("the filesystem has no room for that")
 	}
 	r.held += n
 	var once sync.Once
@@ -52,6 +57,12 @@ func (r *room) refusing(err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.refuse = err
+}
+
+func (r *room) holds(free uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.free = free
 }
 
 func (r *room) booked() (asked []uint64, held uint64) {
@@ -161,10 +172,11 @@ func TestAStageStreamIsRefusedBeforeItsBytes(t *testing.T) {
 	}
 }
 
-// The machine books room for all the bytes a stage stream names before it
-// reads one, and holds it until the stream ends, however it ends: kept,
-// left before its commit, or refused for bytes that are not the ones
-// named. A step kept before and asked again books its bytes again and is
+// The machine books room for all the bytes a stage stream writes before it
+// reads one: a pack once, and a disk image twice, since the image is held
+// as it was received while the machine's disks keep their own copy of it.
+// It holds the room until the stream ends, however it ends: kept, left
+// before its commit, or refused for bytes that are not the ones named. A step kept before and asked again books its bytes again and is
 // answered as kept, and has its bytes read only while the machine would
 // take the step anew.
 func TestAStageStreamBooksItsBytesUntilItEnds(t *testing.T) {
@@ -207,7 +219,7 @@ func TestAStageStreamBooksItsBytesUntilItEnds(t *testing.T) {
 	if received, kept := e.state(t, "create-a", disk); received != linkwire.Taken || kept != linkwire.Taken {
 		t.Fatalf("a state disk was answered %q then %q", received, kept)
 	}
-	booked("a kept state disk", uint64(len(pack)), uint64(len(pack)), uint64(len(disk)))
+	booked("a kept state disk", uint64(len(pack)), uint64(len(pack)), 2*uint64(len(disk)))
 
 	left := e.open(t, linkwire.StageStream)
 	other := []byte("another state disk\n")
@@ -224,13 +236,13 @@ func TestAStageStreamBooksItsBytesUntilItEnds(t *testing.T) {
 	if got := answered(t, left); got != linkwire.Taken {
 		t.Fatalf("a state disk's bytes were answered %q", got)
 	}
-	if _, held := e.room.booked(); held != uint64(len(other)) {
-		t.Fatalf("%d bytes are booked while the stream waits for its commit, want %d", held, len(other))
+	if _, held := e.room.booked(); held != 2*uint64(len(other)) {
+		t.Fatalf("%d bytes are booked while the stream waits for its commit, want %d", held, 2*len(other))
 	}
 	if err := left.Close(); err != nil {
 		t.Fatal(err)
 	}
-	booked("a stream left before its commit", uint64(len(pack)), uint64(len(pack)), uint64(len(disk)), uint64(len(other)))
+	booked("a stream left before its commit", uint64(len(pack)), uint64(len(pack)), 2*uint64(len(disk)), 2*uint64(len(other)))
 
 	wrong := e.open(t, linkwire.StageStream)
 	h.State = linkwire.ImageOf(int64(len(other)), sha256.Sum256(disk))
@@ -243,7 +255,7 @@ func TestAStageStreamBooksItsBytesUntilItEnds(t *testing.T) {
 	if got := answered(t, wrong); got != linkwire.Refused {
 		t.Fatalf("bytes that are not of their digest were answered %q", got)
 	}
-	booked("bytes that are not of their digest", uint64(len(pack)), uint64(len(pack)), uint64(len(disk)), uint64(len(other)), uint64(len(other)))
+	booked("bytes that are not of their digest", uint64(len(pack)), uint64(len(pack)), 2*uint64(len(disk)), 2*uint64(len(other)), 2*uint64(len(other)))
 	if e.disks.staged() != 1 {
 		t.Errorf("%d state disks were staged, want the one that was kept", e.disks.staged())
 	}
@@ -266,5 +278,43 @@ func TestAStageStreamIsRefusedWhereTheMachineBooksNoRoom(t *testing.T) {
 	}
 	if made := e.disks.made(); len(made) != 0 {
 		t.Errorf("the refused stream made %+v", made)
+	}
+}
+
+// A machine with room for one copy of a state disk refuses it on its
+// header: the disk is on the filesystem twice while it is kept. With room
+// for both it is kept, and the room is released either way.
+func TestAStateDiskIsRefusedWhereOnlyOneCopyFits(t *testing.T) {
+	e := newTeamEnd(t, nil)
+	if err := e.b.Limit(); err != nil {
+		t.Fatal(err)
+	}
+	e.b.Sessions().LocalReady(true)
+	disk := []byte("the session's state disk\n")
+	size := uint64(len(disk))
+	h := linkwire.Header{
+		Op: linkwire.OpStage, Run: stagedRun, Generation: 1, Create: "create-a",
+		State: linkwire.ImageOf(int64(len(disk)), sha256.Sum256(disk)),
+	}
+
+	e.room.holds(2*size - 1)
+	ch := e.open(t, linkwire.StageStream)
+	if err := linkwire.WriteHeader(ch, h); err != nil {
+		t.Fatal(err)
+	}
+	if got := answered(t, ch); got != linkwire.Refused {
+		t.Fatalf("a state disk with room for one copy was answered %q", got)
+	}
+	if asked, held := e.room.booked(); !slices.Equal(asked, []uint64{2 * size}) || held != 0 || e.disks.staged() != 0 {
+		t.Fatalf("the refused disk asked for %d, left %d booked and staged %d", asked, held, e.disks.staged())
+	}
+
+	e.room.holds(2 * size)
+	if received, kept := e.state(t, "create-a", disk); received != linkwire.Taken || kept != linkwire.Taken || e.disks.staged() != 1 {
+		t.Fatalf("a state disk with room for both copies was answered %q then %q, with %d staged", received, kept, e.disks.staged())
+	}
+	e.room.released(t)
+	if asked, _ := e.room.booked(); !slices.Equal(asked, []uint64{2 * size, 2 * size}) {
+		t.Fatalf("the machine booked %d", asked)
 	}
 }
