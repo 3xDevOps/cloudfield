@@ -1127,6 +1127,10 @@ can merge cleanly. An overlap never blocks work. A failed diff drops stale
 overlaps until the next successful snapshot. Changes merged from the base
 and edits in extra `--repo` repositories do not count.
 
+The agent sees [overlap alerts](coordination.md#overlap-alerts) for competing
+edits or a Git conflict, not every shared file. Different lines and unknown
+comparisons remain visible in `cloudfield-internal status`.
+
 Home's **Overlaps** view lists every file that more than one live session of
 the workspace changes: one row per file, one column per session grouped by
 owner, and each session's `+a -d` for that file. Open it from Home's view
@@ -1144,8 +1148,9 @@ On a continued branch without a PR, **conflicts if merged** is informational.
 You don’t need to merge the workspace default to push a release branch.
 
 Agents in one workspace can also message each other. `cloudfield-internal status`
-inside a session lists the sessions it can reach, and protection and the message-others
-policy limit this the same way. Every message appears in **Activity** as an
+inside a session shows current overlaps, its parent and subsessions. Use
+[`status --file <path>` or `status --search "<words>"`](coordination.md#inspect-the-assignment-and-peers)
+to find other sessions it can message. Every message appears in **Activity** as an
 **Agent message** ([coordination.md](coordination.md#seeing-agent-messages)).
 
 For one goal, start one session and let it split the work across subagents or
@@ -1306,6 +1311,10 @@ cfd agent logins share work off   # owner: teammates' sessions leave work; only 
 cfd agent logins auto work off    # owner: no new session starts on work unless the owner names it
 ```
 
+A login the owner set to [spend usage
+credits](agents.md#spend-usage-credits-at-the-plan-limit) serves you past its
+plan limit, on the owner's credits.
+
 The owner's order decides which login serves you: a launch on their account
 starts on the first login in their order that is on for both and can serve
 the session, and moves on in that order when one runs out. When you launch
@@ -1350,7 +1359,15 @@ subscription quota, Cloudfield starts the session on another account with usage 
 Other agents always launch as requested, and so does an account whose usage
 cannot be read (an API-key login, signed out, or a vendor read over 3 seconds),
 unless a launch that names no login chose a login billed per use, which yields
-to one with usage left ([agents.md](agents.md#when-a-login-runs-out)).
+to one with usage left ([agents.md](agents.md#when-a-login-runs-out)). A Claude
+Code login set to [spend usage
+credits](agents.md#spend-usage-credits-at-the-plan-limit) counts as having usage
+left. On your own account, your own login on credits is used before any
+teammate's account, whatever the `--fallback` order; on a teammate's account,
+their other logins come first, then yours ([shares and several
+logins](#shares-and-several-logins)). Only the other accounts are ranked by usage, and only
+without `--fallback`: among them a login on credits comes after every account
+with a login below 95%. With `--fallback` it keeps its account's place.
 
 Candidates are your own account and every account shared with you whose owner is
 logged in to the agent. The one with the most usage left wins. Where members keep

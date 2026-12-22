@@ -280,10 +280,16 @@ export interface CloseWarning {
   url?: string
   count?: number
   run_ids?: string[]
+  /** On a subsessions warning: those of `run_ids` that have ended; `count` is the open ones. Absent from older servers. */
+  ended_run_ids?: string[]
   subsession?: string
   /** On a pull_request warning: its number and when Aether last observed it. */
   number?: number
   observed_at?: string
+  /** On an unmerged_work warning: the check ran out of time, so the commits may be merged. */
+  unconfirmed?: boolean
+  /** On an awaited, messages or subsessions warning: the sessions it is about that the viewer cannot reach, left out of `run_ids`. */
+  other_sessions?: number
 }
 
 /** A run's close warnings, or the error reading them. */
@@ -859,6 +865,12 @@ export interface AgentLogin {
   automatic: boolean
   /** Whether the owner's account shares reach this login. */
   shared: boolean
+  /** Whether sessions keep choosing the login at its plan limit, where Claude Code spends the account's usage credits. */
+  usage_credits?: boolean
+  /** While Claude's refusal at the limit has Cloudfield pass over a login with usage_credits on. */
+  credits_refused_until?: string
+  /** When a session on the login last reported spending usage credits, whatever usage_credits says. */
+  using_credits_at?: string
   position: number
   /** An added login's signed-out reason, the words a launch on it is refused with. */
   problem?: string
@@ -1998,7 +2010,7 @@ export interface AgentInfo {
   login_blocks_launch?: boolean
   /** The launch mode the agent starts in unless asked otherwise. */
   default_mode?: 'tui' | 'acp'
-  /** Whether the agent prefers Enhanced, installed yet or not. */
+  /** Whether setup recommends Enhanced and starts on it, installed yet or not. */
   enhanced_default?: boolean
   /** Whether a running run can switch between Standard and Enhanced. */
   switchable?: boolean

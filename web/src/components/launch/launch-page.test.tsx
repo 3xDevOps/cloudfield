@@ -6,11 +6,13 @@ import { setDictationState } from '@/components/dictation/state'
 import { readClosedLaunchDrafts, readLaunchDraft, saveLaunchDraft, type LaunchDraft } from '@/components/launch/draft'
 import { takeLaunchImages } from '@/components/launch/launch-images'
 import { LaunchHost, LaunchPage } from '@/components/launch/launch-page'
+import { LoginHelp } from '@/components/launch/login-picker'
 import { endLeave } from '@/components/launch/launch-leave'
 import { stationFold } from '@/components/launch/station-fold'
 import { ResumeDraftButton } from '@/components/shell/new-run-button'
 import { DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
+import type { AgentLogin } from '@/lib/types'
 import { useStore } from '@/store'
 import { closeSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 import { useChildSettings } from '@/store/children'
@@ -2312,7 +2314,7 @@ describe('new run', () => {
       const fallbacks = screen.getByRole('list', { name: 'Fallback accounts' })
       await waitFor(() => expect(within(fallbacks).getAllByRole('checkbox').map((box) => box.closest('label')?.textContent)).toEqual(['BobSharedReady', 'VeraSharedReady', 'CarolSharedReady']))
       expect(screen.getByRole('button', { name: /^Fallback/ }).textContent).toBe('FallbackAutomatic, ifAliceruns out')
-      expect(screen.getByText("At 95% of Alice's usage at launch, or the vendor's limit mid-session, the session moves to the ticked account with the most usage left.")).toBeDefined()
+      expect(screen.getByText("At 95% of Alice's usage at launch, unless the login uses usage credits, or the vendor's limit mid-session, the session moves to the ticked account with the most usage left.")).toBeDefined()
 
       await userEvent.click(screen.getByRole('button', { name: 'Move Carol up' }))
       await userEvent.click(screen.getByRole('checkbox', { name: /^Bob/ }))
@@ -2976,6 +2978,17 @@ describe('login', () => {
     expect(await screen.findByText('At its limit, so the session may start on your first other automatic login with usage left.')).toBeDefined()
   })
 
+  it('says a picked login on usage credits starts the session at its limit, unless Claude refused it there', () => {
+    const help = (over: Partial<AgentLogin>) =>
+      render(<LoginHelp logins={[{ ...logins[1]!, ...over }]} value="lgn-work0000001" now={Date.parse('2026-12-21T14:00:00Z')} moves
+        usage={{ 'lgn-work0000001': { provider: 'claude', status: 'ok', checked_at: '2026-12-21T14:00:00Z', windows: [{ id: 'five_hour', label: '5 hours', used_percent: 100 }] } }} />)
+    const { unmount } = help({ usage_credits: true })
+    expect(screen.getByText('At its limit, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.')).toBeDefined()
+    unmount()
+    help({ usage_credits: true, credits_refused_until: '2026-12-21T14:10:00Z' })
+    expect(screen.getByText('At its limit, so the session may start on your first other automatic login with usage left.')).toBeDefined()
+  })
+
   it('keeps only the other accounts\' order under Fallback with several logins, and saves what the switch holds', async () => {
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
     vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
@@ -2989,7 +3002,7 @@ describe('login', () => {
     fireEvent.click(fallback)
     expect(within(screen.getByRole('list', { name: 'Fallback accounts' })).getAllByRole('listitem')).toHaveLength(1)
     expect(screen.getAllByRole('checkbox', { name: /^Move to another/ })).toHaveLength(1)
-    expect(screen.getByText("Moves at 95% usage at launch, or at the vendor's limit mid-session.")).toBeDefined()
+    expect(screen.getByText("Moves at 95% usage at launch, unless the login uses usage credits, or at the vendor's limit mid-session.")).toBeDefined()
     fireEvent.click(moves)
     expect(screen.queryByRole('button', { name: /^Fallback/ })).toBeNull()
     setTask('stays put')

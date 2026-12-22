@@ -149,6 +149,9 @@ type Config struct {
 	// OnSpend reports the agent's running cost at each turn's end, and at
 	// once for a report with no turn open or a new session.
 	OnSpend func(Spend)
+	// OnUsageCredits, when set, reports whether Claude Code spends the
+	// account's usage credits, at each rate limit report it sends live.
+	OnUsageCredits func(using bool)
 	// OnPromptWritten, when set, is called once for each session/prompt
 	// written to the agent, as soon as the write returns, with the turn the
 	// prompt starts and the write's error.
@@ -1109,6 +1112,9 @@ func (s *Session) updateLocked(parent string, raw json.RawMessage) {
 		}
 		if head.Kind == "compaction_update" {
 			s.compacting = head.Status == "in_progress"
+		}
+		if limit := head.Meta.RateLimit; limit != nil && s.cfg.OnUsageCredits != nil {
+			s.callback(func() { s.cfg.OnUsageCredits(limit.IsUsingOverage) })
 		}
 	}
 	s.proj.update(parent, raw)

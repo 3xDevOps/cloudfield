@@ -149,6 +149,8 @@ type engine struct {
 	dns        *dnsRelay
 	listenDNS  func() (*dnsRelay, error)
 	primary    []netip.Addr
+	// teamTaps is set once a host asked for it (Host.TeamTaps), under netMu.
+	teamTaps *TeamTaps
 
 	promotions sync.WaitGroup
 	builds     sync.WaitGroup
@@ -382,6 +384,12 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 		CPUs: cpus, CPULimit: limit, MemoryMiB: memMiB, PidsLimit: spec.PidsLimit, Checkouts: shared, CheckoutDisks: disks, Mounts: spec.Mounts, Programs: spec.Programs, Net: index, Egress: spec.Egress,
 		CacheUnpublished: spec.CacheUnpublished,
 		NoSwap:           opts.NoSwap, Lifetime: opts.Lifetime, EndsAt: opts.EndsAt, OwnedDirs: opts.OwnedDirs, Serves: opts.Serves,
+	}
+	// Only a VM on disks of its own is one Release removes.
+	if opts.OwnDisks {
+		if rec.Instance, err = newInstance(); err != nil {
+			return "", err
+		}
 	}
 	if opts.Browser {
 		if err = e.attachBrowser(ctx, rec); err != nil {

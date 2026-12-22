@@ -1335,6 +1335,8 @@ export const api = {
   /** Off moves teammates' sessions off the login. */
   agentLoginShare: (agent: string, loginID: string, shared: boolean) =>
     call<unknown>('agent.login.share', { agent, login_id: loginID, shared }),
+  agentLoginUsageCredits: (agent: string, loginID: string, usageCredits: boolean) =>
+    call<unknown>('agent.login.usage_credits', { agent, login_id: loginID, usage_credits: usageCredits }),
   agentModels: (name: string, accountMemberID?: string, refresh?: boolean) =>
     call<AgentModelsResult>('agent.models', {
       name,
@@ -1427,8 +1429,8 @@ export const api = {
     call<FileRead>('files.write', params),
   filesUpload: (params: { workspace_id: string; run_id: string; repo?: string; path: string; content_base64: string; overwrite?: boolean }, signal?: AbortSignal) =>
     call<unknown>('files.upload', params, signal),
-  filesDownload: (params: { workspace_id: string; run_id?: string; repo?: string; path: string }) =>
-    call<FileDownload>('files.download', params),
+  filesDownload: (params: { workspace_id: string; run_id?: string; repo?: string; path: string }, signal?: AbortSignal) =>
+    call<FileDownload>('files.download', params, signal),
   filesRename: (params: { workspace_id: string; run_id: string; repo?: string; from: string; to: string }) =>
     call<unknown>('files.rename', params),
   filesRemove: (params: { workspace_id: string; run_id: string; repo?: string; path: string }) =>

@@ -130,7 +130,7 @@ func (s *Scheduler) haltAsleep(ctx context.Context, entry *supervised, cid runti
 	entry.asleepRunning, entry.asleepHalted, entry.asleepUnstopped = true, halted, false
 	s.mu.Unlock()
 	if haltErr != nil {
-		haltErr = fmt.Errorf("pause the VM of a session that sleeps with a request, whose wake failed: %w", haltErr)
+		haltErr = fmt.Errorf("pause the session's VM again, whose wake failed: %w", haltErr)
 	}
 	return errors.Join(keepErr, haltErr)
 }

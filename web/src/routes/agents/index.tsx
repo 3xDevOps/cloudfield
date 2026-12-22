@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { AddAgent } from '@/components/agents/add-agent'
-import { firstAutomaticLogin, LoginList, LoginPanel, loginAgent, useAgentLogins, useLoginEdits } from '@/components/agents/agent-logins'
-import { defaultMode, enhancedSupported, label } from '@/components/agents/agent-copy'
+import { firstAutomaticLogin, LoginList, LoginPanel, loginAgent, switchesChanged, useAgentLogins, useLoginEdits } from '@/components/agents/agent-logins'
+import { defaultMode, enhancedSupported, label, suggestsEnhanced } from '@/components/agents/agent-copy'
 import { AgentExtras } from '@/components/agents/agent-extras'
 import { usable } from '@/components/agents/agent-list'
 import { useLoginUsage } from '@/components/agents/agent-usage'
@@ -58,7 +58,12 @@ function DefaultMode({ agent }: { agent: AgentInfo }) {
       </SelectTrigger>
       <SelectContent>
         {modes.map((mode) => (
-          <SelectItem key={mode.value} value={mode.value} disabled={mode.value === 'acp' && !enhancedSupported(agent)}>
+          <SelectItem
+            key={mode.value}
+            value={mode.value}
+            disabled={mode.value === 'acp' && !enhancedSupported(agent)}
+            description={mode.value === 'acp' && suggestsEnhanced(agent) ? 'Recommended' : undefined}
+          >
             {mode.label}
           </SelectItem>
         ))}
@@ -118,11 +123,12 @@ function AgentsPage({ client }: { client: Api }) {
   const loginsServer = useLoginsServer()
   const identity = useStore((s) => s.identityKey)
   const logins = useAgentLogins(client, !!claude && loginsServer)
-  // The server keeps a lone default login's row while a switch is off, and lists it so it can be turned back on.
-  const listed = (logins.logins?.length ?? 0) > 1 || (logins.logins?.some((login) => !login.automatic || !login.shared) ?? false)
-  // Turning that lone row's switch back on drops it on the server; it stays until the page is left, so the switch is not pulled from under the pointer.
+  // A lone default login is listed while a switch is not as it starts, so it can be set back, or its sessions report usage credits in use.
+  const changed = logins.logins?.some(switchesChanged) ?? false
+  const listed = (logins.logins?.length ?? 0) > 1 || changed || (logins.logins?.some((login) => login.using_credits_at) ?? false)
+  // Setting that lone row's switch back drops it on the server; it stays until the page is left, so the switch is not pulled from under the pointer.
   const [keptLone, setKeptLone] = useState<string | null | undefined>(undefined)
-  if (listed && logins.logins?.length === 1 && keptLone !== identity) setKeptLone(identity)
+  if (changed && logins.logins?.length === 1 && keptLone !== identity) setKeptLone(identity)
   const shown = listed || keptLone === identity
   const [shared, setShared] = useState<{ identity: string | null; members: Member[] | null; error: string | null }>({ identity: null, members: null, error: null })
   useEffect(() => {
@@ -182,7 +188,10 @@ function AgentsPage({ client }: { client: Api }) {
   const readUsage = caps.hasMethod('account.usage') && !dialogOpen && (!claude || !loginsServer || !!logins.logins || !!logins.error)
   const readDefault = (claude?.source === 'shipped' && claude.login_found && !claude.login_problem)
     || (codex?.login_found && !codex.login_problem && savedCodexKind(codex) !== 'API key')
-  const usage = useLoginUsage(client, readUsage && loginList ? loginList : undefined, readUsage && !!readDefault)
+  // The list goes by usage read before it, and this newer read can change what it says of a login's usage credits.
+  const usage = useLoginUsage(client, readUsage && loginList ? loginList : undefined, readUsage && !!readDefault, loginAgent, (id) => {
+    if (logins.logins?.some((login) => login.id === id && (login.using_credits_at || login.credits_refused_until))) void logins.reload()
+  })
   const first = loginList && firstAutomaticLogin(loginList, claude?.login_blocks_launch, logins.addedRefused)
   const defaultLimit = readDefault && claude?.login_found && !claude.login_problem && limitWords(usage.default?.provider, now)
   const limits = loginList ? loginList.flatMap((login) => {

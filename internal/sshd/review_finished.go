@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/permissions"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -39,9 +41,8 @@ func (s *Server) runReviewFinished(ctx context.Context, member domain.MemberID, 
 		return nil, rpcError(err)
 	}
 	// The run's own pull requests and commits are no warning here, so a
-	// check reads only what the server holds, as a card's does.
+	// check fetches no base branch, as a card's does not.
 	ctx = context.WithValue(ctx, fetchlessKey{}, true)
-	ctx = context.WithValue(ctx, landedByKey{}, time.Now().Add(landedRequestBudget))
 	if len(p.Close) > 0 {
 		return s.closeFinished(ctx, member, p.Close), nil
 	}
@@ -65,7 +66,8 @@ func (s *Server) runReviewFinished(ctx context.Context, member domain.MemberID, 
 			return nil, rpcError(err)
 		}
 	}
-	out := protocol.RunReviewFinishedResult{Runs: []protocol.RunReviewFinished{}}
+	var own []*domain.Run
+	others := 0
 	for _, ws := range workspaces {
 		runs, lerr := s.cfg.Store.ListCurrentRuns(ctx, store.RunFilter{Workspace: ws.ID}, false, nil)
 		if lerr != nil {
@@ -89,16 +91,48 @@ func (s *Server) runReviewFinished(ctx context.Context, member domain.MemberID, 
 				}
 			}
 			if run.MemberID != member {
-				out.Others++
+				others++
 				continue
 			}
-			row := s.finishedRow(ctx, actor, run)
-			row.Warnings, row.Error = s.finishedWarnings(ctx, actor, run)
-			row.Acknowledge = acknowledgements(row.Warnings)
-			out.Runs = append(out.Runs, row)
+			own = append(own, run)
 		}
 	}
-	return out, nil
+	return protocol.RunReviewFinishedResult{Runs: s.checkFinished(ctx, actor, own), Others: others}, nil
+}
+
+// checkFinished checks runs side by side while the pull requests of their
+// subsessions are read again from GitHub.
+func (s *Server) checkFinished(ctx context.Context, actor permissions.Actor, runs []*domain.Run) []protocol.RunReviewFinished {
+	ids := make([]string, len(runs))
+	for i, run := range runs {
+		ids[i] = string(run.ID)
+	}
+	refreshed := make(chan struct{})
+	ctx = context.WithValue(ctx, prRefreshedKey{}, refreshed)
+	ctx = context.WithValue(ctx, landedByKey{}, time.Now().Add(s.cfg.closeLimits.finished))
+	ctx = context.WithValue(ctx, closeSlotsKey{}, make(closeSlots, closeChecksAtOnce))
+	// The last part is the refresh, which resolves only what the checks do.
+	parts, join := notesApart(ctx, len(runs)+1)
+	go func() {
+		defer close(refreshed)
+		s.refreshPullRequests(parts[len(runs)], actor, ids, false)
+	}()
+	rows := make([]protocol.RunReviewFinished, len(runs))
+	var checks errgroup.Group
+	checks.SetLimit(closeChecksAtOnce)
+	for i, run := range runs {
+		checks.Go(func() error {
+			row := s.finishedRow(parts[i], actor, run)
+			row.Warnings, row.Error = s.finishedWarnings(parts[i], actor, run)
+			row.Acknowledge = acknowledgements(row.Warnings)
+			rows[i] = row
+			return nil
+		})
+	}
+	_ = checks.Wait()
+	<-refreshed
+	join()
+	return rows
 }
 
 // listedReady is whether attention.list gives run viewer's Finished: review
@@ -126,13 +160,15 @@ func acknowledgements(warnings []protocol.CloseWarning) []string {
 // not closed.
 func (s *Server) closeFinished(ctx context.Context, member domain.MemberID, closes []protocol.ReviewFinishedClose) protocol.RunReviewFinishedResult {
 	out := protocol.RunReviewFinishedResult{Runs: []protocol.RunReviewFinished{}}
+	// The closes themselves take none of the time for reading merged work.
+	left := s.cfg.closeLimits.request
 	seen := map[string]bool{}
 	for _, c := range closes {
 		if seen[c.RunID] {
 			continue
 		}
 		seen[c.RunID] = true
-		row := s.closeOneFinished(ctx, member, c)
+		row := s.closeOneFinished(ctx, member, c, &left)
 		s.auditFinishedClose(ctx, member, row)
 		out.Runs = append(out.Runs, row)
 	}
@@ -156,8 +192,9 @@ func (s *Server) auditFinishedClose(ctx context.Context, member domain.MemberID,
 // closeOneFinished checks the session first, then decides ownership, reach
 // and its state under authorizationMu, which a handoff and a revocation
 // hold, and the scheduler's lock the close is decided under. Nothing about
-// a session that is not the caller's is returned.
-func (s *Server) closeOneFinished(ctx context.Context, member domain.MemberID, c protocol.ReviewFinishedClose) protocol.RunReviewFinished {
+// a session that is not the caller's is returned. It takes what its check
+// used of left, the time its call's checks may read merged work.
+func (s *Server) closeOneFinished(ctx context.Context, member domain.MemberID, c protocol.ReviewFinishedClose, left *time.Duration) protocol.RunReviewFinished {
 	id := domain.RunID(c.RunID)
 	run, actor, perr := s.ownFinished(ctx, member, id)
 	if perr != nil {
@@ -168,7 +205,9 @@ func (s *Server) closeOneFinished(ctx context.Context, member domain.MemberID, c
 		row.Error = notFinished(run, s.cfg.Runs.Paused(run.ID), s.ending(run))
 		return row
 	}
-	warnings, perr := s.finishedWarnings(ctx, actor, run)
+	started := time.Now()
+	warnings, perr := s.finishedWarnings(context.WithValue(ctx, landedByKey{}, started.Add(*left)), actor, run)
+	*left -= time.Since(started)
 	row.Warnings, row.Acknowledge = warnings, acknowledgements(warnings)
 	if perr != nil {
 		row.Error = perr
@@ -319,17 +358,28 @@ func (s *Server) finishedRow(ctx context.Context, actor permissions.Actor, run *
 // unmerged commits, and each branch Cloudfield has not published or kept a
 // checkout for.
 func (s *Server) finishedWarnings(ctx context.Context, actor permissions.Actor, run *domain.Run) ([]protocol.CloseWarning, *protocol.Error) {
-	warnings, _, perr := s.closeWarnings(ctx, actor, run.ID, domain.RunCompleted)
+	warnings, _, perr := s.closeWarnings(ctx, actor, run.ID, closeAsk{outcome: domain.RunCompleted, proven: true})
 	if perr != nil {
 		return []protocol.CloseWarning{}, perr
 	}
-	warnings = slices.DeleteFunc(warnings, func(w protocol.CloseWarning) bool {
-		return w.Subsession == "" && (w.Kind == protocol.CloseWarningPullRequest || w.Kind == protocol.CloseWarningUnmergedWork)
-	})
-	refusals, err := s.cfg.Runs.ReadPublishRefusals(ctx, run)
+	unpublished, err := s.unpublishedWarnings(ctx, actor, run)
 	if err != nil {
 		return []protocol.CloseWarning{}, rpcError(err)
 	}
+	if warnings = append(warnings, unpublished...); warnings == nil {
+		warnings = []protocol.CloseWarning{}
+	}
+	return warnings, nil
+}
+
+// unpublishedWarnings are the branches of run Cloudfield has not published
+// or kept a checkout for.
+func (s *Server) unpublishedWarnings(ctx context.Context, actor permissions.Actor, run *domain.Run) ([]protocol.CloseWarning, error) {
+	refusals, err := s.cfg.Runs.ReadPublishRefusals(ctx, run)
+	if err != nil || len(refusals) == 0 {
+		return nil, err
+	}
+	var warnings []protocol.CloseWarning
 	// A carried session's git errors read as the line, without branches.
 	line := s.cfg.Carry.Reads(carryViewer(ctx, actor.ID)).Line(ctx, run.ID)
 	for _, refusal := range refusals {
@@ -337,22 +387,7 @@ func (s *Server) finishedWarnings(ctx context.Context, actor permissions.Actor, 
 		if line != "" {
 			branch, reason = "", line
 		}
-		detail := "Branch " + branch + " is not published"
-		switch {
-		case refusal.Kept && branch == "":
-			detail = "Checkout kept for a branch"
-		case refusal.Kept:
-			detail = "Checkout kept for branch " + branch
-		case branch == "":
-			detail = "A branch is not published"
-		}
-		if reason != "" {
-			detail += ": " + reason
-		}
-		warnings = append(warnings, protocol.CloseWarning{Kind: protocol.CloseWarningUnpublished, Detail: detail})
-	}
-	if warnings == nil {
-		warnings = []protocol.CloseWarning{}
+		warnings = append(warnings, protocol.CloseWarning{Kind: protocol.CloseWarningUnpublished, Detail: unpublishedDetail(branch, reason, refusal.Kept)})
 	}
 	return warnings, nil
 }

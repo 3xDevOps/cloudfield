@@ -40,9 +40,30 @@ type fakeGit struct {
 	calls []string
 	// landed holds the commits a base branch holds, as "branch commit".
 	landed map[string]bool
+	// held holds the commits another commit holds, as "holder commit".
+	held map[string]bool
 }
 
-func (g *fakeGit) Landed(_ context.Context, _ domain.WorkspaceID, base, tip string) (bool, error) {
+func (g *fakeGit) Holds(ctx context.Context, _ domain.WorkspaceID, holder, tip, _ string) (bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if tip == "unheld" {
+		return false, errors.New("gitengine: git merge-base: exit status 128")
+	}
+	return ctx.Err() == nil && g.held[holder+" "+tip], nil
+}
+
+// hold has commit holder hold tip.
+func (g *fakeGit) hold(holder, tip string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.held == nil {
+		g.held = map[string]bool{}
+	}
+	g.held[holder+" "+tip] = true
+}
+
+func (g *fakeGit) Landed(_ context.Context, _ domain.WorkspaceID, base, tip, _ string) (bool, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if tip == "unreadable" {
@@ -52,13 +73,15 @@ func (g *fakeGit) Landed(_ context.Context, _ domain.WorkspaceID, base, tip stri
 }
 
 // land has main hold tip.
-func (g *fakeGit) land(tip string) {
+func (g *fakeGit) land(tip string) { g.landOn("main", tip) }
+
+func (g *fakeGit) landOn(branch, tip string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.landed == nil {
 		g.landed = map[string]bool{}
 	}
-	g.landed["main "+tip] = true
+	g.landed[branch+" "+tip] = true
 }
 
 func pktLine(payload string) string {
@@ -1510,6 +1533,11 @@ func newScopedTestEnv(t *testing.T, mod func(*Config)) *testEnv {
 // so tests in parallel ran out of memory under -race.
 var testSealing = make(chan struct{}, 1)
 
+// roomyCloseLimits never run out, so what a test's close check warns of does
+// not depend on how busy the machine is.
+var roomyCloseLimits = closeLimits{session: 10 * time.Minute, request: 10 * time.Minute, finished: 10 * time.Minute,
+	fetch: time.Minute, pullRequests: time.Minute}
+
 func buildTestEnv(t *testing.T, mod func(*Config), signer ssh.Signer, seed, scoped bool) *testEnv {
 	t.Helper()
 	ctx := context.Background()
@@ -1570,6 +1598,7 @@ func buildTestEnv(t *testing.T, mod func(*Config), signer ssh.Signer, seed, scop
 		Git:         e.git,
 		PTY:         e.pty,
 		Runs:        e.runs,
+		closeLimits: roomyCloseLimits,
 	}
 	cfg.Services.Rooms = &persistentRoomService{db: db}
 	if mod != nil {

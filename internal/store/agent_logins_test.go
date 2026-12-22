@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -123,6 +124,85 @@ func TestAgentLoginsOrderAndLeaveNoRowWhenNoneAreLeft(t *testing.T) {
 	}
 }
 
+// Usage credits start off, keep through a rename and a reorder, and hold
+// the default login's row after the last added login goes, until turned off.
+func TestUsageCreditsStartOffAndStayAsSet(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	ada, bo := mustCreateMember(t, db), mustCreateMember(t, db)
+	work := addLogin(t, db, ada.ID, "work")
+	credits := func() map[domain.LoginID]bool {
+		t.Helper()
+		logins, err := db.ListAgentLogins(ctx, ada.ID, "claude")
+		if err != nil {
+			t.Fatal(err)
+		}
+		on := map[domain.LoginID]bool{}
+		for _, l := range logins {
+			on[l.ID] = l.UsageCredits
+		}
+		return on
+	}
+	if got := credits(); len(got) != 2 || got[domain.DefaultLogin] || got[work.ID] {
+		t.Fatalf("usage credits of new logins = %v; want both off", got)
+	}
+	if err := db.SetAgentLoginUsageCredits(ctx, bo.ID, "claude", work.ID, true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("set another member's login: %v; want ErrNotFound", err)
+	}
+	for _, id := range []domain.LoginID{work.ID, domain.DefaultLogin} {
+		if err := db.SetAgentLoginUsageCredits(ctx, ada.ID, "claude", id, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.RenameAgentLogin(ctx, ada.ID, "claude", work.ID, "job"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.OrderAgentLogins(ctx, ada.ID, "claude", []domain.LoginID{work.ID, domain.DefaultLogin}); err != nil {
+		t.Fatal(err)
+	}
+	if got := credits(); !got[domain.DefaultLogin] || !got[work.ID] {
+		t.Fatalf("usage credits after a rename and a reorder = %v; want both on", got)
+	}
+	if err := db.DeleteAgentLogin(ctx, ada.ID, "claude", work.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := credits(); len(got) != 1 || !got[domain.DefaultLogin] {
+		t.Fatalf("usage credits after removing the last added login = %v; want the default's row, still on", got)
+	}
+	if err := db.SetAgentLoginUsageCredits(ctx, ada.ID, "claude", domain.DefaultLogin, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := credits(); len(got) != 0 {
+		t.Fatalf("logins once the lone default's usage credits are off = %v; want no row", got)
+	}
+}
+
+// Logins an older server kept migrate with usage credits off.
+func TestUsageCreditsMigrationStartsOff(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "aether.db")
+	raw := openLegacy(t, path, 210)
+	if _, err := raw.Exec(`
+		INSERT INTO members (id, display_name, public_key, color, role, created_at)
+			VALUES ('m1', 'Ada', ?, '#e6194b', 'admin', 1);
+		INSERT INTO agent_logins (member_id, agent, id, name, position, automatic, shared, created_at)
+			VALUES ('m1', 'claude', 'default', 'default', 0, 1, 1, 1), ('m1', 'claude', 'lgn-work000000', 'work', 1, 1, 0, 1);`, testKey(t, "")); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	logins, err := db.ListAgentLogins(t.Context(), "m1", "claude")
+	if err != nil || len(logins) != 2 || logins[0].UsageCredits || logins[1].UsageCredits || !logins[1].Automatic || logins[1].Shared {
+		t.Fatalf("migrated logins = %+v, %v; want both kept, usage credits off", logins, err)
+	}
+}
+
 // Every query is keyed by the member: another member's login id is not
 // found, and its owner is told only to a caller that asks by id.
 func TestAgentLoginsAreKeyedByTheMember(t *testing.T) {
@@ -167,6 +247,9 @@ func TestMergeGivesTheSurvivorTheAddedLogins(t *testing.T) {
 	aWork := addLogin(t, db, a.ID, "work")
 	bWork := addLogin(t, db, b.ID, "work")
 	bSpare := addLogin(t, db, b.ID, "spare")
+	if err := db.SetAgentLoginUsageCredits(ctx, b.ID, "claude", bWork.ID, true); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.CreateMergeCode(ctx, a.ID, "code", now, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -201,6 +284,9 @@ func TestMergeGivesTheSurvivorTheAddedLogins(t *testing.T) {
 	}
 	if !logins[0].Shared || !logins[1].Shared || logins[2].Shared || logins[3].Shared {
 		t.Fatalf("shared = %+v; want the survivor's own logins as they were and the merged ones off for shares", logins)
+	}
+	if logins[0].UsageCredits || logins[1].UsageCredits || !logins[2].UsageCredits || logins[3].UsageCredits {
+		t.Fatalf("usage credits = %+v; want only the absorbed work login's on, as its owner set it", logins)
 	}
 }
 

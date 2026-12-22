@@ -815,6 +815,9 @@ type supervised struct {
 	done         chan struct{}
 	doneOnce     sync.Once
 	waitStarted  bool
+	// endWait ends the latest wait on the container, which goWaitLocked
+	// replaces.
+	endWait context.CancelFunc
 	// lifecycleMu serializes close, relaunch, expiry and steering admission for
 	// this container. It is separate from Scheduler.mu: runtime and git calls
 	// must not run under the scheduler lock.
@@ -1250,10 +1253,8 @@ func (s *Scheduler) startSupervision(entry *supervised) {
 		return
 	}
 	entry.waitStarted = true
-	cid, gen := entry.containerID, entry.sleepGen
-	s.wg.Add(1)
+	s.goWaitLocked(entry)
 	s.mu.Unlock()
-	go s.superviseWait(entry, cid, gen)
 }
 
 func (s *Scheduler) closeDone(entry *supervised) {
@@ -1697,7 +1698,7 @@ func validateHarnessSpec(name string, spec HarnessSpec) error {
 }
 
 func (s *Scheduler) backgroundACP(member, account domain.MemberID, profile harness.Profile, argvs map[domain.LaunchMode][]string) bool {
-	if !profile.Capabilities.EnhancedDefault || s.cfg.Homes == nil {
+	if !profile.Capabilities.BackgroundACP || s.cfg.Homes == nil {
 		return false
 	}
 	installed, err := s.adapterInstalled(member, account, profile, argvs)
@@ -1761,7 +1762,7 @@ func (s *Scheduler) launchProfile(ctx context.Context, member, account domain.Me
 		}
 		// An explicit argv override is respected verbatim. Registry discovery
 		// and status assets belong to the shipped CLI, not an override.
-		profile.Capabilities = harness.Capabilities{EnhancedDefault: profile.Capabilities.EnhancedDefault}
+		profile.Capabilities = harness.Capabilities{BackgroundACP: profile.Capabilities.BackgroundACP}
 		profile.StatusArgs = nil
 		profile.StatusEnv = nil
 		profile.StatusFiles = nil

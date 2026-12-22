@@ -63,7 +63,7 @@ func newBackgroundEnv(t *testing.T, agent string, installed bool, opts ...func(*
 	return e, rt
 }
 
-// enhancedAgent is a shipped agent whose profile sets EnhancedDefault.
+// enhancedAgent is a shipped agent whose profile sets BackgroundACP.
 const enhancedAgent = "opencode"
 
 func (e *testEnv) launchBackground(t *testing.T, agent, task string) *domain.Run {
@@ -566,7 +566,7 @@ func TestBackgroundRunKeepsCommandLine(t *testing.T) {
 		installed bool
 	}{
 		{"no ACP server installed", enhancedAgent, false},
-		{"agent defaults to its terminal", "claude", true},
+		{"agent keeps Background on its command line", "claude", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

@@ -323,6 +323,7 @@ describe('a launched session whose agent failed to start', () => {
     view = renderCallout(failed('the agent refused: Authentication required'))
     row = screen.getByRole('button', { name: 'The agent is not signed in / the agent refused: Authentication required' })
     expect(panel(row).hidden).toBe(true)
+    expect(screen.getByRole('button', { name: 'Open a terminal' })).toBeDefined()
     expect(panel(row).textContent).toContain('Log the agent in from a terminal in this session, then choose Retry Enhanced.')
     view.unmount()
 

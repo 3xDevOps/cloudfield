@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { AgentLogin, UsageProvider } from '@/lib/types'
@@ -6,8 +6,10 @@ import { useStore } from '@/store'
 
 export type Usage = { provider?: UsageProvider; error?: string }
 
-// One default read covers both providers. Moving a login does not change which accounts to read.
-export function useLoginUsage(client: Pick<Api, 'accountUsage'>, logins?: AgentLogin[], readDefault = false, agent: 'claude' | 'codex' = 'claude') {
+// One default read covers both providers. Moving a login does not change which accounts to read. `onAnswer` hears each login whose usage the server answered.
+export function useLoginUsage(client: Pick<Api, 'accountUsage'>, logins?: AgentLogin[], readDefault = false, agent: 'claude' | 'codex' = 'claude', onAnswer?: (login: string) => void) {
+  const heard = useRef(onAnswer)
+  useEffect(() => { heard.current = onAnswer })
   const identity = useStore((s) => s.identityKey)
   const member = useStore((s) => s.info?.member.id)
   const ids = new Set(logins?.map((login) => login.id))
@@ -28,12 +30,17 @@ export function useLoginUsage(client: Pick<Api, 'accountUsage'>, logins?: AgentL
     }
     for (const id of key.split(' ')) {
       client.accountUsage(id === 'default' ? {} : { login: id }).then(
-        ({ providers, login, account_member_id }) => agent === 'codex' && (login !== id || account_member_id !== member)
-          ? save({ [id]: { error: 'Usage returned for a different account or login.' } })
-          : save({
+        ({ providers, login, account_member_id }) => {
+          if (agent === 'codex' && (login !== id || account_member_id !== member)) {
+            save({ [id]: { error: 'Usage returned for a different account or login.' } })
+            return
+          }
+          save({
             [id]: { provider: providers.find((p) => p.provider === agent) },
             ...(id === 'default' && { codex: { provider: providers.find((p) => p.provider === 'codex') } }),
-          }),
+          })
+          if (live) heard.current?.(id)
+        },
         (err: unknown) => save({ [id]: { error: message(err) } }),
       )
     }

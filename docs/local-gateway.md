@@ -1381,13 +1381,29 @@ can close it as merged. The server reads that from its own repository: the
 session's base branch holds the last commit, or merging that commit into one
 of the branch's commits since the fork changes nothing, which is how a squash,
 a rebase or a merge queue lands it. It needs no pull request record, so it
-holds for a pull request the agent opened with `gh`. A base branch that does
-not hold the commit is fetched from the workspace's mirror first, at most
-every 30 seconds for a workspace and waiting 3 seconds; a workspace with no
-mirror knows only what members pushed. One session's read of the repository
-takes at most 2 seconds and one call's reads 8 seconds; a read cut short, or
+holds for a pull request the agent opened with `gh`. When the session's own
+base branch does not hold the commit, the server asks the same of the
+branches its recorded merged pull requests merged into and of the base
+branch of each session above it, so a subsession squash-merged into `main`
+counts although its parent's branch never holds it. One commit of such a
+branch must hold both everything the session's last commit adds to the
+branch and what the session changed since it started. Work that put a file
+its parent had changed back to how it was where the two branches parted is
+never counted, since nothing on the branch can show it. Merged work also
+still warns when the parent changed its own lines again before the branch
+took them. The session's own branch, and those its pull requests were opened
+from, are not asked. Branches that do not hold the commit are fetched from
+the workspace's mirror first, at most every 30 seconds for a workspace and
+waiting 3 seconds; a workspace with no mirror knows only what members
+pushed. One session's read of the repository takes at most 2 seconds over
+all its branches and one call's reads 8 seconds; a read cut short, or
 one that fails, answers not merged, and the next call goes on from where it
-stopped. Git before 2.38 on the server cannot read a squash. A merged pull request recorded for the session's own
+stopped. A read cut short or failed leaves `"unconfirmed":true` on the
+`unmerged_work` warning, which then says to check again. A subsession has no
+`unmerged_work` of its own when the last commit of the session it was started
+under holds its work, by the same rule, and that session's own work is
+merged or warned of, or `outcome` is `completed`. Finding that takes at most 2 more seconds, within the
+call's 8. The server checks 8 sessions at a time. Git before 2.38 on the server cannot read a squash. A merged pull request recorded for the session's own
 repository after its last commit counts too. `idle_since` is when a person
 last used the session ([Idle release](failure-handling.md#idle-release)),
 or, for a session no server has recorded that for, when its status, reason
@@ -1396,18 +1412,21 @@ is optional: `merged`, `abandoned` or `completed` (Mark complete); `merged`
 skips `unmerged_work`. It reads like `run.get`, so any approved
 member may call it; a session that does not exist answers with its own
 `error` and leaves the others unaffected. Each warning has a `kind`, a `detail`
-sentence and, where it applies, `url`, `count` and `run_ids`. A subsession that
-closes with the session adds its own `pull_request`, `unmerged_work` and
-`awaited` warnings, with `subsession` naming it; their `detail` does not repeat the subsession:
+sentence and, where it applies, `url`, `count` and `run_ids`. `other_sessions`
+counts the sessions of the warning you cannot reach, which `run_ids` leaves
+out. A subsession that
+closes with the session adds its own `pull_request`, `unmerged_work`,
+`unpublished` and `awaited` warnings, with `subsession` naming it; their `detail` does not repeat the subsession:
 
 | `kind` | When |
 | --- | --- |
 | `protected` | The session is protected (`cfd protect`). |
-| `pull_request` | A pull request recorded for it was neither merged nor closed when Cloudfield last checked it; `url` links it. The check does not wait on GitHub: it starts the search for pull requests the agent opened with `gh`, at most once a minute and otherwise when that minute ends, and a later check reads what it records. |
-| `unmerged_work` | Its branch has commits past its base, `merged_pull_request` is false and no open pull request is recorded for its own repository. |
-| `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. While its reported success stands, the reports and notices of its attached subsessions that have ended do not count: they do not wake a finished session, so they wait unread for its next turn. |
+| `pull_request` | A pull request recorded for it was neither merged nor closed when Cloudfield last checked it; `url` links it and `observed_at` is when that was. The check first reads such pull requests of the session and of the subsessions that close with it again from GitHub, with the GitHub login of each session's home, longest untried first, at most 20 for one call and waiting 3 seconds in all. A session's pull request is read at most once every 30 seconds, by all checks together and whether or not the read succeeds, and one login makes at most 40 of these reads at once and 10 more each minute. One the check did not read, or could not, still warns with its old `observed_at`. The check does not wait for the search for pull requests the agent opened with `gh`: it starts one, at most once a minute and otherwise when that minute ends, and a later check reads what it records. |
+| `unmerged_work` | Its branch has commits past its base, `merged_pull_request` is false and no open pull request is recorded for its own repository. `unconfirmed` is true when the check failed or ran out of time. |
+| `unpublished` | A branch of a subsession Cloudfield has not published, or a checkout it kept for one, whose work may be in no commit; `detail` has git's error. Only `run.review_finished` lists the session's own. |
+| `messages` | Mail from other sessions that asks it something (not a reply) and it has not acknowledged, without what an inbox read returned before it reported the success awaiting review, unless that is a question it never answered; or any mail in the last 30 minutes from a session other than its parent and subsessions; `count`, and the senders in `run_ids`. While its reported success stands, the reports and notices of its attached subsessions that have ended do not count: they do not wake a finished session, so they wait unread for its next turn. |
 | `awaited` | Live sessions wait on `run:<session-id>:finished`; `run_ids`. Closing wakes them with its outcome. |
-| `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `count`, `run_ids`. |
+| `subsessions` | Attached subsessions not yet merged, abandoned, failed, interrupted or accepted, which close with it; `run_ids`. One that has ended is listed only for a warning of its own: `ended_run_ids` names those, and `count` is the open ones. |
 
 Closing stays allowed: `run.close` and `run.review` do not read the check.
 The dashboard, `cfd close` and the connector's close tools show the
@@ -1432,8 +1451,14 @@ lists only the sessions Needs you shows under Finished. `warnings` are
 `run.close_check`'s for `completed`, without the session's own
 `pull_request` and `unmerged_work`, plus kind `unpublished` for each branch
 Cloudfield has not published or kept a checkout for; a check that fails is
-the row's `error`. `acknowledge` has one entry for each warning: its kind,
-then `/` and the subsession it is about, then `#` and its count, if any.
+the row's `error`. The check fetches no base branch, and its reads of the
+repository take at most 3 seconds in all; those of a `close` call take at
+most 8. It reads the
+subsessions' open pull requests again from GitHub, within the limits of
+`run.close_check`; `close` does not. When a pull request merged is no proof
+here: a subsession's commits count as merged only when the repository shows it. `acknowledge` has one entry for each warning: its kind,
+then `/` and the subsession it is about, then `:unconfirmed` when the warning
+is, then `#` and its count, if any.
 `{"close":[{"run_id":"...","status_seq":N,"acknowledge":["messages#1"]}, ...]}`,
 up to 200 sessions, each with the `status_seq` and, to close it despite its
 warnings, the `acknowledge` its check returned, closes them as `run.review`
@@ -2165,9 +2190,9 @@ not hold a snapshot across requests. Without `cursor`, or on an older server,
 `next_cursor` is absent.
 
 The member's `memory.brief` also returns `context` with `pins` (each
-`id`, `scope` and `title`) and `recent` (session lines without the bullet).
-Only lines that fit in `text` appear. Empty arrays are omitted. Older servers
-return `text` alone.
+`id`, `scope` and `title`). Only pins that fit in `text` appear. Empty
+arrays are omitted. Recent tasks are available on request inside the
+session with `cloudfield-internal memory brief`, not in the launch preview.
 
 A refusal for the role, a secret or a brief tag is `-32001`; a pin past
 its budget and pinning or replacing a replaced note are `-32003`; a bad

@@ -943,7 +943,9 @@ window, of any kind, reads 95% or more; otherwise the session stops with `the
 agent reported a usage limit that Ada (work)'s usage does not show`. A
 teammate therefore cannot walk a session through the owner's logins, or off
 one billed per use, on its own word. The owner's own sessions move on the
-report alone.
+report alone, and only their report counts a login set to [spend usage
+credits](agents.md#spend-usage-credits-at-the-plan-limit) as spent for 30
+minutes.
 
 Cloudfield checks what would pay before a session runs on an added login, at
 launch and again when its mounts are built: a workspace or server variable

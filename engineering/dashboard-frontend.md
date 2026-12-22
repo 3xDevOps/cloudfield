@@ -2960,10 +2960,10 @@ pressing first, joined with " · "; unmerged commits use muted text:
 | --- | --- |
 | one open pull request | PR #412 open, with the checks summary the header already holds |
 | several | 3 PRs open |
-| `unmerged_work` | commits not merged into main |
+| `unmerged_work` | commits not merged into main, or "merge not confirmed" when the check ran out of time (`unconfirmed`) |
 | `messages` | 3 unread or recent messages from other sessions |
 | `awaited` | other sessions wait on it, uncounted: the check leaves out sessions the viewer cannot reach |
-| `subsessions` | 2 unfinished subsessions |
+| `subsessions` | 2 open subsessions, or "ended subsessions with open work" when none is open |
 | `protected` | protected |
 
 With none of these it reads "ready for review"; without a base branch,
@@ -2973,7 +2973,10 @@ disabled. A failed check reads "could not check what closing affects", with
 the server's error and **Check again** on a red line under the row.
 
 The arrow opens a panel, at most 40% of the viewport or 20rem tall: every
-warning of the check as `CloseWarningLines` writes it, the line that
+warning of the check as `CloseWarningLines` writes it, with the open
+subsessions and the ended ones the warning names in `ended_run_ids` under
+headings of their own ("2 subsessions are still open. Closing stops them."
+and "Ended subsessions with open work:"), the line that
 describes the lead button ("Mark complete commits any uncommitted files to
 *branch*, closes the session and removes its sandbox with the files git
 ignores. The branch stays; Resume starts a new sandbox on it.", or "The
@@ -3642,8 +3645,9 @@ way.
 **Mode**, under Agent, is a row of pills: **Enhanced** (`acp`, see
 [enhanced-sessions.md](../docs/enhanced-sessions.md)), **Standard** (`tui`) and
 **Background** (`headless`). A line under it describes the chosen one:
-"Native messages, approvals and progress.", "Your agent's own terminal." or
-"Runs the task once without a chat composer.". Enhanced is disabled, with the reason
+"Messages, approvals and progress as Cloudfield controls.",
+"Your agent's own terminal. Its conversation stays there, not in Chat." or
+"Runs the task once, without a chat.". Enhanced is disabled, with the reason
 as its tooltip and under the control, when the agent reports
 `enhanced: none` ("<agent> has no Enhanced support.") or the adapter is not
 installed ("The Enhanced adapter for <agent> is not installed.", with
@@ -3765,7 +3769,8 @@ it, without the selected account. **Run**, **Default mode** and **Set up** on
 Agents, and the onboarding wizard, save their agent and mode the same way
 (`rememberChoice`); **Default mode** leaves the preselected agent alone.
 Agents reads the saved choices too, and its **Default mode** and **Run** use
-the saved mode, else this browser's. Saves
+the saved mode, else this browser's. **Default mode** tags Enhanced as
+Recommended for an agent whose setup suggests it. Saves
 run one at a time, each from the last one's answer; a save after the
 signed-in member changes is refused, and a failed save reads the choices
 again. A read's answer is dropped when another read or a save started or
@@ -3871,7 +3876,10 @@ automatic login with usage left when this one runs out.", or, for a login billed
 use, which has no usage windows, "No usage windows: it moves on only if
 Anthropic reports it out of credit; otherwise it stops with Anthropic's
 error.", or, when the dialog read it at its limit, "At its limit, so the
-session may start on your first other automatic login with usage left." Automatic
+session may start on your first other automatic login with usage left.", or,
+with `usage_credits` on and no live `credits_refused_until`, "At its limit,
+but set to use usage credits: the session starts here, and moves on or
+stops if Claude refuses." Automatic
 has no line while moves are on. A move goes only
 to a login with Automatic on, whatever the session started on. With
 automatic changes off the server weighs no usage, so Automatic and a picked
@@ -3957,10 +3965,10 @@ skips too, and "No saved login" for "Sign in after launch", whose tooltip
 says a launch may still fall back there, last, but a running session moves
 there only with an API key),
 and **Move `<name>` up** / **Move `<name>` down**. A hint names the rule: "At
-95% of <owner>'s usage at launch, or the vendor's limit mid-session, the
+95% of <owner>'s usage at launch, unless the login uses usage credits, or the vendor's limit mid-session, the
 session moves to the ticked account with the most usage left.", with "the
 first ticked account, top to bottom, with usage left" once the list was
-changed; with several logins, "Moves at 95% usage at launch, or at the
+changed; with several logins, "Moves at 95% usage at launch, unless the login uses usage credits, or at the
 vendor's limit mid-session.", since the caption already gives the order.
 Untouched,
 the form sends neither field and the server
@@ -5410,8 +5418,8 @@ attachment is an image. Image-bearing ACP rows match room messages by those IDs
 rather than caption text, so separate image-only messages remain separate; an
 ACP row whose `resource_link` URIs name attached files matches the room
 message with the same text and the same attachment paths. `message-images.tsx`
-fetches authorized image blobs through `api.roomImage` and revokes its object
-URLs when identity, session or row changes, and shows each other file as a chip
+fetches authorized image blobs through `api.roomImage` and keeps them as
+[pictures in Chat](#pictures-in-chat) are, and shows each other file as a chip
 named by its basename with the path as its title. Attachments wrap within
 320px, so an image-only message bubble is no wider than its thumbnails.
 Thumbnails keep each image's aspect ratio within 320×192px; their composer
@@ -5755,6 +5763,32 @@ the message box ahead of what it holds, with its attachments as files by
 their uploaded paths, and focuses the box; a refusal shows on the row. The
 pull request chip reads the branch and checks only while the session has a
 sandbox, and otherwise shows the pull requests the server recorded.
+
+### Pictures in Chat
+
+A picture is on screen before the reader scrolls to it, and stays when they
+scroll back, as in a group chat:
+
+- The list mounts rows 2000px ahead of the scroll (`readAhead` in
+  `session-view.tsx`), and a mounted picture loads at once. `loading="lazy"`
+  and an `IntersectionObserver` margin do not work here: neither reaches past
+  the edge of a scroller inside the page.
+- `lib/chat-pictures.ts` keeps up to 256 MiB of pictures with their size, under
+  the session, the message and the source, and lets go of those shown longest
+  ago first. The list unmounts a row that leaves
+  the screen, and the server sends pictures as `no-store`, so without this each
+  pass would download them again. The message is in the key because agents write
+  new screenshots to the path of old ones.
+- Four download at a time, the nearest to the middle of the window first. A
+  picture scrolled past is finished and kept, unless one on the page needs its
+  turn.
+- A picture is decoded before it shows, so its row grows once. Until then a 16:9
+  box holds its place, and keeps it with the error and **Retry** if the read
+  fails. A picture nothing can read, such as one of a session whose checkout is
+  gone, is one line from the start.
+- A change of member, of a member's or a workspace's access (`accessChanges`),
+  or of the server's terminal cache epoch releases every kept picture. Deleting a
+  session does not.
 
 ### Dictation
 
@@ -9115,7 +9149,10 @@ refusal keeps the dialog open with the server error.
 terminal socket, **Add named login** on the Claude Code row opens
 the sign-in dialog. **Sign in** still signs in the default login.
 The login count opens the list when there are several logins or a lone
-default login has a switch off. With Automatic off there, the list's lead says that a
+default login has a switch off or usage credits on, or its `using_credits_at`
+is set. A lone login with every switch as it starts has no **Use usage
+credits**, and with `using_credits_at` no switch at all, since the server
+refuses to change one. With Automatic off there, the list's lead says that a
 session that names no login is refused until Automatic is on, here or with
 `cfd agent logins auto default on`, since New session's
 **Automatic** names none. Turned back on, the server drops the row; the page keeps
@@ -9177,7 +9214,16 @@ nobody, which the lead says. The other two do not wait for it.
 The badge's tooltip and accessible name name the payer, "Billed
 per use to <organisation>"; its
 **Automatic** (`agent.login.automatic`) and **Use for shares**
-(`agent.login.share`) switches; and its usage windows
+(`agent.login.share`) switches, and, where
+`server.info` lists `logins-usage-credits`, on a subscription login or one
+with `usage_credits` still on, **Use usage credits**
+(`agent.login.usage_credits`), across both switch columns, whose line adds
+"Sessions of <teammates> here spend them too." while it, Automatic and Use for
+shares are on and the account is shared; "Claude refused at the limit. Passed over until
+<time>." while `credits_refused_until` is ahead; with `using_credits_at`, a
+"Using usage credits" badge and "A session on this login reported using usage
+credits at <time>." (each `account.usage` answer for a login with either field
+reads the list again, once); and its usage windows
 (`account.usage` with `login`), whose reset reads in days and hours past 24
 hours ("resets in 1d 16h"), as New session's limit lines do; Settings →
 Usage reads hours ("resets in 76h"). A Console login, whose usage the server
@@ -9526,7 +9572,7 @@ its configuration.
 **Set up** opens `agent-setup.tsx`, three numbered steps: **Choose how sessions
 show it**, **Install and log in** and **Check**. The first is
 `mode-comparison.tsx`: a `radiogroup` of two cards (`ModeOverview` draws the
-same cards as a static list with agent-neutral notes), side by side
+same cards as a static list, Enhanced first, with agent-neutral notes), side by side
 when its container is at least 640px wide and stacked below, each with a mock
 at least 160px tall above its description, trade-off and note. The mocks
 draw one canned item log (`mock-moment.ts`, `SessionItem` shapes): the
@@ -9542,7 +9588,21 @@ the Enhanced card disabled with the reason as its note; otherwise the note
 is `permissionNote` from `agent-copy.ts`, which says per shipped agent how it
 runs without asking and whether a session mode can ask. The selection starts
 on the remembered default, else Enhanced when `enhanced_default` is set,
-else `default_mode`.
+else `default_mode`. Setup reads the saved launch choices itself, and a read
+that lands late moves the selection until the member picks a mode. **Done**
+saves the picked mode. With none picked it keeps the remembered mode,
+Background included, or saves the shown one when none is remembered; while the
+read is pending or has failed it saves nothing.
+
+For an agent with `enhanced_default` and Enhanced support (`suggestsEnhanced`),
+the Enhanced card comes first with the tag **Recommended**, and a line above
+the cards says Enhanced is needed for full functionality. While Standard is
+selected, a warning callout under the cards lists what it lacks
+(`standardLosses` in `agent-copy.ts`; the cost line is for Claude Code only),
+and its **Use Enhanced** selects Enhanced and moves the focus to that card.
+Other agents get Standard first and none of these. For every agent the
+Standard card's trade-off says that Chat shows none of the agent's messages,
+tool calls or diffs, since on a phone the callout is below the fold.
 
 **Install and log in** calls `agent.install` with `enhanced` set when Enhanced
 is chosen and shows the answer: the log tail in an **Install output**

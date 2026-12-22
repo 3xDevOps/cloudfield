@@ -2,7 +2,7 @@ name: CI suite
 
 # Every job of CI beyond the pull request checks. ci.yml calls it once, so a
 # run that skips it (a pull request) reports one skipped check rather than
-# one per job. core is the four integration jobs, dashboard-e2e and, for a
+# one per job. core is the six integration jobs, dashboard-e2e and, for a
 # change that can affect them, the VM tests; full is the rest. ci-ready.yml
 # and the merge queue run core alone, the push to main whose commit the
 # queue passed runs full alone, and the nightly run and any other push run
@@ -33,25 +33,23 @@ permissions:
 # in .github/server-test-lists.env.
 
 jobs:
-  # Four jobs hold every amd64 Docker suite, split so they take about as long
+  # Six jobs hold every amd64 Docker suite, split so they take about as long
   # as each other. Each builds only the images its tests use, from the caches
   # runs on main write, and runs its steps even when an earlier one failed so
   # one run reports every failure. Tests run as root, like an installed
   # server; sudo hands make GITHUB_EVENT_NAME, by which a failed test runs
   # once more in the merge queue (scripts/go-test-ci.sh). The
-  # internal/server tests are split over the four jobs, each
+  # internal/server tests are split over four of the jobs, each
   # test in exactly one run:
   # TestIntegrationServerUpdateRollsBackAndCommits hangs for 120 s when it
   # follows the chaos tests in one process. The tests of `make test-agents`
   # skip in integration-server-rest, which sets no AETHER_AGENTS_IMAGE, and
-  # run in a fifth run in integration-agents. INTEGRATION_SHARDS spreads the
+  # run in integration-agents. INTEGRATION_SHARDS spreads the
   # server tests of a run over that many processes, all at once
   # (scripts/go-test-shards.sh): they wait on containers and timers more
   # than they compute, and each test still runs in exactly one process.
   # The browser image and the browser, runtime and server tests that use it,
-  # with every server test no other job names, then internal/gitengine's
-  # tests in four processes: few call t.Parallel, and they wait on git more
-  # than they compute.
+  # with every server test no other job names.
   integration-server-rest:
     name: integration (server-rest, browser)
     if: ${{ inputs.core }}
@@ -65,8 +63,7 @@ jobs:
       # back only there. The installed server owns UID-1000 control
       # directories as root, so the tests match that authority, not a chmod
       # 777 workaround for the test runner. Each command runs when an
-      # earlier one failed, so one run reports every failure; the last goes
-      # through make, so it builds on what the one before compiled.
+      # earlier one failed, so one run reports every failure.
       run: |
         . .github/server-test-lists.env
         cache_to=()
@@ -81,9 +78,21 @@ jobs:
             INTEGRATION_SKIP_PATTERN="^TestIntegration($SERVER_CHAOS_TESTS|$SERVER_FLOW_TESTS|$SERVER_RESTART_TESTS|$SERVER_UPDATE_TESTS)" || status=1
         sudo env "PATH=$PATH" "HOME=$HOME" "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME" GOFLAGS=-v AETHER_BROWSER_TEST_IMAGE=aether/browser:test \
           make test-integration INTEGRATION_PKGS=./internal/runtime INTEGRATION_RUN='^TestDockerBrowser' || status=1
-        sudo env "PATH=$PATH" "HOME=$HOME" "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME" GOFLAGS=-v \
-          make test-integration INTEGRATION_PKGS=./internal/gitengine INTEGRATION_SHARDS=4 || status=1
         exit "$status"
+
+  # internal/gitengine's tests in four processes: few call t.Parallel, and
+  # they wait on git more than they compute.
+  integration-gitengine:
+    name: integration (gitengine)
+    if: ${{ inputs.core }}
+    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    with:
+      size: 8
+      timeout: 60
+      free-disk: true
+      run: |
+        sudo env "PATH=$PATH" "HOME=$HOME" "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME" GOFLAGS=-v \
+          make test-integration INTEGRATION_PKGS=./internal/gitengine INTEGRATION_SHARDS=4
 
   # The server's restart, repeated-report and mail-read tests, then its
   # end-to-end, multi-member and update flows. None uses an image built in
@@ -151,19 +160,18 @@ jobs:
           make test-integration INTEGRATION_PKGS=./internal/hostfreeze || status=1
         exit "$status"
 
-  # The server's chaos and coordination flows, then everything that runs on
-  # the standard image: the assistant's sign-in endpoints, the agent CLIs at
-  # today's vendor versions, which is what runs actually execute on, and the
-  # pinned agent CLIs in real runs against a mock model. The smoke image
-  # carries no credentials, which is what TestSmokeHeadlessNoLogin needs. The
-  # smoke and agents images build on the "default" builder, the one backed by
-  # the Docker daemon, because only that builder sees the standard image
-  # loaded here. Only a run of the full suite builds the smoke image: its
-  # test guards against vendor releases, not the change under test, so a
-  # vendor release cannot fail the merge queue. arm64 runs it on every push
-  # to main.
-  integration-agents:
-    name: integration (server-chaos, agents, smoke)
+  # The server's chaos and coordination flows, then what runs on the standard
+  # image: the assistant's sign-in endpoints and the agent CLIs at today's
+  # vendor versions, which is what runs actually execute on. The smoke image
+  # carries no credentials, which is what TestSmokeHeadlessNoLogin needs. It
+  # builds on the "default" builder, the one backed by the Docker daemon,
+  # because only that builder sees the standard image loaded here. Only a run
+  # of the full suite builds it: its test guards against vendor releases, not
+  # the change under test, so a vendor release cannot fail the merge queue.
+  # arm64 runs it on every push to main. This job alone writes the standard
+  # image's cache.
+  integration-server-chaos:
+    name: integration (server-chaos, smoke)
     if: ${{ inputs.core }}
     uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
     with:
@@ -172,11 +180,11 @@ jobs:
       free-disk: true
       docker-cache: true
       gh-token: true
-      # The smoke and agents images build at once and before the first
-      # test: an image export that lands beside a container start can leave
-      # that container's session without output. The token is for reading
-      # opencode's newest release; no test sees it. Each command runs when
-      # an earlier one failed, so one run reports every failure.
+      # The images build before the first test: an image export that lands
+      # beside a container start can leave that container's session without
+      # output. The token is for reading opencode's newest release; no test
+      # sees it. Each command runs when an earlier one failed, so one run
+      # reports every failure.
       run: |
         . .github/server-test-lists.env
         cache_to=()
@@ -184,30 +192,17 @@ jobs:
         status=0
         docker buildx build --load --tag aether-standard:ci --file images/standard/Dockerfile \
           --cache-from type=gha,scope=standard-amd64-main "${cache_to[@]}" . || status=1
-        BUILDX_BUILDER=default make agents-image AGENTS_BASE=aether-standard:ci \
-          > "$RUNNER_TEMP/agents-image.log" 2>&1 < /dev/null &
-        agents=$!
         smoke=
         if ${{ inputs.full }}; then
+          smoke=aether-smoke:ci
           opencode=$(gh release view --repo anomalyco/opencode --json tagName --jq '.tagName | ltrimstr("v")') || status=1
           docker buildx build --builder default --load --no-cache \
             --build-arg BASE=aether-standard:ci \
             --build-arg "OPENCODE_VERSION=$opencode" \
-            --tag aether-smoke:ci \
-            --file images/smoke/Dockerfile . > "$RUNNER_TEMP/smoke-image.log" 2>&1 < /dev/null &
-          smoke=$!
+            --tag "$smoke" \
+            --file images/smoke/Dockerfile . || status=1
         fi
         unset GH_TOKEN
-        if [ -n "$smoke" ]; then
-          echo "::group::Build the agent smoke image"
-          wait "$smoke" || status=1
-          cat "$RUNNER_TEMP/smoke-image.log"
-          echo "::endgroup::"
-        fi
-        echo "::group::Build the pinned agents image"
-        wait "$agents" || status=1
-        cat "$RUNNER_TEMP/agents-image.log"
-        echo "::endgroup::"
         [ "$status" = 0 ] || echo "::error::an image build failed; its log is above"
         sudo env "PATH=$PATH" "HOME=$HOME" "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME" GOFLAGS=-v \
           make test-integration INTEGRATION_PKGS=./internal/server INTEGRATION_SHARDS=4 \
@@ -216,11 +211,28 @@ jobs:
           make test-integration INTEGRATION_PKGS=./internal/scheduler \
             INTEGRATION_RUN="^TestIntegration($SCHEDULER_IMAGE_TESTS)$" || status=1
         sh scripts/standard-image-smoke.sh aether-standard:ci || status=1
-        AETHER_SMOKE_IMAGE_CLAUDE_NOLOGIN=${smoke:+aether-smoke:ci} AETHER_SMOKE_IMAGE_CODEX_NOLOGIN=${smoke:+aether-smoke:ci} \
-          AETHER_SMOKE_IMAGE_OPENCODE_NOLOGIN=${smoke:+aether-smoke:ci} \
+        AETHER_SMOKE_IMAGE_CLAUDE_NOLOGIN=$smoke AETHER_SMOKE_IMAGE_CODEX_NOLOGIN=$smoke \
+          AETHER_SMOKE_IMAGE_OPENCODE_NOLOGIN=$smoke \
           make test-integration INTEGRATION_PKGS=./internal/harness || status=1
-        sudo env "PATH=$PATH" "HOME=$HOME" "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME" make test-agents INTEGRATION_SHARDS=3 || status=1
         exit "$status"
+
+  # The pinned agent CLIs in real runs against a mock model. Their image
+  # builds on the standard image, so on the "default" builder, as the smoke
+  # image does, and before the tests.
+  integration-agents:
+    name: integration (agents)
+    if: ${{ inputs.core }}
+    uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
+    with:
+      size: 8
+      timeout: 60
+      free-disk: true
+      docker-cache: true
+      run: |
+        docker buildx build --load --tag aether-standard:ci --file images/standard/Dockerfile \
+          --cache-from type=gha,scope=standard-amd64-main .
+        BUILDX_BUILDER=default make agents-image AGENTS_BASE=aether-standard:ci
+        sudo env "PATH=$PATH" "HOME=$HOME" "GITHUB_EVENT_NAME=$GITHUB_EVENT_NAME" make test-agents INTEGRATION_SHARDS=3
 
   # Native arm64 builds and runs of the standard and browser images. Only
   # the full suite pays for it: nothing here depends on the architecture
@@ -320,12 +332,26 @@ jobs:
   # real git. Separate from `dashboard` because that job is the fast jsdom
   # gate and this one starts containers.
   dashboard-e2e:
-    name: dashboard-e2e (${{ matrix.shard }}/3)
+    name: dashboard-e2e (${{ matrix.shard }}/4)
     if: ${{ inputs.core }}
+    # `files` is a character class for the first letter of a spec file's path
+    # under web/e2e/. The last shard negates the others' classes joined, so
+    # it runs every other file and no spec can be in none: change it with
+    # them. The other classes must share no letter. They are chosen for equal
+    # run time, which Playwright's --shard, splitting by test count, does not
+    # give (docs/testing.md, "The dashboard end-to-end suite").
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        include:
+          - shard: 1
+            files: a-d
+          - shard: 2
+            files: f-p
+          - shard: 3
+            files: s-t
+          - shard: 4
+            files: ^a-df-ps-t
     uses: 3xDevOps/cloudfield/.github/workflows/azure-job.yml@main
     with:
       size: 8
@@ -347,13 +373,6 @@ jobs:
       # main, never written here, so this job does not wait for them. The
       # server spawned by Playwright needs the installed service's
       # ownership authority; Chromium itself remains sandboxed in Docker.
-      # Shards 1 and 2 each run the spec files whose path under web/e2e/
-      # starts with a letter in their own class, a-f and s-z. Shard 3
-      # negates both classes joined, so it runs every other file and no
-      # spec can be in none. The two classes must share no letter. They
-      # are chosen for equal run time, which Playwright's --shard,
-      # splitting by test count, does not give (docs/testing.md, "The
-      # dashboard end-to-end suite").
       run: |
         (
           cd web
@@ -373,7 +392,7 @@ jobs:
           "PLAYWRIGHT_BROWSERS_PATH=$HOME/.cache/ms-playwright" \
           AETHER_BROWSER_TEST_IMAGE=aether/browser:test AETHER_BROWSER_IMAGE=aether/browser:test \
           AETHER_E2E_STANDARD_IMAGE=aether-standard:ci \
-          make test-e2e E2E_ARGS="'/web/e2e/[${{ matrix.shard == 3 && '^' || '' }}${{ matrix.shard != 2 && 'a-f' || '' }}${{ matrix.shard != 1 && 's-z' || '' }}]'"
+          make test-e2e E2E_ARGS="'/web/e2e/[${{ matrix.files }}]'"
 
   # The client ships for Windows, so it gets a real Windows runner. Only the
   # client's package closure is built and tested: the server is Linux-only by

@@ -154,10 +154,16 @@ type MemoryShowResult struct {
 }
 
 // MemoryBriefParams selects whose brief to build; an empty MemberID is the
-// caller. The run socket takes no parameters.
+// caller. The run socket uses MemoryBriefAgentParams instead.
 type MemoryBriefParams struct {
 	WorkspaceID string `json:"workspace_id,omitempty"`
 	MemberID    string `json:"member_id,omitempty"`
+}
+
+// MemoryBriefAgentParams lets a SessionStart hook omit recent sessions.
+// The socket supplies the workspace, member and session.
+type MemoryBriefAgentParams struct {
+	Launch bool `json:"launch,omitempty"`
 }
 
 // MemoryBriefResult.Text is empty when there is nothing to brief.

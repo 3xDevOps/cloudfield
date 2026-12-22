@@ -13,7 +13,8 @@ const MethodRunReviewFinished = "run.review_finished"
 const MaxReviewFinishedRuns = 200
 
 // CloseWarningUnpublished is a branch Cloudfield has not published, or a
-// checkout it kept for one; only run.review_finished warns of it.
+// checkout it kept for one. run.close_check warns of a subsession's,
+// run.review_finished of the session's own too.
 const CloseWarningUnpublished = "unpublished"
 
 // RunReviewFinishedParams.WorkspaceID narrows the check to one workspace;
@@ -71,12 +72,16 @@ func (row RunReviewFinished) Shown(acknowledge bool) ReviewFinishedClose {
 }
 
 // Acknowledgement is what acknowledging w covers: its kind, for the
-// subsession it is about and the count shown, so a warning that appears
-// or grows after the check is not covered.
+// subsession it is about, whether the check could confirm it, and the count
+// shown, so a warning that appears, grows or changes what it says of the
+// work after the check is not covered.
 func (w CloseWarning) Acknowledgement() string {
 	key := w.Kind
 	if w.Subsession != "" {
 		key += "/" + w.Subsession
+	}
+	if w.Unconfirmed {
+		key += ":unconfirmed"
 	}
 	if w.Count > 0 {
 		key += "#" + strconv.Itoa(w.Count)

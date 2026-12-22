@@ -344,7 +344,9 @@ func TestCarriedSessionWritesReadByKind(t *testing.T) {
 		if err := m.call(protocol.MethodMemoryBrief, protocol.MemoryBriefParams{WorkspaceID: string(e.ws.ID)}, &brief); err != nil {
 			t.Fatalf("%s: memory.brief: %v", m.name, err)
 		}
-		checkBrief(m.name, brief.Text, m.sees)
+		if strings.Contains(brief.Text, childTask) || briefLine(brief.Text) != "" {
+			t.Errorf("%s: launch preview included a finished task: %q", m.name, brief.Text)
+		}
 	}
 	for _, i := range []int{0, 2} {
 		s := sessions[i]

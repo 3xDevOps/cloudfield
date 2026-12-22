@@ -451,3 +451,31 @@ export async function rowProblems(page: Page, except: string[] = []): Promise<st
     return problems
   }, except)
 }
+
+export async function composerCoverageProblems(page: Page): Promise<string[]> {
+  return page.getByRole('log', { name: 'Chat' }).evaluate((log) => {
+    const pane = log.closest<HTMLElement>('[style*="--composer-height"]')!
+    const box = pane.querySelector('[data-slot=composer]')!.getBoundingClientRect()
+    const problems: string[] = []
+    if (log.getBoundingClientRect().bottom < box.bottom) problems.push('Chat stops above the composer')
+    const walker = document.createTreeWalker(log, NodeFilter.SHOW_TEXT)
+    const range = document.createRange()
+    while (walker.nextNode()) {
+      range.selectNodeContents(walker.currentNode)
+      for (const rect of range.getClientRects()) {
+        if (rect.bottom <= box.top || rect.top >= box.bottom) continue
+        if ((rect.left < box.left || rect.right > box.right) && getComputedStyle(log).maskImage === 'none') {
+          problems.push('Unmasked text beside the composer')
+        }
+      }
+    }
+    const width = pane.getBoundingClientRect().width
+    for (let node = pane.querySelector('[data-slot=composer]')!.parentElement; node && node !== pane; node = node.parentElement) {
+      const style = getComputedStyle(node)
+      if (node.getBoundingClientRect().width >= width && (style.backgroundColor !== 'rgba(0, 0, 0, 0)' || style.backgroundImage !== 'none')) {
+        problems.push('Painted background across the pane')
+      }
+    }
+    return problems
+  })
+}

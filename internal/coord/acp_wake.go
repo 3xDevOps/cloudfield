@@ -103,6 +103,7 @@ func (s *Service) sweepEnhancedWakes() {
 			go func() {
 				defer s.wg.Done()
 				s.wakeEnhanced(run)
+				s.steerEnhancedOverlap(run)
 				s.mu.Lock()
 				delete(s.enhancedSweeps, run)
 				s.mu.Unlock()
@@ -349,22 +350,24 @@ func (s *Service) TypeHeldWake(ctx context.Context, run domain.RunID) (bool, err
 	return true, nil
 }
 
-// overlapState names the peers and files the run overlaps, the state the
-// hooks announce once per change.
+// overlapState uses the same warnings as the native hooks. Avoid loading
+// any session details on the sweep's common path, with no overlapping work.
 func (s *Service) overlapState(ctx context.Context, run domain.RunID) string {
 	active, err := s.radar.authorizedSet(ctx, run)
 	if err != nil {
 		slog.Debug("coord: enhanced wake: read overlaps", "run", run, "error", err)
 		return ""
 	}
-	var overlap []string
-	for _, p := range active {
-		for _, file := range p.files {
-			overlap = append(overlap, string(p.run)+":"+file)
+	alerts, pending := s.overlapAlerts(ctx, run, active)
+	if pending {
+		s.mu.Lock()
+		previous := s.enhancedOverlaps[run]
+		s.mu.Unlock()
+		if protocol.KnownOverlaps(alerts, previous) {
+			return previous
 		}
 	}
-	slices.Sort(overlap)
-	return strings.Join(overlap, "\n")
+	return protocol.CoordOverlapState(alerts)
 }
 
 // wakeRefusal is a wake the agent refused. It counts as delivered only to

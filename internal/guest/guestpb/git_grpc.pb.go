@@ -36,6 +36,7 @@ const (
 	Git_Stage_FullMethodName          = "/aether.guest.v1.Git/Stage"
 	Git_Install_FullMethodName        = "/aether.guest.v1.Git/Install"
 	Git_Switch_FullMethodName         = "/aether.guest.v1.Git/Switch"
+	Git_ApplyTree_FullMethodName      = "/aether.guest.v1.Git/ApplyTree"
 	Git_Tree_FullMethodName           = "/aether.guest.v1.Git/Tree"
 	Git_ReadFile_FullMethodName       = "/aether.guest.v1.Git/ReadFile"
 	Git_WriteFile_FullMethodName      = "/aether.guest.v1.Git/WriteFile"
@@ -117,6 +118,13 @@ type GitClient interface {
 	// not at from on its branch, or that holds a changed, untracked or
 	// ignored file.
 	Switch(ctx context.Context, in *SwitchRequest, opts ...grpc.CallOption) (*SwitchReply, error)
+	// ApplyTree writes the files of a tree Install brought over a checkout
+	// that is at head with its index and its files as head has them: files
+	// are added, replaced and removed, with their modes and links. HEAD, the
+	// refs and the index stay as they are. A checkout whose files are the
+	// tree's already is left alone. It refuses any other checkout, a tree
+	// with a submodule and a file in the way that head does not hold.
+	ApplyTree(ctx context.Context, in *ApplyTreeRequest, opts ...grpc.CallOption) (*ApplyTreeReply, error)
 	// Tree, ReadFile, WriteFile, RenamePath, RemovePath and FileDiff are the
 	// Files view's calls on the checkout, as the server's engine answers them
 	// for a checkout on its own disk. A file travels in chunks, so neither end
@@ -339,6 +347,16 @@ func (c *gitClient) Switch(ctx context.Context, in *SwitchRequest, opts ...grpc.
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SwitchReply)
 	err := c.cc.Invoke(ctx, Git_Switch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *gitClient) ApplyTree(ctx context.Context, in *ApplyTreeRequest, opts ...grpc.CallOption) (*ApplyTreeReply, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ApplyTreeReply)
+	err := c.cc.Invoke(ctx, Git_ApplyTree_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -601,6 +619,13 @@ type GitServer interface {
 	// not at from on its branch, or that holds a changed, untracked or
 	// ignored file.
 	Switch(context.Context, *SwitchRequest) (*SwitchReply, error)
+	// ApplyTree writes the files of a tree Install brought over a checkout
+	// that is at head with its index and its files as head has them: files
+	// are added, replaced and removed, with their modes and links. HEAD, the
+	// refs and the index stay as they are. A checkout whose files are the
+	// tree's already is left alone. It refuses any other checkout, a tree
+	// with a submodule and a file in the way that head does not hold.
+	ApplyTree(context.Context, *ApplyTreeRequest) (*ApplyTreeReply, error)
 	// Tree, ReadFile, WriteFile, RenamePath, RemovePath and FileDiff are the
 	// Files view's calls on the checkout, as the server's engine answers them
 	// for a checkout on its own disk. A file travels in chunks, so neither end
@@ -719,6 +744,9 @@ func (UnimplementedGitServer) Install(grpc.ClientStreamingServer[InstallChunk, I
 }
 func (UnimplementedGitServer) Switch(context.Context, *SwitchRequest) (*SwitchReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Switch not implemented")
+}
+func (UnimplementedGitServer) ApplyTree(context.Context, *ApplyTreeRequest) (*ApplyTreeReply, error) {
+	return nil, status.Error(codes.Unimplemented, "method ApplyTree not implemented")
 }
 func (UnimplementedGitServer) Tree(context.Context, *TreeRequest) (*TreeReply, error) {
 	return nil, status.Error(codes.Unimplemented, "method Tree not implemented")
@@ -982,6 +1010,24 @@ func _Git_Switch_Handler(srv interface{}, ctx context.Context, dec func(interfac
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(GitServer).Switch(ctx, req.(*SwitchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Git_ApplyTree_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ApplyTreeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(GitServer).ApplyTree(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Git_ApplyTree_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(GitServer).ApplyTree(ctx, req.(*ApplyTreeRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1298,6 +1344,10 @@ var Git_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Switch",
 			Handler:    _Git_Switch_Handler,
+		},
+		{
+			MethodName: "ApplyTree",
+			Handler:    _Git_ApplyTree_Handler,
 		},
 		{
 			MethodName: "Tree",

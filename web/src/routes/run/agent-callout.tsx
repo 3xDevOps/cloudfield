@@ -1,3 +1,5 @@
+import { noticeFold } from '@/components/ui/notice-actions'
+import { MessageSquarePlus, Play, Terminal, TriangleAlert } from '@/components/icons'
 import { useState } from 'react'
 import { create } from 'zustand'
 import {
@@ -202,7 +204,7 @@ export function AgentCallout({ run, maySteer, paused, opensUp, onWake }: { run: 
     : `${ends}${resumable ? `Resume ${since ? 'wakes the session and ' : ''}starts the agent on the conversation it records. ` : ''}${since ? `Open the shell wakes the session to its shell; ${woken}. ` : ''}Start a new conversation starts the agent on a new one.`
   return (
     <>
-      <CalloutRow
+      <CalloutRow mark={<TriangleAlert />}
         tone={maySteer ? 'needs-you' : 'paused'}
         title={failed ? failedTitle[failed] : 'Agent not running'}
         inline={<>{error?.replace(/^invalid session state transition: /, '') ?? why}{at && <> / asleep since {at}</>}</>}
@@ -211,19 +213,20 @@ export function AgentCallout({ run, maySteer, paused, opensUp, onWake }: { run: 
           <>
             {resume && (
               <Button
+                fold={noticeFold}
                 size="sm"
                 variant="secondary"
                 hint={paused && !resumable ? 'Resumes the session'
                   : `${paused ? 'Resumes the session and starts the agent on its recorded conversation' : since ? 'Wakes the session and starts the agent on its recorded conversation' : 'Starts the agent on the conversation this session records'}; ends the shell`}
                 onClick={() => void startAgent(run.id, 'resume')}
               >
-                Resume
+                <Play aria-hidden />Resume
               </Button>
             )}
-            {wake && <Button size="sm" variant="secondary" hint={`Wakes the session to its shell; ${woken}`} onClick={onWake}>Open the shell</Button>}
+            {wake && <Button fold={noticeFold} size="sm" variant="secondary" hint={`Wakes the session to its shell; ${woken}`} onClick={onWake}><Terminal aria-hidden />Open the shell</Button>}
             {fresh && (
-              <Button size="sm" variant="secondary" hint={since ? 'Wakes the session and starts the agent on a new conversation' : 'Starts the agent on a new conversation in place of the shell'} onClick={() => setConfirm(true)}>
-                Start a new conversation
+              <Button fold={noticeFold} size="sm" variant="secondary" hint={since ? 'Wakes the session and starts the agent on a new conversation' : 'Starts the agent on a new conversation in place of the shell'} onClick={() => setConfirm(true)}>
+                <MessageSquarePlus aria-hidden />Start a new conversation
               </Button>
             )}
           </>

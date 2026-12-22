@@ -62,16 +62,33 @@ const finalizeTimeout = time.Minute
 
 const completedCommitPrefix = "cloudfield: "
 
+// goWaitLocked starts the wait on entry's container at its sleep
+// generation, and ends the one it replaces: a halted VM's wait would last
+// until its guest exits. Caller holds s.mu.
+func (s *Scheduler) goWaitLocked(entry *supervised) {
+	if entry.endWait != nil {
+		entry.endWait()
+	}
+	ctx, cancel := context.WithCancel(s.superCtx)
+	entry.endWait = cancel
+	cid, gen := entry.containerID, entry.sleepGen
+	s.wg.Add(1)
+	go func() {
+		defer cancel()
+		s.superviseWait(ctx, entry, cid, gen)
+	}()
+}
+
 // superviseWait finalizes the run when its container cid, entry's at sleep
-// generation gen when the caller started this wait, exits. Cancelling the
-// supervision context ends supervision without touching the container or run.
-func (s *Scheduler) superviseWait(entry *supervised, cid runtime.ID, gen uint64) {
+// generation gen when the caller started this wait, exits. Cancelling ctx
+// ends supervision without touching the container or run.
+func (s *Scheduler) superviseWait(ctx context.Context, entry *supervised, cid runtime.ID, gen uint64) {
 	defer s.wg.Done()
-	st, err := waitForExit(s.superCtx, func(ctx context.Context) (runtime.ExitStatus, error) {
+	st, err := waitForExit(ctx, func(ctx context.Context) (runtime.ExitStatus, error) {
 		return s.cfg.Runtime.Wait(ctx, cid)
 	})
 	if err != nil {
-		if s.superCtx.Err() != nil {
+		if ctx.Err() != nil {
 			return
 		}
 		if errors.Is(err, runtime.ErrNotFound) {

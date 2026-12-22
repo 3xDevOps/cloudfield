@@ -16,7 +16,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
-// Brief is what a launching run of member's learns from team memory: the
+// LaunchBrief gives a session its workspace and personal pins and note
+// counts. Recent sessions are only included on explicit request.
+func (s *Service) LaunchBrief(ctx context.Context, workspace domain.WorkspaceID, member domain.MemberID, self domain.RunID) (string, error) {
+	return s.buildBrief(ctx, workspace, member, carry.Viewer{Member: member, Run: self}, false, nil)
+}
+
+// Brief is the full team memory brief requested by a session: the
 // titles of the workspace's pins and member's own, the runs other than
 // self that finished in the last 48 hours, and where to look for more,
 // framed by coordhooks.MemoryRule. Every line is a pin or built by the
@@ -25,18 +31,18 @@ import (
 // is empty when there is nothing to say. reader is who reads it: it holds
 // only the sessions both member and reader reach.
 func (s *Service) Brief(ctx context.Context, workspace domain.WorkspaceID, member, reader domain.MemberID, self domain.RunID) (string, error) {
-	return s.buildBrief(ctx, workspace, member, carry.Viewer{Member: reader, Run: self}, nil)
+	return s.buildBrief(ctx, workspace, member, carry.Viewer{Member: reader, Run: self}, true, nil)
 }
 
 // DescribeBrief returns the member's brief as reader reads it and the
 // parts that survived its byte limit.
 func (s *Service) DescribeBrief(ctx context.Context, workspace domain.WorkspaceID, member domain.MemberID, reader carry.Viewer) (protocol.MemoryBriefResult, error) {
 	var parts protocol.MemoryBriefContext
-	text, err := s.buildBrief(ctx, workspace, member, reader, &parts)
+	text, err := s.buildBrief(ctx, workspace, member, reader, false, &parts)
 	return protocol.MemoryBriefResult{Text: text, Context: &parts}, err
 }
 
-func (s *Service) buildBrief(ctx context.Context, workspace domain.WorkspaceID, member domain.MemberID, reader carry.Viewer, parts *protocol.MemoryBriefContext) (string, error) {
+func (s *Service) buildBrief(ctx context.Context, workspace domain.WorkspaceID, member domain.MemberID, reader carry.Viewer, recent bool, parts *protocol.MemoryBriefContext) (string, error) {
 	self := reader.Run
 	const method = protocol.MethodMemoryBrief
 	ws, err := s.cfg.Store.GetWorkspace(ctx, workspace)
@@ -48,16 +54,21 @@ func (s *Service) buildBrief(ctx context.Context, workspace domain.WorkspaceID, 
 		return "", fail(method, err)
 	}
 	now := time.Now()
-	in, err := s.cfg.Store.ReadMemoryBrief(ctx, store.MemoryBriefQuery{Workspace: workspace, Workspaces: reach, Member: member, Self: self,
-		Since: now.Add(-protocol.MemoryBriefWindow), Runs: protocol.MemoryBriefMaxRuns + 1})
+	query := store.MemoryBriefQuery{Workspace: workspace, Workspaces: reach, Member: member, Self: self, Since: now.Add(-protocol.MemoryBriefWindow)}
+	if recent {
+		query.Runs = protocol.MemoryBriefMaxRuns + 1 // self may be among them
+	}
+	in, err := s.cfg.Store.ReadMemoryBrief(ctx, query)
 	if err != nil {
 		return "", fail(method, err)
 	}
 	var runs []string
-	hidden := s.hideTasks(ctx, reader, in.Runs)
-	for _, r := range in.Runs {
-		if r.ID != self && len(runs) < protocol.MemoryBriefMaxRuns {
-			runs = append(runs, runLine(r, hidden[r.ID], now))
+	if recent && len(in.Runs) > 0 {
+		hidden := s.hideTasks(ctx, reader, in.Runs)
+		for _, r := range in.Runs {
+			if r.ID != self && len(runs) < protocol.MemoryBriefMaxRuns {
+				runs = append(runs, runLine(r, hidden[r.ID], now))
+			}
 		}
 	}
 	if len(in.Pinned) == 0 && len(runs) == 0 && in.Notes == 0 {
@@ -86,9 +97,6 @@ func (s *Service) buildBrief(ctx context.Context, workspace domain.WorkspaceID, 
 	if parts != nil {
 		for _, m := range in.Pinned[:len(b.pins)] {
 			parts.Pins = append(parts.Pins, protocol.MemoryBriefPin{ID: m.ID, Title: inline(m.Title, 0), Scope: string(m.Scope)})
-		}
-		for _, line := range b.runs {
-			parts.Recent = append(parts.Recent, strings.TrimPrefix(line, "- "))
 		}
 	}
 	return b.String(), nil
