@@ -464,6 +464,9 @@ func (s *Sessions) dialable() ([]workercheck.DialTarget, bool) {
 	return s.worker.DialTargets(), true
 }
 
+// HeldTargets is Targets whether or not a link would open now.
+func (s *Sessions) HeldTargets() []workercheck.DialTarget { return s.worker.DialTargets() }
+
 // Dialed is one connection this machine makes to the controller of a
 // target. The connection's own handshake names the controller's key, and
 // nothing else does. It opens one link, at the first Open and never
