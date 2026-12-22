@@ -275,6 +275,7 @@ func workspaceEnvScript(args []string, stdin io.Reader) error {
 
 func readFileOrStdin(path string, stdin io.Reader) (string, error) {
 	if path == "-" {
+		stdinRead = true
 		data, err := io.ReadAll(stdin)
 		if err != nil {
 			return "", fmt.Errorf("read stdin: %w", err)

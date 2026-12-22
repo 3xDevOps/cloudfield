@@ -218,14 +218,28 @@ const keepOldEnv = "AETHER_KEEP_OLD"
 // startCheck runs the binary a Windows update just put in place. A variable
 // so tests with stand-in binaries can skip it.
 var startCheck = func(path string) error {
+	_, err := ReportedVersion(path)
+	return err
+}
+
+// ReportedVersion starts the binary at path and returns the version it
+// prints.
+func ReportedVersion(path string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "version")
 	cmd.Env = append(os.Environ(), keepOldEnv+"=1")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)+stderr.String()))
 	}
-	return nil
+	fields := strings.Fields(string(out))
+	if len(fields) < 2 {
+		return "", fmt.Errorf("`version` printed %q", out)
+	}
+	return fields[1], nil
 }
 
 // commitChecked is Commit, and on Windows it then starts the new binary:

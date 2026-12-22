@@ -1464,7 +1464,9 @@ variables. `<config dir>` is the directory that holds `config.json`.
 | `~/.ssh/known_hosts` | Where a link by address, which only links again a server linked that way before, pins the server's host key. A link by server id pins it to the id instead. |
 | `~/.ssh/aether_config`, `~/.ssh/aether_known_hosts`, `~/.ssh/cloudfield_known_hosts` | Written by `cfd ssh-config` and `cfd ssh` ([terminal.md](terminal.md)): the `<session>.aether` and `<session>.cloudfield` host block, and the host key, under the name `aether` in `aether_known_hosts` and under `cloudfield` in `cloudfield_known_hosts`. |
 | `CLOUDFIELD_CONFIG_DIR` | Replaces the platform config directory above. |
-| `CLOUDFIELD_NO_UPDATE_CHECK` | Any non-empty value turns off release checks. |
+| `CLOUDFIELD_NO_UPDATE_CHECK` | Any non-empty value turns off release checks and the CLI's automatic update. |
+| `CLOUDFIELD_NO_AUTO_UPDATE` | Any non-empty value stops a CLI its server refuses as too old from [updating itself](#update-a-client). |
+| `aether/update/update.lock` in `~/.cache` (Linux; honours `$XDG_CACHE_HOME`), `~/Library/Caches` (macOS) or `%LOCALAPPDATA%` | Held while the CLI updates itself, so two commands never do at once. |
 | `CLOUDFIELD_BIN` | Path of the `aether` binary the desktop app starts and `cfd gui build` requires. |
 
 ## The client-side sync daemon
@@ -2118,6 +2120,38 @@ server's version (from `cfd server update --status`) with `--version`. On a
 server host it also replaces `aether-server` and prints the restart to run;
 with a root unit, `sudo cfd update` runs `sudo cfd-server update`.
 
+A command the server refuses because the CLI is older than it updates the CLI
+by itself: it installs the server's release with the same checks, starts the
+downloaded file once to prove it runs, replaces the CLI and runs your command
+again. It leaves the desktop app as it is. You see one more line on stderr:
+
+```
+cfd: updated v0.11.0-nightly.226 to v0.11.0-nightly.227
+```
+
+It does so only for a CLI file you own, in a directory you own and nobody else
+can write; on Windows, one under `%LOCALAPPDATA%`. When the update fails or is not allowed,
+nothing is replaced, and the reason comes before the refusal:
+
+```
+cfd: automatic update failed: <reason>
+```
+
+A command that had already read its standard input, such as
+`cfd session --agent claude - < task.txt`, is not run again. It exits 1 with:
+
+```
+cfd: updated to v0.11.0-nightly.227; run the command again
+```
+
+The CLI prints only the refusal, as before, when the server had already
+answered part of the command, after a link by claim code, join link or
+`--from-edge`, on a computer with `aether-server` beside the CLI, for a build
+from source, and when automatic updates are off. `cfd update --auto off` saves
+that in `config.json`, `cfd update --auto on` turns them on again, and
+`cfd update --check` says which it is. `CLOUDFIELD_NO_AUTO_UPDATE=1` turns them
+off for one shell or script. `cfd forward` never updates the CLI.
+
 The dashboard's **Update now** runs the same update and relaunches the app.
 For a CLI in a directory you cannot write, macOS asks once for an administrator
 password (a dialog titled `osascript`); Linux shows `sudo cloudfield update`, or `sudo aether update` where no `cloudfield` runs this binary.
@@ -2131,7 +2165,7 @@ With no linked server, or one that does not answer and was never read, the
 CLI and the desktop app follow `stable`, and `beta` until the first `stable.json`
 exists. A running desktop gateway keeps the last channel it read while the server is down; a one-shot `cfd update` does not, and checks stable then. Each channel's
 pointer mark is in `update.json` beside `config.json`.
-`CLOUDFIELD_NO_UPDATE_CHECK=1` turns off release checks in the CLI and dashboard.
+`CLOUDFIELD_NO_UPDATE_CHECK=1` turns off release checks in the CLI and dashboard, and the CLI's automatic update.
 
 ### What an update does not change
 

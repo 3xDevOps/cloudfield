@@ -29,9 +29,11 @@ func init() {
 	register(command{
 		name:  "update",
 		short: "update this binary (and cloudfield-server beside it) to a release",
-		usage: "cloudfield update [--check [--json]] [--version <tag>] [--no-app] [--force]",
+		usage: "cloudfield update [--check [--json]] [--version <tag>] [--no-app] [--force]\n" +
+			"cloudfield update --auto on|off",
 		example: "cloudfield update --check --json\n" +
-			"cloudfield update",
+			"cloudfield update\n" +
+			"cloudfield update --auto off",
 		flags: true,
 		run:   runUpdate,
 	})
@@ -44,11 +46,18 @@ func runUpdate(args []string) error {
 	jsonOut := fs.Bool("json", false, "with --check, print the check as one JSON line")
 	noApp := fs.Bool("no-app", false, "skip rebuilding the installed desktop app")
 	force := fs.Bool("force", false, "install even when the linked server has not been updated to the release first")
+	auto := fs.String("auto", "", "`on or off`: whether a command the server refuses because this client is too old updates the client and runs again (default on)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if fs.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	if *auto != "" {
+		if fs.NFlag() > 1 {
+			return errors.New("--auto saves a setting and installs nothing; give it alone")
+		}
+		return setAutoUpdate(*auto)
 	}
 	if *jsonOut && !*check {
 		return errors.New(named("--json only reports a check; re-run as: cloudfield update --check --json"))
@@ -441,6 +450,7 @@ func reportCheck(ctx context.Context, asJSON bool) error {
 		return nil
 	}
 	printCheck(got)
+	printAutoUpdate()
 	return nil
 }
 

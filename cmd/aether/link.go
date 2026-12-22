@@ -190,6 +190,9 @@ func runLink(args []string) error {
 		return err
 	}
 	defer func() { _ = result.Conn.Close() }()
+	// A claim code and a join link work once, and a confirmed link is not
+	// asked about twice.
+	unrepeatable = opts.claim != "" || opts.join != "" || opts.fromEdge
 	cfg := result.Config
 	if opts.repo != "" {
 		cfg = localops.KeepLegacyRepo(cfg)

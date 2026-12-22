@@ -106,7 +106,13 @@ func hasACL(p string) bool {
 // with the sudo command to run. It creates no second names: the caller
 // runs Link, whose failure must never fail the update.
 func Update(ctx context.Context, baseURL, tag string) ([]string, error) {
-	return update(ctx, baseURL, tag, nil)
+	return update(ctx, baseURL, tag, nil, false)
+}
+
+// UpdateStarted is Update that first starts every downloaded binary, and
+// replaces none unless each one reports tag as its version.
+func UpdateStarted(ctx context.Context, baseURL, tag string) ([]string, error) {
+	return update(ctx, baseURL, tag, nil, true)
 }
 
 // UpdateWithAuthorization is Update for a caller with a GUI session: on
@@ -114,10 +120,10 @@ func Update(ctx context.Context, baseURL, tag string) ([]string, error) {
 // system's administrator dialog instead of being refused. Everywhere
 // else it behaves exactly like Update.
 func UpdateWithAuthorization(ctx context.Context, baseURL, tag string) ([]string, error) {
-	return update(ctx, baseURL, tag, adminInstall)
+	return update(ctx, baseURL, tag, adminInstall, false)
 }
 
-func update(ctx context.Context, baseURL, tag string, admin adminInstaller) ([]string, error) {
+func update(ctx context.Context, baseURL, tag string, admin adminInstaller, start bool) ([]string, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("locate this binary: %w", err)
@@ -129,7 +135,7 @@ func update(ctx context.Context, baseURL, tag string, admin adminInstaller) ([]s
 	if runtime.GOOS == "linux" {
 		companions = append(companions, "aether-server")
 	}
-	return updateBinaries(ctx, baseURL, tag, self, "aether", companions, admin)
+	return replaceBinaries(ctx, baseURL, tag, self, "aether", companions, admin, start)
 }
 
 // UpdateBinaries replaces the binary at self with tag's release asset
@@ -151,6 +157,10 @@ func UpdateBinaries(ctx context.Context, baseURL, tag, self, primary string, com
 }
 
 func updateBinaries(ctx context.Context, baseURL, tag, self, primary string, companions []string, admin adminInstaller) ([]string, error) {
+	return replaceBinaries(ctx, baseURL, tag, self, primary, companions, admin, false)
+}
+
+func replaceBinaries(ctx context.Context, baseURL, tag, self, primary string, companions []string, admin adminInstaller, start bool) ([]string, error) {
 	self, err := filepath.EvalSymlinks(self)
 	if err != nil {
 		return nil, fmt.Errorf("resolve this binary: %w", err)
@@ -215,6 +225,16 @@ func updateBinaries(ctx context.Context, baseURL, tag, self, primary string, com
 			return nil, serr
 		}
 		staged = append(staged, s)
+		if !start {
+			continue
+		}
+		got, verr := ReportedVersion(s.tmp)
+		if verr != nil {
+			return nil, fmt.Errorf("the downloaded %s does not start: %w", t.asset, verr)
+		}
+		if got != tag {
+			return nil, fmt.Errorf("the downloaded %s reports version %s, not %s", t.asset, got, tag)
+		}
 	}
 
 	replaced := make([]string, 0, len(staged))
@@ -339,6 +359,39 @@ func privateStageDir() (string, error) {
 		}
 	}
 	return dir, nil
+}
+
+// currentUID is this user, a variable so a test can be another one.
+var currentUID = func() uint32 { return uint32(os.Getuid()) }
+
+// CheckSoleOwner refuses the binary at self, a path with its symlinks
+// resolved, unless it is this user's and nobody else can write its
+// directory. An update nobody asked for needs both: other accounts may run
+// a shared binary, and one that can write the directory could swap a
+// verified download before it is renamed. Windows has no mode bits to read,
+// so there the binary must be in the user's own local app data.
+func CheckSoleOwner(self string) error {
+	if runtime.GOOS == "windows" {
+		local, err := os.UserCacheDir()
+		if err != nil {
+			return err
+		}
+		if rel, rerr := filepath.Rel(local, self); rerr != nil || !filepath.IsLocal(rel) {
+			return fmt.Errorf("%s is outside %s, so other users may share it", self, local)
+		}
+		return nil
+	}
+	info, err := os.Lstat(self)
+	if err != nil {
+		return err
+	}
+	if uid, ok := fileOwner(info); !ok || uid != currentUID() {
+		return fmt.Errorf("%s belongs to another user", self)
+	}
+	if dir := filepath.Dir(self); !dirOwnedOnlyBy(dir, currentUID()) {
+		return fmt.Errorf("%s is not yours alone to write; `ls -ld` shows its owner and who else can write it", dir)
+	}
+	return nil
 }
 
 // executable is os.Executable, behind a variable so a test can stand in
