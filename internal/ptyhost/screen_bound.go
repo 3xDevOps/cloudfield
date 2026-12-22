@@ -1,7 +1,6 @@
 package ptyhost
 
 import (
-	"errors"
 	"math"
 	"strings"
 	"unicode/utf8"
@@ -10,15 +9,6 @@ import (
 )
 
 const (
-	// maxWriteWork is how many cells the control sequences of one write may
-	// touch, and maxWriteWorkPerByte how many more each of its bytes adds. A
-	// 120x30 screen is cleared 74,000 times within it.
-	maxWriteWork        = 1 << 28
-	maxWriteWorkPerByte = 1 << 8
-	// repeatWork is the work of repeating one byte of text, and moveWork that
-	// of moving one cell along its row, in cells cleared.
-	repeatWork = 16
-	moveWork   = 4
 	// maxInsertMoves is how many cells one repeat sequence may move in insert
 	// mode. A 120x30 screen and its scrollback are filled with a ninth of it.
 	maxInsertMoves = 1 << 25
@@ -40,36 +30,19 @@ const (
 	maxReflowBytes = 128 << 20
 )
 
-var (
-	errWriteWork = errors.New("ptyhost: one write asks for more work than a screen does")
-	characters   = xterm.NewUnicodeService()
-)
-
-// spend takes cells from the work of the current write. A write that asks for
-// more than its work turns the screen off.
-func (s *terminalScreen) spend(cells int) {
-	if s.work -= cells; s.work < 0 {
-		panic(errWriteWork)
-	}
-}
+var characters = xterm.NewUnicodeService()
 
 // bound registers what the screen does ahead of the library for the sequences
-// whose work or memory is not in proportion to their length.
+// whose work or memory is their count.
 func (s *terminalScreen) bound() {
 	t := s.term
 	// A count past the rows, or the columns, does what that many do.
 	lines := func(params *xterm.Params) bool {
 		params.Params[0] = min(params.Params[0], int32(t.Rows()))
-		s.spend(max(int(params.Params[0]), 1) * (2*t.Rows() + t.Cols() + 4*len(t.Buffer().Markers)))
 		return false
 	}
 	tabs := func(params *xterm.Params) bool {
 		params.Params[0] = min(params.Params[0], int32(t.Cols()))
-		s.spend(t.Cols())
-		return false
-	}
-	screen := func() bool {
-		s.spend(t.Rows() * t.Cols())
 		return false
 	}
 	for _, final := range []byte{'L', 'M', 'S', 'T', '^'} {
@@ -78,30 +51,6 @@ func (s *terminalScreen) bound() {
 	for _, final := range []byte{'I', 'Z'} {
 		t.RegisterCsiHandler(xterm.FunctionIdentifier{Final: final}, tabs)
 	}
-	for _, id := range []xterm.FunctionIdentifier{
-		{Intermediates: " ", Final: '@'}, {Intermediates: " ", Final: 'A'},
-		{Intermediates: "'", Final: '}'}, {Intermediates: "'", Final: '~'},
-	} {
-		t.RegisterCsiHandler(id, func(*xterm.Params) bool {
-			s.spend(moveWork * t.Rows() * t.Cols())
-			return false
-		})
-	}
-	for _, prefix := range []byte{0, '?'} {
-		t.RegisterCsiHandler(xterm.FunctionIdentifier{Prefix: prefix, Final: 'J'}, func(*xterm.Params) bool { return screen() })
-	}
-	for _, final := range []byte{'h', 'l'} {
-		t.RegisterCsiHandler(xterm.FunctionIdentifier{Prefix: '?', Final: final}, func(params *xterm.Params) bool {
-			for _, mode := range params.Params[:params.Length] {
-				if mode == 47 || mode == 1047 || mode == 1049 {
-					return screen()
-				}
-			}
-			return false
-		})
-	}
-	t.RegisterEscHandler(xterm.FunctionIdentifier{Final: 'c'}, screen)
-	t.RegisterEscHandler(xterm.FunctionIdentifier{Intermediates: "#", Final: '8'}, screen)
 	t.RegisterCsiHandler(xterm.FunctionIdentifier{Final: 'b'}, func(params *xterm.Params) bool {
 		params.Params[0] = int32(s.repeats(max(int(params.Params[0]), 1)))
 		return false
@@ -186,11 +135,6 @@ func (s *terminalScreen) repeats(count int) int {
 		}
 	}
 
-	work := repeatWork * longest
-	if insert {
-		work += moveWork * cols
-	}
-	s.spend(count * work)
 	s.unchecked += count * longest
 	return count
 }

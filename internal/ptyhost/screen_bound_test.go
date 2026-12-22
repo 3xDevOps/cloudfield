@@ -2,7 +2,6 @@ package ptyhost
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"runtime"
 	"strings"
@@ -303,21 +302,4 @@ func TestAScreenBoundsRepeatCounts(t *testing.T) {
 			requireSame(t, split, plain)
 		})
 	}
-}
-
-func TestAScreenBoundsTheWorkOfOneWrite(t *testing.T) {
-	screen := sizedScreen(t, 244, 4096)
-	output := strings.Repeat("\x1b[?47h", 300)
-	screen.write([]byte(output))
-	if err, _ := screen.offReason.(error); !errors.Is(err, errWriteWork) {
-		t.Fatalf("screen is off for %v, want %v", screen.offReason, errWriteWork)
-	}
-	if got := string(screen.tail.appendTo(nil)); got != output {
-		t.Fatalf("tail holds %d bytes, want the whole output", len(got))
-	}
-	screen, plain := sizedScreen(t, 120, 30), plainTerminal(t, 120, 30)
-	frames := []byte(strings.Repeat("\x1b[?1049h\x1b[H\x1b[2J─\x1b[119b\x1b[5M\x1b[?1049l", 100))
-	screen.write(frames)
-	_, _ = plain.Write(frames)
-	requireSame(t, screen, plain)
 }

@@ -61,7 +61,6 @@ type terminalScreen struct {
 	offReason           any
 	offStack            []byte
 
-	work      int  // cells the current write may still touch
 	unchecked int  // bytes rendered since the combined text was last measured
 	resized   bool // since the last write
 
@@ -117,7 +116,6 @@ func (s *terminalScreen) write(p []byte) {
 		return
 	}
 	if s.term != nil {
-		s.work = maxWriteWork + maxWriteWorkPerByte*len(p)
 		s.guard(func() {
 			_, _ = s.term.Write(p)
 			s.boundText(len(p))

@@ -74,6 +74,11 @@ func TestAScreenRendersAsTheLibraryDoes(t *testing.T) {
 		{"repeats on a small screen", []step{resize(40, 2), write("e\x1b[200b"), write("\r\ne\u0301\x1b[9000b")}},
 		{"repeats without wrapping", []step{write("\x1b[?7lx\x1b[200b\r\n日\x1b[200b\r\ne\u0301\x1b[300bz"), write("\r\n日\u0301\x1b[80b")}},
 		{"repeats in insert mode", []step{write("abcdef 日本\r\x1b[4hx\x1b[3b\u0301日\x1b[200b"), write("\x1b[H\x1b[45me\u0301\x1b[30000b"), write("\x1b[4lend")}},
+		{"many redraws", []step{write(strings.Repeat("\x1b[?1049h\x1b[H\x1b[2J─\x1b[119b\x1b[5M\x1b[?1049l", 100))}},
+		{"progress at 120x30", []step{write("\x1b[30H"), write(strings.Repeat("\r42%\x1b[J", 148471))}},
+		{"progress at 240x80", []step{resize(240, 80), write("\x1b[80H"), write(strings.Repeat("\r42%\x1b[J", 15421))}},
+		{"progress at 500x150", []step{resize(500, 150), write("\x1b[150H"), write(strings.Repeat("\r42%\x1b[J", 3667))}},
+		{"progress at 240x4096", []step{resize(240, 4096), write("\x1b[4096H"), write(strings.Repeat("\r42%\x1b[J", 274))}},
 		{"repeats in a region", []step{write("\x1b[3;9r\x1b[9Hx\x1b[2000b"), write("\x1b[20Hy\x1b[1500b")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
