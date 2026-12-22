@@ -210,8 +210,10 @@ type evidenceSite struct {
 	// still holds it.
 	given *WorkerBuild
 	site  *workerSite
-	// dir is the server's data directory.
-	dir string
+	// dir is the server's data directory and objects its recovery
+	// storage.
+	dir     string
+	objects *artifact.Folder
 }
 
 // open opens worker's link on the controller's own links, with no
@@ -258,7 +260,7 @@ func newEvidenceSite(t *testing.T) (*evidenceSite, workerplacement.Reservation) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &evidenceSite{site: site, dir: dir, fleet: running, shown: map[string]WorkerEvidence{"w1": {Build: running, StateDir: "state", StateTarget: "/state"}}}
+	e := &evidenceSite{site: site, dir: dir, objects: objects, fleet: running, shown: map[string]WorkerEvidence{"w1": {Build: running, StateDir: "state", StateTarget: "/state"}}}
 	cfg := site.cfg
 	cfg.Mark, cfg.StateDir, cfg.StateTarget, cfg.Class, cfg.Lifetime = workerrelease.LocalDisk, "state", "/state", "std", time.Hour
 	cfg.Build = &WorkerBuild{

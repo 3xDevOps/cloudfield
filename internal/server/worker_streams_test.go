@@ -853,11 +853,11 @@ func (b *streamBench) keep(run string, from int64, h workerHandover) {
 	b.kept[madeKey(run, from)] = h
 }
 
-// streamTo opens a stream of run-a at generation to port on end and
-// returns what it answers.
-func streamTo(t *testing.T, end *ssh.Client, generation int64, port uint32) (ssh.Channel, string) {
+// streamTo opens a stream of run at generation to port on end and returns
+// what it answers.
+func streamTo(t *testing.T, end *ssh.Client, run string, generation int64, port uint32) (ssh.Channel, string) {
 	t.Helper()
-	ch, reqs, err := end.OpenChannel(hostproto.ChannelStream, streamTarget(t, "run-a", generation, port))
+	ch, reqs, err := end.OpenChannel(hostproto.ChannelStream, streamTarget(t, run, generation, port))
 	if err != nil {
 		t.Fatalf("stream to port %d of generation %d: %v", port, generation, err)
 	}
@@ -897,7 +897,7 @@ func TestWorkerRouteIsHeldForAReplacementAndHandedOver(t *testing.T) {
 	b.homes.took()
 	before, _ := b.servedRoute()
 	sourceEnd, destinationEnd := b.workerEnd(t, source), b.workerEnd(t, destination)
-	old, got := streamTo(t, sourceEnd, 1, home.Port)
+	old, got := streamTo(t, sourceEnd, "run-a", 1, home.Port)
 	if got != "home-a:hello" {
 		t.Fatalf("the source's home answered %q", got)
 	}
@@ -945,10 +945,10 @@ func TestWorkerRouteIsHeldForAReplacementAndHandedOver(t *testing.T) {
 		held.Held == nil || *held.Held != (workerHeld{Worker: "worker-b", Generation: 2, Spec: "spec-2", Served: true}) {
 		t.Fatalf("the held route is %+v with %+v; want the source kept and worker-b held", held, held.Held)
 	}
-	if _, got = streamTo(t, destinationEnd, 2, home.Port); got != "home-a:hello" {
+	if _, got = streamTo(t, destinationEnd, "run-a", 2, home.Port); got != "home-a:hello" {
 		t.Fatalf("the held destination's home answered %q", got)
 	}
-	if _, got = streamTo(t, destinationEnd, 2, 1025); got != "socket-a:hello" {
+	if _, got = streamTo(t, destinationEnd, "run-a", 2, 1025); got != "socket-a:hello" {
 		t.Fatalf("the held destination's socket answered %q", got)
 	}
 	for name, nc := range map[string]*refusedStream{
@@ -1017,7 +1017,7 @@ func TestWorkerRouteIsHeldForAReplacementAndHandedOver(t *testing.T) {
 	if calls := b.homes.took(); len(calls) != 0 {
 		t.Fatalf("holding again after a restart reached the homes: %v", calls)
 	}
-	if _, got = streamTo(t, b.workerEnd(t, destination), 2, home.Port); got != "home-a:hello" {
+	if _, got = streamTo(t, b.workerEnd(t, destination), "run-a", 2, home.Port); got != "home-a:hello" {
 		t.Fatalf("held again after a restart, the destination's home answered %q", got)
 	}
 
@@ -1070,7 +1070,7 @@ func TestWorkerRouteIsHeldForAReplacementAndHandedOver(t *testing.T) {
 	if calls := strings.Join(b.homes.took(), "; "); calls != "stop run-a; start run-a uid 1000 shares 0" {
 		t.Fatalf("Hold after a failed start reached the homes with %q; want a stop and a start", calls)
 	}
-	live, got := streamTo(t, b.workerEnd(t, destination), 2, home.Port)
+	live, got := streamTo(t, b.workerEnd(t, destination), "run-a", 2, home.Port)
 	if got != "home-a:hello" {
 		t.Fatalf("the held destination's home answered %q", got)
 	}

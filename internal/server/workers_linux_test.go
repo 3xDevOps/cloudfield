@@ -285,14 +285,18 @@ func (s *workerSite) presentsAs(worker string) workeradmission.Presented {
 	_, key, _ := ed25519.GenerateKey(nil)
 	public := key.Public().(ed25519.PublicKey)
 	return workeradmission.Presented{
-		PeerKey: public,
-		MachineCertificate: checktest.Sign(s.identity, signed.MachineCertificate, fleetv1.MachineCertificate{
-			Version: fleetv1.Version, Operator: workersOperator, CellID: workersCell, WorkerID: worker,
-			PublicKey: placementv1.ControllerName(public), Classes: []string{},
-			IssuedAt: signed.At(s.now.Add(-time.Hour)), NotAfter: signed.At(s.now.Add(23 * time.Hour)),
-		}),
+		PeerKey: public, MachineCertificate: s.machineCertificate(worker, public),
 		OrderAction: workeradmission.Assign, OrderRef: workersRef, OrderEpoch: 3, OrderSeq: 5,
 	}
+}
+
+// machineCertificate is worker's machine certificate for the key public.
+func (s *workerSite) machineCertificate(worker string, public ed25519.PublicKey) string {
+	return checktest.Sign(s.identity, signed.MachineCertificate, fleetv1.MachineCertificate{
+		Version: fleetv1.Version, Operator: workersOperator, CellID: workersCell, WorkerID: worker,
+		PublicKey: placementv1.ControllerName(public), Classes: []string{},
+		IssuedAt: signed.At(s.now.Add(-time.Hour)), NotAfter: signed.At(s.now.Add(23 * time.Hour)),
+	})
 }
 
 // link admits w1's connection end once the controller read its view, and
