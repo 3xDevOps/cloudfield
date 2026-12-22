@@ -11,7 +11,7 @@ import { applyClientUpdate, clientTarget, restartClient } from '@/store/updates'
 /** An automatic update that runs beside unsent work, which the gate would unmount. */
 export function UpdateCallout({ client = api }: { client?: Api }) {
   const cli = useCommandName()
-  const shown = useStore((s) => s.updateBehindShell)
+  const shown = useStore((s) => s.updateBehindShell || s.restartHeld)
   const held = useStore((s) => s.restartHeld)
   const target = useStore(useShallow(clientTarget))
   if (!shown) return null

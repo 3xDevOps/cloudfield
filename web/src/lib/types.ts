@@ -2753,6 +2753,8 @@ export interface UpdateApplyResult {
   restart_command?: string
   /** A desktop-app rebuild started in the background. */
   rebuilding: boolean
+  /** The tab the restart waits for, when it is not this one. */
+  held_by?: string
 }
 
 /** update.status: progress of a desktop-app rebuild in this gateway process. */

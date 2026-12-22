@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
 	"github.com/3xDevOps/cloudfield/internal/envname"
@@ -49,6 +50,29 @@ func applied(t *testing.T) {
 	stubApply(t, func(context.Context, string, string) ([]string, error) {
 		return []string{"/usr/local/bin/aether"}, nil
 	})
+}
+
+func TestEndUpdate(t *testing.T) {
+	for _, tc := range []struct {
+		name, tab            string
+		built                bool
+		restarts, ran, keeps bool
+	}{
+		{"no tab holds", "", true, true, true, false},
+		{"no tab holds, build failed", "", false, true, true, false},
+		{"held", "tab-1", true, true, false, true},
+		{"held, build failed", "tab-1", false, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := updateGateway(t, &verbStubBackend{}, true)
+			g.setHold(tc.tab, releaseTag)
+			ran := false
+			restarts := g.endUpdate(tc.built, func() { ran = true })
+			if restarts != tc.restarts || ran != tc.ran || (g.heldUpdate() != nil) != tc.keeps {
+				t.Fatalf("restarts %v, ran %v, hold %+v", restarts, ran, g.heldUpdate())
+			}
+		})
+	}
 }
 
 func TestUpdateApplyHoldsTheRestartUntilReleased(t *testing.T) {
@@ -278,22 +302,136 @@ func TestAutomaticUpdateNeedsTheRuleAndALiveRefusal(t *testing.T) {
 	}
 }
 
-// `cfd update` in a terminal can have replaced this gateway's file with a
-// newer build than its server runs.
-func TestUpdateApplyKeepsANewerBuildOnDisk(t *testing.T) {
-	pinVersion(t)
-	stubApply(t, func(context.Context, string, string) ([]string, error) {
-		t.Error("the newer build was replaced")
-		return nil, errors.New("replaced")
-	})
-	installedBehind = func(context.Context, string, string, string) (string, bool, error) { return "v1.4.0", false, nil }
+// Another gateway can have tried the release, or the person turned the
+// updates off, while this one waited for the binary's lock.
+func TestAutomaticUpdateReadsTheRuleAgainUnderTheLock(t *testing.T) {
+	for name, meanwhile := range map[string]func(){
+		"tried": func() {
+			path, _ := updateRecordPath()
+			_ = selfupdate.WriteFileAtomic(path, []byte(`{"tried":"v1.3.0"}`))
+		},
+		"turned off": func() {
+			autoUpdateAllowed = func() (string, error) { return "", cli.ErrAutoUpdateOff }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stubAutomatic(t, nil, func(tag string) (string, error) {
+				t.Error("an update was installed")
+				return tag, nil
+			})
+			lockBinary = func(string, time.Duration) (func(), error) {
+				meanwhile()
+				return func() {}, nil
+			}
+			g := updateGateway(t, refusing(), true)
+			if rec := do(g, http.MethodPost, "/local/v1/update.apply", `{"auto":true}`, true); rec.Code == http.StatusOK {
+				t.Fatalf("apply = %s", rec.Body)
+			}
+		})
+	}
+}
+
+// Two tabs can both be offered the update before either installs it.
+func TestASecondAutomaticApplyFollowsTheFirstTabsHold(t *testing.T) {
+	stubAutomatic(t, nil, func(tag string) (string, error) { return tag, nil })
 	stubRebuild(t, "/bin/true", false)
 	g := updateGateway(t, refusing(), true)
-	var got applyAnswer
-	if local(t, g, "update.apply", "{}", &got); got.Version != "v1.4.0" || !got.Restarting {
-		t.Fatalf("apply = %+v, want a restart into v1.4.0", got)
+	local(t, g, "update.apply", `{"auto":true,"hold":"tab-1"}`, &struct{}{})
+	var got applyResult
+	local(t, g, "update.apply", `{"auto":true,"hold":"tab-2"}`, &got)
+	if got.HeldBy != "tab-1" || !got.Restarting || got.Rebuilding {
+		t.Fatalf("second apply = %+v, want tab-1's hold", got)
 	}
-	waitForExit(t, g)
+	if held := g.heldUpdate(); held == nil || held.Tab != "tab-1" {
+		t.Fatalf("hold = %+v, want tab-1's", held)
+	}
+	assertHeld(t, g)
+}
+
+func TestAHeldInstallShowsARebuildThatCannotStart(t *testing.T) {
+	stubAutomatic(t, nil, func(tag string) (string, error) { return tag, nil })
+	stubRebuild(t, "/bin/true", true)
+	lookupRealUser = func() (localops.RealUser, error) { return localops.RealUser{}, errors.New("no such account") }
+	g := updateGateway(t, refusing(), true)
+	var got applyResult
+	local(t, g, "update.apply", `{"auto":true,"hold":"tab-1"}`, &got)
+	if !got.Rebuilding {
+		t.Fatalf("apply = %+v, want the page to read update.status", got)
+	}
+	if final := status(t, g); final.Phase != localops.PhaseError || !strings.Contains(final.Error, "no such account") {
+		t.Fatalf("update.status = %+v", final)
+	}
+	assertHeld(t, g)
+}
+
+func TestAPlainClickKeepsNoRecord(t *testing.T) {
+	pinVersion(t)
+	applied(t)
+	if err := cli.Save(cli.Config{Addr: "example.com:2222", AutoUpdate: "off"}); err != nil {
+		t.Fatal(err)
+	}
+	stubRebuild(t, "/bin/true", false)
+	local(t, updateGateway(t, refusing(), true), "update.apply", "{}", &applyResult{})
+	path, err := updateRecordPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stat %s = %v, want no file", path, err)
+	}
+	version.Version = releaseTag
+	var got autoCheck
+	if local(t, updateGateway(t, refusing(), true), "update.check", "{}", &got); got.UpdatedTo != "" {
+		t.Fatalf("updated_to = %q after a plain click", got.UpdatedTo)
+	}
+}
+
+// `cfd update` in a terminal can have replaced this gateway's file since it
+// started.
+func TestUpdateApplyReadsTheFileOnDisk(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reported    string
+		reportedErr error
+		orderErr    error
+		want        string
+		installs    int
+	}{
+		"newer build":     {reported: "v1.4.0", want: "v1.4.0"},
+		"unknown release": {reported: "v1.4.0", orderErr: errors.New("order the installed v1.4.0: 404")},
+		"does not start":  {reportedErr: errors.New("exit status 3"), want: releaseTag, installs: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pinVersion(t)
+			installs := 0
+			stubApply(t, func(context.Context, string, string) ([]string, error) {
+				installs++
+				return []string{"/x/aether"}, nil
+			})
+			reportedVersion = func(string) (string, error) { return tc.reported, tc.reportedErr }
+			old := installedBehind
+			t.Cleanup(func() { installedBehind = old })
+			installedBehind = func(context.Context, string, string, string) (string, bool, error) {
+				return tc.reported, false, tc.orderErr
+			}
+			stubRebuild(t, "/bin/true", false)
+			g := updateGateway(t, refusing(), true)
+			rec := do(g, http.MethodPost, "/local/v1/update.apply", "{}", true)
+			if installs != tc.installs {
+				t.Fatalf("%d installs, want %d", installs, tc.installs)
+			}
+			if tc.orderErr != nil {
+				if rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), tc.orderErr.Error()) {
+					t.Fatalf("apply = %d: %s, want %v", rec.Code, rec.Body, tc.orderErr)
+				}
+				return
+			}
+			var got applyResult
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.Version != tc.want || !got.Restarting {
+				t.Fatalf("apply = %s (%v), want a restart into %s", rec.Body, err, tc.want)
+			}
+			waitForExit(t, g)
+		})
+	}
 }
 
 func TestUpdateCheckNamesAnInstalledReleaseOnce(t *testing.T) {

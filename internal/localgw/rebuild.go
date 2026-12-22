@@ -148,9 +148,11 @@ func (s *rebuildState) release() {
 type rebuildOutcome int
 
 const (
-	// rebuildNone: no desktop app is installed for this account, or the
-	// build could not be started at all.
+	// rebuildNone: no desktop app is installed for this account.
 	rebuildNone rebuildOutcome = iota
+	// rebuildFailed: the build could not be started at all; update.status
+	// says why.
+	rebuildFailed
 	// rebuildStarted: a build is running because of this call.
 	rebuildStarted
 	// rebuildBusy: a build this gateway started earlier for this same
@@ -181,7 +183,7 @@ func (g *Gateway) startAppRebuild(bin, tag string) rebuildOutcome {
 	who, err := lookupRealUser()
 	if err != nil {
 		g.recordRebuildFailure("find the account to build for: " + err.Error())
-		return rebuildNone
+		return rebuildFailed
 	}
 	if _, ok := installedDesktopApp(runtime.GOOS, who); !ok {
 		return rebuildNone
@@ -189,7 +191,7 @@ func (g *Gateway) startAppRebuild(bin, tag string) rebuildOutcome {
 	if g.cfg.Supervised && handoffOS == "windows" && !g.cfg.ShellQuitsOnHandoff {
 		g.recordRebuildFailure("this desktop app is too old to update itself on Windows: " +
 			"quit it and run `" + cli.SelfCommand() + " gui build`, or reinstall the desktop app")
-		return rebuildNone
+		return rebuildFailed
 	}
 	if running, ok := g.rebuild.claim(tag); !ok {
 		if running != tag {
@@ -212,15 +214,14 @@ func (g *Gateway) startAppRebuild(bin, tag string) rebuildOutcome {
 		installed, err := g.runRebuild(argv)
 		if err != nil {
 			g.failRebuild(err)
-			// A page that holds the restart keeps the error and its button.
-			if held := g.dropHold(); g.cfg.Supervised && !held {
-				g.requestExit(0)
+			if g.cfg.Supervised {
+				g.endUpdate(false, func() { g.requestExit(0) })
 			}
 			return
 		}
 		g.rebuild.setPhase(localops.PhaseDone)
 		if g.cfg.Supervised {
-			g.finishUpdate(func() { g.relaunch(bin, handoff, installed) })
+			g.endUpdate(true, func() { g.relaunch(bin, handoff, installed) })
 		}
 	}()
 	return rebuildStarted

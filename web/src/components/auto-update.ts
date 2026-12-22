@@ -1,5 +1,6 @@
 import type { Api } from '@/lib/api'
 import { capability } from '@/lib/capability'
+import { message } from '@/lib/format'
 import { inModal } from '@/lib/keys'
 import { anyLaunchImages } from '@/components/launch/launch-images'
 import { useWordDrafts } from '@/components/focus/decision'
@@ -9,7 +10,7 @@ import { anyReview } from '@/routes/diff/review'
 import { anyComposerDraft } from '@/routes/run/composer-state'
 import { useStore } from '@/store'
 import { unsavedFiles } from '@/store/files'
-import { applyClientUpdate, checkClient, followHeldUpdate, gatedBy, type RestartHold } from '@/store/updates'
+import { applyClientUpdate, checkClient, followHeldUpdate, gatedBy, installTarget, type RestartHold } from '@/store/updates'
 
 /** Whether a restart now would lose something typed, attached or on its way. */
 export function unsentWork(): boolean {
@@ -37,24 +38,50 @@ function tab(): string {
   return saved
 }
 
-export const restartHold = (): RestartHold => ({ tab: tab(), unsent: unsentWork })
-
 /**
- * Picks up the update the gateway holds, or starts one when it says no question is needed; otherwise the gate asks.
+ * The page's one decision whether an update restarts now. Only a finished update of this tab, with nothing to lose,
+ * does; in any doubt it waits, and Restart now stays with the person.
  */
-export async function autoUpdate(client: Api): Promise<void> {
-  const apply = () => useStore.getState().clientApply.name
+export function safeToRestart(): boolean {
+  const { clientApply, clientBuild } = useStore.getState()
+  if (clientApply.name !== 'done' || !clientApply.result.restarting) return false
+  if (clientApply.result.rebuilding && clientBuild?.phase !== 'done') return false
+  if (clientApply.result.held_by && clientApply.result.held_by !== tab()) return false
+  return !unsentWork()
+}
+
+export const restartHold = (): RestartHold => ({ tab: tab(), safe: safeToRestart })
+
+const apply = () => useStore.getState().clientApply.name
+
+async function attempt(client: Api): Promise<void> {
+  // The gate would take the unsent work with it, so the shell stays and says why there is no update yet.
+  const fail = (detail: string) => {
+    const s = useStore.getState()
+    if (s.updateBehindShell && apply() === 'idle') useStore.setState({ clientApply: { name: 'failed', detail, version: installTarget(s.update, true) } })
+  }
   try {
     const known = useStore.getState().update
-    const status = known?.client_update_required ? known : await checkClient(useStore, client)
+    const status = known?.client_update_required || known?.held_update ? known : await checkClient(useStore, client)
     if (status.held_update && apply() !== 'applying' && apply() !== 'done') await followHeldUpdate(useStore, client, status.held_update, restartHold())
     else if (status.auto_apply && apply() === 'idle') await applyClientUpdate(useStore, client, { ...restartHold(), auto: true })
-    // The gate's own Update now takes over from here, once it can show without unmounting work.
-    while (useStore.getState().updateBehindShell && !useStore.getState().gatewayRestarting && apply() !== 'idle' && unsentWork()) {
-      await new Promise((resolve) => setTimeout(resolve, 1000))
-    }
-  } catch {
-    // The failed check is on the store; the gate's button checks again.
+    else if (status.server_error) fail(status.server_error)
+  } catch (err) {
+    fail(message(err))
   }
+}
+
+/**
+ * Picks up the update the gateway holds, or starts one when it says no question is needed; otherwise the gate asks,
+ * once it can show without unmounting work.
+ */
+export async function autoUpdate(client: Api): Promise<void> {
+  const keep = () => useStore.getState().updateBehindShell && !useStore.getState().gatewayRestarting && unsentWork()
+  do {
+    await attempt(client)
+    if (apply() === 'idle') break
+    while (keep() && apply() !== 'idle') await new Promise((resolve) => setTimeout(resolve, 1000))
+    // A later check that names another release clears a failure, which is worth another look.
+  } while (keep())
   if (!useStore.getState().gatewayRestarting) useStore.setState({ updateBehindShell: false })
 }

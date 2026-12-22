@@ -55,10 +55,10 @@ export function UpdateChecks({ client = api }: { client?: Api }) {
     onUpgradeRequired((required) => useStore.getState().setUpdateRequired(required))
   }, [])
 
-  // One automatic attempt for each refusal, and a look again when another tab's update turns up.
+  // One automatic attempt for each refusal. A held update is followed whether or not the server answers.
   const tried = useRef('')
   useEffect(() => {
-    const now = !refused ? '' : held ? 'held' : 'refused'
+    const now = held ? 'held' : refused ? 'refused' : ''
     if (now === tried.current || !serves || !applies) return
     const before = tried.current
     tried.current = now

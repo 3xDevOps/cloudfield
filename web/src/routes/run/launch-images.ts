@@ -3,6 +3,7 @@ import { toast } from 'sonner'
 import { hasLaunchImages, takeLaunchImages } from '@/components/launch/launch-images'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
+import { holdWhile } from '@/lib/unsent'
 import { randomID } from '@/lib/utils'
 import { useStore } from '@/store'
 import { uploadDraftFiles } from '@/routes/run/composer-images'
@@ -25,7 +26,7 @@ export function useSendLaunchImages(run: RunRecord) {
     if (!ready || !hasLaunchImages(run.id)) return
     const files = takeLaunchImages(run.id)
     const steer = useStore.getState().acpSessions[run.id]?.state?.turn_in_flight ?? false
-    void (async () => {
+    void holdWhile((async () => {
       try {
         const attachments: string[] = []
         for (const file of files) attachments.push((await api.uploadTerminalImage(file, run.id)).path)
@@ -42,6 +43,6 @@ export function useSendLaunchImages(run: RunRecord) {
         toast.error(`${files.length === 1 ? 'Image' : 'Images'} not sent: ${message(err)}`, { description: 'They are in the message box to send again.' })
         void uploadDraftFiles(run.id, files)
       }
-    })()
+    })())
   }, [run.id, ready])
 }

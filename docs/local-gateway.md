@@ -3290,7 +3290,7 @@ authority.
 | `forward.stop` | `{"target":"run:<run-id>|terminal","port":1455}` | `{"target":"run:<run-id>|terminal","port":1455,"state":"stopped"}` |
 | `forward.status` | `{}` | `{"forwards":[{"target":"run:<run-id>|terminal","port":1455,"local_port":1455,"conns":1}]}` sorted by target, then port |
 | `update.check` | `{"refresh":bool}` (optional; `true` skips the cached release lookup) | `{"cli":{...},"cli_build":412,"cli_error":"...","server_version":"v1.2.9","server_build":412,"server_behind":bool,"server_error":"...","client_update_required":bool,"min_client_version":"v1.2.9","min_client_build":412,"supervised":bool,"shell_build_error":"...","cli_path":"/usr/local/bin/aether","install_method":"direct"\|"admin-prompt"\|"manual","update_command":"cfd update"\|"cloudfield update"\|"aether update","target_version":"v1.3.0","target_build":420,"server_first":bool,"can_self_update":bool,"auto_apply":bool,"auto_blocked":"...","held_update":{"version":"v1.3.0","tab":"...","rebuilding":bool},"updated_to":"v1.3.0"}` (`target_version` empty when there is no release to move to or `server_first` is true; `cli_error` only when the release lookup failed; `server_error` only when the server did not answer; `shell_build_error` only when the last in-app desktop rebuild failed; `cli_path`, `install_method` and `update_command` absent when the binary could not be probed; `update_command` is `cfd update` where the `cfd` a shell runs, first on `PATH`, is the link beside this binary, else `cloudfield update` where the same holds for `cloudfield`, else `aether update`) |
-| `update.apply` | `{"auto":bool,"hold":"<tab id>"}` (both optional) | `{"updated":["/usr/local/bin/aether"],"version":"v1.3.0","restarting":bool,"rebuilding":bool,"note":"...","restart_command":"..."}` (`restart_command` only when `cloudfield-server` was replaced too) |
+| `update.apply` | `{"auto":bool,"hold":"<tab id>"}` (both optional) | `{"updated":["/usr/local/bin/aether"],"version":"v1.3.0","restarting":bool,"rebuilding":bool,"note":"...","restart_command":"...","held_by":"<tab id>"}` (`restart_command` only when `cloudfield-server` was replaced too; `held_by` only when the restart waits for another tab) |
 | `update.status` | `{}` | `{"phase":"packaging","lines_tail":["..."],"error":"..."}` - the desktop-app rebuild `update.apply` started (`error` only when `phase` is `error`) |
 | `update.restart` | `{}` | `{}`; ends the hold `update.apply` was given |
 | `update.auto` | `{}` reads; `{"enabled":bool}` saves | `{"enabled":bool,"forced_off_by":"CLOUDFIELD_NO_AUTO_UPDATE"}` (`forced_off_by` only when a variable turns automatic updates off) |
@@ -3704,7 +3704,9 @@ the server snapshot from loading.
   for **Update now**, and a second gateway on the computer does not repeat it.
 - Every `update.apply` reads the CLI on disk first, under the lock `cfd
   update` takes. When another process already installed one as new, that one
-  stays and `version` names it.
+  stays and `version` names it. A newer-looking CLI whose release cannot be
+  read is not replaced: the call fails with that error. One that does not
+  start is replaced.
 - `held_update` is an installed update whose restart waits for `tab`, the
   `hold` of the `update.apply` that installed it. `rebuilding` is false once
   only the restart is left. A reloaded page finds its update there; another
@@ -3870,8 +3872,10 @@ the temp directory so it never holds the app directory open), and exits
   can show what went wrong; the next successful `cfd gui build` removes
   it. After `update.apply` with `hold`, a supervised gateway does its last
   step, the Windows helper included, only when `update.restart` is called;
-  called during the rebuild, the restart follows the build. A failed build
-  ends the hold with no restart, and `update.status` keeps its error. A later
+  called during the rebuild, the restart follows the build. A build that
+  fails, or cannot start, ends the hold with no restart, and `update.status`
+  keeps its error. An `auto` call that finds another tab's hold changes
+  nothing and names that tab in `held_by`. A later
   `update.apply` with no `hold` ends an earlier one. If you quit the
   Windows app while its restart is held, the staged app is not installed,
   and the next start says the desktop app is out of date. An *unsupervised* gateway never exits: it rebuilds the app and the

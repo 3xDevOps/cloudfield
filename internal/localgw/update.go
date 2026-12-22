@@ -37,13 +37,15 @@ var applyUpdate = func(ctx context.Context, baseURL, tag string) ([]string, erro
 // its version starts it.
 var (
 	lockBinary      = selfupdate.Lock
+	reportedVersion = selfupdate.ReportedVersion
 	installedBehind = selfupdate.InstalledBehind
 )
 
 // installAsked installs tag for a person who asked, and returns the release
 // now on disk. Another process can have replaced this gateway's file since
-// it started; a build as new as tag then stays. A directory that takes no
-// lock file, or a file that does not say what it is, does not stop it.
+// it started: a build as new as tag then stays, and one that cannot be
+// ordered against it is not replaced. A directory that takes no lock file,
+// or a file that does not start, does not stop the install.
 func (g *Gateway) installAsked(ctx context.Context, tag string) (updated []string, installed string, err error) {
 	base := g.cfg.Update.BaseURL()
 	if access, perr := probeAccess(); perr == nil {
@@ -54,9 +56,14 @@ func (g *Gateway) installAsked(ctx context.Context, tag string) (updated []strin
 		if lerr == nil {
 			defer unlock()
 		}
-		got, behind, berr := installedBehind(ctx, base, access.Path, tag)
-		if berr == nil && got != version.Version && !behind {
-			return []string{access.Path}, got, nil
+		if got, rerr := reportedVersion(access.Path); rerr == nil && got != version.Version {
+			got, behind, berr := installedBehind(ctx, base, access.Path, tag)
+			if berr != nil {
+				return nil, "", berr
+			}
+			if !behind {
+				return []string{access.Path}, got, nil
+			}
 		}
 	}
 	updated, err = applyUpdate(ctx, base, tag)
@@ -327,6 +334,18 @@ func (g *Gateway) install(ctx context.Context, tag string, automatic bool) (*ins
 	return &installedRelease{tag: tag, version: installed, paths: updated}, nil
 }
 
+// applyResult is the update.apply answer.
+type applyResult struct {
+	Updated        []string `json:"updated"`
+	Version        string   `json:"version"`
+	Restarting     bool     `json:"restarting"`
+	Rebuilding     bool     `json:"rebuilding"`
+	Note           string   `json:"note,omitempty"`
+	RestartCommand string   `json:"restart_command,omitempty"`
+	// HeldBy is the tab the restart waits for, when it is not the caller.
+	HeldBy string `json:"held_by,omitempty"`
+}
+
 // localUpdateApply installs updateTarget's release over this CLI. This
 // process never gains privileges: on macOS a binary the user cannot write
 // is installed by the system's administrator dialog, one fixed command
@@ -379,6 +398,14 @@ func (g *Gateway) localUpdateApply(r *http.Request, body []byte) (any, *protocol
 	// same bytes, so the answer picks up after the swap instead.
 	done := g.installed.Load()
 	again := done != nil && done.tag == target
+	if again && params.Auto && g.cfg.Supervised {
+		// Another tab's update, whose hold stays that tab's.
+		held := g.heldUpdate()
+		if held == nil {
+			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: alreadyTried(target)}
+		}
+		return applyResult{Updated: done.paths, Version: held.Version, Restarting: true, Rebuilding: held.Rebuilding, HeldBy: held.Tab}, nil
+	}
 	if !again {
 		var err error
 		if done, err = g.install(r.Context(), target, params.Auto); err != nil {
@@ -401,7 +428,7 @@ func (g *Gateway) localUpdateApply(r *http.Request, body []byte) (any, *protocol
 	step := g.setHold(params.Hold, done.version)
 	held := again && step != nil
 	if held {
-		g.finishUpdate(step)
+		g.endUpdate(true, step)
 	}
 
 	// The CLI is swapped; the Electron shell around the dashboard is not,
@@ -440,23 +467,20 @@ func (g *Gateway) localUpdateApply(r *http.Request, body []byte) (any, *protocol
 	case g.cfg.Supervised:
 		note = "the desktop app restarts with the new binary"
 	}
-	if g.cfg.Supervised && outcome == rebuildNone && !rebuilt {
+	if g.cfg.Supervised && (outcome == rebuildNone || outcome == rebuildFailed) && !rebuilt {
 		// Close after the handler returns and Shutdown drains it: the
 		// command waiting on Exit calls Close, which lets this response
 		// finish writing before the process goes away. With a rebuild
 		// running - this call's or an earlier one's - the exit waits for
 		// it, so the shell relaunches onto the new app rather than the old
 		// one, and never mid-swap.
-		g.finishUpdate(func() { g.requestExit(0) })
+		if !g.endUpdate(outcome == rebuildNone, func() { g.requestExit(0) }) {
+			// The page reads the failure from update.status, as for a build
+			// that failed later.
+			rebuilding = true
+		}
 	}
-	return struct {
-		Updated        []string `json:"updated"`
-		Version        string   `json:"version"`
-		Restarting     bool     `json:"restarting"`
-		Rebuilding     bool     `json:"rebuilding"`
-		Note           string   `json:"note,omitempty"`
-		RestartCommand string   `json:"restart_command,omitempty"`
-	}{
+	return applyResult{
 		Updated: updated, Version: done.version, Restarting: g.cfg.Supervised,
 		Rebuilding: rebuilding, Note: note,
 		RestartCommand: restartCommand(updated),

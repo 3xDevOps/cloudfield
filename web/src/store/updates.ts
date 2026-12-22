@@ -207,7 +207,9 @@ export async function applyClientUpdate(store: Store, client: Api, hold?: Restar
   try {
     const fresh = await checkClient(store, client, true)
     if (hold?.auto && !fresh.auto_apply) {
-      store.setState({ clientApply: { name: 'idle' } })
+      // A server that stopped answering is why; any other reason leaves the update to a click.
+      const version = installTarget(fresh, true)
+      store.setState({ clientApply: fresh.server_error ? { name: 'failed', detail: fresh.server_error, version } : { name: 'idle' } })
       return
     }
     const required = store.getState().updateRequired
@@ -262,15 +264,15 @@ export async function applyClientUpdate(store: Store, client: Api, hold?: Restar
 
 /** Picks up an update the gateway holds: this page was reloaded, or another tab started it. */
 export async function followHeldUpdate(store: Store, client: Api, held: NonNullable<UpdateStatus['held_update']>, hold: RestartHold): Promise<void> {
-  const result = { updated: [], version: held.version, restarting: true, rebuilding: held.rebuilding }
+  const result = { updated: [], version: held.version, restarting: true, rebuilding: held.rebuilding, held_by: held.tab }
   store.setState({ clientApply: { name: 'done', result } })
-  await finishUpdate(store, client, result, held.tab === hold.tab ? hold : { ...hold, unsent: () => true })
+  await finishUpdate(store, client, result, hold)
 }
 
-/** The tab a restart waits for, and whether it would still lose something there. */
+/** The tab a restart waits for, and whether that tab may restart now. */
 export interface RestartHold {
   tab: string
-  unsent: () => boolean
+  safe: () => boolean
 }
 
 async function finishUpdate(store: Store, client: Api, result: UpdateApplyResult, hold?: RestartHold): Promise<void> {
@@ -286,8 +288,8 @@ async function finishUpdate(store: Store, client: Api, result: UpdateApplyResult
     }
   }
   if (!hold || !result.restarting) return
-  store.setState({ restartHeld: hold.unsent() })
-  while (store.getState().restartHeld && hold.unsent()) {
+  store.setState({ restartHeld: !hold.safe() })
+  while (store.getState().restartHeld && !hold.safe()) {
     await new Promise((resolve) => setTimeout(resolve, 1000))
   }
   // Restart now may have ended the hold already.

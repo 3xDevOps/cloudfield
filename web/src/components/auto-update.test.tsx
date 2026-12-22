@@ -1,0 +1,136 @@
+import { act, render, renderHook, waitFor } from '@testing-library/react'
+import { autoUpdate, restartHold, safeToRestart } from '@/components/auto-update'
+import { useWordDrafts } from '@/components/focus/decision'
+import { handLaunchImages, takeLaunchImages } from '@/components/launch/launch-images'
+import { UpdateChecks } from '@/components/update-checks'
+import { api } from '@/lib/api'
+import type { UpdateStatus } from '@/lib/types'
+import { patchReview } from '@/routes/diff/review'
+import { saveComposerDraft } from '@/routes/run/composer-state'
+import { useSendLaunchImages } from '@/routes/run/launch-images'
+import { useRunRoom } from '@/routes/run/room'
+import { useStore } from '@/store'
+import type { AcpSession } from '@/store/sessions'
+import { applyClientUpdate, restartClient } from '@/store/updates'
+import { fakeApi, roomMessage, run, runRecords, updateStatus } from '@/test/fixtures'
+import { caps, seed } from '@/test/update-banner-harness'
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const { fakeApi } = await import('@/test/fixtures')
+  return { ...await importOriginal<typeof import('@/lib/api')>(), api: fakeApi() }
+})
+
+const image = { id: 1, file: new File(['png'], 'a.png', { type: 'image/png' }) }
+const installed = { updated: ['/x/aether'], version: 'v1.3.0', restarting: true, rebuilding: true }
+const offer: Partial<UpdateStatus> = { client_update_required: true, target_version: 'v1.3.0', auto_apply: true }
+
+function type(selector: string, text: string) {
+  const field = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!
+  field.value = text
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+beforeEach(() => {
+  sessionStorage.setItem('aether.tab', 'mine')
+  seed({ capabilities: caps({ local: ['update.check', 'update.apply'] }) })
+  useStore.setState({ clientApply: { name: 'done', result: installed }, clientBuild: { phase: 'done' } })
+  document.body.innerHTML = '<input id="filled" value="filled in"><input id="search" type="search"><textarea></textarea>'
+})
+
+// Every case of "is it safe to restart now?" is a row. `start` makes the case; `finish`, where the case can end, ends it.
+const rows: { name: string; safe: boolean; start: () => unknown; finish?: () => unknown }[] = [
+  { name: 'nothing left to do', safe: true, start: () => {} },
+  { name: 'text typed in a session', safe: false, start: () => saveComposerDraft('run_1', { body: 'hi' }), finish: () => saveComposerDraft('run_1', { body: '' }) },
+  { name: 'a file on a session message', safe: false, start: () => saveComposerDraft('run_1', { images: [image] }), finish: () => saveComposerDraft('run_1', { images: [] }) },
+  { name: 'a session send in flight', safe: false, start: () => saveComposerDraft('run_1', { busy: 1 }), finish: () => saveComposerDraft('run_1', { busy: undefined }) },
+  { name: 'a session upload in flight', safe: false, start: () => saveComposerDraft('run_1', { uploading: 1 }), finish: () => saveComposerDraft('run_1', { uploading: undefined }) },
+  { name: 'Assistant text', safe: false, start: () => useStore.setState({ assistantDraft: 'hi' }), finish: () => useStore.setState({ assistantDraft: '' }) },
+  { name: 'an Assistant send in flight', safe: false, start: () => useStore.setState({ assistantSending: true }), finish: () => useStore.setState({ assistantSending: false }) },
+  { name: 'a decision reply', safe: false, start: () => useWordDrafts.setState({ q: { text: 'hi', version: 1, pictures: '' } }), finish: () => useWordDrafts.setState({}, true) },
+  { name: 'an unsaved file edit', safe: false, start: () => useStore.setState({ drafts: { f: { content: 'b', baseContent: 'a' } } as never }), finish: () => useStore.setState({ drafts: {} }) },
+  { name: 'a pinned comment', safe: false, start: () => patchReview('run_1', { comments: [{ id: 'c', path: 'a.go', scope: '', lines: [], body: 'why' }] }), finish: () => patchReview('run_1', { comments: [] }) },
+  { name: 'a session note', safe: false, start: () => useStore.getState().setNoteDraft('run_1', 'hi'), finish: () => useStore.getState().setNoteDraft('run_1', '') },
+  { name: 'a New session image waiting for its session', safe: false, start: () => handLaunchImages('run_1', [image.file]), finish: () => takeLaunchImages('run_1') },
+  { name: 'text typed in any other field', safe: false, start: () => type('textarea', 'hi'), finish: () => type('textarea', '') },
+  { name: 'a search', safe: true, start: () => type('#search', 'find') },
+  { name: 'an open dialog', safe: false, start: () => document.body.insertAdjacentHTML('beforeend', '<div role="dialog" data-state="open"></div>'), finish: () => document.querySelector('[role=dialog]')!.remove() },
+  (() => {
+    const upload = Promise.withResolvers<{ path: string }>()
+    return {
+      name: 'a New session image still uploading',
+      safe: false,
+      start: () => {
+        vi.mocked(api.uploadTerminalImage).mockReturnValueOnce(upload.promise as never)
+        vi.mocked(api.runInject).mockResolvedValueOnce({ message: roomMessage({ kind: 'steer_request', state: 'sent' }) })
+        handLaunchImages('run_1', [image.file])
+        useStore.setState({ acpSessions: { run_1: { stream: 'live', starting: false, turns: [{ turn: 1, items: [], closed: false }], state: {} } as unknown as AcpSession } })
+        renderHook(() => useSendLaunchImages(Object.values(runRecords(run({ id: 'run_1', mode: 'acp', acp: true })))[0]!)).unmount()
+      },
+      finish: () => upload.resolve({ path: '/tmp/a.png' }),
+    }
+  })(),
+  (() => {
+    const post = Promise.withResolvers<{ message: ReturnType<typeof roomMessage> }>()
+    return {
+      name: 'a session note on its way',
+      safe: false,
+      start: () => {
+        const room = renderHook(() => useRunRoom(run(), undefined, fakeApi({ runRoomPost: vi.fn(() => post.promise) })))
+        act(() => void room.result.current.note('hi'))
+        room.unmount()
+      },
+      finish: () => post.resolve({ message: roomMessage({ kind: 'comment', body: 'hi' }) }),
+    }
+  })(),
+  { name: 'the server gone mid-update', safe: false, start: () => useStore.setState({ clientApply: { name: 'failed', detail: 'dial: timeout', version: 'v1.3.0' } }) },
+  { name: 'the app still building', safe: false, start: () => useStore.setState({ clientBuild: { phase: 'packaging' } }), finish: () => useStore.setState({ clientBuild: { phase: 'done' } }) },
+  { name: 'a build nothing is known of yet', safe: false, start: () => useStore.setState({ clientBuild: null }) },
+  { name: 'a build that failed, at its start or later', safe: false, start: () => useStore.setState({ clientBuild: { phase: 'error', error: 'no such account' } }) },
+  { name: "another tab's update", safe: false, start: () => useStore.setState({ clientApply: { name: 'done', result: { ...installed, held_by: 'other' } } }) },
+  {
+    name: 'an apply that came just after another tab\'s',
+    safe: false,
+    start: async () => {
+      const client = fakeApi({ localUpdateCheck: vi.fn(async () => updateStatus(offer)), localUpdateApply: vi.fn(async () => ({ ...installed, rebuilding: false, held_by: 'other' })) })
+      void applyClientUpdate(useStore, client, { ...restartHold(), auto: true })
+      await waitFor(() => expect(useStore.getState().restartHeld).toBe(true))
+      expect(client.localUpdateRestart).not.toHaveBeenCalled()
+      await restartClient(useStore, client)
+    },
+  },
+  { name: 'this tab reloaded while the server is away', safe: true, start: () => useStore.setState({ clientApply: { name: 'done', result: { ...installed, held_by: 'mine' } }, update: updateStatus({ server_error: 'dial: timeout' }) }) },
+]
+
+test.each(rows)('safe to restart with $name: $safe', async ({ safe, start, finish }) => {
+  expect(safeToRestart()).toBe(true)
+  await start()
+  expect(safeToRestart()).toBe(safe)
+  if (!finish) return
+  await act(async () => finish())
+  await waitFor(() => expect(safeToRestart()).toBe(true))
+})
+
+test('a server that goes away before the install leaves the typed text on the page with the reason', async () => {
+  useStore.setState({ clientApply: { name: 'idle' }, clientBuild: null })
+  type('textarea', 'half a reply')
+  const answers = [updateStatus(offer), updateStatus({ auto_apply: false, server_error: 'dial: timeout' })]
+  const client = fakeApi({ localUpdateCheck: vi.fn(async () => answers.shift() ?? updateStatus({ server_error: 'dial: timeout' })) })
+  useStore.setState({ updateRequired: { message: 'too old', client_version: 'v1.2.3', server_version: 'v1.3.0', min_client_version: 'v1.3.0' } as never })
+  expect(useStore.getState().updateBehindShell).toBe(true)
+  const done = autoUpdate(client)
+  await waitFor(() => expect(useStore.getState().clientApply).toMatchObject({ name: 'failed', detail: 'dial: timeout' }))
+  expect(useStore.getState().updateBehindShell).toBe(true)
+  expect(client.localUpdateApply).not.toHaveBeenCalled()
+  type('textarea', '')
+  await done
+  expect(useStore.getState().updateBehindShell).toBe(false)
+}, 10_000)
+
+test('a reloaded page finishes its own held update while the server is away', async () => {
+  useStore.setState({ clientApply: { name: 'idle' }, clientBuild: null })
+  const status = updateStatus({ server_error: 'dial: timeout', held_update: { version: 'v1.3.0', tab: 'mine', rebuilding: true } })
+  const client = fakeApi({ localUpdateCheck: vi.fn(async () => status), localUpdateStatus: vi.fn(async () => ({ phase: 'done' as const })) })
+  render(<UpdateChecks client={client} />)
+  await waitFor(() => expect(client.localUpdateRestart).toHaveBeenCalledOnce(), { timeout: 5000 })
+  expect(client.localUpdateApply).not.toHaveBeenCalled()
+}, 10_000)

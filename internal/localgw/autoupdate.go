@@ -37,16 +37,24 @@ type heldUpdate struct {
 	Rebuilding bool `json:"rebuilding"`
 }
 
-// finishUpdate runs step, which ends this process, or keeps it for
-// update.restart while the hold is on. step runs under the hold's lock.
-func (g *Gateway) finishUpdate(step func()) {
+// endUpdate is the gateway's one decision whether an update restarts it
+// now. With no tab holding, step runs and ends this process. Otherwise the
+// page decides: a build that worked keeps step for update.restart, and one
+// that failed ends the hold, because the page shows its error instead. It
+// reports whether a restart comes. step runs under the hold's lock.
+func (g *Gateway) endUpdate(built bool, step func()) bool {
 	g.hold.mu.Lock()
 	defer g.hold.mu.Unlock()
-	if g.hold.tab != "" {
+	switch {
+	case g.hold.tab == "":
+		step()
+	case built:
 		g.hold.step = step
-		return
+	default:
+		g.hold.tab, g.hold.release = "", ""
+		return false
 	}
-	step()
+	return true
 }
 
 // setHold holds the restart of release for tab, or with no tab ends the
@@ -67,14 +75,6 @@ func (g *Gateway) heldUpdate() *heldUpdate {
 		return nil
 	}
 	return &heldUpdate{Version: g.hold.release, Tab: g.hold.tab, Rebuilding: g.hold.step == nil}
-}
-
-// dropHold ends a hold with nothing to restart for, and reports whether
-// there was one.
-func (g *Gateway) dropHold() bool {
-	held := g.heldUpdate() != nil
-	g.setHold("", "")
-	return held
 }
 
 // localUpdateRestart ends the hold. While the desktop app is still being
@@ -197,6 +197,10 @@ func offerAutomatic(target string, access selfupdate.Access) (offer bool, reason
 	return err == nil && rec.Tried != target, ""
 }
 
+func alreadyTried(target string) string {
+	return "an automatic update to " + target + " was already tried on this computer"
+}
+
 // claimAutomatic records target as tried, under the binary's update lock so
 // that of two gateways only one installs it.
 func (g *Gateway) claimAutomatic(target string) (self string, err error) {
@@ -217,7 +221,7 @@ func (g *Gateway) claimAutomatic(target string) (self string, err error) {
 		return "", fmt.Errorf("record the automatic update: %w", err)
 	}
 	if tried {
-		return "", errors.New("an automatic update to " + target + " was already tried on this computer")
+		return "", errors.New(alreadyTried(target))
 	}
 	return self, nil
 }
