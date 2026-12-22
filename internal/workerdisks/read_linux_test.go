@@ -65,4 +65,28 @@ func TestAStagedStateIsReadOnlyForItsOwnCreate(t *testing.T) {
 	if claims, err = p.Claims(); err == nil {
 		t.Errorf("a claim that cannot be read was left out: %+v", claims)
 	}
+	if err = os.Remove(filepath.Join(root, "claims", "run-2.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	// A team's claims that cannot be listed are no team with none.
+	unlisted, err := p.root(teamB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(unlisted, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(unlisted, "claims"), []byte("no directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if claims, err = p.Claims(); err == nil {
+		t.Errorf("a team whose claims cannot be listed was left out: %+v", claims)
+	}
+	if err = os.Remove(filepath.Join(unlisted, "claims")); err != nil {
+		t.Fatal(err)
+	}
+	if claims, err = p.Claims(); err != nil || len(claims) != 1 {
+		t.Errorf("the claims once every team's can be listed = %+v, %v", claims, err)
+	}
 }

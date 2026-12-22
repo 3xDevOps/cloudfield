@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,28 +29,43 @@ type Claimed struct {
 // and changes nothing. A claim that cannot be read is an error, never a
 // session left out.
 func (p *Provider) Claims() ([]Claimed, error) {
-	paths, err := filepath.Glob(filepath.Join(p.dataDir, "teams", "*", folder, "claims", "*.json"))
-	if err != nil {
-		return nil, err
+	// Each directory is read by name: a team or a claims directory that
+	// is not there holds no claim, and one that cannot be read is an
+	// error.
+	teams, err := os.ReadDir(filepath.Join(p.dataDir, "teams"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("worker disks: the teams of this machine: %w", err)
 	}
-	claims := make([]Claimed, 0, len(paths))
-	for _, path := range paths {
-		team := teamkey.Key(filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(path)))))
-		run := strings.TrimSuffix(filepath.Base(path), ".json")
-		root, err := p.root(team)
-		if err != nil {
-			return nil, err
-		}
-		rec, claimed, err := readClaim(root, run)
-		switch {
-		case err != nil:
-			return nil, err
-		case !claimed:
+	var claims []Claimed
+	for _, dir := range teams {
+		names, listErr := os.ReadDir(filepath.Join(p.dataDir, "teams", dir.Name(), folder, "claims"))
+		if errors.Is(listErr, fs.ErrNotExist) {
 			continue
-		case rec.Team != team.String() || rec.Run != run:
-			return nil, fmt.Errorf("worker disks: the claim kept for session %s of team %s is for %s of %s", run, team, rec.Run, rec.Team)
 		}
-		claims = append(claims, Claimed{Team: team, Run: run, Generation: rec.Generation, Create: rec.Create})
+		if listErr != nil {
+			return nil, fmt.Errorf("worker disks: the claims of team %s: %w", dir.Name(), listErr)
+		}
+		for _, name := range names {
+			run, isClaim := strings.CutSuffix(name.Name(), ".json")
+			if !isClaim {
+				continue
+			}
+			team := teamkey.Key(dir.Name())
+			root, rootErr := p.root(team)
+			if rootErr != nil {
+				return nil, rootErr
+			}
+			rec, claimed, claimErr := readClaim(root, run)
+			switch {
+			case claimErr != nil:
+				return nil, claimErr
+			case !claimed:
+				continue
+			case rec.Team != team.String() || rec.Run != run:
+				return nil, fmt.Errorf("worker disks: the claim kept for session %s of team %s is for %s of %s", run, team, rec.Run, rec.Team)
+			}
+			claims = append(claims, Claimed{Team: team, Run: run, Generation: rec.Generation, Create: rec.Create})
+		}
 	}
 	return claims, nil
 }
