@@ -54,6 +54,7 @@ func (s *Server) accountUsage(ctx context.Context, member domain.MemberID, raw j
 		// path, so never echo it over the RPC boundary.
 		return nil, &protocol.Error{Code: protocol.CodeUnavailable, Message: "account.usage: usage providers unavailable"}
 	}
+	fallback.NoteUsage(domain.Account{Member: account, Login: login}, providers)
 
 	// The account grant and caller membership are checked again after the
 	// potentially slow provider read. A revoke or removal during the read

@@ -59,7 +59,7 @@ func TestCapabilitiesNeedTheirLaunch(t *testing.T) {
 		if !c.IdleWake && p.EnhancedSupport() != EnhancedNone {
 			t.Errorf("%s: WakeRefusal tells an agent with no idle wake that it has no Enhanced mode", p.Name)
 		}
-		if (c.EnhancedDefault || c.ModeSwitch || c.BackgroundTasks || c.Sleep) && p.EnhancedSupport() == EnhancedNone {
+		if (c.EnhancedDefault || c.BackgroundACP || c.ModeSwitch || c.BackgroundTasks || c.Sleep) && p.EnhancedSupport() == EnhancedNone {
 			t.Errorf("%s: declares an Enhanced capability with no ACP command", p.Name)
 		}
 		// codex-acp 2.13.0 sends child sessions to a client that declares

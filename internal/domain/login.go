@@ -61,8 +61,11 @@ type AgentLogin struct {
 	Position  int
 	Automatic bool
 	// Shared is whether the member's account shares reach the login.
-	Shared    bool
-	CreatedAt time.Time
+	Shared bool
+	// UsageCredits is whether sessions keep choosing the login at its plan
+	// limit, where Claude Code spends the account's paid usage credits.
+	UsageCredits bool
+	CreatedAt    time.Time
 }
 
 // MaxLoginNameLen bounds a login's name.

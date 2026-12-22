@@ -385,6 +385,12 @@ func (e *engine) create(ctx context.Context, key string, spec runtime.Spec, opts
 		CacheUnpublished: spec.CacheUnpublished,
 		NoSwap:           opts.NoSwap, Lifetime: opts.Lifetime, EndsAt: opts.EndsAt, OwnedDirs: opts.OwnedDirs, Serves: opts.Serves,
 	}
+	// Only a VM on disks of its own is one Release removes.
+	if opts.OwnDisks {
+		if rec.Instance, err = newInstance(); err != nil {
+			return "", err
+		}
+	}
 	if opts.Browser {
 		if err = e.attachBrowser(ctx, rec); err != nil {
 			return "", err

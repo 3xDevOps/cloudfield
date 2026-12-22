@@ -1,6 +1,22 @@
 /** The longest login name the server keeps (domain.MaxLoginNameLen). */
 export const maxLoginNameLength = 32
 
+const corrected = (typed: string) => typed.replace(/^ +/, '').replaceAll(' ', '-').replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+
+/**
+ * The login name typed in `field`, with spaces and capitals corrected. It corrects the field itself, because the browser
+ * moves the caret to the end when React writes a value that differs from the typed one.
+ */
+export function typedLoginName(field: HTMLInputElement): string {
+  const name = corrected(field.value)
+  if (name !== field.value) {
+    const caret = corrected(field.value.slice(0, field.selectionStart ?? undefined)).length
+    field.value = name
+    field.setSelectionRange(caret, caret)
+  }
+  return name
+}
+
 /**
  * Why the server would refuse `name` for a new login, in its own words (domain.ValidateLoginName and the name check of
  * agent.login.add), or null. An empty name is not yet a refusal; `taken` are the names of the member's logins.

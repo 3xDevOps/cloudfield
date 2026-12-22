@@ -3,14 +3,17 @@ package adapter
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -43,8 +46,9 @@ func (f *fakeRuns) ListActiveRuns(context.Context) ([]*domain.Run, error) {
 	return out, nil
 }
 
-// fakeTap serves each run's canned PTY output once and records which runs
-// were tapped.
+// fakeTap serves each run's canned PTY output once, refusing a later tap as
+// ptyhost.Host does for a session already read to its end, and records which
+// runs were tapped.
 type fakeTap struct {
 	mu     sync.Mutex
 	output map[domain.RunID][]byte
@@ -58,6 +62,9 @@ func (f *fakeTap) TapOutput(run domain.RunID) (io.ReadCloser, error) {
 		f.tapped = make(map[domain.RunID]int)
 	}
 	f.tapped[run]++
+	if f.tapped[run] > 1 {
+		return nil, ptyhost.ErrSessionEnded
+	}
 	return io.NopCloser(bytes.NewReader(f.output[run])), nil
 }
 
@@ -81,6 +88,19 @@ type fakeResults struct {
 	mu       sync.Mutex
 	ended    map[domain.RunID]string
 	sessions map[domain.RunID]string
+	credits  []string
+}
+
+func (f *fakeResults) UsageCredits(account domain.Account, agent string, using bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.credits = append(f.credits, fmt.Sprintf("%s %s %t", account, agent, using))
+}
+
+func (f *fakeResults) creditReports() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.credits)
 }
 
 func (f *fakeResults) AgentSession(run domain.RunID, account domain.Account, session string) {
@@ -522,5 +542,27 @@ func TestManagerNamesTheLoginAUsageLimitWasReportedOn(t *testing.T) {
 	limit, ok := collect(t, sub, 1, 5*time.Second)[0].Payload.(events.RunUsageLimitPayload)
 	if !ok || limit.Account != "mem_a" || limit.Login != "lgn-second0000" || limit.Message == "" {
 		t.Fatalf("usage limit = %+v; want it on mem_a's lgn-second0000", limit)
+	}
+}
+
+// A Background session's rate limit reports say whether it spends usage
+// credits, on the account and login its output was tapped on.
+func TestManagerReportsUsageCredits(t *testing.T) {
+	const run = domain.RunID("run_1")
+	const output = `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","overageStatus":"allowed","isUsingOverage":true},"session_id":"s1"}
+{"type":"assistant","message":{"content":[]}}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","isUsingOverage":false},"session_id":"s1"}
+`
+	bus := newTestBus(t)
+	runs := &fakeRuns{runs: map[domain.RunID]*domain.Run{
+		run: {ID: run, WorkspaceID: "ws_1", Harness: "claude", Mode: domain.LaunchHeadless, Status: domain.RunRunning,
+			AccountMemberID: "mem_a", AccountLogin: "lgn-second0000"},
+	}}
+	results := startManager(t, bus, runs, &fakeTap{output: map[domain.RunID][]byte{run: []byte(output)}})
+	publishRunning(t, bus, run)
+	want := []string{"mem_a/lgn-second0000 claude true", "mem_a/lgn-second0000 claude false"}
+	waitFor(t, "both reports", func() bool { return len(results.creditReports()) >= len(want) })
+	if got := results.creditReports(); !slices.Equal(got, want) {
+		t.Fatalf("reports = %q; want %q", got, want)
 	}
 }

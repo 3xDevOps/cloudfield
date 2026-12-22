@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { AgentSetup } from '@/components/agents/agent-setup'
 import { ModeComparison } from '@/components/agents/mode-comparison'
-import { ApiError, type Api } from '@/lib/api'
+import { api, ApiError, type Api } from '@/lib/api'
 import type { AgentInfo, GatewayCapabilities } from '@/lib/types'
 import { useStore } from '@/store'
+import { useLaunchDefaults } from '@/store/launch-defaults'
 import { agentInfo, fakeApi, serverInfo } from '@/test/fixtures'
 import { StubSocket } from '@/test/stub-socket'
 
@@ -28,6 +29,10 @@ beforeEach(() => {
   terminalDock.mockClear()
   useStore.setState(useStore.getInitialState(), true)
   useStore.setState({ capabilities: caps })
+  useLaunchDefaults.setState({ result: null, error: null })
+  // Saves go through the shared client, not the one a test passes.
+  vi.spyOn(api, 'launchDefaultsGet').mockReset().mockResolvedValue({ revision: 0, defaults: {} })
+  vi.spyOn(api, 'launchDefaultsSet').mockReset().mockImplementation(async ({ revision, defaults }) => ({ revision: revision + 1, defaults: defaults ?? {} }))
 })
 
 function setUp(agent: AgentInfo, client: Api = fakeApi()) {
@@ -46,7 +51,7 @@ describe('the Standard and Enhanced comparison', () => {
     expect(standard.getAttribute('aria-checked')).toBe('true')
     expect(standard.getAttribute('aria-describedby')).toBeTruthy()
     expect(group.textContent).toContain("Your agent runs in its own terminal.")
-    expect(group.textContent).toContain('Built-in agents can act without asking. Custom commands use their own settings.')
+    expect(group.textContent).toContain("Chat shows none of the agent's messages, tool calls or diffs. Built-in agents can act without asking. Custom commands use their own settings.")
     expect(group.textContent).toContain('Runs through an adapter, not the agent\'s own screen; some agent-specific commands and screens are missing; starts a few seconds slower.')
     expect(enhanced.getAttribute('aria-disabled')).toBeNull()
 
@@ -119,6 +124,114 @@ describe('the Standard and Enhanced comparison', () => {
     expect((enhanced as HTMLButtonElement).disabled).toBe(true)
     expect(screen.getByText('mycli: not available. Add an enhanced command to the agent to use it.')).toBeDefined()
     expect(screen.queryByText('Support')).toBeNull()
+  })
+})
+
+describe('an agent whose setup recommends Enhanced', () => {
+  const fresh: AgentInfo = { ...claude, enhanced_installed: false, enhanced_default: true }
+  const radios = () => screen.getAllByRole('radio')
+  const checked = (name: string) => screen.getByRole('radio', { name }).getAttribute('aria-checked')
+  const note = () => screen.queryByText('Standard leaves out parts of Cloudfield')
+
+  it('starts Claude Code on Enhanced, first and tagged, before its adapter is installed', () => {
+    setUp(fresh)
+    expect(radios()[0]).toBe(screen.getByRole('radio', { name: 'Enhanced' }))
+    expect(checked('Enhanced')).toBe('true')
+    expect(within(radios()[0]).getByText('Recommended')).toBeDefined()
+    expect(within(radios()[1]).queryByText('Recommended')).toBeNull()
+    expect(screen.getByText("Enhanced is needed for full functionality. In Standard, the agent's conversation stays in its terminal.")).toBeDefined()
+    expect(note()).toBeNull()
+  })
+
+  it('lists what Standard lacks while it is chosen, and Use Enhanced goes back', () => {
+    setUp(fresh)
+    fireEvent.click(screen.getByRole('radio', { name: 'Standard' }))
+    expect(checked('Standard')).toBe('true')
+    const callout = note()!.closest('[data-slot="callout"]') as HTMLElement
+    expect(within(callout).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'No agent messages, tool calls or diffs in Chat',
+      'Permission prompts cannot be answered from Cloudfield',
+      'No model, effort or session mode controls in a running session',
+      'No cost in Insights or budgets',
+    ])
+
+    fireEvent.click(within(callout).getByRole('button', { name: 'Use Enhanced' }))
+    expect(checked('Enhanced')).toBe('true')
+    expect(note()).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Enhanced' }))
+  })
+
+  it('starts on a remembered Standard, with the note', () => {
+    useStore.getState().setLaunchDefault('claude', 'tui')
+    setUp(fresh)
+    expect(checked('Standard')).toBe('true')
+    expect(note()).not.toBeNull()
+  })
+
+  describe('what Done saves', () => {
+    const installed: AgentInfo = { ...fresh, installed: true, enhanced_installed: true, login_found: true }
+    const client = (launchDefaultsGet: Api['launchDefaultsGet']) => fakeApi({ launchDefaultsGet: vi.fn(launchDefaultsGet), agentList: vi.fn(async () => [installed]) })
+    const finish = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Check' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Done' }))
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+    }
+
+    it.each(['tui', 'headless'] as const)('keeps a %s saved on the server that this browser does not know', async (mode) => {
+      const { onDone } = setUp(installed, client(async () => ({ revision: 2, defaults: { agents: { claude: { mode } } } })))
+      await waitFor(() => expect(checked('Standard')).toBe('true'))
+      await finish()
+      expect(onDone).toHaveBeenCalledTimes(1)
+      expect(api.launchDefaultsSet).toHaveBeenCalledExactlyOnceWith({ defaults: { agent: 'claude', agents: { claude: { mode } } }, revision: 2 })
+      expect(useStore.getState().launchDefaults.claude.mode).toBe(mode)
+    })
+
+    it('saves the suggested mode when none is remembered', async () => {
+      setUp(installed, client(async () => ({ revision: 2, defaults: {} })))
+      await waitFor(() => expect(useLaunchDefaults.getState().result).not.toBeNull())
+      await finish()
+      expect(api.launchDefaultsSet).toHaveBeenCalledExactlyOnceWith({ defaults: { agent: 'claude', agents: { claude: { mode: 'acp' } } }, revision: 2 })
+    })
+
+    it('saves no unpicked mode when the saved choices cannot be read again', async () => {
+      useLaunchDefaults.setState({ result: { revision: 1, defaults: {} }, error: null })
+      const { onDone } = setUp(installed, client(async () => { throw new Error('launch.defaults.get: connection refused') }))
+      await waitFor(() => expect(useLaunchDefaults.getState().error).not.toBeNull())
+      await finish()
+      expect(onDone).toHaveBeenCalledTimes(1)
+      expect(api.launchDefaultsSet).not.toHaveBeenCalled()
+      expect(useStore.getState().launchDefaults.claude).toBeUndefined()
+    })
+
+    it('saves no unpicked mode while the saved choices are still being read', async () => {
+      const { onDone } = setUp(installed, client(() => new Promise<never>(() => {})))
+      await finish()
+      expect(onDone).toHaveBeenCalledTimes(1)
+      expect(api.launchDefaultsSet).not.toHaveBeenCalled()
+      expect(useStore.getState().launchDefaults.claude).toBeUndefined()
+    })
+
+    it('saves a picked mode even when the saved choices cannot be read', async () => {
+      setUp(installed, client(async () => { throw new Error('launch.defaults.get: connection refused') }))
+      fireEvent.click(screen.getByRole('radio', { name: 'Standard' }))
+      await finish()
+      expect(api.launchDefaultsSet).toHaveBeenCalledExactlyOnceWith({ defaults: { agent: 'claude', agents: { claude: { mode: 'tui' } } }, revision: 0 })
+    })
+  })
+
+  it('leaves cost out of the note for Codex, which reports none in Enhanced either', () => {
+    render(<ModeComparison agent={{ ...codex, enhanced_default: true }} value="tui" onChange={vi.fn()} />)
+    expect(note()).not.toBeNull()
+    expect(screen.queryByText(/Insights/)).toBeNull()
+  })
+
+  it('keeps Standard first, with no tag, line or note, for an agent it does not recommend Enhanced for', () => {
+    setUp({ ...fresh, name: 'pi', display_name: 'pi', enhanced_default: false })
+    expect(radios()[0]).toBe(screen.getByRole('radio', { name: 'Standard' }))
+    expect(checked('Standard')).toBe('true')
+    expect(screen.queryByText('Recommended')).toBeNull()
+    expect(screen.queryByText(/full functionality/)).toBeNull()
+    expect(note()).toBeNull()
   })
 })
 

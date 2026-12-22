@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
 // ownedRefRoot holds a hidden marker beside each session branch the server
@@ -66,6 +68,31 @@ func deleteRefLines(ref, old string) []string {
 		lines = append(lines, "delete "+ownedRef(ref))
 	}
 	return lines
+}
+
+// DeleteBranch deletes branch of workspace ws, only while it is at commit
+// when commit is set, and its owned marker, in one transaction. It names
+// only what is there, so a marker whose branch is gone goes alone, and a
+// branch that nests with the name is not in its way.
+func (e *Engine) DeleteBranch(ctx context.Context, ws domain.WorkspaceID, branch, commit string) error {
+	repo, err := e.existingRepoPath(ws)
+	if err != nil {
+		return err
+	}
+	var lines []string
+	for _, line := range deleteRefLines("refs/heads/"+branch, commit) {
+		there, existsErr := e.refExists(ctx, repo, strings.Fields(line)[1])
+		if existsErr != nil {
+			return existsErr
+		}
+		if there {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	return e.updateRefs(ctx, repo, "", lines...)
 }
 
 // refTransactionTimeout bounds a ref transaction, which a cancelled

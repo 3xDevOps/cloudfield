@@ -60,8 +60,8 @@ describe('sign-in dialog: add', () => {
     expect(rule.querySelector('code')!.textContent).toBe('-')
     expect(within(dialog).getByRole('list', { name: 'Steps' }).textContent).toBe('Name2Sign in3Done')
     const name = within(dialog).getByRole('textbox', { name: 'Name' })
-    await user.type(name, 'Work')
-    expect(within(dialog).getByText(`login name "Work": use lowercase letters, digits and '-', starting with a letter or digit`)).toBeDefined()
+    await user.type(name, 'my_work')
+    expect(within(dialog).getByText(`login name "my_work": use lowercase letters, digits and '-', starting with a letter or digit`)).toBeDefined()
     expect(within(dialog).getByRole('button', { name: 'Start sign-in' })).toHaveProperty('disabled', true)
     await user.clear(name)
     await waitFor(() => expect(client.agentLoginState).toHaveBeenCalled())
@@ -71,6 +71,18 @@ describe('sign-in dialog: add', () => {
     await user.type(name, '2')
     expect(within(dialog).getByRole('button', { name: 'Start sign-in' })).toHaveProperty('disabled', false)
     expect(client.agentLoginAdd).not.toHaveBeenCalled()
+  })
+
+  it('corrects spaces and capitals in the name as typed', async () => {
+    const user = userEvent.setup()
+    show()
+    act(() => openSignIn({ agent: 'claude', mode: 'add' }))
+    const name = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Name' })
+    for (const [typed, corrected] of [['My Work', 'my-work'], [' personal', 'personal'], ['Personal', 'personal']]) {
+      await user.clear(name)
+      await user.type(name, typed)
+      expect(name.value).toBe(corrected)
+    }
   })
 
   it('presets Use for shares from the remembered choice, names whom it serves, and sends the choice', async () => {

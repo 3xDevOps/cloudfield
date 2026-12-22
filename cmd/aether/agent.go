@@ -36,6 +36,7 @@ func init() {
 			"cloudfield agent logins order <login> [<login> ...]\n" +
 			"cloudfield agent logins auto <login> on|off\n" +
 			"cloudfield agent logins share <login> on|off\n" +
+			"cloudfield agent logins credits <login> on|off\n" +
 			"cloudfield agent add <name> [--enhanced] [--standard <argv>] [--background <argv>] [--acp <argv>] [--acp-mode <id>] [--login <path>]\n" +
 			"cloudfield agent remove <name>",
 		example: "cloudfield agent list --json\n" +
@@ -382,6 +383,9 @@ func agentAdd(args []string) error {
 		if hint := loginHint(selected); err == nil && hint != "" {
 			_, err = fmt.Fprintln(os.Stderr, hint)
 		}
+		if hint := enhancedHint(selected, opts.enhanced); err == nil && hint != "" {
+			_, err = fmt.Fprintln(os.Stderr, hint)
+		}
 		return err
 	}
 	if opts.enhanced {
@@ -413,6 +417,14 @@ func agentAdd(args []string) error {
 		_, err := fmt.Fprintf(os.Stdout, "agent %s registered\n", opts.name)
 		return err
 	})
+}
+
+// enhancedHint points an install of Claude Code alone to its Enhanced adapter.
+func enhancedHint(agent protocol.AgentInfo, enhanced bool) string {
+	if agent.Name != "claude" || !agent.EnhancedDefault || enhanced || agent.EnhancedInstalled {
+		return ""
+	}
+	return named("Enhanced is recommended: cloudfield agent add claude --enhanced")
 }
 
 const codexHookNote = `Trust Cloudfield's hooks once. Standard Codex sessions load Cloudfield's inbox hooks.

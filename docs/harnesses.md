@@ -21,7 +21,7 @@ agent once without input, commits the result and exits.
 | `--agent` | CLI | Sign in | Known limits |
 | --- | --- | --- | --- |
 | `antigravity` | Antigravity CLI (runs as `agy`) | run `agy` | None known |
-| `claude` | Claude Code | `claude auth login`, or `/login` inside `claude` | Set up suggests Standard until the Enhanced adapter is installed: it runs on the Claude Agent SDK |
+| `claude` | Claude Code | `claude auth login`, or `/login` inside `claude` | The Enhanced adapter runs on the Claude Agent SDK; Background stays on `claude -p` |
 | `codex` | OpenAI Codex CLI | `codex login --device-auth` or [save an API key](#codex) | Standard sessions need Codex 0.131.0 or newer; subagents do not nest in Enhanced |
 | `copilot` | GitHub Copilot CLI | `copilot login --device-code` | Enhanced sessions cannot take back `--allow-all` |
 | `cursor` | Cursor CLI (runs as `agent`) | `NO_OPEN_BROWSER=1 agent login` | A Cursor admin policy can bring back approval prompts |
@@ -35,7 +35,7 @@ What each agent can do (side questions require a developer nightly):
 | `--agent` | Standard status | Standard mail | Enhanced | Mode switch | Background tasks | Idle sleep | Side questions | Set up suggests |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `antigravity` | none | none | none | no | no | no | no | Standard |
-| `claude` | turn start and end | hooks and idle wake | adapter | yes | yes | yes | yes | Standard |
+| `claude` | turn start and end | hooks and idle wake | adapter | yes | yes | yes | yes | Enhanced |
 | `codex` | turn start and end | idle wake and mid-turn steer | adapter | no | no | no | no | Enhanced |
 | `copilot` | none | hooks and typed idle wake | built in | no | no | no | no | Enhanced |
 | `cursor` | none | hooks you install and typed idle wake | built in | no | no | no | no | Enhanced |
@@ -81,8 +81,8 @@ What each agent can do (side questions require a developer nightly):
 - **Set up suggests** is the mode **Set up** picks first. The dashboard then
   remembers your choice per agent
   ([Choose Enhanced](enhanced-sessions.md#choose-enhanced)), and `cfd session`
-  defaults to Enhanced where it is installed, else Standard. A Background session of an agent it suggests Enhanced for
-  uses the agent's ACP server once it is installed
+  defaults to Enhanced where it is installed, else Standard. A Background session of an agent it suggests Enhanced for,
+  except Claude Code, uses the agent's ACP server once it is installed
   ([Background sessions](enhanced-sessions.md#background-sessions)).
 
 Other CLIs work as [custom agents](#custom-and-unlisted-agents).
@@ -114,6 +114,9 @@ You do this once per agent, per person.
    `installed <name>`, then `sign in with: cloudfield agent login <name>`. A failed
    install exits 1 after the log with
    `cloudfield: agent <name>: the install command exited <n>; its output is above`.
+   `cloudfield agent add claude` ends with
+   `Enhanced is recommended: cloudfield agent add claude --enhanced` until the
+   adapter is installed.
    The agent installs into `~/.local/bin`, which persists in your home. Add
    `--enhanced` to install the Enhanced adapter too (see
    [Enhanced adapters](#enhanced-adapters)). In the dashboard, **Set up** on the
@@ -859,7 +862,9 @@ The table covers these automatic moves. The owner of a Claude Code or Codex sess
 also move it with [Switch subscription](teams.md#switch-subscriptions-mid-session).
 An account counts as exhausted when a window the session draws on is at 95% used or
 more: the five-hour and seven-day windows for Claude Code, the primary and
-secondary windows for Codex. A quota row that is not `ok` means unknown usage,
+secondary windows for Codex. A Claude Code login set to [spend usage
+credits](agents.md#spend-usage-credits-at-the-plan-limit) counts as exhausted
+only for 30 minutes after its owner's session reported a limit on it. A quota row that is not `ok` means unknown usage,
 not exhausted.
 
 | Agent | Moves to another account | Does not |

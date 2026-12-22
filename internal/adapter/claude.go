@@ -24,6 +24,9 @@ type claude struct {
 	rejected bool
 	result   string
 	resulted bool
+	// credits is the last rate_limit_event's isUsingOverage.
+	credits         bool
+	creditsReported bool
 }
 
 func newClaude() Adapter { return &claude{} }
@@ -128,6 +131,7 @@ func (c *claude) ConsumeLine(line string) []events.Payload {
 		r := msg.RateLimit
 		c.rejected = r.Status == "rejected" && !r.IsUsingOverage &&
 			r.OverageStatus != "allowed" && r.OverageStatus != "allowed_warning"
+		c.credits, c.creditsReported = r.IsUsingOverage, true
 	case "result":
 		// Per-turn assistant usage is ignored; only the final result
 		// message is emitted, so the run's cost is counted exactly once.
@@ -158,6 +162,11 @@ func (c *claude) TakeResult() (string, bool) {
 	text, ok := c.result, c.resulted
 	c.result, c.resulted = "", false
 	return text, ok
+}
+
+func (c *claude) TakeCredits() (using, reported bool) {
+	reported, c.creditsReported = c.creditsReported, false
+	return c.credits, reported
 }
 
 // decodeBlocks decodes a message's content blocks; nil when content is

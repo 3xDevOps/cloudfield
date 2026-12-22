@@ -55,12 +55,18 @@ type Send func(ctx context.Context, op Operation) (Confirmation, error)
 // and it says nothing of a sandbox that appears again under the same
 // names: that takes a new decision and a new operation.
 type Deliveries struct {
-	dir   string
-	mark  Mark
-	flush func(dir string) error
+	folder
+	mark Mark
 
 	mu   sync.Mutex
 	busy map[string]chan struct{}
+}
+
+// folder keeps records in one directory, each named by a digest of an id
+// and never replaced. flush syncs a directory.
+type folder struct {
+	dir   string
+	flush func(dir string) error
 }
 
 // OpenDeliveries opens the records in dir, which it creates and syncs
@@ -73,11 +79,23 @@ func OpenDeliveries(dir string, mark Mark) (*Deliveries, error) {
 // openDeliveries syncs every directory with flush, the way a test sees
 // and fails each sync.
 func openDeliveries(dir string, mark Mark, flush func(dir string) error) (*Deliveries, error) {
-	if dir == "" || mark == nil {
-		return nil, errors.New("workerrelease: no directory or no durability mark")
+	if mark == nil {
+		return nil, errors.New("workerrelease: no durability mark")
+	}
+	f, err := openFolder(dir, flush)
+	if err != nil {
+		return nil, err
+	}
+	return &Deliveries{folder: f, mark: mark, busy: map[string]chan struct{}{}}, nil
+}
+
+// openFolder creates dir and syncs it with every directory above it.
+func openFolder(dir string, flush func(dir string) error) (folder, error) {
+	if dir == "" {
+		return folder{}, errors.New("workerrelease: no directory")
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("workerrelease: %w", err)
+		return folder{}, fmt.Errorf("workerrelease: %w", err)
 	}
 	// A directory's name is kept by its parent. A call that failed earlier
 	// may have made any directory of the path and synced none, so nothing
@@ -88,17 +106,17 @@ func openDeliveries(dir string, mark Mark, flush func(dir string) error) (*Deliv
 	if !filepath.IsAbs(dir) {
 		wd, err := os.Getwd()
 		if err != nil {
-			return nil, fmt.Errorf("workerrelease: %w", err)
+			return folder{}, fmt.Errorf("workerrelease: %w", err)
 		}
 		dir = wd + string(filepath.Separator) + dir
 	}
 	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return nil, fmt.Errorf("workerrelease: %w", err)
+		return folder{}, fmt.Errorf("workerrelease: %w", err)
 	}
 	for at := dir; ; {
 		if err = flush(at); err != nil {
-			return nil, fmt.Errorf("workerrelease: %w", err)
+			return folder{}, fmt.Errorf("workerrelease: %w", err)
 		}
 		parent := filepath.Dir(at)
 		if parent == at {
@@ -106,16 +124,20 @@ func openDeliveries(dir string, mark Mark, flush func(dir string) error) (*Deliv
 		}
 		at = parent
 	}
-	return &Deliveries{dir: dir, mark: mark, flush: flush, busy: map[string]chan struct{}{}}, nil
+	return folder{dir: dir, flush: flush}, nil
 }
 
 // Deliver sends op with send and returns the worker's confirmation once
 // it is stored here and read back.
 //
 // The caller takes op.Request from workercapture.Capture, inventory from
-// the snapshot that capture stored, and op.Epoch from the link send uses,
-// and keeps the worker's exclusion of the sandbox until Deliver returns.
-// Deliver authenticates nothing and decides nothing for the worker.
+// the snapshot that capture stored, and op.Epoch from the link send uses.
+// It keeps its own hold of the session until Deliver returns, so that it
+// starts, wakes and stores nothing of it meanwhile. The worker keeps
+// nothing for it: the export that capture read has ended before anything
+// is sent, and the worker reads the sandbox again for the operation, with
+// its own lock held, and refuses one that woke or changed since. Deliver
+// authenticates nothing and decides nothing for the worker.
 //
 // Deliver keeps op before it sends anything and never forgets it: from
 // then on the same id is accepted only with an operation equal in every
@@ -143,7 +165,50 @@ func (d *Deliveries) Deliver(ctx context.Context, op Operation, inventory Invent
 		return Confirmation{}, unconfirmed("wait for the operation's turn", err)
 	}
 	defer unlock()
+	return d.settle(ctx, op, want, intent, result, send)
+}
 
+// Resume sends again the operation Deliver kept under id, as Deliver
+// does for an operation it has kept, and returns that operation with the
+// worker's confirmation. It is for a controller that kept the operation
+// and no longer holds what it was made from: the sandbox may be gone from
+// the worker by then, and only its answer to the same operation says so.
+// The link send uses has the kept operation's epoch. An id nothing was
+// kept under is an error that wraps fs.ErrNotExist, and nothing is sent.
+func (d *Deliveries) Resume(ctx context.Context, id string, send Send) (Operation, Confirmation, error) {
+	if send == nil {
+		return Operation{}, Confirmation{}, unconfirmed("the operation is refused", errors.New("no way to send"))
+	}
+	unlock, err := d.lock(ctx, id)
+	if err != nil {
+		return Operation{}, Confirmation{}, unconfirmed("wait for the operation's turn", err)
+	}
+	defer unlock()
+	var op Operation
+	b, err := os.ReadFile(d.path(id, ".operation"))
+	if err == nil {
+		op, err = operationOf(b)
+	}
+	if err == nil && op.ID != id {
+		err = errors.New("another record is stored under this id")
+	}
+	if err != nil {
+		return Operation{}, Confirmation{}, unconfirmed("read the stored operation", err)
+	}
+	want, intent, result, err := records(op)
+	if err != nil {
+		return Operation{}, Confirmation{}, unconfirmed("read the stored operation", err)
+	}
+	got, err := d.settle(ctx, op, want, intent, result, send)
+	if err != nil {
+		return Operation{}, Confirmation{}, err
+	}
+	return op, got, nil
+}
+
+// settle is Deliver for an operation whose turn the caller holds: want,
+// intent and result are records(op).
+func (d *Deliveries) settle(ctx context.Context, op Operation, want Confirmation, intent, result []byte, send Send) (Confirmation, error) {
 	operation, confirmation := d.path(op.ID, ".operation"), d.path(op.ID, ".confirmation")
 	done, err := holds(confirmation, result)
 	if err == nil && done {
@@ -275,14 +340,14 @@ func (d *Deliveries) lock(ctx context.Context, id string) (unlock func(), err er
 }
 
 // path names a record by a digest of id, so no id chooses a file name.
-func (d *Deliveries) path(id, kind string) string {
+func (d folder) path(id, kind string) string {
 	sum := sha256.Sum256([]byte(nameDomain + id))
 	return filepath.Join(d.dir, hex.EncodeToString(sum[:])+kind)
 }
 
 // keep returns nil once path holds exactly data, on disk with its name,
 // as read back after the sync. It never replaces what path already holds.
-func (d *Deliveries) keep(path string, data []byte) error {
+func (d folder) keep(path string, data []byte) error {
 	found, err := holds(path, data)
 	if err == nil && !found {
 		err = d.create(path, data)
@@ -300,7 +365,7 @@ func (d *Deliveries) keep(path string, data []byte) error {
 
 // create writes data to a synced file and gives it the name path unless
 // something has that name already.
-func (d *Deliveries) create(path string, data []byte) error {
+func (d folder) create(path string, data []byte) error {
 	f, err := os.CreateTemp(d.dir, ".new-")
 	if err != nil {
 		return err

@@ -23,12 +23,14 @@ type OutputTap interface {
 	TapOutput(run domain.RunID) (io.ReadCloser, error)
 }
 
-// ResultSink receives the session a run's agent named in its output, on
-// the account and login it ran on, and the result that output ended with;
+// ResultSink receives the session a run's agent named in its output and
+// whether it reported spending the account's usage credits, each with the
+// account and login it ran on, and the result that output ended with;
 // satisfied by *scheduler.Scheduler.
 type ResultSink interface {
 	TurnEnded(run domain.RunID, message string)
 	AgentSession(run domain.RunID, account domain.Account, session string)
+	UsageCredits(account domain.Account, agent string, using bool)
 }
 
 // Manager attaches adapters to running headless runs. It subscribes to
@@ -206,13 +208,13 @@ func (m *Manager) attach(workspace domain.WorkspaceID, run domain.RunID, replace
 	}
 
 	m.wg.Add(1)
-	go m.pump(workspace, run, account, a, tap)
+	go m.pump(workspace, run, account, r.Harness, a, tap)
 }
 
 // pump reads the tap to EOF (the PTY session ending), normalizing chunks
 // into lines and publishing what the adapter makes of them. account is the
 // account and login the tapped session ran on.
-func (m *Manager) pump(workspace domain.WorkspaceID, run domain.RunID, account domain.Account, a Adapter, tap io.ReadCloser) {
+func (m *Manager) pump(workspace domain.WorkspaceID, run domain.RunID, account domain.Account, harness string, a Adapter, tap io.ReadCloser) {
 	defer m.wg.Done()
 	defer func() {
 		m.mu.Lock()
@@ -228,13 +230,13 @@ func (m *Manager) pump(workspace domain.WorkspaceID, run domain.RunID, account d
 		n, err := tap.Read(buf)
 		if n > 0 {
 			for _, line := range norm.Feed(buf[:n]) {
-				m.consume(workspace, run, account, a, line)
+				m.consume(workspace, run, account, harness, a, line)
 			}
 		}
 		if err != nil {
 			// The final line of a run may lack a terminator.
 			if line, ok := norm.Flush(); ok {
-				m.consume(workspace, run, account, a, line)
+				m.consume(workspace, run, account, harness, a, line)
 			}
 			return
 		}
@@ -246,7 +248,7 @@ func (m *Manager) pump(workspace domain.WorkspaceID, run domain.RunID, account d
 // with to results: a supervisor that persists keeps the PTY open after the
 // agent exits. A usage limit names the account it was reported on, so a
 // move drops one its replaced container reported late.
-func (m *Manager) consume(workspace domain.WorkspaceID, run domain.RunID, account domain.Account, a Adapter, line string) {
+func (m *Manager) consume(workspace domain.WorkspaceID, run domain.RunID, account domain.Account, harness string, a Adapter, line string) {
 	payloads := a.ConsumeLine(line)
 	for i, p := range payloads {
 		if limit, ok := p.(events.RunUsageLimitPayload); ok {
@@ -256,6 +258,9 @@ func (m *Manager) consume(workspace domain.WorkspaceID, run domain.RunID, accoun
 		if named, ok := p.(events.AgentEventPayload); ok && named.Kind == events.AgentSession {
 			m.results.AgentSession(run, account, named.HarnessSessionID)
 		}
+	}
+	if using, ok := a.TakeCredits(); ok {
+		m.results.UsageCredits(account, harness, using)
 	}
 	m.publish(workspace, run, payloads)
 	if text, ok := a.TakeResult(); ok {

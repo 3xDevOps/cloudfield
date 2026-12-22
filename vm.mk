@@ -18,14 +18,16 @@ KVM_PKGS = $(filter-out $(KVM_SKIP),$(shell \
   | xargs -n1 dirname | sed -e 's|^\./||' -e 's|^|./|' | sort -u))
 
 # KVM_SHARD runs one part of `test-kvm`; CI runs each on a runner of its own
-# (kvm.yml). The first five take tests of KVM_VM_PKG by name, as alternatives
-# after ^TestKVM. vm-rest runs every other test of that package, which is
-# where a test with a new name lands, scheduler runs KVM_SCHEDULER_PKG, and
-# packages runs every other package.
+# (kvm.yml). A shard whose name starts with scheduler takes tests of
+# KVM_SCHEDULER_PKG, packages runs every package without shards of its own,
+# and the others take tests of KVM_VM_PKG. A shard with a KVM_TESTS_ list
+# runs those tests, as alternatives after ^TestKVM; vm-rest and scheduler run
+# every other test of their package, which is where a test with a new name
+# lands.
 # scripts/kvm-shards-test.sh fails unless each test is in exactly one. The
 # table under "VM tests" in docs/testing.md spells the lists out: change
 # both together.
-KVM_SHARDS := sleepwake checkout memory mid state vm-rest scheduler packages
+KVM_SHARDS := sleepwake checkout memory mid state vm-rest scheduler-claim scheduler-mid scheduler packages
 KVM_VM_PKG := ./internal/runtime/vm
 KVM_SCHEDULER_PKG := ./internal/scheduler
 KVM_TESTS_sleepwake := SleepWakeChain
@@ -33,20 +35,26 @@ KVM_TESTS_checkout  := BootForCaptureCommitsAStoppedVMsWork|CheckoutLivesOnTheVM
 KVM_TESTS_memory    := ColdMemoryReturnsToTheHost|BuildCacheReturnsToTheHost|SaveWritesOnlyWhatTheSessionUses|IdleMemoryAtBootCeilings|ASparesSwitchAtProductionSize
 KVM_TESTS_mid       := GuestConsoleFloodStaysBounded|BrowserInTheSessionVM|BrowserPagesSurviveASave|Network|SaveOfAFullVMNeverReachesTheUnitsMemoryLimit|ASaveKeepsItsLiftedMemoryLimitWhenSystemdAppliesTheUnitAgain|AResumeAfterASnapshotGivesTheUnitItsMemoryLimitBack|ASwitchedSpareIsTheSessionAColdStartMakes|AGuestWithAnOlderHelperSleepsAndWakesUnpunched
 KVM_TESTS_state     := LoginFilesAreCurrentAcrossVMs|SavesAVMAnOlderServerLeftPaused|DiskUseFollowsWhatTheGuestKeeps|ClosedSessionStartsAgainFromItsDisks|GuestFullOfMemoryKeepsItsVM|HomeReadsFast|CacheStartsFromTheMembersLastSession|SaveEnvironmentWhileTheTerminalRuns|TeamSessionKeepsNamedValuesOnItsDisks|APinnedLoginRewriteIsNeverEmpty|ACaptureTakenBackHaltsTheSessionInMemory
+KVM_TESTS_scheduler-claim := ALaunchClaimsAPausedSpare
+KVM_TESTS_scheduler-mid   := EnhancedAgentOutlivesCommandsThatFillTheSessionsMemory|IdleSessionHaltsInMemoryAndWakesAtOnce|AReleaseRemovesAHaltedVMAndResumeBuildsOne|AClaimReturnsBeforeItsAgentTakesTheTask|DiskLimitFailsWritesAndKeepsTheSession|ARestartTakesUpHaltedSessions|ARestartKeepsAHaltedSpareForTheNextLaunch|ServerStopDoesNotWaitOnHaltedVMs|AHaltedSpareIsRemovedWithoutItsGuest
 ifneq ($(KVM_SHARD),)
 ifeq ($(filter $(KVM_SHARD),$(KVM_SHARDS)),)
 $(error KVM_SHARD is $(KVM_SHARD); it is one of: $(KVM_SHARDS))
 endif
 ifeq ($(KVM_SHARD),packages)
 KVM_SKIP += $(KVM_VM_PKG) $(KVM_SCHEDULER_PKG)
-else ifeq ($(KVM_SHARD),scheduler)
+else
+ifneq ($(filter scheduler%,$(KVM_SHARD)),)
 KVM_PKGS := $(KVM_SCHEDULER_PKG)
+KVM_PKG_SHARDS := $(filter scheduler%,$(KVM_SHARDS))
 else
 KVM_PKGS := $(KVM_VM_PKG)
-ifeq ($(KVM_SHARD),vm-rest)
-KVM_SKIP_TESTS := ^TestKVM($(subst $(subst ,, ),|,$(strip $(foreach s,$(KVM_SHARDS),$(KVM_TESTS_$(s))))))$$
-else
+KVM_PKG_SHARDS := $(filter-out scheduler%,$(KVM_SHARDS))
+endif
+ifneq ($(KVM_TESTS_$(KVM_SHARD)),)
 KVM_RUN := ^TestKVM($(KVM_TESTS_$(KVM_SHARD)))$$
+else
+KVM_SKIP_TESTS := ^TestKVM($(subst $(subst ,, ),|,$(strip $(foreach s,$(KVM_PKG_SHARDS),$(KVM_TESTS_$(s))))))$$
 endif
 endif
 endif

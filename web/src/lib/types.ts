@@ -861,6 +861,12 @@ export interface AgentLogin {
   automatic: boolean
   /** Whether the owner's account shares reach this login. */
   shared: boolean
+  /** Whether sessions keep choosing the login at its plan limit, where Claude Code spends the account's usage credits. */
+  usage_credits?: boolean
+  /** While Claude's refusal at the limit has Cloudfield pass over a login with usage_credits on. */
+  credits_refused_until?: string
+  /** When a session on the login last reported spending usage credits, whatever usage_credits says. */
+  using_credits_at?: string
   position: number
   /** An added login's signed-out reason, the words a launch on it is refused with. */
   problem?: string
@@ -2000,7 +2006,7 @@ export interface AgentInfo {
   login_blocks_launch?: boolean
   /** The launch mode the agent starts in unless asked otherwise. */
   default_mode?: 'tui' | 'acp'
-  /** Whether the agent prefers Enhanced, installed yet or not. */
+  /** Whether setup recommends Enhanced and starts on it, installed yet or not. */
   enhanced_default?: boolean
   /** Whether a running run can switch between Standard and Enhanced. */
   switchable?: boolean

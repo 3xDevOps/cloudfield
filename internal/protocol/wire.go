@@ -603,6 +603,11 @@ const FeatureLoginsPerUseUnshared = "logins-per-use-unshared"
 // ignores shared and adds the login by FeatureLoginsPerUseUnshared's rule.
 const FeatureLoginsShareChoice = "logins-share-choice"
 
+// FeatureLoginsUsageCredits marks a server that serves
+// agent.login.usage_credits. An older server refuses it as an unknown
+// method.
+const FeatureLoginsUsageCredits = "logins-usage-credits"
+
 // FeatureLaunchWait marks a server whose run.launch takes wait and that
 // serves launch.waiting.*. An older server refuses wait as an unknown
 // param.
@@ -1490,8 +1495,9 @@ type AgentInfo struct {
 	// "acp" when enhanced mode is installed, else "tui": the mode a launch
 	// that names none starts in.
 	DefaultMode string `json:"default_mode"`
-	// EnhancedDefault: setup offers the enhanced install, and a background
-	// run uses it once installed.
+	// EnhancedDefault: setup recommends Enhanced and starts on it, installed
+	// yet or not. False for an agent a server definition overrides, whose
+	// command may serve no ACP.
 	EnhancedDefault bool `json:"enhanced_default"`
 	// EffortLevels are the effort or thinking levels a launch may pass;
 	// empty when the agent has no effort setting.
