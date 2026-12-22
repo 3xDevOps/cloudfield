@@ -26,7 +26,7 @@ func TestPrintLoginsInPriorityOrder(t *testing.T) {
 	var out bytes.Buffer
 	err := printLogins(&out, []loginUsage{
 		{
-			AgentLogin: protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max", Email: "ada@work.example.test", OrganizationID: "org-test1", OrganizationName: "Test Team", Automatic: true, Shared: true, UsageCredits: true, Position: 3},
+			AgentLogin: protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max", Email: "ada@work.example.test", OrganizationID: "org-test1", OrganizationName: "Test Team", Automatic: true, Shared: true, UsageCredits: true, UsageLimit: 60, Position: 3},
 			Usage:      &protocol.UsageProvider{Provider: "claude", Status: "stale", Error: "usage endpoint answered 429; showing the last read", Windows: []protocol.UsageWindow{{Label: "5h", UsedPercent: 12}, {Label: "7d", UsedPercent: 40.4}}},
 			Sessions:   []string{"run-test1", "run-test2"},
 		},
@@ -43,10 +43,10 @@ func TestPrintLoginsInPriorityOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `#  LOGIN    KIND          PLAN  EMAIL                  ORGANISATION  USAGE           AUTOMATIC  SHARES  CREDITS  BILLED   YOUR SESSIONS
-1  work     subscription  max   ada@work.example.test  Test Team     5h 12%, 7d 40%  on         on      on       -        2
-2  default  subscription  pro   ada@home.example.test  -             not read        on         off     off      -        0
-3  console  console       -     ada@org.example.test   org-test2     unavailable     off        on      off      per use  -
+	want := `#  LOGIN    KIND          PLAN  EMAIL                  ORGANISATION  USAGE           AUTOMATIC  SHARES  CREDITS  LIMIT  BILLED   YOUR SESSIONS
+1  work     subscription  max   ada@work.example.test  Test Team     5h 12%, 7d 40%  on         on      on       60%    -        2
+2  default  subscription  pro   ada@home.example.test  -             not read        on         off     off      -      -        0
+3  console  console       -     ada@org.example.test   org-test2     unavailable     off        on      off      -      per use  -
 usage of login work: usage endpoint answered 429; showing the last read
 usage of login default: account.usage: usage service not configured
 usage of login console: no usage for a Console login
@@ -863,9 +863,9 @@ func TestReadLoginsListsLoginsWhoseSessionsCouldNotBeRead(t *testing.T) {
 	if err := printLogins(&out, logins); err != nil {
 		t.Fatal(err)
 	}
-	want := `#  LOGIN    KIND  PLAN  EMAIL  ORGANISATION  USAGE   AUTOMATIC  SHARES  CREDITS  BILLED  YOUR SESSIONS
-1  default  -     -     -      -             5h 12%  off        off     off      -       -
-2  work     -     -     -      -             5h 12%  off        off     off      -       -
+	want := `#  LOGIN    KIND  PLAN  EMAIL  ORGANISATION  USAGE   AUTOMATIC  SHARES  CREDITS  LIMIT  BILLED  YOUR SESSIONS
+1  default  -     -     -      -             5h 12%  off        off     off      -      -       -
+2  work     -     -     -      -             5h 12%  off        off     off      -      -       -
 `
 	if out.String() != want {
 		t.Errorf("printLogins =\n%s\nwant\n%s", out.String(), want)
@@ -1001,6 +1001,48 @@ func TestRemoveLoginAsksOnlyAboutALoginItCanRemove(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "[y/N]") || remove.params() == nil {
 		t.Fatalf("removing the default login printed %q and called the server %v; want no question and the server asked", out.String(), remove.params() != nil)
+	}
+}
+
+func TestAgentLoginsLimit(t *testing.T) {
+	set := &fakeReply{result: struct{}{}}
+	fakeLinkedServer(t, map[string]*fakeReply{
+		protocol.MethodAgentLoginList:       {result: protocol.AgentLoginListResult{Agent: "claude", Logins: []protocol.AgentLogin{{ID: "default", Name: "default"}, {ID: "lgn-work000000", Name: "work"}}}},
+		protocol.MethodAgentLoginUsageLimit: set,
+	})
+	limit := func(args ...string) (string, error) {
+		return captureStdout(t, func() error { return agentLogins(append([]string{"limit"}, args...)) })
+	}
+	for _, tc := range []struct{ value, sent, out string }{
+		{"60", `{"agent":"claude","login_id":"lgn-work000000","usage_limit":60}`,
+			"login work: once its 5 hour or 7 day usage reads 60% or more, Cloudfield passes it over when another login has usage left; a session already running there keeps going\n"},
+		{"100", `{"agent":"claude","login_id":"lgn-work000000","usage_limit":100}`,
+			"login work: no usage limit; sessions start on it until its plan limit\n"},
+	} {
+		out, err := limit("work", tc.value)
+		if err != nil || out != tc.out || string(set.params()) != tc.sent {
+			t.Errorf("limit work %s = %q, %v, sent %s; want %q, sent %s", tc.value, out, err, set.params(), tc.out, tc.sent)
+		}
+	}
+	usage := named("usage: cloudfield agent logins limit <login> <percent>, from 5 to 100 in steps of 5")
+	for _, args := range [][]string{nil, {"work"}, {"work", "most"}, {"work", "60%"}, {"work", "60", "now"}} {
+		if _, err := limit(args...); err == nil || err.Error() != usage {
+			t.Errorf("limit %q = %v; want %q", args, err, usage)
+		}
+	}
+	for _, tc := range []struct {
+		refusal *protocol.Error
+		want    string
+	}{
+		{&protocol.Error{Code: protocol.CodeInvalidParams, Message: "usage_limit is a percent from 5 to 100, in steps of 5"}, "usage_limit is a percent from 5 to 100, in steps of 5"},
+		{&protocol.Error{Code: protocol.CodeMethodNotFound, Message: "method not found: " + protocol.MethodAgentLoginUsageLimit}, "the server is older than this CLI"},
+	} {
+		set.mu.Lock()
+		set.err = tc.refusal
+		set.mu.Unlock()
+		if _, err := limit("work", "62"); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("a refused limit = %v; want %q", err, tc.want)
+		}
 	}
 }
 
