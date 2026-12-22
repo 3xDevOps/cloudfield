@@ -151,7 +151,8 @@ func (g *relayGuest) ReadFile(req *guestpb.ReadFileRequest, out grpc.ServerStrea
 	if err := g.took(req.GetKey(), "read "+req.GetPath()); err != nil {
 		return err
 	}
-	return out.Send(&guestpb.FileChunk{Data: []byte("hello"), Size: 5})
+	data := []byte("key " + relayKey)
+	return out.Send(&guestpb.FileChunk{Data: data, Size: int64(len(data))})
 }
 
 func (g *relayGuest) Carry(req *guestpb.CarryRequest, out grpc.ServerStreamingServer[guestpb.CarryReply]) error {
@@ -377,7 +378,7 @@ func TestRelayCarriesASessionsCalls(t *testing.T) {
 		t.Fatalf("tree = %+v, %v", entries, err)
 	}
 	content, truncated, size, err := git.ReadFile(ctx, relayRun, "a.txt", 64)
-	if err != nil || string(content) != "hello" || truncated || size != 5 {
+	if err != nil || string(content) != "key "+relayKey || truncated || size != int64(len(content)) {
 		t.Fatalf("read = %q, %v, %d, %v", content, truncated, size, err)
 	}
 	if err = git.WriteFile(ctx, relayRun, "b.txt", []byte("written"), ""); err != nil {
@@ -478,14 +479,6 @@ func TestRelayRefusesEveryKeyButTheSessions(t *testing.T) {
 		calls := map[string]func() error{
 			"setup": func() error {
 				_, err := api.Setup(ctx, &guestpb.SetupRequest{Checkouts: []*guestpb.Checkout{{Key: key}}})
-				return err
-			},
-			"switch": func() error {
-				_, err := api.Switch(ctx, &guestpb.SwitchRequest{Checkout: &guestpb.Checkout{Key: key}})
-				return err
-			},
-			"switch of none": func() error {
-				_, err := api.Switch(ctx, &guestpb.SwitchRequest{})
 				return err
 			},
 			"head": func() error {
@@ -629,6 +622,11 @@ func TestRelayKeepsTheGuestsFailure(t *testing.T) {
 		t.Fatalf("head answered %v, want the guest's reason in the session's ID", err)
 	}
 
+	g.failWith(guest.GitStatus(&guest.GitError{Reason: guest.GitReason("held-by-" + relayKey), Message: "held"}))
+	if _, err = git.Head(ctx, relayRun); !errors.As(err, &failure) || failure.Reason != guest.GitReason("held-by-"+relayRun) || failure.Message != "held" {
+		t.Fatalf("head answered %v, want the reason in the session's ID", err)
+	}
+
 	g.failWith(status.Error(codes.ResourceExhausted, "the checkout is full"))
 	if _, err = git.Head(ctx, relayRun); status.Code(errors.Unwrap(err)) != codes.ResourceExhausted || !strings.Contains(err.Error(), "the checkout is full") {
 		t.Fatalf("head answered %v, want the guest's own status", err)
@@ -654,7 +652,7 @@ func TestRelayEndsTheGuestsCallWithTheControllers(t *testing.T) {
 	}
 }
 
-func TestRelayLeavesAHelpersTreeUnimplemented(t *testing.T) {
+func TestRelayLeavesHelperTreesAndSpareClaimsUnimplemented(t *testing.T) {
 	g, conn := relayed(t)
 	api := guestpb.NewGitClient(conn)
 	ctx := relayContext(t)
@@ -664,6 +662,9 @@ func TestRelayLeavesAHelpersTreeUnimplemented(t *testing.T) {
 		}
 		if _, err := api.Park(ctx, &guestpb.ParkRequest{Key: key}); status.Code(err) != codes.Unimplemented {
 			t.Errorf("park of %q answered %v", key, err)
+		}
+		if _, err := api.Switch(ctx, &guestpb.SwitchRequest{Checkout: &guestpb.Checkout{Key: key}}); status.Code(err) != codes.Unimplemented {
+			t.Errorf("switch of %q answered %v", key, err)
 		}
 	}
 	if got := g.seen(); len(got) != 0 {

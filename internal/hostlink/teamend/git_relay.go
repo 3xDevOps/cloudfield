@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/anypb"
 
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
@@ -22,19 +23,17 @@ import (
 // ID, which the relay gives the guest as the machine's key. Any other key
 // is refused as unknown, the machine's own included. What the guest says
 // of the machine's key comes back as the session's ID. Cut and Park name
-// a helper's tree, which no session on a worker has: they stay
-// unimplemented.
+// a helper's tree and Switch claims a spare, neither of which a worker
+// holds: they stay unimplemented.
 type relay struct {
 	guestpb.UnimplementedGitServer
 	logical, physical string
 	git               guestpb.GitClient
 }
 
-var errNoCheckout = status.Error(codes.NotFound, "no such checkout")
-
 func (r *relay) key(key string) (string, error) {
 	if key != r.logical {
-		return "", errNoCheckout
+		return "", status.Error(codes.NotFound, "no such checkout")
 	}
 	return r.physical, nil
 }
@@ -59,15 +58,27 @@ func (r *relay) words(s string) string {
 	return strings.ReplaceAll(s, r.physical, r.logical)
 }
 
-// back is the guest's failure as the controller reads it: the same code
-// and details, in words.
+// back is the guest's failure as the controller reads it: the same code,
+// in words, with the reason of a git failure in words too.
 func (r *relay) back(err error) error {
 	st, ok := status.FromError(err)
-	if !ok || !strings.Contains(st.Message(), r.physical) {
+	if !ok {
 		return err
 	}
 	p := st.Proto()
 	p.Message = r.words(p.GetMessage())
+	for i, detail := range p.GetDetails() {
+		failure := &guestpb.GitFailure{}
+		if detail.UnmarshalTo(failure) != nil {
+			continue
+		}
+		failure.Reason = r.words(failure.GetReason())
+		packed, packErr := anypb.New(failure)
+		if packErr != nil {
+			return status.Error(codes.Internal, "the guest's failure cannot be passed on")
+		}
+		p.Details[i] = packed
+	}
 	return status.FromProto(p).Err()
 }
 
@@ -215,13 +226,6 @@ func (r *relay) Setup(ctx context.Context, req *guestpb.SetupRequest) (*guestpb.
 		}
 	}
 	return reply, nil
-}
-
-func (r *relay) Switch(ctx context.Context, req *guestpb.SwitchRequest) (*guestpb.SwitchReply, error) {
-	if req.GetCheckout() == nil {
-		return nil, errNoCheckout
-	}
-	return unary(ctx, r, &req.Checkout.Key, req, r.git.Switch)
 }
 
 // Watch passes the diff watch on. A failed snapshot's event carries the
