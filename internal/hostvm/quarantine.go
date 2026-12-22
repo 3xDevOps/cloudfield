@@ -21,6 +21,14 @@ type Quarantiner interface {
 
 var _ Quarantiner = (*vm.Host)(nil)
 
+// MovedQuarantiner is the part of *vm.Host that goes on with a quarantine
+// only where the VM is proven moved. An engine without it finishes none.
+type MovedQuarantiner interface {
+	QuarantineMoved(ctx context.Context, key, id string, bind func(instance string) error) error
+}
+
+var _ MovedQuarantiner = (*vm.Host)(nil)
+
 // ErrQuarantineRefused is every refusal of a Quarantine that is proven to
 // have changed nothing: the engine found no VM it could quarantine and
 // nothing a quarantine left, and this machine has no binding of the ID,
@@ -203,6 +211,42 @@ func (t *Teams) Quarantine(ctx context.Context, team teamkey.Key, run string, ge
 	return s.quarantined.set(id, func(v *quarantine) { v.Moved = true })
 }
 
+// QuarantineMoved goes on with the quarantine id of generation of session
+// run of team only where the VM is proven moved, and begins none. This
+// machine's own record must bind id to exactly that session and
+// generation, and the engine, with the VM's lock held, must find the
+// folder of the instance that record names in the quarantine, none under
+// the session's name and the VM's unit not up (vm.Host.QuarantineMoved).
+// Only then is the move written down, as Quarantine does. Anything else
+// is an error: nothing is bound, claimed or moved by it.
+func (t *Teams) QuarantineMoved(ctx context.Context, team teamkey.Key, run string, generation int64, id string) error {
+	s, sc, _, err := t.quarantining(team, run, generation, id)
+	if err != nil {
+		return err
+	}
+	engine, ok := t.engine.(MovedQuarantiner)
+	if !ok {
+		return errors.New("this machine's engine goes on with no quarantine")
+	}
+	q, ok, err := s.quarantined.of(id)
+	switch {
+	case err != nil:
+		return err
+	case !ok || q.Run != run || q.Generation != generation || q.Instance == "":
+		return fmt.Errorf("session %s generation %d has no quarantine %s on this machine", run, generation, id)
+	}
+	err = engine.QuarantineMoved(ctx, sc.key(run), id, func(instance string) error {
+		if instance != q.Instance {
+			return fmt.Errorf("the quarantine %s does not hold the VM it was bound to", id)
+		}
+		return nil
+	})
+	if err != nil || q.Moved {
+		return err
+	}
+	return s.quarantined.set(id, func(v *quarantine) { v.Moved = true })
+}
+
 // FinishQuarantine forgets what this machine keeps, beside the VM and its
 // disks, of the generation whose VM the quarantine id of session run of
 // team moved: its streams, its recorded generation, the room its start
@@ -213,13 +257,19 @@ func (t *Teams) Quarantine(ctx context.Context, team teamkey.Key, run string, ge
 // It acts only on this machine's own record that Quarantine moved that
 // VM under id: any other session, generation or id is an error. While
 // generation is still the one recorded of run, the engine must find the
-// moved folder bound to the same VM and no VM under the session's name.
+// moved folder bound to the same VM, no VM under the session's name and
+// the VM's unit not up (vm.Host.QuarantineMoved): it begins no move.
 // A later generation recorded since keeps its record, its room and its
 // list. A create of the session at the engine is an error.
 func (t *Teams) FinishQuarantine(ctx context.Context, team teamkey.Key, run string, generation int64, id string) error {
-	s, sc, engine, err := t.quarantining(team, run, generation, id)
+	s, sc, _, err := t.quarantining(team, run, generation, id)
 	if err != nil {
 		return err
+	}
+	// The finish begins no move, whatever this machine's record says.
+	engine, ok := t.engine.(MovedQuarantiner)
+	if !ok {
+		return errors.New("this machine's engine goes on with no quarantine")
 	}
 	q, ok, err := s.quarantined.of(id)
 	switch {
@@ -240,7 +290,7 @@ func (t *Teams) FinishQuarantine(ctx context.Context, team teamkey.Key, run stri
 		return making
 	}
 	if recorded == generation {
-		err = engine.Quarantine(ctx, sc.key(run), id, func(instance string) error {
+		err = engine.QuarantineMoved(ctx, sc.key(run), id, func(instance string) error {
 			if instance != q.Instance {
 				return fmt.Errorf("the quarantine %s does not hold the VM it was bound to", id)
 			}
