@@ -1,7 +1,7 @@
 /* New session's route line (components/launch/route-line.tsx) and the stations block it runs along. The line spans
    the block's tracks as a subgrid, so each stop sits at the start of its station's track: one row of columns, or
    stacked down the leading edge where the page has no room for three columns of about 200px. */
-@custom-variant stacked (@container chat (width < 54em));
+@custom-variant launch-stacked (@container chat (width < 54em));
 
 @layer components {
   .route-stations {
@@ -15,7 +15,7 @@
     grid-auto-columns: minmax(0, 1fr);
     gap: --spacing(2) clamp(--spacing(4), 2.5cqw, --spacing(6));
 
-    @variant stacked {
+    @variant launch-stacked {
       grid-template-columns: var(--route-lane) minmax(0, 1fr);
       gap: --spacing(4) --spacing(3);
     }
@@ -29,7 +29,7 @@
     height: var(--route-lane);
     pointer-events: none;
 
-    @variant stacked {
+    @variant launch-stacked {
       grid-column: 1;
       grid-row: 1 / span var(--route-stops);
       grid-template-columns: none;
@@ -48,7 +48,7 @@
     height: calc(100% + 2 * var(--route-rise));
     mask-image: linear-gradient(to right, transparent, #000 var(--route-overhang));
 
-    @variant stacked {
+    @variant launch-stacked {
       top: calc(-1 * var(--route-overhang));
       left: 0;
       width: 100%;
@@ -66,7 +66,7 @@
   .route-arrive {
     stroke-dasharray: 0 0.8 1;
 
-    @variant stacked {
+    @variant launch-stacked {
       display: none;
     }
   }

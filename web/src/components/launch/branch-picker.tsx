@@ -50,7 +50,7 @@ export function BranchPicker({ workspaceID, defaultBranch, start, disabled, phon
   )
   return (
     <>
-      {/* It gives way first, to its select, so the starting point keeps its name. */}
+      {/* The starting point keeps a fixed share whatever its name, so a long name never folds the switch to its select. */}
       <RadioPills aria-label="Session branch" disabled={disabled} value={continuing ? 'continue' : 'new'} className="min-w-0"
         onValueChange={(mode) => {
           if (pr) onChange(undefined)
@@ -59,7 +59,7 @@ export function BranchPicker({ workspaceID, defaultBranch, start, disabled, phon
         <RadioPillsItem value="new">New</RadioPillsItem>
         <RadioPillsItem disabled={!name && !pr} value="continue">Continue</RadioPillsItem>
       </RadioPills>
-      {phone ? (
+      <span className="flex min-w-[7.5em] flex-1">{phone ? (
         <Dialog open={open && !disabled} onOpenChange={setOpen}>
           <DialogTrigger asChild>{trigger}</DialogTrigger>
           <DialogContent data-launch-option="" variant="bottom" aria-describedby={undefined} className="grid-rows-[auto_minmax(0,1fr)] overflow-hidden">
@@ -74,7 +74,7 @@ export function BranchPicker({ workspaceID, defaultBranch, start, disabled, phon
             {search}
           </PopoverContent>
         </Popover>
-      )}
+      )}</span>
     </>
   )
 }

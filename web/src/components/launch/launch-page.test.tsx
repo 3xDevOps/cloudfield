@@ -2046,6 +2046,25 @@ describe('new run', () => {
     })))
   })
 
+  it('brings the effort bars back for an agent whose bars fit, after one whose bars folded to a list', async () => {
+    vi.mocked(api.agentList).mockResolvedValue([claude({ effort_levels: ['low', 'high'] }), agentInfo({ name: 'aider', source: 'member', enhanced: 'none', effort_levels: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] })])
+    // Only seven bars are wider than their line; nothing else in jsdom measures.
+    const wide = (el: HTMLElement) => el.dataset.slot === 'level-bars' && el.querySelectorAll('[role=radio]').length > 5
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) { return wide(this) ? 300 : 0 })
+    const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return wide(this) ? 200 : 0 })
+    try {
+      await open()
+      expect(screen.getByRole('radiogroup', { name: 'Effort' })).toBeDefined()
+      await userEvent.click(within(agentRail()).getByRole('radio', { name: 'aider' }))
+      expect(await screen.findByRole('combobox', { name: 'Effort' })).toBeDefined()
+      await userEvent.click(within(agentRail()).getByRole('radio', { name: 'Claude Code' }))
+      expect(await screen.findByRole('radiogroup', { name: 'Effort' })).toBeDefined()
+    } finally {
+      scroll.mockRestore()
+      client.mockRestore()
+    }
+  })
+
   it('chooses an effort with one press on its bar, clears it with a second, and keeps auto as a chip after the bars', async () => {
     vi.mocked(api.agentList).mockResolvedValue([claude({ effort_levels: ['auto', 'low', 'high', 'max'] })])
     await open()

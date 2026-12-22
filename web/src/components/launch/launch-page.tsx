@@ -796,7 +796,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
         {/* Placed by the window's size alone, so a note or error appearing below never moves the box. */}
         <form
           id="launch-form"
-          className="mx-auto flex w-full max-w-250 flex-col px-3 pt-[max(--spacing(5),calc(40dvh_-_--spacing(40)))] pb-5 stacked:pt-5"
+          className="mx-auto flex w-full max-w-250 flex-col px-3 pt-[max(--spacing(5),calc(40dvh_-_--spacing(40)))] pb-5 launch-stacked:pt-5"
           onSubmit={(event) => { event.preventDefault(); submitIfReady() }}
         >
           <h2 data-slot="launch-heading" className="mb-6 text-center text-page-title text-text max-md:mb-4">What should the agent do?</h2>
