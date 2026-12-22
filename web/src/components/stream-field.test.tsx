@@ -134,7 +134,9 @@ describe('the stream field', () => {
         <div data-scroller ref={(el) => { if (el) el.scrollTop = 120 }}><div data-box /></div>
       </div>,
     )
-    await waitFor(() => expect(FakeWorker.sent.some((m) => m.type === 'layout')).toBe(true))
+    await waitFor(() => expect(document.querySelector<HTMLElement>('[data-slot=stream-field]')!.dataset.ready).toBeDefined(), { timeout: 10_000 })
+    // The worker rehearses once after its first field rests, and needs the canvas until then.
+    await act(() => new Promise((resolve) => setTimeout(resolve)))
     const laid = FakeWorker.sent.find((m) => m.type === 'layout')!
     expect(laid).toMatchObject({ layout: { cy: docked.top + docked.height / 2 + 120 } })
   })
