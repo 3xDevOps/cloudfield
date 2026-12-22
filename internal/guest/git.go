@@ -698,8 +698,9 @@ type UncarriedWork struct{ Kind, Name, Commit string }
 // Unkept is what a branch of the work of this Kind and Name would not hold:
 // the own work of the repository Nested, which is checked out in that
 // linked worktree or, with a Commit, which the history of that commit
-// moves. With no Nested, the work could not be searched.
-type Unkept struct{ Kind, Name, Nested, Commit string }
+// moves; or State, a file or ref in git's record of that linked worktree,
+// and the Commit it names. With neither, the work could not be searched.
+type Unkept struct{ Kind, Name, Nested, Commit, State string }
 
 // UncarriedList is what a checkout holds that a commit of it cannot carry,
 // and what branches of that would not hold. UnkeptRead is false from a
@@ -726,7 +727,7 @@ func (g *Git) Uncarried(ctx context.Context, key string) (UncarriedList, error) 
 		out.Work = append(out.Work, UncarriedWork{Kind: truncate(w.GetKind()), Name: truncate(w.GetName()), Commit: truncate(w.GetCommit())})
 	}
 	for _, u := range reply.GetUnkept() {
-		out.Unkept = append(out.Unkept, Unkept{Kind: truncate(u.GetKind()), Name: truncate(u.GetName()), Nested: truncate(u.GetNested()), Commit: truncate(u.GetCommit())})
+		out.Unkept = append(out.Unkept, Unkept{Kind: truncate(u.GetKind()), Name: truncate(u.GetName()), Nested: truncate(u.GetNested()), Commit: truncate(u.GetCommit()), State: truncate(u.GetState())})
 	}
 	return out, nil
 }

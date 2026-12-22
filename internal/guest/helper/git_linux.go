@@ -830,7 +830,7 @@ func (s *gitService) Uncarried(ctx context.Context, req *guestpb.UncarriedReques
 		reply.Work = append(reply.Work, &guestpb.UncarriedWork{Kind: w.Kind, Name: w.Name, Commit: w.Commit})
 	}
 	for _, u := range found.Unkept {
-		reply.Unkept = append(reply.Unkept, &guestpb.Unkept{Kind: u.Kind, Name: u.Name, Nested: u.Nested, Commit: u.Commit})
+		reply.Unkept = append(reply.Unkept, &guestpb.Unkept{Kind: u.Kind, Name: u.Name, Nested: u.Nested, Commit: u.Commit, State: u.State})
 	}
 	return reply, nil
 }

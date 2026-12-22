@@ -325,6 +325,10 @@ func refuseUnkeepable(found guest.UncarriedList) error {
 		if holder = fmt.Sprintf(cmp.Or(holder, "linked worktree %q"), u.Name); u.Kind == "" {
 			holder = "the checkout"
 		}
+		if u.State != "" {
+			reasons = append(reasons, fmt.Sprintf("git's record of %s has %q, which a branch of its commit does not hold", holder, u.State))
+			continue
+		}
 		reasons = append(reasons, describeNested(holder, u.Nested, u.Commit != ""))
 	}
 	if !found.UnkeptRead {
@@ -336,8 +340,8 @@ func refuseUnkeepable(found guest.UncarriedList) error {
 	return fmt.Errorf("it holds work that cannot be put on a branch: %s", strings.Join(reasons, "; "))
 }
 
-// describeNested says of holder that it has the nested repository at p
-// checked out or, with moves, that its commits move it. p is "" when
+// describeNested says of holder that it has files in the nested repository
+// at p or, with moves, that its commits move it. p is "" when
 // the search failed.
 func describeNested(holder, p string, moves bool) string {
 	switch {
@@ -346,7 +350,7 @@ func describeNested(holder, p string, moves bool) string {
 	case moves:
 		return fmt.Sprintf("%s moves nested repository %q to a commit that may be in the checkout alone", holder, p)
 	}
-	return fmt.Sprintf("%s has nested repository %q checked out, whose own work no branch holds", holder, p)
+	return fmt.Sprintf("%s has files in nested repository %q, which no branch holds", holder, p)
 }
 
 // keptBranchesOf names a branch for each commit of m that no ref of the

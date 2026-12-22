@@ -2539,12 +2539,13 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
   subsession's own branch cannot take its HEAD. Every member who reaches the
   workspace can fetch them, and nothing deletes them for you. It never writes
   over a branch, and answers with `not_kept`: files git ignores, uncommitted
-  files of a linked worktree outside the checkout, and what was staged apart
-  from the files are not saved. It is refused, with the reason and the checkout
+  files of a linked worktree outside the checkout, what was staged apart from
+  the files, and commits only a reflog names are not saved. It is refused, with the reason and the checkout
   left as it is, when the checkout holds something else no branch can hold: a
   merge, rebase, cherry-pick or revert in progress, a submodule or other
-  repository with work of its own or checked out in a linked worktree, a stash,
-  branch or worktree whose commits move one, work in a working copy, or files
+  repository with work of its own or with files in a linked worktree, a stash,
+  branch or worktree whose commits move one, a linked worktree with refs of its
+  own, a commit it was reset from or a bisect, work in a working copy, or files
   of a failed final commit. For a session VM, it
   uses a copy the server makes at the subsession's end while its parent is
   open; without one, as for a checkout kept before the server made such copies,

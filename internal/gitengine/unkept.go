@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"slices"
@@ -86,7 +87,7 @@ func (s *unkeptSearch) run(ctx context.Context, work []UncarriedWork) error {
 			continue
 		}
 		label := cmp.Or(w.dir, w.name)
-		if err = s.worktree(ctx, w, admin, label); err != nil {
+		if err = errors.Join(s.record(ctx, admin, label), s.worktree(ctx, w, admin, label)); err != nil {
 			s.found = append(s.found, guest.Unkept{Kind: uncarriedWorktree, Name: label})
 		}
 		if len(s.found) >= maxUnkept {
@@ -111,10 +112,94 @@ func (s *unkeptSearch) worktree(ctx context.Context, w linkedWorktree, admin, la
 			return belowErr
 		}
 		nested = append(nested, below...)
+		filled, filledErr := s.filledGitlinks(ctx, w, admin)
+		if filledErr != nil {
+			return filledErr
+		}
+		nested = append(nested, filled...)
 	}
 	slices.Sort(nested)
 	for _, p := range slices.Compact(nested) {
 		s.found = append(s.found, guest.Unkept{Kind: uncarriedWorktree, Name: label, Nested: p})
+	}
+	return nil
+}
+
+// filledGitlinks are the paths where a commit of the linked worktree w has
+// a nested repository and its folder has files, which git leaves out of a
+// commit and of its status, whether or not one is checked out there.
+func (s *unkeptSearch) filledGitlinks(ctx context.Context, w linkedWorktree, admin string) ([]string, error) {
+	_, head, err := resolveHEAD(worktreeGitReader(s.gitDir, admin))
+	if err != nil {
+		return nil, err
+	}
+	listed, _, err := s.e.gitBareBounded(ctx, s.store, -1, "ls-tree", "-r", "-z", head)
+	if err != nil {
+		return nil, err
+	}
+	var filled []string
+	for record := range strings.SplitSeq(listed, "\x00") {
+		if entry, name, ok := strings.Cut(record, "\t"); ok && strings.HasPrefix(entry, "160000 ") {
+			files, readErr := rootNames(s.tree.root, path.Join(w.dir, name))
+			if readErr != nil {
+				return nil, readErr
+			}
+			if len(files) > 0 {
+				filled = append(filled, name)
+			}
+		}
+	}
+	return filled, nil
+}
+
+// worktreeRecordFiles are what git keeps in the record of a linked worktree
+// that is nothing beside its commit, files and index. Its modules, refs and
+// ORIG_HEAD are read, and an unfinished operation is uncarried work.
+var worktreeRecordFiles = []string{"HEAD", "index", "commondir", "gitdir", "logs", "locked", "COMMIT_EDITMSG", "FETCH_HEAD", "modules", "refs", "ORIG_HEAD"}
+
+// record lists what git keeps in admin, the record of the linked worktree
+// label, that no keep saves: refs of its own and a commit it was reset from,
+// unless its HEAD holds them, and any other state, such as a bisect's.
+func (s *unkeptSearch) record(ctx context.Context, admin, label string) error {
+	state := func(name, commit string) {
+		s.found = append(s.found, guest.Unkept{Kind: uncarriedWorktree, Name: label, State: name, Commit: commit})
+	}
+	names, err := rootNames(s.gitDir, admin)
+	if err != nil {
+		return err
+	}
+	if len(names) == maxUnkept {
+		return errors.New("too many files")
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		if !slices.Contains(worktreeRecordFiles, name) && !strings.HasPrefix(name, "sharedindex.") &&
+			!slices.ContainsFunc(checkoutOperations, func(op struct{ file, name string }) bool { return op.file == name }) {
+			state(name, "")
+		}
+	}
+	_, head, err := resolveHEAD(worktreeGitReader(s.gitDir, admin))
+	if err != nil {
+		return err
+	}
+	refs, err := checkoutRefsWithin(s.gitDir, admin+"refs", maxUnkept, nil)
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(refs)) {
+		if !s.e.isAncestor(ctx, s.store, refs[name], head) {
+			state("refs/"+name, refs[name])
+		}
+	}
+	data, err := readGitFile(s.gitDir, admin+"ORIG_HEAD", maxCheckoutHeadBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if id := strings.TrimSpace(string(data)); !s.e.isAncestor(ctx, s.store, id, head) {
+		state("ORIG_HEAD", id)
 	}
 	return nil
 }

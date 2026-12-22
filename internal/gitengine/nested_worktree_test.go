@@ -173,3 +173,75 @@ func TestKeepWorkRefusesADivergedHeadThatMovesANestedRepository(t *testing.T) {
 		t.Fatalf("a refused keep made %q", made)
 	}
 }
+
+// A keep refuses a linked worktree that holds what neither its commit nor
+// its files show, naming it: a ref of its own, a commit it was reset from,
+// a bisect, or files where a submodule belongs. Two worktrees with one name
+// are told apart.
+func TestKeepWorkRefusesALinkedWorktreesOwnState(t *testing.T) {
+	record := func(t *testing.T, wt, name string) string {
+		return filepath.Join(runCheckoutGit(t, wt, "rev-parse", "--absolute-git-dir"), name)
+	}
+	for _, tc := range []struct {
+		name   string
+		inside bool
+		leave  func(t *testing.T, wt string)
+		want   string
+	}{
+		{"a ref of its own", false, func(t *testing.T, wt string) {
+			made := runCheckoutGit(t, wt, append(strings.Fields(testAuthor), "commit-tree", "-p", "HEAD", "-m", "only here", "HEAD^{tree}")...)
+			agentGit(t, wt, "update-ref", "refs/worktree/kept", made)
+		}, `"refs/worktree/kept"`},
+		{"a commit it was reset from", false, func(t *testing.T, wt string) {
+			commitRandom(t, wt, "dropped", 64)
+			agentGit(t, wt, "reset", "--quiet", "--hard", "HEAD~1")
+		}, `"ORIG_HEAD"`},
+		{"a bisect", false, func(t *testing.T, wt string) { agentGit(t, wt, "bisect", "start") }, `"BISECT_`},
+		{"a file git keeps for an unknown reason", false, func(t *testing.T, wt string) {
+			addFile(t, filepath.Dir(record(t, wt, "x")), "UNKNOWN_STATE")
+		}, `"UNKNOWN_STATE"`},
+		{"files where a submodule belongs", true, func(t *testing.T, wt string) {
+			if err := os.MkdirAll(filepath.Join(wt, "lib"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			addFile(t, filepath.Join(wt, "lib"), "new.go")
+		}, `"lib"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, repo, checkout := submoduleSession(t)
+			wt, twin := filepath.Join(t.TempDir(), "wt"), filepath.Join(t.TempDir(), "wt")
+			if tc.inside {
+				wt = filepath.Join(checkout, "wt")
+			}
+			for _, dir := range []string{twin, wt} {
+				agentGit(t, checkout, "worktree", "add", "--quiet", "--detach", dir)
+				commitRandom(t, dir, "theirs", 64)
+			}
+			tc.leave(t, wt)
+			if err := endCheckout(t, e, t.Context()); !errors.Is(err, ErrCheckoutKept) {
+				t.Fatalf("the end = %v, want the checkout kept", err)
+			}
+			_, keep := e.KeepWork(t.Context(), "run1")
+			for what, err := range map[string]error{"KeepRefusal": e.KeepRefusal("run1"), "KeepWork": keep} {
+				if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "linked worktree") {
+					t.Errorf("%s = %v, want it refused with %s named", what, err, tc.want)
+				}
+			}
+			if made := keptNames(t, repo); len(made) != 0 {
+				t.Errorf("a refused keep made %q", made)
+			}
+		})
+	}
+	t.Run("nothing but its commit", func(t *testing.T) {
+		e, repo, checkout := submoduleSession(t)
+		wt := filepath.Join(t.TempDir(), "wt")
+		agentGit(t, checkout, "worktree", "add", "--quiet", "--detach", wt)
+		commitRandom(t, wt, "theirs", 64)
+		if err := endCheckout(t, e, t.Context()); !errors.Is(err, ErrCheckoutKept) {
+			t.Fatalf("the end = %v, want the checkout kept", err)
+		}
+		if _, err := e.KeepWork(t.Context(), "run1"); err != nil || len(keptNames(t, repo)) != 1 {
+			t.Fatalf("KeepWork = %v with branches %q, want the worktree's", err, keptNames(t, repo))
+		}
+	})
+}

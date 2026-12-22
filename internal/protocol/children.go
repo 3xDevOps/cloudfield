@@ -202,7 +202,7 @@ type ChildKeptBranch struct {
 }
 
 // ChildNotKept is ChildKeepResult.NotKept.
-const ChildNotKept = "files git ignores, uncommitted files of a linked worktree outside the checkout, and what was staged apart from the files"
+const ChildNotKept = "files git ignores, uncommitted files of a linked worktree outside the checkout, what was staged apart from the files, and commits only a reflog names"
 
 // ChildKept is why the server kept the checkout of a child's branch.
 type ChildKept struct {

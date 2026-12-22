@@ -501,12 +501,14 @@ message UncarriedWork {
 // Unkept is what a branch of the work of this kind and name would not
 // hold: the own work of the repository nested, which is checked out in that
 // linked worktree or, with a commit, which the history of that commit
-// moves. With no nested, the work could not be searched.
+// moves; or state, a file or ref in git's record of that linked worktree,
+// and the commit it names. With neither, the work could not be searched.
 message Unkept {
   string kind = 1;
   string name = 2;
   string nested = 3;
   string commit = 4;
+  string state = 5;
 }
 
 message UncarriedReply {

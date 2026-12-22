@@ -3227,13 +3227,15 @@ func (x *UncarriedWork) GetCommit() string {
 // Unkept is what a branch of the work of this kind and name would not
 // hold: the own work of the repository nested, which is checked out in that
 // linked worktree or, with a commit, which the history of that commit
-// moves. With no nested, the work could not be searched.
+// moves; or state, a file or ref in git's record of that linked worktree,
+// and the commit it names. With neither, the work could not be searched.
 type Unkept struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	Nested        string                 `protobuf:"bytes,3,opt,name=nested,proto3" json:"nested,omitempty"`
 	Commit        string                 `protobuf:"bytes,4,opt,name=commit,proto3" json:"commit,omitempty"`
+	State         string                 `protobuf:"bytes,5,opt,name=state,proto3" json:"state,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3292,6 +3294,13 @@ func (x *Unkept) GetNested() string {
 func (x *Unkept) GetCommit() string {
 	if x != nil {
 		return x.Commit
+	}
+	return ""
+}
+
+func (x *Unkept) GetState() string {
+	if x != nil {
+		return x.State
 	}
 	return ""
 }
@@ -4517,12 +4526,13 @@ const file_git_proto_rawDesc = "" +
 	"\rUncarriedWork\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
-	"\x06commit\x18\x03 \x01(\tR\x06commit\"`\n" +
+	"\x06commit\x18\x03 \x01(\tR\x06commit\"v\n" +
 	"\x06Unkept\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
 	"\x06nested\x18\x03 \x01(\tR\x06nested\x12\x16\n" +
-	"\x06commit\x18\x04 \x01(\tR\x06commit\"\x96\x01\n" +
+	"\x06commit\x18\x04 \x01(\tR\x06commit\x12\x14\n" +
+	"\x05state\x18\x05 \x01(\tR\x05state\"\x96\x01\n" +
 	"\x0eUncarriedReply\x122\n" +
 	"\x04work\x18\x01 \x03(\v2\x1e.aether.guest.v1.UncarriedWorkR\x04work\x12/\n" +
 	"\x06unkept\x18\x02 \x03(\v2\x17.aether.guest.v1.UnkeptR\x06unkept\x12\x1f\n" +
