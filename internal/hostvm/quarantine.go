@@ -379,6 +379,10 @@ func (t *Teams) Running(ctx context.Context, team teamkey.Key, run string, gener
 	return running, t.CheckGeneration(team, run, generation)
 }
 
+// StaleGenerationError means the machine's records rule out reading
+// this generation, as distinct from a failure to read the records.
+type StaleGenerationError struct{ error }
+
 // CheckGeneration checks the machine's record of a team's VM without
 // opening its call journal. A create, removal or quarantine in progress
 // refuses the read. The caller checks again after reading the engine.
@@ -397,7 +401,7 @@ func (t *Teams) CheckGeneration(team teamkey.Key, run string, generation int64) 
 	removed, quarantined := &removals{path: filepath.Join(dir, "removals.json")}, &quarantines{path: filepath.Join(dir, "quarantines.json")}
 	if s != nil {
 		if left := s.standing(run, generation); left != nil {
-			return left
+			return &StaleGenerationError{left}
 		}
 		removed, quarantined = &s.removed, &s.quarantined
 	} else {
@@ -406,7 +410,7 @@ func (t *Teams) CheckGeneration(team teamkey.Key, run string, generation int64) 
 			return err
 		}
 		if gens.get(run) != generation {
-			return fmt.Errorf("session %s has no VM of generation %d that this machine made whole", run, generation)
+			return &StaleGenerationError{fmt.Errorf("session %s has no VM of generation %d that this machine made whole", run, generation)}
 		}
 	}
 	last, begun, err := removed.of(run)
@@ -414,7 +418,7 @@ func (t *Teams) CheckGeneration(team teamkey.Key, run string, generation int64) 
 		return err
 	}
 	if begun && last.Generation == generation && !last.Done {
-		return fmt.Errorf("session %s generation %d: the removal of its VM has begun", run, generation)
+		return &StaleGenerationError{fmt.Errorf("session %s generation %d: the removal of its VM has begun", run, generation)}
 	}
 	all, err := quarantined.read()
 	if err != nil {
@@ -422,7 +426,7 @@ func (t *Teams) CheckGeneration(team teamkey.Key, run string, generation int64) 
 	}
 	for id, q := range all {
 		if q.Run == run && q.Generation == generation {
-			return fmt.Errorf("session %s generation %d: the quarantine %s has begun on its VM", run, generation, id)
+			return &StaleGenerationError{fmt.Errorf("session %s generation %d: the quarantine %s has begun on its VM", run, generation, id)}
 		}
 	}
 	return nil

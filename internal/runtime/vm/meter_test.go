@@ -130,3 +130,20 @@ func TestSessionMetersPaused(t *testing.T) {
 		t.Fatalf("bare VM = %+v, %v", meters, err)
 	}
 }
+
+func TestSessionMetersSkipUnfinishedCreate(t *testing.T) {
+	h := newTeamHarness(t)
+	host := &Host{e: h.engine}
+	if err := os.MkdirAll(h.engine.dir(teamA+"-run-a"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	key := teamB + "-run-b"
+	h.createStarted(key, sessionSpec(key))
+	meters, err := host.SessionMeters(t.Context())
+	if err != nil || len(meters) != 1 || meters[0].VM.Key != key {
+		t.Fatalf("meters beside a VM without a record = %+v, %v", meters, err)
+	}
+	if use, err := meters[0].Read(t.Context()); err != nil || use.MemoryBytes == nil {
+		t.Fatalf("other team = %+v, %v", use, err)
+	}
+}

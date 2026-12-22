@@ -37,10 +37,16 @@ func (h *Host) SessionMeters(ctx context.Context) ([]SessionMeter, error) {
 			return nil, err
 		}
 		dir, err := os.Lstat(e.dir(key))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
 		rec, err := e.meterRecord(key)
+		if errors.Is(err, runtime.ErrNotFound) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}

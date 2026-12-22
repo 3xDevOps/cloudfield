@@ -117,6 +117,16 @@ func TestSampleInventoryRecovery(t *testing.T) {
 	if err != nil || len(vms) != 1 || vms[0].State != workersample.Awake {
 		t.Fatalf("inventory = %+v, %v", vms, err)
 	}
+	journal := filepath.Join(filepath.Dir(path), "quarantines.json")
+	if err := os.WriteFile(journal, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if use, err := vms[0].ReadUsage(t.Context()); err == nil || errors.Is(err, workersample.ErrStale) || use != (workersample.Usage{}) || reads != 0 {
+		t.Fatalf("unreadable journal = %+v, %v, reads = %d", use, err, reads)
+	}
+	if err := os.Remove(journal); err != nil {
+		t.Fatal(err)
+	}
 	for range 3 {
 		if use, err := vms[0].ReadUsage(t.Context()); !errors.Is(err, workersample.ErrStale) || use != (workersample.Usage{}) {
 			t.Fatalf("replacement = %+v, %v", use, err)

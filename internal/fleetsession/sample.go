@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/3xDevOps/cloudfield/internal/hostvm"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
@@ -93,7 +94,11 @@ func (r *Residents) sampleUsage(ctx context.Context, v workercheck.Resident, m v
 			return workersample.ErrStale
 		}
 		if err := r.teams.CheckGeneration(teamkey.Key(v.Team), v.Session, v.Generation); err != nil {
-			return fmt.Errorf("%w: %w", workersample.ErrStale, err)
+			var stale *hostvm.StaleGenerationError
+			if errors.As(err, &stale) {
+				return fmt.Errorf("%w: %w", workersample.ErrStale, err)
+			}
+			return err
 		}
 		return ctx.Err()
 	}
