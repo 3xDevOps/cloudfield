@@ -68,6 +68,13 @@ service Git {
   // not at from on its branch, or that holds a changed, untracked or
   // ignored file.
   rpc Switch(SwitchRequest) returns (SwitchReply);
+  // ApplyTree writes the files of a tree Install brought over a checkout
+  // that is at head with its index and its files as head has them: files
+  // are added, replaced and removed, with their modes and links. HEAD, the
+  // refs and the index stay as they are. A checkout whose files are the
+  // tree's already is left alone. It refuses any other checkout, a tree
+  // with a submodule and a file in the way that head does not hold.
+  rpc ApplyTree(ApplyTreeRequest) returns (ApplyTreeReply);
   // Tree, ReadFile, WriteFile, RenamePath, RemovePath and FileDiff are the
   // Files view's calls on the checkout, as the server's engine answers them
   // for a checkout on its own disk. A file travels in chunks, so neither end
@@ -296,6 +303,16 @@ message ObjectsRequest {
 message Chunk {
   bytes data = 1;
 }
+
+message ApplyTreeRequest {
+  string key = 1;
+  // head is the commit the checkout is at, and tree the tree whose files
+  // it gets: both full object ids.
+  string head = 2;
+  string tree = 3;
+}
+
+message ApplyTreeReply {}
 
 message HeadRequest {
   string key = 1;

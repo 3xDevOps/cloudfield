@@ -105,6 +105,9 @@ func New(cfg Config) (*Worker, error) {
 	return &Worker{cfg: cfg, state: state, links: map[*Link]struct{}{}, inForce: map[string]uint64{}}, nil
 }
 
+// Name is the worker ID this machine was configured with.
+func (w *Worker) Name() string { return w.cfg.Worker }
+
 // update applies change to a copy of the state and keeps it only once it
 // is stored.
 func (w *Worker) update(change func(*State)) error {

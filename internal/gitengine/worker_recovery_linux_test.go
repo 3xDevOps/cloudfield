@@ -101,6 +101,197 @@ func (g recoveryCheckout) Carry(_ context.Context, key string) (guest.CarryListi
 	return l, nil
 }
 
+// holds reports whether the replacement's files are tree's, staged over an
+// index that is tree's, where a path the checkout ignores stays.
+func (g recoveryCheckout) holds(tree string) bool {
+	g.t.Helper()
+	tmp := filepath.Join(g.t.TempDir(), "index")
+	g.git(tmp, nil, "read-tree", tree)
+	g.git(tmp, nil, "add", "-A")
+	return g.git(tmp, nil, "write-tree") == tree
+}
+
+// A published tree can hold a path the checkout ignores. The replacement's
+// stage over its head's index never holds that path, and the session's
+// files still return, also when the restore runs again.
+func TestRecoverFilesTheCheckoutIgnores(t *testing.T) {
+	cases := map[string]struct {
+		name   string
+		change func(t *testing.T, checkout string)
+	}{
+		"added by force under a committed rule": {name: "dist/out.js", change: func(t *testing.T, checkout string) {
+			writeCarryFile(t, filepath.Join(checkout, ".gitignore"), "dist/\n")
+			runCheckoutGit(t, checkout, "add", ".gitignore")
+			runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "commit", "--quiet", "-m", "ignore")...)
+			if err := os.Mkdir(filepath.Join(checkout, "dist"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeCarryFile(t, filepath.Join(checkout, "dist", "out.js"), "kept\n")
+			runCheckoutGit(t, checkout, "add", "-f", "dist/out.js")
+		}},
+		"ignored by a rule written after it": {name: "notes.txt", change: func(t *testing.T, checkout string) {
+			writeCarryFile(t, filepath.Join(checkout, "notes.txt"), "kept\n")
+			runCheckoutGit(t, checkout, "add", "notes.txt")
+			writeCarryFile(t, filepath.Join(checkout, ".gitignore"), "notes.txt\n")
+		}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			s := newCarriedSession(t)
+			c.change(t, s.checkout)
+			leaveUncommitted(t, s.checkout)
+			const key domain.RunID = "run1"
+			meta, err := s.e.readRunMeta(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			meta.Staged = gitOutput(t, s.checkout, "write-tree")
+			tree, head, _, err := s.e.StageCommit(ctx, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, carry, err := s.e.carryCheckout(ctx, key, meta, s.repo, nil)
+			if err != nil || carry == nil {
+				t.Fatalf("carry: %v, %v", carry, err)
+			}
+			store, err := s.e.snapshotStorePath(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			meta.VM = true
+			if err = s.e.writeRunMeta(key, meta); err != nil {
+				t.Fatal(err)
+			}
+			gitOutput(t, store, "fetch", "-q", s.checkout, "HEAD:refs/heads/"+meta.Branch)
+			if err = recordVMHead(key, store, head); err != nil {
+				t.Fatal(err)
+			}
+			gitOutput(t, store, "update-ref", "refs/aether/base", meta.Base+"^{tree}")
+			if _, err = s.e.recordWatchSnapshot(ctx, 0, key, meta.Base, head, func() (string, bool, error) {
+				fresh, retainErr := s.e.retainSnapshot(ctx, store, tree)
+				return tree, fresh, retainErr
+			}, nil); err != nil {
+				t.Fatal(err)
+			}
+			run := &domain.Run{ID: key, WorkspaceID: meta.Workspace, BaseCommit: meta.Base, Branch: meta.Branch, Machine: "first", VMGeneration: 3}
+
+			gitOutput(t, s.repo, "update-ref", "-d", "refs/heads/"+meta.Branch)
+			dir := filepath.Join(t.TempDir(), "replacement")
+			gitOutput(t, s.checkout, "clone", "-q", "-b", "main", "--no-local", "--single-branch", "--no-tags", s.repo, dir)
+			g := &recoveryCheckout{t: t, dir: dir}
+			got, err := s.e.PrepareWorkerGit(ctx, run, g)
+			if err != nil || got != head {
+				t.Fatalf("prepare: %q, %v", got, err)
+			}
+			gitOutput(t, dir, "switch", "-q", "-c", meta.Branch, got)
+			// The guest leaves files that are the tree's alone, and answers
+			// for the files it wrote only where they are the tree's.
+			written := 0
+			apply := func(_ context.Context, id domain.RunID, at, files string) error {
+				if id != key || at != head || files != tree {
+					return fmt.Errorf("apply %s, %s, %s", id, at, files)
+				}
+				if g.holds(files) {
+					return nil
+				}
+				written++
+				tmp := filepath.Join(t.TempDir(), "index")
+				g.git(tmp, nil, "read-tree", head)
+				g.git(tmp, nil, "read-tree", "--reset", "-u", files)
+				if !g.holds(files) {
+					return errors.New("the files written are not the tree's")
+				}
+				return nil
+			}
+			for i := 0; i < 2; i++ {
+				if err = s.e.RestoreWorkerGit(ctx, run, g, apply); err != nil {
+					t.Fatalf("restore %d: %v", i, err)
+				}
+				stage, stageErr := g.StageCommit(ctx, string(key))
+				if stageErr != nil || stage.Head != head || stage.Index != gitOutput(t, dir, "rev-parse", "HEAD^{tree}") {
+					t.Fatalf("stage: %+v, %v", stage, stageErr)
+				}
+				if stage.Tree == tree {
+					t.Fatalf("a stage over the head's index holds %s", c.name)
+				}
+				if !g.holds(tree) {
+					t.Fatal("the replacement's files are not the published tree's")
+				}
+				if data, readErr := os.ReadFile(filepath.Join(dir, c.name)); readErr != nil || string(data) != "kept\n" {
+					t.Fatalf("%s holds %q, %v", c.name, data, readErr)
+				}
+				if written != 1 {
+					t.Fatalf("the files were written %d times", written)
+				}
+				l, listErr := g.Carry(ctx, string(key))
+				if listErr != nil || !slices.Equal(l.Stashes, []string{s.stashNew, s.stashOld}) {
+					t.Fatalf("stashes %v, %v", l.Stashes, listErr)
+				}
+			}
+		})
+	}
+}
+
+// A head can track a path its own rule ignores. A tree without the path is
+// the checkout's only once the file is gone, also where the tree's other
+// files are there already.
+func TestApplyCheckoutTreeRemovesAFileTheHeadTracksAndIgnores(t *testing.T) {
+	ctx := t.Context()
+	s := newProofSession(t)
+	const key domain.RunID = "run1"
+	git := func(args ...string) string {
+		t.Helper()
+		return runCheckoutGit(t, s.checkout, append(strings.Fields(testAuthor), args...)...)
+	}
+	out, work := filepath.Join(s.checkout, "dist", "out.js"), filepath.Join(s.checkout, "work")
+	writeCarryFile(t, filepath.Join(s.checkout, ".gitignore"), "dist/\n")
+	if err := os.Mkdir(filepath.Dir(out), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeCarryFile(t, out, "built\n")
+	git("add", ".gitignore")
+	git("add", "-f", "dist/out.js")
+	git("commit", "--quiet", "-m", "built")
+	head := git("rev-parse", "HEAD")
+	git("rm", "--quiet", "--cached", "dist/out.js")
+	alone := git("write-tree")
+	writeCarryFile(t, work, "edited\n")
+	git("add", "work")
+	edited := git("write-tree")
+	git("reset", "--quiet", "--hard", head)
+
+	wrote := 0
+	for i := range 2 {
+		err := s.e.ApplyCheckoutTree(ctx, key, head, alone, func() error {
+			wrote++
+			return os.Remove(out)
+		})
+		if err != nil {
+			t.Fatalf("apply %d: %v", i, err)
+		}
+		if _, statErr := os.Lstat(out); !os.IsNotExist(statErr) || wrote != 1 {
+			t.Fatalf("apply %d: %d writes, and the file: %v", i, wrote, statErr)
+		}
+	}
+
+	unwritten := func() error {
+		t.Error("files that are not the head's were written over")
+		return nil
+	}
+	writeCarryFile(t, out, "built\n")
+	writeCarryFile(t, work, "edited\n")
+	if err := s.e.ApplyCheckoutTree(ctx, key, head, edited, unwritten); err == nil {
+		t.Fatal("files written in part were answered as the tree's")
+	}
+	if err := os.Remove(out); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.e.ApplyCheckoutTree(ctx, key, head, edited, unwritten); err != nil {
+		t.Fatalf("the tree's files were not answered as the tree's: %v", err)
+	}
+}
+
 func TestRecoverPublishedFilesAndGitWork(t *testing.T) {
 	ctx := t.Context()
 	s := newCarriedSession(t)
