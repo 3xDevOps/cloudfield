@@ -3,6 +3,8 @@ package vm
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -100,6 +102,9 @@ type remoteVM struct {
 	// unserved is a VM a create of this runtime made whose home and
 	// sockets its SessionStager does not serve yet.
 	unserved bool
+	// layout is Layout of the spec a create of this runtime sent, and
+	// empty for a VM known only from Hosts.Runs.
+	layout string
 	// groupFrozen is the host's last answer that its VM group is frozen, so a
 	// routed exec would stall on a frozen monitor; set from each List.
 	groupFrozen bool
@@ -325,6 +330,11 @@ func (m *remote) create(ctx context.Context, run string, host domain.HostID, gen
 		return err
 	}
 	v := &remoteVM{run: run, host: host, generation: generation, spec: hs, unserved: staged}
+	if staged {
+		if v.layout, err = Layout(hs); err != nil {
+			return err
+		}
+	}
 	m.mu.Lock()
 	m.vms[run] = v
 	m.mu.Unlock()
@@ -745,4 +755,76 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 		files = nil
 	}
 	return hs, files, ports, nil
+}
+
+// Layout is the sum of what of spec is no secret and stays the same when
+// a session's VM is made again on another machine: its image, user,
+// ceilings and setup script, its checkout but for the pack it is staged
+// from, its state disk and cache, and every part of its home and every
+// socket. The environment, the names of its secrets, the command and the
+// fingerprint are left out: a VM made again may be given new ones.
+func Layout(spec *hostpb.HostSpec) (string, error) {
+	if spec == nil {
+		return "", errors.New("vm runtime: no spec to take the layout of")
+	}
+	l := proto.CloneOf(spec)
+	l.Env, l.SecretEnv, l.Command, l.Fingerprint = nil, nil, nil, ""
+	for _, checkout := range l.GetCheckouts() {
+		checkout.PackDigest = ""
+	}
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(l)
+	if err != nil {
+		return "", fmt.Errorf("vm runtime: the layout of a spec: %w", err)
+	}
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// Layout is Layout of the spec this runtime's create of id sent to
+// another machine, and false for any other VM: one of this server, and
+// one known only from the record since this server started.
+func (r *Runtime) Layout(id runtime.ID) (string, bool) {
+	v, ok := r.onHost(id)
+	if !ok {
+		return "", false
+	}
+	r.remote.mu.Lock()
+	defer r.remote.mu.Unlock()
+	return v.layout, v.layout != ""
+}
+
+// Prepared is what a create of a session at one generation would send to
+// another machine and serve its VM. It is kept in memory only: the spec
+// holds the session's environment.
+type Prepared struct {
+	Spec  *hostpb.HostSpec
+	Files *home.Config
+	Ports map[uint32]string
+	// Layout is Layout of Spec.
+	Layout string
+}
+
+// Prepare is what a create of spec's session at generation would send
+// and serve, read from this server as that create would read it. It
+// sends nothing, serves nothing and changes no record of this runtime. It
+// is an error where sessions do not run on machines that stage their
+// disks, and for whatever such a create would refuse.
+func (r *Runtime) Prepare(ctx context.Context, spec runtime.Spec, generation int64) (Prepared, error) {
+	name, _, ok := vmFor(spec)
+	if !ok || !isSession(spec) || r.remote == nil {
+		return Prepared{}, errors.New("vm runtime: only a session that runs on another machine is prepared for one")
+	}
+	stager, staged := r.remote.hosts.(SessionStager)
+	if !staged {
+		return Prepared{}, errors.New("vm runtime: the machines sessions run on stage no disks")
+	}
+	p := Prepared{}
+	var err error
+	if p.Spec, p.Files, p.Ports, err = stagedSpec(ctx, stager, name, generation, spec, r.remote.trusted); err != nil {
+		return Prepared{}, err
+	}
+	if p.Layout, err = Layout(p.Spec); err != nil {
+		return Prepared{}, err
+	}
+	return p, nil
 }
