@@ -789,10 +789,10 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
             <div data-slot="launch-notes" className="mb-2.5 flex flex-col gap-2.5 empty:hidden">
               {offers}
             </div>
-            <div className="rounded-composer border border-seam bg-canvas shadow-field">
+            <div className="relative rounded-composer border border-seam bg-canvas shadow-field">
+              {/* The empty box's place, which never sticks. The field parts around it, so a longer task moves no line. */}
+              <div aria-hidden data-slot="launch-rest" className="pointer-events-none absolute inset-x-1 top-1 h-26" />
               <div data-slot="launch-box" className="sticky top-0 z-10 rounded-composer bg-canvas px-1 pt-1">
-                {/* The empty box's place. The field parts around it, so a longer task moves no line. */}
-                <div aria-hidden data-slot="launch-rest" className="pointer-events-none absolute inset-x-1 top-1 h-26" />
                 <LaunchBox
                   mode={mode}
                   task={task}

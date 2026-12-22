@@ -96,4 +96,14 @@ test('the field behind New session holds still while the task grows and the page
 
   expect(await layouts()).toBe(drawn)
   expect(await field.boundingBox()).toEqual(place)
+
+  // Drawn again while scrolled, it still parts around the box's place at the top.
+  await page.setViewportSize({ width: 1180, height: 720 })
+  await expect.poll(layouts).toBeGreaterThan(drawn)
+  await scroller.evaluate((el) => { el.scrollTop = 0 })
+  const off = () => field.evaluate((el) => {
+    const rest = el.parentElement!.querySelector('[data-slot="launch-rest"]')!.getBoundingClientRect()
+    return Math.round(rest.top + rest.height / 2 - el.getBoundingClientRect().top - Number.parseFloat((el as HTMLElement).style.getPropertyValue('--field-y')))
+  })
+  await expect.poll(off).toBe(0)
 })
