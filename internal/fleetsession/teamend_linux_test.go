@@ -43,6 +43,8 @@ import (
 type teamEnd struct {
 	b          *fleetsession.ReleaseBench
 	disks      *prepared
+	room       *room
+	scratch    string
 	controller ssh.Conn
 }
 
@@ -55,10 +57,11 @@ func newTeamEnd(t *testing.T, checkout []byte) *teamEnd {
 	}
 	budgets := linkwire.ExportBudgets{Header: time.Minute, Idle: time.Minute, Answer: time.Minute}
 	disks, packs := &prepared{}, &hoststage.Stager{Dir: t.TempDir(), MinFree: -1}
+	space, scratch := &room{}, t.TempDir()
 	tunnel := teamend.Streams{
 		Residents: b.Residents(), Export: &teamend.Export{Source: exports, Budgets: budgets},
 		Stage: &teamend.Stage{
-			Sessions: b.Sessions(), Disks: disks, Scratch: t.TempDir(), Turn: b.Residents().Staged,
+			Sessions: b.Sessions(), Disks: disks, Scratch: scratch, Turn: b.Residents().Staged,
 			Packs: func(teamkey.Key) (*hoststage.Stager, error) { return packs, nil },
 		},
 		Admitted: func(context.Context, string, int64) (workercheck.Admission, error) {
@@ -123,7 +126,7 @@ func newTeamEnd(t *testing.T, checkout []byte) *teamEnd {
 		}
 	}()
 	t.Cleanup(func() { _ = controller.Close() })
-	return &teamEnd{b: b, disks: disks, controller: controller}
+	return &teamEnd{b: b, disks: disks, room: space, scratch: scratch, controller: controller}
 }
 
 // open opens one guest stream to the machine with payload.
