@@ -190,16 +190,25 @@ func TestACertifiedWorkerIsAdmittedBeforeItCarriesAnything(t *testing.T) {
 	t.Parallel()
 	a := &admissions{}
 	env := workerEnv(t, a)
-	w, err := dialWorker(t, env)
+	probe, err := dialWorker(t, env)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var rejected *ssh.OpenChannelError
-	if _, _, err = w.client.OpenChannel(hostproto.ChannelDown, nil); !errors.As(err, &rejected) || rejected.Reason != ssh.Prohibited {
+	if _, _, err = probe.client.OpenChannel(hostproto.ChannelDown, nil); !errors.As(err, &rejected) || rejected.Reason != ssh.Prohibited {
 		t.Fatalf("a down channel before the admission = %v", err)
 	}
+	// The first refusal is final: a claim that follows it on the same
+	// connection is not considered.
+	if _, err = probe.claim(linkwire.Claim{Certificate: "machine-certificate", Ref: strings.Repeat("ab", 32), Epoch: 3, Seq: 7}); !errors.As(err, &rejected) {
+		t.Fatalf("a claim after a refused channel = %v", err)
+	}
 	if conns, _, _ := a.read(); len(conns) != 0 {
-		t.Fatal("the hook was asked before the worker claimed anything")
+		t.Fatal("the hook was asked for a connection that was already refused")
+	}
+	w, err := dialWorker(t, env)
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	certificate, err := w.claim(linkwire.Claim{Certificate: "machine-certificate", Ref: strings.Repeat("ab", 32), Epoch: 3, Seq: 7})
@@ -369,6 +378,10 @@ func TestARefusedCertifiedWorkerCarriesNothing(t *testing.T) {
 	for name, open := range map[string]func(w *workerSide) error{
 		"a refused claim": func(w *workerSide) error {
 			_, err := w.claim(linkwire.Claim{Certificate: "machine-certificate", Ref: "ref", Epoch: 1, Seq: 1})
+			return err
+		},
+		"an admission of a version this server does not know": func(w *workerSide) error {
+			_, _, err := w.client.OpenChannel("cloudfield-worker-admit@2", []byte(`{"certificate":"c","ref":"r","epoch":1,"seq":1}`))
 			return err
 		},
 		"a claim with an unknown field": func(w *workerSide) error {
