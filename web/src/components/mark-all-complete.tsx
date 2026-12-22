@@ -52,11 +52,23 @@ export function MarkAllCompleteDialog({ workspaceID, readyOnly, onClose }: MarkA
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState<MarkAllResult>()
   const [attempt, setAttempt] = useState(0)
+  const [rechecking, setRechecking] = useState(false)
   useEffect(() => {
     let live = true
     api.runReviewFinished({ ...(workspaceID ? { workspace_id: workspaceID } : {}), ...(readyOnly ? { ready_only: true } : {}) }).then(
-      (read) => live && setCheck(read),
-      (err: unknown) => live && setError(errorSentence(err)),
+      (read) => {
+        if (!live) return
+        setCheck(read)
+        setError(undefined)
+        // A choice was made against the warnings shown then.
+        setSelected(new Set())
+        setRechecking(false)
+      },
+      (err: unknown) => {
+        if (!live) return
+        setError(errorSentence(err))
+        setRechecking(false)
+      },
     )
     return () => {
       live = false
@@ -64,10 +76,7 @@ export function MarkAllCompleteDialog({ workspaceID, readyOnly, onClose }: MarkA
   }, [workspaceID, readyOnly, attempt])
 
   const recheck = () => {
-    setCheck(undefined)
-    setError(undefined)
-    // A choice was made against the warnings shown then.
-    setSelected(new Set())
+    setRechecking(true)
     setAttempt((n) => n + 1)
   }
 
@@ -117,6 +126,7 @@ export function MarkAllCompleteDialog({ workspaceID, readyOnly, onClose }: MarkA
       error={error}
       selected={selected}
       running={running}
+      rechecking={rechecking}
       result={result}
       onSelect={setSelected}
       onRecheck={recheck}
@@ -128,13 +138,15 @@ export function MarkAllCompleteDialog({ workspaceID, readyOnly, onClose }: MarkA
 
 const warned = (row: RunReviewFinished) => Boolean(row.error) || row.warnings.length > 0
 
-export function MarkAllCompleteConfirm({ check, error, selected, running, result, onSelect, onRecheck, onConfirm, onCancel }: {
+export function MarkAllCompleteConfirm({ check, error, selected, running, rechecking, result, onSelect, onRecheck, onConfirm, onCancel }: {
   /** Undefined while the server checks. */
   check: RunReviewFinishedResult | undefined
   error?: string
   /** Warned sessions the member chose to close anyway. */
   selected: Set<string>
   running: boolean
+  /** A repeat of the check is on its way; what the last one said stays on screen. */
+  rechecking: boolean
   result?: MarkAllResult
   onSelect: (selected: Set<string>) => void
   onRecheck: () => void
@@ -151,6 +163,11 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
   const n = clean.length + left.length - leftOut
   // A failed check of every session, or of one, or one that ran out of time.
   const unchecked = check ? left.some((row) => row.error || row.warnings.some((w) => w.unconfirmed)) : Boolean(error)
+  const checkAgain = unchecked && (
+    <Button variant="quiet" size="sm" className="self-start text-ui-sm" busy={rechecking} disabled={running} onClick={onRecheck}>
+      Check again
+    </Button>
+  )
   const toggle = (id: string) => {
     const next = new Set(selected)
     if (!next.delete(id)) next.add(id)
@@ -216,7 +233,7 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
                       const id = `mark-all-${row.run_id}`
                       return (
                         <li key={row.run_id} className="flex min-w-0 shrink-0 gap-2.5 px-3 py-2">
-                          <Checkbox id={id} className="mt-0.5" checked={selected.has(row.run_id)} disabled={running} onCheckedChange={() => toggle(row.run_id)} />
+                          <Checkbox id={id} className="mt-0.5" checked={selected.has(row.run_id)} disabled={running || rechecking} onCheckedChange={() => toggle(row.run_id)} />
                           <div className="flex min-w-0 flex-col gap-1">
                             <label htmlFor={id} className="truncate text-ui">{label(row)}</label>
                             <CloseWarningLines check={row} run={runs[row.run_id]} onLeave={onCancel} />
@@ -225,6 +242,7 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
                       )
                     })}
                   </InsetList>
+                  {checkAgain}
                 </section>
               )}
               {clean.length > 0 && (
@@ -246,18 +264,14 @@ export function MarkAllCompleteConfirm({ check, error, selected, running, result
               )}
             </div>
           )}
-          {unchecked && !result && (
-            <Button variant="quiet" size="sm" className="self-start text-ui-sm" disabled={running} onClick={onRecheck}>
-              Check again
-            </Button>
-          )}
+          {!check && checkAgain}
         </div>
         <DialogFooter>
           <Button ref={cancel} variant="secondary" className={focusRingShown} disabled={running} onClick={onCancel}>
             {result ? 'Close' : 'Cancel'}
           </Button>
           {!result && (
-            <Button busy={running} disabled={!check || n === 0} onClick={onConfirm}>
+            <Button busy={running} disabled={!check || rechecking || n === 0} onClick={onConfirm}>
               Mark {n} complete
             </Button>
           )}

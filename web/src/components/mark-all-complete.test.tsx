@@ -108,10 +108,49 @@ describe('Mark all complete', () => {
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Warned run_w1' }))
     serve([...clean(1), warned('run_w1')], 0)
     fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
-    expect((await screen.findByRole('checkbox', { name: 'Warned run_w1' })).getAttribute('aria-checked')).toBe('false')
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Warned run_w1' }).getAttribute('aria-checked')).toBe('false'))
     expect(vi.mocked(api.runReviewFinished)).toHaveBeenCalledTimes(2)
     expect(vi.mocked(api.runReviewFinished)).toHaveBeenLastCalledWith({ workspace_id: 'wsp_1' })
     expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull()
+  })
+
+  const unread: RunReviewFinished = { ...warned('run_w1'), warnings: [], error: { code: -32603, message: 'store: database is locked' } }
+
+  it('keeps the list on screen and locks the choices while it checks again', async () => {
+    serve([...clean(1), unread], 0)
+    render(<MarkAllCompleteDialog onClose={vi.fn()} />)
+    const box = await screen.findByRole('checkbox', { name: 'Warned run_w1' }) as HTMLButtonElement
+    fireEvent.click(box)
+    const again = screen.getByRole('button', { name: 'Check again' })
+    expect(again.closest('section')).toBe(screen.getByRole('list', { name: 'Sessions with a close warning' }).closest('section'))
+    const answer = Promise.withResolvers<RunReviewFinishedResult>()
+    vi.mocked(api.runReviewFinished).mockReturnValueOnce(answer.promise)
+    again.focus()
+    fireEvent.click(again)
+
+    expect(screen.getByRole('button', { name: 'Check again' })).toBe(again)
+    expect(again.getAttribute('aria-busy')).toBe('true')
+    expect(document.activeElement).toBe(again)
+    expect(screen.getByText('Could not check: store: database is locked')).toBeTruthy()
+    expect(box.disabled).toBe(true)
+    expect(box.getAttribute('aria-checked')).toBe('true')
+    expect((screen.getByRole('button', { name: 'Mark 2 complete' }) as HTMLButtonElement).disabled).toBe(true)
+
+    answer.resolve({ runs: [...clean(1), unread], others: 0 })
+    await waitFor(() => expect(box.getAttribute('aria-checked')).toBe('false'))
+    expect(box.disabled).toBe(false)
+    expect(again.getAttribute('aria-busy')).toBeNull()
+    expect((screen.getByRole('button', { name: 'Mark 1 complete' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('shows why checking again failed, beside what the last check said', async () => {
+    serve([...clean(1), unread], 0)
+    render(<MarkAllCompleteDialog onClose={vi.fn()} />)
+    vi.mocked(api.runReviewFinished).mockRejectedValueOnce(new Error('the server did not answer'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Check again' }))
+    expect((await screen.findByRole('alert')).textContent).toContain('the server did not answer')
+    expect(screen.getByRole('checkbox', { name: 'Warned run_w1' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Check again' }).getAttribute('aria-busy')).toBeNull()
   })
 
   it('checks again after the whole check failed', async () => {
