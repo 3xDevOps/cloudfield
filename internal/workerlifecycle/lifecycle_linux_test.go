@@ -1,0 +1,504 @@
+package workerlifecycle
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/artifact"
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/fleetsession"
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/workercapture"
+	"github.com/3xDevOps/cloudfield/internal/workerplacement"
+	"github.com/3xDevOps/cloudfield/internal/workerpoint"
+	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
+	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+	"github.com/3xDevOps/cloudfield/internal/workerreplace"
+	"github.com/3xDevOps/cloudfield/wire/signed"
+)
+
+const testRun = domain.RunID("run-0000000001")
+
+var testNow = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+// records is Records in memory, with the store's rules for each write.
+type records struct {
+	placements map[domain.RunID]store.WorkerPlacement
+	causes     []string
+	calls      []store.WorkerCall
+	open       bool
+}
+
+func (r *records) WorkerPlacement(_ context.Context, run domain.RunID) (store.WorkerPlacement, error) {
+	p, ok := r.placements[run]
+	if !ok {
+		return store.WorkerPlacement{}, store.ErrNotFound
+	}
+	return p, nil
+}
+
+func (r *records) WorkerPlacements(context.Context) (map[domain.RunID]store.WorkerPlacement, error) {
+	held := map[domain.RunID]store.WorkerPlacement{}
+	for run, p := range r.placements {
+		if p.State != store.WorkerUnplaced {
+			held[run] = p
+		}
+	}
+	return held, nil
+}
+
+func (r *records) ReserveWorkerGeneration(_ context.Context, run domain.RunID, expect int64, _ time.Time) (int64, error) {
+	p := r.placements[run]
+	if p.State != store.WorkerUnplaced || p.Generation != expect {
+		return 0, store.ErrConflict
+	}
+	r.placements[run] = store.WorkerPlacement{State: store.WorkerPlacing, Generation: expect + 1}
+	return expect + 1, nil
+}
+
+func (r *records) PlaceRunOnWorker(_ context.Context, run domain.RunID, generation int64, worker string, _ time.Time) error {
+	p := r.placements[run]
+	if p.State != store.WorkerPlacing || p.Generation != generation {
+		return store.ErrConflict
+	}
+	r.placements[run] = store.WorkerPlacement{State: store.WorkerPlaced, Worker: worker, Generation: generation}
+	return nil
+}
+
+func (r *records) BeginWorkerRelease(_ context.Context, run domain.RunID, generation int64, _ time.Time) error {
+	p := r.placements[run]
+	if p.State != store.WorkerPlaced && p.State != store.WorkerReleasing || p.Generation != generation {
+		return store.ErrConflict
+	}
+	p.State = store.WorkerReleasing
+	r.placements[run] = p
+	return nil
+}
+
+func (r *records) UnplaceRun(_ context.Context, run domain.RunID, generation int64, cause string, _ time.Time) error {
+	p := r.placements[run]
+	if p.State == store.WorkerUnplaced || p.Generation != generation {
+		return store.ErrConflict
+	}
+	r.placements[run] = store.WorkerPlacement{State: store.WorkerUnplaced, Generation: generation}
+	r.causes = append(r.causes, cause)
+	return nil
+}
+
+func (r *records) NextWorkerCall(_ context.Context, _ domain.RunID, _ int64, op string, _ time.Time) (store.WorkerCall, error) {
+	if r.open {
+		last := r.calls[len(r.calls)-1]
+		if last.Op != op {
+			return store.WorkerCall{}, store.ErrConflict
+		}
+		return last, nil
+	}
+	c := store.WorkerCall{ID: fmt.Sprintf("call-%d", len(r.calls)), Seq: int64(len(r.calls)) + 4, Op: op}
+	r.calls, r.open = append(r.calls, c), true
+	return c, nil
+}
+
+func (r *records) AnswerWorkerCall(context.Context, string, string, string, time.Time) error {
+	if !r.open {
+		return store.ErrConflict
+	}
+	r.open = false
+	return nil
+}
+
+func (r *records) WorkerCallCount(context.Context, domain.RunID, int64) (int, error) {
+	return len(r.calls), nil
+}
+
+// placer answers each create and first boot with what the test set, and
+// keeps the reservation the test set.
+type placer struct {
+	created     []workerplacement.Want
+	booted      []int64
+	reply       *hostpb.CallReply
+	err         error
+	reservation workerplacement.Reservation
+	reserved    bool
+}
+
+func (p *placer) Create(_ context.Context, want workerplacement.Want, _ *hostpb.HostSpec) (*hostpb.CallReply, error) {
+	p.created = append(p.created, want)
+	return p.reply, p.err
+}
+
+func (p *placer) FirstBoot(_ context.Context, _ string, generation int64) (*hostpb.CallReply, error) {
+	p.booted = append(p.booted, generation)
+	return p.reply, p.err
+}
+
+func (p *placer) Reservation(string, int64) (workerplacement.Reservation, bool, error) {
+	return p.reservation, p.reserved, nil
+}
+
+// worker answers each call with what the test set, repeating the call's
+// ID, and lists the VMs the test set.
+type worker struct {
+	calls  []*hostpb.CallRequest
+	status string
+	text   string
+	err    error
+	vms    []*hostpb.VMState
+}
+
+func (w *worker) Call(_ context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	w.calls = append(w.calls, req)
+	if w.err != nil {
+		return nil, w.err
+	}
+	return &hostpb.CallReply{OpId: req.GetOpId(), Status: w.status, Error: w.text}, nil
+}
+
+func (w *worker) List(context.Context) (*hostpb.ListReply, error) {
+	if w.err != nil {
+		return nil, w.err
+	}
+	return &hostpb.ListReply{Vms: w.vms}, nil
+}
+
+func (w *worker) Export(context.Context, fleetsession.ExportRequest, func(fleetsession.Export) error) error {
+	return errors.New("no export in this test")
+}
+
+func (w *worker) Release(context.Context, workerrelease.Operation) (workerrelease.Confirmation, error) {
+	return workerrelease.Confirmation{}, errors.New("no release in this test")
+}
+
+type noPoints struct{}
+
+func (noPoints) SaveState(context.Context, workerrecovery.Session, workerrecovery.State) (artifact.Point, error) {
+	return artifact.Point{}, errors.New("no point in this test")
+}
+func (noPoints) CheckState(context.Context, artifact.Point) error { return nil }
+func (noPoints) StatePoints(context.Context, domain.RunID) ([]artifact.Point, error) {
+	return nil, nil
+}
+
+type fixture struct {
+	records *records
+	placer  *placer
+	workers map[string]*worker
+	lost    func(context.Context, workerrecovery.Session) (time.Time, error)
+	asked   int
+	life    *Lifecycle
+}
+
+// newFixture is a Lifecycle over fakes, with testRun unplaced at
+// generation 0 and worker-a reachable.
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := &fixture{
+		records: &records{placements: map[domain.RunID]store.WorkerPlacement{testRun: {State: store.WorkerUnplaced}}},
+		placer:  &placer{reply: &hostpb.CallReply{Status: hostcall.StatusDone}},
+		workers: map[string]*worker{"worker-a": {status: hostcall.StatusDone}},
+	}
+	f.lost = func(context.Context, workerrecovery.Session) (time.Time, error) {
+		return time.Time{}, errors.New("no fence is confirmed")
+	}
+	life, err := New(Config{
+		On:      true,
+		Scope:   workerplacement.Scope{Operator: "op", Team: "tlocal", Controller: "c", Epoch: 1},
+		Records: f.records, Placer: f.placer,
+		Reach: func(_ context.Context, name string) (Worker, bool, error) {
+			w, ok := f.workers[name]
+			if !ok {
+				return nil, false, errors.New("no link")
+			}
+			return w, false, nil
+		},
+		Recovery: noPoints{}, Points: noPoints{}, State: workerpoint.Mapping{Dir: "state", Target: "/state"},
+		Admitted: func(context.Context, domain.RunID, int64) (workercapture.Admitted, error) {
+			return workercapture.Admitted{}, errors.New("no admission is kept")
+		},
+		DB: new(store.DB), Objects: new(artifact.Folder), Kept: new(workerrelease.Deliveries),
+		Lost: func(ctx context.Context, src workerrecovery.Session) (time.Time, error) { return f.lost(ctx, src) },
+		Replacement: func(context.Context, workerrecovery.Session) (workerrecovery.Target, workerreplace.Replacement, error) {
+			f.asked++
+			return workerrecovery.Target{}, workerreplace.Replacement{}, errors.New("no replacement in this test")
+		},
+		Now: func() time.Time { return testNow },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.life = life
+	return f
+}
+
+// selected is the reservation of a create that selected worker-a.
+func selected(generation int64) workerplacement.Reservation {
+	return workerplacement.Reservation{
+		Worker:  "worker-a",
+		Request: workerplacement.Request{Session: string(testRun), Generation: generation, CreateID: "create-1", CreateBy: signed.At(testNow.Add(time.Minute))},
+	}
+}
+
+func (f *fixture) want(t *testing.T, want store.WorkerPlacement) {
+	t.Helper()
+	if got := f.records.placements[testRun]; got != want {
+		t.Fatalf("the session's record is %+v; want %+v", got, want)
+	}
+}
+
+func TestNothingIsMadeWhileOff(t *testing.T) {
+	t.Parallel()
+	if l, err := New(Config{}); !errors.Is(err, ErrOff) || l != nil {
+		t.Fatalf("New of an unset Config = %v, %v; want ErrOff", l, err)
+	}
+}
+
+// A create reserves the next generation before the placer is asked, and
+// the session is placed on the selected worker once that worker answered
+// that it made the sandbox. Asked again, nothing more is reserved or sent.
+func TestACreateReservesThenPlacesOnTheSelectedWorker(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.placer.reservation, f.placer.reserved = selected(1), true
+	end := testNow.Add(time.Hour)
+	placed := store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
+	for range 2 {
+		got, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end)
+		if err != nil || got != placed {
+			t.Fatalf("Create = %+v, %v; want %+v", got, err, placed)
+		}
+	}
+	f.want(t, placed)
+	if len(f.placer.created) != 1 || f.placer.created[0] != (workerplacement.Want{Session: string(testRun), Generation: 1, Class: "std", EndBy: end}) {
+		t.Fatalf("the placer was asked for %+v; want generation 1 once", f.placer.created)
+	}
+	if err := f.life.FirstBoot(t.Context(), testRun); err != nil || len(f.placer.booted) != 1 || f.placer.booted[0] != 1 {
+		t.Fatalf("FirstBoot: %v, booted %v; want generation 1", err, f.placer.booted)
+	}
+}
+
+// A create that fails, is interrupted or is not answered leaves the
+// session placing at the same generation: the next attempt asks for that
+// generation again, and nothing is unplaced.
+func TestAnUnansweredCreateKeepsItsGeneration(t *testing.T) {
+	t.Parallel()
+	for name, set := range map[string]func(*placer){
+		"no answer":   func(p *placer) { p.reply, p.err = nil, errors.New("the link ended") },
+		"failed":      func(p *placer) { p.reply = &hostpb.CallReply{Status: hostcall.StatusFailed} },
+		"interrupted": func(p *placer) { p.reply = &hostpb.CallReply{Status: hostcall.StatusInterrupted} },
+		"running":     func(p *placer) { p.reply = &hostpb.CallReply{Status: hostcall.StatusRunning} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.placer.reservation, f.placer.reserved = selected(1), true
+			set(f.placer)
+			for range 2 {
+				if _, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", testNow.Add(time.Hour)); !errors.Is(err, ErrUnsettled) {
+					t.Fatalf("Create: %v; want ErrUnsettled", err)
+				}
+			}
+			f.want(t, store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1})
+			if len(f.placer.created) != 2 || f.placer.created[1].Generation != 1 || len(f.records.causes) != 0 {
+				t.Fatalf("creates %+v, unplaced for %v; want generation 1 twice and no unplace", f.placer.created, f.records.causes)
+			}
+		})
+	}
+}
+
+// A create the worker refused made no sandbox, and so did one whose time
+// to start passed before a worker was selected: the session is unplaced
+// with the generation used, and the next create takes the one after.
+// Past its time with a worker selected the session stays placing.
+func TestACreateThatMadeNothingUsesItsGeneration(t *testing.T) {
+	t.Parallel()
+	end := testNow.Add(time.Hour)
+	t.Run("refused", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.placer.reservation, f.placer.reserved = selected(1), true
+		f.placer.reply = &hostpb.CallReply{Status: hostcall.StatusRefused, Error: "no room"}
+		if _, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end); !errors.Is(err, ErrRefused) {
+			t.Fatalf("Create: %v; want ErrRefused", err)
+		}
+		f.want(t, store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1})
+		f.placer.reply = &hostpb.CallReply{Status: hostcall.StatusDone}
+		f.placer.reservation = selected(2)
+		if got, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end); err != nil || got.Generation != 2 {
+			t.Fatalf("the next Create = %+v, %v; want generation 2", got, err)
+		}
+	})
+	t.Run("expired with no worker selected", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.placer.reply, f.placer.err = nil, workerplacement.ErrExpired
+		if _, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end); !errors.Is(err, workerplacement.ErrExpired) {
+			t.Fatalf("Create: %v; want ErrExpired", err)
+		}
+		f.want(t, store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1})
+		if len(f.records.causes) != 1 || f.records.causes[0] != CauseNotMade {
+			t.Fatalf("unplaced for %v; want %q", f.records.causes, CauseNotMade)
+		}
+	})
+	t.Run("expired with a worker selected", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.placer.reservation, f.placer.reserved = selected(1), true
+		f.placer.reply, f.placer.err = nil, workerplacement.ErrExpired
+		if _, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end); !errors.Is(err, ErrUnsettled) {
+			t.Fatalf("Create: %v; want ErrUnsettled", err)
+		}
+		f.want(t, store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1})
+	})
+}
+
+// A call on a sandbox is numbered after its create's three, is sent again
+// as the same call while its answer is not known, and takes the next
+// number once it is answered. A worker that cannot be reached is asked
+// nothing and no call is recorded.
+func TestCallsOnASandboxAreNumberedAndRepeated(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.records.placements[testRun] = store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
+	w := f.workers["worker-a"]
+	w.err = errors.New("the link ended")
+	for range 2 {
+		if err := f.life.Resume(t.Context(), testRun); !errors.Is(err, ErrUnsettled) {
+			t.Fatalf("Resume with no answer: %v; want ErrUnsettled", err)
+		}
+	}
+	w.err = nil
+	if err := f.life.Resume(t.Context(), testRun); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.calls) != 3 || w.calls[0].GetSeq() != 4 || w.calls[2].GetSeq() != 4 || w.calls[0].GetOpId() != w.calls[2].GetOpId() || w.calls[2].GetOp() != "resume" || w.calls[2].GetGeneration() != 1 {
+		t.Fatalf("calls sent: %v; want one resume numbered 4, three times", w.calls)
+	}
+	w.status, w.text = hostcall.StatusRefused, "not paused"
+	if err := f.life.Resume(t.Context(), testRun); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a refused Resume: %v; want ErrRefused", err)
+	}
+	if last := w.calls[len(w.calls)-1]; last.GetSeq() != 5 || last.GetOpId() == w.calls[0].GetOpId() {
+		t.Fatalf("the call after an answered one is %v; want a new call numbered 5", last)
+	}
+
+	delete(f.workers, "worker-a")
+	recorded := len(f.records.calls)
+	if err := f.life.Resume(t.Context(), testRun); err == nil || len(f.records.calls) != recorded {
+		t.Fatalf("Resume with no link: %v, %d calls recorded; want an error and %d", err, len(f.records.calls), recorded)
+	}
+	f.records.placements[testRun] = store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1}
+	if err := f.life.Resume(t.Context(), testRun); !errors.Is(err, ErrState) {
+		t.Fatalf("Resume of an unplaced session: %v; want ErrState", err)
+	}
+}
+
+// A replacement begins only on proof that the worker is lost. A worker
+// that does not answer, and a proof with no time, start nothing.
+func TestNoReplacementWithoutProofOfLoss(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	placed := store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
+	f.records.placements[testRun] = placed
+	delete(f.workers, "worker-a")
+	for _, lost := range []func(context.Context, workerrecovery.Session) (time.Time, error){
+		func(context.Context, workerrecovery.Session) (time.Time, error) {
+			return time.Time{}, errors.New("no fence is confirmed")
+		},
+		func(context.Context, workerrecovery.Session) (time.Time, error) { return time.Time{}, nil },
+	} {
+		f.lost = lost
+		if _, err := f.life.Replace(t.Context(), testRun); !errors.Is(err, ErrNotLost) {
+			t.Fatalf("Replace: %v; want ErrNotLost", err)
+		}
+	}
+	if f.asked != 0 {
+		t.Fatalf("a replacement was asked for %d times with no proof of loss", f.asked)
+	}
+	f.want(t, placed)
+	f.lost = func(_ context.Context, src workerrecovery.Session) (time.Time, error) {
+		if src != (workerrecovery.Session{Team: "tlocal", Worker: "worker-a", Run: testRun, Generation: 1}) {
+			t.Errorf("the loss was asked of %+v", src)
+		}
+		return testNow, nil
+	}
+	if _, err := f.life.Replace(t.Context(), testRun); err == nil || errors.Is(err, ErrNotLost) || f.asked != 1 {
+		t.Fatalf("Replace with proof: %v, asked %d; want the replacement asked for once", err, f.asked)
+	}
+	f.want(t, placed)
+}
+
+// A release that cannot read the create kept for the sandbox asks the
+// worker nothing and leaves the session placed.
+func TestAReleaseWithoutTheKeptCreateChangesNothing(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	placed := store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
+	f.records.placements[testRun] = placed
+	f.placer.reservation, f.placer.reserved = selected(1), true
+	if _, err := f.life.Release(t.Context(), testRun, Work{ID: "release-1", At: testNow, Wake: 1}); err == nil {
+		t.Fatal("a release went on with no create kept")
+	}
+	f.want(t, placed)
+}
+
+// Reconcile settles a create its worker lists and one that was never
+// sent, and leaves every other session as it is: silence, and a sandbox
+// that is not listed, unplace nothing.
+func TestReconcileSettlesOnlyWhatAWorkerOrTheRecordProves(t *testing.T) {
+	t.Parallel()
+	listedVM := []*hostpb.VMState{{RunId: string(testRun), Generation: 1, Booted: true}}
+	placing := store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1}
+	placed := store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
+	unsent := workerplacement.Reservation{Request: workerplacement.Request{CreateBy: signed.At(testNow.Add(-time.Second))}}
+	pending := workerplacement.Reservation{Request: workerplacement.Request{CreateBy: signed.At(testNow.Add(time.Minute))}}
+	for name, c := range map[string]struct {
+		was         store.WorkerPlacement
+		reservation *workerplacement.Reservation
+		vms         []*hostpb.VMState
+		silent      bool
+		now         store.WorkerPlacement
+		findings    int
+	}{
+		"placing, listed by its worker":      {was: placing, reservation: ptr(selected(1)), vms: listedVM, now: placed, findings: 1},
+		"placing, not listed":                {was: placing, reservation: ptr(selected(1)), now: placing, findings: 1},
+		"placing, its worker silent":         {was: placing, reservation: ptr(selected(1)), silent: true, now: placing, findings: 1},
+		"placing, never sent, past its time": {was: placing, reservation: &unsent, now: store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1}, findings: 1},
+		"placing, never sent, in its time":   {was: placing, reservation: &pending, now: placing, findings: 1},
+		"placing, no create asked for":       {was: placing, now: placing, findings: 1},
+		"placed and listed":                  {was: placed, vms: listedVM, now: placed},
+		"placed, not listed":                 {was: placed, now: placed, findings: 1},
+		"placed, its worker silent":          {was: placed, silent: true, now: placed, findings: 1},
+		"placed, listed at another generation": {was: placed, vms: []*hostpb.VMState{{RunId: string(testRun), Generation: 2, Booted: true}},
+			now: placed, findings: 1},
+		"releasing, still listed": {was: store.WorkerPlacement{State: store.WorkerReleasing, Worker: "worker-a", Generation: 1}, vms: listedVM,
+			now: store.WorkerPlacement{State: store.WorkerReleasing, Worker: "worker-a", Generation: 1}, findings: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.records.placements[testRun] = c.was
+			if c.reservation != nil {
+				f.placer.reservation, f.placer.reserved = *c.reservation, true
+			}
+			w := f.workers["worker-a"]
+			w.vms = c.vms
+			if c.silent {
+				w.err = errors.New("no answer")
+			}
+			findings, err := f.life.Reconcile(t.Context())
+			if err != nil || len(findings) != c.findings {
+				t.Fatalf("Reconcile = %+v, %v; want %d findings", findings, err, c.findings)
+			}
+			f.want(t, c.now)
+			if len(findings) == 1 && (findings[0].Was != c.was || findings[0].Now != c.now || findings[0].Run != testRun) {
+				t.Fatalf("the finding is %+v; want %+v then %+v", findings[0], c.was, c.now)
+			}
+		})
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
