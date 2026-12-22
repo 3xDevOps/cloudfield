@@ -114,8 +114,8 @@ func TestAStagedSessionNamesNoPathOfThisServer(t *testing.T) {
 	if _, err := r.Create(t.Context(), spec); err != nil {
 		t.Fatal(err)
 	}
-	if calls := hosts.sent(); !slices.Equal(calls, []string{"serve", "admit", "create"}) {
-		t.Fatalf("calls = %v; want the home and sockets held before the create is sent", calls)
+	if calls := hosts.sent(); !slices.Equal(calls, []string{"admit", "create", "serve"}) {
+		t.Fatalf("calls = %v; want the home and sockets served once the create is made", calls)
 	}
 	got := hosts.specs[0]
 	want := &hostpb.HostSpec{
@@ -252,18 +252,47 @@ func TestAStagedSessionWithNoStageIsNotCreated(t *testing.T) {
 	}
 }
 
-func TestAStagedSessionThatCannotBeServedIsNotCreated(t *testing.T) {
+// A VM is booted only after its home and sockets are served, and a Serve
+// that failed is tried again by the same create, which makes no second VM.
+func TestAStagedSessionIsNotBootedBeforeItIsServed(t *testing.T) {
 	hosts := newStagerHosts()
 	hosts.serveErr = errors.New("no unit for the home")
 	r := stagedRuntime(t, hosts)
-	if _, err := r.Create(t.Context(), stagedSessionSpec(t)); err == nil || !strings.Contains(err.Error(), "no unit for the home") {
+	spec := stagedSessionSpec(t)
+	if _, err := r.Create(t.Context(), spec); err == nil || !strings.Contains(err.Error(), "no unit for the home") {
 		t.Fatalf("create = %v; want the serve's own error", err)
 	}
-	if calls := hosts.sent(); !slices.Equal(calls, []string{"serve"}) {
-		t.Errorf("calls = %v; want no call to the machine", calls)
+	if err := r.Start(t.Context(), "vm-run-a"); err == nil || !strings.Contains(err.Error(), "not served yet") {
+		t.Fatalf("start = %v; want a refusal to boot a VM that is not served", err)
 	}
-	if _, ok := r.remote.on("run-a"); ok {
-		t.Error("a create that was never sent is routed to its machine")
+	if calls := hosts.sent(); !slices.Equal(calls, []string{"admit", "create", "serve"}) {
+		t.Fatalf("calls = %v; want no boot", calls)
+	}
+	hosts.serveErr = nil
+	id, err := r.Create(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.Start(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	if calls := hosts.sent(); !slices.Equal(calls, []string{"admit", "create", "serve", "admit", "create", "serve", "boot"}) {
+		t.Errorf("calls = %v; want the boot only after a serve that succeeded", calls)
+	}
+	if len(hosts.vms) != 1 || !proto.Equal(hosts.specs[0], hosts.specs[1]) {
+		t.Errorf("the second create made another VM or sent another spec: %d VMs", len(hosts.vms))
+	}
+}
+
+func TestNothingIsServedToASessionItsMachineRefused(t *testing.T) {
+	hosts := newStagerHosts()
+	hosts.refuse = "create"
+	r := stagedRuntime(t, hosts)
+	if _, err := r.Create(t.Context(), stagedSessionSpec(t)); !errors.Is(err, errRefused) {
+		t.Fatalf("create = %v; want the machine's refusal", err)
+	}
+	if slices.Contains(hosts.sent(), "serve") {
+		t.Error("a home was served to a session whose create was refused")
 	}
 }
 
