@@ -958,3 +958,61 @@ func TestStreamsAreTakenBeforeABootAndEndedAfterAStop(t *testing.T) {
 		t.Fatalf("calls on the worker: %v; want a stop then a boot", calls)
 	}
 }
+
+// Through Hosts a create of a session that had a sandbox is a return from
+// its recorded release, never a fresh one: with no record, or a record of
+// another generation, nothing is reserved, selected or staged. It holds
+// across a restart, which keeps only the store's records, and a retry
+// after a stage that failed stages from the same release again.
+func TestHostsMakesAReleasedSessionFromItsRelease(t *testing.T) {
+	t.Parallel()
+	src := store.WorkerReturn{Generation: 1, Worker: "worker-a", Operation: "release-1", Digest: [32]byte{7}, Wake: 3}
+	unplaced := store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1}
+	hosts := func(f *fixture) Hosts {
+		return Hosts{Life: f.life, Class: "std", EndBy: func(now time.Time) time.Time { return now.Add(time.Hour) }}
+	}
+	create := &hostpb.CallRequest{OpId: "op", RunId: string(testRun), Generation: 2, Op: "create", Spec: &hostpb.HostSpec{}}
+	for name, source := range map[string]*store.WorkerReturn{
+		"no record":                      nil,
+		"a record of another generation": {Generation: 3, Worker: "worker-a", Operation: "release-3", Digest: [32]byte{9}, Wake: 1},
+	} {
+		f := newFixture(t)
+		f.records.placements[testRun], f.records.made, f.records.source = unplaced, 1, source
+		f.placer.reservation, f.placer.reserved = selected(2), true
+		if _, err := hosts(f).Call(t.Context(), noWorker, create); !errors.Is(err, ErrState) {
+			t.Fatalf("%s: create: %v; want ErrState", name, err)
+		}
+		f.want(t, unplaced)
+		if f.placer.selects != 0 || len(f.staged) != 0 || len(f.placer.created) != 0 {
+			t.Fatalf("%s: selects %d, stages %d, creates %d; want none", name, f.placer.selects, len(f.staged), len(f.placer.created))
+		}
+	}
+
+	f := newFixture(t)
+	f.records.placements[testRun], f.records.made, f.records.source = unplaced, 1, &src
+	f.placer.reservation, f.placer.reserved = selected(2), true
+	if host, generation, err := hosts(f).Machine(t.Context(), string(testRun)); err != nil || host != noWorker || generation != 2 {
+		t.Fatalf("Machine of the released session = %q, %d, %v; want %q, 2", host, generation, err, noWorker)
+	}
+	f.stageErr = errors.New("a stored block did not read back")
+	if _, err := hosts(f).Call(t.Context(), noWorker, create); !errors.Is(err, ErrUnsettled) {
+		t.Fatalf("create with a stage that failed: %v; want ErrUnsettled", err)
+	}
+	// A restarted controller has the same records and a new Lifecycle.
+	again := newFixture(t)
+	again.records, again.placer = f.records, f.placer
+	restarted, err := New(func() Config { c := again.life.cfg; c.Records, c.Placer = f.records, f.placer; return c }())
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := Hosts{Life: restarted, Class: "std", EndBy: func(now time.Time) time.Time { return now.Add(time.Hour) }}.Call(t.Context(), noWorker, create)
+	if err != nil || reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("create after a restart = %v, %v; want done", reply, err)
+	}
+	if got := f.records.placements[testRun]; got != (store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 2}) {
+		t.Fatalf("the session's record is %+v; want placed on worker-a at generation 2", got)
+	}
+	if len(f.saved) != 1 || f.saved[0] != src || len(again.saved) != 1 || again.saved[0] != src || len(f.placer.created) != 1 {
+		t.Fatalf("saved stages %+v then %+v, creates %d; want the recorded release each time and one create", f.saved, again.saved, len(f.placer.created))
+	}
+}
