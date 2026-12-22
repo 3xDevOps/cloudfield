@@ -22,6 +22,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
@@ -350,6 +351,11 @@ type workerSessions struct {
 	state    workerpoint.Mapping
 	class    string
 	lifetime time.Duration
+	// build is what Config.Workers.Build gave, with running the SHA-256
+	// of the binary this process was started from; nil where none was
+	// given.
+	build   *WorkerBuild
+	running string
 }
 
 // startWorkerSessions composes cfg for the server whose data is under
@@ -450,6 +456,15 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 		Now: time.Now,
 	}); err != nil {
 		return nil, err
+	}
+	if cfg.Build != nil {
+		if cfg.Build.Artifact == "" || cfg.Build.Fleet == nil || cfg.Build.Workers == nil {
+			return nil, errors.New("sessions on workers: the build's evidence names its artifact and reads the fleet's and the workers' builds")
+		}
+		if s.running, err = fleetlink.BinarySHA256(); err != nil {
+			return nil, fmt.Errorf("sessions on workers: read this server's own binary: %w", err)
+		}
+		s.build = cfg.Build
 	}
 	w.opened = s.reconcile
 	return s, nil

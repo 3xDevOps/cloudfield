@@ -172,3 +172,57 @@ func TestACreateNamesTheCheckoutThisServerAnswered(t *testing.T) {
 		t.Fatal("a refused create left a checkout to stage")
 	}
 }
+
+// A session with the server's binary is made only while the recorded
+// artifact, this server's binary, the fleet's settings and every worker a
+// create may choose name one build. A missing or unequal input, a failed
+// read and no evidence at all each refuse.
+func TestWorkersRunTheServersOwnBuild(t *testing.T) {
+	t.Parallel()
+	const build = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+	const other = "ff112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+	both := map[string]string{"worker-a": build, "worker-b": "00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF"}
+	if err := sameBuild(build, build, build, both); err != nil {
+		t.Fatal(err)
+	}
+	for name, err := range map[string]error{
+		"no artifact":              sameBuild("", "", "", both),
+		"an artifact of no digest": sameBuild("latest", "latest", "latest", map[string]string{"worker-a": "latest"}),
+		"another server binary":    sameBuild(build, other, build, both),
+		"no server binary":         sameBuild(build, "", build, both),
+		"another fleet build":      sameBuild(build, build, other, both),
+		"no fleet build":           sameBuild(build, build, "", both),
+		"no worker":                sameBuild(build, build, build, nil),
+		"a worker of another":      sameBuild(build, build, build, map[string]string{"worker-a": build, "worker-b": other}),
+		"a worker of none":         sameBuild(build, build, build, map[string]string{"worker-a": ""}),
+	} {
+		if err == nil {
+			t.Fatalf("%s passed as the same build", name)
+		}
+	}
+
+	ctx := t.Context()
+	hosts := workerHosts{s: &workerSessions{}}
+	if err := hosts.SameBuild(ctx); err == nil {
+		t.Fatal("a server with no build evidence passed")
+	}
+	failed := errors.New("unread")
+	evidence := &WorkerBuild{
+		Artifact: build,
+		Fleet:    func(context.Context) (string, error) { return build, nil },
+		Workers:  func(context.Context) (map[string]string, error) { return both, nil },
+	}
+	hosts.s.build, hosts.s.running = evidence, build
+	if err := hosts.SameBuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	evidence.Fleet = func(context.Context) (string, error) { return build, failed }
+	if err := hosts.SameBuild(ctx); !errors.Is(err, failed) {
+		t.Fatalf("with the fleet's build unread: %v", err)
+	}
+	evidence.Fleet = func(context.Context) (string, error) { return build, nil }
+	evidence.Workers = func(context.Context) (map[string]string, error) { return both, failed }
+	if err := hosts.SameBuild(ctx); !errors.Is(err, failed) {
+		t.Fatalf("with the workers' builds unread: %v", err)
+	}
+}

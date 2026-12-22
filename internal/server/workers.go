@@ -52,6 +52,25 @@ type WorkerSessions struct {
 	// worker. Neither has a default.
 	Class    string
 	Lifetime time.Duration
+	// Build is what shows that the workers run this server's own binary.
+	// Nil, no session that has the server's binary is made on a worker.
+	Build *WorkerBuild
+}
+
+// WorkerBuild is the evidence a controller holds of the one build its
+// deployment runs. Every field is set, and nothing here is read from a
+// worker's link.
+type WorkerBuild struct {
+	// Artifact is the SHA-256, in hex, of the server artifact, recorded
+	// apart from the binary itself.
+	Artifact string
+	// Fleet answers the build the fleet's settings have every worker run
+	// now.
+	Fleet func(ctx context.Context) (string, error)
+	// Workers answers, for every worker a create of this team may choose
+	// now, the build that worker was last shown to run. A worker it
+	// leaves out is one no create may choose.
+	Workers func(ctx context.Context) (map[string]string, error)
 }
 
 // workerLinks is a server's running WorkerSessions: admit is

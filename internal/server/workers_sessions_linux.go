@@ -4,11 +4,16 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
+	"slices"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -42,7 +47,54 @@ type workerHosts struct {
 	s *workerSessions
 }
 
-var _ vm.SessionStager = workerHosts{}
+var (
+	_ vm.SessionStager = workerHosts{}
+	_ vm.BuildChecker  = workerHosts{}
+)
+
+// SameBuild is nil only while the recorded artifact, the binary this
+// server was started from, the build the fleet's settings name and the
+// build of every worker a create may choose are one and the same. Each is
+// read again at every call but the server's own, which cannot change
+// while it runs.
+func (h workerHosts) SameBuild(ctx context.Context) error {
+	b := h.s.build
+	if b == nil {
+		return errors.New("server: nothing shows which build the workers run")
+	}
+	fleet, err := b.Fleet(ctx)
+	if err != nil {
+		return fmt.Errorf("server: read the build the fleet's settings name: %w", err)
+	}
+	workers, err := b.Workers(ctx)
+	if err != nil {
+		return fmt.Errorf("server: read the builds the workers run: %w", err)
+	}
+	return sameBuild(b.Artifact, h.s.running, fleet, workers)
+}
+
+// sameBuild is nil only where artifact, running and fleet are one SHA-256
+// in hex and every worker of workers, of which there is at least one,
+// runs it.
+func sameBuild(artifact, running, fleet string, workers map[string]string) error {
+	sum, err := hex.DecodeString(artifact)
+	switch {
+	case err != nil || len(sum) != sha256.Size:
+		return errors.New("server: the recorded artifact is no SHA-256")
+	case !strings.EqualFold(running, artifact):
+		return fmt.Errorf("server: this server runs the binary with SHA-256 %s, not the recorded artifact %s", running, artifact)
+	case !strings.EqualFold(fleet, artifact):
+		return fmt.Errorf("server: the fleet's settings name the build %q, not the recorded artifact %s", fleet, artifact)
+	case len(workers) == 0:
+		return errors.New("server: no worker a create may choose is shown to run any build")
+	}
+	for _, worker := range slices.Sorted(maps.Keys(workers)) {
+		if !strings.EqualFold(workers[worker], artifact) {
+			return fmt.Errorf("server: worker %s is shown to run the build %q, not the recorded artifact %s", worker, workers[worker], artifact)
+		}
+	}
+	return nil
+}
 
 // Call keeps the checkout a create's spec names, with the record of its
 // pack, before the lifecycle takes the create: its stage sends that
