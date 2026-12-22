@@ -364,3 +364,26 @@ func TestARetirementUnderARemovalsActionIsRefused(t *testing.T) {
 		t.Errorf("the refused orders were bound, or handed on %d and %d times", len(retire.calls), len(remove.calls))
 	}
 }
+
+// The order's payload is these fields in this order and nothing else:
+// what its issuer signs and every other reader of it decodes.
+func TestARetirementOrdersEncodingIsFixed(t *testing.T) {
+	at := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	const want = `{"version":1,"operator":"example-operator","cell_id":"cell-test-1","worker_id":"worker-test-1",` +
+		`"order_id":"retire-1","action":"retire-held-vm","team_id":"tabcdefghijkl","epoch":3,"withdrawal_seq":17,` +
+		`"session":"run-held","generation":2,"create_id":"create0000000001","admission_epoch":2,` +
+		`"current_controller":"controller-now","actor":"operator-1","issued_at":"2026-12-22T12:00:00Z","not_after":"2026-12-22T12:10:00Z"}`
+	got, err := json.Marshal(RetireHeldVMOrder{
+		Version: 1, Operator: testOperator, CellID: testCell, WorkerID: testWorker, OrderID: "retire-1", Action: ActionRetireHeldVM,
+		TeamID: "tabcdefghijkl", Epoch: 3, WithdrawalSeq: 17, Session: "run-held", Generation: 2, CreateID: "create0000000001",
+		AdmissionEpoch: 2, CurrentController: "controller-now", Actor: "operator-1",
+		IssuedAt: signed.At(at), NotAfter: signed.At(at.Add(10 * time.Minute)),
+	})
+	if err != nil || string(got) != want {
+		t.Fatalf("the order's payload = %s, %v\nwant %s", got, err, want)
+	}
+	var back RetireHeldVMOrder
+	if err = signed.Decode([]byte(want), &back); err != nil {
+		t.Fatalf("the fixed payload is not read: %v", err)
+	}
+}
