@@ -13,6 +13,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/ptyhost"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
@@ -45,8 +46,9 @@ func (f *fakeRuns) ListActiveRuns(context.Context) ([]*domain.Run, error) {
 	return out, nil
 }
 
-// fakeTap serves each run's canned PTY output once and records which runs
-// were tapped.
+// fakeTap serves each run's canned PTY output once, refusing a later tap as
+// ptyhost.Host does for a session already read to its end, and records which
+// runs were tapped.
 type fakeTap struct {
 	mu     sync.Mutex
 	output map[domain.RunID][]byte
@@ -60,6 +62,9 @@ func (f *fakeTap) TapOutput(run domain.RunID) (io.ReadCloser, error) {
 		f.tapped = make(map[domain.RunID]int)
 	}
 	f.tapped[run]++
+	if f.tapped[run] > 1 {
+		return nil, ptyhost.ErrSessionEnded
+	}
 	return io.NopCloser(bytes.NewReader(f.output[run])), nil
 }
 
