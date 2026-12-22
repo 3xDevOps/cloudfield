@@ -82,7 +82,7 @@ func planMounts(checkouts, mounts []runtime.Mount, nestedDocker bool, dir string
 		case runtime.MountServerBinary:
 			p.mounts = append(p.mounts, guest.Mount{Volume: guest.VolumeHelper, Source: ".", Target: m.ContainerPath, ReadOnly: true})
 			continue
-		case runtime.MountRemoteHome:
+		case runtime.MountRemoteHome, runtime.MountRemoteOverlay, runtime.MountRemotePinned:
 			info, err := os.Stat(m.HostPath)
 			switch {
 			case err != nil:
@@ -92,7 +92,10 @@ func planMounts(checkouts, mounts []runtime.Mount, nestedDocker bool, dir string
 			case p.remoteHome != "" && p.remoteHome != m.HostPath:
 				return plan{}, fmt.Errorf("vm runtime: the home at %s is served by a second file service", m.ContainerPath)
 			}
-			p.mounts = append(p.mounts, guest.Mount{Volume: guest.VolumeHome, Source: strconv.Itoa(p.remoteShares), Target: m.ContainerPath, ReadOnly: m.ReadOnly})
+			p.mounts = append(p.mounts, guest.Mount{
+				Volume: guest.VolumeHome, Source: strconv.Itoa(p.remoteShares), Target: m.ContainerPath, ReadOnly: m.ReadOnly,
+				Overlay: m.Kind == runtime.MountRemoteOverlay, Pinned: m.Kind == runtime.MountRemotePinned,
+			})
 			p.remoteHome, p.remoteShares = m.HostPath, p.remoteShares+1
 			continue
 		}

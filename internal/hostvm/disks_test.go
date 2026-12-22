@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -239,5 +240,169 @@ func TestOnlyOneCheckoutWithAStateDiskIsTakenOnDisks(t *testing.T) {
 	}
 	if err := f.teams.Takes(run, 1, hostSpec(run)); err != nil {
 		t.Errorf("a VM with no disks: %v", err)
+	}
+}
+
+// fakeStreams keeps what it was asked to carry and to end.
+type fakeStreams struct {
+	err      error
+	bindings []Binding
+	sockets  []map[uint32]string
+	ended    []string
+}
+
+func (f *fakeStreams) Listen(_ context.Context, b Binding, sockets map[uint32]string) error {
+	f.bindings, f.sockets = append(f.bindings, b), append(f.sockets, sockets)
+	return f.err
+}
+
+func (f *fakeStreams) Unlisten(_ context.Context, team teamkey.Key, run string, generation int64) error {
+	f.ended = append(f.ended, fmt.Sprintf("%s/%s/%d", team, run, generation))
+	return nil
+}
+
+// streamSpec is diskSpec with a home, one part of each kind, and two
+// sockets, one of them also on a loopback port.
+func streamSpec(run string) *hostpb.HostSpec {
+	h := diskSpec(run)
+	h.Home = []*hostpb.HomeShare{
+		{Target: "/home/agent"},
+		{Target: "/home/agent/.gitconfig", ReadOnly: true},
+		{Target: "/home/agent/.cache", Overlay: true},
+		{Target: "/home/agent/.login.json", Pinned: true},
+	}
+	h.Sockets = []*hostpb.GuestSocket{
+		{Port: 1025, Path: "/run/aether/coord3.sock"},
+		{Port: 47630, Path: "/run/aether-omp/broker.sock", Loopback: true},
+	}
+	return h
+}
+
+func (f *disksFixture) bound(run string) *fakeDisks {
+	disks := &fakeDisks{bound: Bound{
+		Checkout: f.own(disksTeam, "disks", "checkouts", run), State: f.own(disksTeam, "disks", "state", run), StateTarget: "/var/lib/state",
+	}}
+	f.teams.BindDisks(disks)
+	return disks
+}
+
+func TestAHomeAndSocketsAreRefusedWhereNoStreamsAreBound(t *testing.T) {
+	const run = "run-streamsnone"
+	f := newDisksFixture(t)
+	f.bound(run)
+	for name, spec := range map[string]*hostpb.HostSpec{
+		"a home":  func() *hostpb.HostSpec { h := streamSpec(run); h.Sockets = nil; return h }(),
+		"sockets": func() *hostpb.HostSpec { h := streamSpec(run); h.Home = nil; return h }(),
+	} {
+		want := "does not take a VM with " + name + " yet"
+		if err := f.teams.Takes(run, 1, spec); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: Takes = %v", name, err)
+		}
+		if r := f.create(Stated(t.Context(), "create-1"), run, spec); r.GetStatus() != hostcall.StatusRefused || !strings.Contains(r.GetError(), want) {
+			t.Errorf("%s: create = %v", name, r)
+		}
+	}
+	if len(f.engine.specs) != 0 {
+		t.Errorf("made %d VMs", len(f.engine.specs))
+	}
+}
+
+func TestACreateWithAHomeAndSocketsReachesItsControllerByStreams(t *testing.T) {
+	const run = "run-streamsbound"
+	f := newDisksFixture(t)
+	disks := f.bound(run)
+	streams := &fakeStreams{}
+	f.teams.BindStreams(streams)
+	spec := streamSpec(run)
+	if err := f.teams.Takes(run, 1, spec); err != nil {
+		t.Fatalf("Takes = %v", err)
+	}
+	if r := f.create(Stated(t.Context(), "create-7"), run, spec); r.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("create = %v", r)
+	}
+	root := filepath.Join(f.dir, "teams", disksTeam.String(), "streams", run, "1")
+	coord, broker, files := filepath.Join(root, "1025", "coord3.sock"), filepath.Join(root, "47630", "broker.sock"), filepath.Join(root, "1023", "home.sock")
+	if len(streams.bindings) != 1 || streams.bindings[0].Team != disksTeam || streams.bindings[0].Run != run ||
+		streams.bindings[0].Generation != 1 || streams.bindings[0].Create != "create-7" {
+		t.Fatalf("listened for %+v", streams.bindings)
+	}
+	if want := map[uint32]string{1025: coord, 47630: broker, 1023: files}; !maps.Equal(streams.sockets[0], want) {
+		t.Errorf("sockets = %v, want %v", streams.sockets[0], want)
+	}
+	made := f.engine.specs[0]
+	want := []runtime.Mount{
+		{HostPath: coord, ContainerPath: "/run/aether/coord3.sock"},
+		{HostPath: filepath.Dir(broker), ContainerPath: "/run/aether-omp", Port: 47630},
+		{HostPath: files, ContainerPath: "/home/agent", Kind: runtime.MountRemoteHome},
+		{HostPath: files, ContainerPath: "/home/agent/.gitconfig", ReadOnly: true, Kind: runtime.MountRemoteHome},
+		{HostPath: files, ContainerPath: "/home/agent/.cache", Kind: runtime.MountRemoteOverlay},
+		{HostPath: files, ContainerPath: "/home/agent/.login.json", Kind: runtime.MountRemotePinned},
+	}
+	if len(made.Mounts) != 3+len(want) || !slices.Equal(made.Mounts[3:], want) {
+		t.Errorf("mounts = %+v, want the state, scratch and settings mounts and then %+v", made.Mounts, want)
+	}
+	if made.WorktreeHostPath != disks.bound.Checkout {
+		t.Errorf("the checkout is %s", made.WorktreeHostPath)
+	}
+
+	f.seq++
+	reply, err := f.teams.Call(t.Context(), &hostpb.CallRequest{OpId: fmt.Sprintf("op-%d", f.seq), RunId: run, Generation: 1, Seq: f.seq, Op: "destroy"})
+	if err != nil || reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("destroy = %v, %v", reply, err)
+	}
+	if want := []string{disksTeam.String() + "/" + run + "/1"}; !slices.Equal(streams.ended, want) {
+		t.Errorf("ended the streams of %v, want %v", streams.ended, want)
+	}
+}
+
+func TestStreamsTheEngineWouldReadAnotherWayRefuseTheCreate(t *testing.T) {
+	f := newDisksFixture(t)
+	streams := &fakeStreams{}
+	f.teams.BindStreams(streams)
+	i := 0
+	for name, change := range map[string]func(*hostpb.HostSpec){
+		"the file service's port":        func(h *hostpb.HostSpec) { h.Sockets[0].Port = 1023 },
+		"the helper's port":              func(h *hostpb.HostSpec) { h.Sockets[0].Port = 1024 },
+		"the git service's port":         func(h *hostpb.HostSpec) { h.Sockets[0].Port = 1100 },
+		"no port":                        func(h *hostpb.HostSpec) { h.Sockets[0].Port = 0 },
+		"one port twice":                 func(h *hostpb.HostSpec) { h.Sockets[1].Port = 1025 },
+		"a loopback port over 65535":     func(h *hostpb.HostSpec) { h.Sockets[1].Port = 70000 },
+		"a relative socket":              func(h *hostpb.HostSpec) { h.Sockets[0].Path = "run/coord3.sock" },
+		"a socket that climbs":           func(h *hostpb.HostSpec) { h.Sockets[0].Path = "/run/../etc/coord3.sock" },
+		"a socket at the root":           func(h *hostpb.HostSpec) { h.Sockets[0].Path = "/coord3.sock" },
+		"a relative home":                func(h *hostpb.HostSpec) { h.Home[0].Target = "home/agent" },
+		"a home over the root":           func(h *hostpb.HostSpec) { h.Home[0].Target = "/" },
+		"a read-only overlay":            func(h *hostpb.HostSpec) { h.Home[2].ReadOnly = true },
+		"a read-only pinned file":        func(h *hostpb.HostSpec) { h.Home[3].ReadOnly = true },
+		"an overlay that is also pinned": func(h *hostpb.HostSpec) { h.Home[2].Pinned = true },
+	} {
+		i++
+		run := fmt.Sprintf("run-streamsbad%d", i)
+		f.bound(run)
+		spec := streamSpec(run)
+		change(spec)
+		if err := f.teams.Takes(run, 1, spec); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+		if r := f.create(Stated(t.Context(), "create-1"), run, spec); r.GetStatus() != hostcall.StatusRefused {
+			t.Errorf("%s: create = %v", name, r)
+		}
+	}
+	if len(streams.bindings) != 0 || len(f.engine.specs) != 0 {
+		t.Errorf("listened %d times and made %d VMs", len(streams.bindings), len(f.engine.specs))
+	}
+}
+
+func TestStreamsThatDoNotListenRefuseTheCreate(t *testing.T) {
+	const run = "run-streamsdown"
+	f := newDisksFixture(t)
+	f.bound(run)
+	f.teams.BindStreams(&fakeStreams{err: errors.New("no room under " + f.dir)})
+	r := f.create(Stated(t.Context(), "create-1"), run, streamSpec(run))
+	if r.GetStatus() != hostcall.StatusRefused || strings.Contains(r.GetError(), f.dir) {
+		t.Errorf("create = %v; want a refusal that names no path of this machine", r)
+	}
+	if len(f.engine.specs) != 0 {
+		t.Errorf("made %d VMs", len(f.engine.specs))
 	}
 }
