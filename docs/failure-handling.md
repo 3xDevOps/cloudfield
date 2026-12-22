@@ -386,7 +386,9 @@ woken, which is inexact for unread mail from another session.
 A reported success puts the session up for review. A row above the message
 box on the session page says what is true of its work and names what closing
 affects, such as **Finished / merged into main** or **Finished / commits not
-merged into main**; its arrow opens the list. It offers the close that fits:
+merged into main**; its arrow opens the list. **Finished / merge not
+confirmed** means the check failed or ran out of time, so the commits may be merged.
+The row offers the close that fits:
 
 - **Mark complete** closes a live session as `completed`: it commits, publishes
   the backup branch and removes the sandbox like **Close**. An open PR or
@@ -430,7 +432,11 @@ is not filtered to another member.
 A session with a close warning is left out unless you check it: a kept
 checkout or a branch Cloudfield has not published, open subsessions, unread
 mail, or sessions waiting for it. An open pull request or unmerged commits
-are no warning here, as for **Mark complete**. The server checks each session
+are no warning here, as for **Mark complete**. Each warning says what closing
+does, such as `Closing stops them.` for open subsessions. If a check fails or
+runs out of time, **Check again** repeats it; your choices clear when the new answer arrives. The
+server first reads the open pull requests of the listed sessions' subsessions
+again from GitHub, and checks each session
 again as it closes it, against what the dialog showed you; one that changed
 since, such as one that gained a warning, reported again, was paused or was
 reopened, is not closed, and the dialog lists it with the server's error
@@ -483,7 +489,9 @@ Closing a session that others still depend on asks first. **Close session…**,
 and list what the close affects: protection, an open pull request, commits that
 are not merged, mail from other sessions, sessions waiting for this one to
 finish, and subsessions that close with it and what closing each of those
-affects. With any of these closing turns into a danger button
+affects. Mail the agent read before it reported success does not count,
+except a question it never answered. A subsession's unmerged commits have no
+warning of their own when the session above it holds them. With any of these closing turns into a danger button
 (**Close as abandoned**, or **Close anyway** for Mark complete from the
 actions menu) and Cancel holds the focus. The row on the session page names
 the same warnings itself and asks only over those other than an open pull
@@ -504,7 +512,7 @@ check; there the close goes ahead:
 
 ```
 Before closing run-d6ay38tj8j:
-  pull_request: Pull request acme/api#7 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z
+  pull_request: Pull request acme/api#7 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z. Closing leaves it open
     https://github.com/acme/api/pull/7
 Close anyway? [y/N]:
 ```

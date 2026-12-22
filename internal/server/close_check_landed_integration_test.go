@@ -66,7 +66,7 @@ func TestIntegrationCloseCheckReadsASquashMergeFromTheRepository(t *testing.T) {
 	}
 
 	before := check()
-	want := "Commits on " + branch + " are not merged into main"
+	want := "Commits on " + branch + " are not merged into main. The branch stays; merge it or open a pull request"
 	if before.MergedPullRequest || len(before.Warnings) != 1 || before.Warnings[0].Kind != protocol.CloseWarningUnmergedWork || before.Warnings[0].Detail != want {
 		t.Fatalf("before the merge: merged %v, warnings %+v; want not merged and one %q warning", before.MergedPullRequest, before.Warnings, want)
 	}

@@ -101,7 +101,7 @@ func TestRunReviewFinishedClosesOwnCleanSessions(t *testing.T) {
 		t.Fatalf("warned = %+v, want its unread message", w)
 	}
 	if w := got[unpublished.ID].Warnings; len(w) != 1 || w[0].Kind != protocol.CloseWarningUnpublished ||
-		w[0].Detail != "Checkout kept for branch feature: push refused" {
+		w[0].Detail != "Checkout kept for branch feature: push refused. Resume the session to save what it holds, or discard it and lose that work" {
 		t.Fatalf("unpublished = %+v, want its kept checkout", w)
 	}
 

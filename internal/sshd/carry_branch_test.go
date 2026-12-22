@@ -185,7 +185,9 @@ func TestASubsessionsBranchesReadByTheRuleOfWhoNamedThem(t *testing.T) {
 			hiddenWork = "Merge not confirmed for work on quokka-switched. Cloudfield backup: cloudfield/quokka-hidden"
 		}
 		for i, want := range []string{"Commits on cloudfield/typed-at-launch are not merged into " + cmp.Or(wantBase, "its base branch"), hiddenWork} {
-			if len(check.Runs) != 2 || !slices.ContainsFunc(check.Runs[i].Warnings, func(w protocol.CloseWarning) bool { return w.Detail == want }) {
+			if len(check.Runs) != 2 || !slices.ContainsFunc(check.Runs[i].Warnings, func(w protocol.CloseWarning) bool {
+				return w.Detail == want+". The branch stays; merge it or open a pull request"
+			}) {
 				t.Errorf("%s reads the close check %+v, want the warning %q", r.who, check.Runs, want)
 			}
 		}

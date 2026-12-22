@@ -286,6 +286,10 @@ export interface CloseWarning {
   /** On a pull_request warning: its number and when Aether last observed it. */
   number?: number
   observed_at?: string
+  /** On an unmerged_work warning: the check ran out of time, so the commits may be merged. */
+  unconfirmed?: boolean
+  /** On an awaited, messages or subsessions warning: the sessions it is about that the viewer cannot reach, left out of `run_ids`. */
+  other_sessions?: number
 }
 
 /** A run's close warnings, or the error reading them. */

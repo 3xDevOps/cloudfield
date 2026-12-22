@@ -99,7 +99,7 @@ var kept = map[string]fieldSet{
 	protocol.MethodAttentionList:    keepPaths("read_at", under("items[].", attentionKept), under("defaulted[].", attentionKept)),
 	protocol.MethodAttentionRequest: keepPaths("run_id options"),
 	protocol.MethodRunCloseCheck: keepPaths(under("runs[].", `run_id merged_pull_request warnings[].count
-		warnings[].number`)),
+		warnings[].number warnings[].unconfirmed warnings[].other_sessions`)),
 	protocol.MethodAccountUsage:     keepPaths("providers[].windows[].used_percent"),
 	protocol.MethodDailyEnvironment: keepPaths("revision installed enhanced_installed"),
 	protocol.MethodRunRoomList:      keepPaths("by_key", under("messages[].", roomMessageKept)),

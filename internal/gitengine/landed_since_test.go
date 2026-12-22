@@ -76,7 +76,8 @@ func (r *landedRepo) squash(into, branch string) {
 }
 
 // landed asks main twice, the second time from what the first remembered,
-// and then as a server that remembers nothing.
+// then as a server that remembers nothing, and as one whose git tries one
+// commit a process.
 func (r *landedRepo) landed(tip, since string, want bool, why string) {
 	r.t.Helper()
 	r.git("push", "-q", "--force", r.repo, "refs/heads/*:refs/heads/*")
@@ -95,6 +96,10 @@ func (r *landedRepo) landed(tip, since string, want bool, why string) {
 	kept := r.e.landed.seen
 	r.e.landed.seen = nil
 	ask("remembering nothing")
+	r.e.landed.seen = nil
+	restore := refuseBatches(r.t, r.e)
+	ask("remembering nothing, one by one")
+	restore()
 	r.e.landed.seen = kept
 }
 
