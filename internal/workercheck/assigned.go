@@ -117,7 +117,7 @@ func (w *Worker) OpenLinkFor(target DialTarget, certificate string, hostKey []by
 	case w.denied(l):
 		return nil, nil, fmt.Errorf("%w: team %s, controller %s", ErrDenied, l.Team, l.Controller)
 	}
-	if _, retiring := w.retiring[l.Team]; retiring {
+	if w.gated(l.Team) {
 		return nil, nil, fmt.Errorf("%w: %s", ErrRetiring, l.Team)
 	}
 	id := l.Team.String()

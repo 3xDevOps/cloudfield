@@ -33,8 +33,8 @@ type retiring struct {
 	a       *Accounts
 	ids     map[string]wakepool.ID
 
-	frozen         bool
-	vmErr, diskErr error
+	frozen                    bool
+	vmErr, diskErr, finishErr error
 	// moved is each call that put something aside.
 	moved []string
 }
@@ -87,6 +87,8 @@ func newRetiring(t *testing.T) *retiring {
 	return r
 }
 
+var errUnitUp = errors.New("the VM's unit is up")
+
 // use makes the hook, with its audit file at path.
 func (r *retiring) use(path string) {
 	r.t.Helper()
@@ -110,6 +112,14 @@ func (r *retiring) use(path string) {
 		if generation != 2 || create != "create0000000001" {
 			r.t.Errorf("the disks of generation %d and create %q were put aside", generation, create)
 		}
+		return nil
+	}
+	parts.Untouched = func(err error) bool { return errors.Is(err, errUnitUp) }
+	parts.FinishQuarantine = func(_ context.Context, team teamkey.Key, session string, _ int64, id string) error {
+		if r.finishErr != nil {
+			return r.finishErr
+		}
+		r.moved = append(r.moved, "finish "+team.String()+" "+session+" "+id)
 		return nil
 	}
 	check, err := r.s.RetireHeldVM(parts)
@@ -188,7 +198,8 @@ func TestAHeldVMIsPutAsideThenEndedThenForgotten(t *testing.T) {
 	if err := r.retire(nil); err != nil {
 		t.Fatal(err)
 	}
-	if len(r.moved) != 2 || r.moved[0][:3] != "vm " || r.moved[1][:6] != "disks " || r.moved[0][3:] != r.moved[1][6:] {
+	if len(r.moved) != 3 || r.moved[0][:3] != "vm " || r.moved[1][:6] != "disks " || r.moved[2][:7] != "finish " ||
+		r.moved[0][3:] != r.moved[1][6:] || r.moved[0][3:] != r.moved[2][7:] {
 		t.Fatalf("put aside: %v", r.moved)
 	}
 	if r.records(teamA, 2) || r.known(teamA) {
@@ -214,7 +225,7 @@ func TestAHeldVMIsPutAsideThenEndedThenForgotten(t *testing.T) {
 	if err := r.retire(nil); err != nil {
 		t.Fatalf("the order again: %v", err)
 	}
-	if len(r.moved) != 2 {
+	if len(r.moved) != 3 {
 		t.Errorf("the order again put aside: %v", r.moved)
 	}
 	if got := r.audited(); !slices.Equal(got, []string{"intent ", "outcome retired", "outcome retired"}) {
@@ -229,14 +240,17 @@ func TestAHeldVMThatIsNotPutAsideKeepsItsRecordAndCount(t *testing.T) {
 	for _, c := range []struct {
 		name       string
 		set, clear func(*retiring)
-		// moved is how much was put aside before the refusal, and intent
-		// whether the order got as far as its intent.
-		moved  int
-		intent bool
+		// moved is how much was put aside before the refusal, intent
+		// whether the order got as far as its intent, and bound whether
+		// it is left bound to its team.
+		moved         int
+		intent, bound bool
 	}{
 		{name: "the team is not held frozen", set: func(r *retiring) { r.frozen = false }, clear: func(r *retiring) { r.frozen = true }, intent: true},
-		{name: "the VM's unit is up", set: func(r *retiring) { r.vmErr = errors.New("the VM's unit is up") }, clear: func(r *retiring) { r.vmErr = nil }, intent: true},
-		{name: "the disks do not move", set: func(r *retiring) { r.diskErr = errors.New("no room beside the disks") }, clear: func(r *retiring) { r.diskErr = nil }, moved: 1, intent: true},
+		{name: "the VM's unit is up", set: func(r *retiring) { r.vmErr = errUnitUp }, clear: func(r *retiring) { r.vmErr = nil }, intent: true},
+		{name: "the VM does not move", set: func(r *retiring) { r.vmErr = errors.New("no room beside the VM") }, clear: func(r *retiring) { r.vmErr = nil }, intent: true, bound: true},
+		{name: "the disks do not move", set: func(r *retiring) { r.diskErr = errors.New("no room beside the disks") }, clear: func(r *retiring) { r.diskErr = nil }, moved: 1, intent: true, bound: true},
+		{name: "what is kept beside the VM is not forgotten", set: func(r *retiring) { r.finishErr = errors.New("the machine's record of the VM is not written") }, clear: func(r *retiring) { r.finishErr = nil }, moved: 2, intent: true, bound: true},
 		{name: "a link of the team is open", set: func(r *retiring) {
 			if _, _, err := r.connect(r.s, teamA, 4, r.current); err != nil {
 				r.t.Fatal(err)
@@ -258,6 +272,16 @@ func TestAHeldVMThatIsNotPutAsideKeepsItsRecordAndCount(t *testing.T) {
 			}
 			if got := r.audited(); !slices.Equal(got, want) {
 				t.Errorf("the audit file holds %q, want %q", got, want)
+			}
+			if _, bound := r.checks().Retiring[teamA]; bound != c.bound {
+				t.Errorf("the order is left bound to its team: %v, want %v", bound, c.bound)
+			}
+			l, _, err := r.connect(r.s, teamA, 4, r.current)
+			if c.bound != errors.Is(err, workercheck.ErrRetiring) {
+				t.Errorf("a link of the team after the refusal: %v, with the order bound: %v", err, c.bound)
+			}
+			if err == nil {
+				r.s.CloseLink(l)
 			}
 			if c.clear == nil {
 				return
@@ -317,6 +341,8 @@ func TestRetiringAHeldVMNeedsEveryPart(t *testing.T) {
 	whole.Frozen = func(teamkey.Key) bool { return true }
 	whole.QuarantineVM = func(context.Context, teamkey.Key, string, int64, string) error { return nil }
 	whole.QuarantineDisks = func(context.Context, teamkey.Key, string, int64, string, string) error { return nil }
+	whole.Untouched = func(error) bool { return false }
+	whole.FinishQuarantine = func(context.Context, teamkey.Key, string, int64, string) error { return nil }
 	for _, c := range []struct {
 		name  string
 		strip func(*HeldParts)
@@ -324,6 +350,8 @@ func TestRetiringAHeldVMNeedsEveryPart(t *testing.T) {
 		{"the fence", func(p *HeldParts) { p.Frozen = nil }},
 		{"the VM's aside", func(p *HeldParts) { p.QuarantineVM = nil }},
 		{"the disks' aside", func(p *HeldParts) { p.QuarantineDisks = nil }},
+		{"what tells a VM left untouched", func(p *HeldParts) { p.Untouched = nil }},
+		{"the finish of the aside", func(p *HeldParts) { p.FinishQuarantine = nil }},
 		{"the accounts", func(p *HeldParts) { p.Accounts = nil }},
 		{"the audit file", func(p *HeldParts) { p.AuditPath = "" }},
 		{"a relative audit file", func(p *HeldParts) { p.AuditPath = "retired-held.jsonl" }},

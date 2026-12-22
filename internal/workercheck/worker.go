@@ -76,8 +76,9 @@ type Worker struct {
 	// for each team. It is not stored: after a restart nothing is in
 	// force until Reconcile.
 	inForce map[string]uint64
-	// retiring is each team a held VM of which is being put aside
-	// (RetireHeldVM): no link of it opens meanwhile.
+	// retiring is each team an order to retire a held VM is being
+	// checked for, before State.Retiring holds it: no link of it opens
+	// meanwhile.
 	retiring map[teamkey.Key]struct{}
 	// rose is what onRise gave.
 	rose func(team teamkey.Key, displaced bool, now time.Time)
@@ -139,7 +140,7 @@ func (w *Worker) update(change func(*State)) error {
 	next := w.state
 	next.Epochs, next.Serve, next.ServeRefs = maps.Clone(next.Epochs), maps.Clone(next.Serve), maps.Clone(next.ServeRefs)
 	next.Removed, next.Grants, next.Orders = maps.Clone(next.Removed), maps.Clone(next.Grants), maps.Clone(next.Orders)
-	next.Routes = maps.Clone(next.Routes)
+	next.Routes, next.Retiring = maps.Clone(next.Routes), maps.Clone(next.Retiring)
 	next.VMs, next.Ended = slices.Clone(next.VMs), slices.Clone(next.Ended)
 	next.Leases, next.Limits, next.Generations = maps.Clone(next.Leases), maps.Clone(next.Limits), maps.Clone(next.Generations)
 	next.Inventory = next.Inventory.clone()
@@ -254,7 +255,7 @@ func (w *Worker) OpenLink(certificate string, hostKey []byte, now time.Time) (li
 	if w.denied(l) {
 		return nil, nil, fmt.Errorf("%w: team %s, controller %s", ErrDenied, l.Team, l.Controller)
 	}
-	if _, retiring := w.retiring[l.Team]; retiring {
+	if w.gated(l.Team) {
 		return nil, nil, fmt.Errorf("%w: %s", ErrRetiring, l.Team)
 	}
 	if _, served := w.held(id); !served {
