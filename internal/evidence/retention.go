@@ -449,7 +449,7 @@ func expired(raw *string, now time.Time) bool {
 
 func cleanObjectID(id string) string {
 	if len(id) > 128 {
-		return id[:128]
+		return strings.ToValidUTF8(id[:128], "")
 	}
 	return cleanText(id, 128)
 }
@@ -479,7 +479,7 @@ func cleanText(value string, limit int) string {
 	if limit <= 0 || len(value) <= limit {
 		return value
 	}
-	return value[:limit]
+	return strings.ToValidUTF8(value[:limit], "")
 }
 
 var secretPattern = regexp.MustCompile(`(?i)\b(token|secret|password|api[_-]?key|authorization)\s*[:=]\s*[^\s,;]+`)
