@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -23,38 +24,62 @@ var sessionReasonKinds = map[string]bool{
 // attentionReads puts in each item, in place of what a carried session
 // wrote that member's agent does not read, what it reads: its title as Reads
 // reads the run, and the line for a status reason the session wrote, the
+// reason of its refused checkout or of its own kept one (keptForBranch), the
 // question it asks (hideQuestion) and the label of a default it
 // took, and its agent's request: its id and its options' ids as
 // Reads.RequestID and Reads.OptionID give them, its title and its
 // options' labels, with no form or link. A request the
 // server raised for it reads as the server wrote it, a carried session's
-// to its person as Name.
+// to its person as Name. An entry of Kept reads by its own session: its
+// title as an item's, its branch as Reads.Head and its reason as Reads.Text
+// read them.
 func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lists ...[]protocol.AttentionItem) error {
 	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	if reads.HidesNothing() {
 		return nil
 	}
 	runs := map[domain.RunID]*domain.Run{}
+	get := func(id domain.RunID) (*domain.Run, error) {
+		if run, ok := runs[id]; ok {
+			return run, nil
+		}
+		run, err := s.cfg.Store.GetRun(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("read session %s of a Needs you item: %w", id, err)
+		}
+		runs[id] = run
+		return run, nil
+	}
 	for _, items := range lists {
 		for i := range items {
 			it := &items[i]
 			id := domain.RunID(it.RunID)
-			run, ok := runs[id]
-			if !ok {
-				var err error
-				if run, err = s.cfg.Store.GetRun(ctx, id); err != nil {
-					return fmt.Errorf("read session %s of a Needs you item: %w", id, err)
-				}
-				runs[id] = run
+			run, err := get(id)
+			if err != nil {
+				return err
 			}
 			read := *run
 			reads.DomainRun(ctx, &read)
 			it.Title = push.RunTitle(&read)
+			for k := range it.Kept {
+				kept := &it.Kept[k]
+				of, getErr := get(domain.RunID(kept.RunID))
+				if getErr != nil {
+					return getErr
+				}
+				readOf := *of
+				reads.DomainRun(ctx, &readOf)
+				kept.Title, kept.Branch = push.RunTitle(&readOf), reads.Head(ctx, of, kept.Branch)
+				kept.Reason, _ = reads.Text(ctx, of.ID, kept.Reason)
+			}
 			line := reads.Line(ctx, id)
 			if line == "" {
 				continue
 			}
 			if read.Reason != run.Reason && sessionReasonKinds[it.Kind] {
+				it.Reason = line
+			}
+			if it.Kind == protocol.AttentionKindCheckoutRefused || it.Kind == protocol.AttentionKindCheckoutKept && strings.HasPrefix(it.Reason, keptForBranch) {
 				it.Reason = line
 			}
 			if q := it.Question; q != nil {
