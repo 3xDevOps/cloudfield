@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
@@ -18,7 +21,8 @@ import (
 // hold tree's files over the same head and index.
 // Where its files are tree's already, nothing is called and nothing
 // changes. Any other checkout, and a tree the checkout does not hold, is
-// an error before write is called.
+// an error before write is called. A file of the tree at a path the
+// checkout ignores is one of the tree's files like any other.
 func (e *Engine) ApplyCheckoutTree(ctx context.Context, key domain.RunID, head, tree string, write func() error) error {
 	if !validObjectID(head) || !validObjectID(tree) {
 		return fmt.Errorf("%w: a head and a tree are named by their full ids", ErrInvalidObjectID)
@@ -73,10 +77,20 @@ func (e *Engine) ApplyCheckoutTree(ctx context.Context, key domain.RunID, head, 
 	if err = e.requireSnapshotTree(ctx, store, tree); err != nil {
 		return err
 	}
-	switch {
-	case index != clean:
+	if index != clean {
 		return fmt.Errorf("gitengine: the index of %s is not its head's tree", key)
-	case files == tree:
+	}
+	holds := func() (bool, error) {
+		if files == tree {
+			return true, nil
+		}
+		return e.holdsTree(ctx, key, checkout, store, tree)
+	}
+	held, err := holds()
+	switch {
+	case err != nil:
+		return err
+	case held:
 		return nil
 	case files != clean:
 		return fmt.Errorf("gitengine: the files of %s are neither its head's nor the tree's", key)
@@ -87,8 +101,45 @@ func (e *Engine) ApplyCheckoutTree(ctx context.Context, key domain.RunID, head, 
 	if index, files, err = read(); err != nil {
 		return err
 	}
-	if index != clean || files != tree {
+	if held, err = holds(); err != nil {
+		return err
+	}
+	if index != clean || !held {
 		return errors.New("gitengine: the checkout does not hold the tree's files over its head and its index")
 	}
 	return nil
+}
+
+const applyIndexName = "apply-index"
+
+// holdsTree reports whether the files of checkout are tree's, by staging
+// them in the store over an index that is tree's. A path of the tree that
+// the checkout ignores stays in that index, and is in no stage over the
+// index of a head without it.
+func (e *Engine) holdsTree(ctx context.Context, key domain.RunID, checkout, store, tree string) (held bool, err error) {
+	index := filepath.Join(store, applyIndexName)
+	// Every writer holds snapshotLock, so what is here was left by a git
+	// killed with its service.
+	remove := func() error {
+		for _, name := range []string{index, index + ".lock"} {
+			if rmErr := os.Remove(name); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				return fmt.Errorf("gitengine: clear the apply index of %s: %w", key, rmErr)
+			}
+		}
+		return nil
+	}
+	if err = remove(); err != nil {
+		return false, err
+	}
+	defer func() { err = errors.Join(err, remove()) }()
+	for _, args := range [][]string{{"read-tree", tree}, {"add", "-A"}} {
+		if _, _, err = e.gitStaged(ctx, checkout, index, 0, args...); err != nil {
+			return false, err
+		}
+	}
+	var out string
+	if out, _, err = e.gitStaged(ctx, checkout, index, 256, "write-tree"); err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(out) == tree, nil
 }
