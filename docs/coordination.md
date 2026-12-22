@@ -2451,7 +2451,8 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
   owner's own account and on every account shared with the owner whose owner
   reaches the session's workspaces, with its state: `ready`, `exhausted` (no
   login of the account that the subsession may use has usage left, each read at
-  95% of its quota or more; a login set to [spend usage
+  95% of its quota or more, or at the lower [usage
+  limit](agents.md#use-only-part-of-a-plan) its owner set; a login set to [spend usage
   credits](agents.md#spend-usage-credits-at-the-plan-limit) counts as having
   usage left unless its owner's session ran out on it in the last 30 minutes;
   in a session launched with `--no-fallback`, an account with added Claude Code

@@ -798,8 +798,8 @@ of unknown kind, and refuses `console` for a subscription login with
 `no Anthropic Console sign-in: your login "work" is a subscription login, so
 it signs in again with a subscription; add an Anthropic Console login as a
 new login`. When it succeeds, it keeps the
-login's id, name, place in your order and switches as they are when it
-ends, so a rename or switch you change meanwhile stays. The CLI has no such
+login's id, name, place in your order, switches and usage limit as they are
+when it ends, so a rename or switch you change meanwhile stays. The CLI has no such
 command: `cloudfield agent logins remove <name>`, then `cloudfield agent
 login claude --as <name>`, with `--console` for an Anthropic Console login,
 adds it again as a new login, last in its place, with new switches, and is
@@ -844,6 +844,7 @@ sure of the new sign-in.
 | `PLAN`, `EMAIL`, `ORGANISATION` | What Claude Code recorded at sign-in |
 | `USAGE` | Each usage window's share used; otherwise the read's status, such as `unsupported` for a Console login, which has no windows, or `stale`; `not read` when the request failed; `-` when nothing was read. Errors are printed under the table |
 | `AUTOMATIC`, `SHARES`, `CREDITS` | The three switches below |
+| `LIMIT` | The login's [usage limit](#use-only-part-of-a-plan), `100%` when you set none; `-` for a Codex login, or from a server without it |
 | `BILLED` | `per use` when the recorded kind is `console` or `api_key`. It labels the sign-in Cloudfield reads, not who pays: [What does not work](#what-does-not-work-with-added-logins) and [security.md](security.md#several-logins) list what can pay instead |
 | `YOUR SESSIONS` | How many of your sessions that have not ended run on it; `-` when they could not be read, with the error on stderr. Ended sessions whose sandbox is still being removed and teammates' sessions, which also block **Remove**, are not counted |
 
@@ -857,6 +858,7 @@ cloudfield agent logins order work default spare   # every login once, default i
 cloudfield agent logins auto spare off
 cloudfield agent logins share work off
 cloudfield agent logins credits work on
+cloudfield agent logins limit work 60
 cloudfield agent logins rename spare personal
 cloudfield agent logins remove personal         # asks first; --yes without a terminal
 ```
@@ -872,11 +874,12 @@ cloudfield agent logins remove personal         # asks first; --yes without a te
 - **Rename** changes the name; the id stays.
 - **Remove** deletes the login's files and its row from the server.
   Cloudfield does not sign the login out at Anthropic. Adding it again gives
-  a new id, and the place and switches a new login gets.
+  a new id, and the place, switches and usage limit a new login gets.
 
 Automatic is on when the login is added, Use for shares is as you chose
-([Add a login](#add-a-login)), and
-[usage credits](#spend-usage-credits-at-the-plan-limit) are off:
+([Add a login](#add-a-login)),
+[usage credits](#spend-usage-credits-at-the-plan-limit) are off, and the
+[usage limit](#use-only-part-of-a-plan) is 100%:
 
 | Off | Does | Does not |
 | --- | --- | --- |
@@ -916,20 +919,60 @@ refuses unless you add `--yes`, which skips the question: `--yes is required
 because cloudfield agent logins remove deletes the login's files from
 Cloudfield: cloudfield agent logins remove personal --yes`.
 
-The default login is not renamed or removed here. Order and the switches
-cover it once you have added a login; before that they fail with `you have
-only the default login; add a login first`. A switch you changed on the
-default login stays so after you remove your last added login. The dashboard
-lists the default login until you set it back, there or with `cloudfield
-agent logins auto default on`, `cloudfield agent logins share default on` and
-`cloudfield agent logins credits default off`.
+The default login is not renamed or removed here. Order, the switches and the
+usage limit cover it once you have added a login; before that they fail with
+`you have only the default login; add a login first`. A switch or limit you
+changed on the default login stays so after you remove your last added login.
+The dashboard lists the default login until you set it back, there or with
+`cloudfield agent logins auto default on`, `cloudfield agent logins share
+default on`, `cloudfield agent logins credits default off` and `cloudfield
+agent logins limit default 100`.
+
+### Use only part of a plan
+
+To keep part of a Claude subscription's usage for yourself, set the login's
+usage limit: in the dashboard, **Agents**, the login count on the Claude Code
+row, then **Use only up to** on the login; or with the CLI:
+
+```sh
+cloudfield agent logins limit work 60    # 5 to 100, in steps of 5; 100 removes the limit
+```
+
+`cloudfield agent logins` then shows `60%` under `LIMIT`. Once the login's
+five-hour or seven-day usage reads 60% or more, Cloudfield passes it over as it
+does any login at 95%, for your sessions and your teammates': a session
+[starts on](#which-login-a-session-starts-on) or
+[moves to](#when-a-login-runs-out) another login or account with usage left.
+The dashboard marks the login **At its 60% limit**.
+
+The limit does not cap what the login spends:
+
+- A session already on the login keeps going past the limit. Cloudfield moves
+  a running session only when Claude Code itself reports a usage limit.
+- A launch starts on the login anyway when no other login or account it may
+  use has, or may have, usage left, and always with `--no-fallback`.
+- [Switch subscription](teams.md#switch-subscriptions-mid-session) still moves
+  a session there.
+- While the login's usage cannot be read, the limit has nothing to compare.
+
+The dashboard shows the slider only when the server lists the
+`logins-usage-limit` feature, and only on a login of kind `subscription`, or of
+another kind while its limit is below 100%, where it does nothing and you can
+set it back. A limit below 100% on a login [billed per
+use](#when-a-login-runs-out) is refused with `login "console" is billed per
+use, so it has no plan usage to limit`, and on one with no sign-in Cloudfield
+recognises with `login "default" has no Claude subscription sign-in Cloudfield
+can read, so it has no plan usage to limit; sign it in with a Claude
+subscription first`.
 
 ### Spend usage credits at the plan limit
 
 **Usage credits** are paid usage a Claude subscription account can spend past
 its plan limit
 ([Claude Code's documentation](https://code.claude.com/docs/en/costs#add-usage-credits-to-your-subscription)).
-To keep sessions on a login at its plan limit rather than pass it over:
+To keep sessions on a login at its plan limit rather than pass it over, with
+its [usage limit](#use-only-part-of-a-plan) at 100% (below that the switch has
+no effect, since the login is passed over from its limit on):
 
 1. Turn usage credits on for the account at claude.ai, **Settings** >
    **Usage**; `/usage-credits` in Claude Code opens that page. On a Team or
@@ -955,7 +998,7 @@ when the list and its usage loaded:
 
 | The login shows | Meaning |
 | --- | --- |
-| `Claude refused at the limit. Passed over until <time>.` | The switch is on, your own session on the login got a usage-limit message, and the login is [counted as spent](#when-a-login-runs-out) until then. It goes early once a later usage read shows the login below its limit, unless the newest read failed. |
+| `Claude refused at the limit. Passed over until <time>.` | The switch is on, the usage limit is 100%, your own session on the login got a usage-limit message, and the login is [counted as spent](#when-a-login-runs-out) until then. It goes early once a later usage read shows the login below its limit, unless the newest read failed. |
 | **Using usage credits**, and `A session on this login reported using usage credits at <time>.` | Claude Code said so in an Enhanced or Background session, yours or a teammate's, whether the switch is on or off. It goes once a session there reports otherwise, your own session there gets a usage-limit message, or a later usage read shows every window below 95%, and stays away until a session reports it again. A Standard session reports nothing here. |
 
 Loading the list asks Anthropic for nothing: it goes by usage already read, as
@@ -997,13 +1040,14 @@ Named or not, when a usage read shows the login's five-hour or seven-day
 window at 95% or more, the session starts on the first other candidate whose
 usage reads below that: your other automatic logins in your order, then the
 accounts shared with you, as [usage fallback](teams.md#usage-fallback) ranks
-them. A login set to
+them. A login with a lower [usage limit](#use-only-part-of-a-plan) is judged by
+that instead of 95%, as the start and as a candidate. A login set to
 [spend usage credits](#spend-usage-credits-at-the-plan-limit) counts as having
 usage left at 95% or more: a session that would start there does, and it keeps
 its place in your order. Your own login on credits is therefore used before a
 teammate's account, whatever the `--fallback` order. Only those other accounts
 are ranked by usage, and only without `--fallback`: among them a login on
-credits comes after every account with a login below 95%. When
+credits comes after every account with a login that has plan usage left. When
 no candidate has usage left, the session takes the first whose usage cannot be
 read, and otherwise starts where it was going to. A launch that names no login and would start
 on a login [billed per use](#when-a-login-runs-out) starts on the first
@@ -1044,7 +1088,8 @@ logins of one account; a seat, allocation, group or model message restricts
 the whole account, so the session skips its other logins and moves to another
 account or stops. When the session is not its login owner's own, Cloudfield
 first reads the login's usage again and moves it only when a current window,
-of any kind, reads 95% or more ([security.md](security.md#several-logins)). A
+of any kind, reads 95% or more, whatever the login's usage limit
+([security.md](security.md#several-logins)). A
 teammate's session on a Console login, which has no windows, therefore stops
 on such a message instead of moving.
 
@@ -1081,8 +1126,8 @@ a launch that names no login. The server keeps this in memory: a restart, or
 removing one of your logins, forgets it.
 
 A login set to [spend usage
-credits](#spend-usage-credits-at-the-plan-limit) is a candidate at its plan
-limit. After a usage-limit message from your own session on it, Cloudfield
+credits](#spend-usage-credits-at-the-plan-limit), with no lower usage limit, is
+a candidate at its plan limit. After a usage-limit message from your own session on it, Cloudfield
 counts it as spent for the same 30 minutes while it stays at its limit, and
 the session moves on. A teammate's session moves on too, but does not mark
 your login.
