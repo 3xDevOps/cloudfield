@@ -2963,7 +2963,7 @@ pressing first, joined with " · "; unmerged commits use muted text:
 | `unmerged_work` | commits not merged into main, or "merge not confirmed" when the check ran out of time (`unconfirmed`) |
 | `messages` | 3 unread or recent messages from other sessions |
 | `awaited` | other sessions wait on it, uncounted: the check leaves out sessions the viewer cannot reach |
-| `subsessions` | 2 open subsessions, or "finished subsessions with open work" when none is open |
+| `subsessions` | 2 open subsessions, or "ended subsessions with open work" when none is open |
 | `protected` | protected |
 
 With none of these it reads "ready for review"; without a base branch,
@@ -2974,9 +2974,9 @@ the server's error and **Check again** on a red line under the row.
 
 The arrow opens a panel, at most 40% of the viewport or 20rem tall: every
 warning of the check as `CloseWarningLines` writes it, with the open
-subsessions and the finished ones the warning names in `ended_run_ids` under
+subsessions and the ended ones the warning names in `ended_run_ids` under
 headings of their own ("2 subsessions are still open. Closing stops them."
-and "Finished subsessions with open work:"), the line that
+and "Ended subsessions with open work:"), the line that
 describes the lead button ("Mark complete commits any uncommitted files to
 *branch*, closes the session and removes its sandbox with the files git
 ignores. The branch stays; Resume starts a new sandbox on it.", or "The
