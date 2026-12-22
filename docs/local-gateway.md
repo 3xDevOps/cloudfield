@@ -1451,7 +1451,9 @@ lists only the sessions Needs you shows under Finished. `warnings` are
 `run.close_check`'s for `completed`, without the session's own
 `pull_request` and `unmerged_work`, plus kind `unpublished` for each branch
 Cloudfield has not published or kept a checkout for; a check that fails is
-the row's `error`. The check fetches no base branch. It reads the
+the row's `error`. The check fetches no base branch, and its reads of the
+repository take at most 3 seconds in all; those of a `close` call take at
+most 8. It reads the
 subsessions' open pull requests again from GitHub, within the limits of
 `run.close_check`; `close` does not. `acknowledge` has one entry for each warning: its kind,
 then `/` and the subsession it is about, then `#` and its count, if any.

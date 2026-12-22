@@ -18,6 +18,12 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
+// finishedCheckBudget bounds one check's reads of the repository for merged
+// work: a person waits for it, and the next check goes on from where it
+// stopped. A close has all of landedRequestBudget, since a warning it has no
+// time to clear refuses it.
+const finishedCheckBudget = 3 * time.Second
+
 func init() {
 	registerMethod(protocol.MethodRunReviewFinished, (*Server).runReviewFinished)
 }
@@ -109,7 +115,7 @@ func (s *Server) checkFinished(ctx context.Context, actor permissions.Actor, run
 	}
 	refreshed := make(chan struct{})
 	ctx = context.WithValue(ctx, prRefreshedKey{}, refreshed)
-	ctx = context.WithValue(ctx, landedByKey{}, time.Now().Add(landedRequestBudget))
+	ctx = context.WithValue(ctx, landedByKey{}, time.Now().Add(finishedCheckBudget))
 	ctx = context.WithValue(ctx, closeSlotsKey{}, make(closeSlots, closeChecksAtOnce))
 	go func() {
 		defer close(refreshed)
