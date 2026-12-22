@@ -859,7 +859,9 @@ The table covers these automatic moves. The owner of a Claude Code or Codex sess
 also move it with [Switch subscription](teams.md#switch-subscriptions-mid-session).
 An account counts as exhausted when a window the session draws on is at 95% used or
 more: the five-hour and seven-day windows for Claude Code, the primary and
-secondary windows for Codex. A quota row that is not `ok` means unknown usage,
+secondary windows for Codex. A Claude Code login set to [spend usage
+credits](agents.md#spend-usage-credits-at-the-plan-limit) counts as exhausted
+only for 30 minutes after its owner's session reported a limit on it. A quota row that is not `ok` means unknown usage,
 not exhausted.
 
 | Agent | Moves to another account | Does not |
