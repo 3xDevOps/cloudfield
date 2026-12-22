@@ -3,6 +3,7 @@
 package selfupdate
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -151,5 +152,29 @@ func TestCheckRootHomeRefusesAnotherUsersHome(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
 		t.Fatalf("home holds %v (%v), want nothing made", entries, err)
+	}
+}
+
+// A process started through a symlink keeps running when the link is
+// pointed at a newer build.
+func TestInstallAutomaticRefusesABinaryThatMoved(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	was, now, link := filepath.Join(dir, "old"), filepath.Join(dir, "new"), filepath.Join(dir, "aether")
+	for _, path := range []string{was, now} {
+		if err = os.WriteFile(path, []byte("#!/bin/sh\necho aether v1.0.0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = os.Symlink(now, link); err != nil {
+		t.Fatal(err)
+	}
+	executable = func() (string, error) { return link, nil }
+	t.Cleanup(func() { executable = os.Executable })
+	_, err = InstallAutomatic(context.Background(), "http://127.0.0.1:0", was, "v1.1.0")
+	if err == nil || !strings.Contains(err.Error(), "is now at "+now) {
+		t.Fatalf("InstallAutomatic = %v, want it refused for %s", err, now)
 	}
 }

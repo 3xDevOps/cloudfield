@@ -371,7 +371,14 @@ func (g *Gateway) adoptLink(result cli.LinkResult, requested string) *protocol.E
 			return &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
 		}
 	}
-	if err := cli.Save(saved); err != nil {
+	// The link started from an older read; the setting can have changed
+	// while it dialed.
+	current, err := cli.Saved()
+	if err == nil {
+		saved.AutoUpdate = current.AutoUpdate
+		err = cli.Save(saved)
+	}
+	if err != nil {
 		_ = result.Conn.Close()
 		return &protocol.Error{Code: protocol.CodeInternal, Message: err.Error()}
 	}

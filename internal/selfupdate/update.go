@@ -115,17 +115,18 @@ func hasACL(p string) bool {
 // with the sudo command to run. It creates no second names: the caller
 // runs Link, whose failure must never fail the update.
 func Update(ctx context.Context, baseURL, tag string) ([]string, error) {
-	replaced, err := update(ctx, baseURL, tag, nil, false)
+	replaced, err := update(ctx, baseURL, tag, nil)
 	return paths(replaced), err
 }
 
-// UpdateStarted is Update for an update nobody asked for: the release must
+// UpdateStarted is Update of the binary at self, the path the caller
+// checked, for an update nobody asked for: the release must
 // pass CheckAutomatic, and every downloaded binary is started first and
 // must report tag as its version. It keeps the previous build: restore puts
 // it back when the new one cannot take over, and RemoveKept deletes it. The
 // caller holds Lock until then.
-func UpdateStarted(ctx context.Context, baseURL, tag string) (restore func() error, err error) {
-	replaced, err := update(ctx, baseURL, tag, nil, true)
+func UpdateStarted(ctx context.Context, baseURL, self, tag string) (restore func() error, err error) {
+	replaced, err := updateAt(ctx, baseURL, tag, self, nil, true)
 	if err != nil {
 		return nil, err
 	}
@@ -151,15 +152,19 @@ func paths(replaced []*Staged) []string {
 // system's administrator dialog instead of being refused. Everywhere
 // else it behaves exactly like Update.
 func UpdateWithAuthorization(ctx context.Context, baseURL, tag string) ([]string, error) {
-	replaced, err := update(ctx, baseURL, tag, adminInstall, false)
+	replaced, err := update(ctx, baseURL, tag, adminInstall)
 	return paths(replaced), err
 }
 
-func update(ctx context.Context, baseURL, tag string, admin adminInstaller, start bool) ([]*Staged, error) {
+func update(ctx context.Context, baseURL, tag string, admin adminInstaller) ([]*Staged, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("locate this binary: %w", err)
 	}
+	return updateAt(ctx, baseURL, tag, self, admin, false)
+}
+
+func updateAt(ctx context.Context, baseURL, tag, self string, admin adminInstaller, start bool) ([]*Staged, error) {
 	// A Linux box with aether-server next to the CLI is a server host;
 	// update both so the pair never skews. Elsewhere the server asset does
 	// not exist and there is nothing to update.

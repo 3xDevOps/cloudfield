@@ -506,3 +506,19 @@ func TestUpdateAutoSavesTheSetting(t *testing.T) {
 		t.Fatalf("with %s set = %+v", name, got)
 	}
 }
+
+// A link dials for up to 90 seconds from the config it read first.
+func TestLinkingKeepsASettingChangedMeanwhile(t *testing.T) {
+	testhome.Isolate(t)
+	linked := cli.Config{Addr: "example.com:2222", ServerID: "ab"}
+	if err := cli.Save(cli.Config{Addr: "example.com:2222", AutoUpdate: "off"}); err != nil {
+		t.Fatal(err)
+	}
+	g := updateGateway(t, &verbStubBackend{}, true)
+	if perr := g.adoptLink(cli.LinkResult{Config: linked}, ""); perr != nil {
+		t.Fatalf("adoptLink: %v", perr)
+	}
+	if saved, err := cli.Saved(); err != nil || saved.AutoUpdates() || saved.ServerID != "ab" {
+		t.Fatalf("saved = %+v, %v, want the link with automatic updates off", saved, err)
+	}
+}
