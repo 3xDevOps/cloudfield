@@ -3,6 +3,7 @@ package fleetsession
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -178,5 +179,123 @@ func TestNothingIsDiscardedForAGenerationThatEndedHere(t *testing.T) {
 	}
 	if ran, err := h.step(l, stagedFor(teamA), DiscardStep); !errors.Is(err, ErrStageHeld) || ran {
 		t.Errorf("a discard for a generation that ended here = %v, kept: %v", err, ran)
+	}
+}
+
+// A stage or a fresh checkout that was kept and is asked again with the
+// same request, as when its answer was lost, is answered as kept and not
+// carried out again, also after a restart, but only while the disks of
+// that create read as ready. Another request, another step, another
+// create and a session that has a create by then are not answered so.
+func TestAKeptStepAskedAgainIsAnsweredAsKeptOnlyWhileItsDisksAreReady(t *testing.T) {
+	h := newLot(t, true)
+	dir := filepath.Join(h.dir, "host", "staged")
+	var ready error
+	asked := 0
+	bind := func() {
+		h.service.BindStages(dir, func(_ context.Context, b hostvm.Binding) error {
+			if b != stagedFor(teamA) {
+				t.Errorf("the disks of %+v were read", b)
+			}
+			asked++
+			return ready
+		})
+	}
+	bind()
+	_, l := h.on(teamA, firstOfA)
+	runs := 0
+	var failing error
+	keep := func() error {
+		runs++
+		return failing
+	}
+	step := func(on *workercheck.Link, b hostvm.Binding, name, request string) error {
+		t.Helper()
+		return h.service.Staged(StageRequest(t.Context(), request), on, b, name, keep)
+	}
+
+	if err := step(l, stagedFor(teamA), FreshStep, "request-1"); err != nil || runs != 1 || asked != 0 {
+		t.Fatalf("the first fresh checkout = %v, carried out %d times, disks read %d times", err, runs, asked)
+	}
+	if err := step(l, stagedFor(teamA), FreshStep, "request-1"); err != nil || runs != 1 || asked != 1 {
+		t.Fatalf("the same request again = %v, carried out %d times, disks read %d times", err, runs, asked)
+	}
+
+	other := stagedFor(teamA)
+	other.Create = "create0000000002"
+	for _, c := range []struct {
+		name  string
+		again func() error
+	}{
+		{"no request", func() error { return h.service.Staged(t.Context(), l, stagedFor(teamA), FreshStep, keep) }},
+		{"another step", func() error { return step(l, stagedFor(teamA), StageStep, "request-1") }},
+		{"disks that are not ready", func() error {
+			ready = errors.New("the checkout disk is not ready")
+			defer func() { ready = nil }()
+			read := asked
+			err := step(l, stagedFor(teamA), FreshStep, "request-1")
+			if asked != read+1 {
+				t.Errorf("the disks were read %d times for a request that was kept before", asked-read)
+			}
+			return err
+		}},
+		{"another request", func() error { return step(l, stagedFor(teamA), FreshStep, "request-2") }},
+	} {
+		before := runs
+		if err := c.again(); err != nil || runs != before+1 {
+			t.Errorf("a step with %s = %v, carried out %d more times", c.name, err, runs-before)
+		}
+	}
+	// The last of those wrote its own request down in place of the first.
+	if err := step(l, stagedFor(teamA), FreshStep, "request-1"); err != nil {
+		t.Fatal(err)
+	}
+	before := runs
+	if err := step(l, other, FreshStep, "request-1"); err != nil || runs != before+1 {
+		t.Errorf("the same request for another create = %v, carried out %d more times", err, runs-before)
+	}
+	if err := step(l, stagedFor(teamA), FreshStep, "request-1"); err != nil || runs != before+2 {
+		t.Errorf("the first create's request after another create's was kept = %v, carried out %d more times", err, runs-before)
+	}
+
+	// A restart of the machine's service keeps what was written down.
+	h.restart()
+	bind()
+	ctx, l := h.on(teamA, firstOfA)
+	before = runs
+	if err := step(l, stagedFor(teamA), FreshStep, "request-1"); err != nil || runs != before {
+		t.Errorf("after a restart the same request = %v, carried out %d more times", err, runs-before)
+	}
+	_, otherLink := h.on(teamB, onlyOfB)
+	if err := step(otherLink, stagedFor(teamB), FreshStep, "request-1"); err != nil || runs != before+1 {
+		t.Errorf("another team's first request with the same digest = %v, carried out %d more times", err, runs-before)
+	}
+
+	// A step that failed is not written down as kept.
+	failing = errors.New("the disks were not kept")
+	if err := step(otherLink, stagedFor(teamB), FreshStep, "request-9"); !errors.Is(err, failing) {
+		t.Errorf("a step whose keep failed = %v", err)
+	}
+	failing = nil
+	before = runs
+	if err := step(otherLink, stagedFor(teamB), FreshStep, "request-9"); err != nil || runs != before+1 {
+		t.Errorf("the request of a step that failed, asked again = %v, carried out %d more times", err, runs-before)
+	}
+
+	// A discard forgets the request, and a session with a create is
+	// refused whatever was written down.
+	if err := step(l, stagedFor(teamA), DiscardStep, "request-3"); err != nil {
+		t.Fatal(err)
+	}
+	before = runs
+	if err := step(l, stagedFor(teamA), FreshStep, "request-1"); err != nil || runs != before+1 {
+		t.Errorf("the request after its discard = %v, carried out %d more times", err, runs-before)
+	}
+	if reply := h.create(ctx, h.stated(teamA, firstOfA, nil), createCall("op-create", 2)); reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("the create = %v", reply)
+	}
+	before = runs
+	if err := step(l, stagedFor(teamA), FreshStep, "request-1"); !errors.Is(err, ErrStageRefused) || runs != before {
+		t.Errorf("a kept request for a session that has a create by now = %v, carried out %d more times", err, runs-before)
 	}
 }

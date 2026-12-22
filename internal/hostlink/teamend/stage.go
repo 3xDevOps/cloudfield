@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -52,6 +54,8 @@ type Stage struct {
 	// machine and no other create recorded at b's generation. A discard
 	// is only of what was staged and never bound or made into a VM:
 	// anything bound, made or uncertain is refused before a disk goes.
+	// ctx names the whole request (fleetsession.StageRequest): a step that
+	// was kept and is asked again as it was is answered nil without keep.
 	Turn func(ctx context.Context, link *workercheck.Link, b hostvm.Binding, op string, keep func() error) error
 }
 
@@ -95,7 +99,27 @@ func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewCha
 	if line, lineErr := linkwire.ReadLine(ch); lineErr != nil || line != linkwire.Commit {
 		return
 	}
-	answer(h.Op, s.Turn(ctx, link, b, h.Op, func() error { return s.keep(ctx, h, b, held) }))
+	request, err := requestDigest(h)
+	if err != nil {
+		answer(h.Op, err)
+		return
+	}
+	// The whole request, so the session path answers this very step again
+	// as kept where it kept it before and its answer was lost.
+	asked := fleetsession.StageRequest(ctx, request)
+	answer(h.Op, s.Turn(asked, link, b, h.Op, func() error { return s.keep(ctx, h, b, held) }))
+}
+
+// requestDigest names all a step asks for: its step, session, generation
+// and create, the checkout it names, and the size and digest of each image
+// it brings. The team is the link's.
+func requestDigest(h linkwire.Header) (string, error) {
+	raw, err := json.Marshal(h)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // header reads the stream's header for the team the session path names
