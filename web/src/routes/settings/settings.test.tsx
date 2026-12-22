@@ -615,7 +615,7 @@ describe('settings view', () => {
   })
 
   describe('navigation', () => {
-    const everything: GatewayCapabilities = { ...localCaps, local: [...(localCaps.local ?? []), 'link.reset'] }
+    const everything: GatewayCapabilities = { ...localCaps, local: [...(localCaps.local ?? []), 'link.reset', 'update.auto'] }
 
     const settings = { auto_approve: false, suggest_auto_approve: false, suggestion_off: false, share_view: false }
     function connections(methods = ['*'], features = ['assistant-connections']) {
