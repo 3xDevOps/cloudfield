@@ -666,7 +666,11 @@ func (e *Engine) CheckAndCarry(ctx context.Context, run domain.RunID) ([]Checkou
 		if err != nil && ctx.Err() != nil {
 			err = fmt.Errorf("%w: %w", ctx.Err(), err)
 		}
-		return errors.Join(err, e.recordUncarried(key, found, err))
+		recorded := e.recordUncarried(key, found, err)
+		if err == nil && recorded == nil && len(found) > 0 {
+			recorded = e.recordUnkeepable(key, listed)
+		}
+		return errors.Join(err, recorded)
 	}
 	err := errors.Join(one(run), e.eachExtra(run, false, one))
 	return carries, err
@@ -931,7 +935,7 @@ func (e *Engine) forgetKeptMarks(run domain.RunID) error {
 	if err != nil {
 		return err
 	}
-	for _, name := range []string{commitRefusedFile, uncarriedFile, keptCopyFile} {
+	for _, name := range []string{commitRefusedFile, uncarriedFile, keptCopyFile, unkeepableFile} {
 		if err = os.Remove(filepath.Join(store, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("gitengine: forget why session %s kept its checkout: %w", run, err)
 		}

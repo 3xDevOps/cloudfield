@@ -91,9 +91,6 @@ func TestKeepWorkRefusesANestedRepositoryInALinkedWorktree(t *testing.T) {
 		agentGit(t, checkout, "init", "--quiet", nested)
 		agentGit(t, nested, "commit", "--quiet", "--allow-empty", "-m", "only here")
 	})
-	if e.view == nil {
-		t.Skip("files of a linked worktree are read only in a view (TestKVMGitEngineInAView)")
-	}
 	if _, err := e.KeepWork(t.Context(), "run1"); err == nil || !strings.Contains(err.Error(), "nested repository") || len(keptNames(t, repo)) != 0 {
 		t.Fatalf("KeepWork = %v, want the nested repository named and no branch made", err)
 	}

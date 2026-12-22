@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -24,6 +23,10 @@ const KeptBranchRoot = "cloudfield/kept/"
 // keptCopyFile, in the store of a checkout on a VM's disk, names the copy
 // of its git work made at the session's end (CopyUncarried).
 const keptCopyFile = "kept-copy"
+
+// unkeepableFile, in a checkout's store, holds why KeepWork would refuse
+// what the last check found in it, for KeepRefusal.
+const unkeepableFile = "unkeepable"
 
 // keptCopy is what a VM's guest last found in a checkout, and the carry of
 // it in the session's private archive, empty when a carry holds none of it.
@@ -86,15 +89,31 @@ func (e *Engine) CopyUncarried(ctx context.Context, run domain.RunID) error {
 	return errors.Join(one(run), e.eachExtra(run, false, one))
 }
 
+// forgetKeptCopy forgets the copy of key's work and why no keep would take
+// it, both of which a newer check or a resume makes old.
 func (e *Engine) forgetKeptCopy(key domain.RunID) error {
 	store, err := e.snapshotStorePath(key)
 	if err != nil {
 		return err
 	}
-	if err = os.Remove(filepath.Join(store, keptCopyFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("gitengine: forget the copy of session %s's work: %w", key, err)
+	for _, name := range []string{keptCopyFile, unkeepableFile} {
+		if err = os.Remove(filepath.Join(store, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("gitengine: forget the copy of session %s's work: %w", key, err)
+		}
 	}
 	return nil
+}
+
+func (e *Engine) recordUnkeepable(key domain.RunID, found guest.UncarriedList) error {
+	why := refuseUnkeepable(found)
+	if why == nil {
+		return nil
+	}
+	store, err := e.snapshotStorePath(key)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(store, unkeepableFile), []byte(why.Error()), 0o600)
 }
 
 func (e *Engine) keptRepo(key domain.RunID) (runMeta, string, error) {
@@ -164,14 +183,14 @@ func (e *Engine) KeepRefusal(run domain.RunID) error {
 		if _, err = os.Stat(filepath.Join(store, commitRefusedFile)); err == nil {
 			return e.keptMarks(key)
 		}
+		if why, readErr := os.ReadFile(filepath.Join(store, unkeepableFile)); readErr == nil {
+			return errors.New(string(why))
+		}
 		if _, err = os.Stat(filepath.Join(store, uncarriedFile)); err != nil || !e.IsVMCheckout(key) {
 			return nil
 		}
-		copied, err := readKeptCopy(store)
-		if err != nil {
-			return err
-		}
-		return refuseUnkeepable(copied.Found)
+		_, err = readKeptCopy(store)
+		return err
 	}
 	return errors.Join(one(run), e.eachExtra(run, false, one))
 }
@@ -255,7 +274,8 @@ func readKeptCopy(store string) (keptCopy, error) {
 
 // refuseUnkeepable refuses work that no branch can hold: a merge or rebase
 // in progress, a nested repository's, a working copy's, and a linked
-// worktree's whose HEAD cannot be read.
+// worktree's whose HEAD cannot be read. A guest that did not look for
+// nested repositories vouches for none.
 func refuseUnkeepable(found guest.UncarriedList) error {
 	var reasons []string
 	for _, w := range found.Work {
@@ -265,10 +285,30 @@ func refuseUnkeepable(found guest.UncarriedList) error {
 			reasons = append(reasons, describeUncarried(w))
 		}
 	}
+	for _, n := range found.Nested {
+		holder := map[string]string{uncarriedStash: "a stash (%q)", uncarriedBranch: "local branch %q"}[n.Kind]
+		reasons = append(reasons, describeNested(fmt.Sprintf(cmp.Or(holder, "linked worktree %q"), n.Name), n.Path, n.Commit != ""))
+	}
+	if !found.NestedRead {
+		reasons = append(reasons, "the session VM's guest was older than the server and did not look for nested repositories")
+	}
 	if len(reasons) == 0 {
 		return nil
 	}
 	return fmt.Errorf("it holds work that cannot be put on a branch: %s", strings.Join(reasons, "; "))
+}
+
+// describeNested says of holder that it has the nested repository at p
+// checked out or, with moves, that its commits move it. p is "" for commits
+// that could not be read.
+func describeNested(holder, p string, moves bool) string {
+	switch {
+	case p == "":
+		return holder + " has commits that could not be read for nested repositories"
+	case moves:
+		return fmt.Sprintf("%s moves nested repository %q to a commit that may be in the checkout alone", holder, p)
+	}
+	return fmt.Sprintf("%s has nested repository %q checked out, whose own work no branch holds", holder, p)
 }
 
 // keptBranchesOf names a branch for each commit of m that no ref of the
@@ -277,16 +317,27 @@ func refuseUnkeepable(found guest.UncarriedList) error {
 func (e *Engine) keptBranchesOf(ctx context.Context, p *keepPlan, store string, m carryManifest) ([]KeptBranch, error) {
 	run, _ := domain.ParentRun(p.key)
 	var branches []KeptBranch
-	add := func(kind, name, commit, holds string) {
+	add := func(kind, name, commit, holds string, held ...string) error {
 		b := KeptBranch{Key: p.key, Branch: KeptBranchRoot + string(run) + "/" + name, Commit: commit, Holds: holds}
 		// An earlier try can have made it.
 		made := readRefBestEffort(ctx, e, p.repo, "refs/heads/"+b.Branch) == commit
-		if made || !e.workspaceHolds(ctx, p.repo, p.meta, UncarriedWork{Kind: kind, Commit: commit}) {
-			branches = append(branches, b)
+		if !made && e.workspaceHolds(ctx, p.repo, p.meta, UncarriedWork{Kind: kind, Commit: commit}) {
+			return nil
 		}
+		nested, err := e.movesGitlink(ctx, p.archive, []string{commit}, append(held, p.meta.Base))
+		if err != nil {
+			return err
+		}
+		if nested != "" {
+			return errors.New("it holds work that cannot be put on a branch: " + describeNested(holds, nested, true))
+		}
+		branches = append(branches, b)
+		return nil
 	}
 	for i, id := range m.Stashes {
-		add(uncarriedStash, fmt.Sprintf("stash/%d", i), id, fmt.Sprintf("stash@{%d}", i))
+		if err := add(uncarriedStash, fmt.Sprintf("stash/%d", i), id, fmt.Sprintf("stash@{%d}", i), m.Head.ID); err != nil {
+			return nil, err
+		}
 	}
 	for _, w := range m.Worktrees {
 		holds := fmt.Sprintf("linked worktree %q", w.Name)
@@ -295,20 +346,17 @@ func (e *Engine) keptBranchesOf(ctx context.Context, p *keepPlan, store string, 
 			return nil, err
 		}
 		if strings.HasPrefix(subject, worktreeCommitSubject) {
-			nested, nestedErr := e.changesGitlinks(ctx, p.archive, w.ID)
-			if nestedErr != nil {
-				return nil, nestedErr
-			}
-			if nested {
-				return nil, fmt.Errorf("it holds work that cannot be put on a branch: linked worktree %q has a nested repository among its uncommitted files", w.Name)
-			}
 			holds += ", with its uncommitted files as the last commit"
 		}
-		add(uncarriedWorktree, "worktree/"+w.Name, w.ID, holds)
+		if err = add(uncarriedWorktree, "worktree/"+w.Name, w.ID, holds, m.Head.ID); err != nil {
+			return nil, err
+		}
 	}
 	for _, r := range m.Refs {
 		if name, ok := strings.CutPrefix(r.Name, "heads/"); ok && "refs/"+r.Name != m.Head.Name {
-			add(uncarriedBranch, "branch/"+name, r.ID, fmt.Sprintf("local branch %q", name))
+			if err := add(uncarriedBranch, "branch/"+name, r.ID, fmt.Sprintf("local branch %q", name), m.Head.ID); err != nil {
+				return nil, err
+			}
 		}
 	}
 	tip, err := e.refTip(ctx, p.repo, "refs/heads/"+p.meta.Branch)
@@ -316,7 +364,9 @@ func (e *Engine) keptBranchesOf(ctx context.Context, p *keepPlan, store string, 
 		return nil, err
 	}
 	if tip == "" || !e.isAncestor(ctx, store, tip, m.Head.ID) {
-		add(uncarriedWorktree, "head", m.Head.ID, "the checkout's HEAD")
+		if err = add(uncarriedWorktree, "head", m.Head.ID, "the checkout's HEAD"); err != nil {
+			return nil, err
+		}
 	}
 	for _, b := range branches {
 		if err = e.checkBranchName(ctx, b.Branch); err != nil {
@@ -324,20 +374,6 @@ func (e *Engine) keptBranchesOf(ctx context.Context, p *keepPlan, store string, 
 		}
 	}
 	return branches, nil
-}
-
-// changesGitlinks reports whether revs, a commit against its parent or one
-// against another, adds or moves a nested repository, whose own work a
-// commit of the files around it does not hold.
-func (e *Engine) changesGitlinks(ctx context.Context, repo string, revs ...string) (bool, error) {
-	raw, err := e.git(ctx, repo, append([]string{"diff-tree", "-r", "--raw", "--no-commit-id"}, revs...)...)
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(strings.Split(raw, "\n"), func(line string) bool {
-		fields := strings.Fields(line)
-		return len(fields) > 1 && fields[1] == "160000"
-	}), nil
 }
 
 // makeKeptBranches makes p's branches from the private archive, as

@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
 // The work a session VM's checkout holds goes on branches after the VM is
@@ -103,5 +105,100 @@ func TestAVMCheckoutsWorkIsKeptFromTheCopyOfItsEnd(t *testing.T) {
 	}
 	if _, err = os.Stat(p.hostDisk()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the disk's stat = %v, want it gone", err)
+	}
+}
+
+// submoduleOutsideTheCheckout leaves in the VM a linked worktree outside
+// the checkout whose submodule lib, added on the workspace's main, is
+// checked out; its git folder is in the checkout.
+func submoduleOutsideTheCheckout(t *testing.T, server func(*gitService) guestpb.GitServer) (*gitPair, string) {
+	t.Helper()
+	lib := t.TempDir()
+	runGit(t, lib, "init", "--quiet")
+	runGit(t, lib, "commit", "--quiet", "--allow-empty", "-m", "lib")
+	p := newGitPairOn(t, server, func(dir string) {
+		runGit(t, dir, "-c", "protocol.file.allow=always", "submodule", "--quiet", "add", lib, "lib")
+	})
+	wt := filepath.Join(t.TempDir(), "wt")
+	runGit(t, p.checkout, "worktree", "add", "--quiet", "--detach", wt)
+	runGit(t, wt, "-c", "protocol.file.allow=always", "submodule", "--quiet", "update", "--init")
+	return p, wt
+}
+
+// endVM does what the end of an attached subsession does while its VM runs,
+// and then takes the VM away.
+func (p *gitPair) endVM(t *testing.T) {
+	t.Helper()
+	ctx := testContext(t)
+	if _, err := p.host.CommitAll(ctx, testRun, "wip: a task", removalAuthor, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.host.PublishRunBranch(ctx, testRun); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.host.CheckUncarried(ctx, testRun); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.host.CopyUncarried(ctx, testRun); err != nil {
+		t.Fatal(err)
+	}
+	p.gone.Store(true)
+}
+
+// A commit that moves a submodule to one only the VM's disk holds keeps the
+// disk, and a keep refuses it from the copy, as the notice to the parent
+// says beforehand.
+func TestAVMsNestedRepositoryKeepsItsDisk(t *testing.T) {
+	p, wt := submoduleOutsideTheCheckout(t, nil)
+	runGit(t, filepath.Join(wt, "lib"), "commit", "--quiet", "--allow-empty", "-m", "only here")
+	runGit(t, wt, "commit", "--quiet", "-am", "move lib")
+	p.endVM(t)
+	ctx := testContext(t)
+	_, keep := p.host.KeepWork(ctx, testRun)
+	for what, err := range map[string]error{"KeepWork": keep, "KeepRefusal": p.host.KeepRefusal(testRun)} {
+		if err == nil || !strings.Contains(err.Error(), `linked worktree "wt"`) || !strings.Contains(err.Error(), `"lib"`) {
+			t.Errorf("%s = %v, want it refused with the worktree and lib named", what, err)
+		}
+	}
+	if made := runGit(t, p.repo, "for-each-ref", "refs/heads/"+gitengine.KeptBranchRoot); made != "" {
+		t.Errorf("a refused keep made %s", made)
+	}
+	if err := p.host.RemoveRunCheckout(ctx, testRun); !errors.Is(err, gitengine.ErrCheckoutKept) {
+		t.Errorf("removal = %v, want the disk kept", err)
+	}
+}
+
+// olderGuest answers as a guest from before it looked for nested
+// repositories.
+type olderGuest struct{ *gitService }
+
+func (g olderGuest) Uncarried(ctx context.Context, req *guestpb.UncarriedRequest) (*guestpb.UncarriedReply, error) {
+	reply, err := g.gitService.Uncarried(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	old := &guestpb.UncarriedReply{}
+	for _, w := range reply.GetWork() {
+		old.Work = append(old.Work, &guestpb.UncarriedWork{Kind: w.GetKind(), Name: w.GetName(), Commit: w.GetCommit()})
+	}
+	return old, nil
+}
+
+// A guest older than the server vouches for no linked worktree: one keeps
+// the disk, and a keep refuses it with why.
+func TestAnOlderGuestVouchesForNoLinkedWorktree(t *testing.T) {
+	p, wt := submoduleOutsideTheCheckout(t, func(s *gitService) guestpb.GitServer { return olderGuest{s} })
+	lib := filepath.Join(wt, "lib")
+	runGit(t, lib, "switch", "--quiet", "-c", "side")
+	runGit(t, lib, "commit", "--quiet", "--allow-empty", "-m", "only here")
+	runGit(t, lib, "switch", "--quiet", "--detach", "side~1")
+	runGit(t, wt, "commit", "--quiet", "--allow-empty", "-m", "reviewed")
+	p.endVM(t)
+	ctx := testContext(t)
+	if err := p.host.RemoveRunCheckout(ctx, testRun); !errors.Is(err, gitengine.ErrCheckoutKept) || !strings.Contains(err.Error(), `linked worktree "wt"`) {
+		t.Fatalf("removal = %v, want the disk kept for the worktree", err)
+	}
+	if _, err := p.host.KeepWork(ctx, testRun); err == nil || !strings.Contains(err.Error(), "older than the server") {
+		t.Fatalf("KeepWork = %v, want the older guest named", err)
 	}
 }

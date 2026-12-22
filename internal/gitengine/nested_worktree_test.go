@@ -41,6 +41,13 @@ func addFile(t *testing.T, dir, name string) {
 	}
 }
 
+// moveLib commits in the submodule lib of dir alone, and stages the move.
+func moveLib(t *testing.T, dir string) {
+	t.Helper()
+	commitRandom(t, filepath.Join(dir, "lib"), "local.txt", 64)
+	runCheckoutGit(t, dir, "add", "lib")
+}
+
 // A linked worktree whose submodule is checked out can hold work in it that
 // neither the worktree's commit nor its status shows, so it keeps the
 // checkout. One whose submodule was never checked out holds its commit
@@ -103,5 +110,117 @@ func TestALinkedWorktreesSubmoduleKeepsTheCheckout(t *testing.T) {
 				t.Fatalf("the end = %v, want the checkout kept for the worktree", err)
 			}
 		})
+	}
+}
+
+// A keep refuses what would leave a nested repository's own commits or
+// files behind, naming it: it makes no branch and the checkout stays.
+func TestKeepWorkRefusesANestedRepositorysWork(t *testing.T) {
+	outside := func(t *testing.T, checkout string) string {
+		wt := filepath.Join(t.TempDir(), "wt")
+		agentGit(t, checkout, "worktree", "add", "--quiet", "--detach", wt)
+		updateSubmodules(t, wt)
+		return wt
+	}
+	inside := func(t *testing.T, checkout string) string {
+		wt := filepath.Join(checkout, "wt")
+		agentGit(t, checkout, "worktree", "add", "--quiet", "--detach", wt)
+		updateSubmodules(t, wt)
+		return wt
+	}
+	for _, tc := range []struct {
+		name  string
+		leave func(t *testing.T, checkout string)
+		want  string
+	}{
+		{"a worktree's commit moves it", func(t *testing.T, checkout string) {
+			wt := outside(t, checkout)
+			moveLib(t, wt)
+			agentGit(t, wt, "commit", "--quiet", "-m", "move lib")
+		}, `linked worktree "wt"`},
+		{"an earlier commit of a dirty worktree moves it", func(t *testing.T, checkout string) {
+			wt := inside(t, checkout)
+			moveLib(t, wt)
+			agentGit(t, wt, "commit", "--quiet", "-m", "move lib")
+			commitRandom(t, wt, "later", 64)
+			addFile(t, wt, "uncommitted.txt")
+		}, `linked worktree "wt"`},
+		{"files in a dirty worktree's", func(t *testing.T, checkout string) {
+			wt := inside(t, checkout)
+			addFile(t, filepath.Join(wt, "lib"), "lib.txt")
+			addFile(t, wt, "uncommitted.txt")
+		}, `linked worktree "wt"`},
+		{"a side branch in a clean worktree's, beside a stash", func(t *testing.T, checkout string) {
+			lib := filepath.Join(inside(t, checkout), "lib")
+			agentGit(t, lib, "switch", "--quiet", "-c", "side")
+			commitRandom(t, lib, "side.txt", 64)
+			agentGit(t, lib, "switch", "--quiet", "--detach", "side~1")
+			addFile(t, checkout, "parked.txt")
+			agentGit(t, checkout, "stash", "--include-untracked")
+		}, `linked worktree "wt"`},
+		{"a stash moves it", func(t *testing.T, checkout string) {
+			updateSubmodules(t, checkout)
+			moveLib(t, checkout)
+			// Git stashes no gitlink alone.
+			addFile(t, checkout, "parked.txt")
+			agentGit(t, checkout, "add", "parked.txt")
+			agentGit(t, checkout, "stash")
+			updateSubmodules(t, checkout)
+		}, `"stash@{0}"`},
+		{"a local branch moves it, beside a stash", func(t *testing.T, checkout string) {
+			updateSubmodules(t, checkout)
+			branch := runCheckoutGit(t, checkout, "symbolic-ref", "--short", "HEAD")
+			agentGit(t, checkout, "switch", "--quiet", "-c", "side")
+			moveLib(t, checkout)
+			agentGit(t, checkout, "commit", "--quiet", "-m", "move lib")
+			agentGit(t, checkout, "switch", "--quiet", branch)
+			updateSubmodules(t, checkout)
+			addFile(t, checkout, "parked.txt")
+			agentGit(t, checkout, "stash", "--include-untracked")
+		}, `local branch "side"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, repo, checkout := submoduleSession(t)
+			tc.leave(t, checkout)
+			if err := endCheckout(t, e, t.Context()); !errors.Is(err, ErrCheckoutKept) {
+				t.Fatalf("the end = %v, want the checkout kept", err)
+			}
+			for what, err := range map[string]error{"KeepRefusal": e.KeepRefusal("run1"), "KeepWork": func() error { _, err := e.KeepWork(t.Context(), "run1"); return err }()} {
+				if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), `"lib"`) {
+					t.Errorf("%s = %v, want it refused with %s and \"lib\"", what, err, tc.want)
+				}
+			}
+			if made := keptNames(t, repo); len(made) != 0 {
+				t.Errorf("a refused keep made %q", made)
+			}
+			if err := e.RemoveRunCheckout(t.Context(), "run1"); !errors.Is(err, ErrCheckoutKept) {
+				t.Errorf("removal after a refused keep = %v, want the checkout kept", err)
+			}
+		})
+	}
+}
+
+// A HEAD its moved branch cannot take is refused too when its commits move
+// a nested repository.
+func TestKeepWorkRefusesADivergedHeadThatMovesANestedRepository(t *testing.T) {
+	e, repo, checkout := submoduleSession(t)
+	branch := runCheckoutGit(t, checkout, "symbolic-ref", "--short", "HEAD")
+	updateSubmodules(t, checkout)
+	moveLib(t, checkout)
+	agentGit(t, checkout, "commit", "--quiet", "-m", "move lib")
+	agentGit(t, checkout, "revert", "--no-edit", "HEAD")
+	updateSubmodules(t, checkout)
+	clone := t.TempDir()
+	runCheckoutGit(t, clone, "clone", "--quiet", "-b", "main", repo, ".")
+	commitRandom(t, clone, "member", 64)
+	runCheckoutGit(t, clone, "push", "--quiet", "--force", "origin", "HEAD:refs/heads/"+branch)
+	if err := endCheckout(t, e, t.Context()); !errors.Is(err, ErrCheckoutKept) {
+		t.Fatalf("the end = %v, want the checkout kept", err)
+	}
+	if _, err := e.KeepWork(t.Context(), "run1"); err == nil || !strings.Contains(err.Error(), "HEAD") || !strings.Contains(err.Error(), `"lib"`) {
+		t.Fatalf("KeepWork = %v, want it refused with the HEAD and lib named", err)
+	}
+	if made := keptNames(t, repo); len(made) != 0 {
+		t.Fatalf("a refused keep made %q", made)
 	}
 }
