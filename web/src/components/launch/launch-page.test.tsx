@@ -6,13 +6,14 @@ import { setDictationState } from '@/components/dictation/state'
 import { readClosedLaunchDrafts, readLaunchDraft, saveLaunchDraft, type LaunchDraft } from '@/components/launch/draft'
 import { takeLaunchImages } from '@/components/launch/launch-images'
 import { LaunchHost, LaunchPage } from '@/components/launch/launch-page'
+import { NotesDrawer } from '@/components/launch/launch-note'
 import { loginNotes } from '@/components/launch/login-picker'
 import { endLeave } from '@/components/launch/launch-leave'
 import { stationFold } from '@/components/launch/station-fold'
 import { ResumeDraftButton } from '@/components/shell/new-run-button'
 import { DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
-import type { AgentLogin } from '@/lib/types'
+import type { AgentLogin, UsageProvider, UsageWindow } from '@/lib/types'
 import { useStore } from '@/store'
 import { closeSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 import { useChildSettings } from '@/store/children'
@@ -3025,6 +3026,243 @@ describe('login', () => {
       expect(help({ usage_credits, usage_limit: 60 })).toEqual(['At its 60% limit, so the session may start on your first other automatic login with usage left.'])
     }
     expect(help({ usage_limit: 65 })).toEqual(['Moves to your first other automatic login with usage left when this one runs out.'])
+  })
+
+  describe('with a model that has a limit of its own', () => {
+    const at = '2026-12-21T14:00:00Z'
+    const read = (windows: UsageWindow[], status: UsageProvider['status'] = 'ok'): UsageProvider => ({ provider: 'claude', status, checked_at: at, windows })
+    const general = (used_percent: number): UsageWindow => ({ id: 'five_hour', label: '5 hours', used_percent })
+    const opus = (used_percent: number): UsageWindow => ({ id: 'seven_day_opus', label: '7 days (Opus)', model: 'Opus', used_percent })
+    const own: AgentLogin[] = [{ ...logins[0]!, automatic: true }, { ...logins[1]!, automatic: true }]
+    const alone = [{ ...own[0]!, automatic: false }, own[1]!]
+    const show = (props: Partial<Parameters<typeof loginNotes>[0]>) =>
+      render(<NotesDrawer openOn="notes" notes={loginNotes({
+        logins: own, value: 'lgn-work0000001', now: Date.parse(at), moves: true, model: 'opus',
+        usage: { default: read([general(5), opus(5)]), 'lgn-work0000001': read([general(10), opus(100)]) }, ...props,
+      })} />)
+
+    it.each<[string, Partial<Parameters<typeof loginNotes>[0]>, string]>([
+      ['out of it', {}, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
+      ['at its own usage limit', { logins: [own[0]!, { ...own[1]!, usage_limit: 60 }], usage: { 'lgn-work0000001': read([general(10), opus(65)]) } }, 'At its 60% Opus limit, so the session may start on your first other automatic login with usage left.'],
+      ['on usage credits', { logins: [own[0]!, { ...own[1]!, usage_credits: true }] }, 'At its Opus limit, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.'],
+      ['on usage credits Claude refused', { logins: [own[0]!, { ...own[1]!, usage_credits: true, credits_refused_until: '2026-12-21T14:10:00Z' }] }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
+      ['with another account to go to', { logins: alone, otherAccounts: true }, 'At its Opus limit, and you have no other automatic login, so the session may start on another account with usage left.'],
+      ['with no other login', { logins: alone }, 'Launch may be refused: at its Opus limit, and you have no other automatic login.'],
+      ['at every limit, with no other login', { logins: alone, usage: { 'lgn-work0000001': read([general(100), opus(100)]) } }, 'Launch may be refused: at its limit, and you have no other automatic login.'],
+      ['at its own usage limit, with no other login', { logins: [alone[0]!, { ...own[1]!, usage_limit: 60 }], usage: { 'lgn-work0000001': read([general(10), opus(65)]) } }, 'At its 60% Opus limit, but you have no other automatic login, so the session starts here.'],
+      ['at every limit', { usage: { 'lgn-work0000001': read([general(100), opus(100)]) } }, 'At its limit, so the session may start on your first other automatic login with usage left.'],
+      ['with another model asked for', { model: 'sonnet' }, 'Moves to your first other automatic login with usage left when this one runs out.'],
+      ['with no model asked for', { model: '' }, 'Moves to your first other automatic login with usage left when this one runs out.'],
+    ])('says what a picked login %s does', (_, props, words) => {
+      show(props)
+      expect(screen.getByText(words).closest('[role=status]')!.getAttribute('data-tone')).toBe(words.startsWith('Launch may be refused') ? 'warning' : 'neutral')
+      expect(screen.queryByText(/no login has/)).toBeNull()
+    })
+
+    describe('and a login billed per use', () => {
+      const costs = 'Can only start on a login billed per use: no subscription login has Opus usage left.'
+      const three: AgentLogin[] = [...own, { ...logins[2]!, automatic: true, organization_name: 'Test Org' }]
+      const out = { default: read([general(97)]), 'lgn-work0000001': read([general(10), opus(100)]) }
+      const consoleID = three[2]!.id
+      const starts = (props: Partial<Parameters<typeof loginNotes>[0]>) => show({ logins: three, usage: out, ...props })
+
+      it.each([['lgn-work0000001'], ['default'], ['']])('says it starts there with login %j picked', (value) => {
+        starts({ value })
+        expect(screen.getByText(costs).closest('[role=status]')!.nextElementSibling!.textContent).toBe('Billed per useCan move to console, billed per use to Test Org.')
+        expect(screen.queryByText(/^(At its|Moves to|Can start)/)).toBeNull()
+      })
+
+      it('keeps naming every login it can bill', () => {
+        const personal: AgentLogin = { ...three[2]!, id: 'lgn-console0002', name: 'personal', organization_name: 'Home Org' }
+        const { unmount } = starts({ logins: [...three, personal] })
+        expect(screen.getByText(costs).closest('[role=status]')!.nextElementSibling!.textContent).toBe('Billed per useCan move to console or personal, billed per use to Test Org or Home Org.')
+        unmount()
+        starts({ logins: [three[2]!, personal, ...own], value: '' })
+        expect(screen.getByText(costs)).toBeDefined()
+        expect(screen.getByText('Can start on console, billed per use to Test Org.')).toBeDefined()
+        expect(screen.getByText('Can move to personal, billed per use to Home Org.')).toBeDefined()
+      })
+
+      const consoleDefault: AgentLogin = { ...own[0]!, kind: 'console', per_use: true }
+      it.each<[string, AgentLogin[], boolean]>([
+        ['a default Console login', [consoleDefault, own[1]!], true],
+        ['only an added Console login', three, false],
+      ])('goes by what an Isolated session can run on: %s', async (_, isolatedLogins, said) => {
+        useStore.setState({ info: { ...serverInfo, features: ['logins', 'permission'] } })
+        vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: { permission: 'isolated' } })
+        vi.mocked(api.agentLoginState).mockImplementation(async (_, workspaceID) => ({ agent: 'claude', logins: isolatedLogins, ...(workspaceID === workspace.id && { paid_by: '' }) }))
+        vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [params.login ? out['lgn-work0000001'] : out.default] }))
+        await open()
+        await screen.findByRole('combobox', { name: 'Login' })
+        await waitFor(() => expect(sandboxTier('Isolated').getAttribute('aria-checked')).toBe('true'))
+        await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'opus')
+        await openNotes()
+        if (said) expect(await screen.findByText(costs)).toBeDefined()
+        else {
+          await act(async () => {})
+          expect(screen.queryByText(costs)).toBeNull()
+        }
+      })
+
+      it.each<[string, Partial<Parameters<typeof loginNotes>[0]>]>([
+        ['a login is unread', { usage: { 'lgn-work0000001': out['lgn-work0000001'] } }],
+        ['a login on credits takes it', { logins: [{ ...three[0]!, usage_credits: true }, three[1]!, three[2]!] }],
+        ['a later login on credits takes it', { logins: [three[1]!, three[2]!, { ...three[0]!, usage_credits: true }] }],
+        ['a subscription has the model left', { usage: { ...out, default: read([general(5)]) } }],
+        ['only the general limits are reached', { usage: { default: read([general(97)]), 'lgn-work0000001': read([general(97), opus(5)]) } }],
+        ["a login is held only by its owner's limit", { logins: [{ ...three[0]!, usage_limit: 60 }, three[1]!, three[2]!], usage: { ...out, default: read([general(65)]) } }],
+        ['another account may serve', { otherAccounts: true }],
+        ['the session stays on its login', { moves: false }],
+        ['the login billed per use is not automatic', { logins: [three[0]!, three[1]!, { ...three[2]!, automatic: false }] }],
+        ['the login billed per use has a problem', { logins: [three[0]!, three[1]!, { ...three[2]!, problem: 'signed out' }] }],
+        ['the login billed per use is picked', { value: consoleID }],
+        ['no model is asked for', { model: '' }],
+      ])('does not say so when %s', (_, props) => {
+        starts(props)
+        expect(screen.queryByText(/no subscription login has/)).toBeNull()
+      })
+
+      it('names what is billed right under the warning, ahead of the other notes', async () => {
+        vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: {}, invalid: [{ field: 'permission', value: 'x', reason: 'not offered here' }] })
+        vi.mocked(api.agentLoginState).mockImplementation(async () => ({ agent: 'claude', logins: three, paid_by: '' }))
+        vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [params.login ? out['lgn-work0000001'] : out.default] }))
+        await open()
+        await screen.findByRole('combobox', { name: 'Login' })
+        await waitFor(() => expect(document.querySelector('[data-slot=notes-title]')?.textContent).toBe('Saved defaults not used'))
+        await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'opus')
+        await waitFor(() => expect(document.querySelector('[data-slot=notes-title]')?.textContent).toBe(costs))
+        await openNotes()
+        const warning = screen.getByText(costs).closest('[role=status]')!
+        expect(warning.nextElementSibling!.textContent).toBe('Billed per useCan move to console, billed per use to Test Org.')
+        expect(warning.compareDocumentPosition(screen.getByText('Saved defaults not used')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      })
+
+      it.each([['', true], ['a workspace or server variable signs the agent in', false]])('asks the server what pays in the workspace: %j', async (paid_by, said) => {
+        vi.mocked(api.agentLoginState).mockImplementation(async (_, workspaceID) => ({ agent: 'claude', logins: three, ...(workspaceID === workspace.id && { paid_by }) }))
+        vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [params.login ? out['lgn-work0000001'] : out.default] }))
+        await open()
+        await screen.findByRole('combobox', { name: 'Login' })
+        expect(api.agentLoginState).not.toHaveBeenCalledWith('claude', workspace.id)
+        await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'opus')
+        await waitFor(() => expect(api.agentLoginState).toHaveBeenCalledWith('claude', workspace.id))
+        await act(async () => {})
+        // On the closed line too, ahead of the quieter notes.
+        expect(document.querySelector('[data-slot=notes-title]')!.textContent === costs).toBe(said)
+        await openNotes()
+        expect(screen.queryByText(costs) !== null).toBe(said)
+      })
+    })
+
+    describe('and no login left to start on', () => {
+      const refused = 'Launch may be refused: no login has Opus usage left.'
+      const both = { default: read([general(10), opus(100)]), 'lgn-work0000001': read([general(10), opus(100)]) }
+      const console: AgentLogin = { ...logins[2]!, automatic: true }
+      const starts = (props: Partial<Parameters<typeof loginNotes>[0]>) => show({ value: 'default', usage: both, ...props })
+
+      it.each([['default'], ['']])('says the launch may be refused with login %j picked', (value) => {
+        starts({ value })
+        expect(screen.getByText(refused)).toBeDefined()
+        expect(screen.queryByText(/^At its/)).toBeNull()
+      })
+
+      it.each<[string, Partial<Parameters<typeof loginNotes>[0]>, string?]>([
+        ['work has Opus left', { usage: { ...both, 'lgn-work0000001': read([general(10), opus(5)]) } }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
+        ['work is unread', { usage: { default: both.default } }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
+        ['work is on usage credits', { logins: [own[0]!, { ...own[1]!, usage_credits: true }] }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
+        ['a login billed per use is eligible', { logins: [...own, console] }, 'Can only start on a login billed per use: no subscription login has Opus usage left.'],
+        ['another account is offered', { otherAccounts: true }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
+        ['another account is offered, with Automatic', { otherAccounts: true, value: '' }],
+        ['the start is only at its general limit', { usage: { ...both, default: read([general(97), opus(5)]) } }, 'At its limit, so the session may start on your first other automatic login with usage left.'],
+        ['it is the only automatic login', { logins: [own[0]!, { ...own[1]!, automatic: false }] }, 'Launch may be refused: at its Opus limit, and you have no other automatic login.'],
+        ['the session stays on its login', { moves: false }, 'Stays on this login.'],
+      ])('does not say so when %s', (_, props, words) => {
+        starts(props)
+        expect(screen.queryByText(refused)).toBeNull()
+        if (words) expect(screen.getByText(words)).toBeDefined()
+      })
+
+      it('asks the server what pays before it says so', async () => {
+        vi.mocked(api.agentLoginState).mockImplementation(async (_, workspaceID) => ({ agent: 'claude', logins: own, ...(workspaceID === workspace.id && { paid_by: '' }) }))
+        vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [both.default] }))
+        await open()
+        await screen.findByRole('combobox', { name: 'Login' })
+        await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'opus')
+        await waitFor(() => expect(document.querySelector('[data-slot=notes-title]')?.textContent).toBe(refused))
+        await openNotes()
+        expect(screen.getByText(refused)).toBeDefined()
+        expect(launchButton('Model opus').disabled).toBe(false)
+      })
+
+      it.each<[string, AgentLogin[], string]>([
+        ['an added Console login first', [{ ...console, position: 0 }, own[0]!], refused],
+        ['a login with a problem first', [{ ...own[1]!, id: 'lgn-console0002', kind: 'console', per_use: true, problem: 'signed out' }, own[0]!], refused],
+      ])('starts from the first login that can run an Isolated session: %s', (_, isolatedLogins, words) => {
+        starts({ logins: isolatedLogins, value: '', isolated: true })
+        expect(screen.getByText(words)).toBeDefined()
+      })
+    })
+
+    describe('and what pays in the workspace', () => {
+      const variable = 'a workspace or server variable signs the agent in'
+      const spent = read([general(10), opus(100)])
+      it.each<[string, string | undefined, Partial<AgentLogin>, string]>([
+        ['a variable pays, on credits', variable, { usage_credits: true }, 'work'],
+        ['a variable pays', variable, {}, 'work'],
+        ['a variable pays, with Automatic', variable, {}, 'Automatic'],
+        ['the server does not say', undefined, { usage_credits: true }, 'work'],
+      ])('says nothing of the model where %s', async (_, paid_by, over, pick) => {
+        vi.mocked(api.agentLoginState).mockImplementation(async (_, workspaceID) => ({ agent: 'claude', logins: [own[0]!, { ...own[1]!, ...over }], ...(workspaceID === workspace.id && { paid_by }) }))
+        vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [spent] }))
+        await open()
+        const picker = await screen.findByRole('combobox', { name: 'Login' })
+        if (pick !== 'Automatic') await pickOption(picker, pick)
+        await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'opus')
+        await waitFor(() => expect(api.agentLoginState).toHaveBeenCalledWith('claude', workspace.id))
+        await act(async () => {})
+        if (pick !== 'Automatic') {
+          await openNotes()
+          expect(screen.getByText('Moves to your first other automatic login with usage left when this one runs out.')).toBeDefined()
+        }
+        expect(screen.queryByText(/Opus/)).toBeNull()
+        const menu = await openSelect(picker)
+        expect(within(menu).getByRole('option', { name: 'work' }).textContent).toBe('workSubscription')
+      })
+
+      it('says in the menu which login is out of the model once nothing else pays', async () => {
+        vi.mocked(api.agentLoginState).mockImplementation(async () => ({ agent: 'claude', logins: own, paid_by: '' }))
+        vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [params.login ? spent : read([general(5), opus(5)])] }))
+        await open()
+        const picker = await screen.findByRole('combobox', { name: 'Login' })
+        await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'opus')
+        await waitFor(() => expect(api.agentLoginState).toHaveBeenCalledWith('claude', workspace.id))
+        await act(async () => {})
+        const menu = await openSelect(picker)
+        expect(within(menu).getByRole('option', { name: 'work' }).textContent).toBe('workSubscription / At its limit (7 days (Opus))')
+        expect(within(menu).getByRole('option', { name: 'default' }).textContent).toBe('defaultSubscription')
+      })
+
+      it('warns of a lone login out of the model ahead of the note on a continued branch', async () => {
+        useStore.setState({ info: { ...serverInfo, features: ['logins', 'branch-start'] }, launchDraft: draft({ model: 'opus', start: { name: 'orders', continue: true } }) })
+        vi.mocked(api.agentLoginState).mockImplementation(async () => ({ agent: 'claude', logins: alone, paid_by: '' }))
+        vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [spent] }))
+        await open()
+        await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'work')
+        await waitFor(() => expect(document.querySelector('[data-slot=notes-title]')?.textContent).toBe('Launch may be refused: at its Opus limit, and you have no other automatic login.'))
+        await openNotes()
+        expect(screen.getByText(/^Separate checkout/)).toBeDefined()
+      })
+    })
+
+    it('goes by the model chosen in the form', async () => {
+      vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: own, paid_by: '' })
+      vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [read([general(10), opus(params.login ? 100 : 5)])] }))
+      await open()
+      await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'work')
+      await openNotes()
+      expect(screen.queryByText(/^At its Opus limit/)).toBeNull()
+      await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'opus')
+      expect(await screen.findByText(/^At its Opus limit/)).toBeDefined()
+    })
   })
 
   it.each([

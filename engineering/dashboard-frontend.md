@@ -3887,8 +3887,33 @@ session starts here.", or "…, and you have no other automatic login, so the
 session may start on another account with usage left." where one is ticked), or,
 with `usage_credits` on, no `usage_limit` below 100 and no live `credits_refused_until`, "At its limit,
 but set to use usage credits: the session starts here, and moves on or
-stops if Claude refuses." Automatic
-has no line while moves are on. A move goes only
+stops if Claude refuses." Where the chosen model has a window of its own
+(`model` in `account.usage`, matched by `modelWindows` in `usage.tsx` as the
+server's `quota.ModelWindows` does) and only that is reached, "limit" reads
+"Opus limit" in these lines. Three warnings, with their consequence first since
+the closed notes line cuts the end off, take the place of what a login does once
+none can serve the model (`modelOut`): every subscription login the launch could
+start on is read and at its plan limit, one of them on the model's own window
+and none on usage credits, and no other account may serve.
+
+- "Can only start on a login billed per use: no subscription login has Opus usage left."
+  when a login billed per use that the session can run on is on Automatic: an
+  Isolated session cannot run on an added Console login. It names no login,
+  since the page is not told of one that ran out; the **Billed per use** note
+  right under it, a warning too, still names every login the session can bill.
+- "Launch may be refused: no login has Opus usage left." when there is none, and
+  the login the launch starts from is itself out of the model: the picked one,
+  or the first on Automatic that has no problem and can run the session.
+- "Launch may be refused: at its Opus limit, and you have no other automatic
+  login." for a picked login that is the only one on Automatic; "at its limit"
+  where its five-hour or seven-day window is reached too.
+
+With one of them, the page lists the login notes ahead of its other warnings.
+Nothing of a model's own window shows, in these notes or in the menu, until
+`agent.login.list` with `workspace_id` answers an empty `paid_by`: it is asked
+once such a window is reached (`modelLimited`, `usePayer`). Where a variable or
+setting pays instead, the notes and the menu read as with no model chosen.
+Automatic otherwise has no line while moves are on. A move goes only
 to a login with Automatic on, whatever the session started on. With
 automatic changes off the server weighs no usage, so Automatic and a picked
 login read "Starts on your first automatic login, even at its limit, and
@@ -3900,8 +3925,9 @@ it says what can cost and whom it charges, the login's organisation or else
 one, "Can start on <name>, billed per use to <organisation>." when the first
 automatic login is, and, while moves are on and another login with Automatic
 on that a move could reach is billed per use, "Can move to <name>, billed per
-use to <organisation>.". These lines (`LoginHelp`) sit under the options
-row, in view with **More options** shut. The one control for moves, the
+use to <organisation>.". These lines (`loginNotes`) are notes in
+the drawer under the options (`NotesDrawer`): what the choice does as one note,
+and what it can cost as another, **Billed per use**. The one control for moves, the
 **Move to another login when one runs out** box
 (**Move to another login or account when one runs out** when another account
 is shared with the caller;
@@ -9213,7 +9239,8 @@ and, with a warning triangle, "At its limit (<window>),
 resets in …" while its 5-hour or 7-day window is at 95% or more (the
 server's `ExhaustedPercent`) in a current (`ok`) read, naming the window that
 resets last: those are the windows and the read the server starts and moves
-a session on, so a per-model window or a `stale` read shows as usage only. At
+every session on, so a `stale` read, or a model's own window, which counts
+only for a launch that asks for that model, shows as usage only. At
 only its own `usage_limit` it reads "At its 60% limit (<window>), …", muted
 with no triangle, and that alone leaves the agent's row **Ready** and out of the "needs
 attention" count (`loginLimit`, `LimitLine`); email and

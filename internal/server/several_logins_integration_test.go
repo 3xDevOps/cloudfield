@@ -553,6 +553,52 @@ func TestIntegrationSeveralLoginsUsageLimit(t *testing.T) {
 	}
 }
 
+// TestIntegrationSeveralLoginsModelUsage: Ada's default login has its Opus
+// limit used up and Sonnet left, and her second login is at its plan limit on
+// usage credits. An Opus launch starts on the second, a Sonnet launch on the
+// default, and once credits are off an Opus launch is refused.
+func TestIntegrationSeveralLoginsModelUsage(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	rt := newCountedRuntime()
+	usage := &modelUsage{used: map[domain.Account]map[string]float64{}}
+	e := &coordEnv{rt: rt, image: "e2e/fake", usage: usage}
+	srv := e.seed(ctx, t, false)
+	signInDefault(t, e.dataDir, e.ada.id)
+	second := domain.LoginID("lgn-second0000")
+	addLogin(ctx, t, srv, e.dataDir, e.ada.id, second, "second")
+	usage.used[domain.AccountOf(e.ada.id)] = map[string]float64{"": 10, "Opus": 100, "Sonnet": 20}
+	usage.used[domain.Account{Member: e.ada.id, Login: second}] = map[string]float64{"": 97}
+	ada := newCLIUser(t, buildCLIBinary(t), srv.addr, e.keyPath)
+	if out, stderr, code := ada.cli("agent", "logins", "credits", "second", "on"); code != 0 {
+		t.Fatalf("agent logins credits second on = %d %q %q", code, out, stderr)
+	}
+	ctrl, client := srv.control(t, e.ada.key)
+	defer func() { _ = client.Close() }()
+	agent := newCuedClaude(t)
+	for i, tc := range []struct{ model, want string }{{"opus", string(second)}, {"sonnet", ""}} {
+		task := "work on " + tc.model
+		rt.script(task, agent.run)
+		out, stderr, code := ada.cli("session", task, "--agent", "claude", "--model", tc.model, "--mode", "background")
+		t.Logf("$ cloudfield session --model %s\n%s%s", tc.model, out, stderr)
+		if code != 0 {
+			t.Fatalf("session --model %s exited %d: %s", tc.model, code, stderr)
+		}
+		agent.started(t, i+1)
+		if run := waitLoginRun(t, ctrl, strings.Fields(out)[1], func(r protocol.Run) bool { return r.Status == string(domain.RunRunning) }); run.AccountLogin != tc.want || run.Model != tc.model {
+			t.Fatalf("the %s launch started on login %q with model %q; want login %q", tc.model, run.AccountLogin, run.Model, tc.want)
+		}
+	}
+	if out, stderr, code := ada.cli("agent", "logins", "credits", "second", "off"); code != 0 {
+		t.Fatalf("agent logins credits second off = %d %q %q", code, out, stderr)
+	}
+	out, stderr, code := ada.cli("session", "work on nothing", "--agent", "claude", "--model", "opus", "--mode", "background")
+	t.Logf("$ cloudfield session --model opus\n%s%s", out, stderr)
+	if code == 0 || out != "" || !strings.Contains(stderr, "No login has Opus usage left; choose another model") {
+		t.Fatalf("an opus launch no login can serve = %d %q %q; want it refused", code, out, stderr)
+	}
+}
+
 // TestIntegrationSeveralLoginsOneLoginControl: a member who never added a
 // login launches and runs out as before logins existed: no row, no login
 // directory, one start, and the reason of a session with nowhere to go.
