@@ -98,13 +98,13 @@ put find.3 "$found"
 put status.1 "$(status in_progress)"
 put jobs.1 "$(jobs 'success changes' 'null lint')"
 put status.2 "$(status in_progress)"
-put jobs.2 "$(jobs 'failure CI gate' 'failure unit-tests (cli) / run' 'failure lint')"
+put jobs.2 "$(jobs 'failure CI gate' 'failure unit-tests (cli 1/2) / run' 'failure lint')"
 run failure
 [ "$cancelled" = "7 " ] || fail "failure: cancelled [$cancelled], want [7 ]"
 [ "$sleeps" = "60 60 60 120 120 " ] || fail "failure: slept [$sleeps]"
 grep -q '::warning::cannot list the merge queue CI runs' "$FIXTURES/out" || fail "a failed run lookup gave no warning"
-grep -qF '::notice::unit-tests (cli) / run failed; cancelling CI run 7' "$FIXTURES/out" || fail "no notice naming the first failed job"
-grep -qF 'unit-tests (cli) / run' "$FIXTURES/summary" || fail "no summary line naming the first failed job"
+grep -qF '::notice::unit-tests (cli 1/2) / run failed; cancelling CI run 7' "$FIXTURES/out" || fail "no notice naming the first failed job"
+grep -qF 'unit-tests (cli 1/2) / run' "$FIXTURES/summary" || fail "no summary line naming the first failed job"
 
 fresh
 put find.1 "$found"
