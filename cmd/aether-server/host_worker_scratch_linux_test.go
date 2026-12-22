@@ -19,9 +19,13 @@ func writeScratch(t *testing.T, path string) {
 	}
 }
 
-// A stop of the service mid-stage leaves received images, and one
-// mid-export a flattened checkout. The next start removes exactly those
-// before anything is served, and keeps every other file.
+const scratchTeam = "tabcdefgh2345"
+
+// A stop of the service mid-stage leaves received images and, in a team's
+// staged content, a pack or program not yet whole, and one mid-export a
+// flattened checkout. The next start removes exactly those, by the names
+// their writers give them, before anything is served, and keeps every
+// other file.
 func TestAWorkerRemovesTheScratchAStopCutOff(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -32,7 +36,26 @@ func TestAWorkerRemovesTheScratchAStopCutOff(t *testing.T) {
 		filepath.Join(host, "exports", "export-1234", "disk.raw"),
 		filepath.Join(host, "exports", "export-5678", "disk.raw"),
 	}
+	stage := filepath.Join(dir, "teams", scratchTeam, "stage")
+	cutOff = append(cutOff, filepath.Join(stage, "packs", ".receive-1234"), filepath.Join(stage, "programs", ".receive-5678"))
 	kept := []string{
+		filepath.Join(stage, "packs", "0123abcd.pack"),
+		filepath.Join(stage, "programs", "0123abcd.raw"),
+		filepath.Join(stage, "packs", ".receive-notes"),
+		filepath.Join(stage, "packs", ".receive-1234.pack"),
+		filepath.Join(stage, "packs", ".receive-99", "inside"),
+		filepath.Join(stage, "packs", "received-1234"),
+		filepath.Join(stage, "other", ".receive-1234"),
+		filepath.Join(stage, ".receive-1234"),
+		filepath.Join(dir, "teams", scratchTeam, ".receive-1234"),
+		filepath.Join(dir, "teams", scratchTeam, "host", "packs", ".receive-1234"),
+		filepath.Join(dir, "teams", "not-a-team", "stage", "packs", ".receive-1234"),
+		filepath.Join(dir, "teams", ".receive-1234"),
+		filepath.Join(host, "stages", "received-notes"),
+		filepath.Join(host, "stages", "received-1234.raw"),
+		filepath.Join(host, "stages", ".receive-1234"),
+		filepath.Join(host, "exports", "export-old", "disk.raw"),
+		filepath.Join(host, "exports", "export-1234.bak", "disk.raw"),
 		filepath.Join(host, "stages", "notes"),
 		filepath.Join(host, "stages", "received-dir", "inside"),
 		filepath.Join(host, "stages", "export-1234"),
@@ -44,7 +67,7 @@ func TestAWorkerRemovesTheScratchAStopCutOff(t *testing.T) {
 		filepath.Join(host, "attempts.json"),
 		filepath.Join(host, "kept-apart.json"),
 		filepath.Join(host, "releases", "run-1.json"),
-		filepath.Join(dir, "teams", "team-1", "host", "journal.jsonl"),
+		filepath.Join(dir, "teams", scratchTeam, "host", "journal.jsonl"),
 		filepath.Join(dir, "received-1234"),
 		filepath.Join(dir, "export-1234", "disk.raw"),
 	}
@@ -80,27 +103,48 @@ func TestAWorkerRemovesTheScratchAStopCutOff(t *testing.T) {
 	}
 }
 
-// A scratch directory that is a link names another directory: nothing is
-// removed through it and the machine serves no session.
-func TestAWorkerRemovesNothingThroughALinkedScratchDirectory(t *testing.T) {
+// A directory on the way to scratch that is a link names another
+// directory: nothing is removed through it and the machine serves no
+// session.
+func TestAWorkerRemovesNothingThroughALinkedDirectory(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"stages", "exports"} {
-		dir, elsewhere := t.TempDir(), t.TempDir()
-		received, exported := filepath.Join(elsewhere, "received-1234"), filepath.Join(elsewhere, "export-1234", "disk.raw")
-		writeScratch(t, received)
-		writeScratch(t, exported)
-		if err := os.MkdirAll(filepath.Join(dir, "host"), 0o700); err != nil {
+	team := filepath.Join("teams", scratchTeam)
+	for _, linked := range []string{
+		"host", filepath.Join("host", "stages"), filepath.Join("host", "exports"),
+		"teams", team, filepath.Join(team, "stage"), filepath.Join(team, "stage", "packs"), filepath.Join(team, "stage", "programs"),
+	} {
+		dir := t.TempDir()
+		for _, left := range []string{
+			filepath.Join("host", "stages", "received-1234"),
+			filepath.Join("host", "exports", "export-1234", "disk.raw"),
+			filepath.Join(team, "stage", "packs", ".receive-1234"),
+			filepath.Join(team, "stage", "programs", ".receive-1234"),
+		} {
+			writeScratch(t, filepath.Join(dir, left))
+		}
+		elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+		if err := os.Rename(filepath.Join(dir, linked), elsewhere); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(elsewhere, filepath.Join(dir, "host", name)); err != nil {
+		if err := os.Symlink(elsewhere, filepath.Join(dir, linked)); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := workerScratch(dir); err == nil {
-			t.Errorf("host/%s is a link to another directory and the machine went on", name)
+		var behind []string
+		err := filepath.WalkDir(elsewhere, func(path string, entry fs.DirEntry, walkErr error) error {
+			if walkErr == nil && !entry.IsDir() {
+				behind = append(behind, path)
+			}
+			return walkErr
+		})
+		if err != nil || len(behind) == 0 {
+			t.Fatalf("%s holds %d files: %v", linked, len(behind), err)
 		}
-		for _, path := range []string{received, exported} {
-			if _, err := os.Lstat(path); err != nil {
-				t.Errorf("host/%s is a link, and %s behind it was not kept: %v", name, path, err)
+		if _, _, err = workerScratch(dir); err == nil {
+			t.Errorf("%s is a link to another directory and the machine went on", linked)
+		}
+		for _, path := range behind {
+			if _, err = os.Lstat(path); err != nil {
+				t.Errorf("%s is a link, and %s behind it was not kept: %v", linked, path, err)
 			}
 		}
 	}
