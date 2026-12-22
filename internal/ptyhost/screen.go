@@ -61,6 +61,11 @@ type terminalScreen struct {
 	offReason           any
 	offStack            []byte
 
+	combining int    // bytes of combining characters in the cells, by estimate
+	repeated  bool   // whether the current piece holds a repeat
+	leaveOut  bool   // whether left collects the output being followed
+	left      []byte // that output without its combining characters
+
 	// xterm-go deliberately keeps parser and UTF-8 decoder state private to
 	// Terminal. This mirror tracks only the bytes that have not reached a
 	// parser ground state, so a snapshot can hand them to a new Terminal.
@@ -96,24 +101,36 @@ func newTerminalScreen(cols, rows uint) (*terminalScreen, error) {
 		xterm.WithRows(int(rows)),
 		xterm.WithScrollback(snapshotScrollback),
 	)
-	return &terminalScreen{
+	s := &terminalScreen{
 		term:               t,
 		addon:              xterm.NewSerializeAddon(t),
 		cols:               cols,
 		rows:               rows,
 		continuationParser: xterm.NewEscapeSequenceParser(),
 		tail:               &screenTail{},
-	}, nil
+	}
+	s.bound()
+	return s, nil
 }
 
 func (s *terminalScreen) write(p []byte) {
 	if s == nil || s.tail == nil || len(p) == 0 {
 		return
 	}
-	if s.term != nil {
-		s.guard(func() { _, _ = s.term.Write(p) })
+	// A piece ends between two characters, so none is lost at its edge. The
+	// library alone loses some U+FFFD at the edges of its reads, and others
+	// at the edges of the parts it splits one long write into.
+	for len(p) > 0 {
+		n := min(len(p), maxRenderPiece)
+		for back := 1; n < len(p) && back < utf8.UTFMax; back++ {
+			if utf8.RuneStart(p[n]) {
+				break
+			}
+			n--
+		}
+		s.render(p[:n])
+		p = p[n:]
 	}
-	s.trackContinuation(p)
 }
 
 func isCSIContinuationState(state xterm.ParserState) bool {
@@ -309,6 +326,9 @@ func (s *terminalScreen) parse(codepoint uint32) {
 
 func (s *terminalScreen) trackCodepoint(codepoint uint32, raw []byte) {
 	before := s.continuationParser.CurrentState()
+	if s.leaveOut && (before != xterm.ParserStateGround || !combines(rune(codepoint))) {
+		s.left = append(s.left, raw...)
+	}
 	s.parse(codepoint)
 	after := s.continuationParser.CurrentState()
 
@@ -350,10 +370,10 @@ func (s *terminalScreen) trackContinuation(p []byte) {
 		if s.utf8PendingLen == 0 && s.continuationParser.CurrentState() == xterm.ParserStateGround {
 			candidate := continuationCandidate(p[i:])
 			if candidate < 0 {
-				s.tail.addText(p[i:])
+				s.followText(p[i:])
 				return
 			}
-			s.tail.addText(p[i : i+candidate])
+			s.followText(p[i : i+candidate])
 			i += candidate
 		}
 		b := p[i]
@@ -414,7 +434,14 @@ func (s *terminalScreen) resize(cols, rows uint) error {
 		return fmt.Errorf("%w: %dx%d", err, cols, rows)
 	}
 	if s.term != nil {
-		s.guard(func() { s.term.Resize(int(cols), int(rows)) })
+		s.guard(func() {
+			s.boundReflow(int(cols), int(rows))
+			narrower := int(cols) < s.term.Cols()
+			s.term.Resize(int(cols), int(rows))
+			if narrower {
+				s.compact()
+			}
+		})
 	}
 	s.cols, s.rows = cols, rows
 	return nil
