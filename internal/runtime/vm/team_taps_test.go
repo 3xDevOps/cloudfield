@@ -2,6 +2,7 @@ package vm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"os"
@@ -988,6 +989,80 @@ func TestTeamTapsHoldEachTapRecordedForANetwork(t *testing.T) {
 				t.Fatal(err)
 			}
 			expectHeld(t, l, "team A blocked", both, "")
+		})
+	}
+}
+
+// A VM whose record an earlier release kept and this server refuses has
+// only its last launch to name its network. A cold boot's launch names the
+// tap, and a hold names the network of a VM it read; a launch that woke the
+// VM names none, so with no hold no VM is given a network beside it.
+func TestTeamTapsLeaveTheNetworkOfAWokenVMWithARefusedRecord(t *testing.T) {
+	cases := map[string]struct {
+		woken, held, declined bool
+	}{
+		"woken":           {woken: true, declined: true},
+		"woken and held":  {woken: true, held: true},
+		"booted":          {},
+		"booted and held": {held: true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := newTeamHarness(t)
+			e := h.engine
+			for _, key := range []string{teamA + "-run-a", teamB + "-run-a"} {
+				h.createStarted(key, sessionSpec(key))
+			}
+			lost := mustLoad(t, e, teamA+"-run-a")
+			if c.woken {
+				// As loadSaved writes it: no disks, processors, memory or network.
+				booted, err := readLaunch(e.dir(lost.Key))
+				if err != nil {
+					t.Fatal(err)
+				}
+				booted.Args = []string{
+					"--api-socket", "path=" + e.path(lost.Key, apiSocket), "--event-monitor", "path=" + e.path(lost.Key, eventsFile),
+					"--restore", "source_url=file://" + e.path(lost.Key, snapshotDir) + ",memory_restore_mode=copyonwrite",
+				}
+				data, err := json.Marshal(booted)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = os.WriteFile(e.path(lost.Key, launchFile), data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.held {
+				watchNft(e)
+				if err := teamTaps(t, e).Cut(teamA); err != nil {
+					t.Fatal(err)
+				}
+			}
+			kept := e.path(lost.Key, recordFile)
+			if err := errors.Join(os.Remove(e.recordPath(lost.Key)), os.Remove(kept), os.Symlink(launchFile, kept)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.load(lost.Key); !errors.Is(err, errRecordRefused) {
+				t.Fatalf("the record of %s reads %v, want it refused", lost.Key, err)
+			}
+
+			next := sessionSpec(teamB + "-run-b")
+			_, err := e.create(t.Context(), next.CreationKey, next, options{Kind: vmkind.Session})
+			if c.declined {
+				if err == nil {
+					t.Fatalf("team B's VM was given network %d beside team A's VM on network %d, whose record is refused and whose last launch names no network", mustLoad(t, e, next.CreationKey).Net, lost.Net)
+				}
+				if !strings.Contains(err.Error(), lost.Key) {
+					t.Fatalf("a create beside a refused record = %v, want it to name %s", err, lost.Key)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("a create beside a refused record whose network is known = %v", err)
+			}
+			if got := mustLoad(t, e, next.CreationKey).Net; got == lost.Net {
+				t.Fatalf("team B's VM took network %d, which team A's VM holds", got)
+			}
 		})
 	}
 }
