@@ -498,19 +498,24 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     if (imagesOffered && mode === 'acp') handLaunchImages(run?.id ?? waiting?.id ?? '', pictures.images.map((image) => image.file))
     // X or a restore during the launch moved this form to the closed drafts.
     if (useStore.getState().closedLaunchDrafts.some((kept) => kept.id === draftID)) discardClosed(draftID)
-    if (useStore.getState().launchDraft?.id === draftID) discard(false)
+    if (useStore.getState().launchDraft?.id === draftID) {
+      // Closed and restored during the launch, the task is on another form by now, which goes with it.
+      const restored = ended.current
+      discard(false)
+      if (restored) useStore.setState((s) => ({ launchDraftRestores: s.launchDraftRestores + 1 }))
+    }
     ended.current = true
     const session = { name: 'run', params: { runId: run?.id ?? waiting?.id ?? '' } }
-    const enhanced = run?.acp && mode === 'acp'
-    const release = enhanced && shown.current ? await conversationBegun(run.id) : undefined
+    const enhanced = mode === 'acp' && (!run || run.acp === true)
+    const release = run && enhanced && shown.current ? await conversationBegun(run.id) : undefined
     // The session's page has the stream by then.
     if (release) setTimeout(release, 2000)
     if (!signedIn()) return
     // Left while its session started, New session leaves the person where they went.
     const left = enhanced && (!shown.current || useStore.getState().route.name !== 'launch')
-    if (left && hasLaunchImages(run.id)) {
+    if (left && run && hasLaunchImages(run.id)) {
       void conversationBegun(run.id, true).then(async (done) => {
-        await sendLaunchImages(run.id)
+        if (signedIn()) await sendLaunchImages(run.id)
         done()
       })
     }
@@ -522,9 +527,10 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     }
     const lowered = asked && given ? loweredText(asked, given) : ''
     const held = lowered ? `, within the server limit: ${lowered}` : ''
-    if (run) toast.success(lowered ? `Session launched within the server limit: ${lowered}.` : 'Session launched', ...(left ? [{ action: { label: 'Open', onClick: () => navigate(session.name, session.params) } }] : []))
-    else if (waiting?.refusal) toast.message(`The launch waits and starts by itself${held}.`, { description: waiting.refusal })
-    else toast.message(`The server has no room yet. The launch waits and starts by itself${held}.`)
+    const offer = left ? { action: { label: 'Open', onClick: () => navigate(session.name, session.params) } } : undefined
+    if (run) toast.success(lowered ? `Session launched within the server limit: ${lowered}.` : 'Session launched', ...(offer ? [offer] : []))
+    else if (waiting?.refusal) toast.message(`The launch waits and starts by itself${held}.`, { description: waiting.refusal, ...offer })
+    else toast.message(`The server has no room yet. The launch waits and starts by itself${held}.`, ...(offer ? [offer] : []))
     // A waiting launch may still end without starting, so its question stays open until the person dismisses it.
     if (run && followUp) {
       api.questionDismiss(followUp.question).catch((err: unknown) => toast.error(`Session launched, but question ${followUp.question} stays in Needs you: ${message(err)}`))

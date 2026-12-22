@@ -2005,18 +2005,47 @@ describe('new run', () => {
     })
   })
 
-  it('clears the draft of an accepted launch that was closed and restored meanwhile', async () => {
+  it('takes a task off New session once it is launched, when it was closed and restored meanwhile', async () => {
     const answer = Promise.withResolvers<Run>()
     vi.mocked(api.runLaunch).mockReturnValueOnce(answer.promise)
-    await open()
+    useStore.setState({ route: { name: 'launch', params: {} } })
+    render(<LaunchHost />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
     setTask('Round the totals')
+    await pickMode('Enhanced')
     fireEvent.click(launchButton())
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     const [kept] = useStore.getState().closedLaunchDrafts
-    act(() => { useStore.getState().restoreClosedLaunchDraft(kept!.id, null) })
-    expect(useStore.getState().launchDraft?.task).toBe('Round the totals')
-    await act(async () => answer.resolve(run()))
-    await waitFor(() => expect(useStore.getState().launchDraft).toBeNull())
+    act(() => useStore.setState({ route: { name: 'memory', params: {} } }))
+    act(() => {
+      useStore.getState().restoreClosedLaunchDraft(kept!.id, null)
+      useStore.setState({ route: { name: 'launch', params: {} } })
+    })
+    expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe('Round the totals')
+    await act(async () => answer.resolve(run({ id: 'run_restored', mode: 'acp', acp: true, task: 'Round the totals', status: 'running' })))
+    await waitFor(() => expect((screen.getByLabelText('Task') as HTMLTextAreaElement).value).toBe(''))
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(useStore.getState().launchDraft).toBeNull()
+    expect(useStore.getState().closedLaunchDrafts).toEqual([])
+  })
+
+  it('leaves the person where they went when an Enhanced launch waits for room', async () => {
+    const said = vi.spyOn(toast, 'message')
+    const answer = Promise.withResolvers<Awaited<ReturnType<typeof api.runLaunchOrWait>>>()
+    useStore.setState({ info: { ...serverInfo, features: ['launch-wait'] }, route: { name: 'launch', params: {} } })
+    vi.mocked(api.runLaunchOrWait).mockReturnValueOnce(answer.promise)
+    const view = render(<LaunchPage open />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    setTask('Round the totals')
+    await pickMode('Enhanced')
+    fireEvent.click(launchButton())
+    act(() => useStore.setState({ route: { name: 'memory', params: {} } }))
+    view.rerender(<LaunchPage open={false} />)
+    await act(async () => answer.resolve({
+      waiting: { id: 'run_w', workspace_id: workspace.id, harness: 'claude', task: 'Round the totals', state: 'waiting', refusal: 'No memory.', attempts: 1, passed: 0, created_at: '2026-12-22T12:00:00Z', expires_at: '2026-12-22T16:00:00Z' },
+    } as Awaited<ReturnType<typeof api.runLaunchOrWait>>))
+    await waitFor(() => expect(said).toHaveBeenCalledWith('The launch waits and starts by itself.', { description: 'No memory.', action: expect.objectContaining({ label: 'Open' }) }))
+    expect(useStore.getState().route.name).toBe('memory')
   })
 
   it('shows where a launch that takes a moment is, until it is refused', async () => {
