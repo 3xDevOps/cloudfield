@@ -244,9 +244,9 @@ func TestAPassedOverDestinationIsNoLongerHeld(t *testing.T) {
 	}
 	// Reload the stored route through the controller's startup path.
 	routes := s.routes
-	reopened, err := newWorkerStreams(c.e.dir, routes.dir, routes.homes, routes.reach, routes.placed, routes.reserved, routes.handed)
-	if err != nil {
-		t.Fatal(err)
+	reopened, openErr := newWorkerStreams(c.e.dir, routes.dir, routes.homes, routes.reach, routes.placed, routes.reserved, routes.handed)
+	if openErr != nil {
+		t.Fatal(openErr)
 	}
 	held := reopened.routes[c.id]
 	if held.Held == nil || held.Held.Generation != 2 || held.Held.Served {
