@@ -318,6 +318,12 @@ const (
 	// it, since a mount's target lengthens the kernel command line: it
 	// writes a copy as root at every boot.
 	MountRootFile MountKind = "root-file"
+	// MountRemoteHome is a part of a home that the file service of another
+	// machine serves to a session VM. HostPath is the socket on this
+	// machine that reaches that service, the same for every such mount of
+	// a spec, and the i-th of them is the service's share i. This machine
+	// reads no file for it. Only the VM engine of a host takes one.
+	MountRemoteHome MountKind = "remote-home"
 )
 
 // Program is ~/.local/bin/<Executable> in the home at Home on the host,

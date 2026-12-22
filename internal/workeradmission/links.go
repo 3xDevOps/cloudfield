@@ -74,6 +74,9 @@ type Links[C any] struct {
 	// cut holds the links that ended until shutCut ran their shut, which
 	// it does with mu released.
 	cut []*Link[C]
+	// held and thaw are what OnHeld gave.
+	held func(error) bool
+	thaw func(context.Context, C) error
 }
 
 func NewLinks[C any](cfg LinksConfig) (*Links[C], error) {
@@ -81,6 +84,15 @@ func NewLinks[C any](cfg LinksConfig) (*Links[C], error) {
 		return nil, errors.New("workeradmission: incomplete links config")
 	}
 	return &Links[C]{cfg: cfg, links: map[string]*Link[C]{}}, nil
+}
+
+// OnHeld has a create and a first boot that a worker answers as held,
+// which is every error held reports, lift the hold with thaw on the very
+// connection that answered and go out there once more, unchanged. It is
+// set before any link opens. Without it such an answer is the call's
+// error.
+func (l *Links[C]) OnHeld(held func(error) bool, thaw func(ctx context.Context, conn C) error) {
+	l.held, l.thaw = held, thaw
 }
 
 // row is the installed view's entry for worker. Only Admit says whether it
@@ -312,17 +324,32 @@ type creates[C Calls] struct {
 }
 
 func (c creates[C]) Create(ctx context.Context, statement string, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
-	k, err := c.links.ForCreate(c.scope, c.order)
-	if err != nil {
-		return nil, err
-	}
-	return k.Conn.Create(ctx, statement, req)
+	return c.send(ctx, func(conn C) (*hostpb.CallReply, error) { return conn.Create(ctx, statement, req) })
 }
 
 func (c creates[C]) FirstBoot(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
-	k, err := c.links.ForCreate(c.scope, c.order)
+	return c.send(ctx, func(conn C) (*hostpb.CallReply, error) { return conn.FirstBoot(ctx, req) })
+}
+
+// send makes call on the link ForCreate gives now. A held answer is
+// thawed on that connection and the call made there once more, while that
+// link is still the one a create goes on. Whatever the second answer is,
+// it is the call's: nothing is sent a third time.
+func (c creates[C]) send(ctx context.Context, call func(C) (*hostpb.CallReply, error)) (*hostpb.CallReply, error) {
+	l := c.links
+	k, err := l.ForCreate(c.scope, c.order)
 	if err != nil {
 		return nil, err
 	}
-	return k.Conn.FirstBoot(ctx, req)
+	reply, err := call(k.Conn)
+	if err == nil || l.held == nil || !l.held(err) {
+		return reply, err
+	}
+	if thawErr := l.thaw(ctx, k.Conn); thawErr != nil {
+		return nil, fmt.Errorf("%w; and the thaw: %w", err, thawErr)
+	}
+	if again, againErr := l.ForCreate(c.scope, c.order); againErr != nil || again != k {
+		return nil, err
+	}
+	return call(k.Conn)
 }

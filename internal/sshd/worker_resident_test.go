@@ -143,37 +143,42 @@ func (b *residentBed) guest(nc ssh.NewChannel) {
 	}
 }
 
-func newResidentBed(t *testing.T) (*residentBed, workerlink.Resident) {
+// newWorkerBed is a controller that admits certified workers through the
+// real Links and one admitted worker, whose end of the streams the
+// controller opens is guest and whose down channel serves host. It
+// returns once the controller has the worker's down channel.
+func newWorkerBed(t *testing.T, guest func(ssh.NewChannel), host hostpb.HostServer) (
+	links *workeradmission.Links[*sshd.HostConn], scope workeradmission.Scope, row workeradmission.Entry, client *ssh.Client,
+) {
 	t.Helper()
-	b := &residentBed{state: bytes.Repeat([]byte("state disk\n"), 512)}
-	b.size = int64(len(b.state))
+	var err error
 	identity := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
 	now := time.Now()
 	admit := func(_ context.Context, conn *sshd.HostConn, p workeradmission.Presented) (string, func(), error) {
-		link, err := b.links.Open(p, conn, conn.Abort)
-		if err != nil {
-			return "", nil, err
+		link, openErr := links.Open(p, conn, conn.Abort)
+		if openErr != nil {
+			return "", nil, openErr
 		}
-		return "team-certificate", func() { b.links.Close(link) }, nil
+		return "team-certificate", func() { links.Close(link) }, nil
 	}
 	addr, hostKey := sshd.NewWorkerEnv(t, admit)
-	b.scope = workeradmission.Scope{
+	scope = workeradmission.Scope{
 		Operator: "op", Cell: "cell-1", Team: "taaaaaaaaaaaa",
 		ControllerKey: placementv1.ControllerName(ed25519Key(t, hostKey)), Epoch: 3,
 	}
-	b.row = workeradmission.Entry{Worker: "w1", Action: workeradmission.Assign, OrderEpoch: 3, OrderSeq: 1, OrderRef: strings.Repeat("ab", 32)}
+	row = workeradmission.Entry{Worker: "w1", Action: workeradmission.Assign, OrderEpoch: 3, OrderSeq: 1, OrderRef: strings.Repeat("ab", 32)}
 	reader, err := workeradmission.New(workeradmission.Config{
-		Scope: b.scope, Reader: "reader-1", Store: &memory{}, Rand: rand.Reader, RequestTimeout: time.Minute,
+		Scope: scope, Reader: "reader-1", Store: &memory{}, Rand: rand.Reader, RequestTimeout: time.Minute,
 		Now: time.Now, Denied: func(string) bool { return false },
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.links, err = workeradmission.NewLinks[*sshd.HostConn](workeradmission.LinksConfig{
+	links, err = workeradmission.NewLinks[*sshd.HostConn](workeradmission.LinksConfig{
 		Reader:   reader,
 		Identity: func(time.Time) []ed25519.PublicKey { return []ed25519.PublicKey{identity.Public().(ed25519.PublicKey)} },
 		Controller: func(time.Time) (workeradmission.Scope, workeradmission.Validity, error) {
-			return b.scope, workeradmission.Validity{NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour)}, nil
+			return scope, workeradmission.Validity{NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour)}, nil
 		},
 		Held: func() bool { return false },
 		Now:  time.Now,
@@ -186,11 +191,11 @@ func newResidentBed(t *testing.T) (*residentBed, workerlink.Resident) {
 		t.Fatal(err)
 	}
 	view := &workeradmission.View{
-		Scope: b.scope, Head: workeradmission.Head{Revision: 1, Issuance: 1, Digest: [32]byte{1}},
-		IssuedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Hour), Complete: true, Workers: []workeradmission.Entry{b.row},
+		Scope: scope, Head: workeradmission.Head{Revision: 1, Issuance: 1, Digest: [32]byte{1}},
+		IssuedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Hour), Complete: true, Workers: []workeradmission.Entry{row},
 	}
 	if err = reader.Apply(workeradmission.Response{
-		Channel: req.Channel, Peer: "reader-1", Nonce: req.Nonce, Scope: b.scope, Kind: workeradmission.Current, Head: view.Head, View: view,
+		Channel: req.Channel, Peer: "reader-1", Nonce: req.Nonce, Scope: scope, Kind: workeradmission.Current, Head: view.Head, View: view,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +205,7 @@ func newResidentBed(t *testing.T) (*residentBed, workerlink.Resident) {
 		t.Fatal(err)
 	}
 	payload, err := json.Marshal(fleetv1.MachineCertificate{
-		Version: fleetv1.Version, Operator: b.scope.Operator, CellID: b.scope.Cell, WorkerID: b.row.Worker,
+		Version: fleetv1.Version, Operator: scope.Operator, CellID: scope.Cell, WorkerID: row.Worker,
 		PublicKey: placementv1.ControllerName(public), Classes: []string{},
 		IssuedAt: signed.At(now.Add(-time.Hour)), NotAfter: signed.At(now.Add(time.Hour)),
 	})
@@ -215,25 +220,25 @@ func newResidentBed(t *testing.T) (*residentBed, workerlink.Resident) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.client, err = ssh.Dial("tcp", addr, &ssh.ClientConfig{
+	client, err = ssh.Dial("tcp", addr, &ssh.ClientConfig{
 		User: linkwire.UserWorker, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
 		HostKeyCallback: ssh.FixedHostKey(hostKey), Timeout: 30 * time.Second,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = b.client.Close() })
-	guests := b.client.HandleChannelOpen(hostproto.ChannelGuest)
+	t.Cleanup(func() { _ = client.Close() })
+	guests := client.HandleChannelOpen(hostproto.ChannelGuest)
 	go func() {
 		for nc := range guests {
-			go b.guest(nc)
+			go guest(nc)
 		}
 	}()
-	claim, err := json.Marshal(linkwire.Claim{Certificate: certificate, Ref: b.row.OrderRef, Epoch: b.row.OrderEpoch, Seq: b.row.OrderSeq})
+	claim, err := json.Marshal(linkwire.Claim{Certificate: certificate, Ref: row.OrderRef, Epoch: row.OrderEpoch, Seq: row.OrderSeq})
 	if err != nil {
 		t.Fatal(err)
 	}
-	admitted, reqs, err := b.client.OpenChannel(linkwire.ChannelAdmit, claim)
+	admitted, reqs, err := client.OpenChannel(linkwire.ChannelAdmit, claim)
 	if err != nil {
 		t.Fatalf("the controller did not admit the worker: %v", err)
 	}
@@ -242,19 +247,19 @@ func newResidentBed(t *testing.T) (*residentBed, workerlink.Resident) {
 	if err = linkwire.ReadFrame(admitted, &answer); err != nil || answer.Certificate != "team-certificate" {
 		t.Fatalf("the admission answered %+v, %v", answer, err)
 	}
-	down, reqs, err := b.client.OpenChannel(hostproto.ChannelDown, nil)
+	down, reqs, err := client.OpenChannel(hostproto.ChannelDown, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	go ssh.DiscardRequests(reqs)
 	served := grpc.NewServer()
-	hostpb.RegisterHostServer(served, b)
+	hostpb.RegisterHostServer(served, host)
 	go func() {
-		_ = served.Serve(chanconn.Listen(chanconn.New(down, b.client.LocalAddr(), b.client.RemoteAddr())))
+		_ = served.Serve(chanconn.Listen(chanconn.New(down, client.LocalAddr(), client.RemoteAddr())))
 	}()
 	t.Cleanup(served.Stop)
 
-	link, _, err := b.links.ForResident(b.scope, b.row.Worker)
+	link, _, err := links.ForResident(scope, row.Worker)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,6 +268,14 @@ func newResidentBed(t *testing.T) (*residentBed, workerlink.Resident) {
 	if err = link.Conn.Linked(wait); err != nil {
 		t.Fatal(err)
 	}
+	return links, scope, row, client
+}
+
+func newResidentBed(t *testing.T) (*residentBed, workerlink.Resident) {
+	t.Helper()
+	b := &residentBed{state: bytes.Repeat([]byte("state disk\n"), 512)}
+	b.size = int64(len(b.state))
+	b.links, b.scope, b.row, b.client = newWorkerBed(t, b.guest, b)
 	budgets := linkwire.ExportBudgets{Header: time.Minute, Idle: time.Minute, Answer: time.Minute}
 	return b, workerlink.Resident{Links: b.links, Scope: b.scope, Worker: b.row.Worker, Budgets: budgets}
 }

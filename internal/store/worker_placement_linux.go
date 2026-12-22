@@ -166,7 +166,7 @@ func (d *DB) PlaceRunOnWorker(ctx context.Context, run domain.RunID, generation 
 			return readErr == nil && p == (WorkerPlacement{State: WorkerPlaced, Worker: worker, Generation: generation}), nil
 		}
 		_, err = tx.ExecContext(ctx,
-			`UPDATE worker_placements SET state = ?, changed_at = ? WHERE run_id = ?`, WorkerPlaced, at, run)
+			`UPDATE worker_placements SET state = ?, made = ?, changed_at = ? WHERE run_id = ?`, WorkerPlaced, generation, at, run)
 		return true, err
 	})
 }
@@ -199,6 +199,75 @@ func (d *DB) UnplaceRun(ctx context.Context, run domain.RunID, generation int64,
 			`UPDATE worker_placements SET state = ?, cause = ?, changed_at = ? WHERE run_id = ?`, WorkerUnplaced, cause, at, run)
 		return true, err
 	})
+}
+
+// WorkerReturn is the confirmed release a session's next VM is made from.
+type WorkerReturn struct {
+	// Generation and Worker are the placement the release ended.
+	Generation int64
+	Worker     string
+	// Operation and Digest are the ID of the release operation the worker
+	// confirmed and the digest of every field of it, its receipts among
+	// them. Wake is the wake of the VM it stored.
+	Operation string
+	Digest    [32]byte
+	Wake      uint64
+}
+
+// UnplaceReleasedRun moves a session releasing at src.Generation on
+// src.Worker to unplaced and keeps src as what its next VM is made from,
+// in one transaction. ErrConflict is a session that is not releasing
+// there.
+func (d *DB) UnplaceReleasedRun(ctx context.Context, run domain.RunID, src WorkerReturn, now time.Time) error {
+	if src.Generation < 1 || src.Worker == "" || src.Worker == WorkersNone || src.Operation == "" || src.Digest == ([32]byte{}) || src.Wake == 0 {
+		return errors.New("store: unplace a released session: the release is incomplete")
+	}
+	return d.workerWrite(ctx, run, now, func(tx *sql.Tx, at int64) (bool, error) {
+		moved, err := changed(tx.ExecContext(ctx,
+			`UPDATE runs SET machine = ? WHERE id = ? AND vm_generation = ? AND machine = ?
+			 AND EXISTS (SELECT 1 FROM worker_placements p WHERE p.run_id = runs.id AND p.state = ?)`,
+			WorkersNone, run, src.Generation, src.Worker, WorkerReleasing))
+		if err != nil || !moved {
+			return false, err
+		}
+		if _, err = tx.ExecContext(ctx,
+			`UPDATE worker_placements SET state = ?, cause = 'released', changed_at = ? WHERE run_id = ?`, WorkerUnplaced, at, run); err != nil {
+			return false, err
+		}
+		_, err = tx.ExecContext(ctx,
+			`INSERT INTO worker_returns (run_id, generation, worker, operation_id, operation_digest, wake, released_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT (run_id) DO UPDATE SET generation = excluded.generation, worker = excluded.worker,
+				operation_id = excluded.operation_id, operation_digest = excluded.operation_digest,
+				wake = excluded.wake, released_at = excluded.released_at`,
+			run, src.Generation, src.Worker, src.Operation, src.Digest[:], int64(src.Wake), at)
+		return true, err
+	})
+}
+
+// WorkerReturnOf is the confirmed release run's next VM is made from, and
+// ErrNotFound for a session no release of which was confirmed.
+func (d *DB) WorkerReturnOf(ctx context.Context, run domain.RunID) (WorkerReturn, error) {
+	var (
+		src    WorkerReturn
+		digest []byte
+		wake   int64
+	)
+	err := d.db.QueryRowContext(ctx,
+		`SELECT generation, worker, operation_id, operation_digest, wake FROM worker_returns WHERE run_id = ?`, run).
+		Scan(&src.Generation, &src.Worker, &src.Operation, &digest, &wake)
+	if errors.Is(err, sql.ErrNoRows) {
+		return WorkerReturn{}, ErrNotFound
+	}
+	if err == nil && len(digest) != len(src.Digest) {
+		err = errors.New("its operation's digest is not a digest")
+	}
+	if err != nil {
+		return WorkerReturn{}, fmt.Errorf("store: read the release session %s returns from: %w", run, err)
+	}
+	copy(src.Digest[:], digest)
+	src.Wake = uint64(wake)
+	return src, nil
 }
 
 // NextWorkerCall records op as about to leave for generation of run, a
@@ -259,6 +328,44 @@ func (d *DB) AnswerWorkerCall(ctx context.Context, id, state, errText string, no
 		return fmt.Errorf("store: answer worker call %s: it is answered or unknown: %w", id, ErrConflict)
 	}
 	return nil
+}
+
+// CancelWorkerRelease moves a session releasing at generation back to
+// placed. ErrConflict is a session that is not releasing at it.
+func (d *DB) CancelWorkerRelease(ctx context.Context, run domain.RunID, generation int64, now time.Time) error {
+	return d.workerWrite(ctx, run, now, func(tx *sql.Tx, at int64) (bool, error) {
+		return changed(tx.ExecContext(ctx,
+			`UPDATE worker_placements SET state = ?, changed_at = ? WHERE run_id = ? AND state = ?
+			 AND EXISTS (SELECT 1 FROM `+d.runTable()+` r WHERE r.id = worker_placements.run_id AND r.vm_generation = ?)`,
+			WorkerPlaced, at, run, WorkerReleasing, generation))
+	})
+}
+
+// WorkerCallOpen reports whether a call of generation of run has no
+// answer recorded: the worker may have carried it out.
+func (d *DB) WorkerCallOpen(ctx context.Context, run domain.RunID, generation int64) (bool, error) {
+	var open bool
+	if err := d.db.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM worker_calls WHERE run_id = ? AND generation = ? AND state = ?)`,
+		run, generation, HostOpSent).Scan(&open); err != nil {
+		return false, fmt.Errorf("store: read the open worker call of %s: %w", run, err)
+	}
+	return open, nil
+}
+
+// WorkerGenerationMade is the newest generation of run a worker answered
+// that it made, and 0 for a session on workers that never had a VM: only
+// that session's checkout may be made anew.
+func (d *DB) WorkerGenerationMade(ctx context.Context, run domain.RunID) (int64, error) {
+	var made int64
+	err := d.db.QueryRowContext(ctx, `SELECT made FROM worker_placements WHERE run_id = ?`, run).Scan(&made)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("store: read the made generation of %s: %w", run, err)
+	}
+	return made, nil
 }
 
 // WorkerCallCount is how many calls are recorded for generation of run.

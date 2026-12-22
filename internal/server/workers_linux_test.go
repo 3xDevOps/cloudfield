@@ -21,16 +21,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/provision/provisiontest"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/workeradmission"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
 	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
+	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 	fleetv1 "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 	limitsv1 "github.com/3xDevOps/cloudfield/wire/limits/v1"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
@@ -51,6 +55,7 @@ type workerEnd struct {
 	mu         sync.Mutex
 	statements []string
 	boots      int
+	thaws      int
 	aborts     int
 	// admission and refuses are what Admitted answers.
 	admission workercheck.Admission
@@ -75,6 +80,21 @@ func (e *workerEnd) Admitted(context.Context, string, int64) (workercheck.Admiss
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return e.admission, e.refuses
+}
+
+func (e *workerEnd) Linked(context.Context) error { return nil }
+
+func (e *workerEnd) Thaw(context.Context) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.thaws++
+	return nil
+}
+
+func (e *workerEnd) thawed() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.thaws
 }
 
 func (e *workerEnd) Abort() {
@@ -117,6 +137,7 @@ func (s *viewSource) Open(string, time.Time) (*workeradmission.View, error) {
 }
 
 func (*viewSource) Confirm(context.Context, workeradmission.Answer) error { return nil }
+func (*viewSource) Watch(ctx context.Context)                             { <-ctx.Done() }
 
 // workerSite is a controller of one team with its signed limits applied, a
 // selection service that gives worker w1 under order 5, and a reader's
@@ -205,30 +226,30 @@ func newWorkerSite(t *testing.T) *workerSite {
 
 	s.workers, err = newWorkers[*workerEnd](WorkerSessions{
 		Anchor: s.issuer.Anchor(), Operator: workersOperator, Cell: workersCell, Team: workersTeam, Epoch: 3,
-		Reader: workersReader,
+		Reader: fleetlink.Endpoint{Pin: workersReader},
 		Source: func(r workeradmission.Reports) (workeradmission.Source, error) {
 			s.source.reports = r
 			return s.source, nil
 		},
 		Service:     fleetlink.Endpoint{URL: srv.URL, Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(pin[:])},
 		Certificate: tls.Certificate{Certificate: [][]byte{der}, PrivateKey: s.host}, Path: "/test/select",
-	}, t.TempDir(), s.host, s.policy, func(context.Context, string, int64) error { return s.used }, func(error) {})
+	}, t.TempDir(), s.host, s.policy, func(context.Context, workerplacement.Scope, string, int64) error { return s.used }, func(error) {})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return s
 }
 
-// allow applies signed limits number seq to the team: at most vcpus vCPUs
-// and memory bytes for the team, with the operator's hold when held.
-func (s *workerSite) allow(seq uint64, vcpus int, memory int64, held bool) {
+// allow applies signed limits number seq to the team: at most 4 vCPUs and
+// memory bytes for the team, with the operator's hold when held.
+func (s *workerSite) allow(seq uint64, memory int64, held bool) {
 	s.t.Helper()
 	_, key, _ := ed25519.GenerateKey(nil)
 	issuer := *s.issuer
 	issuer.CellID = ""
 	doc := limitsv1.Document{
 		Version: limitsv1.Version, MinReader: 1, Operator: workersOperator, TeamID: workersTeam, Seq: seq,
-		IssuedAt: signed.At(s.now), NotAfter: signed.At(s.now.Add(24 * time.Hour)), Limits: limitsv1.Limits{VCPUs: vcpus, MemoryBytes: memory},
+		IssuedAt: signed.At(s.now), NotAfter: signed.At(s.now.Add(24 * time.Hour)), Limits: limitsv1.Limits{VCPUs: 4, MemoryBytes: memory},
 	}
 	if held {
 		doc.Hold = &limitsv1.Hold{ReasonCode: "test"}
@@ -284,7 +305,7 @@ func session(run string, cpus float64) (workerplacement.Want, *hostpb.HostSpec) 
 // stored and what the worker it placed it on recorded.
 func TestWorkersCreateOnlyOnAnAdmittedLink(t *testing.T) {
 	s := newWorkerSite(t)
-	s.allow(1, 4, 8<<30, false)
+	s.allow(1, 8<<30, false)
 	ctx := t.Context()
 	end := &workerEnd{}
 	want, spec := session("run-1", 1.5)
@@ -312,6 +333,19 @@ func TestWorkersCreateOnlyOnAnAdmittedLink(t *testing.T) {
 
 	go s.control.Run(ctx)
 	ended := s.link(end)
+	// The worker held the team's VMs while it had no link: they are thawed
+	// once, on the admitted link.
+	for deadline := time.Now().Add(time.Minute); end.thawed() == 0 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	if end.thawed() != 1 {
+		t.Fatalf("the worker was thawed %d times after its link opened", end.thawed())
+	}
+	// A connection that is not the worker's admitted link is told nothing.
+	stale := &workerEnd{}
+	if err = s.thaw(ctx, "w1", stale); err == nil || stale.thawed() != 0 {
+		t.Fatalf("a thaw on a connection that is not the admitted link = %v, sent %d times", err, stale.thawed())
+	}
 	if _, err = s.placer.Create(ctx, want, spec); err != nil {
 		t.Fatal(err)
 	}
@@ -339,8 +373,10 @@ func TestWorkersCreateOnlyOnAnAdmittedLink(t *testing.T) {
 		t.Fatalf("admitted = %+v, %v", got, err)
 	}
 	for name, edit := range map[string]func(*workercheck.Admission){
-		"another create":   func(a *workercheck.Admission) { a.CreateID = "other" },
-		"another order":    func(a *workercheck.Admission) { a.GrantID = "2222222222222222222222222222222222222222222222222222222222222222" },
+		"another create": func(a *workercheck.Admission) { a.CreateID = "other" },
+		"another order": func(a *workercheck.Admission) {
+			a.GrantID = "2222222222222222222222222222222222222222222222222222222222222222"
+		},
 		"another epoch":    func(a *workercheck.Admission) { a.Epoch = 4 },
 		"another seq":      func(a *workercheck.Admission) { a.Seq = 6 },
 		"a lease":          func(a *workercheck.Admission) { a.LeaseID = workersRef },
@@ -396,9 +432,9 @@ func TestWorkersSelectNothingOutsideTheSignedLimits(t *testing.T) {
 		}
 	}
 	refused("with no signed limits applied", "run-1", 1)
-	s.allow(1, 4, 1<<30, false)
+	s.allow(1, 1<<30, false)
 	refused("above the team's memory limit", "run-5", 1)
-	s.allow(2, 4, 8<<30, false)
+	s.allow(2, 8<<30, false)
 	refused("above the team's vCPU limit", "run-2", 4.5)
 	s.used = errors.New("a call is recorded for the generation")
 	want, spec := session("run-3", 1)
@@ -406,10 +442,10 @@ func TestWorkersSelectNothingOutsideTheSignedLimits(t *testing.T) {
 		t.Fatalf("Create of a generation with calls recorded = %v, and the service was asked %d times", err, s.selected.Load())
 	}
 	s.used = nil
-	s.allow(3, 4, 8<<30, true)
+	s.allow(3, 8<<30, true)
 	refused("under the operator's hold", "run-4", 1)
 
-	s.allow(4, 4, 8<<30, false)
+	s.allow(4, 8<<30, false)
 	want, spec = session("run-6", 1)
 	if _, err := s.placer.Create(ctx, want, spec); !errors.Is(err, workerplacement.ErrNotAssigned) || s.selected.Load() != 1 {
 		t.Fatalf("Create inside the limits with no link open = %v, and the service was asked %d times", err, s.selected.Load())
@@ -418,9 +454,9 @@ func TestWorkersSelectNothingOutsideTheSignedLimits(t *testing.T) {
 
 func TestNewWorkersRefusesWhatLacksAPart(t *testing.T) {
 	s := newWorkerSite(t)
-	unused := func(context.Context, string, int64) error { return nil }
+	unused := func(context.Context, workerplacement.Scope, string, int64) error { return nil }
 	whole := WorkerSessions{
-		Anchor: s.issuer.Anchor(), Operator: workersOperator, Cell: workersCell, Team: workersTeam, Epoch: 3, Reader: workersReader,
+		Anchor: s.issuer.Anchor(), Operator: workersOperator, Cell: workersCell, Team: workersTeam, Epoch: 3, Reader: fleetlink.Endpoint{Pin: workersReader},
 		Source: func(workeradmission.Reports) (workeradmission.Source, error) { return s.source, nil },
 	}
 	if _, err := newWorkers[*workerEnd](whole, t.TempDir(), s.host, s.policy, nil, func(error) {}); err == nil {
@@ -436,12 +472,56 @@ func TestNewWorkersRefusesWhatLacksAPart(t *testing.T) {
 		"no source":        func(c *WorkerSessions) { c.Source = nil },
 		"epoch zero":       func(c *WorkerSessions) { c.Epoch = 0 },
 		"no anchor":        func(c *WorkerSessions) { c.Anchor = nil },
-		"no pinned reader": func(c *WorkerSessions) { c.Reader = "" },
+		"no pinned reader": func(c *WorkerSessions) { c.Reader = fleetlink.Endpoint{} },
 	} {
 		cfg := whole
 		edit(&cfg)
 		if _, err := newWorkers[*workerEnd](cfg, t.TempDir(), s.host, s.policy, unused, func(error) {}); err == nil {
 			t.Errorf("newWorkers with %s made workers", name)
 		}
+	}
+}
+
+// A server's worker sessions start with its own host key, a database that
+// syncs every commit and its recovery storage, and admit no connection
+// before the controller read its view. Without the host key nothing
+// starts.
+func TestWorkerSessionsStartClosed(t *testing.T) {
+	site := newWorkerSite(t)
+	dir := t.TempDir()
+	cfg := WorkerSessions{
+		Anchor: site.issuer.Anchor(), Operator: workersOperator, Cell: workersCell, Team: workersTeam, Epoch: 3, Reader: fleetlink.Endpoint{Pin: workersReader},
+		Source:  func(workeradmission.Reports) (workeradmission.Source, error) { return site.source, nil },
+		Service: fleetlink.Endpoint{URL: "https://selection.example", Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(make([]byte, sha256.Size))},
+		Path:    "/test/select",
+		Mark:    workerrelease.LocalDisk,
+	}
+	db, err := store.OpenDurable(StorePath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	objects, err := artifact.OpenLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = startWorkerSessions(cfg, dir, site.policy, db, objects); err == nil {
+		t.Fatal("worker sessions started with no host key")
+	}
+	if _, err = sshd.LoadOrCreateHostKey(HostKeyPath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	unmarked := cfg
+	unmarked.Mark = nil
+	if _, err = startWorkerSessions(unmarked, dir, site.policy, db, objects); err == nil {
+		t.Fatal("worker sessions started with nothing that says when a release is durable")
+	}
+	links, err := startWorkerSessions(cfg, dir, site.policy, db, objects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certificate, ended, err := links.admit(t.Context(), nil, site.presents())
+	if err == nil || certificate != "" || ended != nil {
+		t.Fatalf("a connection was admitted before any view was read: %q, %v", certificate, err)
 	}
 }

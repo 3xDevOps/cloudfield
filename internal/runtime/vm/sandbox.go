@@ -240,6 +240,9 @@ func recordPlan(rec *record) plan {
 		switch m.Kind {
 		case runtime.MountScratch, runtime.MountCache, runtime.MountState, runtime.MountSeed, runtime.MountServerBinary, runtime.MountRootFile:
 			continue
+		case runtime.MountRemoteHome:
+			p.links[m.HostPath] = m.HostPath
+			continue
 		}
 		p.home = append(p.home, home.Share{Source: m.HostPath, ReadOnly: m.ReadOnly || m.Overlay != ""})
 		if info, err := os.Lstat(m.HostPath); m.Subpath == "" && err == nil && info.Mode()&fs.ModeSocket != 0 && rootOnly(filepath.Dir(m.HostPath)) {

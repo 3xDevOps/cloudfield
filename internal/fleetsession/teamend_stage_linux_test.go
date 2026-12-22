@@ -8,54 +8,15 @@ import (
 	"encoding/hex"
 	"errors"
 	"path/filepath"
-	"sync"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/3xDevOps/cloudfield/internal/fleetsession"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
-	"github.com/3xDevOps/cloudfield/internal/hostlink/teamend"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/hoststage"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
-	"github.com/3xDevOps/cloudfield/internal/workerdisks"
 )
-
-// stagedDisks is a machine's disks as a stage end keeps them: it counts
-// the checkouts it was asked to make and makes none.
-type stagedDisks struct {
-	mu       sync.Mutex
-	prepared []hostvm.Binding
-}
-
-func (d *stagedDisks) StageState(context.Context, hostvm.Binding, []string, workerdisks.Image) error {
-	return errors.New("no state is staged here")
-}
-
-func (d *stagedDisks) StageCheckout(context.Context, hostvm.Binding, workerdisks.Image) error {
-	return errors.New("no checkout is staged here")
-}
-
-func (d *stagedDisks) Prepare(_ context.Context, b hostvm.Binding) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.prepared = append(d.prepared, b)
-	return nil
-}
-
-func (d *stagedDisks) Discard(context.Context, hostvm.Binding) error { return nil }
-
-func (d *stagedDisks) Held(teamkey.Key, string, int64) (workerdisks.Held, error) {
-	return workerdisks.Held{}, errors.New("no disks are held here")
-}
-
-func (d *stagedDisks) prepares() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return len(d.prepared)
-}
 
 const stagedRun = "run-9"
 
@@ -104,10 +65,14 @@ func (e *teamEnd) fresh(t *testing.T, create string, pack []byte) (received, kep
 // brings or in its create is carried out, and so is the same request
 // while the machine does not read that create's disks as ready.
 func TestAStageStreamAskedAgainIsKeptOnce(t *testing.T) {
-	disks := &stagedDisks{}
+	e := newTeamEnd(t, nil)
+	bench := e.b
+	if err := bench.Limit(); err != nil {
+		t.Fatal(err)
+	}
+	bench.Sessions().LocalReady(true)
 	var ready error
 	var reads int
-	var bench *fleetsession.ReleaseBench
 	bind := func() {
 		bench.Residents().BindStages(filepath.Join(bench.Dir(), "staged"), func(_ context.Context, b hostvm.Binding) error {
 			if b.Team != fleetsession.ReleaseTeam || b.Run != stagedRun {
@@ -117,23 +82,13 @@ func TestAStageStreamAskedAgainIsKeptOnce(t *testing.T) {
 			return ready
 		})
 	}
-	e := newTeamEndWith(t, nil, func(b *fleetsession.ReleaseBench) *teamend.Stage {
-		bench = b
-		b.TakeNew(t)
-		return &teamend.Stage{
-			Sessions: b.Sessions(), Disks: disks, Scratch: t.TempDir(), Turn: b.Residents().Staged,
-			Packs: func(teamkey.Key) (*hoststage.Stager, error) {
-				return &hoststage.Stager{Dir: filepath.Join(b.Dir(), "packs"), MinFree: -1}, nil
-			},
-		}
-	})
 	bind()
 	pack := []byte("the pack of the session's base commit\n")
 	ask := func(what, create string, bytes []byte, prepares int) {
 		t.Helper()
 		received, kept := e.fresh(t, create, bytes)
-		if received != linkwire.Taken || kept != linkwire.Taken || disks.prepares() != prepares {
-			t.Fatalf("%s was answered %q then %q, with %d checkouts made, want %d", what, received, kept, disks.prepares(), prepares)
+		if received != linkwire.Taken || kept != linkwire.Taken || len(e.disks.made()) != prepares {
+			t.Fatalf("%s was answered %q then %q, with %d checkouts made, want %d", what, received, kept, len(e.disks.made()), prepares)
 		}
 	}
 
@@ -150,7 +105,7 @@ func TestAStageStreamAskedAgainIsKeptOnce(t *testing.T) {
 	ready = nil
 	ask("a request that brings other bytes", "create-a", []byte("another pack\n"), 3)
 	ask("the same bytes for another create", "create-b", []byte("another pack\n"), 4)
-	if got := disks.prepared[3]; got.Create != "create-b" || got.Run != stagedRun || got.Team != fleetsession.ReleaseTeam || got.Generation != 1 {
+	if got := e.disks.made()[3]; got.Create != "create-b" || got.Run != stagedRun || got.Team != fleetsession.ReleaseTeam || got.Generation != 1 {
 		t.Errorf("the last checkout was made for %+v", got)
 	}
 }

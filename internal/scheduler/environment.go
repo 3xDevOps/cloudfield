@@ -545,7 +545,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			if scratchErr != nil {
 				return nil, scratchErr
 			}
-			scratchMount := runtime.Mount{HostPath: scratchPath, ContainerPath: "/tmp"}
+			scratchMount := runtime.Mount{HostPath: scratchPath, ContainerPath: runtime.SessionScratch}
 			// Docker ignores the kind, but it is in a terminal's fingerprint:
 			// setting it there would replace every member's kept container.
 			if purpose == EnvironmentPurposeRun || s.sessionVMs() {

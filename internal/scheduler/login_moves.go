@@ -116,6 +116,18 @@ func (s *Scheduler) noteRunOut(ctx context.Context, f *UsageFallback, run *domai
 	fallback.NoteRunOut(from, run.Harness, time.Now())
 }
 
+// noteCreditsSpent passes a login that spends usage credits over for a while
+// when its owner's own session reported it run out, since no usage read
+// shows whether credits are left.
+func (s *Scheduler) noteCreditsSpent(ctx context.Context, run *domain.Run, from domain.Account) {
+	if run.MemberID != from.Member || run.HomeMember() != from.Member {
+		return
+	}
+	if login, _ := s.loginRow(ctx, from, run.Harness); login.UsageCredits {
+		fallback.NoteRunOut(from, run.Harness, time.Now())
+	}
+}
+
 // triedLogins ends the reason of a session that ran out on every login it
 // could use with the logins it left because they were spent, m's included,
 // and when the first of them is usable again: for each, the latest reset

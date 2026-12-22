@@ -4983,7 +4983,10 @@ CREATE TABLE owner_pictures (
 ALTER TABLE members ADD COLUMN picture TEXT NOT NULL DEFAULT '';
 ALTER TABLE workspaces ADD COLUMN icon_owner TEXT NOT NULL DEFAULT '';
 `,
-	// v211: each time a session's VM was made again on another machine
+	// v211: whether sessions keep choosing a login at its plan limit, to
+	// spend its account's usage credits.
+	`ALTER TABLE agent_logins ADD COLUMN usage_credits INTEGER NOT NULL DEFAULT 0 CHECK (usage_credits IN (0, 1));`,
+	// v212: each time a session's VM was made again on another machine
 	// because the one it was on was lost (store/run_handover_linux.go): the
 	// placement it left, the one it took and the state point it was
 	// restored from. Times are nanoseconds.
@@ -5003,20 +5006,35 @@ CREATE TABLE run_handovers (
 	PRIMARY KEY (run_id, from_generation)
 );
 `,
-	// v212: the sessions whose VM is made on workers the server does not
+	// v213: the sessions whose VM is made on workers the server does not
 	// choose (store/worker_placement_linux.go). Such a session's
 	// runs.machine is never '': it is its worker's name while one holds
 	// its VM and 'workers:none' while none does, so nothing takes the
 	// session for one of this server. worker_calls is the calls the
 	// server makes on such a VM after its first boot, numbered from 4. A
 	// machine that joins takes no ID such a session's machine holds, so a
-	// worker's name never reads as a joined machine. Times are nanoseconds.
+	// worker's name never reads as a joined machine. made is the newest
+	// generation a worker answered that it made, 0 while none did: only
+	// such a session's checkout is made anew. worker_returns is the one
+	// release the session's next VM is made from: the operation its
+	// worker confirmed, kept with the unplace itself until the next
+	// confirmed release takes its place. Times are nanoseconds.
 	`
 CREATE TABLE worker_placements (
 	run_id     TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
 	state      TEXT NOT NULL CHECK (state IN ('unplaced', 'placing', 'placed', 'releasing')),
 	cause      TEXT NOT NULL DEFAULT '',
+	made       INTEGER NOT NULL DEFAULT 0 CHECK (made >= 0),
 	changed_at INTEGER NOT NULL
+);
+CREATE TABLE worker_returns (
+	run_id           TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+	generation       INTEGER NOT NULL CHECK (generation > 0),
+	worker           TEXT NOT NULL CHECK (worker != ''),
+	operation_id     TEXT NOT NULL CHECK (operation_id != ''),
+	operation_digest BLOB NOT NULL CHECK (length(operation_digest) = 32),
+	wake             INTEGER NOT NULL CHECK (wake > 0),
+	released_at      INTEGER NOT NULL
 );
 CREATE TABLE worker_calls (
 	id          TEXT PRIMARY KEY,

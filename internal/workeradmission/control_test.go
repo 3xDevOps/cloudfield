@@ -19,6 +19,7 @@ func (s *source) Open(envelope string, now time.Time) (*View, error) {
 	return s.open(envelope, now)
 }
 func (s *source) Confirm(context.Context, Answer) error { return s.unconfirmed }
+func (s *source) Watch(ctx context.Context)             { <-ctx.Done() }
 
 // controlled is a Control of a cell's controller over a stand-in reader
 // that holds one view assigning w1 and w9, kept in dir across restarts.
@@ -64,8 +65,8 @@ func (x *controlled) start() {
 
 func (x *controlled) read() error { return x.refresher.Refresh(context.Background()) }
 
-func (x *controlled) presents(identity byte, worker string) Presented {
-	return (&trusted{c: x.c}).presents(testKey(identity), worker, 11)
+func (x *controlled) presents(worker string) Presented {
+	return (&trusted{c: x.c}).presents(testKey(1), worker, 11)
 }
 
 // A link opens only once the evidence its certificates are checked with
@@ -76,7 +77,7 @@ func TestAControlAdmitsOnlyOnVerifiedEvidenceAndAConfirmedRead(t *testing.T) {
 	c := newCell(t)
 	x := c.control(t.TempDir())
 	on := &conn{}
-	_, err := x.Open(x.presents(1, "w1"), on, on.shut)
+	_, err := x.Open(x.presents("w1"), on, on.shut)
 	wantErr(t, err, ErrEvidence)
 	if doc, certErr := x.TeamCertificate(t0); doc != "" || certErr == nil {
 		t.Fatalf("with no evidence a worker is shown %q, %v", doc, certErr)
@@ -85,19 +86,19 @@ func TestAControlAdmitsOnlyOnVerifiedEvidenceAndAConfirmedRead(t *testing.T) {
 	if err = x.reports.Evidence(c.evidence(testKey(1), 1, 1, 1)); err != nil {
 		t.Fatal(err)
 	}
-	_, err = x.Open(x.presents(1, "w1"), on, on.shut)
+	_, err = x.Open(x.presents("w1"), on, on.shut)
 	wantErr(t, err, ErrNoLiveRead)
 
 	x.source.unconfirmed = errors.New("the evidence beside the view was not taken whole")
 	wantErr(t, x.read(), ErrChangePending)
-	_, err = x.Open(x.presents(1, "w1"), on, on.shut)
+	_, err = x.Open(x.presents("w1"), on, on.shut)
 	wantErr(t, err, ErrNoLiveRead)
 
 	x.source.unconfirmed = nil
 	if err = x.read(); err != nil {
 		t.Fatal(err)
 	}
-	link, err := x.Open(x.presents(1, "w1"), on, on.shut)
+	link, err := x.Open(x.presents("w1"), on, on.shut)
 	if err != nil || link.Conn != on || link.Worker != "w1" {
 		t.Fatalf("Open after a confirmed read = %+v, %v", link, err)
 	}
@@ -109,7 +110,7 @@ func TestAControlAdmitsOnlyOnVerifiedEvidenceAndAConfirmedRead(t *testing.T) {
 	// leaves the link that is open for what its worker holds.
 	x.reports.Changed()
 	other := &conn{}
-	_, err = x.Open(x.presents(1, "w9"), other, other.shut)
+	_, err = x.Open(x.presents("w9"), other, other.shut)
 	wantErr(t, err, ErrChangePending)
 	if _, _, err = x.ForResident(c.scope, "w1"); err != nil || on.shuts != 0 {
 		t.Fatalf("the open link after a signalled change: %v, shut %d times", err, on.shuts)
@@ -117,7 +118,7 @@ func TestAControlAdmitsOnlyOnVerifiedEvidenceAndAConfirmedRead(t *testing.T) {
 	if err = x.read(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = x.Open(x.presents(1, "w9"), other, other.shut); err != nil {
+	if _, err = x.Open(x.presents("w9"), other, other.shut); err != nil {
 		t.Fatal(err)
 	}
 
@@ -135,14 +136,14 @@ func TestAControlAdmitsOnlyOnVerifiedEvidenceAndAConfirmedRead(t *testing.T) {
 
 	// A restart keeps the denial and is closed until it read again.
 	x.start()
-	_, err = x.Open(x.presents(1, "w9"), other, other.shut)
+	_, err = x.Open(x.presents("w9"), other, other.shut)
 	wantErr(t, err, ErrNoLiveRead)
 	if err = x.read(); err != nil {
 		t.Fatal(err)
 	}
-	_, err = x.Open(x.presents(1, "w1"), on, on.shut)
+	_, err = x.Open(x.presents("w1"), on, on.shut)
 	wantErr(t, err, ErrDenied)
-	if _, err = x.Open(x.presents(1, "w9"), other, other.shut); err != nil {
+	if _, err = x.Open(x.presents("w9"), other, other.shut); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -160,7 +161,7 @@ func TestAControlKeepsWhatRestrictsOfRefusedEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	on := &conn{}
-	if _, err := x.Open(x.presents(1, "w1"), on, on.shut); err != nil {
+	if _, err := x.Open(x.presents("w1"), on, on.shut); err != nil {
 		t.Fatal(err)
 	}
 	e := c.evidence(testKey(1), 1, 1, 2, "w1")
@@ -178,17 +179,19 @@ func TestNewControlRefusesWhatLacksAPart(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, edit := range map[string]func(*ControlConfig){
-		"no source":           func(cfg *ControlConfig) { cfg.Source = nil },
-		"a source not made":   func(cfg *ControlConfig) { cfg.Source = func(Reports) (Source, error) { return nil, nil } },
-		"a source that fails": func(cfg *ControlConfig) { cfg.Source = func(Reports) (Source, error) { return nil, errors.New("no contract") } },
-		"no directory":        func(cfg *ControlConfig) { cfg.Dir = "" },
-		"no anchor":           func(cfg *ControlConfig) { cfg.Anchor = nil },
-		"no pinned reader":    func(cfg *ControlConfig) { cfg.Reader = "" },
-		"no clock":            func(cfg *ControlConfig) { cfg.Now = nil },
-		"no randomness":       func(cfg *ControlConfig) { cfg.Rand = nil },
-		"no interval":         func(cfg *ControlConfig) { cfg.Every = 0 },
-		"no timeout":          func(cfg *ControlConfig) { cfg.Timeout = 0 },
-		"no failure report":   func(cfg *ControlConfig) { cfg.Failed = nil },
+		"no source":         func(cfg *ControlConfig) { cfg.Source = nil },
+		"a source not made": func(cfg *ControlConfig) { cfg.Source = func(Reports) (Source, error) { return nil, nil } },
+		"a source that fails": func(cfg *ControlConfig) {
+			cfg.Source = func(Reports) (Source, error) { return nil, errors.New("no contract") }
+		},
+		"no directory":      func(cfg *ControlConfig) { cfg.Dir = "" },
+		"no anchor":         func(cfg *ControlConfig) { cfg.Anchor = nil },
+		"no pinned reader":  func(cfg *ControlConfig) { cfg.Reader = "" },
+		"no clock":          func(cfg *ControlConfig) { cfg.Now = nil },
+		"no randomness":     func(cfg *ControlConfig) { cfg.Rand = nil },
+		"no interval":       func(cfg *ControlConfig) { cfg.Every = 0 },
+		"no timeout":        func(cfg *ControlConfig) { cfg.Timeout = 0 },
+		"no failure report": func(cfg *ControlConfig) { cfg.Failed = nil },
 	} {
 		cfg := whole
 		edit(&cfg)

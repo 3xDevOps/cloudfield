@@ -8,19 +8,30 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"golang.org/x/crypto/ssh"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/3xDevOps/cloudfield/internal/fleetsession"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/teamend"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/hoststage"
+	"github.com/3xDevOps/cloudfield/internal/hostvm"
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/internal/workerdisks"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 )
 
@@ -30,17 +41,11 @@ import (
 // each test as linkwire has it.
 type teamEnd struct {
 	b          *fleetsession.ReleaseBench
+	disks      *prepared
 	controller ssh.Conn
 }
 
 func newTeamEnd(t *testing.T, checkout []byte) *teamEnd {
-	t.Helper()
-	return newTeamEndWith(t, checkout, func(*fleetsession.ReleaseBench) *teamend.Stage { return nil })
-}
-
-// newTeamEndWith is newTeamEnd with the stage end that staged makes for
-// the bench.
-func newTeamEndWith(t *testing.T, checkout []byte, staged func(*fleetsession.ReleaseBench) *teamend.Stage) *teamEnd {
 	t.Helper()
 	b := fleetsession.NewReleaseBench(t)
 	exports, err := b.Residents().Exports(flattened{checkout}, b.Dir())
@@ -48,8 +53,13 @@ func newTeamEndWith(t *testing.T, checkout []byte, staged func(*fleetsession.Rel
 		t.Fatal(err)
 	}
 	budgets := linkwire.ExportBudgets{Header: time.Minute, Idle: time.Minute, Answer: time.Minute}
+	disks, packs := &prepared{}, &hoststage.Stager{Dir: t.TempDir(), MinFree: -1}
 	tunnel := teamend.Streams{
-		Residents: b.Residents(), Export: &teamend.Export{Source: exports, Budgets: budgets}, Stage: staged(b),
+		Residents: b.Residents(), Export: &teamend.Export{Source: exports, Budgets: budgets},
+		Stage: &teamend.Stage{
+			Sessions: b.Sessions(), Disks: disks, Scratch: t.TempDir(), Turn: b.Residents().Staged,
+			Packs: func(teamkey.Key) (*hoststage.Stager, error) { return packs, nil },
+		},
 	}.Tunnel(b.Handle())
 
 	_, hostKey, err := ed25519.GenerateKey(rand.Reader)
@@ -103,7 +113,7 @@ func newTeamEndWith(t *testing.T, checkout []byte, staged func(*fleetsession.Rel
 		}
 	}()
 	t.Cleanup(func() { _ = controller.Close() })
-	return &teamEnd{b: b, controller: controller}
+	return &teamEnd{b: b, disks: disks, controller: controller}
 }
 
 // open opens one guest stream to the machine with payload.
@@ -218,5 +228,116 @@ func TestAReleaseStreamEndsInTheSessionPath(t *testing.T) {
 	}
 	if held, recorded := e.b.Left(); !held || !recorded || len(e.b.Asked()) != asked {
 		t.Fatalf("a refused release left the VM held %v, recorded %v, after %d calls on the engine", held, recorded, len(e.b.Asked())-asked)
+	}
+}
+
+// prepared stands in for the machine's disks: it keeps each binding a
+// fresh checkout was made for and makes nothing.
+type prepared struct {
+	mu    sync.Mutex
+	fresh []hostvm.Binding
+}
+
+func (p *prepared) Prepare(_ context.Context, b hostvm.Binding) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.fresh = append(p.fresh, b)
+	return nil
+}
+
+func (p *prepared) made() []hostvm.Binding {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]hostvm.Binding(nil), p.fresh...)
+}
+
+func (*prepared) StageState(context.Context, hostvm.Binding, []string, workerdisks.Image) error {
+	return errors.New("no state is staged in this test")
+}
+
+func (*prepared) StageCheckout(context.Context, hostvm.Binding, workerdisks.Image) error {
+	return errors.New("no checkout is staged in this test")
+}
+
+func (*prepared) Discard(context.Context, hostvm.Binding) error {
+	return errors.New("nothing is discarded in this test")
+}
+
+func (*prepared) Held(teamkey.Key, string, int64) (workerdisks.Held, error) {
+	return workerdisks.Held{}, errors.New("no disks are held in this test")
+}
+
+// A stage stream is kept only while the machine takes a new VM for the
+// team: with its self-test not passed, as on a build the fleet does not
+// pin, the bytes are received and the commit is answered as refused, and
+// nothing is made. What the controller already has on the machine is
+// still read meanwhile. Once the self-test passed the same stream is
+// kept, for the link's own team.
+func TestAStageStreamIsKeptOnlyWhileTheMachineTakesANewVM(t *testing.T) {
+	e := newTeamEnd(t, nil)
+	pack := []byte("the pack of the base commit")
+	sum := sha256.Sum256(pack)
+	checkout, err := proto.Marshal(&hostpb.CheckoutStage{
+		Commit: strings.Repeat("c", 40), PackDigest: "sha256:" + hex.EncodeToString(sum[:]),
+		Branch: "cloudfield/run-77", BaseBranch: "main", Target: "/workspace",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := linkwire.Header{
+		Op: linkwire.OpFresh, Run: "run-77", Generation: 1, Create: "create0000000002",
+		Checkout: checkout, Pack: linkwire.ImageOf(int64(len(pack)), sum),
+	}
+	// stage sends the step and returns the machine's two answers.
+	stage := func() (received, kept string) {
+		ch := e.open(t, linkwire.StageStream)
+		if writeErr := linkwire.WriteHeader(ch, header); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+		if _, writeErr := ch.Write(pack); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+		if received, err = linkwire.ReadLine(ch); err != nil {
+			t.Fatalf("the machine's first answer was lost: %v", err)
+		}
+		if received != linkwire.Taken {
+			return received, ""
+		}
+		if writeErr := linkwire.WriteLine(ch, linkwire.Commit); writeErr != nil {
+			t.Fatal(writeErr)
+		}
+		if kept, err = linkwire.ReadLine(ch); err != nil {
+			t.Fatalf("the machine's answer to the commit was lost: %v", err)
+		}
+		return received, kept
+	}
+
+	if err = e.b.Limit(); err != nil {
+		t.Fatal(err)
+	}
+	e.b.Sessions().LocalReady(false)
+	if received, kept := stage(); received != linkwire.Taken || kept != linkwire.Refused {
+		t.Fatalf("a stage on a machine that takes no new VM was answered %q then %q", received, kept)
+	}
+	if made := e.disks.made(); len(made) != 0 {
+		t.Fatalf("a refused stage made %+v", made)
+	}
+	_, epoch := e.b.Link()
+	resident := e.open(t, linkwire.ExportAsk{
+		Export: 1, Run: fleetsession.ReleaseRun, Generation: 2, Create: fleetsession.ReleaseCreate,
+		Epoch: epoch, Kind: int(fleetsession.ExportStopped),
+	})
+	var size uint32
+	if err = binary.Read(resident, binary.BigEndian, &size); err != nil || size == 0 {
+		t.Fatalf("an export of a VM the machine holds was not answered while it takes no new VM: %d, %v", size, err)
+	}
+
+	e.b.Sessions().LocalReady(true)
+	if received, kept := stage(); received != linkwire.Taken || kept != linkwire.Taken {
+		t.Fatalf("a stage on a ready machine was answered %q then %q", received, kept)
+	}
+	made := e.disks.made()
+	if len(made) != 1 || made[0].Team != fleetsession.ReleaseTeam || made[0].Run != "run-77" || made[0].Generation != 1 || made[0].Create != "create0000000002" {
+		t.Fatalf("a kept stage made %+v", made)
 	}
 }

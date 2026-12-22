@@ -167,11 +167,11 @@ func TestHandOverRunMovesASessionOnceAndRecordsIt(t *testing.T) {
 	}
 }
 
-// v211 adds run_handovers: a database of the earlier version opens with
+// v212 adds run_handovers: a database of the earlier version opens with
 // none recorded and takes one.
-func TestRunHandoverMigrationFromV210(t *testing.T) {
+func TestRunHandoverMigrationFromV211(t *testing.T) {
 	t.Parallel()
-	const previous = 210
+	const previous = 211
 	path := filepath.Join(t.TempDir(), "aether.db")
 	if err := openLegacy(t, path, previous).Close(); err != nil {
 		t.Fatalf("close raw: %v", err)
