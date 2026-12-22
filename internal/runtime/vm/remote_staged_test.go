@@ -1,0 +1,291 @@
+package vm
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"google.golang.org/protobuf/encoding/prototext"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/3xDevOps/cloudfield/internal/guest/home"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/runtime"
+)
+
+// stagerHosts is fakeHosts as a SessionStager: it keeps what it was asked
+// to serve, and notes each Serve among the calls.
+type stagerHosts struct {
+	*fakeHosts
+	stage    *hostpb.CheckoutStage
+	stageErr error
+	serveErr error
+	files    *home.Config
+	ports    map[uint32]string
+}
+
+func (s *stagerHosts) Checkout(_ context.Context, run string, generation int64) (*hostpb.CheckoutStage, error) {
+	if run != "run-a" || generation != 3 {
+		return nil, errors.New("not the create this test makes")
+	}
+	return s.stage, s.stageErr
+}
+
+func (s *stagerHosts) Serve(_ context.Context, _ string, _ int64, files *home.Config, ports map[uint32]string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls = append(s.calls, "serve")
+	s.files, s.ports = files, ports
+	return s.serveErr
+}
+
+func newStagerHosts() *stagerHosts {
+	return &stagerHosts{fakeHosts: newFakeHosts("run-a"), stage: &hostpb.CheckoutStage{
+		PackDigest: "sha256:" + strings.Repeat("ab", 32), Commit: strings.Repeat("cd", 20), Branch: "cloudfield/task", BaseBranch: "main",
+	}}
+}
+
+// stagedRuntime is a runtime over hosts that trusts exactly the
+// directories in trusted to hold sockets.
+func stagedRuntime(t *testing.T, hosts Hosts, trusted ...string) *Runtime {
+	t.Helper()
+	m := mustRemote(t, hosts)
+	m.trusted = func(dir string) bool { return slices.Contains(trusted, dir) }
+	return &Runtime{vms: newHarness(t).engine, remote: m}
+}
+
+// socketDir is a short directory, since a unix socket's path is bounded,
+// that holds a listening socket per name.
+func socketDir(t *testing.T, names ...string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	for _, name := range names {
+		l, err := net.Listen("unix", filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+	}
+	return dir
+}
+
+func stagedSessionSpec() runtime.Spec {
+	spec := sessionSpec("run-a")
+	spec.User, spec.WorkingDir = "1000:1001", "/workspace"
+	spec.WorktreeHostPath, spec.WorktreeMountPath = "/srv/checkouts/run-a", "/workspace"
+	return spec
+}
+
+func TestAStagedSessionNamesNoPathOfThisServer(t *testing.T) {
+	hosts := newStagerHosts()
+	homeDir := t.TempDir()
+	coord, broker := socketDir(t, "coord3.sock"), socketDir(t, "broker.sock")
+	r := stagedRuntime(t, hosts, coord, broker)
+	spec := stagedSessionSpec()
+	spec.Programs = []runtime.Program{{Home: homeDir, Target: "/home/agent", Executable: ".local/bin/agent"}}
+	spec.Mounts = []runtime.Mount{
+		{HostPath: homeDir, ContainerPath: "/home/agent"},
+		{HostPath: homeDir, Subpath: ".gitconfig", ContainerPath: "/home/agent/.gitconfig", ReadOnly: true, NoSymlinks: true, Hidden: "secret"},
+		{HostPath: filepath.Join(homeDir, "state"), Subpath: "0", ContainerPath: "/home/agent/.agent", Kind: runtime.MountState},
+		{HostPath: filepath.Join(homeDir, "pool"), ContainerPath: "/aether-cache", Kind: runtime.MountCache},
+		{HostPath: coord, ContainerPath: "/run/aether", ReadOnly: true},
+		{HostPath: broker, ContainerPath: "/run/aether-omp", ReadOnly: true, Port: 47630},
+	}
+	if _, err := r.Create(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if calls := hosts.sent(); !slices.Equal(calls, []string{"admit", "create", "serve"}) {
+		t.Fatalf("calls = %v; want the home and sockets served once the create is made", calls)
+	}
+	got := hosts.specs[0]
+	want := &hostpb.HostSpec{
+		Checkouts: []*hostpb.CheckoutStage{{
+			PackDigest: hosts.stage.GetPackDigest(), Commit: hosts.stage.GetCommit(), Branch: "cloudfield/task", BaseBranch: "main",
+			Target: "/workspace", Uid: 1000, Gid: 1001,
+		}},
+		StateDisk: true, Cache: true,
+		Home: []*hostpb.HomeShare{{Target: "/home/agent"}, {Target: "/home/agent/.gitconfig", ReadOnly: true}},
+		Sockets: []*hostpb.GuestSocket{
+			{Port: 1025, Path: "/run/aether/coord3.sock"},
+			{Port: 47630, Path: "/run/aether-omp/broker.sock", Loopback: true},
+		},
+	}
+	part := &hostpb.HostSpec{Checkouts: got.GetCheckouts(), StateDisk: got.GetStateDisk(), Cache: got.GetCache(), Home: got.GetHome(),
+		Sockets: got.GetSockets(), Programs: got.GetPrograms()}
+	if !proto.Equal(part, want) {
+		t.Errorf("staged parts of the spec:\n%s\nwant:\n%s", prototext.Format(part), prototext.Format(want))
+	}
+	if hosts.stage.GetTarget() != "" {
+		t.Error("the create wrote into the stager's own answer")
+	}
+	for _, path := range []string{homeDir, coord, broker, spec.WorktreeHostPath} {
+		if strings.Contains(prototext.Format(got), path) {
+			t.Errorf("the spec names %s, a path of this server", path)
+		}
+	}
+	wantFiles := &home.Config{UID: 1000, GID: 1001, Shares: []home.Share{
+		{Source: homeDir},
+		{Source: homeDir, Subpath: ".gitconfig", ReadOnly: true, NoSymlinks: true, Hidden: "secret"},
+	}}
+	if hosts.files == nil || hosts.files.UID != 1000 || hosts.files.GID != 1001 || !slices.Equal(hosts.files.Shares, wantFiles.Shares) {
+		t.Errorf("served files = %+v; want %+v", hosts.files, wantFiles)
+	}
+	wantPorts := map[uint32]string{1025: filepath.Join(coord, "coord3.sock"), 47630: filepath.Join(broker, "broker.sock")}
+	if len(hosts.ports) != len(wantPorts) || hosts.ports[1025] != wantPorts[1025] || hosts.ports[47630] != wantPorts[47630] {
+		t.Errorf("served ports = %v; want %v", hosts.ports, wantPorts)
+	}
+}
+
+func TestAStagedSpecIsTheSameAtEveryAttempt(t *testing.T) {
+	hosts := newStagerHosts()
+	coord := socketDir(t, "b.sock", "a.sock")
+	spec := stagedSessionSpec()
+	spec.Mounts = []runtime.Mount{{HostPath: coord, ContainerPath: "/run/aether"}}
+	trusted := func(dir string) bool { return dir == coord }
+	first, _, _, err := stagedSpec(t.Context(), hosts, "run-a", 3, spec, trusted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _, _, err := stagedSpec(t.Context(), hosts, "run-a", 3, spec, trusted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := proto.MarshalOptions{Deterministic: true}.Marshal(first)
+	b, _ := proto.MarshalOptions{Deterministic: true}.Marshal(second)
+	if string(a) != string(b) {
+		t.Errorf("two attempts of one create differ:\n%s\n%s", prototext.Format(first), prototext.Format(second))
+	}
+	if s := first.GetSockets(); len(s) != 2 || s[0].GetPath() != "/run/aether/a.sock" || s[1].GetPath() != "/run/aether/b.sock" {
+		t.Errorf("sockets = %v; want them in name order", s)
+	}
+}
+
+func TestAStagedSessionWithWhatNoSpecSaysIsRefusedBeforeAnyCall(t *testing.T) {
+	homeDir := t.TempDir()
+	coord, one := socketDir(t, "a.sock", "b.sock"), socketDir(t, "one.sock")
+	for name, tc := range map[string]struct {
+		change func(*runtime.Spec)
+		want   string
+	}{
+		"scratch": {func(s *runtime.Spec) {
+			s.Mounts = []runtime.Mount{{HostPath: homeDir, ContainerPath: "/tmp", Kind: runtime.MountScratch}}
+		}, "scratch space at /tmp"},
+		"seed": {func(s *runtime.Spec) {
+			s.Mounts = []runtime.Mount{{HostPath: homeDir, ContainerPath: "/home/agent/.agent/config", Kind: runtime.MountSeed}}
+		}, "copied onto its state disk"},
+		"root file": {func(s *runtime.Spec) {
+			s.Mounts = []runtime.Mount{{HostPath: homeDir, ContainerPath: "/etc/agent.json", Kind: runtime.MountRootFile, ReadOnly: true}}
+		}, "written as root"},
+		"server binary": {func(s *runtime.Spec) {
+			s.Mounts = []runtime.Mount{{HostPath: homeDir, ContainerPath: "/usr/local/bin/cloudfield", Kind: runtime.MountServerBinary, ReadOnly: true}}
+		}, "the server's binary at /usr/local/bin/cloudfield"},
+		"overlaid home": {func(s *runtime.Spec) {
+			s.Mounts = []runtime.Mount{{HostPath: homeDir, ContainerPath: "/home/agent", Overlay: homeDir}}
+		}, "writes over without changing"},
+		"pinned login": {func(s *runtime.Spec) {
+			s.Mounts = []runtime.Mount{{HostPath: homeDir, Subpath: ".login.json", ContainerPath: "/home/agent/.login.json", Kind: runtime.MountPinned}}
+		}, "rewritten in place"},
+		"overlaid cache": {func(s *runtime.Spec) {
+			s.Mounts = []runtime.Mount{{HostPath: homeDir, ContainerPath: "/aether-cache", Kind: runtime.MountCache, Overlay: homeDir}}
+		}, "a cache it does not publish"},
+		"unpublished cache": {func(s *runtime.Spec) { s.CacheUnpublished = true }, "a cache it does not publish"},
+		"second state directory": {func(s *runtime.Spec) {
+			s.Mounts = []runtime.Mount{
+				{HostPath: homeDir, Subpath: "0", ContainerPath: "/a", Kind: runtime.MountState},
+				{HostPath: homeDir, Subpath: "1", ContainerPath: "/b", Kind: runtime.MountState},
+			}
+		}, "more than one state directory"},
+		"second repository": {func(s *runtime.Spec) {
+			s.ExtraWorktrees = []runtime.Mount{{HostPath: homeDir, ContainerPath: "/other"}}
+		}, "more than one repository"},
+		"loopback port for two sockets": {func(s *runtime.Spec) {
+			s.Mounts = []runtime.Mount{{HostPath: coord, ContainerPath: "/run/aether", Port: 47630}}
+		}, "holds 2 sockets"},
+		"loopback on the helper's port": {func(s *runtime.Spec) {
+			s.Mounts = []runtime.Mount{{HostPath: one, ContainerPath: "/run/one", Port: 1024}}
+		}, "port 1024 of a forwarded socket is taken"},
+		"egress control": {func(s *runtime.Spec) { s.Egress = true }, "egress control"},
+		"no network":     {func(s *runtime.Spec) { s.Offline = true }, "no network"},
+		"image's user":   {func(s *runtime.Spec) { s.User = "" }, "numeric uid:gid"},
+		"named user":     {func(s *runtime.Spec) { s.User = "agent:agent" }, "numeric uid:gid"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hosts := newStagerHosts()
+			spec := stagedSessionSpec()
+			tc.change(&spec)
+			var trusted []string
+			for _, m := range spec.Mounts {
+				trusted = append(trusted, m.HostPath)
+			}
+			trusted = slices.DeleteFunc(trusted, func(dir string) bool { return dir == homeDir })
+			r := stagedRuntime(t, hosts, trusted...)
+			_, err := r.Create(t.Context(), spec)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("create = %v; want a refusal that says %q", err, tc.want)
+			}
+			if calls := hosts.sent(); len(calls) != 0 {
+				t.Errorf("calls = %v; want none", calls)
+			}
+			if _, ok := r.remote.on("run-a"); ok {
+				t.Error("a refused create is routed to its machine")
+			}
+		})
+	}
+}
+
+func TestAStagedSessionWithNoStageIsNotCreated(t *testing.T) {
+	hosts := newStagerHosts()
+	hosts.stageErr = errors.New("the base commit has no pack")
+	r := stagedRuntime(t, hosts)
+	if _, err := r.Create(t.Context(), stagedSessionSpec()); err == nil || !strings.Contains(err.Error(), "the base commit has no pack") {
+		t.Fatalf("create = %v; want the stager's own error", err)
+	}
+	if calls := hosts.sent(); len(calls) != 0 {
+		t.Errorf("calls = %v; want none", calls)
+	}
+}
+
+func TestNothingIsServedToASessionItsMachineRefused(t *testing.T) {
+	hosts := newStagerHosts()
+	hosts.refuse = "create"
+	r := stagedRuntime(t, hosts)
+	if _, err := r.Create(t.Context(), stagedSessionSpec()); !errors.Is(err, errRefused) {
+		t.Fatalf("create = %v; want the machine's refusal", err)
+	}
+	if slices.Contains(hosts.sent(), "serve") {
+		t.Error("a home was served to a session whose create was refused")
+	}
+}
+
+func TestAStagedSessionThatCannotBeServedFailsItsCreate(t *testing.T) {
+	hosts := newStagerHosts()
+	hosts.serveErr = errors.New("no unit for the home")
+	r := stagedRuntime(t, hosts)
+	if _, err := r.Create(t.Context(), stagedSessionSpec()); err == nil || !strings.Contains(err.Error(), "no unit for the home") {
+		t.Fatalf("create = %v; want the serve's own error", err)
+	}
+	// The machine made the VM: it stays routed, so a later create finds it.
+	if _, ok := r.remote.on("run-a"); !ok {
+		t.Error("a VM its machine made is no longer routed to it")
+	}
+}
+
+func TestAPlainHostStillRefusesACheckoutOfThisServer(t *testing.T) {
+	hosts := newFakeHosts("run-a")
+	r := stagedRuntime(t, hosts)
+	if _, err := r.Create(t.Context(), stagedSessionSpec()); err == nil || !strings.Contains(err.Error(), "a worktree from this server does not run on another machine") {
+		t.Fatalf("create = %v; want the refusal of a worktree", err)
+	}
+	if calls := hosts.sent(); len(calls) != 0 {
+		t.Errorf("calls = %v; want none", calls)
+	}
+}
