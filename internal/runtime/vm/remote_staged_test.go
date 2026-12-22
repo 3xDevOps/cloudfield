@@ -29,6 +29,10 @@ type stagerHosts struct {
 	serveErr error
 	files    *home.Config
 	ports    map[uint32]string
+	// target is where the machines keep a VM's state disk.
+	target string
+	// checkouts counts the stages asked for.
+	checkouts int
 	// moved is where the record says the session is once its create was
 	// sent: nowhere for "none", and at generation 4 for any other value.
 	moved string
@@ -44,7 +48,10 @@ func (s *stagerHosts) Machine(ctx context.Context, run string) (domain.HostID, i
 	return s.fakeHosts.Machine(ctx, run)
 }
 
+func (s *stagerHosts) StateTarget() string { return s.target }
+
 func (s *stagerHosts) Checkout(_ context.Context, run string, generation int64) (*hostpb.CheckoutStage, error) {
+	s.checkouts++
 	if run != "run-a" || generation != 3 {
 		return nil, errors.New("not the create this test makes")
 	}
@@ -69,7 +76,7 @@ type builtHosts struct {
 func (b *builtHosts) SameBuild(context.Context) error { return b.buildErr }
 
 func newStagerHosts() *builtHosts {
-	return &builtHosts{stagerHosts: &stagerHosts{fakeHosts: newFakeHosts("run-a"), stage: &hostpb.CheckoutStage{
+	return &builtHosts{stagerHosts: &stagerHosts{fakeHosts: newFakeHosts("run-a"), target: "/home/agent/.agent", stage: &hostpb.CheckoutStage{
 		PackDigest: "sha256:" + strings.Repeat("ab", 32), Commit: strings.Repeat("cd", 20), Branch: "cloudfield/task", BaseBranch: "main",
 	}}}
 }
@@ -116,6 +123,7 @@ func stagedSessionSpec(t *testing.T) runtime.Spec {
 	spec.Mounts = []runtime.Mount{
 		{HostPath: "/srv/scratch/run-a", ContainerPath: "/tmp", Kind: runtime.MountScratch},
 		{HostPath: settings, ContainerPath: runtime.SessionSettingsTarget, ReadOnly: true, Kind: runtime.MountRootFile},
+		{HostPath: "/srv/state/run-a", Subpath: "0", ContainerPath: "/home/agent/.agent", Kind: runtime.MountState},
 	}
 	for _, target := range coordtransport.ServerBinaryTargets(false) {
 		spec.Mounts = append(spec.Mounts, runtime.Mount{HostPath: "/srv/runtime/bin/server", ContainerPath: target, ReadOnly: true, Kind: runtime.MountServerBinary})
@@ -135,7 +143,6 @@ func TestAStagedSessionNamesNoPathOfThisServer(t *testing.T) {
 		{HostPath: homeDir, Subpath: ".gitconfig", ContainerPath: "/home/agent/.gitconfig", ReadOnly: true, NoSymlinks: true, Hidden: "secret"},
 		{HostPath: homeDir, Subpath: ".cache", ContainerPath: "/home/agent/.cache", Overlay: "/srv/overlays/run-a"},
 		{HostPath: homeDir, Subpath: ".login.json", ContainerPath: "/home/agent/.login.json", Kind: runtime.MountPinned},
-		{HostPath: filepath.Join(homeDir, "state"), Subpath: "0", ContainerPath: "/home/agent/.agent", Kind: runtime.MountState},
 		{HostPath: filepath.Join(homeDir, "pool"), ContainerPath: "/aether-cache", Kind: runtime.MountCache},
 		{HostPath: coord, ContainerPath: "/run/aether", ReadOnly: true},
 		{HostPath: broker, ContainerPath: "/run/aether-omp", ReadOnly: true, Port: 47630},
@@ -170,7 +177,7 @@ func TestAStagedSessionNamesNoPathOfThisServer(t *testing.T) {
 	if hosts.stage.GetTarget() != "" {
 		t.Error("the create wrote into the stager's own answer")
 	}
-	for _, path := range []string{homeDir, coord, broker, spec.WorktreeHostPath, "/srv/overlays", "/srv/runtime", "/srv/scratch"} {
+	for _, path := range []string{homeDir, coord, broker, spec.WorktreeHostPath, "/srv/overlays", "/srv/runtime", "/srv/scratch", "/srv/state"} {
 		if strings.Contains(prototext.Format(got), path) {
 			t.Errorf("the spec names %s, a path of this server", path)
 		}
@@ -228,24 +235,24 @@ func TestAStagedSessionWithWhatNoSpecSaysIsRefusedBeforeAnyCall(t *testing.T) {
 		change func(*runtime.Spec)
 		want   string
 	}{
-		"no scratch space":         {func(s *runtime.Spec) { s.Mounts = s.Mounts[1:] }, "no scratch space at /tmp or no managed settings file"},
-		"no managed settings":      {func(s *runtime.Spec) { s.Mounts = s.Mounts[:1] }, "no scratch space at /tmp or no managed settings file"},
-		"scratch space twice":      {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/tmp", Kind: runtime.MountScratch}), "scratch space at /tmp"},
-		"scratch space elsewhere":  {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/var/tmp", Kind: runtime.MountScratch}), "scratch space at /var/tmp"},
-		"another root file":        {add(runtime.Mount{HostPath: other, ContainerPath: "/etc/agent.json", Kind: runtime.MountRootFile, ReadOnly: true}), "written as root at /etc/agent.json"},
-		"other managed settings":   {func(s *runtime.Spec) { s.Mounts[1].HostPath = other }, "written as root at " + runtime.SessionSettingsTarget},
-		"a root file that is gone": {func(s *runtime.Spec) { s.Mounts[1].HostPath = filepath.Join(homeDir, "gone") }, "read the file a session gets"},
-		"seed":                     {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/home/agent/.agent/config", Kind: runtime.MountSeed}), "copied onto its state disk"},
-		"server binary elsewhere":  {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/usr/local/bin/other", Kind: runtime.MountServerBinary, ReadOnly: true}), "the server's binary at other paths"},
-		"no server binary":         {func(s *runtime.Spec) { s.Mounts = s.Mounts[:2] }, "the server's binary at other paths"},
-		"a sudo shim for root":     {func(s *runtime.Spec) { s.Sudo = true }, "the server's binary at other paths"},
-		"overlaid cache":           {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/aether-cache", Kind: runtime.MountCache, Overlay: homeDir}), "a cache it does not publish"},
-		"cache elsewhere":          {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/var/cache", Kind: runtime.MountCache}), "a cache at /var/cache"},
-		"unpublished cache":        {func(s *runtime.Spec) { s.CacheUnpublished = true }, "a cache it does not publish"},
-		"second state directory": {add(
-			runtime.Mount{HostPath: homeDir, Subpath: "0", ContainerPath: "/a", Kind: runtime.MountState},
-			runtime.Mount{HostPath: homeDir, Subpath: "1", ContainerPath: "/b", Kind: runtime.MountState},
-		), "more than one state directory"},
+		"no scratch space":          {func(s *runtime.Spec) { s.Mounts = s.Mounts[1:] }, "no scratch space at /tmp or no managed settings file"},
+		"no managed settings":       {func(s *runtime.Spec) { s.Mounts = append(s.Mounts[:1:1], s.Mounts[2:]...) }, "no scratch space at /tmp or no managed settings file"},
+		"scratch space twice":       {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/tmp", Kind: runtime.MountScratch}), "scratch space at /tmp"},
+		"scratch space elsewhere":   {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/var/tmp", Kind: runtime.MountScratch}), "scratch space at /var/tmp"},
+		"another root file":         {add(runtime.Mount{HostPath: other, ContainerPath: "/etc/agent.json", Kind: runtime.MountRootFile, ReadOnly: true}), "written as root at /etc/agent.json"},
+		"other managed settings":    {func(s *runtime.Spec) { s.Mounts[1].HostPath = other }, "written as root at " + runtime.SessionSettingsTarget},
+		"a root file that is gone":  {func(s *runtime.Spec) { s.Mounts[1].HostPath = filepath.Join(homeDir, "gone") }, "read the file a session gets"},
+		"seed":                      {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/home/agent/.agent/config", Kind: runtime.MountSeed}), "copied onto its state disk"},
+		"server binary elsewhere":   {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/usr/local/bin/other", Kind: runtime.MountServerBinary, ReadOnly: true}), "the server's binary at other paths"},
+		"no server binary":          {func(s *runtime.Spec) { s.Mounts = s.Mounts[:3] }, "the server's binary at other paths"},
+		"no state directory":        {func(s *runtime.Spec) { s.Mounts = append(s.Mounts[:2:2], s.Mounts[3:]...) }, "not exactly one state directory"},
+		"state directory elsewhere": {func(s *runtime.Spec) { s.Mounts[2].ContainerPath = "/home/agent/.other" }, "a state directory at /home/agent/.other, where its machine keeps none"},
+		"a later state directory":   {func(s *runtime.Spec) { s.Mounts[2].Subpath = "1" }, "not exactly one state directory"},
+		"a sudo shim for root":      {func(s *runtime.Spec) { s.Sudo = true }, "the server's binary at other paths"},
+		"overlaid cache":            {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/aether-cache", Kind: runtime.MountCache, Overlay: homeDir}), "a cache it does not publish"},
+		"cache elsewhere":           {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/var/cache", Kind: runtime.MountCache}), "a cache at /var/cache"},
+		"unpublished cache":         {func(s *runtime.Spec) { s.CacheUnpublished = true }, "a cache it does not publish"},
+		"second state directory":    {add(runtime.Mount{HostPath: homeDir, Subpath: "1", ContainerPath: "/b", Kind: runtime.MountState}), "not exactly one state directory"},
 		"second repository": {func(s *runtime.Spec) {
 			s.ExtraWorktrees = []runtime.Mount{{HostPath: homeDir, ContainerPath: "/other"}}
 		}, "more than one repository"},
@@ -277,6 +284,29 @@ func TestAStagedSessionWithWhatNoSpecSaysIsRefusedBeforeAnyCall(t *testing.T) {
 
 // The VM gets its machine's own binary, so a session runs there only while
 // its machines are known to run this server's build.
+// The state mapping is checked before a checkout is staged: a machine set
+// that does not know where its machines keep a state disk stages nothing.
+func TestNoCheckoutIsStagedWithoutATrustedStateTarget(t *testing.T) {
+	for name, change := range map[string]func(*builtHosts, *runtime.Spec){
+		"no known target":    func(h *builtHosts, _ *runtime.Spec) { h.target = "" },
+		"another target":     func(h *builtHosts, _ *runtime.Spec) { h.target = "/var/lib/state" },
+		"no state directory": func(_ *builtHosts, s *runtime.Spec) { s.Mounts = append(s.Mounts[:2:2], s.Mounts[3:]...) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			hosts := newStagerHosts()
+			spec := stagedSessionSpec(t)
+			change(hosts, &spec)
+			r := stagedRuntime(t, hosts)
+			if _, err := r.Create(t.Context(), spec); err == nil || !strings.Contains(err.Error(), "state directory") {
+				t.Fatalf("create = %v; want a refusal for the state directory", err)
+			}
+			if hosts.checkouts != 0 || len(hosts.sent()) != 0 {
+				t.Errorf("staged %d checkouts and sent %v; want nothing", hosts.checkouts, hosts.sent())
+			}
+		})
+	}
+}
+
 func TestAStagedSessionRunsOnlyOnThisServersBuild(t *testing.T) {
 	unknown := newStagerHosts().stagerHosts
 	r := stagedRuntime(t, unknown)
