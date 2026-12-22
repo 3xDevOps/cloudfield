@@ -380,7 +380,7 @@ func (s *Session) relogTasksLocked() {
 // oweLocked waits up to d for the turn that reports back on an ended task.
 func (s *Session) oweLocked(d time.Duration) {
 	s.owedUntil = time.Now().Add(d)
-	time.AfterFunc(d, s.quietCheck)
+	s.after(d, quietCheckWork, s.quietCheck)
 	s.logTasksLocked()
 }
 
@@ -510,7 +510,7 @@ func (s *Session) autonomousOverLocked() bool {
 		// A tool call that ended shortens the wait already armed.
 		if at := time.Now().Add(wait); s.quietAt.IsZero() || at.Before(s.quietAt) {
 			s.quietAt = at
-			time.AfterFunc(wait, s.quietCheck)
+			s.after(wait, quietCheckWork, s.quietCheck)
 		}
 		return false
 	}
@@ -520,6 +520,8 @@ func (s *Session) autonomousOverLocked() bool {
 	}
 	return true
 }
+
+const quietCheckWork = "check whether an agent's own turn ended"
 
 func (s *Session) quietCheck() {
 	s.mu.Lock()

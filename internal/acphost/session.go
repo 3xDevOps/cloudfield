@@ -18,6 +18,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 )
@@ -72,6 +73,8 @@ const titleLookupPages = 10
 
 // Config describes the session to host.
 type Config struct {
+	// ID names the session in the server's log.
+	ID             string
 	DurableHistory bool
 	LogPath        string
 	// SaveImage stores a base64 image from an agent reply outside the log.
@@ -406,6 +409,7 @@ type Session struct {
 	// changing.
 	answers, ended int64
 	turnEnded      *sync.Cond
+	failure        error
 }
 
 // Start initializes the agent over r and w, restores or creates its session
@@ -468,7 +472,7 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 	}
 	// An adapter an earlier server opened may not send assistant frames.
 	s.proj.framed = cfg.ClaudeCode && cfg.Adopt == nil
-	go s.notify.run()
+	go s.notify.run(func(f func()) { contain.Run("handle an agent's report", cfg.ID, f, s.fail) })
 
 	last, _, openTurn := log.state()
 	s.turn, s.openSeq = last.Turn, last.Seq
@@ -524,7 +528,9 @@ func Start(ctx context.Context, r io.Reader, w io.WriteCloser, cfg Config) (*Ses
 		adopted = make(chan struct{})
 		r = gatedReader{open: adopted, r: r}
 	}
-	s.conn = newConn(r, w, s, cfg.Logger)
+	s.mu.Lock()
+	s.conn = newConn(r, w, s, cfg.ID, cfg.Logger)
+	s.mu.Unlock()
 	s.conn.autoAllow = cfg.AutoAllow
 	s.conn.autoAnswer = cfg.AutoAnswer
 	// With subagent sessions, Claude's adapter withholds the Agent and Task
@@ -1012,7 +1018,36 @@ func (s *Session) fanoutLocked(it Item) {
 	}
 }
 
-func (s *Session) armFlush() { time.AfterFunc(textFlushInterval, func() { s.flushText() }) }
+func (s *Session) armFlush() {
+	s.after(textFlushInterval, "record an agent's text", func() { s.flushText() })
+}
+
+// after runs f, work the session needs, once d passed.
+func (s *Session) after(d time.Duration, work string, f func()) *time.Timer {
+	return time.AfterFunc(d, func() { contain.Run(work, s.cfg.ID, f, s.fail) })
+}
+
+// fail ends a session the server failed to handle: its connection closes,
+// and Failure says why once Done is closed.
+func (s *Session) fail(err error) {
+	s.mu.Lock()
+	if s.failure == nil {
+		s.failure = err
+	}
+	s.turnEnded.Broadcast()
+	conn := s.conn
+	s.mu.Unlock()
+	if conn != nil {
+		conn.abort(err)
+	}
+}
+
+// Failure is the server's own failure to handle the session, nil for none.
+func (s *Session) Failure() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.failure
+}
 
 func (s *Session) flushText() bool {
 	s.mu.Lock()
@@ -1029,7 +1064,7 @@ func (s *Session) activityLocked(kind, target string) {
 	if wait := s.actAt.Add(time.Second).Sub(now); wait > 0 {
 		s.actNext = &[2]string{kind, target}
 		if s.actTimer == nil {
-			s.actTimer = time.AfterFunc(wait, s.flushActivity)
+			s.actTimer = s.after(wait, "report an agent's activity", s.flushActivity)
 		}
 		return
 	}
@@ -1205,6 +1240,34 @@ func (s *Session) requestClosed(r Request) {
 // requests, undelivered queued prompts, cleared inputs and an idle state.
 func (s *Session) watch() {
 	<-s.conn.Done()
+	contain.Run("record the end of an agent's connection", s.cfg.ID, s.recordEnd, s.fail)
+	s.stop()
+	s.mu.Lock()
+	s.closeLocked()
+	s.mu.Unlock()
+	s.notify.close(s.done)
+}
+
+func (s *Session) closeLocked() {
+	if s.closed {
+		return
+	}
+	s.closed = true
+	s.turnEnded.Broadcast()
+	s.queue = nil
+	for ch := range s.subs {
+		delete(s.subs, ch)
+		close(ch)
+	}
+	if s.actTimer != nil {
+		s.actTimer.Stop()
+	}
+	if err := s.log.Close(); err != nil {
+		s.logger.Error("acphost: close item log", "err", err)
+	}
+}
+
+func (s *Session) recordEnd() {
 	s.conn.delivered()
 	s.mu.Lock()
 	s.silent = s.detached
@@ -1212,6 +1275,9 @@ func (s *Session) watch() {
 	s.stop()
 	s.conn.drain()
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	// With the end, so that nothing is recorded after it.
+	defer s.closeLocked()
 	if s.starting != nil {
 		s.resolveLocked(s.starting, ErrPromptUnaccepted)
 		s.starting = nil
@@ -1242,19 +1308,4 @@ func (s *Session) watch() {
 	if s.cfg.OnInputs != nil {
 		s.callback(func() { s.cfg.OnInputs(nil) })
 	}
-	s.closed = true
-	s.turnEnded.Broadcast()
-	s.queue = nil
-	for ch := range s.subs {
-		delete(s.subs, ch)
-		close(ch)
-	}
-	if s.actTimer != nil {
-		s.actTimer.Stop()
-	}
-	if err := s.log.Close(); err != nil {
-		s.logger.Error("acphost: close item log", "err", err)
-	}
-	s.mu.Unlock()
-	s.notify.close(s.done)
 }

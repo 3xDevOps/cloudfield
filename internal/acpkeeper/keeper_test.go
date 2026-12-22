@@ -972,6 +972,26 @@ func TestTimingLinesReachTheAttacher(t *testing.T) {
 	}
 }
 
+func TestAttachmentWhoseOutputFailsIsLost(t *testing.T) {
+	t.Parallel()
+	a := newAgent(t, 0)
+	p, err := a.attachWith(Hello{Gen: 1, Token: token, Timing: func(string) { panic("line not handled") }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(a.k.Stderr(), "[session/create] sessionId=s1\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-p.Done():
+	case <-time.After(timeout):
+		t.Fatal("the attachment did not end")
+	}
+	if err := p.Err(); !errors.Is(err, ErrLost) || !strings.Contains(err.Error(), "line not handled") {
+		t.Fatalf("Err = %v, want ErrLost with the failure", err)
+	}
+}
+
 // The attacher cuts a long timing line itself: the keeper runs in the
 // guest, which can replace it.
 func TestAttacherCutsALongTimingLine(t *testing.T) {

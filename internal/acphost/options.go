@@ -322,6 +322,7 @@ func (s *Session) SetOption(ctx context.Context, configID string, value any) err
 		}
 		if present(opts) {
 			s.mu.Lock()
+			defer s.mu.Unlock()
 			// Full catalog notifications own the entire snapshot. A mode-only
 			// notification owns just mode, not the other accepted response values.
 			if s.options.nativeRevision == nativeRevision {
@@ -332,7 +333,6 @@ func (s *Session) SetOption(ctx context.Context, configID string, value any) err
 				}
 				s.publishOptionsLocked()
 			}
-			s.mu.Unlock()
 		}
 		return nil
 	}

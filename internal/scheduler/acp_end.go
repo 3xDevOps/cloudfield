@@ -181,7 +181,9 @@ func (d *acpDriver) goWatch(entry *supervised, r *acpRun) {
 }
 
 func (d *acpDriver) watch(entry *supervised, r *acpRun) {
-	<-r.session.Done()
+	sess := r.session
+	<-sess.Done()
+	unhandled := sess.Failure()
 	d.mu.Lock()
 	stopping := r.stopping
 	if d.runs[entry.runID] == r {
@@ -202,8 +204,12 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 	exit := r.exit()
 	// Keep the existing restart policy for shell-style exit codes, even
 	// when the keeper knows the process exited without a signal.
-	restartCode := exit != nil && exit.Code > 128 && exit.Code < 128+64
+	restartCode := unhandled == nil && exit != nil && exit.Code > 128 && exit.Code < 128+64
 	switch {
+	case unhandled != nil:
+		// The agent may run on: only its conversation with the server ended.
+		cause, exit = unhandledError("agent", unhandled), nil
+		_, _ = r.exec.Stop(ctx, acpStopGrace)
 	case exit != nil:
 		cause = fmt.Errorf("the agent's ACP server exited with code %d", exit.Code)
 		if exit.Signal != 0 {
@@ -248,7 +254,11 @@ func (d *acpDriver) watch(entry *supervised, r *acpRun) {
 	}
 	d.s.mu.Unlock()
 	var failure runtime.Failure
-	if stopped == "" {
+	switch {
+	case stopped != "":
+	case unhandled != nil:
+		failure.Reason = cause.Error()
+	default:
 		failure = d.s.agentExitFailure(target, exit)
 	}
 	switch {

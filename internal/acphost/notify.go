@@ -3,7 +3,8 @@ package acphost
 import "sync"
 
 // serialQueue runs callbacks one at a time in push order on its own
-// goroutine, so callbacks may call back into the Session.
+// goroutine, each through run's call, so callbacks may call back into the
+// Session.
 type serialQueue struct {
 	mu     sync.Mutex
 	fns    []func()
@@ -36,14 +37,14 @@ func (q *serialQueue) close(done chan struct{}) {
 	}
 }
 
-func (q *serialQueue) run() {
+func (q *serialQueue) run(call func(func())) {
 	for {
 		q.mu.Lock()
 		fns, closed, done := q.fns, q.closed, q.done
 		q.fns = nil
 		q.mu.Unlock()
 		for _, f := range fns {
-			f()
+			call(f)
 		}
 		if len(fns) > 0 {
 			continue

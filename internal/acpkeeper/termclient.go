@@ -268,18 +268,19 @@ func (c *TermClient) send(ctx context.Context, f frame) error {
 }
 
 func (c *TermClient) read() {
-	err := ErrLost
-	defer func() {
-		c.mu.Lock()
-		c.err = err
-		c.mu.Unlock()
-		_ = c.in.CloseWithError(err)
-		close(c.done)
-	}()
+	err := readKeeper(c.readFrames)
+	c.mu.Lock()
+	c.err = err
+	c.mu.Unlock()
+	_ = c.in.CloseWithError(err)
+	close(c.done)
+}
+
+func (c *TermClient) readFrames() error {
 	for {
 		line, readErr := readLine(c.br)
 		if readErr != nil {
-			return
+			return ErrLost
 		}
 		var f frame
 		if json.Unmarshal(line, &f) != nil {
@@ -291,22 +292,20 @@ func (c *TermClient) read() {
 			if f.Seq < c.state.End && f.Seq+uint64(len(data)) > c.state.End {
 				split := c.state.End - f.Seq
 				if _, werr := c.in.Write(data[:split]); werr != nil {
-					return
+					return ErrLost
 				}
 				data = data[split:]
 			}
 			if _, werr := c.in.Write(data); werr != nil {
-				return
+				return ErrLost
 			}
 		case frameExit:
 			c.mu.Lock()
 			c.exit = f.Exit
 			c.mu.Unlock()
-			err = nil
-			return
+			return nil
 		case framePreempted:
-			err = ErrPreempted
-			return
+			return ErrPreempted
 		case frameInputDone, frameFenced:
 			c.mu.Lock()
 			if f.T == frameFenced {

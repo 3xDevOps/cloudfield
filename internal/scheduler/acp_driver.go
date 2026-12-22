@@ -1442,6 +1442,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		syncImage = (*os.File).Sync
 	}
 	cfg := acphost.Config{
+		ID:             string(runID),
 		DurableHistory: d.s.cfg.DurableHistory,
 		LogPath:        logPath,
 		SaveImage:      func(data string) (acphost.Content, error) { return saveReplyImage(logPath+".images", data, syncImage) },

@@ -274,7 +274,7 @@ func (s *Session) flushWorkflowLocked(id string) {
 	if at := w.sent.Add(every); time.Until(at) > 0 {
 		if w.timer.IsZero() || at.Before(w.timer) {
 			w.timer = at
-			time.AfterFunc(time.Until(at), func() {
+			s.after(time.Until(at), "record a workflow's progress", func() {
 				s.mu.Lock()
 				defer s.mu.Unlock()
 				if w.timer.Equal(at) {

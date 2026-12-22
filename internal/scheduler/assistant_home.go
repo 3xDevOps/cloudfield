@@ -146,6 +146,7 @@ type AssistantTitler interface {
 // acphost.Start does and titles it with titler before anything prompts it.
 // A title titler refuses closes the session.
 func StartAssistantSession(ctx context.Context, titler AssistantTitler, member domain.MemberID, agent string, r io.Reader, w io.WriteCloser, cfg acphost.Config) (*acphost.Session, error) {
+	cfg.ID = string(member)
 	sess, err := acphost.Start(ctx, r, w, cfg)
 	if err != nil {
 		return nil, err

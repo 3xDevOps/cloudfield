@@ -11,6 +11,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
@@ -253,29 +254,39 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 		return Receipt{}, err
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.closingLocked() {
-		s.mu.Unlock()
 		return Receipt{}, ErrPromptUnsent
 	}
 	tag := tagOf(ctx)
 	s.yieldAutonomousLocked()
 	if !s.turnActive && !s.autonomous {
 		if err := s.takeLocked(tag); err != nil {
-			s.mu.Unlock()
 			return Receipt{}, err
 		}
-		ack := s.startTurnLocked(blocks, nil, report(delivered, false), tag)
-		s.mu.Unlock()
-		return awaitAccept(ctx, ack)
+		return s.awaitAcceptLocked(ctx, s.startTurnLocked(blocks, nil, report(delivered, false), tag))
 	}
 	rebuild, _ := ctx.Value(rebuildKey{}).(Rebuild)
 	q := queuedPrompt{blocks: blocks, delivered: report(delivered, true), tag: tag, at: time.Now(), shown: s.shown, rebuild: rebuild}
 	if !steer || !s.conn.Info().Steering {
 		s.queue = append(s.queue, q)
-		s.mu.Unlock()
 		return Receipt{Outcome: OutcomeQueued}, nil
 	}
 	return s.steerLocked(ctx, q, report(delivered, false), false)
+}
+
+// unlocked runs f without s.mu, which its caller holds and has again when f
+// is done, however f ends.
+func (s *Session) unlocked(f func()) {
+	s.mu.Unlock()
+	defer s.mu.Lock()
+	f()
+}
+
+// awaitAcceptLocked is awaitAccept for a caller that holds s.mu.
+func (s *Session) awaitAcceptLocked(ctx context.Context, ack *turnAck) (r Receipt, err error) {
+	s.unlocked(func() { r, err = awaitAccept(ctx, ack) })
+	return r, err
 }
 
 // SteerQueued asks the agent to add the prompt queued under tag to the
@@ -287,23 +298,24 @@ func (s *Session) Prompt(ctx context.Context, blocks []acp.ContentBlock, steer b
 // ErrPromptUnsent says the session is closing: the prompt is settled as
 // queued prompts are then, or as unsent when it was out of the queue.
 func (s *Session) SteerQueued(ctx context.Context, tag string) (Receipt, error) {
-	s.mu.Lock()
-	if s.closingLocked() {
-		s.mu.Unlock()
-		return Receipt{}, ErrPromptUnsent
-	}
-	i := slices.IndexFunc(s.queue, func(q queuedPrompt) bool { return q.tag == tag })
-	if tag == "" || i < 0 {
-		s.mu.Unlock()
-		return Receipt{}, ErrNotQueued
-	}
-	if !s.conn.Info().Steering {
-		s.mu.Unlock()
-		return Receipt{}, ErrNoSteering
-	}
-	q := s.queue[i]
-	s.queue = slices.Delete(s.queue, i, i+1)
-	r, err := s.steerLocked(ctx, q, q.delivered, true)
+	var q queuedPrompt
+	r, err := func() (Receipt, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.closingLocked() {
+			return Receipt{}, ErrPromptUnsent
+		}
+		i := slices.IndexFunc(s.queue, func(q queuedPrompt) bool { return q.tag == tag })
+		if tag == "" || i < 0 {
+			return Receipt{}, ErrNotQueued
+		}
+		if !s.conn.Info().Steering {
+			return Receipt{}, ErrNoSteering
+		}
+		q = s.queue[i]
+		s.queue = slices.Delete(s.queue, i, i+1)
+		return s.steerLocked(ctx, q, q.delivered, true)
+	}()
 	switch {
 	case q.delivered == nil:
 	case errors.Is(err, ErrNotTaken):
@@ -349,8 +361,8 @@ func (s *Session) QueuedBehind() []Behind {
 // a member's prompt, a late notice must not queue or start a turn of its own.
 func (s *Session) SteerNotice(ctx context.Context, text string) (bool, error) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.closingLocked() || !s.turnActive || !s.conn.Info().Steering {
-		s.mu.Unlock()
 		return false, nil
 	}
 	q := queuedPrompt{blocks: []acp.ContentBlock{acp.TextBlock(text)}, inTurnOnly: true}
@@ -358,13 +370,13 @@ func (s *Session) SteerNotice(ctx context.Context, text string) (bool, error) {
 	return r.Outcome == OutcomeInjected, err
 }
 
-// steerLocked sends q to the running turn and unlocks s.mu. now reports a
-// prompt the turn or a new turn took; q.delivered one that waits for the
-// next turn, at the front of the queue when front is set.
+// steerLocked sends q to the running turn, letting go of s.mu while the
+// agent answers. now reports a prompt the turn or a new turn took;
+// q.delivered one that waits for the next turn, at the front of the queue
+// when front is set.
 func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(error), front bool) (Receipt, error) {
 	blocks, tag := q.blocks, q.tag
 	if err := s.takeLocked(tag); err != nil {
-		s.mu.Unlock()
 		return Receipt{}, err
 	}
 	if s.resets(blocks) {
@@ -372,29 +384,32 @@ func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(erro
 		s.steeredReset = true
 	}
 	starting := s.starting
-	s.mu.Unlock()
-
-	done := func() {}
-	if front && q.rebuild != nil {
-		blocks, done = q.rebuild(ctx, blocks)
-	}
-	outcome, err := s.conn.steer(ctx, blocks, tag)
-	done()
+	var outcome string
+	var err, cancelErr error
+	s.unlocked(func() {
+		done := func() {}
+		if front && q.rebuild != nil {
+			blocks, done = q.rebuild(ctx, blocks)
+		}
+		outcome, err = s.conn.steer(ctx, blocks, tag)
+		done()
+		if err != nil {
+			return
+		}
+		if outcome == OutcomeInjected || outcome == "startedNewTurn" {
+			s.confirm(tag)
+		}
+		if outcome == "startedNewTurn" {
+			// The agent ignored idleBehavior promptRequired and ran the input as
+			// a turn of its own. ACP reports a turn's end only in the
+			// session/prompt response, so the host cannot see that turn end,
+			// and its next session/prompt would reach a busy agent. Stop it.
+			cancelErr = s.conn.cancel(ctx)
+		}
+	})
 	if err != nil {
 		return Receipt{}, err
 	}
-	if outcome == OutcomeInjected || outcome == "startedNewTurn" {
-		s.confirm(tag)
-	}
-	var cancelErr error
-	if outcome == "startedNewTurn" {
-		// The agent ignored idleBehavior promptRequired and ran the input as
-		// a turn of its own. ACP reports a turn's end only in the
-		// session/prompt response, so the host cannot see that turn end,
-		// and its next session/prompt would reach a busy agent. Stop it.
-		cancelErr = s.conn.cancel(ctx)
-	}
-	s.mu.Lock()
 	switch outcome {
 	case OutcomeInjected:
 		// The agent adds input only to a turn whose prompt it accepted. A
@@ -406,7 +421,6 @@ func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(erro
 		if now != nil {
 			s.callback(func() { now(nil) })
 		}
-		s.mu.Unlock()
 		return Receipt{Outcome: OutcomeInjected}, nil
 	case "startedNewTurn":
 		// The agent has the input; re-sending it would deliver it twice.
@@ -416,31 +430,25 @@ func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(erro
 			Title:       "Steered message stopped",
 			Description: "The agent started a turn of its own for this message instead of adding it to the running turn, so Cloudfield cancelled that turn. The agent has the message; send a new prompt to continue.",
 		}})
-		s.mu.Unlock()
 		return Receipt{}, errors.Join(fmt.Errorf("acphost: %s: the agent answered startedNewTurn despite idleBehavior promptRequired; its turn was cancelled", methodSteering), cancelErr)
 	case "promptRequired":
 		// The turn ended before the steer reached the agent.
 		if q.inTurnOnly {
-			s.mu.Unlock()
 			return Receipt{}, nil
 		}
 	default:
-		s.mu.Unlock()
 		return Receipt{}, fmt.Errorf("acphost: %s: unknown outcome %q", methodSteering, outcome)
 	}
 	if s.closingLocked() {
-		s.mu.Unlock()
 		return Receipt{}, ErrPromptUnsent
 	}
 	// The agent did not get it: it is handed over again, or waits again.
 	if err := s.giveBackLocked(tag); err != nil {
-		s.mu.Unlock()
 		return Receipt{}, err
 	}
 	s.yieldAutonomousLocked()
 	if !s.turnActive && !s.autonomous {
 		if err := s.takeLocked(tag); err != nil {
-			s.mu.Unlock()
 			return Receipt{}, err
 		}
 		if !front {
@@ -448,16 +456,13 @@ func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(erro
 			// this returns.
 			q.rebuild = nil
 		}
-		ack := s.startQueuedLocked(q, now)
-		s.mu.Unlock()
-		return awaitAccept(ctx, ack)
+		return s.awaitAcceptLocked(ctx, s.startQueuedLocked(q, now))
 	}
 	if front {
 		s.queue = slices.Insert(s.queue, 0, q)
 	} else {
 		s.queue = append(s.queue, q)
 	}
-	s.mu.Unlock()
 	return Receipt{Outcome: OutcomeQueued}, nil
 }
 
@@ -508,23 +513,19 @@ func (s *Session) PromptIdle(ctx context.Context, blocks []acp.ContentBlock, del
 		return false, err
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.closingLocked() {
-		s.mu.Unlock()
 		return false, ErrPromptUnsent
 	}
 	if s.turnActive || s.autonomous || s.owingLocked() || len(s.queue) > 0 {
-		s.mu.Unlock()
 		return false, nil
 	}
 	if s.historyErr != nil {
-		err := s.historyErr
-		s.mu.Unlock()
-		return false, err
+		return false, s.historyErr
 	}
 	origin, _ := ctx.Value(mailWakeKey{}).(string)
 	ack := s.beginTurnLocked(blocks, nil, delivered, tagOf(ctx), origin)
-	s.mu.Unlock()
-	if _, err := awaitAccept(ctx, ack); err != nil {
+	if _, err := s.awaitAcceptLocked(ctx, ack); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -587,20 +588,19 @@ func (s *Session) beginTurnLocked(blocks []acp.ContentBlock, rebuild Rebuild, de
 	}
 	s.stateLocked(TurnState{Working: true, Reason: "prompt"})
 	if s.cfg.TitleLookup > 0 && s.proj.title == "" && s.conn.Info().List {
-		time.AfterFunc(s.cfg.TitleLookup, s.lookupTitle)
+		s.after(s.cfg.TitleLookup, "look up an agent conversation's title", s.lookupTitle)
 	}
-	if rebuild == nil {
-		go s.runTurn(blocks, ack, sent)
-		return ack
-	}
-	go func() {
-		rebuilt, done := rebuild(s.ctx, blocks)
-		go func() {
-			_, _ = awaitAccept(s.ctx, ack)
-			done()
-		}()
-		s.runTurn(rebuilt, ack, sent)
-	}()
+	contain.Go(runTurnWork, s.cfg.ID, func() {
+		if rebuild != nil {
+			var done func()
+			blocks, done = rebuild(s.ctx, blocks)
+			contain.Go("release a rebuilt prompt", s.cfg.ID, func() {
+				_, _ = awaitAccept(s.ctx, ack)
+				done()
+			}, s.fail)
+		}
+		s.runTurn(blocks, ack, sent)
+	}, s.fail)
 	return ack
 }
 
@@ -628,11 +628,11 @@ func (s *Session) lookupTitle() {
 		if i >= 0 {
 			title := strings.Join(strings.Fields(sessions[i].Title), " ")
 			s.mu.Lock()
+			defer s.mu.Unlock()
 			if s.proj.title == "" && !strings.HasPrefix(prompted, strings.TrimSpace(strings.TrimSuffix(title, "…"))) {
 				s.proj.title = title
 				s.emitLocked(Item{Kind: KindSessionInfo, Title: title})
 			}
-			s.mu.Unlock()
 			return
 		}
 		if next == "" {
@@ -710,6 +710,8 @@ func forAgentOnly(b acp.ContentBlock) bool {
 	return a != nil && len(a.Audience) > 0 && !slices.Contains(a.Audience, acp.RoleUser)
 }
 
+const runTurnWork = "run an agent's turn"
+
 // runTurn runs the turn blocks start, or with no blocks the adopted turn
 // whose prompt an earlier server process sent.
 func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) {
@@ -731,9 +733,7 @@ func (s *Session) runTurn(blocks []acp.ContentBlock, ack *turnAck, sent func()) 
 	if err != nil && s.conn.closed() {
 		// Record what the agent sent before it went away ahead of the
 		// interruption. Its answer barrier, released above, is among it.
-		s.mu.Unlock()
-		s.conn.delivered()
-		s.mu.Lock()
+		s.unlocked(s.conn.delivered)
 	}
 	if err != nil && s.detached && s.conn.closed() {
 		s.silent = true
@@ -815,7 +815,7 @@ func (s *Session) promptAnswered() {
 
 // awaitTurnEndsLocked waits until the ends of the first n turns are recorded.
 func (s *Session) awaitTurnEndsLocked(n int64) {
-	for s.ended < n && !s.closed {
+	for s.ended < n && !s.closed && s.failure == nil {
 		s.turnEnded.Wait()
 	}
 }

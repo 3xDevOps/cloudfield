@@ -15,6 +15,7 @@ import (
 
 	acp "github.com/coder/acp-go-sdk"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
@@ -432,7 +433,18 @@ func (c *Client) closed() bool {
 
 // handle runs on the SDK's notification loop, which a request issued from it
 // would wait on, so classification reads run beside it.
+// A failure closes the client, as a connection the app-server lost.
 func (c *Client) handle(_ context.Context, method string, params json.RawMessage) (any, *acp.RequestError) {
+	contain.Run("handle a Codex app-server's message", c.cfg.Session, func() { c.dispatch(method, params) }, c.failed)
+	// Notifications take no answer. The app-server asks only the client that
+	// started a turn, and Aether's turns run without approvals or questions,
+	// so no request needs one either.
+	return nil, nil
+}
+
+func (c *Client) failed(error) { _ = c.Close() }
+
+func (c *Client) dispatch(method string, params json.RawMessage) {
 	switch method {
 	case "thread/started":
 		var p struct {
@@ -440,11 +452,11 @@ func (c *Client) handle(_ context.Context, method string, params json.RawMessage
 		}
 		if json.Unmarshal(params, &p) == nil && p.Thread.ID != "" {
 			c.mu.Lock()
+			defer c.mu.Unlock()
 			c.threads[p.Thread.ID] = p.Thread.terminal()
 			if p.Thread.terminal() {
 				c.follow(p.Thread.ID)
 			}
-			c.mu.Unlock()
 		}
 	case "thread/status/changed":
 		var p struct {
@@ -455,10 +467,6 @@ func (c *Client) handle(_ context.Context, method string, params json.RawMessage
 			c.changed(p.ThreadID, p.Status)
 		}
 	}
-	// Notifications take no answer. The app-server asks only the client that
-	// started a turn, and Aether's turns run without approvals or questions,
-	// so no request needs one either.
-	return nil, nil
 }
 
 // changed follows a thread the client has not seen start, such as one the
@@ -487,7 +495,7 @@ func (c *Client) changed(id string, s threadStatus) {
 		_, reading := c.unread[id]
 		c.unread[id] = s
 		if !reading {
-			go c.classify(id)
+			contain.Go("read a Codex thread", c.cfg.Session, func() { c.classify(id) }, c.failed)
 		}
 	}
 }

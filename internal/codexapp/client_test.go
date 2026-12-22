@@ -50,6 +50,32 @@ func next(t *testing.T, changes <-chan statusChange) statusChange {
 	}
 }
 
+func TestClientClosesWhenAStatusIsNotHandled(t *testing.T) {
+	srv := codexmock.New()
+	toServer, clientOut := io.Pipe()
+	clientIn, fromServer := io.Pipe()
+	go func() {
+		srv.Serve(toServer, fromServer)
+		_ = fromServer.Close()
+	}()
+	c, err := codexapp.Dial(t.Context(), clientIn, clientOut, codexapp.Config{
+		OnStatus: func(string, codexapp.Status) { panic("status not handled") },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.StartThread("main", false, "")
+	srv.SetStatus("main", "active")
+	select {
+	case <-c.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the client did not close")
+	}
+	if got := c.Thread(); got != "main" {
+		t.Fatalf("Thread() = %q, want main", got)
+	}
+}
+
 func TestClientReportsTheTerminalThreadOnly(t *testing.T) {
 	srv := codexmock.New()
 	c, changes := dial(t, srv, "")

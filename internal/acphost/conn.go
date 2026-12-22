@@ -20,6 +20,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/version"
 )
@@ -135,6 +136,8 @@ type connEvents interface {
 	// session. When it cannot, the session's TurnState.Warning says so, with
 	// the error.
 	notice(n Notice) error
+	// fail ends the session, which the server failed to handle.
+	fail(err error)
 }
 
 type answer struct {
@@ -151,8 +154,10 @@ type pendingRequest struct {
 // Conn is one ACP client connection to one agent process. It never offers
 // fs or terminal methods; the agent uses its own tools inside the container.
 type Conn struct {
-	rpc    *acp.Connection
-	w      *agentInput
+	rpc *acp.Connection
+	w   *agentInput
+	// id is Config.ID.
+	id     string
 	logger *slog.Logger
 	events connEvents
 
@@ -216,9 +221,10 @@ type Conn struct {
 // session that announced it, empty for the agent's own.
 type childLink struct{ launch, parent string }
 
-func newConn(r io.Reader, w io.WriteCloser, events connEvents, logger *slog.Logger) *Conn {
+func newConn(r io.Reader, w io.WriteCloser, events connEvents, id string, logger *slog.Logger) *Conn {
 	outR, outW := io.Pipe()
 	c := &Conn{
+		id:         id,
 		w:          &agentInput{WriteCloser: w, output: outW},
 		logger:     logger,
 		events:     events,
@@ -242,9 +248,12 @@ func newConn(r io.Reader, w io.WriteCloser, events connEvents, logger *slog.Logg
 	c.rpc = acp.NewConnection(c.handle, c.w, gatedReader{open, io.MultiReader(marker, outR)})
 	c.rpc.SetLogger(logger)
 	close(open)
-	go c.relay(outW, r)
+	contain.Go("read an agent's output", id, func() { c.relay(outW, r) }, events.fail)
 	return c
 }
+
+// abort ends the connection because of err, whatever the agent does.
+func (c *Conn) abort(err error) { _ = c.w.output.CloseWithError(err) }
 
 func (c *Conn) touch() { c.lastActivity.Store(time.Now().UnixNano()) }
 
@@ -580,7 +589,18 @@ func (c *Conn) listSessions(ctx context.Context, cwd, cursor string) ([]SessionS
 	return res.Sessions, res.NextCursor, err
 }
 
-func (c *Conn) handle(ctx context.Context, method string, params json.RawMessage) (any, *acp.RequestError) {
+// handle runs on the SDK's goroutines.
+func (c *Conn) handle(ctx context.Context, method string, params json.RawMessage) (result any, refusal *acp.RequestError) {
+	contain.Run("handle an agent's message", c.id, func() {
+		result, refusal = c.dispatch(ctx, method, params)
+	}, func(err error) {
+		refusal = acp.NewInternalError(map[string]any{"error": err.Error()})
+		c.events.fail(err)
+	})
+	return result, refusal
+}
+
+func (c *Conn) dispatch(ctx context.Context, method string, params json.RawMessage) (any, *acp.RequestError) {
 	switch method {
 	case c.largeMarker:
 		method, params = acp.ClientMethodSessionUpdate, <-c.largeUpdate
