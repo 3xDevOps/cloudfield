@@ -282,8 +282,9 @@ func TestAssistantNeverChangesWhichLoginPays(t *testing.T) {
 		protocol.MethodAgentLoginAutomatic:    protocol.AgentLoginAutomaticParams{Agent: "claude", LoginID: "l-work", Automatic: new(false)},
 		protocol.MethodAgentLoginRemove:       protocol.AgentLoginParams{Agent: "claude", LoginID: "l-work"},
 		protocol.MethodAgentLoginUsageCredits: protocol.AgentLoginUsageCreditsParams{Agent: "claude", LoginID: "l-work", UsageCredits: new(true)},
+		protocol.MethodAgentLoginUsageLimit:   protocol.AgentLoginUsageLimitParams{Agent: "claude", LoginID: "l-work", UsageLimit: new(60)},
 	}
-	for _, method := range []string{protocol.MethodAgentLoginOrder, protocol.MethodAgentLoginAutomatic, protocol.MethodAgentLoginRemove, protocol.MethodAgentLoginUsageCredits} {
+	for _, method := range []string{protocol.MethodAgentLoginOrder, protocol.MethodAgentLoginAutomatic, protocol.MethodAgentLoginRemove, protocol.MethodAgentLoginUsageCredits, protocol.MethodAgentLoginUsageLimit} {
 		if _, perr := adminCardFor(t, e, e.member.ID, method, calls[method]); perr == nil {
 			t.Errorf("%s card made", method)
 		}

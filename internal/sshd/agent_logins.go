@@ -33,6 +33,7 @@ func init() {
 	registerMethod(protocol.MethodAgentLoginAutomatic, (*Server).agentLoginAutomatic)
 	registerMethod(protocol.MethodAgentLoginShare, (*Server).agentLoginShare)
 	registerMethod(protocol.MethodAgentLoginUsageCredits, (*Server).agentLoginUsageCredits)
+	registerMethod(protocol.MethodAgentLoginUsageLimit, (*Server).agentLoginUsageLimit)
 }
 
 // LoginSignIns runs the sign-ins of new logins, each in a container of its
@@ -136,7 +137,7 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 		return nil, perr
 	}
 	if len(logins) == 0 {
-		logins = []domain.AgentLogin{{MemberID: member, Agent: p.Agent, ID: domain.DefaultLogin, Name: string(domain.DefaultLogin), Automatic: true, Shared: true}}
+		logins = []domain.AgentLogin{{MemberID: member, Agent: p.Agent, ID: domain.DefaultLogin, Name: string(domain.DefaultLogin), Automatic: true, Shared: true, UsageLimit: domain.NoUsageLimit}}
 	}
 	shareNew, err := s.cfg.Store.ShareNewLogins(ctx, member)
 	if err != nil {
@@ -154,7 +155,7 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 			if l.ID.Added() {
 				account.Login = l.ID
 			}
-			credits := fallback.ReadCredits(s.cfg.Services.Usage, account, p.Agent, l.UsageCredits)
+			credits := fallback.ReadCredits(s.cfg.Services.Usage, account, p.Agent, l.SpendsCredits())
 			if !credits.RefusedUntil.IsZero() {
 				wire.CreditsRefusedUntil = &credits.RefusedUntil
 			}
@@ -187,11 +188,15 @@ func (s *Server) agentLoginWire(l domain.AgentLogin) protocol.AgentLogin {
 	if err != nil {
 		slog.Warn("sshd: read a login's identity", "member", l.MemberID, "login", l.ID, "error", err)
 	}
-	return protocol.AgentLogin{
+	wire := protocol.AgentLogin{
 		ID: string(l.ID), Name: l.Name, Kind: identity.Kind, Plan: identity.Plan, Email: identity.Email,
 		OrganizationID: identity.OrganizationID, OrganizationName: identity.OrganizationName,
 		PerUse: identity.PerUse(), Automatic: l.Automatic, Shared: l.Shared, UsageCredits: l.UsageCredits, Position: l.Position, Problem: problem,
 	}
+	if l.Agent == "claude" {
+		wire.UsageLimit = l.UsageLimit
+	}
+	return wire
 }
 
 // loginIdentity is what the agent recorded at the sign-in of the caller's
@@ -587,34 +592,94 @@ func (s *Server) agentLoginUsageCredits(ctx context.Context, member domain.Membe
 	}
 	s.authorizationMu.Lock()
 	defer s.authorizationMu.Unlock()
-	logins, perr := s.agentLoginCaller(ctx, member, p.Agent)
+	login, perr := s.ownLogin(ctx, member, p.Agent, p.LoginID)
 	if perr != nil {
 		return nil, perr
 	}
-	if len(logins) == 0 {
-		return nil, invalidParams("you have only the default login; add a login first")
-	}
-	i := slices.IndexFunc(logins, func(l domain.AgentLogin) bool { return l.ID == domain.LoginID(p.LoginID) })
-	if i < 0 {
-		return nil, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("you have no login %q", p.LoginID)}
-	}
 	if *p.UsageCredits {
-		identity, err := s.loginIdentity(logins[i])
-		switch {
-		case identity.Kind == memberhome.LoginSubscription:
-		case err != nil:
-			return nil, rpcError(fmt.Errorf("read how login %q is billed: %w", logins[i].Name, err))
-		case identity.PerUse():
-			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("login %q is billed per use, so it has no plan limit and spends no usage credits", logins[i].Name)}
-		default:
-			return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("login %q has no Claude subscription sign-in Cloudfield can read, so it has no usage credits to spend; sign it in with a Claude subscription first", logins[i].Name)}
+		if perr := s.needsSubscription(login, "it has no plan limit and spends no usage credits", "it has no usage credits to spend"); perr != nil {
+			return nil, perr
 		}
 	}
-	if err := s.cfg.Store.SetAgentLoginUsageCredits(ctx, member, p.Agent, logins[i].ID, *p.UsageCredits); err != nil {
+	if err := s.cfg.Store.SetAgentLoginUsageCredits(ctx, member, p.Agent, login.ID, *p.UsageCredits); err != nil {
 		return nil, rpcError(err)
 	}
 	noteChange(ctx)
 	return struct{}{}, nil
+}
+
+// agentLoginUsageLimit sets the limit back to 100 on any of the caller's
+// Claude logins, and a lower one only on a login signed in with a
+// subscription, which alone has usage windows. It is set under the mutex
+// that a choice of login holds, so none in progress misses it.
+func (s *Server) agentLoginUsageLimit(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
+	if perr := paysInPerson(ctx, protocol.MethodAgentLoginUsageLimit); perr != nil {
+		return nil, perr
+	}
+	p, perr := decodeParams[protocol.AgentLoginUsageLimitParams](raw)
+	if perr != nil {
+		return nil, perr
+	}
+	accepted := fmt.Sprintf("a percent from %d to %d, in steps of %d", domain.MinUsageLimit, domain.NoUsageLimit, domain.UsageLimitStep)
+	if p.UsageLimit == nil {
+		return nil, invalidParams("usage_limit is required: " + accepted)
+	}
+	percent := *p.UsageLimit
+	if percent < domain.MinUsageLimit || percent > domain.NoUsageLimit || percent%domain.UsageLimitStep != 0 {
+		return nil, invalidParams("usage_limit is " + accepted)
+	}
+	if p.Agent != "claude" {
+		return nil, invalidParams(fmt.Sprintf("only claude logins have a usage limit, not %q", p.Agent))
+	}
+	s.authorizationMu.Lock()
+	defer s.authorizationMu.Unlock()
+	login, perr := s.ownLogin(ctx, member, p.Agent, p.LoginID)
+	if perr != nil {
+		return nil, perr
+	}
+	if percent < domain.NoUsageLimit {
+		if perr := s.needsSubscription(login, "it has no plan usage to limit", "it has no plan usage to limit"); perr != nil {
+			return nil, perr
+		}
+	}
+	if err := s.cfg.Store.SetAgentLoginUsageLimit(ctx, member, p.Agent, login.ID, percent); err != nil {
+		return nil, rpcError(err)
+	}
+	noteChange(ctx)
+	return struct{}{}, nil
+}
+
+// ownLogin finds the caller's login id of agent, the default one included,
+// once they have added a login: before that no row holds its settings.
+func (s *Server) ownLogin(ctx context.Context, member domain.MemberID, agent, id string) (domain.AgentLogin, *protocol.Error) {
+	logins, perr := s.agentLoginCaller(ctx, member, agent)
+	if perr != nil {
+		return domain.AgentLogin{}, perr
+	}
+	if len(logins) == 0 {
+		return domain.AgentLogin{}, invalidParams("you have only the default login; add a login first")
+	}
+	i := slices.IndexFunc(logins, func(l domain.AgentLogin) bool { return l.ID == domain.LoginID(id) })
+	if i < 0 {
+		return domain.AgentLogin{}, &protocol.Error{Code: protocol.CodeNotFound, Message: fmt.Sprintf("you have no login %q", id)}
+	}
+	return logins[i], nil
+}
+
+// needsSubscription refuses a setting of login that only one signed in with
+// a Claude subscription has: perUse says what one billed per use lacks, and
+// unread one with no sign-in Cloudfield can read.
+func (s *Server) needsSubscription(login domain.AgentLogin, perUse, unread string) *protocol.Error {
+	identity, err := s.loginIdentity(login)
+	switch {
+	case identity.Kind == memberhome.LoginSubscription:
+		return nil
+	case err != nil:
+		return rpcError(fmt.Errorf("read how login %q is billed: %w", login.Name, err))
+	case identity.PerUse():
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("login %q is billed per use, so %s", login.Name, perUse)}
+	}
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("login %q has no Claude subscription sign-in Cloudfield can read, so %s; sign it in with a Claude subscription first", login.Name, unread)}
 }
 
 // launchLogin resolves the login a launch by member on account, admitted

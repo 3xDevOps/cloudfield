@@ -608,6 +608,10 @@ const FeatureLoginsShareChoice = "logins-share-choice"
 // method.
 const FeatureLoginsUsageCredits = "logins-usage-credits"
 
+// FeatureLoginsUsageLimit marks a server that serves
+// agent.login.usage_limit. An older server refuses it as an unknown method.
+const FeatureLoginsUsageLimit = "logins-usage-limit"
+
 // FeatureLaunchWait marks a server whose run.launch takes wait and that
 // serves launch.waiting.*. An older server refuses wait as an unknown
 // param.
