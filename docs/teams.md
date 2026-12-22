@@ -752,7 +752,7 @@ workspace, the agents that ran in it, and anything that read its timeline.
 ### Working on branches
 
 A workspace's base is a default, not a merge requirement. In **New session**,
-open **More options** and select the starting point to search branches and
+open **Branch** and select the starting point to search branches and
 open GitHub pull requests. For a
 mirrored repository, **Workspace** identifies a branch stored on Cloudfield,
 not a branch fetched from the source. Two branches can have the same name.
@@ -1127,6 +1127,10 @@ can merge cleanly. An overlap never blocks work. A failed diff drops stale
 overlaps until the next successful snapshot. Changes merged from the base
 and edits in extra `--repo` repositories do not count.
 
+The agent sees [overlap alerts](coordination.md#overlap-alerts) for competing
+edits or a Git conflict, not every shared file. Different lines and unknown
+comparisons remain visible in `cloudfield-internal status`.
+
 Home's **Overlaps** view lists every file that more than one live session of
 the workspace changes: one row per file, one column per session grouped by
 owner, and each session's `+a -d` for that file. Open it from Home's view
@@ -1144,8 +1148,9 @@ On a continued branch without a PR, **conflicts if merged** is informational.
 You don’t need to merge the workspace default to push a release branch.
 
 Agents in one workspace can also message each other. `cloudfield-internal status`
-inside a session lists the sessions it can reach, and protection and the message-others
-policy limit this the same way. Every message appears in **Activity** as an
+inside a session shows current overlaps, its parent and subsessions. Use
+[`status --file <path>` or `status --search "<words>"`](coordination.md#inspect-the-assignment-and-peers)
+to find other sessions it can message. Every message appears in **Activity** as an
 **Agent message** ([coordination.md](coordination.md#seeing-agent-messages)).
 
 For one goal, start one session and let it split the work across subagents or
@@ -1370,7 +1375,7 @@ logins](#shares-and-several-logins)), each account is scored by its first
 automatic login with usage left, after the requested account's own logins and,
 when your account is among the fallback accounts, your own. `--fallback` lists
 the other accounts; the requested account's own logins stay candidates. In
-**New session**, **More options → Fallback → Fall back to another account** (with several logins
+**New session**, **Account → Fallback → Fall back to another account** (with several logins
 of your own, the **Move to another login or account when one runs out** box)
 turns it off and lists
 **Fallback accounts**, which you untick or reorder; an account a launch could
@@ -1572,7 +1577,7 @@ cfd session "fix the login bug" --agent claude --children off   # this session o
 Subsessions may use every agent you have installed, on your own account and on
 each account shared with you. To keep them off an agent you do not want, or an
 account whose subscription no longer works, use **Subsession agents** in
-**Settings → Subsessions** or **New session → More options → Subsessions**.
+**Settings → Subsessions** or **New session → Subsessions**.
 New session shows logos for enabled agents. Switch off an agent to block it
 on every account, including future shares. For agents with several accounts,
 use the switches below the agent to block individual accounts. A single row
@@ -1607,7 +1612,7 @@ unless the parent was launched with `--no-fallback`. The agent and model never
 change.
 
 **Allow subsessions** in a session's **More** menu, or the **Subsessions**
-box under **More options** in **New session**, allows or stops them for that one session without changing your
+box in **New session**, allows or stops them for that one session without changing your
 setting. Only the session's owner allows it, and a handoff to another member voids
 it. An admin can turn it off. Handing a session to another member detaches it from
 its parent and from its subsessions, so no lineage spans two owners;

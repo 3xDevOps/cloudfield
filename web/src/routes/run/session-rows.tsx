@@ -6,7 +6,7 @@ import { MessageAttachments } from '@/components/messages/message-images'
 import { DecisionButtons, type DecisionAnswers } from '@/components/decision-buttons'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
-import { ChatImage } from '@/components/ui/chat-image'
+import { ChatImage, PictureMessage } from '@/components/ui/chat-image'
 import { well } from '@/components/ui/code'
 import { CopyButton } from '@/components/ui/copy-button'
 import { LinkedText, Markdown } from '@/components/ui/markdown'
@@ -497,8 +497,7 @@ function sameFields(a: FlatRow, b: FlatRow): boolean {
   return keys.length === Object.keys(y).length && keys.every((key) => x[key] === y[key])
 }
 
-/** A flat item is rebuilt on every flatten; it renders again only when one of its fields changed. */
-export const TimelineRow = memo(function TimelineRow({ item, ctx }: { item: FlatRow; ctx: RowContext }) {
+function Item({ item, ctx }: { item: FlatRow; ctx: RowContext }) {
   switch (item.kind) {
     case 'row':
       return <Row row={item.row} open={item.open} author={item.author} ctx={ctx} />
@@ -509,6 +508,12 @@ export const TimelineRow = memo(function TimelineRow({ item, ctx }: { item: Flat
     case 'more':
       return <MoreSteps id={item.key} hidden={item.hidden} open={item.open} runID={ctx.runID} />
   }
+}
+
+/** A flat item is rebuilt on every flatten; it renders again only when one of its fields changed. */
+export const TimelineRow = memo(function TimelineRow({ item, ctx }: { item: FlatRow; ctx: RowContext }) {
+  // A message keeps its step id when it moves between the answer and a block.
+  return <PictureMessage value={item.kind === 'step' ? item.step.id : item.key}><Item item={item} ctx={ctx} /></PictureMessage>
 }, (a, b) => a.ctx === b.ctx && sameFields(a.item, b.item))
 
 const rowEnter: Entrance = { motion: { duration: '--duration-300', easing: '--ease-enter' }, rise: 6 }

@@ -486,6 +486,30 @@ func TestMembersPinUnpinAndRemove(t *testing.T) {
 	}
 }
 
+func TestRecentSessionsRequireExplicitBrief(t *testing.T) {
+	f := newFixture(t)
+	ada := f.member("Ada", domain.RoleCollaborator)
+	self := f.run(ada, "claude", "my task")
+	done := f.run(f.dana, "codex", "unrelated migration")
+	f.finish(done, time.Hour)
+	if text, err := f.svc.LaunchBrief(t.Context(), f.ws.ID, ada.ID, self.ID); err != nil || text != "" {
+		t.Fatalf("history alone produced a launch brief: %q, %v", text, err)
+	}
+	preview, err := f.svc.DescribeBrief(t.Context(), f.ws.ID, ada.ID, carry.Person(ada.ID))
+	if err != nil || preview.Text != "" || len(preview.Context.Recent) != 0 {
+		t.Fatalf("history alone produced a nonempty launch preview: %+v, %v", preview, err)
+	}
+	f.memberAdd(ada, protocol.MemoryAddParams{Kind: protocol.MemoryKindPreference, Scope: protocol.MemoryScopeMember, Text: "Prefer short commits.", Pin: true})
+	for _, launch := range []bool{true, false} {
+		raw, err := f.agent(self, protocol.MethodMemoryBrief, protocol.MemoryBriefAgentParams{Launch: launch})
+		var brief protocol.MemoryBriefResult
+		if err != nil || json.Unmarshal(raw, &brief) != nil || !strings.Contains(brief.Text, "Prefer short commits.") ||
+			!strings.Contains(brief.Text, coordhooks.MemoryRule) || strings.Contains(brief.Text, done.Task) == launch {
+			t.Fatalf("launch=%t: brief = %s, %v", launch, raw, err)
+		}
+	}
+}
+
 func TestBriefShape(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -887,8 +911,8 @@ func TestMemoryLeavesOutSessionsWithAnUnreachableWorkspace(t *testing.T) {
 			t.Errorf("%s page = %+v, %v; want the report note %v", tc.who.DisplayName, page.Items, pageErr, tc.sees)
 		}
 		result, describeErr := scoped.DescribeBrief(ctx, f.ws.ID, tc.who.ID, carry.Person(tc.who.ID))
-		if describeErr != nil || result.Context == nil || (len(result.Context.Recent) == 1) != tc.sees {
-			t.Errorf("%s brief parts = %+v, %v; want the session %v", tc.who.DisplayName, result.Context, describeErr, tc.sees)
+		if describeErr != nil || result.Context == nil || len(result.Context.Recent) != 0 || (result.Text != "") != tc.sees {
+			t.Errorf("%s launch preview = %+v, %v; want counts only for members who can read the note", tc.who.DisplayName, result, describeErr)
 		}
 		_, err = scoped.Show(ctx, tc.who.ID, protocol.MemoryShowParams{WorkspaceID: string(f.ws.ID), ID: report})
 		if (err == nil) != tc.sees || (err != nil && !strings.Contains(err.Error(), "not found")) {

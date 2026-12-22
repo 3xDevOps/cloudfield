@@ -88,7 +88,7 @@ test('a signed-out login warns everywhere, refuses a launch with the way back in
   await recheck()
   await expect(alert).toHaveCount(0)
   await nav.getByRole('button', { name: 'New session', exact: true }).click()
-  await expect(dialog.getByRole('combobox', { name: 'Agent' })).toHaveText('Claude Code')
+  await expect(dialog.getByRole('combobox', { name: 'Agent' })).toHaveText('AgentClaude Code')
   await dialog.getByLabel('Task').fill('demo')
   await dialog.getByRole('button', { name: 'Launch', exact: true }).click()
   if (!dockerReachable()) {

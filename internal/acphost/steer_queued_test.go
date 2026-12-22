@@ -94,6 +94,23 @@ func queueBehindFirst(t *testing.T, s *Session, a *steerQueuedAgent, texts ...st
 	return reports
 }
 
+func TestLateOverlapNoticeNeverStartsAnotherTurn(t *testing.T) {
+	t.Parallel()
+	a := newSteerQueuedAgent(t, loadFixture(t, "claude"), func(*mockAgent, json.RawMessage) (any, *acp.RequestError) {
+		return map[string]any{"outcome": "promptRequired"}, nil
+	})
+	s, _ := startMock(t, a.mockAgent, Config{})
+	if sent, err := s.SteerNotice(t.Context(), "idle"); sent || err != nil {
+		t.Fatalf("idle steer: %v, %v", sent, err)
+	}
+	queueBehindFirst(t, s, a)
+	defer close(a.release)
+	if sent, err := s.SteerNotice(t.Context(), "overlap"); sent || err != nil || s.State().Queued != 0 {
+		t.Fatalf("late steer: sent=%v err=%v queued=%d", sent, err, s.State().Queued)
+	}
+	a.await(t, "prompt first", "steer overlap")
+}
+
 func TestSteerQueuedDeliversOnceAndKeepsTheRestInOrder(t *testing.T) {
 	t.Parallel()
 	a := newSteerQueuedAgent(t, loadFixture(t, "claude"), injected)

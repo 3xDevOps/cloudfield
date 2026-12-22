@@ -1,3 +1,5 @@
+import { noticeFold } from '@/components/ui/notice-actions'
+import { Square, History, RotateCw, Clock } from '@/components/icons'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
@@ -105,28 +107,28 @@ export function StallCallout({ run, agent, rows, nav }: {
 
   return (
     <>
-      <CalloutRow
+      <CalloutRow mark={<Clock />}
         tone="waiting"
         title="Possibly stalled"
         inline={reason}
         note={error && `Could not read the agent’s progress: ${error}`}
         actions={
           <>
-            <Button size="sm" variant="secondary" disabled={busy || !control.canAct} hint={control.canAct ? 'Cancels the agent’s turn. Costs nothing.' : 'Take control of the conversation to stop its turn'} onClick={stop}>
-              Stop turn
+            <Button fold={noticeFold} size="sm" variant="secondary" disabled={busy || !control.canAct} hint={control.canAct ? 'Cancels the agent’s turn. Costs nothing.' : 'Take control of the conversation to stop its turn'} onClick={stop}>
+              <Square aria-hidden />Stop turn
             </Button>
-            <Button size="sm" variant="secondary" hint="Opens the turn’s timeline of model calls and tools" onClick={() => nav.go('trace')}>
-              Open trace
+            <Button fold={noticeFold} size="sm" variant="secondary" hint="Opens the turn’s timeline of model calls and tools" onClick={() => nav.go('trace')}>
+              <History aria-hidden />Open trace
             </Button>
             {lastPrompt !== undefined && (
-              <Button
+              <Button fold={noticeFold}
                 size="sm"
                 variant="quiet"
                 disabled={busy || Boolean(lastPrompt.images?.length)}
                 hint={lastPrompt.images?.length ? 'Your last prompt had images; send it again from the composer' : 'Sends your last prompt again. Costs tokens.'}
                 onClick={() => setConfirm(lastPrompt)}
               >
-                Resend last prompt…
+                <RotateCw aria-hidden />Resend last prompt…
               </Button>
             )}
           </>

@@ -13,7 +13,8 @@ const MethodRunReviewFinished = "run.review_finished"
 const MaxReviewFinishedRuns = 200
 
 // CloseWarningUnpublished is a branch Cloudfield has not published, or a
-// checkout it kept for one; only run.review_finished warns of it.
+// checkout it kept for one. run.close_check warns of a subsession's,
+// run.review_finished of the session's own too.
 const CloseWarningUnpublished = "unpublished"
 
 // RunReviewFinishedParams.WorkspaceID narrows the check to one workspace;

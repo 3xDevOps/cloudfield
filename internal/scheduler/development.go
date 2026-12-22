@@ -98,8 +98,17 @@ func (s *Scheduler) ResolveLiveRun(ctx context.Context, id domain.RunID, allowPa
 		return live, fmt.Errorf("%w: the sandbox is stopping, gone or paused", ErrNoLiveEnvironment)
 	}
 	if e.status != run.Status {
-		s.mu.Unlock()
-		return live, errors.New("session lifecycle changed; retry")
+		// A turn that starts or ends writes the row under s.mu, so the row
+		// read before the lock can be one change behind.
+		fresh, err := s.cfg.Store.GetRun(ctx, id)
+		if err == nil && (e.status != fresh.Status || !fresh.Status.Live()) {
+			err = errors.New("session lifecycle changed; retry")
+		}
+		if err != nil {
+			s.mu.Unlock()
+			return live, err
+		}
+		run = fresh
 	}
 	live = LiveRun{Run: *run, ContainerID: e.containerID, Workdir: s.cfg.WorktreeMount, User: e.runUser}
 	if e.home != "" {

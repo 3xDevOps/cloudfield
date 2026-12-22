@@ -139,7 +139,7 @@ describe('a conversation the agent did not restore', () => {
   it("folds to the cause, and keeps the agent's whole error with Retry and Start a new conversation", () => {
     render(<SleepCallout run={waiting()} opensUp />)
     const row = screen.getByRole('button', { name: 'Conversation not restored / Internal error: Session not found' })
-    expect(row.querySelector('.line-clamp-2')!.classList.contains('@max-xl:line-clamp-3')).toBe(true)
+    expect(row.querySelector('.truncate')).not.toBeNull()
     fireEvent.click(row)
     expect(document.getElementById(row.getAttribute('aria-controls')!)!.textContent).toContain(lost)
     for (const name of ['Retry', 'Start a new conversation']) expect(screen.getByRole('button', { name })).toBeDefined()

@@ -1,3 +1,5 @@
+import { noticeFold } from '@/components/ui/notice-actions'
+import { KeyRound, LogIn, MessageCircleQuestion, RotateCw, Terminal, TriangleAlert } from '@/components/icons'
 import { signedOutTitle } from '@/components/agents/agent-copy'
 import { agentLabel } from '@/components/launch/modes'
 import { Fragment, useEffect, useRef, useState } from 'react'
@@ -171,13 +173,14 @@ function OpenInStandard({ run, switchable, nav, codexLogin }: { run: RunRecord; 
   return (
     <>
       <Button
+        fold={noticeFold}
         size="sm"
         variant="secondary"
         disabled={busy}
         hint={fresh ? 'Starts a new Standard session with the same task and closes this one' : 'Resumes this conversation in the agent’s own terminal'}
         onClick={() => (fresh ? setConfirm(true) : void act())}
       >
-        Open in Standard
+        <Terminal aria-hidden />Open in Standard
       </Button>
       <AlertDialog open={confirm} onOpenChange={setConfirm}>
         <AlertDialogContent size="md">
@@ -218,12 +221,12 @@ function LoginActions({ run, command, methods, shells, nav, secondary }: { run: 
   return (
     <>
       {terminal.map((method) => (
-        <Button key={method.id} size="sm" variant={secondary ? 'secondary' : 'primary'} onClick={() => void openShell(command && [command, ...(method.args ?? [])].join(' '))}>
-          {method.name}
+        <Button fold={noticeFold} key={method.id} size="sm" variant={secondary ? 'secondary' : 'primary'} onClick={() => void openShell(command && [command, ...(method.args ?? [])].join(' '))}>
+          <LogIn aria-hidden />{method.name}
         </Button>
       ))}
-      <Button size="sm" variant={secondary || terminal.length ? 'secondary' : 'primary'} disabled={!shells.canAdd} onClick={() => void openShell()}>
-        Open a terminal
+      <Button fold={noticeFold} size="sm" variant={secondary || terminal.length ? 'secondary' : 'primary'} disabled={!shells.canAdd} onClick={() => void openShell()}>
+        <Terminal aria-hidden />Open a terminal
       </Button>
     </>
   )
@@ -282,8 +285,8 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
     }
   }
   const retryButton = (variant?: 'secondary') => (
-    <Button size="sm" variant={variant} disabled={retrying} hint={run.asleep_since ? undefined : 'Pauses and resumes the session, which starts the agent again'} onClick={() => void retry()}>
-      {retrying ? 'Retrying…' : 'Retry Enhanced'}
+    <Button fold={noticeFold} size="sm" variant={variant} disabled={retrying} hint={run.asleep_since ? undefined : 'Pauses and resumes the session, which starts the agent again'} onClick={() => void retry()}>
+      <RotateCw aria-hidden />{retrying ? 'Retrying…' : 'Retry Enhanced'}
     </Button>
   )
   // Shown, not a hint, so that it reads on a touch screen. The sleep line under this one offers Resume to a member who may steer.
@@ -301,7 +304,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
       return (
         <CalloutRow
           key={codexLogin}
-          tone="warning"
+          mark={<KeyRound />} tone="warning"
           title={command ? <>Codex sign-in failed for login <Code>{name}</Code></> : 'Private Codex sign-in failed'}
           inline={detail}
           defaultOpen
@@ -337,20 +340,26 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
     const then = stopped ? `then choose ${retryLabel}` : 'then send your message again'
     const label = session?.state?.auth?.authStatus?.label
     const methods = session?.state?.auth_methods ?? []
+    const alternatives = (
+      <>
+        <LoginActions run={run} command={session?.state?.agent_command} methods={methods} shells={shells} nav={nav} secondary={signIn} />
+        {stopped && !conversationWaits && retryButton('secondary')}
+        <AskAssistantButton fold={noticeFold} size="sm" variant="secondary" ask={{ draft: 'Help me sign the agent in', attachments: [target] }}><MessageCircleQuestion aria-hidden />Ask the assistant</AskAssistantButton>
+      </>
+    )
     return (
       <CalloutRow
-        tone="warning"
+        mark={<KeyRound />} tone="warning"
         title={signedOut ? signedOutTitle(signedOut) : addedName ? `${agentLabel(agent, run.harness)}'s sign-in to ${addedName} was refused` : 'The agent is not signed in'}
         inline={failure.detail || (signedOut?.login_blocks_launch && signedOut.login_problem) || addedRefused || label}
         note={stopped && !conversationWaits && wakes}
         // Signing in again does not fix a session on an added login; only its steps say so.
+        menuLabel="More sign-in actions"
         defaultOpen={!!added && signIn}
         actions={
           <>
-            {signIn && <Button size="sm" hint={addedName ? undefined : `Opens the sign-in dialog; ${then}`} onClick={() => openSignIn({ agent: run.harness, mode: 'again', login: added, name: added && run.account_login_name })}>{addedName ? `Sign in to ${addedName} again` : 'Sign in again'}</Button>}
-            <LoginActions run={run} command={session?.state?.agent_command} methods={methods} shells={shells} nav={nav} secondary={signIn} />
-            {stopped && !conversationWaits && retryButton('secondary')}
-            <AskAssistantButton size="sm" variant="secondary" ask={{ draft: 'Help me sign the agent in', attachments: [target] }}>Ask the assistant</AskAssistantButton>
+            {signIn && <Button fold={noticeFold} size="sm" hint={addedName ? undefined : `Opens the sign-in dialog; ${then}`} onClick={() => openSignIn({ agent: run.harness, mode: 'again', login: added, name: added && run.account_login_name })}><LogIn aria-hidden />{addedName ? `Sign in to ${addedName} again` : 'Sign in again'}</Button>}
+            {alternatives}
           </>
         }
       >
@@ -382,7 +391,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
   }
   return (
     <CalloutRow
-      tone="failed"
+      mark={<TriangleAlert />} tone="failed"
       title={failure.title}
       inline={failure.detail?.match(/^\w*Error: .*/m)?.[0] ?? failure.detail}
       note={wakes}
@@ -392,7 +401,7 @@ export function SessionFailureCallout({ run, session, switchable, shells, nav }:
           {codexLogin && !codexOwner
             ? <span>Only the owner of this private Codex login can open it in Standard.</span>
             : <OpenInStandard run={run} switchable={switchable} nav={nav} codexLogin={codexLogin} />}
-          <AskAssistantButton size="sm" variant="secondary" ask={{ draft: 'Fix this', attachments: [target] }}>Fix this</AskAssistantButton>
+          <AskAssistantButton fold={noticeFold} size="sm" variant="secondary" ask={{ draft: 'Fix this', attachments: [target] }}><MessageCircleQuestion aria-hidden />Fix this</AskAssistantButton>
         </>
       }
     >

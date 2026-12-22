@@ -28,11 +28,11 @@ test('a run starts in Enhanced unless Standard is picked', async ({ page, aether
     const dialog = page.getByRole('region', { name: 'New session' })
     await expect(dialog.getByRole('combobox', { name: 'Agent' })).toContainText('Claude Code')
     const mode = dialog.getByRole('combobox', { name: 'Mode', exact: true })
-    await expect(mode).toHaveText('Enhanced')
+    await expect(mode).toContainText('Enhanced')
     if (pick) {
       await mode.click()
       await page.getByRole('option', { name: pick }).click()
-      await expect(mode).toHaveText(pick)
+      await expect(mode).toContainText(pick)
     }
     await dialog.getByLabel('Task').fill(task)
     await dialog.getByRole('button', { name: 'Launch', exact: true }).click()

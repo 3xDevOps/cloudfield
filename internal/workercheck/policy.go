@@ -328,6 +328,9 @@ func (w *Worker) RemoveTeam(ctx context.Context, operator, cellID, kind, envelop
 		put(&s.Orders, o.OrderID, digest)
 		put(&s.Removed, o.TeamID, o.OrderID)
 		delete(s.Routes, o.TeamID)
+		if s.Inventory != nil {
+			delete(s.Inventory.Linked, o.TeamID)
+		}
 	})
 	var cut []*Link
 	if err == nil {

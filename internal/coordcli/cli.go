@@ -207,22 +207,23 @@ var commandUsages = map[string]string{
 	"knowledge":  knowledgeUsage,
 	"pr":         prUsage,
 	"copy":       copyUsage,
-	"status": `usage: aether-internal status [--json]
+	"status": `usage: aether-internal status [--json] [--file <path> | --search <words> | --peer <run-id> | --full]
 
-Print this session's identity, peers, unread count, and capabilities
-in the v3 JSON envelope. --json is optional; output is always JSON.
-peers lists up to 32 sessions you may message (peer_total and peers_truncated
-report omissions), each with its state (lineage: your parent or
-subsession; active or grace: overlapping edits, with files; workspace: same workspace),
-task summary and what it is doing: activity (working, waiting-agents,
-waiting-ci, waiting-tools, waiting, answered, needs-you, finished, failed or
-disconnected) with its reason, then the raw run_status, where needs-attention
-only means parked. A peer you wrote to has
-last_sent: your newest message to it, sent, held, delivered, acked or retired. Use
-a peer's run_id with send --to or ask --to. A viewer-owned session has no peers;
-it can only reply to questions it was asked. status lists the most relevant
-peers; any other live session's run_id works with send --to and ask --to too.
-vm_held_back, if present, says this session's VM was held back for CPU, frozen or saved.
+Print this session's state, capabilities, unread count, parent, subsessions
+and active overlaps. Output is always JSON. peer_total counts all reachable
+workspace peers, including those omitted from the compact view.
+
+  --file     Who changed this exact repository-relative path? No edit needed.
+  --search   Match task, title, branch or changed paths; quote multiple words.
+  --peer     Read one peer's activity, task, files and last_sent receipt.
+  --full     Detailed roster of up to 32 peers, including recent overlaps.
+
+File and word searches show up to five matches with reasons. Use run_id with
+send --to or ask --to. In last_sent, sent means queued, held means waiting
+for control to return, delivered means fetched, acked means acknowledged,
+not agreed, and retired means removed before acknowledgement.
+For overlapping files, risk is conflict (Git), warning (shared lines or
+competing changes), info (disjoint lines) or unknown. Strongest risk first.
 Status is a bounded summary, not the full task. Its capabilities describe
 current authority; --help describes syntax, not permission.
 `,
@@ -538,14 +539,31 @@ func size(ctx context.Context, socket string, args []string) (protocol.RunSizeRe
 func status(ctx context.Context, socket string, args []string) (protocol.CoordStatusResult, error) {
 	fs := newFlags("status")
 	fs.Bool("json", false, "machine-readable output (always enabled)")
+	var p protocol.CoordStatusParams
+	fs.StringVar(&p.File, "file", "", "repository-relative path")
+	fs.StringVar(&p.Search, "search", "", "search words")
+	fs.StringVar(&p.Peer, "peer", "", "session id")
+	fs.BoolVar(&p.Full, "full", false, "detailed peer roster")
 	if err := parseFlags(fs, args); err != nil {
 		return protocol.CoordStatusResult{}, err
 	}
 	if fs.NArg() != 0 {
 		return protocol.CoordStatusResult{}, usageError("status takes no positional arguments")
 	}
+	var empty string
+	fs.Visit(func(f *flag.Flag) {
+		if f.Value.String() == "" {
+			empty = f.Name
+		}
+	})
+	if empty != "" {
+		return protocol.CoordStatusResult{}, usageError("--" + empty + " requires a value")
+	}
+	if err := p.Validate(); err != nil {
+		return protocol.CoordStatusResult{}, usageError(err.Error())
+	}
 	var out protocol.CoordStatusResult
-	if err := coordtransport.Call(ctx, socket, protocol.MethodCoordStatus, nil, &out); err != nil {
+	if err := coordtransport.Call(ctx, socket, protocol.MethodCoordStatus, p, &out); err != nil {
 		return out, err
 	}
 	if out.Peers == nil {

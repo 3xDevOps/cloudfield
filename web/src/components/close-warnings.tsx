@@ -87,7 +87,7 @@ export function CloseWarningLines({ check, run, onLeave, subsessionsLead = 'Has 
 }
 
 /** Several pull requests of one session read as one line of numbers. */
-function Lines({ warnings, run, onLeave, all, subsessionsLead = 'Closes with it:' }: {
+function Lines({ warnings, run, onLeave, all, subsessionsLead }: {
   warnings: CloseWarning[]
   run: Run | undefined
   onLeave: () => void
@@ -102,7 +102,7 @@ function Lines({ warnings, run, onLeave, all, subsessionsLead = 'Closes with it:
     return (
       <Line key={warning.kind + (warning.url ?? '')} warning={warning}>
         {warning.kind === 'subsessions'
-          ? <Subsessions lead={subsessionsLead} ids={warning.run_ids ?? []} warnings={all} onLeave={onLeave} />
+          ? <Subsessions lead={subsessionsLead} warning={warning} warnings={all} onLeave={onLeave} />
           : <Explain warning={warning} run={run} onLeave={onLeave} />}
       </Line>
     )
@@ -139,7 +139,21 @@ function Line({ warning, children }: { warning: CloseWarning; children: ReactNod
   )
 }
 
-function Subsessions({ lead, ids, warnings, onLeave }: { lead: string; ids: string[]; warnings: CloseWarning[]; onLeave: () => void }) {
+/** `lead` heads the open ones, with the ended ones under their own heading; without it one list names all that close with the session. */
+function Subsessions({ lead, warning, warnings, onLeave }: { lead?: string; warning: CloseWarning; warnings: CloseWarning[]; onLeave: () => void }) {
+  const ids = warning.run_ids ?? []
+  if (!lead) return <SubsessionList lead="Closes with it:" ids={ids} warnings={warnings} onLeave={onLeave} />
+  const ended = warning.count ? (warning.ended_run_ids ?? []) : ids
+  const open = ids.filter((id) => !ended.includes(id))
+  return (
+    <div className="flex flex-col gap-3">
+      {open.length > 0 && <div><SubsessionList lead={lead} ids={open} warnings={warnings} onLeave={onLeave} /></div>}
+      {ended.length > 0 && <div><SubsessionList lead="Ended subsessions with open work:" ids={ended} warnings={warnings} onLeave={onLeave} /></div>}
+    </div>
+  )
+}
+
+function SubsessionList({ lead, ids, warnings, onLeave }: { lead: string; ids: string[]; warnings: CloseWarning[]; onLeave: () => void }) {
   const runs = useStore((s) => s.runs)
   return (
     <>

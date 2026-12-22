@@ -48,7 +48,7 @@ export function BranchPicker({ workspaceID, defaultBranch, start, branch, disabl
     <Button type="button" variant="secondary" disabled={disabled} aria-label={`Starting point: ${preview}`} title={preview}
       className="h-auto min-h-7 w-full min-w-0 justify-start px-2 py-1 text-left text-ui-sm whitespace-normal coarse:h-auto coarse:min-h-11">
       {pr ? <GitPullRequest aria-hidden /> : <GitBranch aria-hidden />}
-      <span className="min-w-0 [overflow-wrap:anywhere]">{pr ? `#${pr.number} ${pr.title ?? ''}` : label}</span>
+      <span className="min-w-0 truncate">{pr ? `#${pr.number} ${pr.title ?? ''}` : label}</span>
       <ChevronDown aria-hidden className="ml-auto" />
     </Button>
   )
@@ -70,7 +70,7 @@ export function BranchPicker({ workspaceID, defaultBranch, start, branch, disabl
         {phone ? (
           <Dialog open={open && !disabled} onOpenChange={setOpen}>
             <DialogTrigger asChild>{trigger}</DialogTrigger>
-            <DialogContent variant="bottom" aria-describedby={undefined} className="grid-rows-[auto_minmax(0,1fr)] overflow-hidden">
+            <DialogContent data-launch-option="" variant="bottom" aria-describedby={undefined} className="grid-rows-[auto_minmax(0,1fr)] overflow-hidden">
               <DialogTitle>Branches and pull requests</DialogTitle>
               {search}
             </DialogContent>
@@ -78,7 +78,7 @@ export function BranchPicker({ workspaceID, defaultBranch, start, branch, disabl
         ) : (
           <Popover modal open={open && !disabled} onOpenChange={setOpen}>
             <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-            <PopoverContent aria-label="Branches and pull requests" className="flex w-[var(--radix-popover-trigger-width)] flex-col overflow-hidden p-1">
+            <PopoverContent data-launch-option="" aria-label="Branches and pull requests" className="flex w-[min(360px,calc(100vw-16px))] flex-col overflow-hidden p-1">
               {search}
             </PopoverContent>
           </Popover>

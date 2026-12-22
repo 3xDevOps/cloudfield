@@ -19,7 +19,7 @@ test('leaving New session discards a blank form and keeps one with a task', asyn
   // Another page, from the top tabs.
   const outside = () => page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Home', exact: true }).click()
   await open.click()
-  await expect(mode).toHaveText('Enhanced')
+  await expect(mode).toContainText('Enhanced')
   await mode.click()
   await page.getByRole('option', { name: 'Standard' }).click()
   await dialog.getByLabel('Task').fill('   ')
@@ -36,7 +36,7 @@ test('leaving New session discards a blank form and keeps one with a task', asyn
   })
   await page.reload()
   await open.click()
-  await expect(mode).toHaveText('Standard')
+  await expect(mode).toContainText('Standard')
   await expect(dialog.getByLabel('Task')).toHaveValue('')
   await dialog.getByLabel('Task').fill('keep this draft')
   await outside()

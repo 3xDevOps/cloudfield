@@ -65,6 +65,8 @@ type queuedPrompt struct {
 	shown int
 	// rebuild is WithRebuild's for the prompt's sender, nil for none.
 	rebuild Rebuild
+	// A transient notice must not start a new turn if steering loses the race.
+	inTurnOnly bool
 }
 
 // Rebuild gives again the blocks of a prompt that waited for a turn to
@@ -343,6 +345,19 @@ func (s *Session) QueuedBehind() []Behind {
 	return behind
 }
 
+// SteerNotice offers advisory text only to a running, steerable turn. Unlike
+// a member's prompt, a late notice must not queue or start a turn of its own.
+func (s *Session) SteerNotice(ctx context.Context, text string) (bool, error) {
+	s.mu.Lock()
+	if s.closingLocked() || !s.turnActive || !s.conn.Info().Steering {
+		s.mu.Unlock()
+		return false, nil
+	}
+	q := queuedPrompt{blocks: []acp.ContentBlock{acp.TextBlock(text)}, inTurnOnly: true}
+	r, err := s.steerLocked(ctx, q, nil, false)
+	return r.Outcome == OutcomeInjected, err
+}
+
 // steerLocked sends q to the running turn and unlocks s.mu. now reports a
 // prompt the turn or a new turn took; q.delivered one that waits for the
 // next turn, at the front of the queue when front is set.
@@ -405,6 +420,10 @@ func (s *Session) steerLocked(ctx context.Context, q queuedPrompt, now func(erro
 		return Receipt{}, errors.Join(fmt.Errorf("acphost: %s: the agent answered startedNewTurn despite idleBehavior promptRequired; its turn was cancelled", methodSteering), cancelErr)
 	case "promptRequired":
 		// The turn ended before the steer reached the agent.
+		if q.inTurnOnly {
+			s.mu.Unlock()
+			return Receipt{}, nil
+		}
 	default:
 		s.mu.Unlock()
 		return Receipt{}, fmt.Errorf("acphost: %s: unknown outcome %q", methodSteering, outcome)
