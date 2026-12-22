@@ -263,8 +263,8 @@ func TestWaitDeadlineIncludesSessionLock(t *testing.T) {
 	done := make(chan result, 1)
 	s.mu.Lock()
 	go func() {
-		wait, err := h.WaitSession(context.Background(), key, WaitRequest{Generation: initial.Generation, AfterOutput: &initial.Position, Timeout: 50 * time.Millisecond})
-		done <- result{wait, err}
+		wait, waitErr := h.WaitSession(context.Background(), key, WaitRequest{Generation: initial.Generation, AfterOutput: &initial.Position, Timeout: 50 * time.Millisecond})
+		done <- result{wait, waitErr}
 	}()
 	time.Sleep(200 * time.Millisecond)
 	err = s.commitOutputLocked([]byte("late"), "")
