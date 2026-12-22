@@ -51,18 +51,25 @@ export function safeToRestart(): boolean {
   return !useStore.getState().othersUnsent && !unsentWork()
 }
 
-const renewMs = 5000
+// Grows across a reload too, which keeps the tab's name.
+let reports = 0
 
 /** Tells the gateway while this page has unsent work, so no other page's update restarts it. */
 export function reportUnsent(client: Api): () => void {
-  let said = 0
+  let said = false
+  // When to say so again: at the next look, until the gateway answered with its own pace.
+  let due = 0
   const say = (unsent: boolean) => {
-    said = unsent ? Date.now() : 0
-    client.localUpdateUnsent(tab(), unsent).catch(() => {})
+    said = unsent
+    due = 0
+    reports = Math.max(reports + 1, Date.now())
+    client.localUpdateUnsent(tab(), unsent, reports).then((answer) => {
+      due = Date.now() + (answer.renew_ms ?? 0)
+    }, () => {})
   }
   const look = () => {
     const unsent = unsentWork()
-    if (unsent ? Date.now() - said >= renewMs : said) say(unsent)
+    if (unsent ? !said || Date.now() >= due : said) say(unsent)
   }
   const leave = () => said && say(false)
   look()
@@ -111,7 +118,10 @@ async function attempt(client: Api): Promise<void> {
     const known = useStore.getState().update
     let status = known?.client_update_required || known?.held_update ? known : await checkClient(useStore, client)
     if (status.auto_apply && apply() === 'idle') {
-      await applyClientUpdate(useStore, client, { ...restartHold(), auto: true })
+      // Refused because another page's call came first: follow that one, even while no check shows it yet.
+      if (await applyClientUpdate(useStore, client, { ...restartHold(), auto: true })) {
+        useStore.setState({ update: { ...(useStore.getState().update ?? status), auto_apply: false, installing: true } })
+      }
       if (apply() !== 'idle' && apply() !== 'failed') return
       // The offer can be gone, or the call refused, because another install came first: that is no failure.
       if (apply() === 'failed') status = await checkClient(useStore, client)

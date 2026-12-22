@@ -1524,7 +1524,7 @@ export const api = {
   /** Ends the hold `update.apply` was given, so the gateway restarts. With `tab` no person asked, and it can answer no. */
   localUpdateRestart: (tab?: string) => local<{ restarting?: boolean }>('update.restart', tab ? { auto: true, tab } : {}),
   /** Keeps an automatic restart waiting for this tab; it lapses unless said again. */
-  localUpdateUnsent: (tab: string, unsent: boolean) => local<object>('update.unsent', { tab, unsent }, undefined, true),
+  localUpdateUnsent: (tab: string, unsent: boolean, seq: number) => local<{ renew_ms?: number }>('update.unsent', { tab, unsent, seq }, undefined, true),
   /** Reads the setting, and saves it first when `enabled` is given. */
   localUpdateAuto: (enabled?: boolean) => local<AutoUpdateSetting>('update.auto', { enabled }),
   /** Progress of a desktop-app rebuild started by update.apply. */

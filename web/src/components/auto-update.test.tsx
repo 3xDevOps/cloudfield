@@ -222,9 +222,15 @@ test('a page with unsent work says so to the gateway until it is gone', async ()
   type('textarea', 'half a task')
   const client = fakeApi({ localUpdateCheck: vi.fn(async () => updateStatus({ client_update_required: true })) })
   render(<UpdateChecks client={client} />)
-  await waitFor(() => expect(client.localUpdateUnsent).toHaveBeenLastCalledWith('mine', true))
+  await waitFor(() => expect(client.localUpdateUnsent).toHaveBeenLastCalledWith('mine', true, expect.any(Number)))
+  // A hold that shows up must not make the page take its word back.
+  act(() => useStore.getState().setUpdate(updateStatus({ client_update_required: true, held_update: { version: 'v1.3.0', tab: 'other', rebuilding: false } })))
+  expect(vi.mocked(client.localUpdateUnsent).mock.calls.every(([, unsent]) => unsent)).toBe(true)
   type('textarea', '')
-  await waitFor(() => expect(client.localUpdateUnsent).toHaveBeenLastCalledWith('mine', false), { timeout: 5000 })
+  await waitFor(() => expect(client.localUpdateUnsent).toHaveBeenLastCalledWith('mine', false, expect.any(Number)), { timeout: 5000 })
+  const seqs = vi.mocked(client.localUpdateUnsent).mock.calls.map(([, , seq]) => seq)
+  expect(seqs).toEqual([...new Set(seqs)].sort((a, b) => a - b))
+  await restartClient(useStore, client)
 }, 10_000)
 
 test('a gateway that goes away after another page\'s install is not a failure', async () => {
@@ -241,3 +247,30 @@ test('a gateway that goes away after another page\'s install is not a failure', 
   await autoUpdate(client)
   expect(useStore.getState()).toMatchObject({ clientApply: { name: 'done' }, gatewayRestarting: true, updateBehindShell: true })
 }, 10_000)
+
+test("an apply refused because another tab's runs follows that one and is no failure", async () => {
+  useStore.setState({ clientApply: { name: 'idle' }, clientBuild: null })
+  // The first checks still offer the update: nothing shows the other install yet.
+  const held = { client_update_required: true, target_version: 'v1.3.0', held_update: { version: 'v1.3.0', tab: 'other', rebuilding: false } }
+  const answers = [updateStatus(offer), updateStatus(offer), updateStatus({ ...offer, auto_apply: false, installing: true })]
+  let exited = false
+  const client = fakeApi({
+    localUpdateCheck: vi.fn(async () => answers.shift() ?? updateStatus(held)),
+    localUpdateApply: vi.fn(async () => { throw new ApiError(409, 'a release lookup or install is already running in this gateway', -32003) }),
+    localUpdateStatus: vi.fn(async () => {
+      if (exited) throw new TypeError('Failed to fetch')
+      return { phase: 'idle' as const }
+    }),
+  })
+  const states: string[] = []
+  onTestFinished(useStore.subscribe((s) => states.push(s.clientApply.name)))
+  const done = autoUpdate(client)
+  await waitFor(() => expect(useStore.getState().restartHeld).toBe(true), { timeout: 6000 })
+  expect(client.localUpdateApply).toHaveBeenCalledOnce()
+  expect(client.localUpdateRestart).not.toHaveBeenCalled()
+  // The other tab restarts the gateway.
+  exited = true
+  await done
+  expect(useStore.getState()).toMatchObject({ restartHeld: false, gatewayRestarting: true })
+  expect(states).not.toContain('failed')
+}, 15_000)

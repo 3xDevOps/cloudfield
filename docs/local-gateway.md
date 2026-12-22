@@ -3293,7 +3293,7 @@ authority.
 | `update.apply` | `{"auto":bool,"hold":"<tab id>"}` (both optional) | `{"updated":["/usr/local/bin/aether"],"version":"v1.3.0","restarting":bool,"rebuilding":bool,"note":"...","restart_command":"...","held_by":"<tab id>"}` (`restart_command` only when `cloudfield-server` was replaced too; `held_by` only when the restart waits for another tab) |
 | `update.status` | `{}` | `{"phase":"packaging","lines_tail":["..."],"error":"..."}` - the desktop-app rebuild `update.apply` started (`error` only when `phase` is `error`) |
 | `update.restart` | `{"auto":bool,"tab":"<tab id>"}` (both optional) | `{"restarting":bool}`; ends the hold `update.apply` was given. With `auto` it answers false for a tab that does not hold the restart, in the first 5 seconds, and while another tab has unsent work |
-| `update.unsent` | `{"tab":"<tab id>","unsent":bool}` | `{}`; keeps automatic restarts waiting for that tab, for 90 seconds unless it is sent again |
+| `update.unsent` | `{"tab":"<tab id>","unsent":bool,"seq":1}` | `{"renew_ms":2000}`; keeps automatic restarts waiting for that tab, for 90 seconds unless it is sent again, which a page does every `renew_ms`. An `unsent: false` with a lower `seq` than the tab's last report is ignored |
 | `update.auto` | `{}` reads; `{"enabled":bool}` saves | `{"enabled":bool,"forced_off_by":"CLOUDFIELD_NO_AUTO_UPDATE"}` (`forced_off_by` only when a variable turns automatic updates off) |
 | `workspace.selection` | `{}` reads; `{"workspace_id":"..."}` saves; an empty ID clears | `{"workspace_id":"..."}` |
 

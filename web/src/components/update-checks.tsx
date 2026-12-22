@@ -55,7 +55,8 @@ export function UpdateChecks({ client = api }: { client?: Api }) {
     onUpgradeRequired((required) => useStore.getState().setUpdateRequired(required))
   }, [])
 
-  useEffect(() => ((refused || held) && applies ? reportUnsent(client) : undefined), [refused, held, applies, client])
+  const mayRestart = (refused || held) && applies
+  useEffect(() => (mayRestart ? reportUnsent(client) : undefined), [mayRestart, client])
 
   // One automatic attempt for each refusal. A held update is followed whether or not the server answers.
   const tried = useRef('')

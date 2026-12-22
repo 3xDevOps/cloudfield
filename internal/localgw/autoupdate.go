@@ -29,17 +29,26 @@ type restartHold struct {
 	release string
 	step    func()
 	since   time.Time
-	// unsent are the tabs with unsent work, each until its time unless it
-	// says so again.
-	unsent map[string]time.Time
+	// unsent is each tab's last word on whether it has unsent work.
+	unsent map[string]unsentReport
+}
+
+type unsentReport struct {
+	// until is when the work no longer counts unless the tab says so again.
+	until time.Time
+	seq   int64
 }
 
 const (
+	// unsentRenew is how often a page with unsent work says so again; the
+	// answer to each report tells it.
+	unsentRenew = 2 * time.Second
+	// unsentSettle is how long after an install no restart comes by itself:
+	// time for every page to report, and for a lost report to be repeated.
+	unsentSettle = 2*unsentRenew + time.Second
 	// unsentFor outlasts the minute a browser can leave a hidden tab's
 	// timers.
 	unsentFor = 90 * time.Second
-	// unsentSettle gives every open page time to say it has unsent work.
-	unsentSettle = 5 * time.Second
 )
 
 // mayRestart is the gateway's one decision whether an update ends this
@@ -52,8 +61,8 @@ func (h *restartHold) mayRestart(asked bool, tab string) bool {
 	if h.tab != tab || time.Since(h.since) < unsentSettle {
 		return false
 	}
-	for other, until := range h.unsent {
-		if other != tab && time.Now().Before(until) {
+	for other, report := range h.unsent {
+		if other != tab && time.Now().Before(report.until) {
 			return false
 		}
 	}
@@ -109,26 +118,32 @@ func (g *Gateway) heldUpdate() *heldUpdate {
 	return &heldUpdate{Version: g.hold.release, Tab: g.hold.tab, Rebuilding: g.hold.step == nil}
 }
 
-// localUpdateUnsent keeps an automatic restart waiting for a tab.
+// localUpdateUnsent keeps an automatic restart waiting for a tab. Reports
+// can arrive out of order: one that the work is gone counts only when it is
+// the tab's newest, while work always counts.
 func (g *Gateway) localUpdateUnsent(_ *http.Request, body []byte) (any, *protocol.Error) {
 	var params struct {
 		Tab    string `json:"tab"`
 		Unsent bool   `json:"unsent"`
+		Seq    int64  `json:"seq"`
 	}
 	if perr := decodeParams(body, &params); perr != nil {
 		return nil, perr
 	}
 	g.hold.mu.Lock()
 	defer g.hold.mu.Unlock()
-	if !params.Unsent {
-		delete(g.hold.unsent, params.Tab)
-		return struct{}{}, nil
-	}
 	if g.hold.unsent == nil {
-		g.hold.unsent = make(map[string]time.Time)
+		g.hold.unsent = make(map[string]unsentReport)
 	}
-	g.hold.unsent[params.Tab] = time.Now().Add(unsentFor)
-	return struct{}{}, nil
+	last := g.hold.unsent[params.Tab]
+	if params.Unsent {
+		g.hold.unsent[params.Tab] = unsentReport{until: time.Now().Add(unsentFor), seq: max(last.seq, params.Seq)}
+	} else if params.Seq >= last.seq {
+		g.hold.unsent[params.Tab] = unsentReport{seq: params.Seq}
+	}
+	return struct {
+		RenewMS int64 `json:"renew_ms"`
+	}{unsentRenew.Milliseconds()}, nil
 }
 
 // localUpdateRestart ends the hold. While the desktop app is still being
@@ -297,10 +312,10 @@ func (g *Gateway) automaticUpdate(target string, access selfupdate.Access) autom
 	switch {
 	case err != nil:
 		return automaticUpdate{}
-	case rec.Tried != target:
-		return automaticUpdate{Offer: true}
 	case updating:
 		return automaticUpdate{Installing: true}
+	case rec.Tried != target:
+		return automaticUpdate{Offer: true}
 	case rec.Failed:
 		return automaticUpdate{Blocked: alreadyTried(target)}
 	case rec.Got != "":

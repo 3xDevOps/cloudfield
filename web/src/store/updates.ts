@@ -1,5 +1,5 @@
 import { toast } from 'sonner'
-import { ApiError, codeMethodNotFound, type Api, type UpgradeRequired } from '@/lib/api'
+import { ApiError, codeConflict, codeMethodNotFound, type Api, type UpgradeRequired } from '@/lib/api'
 import { capability } from '@/lib/capability'
 import { message } from '@/lib/format'
 import type {
@@ -204,9 +204,10 @@ export async function checkForUpdates(
 /**
  * update.apply after a fresh check, then update.status polls while the
  * desktop-app rebuild it may start is running. With `hold`, the restart that
- * ends it waits for this tab; `auto` says no person asked.
+ * ends it waits for this tab; `auto` says no person asked, and the answer is
+ * then whether another page's install was in the way.
  */
-export async function applyClientUpdate(store: Store, client: Api, hold?: RestartHold & { auto?: boolean }): Promise<void> {
+export async function applyClientUpdate(store: Store, client: Api, hold?: RestartHold & { auto?: boolean }): Promise<boolean> {
   store.setState({ clientApply: { name: 'applying' }, clientBuild: null, autoUpdating: hold?.auto === true })
   let result: UpdateApplyResult
   let version = ''
@@ -216,7 +217,7 @@ export async function applyClientUpdate(store: Store, client: Api, hold?: Restar
       // A server that stopped answering is why; any other reason leaves the update to a click.
       const version = installTarget(fresh, true)
       store.setState({ clientApply: fresh.server_error ? { name: 'failed', detail: fresh.server_error, version } : { name: 'idle' } })
-      return
+      return false
     }
     const required = store.getState().updateRequired
     const gated = gatedBy(store.getState(), fresh)
@@ -224,7 +225,7 @@ export async function applyClientUpdate(store: Store, client: Api, hold?: Restar
     // A gated gateway found the server's release despite a failed latest lookup.
     if (fresh.cli_error && !(gated && fresh.target_version)) {
       store.setState({ clientApply: { name: 'failed', detail: fresh.cli_error, version } })
-      return
+      return false
     }
     // A gated gateway installs the server's release, not the latest, and
     // says which in target_version; an older gateway omits the field.
@@ -239,11 +240,11 @@ export async function applyClientUpdate(store: Store, client: Api, hold?: Restar
             detail: `update.check: no published release matches the server: it runs ${serverVersion} and accepts clients from ${minimum}, and target_version is empty`,
           },
         })
-        return
+        return false
       }
     } else if (!fresh.cli.update_available) {
       store.setState({ clientApply: { name: 'current', version: fresh.cli.version } })
-      return
+      return false
     }
     store.getState().setInstallingUpdate(true)
     result = await client.localUpdateApply(hold && { auto: hold.auto, hold: hold.tab })
@@ -254,6 +255,10 @@ export async function applyClientUpdate(store: Store, client: Api, hold?: Restar
   } catch (err) {
     // 403 is the gateway's "administrator access was not granted"; a
     // bearer-token refusal is 401.
+    if (hold?.auto && err instanceof ApiError && err.code === codeConflict) {
+      store.setState({ clientApply: { name: 'idle' } })
+      return true
+    }
     const detail = message(err)
     store.setState({
       clientApply:
@@ -261,11 +266,12 @@ export async function applyClientUpdate(store: Store, client: Api, hold?: Restar
           ? { name: 'cancelled', detail, version }
           : { name: 'failed', detail, version },
     })
-    return
+    return false
   } finally {
     store.getState().setInstallingUpdate(false)
   }
   await finishUpdate(store, client, result, hold)
+  return false
 }
 
 /** Picks up an update the gateway holds: this page was reloaded, or another tab started it. */
@@ -295,11 +301,13 @@ async function finishUpdate(store: Store, client: Api, result: UpdateApplyResult
   }
   if (!hold || !result.restarting) return
   store.setState({ restartHeld: true })
-  // Restart now ends the wait, whether or not its call worked.
-  while (store.getState().restartHeld) {
+  // Restart now ends the wait, whether or not its call worked. Another page's restart shows as a gateway that is gone.
+  for (let missed = 0; store.getState().restartHeld;) {
     store.setState({ othersUnsent: false })
     if (hold.safe() && (await restartClient(store, client, hold.tab))) return
     await new Promise((resolve) => setTimeout(resolve, 1000))
+    missed = await client.localUpdateStatus().then(() => 0, (err: unknown) => (err instanceof ApiError ? 0 : missed + 1))
+    if (missed > 1) gatewayGone(store)
   }
 }
 

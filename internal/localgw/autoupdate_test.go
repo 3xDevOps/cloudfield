@@ -76,27 +76,73 @@ func TestEndUpdate(t *testing.T) {
 }
 
 func TestMayRestart(t *testing.T) {
-	soon, past := time.Now().Add(time.Minute), time.Now().Add(-time.Second)
+	soon, past := unsentReport{until: time.Now().Add(time.Minute)}, unsentReport{until: time.Now().Add(-time.Second)}
 	for _, tc := range []struct {
 		name   string
 		held   string
 		age    time.Duration
-		unsent map[string]time.Time
+		unsent map[string]unsentReport
 		asked  bool
 		want   bool
 	}{
-		{"nobody holds", "", 0, map[string]time.Time{"b": soon}, false, true},
+		{"nobody holds", "", 0, map[string]unsentReport{"b": soon}, false, true},
 		{"its own tab", "a", time.Minute, nil, false, true},
 		{"its own tab, just installed", "a", 0, nil, false, false},
 		{"another tab holds", "b", time.Minute, nil, false, false},
-		{"another tab has unsent work", "a", time.Minute, map[string]time.Time{"b": soon}, false, false},
-		{"a closed tab had unsent work", "a", time.Minute, map[string]time.Time{"b": past}, false, true},
-		{"a person asks over unsent work", "a", 0, map[string]time.Time{"b": soon}, true, true},
+		{"another tab has unsent work", "a", time.Minute, map[string]unsentReport{"b": soon}, false, false},
+		{"a closed tab had unsent work", "a", time.Minute, map[string]unsentReport{"b": past}, false, true},
+		{"a person asks over unsent work", "a", 0, map[string]unsentReport{"b": soon}, true, true},
 	} {
 		h := &restartHold{tab: tc.held, since: time.Now().Add(-tc.age), unsent: tc.unsent}
 		if got := h.mayRestart(tc.asked, "a"); got != tc.want {
 			t.Errorf("%s: mayRestart = %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// A report that is lost must be repeated before a restart can come.
+func TestTheSettleTimeOutlastsARepeatedReport(t *testing.T) {
+	if unsentSettle < 2*unsentRenew {
+		t.Fatalf("settle %v leaves no time to repeat a report sent every %v", unsentSettle, unsentRenew)
+	}
+}
+
+func TestALateReportDoesNotForgetUnsentWork(t *testing.T) {
+	g := updateGateway(t, &verbStubBackend{}, true)
+	g.setHold("a", releaseTag)
+	g.hold.since = time.Now().Add(-time.Minute)
+	for _, step := range []struct {
+		report string
+		want   bool
+	}{
+		{`{"tab":"b","unsent":true,"seq":2}`, false},
+		{`{"tab":"b","unsent":false,"seq":1}`, false},
+		{`{"tab":"b","unsent":false,"seq":3}`, true},
+	} {
+		var got struct {
+			RenewMS int64 `json:"renew_ms"`
+		}
+		if local(t, g, "update.unsent", step.report, &got); got.RenewMS != unsentRenew.Milliseconds() {
+			t.Fatalf("renew_ms = %d", got.RenewMS)
+		}
+		if may := g.hold.mayRestart(false, "a"); may != step.want {
+			t.Fatalf("after %s mayRestart = %v, want %v", step.report, may, step.want)
+		}
+	}
+}
+
+// The tab whose update.apply was refused must see the other's at once,
+// before that one has claimed the release.
+func TestUpdateCheckShowsAnApplyFromItsStart(t *testing.T) {
+	stubAutomatic(t, nil, func(tag string) (string, error) { return tag, nil })
+	g := updateGateway(t, refusing(), true)
+	g.updating.Store(true)
+	var got struct {
+		AutoApply  bool `json:"auto_apply"`
+		Installing bool `json:"installing"`
+	}
+	if local(t, g, "update.check", "{}", &got); got.AutoApply || !got.Installing {
+		t.Fatalf("update.check = %+v, want an install under way", got)
 	}
 }
 
