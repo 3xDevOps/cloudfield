@@ -114,6 +114,9 @@ You do this once per agent, per person.
    `installed <name>`, then `sign in with: cloudfield agent login <name>`. A failed
    install exits 1 after the log with
    `cloudfield: agent <name>: the install command exited <n>; its output is above`.
+   `cloudfield agent add claude` ends with
+   `Enhanced is recommended: cloudfield agent add claude --enhanced` until the
+   adapter is installed.
    The agent installs into `~/.local/bin`, which persists in your home. Add
    `--enhanced` to install the Enhanced adapter too (see
    [Enhanced adapters](#enhanced-adapters)). In the dashboard, **Set up** on the
