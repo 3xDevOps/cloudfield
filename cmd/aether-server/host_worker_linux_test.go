@@ -49,7 +49,7 @@ func TestAWorkerThatLacksAPartServesNoSession(t *testing.T) {
 		t.Fatal("a machine with none of its parts served sessions")
 	}
 	for _, want := range []string{
-		workerSessionsEnv, "what holds a team to its limits", "what carries a controller's calls",
+		workerSessionsEnv, "what holds a team to its limits", "what freezes a team that lost its controller", "what carries a controller's calls",
 		"where the fleet service takes its inventory", "the directory a session's state disk holds",
 	} {
 		if !strings.Contains(err.Error(), want) {

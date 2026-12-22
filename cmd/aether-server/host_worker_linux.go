@@ -43,6 +43,9 @@ type workerParts struct {
 	// Enforcer holds each team on this machine to what the operator's
 	// documents say.
 	Enforcer workercheck.Enforcer
+	// Fence freezes one team's VMs when this machine loses that team's
+	// controller.
+	Fence *workercheck.Fence
 	// Transport is what makes and serves one connection to a team's
 	// controller, over what this machine answers on it.
 	Transport func(workerServices) fleetsession.Connect
@@ -58,6 +61,9 @@ func (p workerParts) check() error {
 	var missing []string
 	if p.Enforcer == nil {
 		missing = append(missing, "what holds a team to its limits")
+	}
+	if p.Fence == nil {
+		missing = append(missing, "what freezes a team that lost its controller")
 	}
 	if p.Transport == nil {
 		missing = append(missing, "what carries a controller's calls")
@@ -108,8 +114,9 @@ const inventoryEvery = 15 * time.Second
 // it made for it. opts is what the machine reports of itself.
 //
 // The checks, with their inventory journal, are loaded before the fleet
-// link hands on its first document, and the machine's disks and its
-// record of removals are bound before the first connection is made. When
+// link hands on its first document. Every team with a VM here is held at
+// the fence, and the machine's disks and its record of removals are
+// bound, before the first connection is made. When
 // ctx ends the fleet link stops first, then the connections and the
 // inventory, and the session path closes before the VMs' records do.
 func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, parts workerParts) (err error) {
@@ -188,6 +195,13 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, pa
 	if err != nil {
 		return err
 	}
+	sessions.BindFence(parts.Fence)
+	// Every team with a VM here is held until its own controller thaws
+	// it. Nothing here lifts the freeze of the machine's whole group that
+	// host serve began with, so no VM runs yet either way.
+	if err = sessions.Recover(ctx); err != nil {
+		return fmt.Errorf("host serve: hold the VMs this machine already has: %w", err)
+	}
 	teams := hostvm.NewTeams(engine, pushedEgress{pushed}, nil, measure, dir, sessions.Team,
 		func(key string) (func(), error) { return fleetlink.Admit(dir, key) })
 	defer func() { err = errors.Join(err, teams.Close()) }()
@@ -241,6 +255,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, pa
 	var running sync.WaitGroup
 	running.Go(func() { sessions.KeepLinks(background, connect) })
 	running.Go(func() { sendInventory(background, dir, sender) })
+	running.Go(func() { sessions.KeepFence(background) })
 	defer func() {
 		stop()
 		running.Wait()
