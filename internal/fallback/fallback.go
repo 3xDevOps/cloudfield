@@ -183,7 +183,8 @@ func (m *ModelLaunch) Measure(ctx context.Context, st store.Store, usage QuotaRe
 		return nil, nil
 	}
 	requested.Member = account
-	used, ok := m.usedPercent(ctx, usage, requested, harness)
+	used, spent, ok := m.usedPercent(ctx, usage, requested, harness)
+	m.spent = spent
 	if !ok && ranOutRecently(requested, harness, time.Now()) {
 		used, ok = 100, true
 	}
@@ -293,7 +294,7 @@ func (m *ModelLaunch) measureCandidates(ctx context.Context, st store.Store, usa
 			continue
 		}
 		wait.Go(func() {
-			used, ok := m.usedPercent(ctx, usage, c.account, harness)
+			used, _, ok := m.usedPercent(ctx, usage, c.account, harness)
 			if !ok && !unknown && c.legacy {
 				return
 			}
@@ -346,9 +347,10 @@ func Select(ctx context.Context, st store.Store, measured Measured, launcher dom
 }
 
 // Select is Select for the launch m measured. refusal is a
-// *NoModelUsageError when every login was checked, none can serve, and one
-// of them that could run it reads ExhaustedPercent or more of the model's own
-// limit. A login held back only by its owner's usage limit refuses nothing.
+// *NoModelUsageError when every login was checked, none can serve, and the
+// requested one, where the launch would stay, reads ExhaustedPercent or more
+// of the model's own limit. Neither its general windows nor its owner's usage
+// limit alone refuses a launch, nor does another login out of the model.
 func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measured, launcher domain.MemberID, requested domain.Account, harness string, workspaces []domain.WorkspaceID, policy domain.AccountFallback, launchable Launchable) (account domain.Account, excluded, refusal error) {
 	// A reading still held on return is of a login not judged, so exhausted.
 	defer func() {
@@ -402,8 +404,6 @@ func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measu
 		bestUsed float64
 		credits  *domain.Account
 		served   = map[domain.MemberID]bool{}
-		// A candidate that could run the launch is out of the model's own limit.
-		modelSpent bool
 	)
 	if used == Unknown {
 		unknown = &requested
@@ -419,19 +419,13 @@ func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measu
 			continue
 		}
 		used, ok := measured[c.account]
+		if !ok || used >= ExhaustedPercent || (used == Unknown && unknown != nil) {
+			continue
+		}
 		// A run-out is noted without the mutex, so the mark is read here, not
 		// before the candidates ahead were checked.
 		if used == OnCredits && ranOutRecently(c.account, harness, time.Now()) {
-			used, measured[c.account] = 100, 100
-		}
-		if used >= ExhaustedPercent && m.spent[c.account] && !modelSpent {
-			allowed, launchErr := true, error(nil)
-			if launchable != nil {
-				allowed, launchErr = launchable(ctx, c.account)
-			}
-			modelSpent = allowed && launchErr == nil
-		}
-		if !ok || used >= ExhaustedPercent || (used == Unknown && unknown != nil) {
+			measured[c.account] = 100
 			continue
 		}
 		if launchable != nil {
@@ -470,8 +464,8 @@ func (m *ModelLaunch) Select(ctx context.Context, st store.Store, measured Measu
 	case unknown != nil:
 		return *unknown, errors.Join(failures...), nil
 	}
-	if len(failures) == 0 && (m.spent[requested] || modelSpent) {
-		refusal = &NoModelUsageError{Model: m.name}
+	if len(failures) == 0 && m.spent != "" {
+		refusal = &NoModelUsageError{Model: m.spent}
 	}
 	return requested, errors.Join(failures...), refusal
 }
@@ -677,23 +671,6 @@ func settledAs(used float64, login domain.AgentLogin) float64 {
 		return 100
 	}
 	return used
-}
-
-// usedPercent reports the highest used share of account's quota windows in
-// force for harness. ok is false when that usage cannot be read: an agent
-// without readable quota, a missing or API-key login, a failed or stale read,
-// or a row reporting none of those windows.
-func (m *ModelLaunch) usedPercent(ctx context.Context, usage QuotaReader, account domain.Account, harness string) (used float64, ok bool) {
-	ids := windows[harness]
-	if ids == nil {
-		return 0, false
-	}
-	provider, ok := readUsage(ctx, usage, account, harness)
-	if !ok {
-		return 0, false
-	}
-	used, ok = highestUsed(provider, ids, time.Now())
-	return m.withModel(account, provider, used, ok)
 }
 
 // readUsage reads account's current quota for harness, waiting at most

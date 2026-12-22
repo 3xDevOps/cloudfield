@@ -56,15 +56,18 @@ func (g guardedRuns) LaunchWithOptions(ctx context.Context, workspace domain.Wor
 	asked := &fallback.ModelLaunch{Model: opts.Model, Payer: payer}
 	if len(logins) == 0 {
 		// The default login alone leaves nothing to choose, only a model it
-		// may have no usage left for.
-		if opts.Model != "" {
-			login := domain.AccountOf(account)
-			measured, measureErr := asked.Measure(ctx, g.ssh.Store, g.ssh.Services.Usage, member, login, harness, policy)
-			if measureErr != nil {
-				return nil, measureErr
-			}
-			if _, _, refusal := asked.Select(ctx, g.ssh.Store, measured, member, login, harness, []domain.WorkspaceID{workspace}, policy, nil); refusal != nil {
-				return nil, refusal
+		// may have no usage left for. A payer that cannot be read is the
+		// launch's own to report.
+		if harness == "claude" && opts.Model != "" {
+			if paidBy, payerErr := payer(); payerErr == nil && paidBy == "" {
+				login := domain.AccountOf(account)
+				measured, measureErr := asked.Measure(ctx, g.ssh.Store, g.ssh.Services.Usage, member, login, harness, policy)
+				if measureErr != nil {
+					return nil, measureErr
+				}
+				if _, _, refusal := asked.Select(ctx, g.ssh.Store, measured, member, login, harness, []domain.WorkspaceID{workspace}, policy, nil); refusal != nil {
+					return nil, refusal
+				}
 			}
 		}
 		return runs.LaunchWithOptions(ctx, workspace, member, account, task, harness, mode, opts)

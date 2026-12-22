@@ -543,9 +543,12 @@ func staleProvider(cached Provider, now time.Time, reason string, retryAt time.T
 	return result
 }
 
+// windowsExpired reports whether windows must be read again before the cache
+// ends. A model_scoped window's reset ends no reading, which every other
+// launch still goes by: ModelWindows leaves it out.
 func windowsExpired(windows []Window, now time.Time) bool {
 	for _, window := range windows {
-		if window.ResetsAt != nil && !now.Before(*window.ResetsAt) {
+		if !strings.HasPrefix(window.ID, modelScopedID) && window.ResetsAt != nil && !now.Before(*window.ResetsAt) {
 			return true
 		}
 	}

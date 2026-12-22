@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,7 +14,8 @@ import (
 )
 
 // modelUsage answers each login's windows by model, "" being the five-hour
-// one; a login without an entry has no readable usage.
+// one and "past <model>" one that has reset; a login without an entry has no
+// readable usage.
 type modelUsage map[domain.Account]map[string]float64
 
 func (u modelUsage) Read(ctx context.Context, member domain.MemberID, refresh bool) ([]quota.Provider, error) {
@@ -27,7 +29,13 @@ func (u modelUsage) ReadLogin(_ context.Context, login domain.Account, _ bool) (
 	}
 	provider := quota.Provider{Provider: "claude", Status: "ok"}
 	for model, percent := range used {
-		provider.Windows = append(provider.Windows, quota.Window{ID: cmp.Or(model, "five_hour"), Model: model, UsedPercent: percent})
+		window := quota.Window{ID: cmp.Or(model, "five_hour"), UsedPercent: percent}
+		var reset bool
+		if window.Model, reset = strings.CutPrefix(model, "past "); reset {
+			past := time.Now().Add(-time.Minute)
+			window.ResetsAt = &past
+		}
+		provider.Windows = append(provider.Windows, window)
 	}
 	return []quota.Provider{provider}, nil
 }
@@ -44,6 +52,7 @@ type modelLaunch struct {
 	policy     domain.AccountFallback
 	launchable Launchable
 	meanwhile  func()
+	settled    func(Measured)
 }
 
 func (w *loginWorld) launch(t *testing.T, l modelLaunch) (string, error) {
@@ -63,6 +72,9 @@ func (w *loginWorld) launch(t *testing.T, l modelLaunch) (string, error) {
 	}
 	got, excluded, refusal := m.Select(t.Context(), w.db, measured, lena, requested, "claude", []domain.WorkspaceID{w.ws}, l.policy, l.launchable)
 	noneHeld(t, measured)
+	if l.settled != nil {
+		l.settled(measured)
+	}
 	if excluded != nil {
 		t.Logf("excluded: %v", excluded)
 	}
@@ -158,7 +170,11 @@ func TestALaunchNoLoginCanServeIsRefused(t *testing.T) {
 		refused string
 	}{
 		{"every login out of it", modelLaunch{model: "opus", usage: others(figures{"Lena/default": out, "Lena/work": out})}, nil, nil, "Opus"},
-		{"one out of it, one used up", modelLaunch{model: "opus", usage: others(figures{"Lena/default": spent, "Lena/work": out})}, nil, nil, "Opus"},
+		{"the start out of it, the next used up", modelLaunch{model: "opus", usage: others(figures{"Lena/default": out, "Lena/work": spent})}, nil, nil, "Opus"},
+		{"the start only used up, the next out of it", modelLaunch{model: "opus", usage: others(figures{"Lena/default": {"": 96, "Opus": 40}, "Lena/work": out})}, nil, nil, ""},
+		{"only a teammate's login out of it", modelLaunch{model: "opus", usage: figures{"Lena/default": {"": 96, "Opus": 40}, "Lena/work": spent, "Ada/default": spent, "Bo/default": out}}, nil, nil, ""},
+		{"a window reset", modelLaunch{model: "opus", usage: others(figures{"Lena/default": {"": 97, "past Opus": 100}, "Lena/work": spent})}, nil, nil, ""},
+		{"several versions of an alias", modelLaunch{model: "fable", usage: others(figures{"Lena/default": {"": 97, "Fable 5.1": 100, "Fable 5.2": 5}, "Lena/work": spent})}, nil, nil, ""},
 		{"a model_scoped figure", modelLaunch{model: "fable", usage: others(figures{"Lena/default": {"": 1, "Fable 5": 100}, "Lena/work": spent})}, nil, nil, "Fable 5"},
 		{"used up at a lower limit too", modelLaunch{model: "opus", usage: others(figures{"Lena/default": out, "Lena/work": out})}, []string{"Lena/default"}, map[string]int{"Lena/default": 60, "Lena/work": 60}, "Opus"},
 		{"every login used up, no figure", modelLaunch{model: "opus", usage: others(figures{"Lena/default": spent, "Lena/work": spent})}, nil, nil, ""},
@@ -191,32 +207,46 @@ func TestALaunchNoLoginCanServeIsRefused(t *testing.T) {
 // The model's figure is held and judged again under the mutex as any other
 // reading is.
 func TestSelectJudgesAModelsFigureAgain(t *testing.T) {
+	limit := func(percent int) func(*testing.T, *loginWorld) {
+		return func(t *testing.T, w *loginWorld) { w.limitUsage(t, map[string]int{"Lena/default": percent}) }
+	}
+	runOut := func(t *testing.T, w *loginWorld) {
+		NoteRunOut(w.logins["Lena/default"], "claude", time.Now())
+		t.Cleanup(func() { ForgetRunOuts(w.ids["Lena"], "claude") })
+	}
 	for _, tc := range []struct {
 		name      string
+		opus      float64
 		credits   bool
 		limit     int
+		work      float64
 		meanwhile func(*testing.T, *loginWorld)
 		want      string
+		settled   float64
 		refused   bool
 	}{
-		{"limit raised above it", false, 60, func(t *testing.T, w *loginWorld) { w.limitUsage(t, map[string]int{"Lena/default": 100}) }, "Lena/default", false},
-		{"limit raised to it", false, 60, func(t *testing.T, w *loginWorld) { w.limitUsage(t, map[string]int{"Lena/default": 70}) }, "Lena/default", false},
-		{"credits run out", true, 100, func(t *testing.T, w *loginWorld) {
-			NoteRunOut(w.logins["Lena/default"], "claude", time.Now())
-			t.Cleanup(func() { ForgetRunOuts(w.ids["Lena"], "claude") })
-		}, "Lena/default", true},
+		{"limit raised above it", 70, false, 60, 20, limit(75), "Lena/default", 70, false},
+		{"limit raised to it", 70, false, 60, 20, limit(70), "Lena/work", 100, false},
+		{"limit raised below it", 70, false, 60, 20, limit(65), "Lena/work", 100, false},
+		{"limit lowered to it", 70, true, 60, 97, limit(70), "Lena/default", 100, false},
+		{"credits kept", 100, true, 100, 20, func(*testing.T, *loginWorld) {}, "Lena/default", OnCredits, false},
+		{"credits run out, another left", 100, true, 100, 20, runOut, "Lena/work", 100, false},
+		{"credits run out, none left", 100, true, 100, 97, runOut, "Lena/default", 100, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newLoginWorld(t, "Lena/work")
 			w.limitUsage(t, map[string]int{"Lena/default": tc.limit})
-			opus := 70.0
 			if tc.credits {
 				w.spendCredits(t, "Lena/default")
-				opus = 100
 			}
 			spent := map[string]float64{"": 97}
 			got, refusal := w.launch(t, modelLaunch{model: "opus", meanwhile: func() { tc.meanwhile(t, w) },
-				usage: figures{"Lena/default": {"": 10, "Opus": opus}, "Lena/work": spent, "Ada/default": spent, "Bo/default": spent}})
+				usage: figures{"Lena/default": {"": 10, "Opus": tc.opus}, "Lena/work": {"": tc.work}, "Ada/default": spent, "Bo/default": spent},
+				settled: func(measured Measured) {
+					if used := measured[w.logins["Lena/default"]]; used != tc.settled {
+						t.Errorf("the default login settled at %v; want %v", used, tc.settled)
+					}
+				}})
 			if got != tc.want || (refusal != nil) != tc.refused {
 				t.Fatalf("chose %s, refusal %v; want %s, refused %v", got, refusal, tc.want, tc.refused)
 			}

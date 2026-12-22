@@ -60,7 +60,8 @@ type CachedReader interface {
 
 // ReadCredits reports the credits of account's login of agent, RefusedUntil
 // only where its owner lets sessions spend them and the login is passed
-// over: not where usage read since the refusal shows it below its limit,
+// over: not where usage read since the refusal shows it below its limit, a
+// model's own included, as a launch that asks for that model goes by it,
 // unless a later read failed, as a choice then goes by the refusal. It never
 // waits on the vendor.
 func ReadCredits(usage QuotaReader, account domain.Account, agent string, spends bool) Credits {
@@ -76,8 +77,9 @@ func ReadCredits(usage QuotaReader, account domain.Account, agent string, spends
 	c := Credits{UsingAt: runOuts.using[key]}
 	at, refused := runOuts.at[key]
 	below := slices.ContainsFunc(providers, func(p quota.Provider) bool {
-		used, reported := highestUsed(p, windows[agent], now)
-		return p.Provider == agent && p.Status == "ok" && reported && used < ExhaustedPercent && p.CheckedAt.After(at)
+		_, reported := highestUsed(p, windows[agent], now)
+		spent := slices.ContainsFunc(p.Windows, func(w quota.Window) bool { return Spent(w, agent, domain.NoUsageLimit, now) })
+		return p.Provider == agent && p.Status == "ok" && reported && !spent && p.CheckedAt.After(at)
 	})
 	if refused && spends && !below && now.Sub(at) < runOutFor {
 		c.RefusedUntil = at.Add(runOutFor)

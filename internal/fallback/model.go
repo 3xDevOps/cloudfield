@@ -1,8 +1,8 @@
 package fallback
 
 import (
+	"context"
 	"fmt"
-	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -21,14 +21,11 @@ type ModelLaunch struct {
 	// nothing does. Where something does, no login's usage limits a model.
 	Payer func() (string, error)
 
-	mu sync.Mutex
 	// asked: the usage of Model counts in this measure.
 	asked bool
-	// spent are the logins whose own limit of Model reads ExhaustedPercent
-	// or more, whatever their owner's usage limit, and name what usage calls
-	// that model.
-	spent map[domain.Account]bool
-	name  string
+	// spent is what usage calls Model where the requested login's own limit
+	// of it reads ExhaustedPercent or more, whatever its owner's usage limit.
+	spent string
 }
 
 // NoModelUsageError refuses a launch whose model no login has usage left
@@ -41,7 +38,7 @@ func (e *NoModelUsageError) Error() string {
 
 // begin starts a measure, dropping what an earlier one of the launch read.
 func (m *ModelLaunch) begin(harness string) error {
-	m.asked, m.spent, m.name = false, map[domain.Account]bool{}, ""
+	m.asked, m.spent = false, ""
 	if m.Model == "" || harness != "claude" {
 		return nil
 	}
@@ -50,28 +47,31 @@ func (m *ModelLaunch) begin(harness string) error {
 	return err
 }
 
-// withModel is a login's reading of its general windows, used where reported,
-// or of Model's own where that is higher.
-func (m *ModelLaunch) withModel(login domain.Account, provider quota.Provider, used float64, reported bool) (float64, bool) {
-	if !m.asked {
-		return used, reported
+// usedPercent reports the highest used share of account's quota windows in
+// force for harness, the model's own included. spent is what usage calls the
+// model where its own limit reads ExhaustedPercent or more. ok is false when
+// that usage cannot be read: an agent without readable quota, a missing or
+// API-key login, a failed or stale read, or a row reporting none of those
+// windows.
+func (m *ModelLaunch) usedPercent(ctx context.Context, usage QuotaReader, account domain.Account, harness string) (used float64, spent string, ok bool) {
+	ids := windows[harness]
+	if ids == nil {
+		return 0, "", false
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	provider, ok := readUsage(ctx, usage, account, harness)
+	if !ok {
+		return 0, "", false
+	}
 	now := time.Now()
-	for _, window := range provider.Windows {
-		if !window.For(m.Model) {
-			continue
-		}
-		own, _ := highestUsed(provider, []string{window.ID}, now)
-		used, reported = max(used, own), true
-		if own < ExhaustedPercent {
-			continue
-		}
-		m.spent[login] = true
-		if m.name == "" || window.Model < m.name {
-			m.name = window.Model
+	used, ok = highestUsed(provider, ids, now)
+	if !m.asked {
+		return used, "", ok
+	}
+	for _, own := range quota.ModelWindows(provider.Windows, m.Model, now) {
+		used, ok = max(used, own.UsedPercent), true
+		if own.UsedPercent >= ExhaustedPercent {
+			spent = own.Model
 		}
 	}
-	return used, reported
+	return used, spent, ok
 }

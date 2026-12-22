@@ -73,10 +73,11 @@ func TestATemplateLaunchNoLoginCanServeIsRefused(t *testing.T) {
 	usage := &modelUsage{used: map[domain.Account]map[string]float64{
 		domain.AccountOf(ada.ID): {"": 97, "Opus": 100}, work: {"": 97, "Opus": 100},
 	}}
+	agent := "claude"
 	launch := func(model string, wantRefused bool) {
 		t.Helper()
 		before := runs.launched
-		_, err := guardedRuns{ssh: &sshd.Config{Runs: runs, Store: db, AuthorizationMu: mu, Services: sshd.Services{Usage: usage}}}.LaunchWithOptions(t.Context(), "ws-1", ada.ID, ada.ID, "t", "claude", domain.LaunchTUI, domain.LaunchOptions{Model: model})
+		_, err := guardedRuns{ssh: &sshd.Config{Runs: runs, Store: db, AuthorizationMu: mu, Services: sshd.Services{Usage: usage}}}.LaunchWithOptions(t.Context(), "ws-1", ada.ID, ada.ID, "t", agent, domain.LaunchTUI, domain.LaunchOptions{Model: model})
 		if held(mu) {
 			t.Fatal("the mutex is still held after the launch")
 		}
@@ -98,6 +99,12 @@ func TestATemplateLaunchNoLoginCanServeIsRefused(t *testing.T) {
 	runs.payer = "ANTHROPIC_API_KEY signs the agent in"
 	launch("opus", false)
 	runs.payer = ""
+	agent = "codex"
+	launch("opus", false)
+	agent = "claude"
+	if n := usage.reads.Load(); n != 0 {
+		t.Fatalf("a template a variable pays and a Codex one read usage %d times; want none, as with no model", n)
+	}
 	if _, err := db.AddAgentLogin(t.Context(), domain.AgentLogin{MemberID: ada.ID, Agent: "claude", ID: work.Login, Name: "work", Shared: true, CreatedAt: time.Now()}, ""); err != nil {
 		t.Fatal(err)
 	}
