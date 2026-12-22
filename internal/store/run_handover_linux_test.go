@@ -32,6 +32,18 @@ func placedRuns(t *testing.T, db *DB, n int) []*domain.Run {
 	return runs
 }
 
+// openDurableDB opens the database at path as a server that keeps recovery
+// records does.
+func openDurableDB(t *testing.T, path string) *DB {
+	t.Helper()
+	db, err := OpenDurable(path)
+	if err != nil {
+		t.Fatalf("OpenDurable: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
 func handoverOf(run domain.RunID) Handover {
 	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	return Handover{
@@ -43,7 +55,7 @@ func handoverOf(run domain.RunID) Handover {
 
 func TestHandOverRunMovesASessionOnceAndRecordsIt(t *testing.T) {
 	t.Parallel()
-	db := openTestDB(t)
+	db := openDurableDB(t, templateDBPath(t))
 	ctx := context.Background()
 	runs := placedRuns(t, db, 2)
 	r, other := runs[0], runs[1]
@@ -164,9 +176,9 @@ func TestRunHandoverMigrationFromV210(t *testing.T) {
 	if err := openLegacy(t, path, previous).Close(); err != nil {
 		t.Fatalf("close raw: %v", err)
 	}
-	db, err := Open(path)
+	db, err := OpenDurable(path)
 	if err != nil {
-		t.Fatalf("Open (migration from v%d): %v", previous, err)
+		t.Fatalf("OpenDurable (migration from v%d): %v", previous, err)
 	}
 	defer func() { _ = db.Close() }()
 	r := placedRuns(t, db, 1)[0]
@@ -176,5 +188,73 @@ func TestRunHandoverMigrationFromV210(t *testing.T) {
 	}
 	if got, err := db.RunHandover(context.Background(), r.ID, 1); err != nil || !got.same(h) {
 		t.Fatalf("RunHandover = %+v, %v", got, err)
+	}
+}
+
+// A handover is answered only where its commit is synced: a writer that is
+// not moves nothing, and what a synced one took is there after a reopen.
+func TestHandOverRunNeedsASyncedWriter(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := templateDBPath(t)
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := placedRuns(t, db, 1)[0]
+	h := handoverOf(r.ID)
+	if err = db.HandOverRun(ctx, h); err == nil || errors.Is(err, ErrConflict) || errors.Is(err, ErrNotFound) {
+		t.Fatalf("a handover on a writer that is not synced = %v", err)
+	}
+	if got, getErr := db.GetRun(ctx, r.ID); getErr != nil || got.Machine != "host-a" || got.VMGeneration != 1 {
+		t.Fatalf("after the refusal the session is on %q at generation %d, %v", got.Machine, got.VMGeneration, getErr)
+	}
+	if _, err = db.RunHandover(ctx, r.ID, 1); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("after the refusal RunHandover = %v, want ErrNotFound", err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err = OpenDurable(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.HandOverRun(ctx, h); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db = openDurableDB(t, path)
+	again := h
+	again.At = h.At.Add(time.Hour)
+	if err = db.HandOverRun(ctx, again); err != nil {
+		t.Fatalf("the same handover after a reopen = %v", err)
+	}
+	if got, getErr := db.GetRun(ctx, r.ID); getErr != nil || got.Machine != "host-b" || got.VMGeneration != 2 {
+		t.Fatalf("after a reopen the session is on %q at generation %d, %v", got.Machine, got.VMGeneration, getErr)
+	}
+	if got, readErr := db.RunHandover(ctx, r.ID, 1); readErr != nil || !got.same(h) || !got.At.Equal(h.At) {
+		t.Fatalf("after a reopen RunHandover = %+v, %v; want %+v", got, readErr, h)
+	}
+}
+
+// A spare is no session yet: a handover that names one finds none.
+func TestHandOverRunFindsNoSpare(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := openDurableDB(t, templateDBPath(t))
+	spare := &domain.Run{WorkspaceID: mustCreateWorkspace(t, db).ID, MemberID: mustCreateMember(t, db).ID, Harness: "claude",
+		Mode: domain.LaunchTUI, Status: domain.RunQueued, Spare: true, Machine: "host-c", VMGeneration: 1}
+	if err := db.CreateRun(ctx, spare); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.HandOverRun(ctx, handoverOf(spare.ID)); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a handover of a spare = %v, want ErrNotFound", err)
+	}
+	if got, err := db.WithSpares().GetRun(ctx, spare.ID); err != nil || got.Machine != "host-c" || got.VMGeneration != 1 {
+		t.Fatalf("the spare is on %q at generation %d, %v", got.Machine, got.VMGeneration, err)
 	}
 }
