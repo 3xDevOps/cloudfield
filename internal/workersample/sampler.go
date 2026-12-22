@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"math/bits"
 	"slices"
 	"sync"
@@ -36,6 +37,25 @@ type Sources struct {
 	// Machine reads the machine. A reading with nil fields comes with the
 	// error that explains them.
 	Machine func() (MachineReading, error)
+	// Reserve measures what the machine's own work uses outside the
+	// slices and folders of teams, the teams of the sample being built.
+	// It never reads what the other amounts leave over. A reading with
+	// nil fields comes with the error that explains them. A nil Reserve
+	// leaves the reserve out of every sample.
+	Reserve func(ctx context.Context, teams []teamkey.Key) (ReserveReading, error)
+}
+
+// ReserveReading is what the machine's own work has used outside every
+// team of a sample. A nil field was not measured.
+type ReserveReading struct {
+	// CPUUsec is its CPU time since boot.
+	CPUUsec *uint64
+	// MemoryBytes is the memory it holds less its file cache, which the
+	// machine reads as unused.
+	MemoryBytes *uint64
+	// DiskBytes is what it has written on the file system the machine's
+	// disk reading is of.
+	DiskBytes *uint64
 }
 
 // SliceReading is a team slice's CPU time since it was made and the
@@ -53,7 +73,11 @@ type MachineReading struct {
 	MemoryBytes     *uint64
 	MemoryFreeBytes *uint64
 	DiskBytes       *uint64
-	DiskFreeBytes   *uint64
+	// DiskFreeBytes is what a team's write can still take.
+	DiskFreeBytes *uint64
+	// DiskHeldBackBytes is free on the disk and kept from every write
+	// but a privileged one. It is no part of DiskFreeBytes.
+	DiskHeldBackBytes *uint64
 }
 
 // CPUTime is the time all CPUs of the machine spent idle, and their time
@@ -64,9 +88,9 @@ type CPUTime struct{ Idle, Total uint64 }
 type Source string
 
 const (
-	// SourceReserve is always a gap: the machine has no reading of what
-	// its own work uses outside every team, and a sample never fills it
-	// in from what the other amounts leave.
+	// SourceReserve is a gap with no error where Sources has no Reserve.
+	// A sample never fills the reserve in from what the other amounts
+	// leave.
 	SourceReserve       Source = "reserve"
 	SourceMachineCPU    Source = "machine cpu"
 	SourceMachineMemory Source = "machine memory"
@@ -93,6 +117,7 @@ const (
 	machineSeries seriesKind = iota
 	sliceSeries
 	vmSeries
+	reserveSeries
 )
 
 type seriesKey struct {
@@ -206,10 +231,12 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 		CPUWindowMS: int(Window / time.Millisecond),
 		Teams:       []Team{},
 	}
-	gaps := []Gap{{Source: SourceReserve}}
-	gaps = append(gaps, s.machine(&sample)...)
+	keys := slices.Sorted(maps.Keys(groups))
+	m, machineErr := s.src.Machine()
+	gaps := s.reserve(ctx, &sample, keys, m.DiskHeldBackBytes)
+	gaps = append(gaps, s.machine(&sample, m, machineErr)...)
 
-	for _, key := range slices.Sorted(maps.Keys(groups)) {
+	for _, key := range keys {
 		if err = ctx.Err(); err != nil {
 			return Sample{}, nil, err
 		}
@@ -263,8 +290,28 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 	return sample, gaps, nil
 }
 
-func (s *Sampler) machine(sample *Sample) []Gap {
-	m, err := s.src.Machine()
+// reserve fills in the reserve of sample from its own reading. The disk's
+// held-back room is the machine's own and no team's, so it counts here.
+func (s *Sampler) reserve(ctx context.Context, sample *Sample, teams []teamkey.Key, heldBack *uint64) []Gap {
+	if s.src.Reserve == nil {
+		return []Gap{{Source: SourceReserve}}
+	}
+	r, err := s.src.Reserve(ctx, teams)
+	sample.Reserve.MemoryBytes = r.MemoryBytes
+	if r.CPUUsec != nil {
+		sample.Reserve.CPUMillicores = s.usecRate(seriesKey{kind: reserveSeries}, *r.CPUUsec)
+	}
+	if r.DiskBytes != nil && heldBack != nil && *r.DiskBytes <= math.MaxUint64-*heldBack {
+		disk := *r.DiskBytes + *heldBack
+		sample.Reserve.DiskBytes = &disk
+	}
+	if r.CPUUsec == nil || r.MemoryBytes == nil || sample.Reserve.DiskBytes == nil {
+		return []Gap{{Source: SourceReserve, Err: err}}
+	}
+	return nil
+}
+
+func (s *Sampler) machine(sample *Sample, m MachineReading, err error) []Gap {
 	var gaps []Gap
 	sample.Machine = Amount{CPUMillicores: m.CPUMillicores, MemoryBytes: m.MemoryBytes, DiskBytes: m.DiskBytes}
 	sample.Free.MemoryBytes, sample.Free.DiskBytes = m.MemoryFreeBytes, m.DiskFreeBytes
