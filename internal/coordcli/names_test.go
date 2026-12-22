@@ -117,6 +117,14 @@ func TestHookContextNamesTheContainersCommand(t *testing.T) {
 	}
 }
 
+func TestOverlapEvidenceKeepsOriginalCommandNames(t *testing.T) {
+	n := hookNotices{Overlap: `[{"files":["cmd/aether-internal/main.go"],"task":"rename aether-internal"}]`}
+	text := hookContext(n, false, coordhooks.NewCLI)
+	if !strings.Contains(text, n.Overlap) || !strings.Contains(text, "cloudfield-internal send") {
+		t.Fatalf("quoted evidence was rewritten: %s", text)
+	}
+}
+
 // Hook and plugin files are copied into member homes, which containers made
 // by any server version share, so they keep calling the old path. hook file
 // writes each byte for byte as pinned here, under either name.

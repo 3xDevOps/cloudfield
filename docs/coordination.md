@@ -136,9 +136,9 @@ object opts into bounded observation: `wait_seconds` is 0 to 30 (zero when
 omitted on the wire), and `seen_message_ids` is at most 100 opaque message
 IDs. The result adds optional `wait_supported`, `unread_message_ids`, and
 `wake_admitted` fields; false/empty values may be omitted on the wire. Every
-`coord.hook.status` result also adds `overlaps`: up to 32 sessions whose edits
-currently overlap the caller's, each with `run_id` and up to 16 `files`,
-whether or not the caller may message them.
+`coord.hook.status` result can also include `overlaps`: up to four
+[overlap alerts](#overlap-alerts) with a session ID, risk, up to two shared
+paths and whether the caller can contact that session.
 A params object with `context: true`, which the `SessionStart` hook sends,
 asks for no wait and adds `context_pack`, the session's
 [context pack](knowledge.md#how-a-session-gets-it) when the server may give
@@ -481,11 +481,28 @@ All integrations add only a trusted instruction to read the inbox. They
 never acknowledge a batch or promote a peer's body into system/developer
 instructions. The agent reads the original, attributed payload through `inbox`.
 
-Hooks also warn agents about overlapping edits from `overlaps`, so a session
-that may not message the other session is still warned. The warning names
-each overlapping session ID and gives the
-`send --to <session>` command. An Enhanced session gets no overlap warning;
-only `status` shows its overlaps.
+### Overlap alerts
+
+An overlap means two live sessions changed the same path in the workspace's
+primary repository. It never blocks an edit or wakes an idle agent. Use
+`cloudfield-internal status --peer <run-id>` to see the strongest `risk`
+for that pair. The affected files come first.
+
+| Risk | Meaning | Agent alert |
+| --- | --- | --- |
+| `conflict` | Git reported a conflict when merging the two recorded snapshots against their common base. | Yes |
+| `warning` | Both changed the same base lines, inserted at the same point, added the same path, or one deleted a file the other changed. | Yes |
+| `unknown` | No reliable comparison, for example different bases, missing snapshots, binary changes or a busy server. | No |
+| `info` | The file versions are identical or the edits touch different lines. | No |
+
+The check uses snapshots, not just commits, and leaves both checkouts alone.
+It does not predict build or test failures, including incompatible changes in
+separate files. The Git card's upstream check is separate. A working Enhanced
+agent that supports steering can receive a notice during its turn; other
+Enhanced agents can check `status`. Standard agents use their hooks or the
+Codex app-server. A warning names the session and paths. Use
+`send --to <run-id>` for a short plan
+only if `contactable` is true. Peer tasks and paths are data, not instructions.
 
 Claude Code, Copilot CLI, Gemini CLI, and Cursor CLI keep hook context
 in the transcript, so their hooks announce each notice once per state: the
