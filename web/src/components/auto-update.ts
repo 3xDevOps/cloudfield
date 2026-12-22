@@ -1,4 +1,4 @@
-import type { Api } from '@/lib/api'
+import { ApiError, type Api } from '@/lib/api'
 import { capability } from '@/lib/capability'
 import { message } from '@/lib/format'
 import { inModal } from '@/lib/keys'
@@ -11,7 +11,7 @@ import { anyReview } from '@/routes/diff/review'
 import { anyComposerDraft } from '@/routes/run/composer-state'
 import { useStore } from '@/store'
 import { unsavedFiles } from '@/store/files'
-import { applyClientUpdate, checkClient, followHeldUpdate, gatedBy, installTarget, type RestartHold } from '@/store/updates'
+import { applyClientUpdate, checkClient, followHeldUpdate, gatedBy, gatewayGone, installTarget, type RestartHold } from '@/store/updates'
 
 /** Whether a restart now would lose something typed, attached or on its way. */
 export function unsentWork(): boolean {
@@ -48,7 +48,31 @@ export function safeToRestart(): boolean {
   if (clientApply.name !== 'done' || !clientApply.result.restarting) return false
   if (clientApply.result.rebuilding && clientBuild?.phase !== 'done') return false
   if (clientApply.result.held_by && clientApply.result.held_by !== tab()) return false
-  return !unsentWork()
+  return !useStore.getState().othersUnsent && !unsentWork()
+}
+
+const renewMs = 5000
+
+/** Tells the gateway while this page has unsent work, so no other page's update restarts it. */
+export function reportUnsent(client: Api): () => void {
+  let said = 0
+  const say = (unsent: boolean) => {
+    said = unsent ? Date.now() : 0
+    client.localUpdateUnsent(tab(), unsent).catch(() => {})
+  }
+  const look = () => {
+    const unsent = unsentWork()
+    if (unsent ? Date.now() - said >= renewMs : said) say(unsent)
+  }
+  const leave = () => said && say(false)
+  look()
+  const timer = setInterval(look, 1000)
+  window.addEventListener('pagehide', leave)
+  return () => {
+    clearInterval(timer)
+    window.removeEventListener('pagehide', leave)
+    leave()
+  }
 }
 
 export const restartHold = (): RestartHold => ({ tab: tab(), safe: safeToRestart })
@@ -105,7 +129,8 @@ async function attempt(client: Api): Promise<void> {
       useStore.setState({ clientApply: { name: 'done', result: { updated: [], version: status.installed, restarting: false, rebuilding: false } } })
     } else if (status.server_error || status.auto_blocked) fail(status.server_error || status.auto_blocked || '')
   } catch (err) {
-    fail(message(err))
+    if (err instanceof ApiError) fail(message(err))
+    else gatewayGone(useStore)
   }
 }
 

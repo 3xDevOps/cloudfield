@@ -62,6 +62,8 @@ export interface UpdatesSlice {
   clientBuild: UpdateBuildStatus | null
   /** The update is installed and its restart waits for unsent work. */
   restartHeld: boolean
+  /** The gateway just refused a restart, because another page would lose something. */
+  othersUnsent: boolean
   /** The update under way was started by nobody's click. */
   autoUpdating: boolean
   /** An automatic update runs with the shell still up, because it holds unsent work. */
@@ -77,6 +79,7 @@ export const createUpdatesSlice: SliceCreator<UpdatesSlice> = (set) => ({
   clientApply: { name: 'idle' },
   clientBuild: null,
   restartHeld: false,
+  othersUnsent: false,
   autoUpdating: false,
   updateBehindShell: false,
 })
@@ -291,24 +294,36 @@ async function finishUpdate(store: Store, client: Api, result: UpdateApplyResult
     }
   }
   if (!hold || !result.restarting) return
-  store.setState({ restartHeld: !hold.safe() })
-  while (store.getState().restartHeld && !hold.safe()) {
+  store.setState({ restartHeld: true })
+  // Restart now ends the wait, whether or not its call worked.
+  while (store.getState().restartHeld) {
+    store.setState({ othersUnsent: false })
+    if (hold.safe() && (await restartClient(store, client, hold.tab))) return
     await new Promise((resolve) => setTimeout(resolve, 1000))
   }
-  // Restart now may have ended the wait, and its call may have failed: only a safe restart goes on by itself.
-  if (hold.safe() && !store.getState().gatewayRestarting) await restartClient(store, client)
 }
 
-/** Lets the gateway go through with the restart it holds. */
-export async function restartClient(store: Store, client: Api): Promise<void> {
-  store.setState({ restartHeld: false })
-  store.getState().setGatewayRestarting(true)
+/** The gateway is gone or going: whatever this page last heard, it has not failed. */
+export function gatewayGone(store: Store): void {
+  const s = store.getState()
+  s.setGatewayRestarting(true)
+  const result = { updated: [], version: installTarget(s.update, true), restarting: true, rebuilding: false }
+  store.setState({ restartHeld: false, clientApply: s.clientApply.name === 'done' ? s.clientApply : { name: 'done', result } })
+}
+
+/** Lets the gateway go through with the restart it holds. With `tab` no person asked, and the gateway can refuse. */
+export async function restartClient(store: Store, client: Api, tab?: string): Promise<boolean> {
   try {
-    await client.localUpdateRestart()
+    if ((await client.localUpdateRestart(tab)).restarting === false) {
+      store.setState({ othersUnsent: true })
+      return false
+    }
+    gatewayGone(store)
   } catch (err) {
-    store.getState().setGatewayRestarting(false)
-    store.setState({ clientApply: { name: 'failed', detail: message(err), version: installTarget(store.getState().update, true) } })
+    if (err instanceof ApiError) store.setState({ restartHeld: false, clientApply: { name: 'failed', detail: message(err), version: installTarget(store.getState().update, true) } })
+    else gatewayGone(store)
   }
+  return true
 }
 
 const proven = { 'cfd update': 'cfd', 'cloudfield update': 'cloudfield', 'aether update': 'aether' } as const

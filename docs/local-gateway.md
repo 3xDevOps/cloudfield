@@ -1560,7 +1560,7 @@ it.
           "forward.status","forward.stop","forward.watch","git.identity","link.apply","link.repo",
           "link.reset","link.status","link.switch","pull","pull.switch","repo.fast-forward",
           "repo.push","sync.start","sync.status","sync.stop",
-          "update.apply","update.auto","update.check","update.restart","update.status",
+          "update.apply","update.auto","update.check","update.restart","update.status","update.unsent",
           "workspace.selection"],
  "version":"v1.2.3","commit":"abc1234"}
 ```
@@ -3292,7 +3292,8 @@ authority.
 | `update.check` | `{"refresh":bool}` (optional; `true` skips the cached release lookup) | `{"cli":{...},"cli_build":412,"cli_error":"...","server_version":"v1.2.9","server_build":412,"server_behind":bool,"server_error":"...","client_update_required":bool,"min_client_version":"v1.2.9","min_client_build":412,"supervised":bool,"shell_build_error":"...","cli_path":"/usr/local/bin/aether","install_method":"direct"\|"admin-prompt"\|"manual","update_command":"cfd update"\|"cloudfield update"\|"aether update","target_version":"v1.3.0","target_build":420,"server_first":bool,"can_self_update":bool,"auto_apply":bool,"auto_blocked":"...","installing":bool,"installed":"v1.3.0","held_update":{"version":"v1.3.0","tab":"...","rebuilding":bool},"updated_to":"v1.3.0"}` (`target_version` empty when there is no release to move to or `server_first` is true; `cli_error` only when the release lookup failed; `server_error` only when the server did not answer; `shell_build_error` only when the last in-app desktop rebuild failed; `cli_path`, `install_method` and `update_command` absent when the binary could not be probed; `update_command` is `cfd update` where the `cfd` a shell runs, first on `PATH`, is the link beside this binary, else `cloudfield update` where the same holds for `cloudfield`, else `aether update`) |
 | `update.apply` | `{"auto":bool,"hold":"<tab id>"}` (both optional) | `{"updated":["/usr/local/bin/aether"],"version":"v1.3.0","restarting":bool,"rebuilding":bool,"note":"...","restart_command":"...","held_by":"<tab id>"}` (`restart_command` only when `cloudfield-server` was replaced too; `held_by` only when the restart waits for another tab) |
 | `update.status` | `{}` | `{"phase":"packaging","lines_tail":["..."],"error":"..."}` - the desktop-app rebuild `update.apply` started (`error` only when `phase` is `error`) |
-| `update.restart` | `{}` | `{}`; ends the hold `update.apply` was given |
+| `update.restart` | `{"auto":bool,"tab":"<tab id>"}` (both optional) | `{"restarting":bool}`; ends the hold `update.apply` was given. With `auto` it answers false for a tab that does not hold the restart, in the first 5 seconds, and while another tab has unsent work |
+| `update.unsent` | `{"tab":"<tab id>","unsent":bool}` | `{}`; keeps automatic restarts waiting for that tab, for 90 seconds unless it is sent again |
 | `update.auto` | `{}` reads; `{"enabled":bool}` saves | `{"enabled":bool,"forced_off_by":"CLOUDFIELD_NO_AUTO_UPDATE"}` (`forced_off_by` only when a variable turns automatic updates off) |
 | `workspace.selection` | `{}` reads; `{"workspace_id":"..."}` saves; an empty ID clears | `{"workspace_id":"..."}` |
 

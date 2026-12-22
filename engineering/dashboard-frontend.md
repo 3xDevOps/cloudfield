@@ -11868,8 +11868,9 @@ that runs a newer release than a client refuses that client
   restart waits. That one function decides every case: the update is this
   tab's, its build is known to have worked, and nothing is unsent. A new case
   is a row in its table test (`src/components/auto-update.test.tsx`). The
-  gateway's half is `endUpdate` in `internal/localgw/autoupdate.go`, because
-  only the gateway knows a build's end while no page is open. The gate then says *Update ready. Restart to finish.* with
+  gateway's half is `mayRestart` in `internal/localgw/autoupdate.go`, because
+  only the gateway knows a build's end while no page is open, and which other
+  pages have unsent work: each says so with `update.unsent` while refused. The gate then says *Update ready. Restart to finish.* with
   **Restart now**. A page that finds a `held_update` follows it: its own to
   the end, another tab's with the button only.
 

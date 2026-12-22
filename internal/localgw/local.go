@@ -61,6 +61,7 @@ var localHandlers = map[string]func(*Gateway, *http.Request, []byte) (any, *prot
 	"update.check":        (*Gateway).localUpdateCheck,
 	"update.restart":      (*Gateway).localUpdateRestart,
 	"update.status":       (*Gateway).localUpdateStatus,
+	"update.unsent":       (*Gateway).localUpdateUnsent,
 	"workspace.selection": (*Gateway).localWorkspaceSelection,
 }
 

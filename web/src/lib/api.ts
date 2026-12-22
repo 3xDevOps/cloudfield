@@ -1521,8 +1521,10 @@ export const api = {
     local<UpdateStatus>('update.check', { refresh }),
   /** Replaces the aether binary on this machine with the newest release. */
   localUpdateApply: (params: { auto?: boolean; hold?: string } = {}) => local<UpdateApplyResult>('update.apply', params),
-  /** Ends the hold `update.apply` was given, so the gateway restarts. */
-  localUpdateRestart: () => local<object>('update.restart'),
+  /** Ends the hold `update.apply` was given, so the gateway restarts. With `tab` no person asked, and it can answer no. */
+  localUpdateRestart: (tab?: string) => local<{ restarting?: boolean }>('update.restart', tab ? { auto: true, tab } : {}),
+  /** Keeps an automatic restart waiting for this tab; it lapses unless said again. */
+  localUpdateUnsent: (tab: string, unsent: boolean) => local<object>('update.unsent', { tab, unsent }, undefined, true),
   /** Reads the setting, and saves it first when `enabled` is given. */
   localUpdateAuto: (enabled?: boolean) => local<AutoUpdateSetting>('update.auto', { enabled }),
   /** Progress of a desktop-app rebuild started by update.apply. */

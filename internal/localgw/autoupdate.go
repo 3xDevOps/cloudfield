@@ -28,6 +28,36 @@ type restartHold struct {
 	// release is what was installed.
 	release string
 	step    func()
+	since   time.Time
+	// unsent are the tabs with unsent work, each until its time unless it
+	// says so again.
+	unsent map[string]time.Time
+}
+
+const (
+	// unsentFor outlasts the minute a browser can leave a hidden tab's
+	// timers.
+	unsentFor = 90 * time.Second
+	// unsentSettle gives every open page time to say it has unsent work.
+	unsentSettle = 5 * time.Second
+)
+
+// mayRestart is the gateway's one decision whether an update ends this
+// process now: when a person asks or nobody holds it, else only for the tab
+// that holds it, once no other tab has unsent work.
+func (h *restartHold) mayRestart(asked bool, tab string) bool {
+	if asked || h.tab == "" {
+		return true
+	}
+	if h.tab != tab || time.Since(h.since) < unsentSettle {
+		return false
+	}
+	for other, until := range h.unsent {
+		if other != tab && time.Now().Before(until) {
+			return false
+		}
+	}
+	return true
 }
 
 // heldUpdate is how a page finds an update it did not start: reloaded, or
@@ -39,16 +69,15 @@ type heldUpdate struct {
 	Rebuilding bool `json:"rebuilding"`
 }
 
-// endUpdate is the gateway's one decision whether an update restarts it
-// now. With no tab holding, step runs and ends this process. Otherwise the
-// page decides: a build that worked keeps step for update.restart, and one
+// endUpdate runs step, which ends this process, unless a tab holds the
+// restart: a build that worked then keeps step for update.restart, and one
 // that failed ends the hold, because the page shows its error instead. It
 // reports whether a restart comes. step runs under the hold's lock.
 func (g *Gateway) endUpdate(built bool, step func()) bool {
 	g.hold.mu.Lock()
 	defer g.hold.mu.Unlock()
 	switch {
-	case g.hold.tab == "":
+	case g.hold.mayRestart(false, ""):
 		step()
 	case built:
 		g.hold.step = step
@@ -67,7 +96,7 @@ func (g *Gateway) setHold(tab, release string) func() {
 	g.hold.mu.Lock()
 	defer g.hold.mu.Unlock()
 	step := g.hold.step
-	g.hold.tab, g.hold.release, g.hold.step = tab, release, nil
+	g.hold.tab, g.hold.release, g.hold.step, g.hold.since = tab, release, nil, time.Now()
 	return step
 }
 
@@ -80,13 +109,53 @@ func (g *Gateway) heldUpdate() *heldUpdate {
 	return &heldUpdate{Version: g.hold.release, Tab: g.hold.tab, Rebuilding: g.hold.step == nil}
 }
 
+// localUpdateUnsent keeps an automatic restart waiting for a tab.
+func (g *Gateway) localUpdateUnsent(_ *http.Request, body []byte) (any, *protocol.Error) {
+	var params struct {
+		Tab    string `json:"tab"`
+		Unsent bool   `json:"unsent"`
+	}
+	if perr := decodeParams(body, &params); perr != nil {
+		return nil, perr
+	}
+	g.hold.mu.Lock()
+	defer g.hold.mu.Unlock()
+	if !params.Unsent {
+		delete(g.hold.unsent, params.Tab)
+		return struct{}{}, nil
+	}
+	if g.hold.unsent == nil {
+		g.hold.unsent = make(map[string]time.Time)
+	}
+	g.hold.unsent[params.Tab] = time.Now().Add(unsentFor)
+	return struct{}{}, nil
+}
+
 // localUpdateRestart ends the hold. While the desktop app is still being
-// rebuilt, the restart then follows the build.
-func (g *Gateway) localUpdateRestart(*http.Request, []byte) (any, *protocol.Error) {
-	if step := g.setHold("", ""); step != nil {
+// rebuilt, the restart then follows the build. With auto, no person asked,
+// and the answer can be no.
+func (g *Gateway) localUpdateRestart(_ *http.Request, body []byte) (any, *protocol.Error) {
+	var params struct {
+		Auto bool   `json:"auto"`
+		Tab  string `json:"tab"`
+	}
+	if perr := decodeParams(body, &params); perr != nil {
+		return nil, perr
+	}
+	type answer struct {
+		Restarting bool `json:"restarting"`
+	}
+	g.hold.mu.Lock()
+	defer g.hold.mu.Unlock()
+	if !g.hold.mayRestart(!params.Auto, params.Tab) {
+		return answer{}, nil
+	}
+	step := g.hold.step
+	g.hold.tab, g.hold.release, g.hold.step = "", "", nil
+	if step != nil {
 		step()
 	}
-	return struct{}{}, nil
+	return answer{Restarting: true}, nil
 }
 
 // updateRecord outlives the gateway that updates: the next one listens on

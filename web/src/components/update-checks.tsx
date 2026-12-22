@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { autoUpdate } from '@/components/auto-update'
+import { autoUpdate, reportUnsent } from '@/components/auto-update'
 import { desktopBridge } from '@/components/shell/window-bar'
 import { api, onUpgradeRequired, type Api } from '@/lib/api'
 import { bareVersion } from '@/lib/format'
@@ -54,6 +54,8 @@ export function UpdateChecks({ client = api }: { client?: Api }) {
   useEffect(() => {
     onUpgradeRequired((required) => useStore.getState().setUpdateRequired(required))
   }, [])
+
+  useEffect(() => ((refused || held) && applies ? reportUnsent(client) : undefined), [refused, held, applies, client])
 
   // One automatic attempt for each refusal. A held update is followed whether or not the server answers.
   const tried = useRef('')

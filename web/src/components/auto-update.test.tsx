@@ -4,7 +4,7 @@ import { useWordDrafts } from '@/components/focus/decision'
 import { handLaunchImages, takeLaunchImages } from '@/components/launch/launch-images'
 import { UpdateChecks } from '@/components/update-checks'
 import { UpdateGate } from '@/components/update-gate'
-import { api } from '@/lib/api'
+import { api, ApiError } from '@/lib/api'
 import type { UpdateStatus } from '@/lib/types'
 import { patchReview } from '@/routes/diff/review'
 import { saveComposerDraft } from '@/routes/run/composer-state'
@@ -100,6 +100,19 @@ const rows: { name: string; safe: boolean; start: () => unknown; finish?: () => 
       await restartClient(useStore, client)
     },
   },
+  {
+    name: 'unsent work in another tab, which the gateway knows of',
+    safe: false,
+    start: async () => {
+      const answers = [{ restarting: false }]
+      const client = fakeApi({ localUpdateCheck: vi.fn(async () => updateStatus(offer)), localUpdateApply: vi.fn(async () => ({ ...installed, rebuilding: false })), localUpdateRestart: vi.fn(async () => answers.shift() ?? {}) })
+      void applyClientUpdate(useStore, client, { ...restartHold(), auto: true })
+      await waitFor(() => expect(useStore.getState().othersUnsent).toBe(true))
+      expect(client.localUpdateRestart).toHaveBeenCalledWith('mine')
+      expect(useStore.getState()).toMatchObject({ restartHeld: true, gatewayRestarting: false })
+    },
+    finish: () => {},
+  },
   { name: 'this tab reloaded while the server is away', safe: true, start: () => useStore.setState({ clientApply: { name: 'done', result: { ...installed, held_by: 'mine' } }, update: updateStatus({ server_error: 'dial: timeout' }) }) },
 ]
 
@@ -118,7 +131,7 @@ test('a Restart now that failed is not repeated over unsent text', async () => {
   const client = fakeApi({
     localUpdateCheck: vi.fn(async () => updateStatus(offer)),
     localUpdateApply: vi.fn(async () => ({ ...installed, rebuilding: false })),
-    localUpdateRestart: vi.fn(async () => { throw new Error('gateway did not answer') }),
+    localUpdateRestart: vi.fn(async () => { throw new ApiError(500, 'gateway did not answer') }),
   })
   const done = applyClientUpdate(useStore, client, { ...restartHold(), auto: true })
   await waitFor(() => expect(useStore.getState().restartHeld).toBe(true))
@@ -203,3 +216,28 @@ test("another gateway's install shows as under way, then as installed, and never
   expect(states).not.toContain('failed')
   expect(client.localUpdateApply).not.toHaveBeenCalled()
 }, 15_000)
+
+test('a page with unsent work says so to the gateway until it is gone', async () => {
+  useStore.setState({ clientApply: { name: 'idle' }, clientBuild: null, updateRequired: { message: 'too old', client_version: 'v1.2.3', server_version: 'v1.3.0', min_client_version: 'v1.3.0' } as never })
+  type('textarea', 'half a task')
+  const client = fakeApi({ localUpdateCheck: vi.fn(async () => updateStatus({ client_update_required: true })) })
+  render(<UpdateChecks client={client} />)
+  await waitFor(() => expect(client.localUpdateUnsent).toHaveBeenLastCalledWith('mine', true))
+  type('textarea', '')
+  await waitFor(() => expect(client.localUpdateUnsent).toHaveBeenLastCalledWith('mine', false), { timeout: 5000 })
+}, 10_000)
+
+test('a gateway that goes away after another page\'s install is not a failure', async () => {
+  useStore.setState({ clientApply: { name: 'idle' }, clientBuild: null, updateBehindShell: true })
+  type('textarea', 'half a task')
+  let gone = false
+  const client = fakeApi({
+    localUpdateCheck: vi.fn(async () => {
+      if (gone) throw new TypeError('Failed to fetch')
+      gone = true
+      return updateStatus({ client_update_required: true, target_version: 'v1.3.0', installing: true })
+    }),
+  })
+  await autoUpdate(client)
+  expect(useStore.getState()).toMatchObject({ clientApply: { name: 'done' }, gatewayRestarting: true, updateBehindShell: true })
+}, 10_000)

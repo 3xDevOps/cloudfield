@@ -48,6 +48,7 @@ export function seed(
     clientApply: { name: 'idle' },
     clientBuild: null,
     restartHeld: false,
+    othersUnsent: false,
     autoUpdating: false,
     updateBehindShell: false,
   })

@@ -75,6 +75,55 @@ func TestEndUpdate(t *testing.T) {
 	}
 }
 
+func TestMayRestart(t *testing.T) {
+	soon, past := time.Now().Add(time.Minute), time.Now().Add(-time.Second)
+	for _, tc := range []struct {
+		name   string
+		held   string
+		age    time.Duration
+		unsent map[string]time.Time
+		asked  bool
+		want   bool
+	}{
+		{"nobody holds", "", 0, map[string]time.Time{"b": soon}, false, true},
+		{"its own tab", "a", time.Minute, nil, false, true},
+		{"its own tab, just installed", "a", 0, nil, false, false},
+		{"another tab holds", "b", time.Minute, nil, false, false},
+		{"another tab has unsent work", "a", time.Minute, map[string]time.Time{"b": soon}, false, false},
+		{"a closed tab had unsent work", "a", time.Minute, map[string]time.Time{"b": past}, false, true},
+		{"a person asks over unsent work", "a", 0, map[string]time.Time{"b": soon}, true, true},
+	} {
+		h := &restartHold{tab: tc.held, since: time.Now().Add(-tc.age), unsent: tc.unsent}
+		if got := h.mayRestart(tc.asked, "a"); got != tc.want {
+			t.Errorf("%s: mayRestart = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestAnAutomaticRestartWaitsForAnotherTabsWork(t *testing.T) {
+	stubAutomatic(t, nil, func(tag string) (string, error) { return tag, nil })
+	stubRebuild(t, "/bin/true", false)
+	g := updateGateway(t, refusing(), true)
+	local(t, g, "update.apply", `{"auto":true,"hold":"a"}`, &applyResult{})
+	g.hold.since = time.Now().Add(-time.Minute)
+	for _, step := range []struct {
+		unsent string
+		want   bool
+	}{{"true", false}, {"false", true}} {
+		local(t, g, "update.unsent", `{"tab":"b","unsent":`+step.unsent+`}`, &struct{}{})
+		var got struct {
+			Restarting bool `json:"restarting"`
+		}
+		if local(t, g, "update.restart", `{"auto":true,"tab":"a"}`, &got); got.Restarting != step.want {
+			t.Fatalf("with unsent %s in another tab, restarting = %v", step.unsent, got.Restarting)
+		}
+		if !step.want {
+			assertHeld(t, g)
+		}
+	}
+	waitForExit(t, g)
+}
+
 func TestUpdateApplyHoldsTheRestartUntilReleased(t *testing.T) {
 	const built = `{"phase":"done","path":"/home/u/.local/share/aether/desktop"}` + "\n"
 	for name, tc := range map[string]struct {
