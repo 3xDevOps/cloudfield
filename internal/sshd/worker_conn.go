@@ -70,17 +70,18 @@ func (s *Server) serveWorker(ctx context.Context, sconn *ssh.ServerConn, chans <
 	idle := time.AfterFunc(s.cfg.handshakeTimeout, abort)
 	defer idle.Stop()
 	var asked, admitted, control, down bool
+	var ended func()
 	defer func() {
 		conn.worker.ended.Store(true)
-		if admitted && s.cfg.WorkerClosed != nil {
-			s.cfg.WorkerClosed(conn)
+		if ended != nil {
+			ended()
 		}
 	}()
 	for nc := range chans {
 		switch kind := nc.ChannelType(); {
 		case kind == linkwire.ChannelAdmit && !asked:
 			asked = true
-			if admitted = s.admitWorker(ctx, conn, nc); !admitted {
+			if ended, admitted = s.admitWorker(ctx, conn, nc); !admitted {
 				// The worker closes on the refusal; this ends one that does not.
 				time.AfterFunc(refusedLinger, abort)
 				continue
@@ -105,11 +106,11 @@ func (s *Server) serveWorker(ctx context.Context, sconn *ssh.ServerConn, chans <
 // admitWorker asks Config.WorkerAdmit about the claim nc carries and
 // answers the controller's certificate on nc once the connection is
 // admitted.
-func (s *Server) admitWorker(ctx context.Context, conn *HostConn, nc ssh.NewChannel) bool {
-	refuse := func(why error) bool {
+func (s *Server) admitWorker(ctx context.Context, conn *HostConn, nc ssh.NewChannel) (ended func(), admitted bool) {
+	refuse := func(why error) (func(), bool) {
 		slog.Warn("sshd: a certified worker's connection is not admitted", "addr", conn.c.sconn.RemoteAddr().String(), "error", why)
 		_ = nc.Reject(ssh.Prohibited, "this controller does not admit the connection")
-		return false
+		return nil, false
 	}
 	var claim linkwire.Claim
 	dec := json.NewDecoder(bytes.NewReader(nc.ExtraData()))
@@ -128,7 +129,7 @@ func (s *Server) admitWorker(ctx context.Context, conn *HostConn, nc ssh.NewChan
 	if claim.Withdrawn {
 		action = workeradmission.Withdraw
 	}
-	certificate, err := s.cfg.WorkerAdmit(ctx, conn, workeradmission.Presented{
+	certificate, ended, err := s.cfg.WorkerAdmit(ctx, conn, workeradmission.Presented{
 		PeerKey: key, MachineCertificate: claim.Certificate,
 		OrderAction: action, OrderRef: claim.Ref, OrderEpoch: claim.Epoch, OrderSeq: claim.Seq,
 	})
@@ -137,13 +138,13 @@ func (s *Server) admitWorker(ctx context.Context, conn *HostConn, nc ssh.NewChan
 	}
 	ch, chReqs, err := nc.Accept()
 	if err != nil {
-		return false
+		return ended, false
 	}
 	s.spawn(func() { ssh.DiscardRequests(chReqs) })
 	if err = linkwire.WriteFrame(ch, linkwire.Admitted{Certificate: certificate}); err != nil {
-		return false
+		return ended, false
 	}
-	return true
+	return ended, true
 }
 
 // workerBeats answers a certified worker's heartbeats and nothing else of

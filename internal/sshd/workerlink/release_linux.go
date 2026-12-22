@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/workeradmission"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
@@ -17,21 +18,13 @@ import (
 // out.
 var ErrReleaseRefused = errors.New("the worker refused the release")
 
-// Releaser is one worker as workerrelease.Deliveries reaches it. Every
-// field is set.
-type Releaser struct {
-	Links  *workeradmission.Links[*sshd.HostConn]
-	Scope  workeradmission.Scope
-	Worker string
-}
-
-// Send is a workerrelease.Send: it carries op on one stream of the
+// Release is a workerrelease.Send: it carries op on one stream of the
 // connection the worker's residents are reached on now, and returns the
 // answer that came back on that same stream. ErrReleaseRefused is the
 // worker's own answer that it still accounts for the VM; any other error
 // leaves the release unknown. The caller asks again with the same
 // operation.
-func (x Releaser) Send(ctx context.Context, op workerrelease.Operation) (workerrelease.Confirmation, error) {
+func (x Resident) Release(ctx context.Context, op workerrelease.Operation) (workerrelease.Confirmation, error) {
 	none := workerrelease.Confirmation{}
 	link, _, err := x.Links.ForResident(x.Scope, x.Worker)
 	if err != nil {
@@ -58,4 +51,23 @@ func (x Releaser) Send(ctx context.Context, op workerrelease.Operation) (workerr
 		return none, errors.New("the worker's answer to the release says nothing")
 	}
 	return *answer.Confirmation, nil
+}
+
+// Call sends a call on a VM the worker holds for the team, on the
+// connection its residents are reached on now.
+func (x Resident) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	link, _, err := x.Links.ForResident(x.Scope, x.Worker)
+	if err != nil {
+		return nil, err
+	}
+	return link.Conn.Call(ctx, req)
+}
+
+// List reads the VMs the worker holds for the team.
+func (x Resident) List(ctx context.Context) (*hostpb.ListReply, error) {
+	link, _, err := x.Links.ForResident(x.Scope, x.Worker)
+	if err != nil {
+		return nil, err
+	}
+	return link.Conn.List(ctx)
 }

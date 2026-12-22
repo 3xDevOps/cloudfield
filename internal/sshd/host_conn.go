@@ -4,15 +4,20 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"fmt"
+	"net"
 
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/grpc/metadata"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
+	"github.com/3xDevOps/cloudfield/internal/workercheck"
 )
 
 // HostConn is one control connection of a host that said Hello, with the
@@ -109,6 +114,44 @@ func openGuest(ctx context.Context, conn ssh.Conn, extra []byte) (ssh.Channel, e
 		}()
 		return nil, ctx.Err()
 	}
+}
+
+// DialGuest connects to port in the VM of run at generation, on this very
+// connection. The worker refuses a VM its record of this connection's
+// controller does not hold at that generation.
+func (h *HostConn) DialGuest(ctx context.Context, run string, generation int64, port uint32) (net.Conn, error) {
+	target, err := json.Marshal(hosttunnel.Target{RunID: run, Generation: generation, Port: port})
+	if err != nil {
+		return nil, err
+	}
+	ch, err := h.OpenGuest(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	return chanconn.New(ch, h.c.sconn.LocalAddr(), h.c.sconn.RemoteAddr()), nil
+}
+
+// Admitted asks the worker, on this very connection, what it answered the
+// first create of run's generation with. Anything but a whole answer is an
+// error.
+func (h *HostConn) Admitted(ctx context.Context, run string, generation int64) (workercheck.Admission, error) {
+	none := workercheck.Admission{}
+	ask, err := json.Marshal(linkwire.AdmissionAsk{Admission: 1, Run: run, Generation: generation})
+	if err != nil {
+		return none, err
+	}
+	ch, err := h.OpenGuest(ctx, ask)
+	if err != nil {
+		return none, err
+	}
+	defer func() { _ = ch.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = ch.Close() })
+	defer stop()
+	var admission workercheck.Admission
+	if err = linkwire.ReadFrame(ch, &admission); err != nil {
+		return none, fmt.Errorf("the worker did not answer its admission of %s generation %d: %w", run, generation, err)
+	}
+	return admission, nil
 }
 
 // client is the calls of this very connection, while it is the one they

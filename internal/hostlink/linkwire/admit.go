@@ -33,3 +33,14 @@ type Claim struct {
 type Admitted struct {
 	Certificate string `json:"certificate"`
 }
+
+// AdmissionAsk is the payload of a guest stream that asks a worker what
+// it answered the first create of one generation of a session with.
+// Admission is 1. The worker answers the admission as one frame
+// (WriteFrame), or ends the stream for a session the link does not hold
+// at that generation.
+type AdmissionAsk struct {
+	Admission  int    `json:"admission"`
+	Run        string `json:"run"`
+	Generation int64  `json:"generation"`
+}

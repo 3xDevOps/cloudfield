@@ -187,12 +187,11 @@ type Config struct {
 	// WorkerAdmit admits the connection of a certified worker, which has
 	// no host record: p is the key the connection proved and what the
 	// worker claims. It returns this controller's team certificate once it
-	// holds a link for conn, and an error ends the connection. Nil, the
-	// default, refuses every such connection before it proves a key.
-	WorkerAdmit func(ctx context.Context, conn *HostConn, p workeradmission.Presented) (teamCertificate string, err error)
-	// WorkerClosed is told of the end of each connection WorkerAdmit
-	// admitted.
-	WorkerClosed func(conn *HostConn)
+	// holds a link for conn, and ended, which is called once when that
+	// connection is gone. An error ends the connection, which was told
+	// nothing of the team. Nil, the default, takes no such connection:
+	// the worker's user name is then any other name.
+	WorkerAdmit func(ctx context.Context, conn *HostConn, p workeradmission.Presented) (teamCertificate string, ended func(), err error)
 
 	// handshakeTimeout bounds the pre-auth SSH handshake; zero means
 	// defaultHandshakeTimeout. Unexported: a knob for tests only.

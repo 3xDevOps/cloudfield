@@ -104,11 +104,14 @@ type admissions struct {
 	refuse    error
 }
 
-func (a *admissions) admit(_ context.Context, conn *HostConn, p workeradmission.Presented) (string, error) {
+func (a *admissions) admit(_ context.Context, conn *HostConn, p workeradmission.Presented) (string, func(), error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.conns, a.presented = append(a.conns, conn), append(a.presented, p)
-	return "team-certificate", a.refuse
+	if a.refuse != nil {
+		return "", nil, a.refuse
+	}
+	return "team-certificate", func() { a.end(conn) }, nil
 }
 
 func (a *admissions) end(conn *HostConn) {
@@ -125,7 +128,7 @@ func (a *admissions) read() (conns []*HostConn, presented []workeradmission.Pres
 
 func workerEnv(t *testing.T, a *admissions) *testEnv {
 	t.Helper()
-	return newTestEnv(t, func(c *Config) { c.WorkerAdmit, c.WorkerClosed = a.admit, a.end })
+	return newTestEnv(t, func(c *Config) { c.WorkerAdmit = a.admit })
 }
 
 // A certified worker's connection carries nothing before its admission.
