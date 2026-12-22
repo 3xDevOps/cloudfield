@@ -28,6 +28,31 @@ func TestFailedExitReasonCarriesTheAgentsLastLine(t *testing.T) {
 	}
 }
 
+func TestASessionEndsWithItsLastLineWhateverItsLetters(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	var runs []domain.RunID
+	for _, task := range []string{"first", "second"} {
+		run, err := e.sched.Launch(t.Context(), e.ws.ID, e.member.ID, e.member.ID, task, "fake", domain.LaunchHeadless)
+		if err != nil {
+			t.Fatalf("Launch: %v", err)
+		}
+		e.waitStoreStatus(t, run.ID, domain.RunRunning)
+		runs = append(runs, run.ID)
+	}
+	c := e.rt.byName(string(runs[0]))
+	c.output("ȺȾ Setup Script\r\n")
+	c.exitNow(1)
+	if row, want := e.waitStoreStatus(t, runs[0], domain.RunFailed), "agent exited 1: ȺȾ Setup Script failed"; row.Reason != want {
+		t.Fatalf("reason = %q, want %q", row.Reason, want)
+	}
+
+	e.rt.byName(string(runs[1])).exitNow(0)
+	if row := e.waitStoreStatus(t, runs[1], domain.RunCompleted); row.Reason != exitedCompletedReason {
+		t.Fatalf("the second session's reason = %q, want %q", row.Reason, exitedCompletedReason)
+	}
+}
+
 func TestFailedExitReasonWithoutOutput(t *testing.T) {
 	t.Parallel()
 	e := newTestEnv(t, nil)

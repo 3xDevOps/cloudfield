@@ -145,6 +145,37 @@ func TestPublicProvisioningReasonKeepsWhyTheNewImageNameFailed(t *testing.T) {
 	}
 }
 
+func TestAPublicReasonKeepsItsMarkersWhateverItsLetters(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, reason, want string }{
+		{"exit code", "runtime: Setup Script exited 17: output", "runtime: Setup Script exited 17"},
+		{"gate exit code", "runtime: release setup gate exited 3: output", "runtime: release setup gate exited 3"},
+		{"probe", "runtime: probe setup gate: output", "runtime: probe setup gate failed"},
+		{"script", "runtime: setup script: output", "runtime: setup script failed"},
+		{"gate", "runtime: Release Setup Gate: output", "runtime: Release Setup Gate failed"},
+		{"longer lower case before the script", "agent exited 1: Ⱥ Setup Script", "agent exited 1: Ⱥ Setup Script failed"},
+		{"longer lower case before the exit code", "ȺȾ SETUP script Exited 17: output", "ȺȾ SETUP script Exited 17"},
+		{"longer lower case before the gate exit code", "ȺȾ Release Setup Gate exited 3", "ȺȾ Release Setup Gate exited 3"},
+		{"longer lower case before the probe", "ȺȾ Probe setup gate", "ȺȾ Probe setup gate failed"},
+		{"longer lower case before the gate", "ȺȾ release setup GATE", "ȺȾ release setup GATE failed"},
+		{"shorter lower case before the script", "İẞK Setup Script: output", "İẞK Setup Script failed"},
+		{"shorter lower case before the exit code", "İẞK setup script exited 17: output", "İẞK setup script exited 17"},
+		{"after the script", "Setup Script: ȺİẞK", "Setup Script failed"},
+		{"after the exit code", "setup script exited 17ȺİẞK", "setup script exited 17"},
+		{"both sides", "Ⱥİ Probe Setup Gate Ⱥİ", "Ⱥİ Probe Setup Gate failed"},
+		{"bytes outside UTF-8", "\xff\xfe setup script", "\xff\xfe setup script failed"},
+		{"cleanup note", "ȺȾ setup script; " + evidenceUnavailableReason, "ȺȾ setup script failed; " + evidenceUnavailableReason},
+		{"no marker", "agent exited 1: ȺİẞK", "agent exited 1: ȺİẞK"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := publicRunStatusReason(tc.reason); got != tc.want {
+				t.Fatalf("the public reason of %q is %q, want %q", tc.reason, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPublicRunStatusReasonKeepsTheRuntimeShortForm(t *testing.T) {
 	t.Parallel()
 	tail := strings.Repeat("t", runtime.ReasonTailRunes)
