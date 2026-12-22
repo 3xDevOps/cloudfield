@@ -337,7 +337,33 @@ func refuseUnkeepable(found guest.UncarriedList) error {
 	if len(reasons) == 0 {
 		return nil
 	}
-	return fmt.Errorf("it holds work that cannot be put on a branch: %s", strings.Join(reasons, "; "))
+	return fmt.Errorf("it holds work that cannot be put on a branch: %s", shownReasons(reasons))
+}
+
+const (
+	// maxReasonBytes and maxReasonsBytes bound one reason a keep is refused
+	// for, whose names the session chose, and all that are shown.
+	maxReasonBytes  = 512
+	maxReasonsBytes = 1536
+)
+
+// shownReasons joins the first of reasons that fit, and counts the rest.
+func shownReasons(reasons []string) string {
+	var shown strings.Builder
+	for i, r := range reasons {
+		if len(r) > maxReasonBytes {
+			r = strings.ToValidUTF8(r[:maxReasonBytes], "") + "..."
+		}
+		if i == maxUncarriedShown || shown.Len()+len(r) > maxReasonsBytes {
+			fmt.Fprintf(&shown, "; and %d more", len(reasons)-i)
+			break
+		}
+		if i > 0 {
+			shown.WriteString("; ")
+		}
+		shown.WriteString(r)
+	}
+	return shown.String()
 }
 
 // describeNested says of holder that it has files in the nested repository

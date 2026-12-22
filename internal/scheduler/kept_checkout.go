@@ -377,6 +377,9 @@ func (s *Scheduler) copyForParent(ctx context.Context, run domain.RunID) {
 	}
 }
 
+// maxBranchesNoted bounds the branches a keep names on a timeline.
+const maxBranchesNoted = 20
+
 // KeepForParent puts what the kept checkouts of run, an ended subsession,
 // hold on workspace branches on its parent's say-so, has the rule every
 // removal goes by remove them, and notes both sessions. attached is as for
@@ -392,7 +395,7 @@ func (s *Scheduler) KeepForParent(ctx context.Context, run, parent domain.RunID,
 		return nil, err
 	}
 	refuse := func(format string, args ...any) error {
-		return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(format, args...)}
+		return &protocol.Error{Code: protocol.CodeInvalidState, Message: boundedError(fmt.Sprintf(format, args...))}
 	}
 	if !r.Status.Terminal() {
 		return nil, refuse("session %s was resumed, and its checkout is its own", run)
@@ -416,7 +419,12 @@ func (s *Scheduler) KeepForParent(ctx context.Context, run, parent domain.RunID,
 	var list strings.Builder
 	for i, b := range made {
 		branches[i] = protocol.ChildKeptBranch{Branch: b.Branch, Commit: b.Commit, Holds: b.Holds, Repository: s.repositoryName(ctx, r, b.Key)}
-		list.WriteString("\nbranch " + b.Branch + ": " + b.Holds)
+		if i < maxBranchesNoted {
+			list.WriteString("\nbranch " + b.Branch + ": " + b.Holds)
+		}
+	}
+	if more := len(made) - maxBranchesNoted; more > 0 {
+		fmt.Fprintf(&list, "\nand %d more under %s%s/", more, gitengine.KeptBranchRoot, run)
 	}
 	if err != nil {
 		return nil, refuse("the checkout of session %s stays, with all it holds: %s", run, gitengine.ReasonText(err))
@@ -458,7 +466,7 @@ func (s *Scheduler) repositoryName(ctx context.Context, r *domain.Run, key domai
 // knows it without reading a checkout, or "".
 func (s *Scheduler) KeepRefusal(run domain.RunID) string {
 	if err := s.cfg.Git.KeepRefusal(run); err != nil {
-		return gitengine.ReasonText(err)
+		return boundedError(gitengine.ReasonText(err))
 	}
 	return ""
 }

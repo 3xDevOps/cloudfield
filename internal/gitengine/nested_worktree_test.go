@@ -2,10 +2,12 @@ package gitengine
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // submoduleSession is a session of ws1 whose workspace has the submodule
@@ -244,4 +246,36 @@ func TestKeepWorkRefusesALinkedWorktreesOwnState(t *testing.T) {
 			t.Fatalf("KeepWork = %v with branches %q, want the worktree's", err, keptNames(t, repo))
 		}
 	})
+}
+
+// Why a keep is refused stays short however much there is to name, and
+// names the first of it: it goes into a message and a command's answer.
+func TestWhyAKeepIsRefusedIsBounded(t *testing.T) {
+	e, _, checkout := submoduleSession(t)
+	wt := filepath.Join(checkout, "wt")
+	agentGit(t, checkout, "worktree", "add", "--quiet", "--detach", wt)
+	long := strings.Repeat("é", 100)
+	for i := range 3000 {
+		dir := filepath.Join(wt, fmt.Sprintf("n%04d-%s", i, long), long, long)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".git"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addFile(t, checkout, "parked.txt")
+	agentGit(t, checkout, "stash", "--include-untracked", "--", "parked.txt")
+	if err := endCheckout(t, e, t.Context()); !errors.Is(err, ErrCheckoutKept) {
+		t.Fatalf("the end = %v, want the checkout kept", err)
+	}
+	_, keep := e.KeepWork(t.Context(), "run1")
+	for what, err := range map[string]error{"KeepRefusal": e.KeepRefusal("run1"), "KeepWork": keep} {
+		if err == nil {
+			t.Fatalf("%s = nil, want a refusal", what)
+		}
+		if text := err.Error(); len(text) > 3<<10 || !utf8.ValidString(text) || !strings.Contains(text, "n0000-") || !strings.Contains(text, " more") {
+			t.Errorf("%s is %d bytes: %.300s", what, len(text), text)
+		}
+	}
 }
