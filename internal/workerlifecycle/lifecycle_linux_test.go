@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/fleetsession"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/workercapture"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
@@ -585,3 +587,66 @@ func TestReconcileSettlesOnlyWhatAWorkerOrTheRecordProves(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// The VM runtime reaches a session on workers through Hosts: a session
+// that is not on workers has no machine there, a create places the
+// session on the selected worker at the generation the runtime was told,
+// and a destroy is refused.
+func TestHostsRunsASessionThroughTheLifecycle(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.placer.reservation, f.placer.reserved = selected(1), true
+	var dialed string
+	h := Hosts{
+		Life: f.life, Class: "std", EndBy: func(now time.Time) time.Time { return now.Add(time.Hour) },
+		Dial: func(_ context.Context, worker string, run domain.RunID, generation int64, port uint32) (net.Conn, error) {
+			dialed = fmt.Sprintf("%s %s %d %d", worker, run, generation, port)
+			return nil, errors.New("no stream in this test")
+		},
+	}
+	ctx := t.Context()
+	if host, _, err := h.Machine(ctx, "run-0000000002"); err != nil || host != "" {
+		t.Fatalf("Machine of a session of this server = %q, %v; want none", host, err)
+	}
+	host, generation, err := h.Machine(ctx, string(testRun))
+	if err != nil || host != noWorker || generation != 1 {
+		t.Fatalf("Machine before the create = %q, %d, %v; want %q, 1", host, generation, err, noWorker)
+	}
+	if list, listErr := h.List(ctx, host); listErr != nil || len(list.GetVms()) != 0 {
+		t.Fatalf("List of no worker = %v, %v; want nothing", list, listErr)
+	}
+	if _, err = h.DialGuest(ctx, string(testRun), 7); !errors.Is(err, ErrState) {
+		t.Fatalf("DialGuest before a worker holds the sandbox: %v; want ErrState", err)
+	}
+	for _, op := range []string{"admit", "create", "boot", "pause"} {
+		reply, callErr := h.Call(ctx, host, &hostpb.CallRequest{OpId: "op-" + op, RunId: string(testRun), Generation: 1, Op: op, Spec: &hostpb.HostSpec{}})
+		// The pause is carried out; the point it owes cannot be stored here.
+		if op == "pause" {
+			if callErr == nil {
+				t.Fatal("a pause whose point was not stored answered done")
+			}
+			continue
+		}
+		if callErr != nil || reply.GetStatus() != hostcall.StatusDone || reply.GetOpId() != "op-"+op {
+			t.Fatalf("%s = %v, %v; want done", op, reply, callErr)
+		}
+	}
+	if host, generation, err = h.Machine(ctx, string(testRun)); err != nil || host != "worker-a" || generation != 1 {
+		t.Fatalf("Machine after the create = %q, %d, %v; want worker-a, 1", host, generation, err)
+	}
+	runs, err := h.Runs(ctx)
+	if err != nil || len(runs) != 1 || runs[0] != (vm.HostRun{Run: string(testRun), Host: "worker-a", Generation: 1}) {
+		t.Fatalf("Runs = %+v, %v; want the one placed session", runs, err)
+	}
+	reply, err := h.Call(ctx, host, &hostpb.CallRequest{OpId: "op-destroy", RunId: string(testRun), Generation: 1, Op: "destroy"})
+	if err != nil || reply.GetStatus() != hostcall.StatusRefused {
+		t.Fatalf("destroy = %v, %v; want refused", reply, err)
+	}
+	f.want(t, store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1})
+	if _, err = h.DialGuest(ctx, string(testRun), 7); err == nil || dialed != "worker-a run-0000000001 1 7" {
+		t.Fatalf("DialGuest dialed %q, %v; want worker-a, the run, generation 1, port 7", dialed, err)
+	}
+	if len(f.workers["worker-a"].calls) != 1 || f.workers["worker-a"].calls[0].GetSeq() != 4 {
+		t.Fatalf("calls on the worker: %v; want the pause numbered 4", f.workers["worker-a"].calls)
+	}
+}
