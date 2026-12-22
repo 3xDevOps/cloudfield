@@ -183,9 +183,11 @@ func TestAControllerStoresAStoppedVMAndTheWorkerReleasesIt(t *testing.T) {
 	if len(sent) != 1 || len(sent[0].Request.Receipts) != 2 || sent[0].Epoch != epoch {
 		t.Fatalf("the worker was sent %+v", sent)
 	}
+	// The release stored the disk at the point's own time: the session
+	// still has that one point, under the same manifest.
 	kept, err := db.StatePoints(ctx, run)
-	if err != nil || len(kept) != 1 || kept[0] != point || kept[0].Wake != sent[0].Wake {
-		t.Fatalf("the controller's recovery points: %+v, %v, want the one read before the release", kept, err)
+	if err != nil || len(kept) != 1 || kept[0].Manifest != point.Manifest || kept[0] != point || kept[0].Wake != sent[0].Wake {
+		t.Fatalf("the controller's recovery points: %+v, %v, want the one read before the release, %+v", kept, err, point)
 	}
 	if parked, parkErr := db.HasParkedCheckouts(ctx, run); parkErr != nil || !parked {
 		t.Fatalf("the controller holds no parked checkout: %v", parkErr)
@@ -214,8 +216,8 @@ func TestAControllerStoresAStoppedVMAndTheWorkerReleasesIt(t *testing.T) {
 	if confirmed, confirmErr := stored().Kept.Confirmed(sent[0]); confirmErr != nil || confirmed != got {
 		t.Fatalf("read back: %+v, %v", confirmed, confirmErr)
 	}
-	if n, pointsErr := db.StatePoints(ctx, run); pointsErr != nil || len(n) != 1 {
-		t.Fatalf("the retry stored again: %d recovery points, %v", len(n), pointsErr)
+	if n, pointsErr := db.StatePoints(ctx, run); pointsErr != nil || len(n) != 1 || n[0].Manifest != point.Manifest {
+		t.Fatalf("the retry stored again: %+v, %v", n, pointsErr)
 	}
 	if sent[0].Wake != wake {
 		t.Fatalf("the operation is of wake %d, and the work was done at %d", sent[0].Wake, wake)
