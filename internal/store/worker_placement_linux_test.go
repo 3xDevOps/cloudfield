@@ -263,3 +263,83 @@ func TestWorkerCallsAreNumberedAfterTheCreate(t *testing.T) {
 		t.Fatalf("WorkerCallCount = %d, %v; want 2", n, err)
 	}
 }
+
+// A confirmed release unplaces the session and keeps what its next VM is
+// made from in the same write. That source outlives the next reserve and
+// a create that made nothing, and a handover counts as a generation made.
+func TestAReleasedSessionKeepsWhatItReturnsFrom(t *testing.T) {
+	t.Parallel()
+	db := openDurableDB(t, templateDBPath(t))
+	ctx := context.Background()
+	run := workerRun(t, db, "")
+	if err := db.AssignRunToWorkers(ctx, run, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ReserveWorkerGeneration(ctx, run, 0, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PlaceRunOnWorker(ctx, run, 1, "worker-a", workerNow); err != nil {
+		t.Fatal(err)
+	}
+	src := WorkerReturn{Generation: 1, Worker: "worker-a", Operation: "release-1", Digest: [32]byte{7}, Wake: 3}
+	if err := db.UnplaceReleasedRun(ctx, run, src, workerNow); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a released unplace of a session that is placed: %v; want ErrConflict", err)
+	}
+	if _, err := db.WorkerReturnOf(ctx, run); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("WorkerReturnOf before a confirmed release: %v; want ErrNotFound", err)
+	}
+	if err := db.BeginWorkerRelease(ctx, run, 1, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	other := src
+	other.Worker = "worker-b"
+	if err := db.UnplaceReleasedRun(ctx, run, other, workerNow); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a released unplace naming another worker: %v; want ErrConflict", err)
+	}
+	if err := db.UnplaceReleasedRun(ctx, run, WorkerReturn{Generation: 1, Worker: "worker-a"}, workerNow); err == nil {
+		t.Fatal("a released unplace with no operation was kept")
+	}
+	if err := db.UnplaceReleasedRun(ctx, run, src, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	wantPlacement(t, db, run, WorkerPlacement{State: WorkerUnplaced, Generation: 1}, WorkersNone)
+
+	if _, err := db.ReserveWorkerGeneration(ctx, run, 1, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UnplaceRun(ctx, run, 2, "not-made", workerNow); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.WorkerReturnOf(ctx, run)
+	if err != nil || got != src {
+		t.Fatalf("WorkerReturnOf after a reserve and a create that made nothing = %+v, %v; want %+v", got, err, src)
+	}
+	made, err := db.WorkerGenerationMade(ctx, run)
+	if err != nil || made != 1 {
+		t.Fatalf("WorkerGenerationMade = %d, %v; want 1", made, err)
+	}
+}
+
+// A handover of a session on workers is a generation a worker made.
+func TestAHandoverCountsAsAGenerationMade(t *testing.T) {
+	t.Parallel()
+	db := openDurableDB(t, templateDBPath(t))
+	ctx := context.Background()
+	run := workerRun(t, db, "")
+	if err := db.AssignRunToWorkers(ctx, run, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ReserveWorkerGeneration(ctx, run, 0, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PlaceRunOnWorker(ctx, run, 1, "host-a", workerNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.HandOverRun(ctx, handoverOf(run)); err != nil {
+		t.Fatal(err)
+	}
+	wantPlacement(t, db, run, WorkerPlacement{State: WorkerPlaced, Worker: "host-b", Generation: 2}, "host-b")
+	if made, err := db.WorkerGenerationMade(ctx, run); err != nil || made != 2 {
+		t.Fatalf("WorkerGenerationMade after a handover = %d, %v; want 2", made, err)
+	}
+}

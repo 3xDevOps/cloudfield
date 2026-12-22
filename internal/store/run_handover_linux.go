@@ -82,6 +82,11 @@ func (d *DB) HandOverRun(ctx context.Context, h Handover) error {
 	if rows == 0 {
 		return d.notHandedOver(ctx, tx, h)
 	}
+	// A session on workers keeps the newest generation a worker made:
+	// the handover's is one.
+	if _, err = tx.ExecContext(ctx, `UPDATE worker_placements SET made = ? WHERE run_id = ?`, h.ToGeneration, h.Run); err != nil {
+		return fmt.Errorf("store: hand over %s: %w", h.Run, err)
+	}
 	if _, err = tx.ExecContext(ctx,
 		`INSERT INTO run_handovers (run_id, from_machine, from_generation, to_machine, to_generation,
 			point_generation, point_wake, point_at, point_manifest, lost_at, handed_at)

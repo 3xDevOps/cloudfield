@@ -62,6 +62,8 @@ type Records interface {
 	NextWorkerCall(ctx context.Context, run domain.RunID, generation int64, op string, now time.Time) (store.WorkerCall, error)
 	AnswerWorkerCall(ctx context.Context, id, state, errText string, now time.Time) error
 	WorkerGenerationMade(ctx context.Context, run domain.RunID) (int64, error)
+	UnplaceReleasedRun(ctx context.Context, run domain.RunID, src store.WorkerReturn, now time.Time) error
+	WorkerReturnOf(ctx context.Context, run domain.RunID) (store.WorkerReturn, error)
 	WorkerCallCount(ctx context.Context, run domain.RunID, generation int64) (int, error)
 	WorkerCallOpen(ctx context.Context, run domain.RunID, generation int64) (bool, error)
 	CancelWorkerRelease(ctx context.Context, run domain.RunID, generation int64, now time.Time) error
@@ -130,6 +132,14 @@ type Config struct {
 	// reservation it stages nothing twice. It sends no create.
 	Stage func(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error
 
+	// StageSaved is Stage for a session that returns from src, the
+	// release its record keeps: it has the worker r selected keep the
+	// state disk and the checkout that exactly that confirmed operation
+	// stored, each read back whole and checked against the operation's
+	// own receipts, and nothing made anew. A release it cannot find as
+	// recorded, or whose stored bytes do not read back, is an error and
+	// stages nothing. It deletes nothing of what was saved.
+	StageSaved func(ctx context.Context, run domain.RunID, r workerplacement.Reservation, src store.WorkerReturn) error
 	// Unstage has the worker r selected discard what Stage had it keep
 	// for the create r is of, and returns nil only once that worker
 	// answered that it holds nothing staged for it. It is asked only for
@@ -163,6 +173,15 @@ type Config struct {
 	// held to lostAt.
 	Replacement func(ctx context.Context, src workerrecovery.Session, lostAt time.Time) (workerrecovery.Target, workerreplace.Replacement, error)
 
+	// Routed has the streams a sandbox opens to this controller taken
+	// for generation of run from worker, and from no other machine or
+	// generation, from the controller's own records alone. It is asked
+	// once the session is placed and before each boot; asked again it
+	// changes nothing. Ended ends that, for exactly that generation: a
+	// newer generation's is left as it is.
+	Routed func(ctx context.Context, run domain.RunID, worker string, generation int64) error
+	Ended  func(run domain.RunID, generation int64)
+
 	// Held reports whether err is a worker's answer that it holds the
 	// team and so did not take the call (linkwire.IsTeamHeld).
 	Held func(err error) bool
@@ -186,7 +205,7 @@ func New(cfg Config) (*Lifecycle, error) {
 		return nil, ErrOff
 	}
 	switch {
-	case cfg.Records == nil || cfg.Placer == nil || cfg.Reach == nil || cfg.Stage == nil || cfg.Unstage == nil || cfg.Held == nil ||
+	case cfg.Records == nil || cfg.Placer == nil || cfg.Reach == nil || cfg.Stage == nil || cfg.Unstage == nil || cfg.StageSaved == nil || cfg.Held == nil || cfg.Routed == nil || cfg.Ended == nil ||
 		cfg.Recovery == nil || cfg.Points == nil || cfg.Admitted == nil || cfg.DB == nil || cfg.Objects == nil || cfg.Kept == nil ||
 		cfg.Lost == nil || cfg.Replacement == nil || cfg.Now == nil:
 		return nil, errors.New("worker lifecycle: incomplete configuration")
@@ -253,6 +272,37 @@ func (l *Lifecycle) kept(ctx context.Context, run domain.RunID) (func(), error) 
 // its time to start with a worker selected, only that worker says whether
 // the sandbox exists: Reconcile asks it.
 func (l *Lifecycle) Create(ctx context.Context, run domain.RunID, spec *hostpb.HostSpec, class string, endBy time.Time) (store.WorkerPlacement, error) {
+	return l.create(ctx, run, spec, class, endBy, fresh)
+}
+
+// Make is Create for a session no worker ever made a sandbox of and
+// Return for every other, chosen from the session's record under the
+// operation's own hold. A session whose record does not bear a return out
+// is refused as Return refuses it: nothing is made anew for it.
+func (l *Lifecycle) Make(ctx context.Context, run domain.RunID, spec *hostpb.HostSpec, class string, endBy time.Time) (store.WorkerPlacement, error) {
+	return l.create(ctx, run, spec, class, endBy, byRecord)
+}
+
+// Return makes, and does not start, the next sandbox of run, a session
+// whose last sandbox left its worker by a release that worker confirmed,
+// from what that release stored: the state disk and the checkout of
+// exactly the confirmed operation the session's record keeps. It is
+// Create in every other respect, and the worker may be the one the
+// session left. A session that never had a sandbox, one no release of
+// which was confirmed, and one whose record of it is not of the newest
+// generation a worker made are refused before anything is reserved.
+func (l *Lifecycle) Return(ctx context.Context, run domain.RunID, spec *hostpb.HostSpec, class string, endBy time.Time) (store.WorkerPlacement, error) {
+	return l.create(ctx, run, spec, class, endBy, fromRelease)
+}
+
+// The sources a sandbox's checkout and state are made from.
+const (
+	fresh = iota
+	fromRelease
+	byRecord
+)
+
+func (l *Lifecycle) create(ctx context.Context, run domain.RunID, spec *hostpb.HostSpec, class string, endBy time.Time, source int) (store.WorkerPlacement, error) {
 	none := store.WorkerPlacement{}
 	ctx, release, err := l.hold(ctx, run)
 	if err != nil {
@@ -270,8 +320,24 @@ func (l *Lifecycle) Create(ctx context.Context, run domain.RunID, spec *hostpb.H
 	if err != nil {
 		return none, err
 	}
-	if made != 0 && p.State != store.WorkerPlaced {
+	saved := source == fromRelease || source == byRecord && made != 0
+	var src store.WorkerReturn
+	switch {
+	case p.State == store.WorkerPlaced:
+	case !saved && made != 0:
 		return none, fmt.Errorf("%w: session %s had a sandbox at generation %d, and its return from what was saved is not a new create", ErrState, run, made)
+	case saved && made == 0:
+		return none, fmt.Errorf("%w: session %s never had a sandbox to return from", ErrState, run)
+	case saved:
+		if src, err = l.cfg.Records.WorkerReturnOf(ctx, run); errors.Is(err, store.ErrNotFound) {
+			return none, fmt.Errorf("%w: no release of session %s was confirmed", ErrState, run)
+		}
+		if err != nil {
+			return none, err
+		}
+		if src.Generation != made {
+			return none, fmt.Errorf("%w: session %s was released at generation %d, and a worker made generation %d since", ErrState, run, src.Generation, made)
+		}
 	}
 	switch p.State {
 	case store.WorkerUnplaced:
@@ -281,7 +347,7 @@ func (l *Lifecycle) Create(ctx context.Context, run domain.RunID, spec *hostpb.H
 		p.State = store.WorkerPlacing
 	case store.WorkerPlacing:
 	case store.WorkerPlaced:
-		return p, nil
+		return l.routed(ctx, run, p)
 	default:
 		return none, fmt.Errorf("%w: session %s is %s", ErrState, run, p.State)
 	}
@@ -289,18 +355,32 @@ func (l *Lifecycle) Create(ctx context.Context, run domain.RunID, spec *hostpb.H
 	// The worker is selected and the session's checkout staged on it, and
 	// that staging kept there, before the create leaves: the same
 	// reservation at every attempt, so one worker is selected and staged.
-	chosen, err := l.cfg.Placer.Select(ctx, want, spec)
-	if errors.Is(err, workerplacement.ErrExpired) {
-		return l.expired(ctx, run, p, err)
-	}
-	if err == nil && chosen.Worker == "" {
-		err = errors.New("the placer selected no worker")
-	}
-	if err == nil {
-		err = l.cfg.Stage(ctx, run, chosen)
-	}
+	//
+	// A create that may have left already is only sent again: its worker
+	// may hold the sandbox, where a second stage would be refused, and
+	// nothing staged for it is touched until that worker answers.
+	sent, err := l.dispatched(run, p.Generation)
 	if err != nil {
-		return p, fmt.Errorf("%w: stage session %s generation %d: %w", ErrUnsettled, run, p.Generation, err)
+		return p, fmt.Errorf("%w: read the create of session %s generation %d: %w", ErrUnsettled, run, p.Generation, err)
+	}
+	if !sent {
+		chosen, stageErr := l.cfg.Placer.Select(ctx, want, spec)
+		if errors.Is(stageErr, workerplacement.ErrExpired) {
+			return l.expired(ctx, run, p, stageErr)
+		}
+		if stageErr == nil && chosen.Worker == "" {
+			stageErr = errors.New("the placer selected no worker")
+		}
+		switch {
+		case stageErr != nil:
+		case saved:
+			stageErr = l.cfg.StageSaved(ctx, run, chosen, src)
+		default:
+			stageErr = l.cfg.Stage(ctx, run, chosen)
+		}
+		if stageErr != nil {
+			return p, fmt.Errorf("%w: stage session %s generation %d: %w", ErrUnsettled, run, p.Generation, stageErr)
+		}
 	}
 	reply, err := l.cfg.Placer.Create(ctx, want, spec)
 	if errors.Is(err, workerplacement.ErrExpired) {
@@ -326,7 +406,24 @@ func (l *Lifecycle) Create(ctx context.Context, run domain.RunID, spec *hostpb.H
 	if err != nil {
 		return p, fmt.Errorf("%w: record the worker of session %s generation %d: %w", ErrUnsettled, run, p.Generation, err)
 	}
-	return store.WorkerPlacement{State: store.WorkerPlaced, Worker: r.Worker, Generation: p.Generation}, nil
+	return l.routed(ctx, run, store.WorkerPlacement{State: store.WorkerPlaced, Worker: r.Worker, Generation: p.Generation})
+}
+
+// routed answers a placed session once its streams are taken. A failure
+// leaves the session placed, and is an error: the same Create asks again
+// before any boot.
+func (l *Lifecycle) routed(ctx context.Context, run domain.RunID, p store.WorkerPlacement) (store.WorkerPlacement, error) {
+	if err := l.cfg.Routed(ctx, run, p.Worker, p.Generation); err != nil {
+		return p, fmt.Errorf("%w: take the streams of session %s generation %d on %s: %w", ErrUnsettled, run, p.Generation, p.Worker, err)
+	}
+	return p, nil
+}
+
+// dispatched reports whether the create of generation of run was stored
+// as about to leave, or as answered: its worker may have made the sandbox.
+func (l *Lifecycle) dispatched(run domain.RunID, generation int64) (bool, error) {
+	r, ok, err := l.cfg.Placer.Reservation(string(run), generation)
+	return ok && r.Create.State != "", err
 }
 
 // expired answers a create asked for past its time to start. With no
@@ -502,6 +599,9 @@ func (l *Lifecycle) callThenPoint(ctx context.Context, run domain.RunID, op stri
 	if err != nil {
 		return artifact.Point{}, err
 	}
+	if op == "stop" {
+		l.cfg.Ended(run, p.Generation)
+	}
 	s, err := l.session(run, p)
 	if err != nil {
 		return artifact.Point{}, err
@@ -543,6 +643,9 @@ func (l *Lifecycle) Boot(ctx context.Context, run domain.RunID) error {
 	}
 	if !started {
 		return fmt.Errorf("%w: session %s generation %d never started", ErrState, run, p.Generation)
+	}
+	if _, err = l.routed(ctx, run, p); err != nil {
+		return err
 	}
 	_, err = l.call(ctx, run, "boot")
 	return err

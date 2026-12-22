@@ -77,9 +77,19 @@ func (l *Lifecycle) Release(ctx context.Context, run domain.RunID, work Work) (w
 	if err != nil {
 		return none, err
 	}
-	if err = l.cfg.Records.UnplaceRun(ctx, run, p.Generation, CauseReleased, l.cfg.Now()); err != nil {
+	if confirmation.ID != work.ID {
+		return none, fmt.Errorf("worker lifecycle: the confirmation kept for session %s is of operation %q, not %q", run, confirmation.ID, work.ID)
+	}
+	// What the session's next sandbox is made from is the operation the
+	// worker confirmed, kept with the unplace itself: its digest binds
+	// the wake and every receipt, whatever a caller says later.
+	src := store.WorkerReturn{
+		Generation: p.Generation, Worker: p.Worker, Operation: confirmation.ID, Digest: confirmation.OperationDigest, Wake: work.Wake,
+	}
+	if err = l.cfg.Records.UnplaceReleasedRun(ctx, run, src, l.cfg.Now()); err != nil {
 		return none, fmt.Errorf("worker lifecycle: record the confirmed release of session %s generation %d: %w", run, p.Generation, err)
 	}
+	l.cfg.Ended(run, p.Generation)
 	return confirmation, nil
 }
 
@@ -177,5 +187,9 @@ func (l *Lifecycle) Replace(ctx context.Context, run domain.RunID) (artifact.Poi
 		}
 		return again, lostErr
 	}
-	return replacement.Replace(ctx, dst)
+	point, err := replacement.Replace(ctx, dst)
+	if err == nil {
+		l.cfg.Ended(run, src.Generation)
+	}
+	return point, err
 }
