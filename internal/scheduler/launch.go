@@ -1068,7 +1068,20 @@ func (s *Scheduler) runPlan(ctx context.Context, entry *supervised, run *domain.
 func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, run *domain.Run, actor *domain.Member, argv []string, profile harness.Profile, plan *EnvironmentPlan, unlockCaches func(), move *standardOpen) (AgentDriver, error) {
 	// A row that names another machine, or says no machine holds the
 	// session's VM, is never answered with a sandbox of this server.
-	if elsewhere(run) {
+	// Only a session its workers take is let through, to the runtime that
+	// reaches it there: a helper starts beside its host, and a spare is
+	// this server's.
+	var onWorkers bool
+	if workers := s.cfg.WorkerSessions; workers != nil && entry.helper == nil && !run.Spare {
+		machine, err := workers.Session(ctx, run)
+		if err != nil {
+			return nil, fmt.Errorf("start session %s on workers: %w", run.ID, err)
+		}
+		if onWorkers = machine != ""; onWorkers {
+			run.Machine = machine
+		}
+	}
+	if elsewhere(run) && !onWorkers {
 		return nil, fmt.Errorf("start session %s: its sandbox is on machine %q, and this server makes no sandbox for it", run.ID, run.Machine)
 	}
 	var native harness.NativeLaunch
