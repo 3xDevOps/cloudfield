@@ -41,8 +41,8 @@ var unconverted = map[string]string{
 // envname.Get: for names other than AETHER_ ones, such as the OPENCODE_ and
 // XDG_ names hook opencode-config reads exactly as OpenCode does, and in
 // aether-edge serve and relay, the update messages and aether update --check
-// to name which of a setting's two names is set.
-var passesOSGetenv = []string{"cmd/aether-edge/main.go", "cmd/aether-edge/relay.go", "cmd/aether/update.go", "internal/coordcli/hook_install.go", "internal/coordcli/opencode_config.go", "internal/envname/envname.go", "internal/localgw/update.go", "internal/serverupdate/channel.go"}
+// and --auto to name which of a setting's two names is set.
+var passesOSGetenv = []string{"cmd/aether-edge/main.go", "cmd/aether-edge/relay.go", "cmd/aether/update.go", "internal/cli/config.go", "internal/coordcli/hook_install.go", "internal/coordcli/opencode_config.go", "internal/envname/envname.go", "internal/localgw/update.go", "internal/serverupdate/channel.go"}
 
 // skipped are scripts that are not part of this check: tests, smoke runs,
 // and edge-update.sh, whose variables a later change converts.
@@ -157,6 +157,7 @@ func TestEveryReaderTakesTheNewName(t *testing.T) {
 // environment no workspace variable or secret reaches, each with the
 // reason.
 var outsideSessions = map[string]string{
+	"cmd/aether/autoupdate.go":           "the client's own re-run of itself; it holds a process id, so a workspace variable of that name is ignored",
 	"internal/assistant/assistant.go":    "the assistant's exec: its container has HOME and PATH only, and its launch the agent's own settings",
 	"internal/runtime/docker_browser.go": "the browser companion's container: the browser image and these names only",
 	"internal/runtime/vm/browser.go":     "the browser companion in a VM: the browser image's ENV and these names only",

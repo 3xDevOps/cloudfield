@@ -39,7 +39,7 @@ func runDiscard(args []string) error {
 	}
 	interactive := term.IsTerminal(int(os.Stdin.Fd()))
 	return withControl(func(c *protocol.Client) error {
-		return discardKept(c, runID, *yes, interactive, os.Stdin, os.Stdout)
+		return discardKept(c, runID, *yes, interactive, stdin, os.Stdout)
 	})
 }
 

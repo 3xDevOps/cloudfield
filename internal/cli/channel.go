@@ -350,10 +350,15 @@ func (c *Conn) Events(req protocol.SubscribeRequest) (io.ReadWriteCloser, error)
 	out, err := c.EventsStream(req)
 	var perr *protocol.Error
 	if errors.As(err, &perr) {
-		return nil, fmt.Errorf("cli: subscribe: %s", perr.Message)
+		return nil, subscribeError{perr}
 	}
 	return out, err
 }
+
+type subscribeError struct{ refused *protocol.Error }
+
+func (e subscribeError) Error() string { return "cli: subscribe: " + e.refused.Message }
+func (e subscribeError) Unwrap() error { return e.refused }
 
 // bufferedStream keeps leftover bytes from the ack-line bufio.Reader so
 // they are not lost to the raw PTY/setup stream.

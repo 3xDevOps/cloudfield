@@ -2307,6 +2307,11 @@ on the server's Docker daemon. The version must be a `v` semver tag from the
 `3xDevOps/cloudfield` releases; a client never supplies a URL. Both binaries are
 verified before either is replaced.
 
+A CLI its server refuses as too old installs the server's release without
+asking, with the same signature and digest checks as `cfd update`. The server
+only names the release; an older one than the CLI is refused. `cfd update
+--auto off` turns this off ([install.md](install.md#update-a-client)).
+
 **Install** in the **Docker inside sessions** row of **Settings → Server** (admins
 only) runs the Sysbox installer built into the server binary as root, the same
 one `sudo cfd-server sysbox install` runs; the dashboard sends no script or

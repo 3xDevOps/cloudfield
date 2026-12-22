@@ -148,7 +148,7 @@ func linkConfig(cfg, prev Config, name string) Config {
 	if cfg.ServerID == "" && prev.ServerID == "" && cfg.Addr == prev.Addr {
 		cfg.Repo, cfg.Active, cfg.GUIServer = prev.Repo, prev.Active, prev.GUIServer
 	}
-	cfg.Links, cfg.Repos = prev.Links, prev.Repos
+	cfg.Links, cfg.Repos, cfg.AutoUpdate = prev.Links, prev.Repos, prev.AutoUpdate
 	// A replaced default stays saved, named by its server id or address, so
 	// linking another server never forgets one. Git remotes of an edge link
 	// name only its server id, and edge-ssh finds the link by that id.

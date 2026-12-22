@@ -40,7 +40,7 @@ func memberAssistantMemory(args []string) error {
 		return withControl(func(c *protocol.Client) error { return memoryPull(c, dir, *private, os.Stdout) })
 	}
 	return withControl(func(c *protocol.Client) error {
-		return memoryPush(c, dir, *yes, term.IsTerminal(int(os.Stdin.Fd())), os.Stdin, os.Stdout)
+		return memoryPush(c, dir, *yes, term.IsTerminal(int(os.Stdin.Fd())), stdin, os.Stdout)
 	})
 }
 
