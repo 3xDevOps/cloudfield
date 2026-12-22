@@ -426,6 +426,10 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 		func(session string, generation int64) (string, error) {
 			r, madeErr := w.made(session, generation)
 			return r.Worker, madeErr
+		},
+		func(session string, generation int64) (string, error) {
+			r, madeErr := w.made(session, generation)
+			return r.Spec, madeErr
 		}, s.handed); err != nil {
 		return nil, err
 	}

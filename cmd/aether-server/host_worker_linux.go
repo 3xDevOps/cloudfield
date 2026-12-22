@@ -374,6 +374,11 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	}
 	residents.BindRemovals(kept)
 	residents.BindAccounts(accounts)
+	// What a stop of this service left admitted and not known to be up is
+	// settled from the VMs as they are, before any controller is served.
+	if err = residents.SettleAccounts(ctx, engine.List); err != nil {
+		return fmt.Errorf("host serve: settle what this machine's accounts left open: %w", err)
+	}
 	residents.BindStages(filepath.Join(dir, "host", "staged"), func(reading context.Context, b hostvm.Binding) error {
 		_, boundErr := disks.Bound(reading, b)
 		return boundErr

@@ -29,6 +29,8 @@ type stagerHosts struct {
 	serveErr error
 	files    *home.Config
 	ports    map[uint32]string
+	// served is the spec of each Serve.
+	served []*hostpb.HostSpec
 	// target is where the machines keep a VM's state disk.
 	target string
 	// checkouts counts the stages asked for.
@@ -58,10 +60,11 @@ func (s *stagerHosts) Checkout(_ context.Context, run string, generation int64) 
 	return s.stage, s.stageErr
 }
 
-func (s *stagerHosts) Serve(_ context.Context, _ string, _ int64, files *home.Config, ports map[uint32]string) error {
+func (s *stagerHosts) Serve(_ context.Context, _ string, _ int64, spec *hostpb.HostSpec, files *home.Config, ports map[uint32]string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls = append(s.calls, "serve")
+	s.served = append(s.served, spec)
 	s.files, s.ports = files, ports
 	return s.serveErr
 }
@@ -154,6 +157,9 @@ func TestAStagedSessionNamesNoPathOfThisServer(t *testing.T) {
 		t.Fatalf("calls = %v; want the home and sockets served once the create is made", calls)
 	}
 	got := hosts.specs[0]
+	if len(hosts.served) != 1 || hosts.served[0] != got {
+		t.Errorf("the stager was not given the very spec the create sent")
+	}
 	want := &hostpb.HostSpec{
 		Checkouts: []*hostpb.CheckoutStage{{
 			PackDigest: hosts.stage.GetPackDigest(), Commit: hosts.stage.GetCommit(), Branch: "cloudfield/task", BaseBranch: "main",

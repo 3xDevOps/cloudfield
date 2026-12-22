@@ -1,10 +1,13 @@
 package fleetsession
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
 	"github.com/3xDevOps/cloudfield/internal/wakepool"
@@ -27,17 +30,28 @@ func (r *Residents) accounted() *Accounts {
 }
 
 // errNoFloor is a start or a wake the machine's accounts give no floor.
-// class is the line it crossed, as a controller is told it.
-type errNoFloor struct{ class hostcall.Class }
+// class is the line it crossed, as a controller is told it. ended says
+// the attempt itself is over on this machine, or another holds the
+// session's floor: asking again with the same key never gets one.
+type errNoFloor struct {
+	class hostcall.Class
+	ended bool
+}
 
-func (e *errNoFloor) Error() string { return "this machine has no floor for the session now" }
+func (e *errNoFloor) Error() string {
+	if e.ended {
+		return "this start or wake has ended on this machine or another is under way, and is not carried out again"
+	}
+	return "this machine has no floor for the session now"
+}
 
 // floor asks the machine's accounts for the floor of one start or wake of
 // team's session, named by key, and returns what settles it once the
 // caller knows what became of it. A machine with no accounts settles
 // nothing. An *errNoFloor refuses the call with nothing written: the same
-// key asked again is the same attempt. Any other error is the machine's
-// own. The session's turn is held.
+// key asked again is the same attempt, and one that has ended, as after a
+// restart found it had started nothing, is refused for good. Any other
+// error is the machine's own. The session's turn is held.
 func (r *Residents) floor(team teamkey.Key, run string, generation int64, kind wakepool.Kind, key string, sandboxes int64) (settle func(Outcome), err error) {
 	a := r.accounted()
 	if a == nil {
@@ -55,6 +69,10 @@ func (r *Residents) floor(team teamkey.Key, run string, generation int64, kind w
 		return nil, &errNoFloor{class: hostcall.ClassCPU}
 	case errors.Is(err, ErrNoShare), errors.Is(err, ErrShareRevision), errors.Is(err, ErrNoPart):
 		return nil, &errNoFloor{class: hostcall.ClassTeam}
+	case errors.Is(err, wakepool.ErrStale), errors.Is(err, wakepool.ErrBusy):
+		// A definite answer: its caller makes a new start under a new
+		// generation, or sends a new call for a wake.
+		return nil, &errNoFloor{ended: true}
 	case err != nil:
 		slog.Warn("fleet sessions: the machine's accounts did not answer", "team", team, "session", run, "error", err)
 		return nil, err
@@ -109,4 +127,48 @@ func (r *Residents) removed(team teamkey.Key, run string, generation int64) {
 	if err != nil {
 		slog.Warn("fleet sessions: a released session is not forgotten by the machine's accounts", "team", team, "session", run, "error", err)
 	}
+}
+
+// SettleAccounts settles each attempt the machine's accounts found
+// admitted and not known to be up when they were opened, from what the
+// engine's list reads now. It is called once at the machine's start,
+// before a link opens, when nothing this service began is still under
+// way. A VM that is up settles its attempt as up. A VM that was made and
+// never started keeps its floor, for its first boot. Any other attempt,
+// whose VM is off, paused or not there, did not start anything and is
+// given up: a wake's session sleeps here again. A machine with no
+// accounts settles nothing.
+func (r *Residents) SettleAccounts(ctx context.Context, list func(context.Context) ([]vm.VM, error)) error {
+	a := r.accounted()
+	if a == nil {
+		return nil
+	}
+	holds := a.Unsettled()
+	if len(holds) == 0 {
+		return nil
+	}
+	vms, err := list(ctx)
+	if err != nil {
+		return fmt.Errorf("fleet sessions: this machine cannot list its VMs: %w", err)
+	}
+	listed := make(map[string]vm.VM, len(vms))
+	for _, v := range vms {
+		listed[v.Key] = v
+	}
+	var failed []error
+	for _, h := range holds {
+		v, made := listed[h.ID.Team.String()+"-"+h.ID.Session]
+		switch {
+		case made && !v.Paused && (v.UnitActive || v.Booting):
+			err = a.Up(h)
+		case made && !v.Partial && !v.Booted && v.Boots == 0:
+			continue
+		default:
+			err = a.Failed(h)
+		}
+		if err != nil {
+			failed = append(failed, fmt.Errorf("session %s of team %s: %w", h.ID.Session, h.ID.Team, err))
+		}
+	}
+	return errors.Join(failed...)
 }
