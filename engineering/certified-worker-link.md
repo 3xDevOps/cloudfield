@@ -134,8 +134,8 @@ a session the link does not hold at that generation.
 
 A stream to the git port is answered through a relay that knows the
 session by its own ID and gives the guest the worker's own key for its
-checkout. That key never crosses the link. The relay passes `Setup`,
-`Stage`, `ApplyTree`, `Carry` and `Install`. Every other call is
+checkout. That key never crosses the link. The relay carries the Git
+service of a session with one checkout. `Cut`, `Park` and `Switch` are
 unimplemented.
 
 A stream to any other port connects to that port in the VM, for a session
