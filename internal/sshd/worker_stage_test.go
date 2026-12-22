@@ -39,7 +39,7 @@ import (
 // that team, session, generation and create finds them. Nothing outside
 // this test reads any of it.
 const (
-	stageStream    = "cloudfield-test-stage@1"
+	stageStream    = `{"stage":1}`
 	stageHeaderMax = 4096
 	stageCommit    = "commit"
 	stageTaken     = "ok"
