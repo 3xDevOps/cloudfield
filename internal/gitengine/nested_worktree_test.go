@@ -1,12 +1,14 @@
 package gitengine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -277,5 +279,21 @@ func TestWhyAKeepIsRefusedIsBounded(t *testing.T) {
 		if text := err.Error(); len(text) > 3<<10 || !utf8.ValidString(text) || !strings.Contains(text, "n0000-") || !strings.Contains(text, " more") {
 			t.Errorf("%s is %d bytes: %.300s", what, len(text), text)
 		}
+	}
+}
+
+// The search for what a keep would lose leaves a check most of the time it
+// has left, and one cut short refuses a keep.
+func TestTheSearchOfACheckLeavesItTime(t *testing.T) {
+	e, _, _ := submoduleSession(t)
+	slow := filepath.Join(t.TempDir(), "git")
+	if err := os.WriteFile(slow, []byte("#!/bin/sh\nexec sleep 60\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e.cfg.GitPath = slow
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	if found := e.listUnkept(ctx, "run1", []UncarriedWork{{Kind: uncarriedStash, Name: "stash@{0}", Commit: strings.Repeat("ab", 20)}}); len(found) == 0 || ctx.Err() != nil {
+		t.Fatalf("a search whose git hangs = %+v with the check's time at %v, want a refusal and time left", found, ctx.Err())
 	}
 }

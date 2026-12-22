@@ -45,7 +45,12 @@ type unkeptSearch struct {
 // and of its HEAD would not hold (guest.Unkept). A search that fails or
 // runs out of time is an entry that names only what was searched.
 func (e *Engine) listUnkept(ctx context.Context, key domain.RunID, work []UncarriedWork) []guest.Unkept {
-	ctx, cancel := context.WithTimeout(ctx, unkeptTimeout)
+	budget := unkeptTimeout
+	if end, ok := ctx.Deadline(); ok {
+		// The check goes on after it, on the same time.
+		budget = min(budget, time.Until(end)/4)
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	s := unkeptSearch{e: e, key: key}
 	if err := s.run(ctx, work); err != nil {
@@ -66,7 +71,7 @@ func (s *unkeptSearch) run(ctx context.Context, work []UncarriedWork) error {
 	if s.store, err = s.e.snapshotStorePath(s.key); err != nil {
 		return err
 	}
-	if s.head, err = s.e.checkoutHead(ctx, s.key, s.checkout); err != nil {
+	if _, s.head, err = s.e.checkoutHEADRef(s.checkout); err != nil {
 		return err
 	}
 	if s.gitDir, err = s.e.openCheckoutGit(s.checkout); err != nil {
@@ -237,8 +242,8 @@ func nestedUnder(ctx context.Context, tree checkoutTree, dir string) ([]string, 
 	defer func() { _ = root.Close() }()
 	var nested []string
 	err = fs.WalkDir(root.FS(), ".", func(p string, entry fs.DirEntry, walkErr error) error {
-		if err := cmp.Or(ctx.Err(), walkErr); err != nil {
-			return err
+		if stop := cmp.Or(ctx.Err(), walkErr); stop != nil {
+			return stop
 		}
 		if entry.Name() != ".git" {
 			return nil
