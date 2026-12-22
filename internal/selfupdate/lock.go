@@ -1,22 +1,30 @@
 package selfupdate
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 )
 
-// Lock takes this user's update lock, a file in a directory only this user
-// can write, waiting at most limit for another process to release it, and
-// returns its release. The lock ends with the process that holds it.
-func Lock(limit time.Duration) (func(), error) {
-	dir, err := privateStageDir()
-	if err != nil {
-		return nil, err
+// LockWait is how long an update waits for Lock.
+const LockWait = 2 * time.Minute
+
+// ErrLocked is a lock another process still held when the wait ended.
+var ErrLocked = errors.New("another update of this binary is still running")
+
+// Lock takes the update lock of the binary at self, a path with its
+// symlinks resolved: a file beside it, so every process that replaces that
+// binary meets at the same one. It waits at most limit and returns its
+// release. The lock ends with the process that holds it.
+func Lock(self string, limit time.Duration) (func(), error) {
+	path := filepath.Join(filepath.Dir(self), "."+filepath.Base(self)+".update.lock")
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o644)
+	if errors.Is(err, os.ErrPermission) {
+		// A sudo run made it; reading is enough to lock it.
+		f, err = os.Open(path)
 	}
-	path := filepath.Join(dir, "update.lock")
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("lock %s: %w", path, err)
 	}
@@ -40,6 +48,6 @@ func Lock(limit time.Duration) (func(), error) {
 			_ = f.Close()
 		}, nil
 	case <-time.After(limit):
-		return nil, fmt.Errorf("another update still held %s after %v", path, limit)
+		return nil, fmt.Errorf("%w after %v; it holds %s", ErrLocked, limit, path)
 	}
 }

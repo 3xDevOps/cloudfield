@@ -42,14 +42,14 @@ func runClose(args []string) error {
 			return errors.New(named(closeUsage))
 		}
 		return withControl(func(c *protocol.Client) error {
-			return closeAllFinished(c, *force, interactive, os.Stdin, os.Stdout, os.Stderr)
+			return closeAllFinished(c, *force, interactive, stdin, os.Stdout, os.Stderr)
 		})
 	}
 	if runID == "" || (*outcome != "completed" && *outcome != "merged" && *outcome != "abandoned") {
 		return errors.New(named(closeUsage))
 	}
 	return withControl(func(c *protocol.Client) error {
-		return closeSession(c, runID, *outcome, *force, interactive, os.Stdin, os.Stdout, os.Stderr)
+		return closeSession(c, runID, *outcome, *force, interactive, stdin, os.Stdout, os.Stderr)
 	})
 }
 

@@ -14,7 +14,7 @@ import (
 
 const codexExecBilling = "In Background codex exec, CODEX_API_KEY overrides the saved login."
 
-func loginCodexKey(c *protocol.Client, in *os.File, out io.Writer, replace bool, name string) error {
+func loginCodexKey(c *protocol.Client, in fdReader, out io.Writer, replace bool, name string) error {
 	added := ""
 	if name != "" {
 		added = "--as"

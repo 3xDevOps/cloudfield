@@ -1466,7 +1466,7 @@ variables. `<config dir>` is the directory that holds `config.json`.
 | `CLOUDFIELD_CONFIG_DIR` | Replaces the platform config directory above. |
 | `CLOUDFIELD_NO_UPDATE_CHECK` | Any non-empty value turns off release checks and the CLI's automatic update, the dashboard's included. |
 | `CLOUDFIELD_NO_AUTO_UPDATE` | Any non-empty value stops a CLI its server refuses as too old from [updating itself](#update-a-client), from the dashboard too. |
-| `aether/update/update.lock` in `~/.cache` (Linux; honours `$XDG_CACHE_HOME`), `~/Library/Caches` (macOS) or `%LOCALAPPDATA%` | Held while the CLI updates itself, so two commands never do at once. |
+| `.aether.update.lock` beside the CLI | Held while the CLI is replaced, by hand or by itself, so two updates never do it at once. |
 | `CLOUDFIELD_BIN` | Path of the `aether` binary the desktop app starts and `cfd gui build` requires. |
 
 ## The client-side sync daemon
@@ -2133,8 +2133,10 @@ It does so only for a CLI file you own, in a directory you own, when only you
 and root can write that directory and every one above it; on Windows, for one under `%LOCALAPPDATA%`.
 Where new directories are group-writable (umask 002), run `chmod go-w ~/.local/bin`,
 and the same for `~/.local` if the reason names it. On a Mac whose home folder
-carries an access list (`ls -lde ~` shows its entries), the CLI does not update itself for now. When the update fails or is not allowed,
-nothing is replaced, and the reason comes before the refusal:
+carries an access list (`ls -lde ~` shows its entries), the CLI does not update itself for now. The server's release must also be
+one the CLI's own channel takes: a `stable` CLI linked to a `nightly` server
+keeps the prompt. When the update fails or is not allowed,
+or the new CLI cannot start, you keep the CLI you had, and the reason comes before the refusal:
 
 ```
 cfd: automatic update failed: <reason>
@@ -2150,7 +2152,7 @@ cfd: updated to v0.11.0-nightly.227; run the command again
 The CLI prints only the refusal, as before, when the server had already
 answered part of the command, after a link by claim code, join link or
 `--from-edge`, on a computer with `aether-server` beside the CLI, for a build
-from source, and when automatic updates are off. `cfd update --auto off` saves
+whose version is not a release tag, and when automatic updates are off. `cfd update --auto off` saves
 that in `config.json`, `cfd update --auto on` turns them on again, and
 `cfd update --check` says which it is. `CLOUDFIELD_NO_AUTO_UPDATE=1` turns them
 off for one shell or script. `cfd forward` never updates the CLI.

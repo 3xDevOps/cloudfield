@@ -3,6 +3,7 @@
 package selfupdate
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,13 +12,12 @@ import (
 )
 
 func TestLockGivesUpWhileAnotherHoldsIt(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CACHE_HOME", "")
-	unlock, err := Lock(time.Minute)
+	self := filepath.Join(t.TempDir(), "aether")
+	unlock, err := Lock(self, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = Lock(10 * time.Millisecond); err == nil || !strings.Contains(err.Error(), "another update still held") {
+	if _, err = Lock(self, 10*time.Millisecond); !errors.Is(err, ErrLocked) {
 		t.Fatalf("second lock = %v, want it to give up", err)
 	}
 	unlock()
@@ -43,5 +43,25 @@ func TestCheckSoleOwnerRefusesAnotherUsersBinary(t *testing.T) {
 	t.Cleanup(func() { currentUID = was })
 	if err := CheckSoleOwner(self); err == nil || !strings.Contains(err.Error(), "belongs to another user") {
 		t.Fatalf("another user's binary = %v, want it refused", err)
+	}
+}
+
+func TestCheckRootHomeRefusesAnotherUsersHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CACHE_HOME", "")
+	if os.Geteuid() == 0 {
+		if err := os.Chown(home, 1, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	was := currentUID
+	currentUID = func() uint32 { return 0 }
+	t.Cleanup(func() { currentUID = was })
+	if err := CheckRootHome(); err == nil || !strings.Contains(err.Error(), "the home of another user") {
+		t.Fatalf("root in another user's home = %v, want it refused", err)
+	}
+	if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
+		t.Fatalf("home holds %v (%v), want nothing made", entries, err)
 	}
 }

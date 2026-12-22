@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/macinstall"
 )
@@ -114,13 +115,35 @@ func hasACL(p string) bool {
 // with the sudo command to run. It creates no second names: the caller
 // runs Link, whose failure must never fail the update.
 func Update(ctx context.Context, baseURL, tag string) ([]string, error) {
-	return update(ctx, baseURL, tag, nil, false)
+	replaced, err := update(ctx, baseURL, tag, nil, false)
+	return paths(replaced), err
 }
 
-// UpdateStarted is Update that first starts every downloaded binary, and
-// replaces none unless each one reports tag as its version.
-func UpdateStarted(ctx context.Context, baseURL, tag string) ([]string, error) {
-	return update(ctx, baseURL, tag, nil, true)
+// UpdateStarted is Update for an update nobody asked for: the release must
+// pass CheckAutomatic, and every downloaded binary is started first and
+// must report tag as its version. It keeps the previous build: restore puts
+// it back when the new one cannot take over, and RemoveKept deletes it. The
+// caller holds Lock until then.
+func UpdateStarted(ctx context.Context, baseURL, tag string) (restore func() error, err error) {
+	replaced, err := update(ctx, baseURL, tag, nil, true)
+	if err != nil {
+		return nil, err
+	}
+	return func() error {
+		var errs []error
+		for _, s := range replaced {
+			errs = append(errs, s.restore())
+		}
+		return errors.Join(errs...)
+	}, nil
+}
+
+func paths(replaced []*Staged) []string {
+	var out []string
+	for _, s := range replaced {
+		out = append(out, s.Path())
+	}
+	return out
 }
 
 // UpdateWithAuthorization is Update for a caller with a GUI session: on
@@ -128,10 +151,11 @@ func UpdateStarted(ctx context.Context, baseURL, tag string) ([]string, error) {
 // system's administrator dialog instead of being refused. Everywhere
 // else it behaves exactly like Update.
 func UpdateWithAuthorization(ctx context.Context, baseURL, tag string) ([]string, error) {
-	return update(ctx, baseURL, tag, adminInstall, false)
+	replaced, err := update(ctx, baseURL, tag, adminInstall, false)
+	return paths(replaced), err
 }
 
-func update(ctx context.Context, baseURL, tag string, admin adminInstaller, start bool) ([]string, error) {
+func update(ctx context.Context, baseURL, tag string, admin adminInstaller, start bool) ([]*Staged, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("locate this binary: %w", err)
@@ -165,10 +189,11 @@ func UpdateBinaries(ctx context.Context, baseURL, tag, self, primary string, com
 }
 
 func updateBinaries(ctx context.Context, baseURL, tag, self, primary string, companions []string, admin adminInstaller) ([]string, error) {
-	return replaceBinaries(ctx, baseURL, tag, self, primary, companions, admin, false)
+	replaced, err := replaceBinaries(ctx, baseURL, tag, self, primary, companions, admin, false)
+	return paths(replaced), err
 }
 
-func replaceBinaries(ctx context.Context, baseURL, tag, self, primary string, companions []string, admin adminInstaller, start bool) ([]string, error) {
+func replaceBinaries(ctx context.Context, baseURL, tag, self, primary string, companions []string, admin adminInstaller, start bool) ([]*Staged, error) {
 	self, err := filepath.EvalSymlinks(self)
 	if err != nil {
 		return nil, fmt.Errorf("resolve this binary: %w", err)
@@ -217,6 +242,11 @@ func replaceBinaries(ctx context.Context, baseURL, tag, self, primary string, co
 	if merr != nil {
 		return nil, merr
 	}
+	if start {
+		if err := CheckAutomatic(m); err != nil {
+			return nil, err
+		}
+	}
 	staged := make([]*Staged, 0, len(targets))
 	defer func() {
 		for _, s := range staged {
@@ -227,6 +257,9 @@ func replaceBinaries(ctx context.Context, baseURL, tag, self, primary string, co
 		in := stageDir
 		if !authorize {
 			in = filepath.Dir(t.dst)
+		}
+		if start {
+			removeStaleStaged(t.dst)
 		}
 		s, serr := stageIn(ctx, m, t.asset, t.dst, in)
 		if serr != nil {
@@ -245,21 +278,31 @@ func replaceBinaries(ctx context.Context, baseURL, tag, self, primary string, co
 		}
 	}
 
-	replaced := make([]string, 0, len(staged))
+	replaced := make([]*Staged, 0, len(staged))
 	for _, s := range staged {
 		var cerr error
 		if authorize {
 			cerr = s.installWithAuthorization(ctx, admin, tag)
 		} else {
-			cerr = s.commitChecked()
+			if start {
+				cerr = s.keep()
+			}
+			if cerr == nil {
+				cerr = s.commitChecked()
+			}
+			if cerr != nil && start && s.committed {
+				cerr = errors.Join(cerr, s.restore())
+			} else if cerr != nil && start {
+				RemoveKept(s.dst)
+			}
 		}
 		if cerr != nil {
 			if len(replaced) == 0 {
 				return nil, cerr
 			}
-			return replaced, fmt.Errorf("replaced %s but %w", strings.Join(replaced, ", "), cerr)
+			return replaced, fmt.Errorf("replaced %s but %w", strings.Join(paths(replaced), ", "), cerr)
 		}
-		replaced = append(replaced, s.Path())
+		replaced = append(replaced, s)
 	}
 	return replaced, nil
 }
@@ -370,7 +413,63 @@ func privateStageDir() (string, error) {
 }
 
 // currentUID is this user, a variable so a test can be another one.
-var currentUID = func() uint32 { return uint32(os.Getuid()) }
+var currentUID = func() uint32 { return uint32(os.Geteuid()) }
+
+// CheckAutomatic refuses a release that an update nobody asked for must not
+// install: one that does not move the running client forward, or that the
+// client's own channel does not take.
+func CheckAutomatic(m Manifest) error {
+	if err := Downgrade(Running(), m.Release()); err != nil {
+		return err
+	}
+	return m.AcceptedOn(Running().Channel)
+}
+
+// InstalledBehind reads the version of the binary at self and reports
+// whether tag is ahead of it by the server gate's order, with the builds
+// their signed manifests carry. The caller holds Lock, so another process
+// that just updated is seen.
+func InstalledBehind(ctx context.Context, baseURL, self, tag string) (installed string, behind bool, err error) {
+	if installed, err = ReportedVersion(self); err != nil {
+		return "", false, fmt.Errorf("read the version of %s: %w", self, err)
+	}
+	if installed == tag {
+		return installed, false, nil
+	}
+	target, err := fetchManifest(ctx, baseURL, tag)
+	if err != nil {
+		return "", false, err
+	}
+	release := Running()
+	if installed != release.Version {
+		m, merr := fetchManifest(ctx, baseURL, installed)
+		if merr != nil {
+			return "", false, fmt.Errorf("order the installed %s: %w", installed, merr)
+		}
+		release = m.Release()
+	}
+	return installed, Ahead(target.Release(), release), nil
+}
+
+// staleStaged is older than any download still under way: an update from
+// before Lock stages here without taking it.
+const staleStaged = time.Hour
+
+// removeStaleStaged removes the files stageIn left beside dst in processes
+// that were killed.
+func removeStaleStaged(dst string) {
+	dir := filepath.Dir(dst)
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		suffix, ok := strings.CutPrefix(e.Name(), "."+filepath.Base(dst)+".update-")
+		if !ok || suffix == "" || strings.Trim(suffix, "0123456789") != "" || !e.Type().IsRegular() {
+			continue
+		}
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > staleStaged {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+}
 
 // soleOwnerTop is where CheckSoleOwner stops walking up.
 var soleOwnerTop = "/"

@@ -29,7 +29,11 @@ func printError(w io.Writer, err error) {
 }
 
 func main() {
-	isRerun = takeRerunMark()
+	if isRerun = takeRerunMark(); isRerun {
+		if self, err := executablePath(); err == nil {
+			selfupdate.RemoveKept(self)
+		}
+	}
 	selfupdate.RemoveOld()
 	if err := cli.AcceptNewRunHosts(); err != nil {
 		fmt.Fprintln(os.Stderr, cli.SelfCommand()+":", err)

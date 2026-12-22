@@ -35,7 +35,7 @@ func init() {
 }
 
 func runMessage(args []string) error {
-	send, err := parseMessage(args, os.Stdin)
+	send, err := parseMessage(args, stdin)
 	if err != nil {
 		return err
 	}
@@ -209,7 +209,6 @@ func stdinText(value, what string, stdin io.Reader) (string, error) {
 	if value != "-" {
 		return value, nil
 	}
-	stdinRead = true
 	raw, err := io.ReadAll(stdin)
 	if err != nil {
 		return "", fmt.Errorf("read %s from stdin: %w", what, err)
