@@ -123,3 +123,58 @@ func TestATeamWithNoPartOfTheMachineStartsNothing(t *testing.T) {
 		t.Fatalf("the same create once the team has a part = %v", reply)
 	}
 }
+
+// A stop that was answered before, sent again after the session woke, is
+// answered from the record and gives up nothing: the floor is the later
+// wake's. The wake itself, sent again, asks for no second floor.
+func TestAStopSentAgainAfterAWakeLeavesTheWakesFloor(t *testing.T) {
+	h := newLot(t, true)
+	a, _ := accounted(t, h, teamA)
+	ctx, _ := h.on(teamA, firstOfA)
+	id := wakepool.ID{Team: teamA, Session: "run-1"}
+	if reply := h.create(ctx, h.stated(teamA, firstOfA, nil), createCall("op-create", 2)); reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("the create = %v", reply)
+	}
+	if reply := h.boot(ctx, bootCall("op-boot", 3)); reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("the first boot = %v", reply)
+	}
+	stop := func() *hostpb.CallReply {
+		t.Helper()
+		reply, err := h.service.Call(ctx, &hostpb.CallRequest{OpId: "op-stop", RunId: "run-1", Generation: 1, Seq: 4, Op: "stop"})
+		if err != nil || reply.GetStatus() != hostcall.StatusDone {
+			t.Fatalf("the stop = %v, %v", reply, err)
+		}
+		return reply
+	}
+	stop()
+	h.stop()
+	if _, held := a.Holding(id); held {
+		t.Fatal("a stopped session holds a floor")
+	}
+	wake := func() *hostpb.CallReply {
+		t.Helper()
+		reply, err := h.service.Call(ctx, laterBoot("op-again", 5))
+		if err != nil || reply.GetStatus() != hostcall.StatusDone {
+			t.Fatalf("the later boot = %v, %v", reply, err)
+		}
+		return reply
+	}
+	wake()
+	woken, held := a.Holding(id)
+	if !held {
+		t.Fatal("a session that woke holds no floor")
+	}
+
+	if again := stop(); !again.GetRepeat() {
+		t.Fatalf("the stop sent again was carried out: %v", again)
+	}
+	if now, still := a.Holding(id); !still || now != woken {
+		t.Errorf("the stop sent again left the floor %+v, held: %v; the wake held %+v", now, still, woken)
+	}
+	if again := wake(); !again.GetRepeat() || h.starts(teamA) != 2 {
+		t.Errorf("the wake sent again = %v, with %d starts", again, h.starts(teamA))
+	}
+	if now, still := a.Holding(id); !still || now != woken {
+		t.Errorf("the wake sent again left the floor %+v, held: %v; it held %+v", now, still, woken)
+	}
+}
