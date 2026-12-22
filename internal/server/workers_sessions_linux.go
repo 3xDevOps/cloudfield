@@ -141,21 +141,44 @@ func (s *workerSessions) eligible(ctx context.Context, worker string) error {
 // Call keeps the checkout a create's spec names, with the record of its
 // pack, before the lifecycle takes the create: its stage sends that
 // checkout. A session on workers has exactly one. A create whose worker
-// is already selected is passed on only while that worker is eligible.
+// is already selected is passed on only while that worker is eligible,
+// and a create that is reserved already keeps the end its reservation
+// was stored with.
 func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
-	if req.GetOp() == "create" {
-		checkouts := req.GetSpec().GetCheckouts()
-		if len(checkouts) != 1 {
-			return nil, fmt.Errorf("server: the create of session %s names %d checkouts, and a session on workers has one", req.GetRunId(), len(checkouts))
-		}
-		if err := h.s.packs.name(req.GetRunId(), req.GetGeneration(), checkouts[0]); err != nil {
-			return nil, err
-		}
-		if err := h.s.selected(ctx, req.GetRunId(), req.GetGeneration()); err != nil {
-			return nil, err
-		}
+	if req.GetOp() != "create" {
+		return h.Hosts.Call(ctx, host, req)
 	}
-	return h.Hosts.Call(ctx, host, req)
+	checkouts := req.GetSpec().GetCheckouts()
+	if len(checkouts) != 1 {
+		return nil, fmt.Errorf("server: the create of session %s names %d checkouts, and a session on workers has one", req.GetRunId(), len(checkouts))
+	}
+	if err := h.s.packs.name(req.GetRunId(), req.GetGeneration(), checkouts[0]); err != nil {
+		return nil, err
+	}
+	if err := h.s.selected(ctx, req.GetRunId(), req.GetGeneration()); err != nil {
+		return nil, err
+	}
+	endBy, reserved, err := h.s.reservedEndBy(req.GetRunId(), req.GetGeneration())
+	if err != nil {
+		return nil, err
+	}
+	hosts := h.Hosts
+	if reserved {
+		hosts.EndBy = func(time.Time) time.Time { return endBy }
+	}
+	return hosts.Call(ctx, host, req)
+}
+
+// reservedEndBy is the latest the sandbox of generation of run may exist,
+// as its reservation stored it when the create was first asked, and false
+// while nothing is reserved. A create asked again is asked with that very
+// time: one counted from the later clock would be another create.
+func (s *workerSessions) reservedEndBy(run string, generation int64) (time.Time, bool, error) {
+	r, ok, err := s.placer.Reservation(run, generation)
+	if err != nil || !ok {
+		return time.Time{}, false, err
+	}
+	return r.Request.EndBy.Time, true, nil
 }
 
 // Checkout answers the checkout of run's create at generation from the
