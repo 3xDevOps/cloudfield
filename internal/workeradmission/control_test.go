@@ -178,17 +178,19 @@ func TestNewControlRefusesWhatLacksAPart(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, edit := range map[string]func(*ControlConfig){
-		"no source":           func(cfg *ControlConfig) { cfg.Source = nil },
-		"a source not made":   func(cfg *ControlConfig) { cfg.Source = func(Reports) (Source, error) { return nil, nil } },
-		"a source that fails": func(cfg *ControlConfig) { cfg.Source = func(Reports) (Source, error) { return nil, errors.New("no contract") } },
-		"no directory":        func(cfg *ControlConfig) { cfg.Dir = "" },
-		"no anchor":           func(cfg *ControlConfig) { cfg.Anchor = nil },
-		"no pinned reader":    func(cfg *ControlConfig) { cfg.Reader = "" },
-		"no clock":            func(cfg *ControlConfig) { cfg.Now = nil },
-		"no randomness":       func(cfg *ControlConfig) { cfg.Rand = nil },
-		"no interval":         func(cfg *ControlConfig) { cfg.Every = 0 },
-		"no timeout":          func(cfg *ControlConfig) { cfg.Timeout = 0 },
-		"no failure report":   func(cfg *ControlConfig) { cfg.Failed = nil },
+		"no source":         func(cfg *ControlConfig) { cfg.Source = nil },
+		"a source not made": func(cfg *ControlConfig) { cfg.Source = func(Reports) (Source, error) { return nil, nil } },
+		"a source that fails": func(cfg *ControlConfig) {
+			cfg.Source = func(Reports) (Source, error) { return nil, errors.New("no contract") }
+		},
+		"no directory":      func(cfg *ControlConfig) { cfg.Dir = "" },
+		"no anchor":         func(cfg *ControlConfig) { cfg.Anchor = nil },
+		"no pinned reader":  func(cfg *ControlConfig) { cfg.Reader = "" },
+		"no clock":          func(cfg *ControlConfig) { cfg.Now = nil },
+		"no randomness":     func(cfg *ControlConfig) { cfg.Rand = nil },
+		"no interval":       func(cfg *ControlConfig) { cfg.Every = 0 },
+		"no timeout":        func(cfg *ControlConfig) { cfg.Timeout = 0 },
+		"no failure report": func(cfg *ControlConfig) { cfg.Failed = nil },
 	} {
 		cfg := whole
 		edit(&cfg)

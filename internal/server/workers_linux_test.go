@@ -342,8 +342,10 @@ func TestWorkersCreateOnlyOnAnAdmittedLink(t *testing.T) {
 		t.Fatalf("admitted = %+v, %v", got, err)
 	}
 	for name, edit := range map[string]func(*workercheck.Admission){
-		"another create":   func(a *workercheck.Admission) { a.CreateID = "other" },
-		"another order":    func(a *workercheck.Admission) { a.GrantID = "2222222222222222222222222222222222222222222222222222222222222222" },
+		"another create": func(a *workercheck.Admission) { a.CreateID = "other" },
+		"another order": func(a *workercheck.Admission) {
+			a.GrantID = "2222222222222222222222222222222222222222222222222222222222222222"
+		},
 		"another epoch":    func(a *workercheck.Admission) { a.Epoch = 4 },
 		"another seq":      func(a *workercheck.Admission) { a.Seq = 6 },
 		"a lease":          func(a *workercheck.Admission) { a.LeaseID = workersRef },
