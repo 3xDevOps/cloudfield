@@ -139,10 +139,18 @@ func ResolveLaunchAccountIn(ctx context.Context, st store.Store, actor domain.Me
 // Measured is the highest used share of each account's quota windows, for
 // the accounts whose usage could be read, Unknown for a candidate whose
 // usage could not be read but may still be chosen, and OnCredits for a login
-// with only usage credits left. A login at its owner's lower usage limit is
-// 100, so ExhaustedPercent or more means exhausted whatever the limit.
-// Select writes to it, so one Measured serves one choice at a time.
+// with only usage credits left. ExhaustedPercent or more means exhausted
+// whatever the login's usage limit. Until Select, a login at its owner's
+// lower limit is heldAtLimit plus its reading. Select judges every
+// candidate by its owner's settings then and writes back what it comes to:
+// its reading, or 100 where a lower limit exhausts it. So one Measured serves
+// one choice at a time.
 type Measured map[domain.Account]float64
+
+// heldAtLimit is added to the reading of a login that its lower usage limit
+// exhausts, so that Select can judge it again without another read. A
+// reading is at most 100, so a value above that is always such a login.
+const heldAtLimit = 100
 
 // Unknown is the Measured value of a candidate whose usage could not be read.
 const Unknown = -1
@@ -178,7 +186,7 @@ func Measure(ctx context.Context, st store.Store, usage QuotaReader, launcher do
 	if err != nil {
 		return nil, err
 	}
-	used = measuredAs(used, settings, requested, harness)
+	used = recordedAs(used, settings, requested, harness)
 	measured := Measured{requested: used}
 	if used != OnCredits && used < ExhaustedPercent {
 		return measured, nil
@@ -278,7 +286,7 @@ func measureCandidates(ctx context.Context, st store.Store, usage QuotaReader, l
 			} else if !ok {
 				used = Unknown
 			} else {
-				used = measuredAs(used, c.settings, c.account, harness)
+				used = recordedAs(used, c.settings, c.account, harness)
 			}
 			mu.Lock()
 			measured[c.account] = used
@@ -299,9 +307,11 @@ type Launchable func(ctx context.Context, account domain.Account) (bool, error)
 // launch on requested and holds the shared authorization mutex until the
 // scheduler's durable launch boundary, so each candidate needs only its
 // account authorization checked here; a login Measure could not read, or
-// launchable refuses, is never chosen, and one measured OnCredits that may
-// no longer spend them, or whose usage limit was lowered to what it reads,
-// counts as exhausted, which Select records in measured for the caller. A
+// launchable refuses, is never chosen. The usage limits and credits switches
+// are those read here, not at Measure: a login measured OnCredits that may no
+// longer spend them, or whose limit was lowered to what it reads, counts as
+// exhausted, and one whose limit was raised above its reading has usage left.
+// Select records in measured what each comes to, for the caller. A
 // requested login Measure recorded as Unknown is the first Unknown
 // candidate. Candidates come in three groups: the
 // requested account's other logins in its owner's order; the launcher's own
@@ -319,14 +329,13 @@ func Select(ctx context.Context, st store.Store, measured Measured, launcher dom
 		return requested, nil
 	}
 	used, ok := measured[requested]
-	if ok && used < ExhaustedPercent {
+	if ok && (used < ExhaustedPercent || used > heldAtLimit) {
 		settings, err := LoginSettings(ctx, st, requested, harness)
 		if err != nil {
 			return requested, fmt.Errorf("read the requested login's usage limit and credits: %w", err)
 		}
-		if !hasUsageLeft(used, settings, requested, harness) {
-			used, measured[requested] = 100, 100
-		}
+		used = judgedNow(used, settings, requested, harness)
+		measured[requested] = used
 	}
 	if !ok || (used != Unknown && used < ExhaustedPercent) {
 		return requested, nil
@@ -334,6 +343,11 @@ func Select(ctx context.Context, st store.Store, measured Measured, launcher dom
 	candidates, err := candidates(ctx, st, launcher, requested, harness, policy)
 	if err != nil {
 		return requested, fmt.Errorf("list fallback accounts: %w", err)
+	}
+	for _, c := range candidates {
+		if share, ok := measured[c.account]; ok {
+			measured[c.account] = judgedNow(share, c.settings, c.account, harness)
+		}
 	}
 	var (
 		failures []error
@@ -358,10 +372,6 @@ func Select(ctx context.Context, st store.Store, measured Measured, launcher dom
 		}
 		used, ok := measured[c.account]
 		if !ok || used >= ExhaustedPercent || (used == Unknown && unknown != nil) {
-			continue
-		}
-		if !hasUsageLeft(used, c.settings, c.account, harness) {
-			measured[c.account] = 100
 			continue
 		}
 		if launchable != nil {
@@ -577,13 +587,28 @@ func measuredAs(used float64, login domain.AgentLogin, account domain.Account, h
 	return used
 }
 
-// hasUsageLeft reports whether a login Measure recorded as used still has
-// usage left by its owner's settings now. An Unknown one may have.
-func hasUsageLeft(used float64, login domain.AgentLogin, account domain.Account, harness string) bool {
-	if used == OnCredits {
-		return login.SpendsCredits() && !ranOutRecently(account, harness, time.Now())
+// recordedAs is measuredAs for Select to judge again: a login at a usage
+// limit its owner lowered keeps its reading, over heldAtLimit.
+func recordedAs(used float64, login domain.AgentLogin, account domain.Account, harness string) float64 {
+	if login.UsageLimit < domain.NoUsageLimit && exhausted(used, login.UsageLimit) {
+		return heldAtLimit + used
 	}
-	return !exhausted(used, login.UsageLimit)
+	return measuredAs(used, login, account, harness)
+}
+
+// judgedNow is what a value Measure recorded comes to by login's settings
+// now. One from ExhaustedPercent to 100 stays: it can stand for a login its
+// run already used.
+func judgedNow(used float64, login domain.AgentLogin, account domain.Account, harness string) float64 {
+	switch {
+	case used > heldAtLimit:
+		return measuredAs(used-heldAtLimit, login, account, harness)
+	case used == OnCredits && (!login.SpendsCredits() || ranOutRecently(account, harness, time.Now())):
+		return 100
+	case used >= 0 && used < ExhaustedPercent && exhausted(used, login.UsageLimit):
+		return 100
+	}
+	return used
 }
 
 // usedPercent reports the highest used share of account's quota windows in

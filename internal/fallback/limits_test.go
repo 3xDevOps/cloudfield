@@ -142,6 +142,74 @@ func TestSelectChecksTheUsageLimitAgain(t *testing.T) {
 	}
 }
 
+// An owner who raises a login's usage limit while the usage is read gets the
+// login back in its place, at its raw reading, before a later one that would
+// spend usage credits. One still at its limit stays exhausted.
+func TestSelectTakesALoginWhoseUsageLimitWasRaised(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		used    float64
+		credits bool
+		raised  int
+		want    string
+		value   float64
+	}{
+		{"to no limit", 70, false, 100, "Lena/work", 70},
+		{"above its reading", 70, false, 75, "Lena/work", 70},
+		{"to its reading", 70, false, 70, "Lena/spare", 100},
+		{"below its reading", 70, false, 65, "Lena/spare", 100},
+		{"not at all", 70, false, 60, "Lena/spare", 100},
+		{"at the plan limit", 97, false, 100, "Lena/spare", 97},
+		{"at the plan limit, on credits", 97, true, 100, "Lena/work", OnCredits},
+		{"at the plan limit, on credits it may not reach", 97, true, 90, "Lena/spare", 100},
+	} {
+		for _, move := range []bool{false, true} {
+			t.Run(map[bool]string{false: "launch ", true: "move "}[move]+tc.name, func(t *testing.T) {
+				w := newLoginWorld(t, "Lena/work", "Lena/spare")
+				w.limitUsage(t, map[string]int{"Lena/work": 60})
+				w.spendCredits(t, "Lena/spare")
+				if tc.credits {
+					w.spendCredits(t, "Lena/work")
+				}
+				lena, from, work := w.ids["Lena"], w.logins["Lena/default"], w.logins["Lena/work"]
+				usage := usageByLogin{from: 97, work: tc.used, w.logins["Lena/spare"]: 97}
+				var measured Measured
+				var err error
+				if move {
+					measured, err = MeasureNext(t.Context(), w.db, usage, lena, from, nil, "claude", domain.AccountFallback{})
+				} else {
+					measured, err = Measure(t.Context(), w.db, usage, lena, from, "claude", domain.AccountFallback{})
+				}
+				if err != nil || measured[work] < ExhaustedPercent {
+					t.Fatalf("measured %v, %v; want work exhausted at its limit of 60", measured, err)
+				}
+				w.limitUsage(t, map[string]int{"Lena/work": tc.raised})
+				got, excluded := Select(t.Context(), w.db, measured, lena, from, "claude", []domain.WorkspaceID{w.ws}, domain.AccountFallback{}, nil)
+				if excluded != nil || w.name(got) != tc.want || measured[work] != tc.value {
+					t.Fatalf("chose %s, %v, with work measured %v; want %s, work at %v", w.name(got), excluded, measured[work], tc.want, tc.value)
+				}
+			})
+		}
+	}
+}
+
+// The login a launch starts from stays its start once its limit is raised
+// above what it read.
+func TestSelectKeepsARequestedLoginWhoseUsageLimitWasRaised(t *testing.T) {
+	w := newLoginWorld(t, "Lena/work")
+	w.limitUsage(t, map[string]int{"Lena/default": 60})
+	lena, requested := w.ids["Lena"], w.logins["Lena/default"]
+	measured, err := Measure(t.Context(), w.db, usageByLogin{requested: 70, w.logins["Lena/work"]: 0}, lena, requested, "claude", domain.AccountFallback{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.limitUsage(t, map[string]int{"Lena/default": 100})
+	got, excluded := Select(t.Context(), w.db, measured, lena, requested, "claude", []domain.WorkspaceID{w.ws}, domain.AccountFallback{}, nil)
+	if excluded != nil || got != requested || measured[requested] != 70 {
+		t.Fatalf("chose %s, %v, measured %v; want Lena/default at 70", w.name(got), excluded, measured[requested])
+	}
+}
+
 // A login's own limit judges the windows a choice goes by; any other window
 // only runs out at the plan's.
 func TestSpent(t *testing.T) {
