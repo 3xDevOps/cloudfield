@@ -89,8 +89,11 @@ func (b *builderStandIn) PrepareWorkerReplacement(ctx context.Context, run domai
 		return errors.New("its record keeps no layout")
 	}
 	b.built++
-	return hand(ctx, runtime.Spec{CreationKey: string(run), Image: "aether/standard:1"}, b.layout)
+	return hand(ctx, runtime.Spec{CreationKey: string(run), Image: builtImage}, b.layout)
 }
+
+// builtImage is the image of the spec builderStandIn hands over.
+const builtImage = "aether/standard:1"
 
 // translatorStandIn answers as the VM runtime does for the spec the
 // controller's fixture can stage: a value of the caller's own at every
@@ -98,11 +101,20 @@ func (b *builderStandIn) PrepareWorkerReplacement(ctx context.Context, run domai
 type translatorStandIn struct {
 	spec  *hostpb.HostSpec
 	ports map[uint32]string
-	calls int
+	// run and generation are the session and the generation it is to be
+	// asked for: it refuses a spec of another session or image, and
+	// another generation, as a bridge that dropped one would hand it.
+	run        string
+	generation int64
+	calls      int
 }
 
-func (r *translatorStandIn) PrepareReplacement(_ context.Context, _ runtime.Spec, _ int64, layout string) (vm.Prepared, error) {
+func (r *translatorStandIn) PrepareReplacement(_ context.Context, spec runtime.Spec, generation int64, layout string) (vm.Prepared, error) {
 	r.calls++
+	if spec.CreationKey != r.run || spec.Image != builtImage || generation != r.generation {
+		return vm.Prepared{}, fmt.Errorf("asked to translate session %q with image %q at generation %d; want %q, %q and %d",
+			spec.CreationKey, spec.Image, generation, r.run, builtImage, r.generation)
+	}
 	sum, err := vm.Layout(r.spec)
 	switch {
 	case err != nil:
@@ -134,7 +146,9 @@ func TestAReplacementTakesWhatOneCallPrepared(t *testing.T) {
 	if err := s.db.CreateMember(ctx, member); err != nil {
 		t.Fatal(err)
 	}
-	row := &domain.Run{WorkspaceID: ws.ID, MemberID: member.ID, Task: "t", Harness: "codex", Mode: domain.LaunchTUI, Status: domain.RunQueued,
+	// An Enhanced Codex session of one repository, the only kind the
+	// scheduler prepares a replacement for.
+	row := &domain.Run{WorkspaceID: ws.ID, MemberID: member.ID, Task: "t", Harness: "codex", Mode: domain.LaunchACP, ACP: true, Status: domain.RunQueued,
 		Branch: "work", BaseBranch: "main", BaseCommit: "c1"}
 	if err := s.db.CreateRun(ctx, row); err != nil {
 		t.Fatal(err)
@@ -167,7 +181,7 @@ func TestAReplacementTakesWhatOneCallPrepared(t *testing.T) {
 	}
 	ports := map[uint32]string{1025: filepath.Join(e.dir, "coord.sock")}
 	build := &builderStandIn{placements: s}
-	translate := &translatorStandIn{spec: specAt(2, "A=2"), ports: ports}
+	translate := &translatorStandIn{spec: specAt(2, "A=2"), ports: ports, run: id, generation: 2}
 	prepared := preparedBy(build, translate)
 
 	// Not yet on a worker: the preparation is refused, and no row is
@@ -254,7 +268,11 @@ func TestAReplacementTakesWhatOneCallPrepared(t *testing.T) {
 	if err != nil || !ok || target.Worker != dst.Worker || target.Generation != 2 {
 		t.Fatalf("the replacement is for %+v, reserved as %+v, %v, %v", target, dst, ok, err)
 	}
-	if sum, _ := workerplacement.SpecSum(translate.spec); dst.Spec != sum {
+	sum, err := workerplacement.SpecSum(translate.spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dst.Spec != sum {
 		t.Fatalf("the destination is reserved for another spec than the one this call prepared")
 	}
 	if build.built != built+1 || translate.calls != translated+1 {
