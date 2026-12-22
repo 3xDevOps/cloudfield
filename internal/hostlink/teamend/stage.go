@@ -1,0 +1,222 @@
+//go:build linux
+
+package teamend
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+
+	"golang.org/x/crypto/ssh"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/3xDevOps/cloudfield/internal/fleetsession"
+	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/hoststage"
+	"github.com/3xDevOps/cloudfield/internal/hostvm"
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/3xDevOps/cloudfield/internal/workerdisks"
+)
+
+// Disks is the part of *workerdisks.Provider a stage stream ends in.
+type Disks interface {
+	StageState(ctx context.Context, b hostvm.Binding, dirs []string, state workerdisks.Image) error
+	StageCheckout(ctx context.Context, b hostvm.Binding, image workerdisks.Image) error
+	Prepare(ctx context.Context, b hostvm.Binding) error
+	Discard(ctx context.Context, b hostvm.Binding) error
+	Held(team teamkey.Key, run string, generation int64) (workerdisks.Held, error)
+}
+
+// Stage is this machine's end of the stage streams of its teams'
+// controllers. Every field is set.
+type Stage struct {
+	Sessions *fleetsession.Sessions
+	Disks    Disks
+	// Packs is the stager of team's own staged content.
+	Packs func(team teamkey.Key) (*hoststage.Stager, error)
+	// Scratch is a directory only this machine's own service reads, on
+	// the filesystem of its disks. What a stream brought is held there
+	// until it is kept or its stream ends.
+	Scratch string
+	// Unmake removes the VM this machine made under exactly b's create,
+	// if it made one, before b's disks are discarded.
+	Unmake func(ctx context.Context, link *workercheck.Link, b hostvm.Binding) error
+}
+
+// serve takes one stage stream of link's connection. The team is the
+// link's: a stream names none. What it refuses it answers only as
+// refused, since the reason may name this machine's paths.
+func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewChannel) {
+	ch, reqs, err := nc.Accept()
+	if err != nil {
+		return
+	}
+	go ssh.DiscardRequests(reqs)
+	defer func() { _ = ch.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = ch.Close() })
+	defer stop()
+	ctx = fleetsession.WithLink(ctx, link)
+	// answer says whether the step went on, and writes so.
+	answer := func(step string, refusal error) bool {
+		line := linkwire.Taken
+		if refusal != nil {
+			line = linkwire.Refused
+			slog.Warn("teamend: a stage stream is refused", "team", link.Team, "step", step, "error", refusal)
+		}
+		return linkwire.WriteLine(ch, line) == nil && refusal == nil
+	}
+	h, b, err := s.header(ctx, ch)
+	if err != nil {
+		answer("header", err)
+		return
+	}
+	held, err := s.receive(ctx, ch, h, b)
+	defer func() {
+		for _, path := range held {
+			_ = os.Remove(path)
+		}
+	}()
+	if !answer(h.Op, err) {
+		return
+	}
+	// A stream that ends here leaves nothing: only held, removed above.
+	if line, lineErr := linkwire.ReadLine(ch); lineErr != nil || line != linkwire.Commit {
+		return
+	}
+	answer(h.Op, s.keep(ctx, link, h, b, held))
+}
+
+// header reads the stream's header for the team the session path names
+// for ctx's link now.
+func (s *Stage) header(ctx context.Context, ch io.Reader) (linkwire.Header, hostvm.Binding, error) {
+	team, err := s.Sessions.Team(ctx)
+	if err != nil {
+		return linkwire.Header{}, hostvm.Binding{}, err
+	}
+	h, err := linkwire.ReadHeader(ch)
+	if err != nil {
+		return linkwire.Header{}, hostvm.Binding{}, err
+	}
+	checkout := &hostpb.CheckoutStage{}
+	if err = proto.Unmarshal(h.Checkout, checkout); err != nil {
+		return linkwire.Header{}, hostvm.Binding{}, err
+	}
+	return h, hostvm.Binding{Team: team, Run: h.Run, Generation: h.Generation, Create: h.Create, Checkout: checkout}, nil
+}
+
+// holes writes to a file and leaves a hole for each write that is all
+// zeros: a checkout's image is as long as its disk may grow.
+type holes struct{ f *os.File }
+
+func (w holes) Write(p []byte) (int, error) {
+	if len(bytes.Trim(p, "\x00")) != 0 {
+		return w.f.Write(p)
+	}
+	_, err := w.f.Seek(int64(len(p)), io.SeekCurrent)
+	return len(p), err
+}
+
+// receive takes the bytes of h's images off the stream: a pack into the
+// team's staged packs, which a checkout names by commit and digest, and
+// each disk image into a file under Scratch, returned by its name in the
+// header, where no create finds it.
+func (s *Stage) receive(ctx context.Context, ch io.Reader, h linkwire.Header, b hostvm.Binding) (map[string]string, error) {
+	held := map[string]string{}
+	// The images come in this order.
+	for _, name := range []string{"state", "park"} {
+		image := map[string]*linkwire.Image{"state": h.State, "park": h.Park}[name]
+		if image == nil {
+			continue
+		}
+		digest, err := image.Sum()
+		if err != nil {
+			return held, err
+		}
+		tmp, err := os.CreateTemp(s.Scratch, "received-*")
+		if err != nil {
+			return held, err
+		}
+		held[name] = tmp.Name()
+		sum := sha256.New()
+		_, copyErr := io.CopyN(io.MultiWriter(holes{tmp}, sum), ch, image.Size)
+		// A hole at the end is no byte of the file until this.
+		if err = errors.Join(copyErr, tmp.Truncate(image.Size), tmp.Close()); err != nil {
+			return held, err
+		}
+		if [sha256.Size]byte(sum.Sum(nil)) != digest {
+			return held, fmt.Errorf("the %s image is not of the digest it was sent with", name)
+		}
+	}
+	if h.Pack != nil {
+		if _, err := h.Pack.Sum(); err != nil {
+			return held, err
+		}
+		packs, err := s.Packs(b.Team)
+		if err != nil {
+			return held, err
+		}
+		body := io.LimitReader(ch, h.Pack.Size)
+		err = packs.Receive(ctx)(hoststage.Header{
+			Kind: hoststage.KindPack, Digest: "sha256:" + h.Pack.Digest, Size: h.Pack.Size, Commit: b.Checkout.GetCommit(),
+		}, body)
+		// A pack held already is not read: the stream goes on past it.
+		if _, drainErr := io.Copy(io.Discard, body); err != nil || drainErr != nil {
+			return held, errors.Join(err, drainErr)
+		}
+	}
+	return held, nil
+}
+
+// keep puts what was received where a create of exactly b finds it, while
+// the session path still names b's team for the link.
+func (s *Stage) keep(ctx context.Context, link *workercheck.Link, h linkwire.Header, b hostvm.Binding, held map[string]string) error {
+	if team, err := s.Sessions.Team(ctx); err != nil || team != b.Team {
+		return errors.Join(err, errors.New("the link is no longer its team's"))
+	}
+	image := func(name string, of *linkwire.Image) (workerdisks.Image, func(), error) {
+		digest, err := of.Sum()
+		if err != nil {
+			return workerdisks.Image{}, nil, err
+		}
+		f, err := os.Open(held[name])
+		if err != nil {
+			return workerdisks.Image{}, nil, err
+		}
+		return workerdisks.Image{Data: f, Size: of.Size, Digest: digest}, func() { _ = f.Close() }, nil
+	}
+	switch h.Op {
+	case linkwire.OpFresh:
+		return s.Disks.Prepare(ctx, b)
+	case linkwire.OpDiscard:
+		// The VM made under the create goes before its disks.
+		if err := s.Unmake(ctx, link, b); err != nil {
+			return err
+		}
+		return s.Disks.Discard(ctx, b)
+	}
+	state, closeState, err := image("state", h.State)
+	if err != nil {
+		return err
+	}
+	defer closeState()
+	if err = s.Disks.StageState(ctx, b, h.Dirs, state); err != nil || h.Park == nil {
+		return err
+	}
+	park, closePark, err := image("park", h.Park)
+	if err == nil {
+		defer closePark()
+		err = s.Disks.StageCheckout(ctx, b, park)
+	}
+	if err != nil {
+		// A state disk with no checkout is no replacement.
+		return errors.Join(err, s.Disks.Discard(ctx, b))
+	}
+	return nil
+}
