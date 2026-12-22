@@ -288,8 +288,11 @@ func (f *Freezer) thaws() uint64 {
 	return n
 }
 
-// thaw lets the group run and lifts the fence.
-func (f *Freezer) thaw(ctx context.Context) error {
+// thaw lets the group run and lifts the fence, for the primary.
+func (f *Freezer) thaw(ctx context.Context) error { return f.lift(ctx, "primary") }
+
+// lift lets the group run and lifts the fence, for by.
+func (f *Freezer) lift(ctx context.Context, by string) error {
 	if err := selfupdate.WriteFileAtomic(f.thawsPath(), []byte(strconv.FormatUint(f.thaws()+1, 10)+"\n")); err != nil {
 		return err
 	}
@@ -301,7 +304,7 @@ func (f *Freezer) thaw(ctx context.Context) error {
 		return err
 	}
 	f.setUnconfirmed(nil)
-	f.log(map[string]any{"event": "thawed", "by": "primary"})
+	f.log(map[string]any{"event": "thawed", "by": by})
 	return nil
 }
 
