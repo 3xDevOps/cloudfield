@@ -197,6 +197,9 @@ type evidenceSite struct {
 	s     *workerSessions
 	fleet string
 	shown map[string]WorkerEvidence
+	// given is the evidence the server was started with, as its caller
+	// still holds it.
+	given *WorkerBuild
 }
 
 func newEvidenceSite(t *testing.T) (*evidenceSite, workerplacement.Reservation) {
@@ -242,6 +245,7 @@ func newEvidenceSite(t *testing.T) (*evidenceSite, workerplacement.Reservation) 
 			return shown, nil
 		},
 	}
+	e.given = cfg.Build
 	links, err := startWorkerSessions(cfg, dir, site.policy, db, objects, func() *gitengine.Engine { return nil }, &streamTestHomes{})
 	if err != nil {
 		t.Fatal(err)
@@ -341,9 +345,48 @@ func TestACreateIsStagedOnlyOnAWorkerShownToRunTheBuild(t *testing.T) {
 	if err := s.stage(ctx, "run-1", r); err == nil || bound() {
 		t.Fatalf("a stage was bound on a worker outside the set: %v", err)
 	}
+	// A create that was selected before, as one sent before a restart is,
+	// does not leave again for a worker outside the set, and a boot does
+	// not either: both stop before the lifecycle is asked.
+	answered, err := s.packs.stage("run-1", 1, "c1", "work", "main", func(w io.Writer) error {
+		_, writeErr := w.Write([]byte("pack"))
+		return writeErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answered.Target = "/work"
+	for _, op := range []string{"create", "boot"} {
+		_, err = hosts.Call(ctx, "", &hostpb.CallRequest{Op: op, RunId: "run-1", Generation: 1, Spec: &hostpb.HostSpec{Checkouts: []*hostpb.CheckoutStage{answered}}})
+		if err == nil || !strings.Contains(err.Error(), "is not one a create may be staged on") {
+			t.Fatalf("a %s for a worker outside the set was not stopped by its worker: %v", op, err)
+		}
+	}
 	// With no evidence at all nothing passes.
 	s.build = nil
 	if err := hosts.SameBuild(ctx); err == nil || bound() {
 		t.Fatalf("a controller with no evidence passed: %v", err)
+	}
+}
+
+// The set of workers and the evidence are the server's own from its
+// start: what its caller changes afterwards reaches neither.
+func TestTheEligibleSetIsFixedAtStart(t *testing.T) {
+	e, r := newEvidenceSite(t)
+	ctx := t.Context()
+	hosts := e.s.hosts().(workerHosts)
+	e.shown["w2"] = e.shown["w1"]
+	e.given.Eligible[0] = "w2"
+	e.given.Eligible = append(e.given.Eligible, "w3")
+	e.given.Artifact = strings.Repeat("0", 64)
+	e.given.Worker = func(context.Context, string) (WorkerEvidence, error) { return WorkerEvidence{}, errors.New("changed") }
+	if err := hosts.SameBuild(ctx); err != nil {
+		t.Fatalf("a change of the caller's evidence reached the server: %v", err)
+	}
+	if err := e.s.eligible(ctx, r.Worker); err != nil {
+		t.Fatalf("the selected worker left the set with the caller's change: %v", err)
+	}
+	if err := e.s.eligible(ctx, "w2"); err == nil {
+		t.Fatal("a worker the caller added after the start is in the set")
 	}
 }
