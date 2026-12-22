@@ -259,7 +259,7 @@ func (w *Worker) heldVM(o RetireHeldVMOrder, team teamkey.Key) (int, error) {
 	}
 	r := w.state.VMs[at]
 	switch {
-	case r.Controller == "" || r.Controller == current.Controller:
+	case r.Controller == "" || r.Controller == current.Controller || !displaced(&w.state, r):
 		return -1, fmt.Errorf("%w: %s of %s", ErrCurrentKey, o.Session, team)
 	case r.Generation != o.Generation:
 		return -1, fmt.Errorf("%w: %s is at generation %d, not %d", ErrGeneration, o.Session, r.Generation, o.Generation)
