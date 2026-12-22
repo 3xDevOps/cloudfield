@@ -15,13 +15,13 @@ export type RailWidths = {
 
 /**
  * What the agent rail draws: how many agents beside the chosen one, and the width of the chosen one's name, 0 for its
- * logo alone. The name keeps the longest name's width while another logo fits beside it, so a new choice never moves
- * More; then it takes its own width; then it gives way to its logo, whose tooltip and accessible name still say it.
+ * logo alone. The name keeps the longest name's width while every other logo fits too, so a new choice never moves
+ * More. As the rail narrows, that reserve goes first, then the other logos one by one into More, and last the name,
+ * once it does not fit alone; its logo then stands alone, its tooltip and accessible name still saying it.
  */
 export function railFit({ space, logo, chrome, longest, own, others }: RailWidths): { beside: number; name: number } {
-  const beside = (chosen: number) => Math.min(others, Math.max(0, Math.floor((space - chosen) / logo)))
-  if (!own) return { beside: beside(0), name: 0 }
-  if (beside(chrome + longest) > 0 || (!others && space >= chrome + longest)) return { beside: beside(chrome + longest), name: longest }
-  if (space >= chrome + own) return { beside: beside(chrome + own), name: own }
-  return { beside: beside(logo), name: 0 }
+  if (!own) return { beside: Math.min(others, Math.max(0, Math.floor(space / logo))), name: 0 }
+  if (space >= chrome + longest + others * logo) return { beside: others, name: longest }
+  if (space < chrome + own) return { beside: 0, name: 0 }
+  return { beside: Math.min(others, Math.floor((space - chrome - own) / logo)), name: own }
 }

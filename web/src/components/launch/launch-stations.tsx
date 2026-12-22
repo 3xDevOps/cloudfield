@@ -162,8 +162,8 @@ function agentLines({ choice, onSetUp, onChoice, owner, picked, disabled, accoun
 
 /**
  * The agents as a segmented switch of their logos, the chosen one with its name, whose place keeps the width of the
- * longest so a new choice never moves `more` after it. It holds as many agents as fit beside `more`, the chosen one
- * always; where even that does not fit, the name gives way as `railFit` says.
+ * longest while every agent fits, so a new choice never moves `more` after it. Narrower, it holds the chosen one
+ * always and gives way as `railFit` says.
  */
 function AgentRail({ rows, value, onChange, busy, disabled, more }: {
   rows: ReturnType<typeof agentRows>

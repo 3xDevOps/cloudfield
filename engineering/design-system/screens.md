@@ -468,8 +468,9 @@ Write the task, pick agent, model, mode and workspace, launch.
     name in a place as wide as the longest, up to 96px, and each tooltip gives the name and its state ("Signed out",
     "Sign in after launch"). The rail holds as many as fit, the chosen one always, then the More pill (`Ellipsis`),
     counted by `railFit` (`web/src/components/launch/rail-fit.ts`) from widths that do not change with what the rail
-    draws, so it never flips between two counts; where one more logo no longer fits beside the longest name's place,
-    the chosen name keeps its own width, then gives way to its logo, its tooltip still naming it. More holds the agent
+    draws, so it never flips between two counts. The longest name's place holds only while every logo fits beside it;
+    narrower, the chosen name takes its own width, then the other logos go into More one by one, and only a name that
+    no longer fits alone gives way to its logo, alone beside More, its tooltip still naming it. More holds the agent
     list with every installed agent, custom (Server-defined, on the rail only while chosen) and Install more agents….
     A shared account's avatar ends the line where one can be chosen and opens Account. Next, the model as a
     pill, "Agent default / Opus 4.5" until one is picked, whose popover searches, takes a typed id and refreshes the
