@@ -225,3 +225,33 @@ func TestAVMsDivergedHeadIsKept(t *testing.T) {
 		t.Fatalf("removal once HEAD is on a branch: %v", err)
 	}
 }
+
+// A VM's checkout with nothing uncarried can still hold a nested
+// repository's own work in a linked worktree at a commit its HEAD holds. A
+// keep of the HEAD alone is refused for it, and the disk stays.
+func TestAVMsHeadIsNotKeptWithoutANestedRepositorysWork(t *testing.T) {
+	p, wt := submoduleOutsideTheCheckout(t, nil)
+	ctx := testContext(t)
+	lib := filepath.Join(wt, "lib")
+	runGit(t, lib, "switch", "--quiet", "-c", "side")
+	runGit(t, lib, "commit", "--quiet", "--allow-empty", "-m", "only here")
+	runGit(t, lib, "switch", "--quiet", "--detach", "side~1")
+	p.commitWork(t, ctx)
+	member := t.TempDir()
+	runGit(t, member, "clone", "--quiet", "-b", "main", p.repo, ".")
+	runGit(t, member, "commit", "--quiet", "--allow-empty", "-m", "member")
+	runGit(t, member, "push", "--quiet", "--force", "origin", "HEAD:refs/heads/"+p.branch)
+	p.endVM(t)
+	_, keep := p.host.KeepWork(ctx, testRun)
+	for what, err := range map[string]error{"KeepWork": keep, "KeepRefusal": p.host.KeepRefusal(testRun)} {
+		if err == nil || !strings.Contains(err.Error(), `"lib"`) {
+			t.Errorf("%s = %v, want it refused with lib named", what, err)
+		}
+	}
+	if made := runGit(t, p.repo, "for-each-ref", "refs/heads/"+gitengine.KeptBranchRoot); made != "" {
+		t.Errorf("a refused keep made %s", made)
+	}
+	if err := p.host.RemoveRunCheckout(ctx, testRun); !errors.Is(err, gitengine.ErrCheckoutKept) {
+		t.Errorf("removal = %v, want the disk kept", err)
+	}
+}

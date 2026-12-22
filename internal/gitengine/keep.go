@@ -25,14 +25,14 @@ const KeptBranchRoot = "cloudfield/kept/"
 const keptCopyFile = "kept-copy"
 
 // unkeepableFile, in a checkout's store, holds why KeepWork would refuse
-// what the last check found in it, for KeepRefusal.
+// the checkout as the last check found it, and is empty when it would not.
+// A VM's disk without one was not checked as it is.
 const unkeepableFile = "unkeepable"
 
-// keptCopy is what a VM's guest last found in a checkout, and the carry of
-// it in the session's private archive, empty when a carry holds none of it.
+// keptCopy names the carry of a checkout's work in the session's private
+// archive.
 type keptCopy struct {
-	Digest string              `json:"digest,omitempty"`
-	Found  guest.UncarriedList `json:"found"`
+	Digest string `json:"digest"`
 }
 
 // ErrNoKeptCopy is KeepWork's error for a checkout on a VM's disk with no
@@ -68,6 +68,9 @@ func (e *Engine) CopyUncarried(ctx context.Context, run domain.RunID) error {
 		if err != nil || !checked || len(found.Work) == 0 {
 			return err
 		}
+		if err = e.recordUnkeepable(key, found); err != nil {
+			return err
+		}
 		meta, repo, err := e.keptRepo(key)
 		if err != nil {
 			return err
@@ -76,11 +79,11 @@ func (e *Engine) CopyUncarried(ctx context.Context, run domain.RunID) error {
 		if err != nil {
 			return err
 		}
-		made := keptCopy{Found: found}
-		if carried != nil {
-			made.Digest = carried.Digest
+		if carried == nil {
+			// Nothing of it is a commit, which a keep refuses.
+			return nil
 		}
-		data, err := json.Marshal(made)
+		data, err := json.Marshal(keptCopy{Digest: carried.Digest})
 		if err != nil {
 			return err
 		}
@@ -105,15 +108,35 @@ func (e *Engine) forgetKeptCopy(key domain.RunID) error {
 }
 
 func (e *Engine) recordUnkeepable(key domain.RunID, found guest.UncarriedList) error {
-	why := refuseUnkeepable(found)
-	if why == nil {
-		return nil
-	}
 	store, err := e.snapshotStorePath(key)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(store, unkeepableFile), []byte(why.Error()), 0o600)
+	if err = os.MkdirAll(store, 0o700); err != nil {
+		return err
+	}
+	why := ""
+	if refused := refuseUnkeepable(found); refused != nil {
+		why = refused.Error()
+	}
+	return os.WriteFile(filepath.Join(store, unkeepableFile), []byte(why), 0o600)
+}
+
+// readUnkeepable is why the last check found that no keep may take the
+// checkout whose store is store, or on a VM's disk that no check did.
+func readUnkeepable(store string, vm bool) error {
+	why, err := os.ReadFile(filepath.Join(store, unkeepableFile))
+	switch {
+	case errors.Is(err, fs.ErrNotExist) && vm:
+		return ErrNoKeptCopy
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case len(why) > 0:
+		return errors.New(string(why))
+	}
+	return nil
 }
 
 func (e *Engine) keptRepo(key domain.RunID) (runMeta, string, error) {
@@ -163,7 +186,7 @@ func (e *Engine) KeepWork(ctx context.Context, run domain.RunID) ([]KeptBranch, 
 		made = append(made, p.branches...)
 	}
 	for _, p := range plans {
-		if err := e.recordUncarried(p.key, nil, nil); err != nil {
+		if err := errors.Join(e.recordUncarried(p.key, nil, nil), e.recordUnkeepable(p.key, guest.UncarriedList{UnkeptRead: true})); err != nil {
 			return made, err
 		}
 		if err := e.pruneUnissued(ctx, p.archive, carryPrefix(p.key), carryDir(p.archive, p.key)); err != nil {
@@ -184,10 +207,11 @@ func (e *Engine) KeepRefusal(run domain.RunID) error {
 		if _, err = os.Stat(filepath.Join(store, commitRefusedFile)); err == nil {
 			return e.keptMarks(key)
 		}
-		if why, readErr := os.ReadFile(filepath.Join(store, unkeepableFile)); readErr == nil {
-			return errors.New(string(why))
+		vm := e.IsVMCheckout(key)
+		if err = readUnkeepable(store, vm); err != nil {
+			return err
 		}
-		if _, err = os.Stat(filepath.Join(store, uncarriedFile)); err != nil || !e.IsVMCheckout(key) {
+		if _, err = os.Stat(filepath.Join(store, uncarriedFile)); err != nil || !vm {
 			return nil
 		}
 		_, err = readKeptCopy(store)
@@ -229,6 +253,9 @@ func (e *Engine) planKeep(ctx context.Context, key domain.RunID) (*keepPlan, err
 		if _, err = e.vmGit(ctx, key); !errors.Is(err, guest.ErrVMNotRunning) {
 			return nil, fmt.Errorf("the VM of session %s is not known to be stopped: %w", key, errors.Join(ErrVMRunning, err))
 		}
+		if err = readUnkeepable(store, true); err != nil {
+			return nil, err
+		}
 		if _, err = os.Stat(filepath.Join(store, uncarriedFile)); errors.Is(err, fs.ErrNotExist) {
 			_, head, reported, headErr := e.stagedHead(ctx, key, meta)
 			// A HEAD that never reached the server keeps the disk
@@ -245,9 +272,6 @@ func (e *Engine) planKeep(ctx context.Context, key domain.RunID) (*keepPlan, err
 		copied, copyErr := readKeptCopy(store)
 		if copyErr != nil {
 			return nil, copyErr
-		}
-		if err = refuseUnkeepable(copied.Found); err != nil {
-			return nil, err
 		}
 		if m, err = e.verifiedCarry(ctx, key, p.archive, copied.Digest); err != nil {
 			return nil, err

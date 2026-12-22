@@ -437,7 +437,7 @@ func (e *Engine) CheckAndCarry(ctx context.Context, run domain.RunID) ([]Checkou
 			err = fmt.Errorf("%w: %w", ctx.Err(), err)
 		}
 		recorded := e.recordUncarried(key, found, err)
-		if err == nil && recorded == nil && len(found) > 0 {
+		if err == nil && recorded == nil {
 			recorded = e.recordUnkeepable(key, listed)
 		}
 		return errors.Join(err, recorded)
