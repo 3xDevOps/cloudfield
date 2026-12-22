@@ -1177,6 +1177,27 @@ describe('new run', () => {
     expect(field.getAttribute('aria-invalid')).toBeNull()
   })
 
+  it('closes the notes a refused branch name opened on the first Escape from the field, and leaves on the next', async () => {
+    vi.mocked(api.runLaunch).mockRejectedValueOnce(Object.assign(new Error('"bad..branch" is not a valid branch name.'), { code: -32602, data: { reason: 'invalid_branch_name', field: 'branch' } }))
+    render(<LaunchHost />)
+    await waitFor(() => expect(launchButton().disabled).toBe(false))
+    const field = screen.getByLabelText('New branch name') as HTMLInputElement
+    setTask('fix the login redirect')
+    await userEvent.type(field, 'bad..branch')
+    await userEvent.click(launchButton())
+    await waitFor(() => expect(document.activeElement).toBe(field))
+    const notes = screen.getByRole('button', { name: /^Notes: / })
+    expect(notes.getAttribute('aria-expanded')).toBe('true')
+    await userEvent.keyboard('{Escape}')
+    expect(notes.getAttribute('aria-expanded')).toBe('false')
+    expect(useStore.getState().route.name).toBe('launch')
+    expect(document.activeElement).toBe(field)
+    expect(field.value).toBe('bad..branch')
+    await userEvent.keyboard('{Escape}')
+    expect(useStore.getState().route.name).toBe('board')
+    expect(useStore.getState().launchDraft).toMatchObject({ task: 'fix the login redirect', branch: 'bad..branch' })
+  })
+
   it.each([
     ['the Session limits form', /^Session limits/, 'CPUs', '2', { limits: { cpus: 2 } }],
     ['the branch name field', null, 'New branch name', 'fix/topic', { branch: 'fix/topic' }],
@@ -3593,6 +3614,21 @@ describe('notes drawer', () => {
     fireEvent.click(toggle())
     expect(toggle().getAttribute('aria-expanded')).toBe('false')
     expect(title()).toBe('Launch failed: run.launch: workspace is being deleted')
+  })
+
+  it.each(['', 'keep this prompt'])('closes on Escape from the message box holding "%s" and stays, which the next Escape leaves', async (text) => {
+    render(<LaunchHost />)
+    await waitFor(() => expect(toggle().getAttribute('aria-label')).toBe('Notes: 3'))
+    fireEvent.click(toggle())
+    setTask(text)
+    const task = screen.getByLabelText('Task')
+    act(() => task.focus())
+    await userEvent.keyboard('{Escape}')
+    expect(toggle().getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(task)
+    expect(useStore.getState().route.name).toBe('launch')
+    await userEvent.keyboard('{Escape}')
+    expect(useStore.getState().route.name).toBe('board')
   })
 
   it('closes on Escape inside it and stays on New session, which the next Escape leaves', async () => {

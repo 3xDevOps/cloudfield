@@ -1,4 +1,4 @@
-import { Fragment, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { Fragment, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
 import { ChevronDown, CircleCheck, CircleX, Info, TriangleAlert } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent } from '@/components/ui/collapsible'
@@ -50,14 +50,18 @@ export function quickAction(word: string, name: string, onClick: () => void) {
 /**
  * New session's notes as a drawer under the options. Closed, one line: the most urgent note's sign, its title cut at a
  * word, its quick action, how many more wait, and the chevron; the line is the toggle. Open, every note in full, most
- * urgent first. `openOn` opens it, without the glide, each time it turns to a new value.
+ * urgent first. `openOn` opens it, without the glide, each time it turns to a new value. `ref` closes it and says
+ * whether it was open, so the page's Escape closes it before it leaves.
  */
-export function NotesDrawer({ notes, openOn }: { notes: Note[]; openOn?: string | null }) {
-  return notes.length ? <Drawer notes={[...notes].sort((a, b) => urgency[a.tone] - urgency[b.tone])} openOn={openOn} /> : null
+export function NotesDrawer({ notes, ...props }: DrawerProps) {
+  return notes.length ? <Drawer notes={[...notes].sort((a, b) => urgency[a.tone] - urgency[b.tone])} {...props} /> : null
 }
 
-function Drawer({ notes, openOn }: { notes: Note[]; openOn?: string | null }) {
+type DrawerProps = { notes: Note[]; openOn?: string | null; ref?: Ref<() => boolean> }
+
+function Drawer({ notes, openOn, ref }: DrawerProps) {
   const id = useId()
+  const root = useRef<HTMLDivElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState<'pressed' | 'opened' | false>(openOn ? 'opened' : false)
   const [opener, setOpener] = useState(openOn)
@@ -67,15 +71,14 @@ function Drawer({ notes, openOn }: { notes: Note[]; openOn?: string | null }) {
   }
   const [top] = notes as [Note]
   const failed = notes.filter((item) => item.tone === 'failed')
-  // The page's own Escape leaves New session; inside the open drawer it closes the drawer only.
-  const keyDown = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape' || !open || event.defaultPrevented) return
-    event.preventDefault()
-    toggle.current?.focus()
+  useImperativeHandle(ref, () => () => {
+    if (!open) return false
+    if (root.current?.contains(document.activeElement)) toggle.current?.focus()
     setOpen(false)
-  }
+    return true
+  }, [open])
   return (
-    <Collapsible data-slot="launch-notes" open={!!open} className="px-2 pb-2 text-ui-sm" onKeyDown={keyDown}>
+    <Collapsible ref={root} data-slot="launch-notes" open={!!open} className="px-2 pb-2 text-ui-sm">
       <div className="relative flex h-7.5 items-center gap-2 px-1 coarse:h-11">
         <Button
           ref={toggle}

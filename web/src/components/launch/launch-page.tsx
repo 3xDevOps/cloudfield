@@ -208,6 +208,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const showing = open || handingOver
 
   const errorCallout = useRef<HTMLDivElement>(null)
+  const closeNotes = useRef<() => boolean>(null)
   const shown = useRef(true)
   const sharedAccount = account !== '' && account !== ownAccountID
   const codex = useCodexPicker({
@@ -371,6 +372,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   }
 
   const escape = () => {
+    if (closeNotes.current?.()) return
     kept.current = true
     collapse()
     leave()
@@ -807,7 +809,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
               choices={[JSON.stringify([workspaceID, selectedStart, extras]), JSON.stringify([harness, model, effort, mode, account, login?.id, codex.pick?.id]), JSON.stringify([permission, prompts, childRuns])]}
               onKeyDownCapture={optionKeyDown}
             >
-              <NotesDrawer notes={notes} openOn={error} />
+              <NotesDrawer ref={closeNotes} notes={notes} openOn={error} />
             </LaunchStations>
           </div>
           {summary}
