@@ -18,15 +18,49 @@ type claudeWindowShape struct {
 
 // window is s as a Window, or false when s holds no valid percentage.
 func (s claudeWindowShape) window(id, label, model string) (Window, bool) {
-	used, ok := parsePercentage(s.Utilization)
+	used, ok := parsePercentage(unquoteClaudeValue(s.Utilization))
+	if other, valid := parsePercentage(unquoteClaudeValue(s.UsedPercentage)); valid && (!ok || other > used) {
+		used, ok = other, true
+	}
 	if !ok {
-		used, ok = parsePercentage(s.UsedPercentage)
+		return Window{}, false
 	}
-	window := Window{ID: id, Label: label, Model: model, UsedPercent: used}
-	if reset, hasReset := parseTime(s.ResetsAt); hasReset {
-		window.ResetsAt = &reset
+	return Window{ID: id, Label: label, Model: model, UsedPercent: used, ResetsAt: claudeReset(s.ResetsAt)}, true
+}
+
+func unquoteClaudeValue(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 || raw[0] != '"' {
+		return raw
 	}
-	return window, ok
+	var text string
+	if json.Unmarshal(raw, &text) != nil {
+		return nil
+	}
+	return json.RawMessage(strings.TrimSpace(text))
+}
+
+func claudeReset(raw json.RawMessage) *time.Time {
+	value := unquoteClaudeValue(raw)
+	if len(value) == 0 {
+		return nil
+	}
+	var epoch float64
+	if json.Unmarshal(value, &epoch) != nil {
+		reset, err := time.Parse(time.RFC3339Nano, string(value))
+		if err != nil || reset.UTC().Year() < 1 || reset.UTC().Year() > 9999 {
+			return nil
+		}
+		return pointerTime(reset)
+	}
+	// Ten-digit epochs are seconds. Bound milliseconds before converting
+	// to int64 so the UTC year can always be marshaled back to JSON.
+	if epoch < 1e10 {
+		epoch *= 1000
+	}
+	if epoch < 1 || epoch >= 253_402_300_800_000 {
+		return nil
+	}
+	return pointerTime(time.UnixMilli(int64(epoch)).UTC())
 }
 
 type codexUsageShape struct {
@@ -63,29 +97,20 @@ func fetchClaude(ctx context.Context, token string) (usageResult, error) {
 	if err != nil {
 		return usageResult{}, &responseError{reason: "Claude usage response could not be read"}
 	}
+	return parseClaudeUsage(body, time.Now())
+}
+
+func parseClaudeUsage(body []byte, now time.Time) (usageResult, error) {
 	var fields map[string]json.RawMessage
 	if err := parseJSON(body, &fields); err != nil {
 		return usageResult{}, &responseError{reason: "Claude usage response is malformed"}
 	}
-	var windows []Window
-	for _, item := range claudeWindows {
-		raw, ok := fields[item.id]
-		if !ok {
-			continue
-		}
-		var shape claudeWindowShape
-		if err := json.Unmarshal(raw, &shape); err != nil {
-			return usageResult{}, &responseError{reason: "Claude usage response is malformed"}
-		}
-		if window, ok := shape.window(item.id, item.label, item.model); ok {
-			windows = append(windows, window)
-		}
-	}
-	windows = append(windows, modelScopedWindows(fields["model_scoped"])...)
-	if len(windows) == 0 {
+	windows := claudeUsageWindows(fields, now)
+	notes := claudeCreditNotes(fields)
+	if len(windows) == 0 && len(notes) == 0 {
 		return usageResult{}, &responseError{reason: "Claude usage response contained no valid windows"}
 	}
-	return usageResult{windows: windows}, nil
+	return usageResult{windows: windows, creditNotes: notes}, nil
 }
 
 func fetchCodex(ctx context.Context, token, accountID string) (usageResult, error) {

@@ -75,7 +75,7 @@ function modelName(name: string): { words: string; version: string[] } {
 }
 
 /** Those of a login's current windows that limit `model` alone, matched as internal/quota's ModelWindows does. */
-export function modelWindows(windows: UsageWindow[], model: string): UsageWindow[] {
+export function modelWindows<T extends UsageWindow | { model: string }>(windows: T[], model: string): T[] {
   const asked = modelName(model)
   if (!asked.words) return []
   const own = windows.flatMap((window) => {

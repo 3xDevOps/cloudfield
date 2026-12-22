@@ -170,6 +170,14 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 			if l.ID.Added() {
 				account.Login = l.ID
 			}
+			if p.Agent == "claude" {
+				if refusals := fallback.ModelRefusals(account); len(refusals) > 0 {
+					wire.ModelRefusals = make(map[string]protocol.ModelRefusal, len(refusals))
+					for model, refusal := range refusals {
+						wire.ModelRefusals[model] = protocol.ModelRefusal(refusal)
+					}
+				}
+			}
 			credits := fallback.ReadCredits(s.cfg.Services.Usage, account, p.Agent, l.SpendsCredits())
 			if !credits.RefusedUntil.IsZero() {
 				wire.CreditsRefusedUntil = &credits.RefusedUntil

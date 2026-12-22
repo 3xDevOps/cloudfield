@@ -861,8 +861,9 @@ agent reports that the account's subscription usage limit stopped it
 The table covers these automatic moves. The owner of a Claude Code or Codex session can
 also move it with [Switch subscription](teams.md#switch-subscriptions-mid-session).
 An account counts as exhausted when a window the session draws on is at 95% used or
-more: the five-hour and seven-day windows for Claude Code, the primary and
-secondary windows for Codex. A Claude Code login with a lower [usage
+more. Claude Code counts the five-hour and seven-day windows and any
+[limit on the requested model](agents.md#when-a-plan-limits-one-model).
+Codex counts the primary and secondary windows. A Claude Code login with a lower [usage
 limit](agents.md#use-only-part-of-a-plan) counts as exhausted from that percent
 on when Cloudfield chooses where a session starts or moves. One set to [spend usage
 credits](agents.md#spend-usage-credits-at-the-plan-limit), with no lower limit, counts as exhausted

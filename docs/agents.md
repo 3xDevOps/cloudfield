@@ -999,9 +999,14 @@ at 100% it acts again):
 the switch only when the server lists the `logins-usage-credits` feature, and
 only on a login of kind `subscription`, or of another kind while the switch is
 still on, where it does nothing and you can turn it off. The switch neither
-turns usage credits on for the account nor buys them, and Cloudfield shows no
-balance. When the account has them off, Claude Code refuses the session's
+turns usage credits on for the account nor buys them. When the account has
+them off, Claude Code refuses the session's
 first turn and the session [moves on or stops](#when-a-login-runs-out).
+
+In **Agents**, open the Claude Code login list, or run `cloudfield agent logins`.
+Where Anthropic reports the amounts, you see `Usage credits spent: USD 12.34
+of USD 50.00` and `Usage credits balance: USD 5.00`. Only the login owner sees
+these amounts. They do not affect which login serves a session.
 
 On a subscription login the dashboard also shows what sessions reported, as of
 when the list and its usage loaded:
@@ -1119,14 +1124,13 @@ refused when:
 - it has `--no-fallback`, or a variable or `~/.claude/settings.json` signs
   Claude Code in: a model's own figure then changes nothing.
 
-Cloudfield uses a model's own limit only where the plan reports a figure for
-it. It matches the figure to an alias or a full id: a figure for Opus counts
+Anthropic can omit any window. A missing bar tells you nothing about how much
+usage is left. Cloudfield matches a model's figure to an alias or a full id: a figure for Opus counts
 for `opus`, `opus[1m]` and `claude-opus-5-5`, and one for Fable 5 for `fable`
 and `claude-fable-5-1` but not `claude-fable-4`. An alias counts none when the
 plan reports several versions of its model, since it does not say which one it
-is: ask for the full id. Without a figure, without `--model`, and for a name
-that mixes models such as `opusplan`, the five-hour and seven-day windows
-decide alone.
+is: ask for the full id. Without a matching figure, only the general windows count
+towards the percentage.
 
 Once **New session** has read every subscription login of yours and none can
 serve the model, it warns `Can only start on a login billed per use` and names each
@@ -1134,8 +1138,13 @@ login it can bill, or, with none, `Launch may be refused`. Where a workspace
 variable or `~/.claude/settings.json` signs Claude Code in, it says nothing of
 the model's limit.
 
-A running session does not go by the model's figure: it moves as below, and
-the login it moves to can be out of its model.
+If Claude refuses your own session at a usage limit, Cloudfield tries the
+next eligible login, checking the requested model on each candidate. Even
+when no bar shows the limit, Cloudfield skips the refused login for that
+model until its reported reset, or for 30 minutes if the reset is unknown.
+A new general usage reading does not clear that refusal. A server restart
+does. **New session** explains the skip, for example `At its Fable limit:
+Claude refused a launch here. Skipped for Fable for 30 minutes.`
 
 ### When a login runs out
 

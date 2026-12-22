@@ -110,20 +110,31 @@ func (s *Scheduler) checkTeammateSignal(ctx context.Context, f *UsageFallback, r
 	return "the agent reported a usage limit that " + s.accountLabel(ctx, from, run.Harness) + "'s usage does not show"
 }
 
-// noteRunOut passes a login whose usage cannot be read over for a while,
-// when its owner's own session reported it run out: a Console login out of
-// credit is not chosen again by every launch.
-func (s *Scheduler) noteRunOut(ctx context.Context, f *UsageFallback, run *domain.Run, from domain.Account) {
+// Only the owner's session can mark a login. An unreadable subscription
+// can still serve another model, whereas Console credit is login-wide.
+func (s *Scheduler) noteRunOut(ctx context.Context, f *UsageFallback, run *domain.Run, from domain.Account, asked *fallback.ModelLaunch) {
 	if run.MemberID != from.Member || run.HomeMember() != from.Member {
 		return
 	}
-	providers, err := readLogin(ctx, f.Usage, from, false)
-	if err == nil {
-		if _, read := spentWindows(providers, run.Harness, domain.NoUsageLimit, time.Now()); read {
+	if asked.Model != "" {
+		if payer, err := asked.Payer(); err != nil || payer != "" {
 			return
 		}
 	}
-	fallback.NoteRunOut(from, run.Harness, time.Now())
+	providers, err := readLogin(ctx, f.Usage, from, false)
+	if err != nil {
+		providers = nil
+	}
+	now := time.Now()
+	if asked.Model != "" {
+		fallback.NoteModelRunOut(from, asked.Model, providers, now)
+		if !run.AccountLoginPerUse {
+			return
+		}
+	}
+	if _, read := spentWindows(providers, run.Harness, domain.NoUsageLimit, now); !read {
+		fallback.NoteRunOut(from, run.Harness, now)
+	}
 }
 
 // noteCreditsSpent passes a login that spends usage credits over for a while

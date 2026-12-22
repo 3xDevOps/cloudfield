@@ -3,6 +3,7 @@ package fallback
 import (
 	"context"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -10,10 +11,8 @@ import (
 )
 
 // ModelLaunch measures and selects for one launch that may ask for a model.
-// Where a login's usage holds a limit of that model's own, its reading is
-// the highest of its general windows and the model's, and a launch no login
-// can serve is refused. Otherwise, and where Model is empty, it chooses as
-// Measure, MeasureStart and Select do.
+// A login that refused the model is exhausted. Otherwise its reading is
+// the highest of its general windows and the model's own.
 type ModelLaunch struct {
 	// Model is the model asked for, as the launch names it.
 	Model string
@@ -23,13 +22,12 @@ type ModelLaunch struct {
 
 	// asked: the usage of Model counts in this measure.
 	asked bool
-	// spent is what usage calls Model where the requested login's own limit
-	// of it reads ExhaustedPercent or more, whatever its owner's usage limit.
+	// spent names the model the requested login refused or exhausted.
 	spent string
 }
 
 // NoModelUsageError refuses a launch whose model no login has usage left
-// for. Model is its name in the usage read.
+// for. Model is its name in the usage read or the launch.
 type NoModelUsageError struct{ Model string }
 
 func (e *NoModelUsageError) Error() string {
@@ -74,4 +72,73 @@ func (m *ModelLaunch) usedPercent(ctx context.Context, usage QuotaReader, accoun
 		}
 	}
 	return used, spent, ok
+}
+
+// ModelRefusal holds a login back until a matching reset or a timeout.
+type ModelRefusal struct {
+	Until      time.Time
+	KnownReset bool
+}
+
+// NoteModelRunOut remembers a refusal from the login owner's Claude session.
+// Only a spent window for the model can supply a reset. A general reading
+// says nothing about whether Claude will accept the model again.
+func NoteModelRunOut(account domain.Account, model string, providers []quota.Provider, at time.Time) {
+	var until time.Time
+	for _, p := range providers {
+		if p.Provider != "claude" || p.Status != "ok" {
+			continue
+		}
+		for _, w := range quota.ModelWindows(p.Windows, model, at) {
+			if w.UsedPercent >= ExhaustedPercent && w.ResetsAt != nil && w.ResetsAt.After(until) {
+				until = *w.ResetsAt
+			}
+		}
+	}
+	refusal := ModelRefusal{Until: until, KnownReset: !until.IsZero()}
+	if !refusal.KnownReset {
+		refusal.Until = at.Add(runOutFor)
+	}
+	runOuts.Lock()
+	defer runOuts.Unlock()
+	if runOuts.claude[account] == nil {
+		runOuts.claude[account] = make(map[string]ModelRefusal)
+	}
+	if prior := runOuts.claude[account][model]; prior.KnownReset && prior.Until.After(at) && !refusal.KnownReset {
+		return
+	}
+	runOuts.claude[account][model] = refusal
+}
+
+// ModelRefusals returns the active refusals on a Claude login, by the
+// model each session asked for.
+func ModelRefusals(account domain.Account) map[string]ModelRefusal {
+	return modelRefusals(account, time.Now())
+}
+
+func modelRefusals(account domain.Account, now time.Time) map[string]ModelRefusal {
+	runOuts.Lock()
+	defer runOuts.Unlock()
+	held := runOuts.claude[account]
+	maps.DeleteFunc(held, func(_ string, r ModelRefusal) bool { return !r.Until.After(now) })
+	if len(held) == 0 {
+		delete(runOuts.claude, account)
+		return nil
+	}
+	return maps.Clone(held)
+}
+
+func (m *ModelLaunch) refused(account domain.Account, now time.Time) bool {
+	if !m.asked {
+		return false
+	}
+	held := modelRefusals(account, now)
+	if _, ok := held[m.Model]; ok {
+		return true
+	}
+	var models []quota.Window
+	for model := range held {
+		models = append(models, quota.Window{Model: model})
+	}
+	return len(models) > 0 && len(quota.ModelWindows(models, m.Model, now)) > 0
 }

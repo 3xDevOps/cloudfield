@@ -776,8 +776,12 @@ func TestAgentLoginListReportsCredits(t *testing.T) {
 		t.Fatalf("before any report: %s; want no credits state", raw)
 	}
 	fallback.NoteRunOut(work, "claude", at)
+	fallback.NoteModelRunOut(work, "fable", nil, at)
 	fallback.NoteCredits(spare, "claude", true, at)
 	out, raw := e.list(t, e.member.ID)
+	if held := out.Logins[1].ModelRefusals["fable"]; held.KnownReset || !held.Until.Equal(at.Add(30*time.Minute)) || len(out.Logins[2].ModelRefusals) != 0 {
+		t.Fatalf("want a temporary Fable refusal on work alone, got %s", raw)
+	}
 	if out.Logins[1].CreditsRefusedUntil != nil || out.Logins[2].UsingCreditsAt == nil || !out.Logins[2].UsingCreditsAt.Equal(at) || out.Logins[1].UsingCreditsAt != nil {
 		t.Fatalf("with the switch off: %s; want credits in use on spare alone", raw)
 	}

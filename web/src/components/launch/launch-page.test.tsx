@@ -3059,6 +3059,22 @@ describe('login', () => {
       expect(screen.queryByText(/no login has/)).toBeNull()
     })
 
+    it('explains a refusal only on the skipped login, while it still applies to that model', () => {
+      const until = '2026-12-21T14:30:00Z'
+      const logins = [own[0]!, { ...own[1]!, model_refusals: { fable: { until } } }]
+      const props = { logins, model: 'claude-fable-5-1[1m]' }
+      const { unmount } = show(props)
+      expect(screen.getByText('At its Fable limit: Claude refused a launch here. Skipped for Fable for 30 minutes.')).toBeDefined()
+      unmount()
+      for (const change of [{ value: 'default' }, { model: 'opus' }, { now: Date.parse(until) }, { moves: false }]) {
+        const result = show({ ...props, ...change })
+        expect(screen.queryByText(/Claude refused a launch/)).toBeNull()
+        result.unmount()
+      }
+      show({ value: '', logins: [{ ...own[0]!, model_refusals: { opus: { until, known_reset: true } } }, own[1]!] })
+      expect(screen.getByText(/^At its Opus limit: Claude refused a launch here. Skipped for Opus until /)).toBeDefined()
+    })
+
     describe('and a login billed per use', () => {
       const costs = 'Can only start on a login billed per use: no subscription login has Opus usage left.'
       const three: AgentLogin[] = [...own, { ...logins[2]!, automatic: true, organization_name: 'Test Org' }]

@@ -253,3 +253,77 @@ func TestSelectJudgesAModelsFigureAgain(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeModelRefusalSurvivesGeneralUsage(t *testing.T) {
+	w := newLoginWorld(t, "Lena/work", "Lena/spare")
+	first, next := w.logins["Lena/default"], w.logins["Lena/work"]
+	t.Cleanup(func() { ForgetRunOuts(first.Member, "claude") })
+	w.spendCredits(t, "Lena/default", "Lena/work")
+	NoteModelRunOut(first, "opus", nil, time.Now())
+	NoteModelRunOut(next, "claude-opus-5-5", nil, time.Now())
+	NoteUsage(first, []quota.Provider{{Provider: "claude", Status: "ok", CheckedAt: time.Now(), Windows: []quota.Window{{ID: "five_hour", UsedPercent: 1}}}})
+	usage := figures{"Lena/default": {"": 1}, "Lena/work": {"": 2}, "Lena/spare": {"": 3}}
+	for _, tc := range []struct {
+		launch modelLaunch
+		want   string
+	}{
+		{modelLaunch{model: "opus", usage: usage}, "Lena/spare"},
+		{modelLaunch{model: "claude-opus-5-5[1m]", usage: usage}, "Lena/spare"},
+		{modelLaunch{model: "claude-opus-5-4", usage: usage}, "Lena/work"},
+		{modelLaunch{model: "sonnet", usage: usage}, "Lena/default"},
+		{modelLaunch{model: "opus", usage: usage, payer: "workspace variable"}, "Lena/default"},
+		{modelLaunch{model: "opus", usage: usage, policy: domain.AccountFallback{Disabled: true}}, "Lena/default"},
+		{modelLaunch{model: "opus", usage: figures{"Lena/spare": {"": 3}}, perUse: []string{"Lena/default"}}, "Lena/spare"},
+	} {
+		if got, refusal := w.launch(t, tc.launch); got != tc.want || refusal != nil {
+			t.Errorf("%s chose %s, refusal %v; want %s", tc.launch.model, got, refusal, tc.want)
+		}
+	}
+	for _, login := range []string{"Lena/spare", "Ada/default", "Bo/default"} {
+		usage[login] = map[string]float64{"": 100}
+	}
+	if _, refusal := w.launch(t, modelLaunch{model: "opus", usage: usage}); !errors.As(refusal, new(*NoModelUsageError)) {
+		t.Fatalf("no usable login, got %v", refusal)
+	}
+	ForgetRunOuts(first.Member, "claude")
+	if got, refusal := w.launch(t, modelLaunch{model: "opus", usage: usage}); got != "Lena/default" || refusal != nil {
+		t.Fatalf("after removal chose %s, refusal %v", got, refusal)
+	}
+}
+
+func TestClaudeModelRefusalExpiresAtMatchingReset(t *testing.T) {
+	now := time.Now()
+	soon, later, past := now.Add(time.Minute), now.Add(time.Hour), now.Add(-time.Minute)
+	account := domain.AccountOf("test-owner")
+	t.Cleanup(func() { ForgetRunOuts(account.Member, "claude") })
+	m := ModelLaunch{Model: "claude-fable-5-2", asked: true}
+	for _, tc := range []struct {
+		status string
+		reset  *time.Time
+		used   float64
+		until  time.Time
+	}{
+		{"ok", &soon, 95, soon},
+		{"ok", &later, 100, later},
+		{"ok", &past, 100, now.Add(runOutFor)},
+		{"ok", &later, 20, now.Add(runOutFor)},
+		{"stale", &later, 100, now.Add(runOutFor)},
+		{"ok", nil, 100, now.Add(runOutFor)},
+	} {
+		NoteModelRunOut(account, m.Model, []quota.Provider{{Provider: "claude", Status: tc.status, Windows: []quota.Window{
+			{ID: "five_hour", UsedPercent: 100, ResetsAt: &later},
+			{Model: "Fable 5.1", UsedPercent: 100, ResetsAt: &later},
+			{Model: "Fable 5.2", UsedPercent: tc.used, ResetsAt: tc.reset},
+		}}}, now)
+		got := ModelRefusals(account)[m.Model]
+		if !got.Until.Equal(tc.until) || got.KnownReset != (tc.reset != nil && tc.reset.Equal(tc.until)) {
+			t.Errorf("refusal %+v for %s at %v%% with reset %v", got, tc.status, tc.used, tc.reset)
+		}
+		if got.KnownReset {
+			NoteModelRunOut(account, m.Model, nil, now.Add(time.Second))
+		}
+		if !m.refused(account, tc.until.Add(-time.Nanosecond)) || m.refused(account, tc.until) {
+			t.Errorf("%s at %v%% with reset %v: want refusal until %v", tc.status, tc.used, tc.reset, tc.until)
+		}
+	}
+}

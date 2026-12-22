@@ -670,17 +670,20 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 	stop := func(cause string) (usageOutcome, string) {
 		return usageNoFallback, m.cannotContinue(fromName, cause)
 	}
-	if m.actor == "" && !m.revoked {
+	usageLimit := m.actor == "" && !m.revoked
+	var asked fallback.ModelLaunch
+	if usageLimit {
 		s.noteCreditsSpent(ctx, run, from)
-	}
-	s.mu.Lock()
-	shared := entry.sharedVMRefusalLocked("change account")
-	s.mu.Unlock()
-	if shared != "" {
-		return stop(shared)
-	}
-	if run.Harness == "codex" && from.Login.Added() {
-		return stop("a named Codex login cannot change during a session. Start a new session to use another login")
+		if run.Harness == "claude" && run.Model != "" {
+			asked.Model = run.Model
+			asked.Payer = sync.OnceValues(func() (string, error) {
+				mode := run.Mode
+				if run.ACP {
+					mode = domain.LaunchACP
+				}
+				return s.LoginPayer(ctx, run.WorkspaceID, run.HomeMember(), run.Harness, mode)
+			})
+		}
 	}
 	f := s.usageFallbackSeam()
 	var logins []domain.AgentLogin
@@ -688,8 +691,17 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 	if run.Harness != "codex" {
 		logins, listErr = s.cfg.Store.ListAgentLogins(ctx, from.Member, run.Harness)
 	}
-	if m.actor == "" && !m.revoked && len(logins) > 0 && f != nil && f.Usage != nil {
-		s.noteRunOut(ctx, f, run, from)
+	s.mu.Lock()
+	shared := entry.sharedVMRefusalLocked("change account")
+	s.mu.Unlock()
+	if usageLimit && f != nil && f.Usage != nil && (asked.Model != "" || len(logins) > 0 && shared == "") {
+		s.noteRunOut(ctx, f, run, from, &asked)
+	}
+	if shared != "" {
+		return stop(shared)
+	}
+	if run.Harness == "codex" && from.Login.Added() {
+		return stop("a named Codex login cannot change during a session. Start a new session to use another login")
 	}
 	if m.actor == "" && run.Fallback.Disabled {
 		return usageNoFallback, m.stopped(fromName) + "fallback is off for this session"
@@ -788,7 +800,7 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 			s.noteRestricted(entry, from.Member)
 			m.restricted = true
 		}
-		measured, err = fallback.MeasureNext(ctx, s.cfg.Store, f.Usage, run.MemberID, from, used, run.Harness, run.Fallback)
+		measured, err = asked.MeasureNext(ctx, s.cfg.Store, f.Usage, run.MemberID, from, used, run.Harness, run.Fallback)
 	}
 	if err != nil {
 		return stop("read fallback usage: " + err.Error())

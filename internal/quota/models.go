@@ -22,19 +22,86 @@ var claudeWindows = []struct{ id, label, model string }{
 // maxModelName bounds a display name taken from a usage answer.
 const maxModelName = 64
 
-// modelScopedID begins the ID of a window from a model_scoped list.
+// modelScopedID marks windows whose reset should not expire other models' readings.
 const modelScopedID = "model_scoped_"
 
-// modelScopedWindows reads a list of models' own limits as Claude Code's
-// adapter names its fields. No sample shows the usage endpoint sends one, so
-// an entry of another shape is ignored rather than fail the whole read.
-func modelScopedWindows(raw json.RawMessage) []Window {
-	var entries []json.RawMessage
-	if json.Unmarshal(raw, &entries) != nil {
-		return nil
-	}
+func claudeUsageWindows(fields map[string]json.RawMessage, now time.Time) []Window {
 	var windows []Window
-	for i, entry := range entries {
+	models := make(map[string]int)
+	add := func(w Window, ok bool) {
+		if !ok {
+			return
+		}
+		if w.Model == "" {
+			windows = append(windows, w)
+			return
+		}
+		if len(w.Model) > maxModelName || strings.ContainsFunc(w.Model, unicode.IsControl) {
+			return
+		}
+		words, version := modelName(w.Model)
+		key := strings.Join(words, " ") + ":" + strings.Join(version, ".")
+		if len(words) == 0 {
+			key = strings.ToLower(w.Model)
+		}
+		if i, found := models[key]; found {
+			// A lower or expired duplicate must not hide an exhausted model.
+			old := windows[i]
+			replace := w.UsedPercent > old.UsedPercent
+			if w.UsedPercent == old.UsedPercent {
+				replace = old.ResetsAt == nil && w.ResetsAt != nil
+			}
+			if w.expired(now) != old.expired(now) {
+				replace = old.expired(now)
+			}
+			if replace {
+				windows[i] = w
+			}
+			return
+		}
+		models[key] = len(windows)
+		windows = append(windows, w)
+	}
+	field := func(key, id, label, model string) {
+		var shape claudeWindowShape
+		if raw := fields[key]; len(raw) != 0 && json.Unmarshal(raw, &shape) == nil {
+			add(shape.window(id, label, model))
+		}
+	}
+	for _, item := range claudeWindows {
+		field(item.id, item.id, item.label, item.model)
+	}
+	for _, alias := range []string{"fable_weekly", "fable_seven_day", "seven_day_fable"} {
+		field(alias, modelScopedID+"fable", "7 days (Fable)", "Fable")
+	}
+	entries := func(key string) []json.RawMessage {
+		var list []json.RawMessage
+		if json.Unmarshal(fields[key], &list) != nil {
+			return nil
+		}
+		return list
+	}
+	for i, entry := range entries("limits") {
+		var limit struct {
+			Kind  string `json:"kind"`
+			Scope struct {
+				Model struct {
+					DisplayName string `json:"display_name"`
+				} `json:"model"`
+			} `json:"scope"`
+			Percent  json.RawMessage `json:"percent"`
+			ResetsAt json.RawMessage `json:"resets_at"`
+		}
+		if json.Unmarshal(entry, &limit) != nil || limit.Kind != "weekly_scoped" {
+			continue
+		}
+		name := strings.TrimSpace(limit.Scope.Model.DisplayName)
+		if name != "" {
+			shape := claudeWindowShape{Utilization: limit.Percent, ResetsAt: limit.ResetsAt}
+			add(shape.window(modelScopedID+"weekly_"+strconv.Itoa(i), "7 days ("+name+")", name))
+		}
+	}
+	for i, entry := range entries("model_scoped") {
 		var scoped struct {
 			DisplayName string `json:"display_name"`
 			claudeWindowShape
@@ -43,14 +110,15 @@ func modelScopedWindows(raw json.RawMessage) []Window {
 			continue
 		}
 		name := strings.TrimSpace(scoped.DisplayName)
-		if name == "" || len(name) > maxModelName || strings.ContainsFunc(name, unicode.IsControl) {
-			continue
-		}
-		if window, ok := scoped.window(modelScopedID+strconv.Itoa(i), name, name); ok {
-			windows = append(windows, window)
+		if name != "" {
+			add(scoped.window(modelScopedID+strconv.Itoa(i), name, name))
 		}
 	}
 	return windows
+}
+
+func (w Window) expired(now time.Time) bool {
+	return w.ResetsAt != nil && !now.Before(*w.ResetsAt)
 }
 
 // ModelWindows are those of windows, not reset at now, that limit model
@@ -69,7 +137,7 @@ func ModelWindows(windows []Window, model string, now time.Time) []Window {
 	var versions []string
 	for _, window := range windows {
 		words, version := modelName(window.Model)
-		if !slices.Equal(words, asked) || window.ResetsAt != nil && !now.Before(*window.ResetsAt) {
+		if !slices.Equal(words, asked) || window.expired(now) {
 			continue
 		}
 		if len(askedVersion) > 0 && (len(version) > len(askedVersion) || !slices.Equal(version, askedVersion[:len(version)])) {

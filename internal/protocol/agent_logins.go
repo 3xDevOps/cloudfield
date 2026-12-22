@@ -228,6 +228,13 @@ type AgentLogin struct {
 	Position         int    `json:"position"`
 	Problem          string `json:"problem,omitempty"`
 
-	CreditsRefusedUntil *time.Time `json:"credits_refused_until,omitempty"`
-	UsingCreditsAt      *time.Time `json:"using_credits_at,omitempty"`
+	CreditsRefusedUntil *time.Time              `json:"credits_refused_until,omitempty"`
+	UsingCreditsAt      *time.Time              `json:"using_credits_at,omitempty"`
+	ModelRefusals       map[string]ModelRefusal `json:"model_refusals,omitempty"`
+}
+
+// ModelRefusal is the remaining hold on a model the login could not serve.
+type ModelRefusal struct {
+	Until      time.Time `json:"until"`
+	KnownReset bool      `json:"known_reset,omitempty"`
 }

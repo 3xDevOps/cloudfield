@@ -83,6 +83,9 @@ func (s *Server) accountUsage(ctx context.Context, member domain.MemberID, raw j
 			CheckedAt: provider.CheckedAt.UTC().Format(time.RFC3339),
 			Error:     provider.Error,
 		}
+		if account == member && provider.Status == "ok" {
+			row.CreditNotes = provider.CreditNotes
+		}
 		if provider.UpdatedAt != nil {
 			updated := provider.UpdatedAt.UTC().Format(time.RFC3339)
 			row.UpdatedAt = &updated

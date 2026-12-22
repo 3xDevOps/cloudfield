@@ -14,6 +14,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -51,14 +52,15 @@ var usageHTTPClient = &http.Client{
 
 // Provider is the provider-neutral quota result consumed by the RPC layer.
 type Provider struct {
-	Provider  string
-	Status    string
-	Windows   []Window
-	Plan      string
-	UpdatedAt *time.Time
-	CheckedAt time.Time
-	RetryAt   *time.Time
-	Error     string
+	Provider    string
+	Status      string
+	Windows     []Window
+	CreditNotes []string
+	Plan        string
+	UpdatedAt   *time.Time
+	CheckedAt   time.Time
+	RetryAt     *time.Time
+	Error       string
 }
 
 // Window is one vendor-reported rolling quota window. UsedPercent is retained
@@ -406,20 +408,22 @@ func (s *Service) readProvider(ctx context.Context, account domain.Account, cred
 		plan = cred.plan
 	}
 	measured := Provider{
-		Provider:  provider,
-		Status:    "ok",
-		Windows:   cloneWindows(result.windows),
-		Plan:      plan,
-		UpdatedAt: pointerTime(now),
-		CheckedAt: now,
+		Provider:    provider,
+		Status:      "ok",
+		Windows:     cloneWindows(result.windows),
+		CreditNotes: result.creditNotes,
+		Plan:        plan,
+		UpdatedAt:   pointerTime(now),
+		CheckedAt:   now,
 	}
 	s.markSuccess(key, cred.fingerprint, measured, now)
 	return cloneProvider(measured), nil
 }
 
 type usageResult struct {
-	windows []Window
-	plan    string
+	windows     []Window
+	creditNotes []string
+	plan        string
 }
 
 func (s *Service) prepareState(key cacheKey, fingerprint string) cacheState {
@@ -628,6 +632,7 @@ func cloneProviders(in []Provider) []Provider {
 func cloneProvider(in Provider) Provider {
 	out := in
 	out.Windows = cloneWindows(in.Windows)
+	out.CreditNotes = slices.Clone(in.CreditNotes)
 	if in.UpdatedAt != nil {
 		out.UpdatedAt = pointerTime(*in.UpdatedAt)
 	}

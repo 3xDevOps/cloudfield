@@ -1419,9 +1419,10 @@ the agent's session there. The session keeps its ID, checkout and branch, but
 processes in the old container, terminals included, end. This works for Enhanced
 and Background sessions of `claude` and `codex` and Standard `claude` sessions
 ([harnesses.md](harnesses.md#usage-limit-signals)). Cost stays with the account
-that spent it. The account that ran out is not read again: the agent's report
-counts as exhausted. The move picks an account with usage left as a launch
-does; when none has, it tries one whose usage cannot be read, in the same
+that spent it. The move skips the current login and checks the
+[requested Claude model](agents.md#when-a-plan-limits-one-model) on each
+candidate. It picks an account with usage left as a launch does. When none
+has usage left, it tries one whose usage cannot be read, in the same
 order, since the session would stop anyway. Your own account qualifies there only
 with a login or an API key Cloudfield counts for that mode:
 `ANTHROPIC_API_KEY` for Claude, `CODEX_API_KEY` for a Background Codex session

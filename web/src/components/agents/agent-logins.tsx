@@ -515,6 +515,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
         {limit && <LimitLine name={login.name} limit={limit} />}
         {refusedUntil && <span className="inline-flex items-center gap-1.5 text-ui-sm text-text"><TriangleAlert aria-hidden className="size-3.5 shrink-0 text-state-warning" />Claude refused at the limit. Passed over until {clockTime(refusedUntil, now)}.</span>}
         {login.using_credits_at && <span className="text-ui-sm text-muted">A session on this login reported using usage credits at {clockTime(login.using_credits_at, now)}.</span>}
+        {usage?.provider?.credit_notes?.map((line) => <span key={line} className="text-ui-sm text-muted">{line}</span>)}
         {(perUseWindows || usageError || windows.length > 0) && (
           <div className="mt-1 flex min-w-0 flex-col gap-1 text-ui-sm text-muted">
             {perUseWindows && <span>No usage windows</span>}
