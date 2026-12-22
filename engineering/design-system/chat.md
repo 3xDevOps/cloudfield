@@ -134,6 +134,30 @@ facts (Workspace, Agent, Branch, Owner, Created), centred in the log's place.
   is emptied.
 - A Standard session shows its terminal, with no field.
 
+### A start
+
+While an Enhanced session with no message yet starts, its overview shows the session's title over four checkpoints
+in place of the mark and the facts: **Branch**, **Sandbox**, **Setup** and the agent (`LaunchTrack`,
+`web/src/components/launch/launch-track.tsx`). New session shows the same ones while it waits for the server
+([screens.md](screens.md#new-session)), and hands them over with their times.
+
+- The checkpoints are the steps the server names (`sandbox.step` in
+  [the gateway's reference](../../docs/local-gateway.md)), then the agent's own start. A step the server passes over
+  is passed here too, with no time. A server that names no step leaves the start at Sandbox.
+- They sit on one 2px line in the [stream field](surfaces.md#stream-field)'s colours, each in the run's next one. The
+  way behind is drawn solid; along the way under way a streak runs; the way ahead is dashed in `--icon-faint` at
+  `--opacity-muted`. The line fades in before the first and out past the last.
+- A stop is a 32px ring (28px on a stacked New session) around a 16px icon: `GitBranch`, `Box`, `Wrench`, and the
+  agent's own logo. Ahead it is `--seam` and `--icon-faint`. Reached, it fills with its colour at `--tone-ring`:
+  under way inside a ring of that colour with its icon in `--text`, passed around a check. The agent keeps its logo.
+- Its name sits 8px under it in `text-ui-sm`, `text-text` for the one under way and `text-muted` for the rest. Under
+  that, in `text-ui-xs` `tabular-nums`, the seconds the step has taken, from the first; once passed, its time
+  ("0.8s", "14s"). A step this window did not see begin shows none.
+- A session opened while it starts stays at its agent until the agent's stream is live. When the agent is up all four are passed and stay until the first message lands, at most 2 seconds, so the facts
+  never flash between them. A session with no task goes to its facts at once.
+- The list is named "Starting the session", the step under way carries `aria-current="step"`, and a status reads each
+  one out.
+
 ### Messages
 
 - A person's message: on the trailing side, a bubble at most 82% wide on `bg-hover`, padding 8px 13px, 16px corners with

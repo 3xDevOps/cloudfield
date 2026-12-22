@@ -1,0 +1,86 @@
+// A launch shows where it is as four checkpoints: in the heading's place on New
+// session while the server makes the sandbox, without moving the message box,
+// then in the session until its agent is up and the first message lands. The
+// workspace's setup script and the agent are both slow, so each is seen. A
+// session opened from elsewhere while it starts shows the same ones.
+
+import type { Locator, Page } from '@playwright/test'
+import { expect, test } from './fixtures'
+import { dockerReachable } from './harness/server'
+import { memberID, seedWorkspace } from './harness/setup'
+
+test.skip(!dockerReachable(), 'a session needs a reachable Docker daemon')
+
+const slowStart = { setup_script: 'sleep 4', set: [{ name: 'ACP_MOCK_SESSION_NEW_MS', value: '4000', secret: false }] }
+
+/** The session's facts belong to one that has started; `shown` answers whether they ever showed. */
+async function watchFacts(page: Page) {
+  await page.addInitScript(() => {
+    const seen = window as unknown as { factsShown: boolean }
+    seen.factsShown = false
+    new MutationObserver(() => {
+      if (document.querySelector('[aria-label="Session overview"] dl')) seen.factsShown = true
+    }).observe(document, { childList: true, subtree: true })
+  })
+  return () => page.evaluate(() => (window as unknown as { factsShown: boolean }).factsShown)
+}
+
+const current = (track: Locator) => track.locator('[aria-current="step"]')
+
+test('a launch shows its checkpoints on New session, then in its session', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  aether.installClaudeACPMock(await memberID(alice))
+  const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  await alice.api.rpc('workspace.environment.set', { workspace_id: workspaces[0].id, ...slowStart })
+  const task = 'show the way there'
+  const factsShown = await watchFacts(page)
+
+  await page.goto(`${alice.url}&page=agents`)
+  await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session', exact: true }).click()
+  const launchPage = page.getByRole('region', { name: 'New session' })
+  await launchPage.getByLabel('Task').fill(task)
+  await expect(launchPage.getByRole('button', { name: 'Launch', exact: true })).toBeEnabled({ timeout: 30_000 })
+  const box = launchPage.locator('[data-slot="launch-box"]')
+  const place = await box.boundingBox()
+  await page.keyboard.press('Enter')
+
+  const onPage = launchPage.getByRole('list', { name: 'Starting the session' })
+  await expect(current(onPage)).toContainText('Setup', { timeout: 60_000 })
+  expect(await box.boundingBox()).toEqual(place)
+  await expect(launchPage.getByRole('heading', { name: 'What should the agent do?' })).toHaveCSS('opacity', '0')
+
+  await expect(launchPage).toBeHidden({ timeout: 60_000 })
+  const card = page.locator('[data-slot="chat-card"]')
+  const inSession = card.getByRole('list', { name: 'Starting the session' })
+  await expect(current(inSession)).toContainText('Claude Code')
+  await expect(inSession.locator('[data-state="done"]')).toHaveCount(3)
+
+  await expect(card.getByRole('log', { name: 'Chat' }).getByText(task, { exact: true })).toBeVisible({ timeout: 60_000 })
+  await expect(inSession).toHaveCount(0)
+  expect(await factsShown()).toBe(false)
+})
+
+test('a session opened while it starts shows its checkpoints until its agent is up', async ({ page, aether }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const alice = await aether.member('alice')
+  await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
+  aether.installClaudeACPMock(await memberID(alice))
+  const { workspaces } = await alice.api.rpc<{ workspaces: { id: string }[] }>('workspace.list')
+  await alice.api.rpc('workspace.environment.set', { workspace_id: workspaces[0].id, ...slowStart })
+  const task = 'started from elsewhere'
+  const factsShown = await watchFacts(page)
+  await page.goto(`${alice.url}&page=agents`)
+  const launched = alice.api.rpc('run.launch', { workspace_id: workspaces[0].id, harness: 'claude', mode: 'acp', task })
+  await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: new RegExp(task) }).click({ timeout: 30_000 })
+
+  const card = page.locator('[data-slot="chat-card"]')
+  const track = card.getByRole('list', { name: 'Starting the session' })
+  await expect(current(track)).toContainText('Setup', { timeout: 60_000 })
+  await expect(current(track)).toContainText('Claude Code', { timeout: 60_000 })
+  await launched
+  await expect(card.getByRole('log', { name: 'Chat' }).getByText(task, { exact: true })).toBeVisible({ timeout: 60_000 })
+  await expect(track).toHaveCount(0)
+  expect(await factsShown()).toBe(false)
+})

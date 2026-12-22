@@ -18,7 +18,6 @@ import { useStore } from '@/store'
 import { closeSignIn, useSignInDialog } from '@/store/sign-in-dialog'
 import { useChildSettings } from '@/store/children'
 import { useLaunchDefaults } from '@/store/launch-defaults'
-import { optimisticDeadlineMs } from '@/store/optimistic'
 import { stillAsked } from '@/routes/run/auto-allow'
 import { hintOn } from '@/test/tooltip'
 import { atViewport } from '@/test/viewport'
@@ -1913,7 +1912,7 @@ describe('new run', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('says the launch is in flight, and past the deadline that it is still waiting', async () => {
+  it('shows where a launch that takes a moment is, until it is refused', async () => {
     const answer = Promise.withResolvers<never>()
     vi.mocked(api.runLaunch).mockReturnValueOnce(answer.promise)
     await open()
@@ -1922,13 +1921,15 @@ describe('new run', () => {
       fireEvent.click(launchButton())
       expect(launchButton().getAttribute('aria-busy')).toBe('true')
       expect(screen.getByText('Launching…')).toBeDefined()
-      act(() => vi.advanceTimersByTime(optimisticDeadlineMs))
-      expect(screen.getByText('Still waiting for the server…')).toBeDefined()
+      expect(screen.queryByRole('list', { name: 'Starting the session' })).toBeNull()
+      act(() => vi.advanceTimersByTime(200))
+      expect(within(screen.getByRole('list', { name: 'Starting the session' })).getAllByRole('listitem').map((li) => li.dataset.state)).toEqual(['active', 'next', 'next', 'next'])
     } finally {
       vi.useRealTimers()
     }
     await act(async () => answer.reject(new Error('scheduler: harness update timed out')))
     expect((await screen.findByRole('alert')).textContent).toBe('Launch failed scheduler: harness update timed out')
+    expect(screen.queryByRole('list', { name: 'Starting the session' })).toBeNull()
     expect(launchButton().disabled).toBe(false)
     expect(useStore.getState().route.name).toBe('launch')
   })

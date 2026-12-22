@@ -21,6 +21,7 @@ import { LaunchBox } from '@/components/launch/launch-box'
 import { beginLeave, endLeave, fieldLeave, useLaunchHeld, useLaunchLeave } from '@/components/launch/launch-leave'
 import { needsTask, useAgentChoice } from '@/components/launch/run-fields'
 import { LaunchStations } from '@/components/launch/launch-stations'
+import { PageTrack, type Press } from '@/components/launch/launch-track'
 import { emptyLimits, loweredText, parseLimits, useServerRunLimits } from '@/components/launch/run-limits'
 import { useWarmBase } from '@/components/launch/warm-base'
 import { fallbackFromSaved, fallbackToSaved, SaveAccountDefault, SavedIssues, savedOwnLogins } from '@/components/launch/saved-defaults'
@@ -52,7 +53,6 @@ import { rememberChoice, saveLaunchDefaults, useLaunchDefaultsRead } from '@/sto
 import { useLoginUsage } from '@/components/agents/agent-usage'
 import { useCapability, useCommandName, useIsWorkspaceAdmin, useLoginsServer, useSelf } from '@/store/hooks'
 import { openSignIn, useCanSignIn, useSignInDialog } from '@/store/sign-in-dialog'
-import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 
 // A launch refused because an added login is signed out names it (internal/scheduler/agent_logins_launch.go).
 const signedOutLogin = /\blogin is signed out: login ([^:\s]+): /
@@ -203,7 +203,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const isAdmin = useIsWorkspaceAdmin(unadopted?.workspace)
   const cli = useCommandName()
   const [launching, setLaunching] = useState(false)
-  const late = usePastDeadline(launching)
+  const [press, setPress] = useState<Press | null>(null)
   const handingOver = useLaunchHeld()
   // Held over its session after a launch, the page keeps showing what it showed when Launch was accepted.
   const showing = open || handingOver
@@ -482,6 +482,8 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
       ...(childRunsOffered && childRuns && mode !== 'headless' ? { children: childRuns } : {}),
       ...(Object.keys(parsedLimits.limits).length ? { limits: parsedLimits.limits } : {}),
     }
+    // Sent again, a launch joins the session its first try may have made, so it keeps that press.
+    if (sent.current?.params !== JSON.stringify(params)) setPress({ began: Date.now(), known: useStore.getState().runs })
     // A server that keeps a launch it has no room for is asked to: the
     // launch then waits, with the server's refusal, instead of failing.
     const { run, waiting, limits: given, limits_asked: asked } = launchWaits ? await launchOnce(params) : { run: await api.runLaunch(params) }
@@ -513,6 +515,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const submit = async () => {
     const signedInIdentity = sameIdentity()
     setLaunching(true)
+    if (!sent.current) setPress(null)
     setError(null)
     setSetup(null)
     setHolding(null)
@@ -744,7 +747,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const summary = harness && agents && !agentError && (
     <LaunchSummary id={summaryID} choice={choice} permission={permissionOffered ? permission : undefined} prompts={promptSelection?.label} />
   )
-  const status = launching ? (late ? stillWaiting : <span className="sr-only">Launching…</span>) : blocked
+  const status = launching ? <span className="sr-only">Launching…</span> : blocked
   const enter = shortcutLabel('composer-send')
   const launch = (
     <Tip content={blocked ?? `Launch / ${enter}, or ${shortcutLabel('launch-submit')} anywhere on the page`}>
@@ -785,11 +788,14 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
             className="mx-auto flex w-full max-w-250 flex-col px-3 pt-[max(--spacing(5),calc(40dvh_-_--spacing(40)))] pb-5 launch-stacked:pt-5"
             onSubmit={(event) => { event.preventDefault(); submitIfReady() }}
           >
-            <h2 data-slot="launch-heading" className="mb-6 text-center text-page-title text-text max-md:mb-4">What should the agent do?</h2>
+            <div data-slot="launch-heading" className="mb-6 max-md:mb-4">
+              <h2 className="text-center text-page-title text-text">What should the agent do?</h2>
+              {launching && press && <PageTrack key={press.began} press={press} task={task.trim()} workspaceID={workspaceID} harness={harness} mode={mode} agent={{ glyph: choice.agent?.glyph ?? harness, name: agentLabel(choice.agent, harness) }} />}
+            </div>
             <div data-slot="launch-notes" className="mb-2.5 flex flex-col gap-2.5 empty:hidden">
               {offers}
             </div>
-            <div className="relative rounded-composer border border-seam bg-canvas shadow-field">
+            <div data-slot="launch-panel" className="relative rounded-composer border border-seam bg-canvas shadow-field">
               {/* The empty box's place, which never sticks. The field parts around it, so a longer task moves no line. */}
               <div aria-hidden data-slot="launch-rest" className="pointer-events-none absolute inset-x-1 top-1 h-26" />
               <div data-slot="launch-box" className="sticky top-0 z-10 rounded-composer bg-canvas px-1 pt-1">

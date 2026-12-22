@@ -214,6 +214,19 @@ New session's [route line](screens.md#new-session) (`web/src/components/launch/r
   over the stations, and a `ResizeObserver` redraws it when its size changes.
 - Under reduced motion the line and its stops are simply there.
 
+## Checkpoints
+
+The [checkpoints of a start](chat.md#a-start) (`web/src/launch-track.css`).
+
+| Moment | Motion |
+| --- | --- |
+| Arrive | On New session the heading fades out over `--duration-200` on `--ease-standard` as they fade in (`--animate-fade-in`) |
+| Under way | A streak a third of the way long crosses the way to the next stop, `--animate-progress-sweep` |
+| Passed | The way fills from its start over `--duration-300` on `--ease-glide`, the stop takes its fill over `--duration-200`, and its check pops in (`--animate-pop-in`) |
+| Handed over | They glide from New session to the session's overview with the box ([launch hand-off](#launch-hand-off)) |
+
+- Under reduced motion there is no streak, fade or pop: each state is simply there.
+
 ## Launch hand-off
 
 A launch from New session hands the page over to the session it started (`web/src/components/launch/launch-leave.ts`).
@@ -229,12 +242,12 @@ The page then shows only over the session's chat card. The rest of the session i
 
 | Part | Enhanced | Standard |
 | --- | --- | --- |
-| Heading | Drops 12px and fades over `--duration-100` on `--ease-exit` | The same |
-| Options and notes | Drop 8px and fade over `--duration-220` on `--ease-exit` | The same |
+| Heading, or the checkpoints | Drops 12px and fades over `--duration-100` on `--ease-exit`; checkpoints the session shows too travel there instead, with the box and over the same time | The same, checkpoints included |
+| Options and notes | Drop 8px and fade over `--duration-220` on `--ease-exit`, and their panel fades with them | Drop and fade the same |
 | Box | The session's own box travels from the page's box to its dock, centre to centre, by `glideFrom` (`web/src/lib/flip.ts`) over `--duration-launch-travel` (540ms) on `--ease-standard`; its contents fade in from 150ms over `--duration-200` | The page's box folds flat (`scale: 1 0.03`) and fades over `--duration-300` on `--ease-exit` |
 | Field | [Surges](#stream-field) | [Combs](#stream-field) onto the terminal's rows, measured from the terminal |
-| Task | A copy rises from the box once the heading has gone, from 100ms over `--duration-launch-rise` (420ms) on `--ease-glide`, onto the first message's own words, wrapped as they are, which show as it lands | The copy rises to the terminal's prompt line; 30% into its flight it dips to 0.3 and takes the terminal's typeface in one step, then fades as it lands |
-| Conversation | Fades in from 150ms over `--duration-200`, after the heading has gone, so their words never overlap | None |
+| Task | A copy rises from the box once the heading has gone, from 100ms over `--duration-launch-rise` (420ms) on `--ease-glide`, onto the first message's own words, wrapped as they are, which show as it lands. In a session that shows checkpoints, whose title says the task, the words fade where they are over `--duration-100` | The copy rises to the terminal's prompt line; 30% into its flight it dips to 0.3 and takes the terminal's typeface in one step, then fades as it lands |
+| Conversation | Fades in from 150ms over `--duration-200`, after the heading has gone, so their words never overlap; the title over checkpoints from 360ms, once they have crossed its place | None |
 | Page | Sits under the session, showing through the card's fill, and goes at `--duration-launch-handoff` (560ms) | Sits over the session, its fill fading from 200ms over `--duration-200`, and goes at `--duration-field-comb` (620ms) |
 
 - Esc, or going anywhere else, New session included, ends it at once: what moves lands and the page goes.

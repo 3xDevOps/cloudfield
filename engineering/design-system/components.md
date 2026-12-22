@@ -67,6 +67,7 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Drop zone | `DropZone` (`drop-zone.tsx`) | | [motion.md](motion.md#confirmations) |
 | Scroll fade | `FadeStrip` (`fade-strip.tsx`) | | [surfaces.md](surfaces.md#rows-and-lists) |
 | Live shimmer | `Shimmer` (`shimmer.tsx`) | | [motion.md](motion.md#loading) |
+| Checkpoints of a start | `LaunchTrack`, `useCheckpoint` (`web/src/components/launch/launch-track.tsx`) | `at`, the step under way; `agent`; `id`, the session, keeps its times; `began` | [chat.md](chat.md#a-start) |
 | Stream field | `StreamField` (`web/src/components/stream-field.tsx`) | `around` (returns the element it parts around), `strength` (`full`, `calm`), `enter`, `leave` (`surge`; `{ ripple }` and `{ comb }`, each a function of the field's own rectangle that answers the ring's start or the terminal's rows), `onGone` | [surfaces.md](surfaces.md#stream-field) |
 | Server words | `ServerText` (`server-text.tsx`) | | [wording.md](wording.md#errors) |
 | Relative time | `RelativeTime` (`relative-time.tsx`) | `at`, `compact` | [wording.md](wording.md#numbers-and-time) |
