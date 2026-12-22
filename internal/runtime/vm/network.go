@@ -91,7 +91,8 @@ func guestNetwork(index int) *guest.Network {
 	return &guest.Network{Address: netip.PrefixFrom(guestAddr, 30), Gateway: host}
 }
 
-// allocateNet returns the lowest index no recorded or reserved VM holds.
+// allocateNet returns the lowest index no recorded or reserved VM holds,
+// and no team's tap rules hold for a VM whose record cannot be read.
 // The caller releases the reservation once the record is stored.
 func (e *engine) allocateNet() (int, error) {
 	e.netMu.Lock()
@@ -106,6 +107,12 @@ func (e *engine) allocateNet() (int, error) {
 	}
 	for _, key := range keys {
 		rec, err := e.load(key)
+		if err != nil && e.teamTaps != nil {
+			// Its unit may still run on the network a team's hold names for it.
+			if index, held := e.teamTaps.nets[key]; held {
+				used[index] = true
+			}
+		}
 		if errors.Is(err, errRecordRefused) {
 			// Its unit may still hold the tap its last launch named.
 			l, _ := readLaunch(e.dir(key))

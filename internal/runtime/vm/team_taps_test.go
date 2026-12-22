@@ -327,10 +327,10 @@ func TestTeamTapsAfterAFailedLoad(t *testing.T) {
 // A held team's VM whose record cannot be read: a block is refused whole
 // and changes nothing, a cut is loaded for the taps that read and still
 // answers with the error, and neither stops another team's hold. A VM that
-// stops reading while its team is cut keeps the tap the rules had, until a
-// record that reads names its network: then the tap is that VM's team's.
-// That record's VM starts once the one that stopped reading reads again
-// and is destroyed.
+// stops reading while its team is cut keeps the tap the rules had until it
+// reads again and is destroyed: no new VM is given its network, and a
+// record that names it all the same starts no VM and lifts nothing. Once
+// the VM is destroyed its network is the next VM's.
 func TestTeamTapsWithAnUnreadableRecord(t *testing.T) {
 	h := newTeamHarness(t)
 	e := h.engine
@@ -390,24 +390,66 @@ func TestTeamTapsWithAnUnreadableRecord(t *testing.T) {
 	}
 	expectHeld(t, l, "a boot beside it", b, tapSet(a1, both))
 
-	// The allocator skips a record it cannot read, so team B's next VM takes
-	// its network. No VM starts beside a record that cannot be read: the
-	// table loaded for the boot already names the tap as team B's.
+	// The allocator skips a record it cannot read, but not the network the
+	// rules hold for its VM: team B's next VM takes another. No VM starts
+	// beside a record that cannot be read, and the table loaded for the boot
+	// still cuts the unreadable VM's network.
 	next := sessionSpec(teamB + "-run-b")
 	if _, err = e.create(t.Context(), next.CreationKey, next, options{Kind: vmkind.Session}); err != nil {
 		t.Fatal(err)
 	}
-	if got := mustLoad(t, e, next.CreationKey).Net; got != lost.Net {
-		t.Fatalf("team B's VM took network %d, want the unreadable VM's %d", got, lost.Net)
+	own := mustLoad(t, e, next.CreationKey).Net
+	if own == lost.Net {
+		t.Fatalf("team B's VM took network %d, which the rules hold for the unreadable VM", own)
 	}
+	b2 := tapOf(t, e, next.CreationKey)
 	if err = e.start(t.Context(), next.CreationKey); err == nil || !strings.Contains(err.Error(), lost.Key) {
 		t.Fatalf("a start beside an unreadable VM = %v", err)
 	}
 	if up, runErr := e.running(t.Context(), next.CreationKey); runErr != nil || up {
 		t.Fatalf("a VM runs beside an unreadable one: %t, %v", up, runErr)
 	}
-	expectHeld(t, l, "a start refused beside an unreadable VM", tapSet(a2, b), a1)
+	expectHeld(t, l, "a start refused beside an unreadable VM", tapSet(b, b2), tapSet(a1, both))
 
+	// A record that names the held network all the same: the boot loads the
+	// cut as it was and starts nothing, and a cut of either team says why.
+	claim := mustLoad(t, e, next.CreationKey)
+	claim.Net = lost.Net
+	if err = e.store(claim); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.ensureNetwork(t.Context()); err == nil || !strings.Contains(err.Error(), lost.Key) || !strings.Contains(err.Error(), next.CreationKey) {
+		t.Fatalf("a boot with a held network recorded for another VM = %v", err)
+	}
+	expectHeld(t, l, "a held network recorded for another VM", b, tapSet(a1, both))
+	if err = e.start(t.Context(), next.CreationKey); err == nil {
+		t.Fatal("a VM started on a network held for another")
+	}
+	if up, runErr := e.running(t.Context(), next.CreationKey); runErr != nil || up {
+		t.Fatalf("a VM runs on a network held for another: %t, %v", up, runErr)
+	}
+	for _, team := range []teamkey.Key{teamA, teamB} {
+		if err = taps.Cut(team); err == nil || !strings.Contains(err.Error(), next.CreationKey) {
+			t.Fatalf("a cut of team %s with a held network recorded for another VM = %v", team, err)
+		}
+	}
+	expectHeld(t, l, "both teams cut over it", "", tapSet(a1, a2, b, strconv.Quote(tapName(lost.Net, true))))
+	if err = taps.Restore(teamB); err != nil {
+		t.Fatalf("team A's unreadable VM stopped team B's restore: %v", err)
+	}
+	expectHeld(t, l, "team B restored over it", "", tapSet(a1, both))
+	claim = mustLoad(t, e, next.CreationKey)
+	claim.Net = own
+	if err = e.store(claim); err != nil {
+		t.Fatal(err)
+	}
+	if err = taps.BlockNew(teamB); err != nil {
+		t.Fatal(err)
+	}
+	expectHeld(t, l, "the record names its own network again", tapSet(b, b2), tapSet(a1, both))
+
+	// The VM reads again and is destroyed: team B's VM starts, and the one
+	// after it takes the network.
 	if err = os.WriteFile(e.recordPath(lost.Key), record, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -418,9 +460,15 @@ func TestTeamTapsWithAnUnreadableRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	if up, runErr := e.running(t.Context(), next.CreationKey); runErr != nil || !up {
-		t.Fatalf("team B's VM on the network runs: %t, %v", up, runErr)
+		t.Fatalf("team B's VM runs: %t, %v", up, runErr)
 	}
-	expectHeld(t, l, "team B's VM on the network", tapSet(a2, b), a1)
+	expectHeld(t, l, "team B's VM beside a destroyed one", tapSet(b, b2), a1)
+	reuse := teamB + "-run-c"
+	h.createStarted(reuse, sessionSpec(reuse))
+	if got := mustLoad(t, e, reuse).Net; got != lost.Net {
+		t.Fatalf("team B's VM took network %d, want the destroyed VM's %d", got, lost.Net)
+	}
+	expectHeld(t, l, "team B's VM on the destroyed VM's network", tapSet(a2, b, b2), a1)
 }
 
 // A list of VMs that cannot be read holds nothing and says so: a block is

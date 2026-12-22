@@ -41,8 +41,10 @@ const (
 // changes. The table is written whole from the VM records at every change
 // of a hold and before every VM boot or restore, so a network a VM gave
 // up is held for its last team no longer than until another VM takes it.
-// Nothing is kept across a restart of this process: the rules a last one
-// loaded stay until the first change here.
+// A network held for a VM whose record stopped reading is no other VM's
+// until that VM reads again or is gone. Nothing is kept across a restart of
+// this process: the rules a last one loaded stay until the first change
+// here.
 type TeamTaps struct {
 	e *engine
 	// holds and the fields below are under e.netMu.
@@ -126,14 +128,19 @@ type tapInventory struct {
 	nets         map[string]int
 	// unread is why a held team's taps may not all be named.
 	unread map[teamkey.Key]error
+	// contested is the records that name a network the rules hold for a VM
+	// whose record cannot be read.
+	contested error
 }
 
 // inventory reads each held team's taps from the VM records, for a caller
 // holding netMu: a VM is its team's by the place of its key, and its tap
 // is the one its record's network names. A VM whose record cannot be read
-// keeps the tap the last rules held for it unless a record that reads now
-// names that network. A network recorded for VMs of two teams is held for
-// neither.
+// keeps the tap the last rules held for it until it reads again or its
+// folder is gone: its unit may still run. A record that reads and names
+// that network takes nothing from the hold, which then is the stricter of
+// the two teams', and is in contested. A network recorded for VMs of two
+// teams that read is held for neither.
 func (t *TeamTaps) inventory() (tapInventory, error) {
 	e := t.e
 	inv := tapInventory{nets: map[string]int{}, unread: map[teamkey.Key]error{}}
@@ -175,15 +182,46 @@ func (t *TeamTaps) inventory() (tapInventory, error) {
 			c.teams = append(c.teams, team)
 		}
 	}
-	add := func(team teamkey.Key, tap string) {
-		if t.holds[team] == tapsCut {
+	add := func(hold tapHold, tap string) {
+		if hold == tapsCut {
 			inv.cut = append(inv.cut, tap)
 		} else {
 			inv.blocked = append(inv.blocked, tap)
 		}
 	}
+	retained := map[int]tapHold{}
+	for _, key := range kept {
+		index, held := t.nets[key]
+		if !held {
+			continue
+		}
+		team := e.place(key).team
+		retained[index] = max(retained[index], t.holds[team])
+		inv.nets[key] = index
+		c := claims[index]
+		if c == nil {
+			continue
+		}
+		claimed := fmt.Errorf("network %d is held for %s, whose record cannot be read, and recorded for %s", index, key, strings.Join(c.keys, ", "))
+		inv.contested = errors.Join(inv.contested, claimed)
+		inv.unread[team] = errors.Join(inv.unread[team], claimed)
+		for _, other := range c.teams {
+			retained[index] = max(retained[index], t.holds[other])
+			if other != team && t.holds[other] != tapsOpen {
+				inv.unread[other] = errors.Join(inv.unread[other], claimed)
+			}
+		}
+	}
+	for _, index := range slices.Sorted(maps.Keys(retained)) {
+		// The record's own tap is not known: both names of the network go in.
+		add(retained[index], tapName(index, false))
+		add(retained[index], tapName(index, true))
+	}
 	for _, index := range slices.Sorted(maps.Keys(claims)) {
 		c := claims[index]
+		if _, held := retained[index]; held {
+			continue
+		}
 		if len(c.teams) > 1 {
 			for _, team := range c.teams {
 				if t.holds[team] != tapsOpen {
@@ -195,20 +233,10 @@ func (t *TeamTaps) inventory() (tapInventory, error) {
 		if t.holds[c.teams[0]] == tapsOpen {
 			continue
 		}
-		add(c.teams[0], c.tap)
+		add(t.holds[c.teams[0]], c.tap)
 		for _, key := range c.keys {
 			inv.nets[key] = index
 		}
-	}
-	for _, key := range kept {
-		index, held := t.nets[key]
-		if !held || claims[index] != nil {
-			continue
-		}
-		// The record's own tap is not known: both names of the network go in.
-		add(e.place(key).team, tapName(index, false))
-		add(e.place(key).team, tapName(index, true))
-		inv.nets[key] = index
 	}
 	slices.Sort(inv.blocked)
 	slices.Sort(inv.cut)
@@ -276,7 +304,8 @@ func (t *TeamTaps) load(ctx context.Context, inv tapInventory) error {
 
 // reload loads the holds again as they stand, for ensureNetwork: the tap a
 // boot or a restore is about to make is its VM's team's before it exists,
-// and no longer the team's that last had its network.
+// and no longer the team's that last had its network. With a contested
+// network the holds are loaded and the caller starts no VM.
 func (t *TeamTaps) reload(ctx context.Context) error {
 	inv, err := t.inventory()
 	if err != nil {
@@ -285,7 +314,13 @@ func (t *TeamTaps) reload(ctx context.Context) error {
 	for team, unread := range inv.unread {
 		slog.Warn("vm runtime: a held team's taps could not all be read", "team", team, "error", unread)
 	}
-	return t.load(ctx, inv)
+	if err = t.load(ctx, inv); err != nil {
+		return err
+	}
+	if inv.contested != nil {
+		return fmt.Errorf("vm runtime: no VM starts while a held network is recorded for another VM; destroy one of the two: %w", inv.contested)
+	}
+	return nil
 }
 
 // SetAddresses makes addrs, every controller and service address of every
