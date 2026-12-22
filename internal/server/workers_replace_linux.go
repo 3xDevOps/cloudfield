@@ -4,16 +4,25 @@ package server
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
 	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
@@ -252,7 +261,18 @@ func (s *workerSessions) replacement(ctx context.Context, src workerrecovery.Ses
 	}
 	return target, workerreplace.Replacement{
 		Recovery: s.recovery, Engine: engine, Records: s.db, Now: time.Now,
-		Worker: heldReplacement{Worker: worker, hold: hold, unhold: func(ctx context.Context) error { return s.streams.Unhold(ctx, src.Run, generation) }},
+		Worker: heldReplacement{
+			Worker: worker, hold: hold, unhold: func(ctx context.Context) error { return s.streams.Unhold(ctx, src.Run, generation) },
+			run: run, attempts: s.replacements(),
+			attempt: replacementAttempt{
+				FromWorker: src.Worker, FromGeneration: src.Generation, ToWorker: dst.Worker, ToGeneration: generation,
+				CreateID: dst.Request.CreateID, Spec: dst.Spec,
+			},
+			create: func() (string, error) {
+				now, _, readErr := s.placer.Reservation(run, generation)
+				return now.Create.State, readErr
+			},
+		},
 		Reserved: func(ctx context.Context, to workerrecovery.Target) error {
 			if to != target {
 				return fmt.Errorf("server: the replacement of session %s is on %s at generation %d, not what is asked", run, target.Worker, target.Generation)
@@ -262,25 +282,204 @@ func (s *workerSessions) replacement(ctx context.Context, src workerrecovery.Ses
 	}, nil
 }
 
-// heldReplacement is a replacement's worker with the streams of the
-// sandbox it makes. A sandbox that is made and not started is held at
-// once, so the handover finds it held as one that was started is. Its
-// discard also gives up what was held: what is stored of the sandbox it
-// would have replaced stays for the next attempt.
+// replacementAttempt is what this controller keeps of a replacement it
+// began: the create it is of, and what the destination's worker confirmed
+// of it so far. A later attempt on the same destination sends nothing the
+// worker already took, and the worker refuses a second stage for a create
+// it has made. Nothing in it comes from a worker but that it answered.
+type replacementAttempt struct {
+	FromWorker     string `json:"from_worker"`
+	FromGeneration int64  `json:"from_generation"`
+	ToWorker       string `json:"to_worker"`
+	ToGeneration   int64  `json:"to_generation"`
+	CreateID       string `json:"create_id"`
+	Spec           string `json:"spec"`
+	// Staged is set once the worker kept the disks below for the create.
+	Staged    bool     `json:"staged,omitempty"`
+	Dirs      []string `json:"dirs,omitempty"`
+	StateSize int64    `json:"state_size,omitempty"`
+	StateDisk string   `json:"state_disk,omitempty"`
+	ParkSize  int64    `json:"park_size,omitempty"`
+	ParkDisk  string   `json:"park_disk,omitempty"`
+}
+
+// of reports whether a is an attempt of exactly the replacement b is of.
+func (a replacementAttempt) of(b replacementAttempt) bool {
+	return a.FromWorker == b.FromWorker && a.FromGeneration == b.FromGeneration && a.ToWorker == b.ToWorker &&
+		a.ToGeneration == b.ToGeneration && a.CreateID == b.CreateID && a.Spec == b.Spec
+}
+
+// staged is a with the disks of a restore as its worker kept them.
+func (a replacementAttempt) staged(disks workerrecovery.Restore) replacementAttempt {
+	a.Staged, a.Dirs = true, disks.Dirs
+	a.StateSize, a.StateDisk = disks.Point.Size, hex.EncodeToString(disks.Point.Disk[:])
+	a.ParkSize, a.ParkDisk = 0, ""
+	if disks.Park != nil {
+		a.ParkSize, a.ParkDisk = disks.Park.Size, hex.EncodeToString(disks.Park.Disk[:])
+	}
+	return a
+}
+
+// replacementAttempts keeps one attempt a session, in a file of its own
+// under dir. An attempt of a replacement that was handed over stays until
+// the session's next one takes its place: it is read only for exactly the
+// replacement it is of.
+type replacementAttempts struct{ dir string }
+
+// replacements is where this controller keeps its replacement attempts,
+// beside the packs of its creates.
+func (s *workerSessions) replacements() replacementAttempts {
+	return replacementAttempts{dir: filepath.Join(filepath.Dir(s.packs.dir), "replacements")}
+}
+
+func (r replacementAttempts) path(run string) (string, error) {
+	if run == "" || run != filepath.Base(run) || strings.HasPrefix(run, ".") {
+		return "", fmt.Errorf("server: %q is not a session id", run)
+	}
+	return filepath.Join(r.dir, run+".json"), nil
+}
+
+func (r replacementAttempts) load(run string) (replacementAttempt, bool, error) {
+	path, err := r.path(run)
+	if err != nil {
+		return replacementAttempt{}, false, err
+	}
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return replacementAttempt{}, false, nil
+	}
+	var a replacementAttempt
+	if err == nil {
+		err = json.Unmarshal(raw, &a)
+	}
+	if err != nil {
+		return replacementAttempt{}, false, fmt.Errorf("server: read what was kept of the replacement of session %s: %w", run, err)
+	}
+	return a, true, nil
+}
+
+func (r replacementAttempts) store(run string, a replacementAttempt) error {
+	path, err := r.path(run)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(a)
+	if err == nil {
+		err = os.MkdirAll(r.dir, 0o700)
+	}
+	if err == nil {
+		err = selfupdate.WriteFileAtomic(path, raw)
+	}
+	if err != nil {
+		return fmt.Errorf("server: keep the replacement of session %s: %w", run, err)
+	}
+	return nil
+}
+
+func (r replacementAttempts) forget(run string) error {
+	path, err := r.path(run)
+	if err != nil {
+		return err
+	}
+	if err = os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("server: forget the replacement of session %s: %w", run, err)
+	}
+	return nil
+}
+
+// heldReplacement is a replacement's worker as one attempt of it reaches
+// the destination, with the streams of the sandbox it makes and what
+// earlier attempts on the same destination already did there.
+//
+// A sandbox that is made and not started is held at once, so the handover
+// finds it held as one that was started is. What the worker kept or made
+// before is not sent again: its disks are staged once, and a create this
+// controller stored as made is not sent a second time. Giving up gives up
+// what was held, and discards only what no create was sent for: a sandbox
+// that was or may have been made stays for the next attempt, since its
+// worker refuses to discard it and nothing else says it is gone.
 type heldReplacement struct {
 	workerreplace.Worker
 	hold, unhold func(ctx context.Context) error
+	run          string
+	attempt      replacementAttempt
+	attempts     replacementAttempts
+	// create is what this controller stored of the destination's create:
+	// "" before it first left, workerplacement.Sent while its answer is
+	// not known, then the worker's answer.
+	create func() (state string, err error)
+}
+
+// kept is what was kept of this very replacement, and false where nothing
+// was or what was kept is of another one.
+func (h heldReplacement) kept() (replacementAttempt, bool, error) {
+	a, ok, err := h.attempts.load(h.run)
+	if err != nil || !ok || !a.of(h.attempt) {
+		return replacementAttempt{}, false, err
+	}
+	return a, true, nil
+}
+
+func (h heldReplacement) Stage(ctx context.Context, dst workerrecovery.Target, disks workerrecovery.Restore) error {
+	now := h.attempt.staged(disks)
+	a, ok, err := h.kept()
+	if err != nil {
+		return err
+	}
+	if ok && a.Staged {
+		if !reflect.DeepEqual(a, now) {
+			return fmt.Errorf("server: other disks were staged for the replacement of session %s on %s than the ones to restore now", h.run, h.attempt.ToWorker)
+		}
+		// The restore has both streams read to their end.
+		for _, r := range []io.Reader{disks.State, disks.Checkout} {
+			if r == nil {
+				continue
+			}
+			if _, err = io.Copy(io.Discard, r); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err = h.Worker.Stage(ctx, dst, disks); err != nil {
+		return err
+	}
+	return h.attempts.store(h.run, now)
+}
+
+// Fresh makes the destination's checkout anew, unless its sandbox is
+// stored as made: that one was made with it.
+func (h heldReplacement) Fresh(ctx context.Context, dst workerrecovery.Target) error {
+	state, err := h.create()
+	if err != nil || state == hostcall.StatusDone {
+		return err
+	}
+	return h.Worker.Fresh(ctx, dst)
 }
 
 func (h heldReplacement) Make(ctx context.Context, dst workerrecovery.Target) error {
-	if err := h.Worker.Make(ctx, dst); err != nil {
+	state, err := h.create()
+	if err != nil {
 		return err
+	}
+	if state != hostcall.StatusDone {
+		if err = h.Worker.Make(ctx, dst); err != nil {
+			return err
+		}
 	}
 	return h.hold(ctx)
 }
 
 func (h heldReplacement) Discard(ctx context.Context, dst workerrecovery.Target) error {
-	return errors.Join(h.unhold(ctx), h.Worker.Discard(ctx, dst))
+	held := h.unhold(ctx)
+	state, err := h.create()
+	if err != nil || state != "" {
+		return errors.Join(held, err)
+	}
+	if err = h.Worker.Discard(ctx, dst); err != nil {
+		return errors.Join(held, err)
+	}
+	return errors.Join(held, h.attempts.forget(h.run))
 }
 
 // pack is the bytes of the pack kept for the checkout of generation of
