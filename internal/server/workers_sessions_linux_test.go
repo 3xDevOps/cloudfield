@@ -93,6 +93,9 @@ func TestANewSessionGoesOnWorkers(t *testing.T) {
 	rows := newSessionRows(t)
 	ctx := t.Context()
 	run := rows.run(nil)
+	if _, _, err := rows.s.Placed(ctx, run.ID); !errors.Is(err, store.ErrNotFound) || rows.row(run.ID).Machine != "" {
+		t.Fatalf("Placed of a session that is not on workers = %v, row on %q", err, rows.row(run.ID).Machine)
+	}
 	for range 2 {
 		machine, err := rows.s.Session(ctx, rows.row(run.ID))
 		if err != nil || machine != store.WorkersNone {
@@ -108,11 +111,17 @@ func TestANewSessionGoesOnWorkers(t *testing.T) {
 	if machine, err := rows.s.Session(ctx, rows.row(run.ID)); err != nil || machine != store.WorkersNone {
 		t.Fatalf("Session of a session that is placing = %q, %v", machine, err)
 	}
+	if worker, generation, err := rows.s.Placed(ctx, run.ID); err != nil || worker != "" || generation != 1 {
+		t.Fatalf("Placed of a session that is placing = %q, %d, %v; want no worker at generation 1", worker, generation, err)
+	}
 	if err := rows.db.PlaceRunOnWorker(ctx, run.ID, 1, "worker-a", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if machine, err := rows.s.Session(ctx, rows.row(run.ID)); err != nil || machine != "worker-a" {
 		t.Fatalf("Session of a placed session = %q, %v; want worker-a", machine, err)
+	}
+	if worker, generation, err := rows.s.Placed(ctx, run.ID); err != nil || worker != "worker-a" || generation != 1 {
+		t.Fatalf("Placed of a placed session = %q, %d, %v; want worker-a at generation 1", worker, generation, err)
 	}
 
 	joined := rows.run(func(r *domain.Run) { r.Machine = "host-a" })

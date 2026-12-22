@@ -238,6 +238,21 @@ func (s *workerSessions) Session(ctx context.Context, run *domain.Run) (string, 
 	return store.WorkersNone, nil
 }
 
+// Placed is the worker that holds run's sandbox now and that sandbox's
+// generation, and no worker for a session on workers that none holds. It
+// reads the session's record and changes nothing. A session that is not
+// on workers is an error.
+func (s *workerSessions) Placed(ctx context.Context, run domain.RunID) (string, int64, error) {
+	p, err := s.db.WorkerPlacement(ctx, run)
+	switch {
+	case err != nil:
+		return "", 0, err
+	case p.State != store.WorkerPlaced:
+		return "", p.Generation, nil
+	}
+	return p.Worker, p.Generation, nil
+}
+
 // routed is workerlifecycle.Config.Routed, which the lifecycle asks under
 // the session's hold with the worker its own record names, before a first
 // boot and every later one. No stream is served and nothing is removed
