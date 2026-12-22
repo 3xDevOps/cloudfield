@@ -520,8 +520,9 @@ func TestCreateIsNotStartedLateNorAsAnotherVM(t *testing.T) {
 }
 
 // A create asked for past its time to start closes its reservation for
-// good: with the clock back inside the window, and after a create that
-// made its VM, nothing more is asked, sent or first started under it.
+// good: with the clock back inside the window nothing more is asked or
+// sent under it. The VM its create was answered as made is still first
+// started, once.
 func TestALateCreateClosesItsReservation(t *testing.T) {
 	s := newSite(t)
 	if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); err != nil {
@@ -535,11 +536,11 @@ func TestALateCreateClosesItsReservation(t *testing.T) {
 	if _, err := s.placer(teamA).Create(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrExpired) {
 		t.Fatalf("Create under a closed reservation: %v", err)
 	}
-	if _, err := s.placer(teamA).FirstBoot(t.Context(), "run-1", 1); !errors.Is(err, ErrExpired) {
-		t.Fatalf("FirstBoot under a closed reservation: %v", err)
+	if _, err := s.placer(teamA).FirstBoot(t.Context(), "run-1", 1); err != nil {
+		t.Fatalf("FirstBoot of a made VM under a closed reservation: %v", err)
 	}
 	kept, _, _ := s.store.Load(s.scope(teamA).key("run-1", 1))
-	if !kept.Closed || kept.Worker != workerX || len(s.service.asked) != 1 || len(s.machine.stated) != 1 || s.machine.booted != 0 || s.store.saves != 5 {
+	if !kept.Closed || kept.Worker != workerX || len(s.service.asked) != 1 || len(s.machine.stated) != 1 || s.machine.booted != 1 || s.store.saves != 7 {
 		t.Fatalf("after %d saves the reservation is %+v; the service was asked %d times and the worker %d", s.store.saves, kept, len(s.service.asked), len(s.machine.stated))
 	}
 }

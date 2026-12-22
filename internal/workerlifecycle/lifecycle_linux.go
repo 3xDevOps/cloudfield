@@ -18,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 	"github.com/3xDevOps/cloudfield/internal/workerreplace"
+	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
 var (
@@ -44,7 +45,8 @@ const (
 	// CauseReleased is a release the worker confirmed.
 	CauseReleased = "released"
 	// CauseNotMade is a create that made no sandbox: the worker refused
-	// it, or nothing was sent before its time to start had passed.
+	// it, or its time to start passed and its worker, if one was
+	// selected, confirmed that it holds nothing of it.
 	CauseNotMade = "not-made"
 )
 
@@ -88,13 +90,16 @@ func Unused(records Records) func(ctx context.Context, scope workerplacement.Sco
 }
 
 // Placer is the part of a controller's placement a Lifecycle uses: the
-// selection, create and first boot of *workerplacement.Placer, and the
-// reservation it keeps of a generation, read under its own scope.
+// selection, create and first boot of *workerplacement.Placer, the
+// reservation it keeps of a generation, read under its own scope, and
+// what it stores of a create whose time to start has passed.
 type Placer interface {
 	Select(ctx context.Context, want workerplacement.Want, spec *hostpb.HostSpec) (workerplacement.Reservation, error)
 	Create(ctx context.Context, want workerplacement.Want, spec *hostpb.HostSpec) (*hostpb.CallReply, error)
 	FirstBoot(ctx context.Context, session string, generation int64) (*hostpb.CallReply, error)
 	Reservation(session string, generation int64) (workerplacement.Reservation, bool, error)
+	Close(session string, generation int64) (workerplacement.Reservation, error)
+	Settle(session string, generation int64) (workerplacement.Reservation, error)
 }
 
 // Worker is one worker as the controller reaches it on a link it admitted
@@ -143,11 +148,20 @@ type Config struct {
 	StageSaved func(ctx context.Context, run domain.RunID, r workerplacement.Reservation, src store.WorkerReturn) error
 	// Unstage has the worker r selected discard what Stage had it keep
 	// for the create r is of, and returns nil only once that worker
-	// answered that it holds nothing staged for it. It is asked only for
-	// a create that worker itself refused. The worker takes it for
-	// exactly r's team, session, generation and create ID, and never for
-	// a create it made.
+	// answered that it holds nothing staged for it. It is asked for a
+	// create that worker itself refused, and for one whose time to start
+	// has passed, whose reservation may be closed. The worker takes it
+	// for exactly r's team, session, generation and create ID, and never
+	// for a create it admitted or made.
 	Unstage func(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error
+	// Made reads the record the worker r selected keeps of the create it
+	// admitted for r's generation, from that worker alone, and returns
+	// nil only where that record is of exactly r's statement: its create
+	// ID, its epoch and the serve order it was selected under. It is
+	// asked for a create that left and has no answer stored, whether or
+	// not r is closed. A record of another create, none, and a worker
+	// that does not answer are each an error, and prove nothing.
+	Made func(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error
 
 	// Recovery, Points and State are those of workerpoint.Points.
 	Recovery workerpoint.Recovery
@@ -216,7 +230,7 @@ func New(cfg Config) (*Lifecycle, error) {
 		return nil, ErrOff
 	}
 	switch {
-	case cfg.Records == nil || cfg.Placer == nil || cfg.Reach == nil || cfg.Stage == nil || cfg.Unstage == nil || cfg.StageSaved == nil || cfg.Held == nil || cfg.Routed == nil || cfg.HandedOver == nil || cfg.Ended == nil || cfg.Released == nil ||
+	case cfg.Records == nil || cfg.Placer == nil || cfg.Reach == nil || cfg.Stage == nil || cfg.Unstage == nil || cfg.StageSaved == nil || cfg.Made == nil || cfg.Held == nil || cfg.Routed == nil || cfg.HandedOver == nil || cfg.Ended == nil || cfg.Released == nil ||
 		cfg.Recovery == nil || cfg.Points == nil || cfg.Admitted == nil || cfg.DB == nil || cfg.Objects == nil || cfg.Kept == nil ||
 		cfg.Lost == nil || cfg.Replacement == nil || cfg.Now == nil:
 		return nil, errors.New("worker lifecycle: incomplete configuration")
@@ -280,8 +294,10 @@ func (l *Lifecycle) kept(ctx context.Context, run domain.RunID) (func(), error) 
 // for another. A create the worker refused, and one whose time to start
 // passed before any worker was selected, made no sandbox: the session is
 // unplaced again with the generation used, and the error says why. Past
-// its time to start with a worker selected, only that worker says whether
-// the sandbox exists: Reconcile asks it.
+// its time to start with a worker selected, a create is asked of nobody
+// again: the session is placed on that worker's own record of exactly that
+// create, unplaced once the worker confirmed that it holds nothing of it,
+// and placing until one of the two is known.
 func (l *Lifecycle) Create(ctx context.Context, run domain.RunID, spec *hostpb.HostSpec, class string, endBy time.Time) (store.WorkerPlacement, error) {
 	return l.create(ctx, run, spec, class, endBy, fresh, 0)
 }
@@ -439,9 +455,15 @@ func (l *Lifecycle) create(ctx context.Context, run domain.RunID, spec *hostpb.H
 	// A create that may have left already is only sent again: its worker
 	// may hold the sandbox, where a second stage would be refused, and
 	// nothing staged for it is touched until that worker answers.
-	sent, err := l.dispatched(run, p.Generation)
+	r, reserved, err := l.cfg.Placer.Reservation(string(run), p.Generation)
 	if err != nil {
 		return p, fmt.Errorf("%w: read the create of session %s generation %d: %w", ErrUnsettled, run, p.Generation, err)
+	}
+	sent := reserved && r.Create.State != ""
+	// Asked again past its time to start, the placer would close the
+	// reservation and send nothing.
+	if sent && (r.Closed || l.cfg.Now().After(r.Request.CreateBy.Time)) {
+		return l.late(ctx, run, p, r, workerplacement.ErrExpired)
 	}
 	if !sent {
 		chosen, stageErr := l.cfg.Placer.Select(ctx, want, spec)
@@ -499,13 +521,6 @@ func (l *Lifecycle) routed(ctx context.Context, run domain.RunID, p store.Worker
 	return nil
 }
 
-// dispatched reports whether the create of generation of run was stored
-// as about to leave, or as answered: its worker may have made the sandbox.
-func (l *Lifecycle) dispatched(run domain.RunID, generation int64) (bool, error) {
-	r, ok, err := l.cfg.Placer.Reservation(string(run), generation)
-	return ok && r.Create.State != "", err
-}
-
 // expired answers a create asked for past its time to start. With no
 // worker selected nothing was ever sent to one.
 func (l *Lifecycle) expired(ctx context.Context, run domain.RunID, p store.WorkerPlacement, cause error) (store.WorkerPlacement, error) {
@@ -514,9 +529,101 @@ func (l *Lifecycle) expired(ctx context.Context, run domain.RunID, p store.Worke
 		return p, fmt.Errorf("%w: %w", ErrUnsettled, errors.Join(cause, err))
 	}
 	if ok && r.Worker != "" {
-		return p, fmt.Errorf("%w: worker %s may hold session %s generation %d: %w", ErrUnsettled, r.Worker, run, p.Generation, cause)
+		return l.late(ctx, run, p, r, cause)
 	}
 	return l.notMade(ctx, run, p, cause)
+}
+
+// late answers a create past its time to start whose reservation r
+// selected a worker, with what settle reads of it.
+func (l *Lifecycle) late(ctx context.Context, run domain.RunID, p store.WorkerPlacement, r workerplacement.Reservation, cause error) (store.WorkerPlacement, error) {
+	now, note, err := l.settle(ctx, run, p, r, newWorkerLists())
+	switch {
+	case err != nil:
+		return p, fmt.Errorf("%w: %w", ErrUnsettled, errors.Join(cause, err))
+	case now.State == store.WorkerPlaced:
+		return now, nil
+	case now.State == store.WorkerUnplaced:
+		return now, cause
+	}
+	return p, fmt.Errorf("%w: session %s generation %d: %s: %w", ErrUnsettled, run, p.Generation, note, cause)
+}
+
+// settle moves run, placing at p with the worker of r selected, only on
+// what is kept or what that worker itself says of exactly r's create, and
+// returns the session's placement with a note of what was read.
+//
+// A create stored as made places the session. So does one that left with
+// no answer stored, once the worker lists the sandbox whole and its own
+// record is of that create, which is then stored as the create's answer.
+// A create that never left before its time to start unplaces the session
+// once the worker confirmed that it holds nothing of it. So does one that
+// left, but only where the worker answered a list with no sandbox of the
+// session, past the time a worker within the clock tolerance of this
+// controller still admits the statement. Everything else, and every
+// silence, leaves the session placing.
+func (l *Lifecycle) settle(ctx context.Context, run domain.RunID, p store.WorkerPlacement, r workerplacement.Reservation, lists workerLists) (store.WorkerPlacement, string, error) {
+	now := l.cfg.Now()
+	switch {
+	case r.Create.State == hostcall.StatusDone:
+		return l.place(ctx, run, p, r.Worker, "its create was answered as made")
+	case r.Create.State == "" && !r.Closed && !now.After(r.Request.CreateBy.Time):
+		return p, fmt.Sprintf("its create was not sent to worker %s yet", r.Worker), nil
+	case r.Create.State == "":
+		return l.discard(ctx, run, p, r, "its create was never sent before its time to start had passed")
+	}
+	vms, err := l.listed(ctx, r.Worker, lists)
+	if err != nil {
+		return p, fmt.Sprintf("worker %s did not answer: %v", r.Worker, err), nil
+	}
+	// A sandbox of the session that its worker lists is never discarded
+	// from here, whatever its record says.
+	if vm, ok := vms[string(run)]; ok {
+		if vm.GetGeneration() != p.Generation || vm.GetPartial() {
+			return p, fmt.Sprintf("worker %s lists a sandbox of the session that is not generation %d made whole", r.Worker, p.Generation), nil
+		}
+		if err = l.cfg.Made(ctx, run, r); err != nil {
+			return p, fmt.Sprintf("worker %s lists the sandbox, and its record does not show that this create made it: %v", r.Worker, err), nil
+		}
+		if _, err = l.cfg.Placer.Settle(string(run), p.Generation); err != nil {
+			return p, "", err
+		}
+		return l.place(ctx, run, p, r.Worker, fmt.Sprintf("worker %s's own record is of the sandbox its create made", r.Worker))
+	}
+	if !now.After(r.Request.CreateBy.Add(2 * signed.ClockTolerance)) {
+		return p, fmt.Sprintf("worker %s does not list the sandbox of a create it may still take", r.Worker), nil
+	}
+	return l.discard(ctx, run, p, r, fmt.Sprintf("its create left and worker %s lists no sandbox of it", r.Worker))
+}
+
+func (l *Lifecycle) place(ctx context.Context, run domain.RunID, p store.WorkerPlacement, worker, note string) (store.WorkerPlacement, string, error) {
+	if err := l.cfg.Records.PlaceRunOnWorker(ctx, run, p.Generation, worker, l.cfg.Now()); err != nil {
+		return p, "", err
+	}
+	return store.WorkerPlacement{State: store.WorkerPlaced, Worker: worker, Generation: p.Generation}, note, nil
+}
+
+// discard unplaces run once the worker of r confirmed that it holds
+// nothing of r's create. A create that never left has its reservation
+// closed first, so that none leaves after the worker answered.
+func (l *Lifecycle) discard(ctx context.Context, run domain.RunID, p store.WorkerPlacement, r workerplacement.Reservation, why string) (store.WorkerPlacement, string, error) {
+	if r.Create.State == "" {
+		closed, err := l.cfg.Placer.Close(string(run), p.Generation)
+		if err == nil && (closed.Worker != r.Worker || closed.Request != r.Request || closed.Create.State != "") {
+			err = errors.New("worker lifecycle: the reservation changed while its create was settled")
+		}
+		if err != nil {
+			return p, "", err
+		}
+		r = closed
+	}
+	if err := l.cfg.Unstage(ctx, run, r); err != nil {
+		return p, fmt.Sprintf("%s, and worker %s did not confirm that it holds nothing of it: %v", why, r.Worker, err), nil
+	}
+	if err := l.cfg.Records.UnplaceRun(ctx, run, p.Generation, CauseNotMade, l.cfg.Now()); err != nil {
+		return p, "", err
+	}
+	return store.WorkerPlacement{State: store.WorkerUnplaced, Generation: p.Generation}, fmt.Sprintf("%s, and worker %s confirmed that it holds nothing of it", why, r.Worker), nil
 }
 
 // refused answers a create its selected worker refused: the worker made

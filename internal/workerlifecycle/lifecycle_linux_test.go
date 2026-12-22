@@ -185,6 +185,19 @@ type placer struct {
 	reservation workerplacement.Reservation
 	reserved    bool
 	selects     int
+	// settled counts the creates stored as made on a worker's record.
+	settled int
+}
+
+func (p *placer) Close(string, int64) (workerplacement.Reservation, error) {
+	p.reservation.Closed = true
+	return p.reservation, nil
+}
+
+func (p *placer) Settle(string, int64) (workerplacement.Reservation, error) {
+	p.settled++
+	p.reservation.Create.State = hostcall.StatusDone
+	return p.reservation, nil
 }
 
 func (p *placer) Select(context.Context, workerplacement.Want, *hostpb.HostSpec) (workerplacement.Reservation, error) {
@@ -280,6 +293,9 @@ type fixture struct {
 	// unstaged and unstageErr are the same of a discard.
 	unstaged   []workerplacement.Reservation
 	unstageErr error
+	// madeErr is what the worker's record says of a create: nil where it
+	// is of exactly that create.
+	madeErr error
 	// saved is each source a saved stage was asked for.
 	saved []store.WorkerReturn
 	// routes is each route taken or ended, and routeErr a route's answer.
@@ -300,6 +316,7 @@ func newFixture(t *testing.T) *fixture {
 		placer:  &placer{reply: &hostpb.CallReply{Status: hostcall.StatusDone}},
 		workers: map[string]*worker{"worker-a": {status: hostcall.StatusDone}},
 	}
+	f.madeErr = errors.New("the worker keeps no record of that create")
 	f.lost = func(context.Context, workerrecovery.Session) (time.Time, error) {
 		return time.Time{}, errors.New("no fence is confirmed")
 	}
@@ -326,6 +343,7 @@ func newFixture(t *testing.T) *fixture {
 			f.unstaged = append(f.unstaged, r)
 			return f.unstageErr
 		},
+		Made:     func(context.Context, domain.RunID, workerplacement.Reservation) error { return f.madeErr },
 		Recovery: noPoints{}, Points: noPoints{}, State: workerpoint.Mapping{Dir: "state", Target: "/state"},
 		Admitted: func(context.Context, domain.RunID, int64) (workercapture.Admitted, error) {
 			return workercapture.Admitted{}, errors.New("no admission is kept")
@@ -446,7 +464,8 @@ func TestAnUnansweredCreateKeepsItsGeneration(t *testing.T) {
 // A create the worker refused made no sandbox, and so did one whose time
 // to start passed before a worker was selected: the session is unplaced
 // with the generation used, and the next create takes the one after.
-// Past its time with a worker selected the session stays placing.
+// Past its time with a worker selected the session stays placing until
+// that worker confirmed that it holds nothing staged for the create.
 func TestACreateThatMadeNothingUsesItsGeneration(t *testing.T) {
 	t.Parallel()
 	end := testNow.Add(time.Hour)
@@ -477,15 +496,20 @@ func TestACreateThatMadeNothingUsesItsGeneration(t *testing.T) {
 			t.Fatalf("unplaced for %v; want %q", f.records.causes, CauseNotMade)
 		}
 	})
-	t.Run("expired with a worker selected", func(t *testing.T) {
+	t.Run("expired with a worker selected, its discard not confirmed", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
 		f.placer.reservation, f.placer.reserved = selected(1), true
+		f.placer.reservation.Closed = true
 		f.placer.reply, f.placer.err = nil, workerplacement.ErrExpired
+		f.unstageErr = errors.New("no answer")
 		if _, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end); !errors.Is(err, ErrUnsettled) {
 			t.Fatalf("Create: %v; want ErrUnsettled", err)
 		}
 		f.want(t, store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1})
+		if len(f.unstaged) != 1 || !f.unstaged[0].Closed {
+			t.Fatalf("discards %+v; want one, of the closed reservation", f.unstaged)
+		}
 	})
 }
 
@@ -631,9 +655,10 @@ func TestAReleaseWithoutTheKeptCreateChangesNothing(t *testing.T) {
 	f.want(t, placed)
 }
 
-// Reconcile settles a create its worker lists and one that was never
-// sent, and leaves every other session as it is: silence, and a sandbox
-// that is not listed, unplace nothing.
+// Reconcile settles a create that is stored as made, one its worker's own
+// record is of, and one that was never sent, and leaves every other
+// session as it is: silence, and a sandbox that is not listed, unplace
+// nothing.
 func TestReconcileSettlesOnlyWhatAWorkerOrTheRecordProves(t *testing.T) {
 	t.Parallel()
 	listedVM := []*hostpb.VMState{{RunId: string(testRun), Generation: 1, Booted: true}}
@@ -641,23 +666,28 @@ func TestReconcileSettlesOnlyWhatAWorkerOrTheRecordProves(t *testing.T) {
 	placed := store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
 	unsent := workerplacement.Reservation{Request: workerplacement.Request{CreateBy: signed.At(testNow.Add(-time.Second))}}
 	pending := workerplacement.Reservation{Request: workerplacement.Request{CreateBy: signed.At(testNow.Add(time.Minute))}}
+	sent, answered := selected(1), selected(1)
+	sent.Create.State, answered.Create.State = workerplacement.Sent, hostcall.StatusDone
 	for name, c := range map[string]struct {
 		was         store.WorkerPlacement
 		reservation *workerplacement.Reservation
 		vms         []*hostpb.VMState
 		silent      bool
+		proven      bool
 		now         store.WorkerPlacement
 		findings    int
 	}{
-		"placing, listed by its worker":      {was: placing, reservation: ptr(selected(1)), vms: listedVM, now: placed, findings: 1},
-		"placing, not listed":                {was: placing, reservation: ptr(selected(1)), now: placing, findings: 1},
-		"placing, its worker silent":         {was: placing, reservation: ptr(selected(1)), silent: true, now: placing, findings: 1},
-		"placing, never sent, past its time": {was: placing, reservation: &unsent, now: store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1}, findings: 1},
-		"placing, never sent, in its time":   {was: placing, reservation: &pending, now: placing, findings: 1},
-		"placing, no create asked for":       {was: placing, now: placing, findings: 1},
-		"placed and listed":                  {was: placed, vms: listedVM, now: placed},
-		"placed, not listed":                 {was: placed, now: placed, findings: 1},
-		"placed, its worker silent":          {was: placed, silent: true, now: placed, findings: 1},
+		"placing, sent, its worker's record is of it": {was: placing, reservation: &sent, vms: listedVM, proven: true, now: placed, findings: 1},
+		"placing, sent, not listed":                   {was: placing, reservation: &sent, proven: true, now: placing, findings: 1},
+		"placing, sent, its worker silent":            {was: placing, reservation: &sent, silent: true, proven: true, now: placing, findings: 1},
+		"placing, answered as made":                   {was: placing, reservation: &answered, now: placed, findings: 1},
+		"placing, selected, not sent, in its time":    {was: placing, reservation: ptr(selected(1)), vms: listedVM, proven: true, now: placing, findings: 1},
+		"placing, never sent, past its time":          {was: placing, reservation: &unsent, now: store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1}, findings: 1},
+		"placing, never sent, in its time":            {was: placing, reservation: &pending, now: placing, findings: 1},
+		"placing, no create asked for":                {was: placing, now: placing, findings: 1},
+		"placed and listed":                           {was: placed, vms: listedVM, now: placed},
+		"placed, not listed":                          {was: placed, now: placed, findings: 1},
+		"placed, its worker silent":                   {was: placed, silent: true, now: placed, findings: 1},
 		"placed, listed at another generation": {was: placed, vms: []*hostpb.VMState{{RunId: string(testRun), Generation: 2, Booted: true}},
 			now: placed, findings: 1},
 		"releasing, still listed": {was: store.WorkerPlacement{State: store.WorkerReleasing, Worker: "worker-a", Generation: 1}, vms: listedVM,
@@ -674,6 +704,9 @@ func TestReconcileSettlesOnlyWhatAWorkerOrTheRecordProves(t *testing.T) {
 			w.vms = c.vms
 			if c.silent {
 				w.err = errors.New("no answer")
+			}
+			if c.proven {
+				f.madeErr = nil
 			}
 			findings, err := f.life.Reconcile(t.Context())
 			if err != nil || len(findings) != c.findings {
