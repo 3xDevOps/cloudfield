@@ -101,6 +101,8 @@ func (s *Server) serveWorker(ctx context.Context, sconn *ssh.ServerConn, chans <
 			conn.worker.silence = time.AfterFunc(hostproto.Grace, abort)
 		case !admitted:
 			_ = nc.Reject(ssh.Prohibited, "the connection is not admitted")
+			// Also a channel of an admission this server does not know.
+			time.AfterFunc(refusedLinger, abort)
 		case kind == hostproto.ChannelControl && !control:
 			control = true
 			s.spawn(func() { s.serveWorkerControl(ctx, conn, nc) })

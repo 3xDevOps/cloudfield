@@ -40,6 +40,20 @@ worker refuses every stream the controller opens.
 A frame is JSON of at most 64 KiB behind its length as four bytes,
 big-endian.
 
+## Versions and builds
+
+The link carries no version number. Every channel type has its version
+in its name. A change that an older end could not follow gets a new
+name, such as `cloudfield-worker-admit@2`. A controller that does not
+know the name of an admission refuses the channel and ends the
+connection, and the worker reports the refusal.
+
+The link carries no build either. The fleet's settings name the binary a
+worker must run, and the worker's own self-test holds its running binary
+to that. Until the self-test passes, the worker refuses every create,
+first boot and stage. It still answers for the VMs a controller already
+has on it. A controller is told nothing of a worker's build.
+
 ## Channels after admission
 
 | SSH channel type | Opened by | What it carries |
