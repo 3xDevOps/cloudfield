@@ -141,6 +141,21 @@ func (t *Teams) unbind(team teamkey.Key) func(ctx context.Context, run string, g
 	}
 }
 
+// unheard ends the streams asked had listen for req's create, which is
+// refused while its session has no VM here and none is being made. A
+// create whose VM may exist keeps them.
+func (s *Service) unheard(ctx context.Context, req *hostpb.CallRequest) error {
+	if s.unlisten == nil || !onStreams(req.GetSpec()) {
+		return nil
+	}
+	if err := s.unlisten(ctx, req.GetRunId(), req.GetGeneration()); err != nil {
+		// The reason may name this machine's paths: it is not answered.
+		slog.Warn("hostvm: the streams of a refused create are not ended", "session", req.GetRunId(), "generation", req.GetGeneration(), "error", err)
+		return fmt.Errorf("this machine did not end the streams of the refused create of session %s generation %d", req.GetRunId(), req.GetGeneration())
+	}
+	return nil
+}
+
 // onStreams reports whether h asks for a home or sockets.
 func onStreams(h *hostpb.HostSpec) bool {
 	return len(h.GetHome()) > 0 || len(h.GetSockets()) > 0

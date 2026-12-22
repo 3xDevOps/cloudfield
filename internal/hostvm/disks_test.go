@@ -406,3 +406,40 @@ func TestStreamsThatDoNotListenRefuseTheCreate(t *testing.T) {
 		t.Errorf("made %d VMs", len(f.engine.specs))
 	}
 }
+
+// A create refused while its session has no VM ends the streams it had
+// listen. One asked again for a VM that exists keeps them.
+func TestOnlyARefusedCreateWithNoVMEndsItsStreams(t *testing.T) {
+	const run = "run-streamsrefused"
+	f := newDisksFixture(t)
+	f.bound(run)
+	streams := &fakeStreams{}
+	f.teams.BindStreams(streams)
+	ctx := Stated(t.Context(), "create-1")
+	call := func(req *hostpb.CallRequest) *hostpb.CallReply {
+		t.Helper()
+		f.seq++
+		req.OpId, req.RunId, req.Generation, req.Seq = fmt.Sprintf("op-%d", f.seq), run, 1, f.seq
+		reply, err := f.teams.Call(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reply
+	}
+	if r := call(&hostpb.CallRequest{Op: "create", Spec: streamSpec(run), Reservation: []byte("not a reservation")}); r.GetStatus() != hostcall.StatusRefused {
+		t.Fatalf("a create with no room admitted = %v", r)
+	}
+	ended := []string{disksTeam.String() + "/" + run + "/1"}
+	if len(streams.bindings) != 1 || !slices.Equal(streams.ended, ended) || len(f.engine.specs) != 0 {
+		t.Fatalf("listened %d times, ended %v, made %d VMs; want the refused create's streams ended", len(streams.bindings), streams.ended, len(f.engine.specs))
+	}
+	if r := f.create(ctx, run, streamSpec(run)); r.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("create = %v", r)
+	}
+	if r := f.create(ctx, run, streamSpec(run)); r.GetStatus() == hostcall.StatusDone && len(f.engine.specs) != 1 {
+		t.Fatalf("a second create made another VM: %v", r)
+	}
+	if !slices.Equal(streams.ended, ended) {
+		t.Errorf("ended %v; want the streams of the VM that exists kept", streams.ended)
+	}
+}

@@ -493,10 +493,16 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 		if still, guarded := ctx.Value(guardKey{}).(func() error); guarded {
 			if err = still(); err != nil {
 				s.admit.release(start)
+				if endErr := s.unheard(ctx, req); endErr != nil {
+					return endErr
+				}
 				return refusal{err}
 			}
 		}
 		if err = s.admit.spend(start, req.GetReservation()); err != nil {
+			if endErr := s.unheard(ctx, req); endErr != nil {
+				return endErr
+			}
 			return refusal{err}
 		}
 		if spec.WorktreeHostPath != "" {
