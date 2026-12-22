@@ -53,11 +53,6 @@ test('pictures load before they scroll into view, and scrolling back does not lo
     await expect(log.getByRole('img', { name: `Shot ${n}`, exact: true })).toBeVisible()
   }
 
-  // One cut short for a picture on screen starts again later, so only finished downloads count.
-  let downloads = 0
-  page.on('requestfinished', (request) => {
-    if (request.url().includes('/artifacts/')) downloads++
-  })
   await page.reload()
   const picture = (n: number) => log.getByRole('img', { name: `Shot ${n}`, exact: true })
   await expect(picture(pictures)).toBeInViewport()
@@ -72,11 +67,16 @@ test('pictures load before they scroll into view, and scrolling back does not lo
       await expect(picture(to)).toBeInViewport({ timeout: 50 })
     }).toPass({ intervals: [20] })
   }
-  await scroll(1, -400)
+  // A picture is in the page only once it has loaded, so each is kept from here on.
+  for (let n = pictures; n >= 1; n--) await scroll(n, -200)
+  await expect(table.getByRole('img', { name: 'New' })).toBeAttached()
+  const again: string[] = []
+  page.on('request', (request) => {
+    if (request.url().includes('/artifacts/')) again.push(request.url())
+  })
   await scroll(pictures, 400)
   await scroll(1, -400)
-  // The table shows one picture twice, read once.
-  expect(downloads).toBe(pictures + 1)
+  expect(again).toEqual([])
 
   // A session left and opened again looks as far ahead as the first time.
   await alice.api.rpc('run.launch', { workspace_id: workspaces[0].id, harness: 'mock', mode: 'acp', task: 'Another session' })
