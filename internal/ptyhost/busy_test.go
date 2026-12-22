@@ -1,6 +1,9 @@
 package ptyhost
 
 import (
+	"context"
+	"errors"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -35,26 +38,58 @@ func TestHistoryOfOneSessionLeavesOthersTheirSlots(t *testing.T) {
 	s := h.lookup(RunSession(busy))
 	requests := cap(historyReadSlots) + 1
 	answers := make(chan error, requests)
-	var page HistoryPage
-	var err error
+	answer := func() error {
+		t.Helper()
+		select {
+		case err := <-answers:
+			return err
+		case <-time.After(10 * time.Second):
+			t.Fatal("a request for the busy session's history did not return")
+			return nil
+		}
+	}
+	// ask starts the requests and returns once each waits.
+	ask := func(ctx context.Context) {
+		t.Helper()
+		waiting := make(chan struct{}, requests)
+		for range requests {
+			go func() {
+				_, err := h.History(&historyAdmissionContext{Context: ctx, entered: waiting}, busy, "", "", 1)
+				answers <- err
+			}()
+		}
+		for range requests {
+			select {
+			case <-waiting:
+			case <-time.After(10 * time.Second):
+				t.Fatal("a request for the busy session's history does not wait with its context")
+			}
+		}
+	}
 	func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		before := runtime.NumGoroutine()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ask(ctx)
+		requireReturn(t, "the other session's history", func() {
+			page, err := h.History(t.Context(), other, "", "", 1)
+			if err != nil || strings.Join(historyTexts(page.Lines), ",") != "line of other" {
+				t.Errorf("other session's history = %+v, %v", page, err)
+			}
+		})
+		cancel()
 		for range requests {
-			go func() {
-				_, busyErr := h.History(t.Context(), busy, "", "", 1)
-				answers <- busyErr
-			}()
+			if err := answer(); !errors.Is(err, context.Canceled) {
+				t.Fatalf("busy session's history = %v, want context.Canceled", err)
+			}
 		}
-		// The requests have time to wait for the lock, or in a slot.
-		time.Sleep(100 * time.Millisecond)
-		requireReturn(t, "the other session's history", func() { page, err = h.History(t.Context(), other, "", "", 1) })
+		waitFor(t, "the requests to leave no goroutine", func() bool { return runtime.NumGoroutine() <= before })
+		ask(t.Context())
 	}()
-	if err != nil || strings.Join(historyTexts(page.Lines), ",") != "line of other" {
-		t.Fatalf("other session's history = %+v, %v", page, err)
-	}
 	for range requests {
-		if err := <-answers; err != nil {
+		if err := answer(); err != nil {
 			t.Fatal(err)
 		}
 	}

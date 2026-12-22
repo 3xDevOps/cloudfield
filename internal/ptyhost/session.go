@@ -96,7 +96,7 @@ type session struct {
 	stdinMu         sync.Mutex
 	stdin           io.WriteCloser
 
-	mu                 sync.Mutex
+	mu                 sessionLock
 	clients            map[*client]struct{}
 	ring               *ring
 	cols               uint // desired effective geometry

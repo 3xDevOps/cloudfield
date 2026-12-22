@@ -990,8 +990,10 @@ func (h *Host) transcriptPath(key SessionKey) string {
 // flushLiveTranscript makes output already accepted by a live session visible
 // to history. Holding the session lock keeps end/stop from detaching and
 // closing the writer between the nil check and the flush.
-func (s *session) flushLiveTranscript() error {
-	s.mu.Lock()
+func (s *session) flushLiveTranscript(ctx context.Context) error {
+	if err := s.mu.LockContext(ctx); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	if s.tr == nil {
 		return nil

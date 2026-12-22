@@ -170,7 +170,7 @@ func (h *Host) History(ctx context.Context, run domain.RunID, before, query stri
 	}
 	// A session's lock is waited for without a slot: every session shares them.
 	if s := h.lookup(RunSession(run)); s != nil {
-		if err := s.flushLiveTranscript(); err != nil {
+		if err := s.flushLiveTranscript(ctx); err != nil {
 			return HistoryPage{}, err
 		}
 	}
