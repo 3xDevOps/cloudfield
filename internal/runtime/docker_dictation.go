@@ -9,7 +9,6 @@ import (
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
-	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
@@ -124,7 +123,7 @@ func (d *Docker) StartDictation(ctx context.Context, spec DictationSpec) (ID, er
 	go func() {
 		defer func() { _ = spec.Output.Close() }()
 		defer attached.Close()
-		_, _ = stdcopy.StdCopy(spec.Output, spec.Output, attached.Reader)
+		_ = copyOutput(string(id), false, spec.Output, spec.Output, attached.Reader)
 	}()
 	if _, err := d.cli.ContainerStart(ctx, string(id), client.ContainerStartOptions{}); err != nil {
 		d.destroyDictation(ctx, id)

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/devexec"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -384,8 +385,10 @@ func newPipeAttachment(e *engine, key string, p process, att runtime.Attachment,
 	if !lossless {
 		drained := runtime.NewStreamBuffer()
 		go func() {
-			_, err := io.Copy(drained, att.Stderr())
-			drained.CloseWithError(err)
+			drained.CloseWithError(contain.Call("read an execution's stderr", key, func() error {
+				_, err := io.Copy(drained, att.Stderr())
+				return err
+			}))
 		}()
 		a.stderr = drained
 	}

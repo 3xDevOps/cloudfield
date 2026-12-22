@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/devexec"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -315,7 +316,10 @@ func copyStreams(ctx context.Context, att runtime.Attachment, stdout, stderr io.
 		r io.Reader
 	}{{stdout, att.Stdout()}, {stderr, att.Stderr()}} {
 		go func() {
-			_, err := io.Copy(pair.w, pair.r)
+			err := contain.Call("copy an execution's output", "", func() error {
+				_, err := io.Copy(pair.w, pair.r)
+				return err
+			})
 			if err != nil {
 				abort()
 			}

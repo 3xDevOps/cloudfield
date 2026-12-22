@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/3xDevOps/cloudfield/internal/contain"
 )
 
 const (
@@ -120,9 +122,11 @@ func (r *dnsRelay) serveUDP() {
 		query := slices.Clone(buf[:n])
 		go func() {
 			defer r.release(client)
-			if reply := r.exchange("udp", query); reply != nil {
-				_, _ = r.udp.WriteTo(reply, addr)
-			}
+			contain.Run(dnsWork, client.String(), func() {
+				if reply := r.exchange("udp", query); reply != nil {
+					_, _ = r.udp.WriteTo(reply, addr)
+				}
+			}, nil)
 		}()
 	}
 }
@@ -147,18 +151,24 @@ func (r *dnsRelay) serveTCP() {
 		go func() {
 			defer r.release(client)
 			defer func() { _ = c.Close() }()
-			for {
-				_ = c.SetDeadline(time.Now().Add(4 * dnsTimeout))
-				query, err := readDNSMessage(c)
-				if err != nil {
-					return
-				}
-				reply := r.exchange("tcp", query)
-				if reply == nil || writeDNSMessage(c, reply) != nil {
-					return
-				}
-			}
+			contain.Run(dnsWork, client.String(), func() { r.serveConn(c) }, nil)
 		}()
+	}
+}
+
+const dnsWork = "answer a sandbox's DNS query"
+
+func (r *dnsRelay) serveConn(c net.Conn) {
+	for {
+		_ = c.SetDeadline(time.Now().Add(4 * dnsTimeout))
+		query, err := readDNSMessage(c)
+		if err != nil {
+			return
+		}
+		reply := r.exchange("tcp", query)
+		if reply == nil || writeDNSMessage(c, reply) != nil {
+			return
+		}
 	}
 }
 

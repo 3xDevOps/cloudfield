@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
@@ -1216,16 +1217,24 @@ func newDockerAttachment(cli *client.Client, id string, tty bool, resp client.Hi
 		stderr: NewStreamBuffer(),
 	}
 	go func() {
-		var err error
-		if tty {
-			_, err = io.Copy(a.stdout, resp.Reader)
-		} else {
-			_, err = stdcopy.StdCopy(a.stdout, a.stderr, resp.Reader)
-		}
+		err := copyOutput(id, tty, a.stdout, a.stderr, resp.Reader)
 		a.stdout.CloseWithError(err)
 		a.stderr.CloseWithError(err)
 	}()
 	return a
+}
+
+// copyOutput copies the output of id, a container or an execution, until it
+// ends: a TTY's merged stream to stdout, and any other demuxed.
+func copyOutput(id string, tty bool, stdout, stderr io.Writer, output io.Reader) error {
+	return contain.Call("copy a sandbox's output", id, func() error {
+		if tty {
+			_, err := io.Copy(stdout, output)
+			return err
+		}
+		_, err := stdcopy.StdCopy(stdout, stderr, output)
+		return err
+	})
 }
 
 func (a *dockerAttachment) Stdin() io.WriteCloser { return hijackStdin{a.resp} }
