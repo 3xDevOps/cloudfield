@@ -412,6 +412,17 @@ A hover card explains a term or previews what a name points to: a branch, a file
 
 ## Sliders
 
-There is no general slider: a number is a number field. Where a person scrubs through a sequence, such as the edits in
+A number is a number field. `Slider` (`slider.tsx`) sets a share of a whole in coarse steps, where the end points say
+what the ends do: Use only up to, 5% to 100% by 5.
+
+- A native range input the width of its row, 28px tall and 44px on a coarse pointer. Its track is 4px, `--text` at
+  `--tone-soft`, filled with `--accent-fill` up to the 16px `--text` thumb (`rounded-thumb`). Forced colours bring the
+  browser's own drawing back.
+- The label sits above its left end and the value (`60%`, `tabular-nums`) above its right; help goes under it. The
+  value is also its `aria-valuetext`.
+- The value and the help follow the drag. It saves once, when the pointer or the key is let go or the focus leaves;
+  while it saves it fades and "Saving…" shows, as for a compact switch.
+
+Where a person scrubs through a sequence, such as the edits in
 a session's playback, the track is `role="slider"`. Its value text names the step ("Edit 3 of 9, src/api/router.ts"),
 ← and → step, Home and End jump to the ends, and a pointer drags.

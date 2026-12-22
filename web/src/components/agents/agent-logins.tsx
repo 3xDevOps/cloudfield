@@ -6,6 +6,7 @@ import { Callout } from '@/components/ui/callout'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu'
+import { Slider } from '@/components/ui/slider'
 import { StateBadge } from '@/components/ui/status-dot'
 import { Switch } from '@/components/ui/switch'
 import {
@@ -28,7 +29,7 @@ import { currentWindows, limitWords } from '@/routes/settings/usage'
 import { cn, focusRing } from '@/lib/utils'
 import { useStore } from '@/store'
 import { codexBusy } from './codex-login'
-import { useCommandName, useUsageCreditsServer } from '@/store/hooks'
+import { useCommandName, useUsageCreditsServer, useUsageLimitServer } from '@/store/hooks'
 import { stillWaiting, usePastDeadline } from '@/store/optimistic'
 import type { Usage } from './agent-usage'
 import { LoginMeters } from './login-meters'
@@ -38,7 +39,7 @@ export const loginAgent = 'claude'
 
 const loginsGuide = 'https://github.com/3xDevOps/cloudfield/blob/main/docs/agents.md#several-logins'
 
-export type LoginsClient = Pick<Api, 'agentLoginRename' | 'agentLoginRemove' | 'agentLoginOrder' | 'agentLoginAutomatic' | 'agentLoginShare' | 'agentLoginUsageCredits'>
+export type LoginsClient = Pick<Api, 'agentLoginRename' | 'agentLoginRemove' | 'agentLoginOrder' | 'agentLoginAutomatic' | 'agentLoginShare' | 'agentLoginUsageCredits' | 'agentLoginUsageLimit'>
 
 /** The signed-in member's logins, running sign-in and remembered share choice: a read made for another identity never shows. */
 export function useAgentLogins(client: Pick<Api, 'agentLoginState'>, enabled: boolean, agent = loginAgent) {
@@ -134,16 +135,31 @@ const creditsLabel = 'Use usage credits'
 const creditsDetail = "When this plan's limit is reached, sessions stay on this login and spend its usage credits. Turn usage credits on for this account at claude.ai first."
 const creditsNoSubscription = 'Does nothing here: only a Claude subscription login spends usage credits.'
 
-/** What Use usage credits does for a login; while on, also that sessions of teammates it serves spend them. */
+const limitLabel = 'Use only up to'
+
+/** Whether the login's owner set a usage limit below 100%. */
+export function usageLimited(login: AgentLogin): boolean {
+  return (login.usage_limit ?? 100) < 100
+}
+
+/** What a login's usage limit of `percent` does. */
+function limitDetail(login: AgentLogin, percent: number): string {
+  if (login.kind !== 'subscription') return 'Does nothing here: only a Claude subscription login has plan usage to limit. Set it back to 100%.'
+  if (percent === 100) return 'Sessions start on this login until its plan limit.'
+  return `No session starts on or moves to this login once its 5 hour or 7 day usage reads ${percent}% or more. A session already running here keeps going.`
+}
+
+/** What Use usage credits does for a login; while on, also what keeps it from acting, or that sessions of teammates it serves spend them. */
 function creditsWords(login: AgentLogin, sharedWith: Member[] | null): string {
   if (login.kind !== 'subscription') return creditsNoSubscription
+  if (login.usage_credits && usageLimited(login)) return `${creditsDetail} No effect while ${limitLabel} is below 100%.`
   if (!login.usage_credits || !login.shared || !login.automatic || !sharedWith?.length) return creditsDetail
   return `${creditsDetail} Sessions of ${names(sharedWith)} here spend them too.`
 }
 
-/** Whether a switch is not as it starts, which keeps a lone default login's row on the server. */
+/** Whether a switch or the usage limit is not as it starts, which keeps a lone default login's row on the server. */
 export function switchesChanged(login: AgentLogin): boolean {
-  return !login.automatic || !login.shared || !!login.usage_credits
+  return !login.automatic || !login.shared || !!login.usage_credits || usageLimited(login)
 }
 
 /** Until when the server passes over a login on usage credits, after Claude refused it at its limit. */
@@ -300,6 +316,48 @@ export function SwitchRow({ label, loginName, detail, disabled, checked, pending
   )
 }
 
+/** The usage a login's owner lets sessions choose it up to, saved when the slider is let go. */
+function UsageLimitRow({ login, pending, onChange }: { login: AgentLogin; pending: boolean; onChange: (percent: number) => void }) {
+  const id = useId()
+  const stored = login.usage_limit ?? 100
+  const [draft, setDraft] = useState<number | null>(null)
+  const [saving, setSaving] = useState(pending)
+  // A save ends with the list read again, which says what the server keeps.
+  if (saving !== pending) {
+    setSaving(pending)
+    if (!pending) setDraft(null)
+  }
+  const percent = draft ?? stored
+  return (
+    <div className="flex flex-col">
+      <span className="flex min-h-7 items-center justify-between gap-2 text-ui-sm text-text">
+        <label htmlFor={id}>{limitLabel}</label>
+        <span className="tabular-nums">{percent}%</span>
+      </span>
+      {pending && <Pending label="Saving…" />}
+      <Slider
+        id={id}
+        value={percent}
+        min={5}
+        max={100}
+        step={5}
+        aria-label={`${limitLabel}, ${login.name}`}
+        aria-valuetext={`${percent}%`}
+        aria-describedby={`${id}-detail`}
+        aria-disabled={pending || undefined}
+        onChange={(value) => { if (!pending) setDraft(value) }}
+        onRelease={() => {
+          if (pending || draft === null) return
+          if (draft === stored) setDraft(null)
+          else onChange(draft)
+        }}
+        onCancel={() => { if (!pending) setDraft(null) }}
+      />
+      <span id={`${id}-detail`} className="text-ui-sm text-muted">{limitDetail(login, percent)}</span>
+    </div>
+  )
+}
+
 /**
  * Pending login controls by `<control>:<login id>` (and `order` with the login it moves), and the last refusal.
  * A failure without an answer may hide a committed change, so every outcome reads the list again through `onChanged`.
@@ -354,9 +412,9 @@ export function AddedSwitches({ login, sharedWith, client, onChanged }: {
   )
 }
 
-type Control = 'automatic' | 'shared' | 'credits'
+type Control = 'automatic' | 'shared' | 'credits' | 'limit'
 
-function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedWith, ordering, moving, pending, onMove, onAutomatic, onShare, onCredits, unset, onRename, onRemove, onSignIn, signInRefusedBy, renaming }: {
+function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedWith, ordering, moving, pending, onMove, onAutomatic, onShare, onCredits, onLimit, unset, onRename, onRemove, onSignIn, signInRefusedBy, renaming }: {
   login: AgentLogin
   /** Why the login cannot sign its agent in, verbatim. */
   problem?: string
@@ -376,7 +434,9 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
   onShare: (on: boolean) => void
   /** Absent where the server has no usage-credits switch. */
   onCredits?: (on: boolean) => void
-  /** The only login, with every switch as it starts: the server keeps no row for it and refuses to change one. */
+  /** Absent where the server has no usage limit. */
+  onLimit?: (percent: number) => void
+  /** The only login, with every setting as it starts: the server keeps no row for it and refuses to change one. */
   unset: boolean
   onRename: () => void
   onRemove: () => void
@@ -388,7 +448,7 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
 }) {
   const now = Date.now()
   const windows = currentWindows(usage?.provider, now)
-  const limit = limitWords(usage?.provider, now)
+  const limit = limitWords(usage?.provider, now, login.usage_limit)
   // A Console login has no usage windows by design; the server says so with `unsupported`.
   const perUseWindows = login.per_use && !usage?.error && usage?.provider?.status === 'unsupported'
   const usageError = perUseWindows ? undefined : usage?.error ?? (windows.length === 0 ? usage?.provider?.error : undefined)
@@ -458,6 +518,11 @@ function LoginRow({ login, problem, index, count, firstAutomatic, usage, sharedW
           <div className="mt-1 grid items-start gap-x-6 @min-[19rem]:grid-cols-2 [&_[data-slot=switch]]:after:absolute [&_[data-slot=switch]]:after:-inset-x-2.25 [&_[data-slot=switch]]:after:-inset-y-1.5">
             <SwitchRow label="Automatic" loginName={login.name} detail={automatic ?? undefined} checked={login.automatic} pending={!!pending.automatic} onChange={onAutomatic} />
             <SwitchRow label="Use for shares" loginName={login.name} detail={shares ?? undefined} checked={login.shared} pending={!!pending.shared} onChange={onShare} />
+            {onLimit && !unset && (login.kind === 'subscription' || usageLimited(login)) && (
+              <div className="col-span-full">
+                <UsageLimitRow login={login} pending={!!pending.limit} onChange={onLimit} />
+              </div>
+            )}
             {onCredits && !unset && (login.kind === 'subscription' || login.usage_credits) && (
               <div className="col-span-full">
                 <SwitchRow label={creditsLabel} loginName={login.name} detail={creditsWords(login, sharedWith)} checked={!!login.usage_credits} pending={!!pending.credits} onChange={onCredits} />
@@ -523,6 +588,7 @@ export function LoginList({ headingRef, readError, back, launch, mode, addLogin,
   const cli = useCommandName()
   useClock()
   const creditsServer = useUsageCreditsServer()
+  const limitServer = useUsageLimitServer()
   const { pending, error, act, unread, setUnread } = edits
   const [renaming, setRenaming] = useState<string | null>(null)
   const [removing, setRemoving] = useState<AgentLogin | null>(null)
@@ -572,11 +638,12 @@ export function LoginList({ headingRef, readError, back, launch, mode, addLogin,
             sharedWith={sharedWith}
             ordering={'order' in pending || unread}
             moving={pending.order === login.id}
-            pending={{ ...(`automatic:${login.id}` in pending && { automatic: true }), ...(`shared:${login.id}` in pending && { shared: true }), ...(`credits:${login.id}` in pending && { credits: true }) }}
+            pending={{ ...(`automatic:${login.id}` in pending && { automatic: true }), ...(`shared:${login.id}` in pending && { shared: true }), ...(`credits:${login.id}` in pending && { credits: true }), ...(`limit:${login.id}` in pending && { limit: true }) }}
             onMove={(by) => move(index, by)}
             onAutomatic={(on) => act(`automatic:${login.id}`, '', client.agentLoginAutomatic(loginAgent, login.id, on))}
             onShare={(on) => act(`shared:${login.id}`, '', client.agentLoginShare(loginAgent, login.id, on))}
             onCredits={creditsServer ? (on) => act(`credits:${login.id}`, '', client.agentLoginUsageCredits(loginAgent, login.id, on)) : undefined}
+            onLimit={limitServer ? (percent) => act(`limit:${login.id}`, '', client.agentLoginUsageLimit(loginAgent, login.id, percent)) : undefined}
             unset={!!lone && !switchesChanged(lone)}
             onRename={() => setRenaming(login.id)}
             onRemove={() => setRemoving(login)}

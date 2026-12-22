@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
-import { creditsRefused, kindWords, loginAgent } from '@/components/agents/agent-logins'
+import { creditsRefused, kindWords, loginAgent, usageLimited } from '@/components/agents/agent-logins'
 import { Coins, KeyRound, Plus } from '@/components/icons'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -96,7 +96,7 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
 }) {
   const first = logins.find((login) => login.automatic)
   const known = value === '' || logins.some((login) => login.id === value)
-  const detail = (login: AgentLogin) => [kindWords(login), login.per_use && 'billed per use', !login.automatic && 'Automatic off', limitWords(usage[login.id], now)].filter(Boolean).join(' / ')
+  const detail = (login: AgentLogin) => [kindWords(login), login.per_use && 'billed per use', !login.automatic && 'Automatic off', limitWords(usage[login.id], now, login.usage_limit)].filter(Boolean).join(' / ')
   // Radix's typeahead on the closed field picks items too, and Add a login… is an action, not a value.
   const listOpen = useRef(false)
   return (
@@ -132,14 +132,14 @@ export function LoginHelp({ logins, value, usage = {}, now, moves }: {
   const first = logins.find((login) => login.automatic)
   const picked = logins.find((login) => login.id === value)
   if (value !== '' && !picked) return null
-  const pickedLimit = picked && limitWords(usage[picked.id], now)
+  const pickedLimit = picked && limitWords(usage[picked.id], now, picked.usage_limit)
   const reach = perUseReach(logins, picked ?? first)
   const never = reach.length ? `: it never moves to ${orList(reach.map((login) => login.name))}` : ''
   const help = picked
     ? !moves
       ? `Stays on this login${never}.`
       : pickedLimit
-        ? picked.usage_credits && !creditsRefused(picked, now)
+        ? picked.usage_credits && !usageLimited(picked) && !creditsRefused(picked, now)
           ? 'At its limit, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.'
           : 'At its limit, so the session may start on your first other automatic login with usage left.'
         : picked.per_use

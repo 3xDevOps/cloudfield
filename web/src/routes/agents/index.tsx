@@ -190,7 +190,7 @@ function AgentsPage({ client }: { client: Api }) {
   const first = loginList && firstAutomaticLogin(loginList, claude?.login_blocks_launch, logins.addedRefused)
   const defaultLimit = readDefault && claude?.login_found && !claude.login_problem && limitWords(usage.default?.provider, now)
   const limits = loginList ? loginList.flatMap((login) => {
-    const limit = limitWords(usage[login.id]?.provider, now)
+    const limit = limitWords(usage[login.id]?.provider, now, login.usage_limit)
     return limit ? [`${login.name}: ${limit}`] : []
   }) : defaultLimit ? [defaultLimit] : []
   const codexProvider = codex?.login_found && !codex.login_problem && savedCodexKind(codex) !== 'API key' ? usage.codex?.provider : undefined

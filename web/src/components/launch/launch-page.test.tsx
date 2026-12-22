@@ -1997,7 +1997,7 @@ describe('new run', () => {
       const fallbacks = screen.getByRole('list', { name: 'Fallback accounts' })
       await waitFor(() => expect(within(fallbacks).getAllByRole('checkbox').map((box) => box.closest('label')?.textContent)).toEqual(['BobSharedReady', 'VeraSharedReady', 'CarolSharedReady']))
       expect(screen.getByRole('button', { name: /^Fallback/ }).textContent).toBe('FallbackAutomatic, ifAliceruns out')
-      expect(screen.getByText("At 95% of Alice's usage at launch, unless the login uses usage credits, or the vendor's limit mid-session, the session moves to the ticked account with the most usage left.")).toBeDefined()
+      expect(screen.getByText("At 95% of Alice's usage at launch, unless the login uses usage credits, at the login's own lower limit, or at the vendor's limit mid-session, the session moves to the ticked account with the most usage left.")).toBeDefined()
 
       await userEvent.click(screen.getByRole('button', { name: 'Move Carol up' }))
       await userEvent.click(screen.getByRole('checkbox', { name: /^Bob/ }))
@@ -2665,6 +2665,19 @@ describe('login', () => {
     expect(screen.getByText('At its limit, so the session may start on your first other automatic login with usage left.')).toBeDefined()
   })
 
+  it("says a picked login at its own usage limit may start the session on the next one, usage credits or not", () => {
+    const help = (over: Partial<AgentLogin>) =>
+      render(<LoginHelp logins={[{ ...logins[1]!, ...over }]} value="lgn-work0000001" now={Date.parse('2026-12-21T14:00:00Z')} moves
+        usage={{ 'lgn-work0000001': { provider: 'claude', status: 'ok', checked_at: '2026-12-21T14:00:00Z', windows: [{ id: 'five_hour', label: '5 hours', used_percent: 60 }] } }} />)
+    for (const usage_credits of [false, true]) {
+      const { unmount } = help({ usage_credits, usage_limit: 60 })
+      expect(screen.getByText('At its limit, so the session may start on your first other automatic login with usage left.')).toBeDefined()
+      unmount()
+    }
+    help({ usage_limit: 65 })
+    expect(screen.getByText('Moves to your first other automatic login with usage left when this one runs out.')).toBeDefined()
+  })
+
   it('keeps only the other accounts\' order under Fallback with several logins, and saves what the switch holds', async () => {
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
     vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
@@ -2678,7 +2691,7 @@ describe('login', () => {
     fireEvent.click(fallback)
     expect(within(screen.getByRole('list', { name: 'Fallback accounts' })).getAllByRole('listitem')).toHaveLength(1)
     expect(screen.getAllByRole('checkbox', { name: /^Move to another/ })).toHaveLength(1)
-    expect(screen.getByText("Moves at 95% usage at launch, unless the login uses usage credits, or at the vendor's limit mid-session.")).toBeDefined()
+    expect(screen.getByText("Moves at 95% usage at launch, unless the login uses usage credits, at the login's own lower limit, or at the vendor's limit mid-session.")).toBeDefined()
     fireEvent.click(moves)
     expect(screen.queryByRole('button', { name: /^Fallback/ })).toBeNull()
     setTask('stays put')

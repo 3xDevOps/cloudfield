@@ -3872,7 +3872,7 @@ use, which has no usage windows, "No usage windows: it moves on only if
 Anthropic reports it out of credit; otherwise it stops with Anthropic's
 error.", or, when the dialog read it at its limit, "At its limit, so the
 session may start on your first other automatic login with usage left.", or,
-with `usage_credits` on and no live `credits_refused_until`, "At its limit,
+with `usage_credits` on, no `usage_limit` below 100 and no live `credits_refused_until`, "At its limit,
 but set to use usage credits: the session starts here, and moves on or
 stops if Claude refuses." Automatic
 has no line while moves are on. A move goes only
@@ -3960,10 +3960,10 @@ skips too, and "No saved login" for "Sign in after launch", whose tooltip
 says a launch may still fall back there, last, but a running session moves
 there only with an API key),
 and **Move `<name>` up** / **Move `<name>` down**. A hint names the rule: "At
-95% of <owner>'s usage at launch, unless the login uses usage credits, or the vendor's limit mid-session, the
+95% of <owner>'s usage at launch, unless the login uses usage credits, at the login's own lower limit, or at the vendor's limit mid-session, the
 session moves to the ticked account with the most usage left.", with "the
 first ticked account, top to bottom, with usage left" once the list was
-changed; with several logins, "Moves at 95% usage at launch, unless the login uses usage credits, or at the
+changed; with several logins, "Moves at 95% usage at launch, unless the login uses usage credits, at the login's own lower limit, or at the
 vendor's limit mid-session.", since the caption already gives the order.
 Untouched,
 the form sends neither field and the server
@@ -9118,9 +9118,9 @@ refusal keeps the dialog open with the server error.
 terminal socket, **Add named login** on the Claude Code row opens
 the sign-in dialog. **Sign in** still signs in the default login.
 The login count opens the list when there are several logins or a lone
-default login has a switch off or usage credits on, or its `using_credits_at`
-is set. A lone login with every switch as it starts has no **Use usage
-credits**, and with `using_credits_at` no switch at all, since the server
+default login has a switch off, usage credits on or a usage limit below 100, or its `using_credits_at`
+is set. A lone login with every setting as it starts has no **Use only up
+to** or **Use usage credits**, and with `using_credits_at` no switch at all, since the server
 refuses to change one. With Automatic off there, the list's lead says that a
 session that names no login is refused until Automatic is on, here or with
 `cfd agent logins auto default on`, since New session's
@@ -9183,10 +9183,15 @@ nobody, which the lead says. The other two do not wait for it.
 The badge's tooltip and accessible name name the payer, "Billed
 per use to <organisation>"; its
 **Automatic** (`agent.login.automatic`) and **Use for shares**
-(`agent.login.share`) switches, and, where
+(`agent.login.share`) switches; where `server.info` lists
+`logins-usage-limit`, on a subscription login or one with `usage_limit` still
+below 100, the **Use only up to** slider (`agent.login.usage_limit`), across
+both switch columns, whose value and line follow a drag and which saves once,
+on release (`Slider`); and, where
 `server.info` lists `logins-usage-credits`, on a subscription login or one
 with `usage_credits` still on, **Use usage credits**
-(`agent.login.usage_credits`), across both switch columns, whose line adds
+(`agent.login.usage_credits`), across both switch columns, whose line adds "No effect while Use only up to is
+below 100%." while it is on and the limit is lower, or else
 "Sessions of <teammates> here spend them too." while it, Automatic and Use for
 shares are on and the account is shared; "Claude refused at the limit. Passed over until
 <time>." while `credits_refused_until` is ahead; with `using_credits_at`, a

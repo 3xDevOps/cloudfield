@@ -22,6 +22,7 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Checkbox | `Checkbox` (`checkbox.tsx`) | | [forms.md](forms.md#checkboxes) |
 | Radio, choice card | `RadioGroup`, `Radio`, `ChoiceCard`, `RadioMark` (`radio.tsx`) | `ChoiceCard`: `label`, `description`, or a fuller body as children; `RadioMark` alone inside another surface that is the radio item | [forms.md](forms.md#radios-and-choice-cards) |
 | Switch | `Switch` (`switch.tsx`) | `size`: `compact` in list rows and dense panels | [forms.md](forms.md#switches) |
+| Slider | `Slider` (`slider.tsx`) | `value`, `min`, `max`, `step`; `onChange` for each step, `onRelease` to save | [controls.md](controls.md#sliders) |
 | Segmented control | `RadioPills`, `RadioPillsItem` (`radio-pills.tsx`); the glide is `SlidingIndicator` (`sliding-indicator.tsx`) | | [controls.md](controls.md#segmented-controls) |
 | In-panel tabs | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent` (`tabs.tsx`) | `look`: `underline`, `segmented` | [controls.md](controls.md#tabs) |
 | Count | `CountBadge` (`count-badge.tsx`) | `tone`: `needs-you`, `done` | [controls.md](controls.md#counts-and-tags) |

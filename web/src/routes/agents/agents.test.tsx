@@ -468,6 +468,25 @@ describe('Claude Code logins', () => {
     expect(screen.getByRole('listitem', { name: 'Login default' })).toBeDefined()
   })
 
+  it('lists a lone default login with a usage limit, so it can be set back to 100%', async () => {
+    useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-usage-limit'] } })
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, usage_limit: 60, position: 0 }]))
+    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
+    mount()
+    await flush()
+    manageLogins()
+    const limit = screen.getByRole<HTMLInputElement>('slider', { name: 'Use only up to, default' })
+    expect(limit.value).toBe('60')
+    // At 100 the server drops the lone row, and refuses a limit without an added login.
+    vi.mocked(api.agentLoginUsageLimit).mockResolvedValue({})
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, usage_limit: 100, position: 0 }]))
+    fireEvent.change(limit, { target: { value: '100' } })
+    fireEvent.blur(limit)
+    expect(api.agentLoginUsageLimit).toHaveBeenCalledWith('claude', 'default', 100)
+    await waitFor(() => expect(screen.queryByRole('slider')).toBeNull())
+    expect(screen.getByRole('listitem', { name: 'Login default' })).toBeDefined()
+  })
+
   it('lists a lone default login while a session reports usage credits in use, with no switch the server would refuse', async () => {
     useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-usage-credits'] } })
     vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, using_credits_at: new Date().toISOString(), position: 0 }]))
