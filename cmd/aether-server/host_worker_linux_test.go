@@ -40,6 +40,24 @@ func TestWorkerSessionsAreOffUnlessSwitchedOn(t *testing.T) {
 	}
 }
 
+func TestWorkerResourcesRequireAllThreeSwitches(t *testing.T) {
+	dir := t.TempDir()
+	for _, preview := range []string{"", "1"} {
+		for _, sessions := range []string{"", "1"} {
+			for _, resources := range []string{"", "0", "true", "1"} {
+				t.Setenv(workerPreviewEnv, preview)
+				t.Setenv(workerSessionsEnv, sessions)
+				t.Setenv(workerResourcesEnv, resources)
+				observer, err := workerObserver("worker-1", dir, &fleetsession.Sessions{}, &fleetsession.Residents{}, &vm.Host{}, nil)
+				want := preview == "1" && sessions == "1" && resources == "1"
+				if err != nil || (observer != nil) != want {
+					t.Fatalf("preview %q sessions %q resources %q: observer %T, error %v, want subscription %v", preview, sessions, resources, observer, err, want)
+				}
+			}
+		}
+	}
+}
+
 // Switched on with a part missing, the machine serves nothing and says
 // which parts it lacks. It makes nothing under its data directory, and
 // takes no order: the fleet link is never served.
