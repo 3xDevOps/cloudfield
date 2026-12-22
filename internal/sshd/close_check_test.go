@@ -29,7 +29,7 @@ func TestCloseCheckDoesNotApplyAPreviousBranchesMerge(t *testing.T) {
 	e := newTestEnv(t, nil)
 	r := &domain.Run{Branch: "backup", WorkingBranch: "new-feature", BaseBranch: "develop", BaseCommit: "base", LastCommit: "local"}
 	prior := &store.RunPullRequest{State: "merged", HeadBranch: "old-feature"}
-	if e.srv.workMerged(t.Context(), r, []*store.RunPullRequest{prior}, false) {
+	if merged, _ := e.srv.workMerged(t.Context(), r, []*store.RunPullRequest{prior}, false); merged {
 		t.Fatal("a different branch's PR suggested closing this work as merged")
 	}
 }
@@ -245,38 +245,38 @@ func TestRunCloseCheckKinds(t *testing.T) {
 	}{
 		{quiet, "", nil},
 		{protected, "", []protocol.CloseWarning{{Kind: "protected", Detail: "Protected: only its owner or an admin can steer, message or close it"}}},
-		{openPR, "", []protocol.CloseWarning{{Kind: "pull_request", Detail: "Pull request acme/api#7 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z", URL: "https://github.com/acme/api/pull/7", Number: 7, ObservedAt: "2026-11-03T18:20:00Z"}}},
-		{unmerged, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-unmerged are not merged into its base branch"}}},
+		{openPR, "", []protocol.CloseWarning{{Kind: "pull_request", Detail: "Pull request acme/api#7 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z. Closing leaves it open", URL: "https://github.com/acme/api/pull/7", Number: 7, ObservedAt: "2026-11-03T18:20:00Z"}}},
+		{unmerged, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-unmerged are not merged into its base branch. The branch stays; merge it or open a pull request"}}},
 		{unmerged, "merged", nil},
-		{stale, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-stale-merge are not merged into its base branch"}}},
+		{stale, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-stale-merge are not merged into its base branch. The branch stays; merge it or open a pull request"}}},
 		{shipped, "", nil},
 		{squashed, "", nil},
 		{behind, "", nil},
-		{ahead, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-ahead are not merged into main"}}},
-		{unreadable, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-unreadable are not merged into main"}}},
-		{extra, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-extra-merge are not merged into its base branch"}}},
+		{ahead, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-ahead are not merged into main. The branch stays; merge it or open a pull request"}}},
+		{unreadable, "", []protocol.CloseWarning{{Kind: "unmerged_work", Unconfirmed: true, Detail: "Could not confirm that commits on aether/run-unreadable are merged into main. The branch stays. Check again"}}},
+		{extra, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-extra-merge are not merged into its base branch. The branch stays; merge it or open a pull request"}}},
 		{mailed, "", []protocol.CloseWarning{{Kind: "messages", Count: 2, RunIDs: []string{string(quiet.ID)},
-			Detail: "2 messages from " + string(quiet.ID) + " (quiet) are unread or arrived in the last 30 minutes"}}},
+			Detail: "2 messages from " + string(quiet.ID) + " (quiet) are unread or arrived in the last 30 minutes. Closing means the agent never reads any still unread"}}},
 		{member, "", nil},
 		{awaited, "", []protocol.CloseWarning{{Kind: "awaited", RunIDs: []string{string(coordinator.ID)},
-			Detail: "Waiting for it to finish: " + string(coordinator.ID) + " (coordinator)"}}},
+			Detail: "Waiting for it to finish: " + string(coordinator.ID) + " (coordinator). Closing wakes them with its outcome"}}},
 		{parent, "", []protocol.CloseWarning{{Kind: "subsessions", Count: 1, RunIDs: []string{string(kid.ID), string(stopped.ID)}, EndedRunIDs: []string{string(stopped.ID)},
 			Detail: "2 subsessions close with it: " + string(kid.ID) + " (kid), " + string(stopped.ID) + " (stopped-kid)"},
 			{Kind: "pull_request", Subsession: string(stopped.ID), URL: "https://github.com/acme/api/pull/13", Number: 13, ObservedAt: "2026-11-03T18:20:00Z",
-				Detail: "Pull request acme/api#13 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z"}}},
+				Detail: "Pull request acme/api#13 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z. Closing leaves it open"}}},
 		{endedKids, "", []protocol.CloseWarning{{Kind: "subsessions", RunIDs: []string{string(gone.ID)}, EndedRunIDs: []string{string(gone.ID)},
 			Detail: "1 subsession close with it: " + string(gone.ID) + " (gone-kid)"},
 			{Kind: "pull_request", Subsession: string(gone.ID), URL: "https://github.com/acme/api/pull/14", Number: 14, ObservedAt: "2026-11-03T18:20:00Z",
-				Detail: "Pull request acme/api#14 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z"}}},
+				Detail: "Pull request acme/api#14 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z. Closing leaves it open"}}},
 		{lead, "", []protocol.CloseWarning{
 			{Kind: "subsessions", Count: 3, RunIDs: []string{string(worker.ID), string(queued.RunID), string(helper.ID)},
 				Detail: "3 subsessions close with it: " + string(worker.ID) + " (worker), " + string(queued.RunID) + " (queued), " + string(helper.ID) + " (helper)"},
 			{Kind: "pull_request", Subsession: string(worker.ID), URL: "https://github.com/acme/api/pull/11", Number: 11, ObservedAt: "2026-11-03T18:20:00Z",
-				Detail: "Pull request acme/api#11 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z"},
+				Detail: "Pull request acme/api#11 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z. Closing leaves it open"},
 			{Kind: "awaited", Subsession: string(worker.ID), RunIDs: []string{string(watcher.ID)},
-				Detail: "Waiting for it to finish: " + string(watcher.ID) + " (watcher)"},
+				Detail: "Waiting for it to finish: " + string(watcher.ID) + " (watcher). Closing wakes them with its outcome"},
 			{Kind: "pull_request", Subsession: string(helper.ID), URL: "https://github.com/acme/api/pull/12", Number: 12, ObservedAt: "2026-11-03T18:20:00Z",
-				Detail: "Pull request acme/api#12 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z"},
+				Detail: "Pull request acme/api#12 was open, not merged, when Cloudfield last checked 2026-11-03T18:20:00Z. Closing leaves it open"},
 			{Kind: "protected", Subsession: string(helper.ID), Detail: "Protected: only its owner or an admin can steer, message or close it"},
 		}},
 	} {
@@ -463,14 +463,22 @@ func TestWorkMergedKeepsToItsTimeAndItsFetches(t *testing.T) {
 	t.Parallel()
 	git := &fakeGit{}
 	git.land("cccc")
-	s := &Server{cfg: Config{Git: git}}
+	s := &Server{cfg: Config{Git: git, closeLimits: roomyCloseLimits}}
 	run := &domain.Run{ID: "run-1", WorkspaceID: "ws-1", BaseBranch: "main", BaseCommit: "aaaa", LastCommit: "cccc"}
-	if !s.workMerged(context.Background(), run, nil, true) {
+	if merged, _ := s.workMerged(context.Background(), run, nil, true); !merged {
 		t.Fatal("a commit the base branch holds reads as not merged")
 	}
 	spent := context.WithValue(context.Background(), landedByKey{}, time.Now().Add(-time.Second))
-	if s.workMerged(spent, run, nil, true) {
-		t.Fatal("a request past its time still read the repository")
+	if merged, doubt := s.workMerged(spent, run, nil, true); merged || doubt != mergeNotInTime {
+		t.Fatalf("a request past its time = merged %v, %q, want %q", merged, doubt, mergeNotInTime)
+	}
+	run.LastCommit = "dddd"
+	if merged, doubt := s.workMerged(context.Background(), run, nil, true); merged || doubt != "" {
+		t.Fatalf("a commit no branch holds, read in time = merged %v, %q, want not merged and no doubt", merged, doubt)
+	}
+	run.LastCommit = "unreadable"
+	if merged, doubt := s.workMerged(context.Background(), run, nil, true); merged || doubt != mergeNotRead {
+		t.Fatalf("a repository that fails = merged %v, %q, want %q", merged, doubt, mergeNotRead)
 	}
 
 	if !s.claimLandedRefresh("ws-1") || s.claimLandedRefresh("ws-1") {
@@ -546,7 +554,7 @@ func TestRunCloseCheckHeldSubsessionMail(t *testing.T) {
 		return res.Runs[0].Warnings
 	}
 	messages := func(r *domain.Run) string {
-		return "1 message from " + string(r.ID) + " (" + r.Title + ") is unread or arrived in the last 30 minutes"
+		return "1 message from " + string(r.ID) + " (" + r.Title + ") is unread or arrived in the last 30 minutes. Closing means the agent never reads any still unread"
 	}
 
 	t.Run("finished lead, ended subsessions", func(t *testing.T) {

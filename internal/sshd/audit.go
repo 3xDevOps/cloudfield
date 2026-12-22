@@ -211,6 +211,21 @@ func noteWorkspace(ctx context.Context, ws domain.WorkspaceID) {
 	}
 }
 
+// notesApart gives each of n parts of a call that run side by side a context
+// with a note of its own. join, once all have ended, notes in the call's own
+// the workspace the first part in order resolved, as it would alone.
+func notesApart(ctx context.Context, n int) (parts []context.Context, join func()) {
+	parts, notes := make([]context.Context, n), make([]auditNote, n)
+	for i := range parts {
+		parts[i] = context.WithValue(ctx, auditNoteKey{}, &notes[i])
+	}
+	return parts, func() {
+		for i := range notes {
+			noteWorkspace(ctx, notes[i].workspace)
+		}
+	}
+}
+
 // auditCall records every write call by a connector or the assistant, and
 // every call of auditedMethods; changed is whether the call noted a
 // change. The entry holds the ids the params and result name, never the

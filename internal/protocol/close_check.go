@@ -42,6 +42,9 @@ type RunCloseCheck struct {
 // it is one that closes with the checked run; Detail does not repeat it.
 // EndedRunIDs are those of a subsessions warning's RunIDs that have ended;
 // its Count is the open ones.
+// OtherSessions counts the sessions of the warning the caller does not reach,
+// which RunIDs leaves out. Unconfirmed marks an unmerged_work warning whose
+// check of the repository failed or did not end in time.
 // A pull_request warning also carries the pull request's Number and when
 // Aether last observed it.
 type CloseWarning struct {
@@ -54,6 +57,9 @@ type CloseWarning struct {
 	Subsession  string   `json:"subsession,omitempty"`
 	Number      int      `json:"number,omitempty"`
 	ObservedAt  string   `json:"observed_at,omitempty"`
+
+	OtherSessions int  `json:"other_sessions,omitempty"`
+	Unconfirmed   bool `json:"unconfirmed,omitempty"`
 }
 
 type RunCloseCheckResult struct {

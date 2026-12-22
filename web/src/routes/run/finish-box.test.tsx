@@ -188,7 +188,7 @@ describe('FinishBox', () => {
     render(<><Box /><CloseConfirmation /></>)
     const close = await screen.findByRole('button', { name: 'Close anyway…' })
     expect(button(/^Finished \/ /).textContent).toBe('Finished / commits not merged into main / 1 open subsession')
-    expect(box()?.textContent).toContain('Open subsessions close with it:Write the backoff test')
+    expect(box()?.textContent).toContain('1 subsession is still open. Closing stops it.Write the backoff test')
     fireEvent.click(close)
     const dialog = await screen.findByRole('alertdialog', { name: 'Close this session anyway?' })
     expect(dialog.textContent).toContain('Close anyway commits any uncommitted files to cloudfield/run_1, closes the session and removes its sandbox with the files git ignores. The branch stays;')
@@ -207,7 +207,7 @@ describe('FinishBox', () => {
     render(<><Box /><CloseConfirmation /></>)
     await screen.findByRole('button', { name: 'Close anyway…' })
     expect(button(/^Finished \/ /).textContent).toBe('Finished / ended subsessions with open work')
-    expect(box()?.textContent).toContain('Write the backoff testPull request acme/shop#9 was open, not merged')
+    expect(box()?.textContent).toContain('Write the backoff testPull request acme/shop#9 was open when Cloudfield last checked')
   })
 
   it('lists ended subsessions with open work apart from the open ones', async () => {
@@ -217,14 +217,22 @@ describe('FinishBox', () => {
     seed({}, subsessions)
     const { unmount } = render(<Box />)
     await screen.findByRole('button', { name: 'Close anyway…' })
-    expect(box()?.textContent).toContain('Open subsessions close with it:Review the rewriteEnded subsessions with open work:Write the backoff testPull request acme/shop#9 was open')
+    expect(box()?.textContent).toContain('1 subsession is still open. Closing stops it.Review the rewriteEnded subsessions with open work:Write the backoff testPull request acme/shop#9 was open')
     unmount()
 
     checks({ warnings: [{ kind: 'subsessions', detail: '1 subsession close with it: run_2', run_ids: ['run_2'], ended_run_ids: ['run_2'] }, pr] })
     render(<Box />)
     await screen.findByRole('button', { name: 'Close anyway…' })
     expect(box()?.textContent).toContain('Ended subsessions with open work:Write the backoff test')
-    expect(box()?.textContent).not.toContain('Open subsessions')
+    expect(box()?.textContent).not.toContain('still open')
+  })
+
+  it('does not call work unmerged when the check ran out of time', async () => {
+    checks({ warnings: [{ kind: 'unmerged_work', detail: 'Could not confirm in time that commits on cloudfield/run_1 are merged into main. The branch stays. Check again', unconfirmed: true }] })
+    seed()
+    render(<Box />)
+    await screen.findByRole('button', { name: 'Mark complete' })
+    expect(button(/^Finished \/ /).textContent).toBe('Finished / merge not confirmed')
   })
 
   it('closes over unmerged work alone in one click', async () => {

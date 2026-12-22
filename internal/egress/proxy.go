@@ -102,7 +102,9 @@ type Proxy struct {
 	reported          map[domain.RunID]map[string]bool
 	assistantReported map[domain.MemberID]*assistantRefusals
 	blocked           []netip.Addr
-	carry             Carry
+	// upstreams is every connection open made that is not yet closed.
+	upstreams map[*upstreamConn]struct{}
+	carry     Carry
 }
 
 func New(network Network, store Store, bus Publisher) *Proxy {
@@ -121,11 +123,12 @@ func New(network Network, store Store, bus Publisher) *Proxy {
 		port:              Port,
 		reported:          map[domain.RunID]map[string]bool{},
 		assistantReported: map[domain.MemberID]*assistantRefusals{},
+		upstreams:         map[*upstreamConn]struct{}{},
 	}
 	p.forwarder = &httputil.ReverseProxy{
 		Rewrite: func(*httputil.ProxyRequest) {},
 		Transport: &http.Transport{
-			DialContext:       dialChecked,
+			DialContext:       p.open,
 			DisableKeepAlives: true,
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -220,7 +223,9 @@ func (p *Proxy) listen(gateway netip.Addr) (netip.AddrPort, error) {
 }
 
 // Block makes the proxy refuse addrs as it refuses this server's own: on a
-// host, the primary's, which its VMs must not reach.
+// host, the primary's, which its VMs must not reach. It closes the
+// connections the proxy holds to them, and one still opening is closed
+// before it carries anything.
 func (p *Proxy) Block(addrs []netip.Addr) {
 	blocked := make([]netip.Addr, len(addrs))
 	for i, a := range addrs {
@@ -228,7 +233,68 @@ func (p *Proxy) Block(addrs []netip.Addr) {
 	}
 	p.mu.Lock()
 	p.blocked = blocked
+	var refused []*upstreamConn
+	for c := range p.upstreams {
+		if slices.Contains(blocked, c.addr) {
+			refused = append(refused, c)
+		}
+	}
 	p.mu.Unlock()
+	for _, c := range refused {
+		_ = c.Close()
+	}
+}
+
+// upstreamConn is a connection the proxy opened, at the address it reached.
+type upstreamConn struct {
+	net.Conn
+	p    *Proxy
+	addr netip.Addr
+}
+
+func (c *upstreamConn) Close() error {
+	c.p.mu.Lock()
+	delete(c.p.upstreams, c)
+	c.p.mu.Unlock()
+	return c.Conn.Close()
+}
+
+func (c *upstreamConn) CloseWrite() error {
+	if half, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return half.CloseWrite()
+	}
+	return nil
+}
+
+// ReadFrom and WriteTo keep the copy the kernel does between two TCP
+// connections, which io.Copy finds only on the connection itself.
+func (c *upstreamConn) ReadFrom(r io.Reader) (int64, error) { return io.Copy(c.Conn, r) }
+
+func (c *upstreamConn) WriteTo(w io.Writer) (int64, error) { return io.Copy(w, c.Conn) }
+
+// open dials address and keeps the connection for Block to close. Block
+// names an address either before the connection is kept, which is then
+// refused, or after, and closes it.
+func (p *Proxy) open(ctx context.Context, network, address string) (net.Conn, error) {
+	conn, err := p.dial(ctx, network, address)
+	if err != nil {
+		return nil, err
+	}
+	c := &upstreamConn{Conn: conn, p: p}
+	if tcp, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
+		c.addr = tcp.AddrPort().Addr().Unmap()
+	}
+	p.mu.Lock()
+	refused := slices.Contains(p.blocked, c.addr)
+	if !refused {
+		p.upstreams[c] = struct{}{}
+	}
+	p.mu.Unlock()
+	if refused {
+		_ = conn.Close()
+		return nil, fmt.Errorf("the proxy no longer connects to %s", c.addr)
+	}
+	return c, nil
 }
 
 func (p *Proxy) unblocked(addrs []netip.Addr) []netip.Addr {
@@ -427,7 +493,7 @@ func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, port string, chec
 	var mu sync.Mutex
 	var upstream net.Conn
 	if check == nil {
-		dialled, err := p.dial(r.Context(), "tcp", target)
+		dialled, err := p.open(r.Context(), "tcp", target)
 		if err != nil {
 			refuse(w, r, http.StatusBadGateway, fmt.Sprintf("cloudfield: connect to %s: %v", r.URL.Host, err))
 			return
@@ -472,7 +538,7 @@ func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, port string, chec
 		if checkErr != nil || conn.SetReadDeadline(time.Time{}) != nil {
 			return
 		}
-		dialled, err := p.dial(r.Context(), "tcp", target)
+		dialled, err := p.open(r.Context(), "tcp", target)
 		if err != nil {
 			slog.Warn("egress: connect a checked tunnel", "target", target, "error", err)
 			return
@@ -491,8 +557,8 @@ func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, port string, chec
 	go func() {
 		_, copyErr := io.Copy(upstream, buffered.Reader)
 		if copyErr == nil {
-			if tcp, ok := upstream.(*net.TCPConn); ok {
-				copyErr = tcp.CloseWrite()
+			if half, ok := upstream.(interface{ CloseWrite() error }); ok {
+				copyErr = half.CloseWrite()
 			}
 		}
 		if copyErr != nil {
