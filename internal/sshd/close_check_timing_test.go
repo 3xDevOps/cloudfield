@@ -19,8 +19,10 @@ import (
 // subsessions each in the store and in git's repository. A lead's branch
 // holds the commits of its first subsession, main and then the lead's branch
 // hold what the next two changed, and so on in turn; the last subsession of
-// every tenth session is merged nowhere, and those are returned.
-func seedFinishedSessions(t *testing.T, e *testEnv, git *gitengine.Engine, sessions, kids int) (leads []*domain.Run, unmerged map[string]bool) {
+// every tenth session is merged nowhere, and those are returned. Before main
+// takes any of the work, history commits on it write the same files, and one
+// more does after, so only a walk past them finds what main took.
+func seedFinishedSessions(t *testing.T, e *testEnv, git *gitengine.Engine, sessions, kids, history int) (leads []*domain.Run, unmerged map[string]bool) {
 	t.Helper()
 	repo, err := git.InitWorkspaceRepo(t.Context(), e.ws.ID)
 	if err != nil {
@@ -28,7 +30,7 @@ func seedFinishedSessions(t *testing.T, e *testEnv, git *gitengine.Engine, sessi
 	}
 	var in strings.Builder
 	marks := 0
-	commit := func(branch string, from, merge int, files ...string) int {
+	commitText := func(branch string, from, merge int, text string, files ...string) int {
 		marks++
 		message := fmt.Sprintf("change %d", marks)
 		fmt.Fprintf(&in, "commit refs/heads/%s\nmark :%d\ncommitter T <t@example.invalid> %d +0000\ndata %d\n%s\n", branch, marks, 1700000000+marks, len(message), message)
@@ -39,10 +41,13 @@ func seedFinishedSessions(t *testing.T, e *testEnv, git *gitengine.Engine, sessi
 			fmt.Fprintf(&in, "merge :%d\n", merge)
 		}
 		for _, file := range files {
-			fmt.Fprintf(&in, "M 100644 inline %s\ndata %d\n%s\n", file, len(file), file)
+			fmt.Fprintf(&in, "M 100644 inline %s\ndata %d\n%s\n", file, len(file+text), file+text)
 		}
 		in.WriteString("\n")
 		return marks
+	}
+	commit := func(branch string, from, merge int, files ...string) int {
+		return commitText(branch, from, merge, "", files...)
 	}
 	type kid struct {
 		branch string
@@ -55,6 +60,16 @@ func seedFinishedSessions(t *testing.T, e *testEnv, git *gitengine.Engine, sessi
 	}
 	fork := commit("main", 0, 0, "README.md")
 	main := fork
+	var all []string
+	for i := range sessions {
+		all = append(all, fmt.Sprintf("lead/%d.txt", i))
+		for j := range kids {
+			all = append(all, fmt.Sprintf("kid/%d/%d.txt", i, j))
+		}
+	}
+	for h := range history {
+		main = commitText("main", main, 0, fmt.Sprintf(" before %d", h), all...)
+	}
 	planned := make([]lead, sessions)
 	for i := range planned {
 		l := lead{branch: fmt.Sprintf("cloudfield/lead-%d", i)}
@@ -77,6 +92,9 @@ func seedFinishedSessions(t *testing.T, e *testEnv, git *gitengine.Engine, sessi
 			l.kids = append(l.kids, k)
 		}
 		planned[i] = l
+	}
+	if history > 0 {
+		commitText("main", main, 0, " after", all...)
 	}
 	exported := filepath.Join(t.TempDir(), "marks")
 	cmd := exec.CommandContext(t.Context(), "git", "-C", repo, "fast-import", "--quiet", "--export-marks="+exported)
@@ -120,13 +138,15 @@ func seedFinishedSessions(t *testing.T, e *testEnv, git *gitengine.Engine, sessi
 }
 
 // TestCloseCheckOfManyFinishedSessions reads real commits. It logs how long
-// each check takes; CLOSE_CHECK_TIMING=100x4 sets the sessions and the
-// subsessions of each, and then a check may leave some work unread in time.
+// each check takes; CLOSE_CHECK_TIMING=100x4x50 sets the sessions, the
+// subsessions of each and the commits on main that write their files (0 when
+// left out), and then a check may leave some work unread in time.
 func TestCloseCheckOfManyFinishedSessions(t *testing.T) {
-	sessions, kids := 3, 4
+	sessions, kids, history := 3, 4, 2
 	timing := os.Getenv("CLOSE_CHECK_TIMING")
 	if timing != "" {
-		if _, err := fmt.Sscanf(timing, "%dx%d", &sessions, &kids); err != nil {
+		history = 0
+		if n, err := fmt.Sscanf(timing, "%dx%dx%d", &sessions, &kids, &history); n < 2 {
 			t.Fatalf("CLOSE_CHECK_TIMING=%q: %v", timing, err)
 		}
 	}
@@ -140,7 +160,7 @@ func TestCloseCheckOfManyFinishedSessions(t *testing.T) {
 	}
 	git := engine()
 	e := newTestEnv(t, func(c *Config) { c.Git = git })
-	leads, unmerged := seedFinishedSessions(t, e, git, sessions, kids)
+	leads, unmerged := seedFinishedSessions(t, e, git, sessions, kids, history)
 	// A new engine remembers nothing, as after a restart.
 	restart := func() {
 		if err := git.Close(); err != nil {
@@ -152,16 +172,20 @@ func TestCloseCheckOfManyFinishedSessions(t *testing.T) {
 	t.Cleanup(func() { _ = git.Close() })
 	report := func(what string, took time.Duration, warnings []protocol.CloseWarning, want map[string]bool) {
 		t.Helper()
-		warned, wrong := 0, 0
+		warned, wrong, unconfirmed := 0, 0, 0
 		for _, w := range warnings {
 			if w.Kind == protocol.CloseWarningUnmergedWork && w.Subsession != "" {
 				warned++
 				if !want[w.Subsession] {
 					wrong++
 				}
+				// Read as JSON, so the test also builds where the field is not there.
+				if raw, err := json.Marshal(w); err == nil && strings.Contains(string(raw), `"unconfirmed":true`) {
+					unconfirmed++
+				}
 			}
 		}
-		t.Logf("%s: %s, %d subsessions with an unmerged_work warning, %d of them merged", what, took.Round(time.Millisecond), warned, wrong)
+		t.Logf("%s: %s, %d subsessions with an unmerged_work warning, %d of them merged, %d unconfirmed", what, took.Round(time.Millisecond), warned, wrong, unconfirmed)
 		if timing == "" && (wrong > 0 || warned != len(want)) {
 			t.Errorf("%s: %d warned and %d of them merged, want the %d that are merged nowhere", what, warned, wrong, len(want))
 		}
