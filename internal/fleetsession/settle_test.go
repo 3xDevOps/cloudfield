@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
+	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
 
@@ -154,5 +156,95 @@ func TestAMachineThatCannotReadItsChecksSettlesNothing(t *testing.T) {
 	}
 	if g, err := startSettling(t.Context(), b.dir, b.joined, b.parts()); err == nil || g != nil {
 		t.Errorf("a machine whose state cannot be read is settling: %v, %v", g, err)
+	}
+}
+
+const teamC = "tcccccccccccc"
+
+type start struct {
+	s   *Sessions
+	err error
+}
+
+// settlingOn starts f's machine, which stored what it cannot put in
+// force, with StartSettled, and waits until its fleet was told that the
+// machine is not ready.
+func settlingOn(t *testing.T, f *service) (done chan start, cancel context.CancelFunc) {
+	t.Helper()
+	_ = f.stored()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done = make(chan start, 1)
+	go func() {
+		s, err := StartSettled(ctx, f.dir, f.machine, func() time.Time { return f.now }, f.machined(fleetlink.Options{}, nil))
+		done <- start{s, err}
+	}()
+	f.status("that the machine is refused while it settles", func(status fleetlink.Status) bool {
+		return status.State == fleet.StateRefused && status.Reason == fleet.ReasonKVM && status.Accepted
+	})
+	return done, cancel
+}
+
+// A machine that is settling tells its fleet that it is not ready, takes
+// no order, and starts strictly once a superseding document settles it:
+// the session path it then has was told nothing of a self-test, and holds
+// no order from the time it was settling.
+func TestASettlingMachineHandsBackToAStrictStart(t *testing.T) {
+	f := newService(t)
+	// With the first report: an order for a third team, and superseding
+	// settings the machine still cannot put in force.
+	f.queue(documents(string(signed.ServeOrder), f.serveOrder(teamC, workercheck.ActionAssign, 3, 1), string(signed.Settings), f.settingsDoc(3)))
+	done, _ := settlingOn(t, f)
+	served := func() map[string]workercheck.ServeOrder {
+		t.Helper()
+		state, err := workercheck.FileStore{Path: filepath.Join(f.dir, "host", "checks.json")}.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state.Serve
+	}
+	select {
+	case got := <-done:
+		t.Fatalf("a machine that is not settled started: %v, %v", got.s, got.err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if _, taken := served()[teamC]; taken {
+		t.Fatal("a machine that is settling took an order")
+	}
+
+	f.machine.refuseSettings(nil)
+	f.queue(documents(string(signed.Settings), f.settingsDoc(4)))
+	select {
+	case got := <-done:
+		if got.err != nil || got.s == nil {
+			t.Fatalf("the start after the machine settled = %v, %v", got.s, got.err)
+		}
+		if err := got.s.MayStart(teamA); err == nil || !strings.Contains(err.Error(), "self-test") {
+			t.Errorf("a VM right after the hand-back, before any self-test of the new start: %v", err)
+		}
+		if targets := got.s.Targets(); len(targets) != 0 {
+			t.Errorf("right after the hand-back the machine may dial %+v", targets)
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatal("the machine did not start after superseding settings it can put in force")
+	}
+	if _, taken := served()[teamC]; taken {
+		t.Error("the order sent while the machine was settling was taken")
+	}
+}
+
+// A machine that is settling stops when it is told to, with no session
+// path.
+func TestASettlingMachineStopsWithNoSessionPath(t *testing.T) {
+	f := newService(t)
+	done, cancel := settlingOn(t, f)
+	cancel()
+	select {
+	case got := <-done:
+		if got.err == nil || got.s != nil {
+			t.Errorf("a machine stopped while settling = %v, %v", got.s, got.err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("a machine that is settling did not stop")
 	}
 }

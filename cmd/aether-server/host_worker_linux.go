@@ -308,25 +308,14 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	}
 	opts.VMs = func(counting context.Context) (int, error) { return workerVMs(counting, dir, engine.List) }
 	opts.Released = func() error { return workerNeverHeld(dir) }
-	// A machine that cannot put in force what it stored takes only the
-	// fleet's limits and settings, with the group still frozen, until a
-	// document settles it. It then starts as any other machine does.
-	var sessions *fleetsession.Sessions
-	for {
-		if joined, err = fleetlink.ReadJoined(dir); err != nil {
-			return err
-		}
-		sessions, err = fleetsession.StartServing(ctx, dir, joined, enforcer, time.Now)
-		if !errors.Is(err, fleetsession.ErrNotInForce) {
-			break
-		}
-		slog.Warn("host serve: this machine serves no session until the fleet's limits and settings are in force on it", "error", err)
-		settled, settleErr := settleWorker(ctx, dir, joined, enforcer, opts)
-		if settleErr != nil || !settled {
-			return settleErr
-		}
-	}
+	// A machine that cannot put in force what it stored settles first,
+	// with the group still frozen: it serves its fleet link alone and
+	// takes only limits and settings until they are in force.
+	sessions, err := fleetsession.StartSettled(ctx, dir, enforcer, time.Now, opts)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
 		return err
 	}
 	sessions.BindFence(fence)
@@ -400,39 +389,6 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		running.Wait()
 	}()
 	return fleetlink.Serve(ctx, dir, sessions.Options(opts))
-}
-
-// errNotSettled is what a machine reports of itself while it is settling.
-var errNotSettled = errors.New("limits or settings this machine stored are not in force on it")
-
-// settleWorker serves the fleet link of a machine whose start answered
-// fleetsession.ErrNotInForce: it reports the machine as not ready and
-// takes the fleet's limits and settings, until one settles the machine or
-// ctx ends. settled says which.
-func settleWorker(ctx context.Context, dir string, joined *fleetlink.Joined, enforcer workercheck.Enforcer, opts fleetlink.Options) (settled bool, err error) {
-	settling, err := fleetsession.StartSettling(ctx, dir, joined, enforcer, time.Now)
-	if err != nil {
-		return false, err
-	}
-	opts.Machine.KVM = func() error { return errNotSettled }
-	serving, stop := context.WithCancel(ctx)
-	defer stop()
-	go func() {
-		select {
-		case <-settling.Settled():
-			stop()
-		case <-serving.Done():
-		}
-	}()
-	if err = fleetlink.Serve(serving, dir, settling.Options(opts)); err != nil {
-		return false, err
-	}
-	select {
-	case <-settling.Settled():
-		return true, nil
-	default:
-		return false, nil
-	}
 }
 
 // fleetServiceAddrs resolves the fleet service at rawURL, which no VM may
