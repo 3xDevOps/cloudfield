@@ -22,6 +22,6 @@ export const stationFold = {
   subsessions: 'not-coarse:@max-[13.75em]/line:sr-only @max-[11.5em]/line:sr-only',
   agentLogos: '@max-[20.25em]/line:hidden',
   agentCount: 'hidden @max-[20.25em]/line:inline',
-  agents: '@max-[17.5em]/line:sr-only',
+  agents: '@max-[17.5em]/line:hidden',
   repos: '@max-[16.75em]/line:sr-only',
 }
