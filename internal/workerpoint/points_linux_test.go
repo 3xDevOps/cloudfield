@@ -365,11 +365,8 @@ func TestAStoppedDiskIsStoredOnce(t *testing.T) {
 	if err != nil || repaired.Live || !repaired.Clean || repaired.Disk != stopped.Disk {
 		t.Fatalf("a stopped point over a lost block = %+v, %v", repaired, err)
 	}
-	points, err := f.db.StatePoints(t.Context(), f.s.Run)
-	if err != nil || len(points) != 2 || points[0] != repaired {
-		t.Fatalf("points after the repair = %+v, %v", points, err)
-	}
-	for _, point := range points {
+	f.kept(t, repaired, live)
+	for _, point := range []artifact.Point{repaired, live} {
 		f.restores(t, point, f.worker.data)
 	}
 	f.after(time.Hour)
@@ -394,6 +391,80 @@ func TestAStoppedDiskIsStoredOnce(t *testing.T) {
 	if err != nil || unclean.Clean || unclean.Live {
 		t.Fatalf("a stopped sandbox that is not clean = %+v, %v", unclean, err)
 	}
+}
+
+// pausedOverLive is a trial with a live point of one disk kept under a
+// pause's point of another.
+func pausedOverLive(t *testing.T) (f *trial, p Points, paused, live artifact.Point) {
+	t.Helper()
+	f = newTrial(t)
+	p = f.points(t)
+	live, err := p.Live(t.Context(), f.s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.after(time.Minute)
+	f.worker.data = "agent database, second"
+	if paused, err = p.Paused(t.Context(), f.s); err != nil {
+		t.Fatal(err)
+	}
+	f.kept(t, paused, live)
+	return f, p, paused, live
+}
+
+// A pause's point loses a block that only it holds. The pause asked again
+// puts the block back under the point as it was kept, at its own time, so
+// the older point of another disk keeps its place: with the block lost
+// once more, the session restores from that older point.
+func TestALostBlockIsPutBackUnderTheKeptPoint(t *testing.T) {
+	f, _, paused, live := pausedOverLive(t)
+	f.lose(t, paused.Disk)
+	p := f.reopen(t)
+	f.after(time.Minute)
+	repaired, err := p.Paused(t.Context(), f.s)
+	if err != nil || repaired != paused {
+		t.Fatalf("a paused point over a lost block = %+v, %v, want %+v", repaired, err, paused)
+	}
+	f.kept(t, paused, live)
+	f.restores(t, paused, f.worker.data)
+	f.restores(t, live, "agent database, first")
+
+	f.lose(t, paused.Disk)
+	c, err := workerrecovery.New(f.s.Team, f.db, f.objects, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored []byte
+	point, err := c.Restore(t.Context(), workerrecovery.Target{Source: f.s.Session, Worker: "second", Generation: 4},
+		func(_ context.Context, _ workerrecovery.Target, r workerrecovery.Restore) (readErr error) {
+			restored, readErr = io.ReadAll(r.State)
+			return readErr
+		})
+	if err != nil || point != live || string(restored) != "agent database, first" {
+		t.Fatalf("the session restored from %+v as %q, %v, want the older point %+v", point, restored, err, live)
+	}
+}
+
+// A kept point whose manifest is damaged where it lies cannot be put
+// back. The pause is stored as a new point, and the damaged one gives up
+// its place, not the older good point.
+func TestADamagedPointIsStoredAnew(t *testing.T) {
+	f, p, paused, live := pausedOverLive(t)
+	files, err := filepath.Glob(filepath.Join(f.root, "*", hex.EncodeToString(paused.Manifest[:])))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("the stored manifest: %v, %v", files, err)
+	}
+	if err = os.WriteFile(files[0], []byte("broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.after(time.Minute)
+	anew, err := p.Paused(t.Context(), f.s)
+	if err != nil || anew == paused || anew.Disk != paused.Disk || !anew.At.Equal(f.now) {
+		t.Fatalf("a paused point over a damaged manifest = %+v, %v", anew, err)
+	}
+	f.kept(t, anew, live)
+	f.restores(t, anew, f.worker.data)
+	f.restores(t, live, "agent database, first")
 }
 
 func TestAnAnswerThatIsNotTheSessionsStoresNothing(t *testing.T) {
