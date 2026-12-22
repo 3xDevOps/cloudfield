@@ -9,20 +9,25 @@ import (
 )
 
 const (
-	// maxCellText is the bytes of text one cell keeps, more than 250 combining
-	// marks. Unicode's stream-safe format has at most 30 in a row.
-	maxCellText = 1 << 10
-	// maxCombinedText is the bytes of text all cells with combined characters
-	// keep: 300 for each cell of a 120x30 screen and its scrollback.
-	maxCombinedText = 8 << 20
+	// maxRenderPiece is the most output one call into the library renders, as
+	// much as one read of a terminal's output.
+	maxRenderPiece = 32 << 10
 
-	// maxLinkMarkers and maxLinkBytes are what the library keeps of links.
+	// maxCellText is the bytes of text one cell keeps, more than 250 combining
+	// characters. Unicode's stream-safe format has at most 30 in a row.
+	maxCellText = 1 << 10
+	// maxCombining is the bytes of combining characters that all the cells of
+	// a screen and its scrollback keep: 300 a cell at 120x30.
+	maxCombining = 8 << 20
+
+	// maxLinkMarkers is the number of line markers, and maxLinkBytes the bytes
+	// of links, at which the library forgets the links it has.
 	maxLinkMarkers = 1 << 10
 	maxLinkBytes   = 1 << 20
 
-	// maxReflowBytes is the memory a resize to fewer columns may take for the
-	// lines it adds. A full 1000x100 screen with its scrollback takes a third
-	// of it at 80 columns.
+	// maxReflowBytes is the most memory that a resize to fewer columns takes,
+	// by estimate, for the lines the library adds. The estimate for a full
+	// 1000x100 screen with its scrollback is a third of it at 80 columns.
 	maxReflowBytes = 128 << 20
 )
 
@@ -55,9 +60,9 @@ func (s *terminalScreen) bound() {
 }
 
 // repeats is how many of count copies the library is to print. The screen, its
-// scrollback and the cursor are as after count copies, except that
-//   - a cell the copies combine into has maxCellText of their text,
-//   - copies that together pass maxCombinedText have an equal share of it.
+// scrollback and the cursor are as after count copies, except that a cell has
+// at most maxCellText, and that copies whose combining characters would pass
+// maxCombining are of the character without them.
 //
 // With the cursor in the last column after a resize, a cell before it that
 // holds only combining characters can stop the copies of its neighbor early.
@@ -85,15 +90,15 @@ func (s *terminalScreen) repeats(count int) int {
 	// Past settled copies, period more leave everything as it is. Past filled
 	// copies, the cell they combine into has its maxCellText.
 	settled, period, filled := 0, 1, math.MaxInt
-	longest := 1
+	combining := 0
 	for _, x := range sources {
 		cutCell(line, x, maxCellText)
 		text := line.GetString(x)
 		if text == "" {
 			continue
 		}
-		longest = max(longest, len(text))
 		base, size := utf8.DecodeRuneInString(text)
+		combining = max(combining, len(text)-size)
 		switch wide := characters.Wcwidth(base); {
 		case wide == 0:
 			filled = min(filled, maxCellText/len(text)+1)
@@ -130,14 +135,22 @@ func (s *terminalScreen) repeats(count int) int {
 	} else if count > settled {
 		count = settled + (count-settled)%period
 	}
-	if count*longest > maxCombinedText {
-		longest = maxCombinedText / count
-		for _, x := range sources {
-			cutCell(line, x, longest)
-		}
+	if combining == 0 {
+		return count
 	}
-
-	s.unchecked += count * longest
+	added := min(count, buf.Lines.MaxLength()*cols) * combining
+	s.repeated = true
+	if s.combining+added > maxCombining && !s.full {
+		s.boundCells()
+		s.full = s.combining+added > maxCombining
+	}
+	if s.combining+added > maxCombining {
+		for _, x := range sources {
+			cutCell(line, x, 0)
+		}
+		return count
+	}
+	s.combining += added
 	return count
 }
 
@@ -159,39 +172,89 @@ func cutCell(line *xterm.BufferLine, x, size int) {
 	line.SetCell(x, &cell)
 }
 
-// boundText runs after a write of size bytes. The cell the next character may
-// combine with keeps maxCellText. Once all the combined text passes
-// maxCombinedText, each cell keeps an equal share of that.
-func (s *terminalScreen) boundText(size int) {
-	buf := s.term.Buffer()
-	if line := buf.Lines.Get(buf.YBase + buf.Y); line != nil {
-		for x := max(buf.X-2, 0); x < buf.X; x++ {
-			cutCell(line, x, maxCellText)
-		}
+// render renders p, at most maxRenderPiece, and follows it. While the screen
+// has maxCombining, or p would pass it, p's own combining characters are left
+// out, and the cells there are stay as they are.
+func (s *terminalScreen) render(p []byte) {
+	added := combiningBytes(p)
+	s.repeated, s.full = false, false
+	if added > 0 && s.combining+added > maxCombining {
+		s.guard(s.boundCells)
 	}
-	if s.unchecked += size; s.unchecked < maxCombinedText/2 {
-		return
+	s.leaveOut = s.term != nil && added > 0 && s.combining+added > maxCombining
+	follow := p
+	if s.leaveOut {
+		s.left = s.left[:0]
+		s.trackContinuation(p)
+		follow, p, added = nil, append(s.left, s.utf8Pending[:s.utf8PendingLen]...), 0
 	}
-	s.unchecked = 0
-	total, cells := 0, 0
-	each := func(visit func(line *xterm.BufferLine, x int)) {
-		for _, buf := range []*xterm.Buffer{s.term.NormalBuffer(), s.term.AltBuffer()} {
-			for y := range buf.Lines.Length() {
-				line := buf.Lines.Get(y)
-				for x := range line.Len {
-					visit(line, x)
+	if s.term != nil {
+		s.combining += added
+		s.guard(func() {
+			_, _ = s.term.Write(p)
+			if added > 0 || s.repeated {
+				s.boundCells()
+			}
+		})
+		s.resized = false
+	}
+	s.leaveOut = false
+	s.trackContinuation(follow)
+}
+
+// boundCells cuts every cell to maxCellText and measures the combining
+// characters the cells then hold.
+func (s *terminalScreen) boundCells() {
+	s.combining = 0
+	for _, buf := range []*xterm.Buffer{s.term.NormalBuffer(), s.term.AltBuffer()} {
+		for y := range buf.Lines.Length() {
+			line := buf.Lines.Get(y)
+			for x := range line.Len {
+				if line.IsCombined(x) == 0 {
+					continue
 				}
+				cutCell(line, x, maxCellText)
+				text := line.GetString(x)
+				_, size := utf8.DecodeRuneInString(text)
+				s.combining += len(text) - size
 			}
 		}
 	}
-	each(func(line *xterm.BufferLine, x int) {
-		cells++
-		if line.IsCombined(x) != 0 {
-			total += len(line.GetString(x))
+}
+
+func combines(char rune) bool {
+	return char >= utf8.RuneSelf && characters.Wcwidth(char) == 0
+}
+
+// combiningBytes is the most bytes of combining characters that p adds. A byte
+// of a character that p does not hold whole counts.
+func combiningBytes(p []byte) (size int) {
+	for i := 0; i < len(p); {
+		if p[i] < utf8.RuneSelf {
+			i++
+			continue
 		}
-	})
-	if total > maxCombinedText {
-		each(func(line *xterm.BufferLine, x int) { cutCell(line, x, maxCombinedText/cells) })
+		char, n := utf8.DecodeRune(p[i:])
+		if n == 1 || combines(char) {
+			size += n
+		}
+		i += n
+	}
+	return size
+}
+
+// followText keeps text, whole characters outside a control sequence.
+func (s *terminalScreen) followText(text []byte) {
+	s.tail.addText(text)
+	if !s.leaveOut {
+		return
+	}
+	for len(text) > 0 {
+		char, size := utf8.DecodeRune(text)
+		if !combines(char) {
+			s.left = append(s.left, text[:size]...)
+		}
+		text = text[size:]
 	}
 }
 
@@ -205,24 +268,30 @@ func (s *terminalScreen) compact() {
 	}
 }
 
-// linkBound has the library forget its links, but not how their text looks,
-// once they pass maxLinkMarkers or maxLinkBytes. Nothing reads a link's
-// address from the screen.
+// linkBound has the library forget the links it has when a new one finds
+// maxLinkMarkers, or passes maxLinkBytes with them. The linked text keeps its
+// look and the cursor its place. A snapshot holds no addresses of links, with
+// or without this.
 type linkBound struct {
-	term  *xterm.Terminal
-	bytes int
+	term      *xterm.Terminal
+	kept, new int // bytes of the links the library has, and of the new one
 }
 
-func (l *linkBound) Start() {}
+func (l *linkBound) Start() { l.new = 0 }
 
-func (l *linkBound) Put(_ []uint32, start, end int) { l.bytes += end - start }
+func (l *linkBound) Put(data []uint32, start, end int) {
+	for _, char := range data[start:end] {
+		l.new += utf8.RuneLen(rune(char))
+	}
+}
 
 func (l *linkBound) End(bool) bool {
-	if l.bytes > maxLinkBytes || len(l.term.Buffer().Markers) >= maxLinkMarkers {
+	if l.kept+l.new > maxLinkBytes || len(l.term.Buffer().Markers) >= maxLinkMarkers {
 		l.term.NormalBuffer().ClearAllMarkers()
 		l.term.AltBuffer().ClearAllMarkers()
-		l.bytes = 0
+		l.kept = 0
 	}
+	l.kept += l.new
 	return false
 }
 

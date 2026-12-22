@@ -66,6 +66,7 @@ func TestAScreenRendersAsTheLibraryDoes(t *testing.T) {
 		{"a cell with many marks", []step{write("a" + strings.Repeat("\u0301", 500) + "b"), write("c\u0301\x1b[5b")}},
 		{"links without attributes", []step{write("a \x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\ b"), write("\x1b[32m\x1b]8;id=x:a=b;https://example.com\x07green\x1b[0m\x1b]8;;\x07 \x1b]8;;broken")}},
 		{"links with underlines", []step{write("\x1b[4m\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\ \x1b[4:3;58;5;9mcurl\x1b[24m"), write("\x1b]8;;https://example.com/a\x07over\r\ntwo lines\x1b]8;;\x07")}},
+		{"links of mixed underlines", []step{write(strings.Repeat("\x1b]8;;https://example.com/a\x07\x1b[4ma\x1b]8;;\x07\x1b]8;;https://example.com/b\x07\x1b[4:3mb\x1b]8;;\x07\x1b[24m\x1b]8;;https://example.com/c\x07c\x1b]8;;\x07", 700))}},
 		{"a list of links", []step{write(strings.Repeat("\x1b]8;;file:///srv/name\x07name\x1b]8;;\x07  ", 3000)), write("\x1b[3Mend")}},
 		{"repeats in a row", []step{write("─\x1b[77b\r\n─\x1b[119b"), write("\r\nlabel e\u0301\x1b[5b 日\x1b[58b"), write("\r\n\x1b[1;4:3;38;2;250;10;30;44m═\x1b[90b\x1b[0m. ")}},
 		{"repeats past a row", []step{write("─\x1b[120b\r\n日\x1b[60b"), write("\x1b[100Ge\u0301\x1b[300b\x1b[3b"), write("x\x1b[0m\x1b[3b\u0301y\x1b[0b")}},
@@ -112,6 +113,41 @@ func TestAScreenRendersAsTheLibraryDoes(t *testing.T) {
 				}
 				requireSame(t, screen, plain)
 			}
+		})
+	}
+}
+
+func TestAScreenRendersALongWriteAsItsReads(t *testing.T) {
+	var log strings.Builder
+	for i := 0; log.Len() < 1<<20; i++ {
+		fmt.Fprintf(&log, "\x1b[3%dm%d\x1b[0m %s日本 e\u0301 👩\u200d👧\ufffd\r\n", i%8, i, strings.Repeat("word ", i%30))
+	}
+	outputs := map[string]string{
+		"log":   log.String(),
+		"title": "a\x1b]2;" + strings.Repeat("title 日", 50000) + "\x07b\x1b]2;" + strings.Repeat("t", 200000),
+	}
+	for _, char := range []string{"\ufffd", "é", "日", "👩", "e\u0301", "\x1b[31m"} {
+		for before := range 4 {
+			outputs[fmt.Sprintf("%q after %d", char, before)] = strings.Repeat("a", before) + strings.Repeat(char, 100000/len(char))
+		}
+	}
+	for name, output := range outputs {
+		t.Run(name, func(t *testing.T) {
+			screen, plain := sizedScreen(t, 120, 30), plainTerminal(t, 120, 30)
+			screen.write([]byte(output))
+			reads := output
+			for len(reads) > 0 {
+				n := min(len(reads), 32<<10)
+				for n < len(reads) && !utf8.RuneStart(reads[n]) {
+					n--
+				}
+				_, _ = plain.Write([]byte(reads[:n]))
+				reads = reads[n:]
+			}
+			requireSame(t, screen, plain)
+			whole := plainTerminal(t, 120, 30)
+			_, _ = whole.Write([]byte(output))
+			requireSame(t, screen, whole)
 		})
 	}
 }

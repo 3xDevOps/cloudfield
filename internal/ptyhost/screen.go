@@ -61,8 +61,12 @@ type terminalScreen struct {
 	offReason           any
 	offStack            []byte
 
-	unchecked int  // bytes rendered since the combined text was last measured
-	resized   bool // since the last write
+	combining int    // bytes of combining characters in the cells, at most
+	repeated  bool   // whether the current piece repeated such characters
+	full      bool   // whether a repeat in that piece found no room for more
+	resized   bool   // since the last write
+	leaveOut  bool   // whether left collects the output being followed
+	left      []byte // that output without its combining characters
 
 	// xterm-go deliberately keeps parser and UTF-8 decoder state private to
 	// Terminal. This mirror tracks only the bytes that have not reached a
@@ -115,14 +119,17 @@ func (s *terminalScreen) write(p []byte) {
 	if s == nil || s.tail == nil || len(p) == 0 {
 		return
 	}
-	if s.term != nil {
-		s.guard(func() {
-			_, _ = s.term.Write(p)
-			s.boundText(len(p))
-		})
-		s.resized = false
+	for len(p) > 0 {
+		n := min(len(p), maxRenderPiece)
+		for back := 1; n < len(p) && back < utf8.UTFMax; back++ {
+			if utf8.RuneStart(p[n]) {
+				break
+			}
+			n--
+		}
+		s.render(p[:n])
+		p = p[n:]
 	}
-	s.trackContinuation(p)
 }
 
 func isCSIContinuationState(state xterm.ParserState) bool {
@@ -318,6 +325,9 @@ func (s *terminalScreen) parse(codepoint uint32) {
 
 func (s *terminalScreen) trackCodepoint(codepoint uint32, raw []byte) {
 	before := s.continuationParser.CurrentState()
+	if s.leaveOut && (before != xterm.ParserStateGround || !combines(rune(codepoint))) {
+		s.left = append(s.left, raw...)
+	}
 	s.parse(codepoint)
 	after := s.continuationParser.CurrentState()
 
@@ -359,10 +369,10 @@ func (s *terminalScreen) trackContinuation(p []byte) {
 		if s.utf8PendingLen == 0 && s.continuationParser.CurrentState() == xterm.ParserStateGround {
 			candidate := continuationCandidate(p[i:])
 			if candidate < 0 {
-				s.tail.addText(p[i:])
+				s.followText(p[i:])
 				return
 			}
-			s.tail.addText(p[i : i+candidate])
+			s.followText(p[i : i+candidate])
 			i += candidate
 		}
 		b := p[i]
@@ -425,8 +435,11 @@ func (s *terminalScreen) resize(cols, rows uint) error {
 	if s.term != nil {
 		s.guard(func() {
 			s.boundReflow(int(cols), int(rows))
+			narrower := int(cols) < s.term.Cols()
 			s.term.Resize(int(cols), int(rows))
-			s.compact()
+			if narrower {
+				s.compact()
+			}
 		})
 		s.resized = true
 	}
