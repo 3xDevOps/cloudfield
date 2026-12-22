@@ -448,6 +448,20 @@ describe('login list', () => {
       expect(limit.mock.calls).toEqual([['claude', 'lgn-work0000001', 25]])
     })
 
+    it('keeps a mouse drag while a finger, primary in its own right, touches the slider', () => {
+      const limit = vi.fn<Api['agentLoginUsageLimit']>(() => new Promise<unknown>(() => {}))
+      withWork({ usage_limit: 60 }, fakeApi({ agentLoginUsageLimit: limit }))
+      const work = slider('work')
+      fireEvent.pointerDown(work, { pointerId: 1, pointerType: 'mouse', isPrimary: true })
+      fireEvent.change(work, { target: { value: '40' } })
+      fireEvent.pointerDown(work, { pointerId: 2, pointerType: 'touch', isPrimary: true })
+      fireEvent.pointerUp(work, { pointerId: 2, pointerType: 'touch', isPrimary: true })
+      expect(limit).not.toHaveBeenCalled()
+      fireEvent.change(work, { target: { value: '30' } })
+      fireEvent.pointerUp(document.body, { pointerId: 1, pointerType: 'mouse', isPrimary: true })
+      expect(limit.mock.calls).toEqual([['claude', 'lgn-work0000001', 30]])
+    })
+
     it("shows the server's refusal verbatim and goes back to the stored value", async () => {
       const refusal = 'login "work" is billed per use, so it has no plan usage to limit'
       withWork({ usage_limit: 80 }, fakeApi({ agentLoginUsageLimit: vi.fn(async () => { throw new Error(refusal) }) }))

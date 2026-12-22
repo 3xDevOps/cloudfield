@@ -121,18 +121,24 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
   )
 }
 
-/** What LoginPicker's choice does: where the session starts and moves, given `moves`, and what it can be billed per use. */
-export function LoginHelp({ logins, value, usage = {}, now, moves }: {
+/** What LoginPicker's choice does: where the session starts and moves, given `moves` and whether it may go to `otherAccounts`, and what it can be billed per use. */
+export function LoginHelp({ logins, value, usage = {}, now, moves, otherAccounts = false }: {
   logins: AgentLogin[]
   value: string
   usage?: Record<string, UsageProvider | undefined>
   now: number
   moves: boolean
+  otherAccounts?: boolean
 }) {
   const first = logins.find((login) => login.automatic)
   const picked = logins.find((login) => login.id === value)
   if (value !== '' && !picked) return null
   const pickedLimit = picked && loginLimit(usage[picked.id], now, picked.usage_limit)
+  const passedOver = logins.some((login) => login.automatic && login !== picked)
+    ? ', so the session may start on your first other automatic login with usage left.'
+    : otherAccounts
+      ? ', and you have no other automatic login, so the session may start on another account with usage left.'
+      : ', but you have no other automatic login, so the session starts here.'
   const reach = perUseReach(logins, picked ?? first)
   const never = reach.length ? `: it never moves to ${orList(reach.map((login) => login.name))}` : ''
   const help = picked
@@ -141,7 +147,7 @@ export function LoginHelp({ logins, value, usage = {}, now, moves }: {
       : pickedLimit
         ? picked.usage_credits && !usageLimited(picked) && !creditsRefused(picked, now)
           ? 'At its limit, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.'
-          : `At its ${pickedLimit.own === undefined ? '' : `${pickedLimit.own}% `}limit, so the session may start on your first other automatic login with usage left.`
+          : `At its ${pickedLimit.own === undefined ? '' : `${pickedLimit.own}% `}limit${passedOver}`
         : picked.per_use
           ? "No usage windows: it moves on only if Anthropic reports it out of credit; otherwise it stops with Anthropic's error."
           : 'Moves to your first other automatic login with usage left when this one runs out.'

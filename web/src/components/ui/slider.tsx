@@ -39,9 +39,9 @@ export function Slider({ value, min, max, onChange, onRelease, onCancel, classNa
       )}
       onChange={(event) => onChange(event.target.valueAsNumber)}
       onPointerDown={(event) => {
-        if (drag.current && !event.isPrimary) return
-        endDrag()
         const pointer = event.pointerId
+        if (drag.current && drag.current.pointer !== pointer) return
+        endDrag()
         const up = (released: PointerEvent) => {
           if (released.pointerId !== pointer) return
           endDrag()

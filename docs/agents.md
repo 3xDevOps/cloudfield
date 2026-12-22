@@ -943,9 +943,12 @@ five-hour or seven-day usage reads 60% or more, Cloudfield passes it over as it
 does any login at 95%, for your sessions and your teammates': a session
 [starts on](#which-login-a-session-starts-on) or
 [moves to](#when-a-login-runs-out) another login or account with usage left.
-The dashboard then says **At its 60% limit** on the login and in **New
-session**, without a warning, since you chose it; from 95% it warns **At its
-limit**.
+**Agents** then says **At its 60% limit** on the login, without a warning, since
+you chose it; from 95% it warns **At its limit**. **New session** says so too
+where it reads the login's usage: every subscription login's when only your own
+account is offered and you have several logins, and the default login's alone
+when a teammate's account is offered too. It does not read a lone default
+login's.
 
 The limit does not cap what the login spends:
 

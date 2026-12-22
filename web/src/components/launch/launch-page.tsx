@@ -630,7 +630,8 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const claudeChoice = loginsOffered && (ownLogins
     ? (
       <>
-        <LoginHelp logins={ownLogins} value={login?.id ?? ''} usage={loginUsage} now={now} moves={moves} />
+        <LoginHelp logins={ownLogins} value={login?.id ?? ''} usage={loginUsage} now={now} moves={moves}
+          otherAccounts={accounts.length > 1 && !ownLoginsOnly(fallback, accounts, account)} />
         {loginWait === 'gone' && login && <p role="alert" className="text-ui-sm text-state-failed">You have no login {login.name} any more. Pick another to launch.</p>}
       </>
     )

@@ -3875,7 +3875,10 @@ use, which has no usage windows, "No usage windows: it moves on only if
 Anthropic reports it out of credit; otherwise it stops with Anthropic's
 error.", or, when the dialog read it at its limit, "At its limit, so the
 session may start on your first other automatic login with usage left." (at
-only its own `usage_limit`, "At its 50% limit, so the session …"), or,
+only its own `usage_limit`, "At its 50% limit, so the session …"; with no
+other login on Automatic, "…, but you have no other automatic login, so the
+session starts here.", or "…, and you have no other automatic login, so the
+session may start on another account with usage left." where one is ticked), or,
 with `usage_credits` on, no `usage_limit` below 100 and no live `credits_refused_until`, "At its limit,
 but set to use usage credits: the session starts here, and moves on or
 stops if Claude refuses." Automatic
