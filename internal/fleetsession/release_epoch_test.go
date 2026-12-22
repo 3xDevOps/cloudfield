@@ -3,13 +3,10 @@ package fleetsession
 import (
 	"context"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"errors"
 	"slices"
 	"testing"
 
-	"github.com/3xDevOps/cloudfield/internal/artifact"
-	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 )
@@ -110,9 +107,11 @@ func TestAControllerWithAnotherKeyReleasesNothingOfTheTeamsEarlierVMs(t *testing
 }
 
 // A VM that was made and never booted has nothing a release's receipts
-// cover. Its own controller's operation, of exactly what the machine
-// holds, is refused at a higher epoch as at the first, however often it
-// is sent, and the VM stays counted against the team's removal.
+// cover. Its own controller's operation, whole in every member, names a
+// wake and an inventory the machine does not hold of it, and is refused
+// at a higher epoch as at the first, however often it is sent. The VM and
+// its record are left as they were, and stay counted against the team's
+// removal.
 func TestAVMThatNeverBootedIsNotReleasedAtAHigherEpoch(t *testing.T) {
 	r := newReleasing(t)
 	key := teamA + "-" + releaseRun
@@ -122,16 +121,9 @@ func TestAVMThatNeverBootedIsNotReleasedAtAHigherEpoch(t *testing.T) {
 	ctx, l := r.raised(firstOfA)
 
 	op := r.operation("operation-2", l, firstOfA)
-	bound, err := workerrelease.InventoryDigest(workerrelease.Inventory{
-		Worker: testWorker, Stopped: true, Disk: artifact.Digest(sha256.Sum256(releaseState)), Checkouts: []domain.RunID{releaseRun},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	op.Wake, op.InventoryDigest = 0, bound
 	for range 2 {
-		if got, releaseErr := r.service.Release(ctx, op); !errors.Is(releaseErr, workerrelease.ErrRefused) || got != (workerrelease.Confirmation{}) {
-			t.Errorf("Release of a VM that never booted: %+v, %v", got, releaseErr)
+		if got, err := r.service.Release(ctx, op); !errors.Is(err, workerrelease.ErrRefused) || got != (workerrelease.Confirmation{}) {
+			t.Errorf("Release of a VM that never booted: %+v, %v", got, err)
 		}
 	}
 	if now := r.machine.vms[key]; now.Booted || now.Wake != 0 || !slices.Equal(now.Checkouts, []string{releaseRun}) {
