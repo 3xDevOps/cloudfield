@@ -85,6 +85,8 @@ func TestAScreenRendersAsTheLibraryDoes(t *testing.T) {
 		{"insert mode rows at 500 columns", []step{resize(500, 30), write("text\x1b[4h" + strings.Repeat("\x1b[Hx\x1b[499b\r\nx\x1b[499b", 15))}},
 		{"insert mode rows at 4096 columns", []step{resize(4096, 40), write("\x1b[4hx\x1b[4095b\r\nx\x1b[4095b")}},
 		{"an insert mode repeat over rows", []step{resize(1000, 40), write("\x1b[4hx\x1b[12287b")}},
+		{"a wide character's repeat after a resize", []step{resize(8, 4), write("abc\x1b[7G日"), resize(5, 4), write("\x1b["), write("20b")}},
+		{"a repeat beside a cell of marks after a resize", []step{resize(40, 10), write("\x1b[40Ge"), resize(39, 10), write(strings.Repeat("\u0301", 171) + "x"), resize(40, 10), write("\x1b[90b")}},
 		{"repeats in a region", []step{write("\x1b[3;9r\x1b[9Hx\x1b[2000b"), write("\x1b[20Hy\x1b[1500b")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

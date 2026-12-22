@@ -62,9 +62,7 @@ type terminalScreen struct {
 	offStack            []byte
 
 	combining int    // bytes of combining characters in the cells, at most
-	repeated  bool   // whether the current piece repeated such characters
-	full      bool   // whether a repeat in that piece found no room for more
-	resized   bool   // since the last write
+	repeated  bool   // whether the current piece holds a repeat
 	leaveOut  bool   // whether left collects the output being followed
 	left      []byte // that output without its combining characters
 
@@ -119,6 +117,9 @@ func (s *terminalScreen) write(p []byte) {
 	if s == nil || s.tail == nil || len(p) == 0 {
 		return
 	}
+	// A piece ends between two characters, so none is lost at its edge. The
+	// library alone loses some U+FFFD at the edges of its reads, and others
+	// at the edges of the parts it splits one long write into.
 	for len(p) > 0 {
 		n := min(len(p), maxRenderPiece)
 		for back := 1; n < len(p) && back < utf8.UTFMax; back++ {
@@ -441,7 +442,6 @@ func (s *terminalScreen) resize(cols, rows uint) error {
 				s.compact()
 			}
 		})
-		s.resized = true
 	}
 	s.cols, s.rows = cols, rows
 	return nil

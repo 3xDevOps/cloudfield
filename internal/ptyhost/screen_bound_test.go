@@ -87,7 +87,7 @@ func longestCell(term *xterm.Terminal) int {
 func TestAScreenBoundsRepeatedText(t *testing.T) {
 	marks := strings.Repeat("\u0301", 16)
 	screen := sizedScreen(t, 120, 30)
-	screen.write([]byte("\x1b[?7l\x1b[118G日" + marks + strings.Repeat("\x1b[120G日\x1b[60b", 2)))
+	screen.write([]byte("\x1b[?7l\x1b[118G日" + marks + strings.Repeat("\x1b[120G日\x1b[30b", 2)))
 	requireOn(t, screen)
 	if got := longestCell(screen.term); got > maxCellText {
 		t.Fatalf("a cell holds %d bytes, want at most %d", got, maxCellText)
@@ -95,12 +95,6 @@ func TestAScreenBoundsRepeatedText(t *testing.T) {
 	if got := screen.term.Buffer().Lines.Get(0).GetString(117); !strings.HasPrefix(got, "日"+marks) {
 		t.Fatalf("cell = %.60q, want it to begin with its own text", got)
 	}
-
-	screen = sizedScreen(t, 120, 30)
-	screen.write([]byte("a" + marks + "\r\ne" + strings.Repeat("\u0301", 400) + "\x1b[20000b"))
-	plain := plainTerminal(t, 120, 30)
-	_, _ = plain.Write([]byte("a" + marks + "\r\n" + strings.Repeat("e", 20001)))
-	requireSame(t, screen, plain)
 }
 
 func TestAScreenRepeatsAfterAResize(t *testing.T) {

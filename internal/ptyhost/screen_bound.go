@@ -13,11 +13,12 @@ const (
 	// much as one read of a terminal's output.
 	maxRenderPiece = 32 << 10
 
-	// maxCellText is the bytes of text one cell keeps, more than 250 combining
+	// maxCellText is the bytes of text one cell keeps after a piece, more than 250 combining
 	// characters. Unicode's stream-safe format has at most 30 in a row.
 	maxCellText = 1 << 10
-	// maxCombining is the bytes of combining characters that all the cells of
-	// a screen and its scrollback keep: 300 a cell at 120x30.
+	// maxCombining is about how many bytes of combining characters a screen
+	// and its scrollback take from output: 300 a cell at 120x30. Repeats of
+	// such characters add to that.
 	maxCombining = 8 << 20
 
 	// maxLinkMarkers is the number of line markers, and maxLinkBytes the bytes
@@ -53,105 +54,30 @@ func (s *terminalScreen) bound() {
 		t.RegisterCsiHandler(xterm.FunctionIdentifier{Final: final}, tabs)
 	}
 	t.RegisterCsiHandler(xterm.FunctionIdentifier{Final: 'b'}, func(params *xterm.Params) bool {
-		params.Params[0] = int32(s.repeats(max(int(params.Params[0]), 1)))
+		s.repeated = true
+		params.Params[0] = int32(s.repeats(int(params.Params[0])))
 		return false
 	})
 	t.RegisterOscHandler(8, &linkBound{term: t})
 }
 
-// repeats is how many of count copies the library is to print. The screen, its
-// scrollback and the cursor are as after count copies, except that a cell has
-// at most maxCellText, and that copies whose combining characters would pass
-// maxCombining are of the character without them.
-//
-// With the cursor in the last column after a resize, a cell before it that
-// holds only combining characters can stop the copies of its neighbor early.
+// repeats is how many of count copies the library is to print. Up to most it
+// is count. With wrapping on, that many copies fill the screen and its
+// scrollback, with maxScreenCols for the columns that the alternate screen
+// keeps when it gets narrower. More are left out by whole rows, for the cursor
+// to end in the same column.
 func (s *terminalScreen) repeats(count int) int {
-	buf, cols := s.term.Buffer(), s.term.Cols()
-	line := buf.Lines.Get(buf.YBase + buf.Y)
-	if line == nil {
+	cols := s.term.Cols()
+	most := (2*s.term.Rows()+snapshotScrollback+1)*cols + maxScreenCols
+	if count <= most {
 		return count
 	}
-	last := max(buf.X-1, 0)
-	lead := max(last-1, 0)
-	width := 1
-	if line.GetWidth(last) != 1 {
-		width = 2
+	// Whole rows of both cols characters and cols/2 wide ones.
+	whole := cols
+	if cols%2 == 1 {
+		whole *= cols / 2
 	}
-	wraps, insert := s.term.DecPrivateModes().Wraparound, s.term.Modes().InsertMode
-	// The library reads the last character from the cell its width leads to.
-	// In the last column that can be either cell, as the cursor stays there
-	// after a wide character that does not fit, or a resize.
-	sources := []int{last, lead}
-	if buf.X != cols-1 || (!s.resized && (wraps || width == 2)) {
-		sources = sources[width-1 : width]
-	}
-
-	// Past settled copies, period more leave everything as it is. Past filled
-	// copies, the cell they combine into has its maxCellText.
-	settled, period, filled := 0, 1, math.MaxInt
-	combining := 0
-	for _, x := range sources {
-		cutCell(line, x, maxCellText)
-		text := line.GetString(x)
-		if text == "" {
-			continue
-		}
-		base, size := utf8.DecodeRuneInString(text)
-		combining = max(combining, len(text)-size)
-		switch wide := characters.Wcwidth(base); {
-		case wide == 0:
-			filled = min(filled, maxCellText/len(text)+1)
-		case wraps:
-			// The copies go down the screen, then scroll everything before
-			// them out of the scrollback. From then on they only move the
-			// cursor along its row.
-			perRow := cols / wide
-			most := (2*s.term.Rows() + snapshotScrollback + 1) * perRow
-			if insert {
-				// The alternate screen keeps the columns it had when it was
-				// wider, and these copies move them.
-				most += maxScreenCols
-			}
-			settled = max(settled, most)
-			if period%perRow != 0 {
-				period *= perRow
-			}
-		case wide == 1:
-			// Past the last column, a copy is written over the one before it,
-			// and in insert mode moves the columns kept from a wider screen.
-			settled = max(settled, line.Len-buf.X+1)
-		default:
-			// Past the last column, only what follows the first character of
-			// a copy is kept, combined into the copy before it.
-			settled = max(settled, (cols-buf.X)/2+1)
-			if size < len(text) {
-				filled = min(filled, (cols-buf.X)/2+maxCellText/(len(text)-size)+1)
-			}
-		}
-	}
-	if filled < math.MaxInt {
-		count = min(count, filled)
-	} else if count > settled {
-		count = settled + (count-settled)%period
-	}
-	if combining == 0 {
-		return count
-	}
-	added := min(count, buf.Lines.MaxLength()*cols) * combining
-	s.repeated = true
-	if s.combining+added > maxCombining && !s.full {
-		s.boundCells()
-		s.full = s.combining+added > maxCombining
-	}
-	if s.combining+added > maxCombining {
-		for _, x := range sources {
-			cutCell(line, x, 0)
-		}
-		return count
-	}
-	s.combining += added
-	return count
+	return most + (count-most)%whole
 }
 
 // cutCell keeps the first whole characters of a cell's combined text within
@@ -172,12 +98,12 @@ func cutCell(line *xterm.BufferLine, x, size int) {
 	line.SetCell(x, &cell)
 }
 
-// render renders p, at most maxRenderPiece, and follows it. While the screen
-// has maxCombining, or p would pass it, p's own combining characters are left
-// out, and the cells there are stay as they are.
+// render renders p, at most maxRenderPiece, and follows it. If p's combining
+// characters would take the screen past maxCombining, p is rendered without
+// them.
 func (s *terminalScreen) render(p []byte) {
 	added := combiningBytes(p)
-	s.repeated, s.full = false, false
+	s.repeated = false
 	if added > 0 && s.combining+added > maxCombining {
 		s.guard(s.boundCells)
 	}
@@ -196,7 +122,6 @@ func (s *terminalScreen) render(p []byte) {
 				s.boundCells()
 			}
 		})
-		s.resized = false
 	}
 	s.leaveOut = false
 	s.trackContinuation(follow)
