@@ -73,7 +73,7 @@ func startSettling(ctx context.Context, dataDir string, joined *fleetlink.Joined
 func (g *Settling) Options(opts fleetlink.Options) fleetlink.Options {
 	opts.ApplyPolicy, opts.ApplyDenyList, opts.StaleLimits = g.applyPolicy, g.worker.ApplyDenyList, g.worker.StaleLimits
 	opts.ApplyAssignment, opts.RemoveTeam, opts.RetireHeldVM = nil, nil, nil
-	opts.LocalReady, opts.DenyListPending = nil, nil
+	opts.LocalReady, opts.DenyListPending, opts.ReportHeld = nil, nil, nil
 	if g.keys != nil {
 		opts.Keys = g.keys
 	}
