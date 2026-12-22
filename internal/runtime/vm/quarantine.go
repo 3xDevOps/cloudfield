@@ -27,6 +27,12 @@ const quarantineFile = "quarantine"
 // it.
 const quarantineDir = "quarantine"
 
+// ErrQuarantineRefused is every refusal of a Quarantine that changed
+// nothing and found nothing a quarantine left: no claim in the VM's
+// directory and no directory moved under its ID. An error that does not
+// wrap it may come from a quarantine that has begun.
+var ErrQuarantineRefused = errors.New("vm runtime: the quarantine changed nothing")
+
 var quarantinePattern = regexp.MustCompile(`^held-[0-9a-f]{32}$`)
 
 // ValidQuarantine reports whether id is one Quarantine takes.
@@ -48,7 +54,8 @@ func ValidQuarantine(id string) bool { return quarantinePattern.MatchString(id) 
 //
 // bind is asked once, with the lock held and nothing changed, for the
 // Held.Instance of the VM: its error is returned wrapped and changes
-// nothing. Then the claim is written into the VM's directory, and from
+// nothing. Every error until then, with no claim found, wraps
+// ErrQuarantineRefused: what bind itself changed is its caller's to tell. Then the claim is written into the VM's directory, and from
 // then the VM never runs again and neither Release nor Destroy removes it.
 //
 // Asked again with the same id, it goes on: with the VM still at key it
@@ -63,14 +70,14 @@ func (h *Host) Quarantine(ctx context.Context, key, id string, bind func(instanc
 
 func (e *engine) quarantine(ctx context.Context, key, id string, bind func(string) error) error {
 	if err := checkKey(key); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrQuarantineRefused, err)
 	}
 	p := e.place(key)
 	if p.team == "" {
-		return fmt.Errorf("vm runtime: VM %s is no team's: only a team's VM is quarantined", key)
+		return fmt.Errorf("%w: VM %s is no team's: only a team's VM is quarantined", ErrQuarantineRefused, key)
 	}
 	if !quarantinePattern.MatchString(id) {
-		return fmt.Errorf("vm runtime: VM %s: the quarantine has no ID", key)
+		return fmt.Errorf("%w: VM %s: the quarantine has no ID", ErrQuarantineRefused, key)
 	}
 	unlock, err := e.lockCtx(ctx, key)
 	if err != nil {
@@ -101,23 +108,31 @@ func (e *engine) quarantine(ctx context.Context, key, id string, bind func(strin
 	case there:
 		return e.quarantined(key, id, moved, bind)
 	case !here:
-		return fmt.Errorf("vm runtime: VM %q: %w", key, runtime.ErrNotFound)
+		return fmt.Errorf("%w: VM %q: %w", ErrQuarantineRefused, key, runtime.ErrNotFound)
 	}
 
 	began, err := quarantineClaim(e.dir(key))
 	if err != nil {
 		return fmt.Errorf("vm runtime: VM %s: %w", key, err)
 	}
+	// Nothing is changed before bind has answered: with no claim found,
+	// a refusal until then left nothing.
+	kept := func(why error) error {
+		if began == "" {
+			return fmt.Errorf("%w: %w", ErrQuarantineRefused, why)
+		}
+		return why
+	}
 	up, err := e.running(ctx, key)
 	if err != nil {
-		return err
+		return kept(err)
 	}
 	if up || e.frozen(key) || e.flag(e.booting, key) || e.flag(e.capture, key) || e.flag(e.captured, key) {
-		return fmt.Errorf("vm runtime: VM %s is running, frozen or being started", key)
+		return kept(fmt.Errorf("vm runtime: VM %s is running, frozen or being started", key))
 	}
 	rec, held, err := e.held(key)
 	if err != nil {
-		return err
+		return kept(err)
 	}
 	if held.State != nil {
 		_ = held.State.Close()
@@ -125,17 +140,17 @@ func (e *engine) quarantine(ctx context.Context, key, id string, bind func(strin
 	claim := id + " " + held.Instance
 	switch {
 	case !held.Stopped:
-		return fmt.Errorf("vm runtime: VM %s has not stopped", key)
+		return kept(fmt.Errorf("vm runtime: VM %s has not stopped", key))
 	case rec.Frozen:
-		return fmt.Errorf("vm runtime: VM %s: its session is frozen", key)
+		return kept(fmt.Errorf("vm runtime: VM %s: its session is frozen", key))
 	case began != "" && began != claim:
 		return fmt.Errorf("vm runtime: VM %s is not the one this quarantine began on", key)
 	}
 	if err = e.cfg.Teams.oneFilesystem(e.cfg.DataDir, into); err != nil {
-		return err
+		return kept(err)
 	}
 	if err = bind(held.Instance); err != nil {
-		return fmt.Errorf("vm runtime: VM %s is kept: %w", key, err)
+		return kept(fmt.Errorf("vm runtime: VM %s is kept: %w", key, err))
 	}
 	if began == "" {
 		// The VM's unit could write the copy in its directory: the moved
