@@ -103,8 +103,13 @@ func (p Points) Stopped(ctx context.Context, s Session) (artifact.Point, error) 
 // A stopped or paused disk that the session's newest point already is, by
 // generation, wake and digest, is not stored again while that point's
 // objects read back whole: the kept point is returned, so a repeat never
-// takes the place of the older good point. A kept point with a lost or
-// damaged object is no answer: the disk is stored again from the export.
+// takes the place of the older good point. A kept point with a lost
+// object is put back from the export as it was kept, at its own time: a
+// second point of the same disk would make the first read back whole
+// again, and the two would take both places. One that cannot be put back
+// as it was fails the export, and the kept points stay. A kept point with a
+// damaged object never reads back again, so the disk is stored as a new
+// point and the damaged one gives up its place.
 func (p Points) take(ctx context.Context, s Session, kind fleetsession.ExportKind) (point artifact.Point, err error) {
 	if err = p.usable(); err != nil {
 		return artifact.Point{}, err
@@ -130,6 +135,11 @@ func (p Points) take(ctx context.Context, s Session, kind fleetsession.ExportKin
 			return refusal
 		}
 		live := kind == fleetsession.ExportLive
+		capture := artifact.Capture{
+			Run: s.Run, Generation: s.Generation, Wake: e.Inventory.Wake, At: at, Live: live,
+			Clean: kind == fleetsession.ExportStopped && e.Clean,
+		}
+		lost := false
 		if !live {
 			points, readErr := p.Records.StatePoints(ctx, s.Run)
 			if readErr != nil {
@@ -139,11 +149,13 @@ func (p Points) take(ctx context.Context, s Session, kind fleetsession.ExportKin
 				if last := points[0]; !last.Live && last.Generation == s.Generation && last.Wake == e.Inventory.Wake &&
 					last.Disk == e.Inventory.Disk && last.Size == e.Size {
 					check := p.Recovery.CheckState(ctx, last)
-					if check == nil {
+					switch {
+					case check == nil:
 						point = last
 						return nil
-					}
-					if !errors.Is(check, fs.ErrNotExist) && !errors.Is(check, artifact.ErrCorrupt) {
+					case errors.Is(check, fs.ErrNotExist):
+						capture, lost = last.Capture, true
+					case !errors.Is(check, artifact.ErrCorrupt):
 						return fmt.Errorf("workerpoint: check the kept point of session %s: %w", s.Run, check)
 					}
 				}
@@ -151,12 +163,11 @@ func (p Points) take(ctx context.Context, s Session, kind fleetsession.ExportKin
 		}
 		var saveErr error
 		point, saveErr = p.Recovery.SaveState(ctx, s.Session, workerrecovery.State{
-			Capture: artifact.Capture{
-				Run: s.Run, Generation: s.Generation, Wake: e.Inventory.Wake, At: at, Live: live,
-				Clean: kind == fleetsession.ExportStopped && e.Clean,
-			},
-			Dirs: []string{p.State.Dir}, Size: e.Size, Disk: e.Inventory.Disk, Data: e.State,
+			Capture: capture, Dirs: []string{p.State.Dir}, Size: e.Size, Disk: e.Inventory.Disk, Data: e.State,
 		})
+		if saveErr != nil && lost {
+			return fmt.Errorf("workerpoint: put back the kept point of session %s: %w", s.Run, saveErr)
+		}
 		return saveErr
 	})
 	if err == nil && !asked {
