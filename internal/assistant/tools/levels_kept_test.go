@@ -488,7 +488,7 @@ var outsidePaths = func() map[string][]string {
 			question.pictures_requested.at question.state
 			question.urgency reason request.id request.kind request.options[].id request.options[].kind
 			request.options[].label request.schema request.title request.tool_kind request.url stalled title
-			hold.error`
+			hold.error kept[].branch kept[].reason kept[].repository kept[].run_id kept[].title`
 		message = `agent_delivery anchor.kind anchor.path attachments[] behind_turn_since cause correlation_id
 			failure.code failure.message failure.retryable resolution`
 		workspace = "base_branch branch_prefix created_at icon origin role steer_others"
