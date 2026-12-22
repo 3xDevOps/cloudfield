@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,6 +13,41 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
+
+// bedSlice is one team's slice, read and frozen from more than one
+// goroutine. thawing, when set, runs inside each thaw.
+type bedSlice struct {
+	mu             sync.Mutex
+	frozen         bool
+	freezes, thaws int
+	thawing        func()
+}
+
+func (s *bedSlice) Freeze(context.Context, teamkey.Key) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.freezes++
+	s.frozen = true
+	return nil
+}
+
+func (s *bedSlice) Thaw(teamkey.Key) error {
+	s.mu.Lock()
+	s.thaws++
+	s.frozen = false
+	thawing := s.thawing
+	s.mu.Unlock()
+	if thawing != nil {
+		thawing()
+	}
+	return nil
+}
+
+func (s *bedSlice) read() (frozen bool, freezes, thaws int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.frozen, s.freezes, s.thaws
+}
 
 // displacedBed is twoMade with a fence that guards its worker, the team's
 // slice and taps, and the team watched since t0.
@@ -21,14 +57,14 @@ type displacedBed struct {
 	w     *Worker
 	first *Link
 	f     *Fence
-	slice *fakeSlice
+	slice *bedSlice
 	taps  *fakeTaps
 	team  teamkey.Key
 }
 
 func newDisplacedBed(t *testing.T) *displacedBed {
 	t.Helper()
-	b := &displacedBed{slice: &fakeSlice{}, taps: &fakeTaps{}, team: teamkey.Key(behindTeam)}
+	b := &displacedBed{slice: &bedSlice{}, taps: &fakeTaps{}, team: teamkey.Key(behindTeam)}
 	b.s, b.store, b.w, b.first = twoMade(t)
 	var err error
 	if b.f, err = NewFence(DefaultFenceTimes, b.slice, b.taps); err != nil {
@@ -63,19 +99,24 @@ func (b *displacedBed) beat(t *testing.T, now time.Time) {
 	}
 }
 
-// wantFrozen fails unless the team is held with its slice frozen and that
-// freeze confirmed.
+// wantFrozen fails unless the team is held and, within a few seconds, its
+// slice frozen with that freeze confirmed.
 func (b *displacedBed) wantFrozen(t *testing.T, what string) {
 	t.Helper()
-	if b.f.State(b.team) != FenceHeld || !b.slice.frozen || !b.f.Frozen(b.team) {
-		t.Fatalf("%s the team is %v, its slice frozen %v, confirmed %v; want it held and frozen", what, b.f.State(b.team), b.slice.frozen, b.f.Frozen(b.team))
+	for deadline := time.Now().Add(5 * time.Second); !b.f.Frozen(b.team); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s the team is %v and its freeze is not confirmed", what, b.f.State(b.team))
+		}
+	}
+	if frozen, _, _ := b.slice.read(); b.f.State(b.team) != FenceHeld || !frozen {
+		t.Fatalf("%s the team is %v, its slice frozen %v; want it held and frozen", what, b.f.State(b.team), frozen)
 	}
 }
 
 func (b *displacedBed) wantRunning(t *testing.T, what string) {
 	t.Helper()
-	if b.f.State(b.team) != FenceOpen || b.slice.frozen || b.f.Frozen(b.team) {
-		t.Fatalf("%s the team is %v, its slice frozen %v; want it open and running", what, b.f.State(b.team), b.slice.frozen)
+	if frozen, _, _ := b.slice.read(); b.f.State(b.team) != FenceOpen || frozen || b.f.Frozen(b.team) {
+		t.Fatalf("%s the team is %v, its slice frozen %v; want it open and running", what, b.f.State(b.team), frozen)
 	}
 }
 
@@ -155,8 +196,8 @@ func TestATeamWithADisplacedVMIsNotThawed(t *testing.T) {
 		b.beat(t, now)
 		b.wantFrozen(t, "after the new controller's thaw and heartbeat")
 	}
-	if b.slice.thaws != 0 {
-		t.Fatalf("the slice was thawed %d times", b.slice.thaws)
+	if _, _, thaws := b.slice.read(); thaws != 0 {
+		t.Fatalf("the slice was thawed %d times", thaws)
 	}
 
 	w := reopen(t, b.store, b.s)
@@ -219,25 +260,26 @@ func TestARiseThatDisplacesFreezesTheTeamAtTheNextMove(t *testing.T) {
 		if err = b.w.Destroy(b.first, "s1", 1); !errors.Is(err, ErrLinkClosed) {
 			t.Fatalf("after %s a call on the earlier link = %v", name, err)
 		}
-		// Held at once, its taps cut, and its freeze owed while the
-		// operation runs.
-		if err = b.f.Heartbeat(b.team, t0.Add(2*time.Second), false); err != nil {
-			t.Fatal(err)
-		}
-		if err = b.f.Tick(ctx, t0.Add(2*time.Second)); err != nil {
-			t.Fatal(err)
-		}
+		// Held and its taps cut by the rise itself, before any move of
+		// the fence, with its freeze owed while the operation runs. A
+		// heartbeat reopens nothing.
 		if b.f.State(b.team) != FenceHeld || b.taps.cuts == 0 || b.f.Frozen(b.team) {
-			t.Fatalf("after %s, with an operation in flight, the team is %v with %d cuts, confirmed frozen %v", name, b.f.State(b.team), b.taps.cuts, b.f.Frozen(b.team))
+			t.Fatalf("at %s, with an operation in flight, the team is %v with %d cuts, confirmed frozen %v", name, b.f.State(b.team), b.taps.cuts, b.f.Frozen(b.team))
 		}
 		if _, err = b.f.Begin(b.team); err == nil {
 			t.Fatalf("after %s an operation began on the held team", name)
 		}
+		if err = b.f.Heartbeat(b.team, t0.Add(2*time.Second), false); err != nil {
+			t.Fatal(err)
+		}
+		if b.f.State(b.team) != FenceHeld || b.taps.restores != 0 {
+			t.Fatalf("after %s a heartbeat left the team %v with its taps restored %d times", name, b.f.State(b.team), b.taps.restores)
+		}
 		done()
 		b.beat(t, t0.Add(3*time.Second))
 		b.wantFrozen(t, "after "+name)
-		if b.slice.freezes != 1 {
-			t.Fatalf("after %s the slice was frozen %d times; want once", name, b.slice.freezes)
+		if _, freezes, _ := b.slice.read(); freezes != 1 {
+			t.Fatalf("after %s the slice was frozen %d times; want once", name, freezes)
 		}
 		for n := 4; n <= 6; n++ {
 			if err = b.f.Thaw(b.w, later, t0.Add(time.Duration(n)*time.Second)); !errors.Is(err, ErrDisplaced) {
@@ -257,12 +299,11 @@ func TestARiseThatDisplacesFreezesTheTeamAtTheNextMove(t *testing.T) {
 		b.beat(t, t0.Add(8*time.Second))
 		b.wantRunning(t, "after "+name+" and their own controller's link")
 
-		// A thaw that went ahead just before a rise: the next move holds
-		// and freezes the team again.
+		// With nothing in flight a rise freezes the team by itself, with
+		// no move of the fence.
 		if _, err = b.s.linkAs(b.w, otherKey(), 3, t0.Add(9*time.Second)); err != nil {
 			t.Fatal(err)
 		}
-		b.beat(t, t0.Add(9*time.Second))
 		b.wantFrozen(t, "after "+name+" and a second rise")
 	}
 }
@@ -281,7 +322,6 @@ func TestATeamStaysHeldWhileAnyOfItsVMsIsDisplaced(t *testing.T) {
 	b.beat(t, t0.Add(time.Second))
 	b.wantRunning(t, "with two controllers at one epoch")
 	b.rise(t, 2, t0.Add(time.Second))
-	b.beat(t, t0.Add(2*time.Second))
 	b.wantFrozen(t, "after the rise")
 
 	first, err := b.s.linkAs(b.w, make([]byte, ed25519.PublicKeySize), 2, t0.Add(3*time.Second))
@@ -355,4 +395,39 @@ func TestALinkWritesOnlyToTakeBackItsOwnVMs(t *testing.T) {
 	if _, err = b.s.linkAs(again, own, 2, t0); err != nil || len(again.Displaced()) != 0 {
 		t.Fatalf("after a restart the same controller's link: %v, with %+v displaced", err, again.Displaced())
 	}
+}
+
+// A thaw that is under way when the team's epoch rises is undone by the
+// rise: the checks tell the fence as they store it, and the team is held
+// and frozen again with no move of the fence. A thaw asked for on the
+// link the rise closed lifts nothing.
+func TestAThawThatRacesARiseIsUndone(t *testing.T) {
+	b := newDisplacedBed(t)
+	if err := b.f.Recover(context.Background(), []teamkey.Key{b.team}, t0); err != nil {
+		t.Fatal(err)
+	}
+	risen := make(chan error, 1)
+	b.slice.mu.Lock()
+	b.slice.thawing = func() {
+		b.slice.mu.Lock()
+		b.slice.thawing = nil
+		b.slice.mu.Unlock()
+		// The rise waits for the fence, which this thaw holds.
+		go func() {
+			_, err := b.s.linkAs(b.w, otherKey(), 2, t0)
+			risen <- err
+		}()
+	}
+	b.slice.mu.Unlock()
+	if err := b.f.Thaw(b.w, b.first, t0.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-risen; err != nil {
+		t.Fatal(err)
+	}
+	b.wantFrozen(t, "after a rise during a thaw")
+	if err := b.f.Thaw(b.w, b.first, t0.Add(2*time.Second)); !errors.Is(err, ErrLinkClosed) {
+		t.Fatalf("a thaw on the link the rise closed = %v", err)
+	}
+	b.wantFrozen(t, "after a thaw on a closed link")
 }

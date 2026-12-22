@@ -3,6 +3,7 @@ package fleetsession
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -14,8 +15,8 @@ import (
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 )
 
-// A team whose epoch rises above a VM, with a controller of another key
-// linked at the new epoch, is held and frozen at the fence's next move.
+// A team whose epoch rises above a VM is held and frozen by the rise,
+// whatever controller of another key then links at the new epoch.
 // That controller's heartbeats and thaw lift nothing, its create of the
 // same session makes nothing, and the VM stays in the machine's census as
 // its team's. The controller that made the VM, linked at the team's epoch
@@ -61,6 +62,13 @@ func TestADisplacedVMHoldsItsTeamOnTheSessionPath(t *testing.T) {
 	guard, err := h.s.Guard(later)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The rise itself holds the team and has it frozen, before any move
+	// of the fence.
+	for deadline := time.Now().Add(5 * time.Second); !fence.Frozen(teamkey.Key(teamA)); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the rise left team A unfrozen; the fence acted on %v", w.did())
+		}
 	}
 	acted := len(h.yard.did())
 	for range 3 {
