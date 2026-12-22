@@ -147,8 +147,12 @@ func (s *session) queueProtocolReplyLocked(data string) {
 type answerer interface{ Answered(uint64) }
 
 // answeredLocked reports the output position to an answerer once every
-// reply to the output before it was written.
+// reply to the output before it was written. An off screen answers no
+// queries, so the position then stays where it was.
 func (s *session) answeredLocked() {
+	if s.screen != nil && s.screen.term == nil {
+		return
+	}
 	if a, ok := s.att.(answerer); ok && s.ring != nil && len(s.protocolPending) == 0 && !s.answering {
 		a.Answered(uint64(s.ring.position().Sequence))
 	}

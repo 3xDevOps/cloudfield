@@ -15,18 +15,18 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
-var lastColumnOutputs = []struct {
+var recordedOutputs = []struct {
 	name   string
 	cols   uint
 	output string
 }{
-	{"combining accent", 120, strings.Repeat("a", 120) + "\x1b[0m\u0301"},
-	{"variation selector", 120, strings.Repeat("a", 120) + "\x1b[0m\ufe0f"},
-	{"joiner", 120, strings.Repeat("a", 120) + "\x1b[0m\u200d"},
-	{"combining accent at 80 columns", 80, strings.Repeat("a", 80) + "\x1b[0m\u0301"},
-	{"variation selector at 80 columns", 80, strings.Repeat("a", 80) + "\x1b[0m\ufe0f"},
-	{"joiner at 80 columns", 80, strings.Repeat("a", 80) + "\x1b[0m\u200d"},
-	{"positioned cursor", 120, "\x1b[120G\x1b[0mX\x1b[0m\u0301"},
+	{"output 1", 120, strings.Repeat("a", 120) + "\x1b[0m\u0301"},
+	{"output 2", 120, strings.Repeat("a", 120) + "\x1b[0m\ufe0f"},
+	{"output 3", 120, strings.Repeat("a", 120) + "\x1b[0m\u200d"},
+	{"output 4", 80, strings.Repeat("a", 80) + "\x1b[0m\u0301"},
+	{"output 5", 80, strings.Repeat("a", 80) + "\x1b[0m\ufe0f"},
+	{"output 6", 80, strings.Repeat("a", 80) + "\x1b[0m\u200d"},
+	{"output 7", 120, "\x1b[120G\x1b[0mX\x1b[0m\u0301"},
 }
 
 func recordedOutput(t *testing.T, h *Host, run domain.RunID) string {
@@ -54,8 +54,8 @@ func waitSnapshot(t *testing.T, h *Host, run domain.RunID, text string) ScreenSn
 	return snapshot
 }
 
-func TestAScreenTakesAZeroWidthCharacterAtItsLastColumn(t *testing.T) {
-	for _, tc := range lastColumnOutputs {
+func TestSessionScreenAndReplay(t *testing.T) {
+	for _, tc := range recordedOutputs {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _ := newTestHost(t, func(cfg *Config) { cfg.DefaultCols = tc.cols })
 			run, other := domain.RunID("run-one"), domain.RunID("run-two")
@@ -108,8 +108,8 @@ func TestAScreenTakesAZeroWidthCharacterAtItsLastColumn(t *testing.T) {
 	}
 }
 
-func TestLastLineEndsInAZeroWidthCharacter(t *testing.T) {
-	for _, tc := range lastColumnOutputs {
+func TestRecordedLastLine(t *testing.T) {
+	for _, tc := range recordedOutputs {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _ := newTestHost(t, func(cfg *Config) { cfg.DefaultCols = tc.cols })
 			run := domain.RunID("run-last-line")
@@ -143,9 +143,9 @@ func startStored(t *testing.T, h *Host, key SessionKey) *fakeAtt {
 	return att
 }
 
-func TestASessionStartsOverStoredZeroWidthOutput(t *testing.T) {
+func TestStoredSessionStart(t *testing.T) {
 	const cols, rows = 120, 30
-	output := lastColumnOutputs[0].output
+	output := recordedOutputs[0].output
 	store := func(t *testing.T, path, before, after string, snap func(TerminalPosition) ScreenSnapshot) {
 		t.Helper()
 		tr, err := newCastWriter(path, cols, rows)
@@ -211,12 +211,12 @@ func TestASessionStartsOverStoredZeroWidthOutput(t *testing.T) {
 	})
 }
 
-func TestAnOffScreenTakesAResize(t *testing.T) {
+func TestResizeWithTheScreenOff(t *testing.T) {
 	screen, err := newTerminalScreen(120, 30)
 	if err != nil {
 		t.Fatal(err)
 	}
-	screen.write([]byte("\x1b[?2004h" + lastColumnOutputs[0].output))
+	screen.write([]byte("\x1b[?2004h" + recordedOutputs[0].output))
 	if err := screen.resize(80, 24); err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestAnOffScreenTakesAResize(t *testing.T) {
 	if snapshot.Cols != 80 || snapshot.Rows != 24 {
 		t.Fatalf("snapshot geometry = %dx%d, want 80x24", snapshot.Cols, snapshot.Rows)
 	}
-	if want := "\x1bc\x1b[?2004h\x1b[?2004h" + lastColumnOutputs[0].output + "\r\nafter"; string(snapshot.Data) != want {
+	if want := "\x1bc\x1b[?2004h\x1b[?2004h" + recordedOutputs[0].output + "\r\nafter"; string(snapshot.Data) != want {
 		t.Fatalf("snapshot = %q, want %q", snapshot.Data, want)
 	}
 	screen.dispose()
@@ -240,10 +240,11 @@ func TestAnOffScreenTakesAResize(t *testing.T) {
 
 func generatedOutput(rng *rand.Rand, cols int) string {
 	marks := []string{"\u0301", "\ufe0f", "\u200d", "\u200b", "\u0e33"}
+	long := []string{"\x1b]2;" + strings.Repeat("t", 3000) + "\x07", strings.Repeat("\x1b]8;;a\x07", 50) + "\x1b[2J", "e" + strings.Repeat("\u0301", 300) + "\x1b[9999999b", "\x1b[99999 @", "\x1bc", "\ufffd"}
 	wide := []string{"日", "👩", "🇫🇷", "한"}
 	var b strings.Builder
 	for range 1 + rng.Intn(12) {
-		switch rng.Intn(8) {
+		switch rng.Intn(9) {
 		case 0:
 			b.WriteString(strings.Repeat("a", rng.Intn(2*cols)))
 		case 1:
@@ -259,6 +260,8 @@ func generatedOutput(rng *rand.Rand, cols int) string {
 			fmt.Fprintf(&b, "\x1b[%s%d%c", []string{"", "?"}[rng.Intn(2)], modes[rng.Intn(len(modes))], "hl"[rng.Intn(2)])
 		case 6:
 			b.WriteString([]string{"\r", "\n", "\b", "\t", "\x1b[0m", "\x1bM", "\x1b7", "\x1b8", "\x1b#8"}[rng.Intn(9)])
+		case 8:
+			b.WriteString(long[rng.Intn(len(long))])
 		case 7:
 			for range rng.Intn(8) {
 				b.WriteByte(byte(rng.Intn(256)))

@@ -38,3 +38,24 @@ func TestLastLineWithoutATranscript(t *testing.T) {
 		t.Fatalf("LastLine for a session that recorded nothing = %v, want os.ErrNotExist", err)
 	}
 }
+
+func TestPlainLastLineControls(t *testing.T) {
+	for _, tc := range []struct{ output, want string }{
+		{"failed\r\n\x1b[31", "failed"},
+		{"failed\r\n\x1b]0;title", "failed"},
+		{"failed\r\n\x1b]0;title\x07", "failed"},
+		{"failed\r\n\x1bP1$qpayload", "failed"},
+		{"failed\r\n\u009d0;title\u009c", "failed"},
+		{"failed\r\n\x1b", "failed"},
+		{"failed\u009b0m", "failed"},
+		{"\x1b[1;31mfailed\x1b[0m: caf\u00e9 日本\r\n", "failed: caf\u00e9 日本"},
+		{"\x1b]8;;https://example.com/\x1b\\link\x1b]8;;\x1b\\", "link"},
+		{"\x1b(B\x1b=text\x07", "text"},
+		{"10%\r99%\r", "99%"},
+		{"\x1b[0m\r\n", ""},
+	} {
+		if got := plainLastLine([]byte(tc.output)); got != tc.want {
+			t.Errorf("plainLastLine(%q) = %q, want %q", tc.output, got, tc.want)
+		}
+	}
+}

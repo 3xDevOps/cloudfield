@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	xterm "github.com/gitpod-io/xterm-go"
 )
@@ -30,10 +29,10 @@ const (
 	maxScreenCells = 1 << 20
 )
 
-// Keep the suffix within xterm-go's own OSC/DCS handler payload limit. An
-// overflow uses a synthetic string opener, so a fresh attach still consumes
-// the remaining sequence rather than dropping bytes into visible output.
-const maxSnapshotContinuation = xterm.ParserPayloadLimit
+// The library renders no OSC or DCS payload this long. An overflow uses a
+// synthetic string opener, so a fresh attach still consumes the remaining
+// sequence rather than dropping bytes into visible output.
+const maxSnapshotContinuation = 64 << 10
 const maxCSIContinuation = 4 << 10
 
 var errScreenDimensions = errors.New("ptyhost: terminal dimensions out of bounds")
@@ -58,11 +57,14 @@ type terminalScreen struct {
 	palette             *terminalPalette
 	unsupportedGraphics []string
 	session             SessionKey
-	tail                *ring
-	budget              time.Duration
+	tail                *screenTail
+	budget              time.Duration // for one write, and for one snapshot
 	deadline            time.Time
 	offReason           any
 	offStack            []byte
+
+	join  int // the library's properties of the character before the next one
+	marks int // the characters combined with that one
 
 	// xterm-go deliberately keeps parser and UTF-8 decoder state private to
 	// Terminal. This mirror tracks only the bytes that have not reached a
@@ -93,6 +95,8 @@ func newTerminalScreen(cols, rows uint) (*terminalScreen, error) {
 	if err := validateScreenDimensions(cols, rows); err != nil {
 		return nil, fmt.Errorf("%w: %dx%d", err, cols, rows)
 	}
+	// The library is set up from the checked size alone, without a byte of
+	// output, so these calls and boundCounts' run outside the guard.
 	t := xterm.New(
 		xterm.WithCols(int(cols)),
 		xterm.WithRows(int(rows)),
@@ -104,8 +108,8 @@ func newTerminalScreen(cols, rows uint) (*terminalScreen, error) {
 		cols:               cols,
 		rows:               rows,
 		continuationParser: xterm.NewEscapeSequenceParser(),
-		tail:               newRingAt(screenTailBytes, TerminalPosition{}),
-		budget:             screenWriteBudget,
+		tail:               &screenTail{},
+		budget:             screenBudget,
 	}
 	s.boundCounts()
 	return s, nil
@@ -115,13 +119,9 @@ func (s *terminalScreen) write(p []byte) {
 	if s == nil || s.tail == nil || len(p) == 0 {
 		return
 	}
-	s.tail.write(p)
-	if s.term == nil {
-		return
-	}
-	s.render(p)
+	p = s.filter(p)
 	if s.term != nil {
-		s.trackContinuation(p)
+		s.render(p)
 	}
 }
 
@@ -258,10 +258,9 @@ func canonicalCSI(raw []byte, state xterm.ParserState) ([]byte, bool) {
 }
 
 func (s *terminalScreen) rebuildContinuationParser() {
-	s.continuationParser.Reset()
+	s.guard(s.continuationParser.Reset)
 	for _, b := range s.continuation {
-		s.parserCodepoint[0] = uint32(b)
-		s.guard(func() { s.continuationParser.Parse(s.parserCodepoint[:], 1) })
+		s.parse(uint32(b))
 	}
 }
 
@@ -302,104 +301,6 @@ func utf8SequenceLength(b byte) int {
 	}
 }
 
-func (s *terminalScreen) trackCodepoint(codepoint uint32, raw []byte) {
-	if s.continuationParser == nil {
-		return
-	}
-	before := s.continuationParser.CurrentState()
-	s.parserCodepoint[0] = codepoint
-	s.guard(func() { s.continuationParser.Parse(s.parserCodepoint[:], 1) })
-	after := s.continuationParser.CurrentState()
-
-	if before != xterm.ParserStateGround || after != xterm.ParserStateGround {
-		s.appendContinuationBytes(raw)
-	}
-	if after == xterm.ParserStateGround {
-		s.continuation = nil
-		s.continuationOverflow = false
-		s.continuationState = xterm.ParserStateGround
-	}
-}
-
-func continuationCandidate(p []byte) int {
-	for i := 0; i < len(p); i++ {
-		if p[i] == '\x1b' {
-			return i
-		}
-		if p[i]&0x80 == 0 {
-			continue
-		}
-		if !utf8.FullRune(p[i:]) {
-			return i
-		}
-		codepoint, size := utf8.DecodeRune(p[i:])
-		if codepoint >= 0x80 && codepoint <= 0x9f {
-			return i
-		}
-		i += size - 1
-	}
-	return -1
-}
-
-func (s *terminalScreen) trackContinuation(p []byte) {
-	for i := 0; i < len(p); {
-		if s.utf8PendingLen == 0 && s.continuationParser.CurrentState() == xterm.ParserStateGround {
-			candidate := continuationCandidate(p[i:])
-			if candidate < 0 {
-				return
-			}
-			i += candidate
-		}
-		b := p[i]
-		if s.utf8PendingLen == 0 {
-			if b < 0x80 {
-				s.trackCodepoint(uint32(b), p[i:i+1])
-				i++
-				continue
-			}
-			need := utf8SequenceLength(b)
-			if need == 0 {
-				// Match xterm-go's decoder: invalid start bytes are ignored.
-				i++
-				continue
-			}
-			s.utf8Pending[0] = b
-			s.utf8PendingLen = 1
-			s.utf8PendingNeed = need
-			i++
-			continue
-		}
-
-		if b&0xc0 != 0x80 {
-			// The decoder discards an incomplete sequence and retries this
-			// byte as a possible new codepoint.
-			s.utf8PendingLen = 0
-			s.utf8PendingNeed = 0
-			continue
-		}
-		s.utf8Pending[s.utf8PendingLen] = b
-		s.utf8PendingLen++
-		i++
-		if s.utf8PendingLen < s.utf8PendingNeed {
-			continue
-		}
-
-		raw := s.utf8Pending[:s.utf8PendingLen]
-		codepoint, size := utf8.DecodeRune(raw)
-		s.utf8PendingLen = 0
-		s.utf8PendingNeed = 0
-		if codepoint == utf8.RuneError && size <= 1 {
-			// xterm-go skips malformed sequences and does not feed them to
-			// the VT parser.
-			continue
-		}
-		if codepoint == '\ufeff' || (codepoint >= 0xd800 && codepoint <= 0xdfff) {
-			continue
-		}
-		s.trackCodepoint(uint32(codepoint), raw)
-	}
-}
-
 func (s *terminalScreen) resize(cols, rows uint) error {
 	if s == nil || s.tail == nil {
 		return nil
@@ -408,7 +309,7 @@ func (s *terminalScreen) resize(cols, rows uint) error {
 		return fmt.Errorf("%w: %dx%d", err, cols, rows)
 	}
 	if s.term != nil {
-		s.guard(func() { s.term.Resize(int(cols), int(rows)) })
+		s.guard(func() { s.resizeTerm(int(cols), int(rows)) })
 	}
 	s.cols, s.rows = cols, rows
 	return nil
@@ -425,15 +326,6 @@ func (s *terminalScreen) dispose() {
 	s.guard(s.term.Dispose)
 	s.term = nil
 	s.addon = nil
-}
-
-// snapshot returns the serialized state without the reset prefix. Callers
-// prepend a reset because dashboard terminals may retain an earlier screen.
-func (s *terminalScreen) snapshot() (data []byte) {
-	if s.term != nil {
-		s.guard(func() { data = s.addon.Serialize(nil) })
-	}
-	return data
 }
 
 // Modes and DECSTBM home the cursor after SerializeAddon has positioned it.
@@ -557,24 +449,29 @@ func makeScreenSnapshot(screen *terminalScreen, modes modeScanner, position Term
 	if screen == nil || screen.tail == nil {
 		return ScreenSnapshot{Position: position}
 	}
-	serialized := screen.snapshot()
+	var serialized []byte
+	if screen.term != nil {
+		start := time.Now()
+		screen.guard(func() { serialized = screen.appendSnapshotCursor(screen.addon.Serialize(nil)) })
+		if screen.term != nil && time.Since(start) > screen.budget {
+			screen.turnOff(fmt.Errorf("ptyhost: one snapshot of the screen took longer than %s", screen.budget))
+		}
+	}
 	preamble := modes.preamble()
 	data := make([]byte, 0, 2+len(serialized)+len(preamble)+len(screen.continuation)+screen.utf8PendingLen+160)
+	// A reset first: dashboard terminals may retain an earlier screen.
 	data = append(data, '\x1b', 'c')
 	if screen.palette != nil {
 		data = screen.palette.appendSnapshot(data)
 	}
-	if screen.term == nil {
-		data = append(data, preamble...)
-		data = append(data, screen.tail.bytes()...)
-		return ScreenSnapshot{Cols: screen.cols, Rows: screen.rows, Data: data, Position: position}
-	}
-	data = append(data, serialized...)
-	data = screen.appendSnapshotCursor(data)
 	// Mode restoration must be complete before an unfinished sequence is
 	// replayed; otherwise its bytes can be interpreted as part of a mode
 	// preamble or cancel the parser state we are handing off.
-	data = append(data, preamble...)
+	if screen.term != nil {
+		data = append(append(data, serialized...), preamble...)
+	} else {
+		data = screen.tail.appendTo(append(data, preamble...))
+	}
 	data = screen.appendPendingContinuation(data)
 	return ScreenSnapshot{Cols: screen.cols, Rows: screen.rows, Data: data, Position: position}
 }
