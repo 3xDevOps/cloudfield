@@ -320,6 +320,10 @@ func TestCPUStartsOver(t *testing.T) {
 			disturb: func(w *fakeWorker, _ *Sampler) { w.vms[2].generation++ },
 			lost:    1,
 		},
+		"a VM restarted with a higher CPU counter": {
+			disturb: func(w *fakeWorker, _ *Sampler) { w.vms[2].usage.UnitInode++ },
+			lost:    1,
+		},
 		"a slice's counter went back": {
 			disturb: func(w *fakeWorker, _ *Sampler) { w.slices[teamA].CPUUsec = 0 },
 			lost:    1,

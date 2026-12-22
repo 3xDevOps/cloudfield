@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"syscall"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -21,7 +23,12 @@ type SessionMeter struct {
 // SessionUsage leaves each unmeasured field nil.
 type SessionUsage struct {
 	CPUUsec, MemoryBytes, DiskBytes, Helpers *uint64
+	UnitInode                               uint64
 }
+
+// Monitors and guest agents share one deadline per observation. A stalled
+// one must leave time for local readings and the reply to the challenge.
+const meterBudget = time.Second
 
 // SessionMeters lists a worker's session VMs without reconciling a lost
 // unit, migrating a record or contacting any guest.
@@ -31,6 +38,9 @@ func (h *Host) SessionMeters(ctx context.Context) ([]SessionMeter, error) {
 	if err != nil {
 		return nil, err
 	}
+	deadline := time.Now().Add(meterBudget)
+	monitors, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
 	var meters []SessionMeter
 	for _, key := range keys {
 		if err := ctx.Err(); err != nil {
@@ -53,13 +63,20 @@ func (h *Host) SessionMeters(ctx context.Context) ([]SessionMeter, error) {
 		if !rec.session() {
 			continue
 		}
+		unit, err := e.meterUnit(key)
+		if err != nil {
+			return nil, err
+		}
 		up, err := e.running(ctx, key)
 		if err != nil {
 			return nil, err
 		}
 		booting := e.flag(e.booting, key)
-		halted := up && (e.frozen(key) || h.groupFrozen(key) || e.halted(ctx, key))
-		m := sessionMeter{engine: e, key: key, dir: dir, instance: rec.Instance, up: up, reachable: up && !booting && !halted}
+		halted := up && (e.frozen(key) || h.groupFrozen(key) || monitors.Err() == nil && e.halted(monitors, key))
+		m := sessionMeter{
+			engine: e, key: key, dir: dir, instance: rec.Instance, unit: unit,
+			up: up, reachable: up && !booting && !halted, deadline: deadline,
+		}
 		meters = append(meters, SessionMeter{
 			VM:   VM{Key: key, UnitActive: up, Booting: booting, Paused: halted || up && rec.Frozen},
 			Read: m.read,
@@ -86,13 +103,28 @@ func (e *engine) meterRecord(key string) (*record, error) {
 	return rec, nil
 }
 
+// A stop and boot or a save and restore replaces the transient unit's
+// cgroup while keeping the VM's directory, instance and generation.
+func (e *engine) meterUnit(key string) (uint64, error) {
+	dir, err := os.Lstat(e.cgroup(key))
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return dir.Sys().(*syscall.Stat_t).Ino, nil
+}
+
 // A VM made without a checkout has no instance token. Check its
 // directory too, alongside the generation the host service checks.
 type sessionMeter struct {
 	engine        *engine
 	key, instance string
 	dir           fs.FileInfo
+	unit          uint64
 	up, reachable bool
+	deadline      time.Time
 }
 
 func (m sessionMeter) read(ctx context.Context) (SessionUsage, error) {
@@ -115,6 +147,13 @@ func (m sessionMeter) read(ctx context.Context) (SessionUsage, error) {
 		if !rec.session() || rec.Instance != m.instance {
 			return nil, runtime.ErrNotFound
 		}
+		unit, err := e.meterUnit(key)
+		if err != nil {
+			return nil, err
+		}
+		if unit != m.unit {
+			return nil, runtime.ErrNotFound
+		}
 		return rec, ctx.Err()
 	}
 	rec, err := current()
@@ -126,16 +165,20 @@ func (m sessionMeter) read(ctx context.Context) (SessionUsage, error) {
 		n := uint64(parts.Total())
 		use.DiskBytes = &n
 	}
-	if m.up {
+	if m.reachable && rec.Helpers {
+		helpers, cancel := context.WithDeadline(ctx, m.deadline)
+		if helpers.Err() == nil {
+			use.Helpers = e.countHelpers(helpers, key)
+		}
+		cancel()
+	}
+	if m.up && m.unit != 0 {
 		if cpu, cpuErr := e.unitCPU(key); cpuErr == nil {
-			use.CPUUsec = &cpu.UsageUsec
+			use.CPUUsec, use.UnitInode = &cpu.UsageUsec, m.unit
 		}
 		if mem, memErr := e.unitMemory(key); memErr == nil {
 			use.MemoryBytes = &mem
 		}
-	}
-	if m.reachable && rec.Helpers {
-		use.Helpers = e.countHelpers(ctx, key)
 	}
 	if _, err = current(); err != nil {
 		return SessionUsage{}, err
@@ -144,8 +187,6 @@ func (m sessionMeter) read(ctx context.Context) (SessionUsage, error) {
 }
 
 func (e *engine) countHelpers(ctx context.Context, key string) *uint64 {
-	ctx, cancel := context.WithTimeout(ctx, statsTimeout)
-	defer cancel()
 	client, err := e.dial(e.path(key, vsockSocket))
 	if err != nil {
 		return nil

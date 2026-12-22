@@ -125,6 +125,7 @@ type seriesKey struct {
 	team       teamkey.Key
 	vm         string
 	generation int64
+	unit       uint64
 }
 
 // point is one reading of a counter. total is set for the machine only.
@@ -271,7 +272,7 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 				vm.Helpers = use.Helpers
 				vm.Use.MemoryBytes, vm.Use.DiskBytes = use.MemoryBytes, use.DiskBytes
 				if use.CPUUsec != nil {
-					vm.Use.CPUMillicores = s.usecRate(seriesKey{vmSeries, key, session.ID, session.Generation}, *use.CPUUsec)
+					vm.Use.CPUMillicores = s.usecRate(seriesKey{vmSeries, key, session.ID, session.Generation, use.UnitInode}, *use.CPUUsec)
 				}
 			}
 			team.VMs = append(team.VMs, vm)
