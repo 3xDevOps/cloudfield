@@ -38,6 +38,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/workerdisks"
 	"github.com/3xDevOps/cloudfield/internal/workerinventory"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+	"github.com/3xDevOps/cloudfield/internal/workerstart"
 	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
 )
 
@@ -55,8 +56,12 @@ type workerParts struct {
 	Basis   func() (fleetsession.Basis, error)
 	Share   func(team teamkey.Key) (fleetsession.Share, bool, error)
 	Project fleetsession.Projection
-	// Taps acts on the network taps of one team's VMs and no other's.
-	Taps workercheck.Taps
+	// Addresses is every address no VM of this machine may reach, whole
+	// and from what the fleet verified: each machine of the cell, and each
+	// service and controller of every team, those being retired too. The
+	// orders this machine holds do not name them all, so a machine with
+	// no such set lets no VM run.
+	Addresses func() ([]netip.Addr, error)
 	// Inventory carries this machine's inventory to the fleet service.
 	Inventory workerinventory.Exchange
 	// StateName and StateTarget are the one directory every session's
@@ -70,8 +75,8 @@ func (p workerParts) check() error {
 	if p.Slices == nil || p.Basis == nil || p.Share == nil || p.Project == nil {
 		missing = append(missing, "the operator's values for a team's slice and its part of this machine")
 	}
-	if p.Taps == nil {
-		missing = append(missing, "what cuts one team's VMs off the network")
+	if p.Addresses == nil {
+		missing = append(missing, "the addresses its VMs must not reach")
 	}
 	if p.Inventory == nil {
 		missing = append(missing, "where the fleet service takes its inventory")
@@ -185,10 +190,14 @@ var workerExportBudgets = linkwire.ExportBudgets{Header: 10 * time.Minute, Idle:
 // workerConnect makes and serves one connection to a team's controller
 // under the enrolment this machine has when it dials, so a certificate
 // the fleet service renewed is the one presented.
-func workerConnect(dir string, sessions *fleetsession.Sessions, streams teamend.Streams) fleetsession.Connect {
+func workerConnect(dir string, sessions *fleetsession.Sessions, kept *workerstart.Apart, streams teamend.Streams) fleetsession.Connect {
 	return func(ctx context.Context, target workercheck.DialTarget, d *fleetsession.Dialed) error {
 		key, joined, _, err := fleetlink.Enrolment(dir, time.Now())
 		if err != nil {
+			return err
+		}
+		// No link opens to an address the VMs can still reach.
+		if target.Address, err = kept.Dialing(ctx, workerstart.Controller{Team: target.Team, Address: target.Address}); err != nil {
 			return err
 		}
 		err = teamend.Serve(ctx, teamend.Conn{
@@ -293,18 +302,22 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if err = engine.StartNetwork(ctx, service); err != nil {
 		return err
 	}
-	// Nothing here lets one team's VMs connect while another's stay
-	// blocked, so none opens a connection.
-	if err = engine.BlockNewConnections(ctx, true); err != nil {
-		return err
-	}
 	pushed := egress.NewPushed()
 	proxy := egress.New(engine, pushed, noTimeline{})
-	proxy.Block(service)
-	if _, err = proxy.Prepare(ctx); err != nil {
-		return fmt.Errorf("host serve: start the egress proxy: %w", err)
+	taps, err := engine.TeamTaps()
+	if err != nil {
+		return err
 	}
-	defer func() { err = errors.Join(err, proxy.Close()) }()
+	apart, err := workerstart.OpenApart(filepath.Join(dir, "host", "kept-apart.json"),
+		func(setting context.Context, addrs []netip.Addr) error {
+			return taps.SetAddresses(setting, proxy, addrs)
+		},
+		func(resolving context.Context, host string) ([]netip.Addr, error) {
+			return net.DefaultResolver.LookupNetIP(resolving, "ip", host)
+		})
+	if err != nil {
+		return err
+	}
 	if err = fleetlink.ClearStarting(dir); err != nil {
 		return err
 	}
@@ -319,7 +332,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		Receipt:   func(teamkey.Key, string) bool { return false },
 		Lifecycle: workerLifecycle,
 	}
-	fence, err := workercheck.NewFence(workercheck.DefaultFenceTimes, manager, parts.Taps)
+	fence, err := workercheck.NewFence(workercheck.DefaultFenceTimes, manager, taps)
 	if err != nil {
 		return err
 	}
@@ -367,11 +380,31 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	// group above them is still frozen as host serve began. Only then is
 	// the group let run: each team stays held until its own controller
 	// thaws it.
-	if err = sessions.Recover(ctx); err != nil {
-		return fmt.Errorf("host serve: hold the VMs this machine already has: %w", err)
-	}
-	if err = freezer.Lift(ctx); err != nil {
-		return fmt.Errorf("host serve: let the teams' slices run under their own holds: %w", err)
+	// A start that cannot keep every VM off the fleet service and off
+	// every controller this machine holds an order for, or kept a VM off
+	// before, leaves the group frozen.
+	prepared := false
+	defer func() {
+		if prepared {
+			err = errors.Join(err, proxy.Close())
+		}
+	}()
+	err = workerstart.Thaw(ctx, sessions.Recover,
+		func(covering context.Context) error {
+			held := sessions.HeldTargets()
+			controllers := make([]workerstart.Controller, 0, len(held))
+			for _, target := range held {
+				controllers = append(controllers, workerstart.Controller{Team: target.Team, Address: target.Address})
+			}
+			return apart.Starting(covering, parts.Addresses, service, controllers)
+		},
+		func(preparing context.Context) error {
+			_, prepareErr := proxy.Prepare(preparing)
+			prepared = prepareErr == nil
+			return prepareErr
+		}, freezer.Lift)
+	if err != nil {
+		return err
 	}
 	teams := hostvm.NewTeams(engine, pushedEgress{pushed}, nil, measure, dir, sessions.Team,
 		func(key string) (func(), error) { return fleetlink.Admit(dir, key) })
@@ -419,7 +452,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if err != nil {
 		return err
 	}
-	connect := workerConnect(dir, sessions, teamend.Streams{
+	connect := workerConnect(dir, sessions, apart, teamend.Streams{
 		Residents: residents,
 		Stage: &teamend.Stage{
 			Sessions: sessions, Disks: disks, Scratch: staging, Turn: residents.Staged,

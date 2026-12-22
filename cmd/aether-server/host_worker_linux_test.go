@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,12 +11,16 @@ import (
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
+	"github.com/3xDevOps/cloudfield/internal/fleetsession"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/teamend"
 	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
+	"github.com/3xDevOps/cloudfield/internal/wakepool"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/3xDevOps/cloudfield/internal/workerstart"
+	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
 )
 
 // A machine that joined a fleet takes no team's orders unless both
@@ -55,8 +60,8 @@ func TestAWorkerThatLacksAPartServesNoSession(t *testing.T) {
 		t.Fatal("a machine with none of its parts served sessions")
 	}
 	for _, want := range []string{
-		workerSessionsEnv, "the operator's values for a team's slice and its part of this machine", "what cuts one team's VMs off the network",
-		"where the fleet service takes its inventory", "the directory a session's state disk holds",
+		workerSessionsEnv, "the operator's values for a team's slice and its part of this machine",
+		"the addresses its VMs must not reach", "where the fleet service takes its inventory", "the directory a session's state disk holds",
 		"Unset it to test and report this machine only",
 	} {
 		if !strings.Contains(err.Error(), want) {
@@ -150,7 +155,7 @@ func TestAWorkerRefusesSettingsItCannotPutInForce(t *testing.T) {
 // that joined nothing dials nobody.
 func TestAWorkerDialsOnlyUnderItsEnrolment(t *testing.T) {
 	t.Parallel()
-	connect := workerConnect(t.TempDir(), nil, teamend.Streams{})
+	connect := workerConnect(t.TempDir(), nil, nil, teamend.Streams{})
 	err := connect(t.Context(), workercheck.DialTarget{Address: noServer}, nil)
 	if !errors.Is(err, fleetlink.ErrNotJoined) {
 		t.Errorf("a machine that joined nothing dialed, or failed otherwise: %v", err)
@@ -229,5 +234,107 @@ func TestATeamWithNoKnownPartIsHeldToNothing(t *testing.T) {
 	}
 	if err := a.TeamRemoved(t.Context(), teamA); err != nil || a.team(teamA) != (teamslice.Team{}) {
 		t.Errorf("a removed team = %v, with the part %+v kept", err, a.team(teamA))
+	}
+}
+
+// noInventory is an exchange no test here expects a call on.
+type noInventory struct{}
+
+func (noInventory) Request(context.Context, inventoryv1.RequestBody) (inventoryv1.Reply, error) {
+	return inventoryv1.Reply{}, errors.New("no inventory request is expected in this test")
+}
+
+func (noInventory) Part(context.Context, inventoryv1.PartBody) (inventoryv1.Settlement, error) {
+	return inventoryv1.Settlement{}, errors.New("no inventory part is expected in this test")
+}
+
+// syntheticAddresses is a whole set for a trial: the fleet service, two
+// teams' controllers, a machine of the cell and a controller being
+// retired. No order a test here holds names the last two.
+var syntheticAddresses = []netip.Addr{
+	netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.10"), netip.MustParseAddr("192.0.2.20"),
+	netip.MustParseAddr("198.51.100.7"), netip.MustParseAddr("198.51.100.9"),
+}
+
+// syntheticParts is every part of a machine that makes session VMs, with
+// round figures and no fleet behind them: two teams with a part each of a
+// machine of two cores.
+func syntheticParts() workerParts {
+	settings := teamslice.Settings{
+		SlotFloorMilliCores: 500, FloorOversell: 1000, SlotMemBytes: 4 << 30,
+		PausedMemAllowance: 750, SandboxProtectedBytes: 1 << 30, DiskPlaceStop: 900,
+	}
+	basis := fleetsession.Basis{
+		Revision: "r1", Machine: teamslice.Machine{PhysicalCores: 2, MemoryBytes: 64 << 30, DiskBytes: 1 << 40}, Settings: settings,
+	}
+	return workerParts{
+		Slices: &settings,
+		Basis:  func() (fleetsession.Basis, error) { return basis, nil },
+		Share: func(team teamkey.Key) (fleetsession.Share, bool, error) {
+			if team != "team-a" && team != "team-b" {
+				return fleetsession.Share{}, false, nil
+			}
+			return fleetsession.Share{PartMilli: 1000, Revision: basis.Revision}, true, nil
+		},
+		Project: func(team teamslice.Team, use wakepool.TeamUse) (admission, weight teamslice.Team, err error) {
+			if team.Awake != use.Awake {
+				return admission, weight, errors.New("the machine and the floors count other sessions awake")
+			}
+			admission, weight = team, team
+			admission.Awake += use.InFlight
+			weight.Paused, weight.Stopped = 0, 0
+			return admission, weight, nil
+		},
+		Addresses: func() ([]netip.Addr, error) { return syntheticAddresses, nil },
+		Inventory: noInventory{},
+		StateName: "var/lib/state", StateTarget: "/var/lib/state",
+	}
+}
+
+// A machine with every part lacks none, and still makes no session VM
+// outside its unit and watchdog: the parts open nothing by themselves. Its
+// whole set of addresses is what a start covers, those no order names
+// among them.
+func TestAWorkerWithEveryPartStillNeedsItsUnit(t *testing.T) {
+	t.Parallel()
+	parts := syntheticParts()
+	if err := parts.check(); err != nil {
+		t.Fatalf("a machine with every part lacks one: %v", err)
+	}
+	lacking := parts
+	lacking.Addresses = nil
+	if err := lacking.check(); err == nil || !strings.Contains(err.Error(), "the addresses its VMs must not reach") {
+		t.Errorf("a machine with no set of addresses = %v", err)
+	}
+
+	dir := fleetWorker(t)
+	served := false
+	opts := fleetlink.Options{VMs: func(context.Context) (int, error) {
+		served = true
+		return 0, nil
+	}}
+	err := hostWorkerServe(t.Context(), dir, opts, nil, parts)
+	if err == nil || !strings.Contains(err.Error(), "watchdog") || served {
+		t.Fatalf("a machine outside its unit = %v, with its fleet link served: %v", err, served)
+	}
+
+	var sets [][]netip.Addr
+	kept, err := workerstart.OpenApart(filepath.Join(t.TempDir(), "host", "kept-apart.json"),
+		func(_ context.Context, addrs []netip.Addr) error {
+			sets = append(sets, slices.Clone(addrs))
+			return nil
+		},
+		func(_ context.Context, host string) ([]netip.Addr, error) {
+			if host != "a.example" {
+				return nil, errors.New("no such host")
+			}
+			return syntheticAddresses[1:2], nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := []workerstart.Controller{{Team: "team-a", Address: "a.example:443"}}
+	if err = kept.Starting(t.Context(), parts.Addresses, syntheticAddresses[:1], held); err != nil || len(sets) != 1 || !slices.Equal(sets[0], syntheticAddresses) {
+		t.Fatalf("the start's set = %v, with %v, want %v", err, sets, syntheticAddresses)
 	}
 }
