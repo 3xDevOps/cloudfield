@@ -300,6 +300,13 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 	via, _, _ := auditVia(ctx)
 	audit := func(method string) func(domain.AgentLogin) {
 		return func(login domain.AgentLogin) {
+			if method == MethodAgentLoginReplaced && p.Agent == "claude" {
+				account := domain.AccountOf(member)
+				if login.ID.Added() {
+					account.Login = login.ID
+				}
+				fallback.ForgetLoginRunOuts(account, p.Agent)
+			}
 			s.recordAudit(context.Background(), &store.AuditEntry{At: time.Now(), Member: member, Via: via,
 				Method: method, Target: string(login.ID), Security: true})
 		}
@@ -757,8 +764,7 @@ func (s *Server) launchLogin(ctx context.Context, workspace domain.WorkspaceID, 
 // MeasureUnnamed reads the usage fallback.Select decides on for member's
 // launch on login, which the launch did not name but was chosen for it: a
 // login billed per use, or whose kind cannot be read, is taken only when no
-// candidate with readable usage is left. An account whose owner keeps no
-// login rows is measured as before logins existed, and so is a launch where
+// subscription can serve. This includes a lone API-key default unless
 // something else signs the agent in (asked.Payer): that pays on every
 // account.
 func MeasureUnnamed(ctx context.Context, cfg *Config, member domain.MemberID, login domain.Account, harness string, policy domain.AccountFallback, asked *fallback.ModelLaunch) (fallback.Measured, error) {
@@ -767,7 +773,7 @@ func MeasureUnnamed(ctx context.Context, cfg *Config, member domain.MemberID, lo
 		return nil, err
 	}
 	unknown := false
-	if len(rows) > 0 {
+	if len(rows) > 0 || harness == "claude" {
 		if unknown, err = cfg.Runs.LoginUsageUnknown(ctx, member, login, harness); err != nil {
 			return nil, err
 		}

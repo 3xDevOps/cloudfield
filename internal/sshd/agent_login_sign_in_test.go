@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/fallback"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -412,7 +413,15 @@ func TestSignInAgainIsOfTheCallersOwnAddedLogin(t *testing.T) {
 		t.Fatalf("sign_in = %s, console %v; want it to name the login it replaces and the Console sign-in it runs", listed, seam.console)
 	}
 
-	seam.added(domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: "lgn-work000000", Name: "work"})
+	work := domain.Account{Member: e.member.ID, Login: "lgn-work000000"}
+	sibling := domain.AccountOf(e.member.ID)
+	t.Cleanup(func() { fallback.ForgetRunOuts(e.member.ID, "claude") })
+	fallback.NoteModelRunOut(work, "fable", nil, time.Now())
+	fallback.NoteModelRunOut(sibling, "opus", nil, time.Now())
+	seam.added(domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: work.Login, Name: "work"})
+	if len(fallback.ModelRefusals(work)) != 0 || len(fallback.ModelRefusals(sibling)) != 1 {
+		t.Fatal("a successful replacement must clear only its own refusals")
+	}
 	entries, err := e.db.ListAudit(context.Background(), store.AuditQuery{Limit: 50})
 	if err != nil {
 		t.Fatal(err)
@@ -509,5 +518,11 @@ func TestTheDefaultLoginSignsInThroughAddWhereTheServerSaysSo(t *testing.T) {
 	raw, perr := e.call(t, e.member.ID, protocol.MethodAgentLoginAdd, add)
 	if perr != nil || !strings.Contains(string(raw), "lgn-signin0000") || strings.Join(seam.reached, ",") != "replace default" {
 		t.Fatalf("a default sign-in = %s, %v, reached %v; want the sign-in's own id", raw, perr, seam.reached)
+	}
+	account := domain.AccountOf(e.member.ID)
+	fallback.NoteModelRunOut(account, "opus", nil, time.Now())
+	seam.added(domain.AgentLogin{MemberID: e.member.ID, Agent: "claude", ID: domain.DefaultLogin})
+	if len(fallback.ModelRefusals(account)) != 0 {
+		t.Fatal("new default sign-in kept the old refusal")
 	}
 }

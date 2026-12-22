@@ -88,15 +88,26 @@ type ModelRefusal struct {
 // says nothing about whether Claude will accept the model again.
 func NoteModelRunOut(account domain.Account, model string, providers []quota.Provider, at time.Time) {
 	var until time.Time
+	var generalSpent, modelSpent bool
 	for _, p := range providers {
 		if p.Provider != "claude" || p.Status != "ok" {
 			continue
 		}
+		general, _ := highestUsed(p, windows["claude"], at)
+		generalSpent = generalSpent || general >= ExhaustedPercent
 		for _, w := range quota.ModelWindows(p.Windows, model, at) {
-			if w.UsedPercent >= ExhaustedPercent && w.ResetsAt != nil && w.ResetsAt.After(until) {
+			if w.UsedPercent < ExhaustedPercent {
+				continue
+			}
+			modelSpent = true
+			if w.ResetsAt != nil && w.ResetsAt.After(until) {
 				until = *w.ResetsAt
 			}
 		}
+	}
+	// General limits already govern every model and can reset sooner.
+	if generalSpent && !modelSpent {
+		return
 	}
 	refusal := ModelRefusal{Until: until, KnownReset: !until.IsZero()}
 	if !refusal.KnownReset {
@@ -111,6 +122,17 @@ func NoteModelRunOut(account domain.Account, model string, providers []quota.Pro
 		return
 	}
 	runOuts.claude[account][model] = refusal
+}
+
+// ForgetLoginRunOuts clears the replaced login without releasing its siblings.
+func ForgetLoginRunOuts(account domain.Account, agent string) {
+	runOuts.Lock()
+	defer runOuts.Unlock()
+	if agent == "claude" {
+		delete(runOuts.claude, account)
+	}
+	delete(runOuts.at, runOut{account, agent})
+	delete(runOuts.using, runOut{account, agent})
 }
 
 // ModelRefusals returns the active refusals on a Claude login, by the

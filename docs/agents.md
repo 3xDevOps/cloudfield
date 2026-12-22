@@ -1064,9 +1064,9 @@ teammate's account, whatever the `--fallback` order. Only those other accounts
 are ranked by usage, and only without `--fallback`: among them a login on
 credits comes after every account with a login that has plan usage left. When
 no candidate has usage left, the session takes the first whose usage cannot be
-read, and otherwise starts where it was going to. A launch that names no login and would start
-on a login [billed per use](#when-a-login-runs-out) starts on the first
-candidate with usage known to be left instead, and otherwise stays. The
+read. Cloudfield tries a login [billed per use](#when-a-login-runs-out)
+last, even when you have only an API key and a teammate shares a
+subscription. With no alternative the session starts where it was going to. The
 **At its limit** mark on **Agents** goes by the five-hour and seven-day windows
 alone, not by a model's own. The CLI says where the session started when that is not the login you
 named, and when the login is billed per use:
@@ -1129,9 +1129,9 @@ refused when:
 Anthropic can omit any window. A missing bar tells you nothing about how much
 usage is left. Cloudfield matches a model's figure to an alias or a full id: a figure for Opus counts
 for `opus`, `opus[1m]` and `claude-opus-5-5`, and one for Fable 5 for `fable`
-and `claude-fable-5-1` but not `claude-fable-4`. An alias counts none when the
-plan reports several versions of its model, since it does not say which one it
-is: ask for the full id. Without a matching figure, only the general windows count
+and `claude-fable-5-1` but not `claude-fable-4`. When a plan lists several versions,
+an alias counts only limits that apply to all versions. Use the full id to
+include the limit for a specific version. Without a matching figure, only the general windows count
 towards the percentage.
 
 Once **New session** has read every subscription login of yours and none can
@@ -1141,11 +1141,12 @@ variable or `~/.claude/settings.json` signs Claude Code in, it says nothing of
 the model's limit.
 
 If Claude refuses your own session at a usage limit, Cloudfield tries the
-next eligible login, checking the requested model on each candidate. Even
-when no bar shows the limit, Cloudfield skips the refused login for that
-model until its reported reset, or for 30 minutes if the reset is unknown.
-A new general usage reading does not clear that refusal. A server restart
-does. **New session** explains the skip, for example `At its Fable limit:
+next eligible login, checking the requested model on each candidate. A
+five-hour or seven-day limit alone stops counting when it resets. For a
+model limit, Cloudfield skips the subscription for that model until its
+reported reset. If no bar explains the refusal or the model has no reset
+time, the skip lasts 30 minutes. Signing in again through Switch account
+or restarting the server clears it. **New session** explains the skip, for example `At its Fable limit:
 Claude refused a launch here. Skipped for Fable for 30 minutes.`
 
 ### When a login runs out
@@ -1201,8 +1202,9 @@ one of Claude Code's usage-limit messages, and no test here shows which
 message, if any,
 Anthropic gives a Console account out of credit: if it matches none of the
 prefixes, the session stops with Claude Code's error instead of moving. After
-such a message from your own session on a login whose usage cannot be read,
-Cloudfield counts that login as spent for 30 minutes, except as the start of
+such a message on a per-use login or without a named model on an unreadable
+subscription, Cloudfield counts the login as spent for 30 minutes after your
+own session runs out, except as the start of
 a launch that names no login. The server keeps this in memory: a restart, or
 removing one of your logins, forgets it.
 

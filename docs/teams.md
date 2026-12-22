@@ -1361,8 +1361,8 @@ limit](agents.md#use-only-part-of-a-plan) its owner set, Cloudfield starts the
 session on another account with usage left.
 Other agents always launch as requested, and so does an account whose usage
 cannot be read (an API-key login, signed out, or a vendor read over 3 seconds),
-unless a launch that names no login chose a login billed per use, which yields
-to one with usage left ([agents.md](agents.md#when-a-login-runs-out)). A launch
+unless an automatic Claude launch chose a login billed per use, which yields
+to a subscription even when its usage cannot be read ([agents.md](agents.md#when-a-login-runs-out)). A launch
 that asks for a model the plan reports a figure for goes by that figure too,
 and is refused when it leaves no login to serve the model
 ([agents.md](agents.md#when-a-plan-limits-one-model)). A Claude

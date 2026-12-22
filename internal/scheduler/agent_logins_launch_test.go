@@ -1049,6 +1049,9 @@ func TestASessionRecordsWhetherItsLoginIsBilledPerUse(t *testing.T) {
 		}
 		return stored.AccountLoginPerUse
 	}
+	if last, err := e.sched.LoginUsageUnknown(t.Context(), e.member.ID, domain.AccountOf(e.member.ID), "claude"); err != nil || !last {
+		t.Fatalf("a lone API-key default must yield to a shared subscription: %v, %v", last, err)
+	}
 	if perUse("") {
 		t.Fatal("Ada's API-key default with no login rows is marked billed per use")
 	}

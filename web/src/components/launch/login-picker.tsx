@@ -154,7 +154,7 @@ function refusalNote(login: AgentLogin, provider: UsageProvider | undefined, now
   const refusal = modelRefusal(login, now, model)
   if (!refusal) return
   const name = modelWindows(currentWindows(provider, now), model)[0]?.model ??
-    refusal.model.replace(/^claude-/i, '').replace(/[-\s]?\d.*$|\[.*$/, '').replace(/^./, (letter) => letter.toUpperCase())
+    (refusal.model.replace(/^claude-/i, '').replace(/^(?:\d+-)+/, '').replace(/[-\s]?\d.*$|\[.*$/, '').replace(/^./, (letter) => letter.toUpperCase()) || model)
   const duration = refusal.known_reset ? `until ${clockTime(refusal.until, now)}` : 'for 30 minutes'
   return { name, words: `At its ${name} limit: Claude refused a launch here. Skipped for ${name} ${duration}.` }
 }

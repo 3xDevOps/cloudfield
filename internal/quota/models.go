@@ -126,8 +126,7 @@ func (w Window) expired(now time.Time) bool {
 // (claude-opus-5-5[1m]). The words of both names must be the same, and a
 // version in the window's must begin the one model names: "Fable 5" is for
 // claude-fable-5-2, not claude-fable-4. A model that names no version is for
-// the one the windows name, and for none where they name several, as nothing
-// tells which of them it is.
+// the only version reported, plus any limit on the whole family.
 func ModelWindows(windows []Window, model string, now time.Time) []Window {
 	asked, askedVersion := modelName(model)
 	if len(asked) == 0 {
@@ -143,10 +142,16 @@ func ModelWindows(windows []Window, model string, now time.Time) []Window {
 		if len(askedVersion) > 0 && (len(version) > len(askedVersion) || !slices.Equal(version, askedVersion[:len(version)])) {
 			continue
 		}
-		own, versions = append(own, window), append(versions, strings.Join(version, "."))
+		own = append(own, window)
+		if len(version) != 0 {
+			versions = append(versions, strings.Join(version, "."))
+		}
 	}
 	if len(askedVersion) == 0 && len(slices.Compact(slices.Sorted(slices.Values(versions)))) > 1 {
-		return nil
+		own = slices.DeleteFunc(own, func(w Window) bool {
+			_, version := modelName(w.Model)
+			return len(version) > 0
+		})
 	}
 	return own
 }

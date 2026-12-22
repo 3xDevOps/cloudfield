@@ -317,7 +317,7 @@ func TestClaudeModelRefusalExpiresAtMatchingReset(t *testing.T) {
 		{"ok", nil, 100, now.Add(runOutFor)},
 	} {
 		NoteModelRunOut(account, m.Model, []quota.Provider{{Provider: "claude", Status: tc.status, Windows: []quota.Window{
-			{ID: "five_hour", UsedPercent: 100, ResetsAt: &later},
+			{ID: "five_hour", UsedPercent: 20, ResetsAt: &later},
 			{Model: "Fable 5.1", UsedPercent: 100, ResetsAt: &later},
 			{Model: "Fable 5.2", UsedPercent: tc.used, ResetsAt: tc.reset},
 		}}}, now)
@@ -331,5 +331,17 @@ func TestClaudeModelRefusalExpiresAtMatchingReset(t *testing.T) {
 		if !m.refused(account, tc.until.Add(-time.Nanosecond)) || m.refused(account, tc.until) {
 			t.Errorf("%s at %v%% with reset %v: want refusal until %v", tc.status, tc.used, tc.reset, tc.until)
 		}
+	}
+}
+
+func TestClaudeOnlyPerUseLogin(t *testing.T) {
+	w := newLoginWorld(t)
+	launch := modelLaunch{model: "opus", perUse: []string{"Lena/default"}, policy: domain.AccountFallback{Order: []domain.MemberID{w.ids["Ada"]}}}
+	if got, err := w.launch(t, launch); got != "Ada/default" || err != nil {
+		t.Fatalf("shared subscription unreadable: %s, %v", got, err)
+	}
+	launch.usage = figures{"Ada/default": {"Opus": 100}}
+	if got, err := w.launch(t, launch); got != "Lena/default" || err != nil {
+		t.Fatalf("sole per-use choice: %s, %v", got, err)
 	}
 }

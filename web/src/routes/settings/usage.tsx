@@ -82,7 +82,8 @@ export function modelWindows<T extends UsageWindow | { model: string }>(windows:
     const { words, version } = modelName(window.model ?? '')
     return words === asked.words && (asked.version.length === 0 || version.every((part, i) => part === asked.version[i])) ? [{ window, version: version.join('.') }] : []
   })
-  return asked.version.length === 0 && new Set(own.map(({ version }) => version)).size > 1 ? [] : own.map(({ window }) => window)
+  const ambiguous = asked.version.length === 0 && new Set(own.map(({ version }) => version).filter(Boolean)).size > 1
+  return own.filter(({ version }) => !ambiguous || !version).map(({ window }) => window)
 }
 
 /** A login's run-out: `own` where only its usage limit, set by its owner below the plan's, passes it over, which is no fault; `model` where only that model's own windows are run out. */

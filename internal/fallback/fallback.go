@@ -177,8 +177,8 @@ func (m *ModelLaunch) Measure(ctx context.Context, st store.Store, usage QuotaRe
 
 // MeasureStart is Measure for a launch that named no login and starts on
 // requested. A start billed per use (perUse) has no usage to read: it
-// counts as Unknown, so Select takes the first candidate with usage known to
-// be left, in its order, before it, and stays on it when none is.
+// counts as Unknown. In automatic Claude routing even an unreadable
+// subscription comes before one billed per use.
 func MeasureStart(ctx context.Context, st store.Store, usage QuotaReader, launcher domain.MemberID, requested domain.Account, harness string, policy domain.AccountFallback, perUse bool) (Measured, error) {
 	return new(ModelLaunch).MeasureStart(ctx, st, usage, launcher, requested, harness, policy, perUse)
 }
@@ -219,7 +219,10 @@ func (m *ModelLaunch) MeasureStart(ctx context.Context, st store.Store, usage Qu
 	if used != Unknown && used != OnCredits && used < ExhaustedPercent {
 		return measured, nil
 	}
-	if err := m.measureCandidates(ctx, st, usage, launcher, requested, harness, policy, measured, false); err != nil {
+	// Even a lone per-use login yields to an authorized shared
+	// subscription whose usage cannot be read.
+	tryUnknown := perUse && harness == "claude" && m.UsageUnknown != nil
+	if err := m.measureCandidates(ctx, st, usage, launcher, requested, harness, policy, measured, tryUnknown); err != nil {
 		return nil, err
 	}
 	return measured, nil
@@ -326,15 +329,15 @@ type Launchable func(ctx context.Context, account domain.Account) (bool, error)
 // longer spend them, or whose limit was lowered to what it reads, counts as
 // exhausted, and one whose limit was raised above its reading has usage left.
 // Select records in measured what each comes to, for the caller. A
-// requested login Measure recorded as Unknown is the first Unknown
-// candidate. Candidates come in three groups: the
+// requested login measured as Unknown keeps its place among logins of
+// the same billing kind. Candidates come in three groups: the
 // requested account's other logins in its owner's order; the launcher's own
 // logins when the account is a teammate's and the launcher added logins;
 // and the other accounts, in the policy's order or by most usage left, each
 // served by its first login with usage known to be left. Ranked by usage,
 // a login OnCredits comes after every one with plan usage left. The first with
-// usage known to be left is taken; an Unknown one only when none is, in the
-// same sequence. A nil launchable refuses nothing. When no candidate
+// usage known to be left is taken, then an unreadable subscription, then
+// a login billed per use. A nil launchable refuses nothing. When no candidate
 // qualifies, the launch stays on the requested login. A candidate whose
 // check fails is left out like a refused one, so it never fails a launch
 // that can stay on the requested login; excluded joins those failures.

@@ -83,3 +83,37 @@ func TestClaudeModelRestrictionStillSkipsSameAccount(t *testing.T) {
 		t.Fatalf("run on %s, refusals %v; want the first login held for Fable", got.Account(), fallback.ModelRefusals(from))
 	}
 }
+
+func TestClaudeRunOutScope(t *testing.T) {
+	e, _, _, _, second := newLoginMoveEnv(t, enhancedClaude)
+	first := domain.AccountOf(e.member.ID)
+	run := &domain.Run{MemberID: first.Member, Harness: "claude"}
+	asked := fallback.ModelLaunch{Model: "opus", Payer: func() (string, error) { return "", nil }}
+	usage := modelMoveUsage{first: {}, second: {{ID: "seven_day", UsedPercent: 32}}}
+	f := &UsageFallback{Usage: usage}
+	t.Cleanup(func() { fallback.ForgetRunOuts(first.Member, "claude") })
+
+	// An ok response with credit amounts alone says nothing about the plan.
+	e.sched.noteRunOut(t.Context(), f, run, first, &fallback.ModelLaunch{})
+	got, err := fallback.Measure(t.Context(), e.db, usage, first.Member, first, "claude", domain.AccountFallback{})
+	if err != nil || got[first] != 100 || got[second] != 32 {
+		t.Fatalf("after a windowless reading: %v, %v", got, err)
+	}
+	fallback.ForgetRunOuts(first.Member, "claude")
+	run.AccountLoginPerUse = true
+	e.sched.noteRunOut(t.Context(), f, run, first, &asked)
+	if len(fallback.ModelRefusals(first)) != 0 {
+		t.Fatal("a Console credit limit refused Opus")
+	}
+	run.AccountLoginPerUse = false
+	for _, id := range []string{"five_hour", "seven_day"} {
+		fallback.ForgetRunOuts(first.Member, "claude")
+		usage[first] = []quota.Window{{ID: id, UsedPercent: 100}, {Model: "Opus", UsedPercent: 40}}
+		e.sched.noteRunOut(t.Context(), f, run, first, &asked)
+		usage[first][0].UsedPercent = 0
+		got, err = asked.Measure(t.Context(), e.db, usage, first.Member, first, "claude", domain.AccountFallback{})
+		if err != nil || got[first] != 40 || len(fallback.ModelRefusals(first)) != 0 {
+			t.Fatalf("after %s reset: %v, %v", id, got, err)
+		}
+	}
+}

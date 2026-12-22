@@ -67,14 +67,16 @@ func readLogin(ctx context.Context, usage fallback.QuotaReader, account domain.A
 
 // spentWindows is the windows of agent's usage that are spent for a login
 // with the usage limit and have not reset, every window included; ok is
-// false when none was read.
+// false when no general window was read.
 func spentWindows(providers []quota.Provider, agent string, limit int, now time.Time) (spent []quota.Window, ok bool) {
 	for _, p := range providers {
 		if p.Provider != agent || p.Status != "ok" {
 			continue
 		}
-		ok = true
 		for _, w := range p.Windows {
+			if agent != "claude" || w.ID == "five_hour" || w.ID == "seven_day" {
+				ok = true
+			}
 			if fallback.Spent(w, agent, limit, now) {
 				spent = append(spent, w)
 			}
@@ -126,11 +128,9 @@ func (s *Scheduler) noteRunOut(ctx context.Context, f *UsageFallback, run *domai
 		providers = nil
 	}
 	now := time.Now()
-	if asked.Model != "" {
+	if asked.Model != "" && !run.AccountLoginPerUse {
 		fallback.NoteModelRunOut(from, asked.Model, providers, now)
-		if !run.AccountLoginPerUse {
-			return
-		}
+		return
 	}
 	if _, read := spentWindows(providers, run.Harness, domain.NoUsageLimit, now); !read {
 		fallback.NoteRunOut(from, run.Harness, now)

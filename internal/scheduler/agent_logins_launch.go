@@ -548,6 +548,12 @@ func (s *Scheduler) ChildLogin(ctx context.Context, workspace domain.WorkspaceID
 // login whose files cannot be read is not billed per use: the flag only
 // orders and labels, and the read must not fail what would run.
 func (s *Scheduler) LoginPerUse(ctx context.Context, home domain.MemberID, login domain.Account, agent string) (bool, error) {
+	// Keep the existing session billing mark for homes without login rows.
+	if !login.Login.Added() && login.Member == home && agent == "claude" && s.cfg.Homes != nil {
+		if rows, err := s.cfg.Store.ListAgentLogins(ctx, home, agent); err != nil || len(rows) == 0 {
+			return false, err
+		}
+	}
 	perUse, _, err := s.loginBilling(ctx, home, login, agent)
 	return perUse, err
 }
@@ -555,7 +561,7 @@ func (s *Scheduler) LoginPerUse(ctx context.Context, home domain.MemberID, login
 // LoginUsageUnknown reports whether a launch that names no login counts the
 // usage of login, its start, as unknown, so that it yields to a login with
 // usage known to be left: login is billed per use, or it is home's own
-// default login whose kind its files do not tell, beside added logins.
+// default login whose kind its files do not tell.
 func (s *Scheduler) LoginUsageUnknown(ctx context.Context, home domain.MemberID, login domain.Account, agent string) (bool, error) {
 	perUse, unread, err := s.loginBilling(ctx, home, login, agent)
 	return perUse || unread, err
@@ -574,8 +580,10 @@ func (s *Scheduler) loginBilling(ctx context.Context, home domain.MemberID, logi
 	if agent == "codex" || login.Member != home || s.cfg.Homes == nil {
 		return false, false, nil
 	}
-	if keeps, err := s.cfg.Store.ListAgentLogins(ctx, login.Member, agent); err != nil || len(keeps) == 0 {
-		return false, false, err
+	if agent != "claude" {
+		if keeps, err := s.cfg.Store.ListAgentLogins(ctx, login.Member, agent); err != nil || len(keeps) == 0 {
+			return false, false, err
+		}
 	}
 	if settings, settingsErr := s.cfg.Homes.ClaudeSettings(home); settingsErr == nil && agent == "claude" {
 		// A subscription's own token, as `claude setup-token` makes it.
