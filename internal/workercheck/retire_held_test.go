@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )

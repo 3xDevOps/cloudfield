@@ -231,7 +231,6 @@ func TestATeamWithADisplacedVMIsNotThawed(t *testing.T) {
 // thaw that raced the rise is undone the same way. The controller that
 // made the VMs, linked with its own key, has the team thawed.
 func TestARiseThatDisplacesFreezesTheTeamAtTheNextMove(t *testing.T) {
-	ctx := context.Background()
 	for name, raise := range map[string]func(b *displacedBed) *Link{
 		"a link of another key": func(b *displacedBed) *Link {
 			l, err := b.s.linkAs(b.w, otherKey(), 2, t0)
