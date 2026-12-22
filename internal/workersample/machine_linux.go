@@ -50,6 +50,12 @@ func (m *MachineReading) readDisk(dataDir string) error {
 		return fmt.Errorf("statfs %s: %d blocks of %d bytes", dataDir, st.Blocks, unit)
 	}
 	m.DiskBytes, m.DiskFreeBytes = &total, &free
+	// Bfree counts the blocks kept for privileged writes and Bavail does
+	// not. Both are below Blocks, so the product fits.
+	if st.Bfree >= st.Bavail {
+		heldBack := (st.Bfree - st.Bavail) * unit
+		m.DiskHeldBackBytes = &heldBack
+	}
 	return nil
 }
 
