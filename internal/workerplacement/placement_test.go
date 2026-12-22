@@ -734,3 +734,43 @@ func TestAReservationIsReadAsItWasStored(t *testing.T) {
 		t.Fatalf("Reservation at a later epoch = %v, %v", ok, err)
 	}
 }
+
+// Select stores a selection after every check a create makes before it is
+// signed, and sends no worker anything. The create that follows asks the
+// service the same request and is sent that selection.
+func TestSelectStoresASelectionAndSendsNoWorkerAnything(t *testing.T) {
+	s := newSite(t)
+	p := s.placer(teamA)
+	r, err := p.Select(t.Context(), wanted(), vmSpec())
+	if err != nil || r != s.kept() || r.Worker != workerX || r.Seq != 4 || r.OrderRef != refX || r.Create.State != "" {
+		t.Fatalf("Select = %+v, %v", r, err)
+	}
+	if again, againErr := p.Select(t.Context(), wanted(), vmSpec()); againErr != nil || again != r {
+		t.Fatalf("Select asked again = %+v, %v", again, againErr)
+	}
+	s.over = errors.New("over the team's limits")
+	if _, err = p.Select(t.Context(), wanted(), vmSpec()); err == nil || len(s.service.asked) != 2 {
+		t.Fatalf("Select over the limits = %v, and the service was asked %d times", err, len(s.service.asked))
+	}
+	s.heal()
+	s.unverified = errors.New("no current view")
+	if _, err = p.Select(t.Context(), wanted(), vmSpec()); !errors.Is(err, ErrNotAssigned) {
+		t.Fatalf("Select with no current assignment = %v", err)
+	}
+	s.heal()
+	if len(s.machine.stated) != 0 || len(s.linked) != 0 || s.kept() != r {
+		t.Fatalf("selecting sent the worker %d creates, asked for %d links, and stored %+v", len(s.machine.stated), len(s.linked), s.kept())
+	}
+
+	if _, err = p.Create(t.Context(), wanted(), vmSpec()); err != nil {
+		t.Fatal(err)
+	}
+	for i, asked := range s.service.asked {
+		if asked != r.Request {
+			t.Errorf("request %d to the service was %+v", i, asked)
+		}
+	}
+	if st, _ := r.Statement(); len(s.machine.stated) != 1 || s.machine.stated[0] != st {
+		t.Fatalf("the worker was sent %+v", s.machine.stated)
+	}
+}

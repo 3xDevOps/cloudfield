@@ -178,36 +178,8 @@ func New(cfg Config) (*Placer, error) {
 // leave is stored before it does, and its answer once the worker gave
 // one. An error leaves the reservation as it is.
 func (p *Placer) Create(ctx context.Context, want Want, spec *hostpb.HostSpec) (*hostpb.CallReply, error) {
-	shape, digest, err := want.vm(spec)
+	r, statement, a, err := p.choose(ctx, want, spec)
 	if err != nil {
-		return nil, err
-	}
-	r, err := p.reserve(ctx, want, shape, digest)
-	if err != nil {
-		return nil, err
-	}
-	if r.Closed || p.cfg.Now().After(r.Request.CreateBy.Time) {
-		return nil, p.close(r)
-	}
-	if err = p.limits(ctx, r); err != nil {
-		return nil, err
-	}
-	reply, err := p.cfg.Selector.Select(ctx, r.Request)
-	if err != nil {
-		return nil, err
-	}
-	statement, err := r.Request.selected(reply)
-	if err != nil {
-		return nil, err
-	}
-	if r, err = p.keep(r, statement, reply.OrderRef); err != nil {
-		return nil, err
-	}
-	a, err := p.authorized(ctx, r)
-	if err != nil {
-		return nil, err
-	}
-	if err = p.limits(ctx, r); err != nil {
 		return nil, err
 	}
 	doc, err := placementv1.SignStatement(p.cfg.Key, statement)
@@ -223,6 +195,58 @@ func (p *Placer) Create(ctx context.Context, want Want, spec *hostpb.HostSpec) (
 	}
 	req := &hostpb.CallRequest{OpId: r.Create.ID, RunId: want.Session, Generation: want.Generation, Seq: r.Create.Seq, Op: "create", Spec: spec}
 	return p.answer(r, createOf, req)(calls.Create(ctx, doc, req))
+}
+
+// Select has the selection service give a worker for the create of want,
+// as Create does and with every check Create makes before it signs, and
+// sends no worker anything. It returns the reservation with the selection
+// stored: Create, asked afterwards for the same VM, is sent the same
+// selection.
+func (p *Placer) Select(ctx context.Context, want Want, spec *hostpb.HostSpec) (Reservation, error) {
+	r, _, _, err := p.choose(ctx, want, spec)
+	return r, err
+}
+
+// choose is a Create up to its signature: the reservation with the
+// selection stored, the statement to sign and the assignment the
+// selection was checked against.
+func (p *Placer) choose(ctx context.Context, want Want, spec *hostpb.HostSpec) (Reservation, placementv1.Statement, Assignment, error) {
+	fail := func(err error) (Reservation, placementv1.Statement, Assignment, error) {
+		return Reservation{}, placementv1.Statement{}, Assignment{}, err
+	}
+	shape, digest, err := want.vm(spec)
+	if err != nil {
+		return fail(err)
+	}
+	r, err := p.reserve(ctx, want, shape, digest)
+	if err != nil {
+		return fail(err)
+	}
+	if r.Closed || p.cfg.Now().After(r.Request.CreateBy.Time) {
+		return fail(p.close(r))
+	}
+	if err = p.limits(ctx, r); err != nil {
+		return fail(err)
+	}
+	reply, err := p.cfg.Selector.Select(ctx, r.Request)
+	if err != nil {
+		return fail(err)
+	}
+	statement, err := r.Request.selected(reply)
+	if err != nil {
+		return fail(err)
+	}
+	if r, err = p.keep(r, statement, reply.OrderRef); err != nil {
+		return fail(err)
+	}
+	a, err := p.authorized(ctx, r)
+	if err != nil {
+		return fail(err)
+	}
+	if err = p.limits(ctx, r); err != nil {
+		return fail(err)
+	}
+	return r, statement, a, nil
 }
 
 func (p *Placer) limits(ctx context.Context, r Reservation) error {
