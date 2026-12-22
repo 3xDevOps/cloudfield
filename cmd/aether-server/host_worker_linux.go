@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
@@ -25,6 +26,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostlink/teamend"
 	"github.com/3xDevOps/cloudfield/internal/hoststage"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
@@ -45,9 +47,10 @@ import (
 type workerParts struct {
 	// Slices is the operator's values for this machine's team slices, and
 	// Team what a team has on this machine now, with the machine's part of
-	// the team's sessions.
+	// the team's sessions. An error is a part that is missing or out of
+	// date: the team is then held to nothing and gets no VM.
 	Slices *teamslice.Settings
-	Team   func(teamkey.Key) teamslice.Team
+	Team   func(teamkey.Key) (teamslice.Team, error)
 	// Taps acts on the network taps of one team's VMs and no other's.
 	Taps workercheck.Taps
 	// Inventory carries this machine's inventory to the fleet service.
@@ -76,6 +79,66 @@ func (p workerParts) check() error {
 		return fmt.Errorf("host serve: %s=1 has this machine make session VMs, and it lacks %s: unset it to test and report this machine only", workerSessionsEnv, strings.Join(missing, ", "))
 	}
 	return nil
+}
+
+// allotted puts a team's limits in force only while this machine's part of
+// the team is known, and gives the slice enforcer the part it read then:
+// a part that is missing is never read as a team with nothing.
+type allotted struct {
+	workercheck.Enforcer
+	part func(teamkey.Key) (teamslice.Team, error)
+
+	mu    sync.Mutex
+	teams map[teamkey.Key]teamslice.Team
+}
+
+func (a *allotted) read(team teamkey.Key) error {
+	t, err := a.part(team)
+	if err != nil {
+		return fmt.Errorf("team %s: this machine's part of the team is not known: %w", team, err)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.teams[team] = t
+	return nil
+}
+
+func (a *allotted) TeamLimits(ctx context.Context, team teamkey.Key, l operator.Limits) error {
+	if err := a.read(team); err != nil {
+		return err
+	}
+	return a.Enforcer.TeamLimits(ctx, team, l)
+}
+
+// CellSettings sets every slice again, so each team's part is read again
+// first: one that is no longer known leaves the settings out of force.
+func (a *allotted) CellSettings(ctx context.Context, s workercheck.Settings) error {
+	a.mu.Lock()
+	teams := slices.Sorted(maps.Keys(a.teams))
+	a.mu.Unlock()
+	for _, team := range teams {
+		if err := a.read(team); err != nil {
+			return err
+		}
+	}
+	return a.Enforcer.CellSettings(ctx, s)
+}
+
+func (a *allotted) TeamRemoved(ctx context.Context, team teamkey.Key) error {
+	if err := a.Enforcer.TeamRemoved(ctx, team); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.teams, team)
+	return nil
+}
+
+// team is the part read when team's limits were last put in force.
+func (a *allotted) team(team teamkey.Key) teamslice.Team {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.teams[team]
 }
 
 // workerLifecycle takes the settings no slice carries. Nothing on a worker
@@ -230,8 +293,9 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	// Neither a CPU quota nor a memory cap is set: nothing here guards a
 	// cap. No entry of a removed team's folder has a receipt here, so all
 	// of it is kept in the folder's quarantine.
-	enforcer := &workercheck.SliceEnforcer{
-		Manager: manager, DataDir: dir, Base: *parts.Slices, Team: parts.Team,
+	enforcer := &allotted{part: parts.Team, teams: map[teamkey.Key]teamslice.Team{}}
+	enforcer.Enforcer = &workercheck.SliceEnforcer{
+		Manager: manager, DataDir: dir, Base: *parts.Slices, Team: enforcer.team,
 		Receipt:   func(teamkey.Key, string) bool { return false },
 		Lifecycle: workerLifecycle,
 	}
