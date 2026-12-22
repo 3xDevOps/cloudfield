@@ -135,6 +135,11 @@ Everything waiting on you, one card per request, worked through from the top.
   Reply, Start request) or the session's state (Stalled, Failed, Disconnected). Tags beside the age say how urgent it
   is: Blocks the session, No reply needed, Only you can answer. Under them, 44px in: the reason in `text-ui-sm`
   `text-muted`, the question or request in `text-ui` (a command in a code well), then the answers.
+- **Kept checkouts of an ended session's subsessions** are one card under that session. One muted line says what Resume
+  and Discard do. Then **This session**, if it keeps one too, and **Subsessions** with its count, each an
+  [inset list](surfaces.md#inset-list): five rows, then Show N more. A row has the title, per repository a short summary
+  that folds open to the whole reason, and the branch, with its own Resume and Discard…. The footer has only Open and
+  Later: Resume always sits in the row it acts on.
 - **Answers** are numbered [answer rows](chat.md#request-cards) in the agent's words and order. A question's rows put
   the session's pick first, tagged Its pick with its reason as the row's line; the Assistant's pick and the default's
   countdown ("Default in 3:57", peach) are tags. A field "Or answer in words…" follows. A reply is a field that is

@@ -4379,7 +4379,8 @@ The details scroll independently of the summary and actions. A kept
 checkout also has an expandable summary in the owner's **Needs you** list.
 An item with `kept` is one card under the ended parent: its own checkout
 under **This session**, then **Subsessions** with their count, each with its
-branches, reasons, **Resume** and **Discard…**.
+branches, a summary that folds open to the reason, **Resume** and
+**Discard…**. Past five rows it offers **Show N more**.
 The header and session tree keep the session's review state or outcome.
 
 **Publish again** makes one `run.republish` call for all retryable branches
