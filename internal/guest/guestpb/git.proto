@@ -496,10 +496,27 @@ message UncarriedWork {
   string kind = 1;
   string name = 2;
   string commit = 3;
+  // plain says that a linked worktree holds nothing but its commit: no
+  // uncommitted or staged change, no repository of its own checked out in
+  // it, and no commit that moves one.
+  bool plain = 4;
+}
+
+// NestedRepository is a repository whose own work goes unseen: one checked
+// out at path in the linked worktree name, or, with a commit, one that the
+// history of that commit, held by the work of this kind and name, moves.
+message NestedRepository {
+  string kind = 1;
+  string name = 2;
+  string path = 3;
+  string commit = 4;
 }
 
 message UncarriedReply {
   repeated UncarriedWork work = 1;
+  repeated NestedRepository nested = 2;
+  // nested_read is set by a guest that looks for nested repositories.
+  bool nested_read = 3;
 }
 
 message CutRequest {

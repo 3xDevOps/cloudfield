@@ -169,7 +169,7 @@ func (e *Engine) captureCheckout(ctx context.Context, key domain.RunID, ws domai
 	if !checked {
 		return nil, errors.New("its checkout could not be listed")
 	}
-	for _, w := range found {
+	for _, w := range found.Work {
 		if !slices.Contains(carriedKinds, w.Kind) {
 			return nil, fmt.Errorf("it holds work no carry takes: %s", describeUncarried(w))
 		}

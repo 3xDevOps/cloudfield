@@ -28,8 +28,8 @@ const keptCopyFile = "kept-copy"
 // keptCopy is what a VM's guest last found in a checkout, and the carry of
 // it in the session's private archive, empty when a carry holds none of it.
 type keptCopy struct {
-	Digest string          `json:"digest,omitempty"`
-	Found  []UncarriedWork `json:"found"`
+	Digest string              `json:"digest,omitempty"`
+	Found  guest.UncarriedList `json:"found"`
 }
 
 // ErrNoKeptCopy is KeepWork's error for a checkout on a VM's disk with no
@@ -62,7 +62,7 @@ func (e *Engine) CopyUncarried(ctx context.Context, run domain.RunID) error {
 			return err
 		}
 		found, checked, err := e.uncarried(ctx, key)
-		if err != nil || !checked || len(found) == 0 {
+		if err != nil || !checked || len(found.Work) == 0 {
 			return err
 		}
 		meta, repo, err := e.keptRepo(key)
@@ -256,9 +256,9 @@ func readKeptCopy(store string) (keptCopy, error) {
 // refuseUnkeepable refuses work that no branch can hold: a merge or rebase
 // in progress, a nested repository's, a working copy's, and a linked
 // worktree's whose HEAD cannot be read.
-func refuseUnkeepable(found []UncarriedWork) error {
+func refuseUnkeepable(found guest.UncarriedList) error {
 	var reasons []string
-	for _, w := range found {
+	for _, w := range found.Work {
 		switch {
 		case w.Kind == uncarriedStash, w.Kind == uncarriedBranch, w.Kind == uncarriedDirtyWorktree, w.Kind == uncarriedWorktree && validObjectID(w.Commit):
 		default:
