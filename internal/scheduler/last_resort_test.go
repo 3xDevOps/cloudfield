@@ -24,7 +24,7 @@ func (u opusSpent) Read(ctx context.Context, member domain.MemberID, refresh boo
 func (u opusSpent) ReadLogin(ctx context.Context, account domain.Account, refresh bool) ([]quota.Provider, error) {
 	providers, err := u.unreadableLogin.ReadLogin(ctx, account, refresh)
 	for i := range providers {
-		providers[i].Windows = append(providers[i].Windows, quota.Window{ID: "seven_day_opus", UsedPercent: 100})
+		providers[i].Windows = append(providers[i].Windows, quota.Window{ID: "seven_day_opus", Model: "Opus", UsedPercent: 100})
 	}
 	return providers, err
 }

@@ -128,19 +128,20 @@ function onCredits(login: AgentLogin, now: number): boolean {
 }
 
 /**
- * The login billed per use a launch that asks for `model` starts on, with what usage calls the model, once every subscription login it could
- * start on is read, out of plan usage and off usage credits, and one is out of the model's own limit. The server then falls to it last of all.
+ * What usage calls `model` where a launch that asks for it starts on a login billed per use: one it can run on is automatic, and every
+ * subscription login it could start on is read, out of plan usage and off usage credits, and one is out of the model's own limit. The server
+ * then falls to a login billed per use last of all.
  */
-export function perUseStart({ logins, value, usage = {}, now, model = '', moves, otherAccounts = false }: LoginHelpProps): { login: AgentLogin; model: string } | undefined {
+export function perUseStart({ logins, value, usage = {}, now, model = '', moves, otherAccounts = false, isolated = false }: LoginHelpProps): string | undefined {
   if (!moves || otherAccounts) return undefined
   const picked = logins.find((login) => login.id === value)
   if (value !== '' && (!picked || picked.per_use)) return undefined
-  const login = logins.find((item) => item.automatic && item.per_use && !item.problem)
+  // As the server has it: an added Console login cannot run an Isolated session, the default one can.
+  const eligible = logins.some((item) => item.automatic && item.per_use && !item.problem && !(isolated && item.id !== 'default' && item.kind === 'console'))
   const plans = logins.filter((item) => (item.automatic || item === picked) && !item.per_use)
   const read = plans.map((item) => loginLimit(usage[item.id], now, item.usage_limit, model))
-  if (!login || read.some((limit, i) => !limit || limit.own !== undefined || onCredits(plans[i]!, now))) return undefined
-  const out = plans.flatMap((item) => modelWindows(currentWindows(usage[item.id], now), model)).find((window) => window.used_percent >= exhaustedPercent)
-  return out && { login, model: out.model! }
+  if (!eligible || read.some((limit, i) => !limit || limit.own !== undefined || onCredits(plans[i]!, now))) return undefined
+  return plans.flatMap((item) => modelWindows(currentWindows(usage[item.id], now), model)).find((window) => window.used_percent >= exhaustedPercent)?.model
 }
 
 /** What pays in `workspaceID` instead of the member's logins, asked while `enabled`; undefined until the server says. */
@@ -167,6 +168,7 @@ interface LoginHelpProps {
   model?: string
   moves: boolean
   otherAccounts?: boolean
+  isolated?: boolean
 }
 
 /** What LoginPicker's choice does: where a session asking for `model` starts and moves, given `moves` and whether it may go to `otherAccounts`, and what it can be billed per use. `paidBy` is usePayer's answer. */
@@ -175,10 +177,7 @@ export function LoginHelp({ paidBy, ...props }: LoginHelpProps & { paidBy?: stri
   const first = logins.find((login) => login.automatic)
   const picked = logins.find((login) => login.id === value)
   if (value !== '' && !picked) return null
-  const perUse = paidBy === '' && perUseStart(props)
-  if (perUse) {
-    return <CostLine>No subscription login has {perUse.model} usage left, so the session starts on {perUse.login.name}, billed per use to {payers([perUse.login])}.</CostLine>
-  }
+  const perUseModel = paidBy === '' && perUseStart(props)
   const pickedLimit = picked && loginLimit(usage[picked.id], now, picked.usage_limit, model)
   const limitName = pickedLimit?.model ? `${pickedLimit.model} limit` : 'limit'
   const passedOver = logins.some((login) => login.automatic && login !== picked)
@@ -206,7 +205,9 @@ export function LoginHelp({ paidBy, ...props }: LoginHelpProps & { paidBy?: stri
       : `Starts on your first automatic login, even at its limit, and stays on it${never}.`
   return (
     <>
-      {help && <p className="text-ui-sm text-muted">{help}</p>}
+      {perUseModel
+        ? <CostLine>No subscription login has {perUseModel} usage left, so the session starts on a login billed per use.</CostLine>
+        : help && <p className="text-ui-sm text-muted">{help}</p>}
       {picked?.per_use && <CostLine>{picked.name} is billed per use to {payers([picked])}.</CostLine>}
       {!picked && first?.per_use && <CostLine>Can start on {first.name}, billed per use to {payers([first])}.</CostLine>}
       {moves && reach.length > 0 && <CostLine>Can move to {orList(reach.map((login) => login.name))}, billed per use to {payers(reach)}.</CostLine>}

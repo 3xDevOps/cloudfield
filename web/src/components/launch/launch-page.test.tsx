@@ -2766,7 +2766,7 @@ describe('login', () => {
     })
 
     describe('and a login billed per use', () => {
-      const costs = 'No subscription login has Opus usage left, so the session starts on console, billed per use to Test Org.'
+      const costs = 'No subscription login has Opus usage left, so the session starts on a login billed per use.'
       const three: AgentLogin[] = [...own, { ...logins[2]!, automatic: true, organization_name: 'Test Org' }]
       const out = { default: read([general(97)]), 'lgn-work0000001': read([general(10), opus(100)]) }
       const consoleID = three[2]!.id
@@ -2774,8 +2774,39 @@ describe('login', () => {
 
       it.each([['lgn-work0000001'], ['default'], ['']])('says it starts there with login %j picked', (value) => {
         starts({ value })
+        expect(screen.getByText(costs).closest('p')!.nextElementSibling!.textContent).toBe('Can move to console, billed per use to Test Org.')
+        expect(screen.queryByText(/^(At its|Moves to|Can start)/)).toBeNull()
+      })
+
+      it('keeps naming every login it can bill', () => {
+        const personal: AgentLogin = { ...three[2]!, id: 'lgn-console0002', name: 'personal', organization_name: 'Home Org' }
+        const { unmount } = starts({ logins: [...three, personal] })
+        expect(screen.getByText(costs).closest('p')!.nextElementSibling!.textContent).toBe('Can move to console or personal, billed per use to Test Org or Home Org.')
+        unmount()
+        starts({ logins: [three[2]!, personal, ...own], value: '' })
         expect(screen.getByText(costs)).toBeDefined()
-        expect(screen.queryByText(/^(At its|Can move|Can start)/)).toBeNull()
+        expect(screen.getByText('Can start on console, billed per use to Test Org.')).toBeDefined()
+        expect(screen.getByText('Can move to personal, billed per use to Home Org.')).toBeDefined()
+      })
+
+      const consoleDefault: AgentLogin = { ...own[0]!, kind: 'console', per_use: true }
+      it.each<[string, AgentLogin[], boolean]>([
+        ['a default Console login', [consoleDefault, own[1]!], true],
+        ['only an added Console login', three, false],
+      ])('goes by what an Isolated session can run on: %s', async (_, isolatedLogins, said) => {
+        useStore.setState({ info: { ...serverInfo, features: ['logins', 'permission'] } })
+        vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 1, defaults: { permission: 'isolated' } })
+        vi.mocked(api.agentLoginState).mockImplementation(async (_, workspaceID) => ({ agent: 'claude', logins: isolatedLogins, ...(workspaceID === workspace.id && { paid_by: '' }) }))
+        vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [params.login ? out['lgn-work0000001'] : out.default] }))
+        await open()
+        await screen.findByRole('combobox', { name: 'Login' })
+        await waitFor(() => expect(screen.getByRole('button', { name: /^Sandbox:/ }).getAttribute('aria-label')).toContain('Isolated'))
+        await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'opus')
+        if (said) expect(await screen.findByText(costs)).toBeDefined()
+        else {
+          await act(async () => {})
+          expect(screen.queryByText(costs)).toBeNull()
+        }
       })
 
       it.each<[string, Partial<Parameters<typeof LoginHelp>[0]>]>([

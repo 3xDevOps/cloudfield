@@ -624,10 +624,10 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const moves = !fallbackParams(fallback, accounts, account, ownForm).no_fallback
   const loginHelp = {
     logins: ownLogins ?? [], value: login?.id ?? '', usage: loginUsage, now, model: choice.model.trim(), moves,
-    otherAccounts: accounts.length > 1 && !ownLoginsOnly(fallback, accounts, account),
+    otherAccounts: accounts.length > 1 && !ownLoginsOnly(fallback, accounts, account), isolated: permission === 'isolated',
   }
-  // A Console login cannot run an Isolated session, and no added login runs where the server refuses them.
-  const paidBy = usePayer(api, loginsOffered && !addedRefused && permission !== 'isolated' && !!perUseStart(loginHelp), workspaceID)
+  // No added login runs where the server refuses them.
+  const paidBy = usePayer(api, loginsOffered && !addedRefused && !!perUseStart(loginHelp), workspaceID)
   const setMoves = (on: boolean) => { fallbackPicked.current = true; setFallback({ ...fallback, off: !on }) }
   const moveChoice = severalLogins && <MoveChoice accounts={accounts.length > 1} moves={moves} onMoves={setMoves} disabled={launching} />
   const claudePill = loginsOffered && ownLogins && (

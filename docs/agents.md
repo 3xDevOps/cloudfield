@@ -1093,7 +1093,9 @@ credits](#spend-usage-credits-at-the-plan-limit) keeps its place. When no
 subscription is known to have the model left below its usage limit, the launch
 goes to the next login in the order that can serve it, such as one [billed per
 use](#when-a-login-runs-out), and is then billed. A login billed per use that
-you name with `--login` starts the session whatever the others have left. A
+you name with `--login` starts the session whatever the others have left,
+except for 30 minutes after your own session on it reported a usage limit: it
+is then passed over like any login at its limit. A
 subsession tries the login it would start on first, its parent's where it
 inherits one, then the order.
 
@@ -1110,7 +1112,8 @@ refused when:
 - the login it would start on is held back only by its five-hour or seven-day
   usage, or by the usage limit its owner set: it starts there, as for any
   model;
-- one of the logins has usage Cloudfield cannot read: it starts there. A
+- one of the logins has usage Cloudfield cannot read, and did not run out in
+  your own session in the last 30 minutes: it starts there. A
   teammate's default login does not count while neither of you has added a
   login;
 - it has `--no-fallback`, or a variable or `~/.claude/settings.json` signs
@@ -1125,8 +1128,9 @@ is: ask for the full id. Without a figure, without `--model`, and for a name
 that mixes models such as `opusplan`, the five-hour and seven-day windows
 decide alone.
 
-With every subscription login of yours read and out of the model, **New
-session** says when it starts on a login billed per use, and whom that bills.
+Once **New session** has read every subscription login of yours and none can
+serve the model, it says that the session starts on a login billed per use, and
+names each login it can bill.
 
 A running session does not go by the model's figure: it moves as below, and
 the login it moves to can be out of its model.
