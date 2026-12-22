@@ -10,6 +10,7 @@ import (
 	"maps"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -509,13 +510,20 @@ func TestAHeldReplacementIsHandedOverFromItsRecord(t *testing.T) {
 	}
 
 	// The handover is recorded and its answer lost: the lifecycle's retry
-	// reads the placed row and the stored handover, and confirms the held
-	// sandbox's streams.
+	// reads the placed row and the stored handover, tells the VM runtime
+	// where the session is now and confirms the held sandbox's streams.
+	var told []string
+	s.hosts().(workerHosts).OnMoved(func(moved string, host domain.HostID, generation int64) {
+		told = append(told, moved+" "+string(host)+" "+strconv.FormatInt(generation, 10))
+	})
 	if err = s.db.HandOverRun(ctx, handover); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.lifecycle.Route(ctx, run); err != nil {
 		t.Fatalf("Route after the handover: %v", err)
+	}
+	if len(told) != 1 || told[0] != id+" w1 2" {
+		t.Fatalf("the VM runtime was told %q; want the session on w1 at generation 2", told)
 	}
 	got := route()
 	if got.Worker != "w1" || got.Generation != 2 || got.Spec != dst.Spec || got.Held != nil || got.Stopped || !maps.Equal(got.Sockets, c.ports) {
@@ -635,7 +643,7 @@ func TestAReplacementsDisksAreStagedOnce(t *testing.T) {
 			Checkout: p,
 		}, s, p
 	}
-	stage := func(w *madeWorker, h heldReplacement, state, park string) error {
+	stage := func(h heldReplacement, state, park string) error {
 		disks, s, p := restore(state, park)
 		err := h.Stage(t.Context(), target, disks)
 		if err == nil && (s.Len() != 0 || p.Len() != 0) {
@@ -644,12 +652,12 @@ func TestAReplacementsDisksAreStagedOnce(t *testing.T) {
 		return err
 	}
 	w := &madeWorker{fail: "stage"}
-	if err := stage(w, w.held(dir, ""), "state", "park"); err == nil {
+	if err := stage(w.held(dir, ""), "state", "park"); err == nil {
 		t.Fatal("a stage the worker did not keep was taken")
 	}
 	w.fail = ""
 	for range 2 {
-		if err := stage(w, w.held(dir, ""), "state", "park"); err != nil {
+		if err := stage(w.held(dir, ""), "state", "park"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -657,25 +665,25 @@ func TestAReplacementsDisksAreStagedOnce(t *testing.T) {
 		t.Fatalf("the worker was sent %q; want the failed stage and one more", got)
 	}
 	again := &madeWorker{}
-	if err := stage(again, again.held(dir, hostcall.StatusDone), "state", "park"); err != nil || len(again.steps) != 0 {
+	if err := stage(again.held(dir, hostcall.StatusDone), "state", "park"); err != nil || len(again.steps) != 0 {
 		t.Fatalf("another attempt staged again: %v, %q", err, again.steps)
 	}
 	for name, disks := range map[string][2]string{"another state disk": {"other", "park"}, "another checkout": {"state", "other"}} {
-		if err := stage(again, again.held(dir, hostcall.StatusDone), disks[0], disks[1]); err == nil || len(again.steps) != 0 {
+		if err := stage(again.held(dir, hostcall.StatusDone), disks[0], disks[1]); err == nil || len(again.steps) != 0 {
 			t.Fatalf("%s was taken for the disks that were staged: %v, %q", name, err, again.steps)
 		}
 	}
 	// Another create's replacement stages its own.
 	other := again.held(dir, "")
 	other.attempt.CreateID = "create-4"
-	if err := stage(again, other, "state", "park"); err != nil || strings.Join(again.steps, " ") != "stage" {
+	if err := stage(other, "state", "park"); err != nil || strings.Join(again.steps, " ") != "stage" {
 		t.Fatalf("another create's stage: %v, %q; want it sent", err, again.steps)
 	}
 	// Given up before its create left: discarded and forgotten.
 	if err := other.Discard(t.Context(), target); err != nil {
 		t.Fatal(err)
 	}
-	if err := stage(again, other, "state", "park"); err != nil || strings.Join(again.steps, " ") != "stage unhold discard stage" {
+	if err := stage(other, "state", "park"); err != nil || strings.Join(again.steps, " ") != "stage unhold discard stage" {
 		t.Fatalf("after a discard: %v, %q; want the disks staged anew", err, again.steps)
 	}
 }
