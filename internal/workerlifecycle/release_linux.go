@@ -83,6 +83,50 @@ func (l *Lifecycle) Release(ctx context.Context, run domain.RunID, work Work) (w
 	return confirmation, nil
 }
 
+// CancelRelease takes back a release of run that was begun and has not
+// stopped the sandbox, and leaves the session placed. It goes on only on
+// the worker's own answer, now, that the sandbox of the session's
+// generation is up and has not exited, with no call on it unanswered: a
+// release reads only a stopped sandbox, so nothing of it has reached the
+// worker. A worker that does not answer, a sandbox it does not list, one
+// that exited and a call whose outcome is not known all leave the session
+// releasing.
+func (l *Lifecycle) CancelRelease(ctx context.Context, run domain.RunID) error {
+	ctx, release, err := l.hold(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer release()
+	p, err := l.cfg.Records.WorkerPlacement(ctx, run)
+	if err != nil {
+		return err
+	}
+	if p.State != store.WorkerReleasing || p.Worker == "" {
+		return fmt.Errorf("%w: session %s is %s", ErrState, run, p.State)
+	}
+	open, err := l.cfg.Records.WorkerCallOpen(ctx, run, p.Generation)
+	if err != nil {
+		return err
+	}
+	if open {
+		return fmt.Errorf("%w: a call on session %s generation %d has no answer", ErrUnsettled, run, p.Generation)
+	}
+	worker, err := l.reach(ctx, p.Worker)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUnsettled, err)
+	}
+	reply, err := worker.List(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: list worker %s: %w", ErrUnsettled, p.Worker, err)
+	}
+	for _, vm := range reply.GetVms() {
+		if vm.GetRunId() == string(run) && vm.GetGeneration() == p.Generation && vm.GetBooted() && vm.GetUnitActive() && !vm.GetExited() {
+			return l.cfg.Records.CancelWorkerRelease(ctx, run, p.Generation, l.cfg.Now())
+		}
+	}
+	return fmt.Errorf("%w: worker %s does not list the sandbox of session %s generation %d as up", ErrUnsettled, p.Worker, run, p.Generation)
+}
+
 // Replace restores run, whose worker is lost, on the machine its
 // Replacement names and hands the session over to it: the new sandbox is
 // up with its agent held (workerreplace.Replacement.Replace). It begins
@@ -110,13 +154,28 @@ func (l *Lifecycle) Replace(ctx context.Context, run domain.RunID) (artifact.Poi
 	if err != nil {
 		return artifact.Point{}, fmt.Errorf("%w: session %s on %s: %w", ErrNotLost, run, p.Worker, err)
 	}
-	dst, replacement, err := l.cfg.Replacement(ctx, src)
+	dst, replacement, err := l.cfg.Replacement(ctx, src, lostAt)
 	if err != nil {
 		return artifact.Point{}, fmt.Errorf("worker lifecycle: the replacement of session %s: %w", run, err)
 	}
 	if dst.Source != src {
 		return artifact.Point{}, fmt.Errorf("worker lifecycle: the replacement given for session %s is of another sandbox", run)
 	}
-	replacement.Fenced = l.cfg.Lost
+	// A session's row never names a worker by a joined machine's ID.
+	if _, err = l.cfg.Records.GetHost(ctx, domain.HostID(dst.Worker)); !errors.Is(err, store.ErrNotFound) {
+		if err == nil {
+			err = store.ErrConflict
+		}
+		return artifact.Point{}, fmt.Errorf("worker lifecycle: replace session %s on %s: a joined machine has that name as its ID: %w", run, dst.Worker, err)
+	}
+	// The loss the replacement goes on is the one it began on: a later
+	// answer with another time is not that loss.
+	replacement.Fenced = func(ctx context.Context, s workerrecovery.Session) (time.Time, error) {
+		again, lostErr := l.cfg.Lost(ctx, s)
+		if lostErr == nil && !again.Equal(lostAt) {
+			lostErr = errors.New("worker lifecycle: the loss is not the one the replacement began on")
+		}
+		return again, lostErr
+	}
 	return replacement.Replace(ctx, dst)
 }
