@@ -285,6 +285,10 @@ describe.each([
     expect(css).toMatch(/--shadow-field-focus:[^;]*var\(--text\) var\(--field-focus-ring\)/)
     expect(contrast(over(colours.text, colours[bg], share('field-focus-ring')), colours[bg])).toBeGreaterThanOrEqual(3)
   })
+  it.each(['canvas', 'chrome', 'raised', 'soft'])('the unfilled slider track on %s', (bg) => {
+    expect(css).toMatch(/--track:[^;]*var\(--text\) var\(--slider-track\)/)
+    expect(contrast(over(colours.text, colours[bg], share('slider-track')), colours[bg])).toBeGreaterThanOrEqual(3)
+  })
   it.each(['canvas', 'chrome', 'raised', 'soft', 'hover', 'hover-chrome', 'selection', 'state-working-soft'])('the dimmest working tile, over its slot, on %s', (bg) => {
     const track = Number(readFileSync(path.join(src, 'motion.css'), 'utf8').match(/--opacity-track:\s*([\d.]+);/)?.[1])
     const tile = 1 - (1 - share('mark-tile-dim')) * (1 - track)

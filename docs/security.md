@@ -939,7 +939,8 @@ a session's owner, or the member whose home it mounts, is not the owner of
 the login it runs on, and that owner keeps added logins, Cloudfield reads the
 login's usage afresh before it moves the session, counting a report the vendor
 sent in the last 10 seconds as fresh. It moves the session only when a current
-window, of any kind, reads 95% or more; otherwise the session stops with `the
+window, of any kind, reads 95% or more, whatever [usage
+limit](agents.md#use-only-part-of-a-plan) the owner set; otherwise the session stops with `the
 agent reported a usage limit that Ada (work)'s usage does not show`. A
 teammate therefore cannot walk a session through the owner's logins, or off
 one billed per use, on its own word. The owner's own sessions move on the

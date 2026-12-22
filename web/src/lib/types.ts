@@ -867,6 +867,8 @@ export interface AgentLogin {
   shared: boolean
   /** Whether sessions keep choosing the login at its plan limit, where Claude Code spends the account's usage credits. */
   usage_credits?: boolean
+  /** The used percent of the 5 hour or 7 day window at which sessions stop choosing the login; 100 where its owner set none. Older servers omit it. */
+  usage_limit?: number
   /** While Claude's refusal at the limit has Cloudfield pass over a login with usage_credits on. */
   credits_refused_until?: string
   /** When a session on the login last reported spending usage credits, whatever usage_credits says. */

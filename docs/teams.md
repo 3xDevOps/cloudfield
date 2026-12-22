@@ -1313,7 +1313,10 @@ cfd agent logins auto work off    # owner: no new session starts on work unless 
 
 A login the owner set to [spend usage
 credits](agents.md#spend-usage-credits-at-the-plan-limit) serves you past its
-plan limit, on the owner's credits.
+plan limit, on the owner's credits. One with a [usage
+limit](agents.md#use-only-part-of-a-plan) stops being chosen for your sessions
+once its usage reads that percent; a session of yours already on it keeps
+going.
 
 The owner's order decides which login serves you: a launch on their account
 starts on the first login in their order that is on for both and can serve
@@ -1355,7 +1358,9 @@ ask the owner to fix what `<why>` names.
 ### Usage fallback
 
 When a `claude` or `codex` launch's account has used 95% or more of its
-subscription quota, Cloudfield starts the session on another account with usage left.
+subscription quota, or its Claude Code login the lower [usage
+limit](agents.md#use-only-part-of-a-plan) its owner set, Cloudfield starts the
+session on another account with usage left.
 Other agents always launch as requested, and so does an account whose usage
 cannot be read (an API-key login, signed out, or a vendor read over 3 seconds),
 unless a launch that names no login chose a login billed per use, which yields
@@ -1367,7 +1372,7 @@ teammate's account, whatever the `--fallback` order; on a teammate's account,
 their other logins come first, then yours ([shares and several
 logins](#shares-and-several-logins)). Only the other accounts are ranked by usage, and only
 without `--fallback`: among them a login on credits comes after every account
-with a login below 95%. With `--fallback` it keeps its account's place.
+with a login that has plan usage left. With `--fallback` it keeps its account's place.
 
 Candidates are your own account and every account shared with you whose owner is
 logged in to the agent. The one with the most usage left wins. Where members keep
@@ -1607,8 +1612,9 @@ fallback, at launch or while it runs, never moves it onto an account you turned
 its agent off on, even one turned off after it started.
 
 A subsession uses its parent's launch fallback
-policy: when its Claude or Codex account has used 95% of its quota, the
-subsession moves to the account with the most usage left among yours and those
+policy: when its Claude or Codex account has used 95% of its quota, or its
+Claude Code login the lower [usage limit](agents.md#use-only-part-of-a-plan)
+its owner set, the subsession moves to the account with the most usage left among yours and those
 shared with you, as [usage fallback](#usage-fallback) does for every launch,
 unless the parent was launched with `--no-fallback`. The agent and model never
 change.

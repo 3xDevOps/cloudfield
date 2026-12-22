@@ -1991,6 +1991,16 @@ func TestSubsessionOptionsJudgeTheLoginDispatchUses(t *testing.T) {
 	if got := h.options(parent.ID)["claude"]; got.Status != choiceExhausted {
 		t.Fatalf("claude with both logins spent = %s (%s); want exhausted", got.Status, got.Detail)
 	}
+
+	for _, id := range []domain.LoginID{domain.DefaultLogin, work.Login} {
+		if err := h.db.SetAgentLoginUsageLimit(h.ctx, h.ada.ID, "claude", id, 60); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.svc.cfg.Usage = usageByLogin{domain.AccountOf(h.ada.ID): 70, work: 70}
+	if got := h.options(parent.ID)["claude"]; got.Status != choiceExhausted || got.Detail != "Ada's claude usage is at its 60% usage limit" {
+		t.Fatalf("claude with both logins at their usage limit = %s (%s); want exhausted at 60%%", got.Status, got.Detail)
+	}
 }
 
 // Dispatching a subsession for an owner who keeps no logins reads nothing

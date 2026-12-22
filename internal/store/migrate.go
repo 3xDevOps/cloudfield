@@ -5006,6 +5006,9 @@ CREATE TABLE run_handovers (
 	PRIMARY KEY (run_id, from_generation)
 );
 `,
+	// v213: the used percent at which sessions stop choosing a login; 100 is
+	// no limit but its plan's.
+	`ALTER TABLE agent_logins ADD COLUMN usage_limit INTEGER NOT NULL DEFAULT 100 CHECK (usage_limit BETWEEN 5 AND 100);`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
-import { creditsRefused, kindWords, loginAgent } from '@/components/agents/agent-logins'
+import { creditsRefused, kindWords, loginAgent, usageLimited } from '@/components/agents/agent-logins'
 import { Coins, KeyRound, Plus } from '@/components/icons'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -10,7 +10,7 @@ import { stationFold } from '@/components/launch/station-fold'
 import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { AgentLogin, UsageProvider } from '@/lib/types'
-import { limitWords } from '@/routes/settings/usage'
+import { loginLimit } from '@/routes/settings/usage'
 
 const automatic = '@automatic'
 const addLogin = '@add'
@@ -92,7 +92,7 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
 }) {
   const first = logins.find((login) => login.automatic)
   const known = value === '' || logins.some((login) => login.id === value)
-  const detail = (login: AgentLogin) => [kindWords(login), login.per_use && 'billed per use', !login.automatic && 'Automatic off', limitWords(usage[login.id], now)].filter(Boolean).join(' / ')
+  const detail = (login: AgentLogin) => [kindWords(login), login.per_use && 'billed per use', !login.automatic && 'Automatic off', loginLimit(usage[login.id], now, login.usage_limit)?.words].filter(Boolean).join(' / ')
   // Radix's typeahead on the closed field picks items too, and Add a login… is an action, not a value.
   const listOpen = useRef(false)
   return (
@@ -132,28 +132,34 @@ export function LoginTrigger({ value }: { value: string }) {
   )
 }
 
-/** What LoginPicker's choice does: where the session starts and moves, given `moves`, then whether it can be billed per use,
- * and to whom. */
-export function loginNotes({ logins, value, usage = {}, now, moves }: {
+/** What LoginPicker's choice does: where the session starts and moves, given `moves` and whether it may go to `otherAccounts`,
+ * then whether it can be billed per use, and to whom. */
+export function loginNotes({ logins, value, usage = {}, now, moves, otherAccounts = false }: {
   logins: AgentLogin[]
   value: string
   usage?: Record<string, UsageProvider | undefined>
   now: number
   moves: boolean
+  otherAccounts?: boolean
 }): Note[] {
   const first = logins.find((login) => login.automatic)
   const picked = logins.find((login) => login.id === value)
   if (value !== '' && !picked) return []
-  const pickedLimit = picked && limitWords(usage[picked.id], now)
+  const pickedLimit = picked && loginLimit(usage[picked.id], now, picked.usage_limit)
+  const passedOver = logins.some((login) => login.automatic && login !== picked)
+    ? ', so the session may start on your first other automatic login with usage left.'
+    : otherAccounts
+      ? ', and you have no other automatic login, so the session may start on another account with usage left.'
+      : ', but you have no other automatic login, so the session starts here.'
   const reach = perUseReach(logins, picked ?? first)
   const never = reach.length ? `: it never moves to ${orList(reach.map((login) => login.name))}` : ''
   const help = picked
     ? !moves
       ? `Stays on this login${never}.`
       : pickedLimit
-        ? picked.usage_credits && !creditsRefused(picked, now)
+        ? picked.usage_credits && !usageLimited(picked) && !creditsRefused(picked, now)
           ? 'At its limit, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.'
-          : 'At its limit, so the session may start on your first other automatic login with usage left.'
+          : `At its ${pickedLimit.own === undefined ? '' : `${pickedLimit.own}% `}limit${passedOver}`
         : picked.per_use
           ? "No usage windows: it moves on only if Anthropic reports it out of credit; otherwise it stops with Anthropic's error."
           : 'Moves to your first other automatic login with usage left when this one runs out.'

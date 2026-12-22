@@ -153,8 +153,8 @@ export function FallbackOptions({
             </ul>}
             <p className="text-ui-sm text-muted">
               {logins
-                ? "Moves at 95% usage at launch, unless the login uses usage credits, or at the vendor's limit mid-session."
-                : `At 95% of ${owner}'s usage at launch, unless the login uses usage credits, or the vendor's limit mid-session, the session moves to ${target}.`}
+                ? "Moves at 95% usage at launch, unless the login uses usage credits, at the login's own lower limit, or at the vendor's limit mid-session."
+                : `At 95% of ${owner}'s usage at launch, unless the login uses usage credits, at the login's own lower limit, or at the vendor's limit mid-session, the session moves to ${target}.`}
             </p>
           </>
         )}

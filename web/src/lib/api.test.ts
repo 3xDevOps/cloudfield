@@ -290,6 +290,7 @@ describe('agent login methods', () => {
     await api.agentLoginAutomatic('claude', 'default', false)
     await api.agentLoginShare('claude', 'default', false)
     await api.agentLoginUsageCredits('claude', 'default', true)
+    await api.agentLoginUsageLimit('claude', 'default', 60)
 
     expect(fetchSpy.mock.calls.map(([path, init]) => [path, JSON.parse(init?.body as string)])).toEqual([
       ['/api/v1/agent.login.api_key', { agent: 'codex', api_key: 'fabricated' }],
@@ -305,6 +306,7 @@ describe('agent login methods', () => {
       ['/api/v1/agent.login.automatic', { agent: 'claude', login_id: 'default', automatic: false }],
       ['/api/v1/agent.login.share', { agent: 'claude', login_id: 'default', shared: false }],
       ['/api/v1/agent.login.usage_credits', { agent: 'claude', login_id: 'default', usage_credits: true }],
+      ['/api/v1/agent.login.usage_limit', { agent: 'claude', login_id: 'default', usage_limit: 60 }],
     ])
     expect(api.agentLoginSocket('lgn-new00000001')).toContain('/ws/terminal?agent_login=lgn-new00000001&token=tok_logins')
   })

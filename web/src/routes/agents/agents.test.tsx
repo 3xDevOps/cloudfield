@@ -483,6 +483,25 @@ describe('Claude Code logins', () => {
     expect(screen.getByRole('listitem', { name: 'Login default' })).toBeDefined()
   })
 
+  it('lists a lone default login with a usage limit, so it can be set back to 100%', async () => {
+    useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-usage-limit'] } })
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, usage_limit: 60, position: 0 }]))
+    vi.mocked(api.accountList).mockResolvedValue({ accounts: [], shared_with: [] })
+    mount()
+    await flush()
+    manageLogins()
+    const limit = screen.getByRole<HTMLInputElement>('slider', { name: 'Use only up to, default' })
+    expect(limit.value).toBe('60')
+    // At 100 the server drops the lone row, and refuses a limit without an added login.
+    vi.mocked(api.agentLoginUsageLimit).mockResolvedValue({})
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, usage_limit: 100, position: 0 }]))
+    fireEvent.change(limit, { target: { value: '100' } })
+    fireEvent.blur(limit)
+    expect(api.agentLoginUsageLimit).toHaveBeenCalledWith('claude', 'default', 100)
+    await waitFor(() => expect(screen.queryByRole('slider')).toBeNull())
+    expect(screen.getByRole('listitem', { name: 'Login default' })).toBeDefined()
+  })
+
   it('lists a lone default login while a session reports usage credits in use, with no switch the server would refuse', async () => {
     useStore.setState({ info: { ...serverInfo, features: ['logins', 'logins-usage-credits'] } })
     vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ id: 'default', name: 'default', kind: 'subscription', automatic: true, shared: true, using_credits_at: new Date().toISOString(), position: 0 }]))
@@ -645,6 +664,29 @@ describe('Claude Code logins', () => {
     expect(read).toHaveBeenCalledTimes(2)
     fireEvent.click(screen.getByRole('button', { name: 'All agents' }))
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Manage logins, 2 logins' }))
+  })
+
+  it.each([
+    ['only past its own limit', 60, undefined, true],
+    ['at the plan limit too', 97, undefined, false],
+    ['past its own limit beside a signed-out one', 60, 'it holds no sign-in right now', false],
+  ])('keeps Claude Code ready while a login is %s only if its owner chose that', async (_, used, problem, ready) => {
+    vi.mocked(api.agentLoginState).mockResolvedValue(listed([{ ...two[0]!, usage_limit: 50 }, { ...two[1]!, problem }]))
+    const read = vi.mocked(api.accountUsage)
+    read.mockImplementation(async ({ login } = {}) => ({
+      account_member_id: 'alice',
+      providers: [{ provider: 'claude', status: 'ok', checked_at: '2026-11-26T10:00:00Z', windows: [{ id: 'five_hour', label: '5 hours', used_percent: login ? 20 : used }] }],
+    }))
+    onTestFinished(() => { read.mockResolvedValue({ account_member_id: 'alice', providers: [] }) })
+    mount()
+    await flush()
+    const own = used < 95
+    const line = within(claudeRow()).getByText(`default: At its ${own ? '50% ' : ''}limit (5 hours)`)
+    expect(line.className.split(' ')).toContain(own ? 'text-muted' : 'text-text')
+    expect(!!line.querySelector('svg')).toBe(!own)
+    expect(!!within(claudeRow()).queryByText('Ready')).toBe(ready)
+    expect(!!within(claudeRow()).queryByText('Needs attention')).toBe(!ready)
+    expect(!!screen.queryByText(/needs? attention/)).toBe(!ready)
   })
 
   it('keeps a failed agent list read in view while the logins are open', async () => {

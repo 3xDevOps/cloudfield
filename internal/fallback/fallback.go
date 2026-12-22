@@ -26,6 +26,22 @@ import (
 // minutes.
 const ExhaustedPercent = 95
 
+// exhausted reports whether a login that reads used counts as exhausted,
+// where limit is its owner's usage limit.
+func exhausted(used float64, limit int) bool {
+	return used >= min(float64(limit), ExhaustedPercent)
+}
+
+// Spent reports whether agent's login with the usage limit has used up
+// window, which has not reset. The limit holds for the windows a choice goes
+// by; any other, such as one model's week, runs out at ExhaustedPercent.
+func Spent(window quota.Window, agent string, limit int, now time.Time) bool {
+	if !slices.Contains(windows[agent], window.ID) {
+		limit = domain.NoUsageLimit
+	}
+	return exhausted(window.UsedPercent, limit) && (window.ResetsAt == nil || window.ResetsAt.After(now))
+}
+
 // ReadTimeout bounds how long a launch waits on one account's quota read. A
 // slower read counts as unreadable; it carries on and fills the quota cache
 // for the next launch.
@@ -123,9 +139,18 @@ func ResolveLaunchAccountIn(ctx context.Context, st store.Store, actor domain.Me
 // Measured is the highest used share of each account's quota windows, for
 // the accounts whose usage could be read, Unknown for a candidate whose
 // usage could not be read but may still be chosen, and OnCredits for a login
-// with only usage credits left. Select writes to it, so one Measured serves
-// one choice at a time.
+// with only usage credits left. ExhaustedPercent or more means exhausted
+// whatever the login's usage limit. Until Select, a login at its owner's
+// lower limit is heldAtLimit plus its reading. Select judges it by its
+// owner's settings then and writes back what it comes to: its reading, or 100
+// where a lower limit exhausts it or it is no candidate any more. So one
+// Measured serves one choice at a time.
 type Measured map[domain.Account]float64
+
+// heldAtLimit is added to the reading of a login that its lower usage limit
+// exhausts, so that Select can judge it again without another read. A
+// reading is at most 100, so a value above that is always such a login.
+const heldAtLimit = 100
 
 // Unknown is the Measured value of a candidate whose usage could not be read.
 const Unknown = -1
@@ -157,11 +182,11 @@ func Measure(ctx context.Context, st store.Store, usage QuotaReader, launcher do
 	if !ok {
 		return nil, nil
 	}
-	credits, err := spendsCredits(ctx, st, requested, harness)
+	settings, err := LoginSettings(ctx, st, requested, harness)
 	if err != nil {
 		return nil, err
 	}
-	used = withCredits(used, credits, requested, harness)
+	used = recordedAs(used, settings, requested, harness)
 	measured := Measured{requested: used}
 	if used != OnCredits && used < ExhaustedPercent {
 		return measured, nil
@@ -261,7 +286,7 @@ func measureCandidates(ctx context.Context, st store.Store, usage QuotaReader, l
 			} else if !ok {
 				used = Unknown
 			} else {
-				used = withCredits(used, c.credits, c.account, harness)
+				used = recordedAs(used, c.settings, c.account, harness)
 			}
 			mu.Lock()
 			measured[c.account] = used
@@ -282,10 +307,13 @@ type Launchable func(ctx context.Context, account domain.Account) (bool, error)
 // launch on requested and holds the shared authorization mutex until the
 // scheduler's durable launch boundary, so each candidate needs only its
 // account authorization checked here; a login Measure could not read, or
-// launchable refuses, is never chosen, and one measured OnCredits that may
-// no longer spend them counts as exhausted, which Select records in measured
-// for the caller. A requested login Measure recorded
-// as Unknown is the first Unknown candidate. Candidates come in three groups: the
+// launchable refuses, is never chosen. The usage limits and credits switches
+// are those read here, not at Measure: a login measured OnCredits that may no
+// longer spend them, or whose limit was lowered to what it reads, counts as
+// exhausted, and one whose limit was raised above its reading has usage left.
+// Select records in measured what each comes to, for the caller. A
+// requested login Measure recorded as Unknown is the first Unknown
+// candidate. Candidates come in three groups: the
 // requested account's other logins in its owner's order; the launcher's own
 // logins when the account is a teammate's and the launcher added logins;
 // and the other accounts, in the policy's order or by most usage left, each
@@ -297,18 +325,28 @@ type Launchable func(ctx context.Context, account domain.Account) (bool, error)
 // check fails is left out like a refused one, so it never fails a launch
 // that can stay on the requested login; excluded joins those failures.
 func Select(ctx context.Context, st store.Store, measured Measured, launcher domain.MemberID, requested domain.Account, harness string, workspaces []domain.WorkspaceID, policy domain.AccountFallback, launchable Launchable) (account domain.Account, excluded error) {
+	// A reading still held on return is of a login not judged, so exhausted.
+	defer func() {
+		for held, used := range measured {
+			if used > heldAtLimit {
+				measured[held] = 100
+			}
+		}
+	}()
 	if policy.Disabled {
 		return requested, nil
 	}
 	used, ok := measured[requested]
-	if used == OnCredits {
-		credits, err := spendsCredits(ctx, st, requested, harness)
+	if ok && used < ExhaustedPercent {
+		settings, err := LoginSettings(ctx, st, requested, harness)
 		if err != nil {
-			return requested, fmt.Errorf("read the requested login's usage credits: %w", err)
+			return requested, fmt.Errorf("read the requested login's usage limit and credits: %w", err)
 		}
-		if !credits || ranOutRecently(requested, harness, time.Now()) {
-			used, measured[requested] = 100, 100
+		used = settledAs(used, settings)
+		if used == OnCredits && ranOutRecently(requested, harness, time.Now()) {
+			used = 100
 		}
+		measured[requested] = used
 	}
 	if !ok || (used != Unknown && used < ExhaustedPercent) {
 		return requested, nil
@@ -316,6 +354,21 @@ func Select(ctx context.Context, st store.Store, measured Measured, launcher dom
 	candidates, err := candidates(ctx, st, launcher, requested, harness, policy)
 	if err != nil {
 		return requested, fmt.Errorf("list fallback accounts: %w", err)
+	}
+	for _, c := range candidates {
+		if share, ok := measured[c.account]; ok {
+			measured[c.account] = settledAs(share, c.settings)
+		}
+	}
+	// A requested login held at its limit is judged as a candidate too: one
+	// removed, or no longer the launcher's to use unnamed, is not among them.
+	if used > heldAtLimit {
+		if used = measured[requested]; used == OnCredits && ranOutRecently(requested, harness, time.Now()) {
+			used, measured[requested] = 100, 100
+		}
+		if used < ExhaustedPercent {
+			return requested, nil
+		}
 	}
 	var (
 		failures []error
@@ -342,7 +395,9 @@ func Select(ctx context.Context, st store.Store, measured Measured, launcher dom
 		if !ok || used >= ExhaustedPercent || (used == Unknown && unknown != nil) {
 			continue
 		}
-		if used == OnCredits && (!c.credits || ranOutRecently(c.account, harness, time.Now())) {
+		// A run-out is noted without the mutex, so the mark is read here, not
+		// before the candidates ahead were checked.
+		if used == OnCredits && ranOutRecently(c.account, harness, time.Now()) {
 			measured[c.account] = 100
 			continue
 		}
@@ -440,8 +495,8 @@ type candidate struct {
 	// legacy: neither the launcher, the requested account nor the
 	// candidate's account keeps an added login.
 	legacy bool
-	// credits: the login's owner lets sessions spend its usage credits.
-	credits bool
+	// settings is the login's row, or what LoginSettings gives without one.
+	settings domain.AgentLogin
 }
 
 // candidates lists the logins a run of launcher on requested may move to.
@@ -504,11 +559,11 @@ func candidates(ctx context.Context, st store.Store, launcher domain.MemberID, r
 // login alone. added reports whether added logins participate in selection.
 func accountLogins(ctx context.Context, st store.Store, launcher, member domain.MemberID, harness string) (logins []candidate, added bool, err error) {
 	if harness == "codex" {
-		return []candidate{{account: domain.AccountOf(member)}}, false, nil
+		return []candidate{{account: domain.AccountOf(member), settings: unsetLogin}}, false, nil
 	}
 	rows, err := st.ListAgentLogins(ctx, member, harness)
 	if err != nil || len(rows) == 0 {
-		return []candidate{{account: domain.AccountOf(member)}}, false, err
+		return []candidate{{account: domain.AccountOf(member), settings: unsetLogin}}, false, err
 	}
 	var out []candidate
 	for _, row := range rows {
@@ -519,7 +574,7 @@ func accountLogins(ctx context.Context, st store.Store, launcher, member domain.
 		if row.ID.Added() {
 			account.Login = row.ID
 		}
-		out = append(out, candidate{account: account, credits: row.UsageCredits})
+		out = append(out, candidate{account: account, settings: row})
 	}
 	return out, hasAddedLogin(rows), nil
 }
@@ -528,23 +583,64 @@ func hasAddedLogin(rows []domain.AgentLogin) bool {
 	return slices.ContainsFunc(rows, func(l domain.AgentLogin) bool { return l.ID.Added() })
 }
 
-// spendsCredits reports whether account's owner lets sessions spend the
-// login's usage credits at its plan limit.
-func spendsCredits(ctx context.Context, st store.Store, account domain.Account, harness string) (bool, error) {
+// unsetLogin is a default login whose owner keeps no row for it, with its
+// usage limit and credits as they start.
+var unsetLogin = domain.AgentLogin{UsageLimit: domain.NoUsageLimit}
+
+// LoginSettings is account's login of harness, with its owner's usage limit
+// and usage credits switch.
+func LoginSettings(ctx context.Context, st store.Store, account domain.Account, harness string) (domain.AgentLogin, error) {
 	logins, err := st.ListAgentLogins(ctx, account.Member, harness)
 	id := cmp.Or(account.Login, domain.DefaultLogin)
-	return slices.ContainsFunc(logins, func(l domain.AgentLogin) bool { return l.ID == id && l.UsageCredits }), err
+	if i := slices.IndexFunc(logins, func(l domain.AgentLogin) bool { return l.ID == id }); i >= 0 {
+		return logins[i], err
+	}
+	return unsetLogin, err
 }
 
-// withCredits is the Measured value of a login whose windows read used:
-// used itself below its plan limit or where its owner does not let sessions
-// spend its usage credits. At the limit it is OnCredits, until it ran out:
-// no read shows its credits.
-func withCredits(used float64, credits bool, account domain.Account, harness string) float64 {
-	if !credits || used < ExhaustedPercent || ranOutRecently(account, harness, time.Now()) {
+// atReading is what a login whose windows read used comes to by its owner's
+// settings: used itself below its limit, and 100 at a usage limit its owner
+// lowered. At the plan's it is OnCredits where its owner lets sessions spend
+// its usage credits, unless it ran out, which no read shows and the caller
+// checks.
+func atReading(used float64, login domain.AgentLogin) float64 {
+	switch {
+	case !exhausted(used, login.UsageLimit):
+		return used
+	case login.UsageLimit < domain.NoUsageLimit:
+		return 100
+	case login.SpendsCredits():
+		return OnCredits
+	}
+	return used
+}
+
+// recordedAs is the value Measure records for a login whose windows read
+// used, for Select to judge again: at a usage limit its owner lowered, the
+// reading over heldAtLimit.
+func recordedAs(used float64, login domain.AgentLogin, account domain.Account, harness string) float64 {
+	if login.UsageLimit < domain.NoUsageLimit && exhausted(used, login.UsageLimit) {
+		return heldAtLimit + used
+	}
+	value := atReading(used, login)
+	if value == OnCredits && ranOutRecently(account, harness, time.Now()) {
 		return used
 	}
-	return OnCredits
+	return value
+}
+
+// settledAs is what a value Measure recorded comes to by login's settings
+// now. One from ExhaustedPercent to 100 stays: it can stand for a login its
+// run already used.
+func settledAs(used float64, login domain.AgentLogin) float64 {
+	switch {
+	case used > heldAtLimit:
+		return atReading(used-heldAtLimit, login)
+	case used == OnCredits && !login.SpendsCredits(),
+		used >= 0 && used < ExhaustedPercent && exhausted(used, login.UsageLimit):
+		return 100
+	}
+	return used
 }
 
 // usedPercent reports the highest used share of account's quota windows in

@@ -287,6 +287,7 @@ div.xterm .xterm-viewport {
   --tone-strong: 22%;
   --lane-tint: 16%;
   --field-focus-ring: 60%;
+  --slider-track: 56%;
   --mark-tile-dim: 68%;
   --mark-tile-mid: 84%;
 
@@ -371,6 +372,7 @@ div.xterm .xterm-viewport {
   --tone-strong: 33%;
   --lane-tint: 26%;
   --field-focus-ring: 45%;
+  --slider-track: 42%;
   --mark-tile-dim: 49%;
   --mark-tile-mid: 72%;
 
@@ -543,6 +545,54 @@ div.xterm .xterm-viewport {
 }
 
 /* A group label over a list; the only uppercase text and the only added tracking. */
+/* The Slider's track and thumb. The focus ring goes round the thumb: round the input it would cross the text above and
+   below. Forced colours keep the browser's own drawing and the input's ring. */
+@utility slider {
+  @media not (forced-colors: active) {
+    appearance: none;
+    background: transparent;
+    outline: none !important;
+    --track: linear-gradient(to right, var(--accent-mark) var(--filled), color-mix(in srgb, var(--text) var(--slider-track), transparent) 0);
+    &::-webkit-slider-runnable-track {
+      height: 0.25rem;
+      border-radius: var(--radius-control);
+      background: var(--track);
+    }
+    &::-moz-range-track {
+      height: 0.25rem;
+      border-radius: var(--radius-control);
+      background: var(--track);
+    }
+    &::-webkit-slider-thumb {
+      appearance: none;
+      width: 1rem;
+      height: 1rem;
+      margin-top: -0.375rem;
+      border-radius: 50%;
+      background: var(--text);
+      box-shadow: var(--thumb-shadow);
+    }
+    &::-moz-range-thumb {
+      width: 1rem;
+      height: 1rem;
+      border: 0;
+      border-radius: 50%;
+      background: var(--text);
+      box-shadow: var(--thumb-shadow);
+    }
+    @variant focus-visible {
+      &::-webkit-slider-thumb {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 2px;
+      }
+      &::-moz-range-thumb {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 2px;
+      }
+    }
+  }
+}
+
 @utility text-eyebrow {
   font-size: 10px;
   line-height: 16px;
