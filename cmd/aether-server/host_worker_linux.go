@@ -55,8 +55,6 @@ type workerParts struct {
 	Basis   func() (fleetsession.Basis, error)
 	Share   func(team teamkey.Key) (fleetsession.Share, bool, error)
 	Project fleetsession.Projection
-	// Taps acts on the network taps of one team's VMs and no other's.
-	Taps workercheck.Taps
 	// Inventory carries this machine's inventory to the fleet service.
 	Inventory workerinventory.Exchange
 	// StateName and StateTarget are the one directory every session's
@@ -69,9 +67,6 @@ func (p workerParts) check() error {
 	var missing []string
 	if p.Slices == nil || p.Basis == nil || p.Share == nil || p.Project == nil {
 		missing = append(missing, "the operator's values for a team's slice and its part of this machine")
-	}
-	if p.Taps == nil {
-		missing = append(missing, "what cuts one team's VMs off the network")
 	}
 	if p.Inventory == nil {
 		missing = append(missing, "where the fleet service takes its inventory")
@@ -185,10 +180,14 @@ var workerExportBudgets = linkwire.ExportBudgets{Header: 10 * time.Minute, Idle:
 // workerConnect makes and serves one connection to a team's controller
 // under the enrolment this machine has when it dials, so a certificate
 // the fleet service renewed is the one presented.
-func workerConnect(dir string, sessions *fleetsession.Sessions, streams teamend.Streams) fleetsession.Connect {
+func workerConnect(dir string, sessions *fleetsession.Sessions, kept *keptApart, streams teamend.Streams) fleetsession.Connect {
 	return func(ctx context.Context, target workercheck.DialTarget, d *fleetsession.Dialed) error {
 		key, joined, _, err := fleetlink.Enrolment(dir, time.Now())
 		if err != nil {
+			return err
+		}
+		// No link opens to an address the VMs can still reach.
+		if err = kept.dialing(ctx, target); err != nil {
 			return err
 		}
 		err = teamend.Serve(ctx, teamend.Conn{
@@ -212,6 +211,51 @@ func workerConnect(dir string, sessions *fleetsession.Sessions, streams teamend.
 		}
 		return err
 	}
+}
+
+// keptApart is the addresses no VM of this machine reaches: the fleet
+// service's and each team's controller's, as this machine last dialed it.
+// set takes the whole of them at every change, one call at a time
+// ((*vm.TeamTaps).SetAddresses).
+type keptApart struct {
+	set     func(ctx context.Context, addrs []netip.Addr) error
+	resolve func(ctx context.Context, host string) ([]netip.Addr, error)
+	service []netip.Addr
+
+	mu sync.Mutex
+	// of is each team's controller addresses, as given to set last.
+	of map[teamkey.Key][]netip.Addr
+}
+
+// dialing keeps the VMs off the controller at target before this machine
+// dials it. A team's earlier addresses are kept until set has taken its
+// new ones, and an error leaves the earlier ones the team's.
+func (k *keptApart) dialing(ctx context.Context, target workercheck.DialTarget) error {
+	host, _, err := net.SplitHostPort(target.Address)
+	if err != nil {
+		return fmt.Errorf("host serve: the address of team %s's controller: %w", target.Team, err)
+	}
+	found, err := k.resolve(ctx, host)
+	if err != nil || len(found) == 0 {
+		return fmt.Errorf("host serve: resolve team %s's controller, which the VMs must not reach: %w", target.Team, errors.Join(err, errors.New("it has no address")))
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	earlier := k.of[target.Team]
+	if slices.Equal(earlier, found) {
+		return nil
+	}
+	all := slices.Concat(k.service, found)
+	// The team's own earlier ones stay until the call has succeeded.
+	for _, addrs := range k.of {
+		all = append(all, addrs...)
+	}
+	slices.SortFunc(all, func(x, y netip.Addr) int { return x.Compare(y) })
+	if err = k.set(ctx, slices.Compact(all)); err != nil {
+		return fmt.Errorf("host serve: keep the VMs off team %s's controller: %w", target.Team, err)
+	}
+	k.of[target.Team] = found
+	return nil
 }
 
 // inventoryEvery is how often a machine sends what it holds: as often as
@@ -293,16 +337,26 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if err = engine.StartNetwork(ctx, service); err != nil {
 		return err
 	}
-	// Nothing here lets one team's VMs connect while another's stay
-	// blocked, so none opens a connection.
-	if err = engine.BlockNewConnections(ctx, true); err != nil {
-		return err
-	}
 	pushed := egress.NewPushed()
 	proxy := egress.New(engine, pushed, noTimeline{})
 	proxy.Block(service)
 	if _, err = proxy.Prepare(ctx); err != nil {
 		return fmt.Errorf("host serve: start the egress proxy: %w", err)
+	}
+	taps, err := engine.TeamTaps()
+	if err != nil {
+		return err
+	}
+	kept := &keptApart{
+		set:     func(setting context.Context, addrs []netip.Addr) error { return taps.SetAddresses(setting, proxy, addrs) },
+		resolve: func(resolving context.Context, host string) ([]netip.Addr, error) {
+			return net.DefaultResolver.LookupNetIP(resolving, "ip", host)
+		},
+		service: service, of: map[teamkey.Key][]netip.Addr{},
+	}
+	// Before any link opens: the fleet service's addresses alone.
+	if err = kept.set(ctx, service); err != nil {
+		return fmt.Errorf("host serve: keep the VMs off the fleet service: %w", err)
 	}
 	defer func() { err = errors.Join(err, proxy.Close()) }()
 	if err = fleetlink.ClearStarting(dir); err != nil {
@@ -319,7 +373,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		Receipt:   func(teamkey.Key, string) bool { return false },
 		Lifecycle: workerLifecycle,
 	}
-	fence, err := workercheck.NewFence(workercheck.DefaultFenceTimes, manager, parts.Taps)
+	fence, err := workercheck.NewFence(workercheck.DefaultFenceTimes, manager, taps)
 	if err != nil {
 		return err
 	}
@@ -419,7 +473,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if err != nil {
 		return err
 	}
-	connect := workerConnect(dir, sessions, teamend.Streams{
+	connect := workerConnect(dir, sessions, kept, teamend.Streams{
 		Residents: residents,
 		Stage: &teamend.Stage{
 			Sessions: sessions, Disks: disks, Scratch: staging, Turn: residents.Staged,
