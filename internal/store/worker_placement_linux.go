@@ -166,7 +166,7 @@ func (d *DB) PlaceRunOnWorker(ctx context.Context, run domain.RunID, generation 
 			return readErr == nil && p == (WorkerPlacement{State: WorkerPlaced, Worker: worker, Generation: generation}), nil
 		}
 		_, err = tx.ExecContext(ctx,
-			`UPDATE worker_placements SET state = ?, changed_at = ? WHERE run_id = ?`, WorkerPlaced, at, run)
+			`UPDATE worker_placements SET state = ?, made = ?, changed_at = ? WHERE run_id = ?`, WorkerPlaced, generation, at, run)
 		return true, err
 	})
 }
@@ -282,6 +282,21 @@ func (d *DB) WorkerCallOpen(ctx context.Context, run domain.RunID, generation in
 		return false, fmt.Errorf("store: read the open worker call of %s: %w", run, err)
 	}
 	return open, nil
+}
+
+// WorkerGenerationMade is the newest generation of run a worker answered
+// that it made, and 0 for a session on workers that never had a VM: only
+// that session's checkout may be made anew.
+func (d *DB) WorkerGenerationMade(ctx context.Context, run domain.RunID) (int64, error) {
+	var made int64
+	err := d.db.QueryRowContext(ctx, `SELECT made FROM worker_placements WHERE run_id = ?`, run).Scan(&made)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("store: read the made generation of %s: %w", run, err)
+	}
+	return made, nil
 }
 
 // WorkerCallCount is how many calls are recorded for generation of run.

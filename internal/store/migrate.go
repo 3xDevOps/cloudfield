@@ -5010,12 +5010,15 @@ CREATE TABLE run_handovers (
 	// session for one of this server. worker_calls is the calls the
 	// server makes on such a VM after its first boot, numbered from 4. A
 	// machine that joins takes no ID such a session's machine holds, so a
-	// worker's name never reads as a joined machine. Times are nanoseconds.
+	// worker's name never reads as a joined machine. made is the newest
+	// generation a worker answered that it made, 0 while none did: only
+	// such a session's checkout is made anew. Times are nanoseconds.
 	`
 CREATE TABLE worker_placements (
 	run_id     TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
 	state      TEXT NOT NULL CHECK (state IN ('unplaced', 'placing', 'placed', 'releasing')),
 	cause      TEXT NOT NULL DEFAULT '',
+	made       INTEGER NOT NULL DEFAULT 0 CHECK (made >= 0),
 	changed_at INTEGER NOT NULL
 );
 CREATE TABLE worker_calls (
