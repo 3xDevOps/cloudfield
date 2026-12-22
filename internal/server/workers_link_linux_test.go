@@ -12,6 +12,7 @@ import (
 	"io"
 	"maps"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -52,9 +53,16 @@ type linkEnd struct {
 	mu sync.Mutex
 	// calls is each call taken: "create", "boot" or its op.
 	calls []string
-	// stages is the header of each stage stream that was committed.
-	stages []linkwire.Header
-	thaws  int
+	// stages is the header of each stage stream that was committed, and
+	// refused that of each one refused: as a worker does, it takes no
+	// stage, fresh checkout or discard for a create it already made.
+	stages, refused []linkwire.Header
+	made            map[string]bool
+	thaws           int
+}
+
+func linkMade(run string, generation int64) string {
+	return run + "/" + strconv.FormatInt(generation, 10)
 }
 
 func (l *linkEnd) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
@@ -70,6 +78,9 @@ func (l *linkEnd) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.Ca
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.calls = append(l.calls, call)
+	if call == "create" {
+		l.made[linkMade(req.GetRunId(), req.GetGeneration())] = true
+	}
 	return &hostpb.CallReply{OpId: req.GetOpId(), Status: hostcall.StatusDone}, nil
 }
 
@@ -107,7 +118,20 @@ func (l *linkEnd) stage(nc ssh.NewChannel) {
 			size += image.Size
 		}
 	}
-	if _, err = io.CopyN(io.Discard, ch, size); err != nil || linkwire.WriteLine(ch, linkwire.Taken) != nil {
+	if _, err = io.CopyN(io.Discard, ch, size); err != nil {
+		return
+	}
+	l.mu.Lock()
+	refuse := l.made[linkMade(h.Run, h.Generation)]
+	if refuse {
+		l.refused = append(l.refused, h)
+	}
+	l.mu.Unlock()
+	if refuse {
+		_ = linkwire.WriteLine(ch, linkwire.Refused)
+		return
+	}
+	if linkwire.WriteLine(ch, linkwire.Taken) != nil {
 		return
 	}
 	if line, lineErr := linkwire.ReadLine(ch); lineErr != nil || line != linkwire.Commit {
@@ -117,6 +141,13 @@ func (l *linkEnd) stage(nc ssh.NewChannel) {
 	l.stages = append(l.stages, h)
 	l.mu.Unlock()
 	_ = linkwire.WriteLine(ch, linkwire.Taken)
+}
+
+// refusals is the stage streams the worker's end refused so far.
+func (l *linkEnd) refusals() []linkwire.Header {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]linkwire.Header(nil), l.refused...)
 }
 
 // took is what the worker's end took so far.
@@ -182,7 +213,7 @@ func (b *linkBed) link(t *testing.T, worker string) *linkEnd {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := &linkEnd{}
+	l := &linkEnd{made: map[string]bool{}}
 	l.client, err = ssh.Dial("tcp", b.addr, &ssh.ClientConfig{
 		User: linkwire.UserWorker, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
 		HostKeyCallback: ssh.FixedHostKey(b.hostKey), Timeout: 30 * time.Second,
@@ -254,16 +285,30 @@ func (b *linkBed) link(t *testing.T, worker string) *linkEnd {
 	}
 }
 
-// A session whose worker is lost is replaced over real links, from what
-// the controller stored of it stopped: the destination is given the state
-// disk and the parked checkout, its sandbox is made and not started, the
-// session is handed over to it with its streams, and only its later boot
-// starts it. Nothing is sent to it while the loss's authority does not
-// confirm the pair, and the worker that was lost reaches nothing after.
-func TestAParkedSessionIsReplacedOverItsWorkersLinks(t *testing.T) {
+// parkedCase is a session over real links whose sandbox on w0 was made,
+// served and started through the runtime's own calls and then stored
+// stopped, with its state disk and parked checkout, and whose replacement
+// at generation 2 is prepared and would be selected on w1.
+type parkedCase struct {
+	e             *evidenceSite
+	ctx           context.Context
+	lost, taking  *linkEnd
+	run           domain.RunID
+	id            string
+	lostEnd       ssh.Channel
+	ports         map[uint32]string
+	state, parked string
+	point         artifact.Point
+	proof         *replacementProof
+	// call is one of the runtime's own calls on the session.
+	call func(op string, generation int64, spec *hostpb.HostSpec) error
+}
+
+func newParkedCase(t *testing.T) *parkedCase {
+	t.Helper()
 	b := newLinkBed(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
-	defer cancel()
+	t.Cleanup(cancel)
 	e, s := b.e, b.e.s
 	s.basePack = func(_ context.Context, _ domain.WorkspaceID, base string, w io.Writer) error {
 		_, err := w.Write([]byte("pack of " + base))
@@ -371,6 +416,26 @@ func TestAParkedSessionIsReplacedOverItsWorkersLinks(t *testing.T) {
 	}
 	proof := &replacementProof{lostAt: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), prepared: vm.Prepared{Spec: next, Ports: maps.Clone(ports), Layout: nextLayout}, layout: layout}
 	s.replace = proof.replace(id)
+	return &parkedCase{e: e, ctx: ctx, lost: lost, taking: taking, run: run, id: id, lostEnd: lostEnd, ports: ports, state: state, parked: parked, point: point, proof: proof, call: call}
+}
+
+// A session whose worker is lost is replaced over real links, from what
+// the controller stored of it stopped: the destination is given the state
+// disk and the parked checkout, its sandbox is made and not started, the
+// session is handed over to it with its streams, and only its later boot
+// starts it. Nothing is sent to it while the loss's authority does not
+// confirm the pair, and the worker that was lost reaches nothing after.
+func TestAParkedSessionIsReplacedOverItsWorkersLinks(t *testing.T) {
+	c := newParkedCase(t)
+	ctx, s, run, id := c.ctx, c.e.s, c.run, c.id
+	lost, taking, lostEnd, ports, proof, call := c.lost, c.taking, c.lostEnd, c.ports, c.proof, c.call
+	state, parked, point := c.state, c.parked, c.point
+	var (
+		err    error
+		got    string
+		calls  string
+		stages []linkwire.Header
+	)
 
 	// Not confirmed: nothing is sent to w1.
 	proof.armed, proof.allow = true, 0
