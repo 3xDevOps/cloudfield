@@ -307,9 +307,10 @@ func syntheticParts() workerParts {
 			weight.Paused, weight.Stopped = 0, 0
 			return admission, weight, nil
 		},
-		Addresses: func() ([]netip.Addr, error) { return syntheticAddresses, nil },
-		Inventory: noInventory{},
-		StateName: "var/lib/state", StateTarget: "/var/lib/state",
+		Addresses:      func() ([]netip.Addr, error) { return syntheticAddresses, nil },
+		CheckAddresses: func(context.Context) error { return nil },
+		Inventory:      noInventory{},
+		StateName:      "var/lib/state", StateTarget: "/var/lib/state",
 	}
 }
 

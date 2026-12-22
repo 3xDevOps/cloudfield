@@ -43,10 +43,10 @@ import (
 	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
 )
 
-// workerParts is what a machine that makes session VMs needs and nothing
-// on it supplies yet. Every one is required: a machine that lacks one
-// serves no session.
+// workerParts is what a machine that makes session VMs needs. A machine
+// that lacks one serves no session.
 type workerParts struct {
+	Joined *fleetlink.Joined
 	// Slices is the operator's values for this machine's team slices.
 	Slices *teamslice.Settings
 	// Basis is the machine's figures and their revision, Share the part of
@@ -63,6 +63,8 @@ type workerParts struct {
 	// orders this machine holds do not name them all, so a machine with
 	// no such set lets no VM run.
 	Addresses func() ([]netip.Addr, error)
+	// CheckAddresses confirms the installed set is still current before lift.
+	CheckAddresses func(context.Context) error
 	// Inventory carries this machine's inventory to the fleet service.
 	Inventory interface {
 		workerinventory.Exchange
@@ -79,7 +81,7 @@ func (p workerParts) check() error {
 	if p.Slices == nil || p.Basis == nil || p.Share == nil || p.Project == nil {
 		missing = append(missing, "the operator's values for a team's slice and its part of this machine")
 	}
-	if p.Addresses == nil {
+	if p.Addresses == nil || p.CheckAddresses == nil {
 		missing = append(missing, "the addresses its VMs must not reach")
 	}
 	if p.Inventory == nil {
@@ -257,9 +259,9 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if err = serversetup.CheckKVM(kvmDevice); err != nil {
 		return fmt.Errorf("host serve: this machine makes no session VM: %w", err)
 	}
-	joined, err := fleetlink.ReadJoined(dir)
-	if err != nil {
-		return err
+	joined := parts.Joined
+	if joined == nil {
+		return errors.New("host serve: no verified worker enrolment")
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -406,7 +408,9 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 			_, prepareErr := proxy.Prepare(preparing)
 			prepared = prepareErr == nil
 			return prepareErr
-		}, freezer.Lift)
+		}, func(lifting context.Context) error {
+			return parts.lift(lifting, dir, freezer.Lift)
+		})
 	if err != nil {
 		return err
 	}
@@ -511,6 +515,25 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		})
 		return fleetlink.Serve(serving, dir, link)
 	})
+}
+
+// Settling may have taken new settings or a renewed certificate. The
+// inventory peer and protected addresses were bound before that exchange.
+func (p workerParts) lift(ctx context.Context, dir string, lift func(context.Context) error) error {
+	current, err := fleetlink.ReadJoined(dir)
+	if err != nil {
+		return err
+	}
+	j := p.Joined
+	if current.Endpoint != j.Endpoint || current.Operator != j.Operator || current.CellID != j.CellID ||
+		current.WorkerID != j.WorkerID || current.MachineCertificate != j.MachineCertificate ||
+		current.Anchor != j.Anchor || current.Settings.BuildSHA256 != j.Settings.BuildSHA256 {
+		return errors.New("host serve: the worker enrolment or build changed during startup")
+	}
+	if err := p.CheckAddresses(ctx); err != nil {
+		return fmt.Errorf("host serve: confirm the installed addresses: %w", err)
+	}
+	return lift(ctx)
 }
 
 const workerResourcesEnv = "CLOUDFIELD_WORKER_RESOURCES"
