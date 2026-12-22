@@ -57,7 +57,8 @@ type workerStreams[C streamConn] struct {
 	placed func(session string, generation int64) (worker string, err error)
 	homes  sessionHomes
 	// dir holds one file a served session, so that a restarted controller
-	// serves the VMs it left running.
+	// serves the VMs it left running and a stopped VM boots with what its
+	// create was served.
 	dir    string
 	tunnel *hosttunnel.Primary
 
@@ -71,8 +72,12 @@ type workerStreams[C streamConn] struct {
 type workerRoute struct {
 	Worker     string `json:"worker"`
 	Generation int64  `json:"generation"`
-	// Home is whether the VM has a home, served by the session's unit.
-	Home bool `json:"home"`
+	// Files is the session's own home, which its unit serves, and nil for
+	// a VM with none.
+	Files *home.Config `json:"files,omitempty"`
+	// Stopped is a route whose VM was stopped: it carries no stream and
+	// its home's unit does not run, until Routed.
+	Stopped bool `json:"stopped,omitempty"`
 	// Sockets is the socket on this machine of each port the session's
 	// own mounts forward.
 	Sockets map[uint32]string `json:"sockets,omitempty"`
@@ -93,7 +98,7 @@ func newWorkerStreams[C streamConn](dataDir, dir string, homes sessionHomes,
 	s := &workerStreams[C]{reach: reach, placed: placed, homes: homes, dir: dir, routes: map[string]workerRoute{}}
 	s.tunnel = hosttunnel.NewPrimary(guestOpener[C]{reach: reach}, func(run string) string {
 		// Called by the tunnel's Route alone, which runs with mu held.
-		if !s.routes[run].Home {
+		if s.routes[run].Files == nil {
 			return ""
 		}
 		return hosthome.Socket(dataDir, run)
@@ -143,7 +148,23 @@ func (r workerRoute) check() error {
 // route puts r in place for run. mu is held, or s is not yet shared.
 func (s *workerStreams[C]) route(run string, r workerRoute) {
 	s.routes[run] = r
+	if r.Stopped {
+		s.tunnel.End(run)
+		return
+	}
 	s.tunnel.Route(run, domain.HostID(r.Worker), r.Generation, r.Sockets)
+}
+
+// store writes r as the stored route of run.
+func (s *workerStreams[C]) store(run, path string, r workerRoute) error {
+	data, err := json.Marshal(r)
+	if err == nil {
+		err = selfupdate.WriteFileAtomic(path, data)
+	}
+	if err != nil {
+		return fmt.Errorf("server: store the route of session %s: %w", run, err)
+	}
+	return nil
 }
 
 func (s *workerStreams[C]) file(run string) (string, error) {
@@ -183,12 +204,8 @@ func (s *workerStreams[C]) Serve(ctx context.Context, run string, generation int
 	if err != nil {
 		return fmt.Errorf("server: serve the streams of session %s: %w", run, err)
 	}
-	r := workerRoute{Worker: worker, Generation: generation, Home: files != nil, Sockets: ports}
+	r := workerRoute{Worker: worker, Generation: generation, Files: files, Sockets: ports}
 	if err = r.check(); err != nil {
-		return fmt.Errorf("server: serve the streams of session %s: %w", run, err)
-	}
-	data, err := json.Marshal(r)
-	if err != nil {
 		return fmt.Errorf("server: serve the streams of session %s: %w", run, err)
 	}
 	s.mu.Lock()
@@ -198,8 +215,8 @@ func (s *workerStreams[C]) Serve(ctx context.Context, run string, generation int
 	}
 	// The route is stored before the unit starts, so that a controller
 	// that stops between the two finds the unit to stop.
-	if err = selfupdate.WriteFileAtomic(path, data); err != nil {
-		return fmt.Errorf("server: store the route of session %s: %w", run, err)
+	if err = s.store(run, path, r); err != nil {
+		return err
 	}
 	if files != nil {
 		if err = s.homes.Start(ctx, run, *files); err != nil {
@@ -210,10 +227,78 @@ func (s *workerStreams[C]) Serve(ctx context.Context, run string, generation int
 	return nil
 }
 
-// End closes every stream of run, stops its home and forgets its route:
-// when its VM is released, removed or lost, and when a create is refused
-// after Serve. A stopped VM that stays on its worker keeps its route. An
-// error leaves the stored route, and End is to be called again.
+// Routed is nil once the VM of run at generation on worker is served
+// what Serve last took for exactly that generation and worker, while its
+// create stands there: the lifecycle asks before each boot. A route that
+// Ended stopped is served again, from what is stored; one that is served
+// is left as it is. With nothing stored for that generation it is an
+// error, and the VM is not to boot.
+func (s *workerStreams[C]) Routed(ctx context.Context, run domain.RunID, worker string, generation int64) error {
+	path, err := s.file(string(run))
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.routes[string(run)]
+	if !ok || r.Worker != worker || r.Generation != generation {
+		return fmt.Errorf("server: nothing is served for generation %d of session %s on worker %q", generation, run, worker)
+	}
+	switch on, placedErr := s.placed(string(run), generation); {
+	case placedErr != nil:
+		return fmt.Errorf("server: serve the streams of session %s: %w", run, placedErr)
+	case on != worker:
+		return fmt.Errorf("server: generation %d of session %s is made on another worker", generation, run)
+	}
+	if !r.Stopped {
+		return nil
+	}
+	// The unit may still run if the stop that Ended asked for failed.
+	if err = s.homes.Stop(ctx, string(run)); err != nil {
+		return fmt.Errorf("server: stop the home of session %s: %w", run, err)
+	}
+	if r.Files != nil {
+		if err = s.homes.Start(ctx, string(run), *r.Files); err != nil {
+			return fmt.Errorf("server: serve the home of session %s: %w", run, err)
+		}
+	}
+	r.Stopped = false
+	if err = s.store(string(run), path, r); err != nil {
+		return err
+	}
+	s.route(string(run), r)
+	return nil
+}
+
+// Ended closes every stream of run and stops its home, once its VM of
+// generation stopped, and keeps what is stored for Routed at its next
+// boot. A route of another generation is left alone.
+func (s *workerStreams[C]) Ended(ctx context.Context, run domain.RunID, generation int64) error {
+	path, err := s.file(string(run))
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.routes[string(run)]
+	if !ok || r.Generation != generation {
+		return nil
+	}
+	r.Stopped = true
+	if err = s.store(string(run), path, r); err != nil {
+		return err
+	}
+	s.route(string(run), r)
+	if err = s.homes.Stop(ctx, string(run)); err != nil {
+		return fmt.Errorf("server: stop the home of session %s: %w", run, err)
+	}
+	return nil
+}
+
+// End closes every stream of run, stops its home and forgets what is
+// stored for it: when its VM is released, removed or lost, and when a
+// create is refused after Serve. An error leaves the stored route, and
+// End is to be called again.
 func (s *workerStreams[C]) End(ctx context.Context, run string) error {
 	path, err := s.file(run)
 	if err != nil {
@@ -264,7 +349,7 @@ func (s *workerStreams[C]) routed(ctx context.Context, conn C, run string, gener
 	s.mu.Lock()
 	r, ok := s.routes[run]
 	s.mu.Unlock()
-	if !ok || r.Generation != generation {
+	if !ok || r.Stopped || r.Generation != generation {
 		return workerRoute{}, errNoWorkerSession
 	}
 	on, _, err := s.reach(ctx, r.Worker)
@@ -301,7 +386,7 @@ func (s *workerStreams[C]) DialGuest(ctx context.Context, run string, port uint3
 	s.mu.Lock()
 	r, ok := s.routes[run]
 	s.mu.Unlock()
-	if !ok {
+	if !ok || r.Stopped {
 		return nil, fmt.Errorf("%w: %s", hosttunnel.ErrNoRoute, run)
 	}
 	switch worker, err := s.placed(run, r.Generation); {

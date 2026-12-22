@@ -693,3 +693,94 @@ func TestWorkerDialGuestUsesTheCurrentLink(t *testing.T) {
 		t.Fatalf("a refused DialGuest opened a stream")
 	}
 }
+
+// A route that Ended stopped carries nothing, also after a restart, and
+// Routed serves it again from what was stored: the same home and sockets,
+// for exactly the generation and worker that were served. Routed changes
+// nothing of a route that is served, and Ended nothing of another
+// generation's.
+func TestWorkerRouteStopsAndIsServedAgain(t *testing.T) {
+	t.Parallel()
+	b := newStreamBench(t)
+	ctx := context.Background()
+	conn := &streamTestConn{name: "worker-a"}
+	b.link("worker-a", conn)
+	b.make("run-a", 1, "worker-a")
+	echoSocket(t, hosthome.Socket(b.dataDir, "run-a"), "home-a")
+	echoSocket(t, filepath.Join(b.dataDir, "a.sock"), "socket-a")
+	b.serve(t, "run-a", 1, map[uint32]string{1025: filepath.Join(b.dataDir, "a.sock")})
+	b.homes.took()
+	client := b.workerEnd(t, conn)
+	open := func(port uint32) (ssh.Channel, error) {
+		ch, reqs, err := client.OpenChannel(hostproto.ChannelStream, streamTarget(t, "run-a", 1, port))
+		if err == nil {
+			go ssh.DiscardRequests(reqs)
+		}
+		return ch, err
+	}
+	ch, err := open(home.Port)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err = b.streams.Ended(ctx, "run-a", 2); err != nil {
+		t.Fatal(err)
+	}
+	if got := askStream(t, ch, "hello"); got != "home-a:hello" {
+		t.Fatalf("after another generation ended the stream answered %q", got)
+	}
+	if err = b.streams.Routed(ctx, "run-a", "worker-a", 1); err != nil {
+		t.Fatalf("Routed for a route that is served: %v", err)
+	}
+	if calls := b.homes.took(); len(calls) != 0 {
+		t.Fatalf("a route that is served reached the homes: %v", calls)
+	}
+
+	if err = b.streams.Ended(ctx, "run-a", 1); err != nil {
+		t.Fatal(err)
+	}
+	closesWithin(t, "the stream of a stopped route", ch)
+	if got := strings.Join(b.homes.took(), "; "); got != "stop run-a" {
+		t.Fatalf("Ended: %q", got)
+	}
+	b.restart(t)
+	if _, err = open(home.Port); err == nil {
+		t.Fatal("a stopped route carried a stream after a restart")
+	}
+	if _, err = b.streams.DialGuest(ctx, "run-a", 1024); !errors.Is(err, hosttunnel.ErrNoRoute) {
+		t.Fatalf("DialGuest on a stopped route: %v", err)
+	}
+
+	for name, routed := range map[string]func() error{
+		"a session nothing was served for": func() error { return b.streams.Routed(ctx, "run-x", "worker-a", 1) },
+		"another generation":               func() error { return b.streams.Routed(ctx, "run-a", "worker-a", 2) },
+		"another worker":                   func() error { return b.streams.Routed(ctx, "run-a", "worker-b", 1) },
+	} {
+		if err = routed(); err == nil {
+			t.Fatalf("Routed for %s: nil", name)
+		}
+	}
+	b.make("run-a", 1, "")
+	if err = b.streams.Routed(ctx, "run-a", "worker-a", 1); err == nil {
+		t.Fatal("Routed for a create that no longer stands: nil")
+	}
+	if calls := b.homes.took(); len(calls) != 0 {
+		t.Fatalf("a refused Routed reached the homes: %v", calls)
+	}
+
+	b.make("run-a", 1, "worker-a")
+	if err = b.streams.Routed(ctx, "run-a", "worker-a", 1); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(b.homes.took(), "; "), "stop run-a; start run-a uid 1000 shares 0"; got != want {
+		t.Fatalf("Routed: %q; want %q", got, want)
+	}
+	for port, want := range map[uint32]string{home.Port: "home-a:hello", 1025: "socket-a:hello"} {
+		if ch, err = open(port); err != nil {
+			t.Fatalf("stream to port %d of a route served again: %v", port, err)
+		}
+		if got := askStream(t, ch, "hello"); got != want {
+			t.Fatalf("port %d answered %q; want %q", port, got, want)
+		}
+	}
+}
