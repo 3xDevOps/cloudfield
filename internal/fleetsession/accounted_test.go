@@ -25,7 +25,13 @@ func accounted(t *testing.T, h *lot, teams ...string) (*Accounts, *accountBench)
 	for _, team := range teams {
 		b.shares[teamkey.Key(team)] = Share{PartMilli: 1000, Revision: b.basis.Revision}
 	}
-	census := h.service.Census(h.yard.List)
+	return reopened(t, h, b), b
+}
+
+// reopened opens b's accounts again over h's machine as it is now, as a
+// restart of the machine's service does, and binds them.
+func reopened(t *testing.T, h *lot, b *accountBench) *Accounts {
+	t.Helper()
 	a, err := OpenAccounts(AccountParts{
 		Path: b.path, Project: countOnce,
 		Basis: func() (Basis, error) { return b.basis, nil },
@@ -33,13 +39,13 @@ func accounted(t *testing.T, h *lot, teams ...string) (*Accounts, *accountBench)
 			s, ok := b.shares[team]
 			return s, ok, nil
 		},
-		Census: census,
+		Census: h.service.Census(h.yard.List),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	h.service.BindAccounts(a)
-	return a, b
+	return a
 }
 
 // otherRecords is the sessions the checks record for team B.
@@ -281,5 +287,91 @@ func TestARestartWeighsEachTeamFromAccountsOpenedBeforeItsLimits(t *testing.T) {
 	t.Cleanup(s.Close)
 	if a, bt := enforcer.weighed[teamkey.Key(teamA)], enforcer.weighed[teamkey.Key(teamB)]; a.PartMilli != 2000 || a.Awake != 1 || bt.PartMilli != 1000 || bt.Awake != 0 || bt.Stopped != 0 {
 		t.Errorf("the teams were weighed as %+v and %+v", a, bt)
+	}
+}
+
+// At a restart each attempt that was admitted and is not known to be up
+// is settled from its VM as it is: a VM that is up keeps its floor as up,
+// one that was made and never started keeps it for its first boot, and
+// any other gives it up.
+func TestARestartSettlesEachOpenAttemptFromItsVM(t *testing.T) {
+	h := newLot(t, true)
+	_, b := accounted(t, h, teamA, teamB)
+	b.basis.Machine.PhysicalCores = 4
+	reopened(t, h, b)
+	ctx, _ := h.on(teamA, firstOfA)
+	id := wakepool.ID{Team: teamA, Session: "run-1"}
+	open := func(a *Accounts) int { return len(a.Unsettled()) }
+	settle := func() {
+		t.Helper()
+		if err := h.service.SettleAccounts(t.Context(), h.yard.List); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Made and never started: the floor stays, for the first boot.
+	if reply := h.create(ctx, h.stated(teamA, firstOfA, nil), createCall("op-create", 2)); reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("the create = %v", reply)
+	}
+	a := reopened(t, h, b)
+	if open(a) != 1 {
+		t.Fatalf("after a restart with a VM made and not started, %d attempts are open", open(a))
+	}
+	settle()
+	if _, held := a.Holding(id); !held || open(a) != 1 {
+		t.Fatalf("a VM made and never started lost its floor: held %v, %d open", held, open(a))
+	}
+	if reply := h.boot(ctx, bootCall("op-boot", 3)); reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("the first boot after the restart = %v", reply)
+	}
+	if _, held := a.Holding(id); !held || open(a) != 0 {
+		t.Fatalf("once up after the restart: held %v, %d open", held, open(a))
+	}
+
+	// A wake that was admitted and did not start anything is given up.
+	if reply, err := h.service.Call(ctx, &hostpb.CallRequest{OpId: "op-stop", RunId: "run-1", Generation: 1, Seq: 4, Op: "stop"}); err != nil || reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("the stop = %v, %v", reply, err)
+	}
+	h.stop()
+	wake := Ask{ID: id, Generation: 1, Kind: wakepool.Wake, Key: "a wake that never ran", Now: h.clock}
+	if _, _, err := a.Admit(wake); err != nil {
+		t.Fatal(err)
+	}
+	a = reopened(t, h, b)
+	if open(a) != 1 {
+		t.Fatalf("after a restart with a wake admitted, %d attempts are open", open(a))
+	}
+	settle()
+	if _, held := a.Holding(id); held || open(a) != 0 {
+		t.Fatalf("a wake whose VM is still off kept its floor: held %v, %d open", held, open(a))
+	}
+
+	// A wake whose VM is up is up.
+	wake.Key = "a wake that ran"
+	if _, _, err := a.Admit(wake); err != nil {
+		t.Fatal(err)
+	}
+	h.yard.mu.Lock()
+	v := h.yard.vms[teamA+"-run-1"]
+	v.Exited, v.UnitActive = false, true
+	h.yard.mu.Unlock()
+	a = reopened(t, h, b)
+	settle()
+	if _, held := a.Holding(id); !held || open(a) != 0 {
+		t.Fatalf("a wake whose VM is up: held %v, %d open", held, open(a))
+	}
+
+	// A start whose VM is not there is given up.
+	gone := wakepool.ID{Team: teamB, Session: "run-9"}
+	if _, _, err := a.Admit(Ask{ID: gone, Generation: 1, Kind: wakepool.Start, Key: "a start that made nothing", Sandboxes: 1, Now: h.clock}); err != nil {
+		t.Fatal(err)
+	}
+	a = reopened(t, h, b)
+	settle()
+	if _, held := a.Holding(gone); held || open(a) != 0 {
+		t.Fatalf("a start that made nothing kept its floor: held %v, %d open", held, open(a))
+	}
+	if _, held := a.Holding(id); !held {
+		t.Error("settling one team's start gave up another team's floor")
 	}
 }

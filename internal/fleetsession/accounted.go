@@ -1,10 +1,13 @@
 package fleetsession
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
 	"github.com/3xDevOps/cloudfield/internal/wakepool"
@@ -109,4 +112,48 @@ func (r *Residents) removed(team teamkey.Key, run string, generation int64) {
 	if err != nil {
 		slog.Warn("fleet sessions: a released session is not forgotten by the machine's accounts", "team", team, "session", run, "error", err)
 	}
+}
+
+// SettleAccounts settles each attempt the machine's accounts found
+// admitted and not known to be up when they were opened, from what the
+// engine's list reads now. It is called once at the machine's start,
+// before a link opens, when nothing this service began is still under
+// way. A VM that is up settles its attempt as up. A VM that was made and
+// never started keeps its floor, for its first boot. Any other attempt,
+// whose VM is off, paused or not there, did not start anything and is
+// given up: a wake's session sleeps here again. A machine with no
+// accounts settles nothing.
+func (r *Residents) SettleAccounts(ctx context.Context, list func(context.Context) ([]vm.VM, error)) error {
+	a := r.accounted()
+	if a == nil {
+		return nil
+	}
+	holds := a.Unsettled()
+	if len(holds) == 0 {
+		return nil
+	}
+	vms, err := list(ctx)
+	if err != nil {
+		return fmt.Errorf("fleet sessions: this machine cannot list its VMs: %w", err)
+	}
+	listed := make(map[string]vm.VM, len(vms))
+	for _, v := range vms {
+		listed[v.Key] = v
+	}
+	var failed []error
+	for _, h := range holds {
+		v, made := listed[h.ID.Team.String()+"-"+h.ID.Session]
+		switch {
+		case made && !v.Paused && (v.UnitActive || v.Booting):
+			err = a.Up(h)
+		case made && !v.Partial && !v.Booted && v.Boots == 0:
+			continue
+		default:
+			err = a.Failed(h)
+		}
+		if err != nil {
+			failed = append(failed, fmt.Errorf("session %s of team %s: %w", h.ID.Session, h.ID.Team, err))
+		}
+	}
+	return errors.Join(failed...)
 }
