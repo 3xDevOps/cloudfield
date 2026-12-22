@@ -307,6 +307,30 @@ func TestReviewFinishedKeepsAWarningItsCheckHadNoTimeFor(t *testing.T) {
 	}
 }
 
+// Closing despite "not merged" is not closing despite "could not confirm",
+// nor the reverse.
+func TestReviewFinishedAcknowledgesOnlyTheDoubtItShowed(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	lead := finishedLead(t, e, "lead", "p1")
+	kid := endedSubsession(t, e, lead, "kid", "c1", nil)
+	confirmed, unconfirmed := "unmerged_work/"+string(kid.ID), "unmerged_work/"+string(kid.ID)+":unconfirmed"
+	var none time.Duration
+	ample := roomyCloseLimits.request
+	shown := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{})[lead.ID]
+	if !slices.Contains(shown.Acknowledge, confirmed) {
+		t.Fatalf("acknowledge = %q, want %q", shown.Acknowledge, confirmed)
+	}
+	late := e.srv.closeOneFinished(t.Context(), e.member.ID, shown.Shown(true), &none)
+	if late.Closed || late.Error == nil || !slices.Contains(late.Acknowledge, unconfirmed) {
+		t.Fatalf("acknowledged as not merged, closed with no time to check = %+v, want refused with %q", late, unconfirmed)
+	}
+	again := e.srv.closeOneFinished(t.Context(), e.member.ID, late.Shown(true), &ample)
+	if again.Closed || again.Error == nil || !slices.Contains(again.Acknowledge, confirmed) {
+		t.Fatalf("acknowledged as unconfirmed, closed once it is known = %+v, want refused with %q", again, confirmed)
+	}
+}
+
 // A read that fails says nothing of the work, so its warning says that.
 func TestReviewFinishedSaysAFailedReadIsUnconfirmed(t *testing.T) {
 	t.Parallel()

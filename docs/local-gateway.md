@@ -1457,7 +1457,8 @@ most 8. It reads the
 subsessions' open pull requests again from GitHub, within the limits of
 `run.close_check`; `close` does not. When a pull request merged is no proof
 here: a subsession's commits count as merged only when the repository shows it. `acknowledge` has one entry for each warning: its kind,
-then `/` and the subsession it is about, then `#` and its count, if any.
+then `/` and the subsession it is about, then `:unconfirmed` when the warning
+is, then `#` and its count, if any.
 `{"close":[{"run_id":"...","status_seq":N,"acknowledge":["messages#1"]}, ...]}`,
 up to 200 sessions, each with the `status_seq` and, to close it despite its
 warnings, the `acknowledge` its check returned, closes them as `run.review`
