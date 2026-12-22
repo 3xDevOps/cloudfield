@@ -126,14 +126,13 @@ func takeOrder(w *worker, order string) error {
 	return err
 }
 
-// bound reports whether the machine in dir recorded an order under id.
-func bound(t *testing.T, dir, id string) bool {
+func retirementBound(t *testing.T, dir string) bool {
 	t.Helper()
 	joined, err := ReadJoined(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, ok := joined.Orders[id]
+	_, ok := joined.Orders["retire-1"]
 	return ok
 }
 
@@ -158,7 +157,7 @@ func TestARetirementOrderGoesToItsOwnCheck(t *testing.T) {
 	if len(retire.calls) != 1 || retire.calls[0] != want || len(retire.keys[0]) != 1 || encodeKey(retire.keys[0][0]) != pub(f.placement) {
 		t.Fatalf("the retirement's check was called with %q and %d keys, want %q and the placement key", retire.calls, len(retire.keys), want)
 	}
-	if !bound(t, dir, "retire-1") {
+	if !retirementBound(t, dir) {
 		t.Fatal("the order's id is not bound to it")
 	}
 	if err := takeOrder(orderWorker(t, dir, opts), order); err != nil || len(retire.calls) != 2 || retire.calls[1] != want {
@@ -218,7 +217,7 @@ func TestARetirementOrderIsRefusedWithNothingToCarryItOut(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), `asks for "retire-held-vm", which this machine does not do`) {
 		t.Fatalf("a retirement on a machine that does none = %v", err)
 	}
-	if bound(t, dir, "retire-1") || len(remove.calls) != 0 {
+	if retirementBound(t, dir) || len(remove.calls) != 0 {
 		t.Errorf("the refused order was bound, or handed to the removal's check %d times", len(remove.calls))
 	}
 	if got := log.uses(t, true); !slices.Equal(got, []string{retireOff}) {
@@ -241,7 +240,7 @@ func TestARetirementOrderWaitsForItsRepliesDocuments(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "does not read") {
 		t.Fatalf("a reply with a serve order nothing took = %v", err)
 	}
-	if len(retire.calls) != 0 || bound(t, dir, "retire-1") {
+	if len(retire.calls) != 0 || retirementBound(t, dir) {
 		t.Errorf("the retirement was handed on %d times in a reply whose serve order was not applied", len(retire.calls))
 	}
 	if got := log.uses(t, true); !slices.Equal(got, []string{retireWaiting}) {
@@ -338,7 +337,7 @@ func TestRetirementOrdersThisWorkerRefuses(t *testing.T) {
 			if got := log.uses(t, named); !slices.Equal(got, want) {
 				t.Errorf("the refusal was written down as %q, want %q", got, want)
 			}
-			if len(retire.calls) != 0 || len(remove.calls) != 0 || bound(t, dir, "retire-1") {
+			if len(retire.calls) != 0 || len(remove.calls) != 0 || retirementBound(t, dir) {
 				t.Errorf("the refused order was bound, or handed on %d and %d times", len(retire.calls), len(remove.calls))
 			}
 		})
@@ -360,7 +359,7 @@ func TestARetirementUnderARemovalsActionIsRefused(t *testing.T) {
 	if err = takeOrder(w, f.retireOrder(func(o *RetireHeldVMOrder) { o.Action = "retire-held-vms" })); err == nil || !strings.Contains(err.Error(), `asks for "retire-held-vms"`) {
 		t.Fatalf("an action this machine does not know = %v", err)
 	}
-	if len(retire.calls) != 0 || len(remove.calls) != 0 || bound(t, dir, "retire-1") {
+	if len(retire.calls) != 0 || len(remove.calls) != 0 || retirementBound(t, dir) {
 		t.Errorf("the refused orders were bound, or handed on %d and %d times", len(retire.calls), len(remove.calls))
 	}
 }
