@@ -29,7 +29,7 @@ func TestFailedExitReasonCarriesTheAgentsLastLine(t *testing.T) {
 	}
 }
 
-func TestFailedExitReasonEndsInAZeroWidthCharacter(t *testing.T) {
+func TestTerminalExitDetail(t *testing.T) {
 	t.Parallel()
 	host, err := ptyhost.New(ptyhost.Config{TranscriptDir: t.TempDir()})
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -613,6 +614,77 @@ func TestDevelopmentTerminalOutputAndScreenAreIndependentOfViewer(t *testing.T) 
 		ExpectedScreenRevision: screen.ScreenRevision + 1, MaxCells: 1})
 	if !errors.Is(err, protocol.ErrDevScreenChanged) {
 		t.Fatalf("stale page = %v", err)
+	}
+}
+
+func TestDevelopmentTerminalRawAccess(t *testing.T) {
+	e := newTerminalTestEnv(t, nil)
+	run, _ := e.launchFake(t, "raw")
+	terminal := startTestTerminal(t, e, run.ID, "raw")
+	execution := terminalTestProcess(t, e, run.ID, terminal)
+	member := control.Principal{Kind: control.PrincipalMember, MemberID: e.member.ID}
+	fence := terminalTestFence(t, e, run.ID, terminal, member, "member", false)
+	target := terminalTestTarget(terminal)
+	execution.process.output("\x1b[999G\x1b[0mX\x1b[0m\u0301\r\nready")
+
+	waitFor(t, "the screen to be off", func() bool {
+		_, err := terminalTestCall(t, e.sched, run.ID, member, protocol.MethodDevTerminalScreen, protocol.DevTerminalScreenParams{DevTerminalTarget: target})
+		return errors.Is(err, ptyhost.ErrSnapshotUnavailable)
+	})
+	if _, err := terminalTestCall(t, e.sched, run.ID, member, protocol.MethodDevTerminalInput, protocol.DevTerminalInputParams{
+		DevTerminalTarget: target, DevControlFence: fence, Kind: "text", Text: "ls\r"}); err != nil {
+		t.Fatalf("text input = %v", err)
+	}
+	if got := execution.process.stdinString(); got != "ls\r" {
+		t.Fatalf("terminal input = %q, want %q", got, "ls\r")
+	}
+	if _, err := terminalTestCall(t, e.sched, run.ID, member, protocol.MethodDevTerminalInput, protocol.DevTerminalInputParams{
+		DevTerminalTarget: target, DevControlFence: fence, Kind: "key", Key: "up"}); !errors.Is(err, ptyhost.ErrSnapshotUnavailable) {
+		t.Fatalf("key input = %v, want ErrSnapshotUnavailable", err)
+	}
+	resized, err := terminalTestCall(t, e.sched, run.ID, member, protocol.MethodDevTerminalResize, protocol.DevTerminalResizeParams{
+		DevTerminalTarget: target, DevControlFence: fence, Cols: 90, Rows: 20})
+	if err != nil {
+		t.Fatalf("resize = %v", err)
+	}
+	if got := resized.(protocol.DevTerminalResizeResult); got.Terminal.Cols != 90 || got.Terminal.Rows != 20 || got.GeometryRevision == 0 {
+		t.Fatalf("resize result = %+v, want 90x20", got)
+	}
+	if _, err := terminalTestCall(t, e.sched, run.ID, member, protocol.MethodDevTerminalWait, protocol.DevTerminalWaitParams{
+		DevTerminalTarget: target, AfterOutput: &protocol.DevOutputCursor{}, TimeoutMS: 1000}); err != nil {
+		t.Fatalf("wait for output = %v", err)
+	}
+
+	attach := func(target protocol.DevTerminalTarget) (string, error) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		client, server := net.Pipe()
+		defer func() { _ = client.Close() }()
+		done := make(chan error, 1)
+		go func() {
+			done <- e.sched.AttachDevelopmentTerminal(ctx, run.ID, member, target, protocol.DevControlFence{},
+				ptyhost.AttachClient{ReadOnly: true, Cols: 90, Rows: 20}, server, nil, func() error { return nil })
+			_ = server.Close()
+		}()
+		var seen strings.Builder
+		buf := make([]byte, 4096)
+		for !strings.Contains(seen.String(), "ready") {
+			_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
+			n, err := client.Read(buf)
+			seen.Write(buf[:n])
+			if err != nil {
+				return seen.String(), <-done
+			}
+		}
+		return seen.String(), nil
+	}
+	if seen, err := attach(target); err != nil || !strings.Contains(seen, "ready") {
+		t.Fatalf("attach = %q, %v, want the terminal's output", seen, err)
+	}
+	stale := target
+	stale.Incarnation = "other"
+	if _, err := attach(stale); !errors.Is(err, ptyhost.ErrSessionReplaced) {
+		t.Fatalf("attach to another incarnation = %v, want ErrSessionReplaced", err)
 	}
 }
 
