@@ -12,6 +12,7 @@ import { useStore } from '@/store'
 import { agentMailVia } from '@/store/collaboration'
 import { diffSnapshot } from '@/store/diff'
 import { optimisticDeadlineMs } from '@/store/optimistic'
+import { subscribeSession } from '@/store/session-stream'
 import { item, resetItems, ScriptedSession, say, state, tool } from '@/test/acp-stream'
 import { alice, bob, roomMessage, run, serverInfo, workspace } from '@/test/fixtures'
 import { pickOption } from '@/test/select'
@@ -214,6 +215,19 @@ describe('the Enhanced session view', () => {
     const log = await screen.findByRole('log', { name: 'Chat' })
     expect(await within(log).findByText('Rounded.')).toBeDefined()
     expect(screen.queryByText('Loading the conversation…')).toBeNull()
+  })
+
+  it('waits for the conversation of a session opened while the stream of its start reconnects', async () => {
+    useStore.getState().upsertRun(run({ mode: 'acp', acp: true, status: 'needs-attention', task: 'Round the totals' }))
+    const release = subscribeSession(useStore, 'run_1', false)
+    acpSocket().open({ live: false, starting: true, state: undefined }).close(1012)
+    open({ status: 'needs-attention', task: 'Round the totals' })
+    expect(await screen.findByText('Loading the conversation…')).toBeDefined()
+    expect(screen.queryByRole('region', { name: 'Session overview' })).toBeNull()
+
+    acpSocket().open({}, [item('turn_start', 1), say(1, 'user', 'Round the totals')])
+    expect(await within(await screen.findByRole('log', { name: 'Chat' })).findByText('Round the totals')).toBeDefined()
+    release()
   })
 
   it('shows the overview, not a skeleton, while the session switches mode', async () => {

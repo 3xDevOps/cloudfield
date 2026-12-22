@@ -369,8 +369,9 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
   const enhanced = run.acp === true
   const showMessages = useStore((s) => !s.hiddenAgentMessages[run.id])
   const { rows, session, missingRoomImages } = useRows(run, enhanced, showMessages)
-  // Until the stream's first replay lands there is nothing to place the people's messages against.
-  const firstLoad = enhanced && !run.switching && !session?.seq && !session?.state && (!session || session.stream === 'connecting')
+  // Until the stream's first replay lands there is nothing to place the people's messages against. A stream opened before
+  // its agent started reconnects once the agent is up, which can be after the session's first turn.
+  const firstLoad = enhanced && !run.switching && !session?.seq && !session?.state && (!session || session.stream === 'connecting' || session.stream === 'reconnecting')
   const loaded = useRef(false)
   if (!firstLoad) loaded.current = true
   const loading = firstLoad && !loaded.current
