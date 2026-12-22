@@ -86,6 +86,10 @@ test('a signed-out login warns everywhere, refuses a launch with the way back in
   await expect(refused).toContainText(fileProblem)
   await expect(refused).toContainText(`Sign in, then launch again: ${signInSteps}`)
 
+  // The refusal opened the notes: the first Escape closes them, the next leaves.
+  await page.keyboard.press('Escape')
+  await expect(dialog.getByRole('button', { name: /^Notes: / })).toHaveAttribute('aria-expanded', 'false')
+  await expect(dialog).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Home', exact: true }).click()
