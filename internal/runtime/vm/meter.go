@@ -23,7 +23,7 @@ type SessionMeter struct {
 // SessionUsage leaves each unmeasured field nil.
 type SessionUsage struct {
 	CPUUsec, MemoryBytes, DiskBytes, Helpers *uint64
-	UnitInode                               uint64
+	UnitInode                                uint64
 }
 
 // Monitors and guest agents share one deadline per observation. A stalled

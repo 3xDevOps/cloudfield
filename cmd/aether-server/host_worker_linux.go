@@ -38,6 +38,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/workerdisks"
 	"github.com/3xDevOps/cloudfield/internal/workerinventory"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+	"github.com/3xDevOps/cloudfield/internal/workersample"
 	"github.com/3xDevOps/cloudfield/internal/workerstart"
 	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
 )
@@ -472,6 +473,10 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if err != nil {
 		return err
 	}
+	opts.Observer, err = workerObserver(joined.WorkerID, dir, sessions, residents, engine, manager)
+	if err != nil {
+		return fmt.Errorf("host serve: worker measurements: %w", err)
+	}
 	connect := workerConnect(dir, sessions, apart, teamend.Streams{
 		Residents: residents,
 		Stage: &teamend.Stage{
@@ -505,6 +510,23 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 			return sessions.FinishHeldVMs(serving, held, time.Now())
 		})
 		return fleetlink.Serve(serving, dir, link)
+	})
+}
+
+const workerResourcesEnv = "CLOUDFIELD_WORKER_RESOURCES"
+
+func workerObserver(id, dir string, sessions *fleetsession.Sessions, residents *fleetsession.Residents, engine *vm.Host, manager *teamslice.Manager) (fleetlink.Observer, error) {
+	if !workerSessions() || os.Getenv(workerResourcesEnv) != "1" {
+		return nil, nil
+	}
+	store := fleetlink.VMStore(dir)
+	return workersample.New(id, workersample.Sources{
+		Inventory:     residents.SampleInventory(engine.SessionMeters),
+		AssignedTeams: sessions.SampleTeams,
+		Slice:         workersample.SliceOf(manager),
+		Disk:          workersample.DiskOf(dir),
+		Machine:       workersample.Machine("/proc", store),
+		Reserve:       workersample.ReserveOf("/sys/fs/cgroup", dir, store),
 	})
 }
 
