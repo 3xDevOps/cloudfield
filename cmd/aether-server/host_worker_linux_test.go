@@ -5,11 +5,17 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
+	"github.com/3xDevOps/cloudfield/internal/hostlink/teamend"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/internal/teamslice"
+	"github.com/3xDevOps/cloudfield/internal/workercheck"
 )
 
 // A machine that joined a fleet takes no team's orders unless both
@@ -44,12 +50,12 @@ func TestAWorkerThatLacksAPartServesNoSession(t *testing.T) {
 		served = true
 		return 0, nil
 	}}
-	err = hostWorkerServe(t.Context(), dir, opts, workerParts{})
+	err = hostWorkerServe(t.Context(), dir, opts, nil, workerParts{})
 	if err == nil {
 		t.Fatal("a machine with none of its parts served sessions")
 	}
 	for _, want := range []string{
-		workerSessionsEnv, "what holds a team to its limits", "what carries a controller's calls",
+		workerSessionsEnv, "the operator's values for a team's slice and its part of this machine", "what cuts one team's VMs off the network",
 		"where the fleet service takes its inventory", "the directory a session's state disk holds",
 	} {
 		if !strings.Contains(err.Error(), want) {
@@ -112,5 +118,115 @@ func TestAWorkerThatTookATeamsCallsHasNotShownItsReleases(t *testing.T) {
 	}
 	if err := workerNeverHeld(dir); err == nil || !strings.Contains(err.Error(), journal) {
 		t.Errorf("a machine one team has called: %v", err)
+	}
+}
+
+// A worker takes a settings document that says nothing of unloading a VM
+// or of a controller's sleep, and refuses one that sets either to any
+// value: nothing on a worker puts them in force.
+func TestAWorkerRefusesSettingsItCannotPutInForce(t *testing.T) {
+	t.Parallel()
+	floor, zero, off := int64(500), int64(0), false
+	if err := workerLifecycle(t.Context(), workercheck.Settings{CPUFloorMillicores: &floor, WakeAllowanceMilli: &floor}); err != nil {
+		t.Errorf("settings that set neither: %v", err)
+	}
+	for name, c := range map[string]workercheck.Settings{
+		"vm_unload_seconds": {VMUnloadSeconds: &floor},
+		"a zero unload":     {VMUnloadSeconds: &zero},
+		"controller_sleep":  {ControllerSleep: &off},
+	} {
+		if err := workerLifecycle(t.Context(), c); err == nil {
+			t.Errorf("settings with %s were taken", name)
+		}
+	}
+	both := workerLifecycle(t.Context(), workercheck.Settings{VMUnloadSeconds: &zero, ControllerSleep: &off})
+	if both == nil || !strings.Contains(both.Error(), "vm_unload_seconds") || !strings.Contains(both.Error(), "controller_sleep") {
+		t.Errorf("settings with both = %v, want both named", both)
+	}
+}
+
+// A connection is made only under an enrolment the machine holds: one
+// that joined nothing dials nobody.
+func TestAWorkerDialsOnlyUnderItsEnrolment(t *testing.T) {
+	t.Parallel()
+	connect := workerConnect(t.TempDir(), nil, teamend.Streams{})
+	err := connect(t.Context(), workercheck.DialTarget{Address: noServer}, nil)
+	if !errors.Is(err, fleetlink.ErrNotJoined) {
+		t.Errorf("a machine that joined nothing dialed, or failed otherwise: %v", err)
+	}
+}
+
+// held is an enforcer that writes down what it was asked to put in force.
+type held struct {
+	workercheck.Enforcer
+	asked []string
+}
+
+func (h *held) TeamLimits(_ context.Context, team teamkey.Key, _ operator.Limits) error {
+	h.asked = append(h.asked, "limits "+team.String())
+	return nil
+}
+
+func (h *held) CellSettings(context.Context, workercheck.Settings) error {
+	h.asked = append(h.asked, "settings")
+	return nil
+}
+
+func (h *held) TeamRemoved(_ context.Context, team teamkey.Key) error {
+	h.asked = append(h.asked, "removed "+team.String())
+	return nil
+}
+
+// A team's limits are put in force only while the machine's part of the
+// team is known, and the slice is set from the part read then. A part
+// that is missing puts nothing in force, for the team's limits and for
+// the cell's settings alike, and is never read as a team with nothing.
+func TestATeamWithNoKnownPartIsHeldToNothing(t *testing.T) {
+	t.Parallel()
+	const teamA, teamB = teamkey.Key("taaaaaaaaaaaa"), teamkey.Key("tbbbbbbbbbbbb")
+	parts := map[teamkey.Key]teamslice.Team{teamA: {Key: teamA, PartMilli: 2000, Awake: 1}}
+	missing := errors.New("no allocation for the team")
+	under := &held{}
+	a := &allotted{Enforcer: under, teams: map[teamkey.Key]teamslice.Team{}, part: func(team teamkey.Key) (teamslice.Team, error) {
+		part, ok := parts[team]
+		if !ok {
+			return teamslice.Team{}, missing
+		}
+		return part, nil
+	}}
+	if err := a.TeamLimits(t.Context(), teamA, operator.Limits{}); err != nil || a.team(teamA) != parts[teamA] {
+		t.Fatalf("a team whose part is known = %v, with the part %+v", err, a.team(teamA))
+	}
+	if err := a.TeamLimits(t.Context(), teamB, operator.Limits{}); !errors.Is(err, missing) {
+		t.Errorf("a team whose part is not known = %v", err)
+	}
+	if err := a.CellSettings(t.Context(), workercheck.Settings{}); err != nil {
+		t.Errorf("the settings while every team's part is known = %v", err)
+	}
+	if want := []string{"limits " + teamA.String(), "settings"}; !slices.Equal(under.asked, want) {
+		t.Fatalf("the enforcer was asked %v, want %v", under.asked, want)
+	}
+
+	parts[teamA] = teamslice.Team{Key: teamA, PartMilli: 1000}
+	if err := a.CellSettings(t.Context(), workercheck.Settings{}); err != nil || a.team(teamA).PartMilli != 1000 {
+		t.Errorf("the settings after the part changed = %v, with the part %+v", err, a.team(teamA))
+	}
+	parts[teamB] = teamslice.Team{Key: teamA, PartMilli: 3000}
+	if err := a.TeamLimits(t.Context(), teamB, operator.Limits{}); err == nil || a.team(teamB) != (teamslice.Team{}) {
+		t.Errorf("a part of another team was taken for this one: %v, kept %+v", err, a.team(teamB))
+	}
+	delete(parts, teamB)
+	delete(parts, teamA)
+	if err := a.CellSettings(t.Context(), workercheck.Settings{}); !errors.Is(err, missing) {
+		t.Errorf("the settings once a team's part is gone = %v", err)
+	}
+	if err := a.TeamLimits(t.Context(), teamA, operator.Limits{}); !errors.Is(err, missing) {
+		t.Errorf("limits once the team's part is gone = %v", err)
+	}
+	if got := len(under.asked); got != 3 {
+		t.Errorf("the enforcer was asked %v after the part was gone", under.asked)
+	}
+	if err := a.TeamRemoved(t.Context(), teamA); err != nil || a.team(teamA) != (teamslice.Team{}) {
+		t.Errorf("a removed team = %v, with the part %+v kept", err, a.team(teamA))
 	}
 }

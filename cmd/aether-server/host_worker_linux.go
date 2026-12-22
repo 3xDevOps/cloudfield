@@ -2,10 +2,10 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
@@ -20,8 +20,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/egress"
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/fleetsession"
+	"github.com/3xDevOps/cloudfield/internal/hostfreeze"
+	"github.com/3xDevOps/cloudfield/internal/hostlink"
+	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
+	"github.com/3xDevOps/cloudfield/internal/hostlink/teamend"
 	"github.com/3xDevOps/cloudfield/internal/hoststage"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
+	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
@@ -36,16 +41,18 @@ import (
 	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
 )
 
-// workerParts is what a machine that makes session VMs needs from the
-// parts that own them. Every one is required: a machine that lacks one
+// workerParts is what a machine that makes session VMs needs and nothing
+// on it supplies yet. Every one is required: a machine that lacks one
 // serves no session.
 type workerParts struct {
-	// Enforcer holds each team on this machine to what the operator's
-	// documents say.
-	Enforcer workercheck.Enforcer
-	// Transport is what makes and serves one connection to a team's
-	// controller, over what this machine answers on it.
-	Transport func(workerServices) fleetsession.Connect
+	// Slices is the operator's values for this machine's team slices, and
+	// Team what a team has on this machine now, with the machine's part of
+	// the team's sessions. An error is a part that is missing or out of
+	// date: the team is then held to nothing and gets no VM.
+	Slices *teamslice.Settings
+	Team   func(teamkey.Key) (teamslice.Team, error)
+	// Taps acts on the network taps of one team's VMs and no other's.
+	Taps workercheck.Taps
 	// Inventory carries this machine's inventory to the fleet service.
 	Inventory workerinventory.Exchange
 	// StateName and StateTarget are the one directory every session's
@@ -56,11 +63,11 @@ type workerParts struct {
 
 func (p workerParts) check() error {
 	var missing []string
-	if p.Enforcer == nil {
-		missing = append(missing, "what holds a team to its limits")
+	if p.Slices == nil || p.Team == nil {
+		missing = append(missing, "the operator's values for a team's slice and its part of this machine")
 	}
-	if p.Transport == nil {
-		missing = append(missing, "what carries a controller's calls")
+	if p.Taps == nil {
+		missing = append(missing, "what cuts one team's VMs off the network")
 	}
 	if p.Inventory == nil {
 		missing = append(missing, "where the fleet service takes its inventory")
@@ -74,28 +81,120 @@ func (p workerParts) check() error {
 	return nil
 }
 
-// workerServices is what this machine answers on a connection to a team's
-// controller once the connection's link is open. Each takes the team from
-// that link and from nothing a call or a stream carries.
-type workerServices struct {
-	// Enrolment is the key this machine dials with and the machine
-	// certificate it presents, as they are at now.
-	Enrolment func(now time.Time) (key ed25519.PrivateKey, certificate string, err error)
-	// Sessions opens and closes the connection's link, and Residents and
-	// Exports answer the calls that come on it.
-	Sessions  *fleetsession.Sessions
-	Residents *fleetsession.Residents
-	Exports   *fleetsession.Exports
-	// Vsock is the host side of the vsock device of the VM the engine
-	// knows as key, for Residents.Guests.
-	Vsock func(key string) (string, error)
-	// Disks is the machine's disks, which a replacement's disks are
-	// staged into, Packs the stager of what a team staged for its
-	// checkouts, and Scratch a directory on the disks' filesystem that
-	// only this service reads, for a stage that is not kept yet.
-	Disks   *workerdisks.Provider
-	Packs   func(team teamkey.Key) (*hoststage.Stager, error)
-	Scratch string
+// allotted puts a team's limits in force only while this machine's part of
+// the team is known, and gives the slice enforcer the part it read then:
+// a part that is missing is never read as a team with nothing.
+type allotted struct {
+	workercheck.Enforcer
+	part func(teamkey.Key) (teamslice.Team, error)
+
+	mu    sync.Mutex
+	teams map[teamkey.Key]teamslice.Team
+}
+
+func (a *allotted) read(team teamkey.Key) error {
+	t, err := a.part(team)
+	if err != nil {
+		return fmt.Errorf("team %s: this machine's part of the team is not known: %w", team, err)
+	}
+	if t.Key != team {
+		return fmt.Errorf("team %s: the part read for it is of team %q", team, t.Key)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.teams[team] = t
+	return nil
+}
+
+func (a *allotted) TeamLimits(ctx context.Context, team teamkey.Key, l operator.Limits) error {
+	if err := a.read(team); err != nil {
+		return err
+	}
+	return a.Enforcer.TeamLimits(ctx, team, l)
+}
+
+// CellSettings sets every slice again, so each team's part is read again
+// first: one that is no longer known leaves the settings out of force.
+func (a *allotted) CellSettings(ctx context.Context, s workercheck.Settings) error {
+	a.mu.Lock()
+	teams := slices.Sorted(maps.Keys(a.teams))
+	a.mu.Unlock()
+	for _, team := range teams {
+		if err := a.read(team); err != nil {
+			return err
+		}
+	}
+	return a.Enforcer.CellSettings(ctx, s)
+}
+
+func (a *allotted) TeamRemoved(ctx context.Context, team teamkey.Key) error {
+	if err := a.Enforcer.TeamRemoved(ctx, team); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.teams, team)
+	return nil
+}
+
+// team is the part read when team's limits were last put in force.
+func (a *allotted) team(team teamkey.Key) teamslice.Team {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.teams[team]
+}
+
+// workerLifecycle takes the settings no slice carries. Nothing on a worker
+// unloads a VM or lets a controller sleep, so a document that sets either,
+// to any value, is refused: taking it would say it is in force here.
+func workerLifecycle(_ context.Context, s workercheck.Settings) error {
+	var set []string
+	if s.VMUnloadSeconds != nil {
+		set = append(set, "vm_unload_seconds")
+	}
+	if s.ControllerSleep != nil {
+		set = append(set, "controller_sleep")
+	}
+	if len(set) != 0 {
+		return fmt.Errorf("the settings set %s, which nothing on this machine puts in force", strings.Join(set, " and "))
+	}
+	return nil
+}
+
+// workerExportBudgets bound an export's stream as the controller's end
+// does.
+var workerExportBudgets = linkwire.ExportBudgets{Header: 10 * time.Minute, Idle: time.Minute, Answer: 10 * time.Minute}
+
+// workerConnect makes and serves one connection to a team's controller
+// under the enrolment this machine has when it dials, so a certificate
+// the fleet service renewed is the one presented.
+func workerConnect(dir string, sessions *fleetsession.Sessions, streams teamend.Streams) fleetsession.Connect {
+	return func(ctx context.Context, target workercheck.DialTarget, d *fleetsession.Dialed) error {
+		key, joined, _, err := fleetlink.Enrolment(dir, time.Now())
+		if err != nil {
+			return err
+		}
+		err = teamend.Serve(ctx, teamend.Conn{
+			Target: target, Key: key, Certificate: joined.MachineCertificate, HostKey: d.HostKey,
+			Open: func(certificate string, shut func()) (*workercheck.Link, error) {
+				return d.Open(certificate, time.Now(), shut)
+			},
+			Closed: sessions.CloseLink,
+			Guard: func(l *workercheck.Link) (hostlink.Guard, error) {
+				guard, guardErr := sessions.Guard(l)
+				if guardErr != nil {
+					return nil, guardErr
+				}
+				return guard, nil
+			},
+			Streams: streams,
+		})
+		var refused *hostlink.Refused
+		if errors.As(err, &refused) {
+			return &fleetsession.Refused{Reason: refused.Reason}
+		}
+		return err
+	}
 }
 
 // inventoryEvery is how often a machine sends what it holds: as often as
@@ -108,12 +207,21 @@ const inventoryEvery = 15 * time.Second
 // it made for it. opts is what the machine reports of itself.
 //
 // The checks, with their inventory journal, are loaded before the fleet
-// link hands on its first document, and the machine's disks and its
-// record of removals are bound before the first connection is made. When
+// link hands on its first document. Every team with a VM here is held at
+// the fence, and the machine's disks and its record of removals are
+// bound, before the first connection is made. When
 // ctx ends the fleet link stops first, then the connections and the
 // inventory, and the session path closes before the VMs' records do.
-func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, parts workerParts) (err error) {
+func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, freezer *hostfreeze.Freezer, parts workerParts) (err error) {
 	if err = parts.check(); err != nil {
+		return err
+	}
+	// The unit's watchdog and its freeze service are what stop every VM
+	// when this process stops or its fence no longer works.
+	if freezer == nil || os.Getenv("WATCHDOG_USEC") == "" {
+		return fmt.Errorf("host serve: a machine makes session VMs only under %s.service with its watchdog, which freezes them when this process stops", serversetup.HostServiceName)
+	}
+	if err = checkServiceWatchdogs(ctx, runSystemctl); err != nil {
 		return err
 	}
 	if err = serversetup.CheckKVM(kvmDevice); err != nil {
@@ -184,9 +292,34 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, pa
 		return err
 	}
 
-	sessions, err := fleetsession.StartServing(ctx, dir, joined, parts.Enforcer, time.Now)
+	manager := teamslice.New(teamslice.Systemd{})
+	// Neither a CPU quota nor a memory cap is set: nothing here guards a
+	// cap. No entry of a removed team's folder has a receipt here, so all
+	// of it is kept in the folder's quarantine.
+	enforcer := &allotted{part: parts.Team, teams: map[teamkey.Key]teamslice.Team{}}
+	enforcer.Enforcer = &workercheck.SliceEnforcer{
+		Manager: manager, DataDir: dir, Base: *parts.Slices, Team: enforcer.team,
+		Receipt:   func(teamkey.Key, string) bool { return false },
+		Lifecycle: workerLifecycle,
+	}
+	fence, err := workercheck.NewFence(workercheck.DefaultFenceTimes, manager, parts.Taps)
 	if err != nil {
 		return err
+	}
+	sessions, err := fleetsession.StartServing(ctx, dir, joined, enforcer, time.Now)
+	if err != nil {
+		return err
+	}
+	sessions.BindFence(fence)
+	// Every team with a VM here is held, in its own slice, while the
+	// group above them is still frozen as host serve began. Only then is
+	// the group let run: each team stays held until its own controller
+	// thaws it.
+	if err = sessions.Recover(ctx); err != nil {
+		return fmt.Errorf("host serve: hold the VMs this machine already has: %w", err)
+	}
+	if err = freezer.Lift(ctx); err != nil {
+		return fmt.Errorf("host serve: let the teams' slices run under their own holds: %w", err)
 	}
 	teams := hostvm.NewTeams(engine, pushedEgress{pushed}, nil, measure, dir, sessions.Team,
 		func(key string) (func(), error) { return fleetlink.Admit(dir, key) })
@@ -213,27 +346,22 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, pa
 	if err != nil {
 		return err
 	}
-	connect := parts.Transport(workerServices{
-		Enrolment: func(now time.Time) (ed25519.PrivateKey, string, error) {
-			key, held, _, enrolErr := fleetlink.Enrolment(dir, now)
-			if enrolErr != nil {
-				return nil, "", enrolErr
-			}
-			return key, held.MachineCertificate, nil
+	connect := workerConnect(dir, sessions, teamend.Streams{
+		Residents: residents,
+		Stage: &teamend.Stage{
+			Sessions: sessions, Disks: disks, Scratch: staging, Turn: residents.Staged,
+			Packs: func(team teamkey.Key) (*hoststage.Stager, error) {
+				staged, stageErr := sharedhost.StageDir(dir, team)
+				if stageErr != nil {
+					return nil, stageErr
+				}
+				return &hoststage.Stager{Dir: staged}, nil
+			},
 		},
-		Sessions: sessions, Residents: residents, Exports: exports, Vsock: engine.VsockPath, Disks: disks,
-		Packs: func(team teamkey.Key) (*hoststage.Stager, error) {
-			staged, stageErr := sharedhost.StageDir(dir, team)
-			if stageErr != nil {
-				return nil, stageErr
-			}
-			return &hoststage.Stager{Dir: staged}, nil
-		},
-		Scratch: staging,
+		Export:   &teamend.Export{Source: exports, Budgets: workerExportBudgets},
+		Admitted: residents.Admitted,
+		Vsock:    engine.VsockPath,
 	})
-	if connect == nil {
-		return errors.New("host serve: what carries a controller's calls made no connection to keep")
-	}
 
 	opts.VMs = func(counting context.Context) (int, error) { return workerVMs(counting, dir, engine.List) }
 	opts.Released = func() error { return workerNeverHeld(dir) }
@@ -241,6 +369,15 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, pa
 	var running sync.WaitGroup
 	running.Go(func() { sessions.KeepLinks(background, connect) })
 	running.Go(func() { sendInventory(background, dir, sender) })
+	// Fed from the fence alone: when it stops moving, or fails, the
+	// watchdog ends this process and the freeze service freezes the group.
+	running.Go(func() {
+		sessions.KeepFence(background, func() {
+			if feedErr := freezer.Feed(); feedErr != nil {
+				slog.Error("host serve: the watchdog is not fed, and the VMs are being frozen", "error", feedErr)
+			}
+		})
+	})
 	defer func() {
 		stop()
 		running.Wait()

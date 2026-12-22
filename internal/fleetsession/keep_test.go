@@ -54,8 +54,8 @@ func (r *dialer) none(t *testing.T, what string) {
 	}
 }
 
-// ended waits for the keeper to end c.
-func ended(t *testing.T, what string, c *dialing) {
+// endedByKeeper waits for the keeper to end c.
+func endedByKeeper(t *testing.T, what string, c *dialing) {
 	t.Helper()
 	select {
 	case <-c.ctx.Done():
@@ -115,7 +115,7 @@ func TestAConnectionIsKeptUnderTheOrderHeld(t *testing.T) {
 	if err := b.assign(s, teamA, 3, 2); err != nil {
 		t.Fatal(err)
 	}
-	ended(t, "the connection made under the order that was replaced", first[teamA])
+	endedByKeeper(t, "the connection made under the order that was replaced", first[teamA])
 	again := r.next(t, "the team's new order")
 	if again.target != target(t, s, teamA) || again.target.Seq != 2 {
 		t.Errorf("after a new order the team is dialed under %+v", again.target)
@@ -131,7 +131,7 @@ func TestAConnectionIsKeptUnderTheOrderHeld(t *testing.T) {
 	if err := b.order(s, teamA, workercheck.ActionWithdraw, 3, 3); err != nil {
 		t.Fatal(err)
 	}
-	ended(t, "the connection of a team whose order is gone", again)
+	endedByKeeper(t, "the connection of a team whose order is gone", again)
 	r.none(t, "after its order was withdrawn with nothing of the team here")
 	if first[teamB].ctx.Err() != nil {
 		t.Error("another team's withdrawal ended this team's connection")
