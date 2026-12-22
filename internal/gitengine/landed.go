@@ -3,6 +3,7 @@ package gitengine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,14 @@ import (
 // landedPathLimit is how many changed paths narrow the walk of the base
 // branch; past it every commit of the branch is tried.
 const landedPathLimit = 500
+
+// landedBatchFirst and landedBatchLast are how many commits of the base
+// branch one git process tries first and at most, doubling between: what was
+// tried is remembered after each, so a slow repository still gets on.
+const (
+	landedBatchFirst = 16
+	landedBatchLast  = 256
+)
 
 // landedCacheLimit bounds the remembered answers; past it they are
 // dropped and read again.
@@ -136,6 +145,33 @@ func (e *Engine) Holds(ctx context.Context, ws domain.WorkspaceID, holder, tip, 
 // errNoMergeTree is Git before 2.38, which has no merge-tree --write-tree
 // and so cannot tell a squash from unmerged work.
 var errNoMergeTree = errors.New("gitengine: git merge-tree has no --write-tree")
+
+// errNoMergeBatch is a git merge-tree with no --stdin, which tries one
+// commit a process.
+var errNoMergeBatch = errors.New("gitengine: git merge-tree has no --stdin")
+
+// mergedTrees reads what git merge-tree --stdin -z answers for want merges:
+// for each its status, 1 for a clean one, its tree and the paths that
+// conflict, then an empty field. A merge with conflicts has the tree "".
+func mergedTrees(out string, want int) ([]string, error) {
+	fields := strings.Split(out, "\x00")
+	trees := make([]string, 0, want)
+	for len(fields) >= 3 {
+		status, tree := fields[0], fields[1]
+		end := slices.Index(fields[2:], "")
+		if status != "0" && status != "1" || !isSHA(tree) || end < 0 {
+			break
+		}
+		if status == "0" {
+			tree = ""
+		}
+		trees, fields = append(trees, tree), fields[2+end+1:]
+	}
+	if len(trees) != want || len(fields) != 1 || fields[0] != "" {
+		return nil, fmt.Errorf("gitengine: git merge-tree --stdin answered %d of %d merges", len(trees), want)
+	}
+	return trees, nil
+}
 
 // landedSince tries the tip of the base branch, then its commits after
 // from, oldest first, and returns the last one it tried.
@@ -309,20 +345,53 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, since, fro
 		}
 		return unchanged(onto, tree)
 	}
+	type baseCommit struct{ sha, tree string }
+	merge := func(batch []baseCommit) ([]string, error) {
+		var in strings.Builder
+		for _, c := range batch {
+			in.WriteString(c.sha + " " + tip + "\n")
+		}
+		out, mergeErr := e.gitInput(ctx, repo, env, []byte(in.String()), "merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", "--stdin")
+		var exit *exec.ExitError
+		if errors.As(mergeErr, &exit) && exit.ExitCode() == 129 {
+			return nil, errNoMergeBatch
+		}
+		if mergeErr != nil {
+			return nil, mergeErr
+		}
+		return mergedTrees(out, len(batch))
+	}
+	var walk []baseCommit
+	for _, line := range strings.Split(commits, "\n") {
+		if commit, tree, ok := strings.Cut(line, " "); ok && commit != baseTip && !missing[commit] {
+			walk = append(walk, baseCommit{commit, tree})
+		}
+	}
 	// Work merged a moment ago is in the newest commit, the last the walk
 	// would reach.
 	through := from
 	held, err := holds(baseTip, baseTree)
-	for _, line := range strings.Split(commits, "\n") {
-		commit, tree, ok := strings.Cut(line, " ")
-		if held || err != nil {
-			break
+	oneByOne := false
+	for size := landedBatchFirst; !held && err == nil && len(walk) > 0; size = min(2*size, landedBatchLast) {
+		batch := walk[:min(size, len(walk))]
+		walk = walk[len(batch):]
+		var trees []string
+		if !oneByOne {
+			trees, err = merge(batch)
+			if errors.Is(err, errNoMergeBatch) {
+				oneByOne, err = true, nil
+			}
+			if err != nil {
+				break
+			}
 		}
-		if !ok || commit == baseTip || missing[commit] {
-			continue
-		}
-		if held, err = holds(commit, tree); err == nil {
-			through = commit
+		for i, c := range batch {
+			if oneByOne || trees[i] == c.tree {
+				if held, err = holds(c.sha, c.tree); held || err != nil {
+					break
+				}
+			}
+			through = c.sha
 		}
 	}
 	switch {

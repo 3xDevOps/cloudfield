@@ -6,17 +6,27 @@ import (
 	"time"
 )
 
-// holds asks twice, the second time from what the first remembered.
+// holds asks twice, the second time from what the first remembered, and once
+// as a server whose git tries one commit a process.
 func (r *landedRepo) holds(holder, tip, since string, want bool, why string) {
 	r.t.Helper()
 	r.git("push", "-q", "--force", r.repo, "refs/heads/*:refs/heads/*")
-	for range 2 {
+	for _, how := range []string{"asked", "asked again", "one by one"} {
+		if how == "one by one" {
+			kept := r.e.landed.seen
+			r.e.landed.seen = nil
+			restore := refuseBatches(r.t, r.e)
+			defer func() {
+				restore()
+				r.e.landed.seen = kept
+			}()
+		}
 		got, err := r.e.Holds(context.Background(), landedWS, holder, tip, since)
 		if err != nil {
 			r.t.Fatal(err)
 		}
 		if got != want {
-			r.t.Errorf("%s: holds = %v, want %v", why, got, want)
+			r.t.Errorf("%s: holds = %v (%s), want %v", why, got, how, want)
 		}
 	}
 }
