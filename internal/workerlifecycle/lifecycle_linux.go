@@ -554,13 +554,14 @@ func (l *Lifecycle) late(ctx context.Context, run domain.RunID, p store.WorkerPl
 // returns the session's placement with a note of what was read.
 //
 // A create stored as made places the session. So does one that left with
-// no answer stored, once the worker's own record is of that create and it
-// lists the sandbox whole, which is then stored as the create's answer. A
-// create that never left before its time to start, and one that left and
-// that no worker within the clock tolerance of this controller still
-// admits, unplace the session once the worker confirmed that it holds
-// nothing of it. Everything else, and every silence, leaves the session
-// placing.
+// no answer stored, once the worker lists the sandbox whole and its own
+// record is of that create, which is then stored as the create's answer.
+// A create that never left before its time to start unplaces the session
+// once the worker confirmed that it holds nothing of it. So does one that
+// left, but only where the worker answered a list with no sandbox of the
+// session, past the time a worker within the clock tolerance of this
+// controller still admits the statement. Everything else, and every
+// silence, leaves the session placing.
 func (l *Lifecycle) settle(ctx context.Context, run domain.RunID, p store.WorkerPlacement, r workerplacement.Reservation, lists workerLists) (store.WorkerPlacement, string, error) {
 	now := l.cfg.Now()
 	switch {
@@ -571,33 +572,28 @@ func (l *Lifecycle) settle(ctx context.Context, run domain.RunID, p store.Worker
 	case r.Create.State == "":
 		return l.discard(ctx, run, p, r, "its create was never sent before its time to start had passed")
 	}
-	unproven := l.made(ctx, run, p, r, lists)
-	switch {
-	case unproven == nil:
-		if _, err := l.cfg.Placer.Settle(string(run), p.Generation); err != nil {
+	vms, err := l.listed(ctx, r.Worker, lists)
+	if err != nil {
+		return p, fmt.Sprintf("worker %s did not answer: %v", r.Worker, err), nil
+	}
+	// A sandbox of the session that its worker lists is never discarded
+	// from here, whatever its record says.
+	if vm, ok := vms[string(run)]; ok {
+		if vm.GetGeneration() != p.Generation || vm.GetPartial() {
+			return p, fmt.Sprintf("worker %s lists a sandbox of the session that is not generation %d made whole", r.Worker, p.Generation), nil
+		}
+		if err = l.cfg.Made(ctx, run, r); err != nil {
+			return p, fmt.Sprintf("worker %s lists the sandbox, and its record does not show that this create made it: %v", r.Worker, err), nil
+		}
+		if _, err = l.cfg.Placer.Settle(string(run), p.Generation); err != nil {
 			return p, "", err
 		}
 		return l.place(ctx, run, p, r.Worker, fmt.Sprintf("worker %s's own record is of the sandbox its create made", r.Worker))
-	case !now.After(r.Request.CreateBy.Add(2 * signed.ClockTolerance)):
-		return p, fmt.Sprintf("worker %s does not show what became of its create: %v", r.Worker, unproven), nil
 	}
-	return l.discard(ctx, run, p, r, fmt.Sprintf("its create left and worker %s does not show that it made a sandbox: %v", r.Worker, unproven))
-}
-
-// made is nil only where the worker r selected lists the sandbox of p's
-// generation whole and its own record of that generation is of r's create.
-func (l *Lifecycle) made(ctx context.Context, run domain.RunID, p store.WorkerPlacement, r workerplacement.Reservation, lists workerLists) error {
-	vms, err := l.listed(ctx, r.Worker, lists)
-	if err != nil {
-		return err
+	if !now.After(r.Request.CreateBy.Add(2 * signed.ClockTolerance)) {
+		return p, fmt.Sprintf("worker %s does not list the sandbox of a create it may still take", r.Worker), nil
 	}
-	switch vm, ok := vms[string(run)]; {
-	case !ok || vm.GetGeneration() != p.Generation:
-		return fmt.Errorf("it does not list the sandbox of generation %d", p.Generation)
-	case vm.GetPartial():
-		return fmt.Errorf("it lists the sandbox of generation %d as not made whole", p.Generation)
-	}
-	return l.cfg.Made(ctx, run, r)
+	return l.discard(ctx, run, p, r, fmt.Sprintf("its create left and worker %s lists no sandbox of it", r.Worker))
 }
 
 func (l *Lifecycle) place(ctx context.Context, run domain.RunID, p store.WorkerPlacement, worker, note string) (store.WorkerPlacement, string, error) {

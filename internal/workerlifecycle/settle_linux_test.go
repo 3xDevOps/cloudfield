@@ -96,21 +96,28 @@ func TestALateCreateIsPlacedOnItsWorkersRecord(t *testing.T) {
 	}
 }
 
-// A create that left and that its worker's record does not bear out is
-// discarded only once no worker within the clock tolerance still admits
-// its statement, and only on that worker's confirmation.
+// A create that left is discarded only where its worker answered a list
+// with no sandbox of the session, once no worker within the clock
+// tolerance still admits its statement, and only on that worker's
+// confirmation. A sandbox that is listed, and a worker that is silent,
+// keep the session placing.
 func TestALateCreateIsDiscardedOnlyPastEveryWorkersClock(t *testing.T) {
 	t.Parallel()
 	placing := store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1}
 	for name, c := range map[string]struct {
 		past       time.Duration
 		unstageErr error
+		silent     bool
+		vms        []*hostpb.VMState
 		now        store.WorkerPlacement
 		discards   int
 	}{
-		"within the tolerance":  {past: 2 * signed.ClockTolerance, now: placing},
-		"past it":               {past: 2*signed.ClockTolerance + time.Second, now: store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1}, discards: 1},
-		"past it, not answered": {past: time.Hour, unstageErr: errors.New("the session's disks are held"), now: placing, discards: 1},
+		"within the tolerance":   {past: 2 * signed.ClockTolerance, now: placing},
+		"past it":                {past: 2*signed.ClockTolerance + time.Second, now: store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1}, discards: 1},
+		"past it, not confirmed": {past: time.Hour, unstageErr: errors.New("the session's disks are held"), now: placing, discards: 1},
+		"past it, worker silent": {past: time.Hour, silent: true, now: placing},
+		"past it, listed with no record of the create": {past: time.Hour, vms: []*hostpb.VMState{{RunId: string(testRun), Generation: 1}}, now: placing},
+		"past it, listed as not made whole":            {past: time.Hour, vms: []*hostpb.VMState{{RunId: string(testRun), Generation: 1, Partial: true}}, now: placing},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -120,6 +127,10 @@ func TestALateCreateIsDiscardedOnlyPastEveryWorkersClock(t *testing.T) {
 			f.placer.reservation.Request.CreateBy = signed.At(testNow.Add(-c.past))
 			f.placer.reservation.Create.State = workerplacement.Sent
 			f.unstageErr = c.unstageErr
+			f.workers["worker-a"].vms = c.vms
+			if c.silent {
+				f.workers["worker-a"].err = errors.New("no answer")
+			}
 			findings, err := f.life.Reconcile(t.Context())
 			if err != nil || len(findings) != 1 || findings[0].Now != c.now {
 				t.Fatalf("Reconcile = %+v, %v; want %+v", findings, err, c.now)
