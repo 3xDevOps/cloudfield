@@ -115,27 +115,9 @@ func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envel
 	if signed.Kind(kind) != signed.MachineOrder {
 		return HeldVM{}, fmt.Errorf("%w: a document of kind %q is no machine order", ErrDocument, kind)
 	}
-	var o RetireHeldVMOrder
-	if err := open(envelope, signed.MachineOrder, keys, &o, func(o *RetireHeldVMOrder) int { return o.Version }); err != nil {
+	o, team, vm, digest, err := w.heldOrder(envelope, keys)
+	if err != nil {
 		return HeldVM{}, err
-	}
-	team, err := teamkey.Parse(o.TeamID)
-	switch {
-	case err != nil:
-		return HeldVM{}, fmt.Errorf("%w: %w", ErrDocument, err)
-	case o.Action != ActionRetireHeldVM || o.OrderID == "" || o.Epoch < 1 || o.WithdrawalSeq < 1 || o.Session == "" ||
-		o.Generation < 1 || o.CreateID == "" || o.AdmissionEpoch < 1 || o.AdmissionEpoch >= o.Epoch ||
-		o.CurrentController == "" || o.Actor == "" || o.IssuedAt.IsZero() || !o.NotAfter.After(o.IssuedAt.Time):
-		return HeldVM{}, fmt.Errorf("%w: an order to retire a held VM names its order, withdrawal, session, generation, create, an earlier admission epoch, the current controller, who gave it and an end", ErrDocument)
-	}
-	if err = w.mine("machine order", o.Operator, o.CellID, o.WorkerID); err != nil {
-		return HeldVM{}, err
-	}
-	digest := sha256.Sum256([]byte(envelope))
-	aside := sha256.Sum256(append([]byte("cloudfield retire-held-vm\n"), digest[:]...))
-	vm := HeldVM{
-		Team: team, Session: o.Session, Generation: o.Generation, CreateID: o.CreateID, OrderID: o.OrderID, Actor: o.Actor,
-		Quarantine: "held-" + hex.EncodeToString(aside[:16]),
 	}
 
 	// No assignment of the team lands while its VM is put aside.
@@ -160,7 +142,10 @@ func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envel
 	default:
 		var at int
 		if at, err = w.heldAs(o, team, ""); err == nil {
-			bound = HeldRetirement{OrderID: o.OrderID, Digest: digest, Session: o.Session, Generation: o.Generation, CreateID: o.CreateID, Controller: w.state.VMs[at].Controller}
+			bound = HeldRetirement{
+				OrderID: o.OrderID, Digest: digest, Session: o.Session, Generation: o.Generation, CreateID: o.CreateID,
+				Controller: w.state.VMs[at].Controller, Envelope: envelope, BoundAt: now.UTC(),
+			}
 		}
 	}
 	if err == nil && !seen {
@@ -196,13 +181,19 @@ func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envel
 		}
 		return vm, err
 	}
-	// Read again: the record that was bound is the one that goes.
-	at, err := w.heldAs(o, team, bound.Controller)
+	return vm, w.retired(o, team, digest, bound.Controller)
+}
+
+// retired ends the record o names, read again as the record of controller
+// that the order was bound with, and writes the order down and unbinds
+// it, in one write. Its caller holds w.mu.
+func (w *Worker) retired(o RetireHeldVMOrder, team teamkey.Key, digest [32]byte, controller string) error {
+	at, err := w.heldAs(o, team, controller)
 	if err != nil {
-		return vm, err
+		return err
 	}
 	floor := o.TeamID + "/" + o.Session
-	return vm, w.update(func(s *State) {
+	return w.update(func(s *State) {
 		put(&s.Orders, o.OrderID, digest)
 		delete(s.Retiring, o.TeamID)
 		if s.Generations[floor] < o.Generation {
@@ -212,6 +203,124 @@ func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envel
 		s.Ended = append(s.Ended, s.VMs[at])
 		s.VMs = slices.Delete(s.VMs, at, at+1)
 	})
+}
+
+// heldOrder reads envelope as an order to retire a held VM of this
+// machine, signed under one of keys, with the VM it names and the digest
+// of the signed order. It checks no time and nothing this machine stores.
+func (w *Worker) heldOrder(envelope string, keys []ed25519.PublicKey) (RetireHeldVMOrder, teamkey.Key, HeldVM, [32]byte, error) {
+	var o RetireHeldVMOrder
+	if err := open(envelope, signed.MachineOrder, keys, &o, func(o *RetireHeldVMOrder) int { return o.Version }); err != nil {
+		return o, "", HeldVM{}, [32]byte{}, err
+	}
+	team, err := teamkey.Parse(o.TeamID)
+	switch {
+	case err != nil:
+		return o, "", HeldVM{}, [32]byte{}, fmt.Errorf("%w: %w", ErrDocument, err)
+	case o.Action != ActionRetireHeldVM || o.OrderID == "" || o.Epoch < 1 || o.WithdrawalSeq < 1 || o.Session == "" ||
+		o.Generation < 1 || o.CreateID == "" || o.AdmissionEpoch < 1 || o.AdmissionEpoch >= o.Epoch ||
+		o.CurrentController == "" || o.Actor == "" || o.IssuedAt.IsZero() || !o.NotAfter.After(o.IssuedAt.Time):
+		return o, "", HeldVM{}, [32]byte{}, fmt.Errorf("%w: an order to retire a held VM names its order, withdrawal, session, generation, create, an earlier admission epoch, the current controller, who gave it and an end", ErrDocument)
+	}
+	if err = w.mine("machine order", o.Operator, o.CellID, o.WorkerID); err != nil {
+		return o, "", HeldVM{}, [32]byte{}, err
+	}
+	digest := sha256.Sum256([]byte(envelope))
+	aside := sha256.Sum256(append([]byte("cloudfield retire-held-vm\n"), digest[:]...))
+	return o, team, HeldVM{
+		Team: team, Session: o.Session, Generation: o.Generation, CreateID: o.CreateID, OrderID: o.OrderID, Actor: o.Actor,
+		Quarantine: "held-" + hex.EncodeToString(aside[:16]),
+	}, digest, nil
+}
+
+// ErrNotBegun is a team with no order to retire a held VM that this
+// machine can finish by itself.
+var ErrNotBegun = errors.New("no order to retire a held VM of the team began here with its signed order kept")
+
+// HeldRetirements is each team with an order to retire a held VM bound,
+// in order.
+func (w *Worker) HeldRetirements() []teamkey.Key {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var teams []teamkey.Key
+	for id := range w.state.Retiring {
+		teams = append(teams, teamkey.Key(id))
+	}
+	slices.Sort(teams)
+	return teams
+}
+
+// FinishHeldVM has this machine end, by itself, the one order to retire a
+// held VM that is bound to team: an order it verified, bound with its
+// signed envelope before anything moved, and did not end. No order is
+// delivered and none is taken: it finishes what began, also after the
+// order's own end, and begins nothing.
+//
+// The envelope that was stored is opened again under the placement keys
+// this machine is configured with at now, and must be an order for this
+// machine, of the digest, id, team, session, generation and create that
+// were stored with it, stored as bound while it was valid and not after
+// now, and not yet written down as done. The order's end is not checked
+// against now. Everything a delivery counts on must still hold: the
+// withdrawal the order names, no link of the team, and the exact record
+// under the controller it was bound with. Anything else is refused and
+// changes nothing, and the order stays bound.
+//
+// ready then says whether the machine is fit, as for RetireHeldVM, and
+// finish must find the VM proven moved under the order's quarantine and
+// end what is left of the move: it begins no move. Its error leaves the
+// order bound, whatever it wraps. Only once it answers nil is the record,
+// read again, ended and the order written down and unbound, in one write.
+// The VM named is returned once the stored order is verified, also with
+// an error.
+func (w *Worker) FinishHeldVM(ctx context.Context, team teamkey.Key, now time.Time, ready, finish func(context.Context, HeldVM) error) (HeldVM, error) {
+	w.policy.Lock()
+	defer w.policy.Unlock()
+	w.mu.Lock()
+	bound, begun := w.state.Retiring[team.String()]
+	w.mu.Unlock()
+	if !begun || bound.Envelope == "" {
+		return HeldVM{}, fmt.Errorf("%w: %s", ErrNotBegun, team)
+	}
+	o, named, vm, digest, err := w.heldOrder(bound.Envelope, w.cfg.Placement(now))
+	if err != nil {
+		return HeldVM{}, err
+	}
+	if named != team || digest != bound.Digest || o.OrderID != bound.OrderID || o.Session != bound.Session ||
+		o.Generation != bound.Generation || o.CreateID != bound.CreateID || bound.Controller == "" {
+		return HeldVM{}, fmt.Errorf("%w: what is stored of machine order %s for %s is not the order stored with it", ErrConflict, bound.OrderID, team)
+	}
+	w.mu.Lock()
+	_, done := w.state.Orders[o.OrderID]
+	switch {
+	case now.Before(o.IssuedAt.Add(-signed.ClockTolerance)):
+		err = fmt.Errorf("%w: machine order", ErrNotYetValid)
+	case bound.BoundAt.Before(o.IssuedAt.Add(-signed.ClockTolerance)) || !bound.BoundAt.Before(o.NotAfter.Time):
+		err = fmt.Errorf("%w: machine order %s is not stored as bound while it was valid", ErrConflict, o.OrderID)
+	case now.Before(bound.BoundAt.Add(-signed.ClockTolerance)):
+		err = fmt.Errorf("%w: machine order %s was bound after now", ErrNotYetValid, o.OrderID)
+	case done:
+		err = fmt.Errorf("%w: machine order %s is written down as carried out", ErrConflict, o.OrderID)
+	default:
+		_, err = w.heldAs(o, team, bound.Controller)
+	}
+	w.mu.Unlock()
+	if err != nil {
+		return vm, err
+	}
+	if err = ready(ctx, vm); err == nil {
+		err = finish(ctx, vm)
+	}
+	if err != nil {
+		return vm, fmt.Errorf("%w: %w", ErrNotRetired, err)
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	// Read again: every write of the binding is made with policy held.
+	if w.state.Retiring[o.TeamID] != bound {
+		return vm, fmt.Errorf("%w: machine order %s", ErrConflict, o.OrderID)
+	}
+	return vm, w.retired(o, team, digest, bound.Controller)
 }
 
 // heldAs is heldVM for a record of controller, the key an order was

@@ -73,6 +73,13 @@ type HeldRetirement struct {
 	Generation int64    `json:"generation"`
 	CreateID   string   `json:"create_id"`
 	Controller string   `json:"controller"`
+	// Envelope is the signed order exactly as it was verified, kept from
+	// before anything moved so that FinishHeldVM can verify it again. An
+	// order bound before it was kept has none.
+	Envelope string `json:"envelope,omitempty"`
+	// BoundAt is this machine's clock, in UTC, when it took the order and
+	// bound it, which was before the order's end.
+	BoundAt time.Time `json:"bound_at,omitzero"`
 }
 
 // WithdrawnRoute is the address of the last assignment a team had before
