@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"golang.org/x/crypto/ssh"
@@ -15,6 +18,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
 	"github.com/3xDevOps/cloudfield/internal/hosthome"
 	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 )
 
 // streamConn is what the streams of a session on a worker ask of that
@@ -24,18 +28,26 @@ type streamConn interface {
 	OpenGuest(ctx context.Context, extra []byte) (ssh.Channel, error)
 }
 
+// sessionHomes runs the file service of a session whose VM is on another
+// machine: *hosthome.Manager.
+type sessionHomes interface {
+	Start(ctx context.Context, runID string, cfg home.Config) error
+	Stop(ctx context.Context, runID string) error
+}
+
 // workerStreams carries the connections between this controller and the
 // VMs of its sessions on certified workers: the streams a VM opens to its
 // home and to the sockets its session mounts, and the streams the
 // controller opens to a port in the VM.
 //
-// A stream is carried only for a session this controller routed, on the
-// connection that is the admitted link of the worker the route names, at
-// the route's generation, while the controller's stored create of that
-// generation stands on that worker. All of it is asked again for each
-// stream. Nothing of who a stream is for is taken from the worker beyond
-// the session and generation it names to be looked up, and a stream ends
-// with its route and with its connection.
+// A stream is carried only for a session this controller serves, on the
+// connection that is the admitted link of the worker the session's route
+// names, at the route's generation, while the controller's stored create
+// of that generation stands on that worker. All of it is asked again for
+// each stream. Nothing of who a stream is for is taken from the worker
+// beyond the session and generation it names to be looked up, and a
+// stream ends with its route and with its connection. A route outlives a
+// connection: the VM's clients try again on the worker's next link.
 type workerStreams[C streamConn] struct {
 	// reach is the connection of the link worker has open now, asked of
 	// the links before every stream.
@@ -43,31 +55,102 @@ type workerStreams[C streamConn] struct {
 	// placed is the worker this controller's stored, open reservation
 	// holds the made VM of generation of session on.
 	placed func(session string, generation int64) (worker string, err error)
+	homes  sessionHomes
+	// dir holds one file a served session, so that a restarted controller
+	// serves the VMs it left running.
+	dir    string
 	tunnel *hosttunnel.Primary
 
+	// mu is held over every change of routes and of the tunnel's.
 	mu     sync.Mutex
 	routes map[string]workerRoute
 }
 
+// workerRoute is what one session's VM is served, as its file under
+// workerStreams.dir holds it.
 type workerRoute struct {
-	worker     string
-	generation int64
+	Worker     string `json:"worker"`
+	Generation int64  `json:"generation"`
+	// Home is whether the VM has a home, served by the session's unit.
+	Home bool `json:"home"`
+	// Sockets is the socket on this machine of each port the session's
+	// own mounts forward.
+	Sockets map[uint32]string `json:"sockets,omitempty"`
 }
 
 // errNoWorkerSession is every refusal of a stream that names a session
-// this controller does not route on the stream's connection. It tells one
+// this controller does not serve on the stream's connection. It tells one
 // such session from another in nothing.
 var errNoWorkerSession = errors.New("no such session")
 
 // newWorkerStreams returns the streams of the sessions whose homes are
-// served under dataDir, as hosthome serves them. It routes nothing until
-// Route.
-func newWorkerStreams[C streamConn](dataDir string,
+// under dataDir, as hosthome serves them, with the routes stored under
+// dir. A stored route is of a session Serve was called for and End was
+// not; it carries a stream only while its create still stands.
+func newWorkerStreams[C streamConn](dataDir, dir string, homes sessionHomes,
 	reach func(ctx context.Context, worker string) (C, bool, error),
-	placed func(session string, generation int64) (string, error)) *workerStreams[C] {
-	s := &workerStreams[C]{reach: reach, placed: placed, routes: map[string]workerRoute{}}
-	s.tunnel = hosttunnel.NewPrimary(guestOpener[C]{reach: reach}, func(run string) string { return hosthome.Socket(dataDir, run) })
-	return s
+	placed func(session string, generation int64) (string, error)) (*workerStreams[C], error) {
+	s := &workerStreams[C]{reach: reach, placed: placed, homes: homes, dir: dir, routes: map[string]workerRoute{}}
+	s.tunnel = hosttunnel.NewPrimary(guestOpener[C]{reach: reach}, func(run string) string {
+		// Called by the tunnel's Route alone, which runs with mu held.
+		if !s.routes[run].Home {
+			return ""
+		}
+		return hosthome.Socket(dataDir, run)
+	})
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("server: the streams of sessions on workers: %w", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("server: the streams of sessions on workers: %w", err)
+	}
+	for _, entry := range entries {
+		run, ok := strings.CutSuffix(entry.Name(), routeSuffix)
+		if !ok {
+			continue
+		}
+		data, readErr := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if readErr != nil {
+			return nil, fmt.Errorf("server: the stored route of session %s: %w", run, readErr)
+		}
+		var r workerRoute
+		if err = json.Unmarshal(data, &r); err == nil {
+			err = r.check()
+		}
+		if err != nil {
+			return nil, fmt.Errorf("server: the stored route of session %s: %w", run, err)
+		}
+		s.route(run, r)
+	}
+	return s, nil
+}
+
+const routeSuffix = ".json"
+
+func (r workerRoute) check() error {
+	if r.Worker == "" || r.Generation < 1 {
+		return fmt.Errorf("it names worker %q and generation %d", r.Worker, r.Generation)
+	}
+	for port, path := range r.Sockets {
+		if port == home.Port || port == 0 || !filepath.IsAbs(path) {
+			return fmt.Errorf("it forwards port %d to %q, which no route carries", port, path)
+		}
+	}
+	return nil
+}
+
+// route puts r in place for run. mu is held, or s is not yet shared.
+func (s *workerStreams[C]) route(run string, r workerRoute) {
+	s.routes[run] = r
+	s.tunnel.Route(run, domain.HostID(r.Worker), r.Generation, r.Sockets)
+}
+
+func (s *workerStreams[C]) file(run string) (string, error) {
+	if run == "" || run != filepath.Base(run) || strings.HasPrefix(run, ".") {
+		return "", fmt.Errorf("server: %q is not a session id", run)
+	}
+	return filepath.Join(s.dir, run+routeSuffix), nil
 }
 
 // guestOpener opens a guest stream on the link a worker has open at that
@@ -84,77 +167,111 @@ func (o guestOpener[C]) OpenHostGuest(ctx context.Context, host domain.HostID, e
 	return conn.OpenGuest(ctx, extra)
 }
 
-// Route admits the streams of the VM of run at generation on worker.
-// sockets maps each vsock port the session's mounts forward to the socket
-// it reaches on this machine, as the session's own spec gives them; the
-// home's port is the route's own and reaches the session's home unit. A
-// route is made only for a create this controller stored as made on that
-// worker, and replaces an earlier route of run, whose streams close.
-func (s *workerStreams[C]) Route(run domain.RunID, worker string, generation int64, sockets map[uint32]string) error {
-	for port, path := range sockets {
-		if port == home.Port || port == 0 || !filepath.IsAbs(path) {
-			return fmt.Errorf("server: session %s forwards port %d to %q, which no route carries", run, port, path)
-		}
+// Serve has this controller answer the streams of the VM of run at
+// generation: vm.SessionStager's Serve. files is the session's own home,
+// served from a unit of its own, and nil for a VM with none; ports maps
+// each vsock port the session's mounts forward to its socket on this
+// machine. The worker is the one this controller's stored create of that
+// generation is made on, and with no such create nothing is served. It
+// replaces what was served for run before, whose streams close.
+func (s *workerStreams[C]) Serve(ctx context.Context, run string, generation int64, files *home.Config, ports map[uint32]string) error {
+	path, err := s.file(run)
+	if err != nil {
+		return err
 	}
-	if err := s.stands(string(run), worker, generation); err != nil {
-		return fmt.Errorf("server: route the streams of session %s: %w", run, err)
+	worker, err := s.placed(run, generation)
+	if err != nil {
+		return fmt.Errorf("server: serve the streams of session %s: %w", run, err)
+	}
+	r := workerRoute{Worker: worker, Generation: generation, Home: files != nil, Sockets: ports}
+	if err = r.check(); err != nil {
+		return fmt.Errorf("server: serve the streams of session %s: %w", run, err)
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		return fmt.Errorf("server: serve the streams of session %s: %w", run, err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.routes[string(run)] = workerRoute{worker: worker, generation: generation}
-	s.tunnel.Route(string(run), domain.HostID(worker), generation, sockets)
+	if err = s.end(ctx, run, path); err != nil {
+		return err
+	}
+	// The route is stored before the unit starts, so that a controller
+	// that stops between the two finds the unit to stop.
+	if err = selfupdate.WriteFileAtomic(path, data); err != nil {
+		return fmt.Errorf("server: store the route of session %s: %w", run, err)
+	}
+	if files != nil {
+		if err = s.homes.Start(ctx, run, *files); err != nil {
+			return fmt.Errorf("server: serve the home of session %s: %w", run, err)
+		}
+	}
+	s.route(run, r)
 	return nil
 }
 
-// End closes every stream of run and forgets its route: when its VM
-// stops, is released or is lost.
-func (s *workerStreams[C]) End(run domain.RunID) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.routes, string(run))
-	s.tunnel.End(string(run))
-}
-
-// EndWorker does End for every session routed on worker.
-func (s *workerStreams[C]) EndWorker(worker string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for run, r := range s.routes {
-		if r.worker == worker {
-			delete(s.routes, run)
-		}
-	}
-	s.tunnel.EndHost(domain.HostID(worker))
-}
-
-// stands is nil while this controller's stored create of generation of
-// run is made, open and on worker.
-func (s *workerStreams[C]) stands(run, worker string, generation int64) error {
-	on, err := s.placed(run, generation)
-	switch {
-	case err != nil:
+// End closes every stream of run, stops its home and forgets its route:
+// when its VM is released, removed or lost, and when a create is refused
+// after Serve. A stopped VM that stays on its worker keeps its route. An
+// error leaves the stored route, and End is to be called again.
+func (s *workerStreams[C]) End(ctx context.Context, run string) error {
+	path, err := s.file(run)
+	if err != nil {
 		return err
-	case worker == "" || on != worker:
-		return fmt.Errorf("generation %d of the session is not made on worker %q", generation, worker)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.end(ctx, run, path)
+}
+
+// EndWorker does End for every session served on worker: when the worker
+// is removed or confirmed lost, never because its connection ended.
+func (s *workerStreams[C]) EndWorker(ctx context.Context, worker string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var errs []error
+	for run, r := range s.routes {
+		if r.Worker != worker {
+			continue
+		}
+		path, err := s.file(run)
+		if err == nil {
+			err = s.end(ctx, run, path)
+		}
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// end is End with mu held. The home's unit is stopped whether or not a
+// route says it runs: a unit outlives the controller that started it.
+func (s *workerStreams[C]) end(ctx context.Context, run, path string) error {
+	delete(s.routes, run)
+	s.tunnel.End(run)
+	if err := s.homes.Stop(ctx, run); err != nil {
+		return fmt.Errorf("server: stop the home of session %s: %w", run, err)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("server: forget the route of session %s: %w", run, err)
 	}
 	return nil
 }
 
 // routed is the route of run while conn may carry a stream of it at
 // generation: conn is the link its worker has open now and the create
-// stands.
+// stands on that worker.
 func (s *workerStreams[C]) routed(ctx context.Context, conn C, run string, generation int64) (workerRoute, error) {
 	s.mu.Lock()
 	r, ok := s.routes[run]
 	s.mu.Unlock()
-	if !ok || r.generation != generation {
+	if !ok || r.Generation != generation {
 		return workerRoute{}, errNoWorkerSession
 	}
-	on, _, err := s.reach(ctx, r.worker)
+	on, _, err := s.reach(ctx, r.Worker)
 	if err != nil || on != conn {
 		return workerRoute{}, errNoWorkerSession
 	}
-	if err = s.stands(run, r.worker, generation); err != nil {
+	if worker, placedErr := s.placed(run, generation); placedErr != nil || worker != r.Worker {
 		return workerRoute{}, errNoWorkerSession
 	}
 	return r, nil
@@ -174,20 +291,24 @@ func (s *workerStreams[C]) Stream(ctx context.Context, conn C, nc ssh.NewChannel
 		_ = nc.Reject(ssh.Prohibited, err.Error())
 		return
 	}
-	s.tunnel.Stream(ctx, domain.HostID(r.worker), nc)
+	s.tunnel.Stream(ctx, domain.HostID(r.Worker), nc)
 }
 
 // DialGuest opens a stream to port in the VM of run, on the link its
-// worker has open now. Close the connection when done.
-func (s *workerStreams[C]) DialGuest(ctx context.Context, run domain.RunID, port uint32) (net.Conn, error) {
+// worker has open now, while the create of the route's generation stands
+// there. Close the connection when done.
+func (s *workerStreams[C]) DialGuest(ctx context.Context, run string, port uint32) (net.Conn, error) {
 	s.mu.Lock()
-	r, ok := s.routes[string(run)]
+	r, ok := s.routes[run]
 	s.mu.Unlock()
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", hosttunnel.ErrNoRoute, run)
 	}
-	if err := s.stands(string(run), r.worker, r.generation); err != nil {
+	switch worker, err := s.placed(run, r.Generation); {
+	case err != nil:
 		return nil, fmt.Errorf("server: open port %d of session %s: %w", port, run, err)
+	case worker != r.Worker:
+		return nil, fmt.Errorf("server: open port %d of session %s: generation %d is made on another worker", port, run, r.Generation)
 	}
-	return s.tunnel.DialGuest(ctx, string(run), port)
+	return s.tunnel.DialGuest(ctx, run, port)
 }

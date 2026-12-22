@@ -43,11 +43,12 @@ type SessionStager interface {
 	// generation: its pack, its base and its branches, the same at every
 	// call. Where the VM sees it and whose it is are the create's to set.
 	Checkout(ctx context.Context, run string, generation int64) (*hostpb.CheckoutStage, error)
-	// Serve has this server answer the streams the VM of run at
-	// generation opens to it: the file service's with files, nil for a
-	// VM with no home, and each port of ports at its socket here. It is
-	// called once a create is answered as made, before the VM is booted,
-	// and replaces what an earlier call served for run.
+	// Serve keeps what this server answers the streams of the VM of run
+	// at generation with: the file service's with files, nil for a VM
+	// with no home, and each port of ports at its socket here. It is
+	// called before each create is sent, with the same values at every
+	// attempt of a generation, so that they are held before the VM is
+	// made or booted. A generation that is never made is served nothing.
 	Serve(ctx context.Context, run string, generation int64, files *home.Config, ports map[uint32]string) error
 }
 
@@ -312,6 +313,11 @@ func (m *remote) create(ctx context.Context, run string, host domain.HostID, gen
 	if err != nil {
 		return err
 	}
+	if staged {
+		if err = stager.Serve(ctx, run, generation, files, ports); err != nil {
+			return fmt.Errorf("vm runtime: serve the home and sockets of session %s: %w", run, err)
+		}
+	}
 	v := &remoteVM{run: run, host: host, generation: generation, spec: hs}
 	m.mu.Lock()
 	m.vms[run] = v
@@ -336,11 +342,6 @@ func (m *remote) create(ctx context.Context, run string, host domain.HostID, gen
 		m.mu.Lock()
 		v.host, v.generation = made, generation
 		m.mu.Unlock()
-	}
-	if staged {
-		if err = stager.Serve(ctx, run, generation, files, ports); err != nil {
-			return fmt.Errorf("vm runtime: serve the home and sockets of session %s: %w", run, err)
-		}
 	}
 	return nil
 }
