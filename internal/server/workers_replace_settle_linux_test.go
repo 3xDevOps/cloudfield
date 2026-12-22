@@ -215,3 +215,57 @@ func TestARefusedCreateIsPassedOverOnlyOnItsWorkersDiscard(t *testing.T) {
 		}
 	})
 }
+
+// A destination that was made and held in place of the lost sandbox, and
+// whose worker is then confirmed lost, is given up with what was held for
+// it: the lost sandbox's record is kept, nothing is held any more, and the
+// next generation can be held in its place. So it is for a hold that came
+// back unserved, as after this controller stopped before the handover.
+func TestAPassedOverDestinationIsNoLongerHeld(t *testing.T) {
+	c := newParkedCase(t)
+	ctx, s := c.ctx, c.e.s
+	src := workerrecovery.Session{Team: workersTeam, Worker: "w0", Run: c.run, Generation: 1}
+	r, _ := c.selected(t)
+	c.keep(t, c.stored(t), func(r *workerplacement.Reservation) { r.Create.State = hostcall.StatusDone })
+	if err := s.streams.Hold(ctx, c.run, 1, "w1", 2, r.Spec); err != nil {
+		t.Fatal(err)
+	}
+	// As the streams read a held sandbox back when this controller starts.
+	s.routes.mu.Lock()
+	held := s.routes.routes[c.id]
+	unserved := *held.Held
+	unserved.Served = false
+	held.Held = &unserved
+	s.routes.routes[c.id] = held
+	s.routes.mu.Unlock()
+	route := func() workerRoute {
+		s.routes.mu.Lock()
+		defer s.routes.mu.Unlock()
+		return s.routes.routes[c.id]
+	}
+
+	// Not lost: the made destination is the one to finish on, still held.
+	if g, err := s.destination(ctx, src); err != nil || g != 2 || route().Held == nil {
+		t.Fatalf("with its worker not lost the destination is generation %d, %v, held %v; want 2, still held", g, err, route().Held)
+	}
+	c.proof.lost = map[string]bool{"w1": true}
+	for range 2 {
+		if g, err := s.destination(ctx, src); err != nil || g != 3 {
+			t.Fatalf("with its worker confirmed lost the destination is generation %d, %v; want 3", g, err)
+		}
+	}
+	left := route()
+	if left.Worker != "w0" || left.Generation != 1 || left.Held != nil || !left.Stopped {
+		t.Fatalf("after the destination was passed over the route is %+v with %+v; want the lost sandbox's, stopped, nothing held", left, left.Held)
+	}
+	// The next generation takes the lost sandbox's place.
+	spec := c.specAt(3, "A=3")
+	next, err := s.placer.Select(ctx, workerplacement.Want{Session: c.id, Generation: 3, Class: "std", EndBy: time.Now().Add(time.Hour)}, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.keep(t, next, func(r *workerplacement.Reservation) { r.Create.State = hostcall.StatusDone })
+	if err = s.streams.Hold(ctx, c.run, 1, next.Worker, 3, next.Spec); err != nil {
+		t.Fatalf("holding the next generation: %v", err)
+	}
+}
