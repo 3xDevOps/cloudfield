@@ -4,15 +4,19 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"fmt"
+	"net"
 
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/grpc/metadata"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/hostlink/chanconn"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/workercheck"
 )
 
 // HostConn is one control connection of a host that said Hello, with the
@@ -25,6 +29,9 @@ type HostConn struct {
 	id    domain.HostID
 	c     *hostConn
 	calls hostpb.HostClient
+	// worker is set for the connection of a certified worker, which has
+	// no host record: id is empty, and the calls are the worker's.
+	worker *workerLink
 }
 
 // HostConn returns the connection host is linked on now, once it has its
@@ -37,11 +44,17 @@ func (s *Server) HostConn(host domain.HostID) *HostConn {
 	return &HostConn{s: s, id: host, c: c, calls: calls}
 }
 
-// Host is the host the connection authenticated as.
+// Host is the host the connection authenticated as, and empty for a
+// certified worker, which has no host record.
 func (h *HostConn) Host() domain.HostID { return h.id }
 
 // Current reports whether h is still the connection its host is linked on.
-func (h *HostConn) Current() bool { return h.s.hosts.isCurrent(h.id, h.c) }
+func (h *HostConn) Current() bool {
+	if h.worker != nil {
+		return !h.worker.ended.Load()
+	}
+	return h.s.hosts.isCurrent(h.id, h.c)
+}
 
 // Same reports whether o is the same connection.
 func (h *HostConn) Same(o *HostConn) bool { return o != nil && h.c == o.c }
@@ -102,21 +115,73 @@ func openGuest(ctx context.Context, conn ssh.Conn, extra []byte) (ssh.Channel, e
 	}
 }
 
-// bound is nil while a call goes out on the connection it was bound to.
-func (h *HostConn) bound() error {
-	if !h.Current() {
-		return fmt.Errorf("%w: the connection the call was bound to is no longer the host's", ErrHostNotLinked)
+// guestTarget is hosttunnel.Target, the payload of a guest stream into a
+// VM. That package's tests import this one, so it is not imported here.
+type guestTarget struct {
+	RunID      string `json:"run_id"`
+	Generation int64  `json:"generation"`
+	Port       uint32 `json:"port"`
+}
+
+// DialGuest connects to port in the VM of run at generation, on this very
+// connection. The worker refuses a VM its record of this connection's
+// controller does not hold at that generation.
+func (h *HostConn) DialGuest(ctx context.Context, run string, generation int64, port uint32) (net.Conn, error) {
+	target, err := json.Marshal(guestTarget{RunID: run, Generation: generation, Port: port})
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	ch, err := h.OpenGuest(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+	return chanconn.New(ch, h.c.sconn.LocalAddr(), h.c.sconn.RemoteAddr()), nil
+}
+
+// Admitted asks the worker, on this very connection, what it answered the
+// first create of run's generation with. Anything but a whole answer is an
+// error.
+func (h *HostConn) Admitted(ctx context.Context, run string, generation int64) (workercheck.Admission, error) {
+	none := workercheck.Admission{}
+	ask, err := json.Marshal(linkwire.AdmissionAsk{Admission: 1, Run: run, Generation: generation})
+	if err != nil {
+		return none, err
+	}
+	ch, err := h.OpenGuest(ctx, ask)
+	if err != nil {
+		return none, err
+	}
+	defer func() { _ = ch.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = ch.Close() })
+	defer stop()
+	var admission workercheck.Admission
+	if err = linkwire.ReadFrame(ch, &admission); err != nil {
+		return none, fmt.Errorf("the worker did not answer its admission of %s generation %d: %w", run, generation, err)
+	}
+	return admission, nil
+}
+
+// client is the calls of this very connection, while it is the one they
+// were bound to.
+func (h *HostConn) client() (hostpb.HostClient, error) {
+	calls := h.calls
+	if h.worker != nil {
+		calls = h.worker.client()
+	}
+	if calls == nil || !h.Current() {
+		return nil, fmt.Errorf("%w: the connection the call was bound to is no longer the host's, or has no down channel", ErrHostNotLinked)
+	}
+	return calls, nil
 }
 
 // Call sends a call of the Host service on the down channel of this very
 // connection.
 func (h *HostConn) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
-	if err := h.bound(); err != nil {
+	calls, err := h.client()
+	if err != nil {
 		return nil, err
 	}
-	return h.calls.Call(ctx, req)
+	return calls.Call(ctx, req)
 }
 
 // Create sends req as a create under a serve order, with the statement
@@ -134,16 +199,29 @@ func (h *HostConn) FirstBoot(ctx context.Context, req *hostpb.CallRequest) (*hos
 // Egress sets the egress list of one VM on the down channel of this very
 // connection.
 func (h *HostConn) Egress(ctx context.Context, req *hostpb.EgressRequest) (*hostpb.EgressReply, error) {
-	if err := h.bound(); err != nil {
+	calls, err := h.client()
+	if err != nil {
 		return nil, err
 	}
-	return h.calls.Egress(ctx, req)
+	return calls.Egress(ctx, req)
 }
 
 // List reads the VMs the host answers this connection for.
 func (h *HostConn) List(ctx context.Context) (*hostpb.ListReply, error) {
-	if err := h.bound(); err != nil {
+	calls, err := h.client()
+	if err != nil {
 		return nil, err
 	}
-	return h.calls.List(ctx, &hostpb.ListRequest{})
+	return calls.List(ctx, &hostpb.ListRequest{})
+}
+
+// Group freezes, thaws or reads the VMs the worker holds for this
+// connection's controller. A controller thaws after each link opens,
+// before it creates or boots anything on it.
+func (h *HostConn) Group(ctx context.Context, req *hostpb.GroupRequest) (*hostpb.GroupReply, error) {
+	calls, err := h.client()
+	if err != nil {
+		return nil, err
+	}
+	return calls.Group(ctx, req)
 }

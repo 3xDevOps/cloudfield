@@ -22,6 +22,10 @@ type Streams struct {
 	Residents *fleetsession.Residents
 	Stage     *Stage
 	Export    *Export
+	// Admitted is what this machine answered the first create of run's
+	// generation with, for the controller of ctx's link alone:
+	// Residents.Admitted.
+	Admitted func(ctx context.Context, run string, generation int64) (workercheck.Admission, error)
 	// Vsock is the vsock device of the VM the machine's engine holds
 	// under key: vm.Host.VsockPath.
 	Vsock func(key string) (string, error)
@@ -58,6 +62,11 @@ func (t *tunnel) Guest(ctx context.Context, nc ssh.NewChannel) {
 		t.release(ctx, t.link, nc)
 		return
 	}
+	var admission linkwire.AdmissionAsk
+	if json.Unmarshal(nc.ExtraData(), &admission) == nil && admission.Admission == 1 {
+		t.admitted(fleetsession.WithLink(ctx, t.link), admission, nc)
+		return
+	}
 	if ask, ok := exportAsk(nc.ExtraData()); ok {
 		t.streams.Export.serve(fleetsession.WithLink(ctx, t.link), ask, nc)
 		return
@@ -80,3 +89,20 @@ type streamAddr struct{}
 func (streamAddr) Network() string { return "ssh" }
 func (streamAddr) String() string  { return "guest-stream" }
 
+// admitted answers one ask for an admission from the session path. A
+// session ctx's link does not hold at that generation gets no answer:
+// the stream is refused.
+func (t *tunnel) admitted(ctx context.Context, ask linkwire.AdmissionAsk, nc ssh.NewChannel) {
+	admission, err := t.streams.Admitted(ctx, ask.Run, ask.Generation)
+	if err != nil {
+		_ = nc.Reject(ssh.Prohibited, "no such session")
+		return
+	}
+	ch, reqs, err := nc.Accept()
+	if err != nil {
+		return
+	}
+	go ssh.DiscardRequests(reqs)
+	_ = linkwire.WriteFrame(ch, admission)
+	_ = ch.Close()
+}
