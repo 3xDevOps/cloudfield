@@ -3088,6 +3088,13 @@ describe('login', () => {
         expect(screen.queryByText(/^(At its|Moves to|Can start)/)).toBeNull()
       })
 
+      it('does not predict per-use billing from a remembered refusal alone', () => {
+        const until = '2026-12-21T14:30:00Z'
+        starts({ value: '', logins: [{ ...three[0]!, model_refusals: { opus: { until } } }, ...three.slice(1)],
+          usage: { ...out, default: read([general(25)]) } })
+        expect(screen.queryByText(costs)).toBeNull()
+      })
+
       it('keeps naming every login it can bill', () => {
         const personal: AgentLogin = { ...three[2]!, id: 'lgn-console0002', name: 'personal', organization_name: 'Home Org' }
         const { unmount } = starts({ logins: [...three, personal] })

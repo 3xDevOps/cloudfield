@@ -106,11 +106,11 @@ func parseClaudeUsage(body []byte, now time.Time) (usageResult, error) {
 		return usageResult{}, &responseError{reason: "Claude usage response is malformed"}
 	}
 	windows := claudeUsageWindows(fields, now)
-	notes := claudeCreditNotes(fields)
+	notes, balance := claudeCreditNotes(fields)
 	if len(windows) == 0 && len(notes) == 0 {
 		return usageResult{}, &responseError{reason: "Claude usage response contained no valid windows"}
 	}
-	return usageResult{windows: windows, creditNotes: notes}, nil
+	return usageResult{windows: windows, creditNotes: notes, balance: balance}, nil
 }
 
 func fetchCodex(ctx context.Context, token, accountID string) (usageResult, error) {

@@ -128,7 +128,17 @@ func (s *Scheduler) noteRunOut(ctx context.Context, f *UsageFallback, run *domai
 		providers = nil
 	}
 	now := time.Now()
-	if asked.Model != "" && !run.AccountLoginPerUse {
+	if asked.Model != "" {
+		// The display mark omits a sole API-key default. Check the billing
+		// kind before attaching a refusal to a subscription model.
+		perUse, _, err := s.loginBilling(ctx, run.HomeMember(), from, run.Harness)
+		if err != nil {
+			return
+		}
+		if perUse || run.AccountLoginPerUse {
+			fallback.NoteRunOut(from, run.Harness, now)
+			return
+		}
 		// A login spending credits already has a 30-minute hold at its
 		// plan limit. Its weekly reset says nothing about a credit top-up.
 		if login, _ := s.loginRow(ctx, from, run.Harness); login.SpendsCredits() {

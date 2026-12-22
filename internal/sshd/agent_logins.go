@@ -166,10 +166,8 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 	for _, l := range logins {
 		wire := s.agentLoginWire(l)
 		if wire.Kind == memberhome.LoginSubscription {
-			account := domain.Account{Member: member}
-			if l.ID.Added() {
-				account.Login = l.ID
-			}
+			account := loginAccount(member, l.ID)
+			credits := fallback.ReadCredits(s.cfg.Services.Usage, account, p.Agent, l.SpendsCredits())
 			if p.Agent == "claude" {
 				if refusals := fallback.ModelRefusals(account); len(refusals) > 0 {
 					wire.ModelRefusals = make(map[string]protocol.ModelRefusal, len(refusals))
@@ -178,7 +176,6 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 					}
 				}
 			}
-			credits := fallback.ReadCredits(s.cfg.Services.Usage, account, p.Agent, l.SpendsCredits())
 			if !credits.RefusedUntil.IsZero() {
 				wire.CreditsRefusedUntil = &credits.RefusedUntil
 			}
@@ -301,11 +298,7 @@ func (s *Server) agentLoginAdd(ctx context.Context, member domain.MemberID, raw 
 	audit := func(method string) func(domain.AgentLogin) {
 		return func(login domain.AgentLogin) {
 			if method == MethodAgentLoginReplaced && p.Agent == "claude" {
-				account := domain.AccountOf(member)
-				if login.ID.Added() {
-					account.Login = login.ID
-				}
-				fallback.ForgetLoginRunOuts(account, p.Agent)
+				fallback.ForgetLoginRunOuts(loginAccount(member, login.ID), p.Agent)
 			}
 			s.recordAudit(context.Background(), &store.AuditEntry{At: time.Now(), Member: member, Via: via,
 				Method: method, Target: string(login.ID), Security: true})
@@ -634,12 +627,8 @@ func (s *Server) agentLoginUsageCredits(ctx context.Context, member domain.Membe
 	if err := s.cfg.Store.SetAgentLoginUsageCredits(ctx, member, p.Agent, login.ID, *p.UsageCredits); err != nil {
 		return nil, rpcError(err)
 	}
-	if *p.UsageCredits && !login.UsageCredits {
-		account := domain.AccountOf(member)
-		if login.ID.Added() {
-			account.Login = login.ID
-		}
-		fallback.ForgetModelRefusals(account)
+	if *p.UsageCredits != login.UsageCredits {
+		fallback.ForgetLoginRunOuts(loginAccount(member, login.ID), p.Agent)
 	}
 	noteChange(ctx)
 	return struct{}{}, nil
@@ -682,8 +671,18 @@ func (s *Server) agentLoginUsageLimit(ctx context.Context, member domain.MemberI
 	if err := s.cfg.Store.SetAgentLoginUsageLimit(ctx, member, p.Agent, login.ID, percent); err != nil {
 		return nil, rpcError(err)
 	}
+	if percent != login.UsageLimit {
+		fallback.ForgetLoginRunOuts(loginAccount(member, login.ID), p.Agent)
+	}
 	noteChange(ctx)
 	return struct{}{}, nil
+}
+
+func loginAccount(member domain.MemberID, id domain.LoginID) domain.Account {
+	if !id.Added() {
+		return domain.AccountOf(member)
+	}
+	return domain.Account{Member: member, Login: id}
 }
 
 // ownLogin finds the caller's login id of agent, the default one included,

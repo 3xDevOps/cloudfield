@@ -744,7 +744,7 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 		}
 		defer release()
 		var to domain.Account
-		run, to, _, err = s.chooseMove(ctx, entry, f, m, run.ID, from, nil)
+		run, to, _, err = s.chooseMove(ctx, entry, f, m, run.ID, from, nil, &asked)
 		if err != nil {
 			return stop(err.Error())
 		}
@@ -817,7 +817,7 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 		return stop(err.Error())
 	}
 	defer release()
-	run, to, excluded, err := s.chooseMove(ctx, entry, f, m, run.ID, from, measured)
+	run, to, excluded, err := s.chooseMove(ctx, entry, f, m, run.ID, from, measured, &asked)
 	switch {
 	case err != nil:
 		return stop(err.Error())
@@ -860,7 +860,7 @@ func (s *Scheduler) mayLaunch(ctx context.Context, id domain.MemberID, workspace
 // account when none qualifies with excluded joining the candidate checks
 // that failed. commitMove records the account once the old container is
 // gone.
-func (s *Scheduler) chooseMove(ctx context.Context, entry *supervised, f *UsageFallback, m accountMove, id domain.RunID, from domain.Account, measured fallback.Measured) (*domain.Run, domain.Account, error, error) {
+func (s *Scheduler) chooseMove(ctx context.Context, entry *supervised, f *UsageFallback, m accountMove, id domain.RunID, from domain.Account, measured fallback.Measured, asked *fallback.ModelLaunch) (*domain.Run, domain.Account, error, error) {
 	var none domain.Account
 	f.AuthorizationMu.Lock()
 	defer f.AuthorizationMu.Unlock()
@@ -892,7 +892,7 @@ func (s *Scheduler) chooseMove(ctx context.Context, entry *supervised, f *UsageF
 		}
 		to = m.target
 	} else {
-		to, excluded, err = s.selectFallbackMove(ctx, run, from, measured)
+		to, excluded, err = s.selectFallbackMove(ctx, run, from, measured, asked)
 		if err != nil {
 			return nil, none, nil, err
 		}
@@ -925,7 +925,7 @@ func (s *Scheduler) chooseMove(ctx context.Context, entry *supervised, f *UsageF
 	return run, to, excluded, nil
 }
 
-func (s *Scheduler) selectFallbackMove(ctx context.Context, run *domain.Run, from domain.Account, measured fallback.Measured) (domain.Account, error, error) {
+func (s *Scheduler) selectFallbackMove(ctx context.Context, run *domain.Run, from domain.Account, measured fallback.Measured, choice *fallback.ModelLaunch) (domain.Account, error, error) {
 	home, workspaces := run.HomeMember(), runWorkspaces(run)
 	mode := run.Mode
 	if run.ACP {
@@ -940,7 +940,7 @@ func (s *Scheduler) selectFallbackMove(ctx context.Context, run *domain.Run, fro
 		off = settings.Off
 	}
 	payer := sync.OnceValues(func() (string, error) { return s.LoginPayer(ctx, run.WorkspaceID, home, run.Harness, mode) })
-	choice := fallback.ModelLaunch{UsageUnknown: s.LoginUsageUnknown}
+	choice.UsageUnknown = s.LoginUsageUnknown
 	to, excluded, _ := choice.Select(ctx, s.cfg.Store, measured, run.MemberID, from, run.Harness, workspaces, run.Fallback, func(ctx context.Context, account domain.Account) (bool, error) {
 		if off.Covers(run.Harness, account.Member) {
 			return false, nil

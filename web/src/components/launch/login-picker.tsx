@@ -178,11 +178,11 @@ function modelOut({ logins, value, usage = {}, now, model = '', moves, otherAcco
   const perUse = able.some((login) => login.per_use)
   const plans = logins.filter((login) => (login.automatic || login === picked) && !login.per_use)
   const read = plans.map((login) => loginLimit(usage[login.id], now, login.usage_limit, model))
-  if (read.some((limit, i) => !modelRefusal(plans[i]!, now, model) && (!limit || limit.own !== undefined || onCredits(plans[i]!, now)))) return undefined
+  if (read.some((limit, i) => !limit || limit.own !== undefined || onCredits(plans[i]!, now))) return undefined
   const start = picked ?? firstAutomaticLogin(able)
   for (const login of plans) {
     if (!perUse && login !== start) continue
-    const name = modelWindowAt(usage[login.id], now, model)?.model ?? refusalNote(login, usage[login.id], now, model)?.name
+    const name = modelWindowAt(usage[login.id], now, model)?.model
     if (name) return { model: name, perUse }
   }
 }

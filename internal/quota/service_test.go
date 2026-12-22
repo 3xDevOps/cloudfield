@@ -176,6 +176,12 @@ func TestReadHonorsIdentityChangeAndDoesNotServeOldCache(t *testing.T) {
 	t.Cleanup(func() { usageHTTPClient.Transport = oldTransport })
 
 	service := New(homes, nil)
+	var changes []domain.Account
+	service.LoginChanged = func(account domain.Account, agent string) {
+		if agent == "claude" {
+			changes = append(changes, account)
+		}
+	}
 	if _, err := service.Read(context.Background(), member, false); err != nil {
 		t.Fatal(err)
 	}
@@ -189,6 +195,9 @@ func TestReadHonorsIdentityChangeAndDoesNotServeOldCache(t *testing.T) {
 	service.now = func() time.Time { return time.Now().Add(2 * time.Minute) }
 	if _, err := service.Read(context.Background(), member, false); err != nil {
 		t.Fatal(err)
+	}
+	if len(changes) != 1 || changes[0] != domain.AccountOf(member) {
+		t.Fatalf("default account changes = %v", changes)
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -576,5 +585,39 @@ func TestOperatorDisablesUsageReadsBeforeCredentials(t *testing.T) {
 	disabled = false
 	if _, err := s.Read(t.Context(), "member", true); err == nil || !strings.Contains(err.Error(), "member homes") {
 		t.Fatal(err)
+	}
+}
+
+func TestClaudeCreditTopUpInvalidatesOnlyOnIncrease(t *testing.T) {
+	homes, member := fixtureHomes(t, `{"claudeAiOauth":{"accessToken":"test-usage","expiresAt":4102444800000,"scopes":["user:inference"]}}`, "")
+	service := New(homes, nil)
+	var changes atomic.Int32
+	service.LoginChanged = func(account domain.Account, agent string) {
+		if account == domain.AccountOf(member) && agent == "claude" {
+			changes.Add(1)
+		}
+	}
+	old := usageHTTPClient.Transport
+	t.Cleanup(func() { usageHTTPClient.Transport = old })
+	payloads := []string{
+		`{"balance":{"amount_minor":100}}`,
+		`{"balance":{"amount_minor":80}}`,
+		`{"balance":{"amount_minor":"invalid"}}`,
+		`{"balance":{"amount_minor":80}}`,
+		`{"balance":{"amount_minor":300}}`,
+	}
+	var reads atomic.Int32
+	usageHTTPClient.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return fixtureResponse(`{"seven_day":{"utilization":100},"spend":` + payloads[reads.Add(1)-1] + `}`), nil
+	})
+	now := time.Now()
+	for i := range payloads {
+		service.now = func() time.Time { return now.Add(time.Duration(i) * time.Minute) }
+		if _, err := service.Read(t.Context(), member, true); err != nil {
+			t.Fatal(err)
+		}
+		if got := changes.Load(); i < 4 && got != 0 || i == 4 && got != 1 {
+			t.Fatalf("after response %d, got %d invalidations", i, got)
+		}
 	}
 }

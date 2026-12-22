@@ -10,6 +10,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/fallback"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
+	"github.com/3xDevOps/cloudfield/internal/quota"
 )
 
 // Only a login's owner sets its usage limit, in person, to a multiple of 5
@@ -107,6 +108,29 @@ func TestAUsageLimitHidesACreditsRefusal(t *testing.T) {
 		}
 		if out, raw := e.list(t, e.member.ID); (out.Logins[1].CreditsRefusedUntil != nil) != tc.refused {
 			t.Errorf("at a usage limit of %d: %s; want credits_refused_until %v", tc.percent, raw, tc.refused)
+		}
+	}
+}
+
+func TestUsageLimitChangeReleasesModelRefusal(t *testing.T) {
+	e := newLoginEnv(t)
+	e.seed(t, e.member.ID, "lgn-work000000", "work", "ada@work.example.test")
+	work := domain.Account{Member: e.member.ID, Login: "lgn-work000000"}
+	t.Cleanup(func() { fallback.ForgetRunOuts(e.member.ID, "claude") })
+	if err := e.db.SetAgentLoginUsageCredits(t.Context(), work.Member, "claude", work.Login, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.SetAgentLoginUsageLimit(t.Context(), work.Member, "claude", work.Login, 80); err != nil {
+		t.Fatal(err)
+	}
+	reset := time.Now().Add(96 * time.Hour)
+	fallback.NoteModelRunOut(work, "fable", []quota.Provider{{Provider: "claude", Status: "ok", Windows: []quota.Window{{Model: "Fable", UsedPercent: 100, ResetsAt: &reset}}}}, time.Now())
+	for _, percent := range []int{80, 100} {
+		if _, err := e.call(t, work.Member, protocol.MethodAgentLoginUsageLimit, protocol.AgentLoginUsageLimitParams{Agent: "claude", LoginID: string(work.Login), UsageLimit: &percent}); err != nil {
+			t.Fatal(err)
+		}
+		if held := len(fallback.ModelRefusals(work)) != 0; held != (percent == 80) {
+			t.Fatalf("at %d%%, held = %v", percent, held)
 		}
 	}
 }

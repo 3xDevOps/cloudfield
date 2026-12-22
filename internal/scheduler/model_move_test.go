@@ -136,7 +136,29 @@ func TestClaudeCreditRunOutDoesNotWaitForWeeklyReset(t *testing.T) {
 	if len(fallback.ModelRefusals(first)) != 0 {
 		t.Fatal("a credit top-up would have to wait until the weekly reset")
 	}
-	if got, err := asked.Measure(t.Context(), e.db, usage, owner, first, "claude", domain.AccountFallback{}); err != nil || got[first] != 100 {
+	if got, err := asked.Measure(t.Context(), e.db, usage, owner, first, "claude", domain.AccountFallback{}); err != nil || got[first] != fallback.OnCredits || fallback.ReadCredits(usage, first, "claude", true).RefusedUntil.IsZero() {
 		t.Fatalf("the existing credit hold should still apply: %v, %v", got, err)
+	}
+}
+
+func TestClaudeSoleAPIKeyAfterTopUp(t *testing.T) {
+	e := newLoginShareEnv(t)
+	first := domain.AccountOf(e.member.ID)
+	t.Cleanup(func() { fallback.ForgetRunOuts(first.Member, "claude") })
+	run := &domain.Run{MemberID: first.Member, Harness: "claude", Model: "opus"}
+	usage := modelMoveUsage{}
+	asked := fallback.ModelLaunch{Model: run.Model, Payer: func() (string, error) { return "", nil }, UsageUnknown: e.sched.LoginUsageUnknown}
+	e.sched.noteRunOut(t.Context(), &UsageFallback{Usage: usage}, run, first, &asked)
+	if len(fallback.ModelRefusals(first)) != 0 {
+		t.Fatal("API-key default got a subscription hold")
+	}
+	policy := domain.AccountFallback{Order: []domain.MemberID{first.Member}}
+	got, err := asked.MeasureStart(t.Context(), e.db, usage, first.Member, first, "claude", policy, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chosen, excluded, refusal := asked.Select(t.Context(), e.db, got, first.Member, first, "claude", []domain.WorkspaceID{e.ws.ID}, policy, nil)
+	if chosen != first || excluded != nil || refusal != nil {
+		t.Fatalf("sole API key: %v, %v, %v", chosen, excluded, refusal)
 	}
 }

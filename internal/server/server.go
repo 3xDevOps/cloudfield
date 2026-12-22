@@ -982,6 +982,7 @@ func New(ctx context.Context, cfg Config) (srv *Server, err error) {
 	sshCfg.Services.Usage = cfg.Usage
 	if sshCfg.Services.Usage == nil {
 		usage := quota.New(homes, logins)
+		usage.LoginChanged = fallback.ForgetLoginRunOuts
 		usage.Disabled = func() bool { return cfg.Operator.Current().Settings.UsageReads == "off" }
 		sshCfg.Services.Usage = usage
 	}

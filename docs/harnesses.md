@@ -867,7 +867,8 @@ Codex counts the primary and secondary windows. A Claude Code login with a lower
 limit](agents.md#use-only-part-of-a-plan) counts as exhausted from that percent
 on when Cloudfield chooses where a session starts or moves. One set to [spend usage
 credits](agents.md#spend-usage-credits-at-the-plan-limit), with no lower limit, counts as exhausted
-only for 30 minutes after its owner's session reported a limit on it. A quota row that is not `ok` means unknown usage,
+for up to 30 minutes after its owner's session reported a limit on it.
+[New usage or a credit top-up](agents.md#when-a-plan-limits-one-model) can clear the refusal sooner. A quota row that is not `ok` means unknown usage,
 not exhausted.
 
 | Agent | Moves to another account | Does not |

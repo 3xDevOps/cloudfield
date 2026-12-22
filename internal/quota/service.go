@@ -79,8 +79,11 @@ type Window struct {
 // this object; only a digest identifies the credential used for a cache entry.
 type Service struct {
 	Disabled func() bool
-	homes    *memberhome.Manager
-	logins   *memberhome.Logins
+	// LoginChanged invalidates launch holds when a read observes a new
+	// sign-in or an increase in available credit.
+	LoginChanged func(domain.Account, string)
+	homes        *memberhome.Manager
+	logins       *memberhome.Logins
 
 	mu     sync.Mutex
 	cache  map[cacheKey]cacheState
@@ -95,6 +98,7 @@ type cacheKey struct {
 
 type cacheState struct {
 	fingerprint   string
+	balance       claudeMoney
 	provider      Provider
 	success       bool
 	fetchedAt     time.Time
@@ -358,7 +362,10 @@ func (c credentials) fingerprints() [2]string {
 func (s *Service) readProvider(ctx context.Context, account domain.Account, cred credential, provider string, flight *readFlight) (Provider, error) {
 	now := s.now().UTC()
 	key := cacheKey{account: account.String(), provider: provider}
-	state := s.prepareState(key, cred.fingerprint)
+	state, changed := s.prepareState(key, cred.fingerprint)
+	if changed && s.LoginChanged != nil {
+		s.LoginChanged(account, provider)
+	}
 	if cred.status != "ok" {
 		s.clearState(key, cred.fingerprint)
 		return credentialProvider(provider, cred, now), nil
@@ -416,25 +423,30 @@ func (s *Service) readProvider(ctx context.Context, account domain.Account, cred
 		UpdatedAt:   pointerTime(now),
 		CheckedAt:   now,
 	}
-	s.markSuccess(key, cred.fingerprint, measured, now)
+	s.markSuccess(key, cred.fingerprint, measured, result.balance, now)
+	if result.balance.increasedFrom(state.balance) && s.LoginChanged != nil {
+		s.LoginChanged(account, provider)
+	}
 	return cloneProvider(measured), nil
 }
 
 type usageResult struct {
 	windows     []Window
 	creditNotes []string
+	balance     claudeMoney
 	plan        string
 }
 
-func (s *Service) prepareState(key cacheKey, fingerprint string) cacheState {
+func (s *Service) prepareState(key cacheKey, fingerprint string) (cacheState, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state, ok := s.cache[key]
-	if !ok || state.fingerprint != fingerprint {
+	changed := ok && state.fingerprint != fingerprint
+	if !ok || changed {
 		state = cacheState{fingerprint: fingerprint}
 		s.cache[key] = state
 	}
-	return state
+	return state, changed
 }
 
 func (s *Service) clearState(key cacheKey, fingerprint string) {
@@ -475,11 +487,14 @@ func (s *Service) markFailure(key cacheKey, fingerprint, status, reason string, 
 	}
 }
 
-func (s *Service) markSuccess(key cacheKey, fingerprint string, provider Provider, at time.Time) {
+func (s *Service) markSuccess(key cacheKey, fingerprint string, provider Provider, balance claudeMoney, at time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if state := s.cache[key]; state.fingerprint == fingerprint {
 		state.provider = cloneProvider(provider)
+		if balance.Amount != nil {
+			state.balance = balance
+		}
 		state.success = true
 		state.fetchedAt = at
 		state.lastAttempt = at

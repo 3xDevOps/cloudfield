@@ -260,14 +260,14 @@ func TestSelectJudgesAModelsFigureAgain(t *testing.T) {
 	}
 }
 
-func TestClaudeModelRefusalSurvivesGeneralUsage(t *testing.T) {
+func TestClaudeModelRefusalSurvivesCachedUsage(t *testing.T) {
 	w := newLoginWorld(t, "Lena/work", "Lena/spare")
 	first, next := w.logins["Lena/default"], w.logins["Lena/work"]
 	t.Cleanup(func() { ForgetRunOuts(first.Member, "claude") })
 	w.spendCredits(t, "Lena/default", "Lena/work")
 	NoteModelRunOut(first, "opus", nil, time.Now())
 	NoteModelRunOut(next, "claude-opus-5-5", nil, time.Now())
-	NoteUsage(first, []quota.Provider{{Provider: "claude", Status: "ok", CheckedAt: time.Now(), Windows: []quota.Window{{ID: "five_hour", UsedPercent: 1}}}})
+	NoteUsage(first, []quota.Provider{{Provider: "claude", Status: "ok", CheckedAt: time.Now().Add(-time.Minute), Windows: []quota.Window{{ID: "five_hour", UsedPercent: 1}}}})
 	usage := figures{"Lena/default": {"": 1}, "Lena/work": {"": 2}, "Lena/spare": {"": 3}}
 	for _, tc := range []struct {
 		launch modelLaunch
@@ -288,8 +288,8 @@ func TestClaudeModelRefusalSurvivesGeneralUsage(t *testing.T) {
 	for _, login := range []string{"Lena/spare", "Ada/default", "Bo/default"} {
 		usage[login] = map[string]float64{"": 100}
 	}
-	if _, refusal := w.launch(t, modelLaunch{model: "opus", usage: usage}); !errors.As(refusal, new(*NoModelUsageError)) {
-		t.Fatalf("no usable login, got %v", refusal)
+	if got, refusal := w.launch(t, modelLaunch{model: "opus", usage: usage}); refusal != nil || got != "Lena/default" {
+		t.Fatalf("a hold alone refused a launch: %s, %v", got, refusal)
 	}
 	ForgetRunOuts(first.Member, "claude")
 	if got, refusal := w.launch(t, modelLaunch{model: "opus", usage: usage}); got != "Lena/default" || refusal != nil {
@@ -343,5 +343,72 @@ func TestClaudeOnlyPerUseLogin(t *testing.T) {
 	launch.usage = figures{"Ada/default": {"Opus": 100}}
 	if got, err := w.launch(t, launch); got != "Lena/default" || err != nil {
 		t.Fatalf("sole per-use choice: %s, %v", got, err)
+	}
+}
+
+func TestClaudeSharedSubscriptionBeforeSharedConsole(t *testing.T) {
+	w := newLoginWorld(t, "Ada/console")
+	ada, bo := w.ids["Ada"], w.ids["Bo"]
+	for _, order := range [][]domain.MemberID{nil, {ada, bo}, {bo, ada}} {
+		got, err := w.launch(t, modelLaunch{
+			model: "opus", perUse: []string{"Ada/console"}, policy: domain.AccountFallback{Order: order},
+			usage: figures{"Lena/default": {"Opus": 100}, "Ada/default": {"Opus": 100}},
+		})
+		if err != nil || got != "Bo/default" {
+			t.Fatalf("order %v: %s, %v; want Bo's unreadable subscription", order, got, err)
+		}
+	}
+}
+
+func TestClaudeHoldAloneNeverChoosesPerUse(t *testing.T) {
+	w := newLoginWorld(t, "Lena/console", "Lena/work")
+	first, work := w.logins["Lena/default"], w.logins["Lena/work"]
+	t.Cleanup(func() { ForgetRunOuts(first.Member, "claude") })
+	launch := modelLaunch{model: "opus", perUse: []string{"Lena/console"}, policy: domain.AccountFallback{Order: []domain.MemberID{first.Member}},
+		usage: figures{"Lena/default": {"": 58}, "Lena/work": {"": 35}}}
+	NoteModelRunOut(first, "opus", nil, time.Now())
+	if got, err := w.launch(t, launch); got != "Lena/work" || err != nil {
+		t.Fatalf("a hold should skip first in favor of work: %s, %v", got, err)
+	}
+	NoteModelRunOut(work, "opus", nil, time.Now())
+	for _, start := range []string{"Lena/default", "Lena/console"} {
+		launch.requested = start
+		if got, err := w.launch(t, launch); got != "Lena/default" || err != nil {
+			t.Fatalf("holds alone sent %s to %s, %v", start, got, err)
+		}
+	}
+	launch.usage["Lena/default"]["Opus"] = 100
+	if got, err := w.launch(t, launch); got != "Lena/work" || err != nil {
+		t.Fatalf("only work still has room: %s, %v", got, err)
+	}
+	launch.usage["Lena/work"]["Opus"] = 100
+	if got, err := w.launch(t, launch); got != "Lena/console" || err != nil {
+		t.Fatalf("confirmed exhaustion should permit Console: %s, %v", got, err)
+	}
+}
+
+func TestClaudeFreshRoomReleasesOnlyRelevantHolds(t *testing.T) {
+	a := domain.AccountOf("test-fresh")
+	t.Cleanup(func() { ForgetRunOuts(a.Member, "claude") })
+	at := time.Now()
+	reset := at.Add(96 * time.Hour)
+	p := quota.Provider{Provider: "claude", Status: "ok", CheckedAt: at, Windows: []quota.Window{{ID: "five_hour", UsedPercent: 10}, {Model: "Fable", UsedPercent: 100, ResetsAt: &reset}}}
+	NoteModelRunOut(a, "fable", []quota.Provider{p}, at)
+	NoteModelRunOut(a, "opus", nil, at)
+	p.CheckedAt = at.Add(time.Minute)
+	NoteUsage(a, []quota.Provider{p})
+	if holds := ModelRefusals(a); len(holds) != 1 || !holds["fable"].KnownReset {
+		t.Fatalf("fresh room for Opus: %v", holds)
+	}
+	p.Windows[1].UsedPercent = 3
+	p.Status = "stale"
+	NoteUsage(a, []quota.Provider{p})
+	if len(ModelRefusals(a)) != 1 {
+		t.Fatal("stale room released a hold")
+	}
+	p.Status = "ok"
+	NoteUsage(a, []quota.Provider{p})
+	if len(ModelRefusals(a)) != 0 {
+		t.Fatal("fresh room kept the model hold")
 	}
 }

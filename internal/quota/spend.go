@@ -13,6 +13,13 @@ type claudeMoney struct {
 	Exponent *int   `json:"exponent"`
 }
 
+func (m claudeMoney) places() int {
+	if m.Exponent == nil {
+		return 2
+	}
+	return *m.Exponent
+}
+
 func (m claudeMoney) format(currency string) string {
 	if m.Amount == nil || *m.Amount < 0 || (m.Currency != "" && m.Currency != currency) {
 		return ""
@@ -20,10 +27,7 @@ func (m claudeMoney) format(currency string) string {
 	if len(currency) != 3 || strings.Trim(currency, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "" {
 		return ""
 	}
-	places := 2
-	if m.Exponent != nil {
-		places = *m.Exponent
-	}
+	places := m.places()
 	if places < 0 || places > 6 {
 		return ""
 	}
@@ -37,7 +41,7 @@ func (m claudeMoney) format(currency string) string {
 
 // Credit amounts are for the login owner only. They do not measure remaining
 // plan usage or say whether a session may spend credits.
-func claudeCreditNotes(fields map[string]json.RawMessage) []string {
+func claudeCreditNotes(fields map[string]json.RawMessage) ([]string, claudeMoney) {
 	var spend struct {
 		Used, Limit, Balance json.RawMessage
 		Cap                  struct{ Money json.RawMessage }
@@ -73,7 +77,7 @@ func claudeCreditNotes(fields map[string]json.RawMessage) []string {
 			Places   *int   `json:"decimal_places"`
 		}
 		if json.Unmarshal(fields["extra_usage"], &extra) != nil {
-			return nil
+			return nil, claudeMoney{}
 		}
 		used = claudeMoney{extra.Used, extra.Currency, extra.Places}
 		limit = claudeMoney{extra.Limit, extra.Currency, extra.Places}
@@ -90,5 +94,19 @@ func claudeCreditNotes(fields map[string]json.RawMessage) []string {
 	if left := balance.format(currency); left != "" {
 		notes = append(notes, "Usage credits balance: "+left)
 	}
-	return notes
+	// Compare only amounts with the same reported units. A top-up
+	// invalidates a refusal but does not enable spending credits.
+	if balance.Amount == nil && used.format(currency) != "" && limit.format(currency) != "" && used.places() == limit.places() {
+		left := max(*limit.Amount-*used.Amount, 0)
+		balance = claudeMoney{Amount: &left, Currency: currency, Exponent: used.Exponent}
+	}
+	if balance.format(currency) == "" {
+		return notes, claudeMoney{}
+	}
+	balance.Currency = currency
+	return notes, balance
+}
+
+func (m claudeMoney) increasedFrom(old claudeMoney) bool {
+	return old.Amount != nil && m.Amount != nil && m.Currency == old.Currency && m.places() == old.places() && *m.Amount > *old.Amount
 }

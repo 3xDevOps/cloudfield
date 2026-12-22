@@ -3,7 +3,6 @@ package fallback
 import (
 	"context"
 	"fmt"
-	"maps"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -11,8 +10,8 @@ import (
 )
 
 // ModelLaunch measures and selects for one launch that may ask for a model.
-// A login that refused the model is exhausted. Otherwise its reading is
-// the highest of its general windows and the model's own.
+// Its reading is the highest of the general windows and the model's own.
+// A recent refusal moves a usable subscription behind other subscriptions.
 type ModelLaunch struct {
 	// Model is the model asked for, as the launch names it.
 	Model string
@@ -24,7 +23,8 @@ type ModelLaunch struct {
 	UsageUnknown func(context.Context, domain.MemberID, domain.Account, string) (bool, error)
 
 	// asked: the usage of Model counts in this measure.
-	asked bool
+	asked       bool
+	perUseStart bool
 	// spent names the model the requested login refused or exhausted.
 	spent string
 }
@@ -39,7 +39,7 @@ func (e *NoModelUsageError) Error() string {
 
 // begin starts a measure, dropping what an earlier one of the launch read.
 func (m *ModelLaunch) begin(harness string) error {
-	m.asked, m.spent = false, ""
+	m.asked, m.spent, m.perUseStart = false, "", false
 	if m.Model == "" || harness != "claude" {
 		return nil
 	}
@@ -113,51 +113,12 @@ func NoteModelRunOut(account domain.Account, model string, providers []quota.Pro
 	if !refusal.KnownReset {
 		refusal.Until = at.Add(runOutFor)
 	}
-	runOuts.Lock()
-	defer runOuts.Unlock()
-	if runOuts.claude[account] == nil {
-		runOuts.claude[account] = make(map[string]ModelRefusal)
-	}
-	if prior := runOuts.claude[account][model]; prior.KnownReset && prior.Until.After(at) && !refusal.KnownReset {
-		return
-	}
-	runOuts.claude[account][model] = refusal
+	remember(runOut{account, "claude"}, model, refusal, at)
 }
 
-// ForgetModelRefusals releases a subscription when its owner enables credits.
-func ForgetModelRefusals(account domain.Account) {
-	runOuts.Lock()
-	defer runOuts.Unlock()
-	delete(runOuts.claude, account)
-}
-
-// ForgetLoginRunOuts clears the replaced login without releasing its siblings.
-func ForgetLoginRunOuts(account domain.Account, agent string) {
-	runOuts.Lock()
-	defer runOuts.Unlock()
-	if agent == "claude" {
-		delete(runOuts.claude, account)
-	}
-	delete(runOuts.at, runOut{account, agent})
-	delete(runOuts.using, runOut{account, agent})
-}
-
-// ModelRefusals returns the active refusals on a Claude login, by the
-// model each session asked for.
-func ModelRefusals(account domain.Account) map[string]ModelRefusal {
-	return modelRefusals(account, time.Now())
-}
-
-func modelRefusals(account domain.Account, now time.Time) map[string]ModelRefusal {
-	runOuts.Lock()
-	defer runOuts.Unlock()
-	held := runOuts.claude[account]
-	maps.DeleteFunc(held, func(_ string, r ModelRefusal) bool { return !r.Until.After(now) })
-	if len(held) == 0 {
-		delete(runOuts.claude, account)
-		return nil
-	}
-	return maps.Clone(held)
+func (m *ModelLaunch) held(account domain.Account, harness string, used float64) bool {
+	now := time.Now()
+	return m.refused(account, now) || (used == Unknown || used == OnCredits) && ranOutRecently(account, harness, now)
 }
 
 func (m *ModelLaunch) refused(account domain.Account, now time.Time) bool {

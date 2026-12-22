@@ -1006,7 +1006,8 @@ first turn and the session [moves on or stops](#when-a-login-runs-out).
 In **Agents**, open the Claude Code login list, or run `cloudfield agent logins`.
 Where Anthropic reports the amounts, you see `Usage credits spent: USD 12.34
 of USD 50.00` and `Usage credits balance: USD 5.00`. Only the login owner sees
-these amounts. They do not affect which login serves a session.
+these amounts. An increase in available credits clears a recent refusal.
+It does not turn on spending credits.
 
 On a subscription login the dashboard also shows what sessions reported, as of
 when the list and its usage loaded:
@@ -1107,8 +1108,7 @@ serve its model, then tries shared accounts. A login billed per use comes
 last. An agent does not choose or name a login.
 
 When none can serve the model and the login the launch would start on reads 95%
-or more of the model's own limit or has a current refusal for that model,
-the launch is refused:
+or more of the model's own limit, the launch is refused:
 
 ```text
 No login has Opus usage left; choose another model
@@ -1120,10 +1120,9 @@ refused when:
 - the login it would start on is held back only by its five-hour or seven-day
   usage, or by the usage limit its owner set: it starts there, as for any
   model;
-- one of the logins has usage Cloudfield cannot read, and did not run out in
-  your own session in the last 30 minutes: it starts there. A
-  teammate's default login does not count while neither of you has added a
-  login;
+- an eligible subscription has usage Cloudfield cannot read, including a
+  teammate's shared default login. Cloudfield tries that subscription before
+  a login billed per use;
 - it has `--no-fallback`, or a variable or `~/.claude/settings.json` signs
   Claude Code in: a model's own figure then changes nothing.
 
@@ -1146,8 +1145,13 @@ next eligible login, checking the requested model on each candidate. A
 five-hour or seven-day limit alone stops counting when it resets. For a
 model limit, Cloudfield skips the subscription for that model until its
 reported reset. If no bar explains the refusal or the model has no reset
-time, the skip lasts 30 minutes. Signing in again through Switch account
-or restarting the server clears it. **New session** explains the skip, for example `At its Fable limit:
+time, the skip lasts up to 30 minutes. A refusal alone cannot send a launch
+to a login billed per use. If a subscription could still serve, Cloudfield
+tries it first.
+
+A new reading showing room, a detected credit top-up, signing in again,
+changing the login's usage limit or credits switch, or restarting the server
+clears the refusal. **New session** explains the skip, for example `At its Fable limit:
 Claude refused a launch here. Skipped for Fable for 30 minutes.`
 
 ### When a login runs out
