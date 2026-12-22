@@ -29,7 +29,7 @@ for it. It never takes either from the document.
 | Signed by a key for | Kinds |
 | --- | --- |
 | The root | `key-certificate`, `floor` |
-| Identity | `team-certificate`, `machine-certificate`, `deny-list`, `owner-statement`, `serve-order` |
+| Identity | `team-certificate`, `machine-certificate`, `deny-list`, `owner-statement`, `serve-order`, [`controller-snapshot`](controller-snapshot.md) |
 | Limits | `limits`, `settings` |
 | Placement | `placement-grant`, `placement-lease`, `machine-order` |
 | A certified controller | `lease-create` |
