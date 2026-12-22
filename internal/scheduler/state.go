@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -64,17 +65,33 @@ func legalTransition(from, to domain.RunStatus) bool {
 const maxPublicRunStatusReason = 256
 
 func publicRunStatusReason(reason string) string {
-	reason = strings.TrimSpace(reason)
-	if base, note := withoutCleanupNote(reason); note != "" {
+	var notes []string
+	for {
+		reason = strings.TrimSpace(reason)
+		base, note := withoutCleanupNote(reason)
+		if note == "" {
+			break
+		}
+		notes = append(notes, note)
+		reason = base
+	}
+	reason = publicReasonWithoutNotes(reason)
+	for _, note := range slices.Backward(notes) {
 		// Redaction and the length cap apply to the reason, never the note.
-		public := []rune(publicRunStatusReason(base))
+		public := []rune(reason)
 		if room := maxPublicRunStatusReason - len("; "+note); len(public) > room {
 			head := room * 2 / 5
 			tail := room - head - 5
 			public = append(append(public[:head:head], []rune(" ... ")...), public[len(public)-tail:]...)
 		}
-		return withCleanupNote(string(public), note)
+		reason = withCleanupNote(string(public), note)
 	}
+	return reason
+}
+
+// publicReasonWithoutNotes is the public form of a trimmed reason that ends
+// in no cleanup note.
+func publicReasonWithoutNotes(reason string) string {
 	for _, w := range waitingPrefixes {
 		if rest, ok := strings.CutPrefix(reason, w.prefix); ok {
 			reason = rest
