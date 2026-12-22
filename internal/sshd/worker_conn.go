@@ -76,7 +76,7 @@ func (s *Server) serveWorker(ctx context.Context, sconn *ssh.ServerConn, chans <
 	s.spawn(func() { ssh.DiscardRequests(reqs) })
 	idle := time.AfterFunc(s.cfg.handshakeTimeout, abort)
 	defer idle.Stop()
-	var asked, admitted, control, down bool
+	var asked, admitted, refused, control, down bool
 	var ended func()
 	defer func() {
 		conn.worker.ended.Store(true)
@@ -88,21 +88,29 @@ func (s *Server) serveWorker(ctx context.Context, sconn *ssh.ServerConn, chans <
 			ended()
 		}
 	}()
+	// refuse makes the first refusal final: nothing the connection opens
+	// after it is taken, an admission neither. The worker closes on the
+	// refusal; the one timer ends a connection that does not.
+	refuse := func() {
+		refused = true
+		time.AfterFunc(refusedLinger, abort)
+	}
 	for nc := range chans {
 		switch kind := nc.ChannelType(); {
+		case refused:
+			_ = nc.Reject(ssh.Prohibited, "the connection is not admitted")
 		case kind == linkwire.ChannelAdmit && !asked:
 			asked = true
 			if ended, admitted = s.admitWorker(ctx, conn, nc); !admitted {
-				// The worker closes on the refusal; this ends one that does not.
-				time.AfterFunc(refusedLinger, abort)
+				refuse()
 				continue
 			}
 			idle.Stop()
 			conn.worker.silence = time.AfterFunc(hostproto.Grace, abort)
 		case !admitted:
-			_ = nc.Reject(ssh.Prohibited, "the connection is not admitted")
 			// Also a channel of an admission this server does not know.
-			time.AfterFunc(refusedLinger, abort)
+			_ = nc.Reject(ssh.Prohibited, "the connection is not admitted")
+			refuse()
 		case kind == hostproto.ChannelControl && !control:
 			control = true
 			s.spawn(func() { s.serveWorkerControl(ctx, conn, nc) })

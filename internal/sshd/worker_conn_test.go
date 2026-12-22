@@ -198,8 +198,13 @@ func TestACertifiedWorkerIsAdmittedBeforeItCarriesAnything(t *testing.T) {
 	if _, _, err = probe.client.OpenChannel(hostproto.ChannelDown, nil); !errors.As(err, &rejected) || rejected.Reason != ssh.Prohibited {
 		t.Fatalf("a down channel before the admission = %v", err)
 	}
+	// The first refusal is final: a claim that follows it on the same
+	// connection is not considered.
+	if _, err = probe.claim(linkwire.Claim{Certificate: "machine-certificate", Ref: strings.Repeat("ab", 32), Epoch: 3, Seq: 7}); !errors.As(err, &rejected) {
+		t.Fatalf("a claim after a refused channel = %v", err)
+	}
 	if conns, _, _ := a.read(); len(conns) != 0 {
-		t.Fatal("the hook was asked before the worker claimed anything")
+		t.Fatal("the hook was asked for a connection that was already refused")
 	}
 	w, err := dialWorker(t, env)
 	if err != nil {
