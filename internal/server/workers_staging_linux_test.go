@@ -270,16 +270,16 @@ func TestAReturnIsBoundToTheReleasedGenerationsCreate(t *testing.T) {
 		Request: workerplacement.Request{Cell: scope.Cell, Team: scope.Team, Controller: scope.Controller, Session: packsRun, Generation: 2, CreateID: "create-2"},
 		Create:  workerplacement.Call{ID: "c", Seq: 2, State: hostcall.StatusDone},
 	}
-	if got, err := releasedCreate(whole, true, scope, packsRun, src); err != nil || got != "create-2" {
+	if got, err := madeCreate(whole, true, scope, packsRun, src.Generation, src.Worker); err != nil || got != "create-2" {
 		t.Fatalf("the released generation's create is %q, %v", got, err)
 	}
 	// An epoch that moved on since the create still names the controller.
 	later := scope
 	later.Epoch = 9
-	if got, err := releasedCreate(whole, true, later, packsRun, src); err != nil || got != "create-2" {
+	if got, err := madeCreate(whole, true, later, packsRun, src.Generation, src.Worker); err != nil || got != "create-2" {
 		t.Fatalf("at a later epoch the create is %q, %v", got, err)
 	}
-	if _, err := releasedCreate(whole, false, scope, packsRun, src); err == nil {
+	if _, err := madeCreate(whole, false, scope, packsRun, src.Generation, src.Worker); err == nil {
 		t.Fatal("a reservation that is not stored gave a create")
 	}
 	for name, change := range map[string]func(*workerplacement.Reservation){
@@ -298,7 +298,7 @@ func TestAReturnIsBoundToTheReleasedGenerationsCreate(t *testing.T) {
 	} {
 		r := whole
 		change(&r)
-		if got, err := releasedCreate(r, true, scope, packsRun, src); err == nil {
+		if got, err := madeCreate(r, true, scope, packsRun, src.Generation, src.Worker); err == nil {
 			t.Fatalf("%s gave the create %q", name, got)
 		}
 	}
