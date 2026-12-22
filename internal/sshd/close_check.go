@@ -221,9 +221,9 @@ func (s *Server) workWarnings(ctx context.Context, reads *carry.Reads, run *doma
 		return nil, false, err
 	}
 	out, open := pullRequestWarnings(prs)
-	merged, unconfirmed := s.workMerged(ctx, run, prs, true)
+	merged, doubt := s.workMerged(ctx, run, prs, true)
 	if !open && !merged && holdsWork(run, outcome) {
-		out = append(out, unmergedWarning(ctx, reads, run, unconfirmed))
+		out = append(out, unmergedWarning(ctx, reads, run, doubt))
 	}
 	return out, merged, nil
 }
@@ -248,14 +248,14 @@ func holdsWork(run *domain.Run, outcome domain.RunStatus) bool {
 	return outcome != domain.RunMerged && run.Status != domain.RunMerged && run.LastCommit != "" && run.LastCommit != run.BaseCommit
 }
 
-func unmergedWarning(ctx context.Context, reads *carry.Reads, run *domain.Run, unconfirmed bool) protocol.CloseWarning {
+func unmergedWarning(ctx context.Context, reads *carry.Reads, run *domain.Run, doubt mergeDoubt) protocol.CloseWarning {
 	branch, _ := reads.Branch(ctx, run.ID, run.Branch, run.BranchSource)
 	working := run.WorkingBranch
 	if working != "" && reads.Line(ctx, run.ID) != "" {
 		working = ""
 	}
-	return protocol.CloseWarning{Kind: protocol.CloseWarningUnmergedWork, Unconfirmed: unconfirmed,
-		Detail: unmergedDetail(branch, reads.Base(ctx, run.ParentRunID, run.BaseBranch, run.BaseSource), working, unconfirmed)}
+	return protocol.CloseWarning{Kind: protocol.CloseWarningUnmergedWork, Unconfirmed: doubt != "",
+		Detail: unmergedDetail(branch, reads.Base(ctx, run.ParentRunID, run.BaseBranch, run.BaseSource), working, doubt)}
 }
 
 // WorkLander is implemented by a GitTransport that can tell from the
@@ -298,9 +298,9 @@ type fetchlessKey struct{}
 // (onwardBranches), holds its last commit's changes, however they got there,
 // or that a pull request for the session's own branch merged after that
 // commit. With refresh, branches that do not hold them are fetched and read
-// again. A repository that cannot be read leaves the work not merged, and
-// one not read to the end in time also unconfirmed.
-func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.RunPullRequest, refresh bool) (merged, unconfirmed bool) {
+// again. A repository that cannot be read, or not to the end in time, leaves
+// the work not merged, in doubt.
+func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.RunPullRequest, refresh bool) (merged bool, doubt mergeDoubt) {
 	refresh = refresh && ctx.Value(fetchlessKey{}) == nil
 	// On a shared branch someone else can merge the PR while the session's
 	// latest commit exists only on its backup. The recorded PR has no head
@@ -308,38 +308,43 @@ func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.R
 	if run.StartPR == nil && run.WorkingBranch == "" && slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
 		return pr.RepoWorkspace == "" && pr.State == "merged" && (pr.MergedAt == nil || !pr.MergedAt.Before(run.LastCommitAt))
 	}) {
-		return true, false
+		return true, ""
 	}
 	git, ok := s.cfg.Git.(WorkLander)
 	if !ok || run.LastCommit == "" || run.LastCommit == run.BaseCommit {
-		return false, false
+		return false, ""
 	}
 	onward := s.onwardBranches(ctx, run, prs)
 	landed := func() bool {
 		left := landedLeft(ctx)
-		if unconfirmed = left <= 0; unconfirmed {
+		if left <= 0 {
+			doubt = mergeNotInTime
 			return false
 		}
+		doubt = ""
 		bounded, cancel := context.WithTimeout(ctx, left)
 		defer cancel()
 		holds := func(branch, since string) bool {
 			held, err := git.Landed(bounded, run.WorkspaceID, branch, run.LastCommit, since)
 			if err != nil {
 				slog.Warn("sshd: read whether a session's work is merged", "run", run.ID, "branch", branch, "error", err)
+				doubt = mergeNotRead
 			}
 			return held
 		}
 		held := run.BaseBranch != "" && holds(run.BaseBranch, "") ||
 			slices.ContainsFunc(onward, func(branch string) bool { return holds(branch, run.BaseCommit) })
-		unconfirmed = !held && bounded.Err() != nil
+		if !held && doubt == "" && bounded.Err() != nil {
+			doubt = mergeNotInTime
+		}
 		return held
 	}
 	if landed() {
-		return true, false
+		return true, ""
 	}
 	by, bounded := ctx.Value(landedByKey{}).(time.Time)
 	if !refresh || s.cfg.Services.Mirrors == nil || bounded && time.Until(by) < landedRefreshWait {
-		return false, unconfirmed
+		return false, doubt
 	}
 	fetched, started := s.refreshLanded(ctx, run.WorkspaceID)
 	// At least a millisecond, so a fetch that ended is always seen.
@@ -348,9 +353,9 @@ func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.R
 	select {
 	case <-fetched:
 		merged = landed()
-		return merged, unconfirmed
+		return merged, doubt
 	case <-timeout.C:
-		return false, unconfirmed
+		return false, doubt
 	}
 }
 

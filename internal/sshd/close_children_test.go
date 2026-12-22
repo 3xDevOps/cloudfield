@@ -287,6 +287,29 @@ func TestReviewFinishedKeepsAWarningItsCheckHadNoTimeFor(t *testing.T) {
 	}
 }
 
+// A read that fails says nothing of the work, so its warning says that.
+func TestReviewFinishedSaysAFailedReadIsUnconfirmed(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t, nil)
+	lead := finishedLead(t, e, "lead", "p1")
+	endedSubsession(t, e, lead, "landed", "unreadable", nil)
+	endedSubsession(t, e, lead, "held", "unheld", nil)
+	endedSubsession(t, e, lead, "looked", "c1", nil)
+	warnings := reviewFinishedCall(t, e, protocol.RunReviewFinishedParams{})[lead.ID].Warnings
+	if len(warnings) != 4 {
+		t.Fatalf("warnings = %+v, want the subsessions and one of each", warnings)
+	}
+	for i, title := range []string{"landed", "held"} {
+		w, want := warnings[i+1], "Could not confirm that commits on cloudfield/"+title+" are merged into cloudfield/lead. The branch stays. Check again"
+		if !w.Unconfirmed || w.Detail != want {
+			t.Errorf("%s = %+v, want unconfirmed with %q", title, w, want)
+		}
+	}
+	if w := warnings[3]; w.Unconfirmed || !strings.HasPrefix(w.Detail, "Commits on cloudfield/looked are not merged") {
+		t.Errorf("looked = %+v, want not merged and confirmed", w)
+	}
+}
+
 // Checks side by side answer from the one fetch they share.
 func TestCloseChecksShareABaseBranchFetch(t *testing.T) {
 	t.Parallel()

@@ -253,7 +253,7 @@ func TestRunCloseCheckKinds(t *testing.T) {
 		{squashed, "", nil},
 		{behind, "", nil},
 		{ahead, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-ahead are not merged into main. The branch stays; merge it or open a pull request"}}},
-		{unreadable, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-unreadable are not merged into main. The branch stays; merge it or open a pull request"}}},
+		{unreadable, "", []protocol.CloseWarning{{Kind: "unmerged_work", Unconfirmed: true, Detail: "Could not confirm that commits on aether/run-unreadable are merged into main. The branch stays. Check again"}}},
 		{extra, "", []protocol.CloseWarning{{Kind: "unmerged_work", Detail: "Commits on aether/run-extra-merge are not merged into its base branch. The branch stays; merge it or open a pull request"}}},
 		{mailed, "", []protocol.CloseWarning{{Kind: "messages", Count: 2, RunIDs: []string{string(quiet.ID)},
 			Detail: "2 messages from " + string(quiet.ID) + " (quiet) are unread or arrived in the last 30 minutes. Closing retires any still unread"}}},
@@ -469,12 +469,16 @@ func TestWorkMergedKeepsToItsTimeAndItsFetches(t *testing.T) {
 		t.Fatal("a commit the base branch holds reads as not merged")
 	}
 	spent := context.WithValue(context.Background(), landedByKey{}, time.Now().Add(-time.Second))
-	if merged, unconfirmed := s.workMerged(spent, run, nil, true); merged || !unconfirmed {
-		t.Fatalf("a request past its time = merged %v, unconfirmed %v, want only unconfirmed", merged, unconfirmed)
+	if merged, doubt := s.workMerged(spent, run, nil, true); merged || doubt != mergeNotInTime {
+		t.Fatalf("a request past its time = merged %v, %q, want %q", merged, doubt, mergeNotInTime)
 	}
 	run.LastCommit = "dddd"
-	if merged, unconfirmed := s.workMerged(context.Background(), run, nil, true); merged || unconfirmed {
-		t.Fatalf("a commit no branch holds, read in time = merged %v, unconfirmed %v, want neither", merged, unconfirmed)
+	if merged, doubt := s.workMerged(context.Background(), run, nil, true); merged || doubt != "" {
+		t.Fatalf("a commit no branch holds, read in time = merged %v, %q, want not merged and no doubt", merged, doubt)
+	}
+	run.LastCommit = "unreadable"
+	if merged, doubt := s.workMerged(context.Background(), run, nil, true); merged || doubt != mergeNotRead {
+		t.Fatalf("a repository that fails = merged %v, %q, want %q", merged, doubt, mergeNotRead)
 	}
 
 	if !s.claimLandedRefresh("ws-1") || s.claimLandedRefresh("ws-1") {

@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -84,12 +85,12 @@ func (s *Server) closingChild(ctx context.Context, actor permissions.Actor, root
 		requests, open = pullRequestWarnings(prs)
 	}
 	if !open && holdsWork(run, outcome) {
-		kept, late := s.workKept(ctx, actor, root, known, run, outcome)
+		kept, keptDoubt := s.workKept(ctx, actor, root, known, run, outcome)
 		if !kept {
-			merged, unconfirmed := s.workMerged(ctx, run, prs, true)
+			merged, doubt := s.workMerged(ctx, run, prs, true)
 			if !merged {
 				reads := s.cfg.Carry.Reads(carryViewer(ctx, actor.ID))
-				requests = append(requests, unmergedWarning(ctx, reads, run, unconfirmed || late))
+				requests = append(requests, unmergedWarning(ctx, reads, run, cmp.Or(doubt, keptDoubt)))
 			}
 		}
 	}
@@ -109,38 +110,41 @@ func (s *Server) closingChild(ctx context.Context, actor permissions.Actor, root
 // workKept reports whether the commits of child, a subsession under root,
 // need no warning of their own: a session above it holds them, and that
 // session's own work is what the check warns of, finds merged or, for root
-// closed as completed, never warns of. late is set when the repository
-// could not be read to the end in time.
-func (s *Server) workKept(ctx context.Context, actor permissions.Actor, root *domain.Run, known map[domain.RunID]*domain.Run, child *domain.Run, outcome domain.RunStatus) (kept, late bool) {
+// closed as completed, never warns of. doubt is as for workMerged.
+func (s *Server) workKept(ctx context.Context, actor permissions.Actor, root *domain.Run, known map[domain.RunID]*domain.Run, child *domain.Run, outcome domain.RunStatus) (kept bool, doubt mergeDoubt) {
 	for child.ID != root.ID {
 		parent := known[child.ParentRunID]
 		if parent == nil || !reachesRun(actor, parent) {
-			return false, false
+			return false, ""
 		}
 		held, unread := s.workHeld(ctx, parent, child)
 		if !held {
 			return false, unread
 		}
 		if parent.ID == root.ID && outcome == domain.RunCompleted || holdsWork(parent, outcome) {
-			return true, false
+			return true, ""
 		}
 		child = parent
 	}
-	return false, false
+	return false, ""
 }
 
 // workHeld reports whether parent's last commit holds the work of child, so
-// that it is merged, or not, as parent's own is. late is as for workKept.
-func (s *Server) workHeld(ctx context.Context, parent, child *domain.Run) (held, late bool) {
+// that it is merged, or not, as parent's own is. doubt is as for workMerged.
+func (s *Server) workHeld(ctx context.Context, parent, child *domain.Run) (held bool, doubt mergeDoubt) {
 	git, ok := s.cfg.Git.(WorkLander)
 	if !ok || parent.WorkspaceID != child.WorkspaceID {
-		return false, false
+		return false, ""
 	}
 	bounded, cancel := context.WithTimeout(ctx, landedLeft(ctx))
 	defer cancel()
 	held, err := git.Holds(bounded, child.WorkspaceID, parent.LastCommit, child.LastCommit, child.BaseCommit)
 	if err != nil {
 		slog.Warn("sshd: read whether a session's work is held by the one it was started under", "run", child.ID, "parent", parent.ID, "error", err)
+		return false, mergeNotRead
 	}
-	return held, !held && bounded.Err() != nil
+	if !held && bounded.Err() != nil {
+		return false, mergeNotInTime
+	}
+	return held, ""
 }

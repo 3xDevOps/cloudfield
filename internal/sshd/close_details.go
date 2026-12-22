@@ -16,12 +16,21 @@ func pullRequestDetail(pr *store.RunPullRequest) string {
 	return fmt.Sprintf("Pull request %s#%d was %s, not merged, when Cloudfield last checked %s", pr.Repository, pr.Number, pr.State, pr.ObservedAt.UTC().Format(time.RFC3339))
 }
 
+// mergeDoubt is why a check does not know whether work is merged, as its
+// warning starts, "" when it looked and knows.
+type mergeDoubt string
+
+const (
+	mergeNotInTime mergeDoubt = "Could not confirm in time"
+	mergeNotRead   mergeDoubt = "Could not confirm"
+)
+
 // unmergedDetail names the shared branch working when it is set.
-func unmergedDetail(branch, base, working string, unconfirmed bool) string {
+func unmergedDetail(branch, base, working string, doubt mergeDoubt) string {
 	branch, base = cmp.Or(branch, "its branch"), cmp.Or(base, "its base branch")
 	switch {
-	case unconfirmed:
-		return "Could not confirm in time that commits on " + branch + " are merged into " + base
+	case doubt != "":
+		return string(doubt) + " that commits on " + branch + " are merged into " + base
 	case working != "":
 		return "Merge not confirmed for work on " + working + ". Cloudfield backup: " + branch
 	}

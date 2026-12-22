@@ -45,7 +45,7 @@ type RunCloseCheck struct {
 // parent counts as ended, unless it failed.
 // OtherSessions counts the sessions of the warning the caller does not reach,
 // which RunIDs leaves out. Unconfirmed marks an unmerged_work warning whose
-// check of the repository did not end in time.
+// check of the repository failed or did not end in time.
 // A pull_request warning also carries the pull request's Number and when
 // Aether last observed it.
 type CloseWarning struct {

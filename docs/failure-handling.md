@@ -387,7 +387,7 @@ A reported success puts the session up for review. A row above the message
 box on the session page says what is true of its work and names what closing
 affects, such as **Finished / merged into main** or **Finished / commits not
 merged into main**; its arrow opens the list. **Finished / merge not
-confirmed** means the check ran out of time, so the commits may be merged.
+confirmed** means the check failed or ran out of time, so the commits may be merged.
 The row offers the close that fits:
 
 - **Mark complete** closes a live session as `completed`: it commits, publishes

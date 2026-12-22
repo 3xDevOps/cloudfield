@@ -47,6 +47,9 @@ type fakeGit struct {
 func (g *fakeGit) Holds(ctx context.Context, _ domain.WorkspaceID, holder, tip, _ string) (bool, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if tip == "unheld" {
+		return false, errors.New("gitengine: git merge-base: exit status 128")
+	}
 	return ctx.Err() == nil && g.held[holder+" "+tip], nil
 }
 
