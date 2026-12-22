@@ -525,6 +525,43 @@ func TestATerminalsFailureIsLoggedWithItsLockFree(t *testing.T) {
 	}
 }
 
+func TestLaterWorkSavesNoCheckpointOfOutputAppliedInPart(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		work func(*session) error
+	}{
+		{"output", func(s *session) error {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.commitOutputLocked([]byte("later"), "")
+		}},
+		{"resize", func(s *session) error {
+			s.mu.Lock()
+			s.cols, s.rows = 90, 20
+			s.geoGen++
+			s.mu.Unlock()
+			return s.applyResizeContext(context.Background())
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := newTestHost(t)
+			startRun(t, h, failingRun)
+			s := h.lookup(RunSession(failingRun))
+			s.mu.Lock()
+			s.applying = true
+			s.mu.Unlock()
+			if err := tc.work(s); err != nil {
+				t.Fatal(err)
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if capture, err := s.captureCheckpointLocked(); capture != nil || err != nil {
+				t.Errorf("checkpoint = %+v, %v; want none", capture, err)
+			}
+		})
+	}
+}
+
 func TestACheckpointIsOfTheScreenThatHasItsOutput(t *testing.T) {
 	h, failed, _ := failureHost(t, func(cfg *Config) {
 		cfg.DurableHistory = true

@@ -306,11 +306,12 @@ func (s *session) commitOutputLocked(p []byte, marker string) error {
 			p = p[n:]
 		}
 	}
+	partial := s.applying
 	s.applying = true
 	if s.tr != nil {
 		if s.tr.durable {
 			if err := s.tr.commit(p, marker); err != nil {
-				s.applying = false
+				s.applying = partial
 				return err
 			}
 			if marker == "" {
@@ -328,7 +329,7 @@ func (s *session) commitOutputLocked(p []byte, marker string) error {
 	if s.ring != nil {
 		s.ring.write(p)
 	}
-	s.applying = false
+	s.applying = partial
 	s.maintainTranscriptLocked()
 	s.changedLocked()
 	for c := range s.clients {
@@ -345,9 +346,10 @@ func (s *session) commitPendingOutputLocked(p []byte) {
 	if len(p) == 0 {
 		return
 	}
+	partial := s.applying
 	s.applying = true
 	s.applyPendingLocked(p)
-	s.applying = false
+	s.applying = partial
 	s.maintainTranscriptLocked()
 }
 
@@ -956,7 +958,8 @@ func (s *session) resizeTerminal(parent context.Context) (next bool, historyErr,
 	applied := rpcOK && !s.ended && !s.stopped
 	s.paintQuietUntil = time.Now().Add(paintQuiet)
 	changed := cols != s.acceptedCols || rows != s.acceptedRows
-	s.applying = applied && changed
+	partial := s.applying
+	s.applying = partial || applied && changed
 	if applied && changed && s.tr != nil {
 		s.tr.resize(cols, rows)
 		if s.tr.durable {
@@ -978,7 +981,7 @@ func (s *session) resizeTerminal(parent context.Context) (next bool, historyErr,
 		// retry loop here. A subsequent client resize or attach calls force.
 		s.geoApplied = gen - 1
 	}
-	s.applying = false
+	s.applying = partial
 	if len(s.pendingScreen) > 0 {
 		if s.tr != nil && s.tr.durable {
 			if historyErr == nil {
