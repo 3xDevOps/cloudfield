@@ -1194,7 +1194,7 @@ func TestAReleaseForgetsTheSessionInTheMachinesAccounts(t *testing.T) {
 	a := b.open()
 	r.service.BindAccounts(a)
 	for _, id := range ids {
-		settle, _, err := a.Admit(Ask{ID: id, Generation: 2, Kind: wakepool.Start, Key: "the start it slept after", Now: r.now})
+		settle, _, err := a.Admit(Ask{ID: id, Generation: 2, Kind: wakepool.Wake, Key: "the wake it slept after", Now: r.now})
 		if err != nil {
 			t.Fatal(err)
 		}
