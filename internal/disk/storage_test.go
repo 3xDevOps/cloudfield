@@ -46,6 +46,25 @@ func TestCancelDuringTreeWalkDiscardsPartialUsage(t *testing.T) {
 	}
 }
 
+func TestStoredTreeCancelsTopLevelListings(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "team"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{".", "team"} {
+		var served int
+		ctx, cancel := context.WithCancel(t.Context())
+		tree := sessionTrees{
+			FS:  endlessStorage{FS: os.DirFS(dir), dir: name, served: &served},
+			ctx: ctx, owner: componentOwner, all: true, listed: make(map[string]int),
+		}
+		cancel()
+		if _, err := tree.ReadDir(name); !errors.Is(err, context.Canceled) || served > 1024 {
+			t.Fatalf("listing %s read %d entries, error %v", name, served, err)
+		}
+	}
+}
+
 func TestPersistentBytesAndGlobalHardlinks(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name string, n int) string {

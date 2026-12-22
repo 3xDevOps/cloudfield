@@ -237,6 +237,70 @@ func TestObserveCarriesOnlyAssignedTeams(t *testing.T) {
 	}
 }
 
+func TestObserveDropsWithdrawalDuringReserve(t *testing.T) {
+	for _, name := range []string{"empty", "retained"} {
+		t.Run(name, func(t *testing.T) {
+			w := twoTeams()
+			if name == "empty" {
+				w.vms = w.vms[1:]
+			}
+			s := w.sampler(t)
+			s.src.Reserve = func(context.Context, []teamkey.Key, *disk.FileSet) (ReserveReading, error) {
+				w.assigned = []teamkey.Key{teamA}
+				return ReserveReading{}, nil
+			}
+			if sample, err := s.Observe(t.Context()); err == nil || sample.Teams != nil {
+				t.Fatalf("returned a sample across withdrawal: %s, %v", encode(t, sample), err)
+			}
+			if next, _ := observe(t, s); len(next.Teams) != 1 || next.Teams[0].TeamID != teamA.String() {
+				t.Fatalf("after withdrawal = %s", encode(t, next))
+			}
+		})
+	}
+}
+
+func TestObserveSharesDiskBudget(t *testing.T) {
+	for _, slow := range []string{"reserve", "team"} {
+		t.Run(slow, func(t *testing.T) {
+			w := twoTeams()
+			w.machine.DiskHeldBackBytes = u64(0)
+			s := w.sampler(t)
+			stall := false
+			s.src.Reserve = func(ctx context.Context, _ []teamkey.Key, _ *disk.FileSet) (ReserveReading, error) {
+				r := ReserveReading{CPUUsec: u64(10), MemoryBytes: u64(12)}
+				if stall && slow == "reserve" {
+					<-ctx.Done()
+					return r, ctx.Err()
+				}
+				r.DiskBytes = u64(42)
+				return r, nil
+			}
+			s.src.Disk = func(ctx context.Context, key teamkey.Key, _ *disk.FileSet) (uint64, error) {
+				if stall && slow == "team" && key == teamA {
+					<-ctx.Done()
+				}
+				return w.disks[key], ctx.Err()
+			}
+			observe(t, s)
+			watch(t, w, s, Window-Interval)
+			w.step(Interval)
+			stall = true
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			sample, gaps, err := s.ObserveWithGaps(ctx)
+			if err != nil || ctx.Err() != nil || len(sample.Teams) != 2 {
+				t.Fatalf("slow %s lost the challenge: %v, %v", slow, err, ctx.Err())
+			}
+			if sample.Reserve.MemoryBytes == nil || sample.Reserve.CPUMillicores == nil || sample.Free.CPUMillicores == nil ||
+				(sample.Reserve.DiskBytes == nil) != (slow == "reserve") || sample.Teams[0].VMs[0].Helpers == nil ||
+				sample.Teams[0].Slice.DiskBytes != nil || sample.Teams[1].Slice.DiskBytes != nil ||
+				sample.Teams[1].Slice.CPUMillicores == nil || len(gaps) < 2 {
+				t.Fatalf("after slow %s = %s, gaps %+v", slow, encode(t, sample), gaps)
+			}
+		})
+	}
+}
+
 func TestCPUStartsOverForATeamAssignedAgain(t *testing.T) {
 	w := twoTeams()
 	s := w.sampler(t)

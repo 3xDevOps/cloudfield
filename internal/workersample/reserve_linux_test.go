@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -288,6 +289,54 @@ func TestObserveCountsSharedImagesOnce(t *testing.T) {
 	sizes, partial, err := teamslice.Account(data, teamB)
 	if err != nil || partial || sizes["vm"] != 12288 || sizes["shared"] != 4096 {
 		t.Fatalf("independent team accounting = %v, partial %v, %v", sizes, partial, err)
+	}
+}
+
+func TestReserveOwnsFirstImagePin(t *testing.T) {
+	data := t.TempDir()
+	image := filepath.Join(data, "vm", "images", "bases", "id", "disk.raw")
+	storeFile(t, image, 8192)
+	team := filepath.Join(data, "teams", teamA.String())
+	vm := filepath.Join(team, "vm", "run")
+	storeFile(t, filepath.Join(vm, "data.img"), 4096)
+	var files disk.FileSet
+	if _, err := blocksOutside(t.Context(), data, map[string]bool{team: true}, &files); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(image, filepath.Join(vm, "root.img.id.base")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := DiskOf(data)(t.Context(), teamA, &files); err != nil || got != 4096 {
+		t.Fatalf("team disk after first pin = %d, %v, want only its own 4096 bytes", got, err)
+	}
+}
+
+type cancelDuringListing struct {
+	context.Context
+	cancel context.CancelFunc
+	checks int
+}
+
+func (c *cancelDuringListing) Err() error {
+	c.checks++
+	if c.checks == 2 {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestReserveCancelsInsideOneDirectory(t *testing.T) {
+	root := t.TempDir()
+	for i := range 1100 {
+		if err := os.WriteFile(filepath.Join(root, strconv.Itoa(i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	walk := &cancelDuringListing{Context: ctx, cancel: cancel}
+	if _, err := blocksOutside(walk, root, nil, &disk.FileSet{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("single directory walk = %v, want cancellation", err)
 	}
 }
 

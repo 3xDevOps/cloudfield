@@ -155,7 +155,7 @@ func TestSessionMetersSkipUnfinishedCreate(t *testing.T) {
 	}
 }
 
-func TestSessionMetersShareMonitorAndHelperDeadline(t *testing.T) {
+func TestSessionMetersBoundStalledReaders(t *testing.T) {
 	for _, stalled := range []string{"guest", "monitor"} {
 		t.Run(stalled, func(t *testing.T) {
 			h := newTeamHarness(t)
@@ -170,9 +170,13 @@ func TestSessionMetersShareMonitorAndHelperDeadline(t *testing.T) {
 				}
 			}
 			if stalled == "monitor" {
+				if err := newCHAPI(h.engine.path(keys[1], apiSocket)).pause(t.Context()); err != nil {
+					t.Fatal(err)
+				}
 				vmm := h.units.vmm(keys[0])
 				vmm.mu.Lock()
 				defer vmm.mu.Unlock()
+				keys = keys[1:]
 			}
 			calls := 0
 			h.engine.dial = func(string) (helper, error) {
@@ -189,15 +193,44 @@ func TestSessionMetersShareMonitorAndHelperDeadline(t *testing.T) {
 				t.Fatalf("meters = %+v, %v", meters, err)
 			}
 			for i, m := range meters {
+				if wantPaused := stalled == "monitor" && i == 0; m.VM.Paused != wantPaused {
+					t.Fatalf("VM %s paused = %v, want %v", m.VM.Key, m.VM.Paused, wantPaused)
+				}
 				use, err := m.Read(ctx)
 				if err != nil || m.VM.Key != keys[i] || use.Helpers != nil || use.MemoryBytes == nil {
 					t.Fatalf("VM %s = %+v, %v", m.VM.Key, use, err)
 				}
 			}
-			if stalled == "guest" && calls != 1 || stalled == "monitor" && calls != 0 {
+			if calls != 1 {
 				t.Fatalf("helper calls after %s stalled = %d", stalled, calls)
 			}
 		})
+	}
+}
+
+func TestSessionMetersHelperAfterSlowDisk(t *testing.T) {
+	h := newTeamHarness(t)
+	host := &Host{e: h.engine}
+	key := teamA + "-a"
+	h.createStarted(key, sessionSpec(key))
+	rec := mustLoad(t, h.engine, key)
+	rec.Helpers = true
+	if err := h.engine.store(rec); err != nil {
+		t.Fatal(err)
+	}
+	h.engine.dial = func(string) (helper, error) {
+		return meteredGuest{helper: h.guest(key), slots: func(context.Context) ([]guest.HelperSample, error) {
+			return []guest.HelperSample{{Run: "run-b"}}, nil
+		}}, nil
+	}
+	meters, err := host.SessionMeters(t.Context())
+	if err != nil || len(meters) != 1 {
+		t.Fatalf("meters = %+v, %v", meters, err)
+	}
+	time.Sleep(meterBudget + time.Millisecond)
+	use, err := meters[0].Read(t.Context())
+	if err != nil || use.Helpers == nil || *use.Helpers != 1 {
+		t.Fatalf("healthy guest after slow disk walk = %+v, %v", use, err)
 	}
 }
 
