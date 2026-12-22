@@ -159,6 +159,9 @@ func (e *engine) release(ctx context.Context, key string, decide func(Held) (str
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("vm runtime: VM %s: %w", key, err)
 	}
+	if e.quarantining(key) {
+		return fmt.Errorf("vm runtime: VM %s is being quarantined and is kept", key)
+	}
 	up, err := e.running(ctx, key)
 	if err != nil {
 		return err
