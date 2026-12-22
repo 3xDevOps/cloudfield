@@ -1,6 +1,7 @@
 package workerdisks
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -47,7 +48,7 @@ func receive(dir string, image Image) (path string, err error) {
 	}()
 	sum := sha256.New()
 	// One byte more than the image has is read, so a longer one is seen.
-	n, copyErr := io.Copy(io.MultiWriter(tmp, sum), io.LimitReader(image.Data, image.Size+1))
+	n, copyErr := copySparse(tmp, sum, io.LimitReader(image.Data, image.Size+1))
 	if err = errors.Join(copyErr, tmp.Sync(), tmp.Close()); err != nil {
 		return "", err
 	}
@@ -55,6 +56,37 @@ func receive(dir string, image Image) (path string, err error) {
 		return "", errors.New("worker disks: the image's bytes are not of the length and digest it was sent with")
 	}
 	return tmp.Name(), nil
+}
+
+// copySparse writes src to dst and to sum, and leaves a hole in dst for
+// each megabyte of zeros: a checkout's raw image is as long as its disk
+// may grow, and nearly all of it is zeros.
+func copySparse(dst *os.File, sum io.Writer, src io.Reader) (n int64, err error) {
+	buf := make([]byte, 1<<20)
+	zeros := make([]byte, len(buf))
+	for {
+		read, readErr := io.ReadFull(src, buf)
+		chunk := buf[:read]
+		if _, err = sum.Write(chunk); err != nil {
+			return n, err
+		}
+		if bytes.Equal(chunk, zeros[:read]) {
+			_, err = dst.Seek(int64(read), io.SeekCurrent)
+		} else {
+			_, err = dst.Write(chunk)
+		}
+		if err != nil {
+			return n, err
+		}
+		n += int64(read)
+		switch {
+		case errors.Is(readErr, io.EOF) || errors.Is(readErr, io.ErrUnexpectedEOF):
+			// A hole at the end is no byte of the file until this.
+			return n, dst.Truncate(n)
+		case readErr != nil:
+			return n, readErr
+		}
+	}
 }
 
 // StageState keeps state as the state disk a create of exactly b finds,
