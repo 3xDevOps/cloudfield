@@ -47,7 +47,7 @@ describe('discard dialog', () => {
     await waitFor(() => expect(useStore.getState().paletteDialog).toBeNull())
     expect(api.runDiscard).toHaveBeenCalledWith('run_1')
     expect(useStore.getState().runs.run_1?.publish_refusals).toBeUndefined()
-    expect(toast.success).toHaveBeenCalledWith('Discarded the kept checkout')
+    expect(toast.success).toHaveBeenCalledWith('Discarded the kept checkout', { description: 'Retry uploads' })
   })
 
   it('reads Discard as unavailable while it runs', async () => {
