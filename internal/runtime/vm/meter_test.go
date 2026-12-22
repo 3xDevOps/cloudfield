@@ -83,8 +83,8 @@ func TestSessionMeters(t *testing.T) {
 	g.slots = func() ([]guest.HelperSample, error) {
 		next := *rec
 		next.Instance = "replacement"
-		if err := h.engine.store(&next); err != nil {
-			t.Fatal(err)
+		if storeErr := h.engine.store(&next); storeErr != nil {
+			t.Fatal(storeErr)
 		}
 		return nil, nil
 	}
@@ -109,8 +109,8 @@ func TestSessionMetersPaused(t *testing.T) {
 	if err != nil || len(meters) != 1 || !meters[0].VM.Paused {
 		t.Fatalf("paused = %+v, %v", meters, err)
 	}
-	if use, err := meters[0].Read(t.Context()); err != nil || use.MemoryBytes == nil {
-		t.Fatalf("paused memory = %+v, %v", use, err)
+	if use, readErr := meters[0].Read(t.Context()); readErr != nil || use.MemoryBytes == nil {
+		t.Fatalf("paused memory = %+v, %v", use, readErr)
 	}
 	dir := h.engine.dir(key)
 	if err = os.Rename(dir, dir+".old"); err != nil {

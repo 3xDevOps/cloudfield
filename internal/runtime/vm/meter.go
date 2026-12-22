@@ -121,10 +121,10 @@ func (m sessionMeter) read(ctx context.Context) (SessionUsage, error) {
 		use.DiskBytes = &n
 	}
 	if m.up {
-		if cpu, err := e.unitCPU(key); err == nil {
+		if cpu, cpuErr := e.unitCPU(key); cpuErr == nil {
 			use.CPUUsec = &cpu.UsageUsec
 		}
-		if mem, err := e.unitMemory(key); err == nil {
+		if mem, memErr := e.unitMemory(key); memErr == nil {
 			use.MemoryBytes = &mem
 		}
 	}
