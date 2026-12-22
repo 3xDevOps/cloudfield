@@ -11,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
 )
 
 // exportingEngine is the releasing engine with vm.Host's reads for an
@@ -18,11 +19,13 @@ import (
 type exportingEngine struct {
 	*releasingEngine
 	states map[string]string
-	// stopped and cloned are the keys each read was asked of, in order.
-	stopped, cloned []string
+	// stopped and cloned are the keys each read was asked of, in order,
+	// and poweredOff the keys of the VMs a finished export powered off.
+	stopped, cloned, poweredOff []string
 	// during, when set, runs after a clone was taken and before it is
-	// answered.
-	during func()
+	// answered, and before with the lock of a VM held, ahead of the
+	// question whether a finished export may go on.
+	during, before func()
 }
 
 func (e *exportingEngine) read(key string) (*vm.VM, vm.Exported, error) {
@@ -41,14 +44,46 @@ func (e *exportingEngine) read(key string) (*vm.VM, vm.Exported, error) {
 	return v, vm.Exported{Held: vm.Held{Instance: e.ids[v], Booted: v.Booted, Stopped: v.Exited, Wake: v.WakeCount, Checkouts: []string{key, "another-key"}}}, nil
 }
 
-func (e *exportingEngine) ExportStopped(_ context.Context, key string, visit func(vm.Exported) error) error {
+func (e *exportingEngine) ExportStopped(ctx context.Context, key string, visit func(vm.Exported) error) error {
+	return e.export(ctx, key, nil, visit)
+}
+
+// ExportFinished powers off a VM that exited with its unit up, once
+// allow let it, and counts it.
+func (e *exportingEngine) ExportFinished(ctx context.Context, key string, wake uint64, allow func(vm.Held) error, visit func(vm.Exported) error) error {
+	return e.export(ctx, key, func(h vm.Held) error {
+		if h.Wake != wake {
+			return errors.New("the VM is at another wake")
+		}
+		return allow(h)
+	}, visit)
+}
+
+func (e *exportingEngine) export(_ context.Context, key string, finish func(vm.Held) error, visit func(vm.Exported) error) error {
 	e.stopped = append(e.stopped, key)
 	v, out, err := e.read(key)
 	if err != nil {
 		return err
 	}
+	if finish != nil {
+		if e.before != nil {
+			e.before()
+		}
+		if err = finish(out.Held); err != nil {
+			return err
+		}
+	}
 	if v.UnitActive && !v.Exited {
 		return errors.New("the VM is running")
+	}
+	if v.UnitActive {
+		if finish == nil {
+			return errors.New("the VM's unit is up")
+		}
+		e.mu.Lock()
+		v.UnitActive = false
+		e.poweredOff = append(e.poweredOff, key)
+		e.mu.Unlock()
 	}
 	if out.State, err = os.Open(e.states[key]); err != nil {
 		return err
@@ -90,9 +125,18 @@ func newExportFixture(t *testing.T) (*teamsFixture, *exportingEngine) {
 	return f, e
 }
 
+// down stops run-1 for team, as stopped does, with its unit down.
+func (f *teamsFixture) down(team teamkey.Key) {
+	f.t.Helper()
+	f.stopped(team)
+	f.engine.mu.Lock()
+	defer f.engine.mu.Unlock()
+	f.engine.vms[team.String()+"-run-1"].UnitActive = false
+}
+
 func TestExportStoppedReadsOneGenerationOfOneTeamAndChangesNothing(t *testing.T) {
 	f, e := newExportFixture(t)
-	f.stopped(teamA)
+	f.down(teamA)
 	f.start(teamB, "image/b:1")
 	asked := 0
 	never := func(Exported) error {
@@ -163,7 +207,7 @@ func TestExportStoppedReadsOneGenerationOfOneTeamAndChangesNothing(t *testing.T)
 
 func TestCloneStateIsOfTheGenerationTheMachineMadeWhole(t *testing.T) {
 	f, e := newExportFixture(t)
-	f.stopped(teamA)
+	f.down(teamA)
 	f.start(teamB, "image/b:1")
 
 	if _, err := f.teams.CloneState(onLink(t, teamA), "run-1", 1, false); err == nil {
@@ -202,5 +246,115 @@ func TestCloneStateIsOfTheGenerationTheMachineMadeWhole(t *testing.T) {
 	}
 	if x, err := f.teams.CloneState(onLink(t, teamB), "run-1", 1, false); err == nil {
 		t.Fatalf("a clone was answered for a session whose VM was being made: %+v", x)
+	}
+}
+
+func TestExportFinishedPowersOffOnlyTheExitedVMOfItsOwnGenerationAndWake(t *testing.T) {
+	f, e := newExportFixture(t)
+	// Team A's VM exited at wake 4 and its unit stays up.
+	f.stopped(teamA)
+	f.start(teamB, "image/b:1")
+	asked, allows := 0, 0
+	never := func(Exported) error {
+		asked++
+		return errors.New("visit was asked")
+	}
+	// allowing counts each question and answers it with answer.
+	allowing := func(answer error) func(Exported) error {
+		return func(Exported) error {
+			allows++
+			return answer
+		}
+	}
+	allowed := allowing(nil)
+
+	if err := f.teams.ExportStopped(onLink(t, teamA), "run-1", 1, never); err == nil || asked != 0 {
+		t.Fatalf("a read-only export of a VM whose unit is up = %v, visit asked %d times", err, asked)
+	}
+	kept := errors.New("the checks record another create")
+	for name, ask := range map[string]func() error{
+		"another generation":                func() error { return f.teams.ExportFinished(onLink(t, teamA), "run-1", 2, 4, allowed, never) },
+		"another wake":                      func() error { return f.teams.ExportFinished(onLink(t, teamA), "run-1", 1, 3, allowed, never) },
+		"no wake":                           func() error { return f.teams.ExportFinished(onLink(t, teamA), "run-1", 1, 0, allowed, never) },
+		"no wake, of a VM that stores none": func() error { return f.teams.ExportFinished(onLink(t, teamB), "run-1", 1, 0, allowed, never) },
+		"no team's link":                    func() error { return f.teams.ExportFinished(t.Context(), "run-1", 1, 4, allowed, never) },
+		"a session with no VM":              func() error { return f.teams.ExportFinished(onLink(t, teamA), "run-9", 1, 4, allowed, never) },
+		"no caller to allow it":             func() error { return f.teams.ExportFinished(onLink(t, teamA), "run-1", 1, 4, nil, never) },
+	} {
+		if err := ask(); err == nil || asked != 0 || len(e.poweredOff) != 0 {
+			t.Fatalf("a finished export of %s = %v, visit asked %d times, powered off %v", name, err, asked, e.poweredOff)
+		}
+	}
+	if allows != 0 {
+		t.Fatalf("the caller was asked %d times about VMs that are no finished export's", allows)
+	}
+	// A caller that does not allow it is asked once, and nothing is done.
+	if err := f.teams.ExportFinished(onLink(t, teamA), "run-1", 1, 4, allowing(kept), never); !errors.Is(err, kept) || allows != 1 || asked != 0 || len(e.poweredOff) != 0 {
+		t.Fatalf("a finished export that was not allowed = %v, allow asked %d times, visit %d, powered off %v", err, allows, asked, e.poweredOff)
+	}
+	allows = 0
+	// A VM whose main process runs is left running, whatever its caller
+	// allows.
+	f.engine.mu.Lock()
+	f.engine.vms[keyB].WakeCount = 6
+	f.engine.mu.Unlock()
+	if err := f.teams.ExportFinished(onLink(t, teamB), "run-1", 1, 6, func(Exported) error { return nil }, never); err == nil || asked != 0 || len(e.poweredOff) != 0 {
+		t.Fatalf("a finished export of a VM that runs = %v, visit asked %d times, powered off %v", err, asked, e.poweredOff)
+	}
+	// A create that begins once the VM's lock is held is seen before
+	// anything is done, and the caller is not asked.
+	s, _, err := f.teams.team(onLink(t, teamA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	making := func(set bool) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if set {
+			s.making["run-1"] = true
+			return
+		}
+		delete(s.making, "run-1")
+	}
+	e.before = func() { making(true) }
+	if err = f.teams.ExportFinished(onLink(t, teamA), "run-1", 1, 4, allowed, never); err == nil || asked != 0 || allows != 0 || len(e.poweredOff) != 0 {
+		t.Fatalf("a finished export beside a create = %v, allow asked %d times, visit %d, powered off %v", err, allows, asked, e.poweredOff)
+	}
+	e.before = nil
+	making(false)
+
+	before := f.engine.called()
+	var seen, shown Exported
+	if err = f.teams.ExportFinished(onLink(t, teamA), "run-1", 1, 4, func(x Exported) error {
+		shown = x
+		if len(e.poweredOff) != 0 {
+			t.Error("the VM was powered off before its caller allowed it")
+		}
+		return nil
+	}, func(x Exported) error {
+		seen = x
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(e.poweredOff, []string{keyA}) || !seen.Stopped || seen.Wake != 4 || !slices.Equal(seen.Checkouts, []string{"run-1", "another-key"}) ||
+		shown.Instance != seen.Instance || shown.Wake != 4 || shown.State != nil || !slices.Equal(shown.Checkouts, seen.Checkouts) {
+		t.Fatalf("powered off %v, allow saw %+v and visit %+v", e.poweredOff, shown, seen)
+	}
+	if after := f.engine.called(); !slices.Equal(before, after) {
+		t.Fatalf("the export made a call of its own on the engine: %v", after[len(before):])
+	}
+	// Team B's VM of the same session ID runs on.
+	if vms := f.list(teamB); len(vms) != 1 {
+		t.Fatalf("team B's VMs after team A's export: %v", vms)
+	}
+	// The release that follows takes the VM that is down.
+	if err = f.teams.Release(onLink(t, teamA), "run-1", 1, func(h Held) (string, error) {
+		if h.Instance != seen.Instance || h.Wake != seen.Wake {
+			t.Errorf("the release read %+v, the export %+v", h, seen.Held)
+		}
+		return markA, nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

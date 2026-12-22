@@ -34,9 +34,14 @@ type exporting struct {
 	// held is each VM by its key, and disks its state disk.
 	held  map[string]vm.Exported
 	disks map[string]string
-	// locked is the keys whose lock a read holds now.
-	locked map[string]bool
-	reads  []string
+	// locked is the keys whose lock a read holds now, and lingering
+	// those of the VMs that exited with their unit still up.
+	locked    map[string]bool
+	lingering map[string]bool
+	reads     []string
+	// before, when set, runs with a VM's lock held, ahead of the question
+	// whether a finished export may go on.
+	before func()
 }
 
 func (e *exporting) open(key string) (vm.Exported, error) {
@@ -68,10 +73,26 @@ func (e *exporting) isLocked(key string) bool {
 	return e.locked[key]
 }
 
-func (e *exporting) ExportStopped(_ context.Context, key string, visit func(vm.Exported) error) error {
+func (e *exporting) ExportStopped(ctx context.Context, key string, visit func(vm.Exported) error) error {
+	return e.export(ctx, key, "stopped", nil, visit)
+}
+
+func (e *exporting) ExportFinished(ctx context.Context, key string, wake uint64, allow func(vm.Held) error, visit func(vm.Exported) error) error {
+	return e.export(ctx, key, "finished", func(h vm.Held) error {
+		if h.Wake != wake {
+			return errors.New("the VM is at another wake")
+		}
+		return allow(h)
+	}, visit)
+}
+
+// export reads a stopped VM. One in lingering has exited with its unit
+// up: only a finished export, once it is allowed, powers it off and reads
+// it.
+func (e *exporting) export(_ context.Context, key, how string, finish func(vm.Held) error, visit func(vm.Exported) error) error {
 	x, err := e.open(key)
 	e.mu.Lock()
-	e.reads = append(e.reads, "stopped "+key)
+	e.reads = append(e.reads, how+" "+key)
 	e.mu.Unlock()
 	if err != nil {
 		return err
@@ -79,11 +100,26 @@ func (e *exporting) ExportStopped(_ context.Context, key string, visit func(vm.E
 	if x.State != nil {
 		defer func() { _ = x.State.Close() }()
 	}
-	if !x.Stopped {
-		return errors.New("the VM is running")
-	}
 	e.lock(key, true)
 	defer e.lock(key, false)
+	if finish != nil {
+		if e.before != nil {
+			e.before()
+		}
+		if err = finish(x.Held); err != nil {
+			return err
+		}
+	}
+	e.mu.Lock()
+	lingers := e.lingering[key]
+	if lingers && finish != nil && x.Stopped {
+		delete(e.lingering, key)
+		lingers = false
+	}
+	e.mu.Unlock()
+	if !x.Stopped || lingers {
+		return errors.New("the VM is running")
+	}
 	return visit(x)
 }
 
@@ -148,7 +184,7 @@ func newExportHouse(t *testing.T) *exportHouse {
 		record.Grant = "create-" + record.Session
 		record.Admission.CreateID = record.Grant
 	})
-	e := &exporting{engine: h.engine, held: map[string]vm.Exported{}, disks: map[string]string{}, locked: map[string]bool{}}
+	e := &exporting{engine: h.engine, held: map[string]vm.Exported{}, disks: map[string]string{}, locked: map[string]bool{}, lingering: map[string]bool{}}
 	for key, x := range map[string]vm.Exported{
 		teamA + "-run-1": {Held: vm.Held{Booted: true, Stopped: true, Wake: 4, Checkouts: []string{teamA + "-run-1"}}, Clean: true},
 		teamA + "-run-2": {Held: vm.Held{Booted: true, Wake: 6, Checkouts: []string{teamA + "-run-2"}}},
@@ -402,6 +438,82 @@ func TestAnExportKeepsTheSessionsTurnUntilItsBytesAreTaken(t *testing.T) {
 		t.Fatal(err)
 	}
 	leave()
+}
+
+func TestAnExitedVMIsPoweredOffOnlyForAnExportThatNamesTheWakeItsWorkWasDoneAt(t *testing.T) {
+	h := newExportHouse(t)
+	ctx, l := h.on(teamA, firstOfA)
+	key := teamA + "-run-1"
+	h.e.lingering[key] = true
+	lingers := func() bool {
+		h.e.mu.Lock()
+		defer h.e.mu.Unlock()
+		return h.e.lingering[key]
+	}
+	finish := func(run string, generation, epoch int64, kind ExportKind, wake uint64) ExportRequest {
+		req := request(run, generation, epoch, kind)
+		req.Finish = wake
+		return req
+	}
+
+	// Without the word of its controller the VM is left as it is.
+	got, err := h.export(ctx, key, request("run-1", 2, l.Epoch, ExportParked))
+	if err == nil || got.asked != 0 || !lingers() || len(h.disks.asked) != 0 {
+		t.Fatalf("an export of a VM whose unit is up = %v, take asked %d times, disks asked %v", err, got.asked, h.disks.asked)
+	}
+	// No clone is taken of a VM for which the work is said to be done.
+	other, lo := h.on(teamA, secondOfA)
+	for _, kind := range []ExportKind{ExportLive, ExportFrozen} {
+		if clone, cloneErr := h.export(other, teamA+"-run-2", finish("run-2", 5, lo.Epoch, kind, 6)); !errors.Is(cloneErr, ErrExportRefused) || clone.asked != 0 {
+			t.Fatalf("a finished export of kind %d = %v, take asked %d times", kind, cloneErr, clone.asked)
+		}
+	}
+	// Work done at another wake, another controller's word, another
+	// generation and another create finish nothing.
+	for name, tc := range map[string]struct {
+		ctx context.Context
+		req ExportRequest
+	}{
+		"an earlier wake":             {ctx, finish("run-1", 2, l.Epoch, ExportParked, 3)},
+		"a later wake":                {ctx, finish("run-1", 2, l.Epoch, ExportParked, 5)},
+		"the team's other controller": {other, finish("run-1", 2, lo.Epoch, ExportParked, 4)},
+		"another generation":          {ctx, finish("run-1", 3, l.Epoch, ExportParked, 4)},
+		"another epoch":               {ctx, finish("run-1", 2, l.Epoch+1, ExportParked, 4)},
+		"another create":              {ctx, ExportRequest{Run: "run-1", Generation: 2, CreateID: "create-run-2", Epoch: l.Epoch, Kind: ExportParked, Finish: 4}},
+	} {
+		if refused, refusedErr := h.export(tc.ctx, key, tc.req); refusedErr == nil || refused.asked != 0 || !lingers() {
+			t.Fatalf("a finished export of %s = %v, take asked %d times, powered off=%v", name, refusedErr, refused.asked, !lingers())
+		}
+	}
+	// The checks' record is read again with the VM's lock held: a record
+	// that changed once the export began finishes nothing.
+	h.e.before = func() {
+		if retireErr := h.s.worker.Destroy(l, "run-1", 2); retireErr != nil {
+			t.Error(retireErr)
+		}
+	}
+	if got, err = h.export(ctx, key, finish("run-1", 2, l.Epoch, ExportParked, 4)); err == nil || got.asked != 0 || !lingers() {
+		t.Fatalf("a finished export whose record went under the lock = %v, take asked %d times, powered off=%v", err, got.asked, !lingers())
+	}
+}
+
+func TestAFinishedExportPowersOffAndReadsTheVMUnderOneLock(t *testing.T) {
+	h := newExportHouse(t)
+	ctx, l := h.on(teamA, firstOfA)
+	key := teamA + "-run-1"
+	h.e.lingering[key] = true
+	req := request("run-1", 2, l.Epoch, ExportParked)
+	req.Finish = 4
+	got, err := h.export(ctx, key, req)
+	if err != nil || got.asked != 1 || !got.locked || h.e.lingering[key] || got.checkout != flatCheckout || got.Inventory.Wake != 4 || !got.Inventory.Stopped {
+		t.Fatalf("the finished export = %+v, %v, take asked %d times", got.Export, err, got.asked)
+	}
+	if want := []string{"finished " + key}; !slices.Equal(h.e.reads, want) {
+		t.Fatalf("the engine was asked %v, want %v", h.e.reads, want)
+	}
+	if asked := []string{teamA + " run-1 2 create-run-1 locked=true"}; !slices.Equal(h.disks.asked, asked) {
+		t.Fatalf("the disks were asked %v, want %v", h.disks.asked, asked)
+	}
 }
 
 func TestExportsNeedTheMachinesDisksAndAScratchDirectory(t *testing.T) {

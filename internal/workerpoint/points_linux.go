@@ -87,7 +87,9 @@ func (p Points) Paused(ctx context.Context, s Session) (artifact.Point, error) {
 }
 
 // Stopped stores the state disk of s's stopped sandbox as a point, and
-// nothing of its checkout. A sandbox that is stored whole, checkout too,
+// nothing of its checkout. A sandbox that exited and that its worker
+// still keeps up, for the work on its checkout, is not read: only Release
+// has the worker power it off. A sandbox that is stored whole, checkout too,
 // goes through workercapture.Capture with what Parked gives, not through
 // here as well.
 func (p Points) Stopped(ctx context.Context, s Session) (artifact.Point, error) {

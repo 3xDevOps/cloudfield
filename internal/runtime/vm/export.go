@@ -37,6 +37,40 @@ type Exported struct {
 // machine, one that was not made on disks of its own and a record or disk
 // it cannot read are errors, before visit is asked.
 func (h *Host) ExportStopped(ctx context.Context, key string, visit func(Exported) error) error {
+	return h.export(ctx, key, nil, visit)
+}
+
+// ExportFinished is ExportStopped for a VM whose session's work on its
+// checkout was done at wake, which its caller knows of that wake and of
+// no other. A VM whose main process exited, and whose unit stays up for
+// that work, is powered off first, as it is when its time to linger ends,
+// with the VM's lock held from before it is read until visit has
+// returned: visit reads its disks only once its unit is down, and Clean
+// is what that power-off recorded.
+//
+// Nothing is done to a VM whose record does not store exactly wake, which
+// is not zero. allow is then asked once, with the lock held, of the VM as
+// it was read, with no disk open; its error leaves the VM as it is. Only
+// after it is a VM that booted, exited and is not saved powered off. One
+// whose main process runs is refused and left running, as is every VM
+// ExportStopped refuses for another reason than a unit that is up. While
+// the machine's VMs are frozen it is ErrGroupFrozen: a power-off would
+// run the VM. A power-off that fails, or leaves the unit up, is an error,
+// and visit is not asked.
+func (h *Host) ExportFinished(ctx context.Context, key string, wake uint64, allow func(Held) error, visit func(Exported) error) error {
+	if wake == 0 || allow == nil {
+		return fmt.Errorf("vm runtime: VM %s: a finished export names the wake its work was done at", key)
+	}
+	return h.export(ctx, key, &finished{wake: wake, allow: allow}, visit)
+}
+
+// finished is what lets an export power off an exited VM.
+type finished struct {
+	wake  uint64
+	allow func(Held) error
+}
+
+func (h *Host) export(ctx context.Context, key string, finish *finished, visit func(Exported) error) error {
 	e := h.e
 	if err := checkKey(key); err != nil {
 		return err
@@ -50,17 +84,69 @@ func (h *Host) ExportStopped(ctx context.Context, key string, visit func(Exporte
 	if err != nil {
 		return err
 	}
-	if up {
+	if up && finish == nil {
 		return fmt.Errorf("vm runtime: VM %s is running", key)
 	}
 	rec, held, err := e.held(key)
 	if err != nil {
 		return err
 	}
+	if finish != nil {
+		// The disk is opened again once the guest has let go of it.
+		if held.State != nil {
+			_ = held.State.Close()
+			held.State = nil
+		}
+		if held.Wake != finish.wake {
+			return fmt.Errorf("vm runtime: VM %s is not at the wake its work was done at", key)
+		}
+		if err = finish.allow(held); err != nil {
+			return fmt.Errorf("vm runtime: VM %s is kept as it is: %w", key, err)
+		}
+		if rec, held, err = h.powerOffExited(ctx, rec, held, up); err != nil {
+			return err
+		}
+	}
 	if held.State != nil {
 		defer func() { _ = held.State.Close() }()
 	}
 	return visit(Exported{Held: held, Clean: held.Stopped && rec.CacheSynced})
+}
+
+// powerOffExited powers off the VM read as rec and was where its unit is
+// up, with the VM's lock held by its caller, and reads it again with its
+// unit down: it is the VM that was read, at the wake it had.
+func (h *Host) powerOffExited(ctx context.Context, rec *record, was Held, up bool) (*record, Held, error) {
+	e, key := h.e, rec.Key
+	if up {
+		switch {
+		case !was.Booted || !was.Stopped || was.Wake == 0:
+			return nil, Held{}, fmt.Errorf("vm runtime: VM %s has not exited at a stored wake", key)
+		case h.groupFrozen(key):
+			return nil, Held{}, fmt.Errorf("vm runtime: VM %s: %w", key, ErrGroupFrozen)
+		}
+		if err := e.shutDown(ctx, rec, true); err != nil {
+			return nil, Held{}, fmt.Errorf("vm runtime: power off VM %s: %w", key, err)
+		}
+		still, err := e.running(ctx, key)
+		if err != nil {
+			return nil, Held{}, err
+		}
+		if still {
+			return nil, Held{}, fmt.Errorf("vm runtime: VM %s is still running after its power-off", key)
+		}
+	}
+	rec, now, err := e.held(key)
+	if err != nil {
+		return nil, Held{}, err
+	}
+	if now.Instance != was.Instance || now.Wake != was.Wake || now.Stopped != was.Stopped {
+		if now.State != nil {
+			_ = now.State.Close()
+		}
+		return nil, Held{}, fmt.Errorf("vm runtime: VM %s is not the one that was read", key)
+	}
+	return rec, now, nil
 }
 
 // CloneState is an atomic reflink of the state disk of key's running VM,

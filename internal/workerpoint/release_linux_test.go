@@ -36,6 +36,8 @@ func newReleasing(t *testing.T) *releasing {
 	t.Helper()
 	f := &releasing{trial: newTrial(t)}
 	f.worker.stopped, f.worker.clean, f.worker.checkout = true, true, "the session's checkout, flattened"
+	// The worker keeps the stopped sandbox up for its checkout's work.
+	f.worker.lingers = true
 	f.s.CreateID = "create0000000001"
 
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
@@ -62,7 +64,7 @@ func newReleasing(t *testing.T) *releasing {
 		t.Fatal(err)
 	}
 	f.stored = Stored{
-		ID: "release-1", At: time.Unix(900, 0).UTC(), Readable: true, DB: f.db, Objects: f.objects, Kept: kept,
+		ID: "release-1", At: time.Unix(900, 0).UTC(), Wake: 2, Readable: true, DB: f.db, Objects: f.objects, Kept: kept,
 		Admitted: workercapture.Admitted{
 			Statement: statement, OrderRef: ref,
 			Admission: workercheck.Admission{
@@ -115,7 +117,7 @@ func TestAStoppedSandboxIsStoredInsideItsExportAndReleasedAfterIt(t *testing.T) 
 	if want, wantErr := f.stored.Kept.Confirmed(op); wantErr != nil || want != confirmation {
 		t.Fatalf("the kept confirmation = %+v, %v; answered %+v", want, wantErr, confirmation)
 	}
-	if req := f.worker.requests[0]; req.Kind != fleetsession.ExportParked || req.CreateID != f.s.CreateID || req.Epoch != f.s.Epoch {
+	if req := f.worker.requests[0]; req.Kind != fleetsession.ExportParked || req.Finish != 2 || req.CreateID != f.s.CreateID || req.Epoch != f.s.Epoch {
 		t.Fatalf("the worker was asked %+v", req)
 	}
 	// The stopped disk is the session's newest point, at the chosen time,
@@ -230,8 +232,13 @@ func TestAReleaseCutBeforeItsOperationIsKeptStoresNothingTwice(t *testing.T) {
 
 func TestAReleaseIsOfTheSessionsOwnSandboxAndCreate(t *testing.T) {
 	for name, change := range map[string]func(f *releasing){
-		"no operation ID":             func(f *releasing) { f.stored.ID = "" },
-		"no capture time":             func(f *releasing) { f.stored.At = time.Time{} },
+		"no operation ID":                         func(f *releasing) { f.stored.ID = "" },
+		"no capture time":                         func(f *releasing) { f.stored.At = time.Time{} },
+		"no wake the checkout's work was done at": func(f *releasing) { f.stored.Wake = 0 },
+		"work done at an earlier wake":            func(f *releasing) { f.stored.Wake = 1 },
+		"a worker that answers another wake": func(f *releasing) {
+			f.worker.change = func(e *fleetsession.Export) { e.Inventory.Wake = 3 }
+		},
 		"no records of deliveries":    func(f *releasing) { f.stored.Kept = nil },
 		"no link":                     func(f *releasing) { f.stored.Send = nil },
 		"another generation's create": func(f *releasing) { f.s.Generation++ },
@@ -256,6 +263,13 @@ func TestAReleaseIsOfTheSessionsOwnSandboxAndCreate(t *testing.T) {
 				t.Fatalf("the session was held %d times and released %d: %v", holds, releases, f.log)
 			}
 		})
+	}
+
+	// A release that names no wake asks nothing of the worker.
+	unnamed := newReleasing(t)
+	unnamed.stored.Wake = 0
+	if _, err := unnamed.points(t).Release(t.Context(), unnamed.s, unnamed.stored); err == nil || len(unnamed.worker.requests) != 0 || count(unnamed.log, "hold") != 0 {
+		t.Fatalf("a release at no wake = %v, after %d exports and %v", err, len(unnamed.worker.requests), unnamed.log)
 	}
 
 	// An ID that keeps another sandbox's operation releases nothing of

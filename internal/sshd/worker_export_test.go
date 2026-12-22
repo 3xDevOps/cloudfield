@@ -60,6 +60,7 @@ type exportAsk struct {
 	Create     string `json:"create"`
 	Epoch      int64  `json:"epoch"`
 	Kind       int    `json:"kind"`
+	Finish     uint64 `json:"finish,omitempty"`
 }
 
 type exportHeader struct {
@@ -204,7 +205,7 @@ func (x exportTunnel) Guest(ctx context.Context, nc ssh.NewChannel) {
 	defer ch.timer.Stop()
 	// A refusal writes no header: the stream's end is the answer.
 	_ = x.source.Export(ctx, fleetsession.ExportRequest{
-		Run: domain.RunID(ask.Run), Generation: ask.Generation, CreateID: ask.Create, Epoch: ask.Epoch, Kind: fleetsession.ExportKind(ask.Kind),
+		Run: domain.RunID(ask.Run), Generation: ask.Generation, CreateID: ask.Create, Epoch: ask.Epoch, Kind: fleetsession.ExportKind(ask.Kind), Finish: ask.Finish,
 	}, func(e fleetsession.Export) error { return exportSend(ch, e) })
 }
 
@@ -284,7 +285,7 @@ func (w exportWorker) Export(ctx context.Context, req fleetsession.ExportRequest
 		return err
 	}
 	on := link.Conn.on
-	ask, err := json.Marshal(exportAsk{Export: 1, Run: string(req.Run), Generation: req.Generation, Create: req.CreateID, Epoch: req.Epoch, Kind: int(req.Kind)})
+	ask, err := json.Marshal(exportAsk{Export: 1, Run: string(req.Run), Generation: req.Generation, Create: req.CreateID, Epoch: req.Epoch, Kind: int(req.Kind), Finish: req.Finish})
 	if err != nil {
 		return err
 	}
@@ -371,6 +372,9 @@ type exportDisk struct {
 	wake    uint64
 	stopped bool
 	clean   bool
+	// finishes is the wake each export named as the one its checkout's
+	// work was done at, and zero for one that named none.
+	finishes []uint64
 	// held says an export holds the sandbox now; exports counts them,
 	// sent the state bytes the stream read, and ended each take's error.
 	held    bool
@@ -411,6 +415,7 @@ func (d *exportDisk) Export(_ context.Context, req fleetsession.ExportRequest, t
 		d.mu.Unlock()
 		return errors.New("no sandbox in that state")
 	}
+	d.finishes = append(d.finishes, req.Finish)
 	d.held, d.exports = true, d.exports+1
 	e := fleetsession.Export{
 		Kind: req.Kind, Instance: "instance-1", Clean: d.stopped && d.clean, StateName: "var/lib/state", StateTarget: "/var/lib/state",
@@ -690,6 +695,20 @@ func TestAnExportStreamStoresAWorkersPointsOnItsController(t *testing.T) {
 	}
 	b.kept(stopped, live)
 
+	// A request that names the wake its checkout's work was done at
+	// reaches the host with it, and no other request names one.
+	finished := fleetsession.ExportRequest{Run: b.s.Run, Generation: 3, CreateID: "create-1", Epoch: b.s.Epoch, Kind: fleetsession.ExportStopped, Finish: 2}
+	if err = b.worker.Export(t.Context(), finished, func(fleetsession.Export) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	b.disk.freed(t, 4)
+	b.disk.mu.Lock()
+	finishes := append([]uint64(nil), b.disk.finishes...)
+	b.disk.mu.Unlock()
+	if len(finishes) != 4 || finishes[0] != 0 || finishes[1] != 0 || finishes[2] != 0 || finishes[3] != 2 {
+		t.Fatalf("the wakes the host's exports were finished at: %v", finishes)
+	}
+
 	// The link closed, nothing more is asked of the host.
 	admitted, _, err := b.links.ForResident(b.scope, b.s.Worker)
 	if err != nil {
@@ -699,8 +718,8 @@ func TestAnExportStreamStoresAWorkersPointsOnItsController(t *testing.T) {
 	if _, err = p.Stopped(t.Context(), b.s); !errors.Is(err, workeradmission.ErrNoLink) {
 		t.Fatalf("a point on a closed link = %v", err)
 	}
-	if exports, _, _, _ := b.disk.read(); exports != 3 {
-		t.Fatalf("the host answered %d exports, want 3", exports)
+	if exports, _, _, _ := b.disk.read(); exports != 4 {
+		t.Fatalf("the host answered %d exports, want 4", exports)
 	}
 }
 

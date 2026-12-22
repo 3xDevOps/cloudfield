@@ -37,8 +37,10 @@ type fakeWorker struct {
 	change func(*fleetsession.Export)
 	// refuse, when set, is answered in place of an export.
 	refuse error
-	// twice asks take a second time.
-	twice bool
+	// lingers says the stopped sandbox is still up for its checkout's
+	// work, and twice asks take a second time.
+	lingers bool
+	twice   bool
 	// checkout is the flattened checkout a parked export sends.
 	checkout string
 	// taking is set while take runs, and after fails the export once
@@ -75,8 +77,11 @@ func (w *fakeWorker) Export(_ context.Context, req fleetsession.ExportRequest, t
 		return w.refuse
 	}
 	stopped := req.Kind == fleetsession.ExportStopped || req.Kind == fleetsession.ExportParked
-	if stopped != w.stopped {
+	if stopped != w.stopped || stopped && w.lingers && req.Finish != w.wake || req.Finish != 0 && req.Finish != w.wake {
 		return errors.New("the sandbox is not in that state")
+	}
+	if stopped {
+		w.lingers = false
 	}
 	e := fleetsession.Export{
 		Kind:      req.Kind,
@@ -283,6 +288,15 @@ func TestAStoppedDiskIsStoredOnce(t *testing.T) {
 		}
 		f.kept(t, stopped, live)
 	}
+
+	// A sandbox its worker keeps up for its checkout's work is not read
+	// for a point: nothing here says that work is done.
+	lingering := newTrial(t)
+	lingering.worker.stopped, lingering.worker.lingers = true, true
+	if _, err = lingering.points(t).Stopped(t.Context(), lingering.s); err == nil || lingering.worker.requests[0].Finish != 0 {
+		t.Fatalf("a stopped point of a sandbox that is still up = %v, asked with %+v", err, lingering.worker.requests[0])
+	}
+	lingering.kept(t)
 
 	// A guest that did not power off cleanly is stored as it is.
 	g := newTrial(t)

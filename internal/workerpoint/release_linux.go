@@ -25,6 +25,10 @@ type Stored struct {
 	Admitted workercapture.Admitted
 	// At is the capture time, chosen once and given again on every retry.
 	At time.Time
+	// Wake is the wake of the sandbox at which the controller's work on
+	// the session's checkout was done, from the controller's own records
+	// of that work. A sandbox at another wake is not stored or removed.
+	Wake uint64
 	// Readable says, from the controller's own records, whether a guest
 	// could read the checkout.
 	Readable bool
@@ -41,8 +45,11 @@ type Stored struct {
 // worker remove it: it returns the worker's confirmation once r.Kept
 // holds it. The session is held throughout.
 //
-// The worker's export is read once, with workercapture.Capture, while the
-// worker keeps the sandbox stopped. Only after the export has returned,
+// A release says the session's work on its checkout was done at r.Wake: a
+// sandbox at that wake that exited, and that its worker keeps up for that
+// work, is powered off by the worker before it is read, and a sandbox at
+// another wake is refused. The worker's export is read once, with
+// workercapture.Capture, while the worker keeps the sandbox stopped. Only after the export has returned,
 // and the worker has given up the session's turn, is the operation kept
 // and sent: the worker reads the sandbox again for it and refuses one
 // that woke or changed since.
@@ -60,7 +67,7 @@ func (p Points) Release(ctx context.Context, s Session, r Stored) (workerrelease
 	}
 	st := r.Admitted.Statement
 	switch {
-	case r.ID == "" || r.At.IsZero() || r.DB == nil || r.Objects == nil || r.Kept == nil || r.Send == nil:
+	case r.ID == "" || r.At.IsZero() || r.Wake == 0 || r.DB == nil || r.Objects == nil || r.Kept == nil || r.Send == nil:
 		return none, errors.New("workerpoint: incomplete release")
 	case st.Worker != s.Worker || st.Team != s.Team || domain.RunID(st.Session) != s.Run || st.Generation != s.Generation || st.CreateID != s.CreateID:
 		return none, errors.New("workerpoint: the create kept for the release is not the session's sandbox")
@@ -107,7 +114,7 @@ func (p Points) Release(ctx context.Context, s Session, r Stored) (workerrelease
 		request   workerrelease.Request
 		inventory workerrelease.Inventory
 	)
-	req := fleetsession.ExportRequest{Run: s.Run, Generation: s.Generation, CreateID: s.CreateID, Epoch: s.Epoch, Kind: fleetsession.ExportParked}
+	req := fleetsession.ExportRequest{Run: s.Run, Generation: s.Generation, CreateID: s.CreateID, Epoch: s.Epoch, Kind: fleetsession.ExportParked, Finish: r.Wake}
 	err = worker.Export(ctx, req, func(e fleetsession.Export) error {
 		if answered {
 			return errors.New("workerpoint: the worker answered an export twice")
@@ -116,6 +123,9 @@ func (p Points) Release(ctx context.Context, s Session, r Stored) (workerrelease
 		snapshot, images, refusal := p.Parked(s, e, r.At, r.Readable)
 		if refusal != nil {
 			return refusal
+		}
+		if e.Inventory.Wake != r.Wake {
+			return errors.New("workerpoint: the sandbox is not at the wake its checkout's work was done at")
 		}
 		var captureErr error
 		request, captureErr = workercapture.Capture(ctx, r.DB, r.Objects, r.Admitted, snapshot, images)

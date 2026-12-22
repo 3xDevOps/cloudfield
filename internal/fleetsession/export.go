@@ -47,6 +47,13 @@ type ExportRequest struct {
 	// Epoch is the controller epoch of the link the request came on.
 	Epoch int64
 	Kind  ExportKind
+	// Finish, when not zero, is the wake of the VM at which its
+	// controller's work on the session's checkout was done. For
+	// ExportStopped and ExportParked a VM at exactly that wake that
+	// exited, and whose unit stays up for that work, is then powered off
+	// before it is read; a VM at another wake is refused, and so is a
+	// request of another kind with it.
+	Finish uint64
 }
 
 // Export is what this machine read of the VM, of its own readings alone.
@@ -129,7 +136,11 @@ var ErrExportRefused = errors.New("fleet sessions: export refused")
 // For ExportStopped and ExportParked the machine holds its lock of the VM
 // from before it reads it until take has returned: the VM must have
 // booted, be stopped and have a stored wake and a state disk, and for
-// ExportParked the session's own checkout and no other. For ExportLive
+// ExportParked the session's own checkout and no other. With req.Finish a
+// VM that exited at exactly that wake, with its unit still up, is powered
+// off under that lock first, once the checks' record was read again
+// there, and is read only once its unit is down; without it such a VM is
+// not read. For ExportLive
 // and ExportFrozen the lock is held while the clone is taken and not
 // while take reads it; the clone never changes. take is asked at most
 // once and calls nothing of this machine.
@@ -143,6 +154,8 @@ func (x *Exports) Export(ctx context.Context, req ExportRequest, take func(Expor
 	switch {
 	case take == nil || req.Generation < 1 || req.CreateID == "" || req.Kind < ExportLive || req.Kind > ExportParked:
 		return fmt.Errorf("%w: the request names no generation, create or kind of export", ErrExportRefused)
+	case req.Finish != 0 && req.Kind != ExportStopped && req.Kind != ExportParked:
+		return fmt.Errorf("%w: only a stopped VM is finished for its export", ErrExportRefused)
 	case req.Epoch != l.Epoch:
 		return fmt.Errorf("%w: the request is of epoch %d, and this link of %d", ErrExportRefused, req.Epoch, l.Epoch)
 	}
@@ -158,10 +171,17 @@ func (x *Exports) Export(ctx context.Context, req ExportRequest, take func(Expor
 		return x.clone(ctx, l, req, take)
 	}
 	var answer error
-	err = r.teams.ExportStopped(ctx, run, req.Generation, func(e hostvm.Exported) error {
+	visit := func(e hostvm.Exported) error {
 		answer = x.stopped(ctx, l, req, e, take)
 		return nil
-	})
+	}
+	if req.Finish == 0 {
+		err = r.teams.ExportStopped(ctx, run, req.Generation, visit)
+	} else {
+		// Read again with the machine's lock of the VM held, before the
+		// machine does anything to it.
+		err = r.teams.ExportFinished(ctx, run, req.Generation, req.Finish, func(hostvm.Exported) error { return x.recorded(l, req) }, visit)
+	}
 	if err != nil {
 		slog.Warn("fleet sessions: a stopped VM is not exported", "team", l.Team, "session", run, "generation", req.Generation, "error", err)
 		return errUnexported

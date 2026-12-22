@@ -31,12 +31,12 @@ func (h *harness) onOwnDisks(key string) {
 	}
 }
 
-// locked reports whether key's lock is held now.
-func (h *harness) locked(key string) bool {
+// locked reports whether the lock of the VM run-a is held now.
+func (h *harness) locked() bool {
 	h.t.Helper()
 	ctx, cancel := context.WithTimeout(h.t.Context(), 20*time.Millisecond)
 	defer cancel()
-	unlock, err := h.engine.lockCtx(ctx, key)
+	unlock, err := h.engine.lockCtx(ctx, "run-a")
 	if err != nil {
 		return true
 	}
@@ -99,7 +99,7 @@ func TestExportStoppedReadsAStoppedVMUnderItsLockAndChangesNothing(t *testing.T)
 	var got []byte
 	if err = host.ExportStopped(t.Context(), "run-a", func(e Exported) error {
 		seen = e
-		if !h.locked("run-a") {
+		if !h.locked() {
 			t.Error("the VM's lock was not held while visit read it")
 		}
 		var readErr error
@@ -112,7 +112,7 @@ func TestExportStoppedReadsAStoppedVMUnderItsLockAndChangesNothing(t *testing.T)
 		seen.State == nil || seen.State.Name() != disk || len(seen.Checkouts) != 0 || !bytes.Equal(got, want) {
 		t.Fatalf("visit saw %+v and read %q", seen, got)
 	}
-	if h.locked("run-a") {
+	if h.locked() {
 		t.Fatal("the VM's lock was kept after the export")
 	}
 	after, err := os.ReadFile(h.engine.recordPath("run-a"))
@@ -204,7 +204,7 @@ func TestCloneStateIsOfARunningVMAtItsStoredWake(t *testing.T) {
 	if got := h.guest("run-a").flushes; got != flushed+1 {
 		t.Fatalf("the guest was asked to write out its data %d times before the clone, want once", got-flushed)
 	}
-	if h.locked("run-a") {
+	if h.locked() {
 		t.Fatal("the VM's lock was kept after the clone")
 	}
 
@@ -251,5 +251,212 @@ func TestCloneStateIsOfARunningVMAtItsStoredWake(t *testing.T) {
 	left, err := filepath.Glob(filepath.Join(dir, ".point-*"))
 	if err != nil || len(left) != 0 {
 		t.Fatalf("temporary disks %v: %v", left, err)
+	}
+}
+
+// lingering makes key's VM on disks of its own, with a checkout disk and
+// a state disk, whose main process exited: its unit stays up.
+func (h *harness) lingering(key string) (state string) {
+	h.t.Helper()
+	state = h.t.TempDir()
+	h.createWithCheckoutDisk(key, runtime.Mount{HostPath: state, Subpath: "0", ContainerPath: "/root/.agent/state", Kind: runtime.MountState})
+	h.onOwnDisks(key)
+	if err := h.engine.stop(h.t.Context(), key, time.Second); err != nil {
+		h.t.Fatal(err)
+	}
+	if h.units.vmm(key) == nil {
+		h.t.Fatal("a VM with a checkout disk powered off at its stop")
+	}
+	return state
+}
+
+func TestExportFinishedPowersOffAnExitedVMBeforeItsDisksAreRead(t *testing.T) {
+	h := newHarness(t)
+	host := &Host{e: h.engine}
+	state := h.lingering("run-a")
+	if err := os.WriteFile(filepath.Join(state, stateDiskFile), []byte("state"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	never := func(Exported) error {
+		asked++
+		return nil
+	}
+	allowed := func(Held) error { return nil }
+
+	// The read-only export leaves the VM up, and reads nothing of it.
+	if err := host.ExportStopped(t.Context(), "run-a", never); err == nil || asked != 0 || h.units.vmm("run-a") == nil {
+		t.Fatalf("a read-only export of a VM whose unit is up = %v, visit asked %d times", err, asked)
+	}
+
+	// Work that was done at another wake, or at none, finishes nothing,
+	// and nothing is asked about the VM.
+	asks := 0
+	for _, wake := range []uint64{0, 2} {
+		if err := host.ExportFinished(t.Context(), "run-a", wake, func(Held) error {
+			asks++
+			return nil
+		}, never); err == nil || asks != 0 || asked != 0 || h.units.vmm("run-a") == nil {
+			t.Fatalf("a finished export at wake %d = %v, allow asked %d times, visit %d", wake, err, asks, asked)
+		}
+	}
+	// The VM is as it was read, still up and with no disk open, when its
+	// caller is asked, and a caller that does not allow it changes nothing.
+	kept := errors.New("the session has another create")
+	if err := host.ExportFinished(t.Context(), "run-a", 1, func(read Held) error {
+		asks++
+		if h.units.vmm("run-a") == nil || read.State != nil || !read.Stopped || read.Wake != 1 || !h.locked() {
+			t.Errorf("allow was asked of %+v with the unit up=%v", read, h.units.vmm("run-a") != nil)
+		}
+		return kept
+	}, never); !errors.Is(err, kept) || asks != 1 || asked != 0 || h.units.vmm("run-a") == nil {
+		t.Fatalf("a finished export that was not allowed = %v, allow asked %d times, visit %d", err, asks, asked)
+	}
+
+	// While the machine's VMs are frozen a power-off would run the VM.
+	frozen := filepath.Join(h.engine.cgroupRoot, runtime.SessionSlice)
+	if err := os.MkdirAll(frozen, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(frozen, "cgroup.freeze"), []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.ExportFinished(t.Context(), "run-a", 1, allowed, never); !errors.Is(err, ErrGroupFrozen) || asked != 0 || h.units.vmm("run-a") == nil {
+		t.Fatalf("a finished export while the machine's VMs are frozen = %v, visit asked %d times", err, asked)
+	}
+	if err := os.WriteFile(filepath.Join(frozen, "cgroup.freeze"), []byte("0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// A power-off that cannot end the unit reads nothing.
+	h.guest("run-a").unresponsive = true
+	h.units.mu.Lock()
+	h.units.stopHangs = true
+	h.units.mu.Unlock()
+	short, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	err := host.ExportFinished(short, "run-a", 1, allowed, never)
+	cancel()
+	if err == nil || asked != 0 || h.units.vmm("run-a") == nil {
+		t.Fatalf("a finished export whose power-off failed = %v, visit asked %d times", err, asked)
+	}
+	h.units.mu.Lock()
+	h.units.stopHangs = false
+	h.units.mu.Unlock()
+	h.guest("run-a").unresponsive = false
+
+	var seen Exported
+	if err = host.ExportFinished(t.Context(), "run-a", 1, allowed, func(e Exported) error {
+		seen = e
+		if h.units.vmm("run-a") != nil {
+			t.Error("visit was asked with the VM's unit still up")
+		}
+		if !h.locked() {
+			t.Error("the VM's lock was not held while visit read it")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !seen.Booted || !seen.Stopped || !seen.Clean || seen.Wake != 1 || seen.State == nil || len(seen.Instance) != 64 {
+		t.Fatalf("visit saw %+v", seen)
+	}
+	// Asked again, the VM that is down is read as the read-only export
+	// reads it, of the same instance, and still only at its wake.
+	again := seen
+	if err = host.ExportFinished(t.Context(), "run-a", 1, allowed, func(e Exported) error {
+		again = e
+		return nil
+	}); err != nil || again.Instance != seen.Instance || again.Wake != seen.Wake || !again.Clean {
+		t.Fatalf("a second finished export = %+v, %v", again, err)
+	}
+	if err = host.ExportFinished(t.Context(), "run-a", 2, allowed, never); err == nil || asked != 0 {
+		t.Fatalf("a finished export of a VM that is down at another wake = %v, visit asked %d times", err, asked)
+	}
+	if err = host.ExportStopped(t.Context(), "run-a", never); err != nil || asked != 1 {
+		t.Fatalf("a read-only export after the power-off = %v, visit asked %d times", err, asked)
+	}
+}
+
+func TestExportFinishedLeavesEveryVMThatHasNotExited(t *testing.T) {
+	h := newHarness(t)
+	host := &Host{e: h.engine}
+	asked := 0
+	never := func(Exported) error {
+		asked++
+		return nil
+	}
+	allowed := func(Held) error { return nil }
+	// A VM whose main process runs is not stopped for an export.
+	h.createWithCheckoutDisk("run-a")
+	h.onOwnDisks("run-a")
+	if err := host.ExportFinished(t.Context(), "run-a", 1, allowed, never); err == nil || asked != 0 || h.units.vmm("run-a") == nil {
+		t.Fatalf("a finished export of a VM that runs = %v, visit asked %d times", err, asked)
+	}
+	if info, err := h.engine.inspect(t.Context(), "run-a"); err != nil || info.Exited {
+		t.Fatalf("the VM that runs after the refused export: %+v, %v", info, err)
+	}
+
+	// Nor is an exited VM whose record stores no wake, was not made on
+	// disks of its own, or has a removal begun.
+	h.lingering("run-b")
+	for name, change := range map[string]func(rec *record){
+		"no stored wake":      func(rec *record) { rec.WakeCount = 0 },
+		"no disks of its own": func(rec *record) { rec.Instance = "" },
+		"a saved guest":       func(rec *record) { rec.Saved = true },
+	} {
+		rec, err := h.engine.load("run-b")
+		if err != nil {
+			t.Fatal(err)
+		}
+		kept := *rec
+		change(rec)
+		if err = h.engine.store(rec); err != nil {
+			t.Fatal(err)
+		}
+		if err = host.ExportFinished(t.Context(), "run-b", 1, allowed, never); err == nil || asked != 0 || h.units.vmm("run-b") == nil {
+			t.Fatalf("a finished export of a VM with %s = %v, visit asked %d times", name, err, asked)
+		}
+		if err = h.engine.store(&kept); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// No wake is no word that the work was done: a record that stores no
+	// wake is not matched by it, and nothing is asked about the VM.
+	rec, err := h.engine.load("run-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := *rec
+	rec.WakeCount = 0
+	if err = h.engine.store(rec); err != nil {
+		t.Fatal(err)
+	}
+	asks := 0
+	if err = host.ExportFinished(t.Context(), "run-b", 0, func(Held) error {
+		asks++
+		return nil
+	}, never); err == nil || asks != 0 || asked != 0 || h.units.vmm("run-b") == nil {
+		t.Fatalf("a finished export at no wake = %v, allow asked %d times, visit %d", err, asks, asked)
+	}
+	if err = h.engine.store(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h.engine.path("run-b", releaseFile), []byte(testMark), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.ExportFinished(t.Context(), "run-b", 1, allowed, never); !errors.Is(err, ErrReleaseBegun) || asked != 0 || h.units.vmm("run-b") == nil {
+		t.Fatalf("a finished export of a VM whose removal has begun = %v, visit asked %d times", err, asked)
+	}
+
+	// A guest that does not answer is powered off by its unit's stop,
+	// and is read as not clean.
+	h.lingering("run-c")
+	h.guest("run-c").unresponsive = true
+	var seen Exported
+	if err := host.ExportFinished(t.Context(), "run-c", 1, allowed, func(e Exported) error {
+		seen = e
+		return nil
+	}); err != nil || seen.Clean || !seen.Stopped || h.units.vmm("run-c") != nil {
+		t.Fatalf("a finished export of a VM whose guest does not answer = %+v, %v", seen, err)
 	}
 }

@@ -12,6 +12,7 @@ import (
 // kept elsewhere. An engine without it exports no VM.
 type Exporter interface {
 	ExportStopped(ctx context.Context, key string, visit func(vm.Exported) error) error
+	ExportFinished(ctx context.Context, key string, wake uint64, allow func(vm.Held) error, visit func(vm.Exported) error) error
 	CloneState(ctx context.Context, key string, frozen bool) (vm.Exported, error)
 }
 
@@ -47,6 +48,42 @@ func (t *Teams) ExportStopped(ctx context.Context, run string, generation int64,
 		return err
 	}
 	return engine.ExportStopped(ctx, sc.key(run), func(e vm.Exported) error {
+		if left := s.standing(run, generation); left != nil {
+			return left
+		}
+		return visit(sc.exported(e))
+	})
+}
+
+// ExportFinished is ExportStopped for a session whose work on its
+// checkout was done at wake: a VM of exactly generation, at exactly that
+// wake, whose main process exited, and whose unit stays up for that work,
+// is powered off first, as vm.Host.ExportFinished does it, under the same
+// hold of the engine's lock.
+//
+// With that lock held, and before anything is done, the machine's record
+// of the generation is read again and allow is asked of the VM as it was
+// read, with no disk open: either's error leaves the VM as it is. A VM
+// whose main process runs is refused and left running, and no VM of
+// another generation or another wake, or one that is being made, is
+// touched.
+func (t *Teams) ExportFinished(ctx context.Context, run string, generation int64, wake uint64, allow func(Exported) error, visit func(Exported) error) error {
+	s, sc, engine, err := t.exporting(ctx, run, generation)
+	if err != nil {
+		return err
+	}
+	if allow == nil || wake == 0 {
+		return errors.New("a finished export names the wake the session's work was done at, and is allowed by its caller")
+	}
+	if err = s.standing(run, generation); err != nil {
+		return err
+	}
+	return engine.ExportFinished(ctx, sc.key(run), wake, func(h vm.Held) error {
+		if left := s.standing(run, generation); left != nil {
+			return left
+		}
+		return allow(sc.exported(vm.Exported{Held: h}))
+	}, func(e vm.Exported) error {
 		if left := s.standing(run, generation); left != nil {
 			return left
 		}
