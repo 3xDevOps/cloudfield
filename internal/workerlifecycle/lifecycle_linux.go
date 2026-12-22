@@ -330,22 +330,32 @@ func (l *Lifecycle) create(ctx context.Context, run domain.RunID, spec *hostpb.H
 	// The worker is selected and the session's checkout staged on it, and
 	// that staging kept there, before the create leaves: the same
 	// reservation at every attempt, so one worker is selected and staged.
-	chosen, err := l.cfg.Placer.Select(ctx, want, spec)
-	if errors.Is(err, workerplacement.ErrExpired) {
-		return l.expired(ctx, run, p, err)
-	}
-	if err == nil && chosen.Worker == "" {
-		err = errors.New("the placer selected no worker")
-	}
-	switch {
-	case err != nil:
-	case saved:
-		err = l.cfg.StageSaved(ctx, run, chosen, src)
-	default:
-		err = l.cfg.Stage(ctx, run, chosen)
-	}
+	//
+	// A create that may have left already is only sent again: its worker
+	// may hold the sandbox, where a second stage would be refused, and
+	// nothing staged for it is touched until that worker answers.
+	sent, err := l.dispatched(run, p.Generation)
 	if err != nil {
-		return p, fmt.Errorf("%w: stage session %s generation %d: %w", ErrUnsettled, run, p.Generation, err)
+		return p, fmt.Errorf("%w: read the create of session %s generation %d: %w", ErrUnsettled, run, p.Generation, err)
+	}
+	if !sent {
+		chosen, stageErr := l.cfg.Placer.Select(ctx, want, spec)
+		if errors.Is(stageErr, workerplacement.ErrExpired) {
+			return l.expired(ctx, run, p, stageErr)
+		}
+		if stageErr == nil && chosen.Worker == "" {
+			stageErr = errors.New("the placer selected no worker")
+		}
+		switch {
+		case stageErr != nil:
+		case saved:
+			stageErr = l.cfg.StageSaved(ctx, run, chosen, src)
+		default:
+			stageErr = l.cfg.Stage(ctx, run, chosen)
+		}
+		if stageErr != nil {
+			return p, fmt.Errorf("%w: stage session %s generation %d: %w", ErrUnsettled, run, p.Generation, stageErr)
+		}
 	}
 	reply, err := l.cfg.Placer.Create(ctx, want, spec)
 	if errors.Is(err, workerplacement.ErrExpired) {
@@ -372,6 +382,13 @@ func (l *Lifecycle) create(ctx context.Context, run domain.RunID, spec *hostpb.H
 		return p, fmt.Errorf("%w: record the worker of session %s generation %d: %w", ErrUnsettled, run, p.Generation, err)
 	}
 	return store.WorkerPlacement{State: store.WorkerPlaced, Worker: r.Worker, Generation: p.Generation}, nil
+}
+
+// dispatched reports whether the create of generation of run was stored
+// as about to leave, or as answered: its worker may have made the sandbox.
+func (l *Lifecycle) dispatched(run domain.RunID, generation int64) (bool, error) {
+	r, ok, err := l.cfg.Placer.Reservation(string(run), generation)
+	return ok && r.Create.State != "", err
 }
 
 // expired answers a create asked for past its time to start. With no
