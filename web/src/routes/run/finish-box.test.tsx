@@ -206,24 +206,24 @@ describe('FinishBox', () => {
     seed({}, [run({ id: 'run_2', title: 'Write the backoff test', parent_run_id: 'run_1', status: 'completed' })])
     render(<><Box /><CloseConfirmation /></>)
     await screen.findByRole('button', { name: 'Close anyway…' })
-    expect(button(/^Finished \/ /).textContent).toBe('Finished / finished subsessions with open work')
+    expect(button(/^Finished \/ /).textContent).toBe('Finished / ended subsessions with open work')
     expect(box()?.textContent).toContain('Write the backoff testPull request acme/shop#9 was open when Cloudfield last checked')
   })
 
-  it('lists finished subsessions with open work apart from the open ones', async () => {
+  it('lists ended subsessions with open work apart from the open ones', async () => {
     const pr = { kind: 'pull_request', subsession: 'run_2', url: 'https://github.com/acme/shop/pull/9', number: 9, detail: 'Pull request acme/shop#9 was open' } as const
     const subsessions = [run({ id: 'run_2', title: 'Write the backoff test', parent_run_id: 'run_1', status: 'completed' }), run({ id: 'run_3', title: 'Review the rewrite', parent_run_id: 'run_1', status: 'running', state: 'working' })]
     checks({ warnings: [{ kind: 'subsessions', detail: '2 subsessions close with it: run_2, run_3', run_ids: ['run_2', 'run_3'], ended_run_ids: ['run_2'], count: 1 }, pr] })
     seed({}, subsessions)
     const { unmount } = render(<Box />)
     await screen.findByRole('button', { name: 'Close anyway…' })
-    expect(box()?.textContent).toContain('1 subsession is still open. Closing stops it.Review the rewriteFinished subsessions with open work:Write the backoff testPull request acme/shop#9 was open')
+    expect(box()?.textContent).toContain('1 subsession is still open. Closing stops it.Review the rewriteEnded subsessions with open work:Write the backoff testPull request acme/shop#9 was open')
     unmount()
 
     checks({ warnings: [{ kind: 'subsessions', detail: '1 subsession close with it: run_2', run_ids: ['run_2'], ended_run_ids: ['run_2'] }, pr] })
     render(<Box />)
     await screen.findByRole('button', { name: 'Close anyway…' })
-    expect(box()?.textContent).toContain('Finished subsessions with open work:Write the backoff test')
+    expect(box()?.textContent).toContain('Ended subsessions with open work:Write the backoff test')
     expect(box()?.textContent).not.toContain('still open')
   })
 

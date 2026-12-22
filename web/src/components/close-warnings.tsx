@@ -142,18 +142,18 @@ function Line({ warning, children }: { warning: CloseWarning; children: ReactNod
   )
 }
 
-/** The open ones, then the finished ones listed for warnings of their own. `count` is the open ones, those the viewer cannot see included. */
+/** The open ones, then the ended ones listed for warnings of their own. `count` is the open ones, those the viewer cannot see included. */
 function Subsessions({ warning, warnings, onLeave, closed }: { warning: CloseWarning; warnings: CloseWarning[]; onLeave: () => void; closed?: boolean }) {
   const ids = warning.run_ids ?? []
   const count = warning.count ?? 0
-  const finished = count ? (warning.ended_run_ids ?? []) : ids
-  const open = ids.filter((id) => !finished.includes(id))
+  const ended = count ? (warning.ended_run_ids ?? []) : ids
+  const open = ids.filter((id) => !ended.includes(id))
   const lead = closed ? 'Open subsessions:'
     : count === 1 ? '1 subsession is still open. Closing stops it.' : `${count} subsessions are still open. Closing stops them.`
   return (
     <div className="flex flex-col gap-3">
       {count > 0 && <div><SubsessionList lead={lead} ids={open} others={warning.other_sessions} warnings={warnings} onLeave={onLeave} closed={closed} /></div>}
-      {finished.length > 0 && <div><SubsessionList lead="Finished subsessions with open work:" ids={finished} warnings={warnings} onLeave={onLeave} closed={closed} /></div>}
+      {ended.length > 0 && <div><SubsessionList lead="Ended subsessions with open work:" ids={ended} warnings={warnings} onLeave={onLeave} closed={closed} /></div>}
     </div>
   )
 }
