@@ -296,11 +296,14 @@ func refuseUnkeepable(found guest.UncarriedList) error {
 			reasons = append(reasons, describeUncarried(w))
 		}
 	}
-	for _, n := range found.Nested {
-		holder := map[string]string{uncarriedStash: "a stash (%q)", uncarriedBranch: "local branch %q"}[n.Kind]
-		reasons = append(reasons, describeNested(fmt.Sprintf(cmp.Or(holder, "linked worktree %q"), n.Name), n.Path, n.Commit != ""))
+	for _, u := range found.Unkept {
+		holder := map[string]string{uncarriedStash: "a stash (%q)", uncarriedBranch: "local branch %q"}[u.Kind]
+		if holder = fmt.Sprintf(cmp.Or(holder, "linked worktree %q"), u.Name); u.Kind == "" {
+			holder = "the checkout"
+		}
+		reasons = append(reasons, describeNested(holder, u.Nested, u.Commit != ""))
 	}
-	if !found.NestedRead {
+	if !found.UnkeptRead {
 		reasons = append(reasons, "the session VM's guest was older than the server and did not look for nested repositories")
 	}
 	if len(reasons) == 0 {

@@ -3165,14 +3165,10 @@ func (x *UncarriedRequest) GetKey() string {
 // UncarriedWork is one thing Uncarried found: its kind, its name, such as a
 // branch's or a worktree's folder, and the commit it holds, if any.
 type UncarriedWork struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Kind   string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	Name   string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Commit string                 `protobuf:"bytes,3,opt,name=commit,proto3" json:"commit,omitempty"`
-	// plain says that a linked worktree holds nothing but its commit: no
-	// uncommitted, staged or ignored change, no repository checked out in it,
-	// no commit that moves one, and nothing else in git's record of it.
-	Plain         bool `protobuf:"varint,4,opt,name=plain,proto3" json:"plain,omitempty"`
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Commit        string                 `protobuf:"bytes,3,opt,name=commit,proto3" json:"commit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3228,40 +3224,34 @@ func (x *UncarriedWork) GetCommit() string {
 	return ""
 }
 
-func (x *UncarriedWork) GetPlain() bool {
-	if x != nil {
-		return x.Plain
-	}
-	return false
-}
-
-// NestedRepository is a repository whose own work goes unseen: one checked
-// out at path in the linked worktree name, or, with a commit, one that the
-// history of that commit, held by the work of this kind and name, moves.
-type NestedRepository struct {
+// Unkept is what a branch of the work of this kind and name would not
+// hold: the own work of the repository nested, which is checked out in that
+// linked worktree or, with a commit, which the history of that commit
+// moves. With no nested, the work could not be searched.
+type Unkept struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	Path          string                 `protobuf:"bytes,3,opt,name=path,proto3" json:"path,omitempty"`
+	Nested        string                 `protobuf:"bytes,3,opt,name=nested,proto3" json:"nested,omitempty"`
 	Commit        string                 `protobuf:"bytes,4,opt,name=commit,proto3" json:"commit,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *NestedRepository) Reset() {
-	*x = NestedRepository{}
+func (x *Unkept) Reset() {
+	*x = Unkept{}
 	mi := &file_git_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *NestedRepository) String() string {
+func (x *Unkept) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*NestedRepository) ProtoMessage() {}
+func (*Unkept) ProtoMessage() {}
 
-func (x *NestedRepository) ProtoReflect() protoreflect.Message {
+func (x *Unkept) ProtoReflect() protoreflect.Message {
 	mi := &file_git_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -3273,33 +3263,33 @@ func (x *NestedRepository) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use NestedRepository.ProtoReflect.Descriptor instead.
-func (*NestedRepository) Descriptor() ([]byte, []int) {
+// Deprecated: Use Unkept.ProtoReflect.Descriptor instead.
+func (*Unkept) Descriptor() ([]byte, []int) {
 	return file_git_proto_rawDescGZIP(), []int{53}
 }
 
-func (x *NestedRepository) GetKind() string {
+func (x *Unkept) GetKind() string {
 	if x != nil {
 		return x.Kind
 	}
 	return ""
 }
 
-func (x *NestedRepository) GetName() string {
+func (x *Unkept) GetName() string {
 	if x != nil {
 		return x.Name
 	}
 	return ""
 }
 
-func (x *NestedRepository) GetPath() string {
+func (x *Unkept) GetNested() string {
 	if x != nil {
-		return x.Path
+		return x.Nested
 	}
 	return ""
 }
 
-func (x *NestedRepository) GetCommit() string {
+func (x *Unkept) GetCommit() string {
 	if x != nil {
 		return x.Commit
 	}
@@ -3309,9 +3299,9 @@ func (x *NestedRepository) GetCommit() string {
 type UncarriedReply struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Work   []*UncarriedWork       `protobuf:"bytes,1,rep,name=work,proto3" json:"work,omitempty"`
-	Nested []*NestedRepository    `protobuf:"bytes,2,rep,name=nested,proto3" json:"nested,omitempty"`
-	// nested_read is set by a guest that looks for nested repositories.
-	NestedRead    bool `protobuf:"varint,3,opt,name=nested_read,json=nestedRead,proto3" json:"nested_read,omitempty"`
+	Unkept []*Unkept              `protobuf:"bytes,2,rep,name=unkept,proto3" json:"unkept,omitempty"`
+	// unkept_read is set by a guest that looks for unkept.
+	UnkeptRead    bool `protobuf:"varint,3,opt,name=unkept_read,json=unkeptRead,proto3" json:"unkept_read,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3353,16 +3343,16 @@ func (x *UncarriedReply) GetWork() []*UncarriedWork {
 	return nil
 }
 
-func (x *UncarriedReply) GetNested() []*NestedRepository {
+func (x *UncarriedReply) GetUnkept() []*Unkept {
 	if x != nil {
-		return x.Nested
+		return x.Unkept
 	}
 	return nil
 }
 
-func (x *UncarriedReply) GetNestedRead() bool {
+func (x *UncarriedReply) GetUnkeptRead() bool {
 	if x != nil {
-		return x.NestedRead
+		return x.UnkeptRead
 	}
 	return false
 }
@@ -4523,22 +4513,21 @@ const file_git_proto_rawDesc = "" +
 	"\ttruncated\x18\x03 \x01(\bR\ttruncated\x12\x1b\n" +
 	"\tfork_tree\x18\x04 \x01(\tR\bforkTree\"$\n" +
 	"\x10UncarriedRequest\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\"e\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\"O\n" +
 	"\rUncarriedWork\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
-	"\x06commit\x18\x03 \x01(\tR\x06commit\x12\x14\n" +
-	"\x05plain\x18\x04 \x01(\bR\x05plain\"f\n" +
-	"\x10NestedRepository\x12\x12\n" +
+	"\x06commit\x18\x03 \x01(\tR\x06commit\"`\n" +
+	"\x06Unkept\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
-	"\x04path\x18\x03 \x01(\tR\x04path\x12\x16\n" +
-	"\x06commit\x18\x04 \x01(\tR\x06commit\"\xa0\x01\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
+	"\x06nested\x18\x03 \x01(\tR\x06nested\x12\x16\n" +
+	"\x06commit\x18\x04 \x01(\tR\x06commit\"\x96\x01\n" +
 	"\x0eUncarriedReply\x122\n" +
-	"\x04work\x18\x01 \x03(\v2\x1e.aether.guest.v1.UncarriedWorkR\x04work\x129\n" +
-	"\x06nested\x18\x02 \x03(\v2!.aether.guest.v1.NestedRepositoryR\x06nested\x12\x1f\n" +
-	"\vnested_read\x18\x03 \x01(\bR\n" +
-	"nestedRead\"R\n" +
+	"\x04work\x18\x01 \x03(\v2\x1e.aether.guest.v1.UncarriedWorkR\x04work\x12/\n" +
+	"\x06unkept\x18\x02 \x03(\v2\x17.aether.guest.v1.UnkeptR\x06unkept\x12\x1f\n" +
+	"\vunkept_read\x18\x03 \x01(\bR\n" +
+	"unkeptRead\"R\n" +
 	"\n" +
 	"CutRequest\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x122\n" +
@@ -4711,7 +4700,7 @@ var file_git_proto_goTypes = []any{
 	(*PatchReply)(nil),            // 51: aether.guest.v1.PatchReply
 	(*UncarriedRequest)(nil),      // 52: aether.guest.v1.UncarriedRequest
 	(*UncarriedWork)(nil),         // 53: aether.guest.v1.UncarriedWork
-	(*NestedRepository)(nil),      // 54: aether.guest.v1.NestedRepository
+	(*Unkept)(nil),                // 54: aether.guest.v1.Unkept
 	(*UncarriedReply)(nil),        // 55: aether.guest.v1.UncarriedReply
 	(*CutRequest)(nil),            // 56: aether.guest.v1.CutRequest
 	(*CutReply)(nil),              // 57: aether.guest.v1.CutReply
@@ -4754,7 +4743,7 @@ var file_git_proto_depIdxs = []int32{
 	34, // 18: aether.guest.v1.TreeReply.entries:type_name -> aether.guest.v1.TreeEntry
 	47, // 19: aether.guest.v1.SearchReply.matches:type_name -> aether.guest.v1.SearchMatch
 	53, // 20: aether.guest.v1.UncarriedReply.work:type_name -> aether.guest.v1.UncarriedWork
-	54, // 21: aether.guest.v1.UncarriedReply.nested:type_name -> aether.guest.v1.NestedRepository
+	54, // 21: aether.guest.v1.UncarriedReply.unkept:type_name -> aether.guest.v1.Unkept
 	73, // 22: aether.guest.v1.CutRequest.helper:type_name -> aether.guest.v1.HelperRef
 	73, // 23: aether.guest.v1.ParkRequest.helper:type_name -> aether.guest.v1.HelperRef
 	61, // 24: aether.guest.v1.CarryReply.refs:type_name -> aether.guest.v1.CarriedRef

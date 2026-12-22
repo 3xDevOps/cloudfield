@@ -693,24 +693,21 @@ func (g *Git) Search(ctx context.Context, key, query string, regex, caseSensitiv
 // UncarriedWork is something a checkout holds that a commit of it cannot
 // carry: its Kind, its Name and the Commit it holds, if any. What a VM
 // sends is untrusted.
-// Plain says of a linked worktree that it holds nothing but its commit.
-type UncarriedWork struct {
-	Kind, Name, Commit string
-	Plain              bool
-}
+type UncarriedWork struct{ Kind, Name, Commit string }
 
-// NestedRepository is a repository whose own work no commit around it
-// holds: one checked out at Path in the linked worktree Name, or, with a
-// Commit, one the history of Commit moves, which the work of this Kind and
-// Name holds.
-type NestedRepository struct{ Kind, Name, Path, Commit string }
+// Unkept is what a branch of the work of this Kind and Name would not hold:
+// the own work of the repository Nested, which is checked out in that
+// linked worktree or, with a Commit, which the history of that commit
+// moves. With no Nested, the work could not be searched.
+type Unkept struct{ Kind, Name, Nested, Commit string }
 
-// UncarriedList is what a checkout holds that a commit of it cannot carry.
-// NestedRead is false from a guest that did not look for Nested.
+// UncarriedList is what a checkout holds that a commit of it cannot carry,
+// and what branches of that would not hold. UnkeptRead is false from a
+// guest that did not look for the latter.
 type UncarriedList struct {
 	Work       []UncarriedWork
-	Nested     []NestedRepository
-	NestedRead bool
+	Unkept     []Unkept
+	UnkeptRead bool
 }
 
 // Uncarried lists what the checkout holds that a commit of it cannot carry.
@@ -724,12 +721,12 @@ func (g *Git) Uncarried(ctx context.Context, key string) (UncarriedList, error) 
 	if err != nil {
 		return UncarriedList{}, newerCallErr("uncarried", key, err, ErrGuestCheckOutdated)
 	}
-	out := UncarriedList{NestedRead: reply.GetNestedRead()}
+	out := UncarriedList{UnkeptRead: reply.GetUnkeptRead()}
 	for _, w := range reply.GetWork() {
-		out.Work = append(out.Work, UncarriedWork{Kind: truncate(w.GetKind()), Name: truncate(w.GetName()), Commit: truncate(w.GetCommit()), Plain: w.GetPlain()})
+		out.Work = append(out.Work, UncarriedWork{Kind: truncate(w.GetKind()), Name: truncate(w.GetName()), Commit: truncate(w.GetCommit())})
 	}
-	for _, n := range reply.GetNested() {
-		out.Nested = append(out.Nested, NestedRepository{Kind: truncate(n.GetKind()), Name: truncate(n.GetName()), Path: truncate(n.GetPath()), Commit: truncate(n.GetCommit())})
+	for _, u := range reply.GetUnkept() {
+		out.Unkept = append(out.Unkept, Unkept{Kind: truncate(u.GetKind()), Name: truncate(u.GetName()), Nested: truncate(u.GetNested()), Commit: truncate(u.GetCommit())})
 	}
 	return out, nil
 }

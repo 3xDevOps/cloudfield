@@ -1,8 +1,6 @@
 package gitengine
 
 import (
-	"bufio"
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -11,7 +9,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -75,41 +72,51 @@ var checkoutOperations = []struct{ file, name string }{
 // its HEAD, each merge, rebase, cherry-pick or revert in progress, and what
 // each repository present at a gitlink path of its index holds that a
 // commit, which records it as a commit id only, cannot carry (nestedWork).
-// Refs and records are read as inert data.
+// Refs and records are read as inert data. Beside them stands what a keep
+// of the checkout would lose (listUnkept).
 func (e *Engine) ListUncarried(ctx context.Context, key domain.RunID) (guest.UncarriedList, error) {
-	checkout, err := e.existingCheckoutPath(key)
+	work, err := e.listWork(ctx, key)
 	if err != nil {
 		return guest.UncarriedList{}, err
+	}
+	return guest.UncarriedList{Work: work, Unkept: e.listUnkept(ctx, key, work), UnkeptRead: true}, ctx.Err()
+}
+
+// listWork is the work ListUncarried lists.
+func (e *Engine) listWork(ctx context.Context, key domain.RunID) ([]UncarriedWork, error) {
+	checkout, err := e.existingCheckoutPath(key)
+	if err != nil {
+		return nil, err
 	}
 	ref, head, err := e.checkoutHEADRef(checkout)
 	if err != nil {
-		return guest.UncarriedList{}, err
+		return nil, err
 	}
 	store, err := e.snapshotStorePath(key)
 	if err != nil {
-		return guest.UncarriedList{}, err
+		return nil, err
 	}
 	if err = e.untilChecked(ctx, key, func() error {
 		_, readerErr := e.scratchObjects(ctx, store, checkout, key)
 		return readerErr
 	}); err != nil {
-		return guest.UncarriedList{}, err
+		return nil, err
 	}
 	if err = e.ensureScratchGitDir(ctx, store, checkout); err != nil {
-		return guest.UncarriedList{}, err
+		return nil, err
 	}
 	gitDir, err := e.openCheckoutGit(checkout)
 	if err != nil {
-		return guest.UncarriedList{}, err
+		return nil, err
 	}
 	defer func() { _ = gitDir.Close() }()
 	found, err := checkoutOperationsIn(gitDir, "", "")
 	if err != nil {
-		return guest.UncarriedList{}, err
+		return nil, err
 	}
 	branches, err := checkoutRefs(gitDir, "refs/heads")
 	if err != nil {
-		return guest.UncarriedList{}, err
+		return nil, err
 	}
 	for _, name := range slices.Sorted(maps.Keys(branches)) {
 		if "refs/heads/"+name != ref {
@@ -118,27 +125,19 @@ func (e *Engine) ListUncarried(ctx context.Context, key domain.RunID) (guest.Unc
 	}
 	copied, err := checkoutRefs(gitDir, keptCopies)
 	if err != nil {
-		return guest.UncarriedList{}, err
+		return nil, err
 	}
 	for _, name := range slices.Sorted(maps.Keys(copied)) {
 		found = append(found, UncarriedWork{Kind: uncarriedBranch, Name: strings.TrimPrefix(keptCopies, "refs/") + "/" + name, Commit: copied[name]})
 	}
 	stashes, err := checkoutStashes(gitDir)
 	if err != nil {
-		return guest.UncarriedList{}, err
+		return nil, err
 	}
 	found = append(found, stashes...)
-	tree, err := e.openCheckoutTree(checkout)
-	if err != nil {
-		return guest.UncarriedList{}, fmt.Errorf("gitengine: open checkout for nested repositories: %w", err)
-	}
-	defer func() { _ = tree.root.Close() }()
-	var inWorktrees []guest.NestedRepository
-	// unplain are the linked worktrees that hold more than their commit.
-	unplain := map[string]bool{}
 	worktrees, err := e.linkedWorktrees(checkout)
 	if err != nil {
-		return guest.UncarriedList{}, err
+		return nil, err
 	}
 	for _, w := range worktrees {
 		admin := "worktrees/" + w.name + "/"
@@ -153,36 +152,34 @@ func (e *Engine) ListUncarried(ctx context.Context, key domain.RunID) (guest.Unc
 		found = append(found, UncarriedWork{Kind: uncarriedWorktree, Name: label, Commit: wtHead})
 		ops, opsErr := checkoutOperationsIn(gitDir, admin, label)
 		if opsErr != nil {
-			return guest.UncarriedList{}, opsErr
+			return nil, opsErr
 		}
 		found = append(found, ops...)
-		if wtHead == "" {
+		if w.dir == "" || wtHead == "" {
 			continue
 		}
-		state, stateErr := e.worktreeState(ctx, key, checkout, store, gitDir, tree, w, wtHead)
-		if stateErr != nil {
-			return guest.UncarriedList{}, fmt.Errorf("gitengine: read linked worktree %s of session %s: %w", label, key, stateErr)
+		dirty, dirtyErr := e.worktreeDirty(ctx, key, checkout, store, w.dir, wtHead)
+		if dirtyErr != nil {
+			return nil, fmt.Errorf("gitengine: read linked worktree %s of session %s: %w", w.dir, key, dirtyErr)
 		}
-		if state.dirty {
+		if dirty {
 			found = append(found, UncarriedWork{Kind: uncarriedDirtyWorktree, Name: label})
-		}
-		unplain[label] = state.dirty || state.more
-		paths := state.nested
-		slices.Sort(paths)
-		for _, p := range slices.Compact(paths) {
-			unplain[label] = true
-			inWorktrees = append(inWorktrees, guest.NestedRepository{Kind: uncarriedWorktree, Name: label, Path: p})
 		}
 	}
 	call, release, err := e.checkoutGit(ctx, key, checkout)
 	if err != nil {
-		return guest.UncarriedList{}, err
+		return nil, err
 	}
 	gitlinks, err := e.indexGitlinks(ctx, call)
 	release()
 	if err != nil {
-		return guest.UncarriedList{}, err
+		return nil, err
 	}
+	tree, err := e.openCheckoutTree(checkout)
+	if err != nil {
+		return nil, fmt.Errorf("gitengine: open checkout for nested repositories: %w", err)
+	}
+	defer func() { _ = tree.root.Close() }()
 	var nested []string
 	for _, gitlink := range gitlinks {
 		if _, repo := tree.repoAt(gitlink.path); repo {
@@ -193,11 +190,11 @@ func (e *Engine) ListUncarried(ctx context.Context, key domain.RunID) (guest.Unc
 	if len(nested) > 0 {
 		meta, metaErr := e.readRunMeta(key)
 		if metaErr != nil {
-			return guest.UncarriedList{}, metaErr
+			return nil, metaErr
 		}
 		listed, _, lsErr := e.gitBareBounded(ctx, store, -1, append([]string{"--literal-pathspecs", "ls-tree", "-z", meta.Base, "--"}, nested...)...)
 		if lsErr != nil {
-			return guest.UncarriedList{}, lsErr
+			return nil, lsErr
 		}
 		for record := range strings.SplitSeq(listed, "\x00") {
 			entry, name, _ := strings.Cut(record, "\t")
@@ -210,105 +207,13 @@ func (e *Engine) ListUncarried(ctx context.Context, key domain.RunID) (guest.Unc
 	for _, dir := range nested {
 		work, nestedErr := e.nestedWork(ctx, key, checkout, tree, dir, recorded[dir], &left)
 		if nestedErr != nil {
-			return guest.UncarriedList{}, nestedErr
+			return nil, nestedErr
 		}
 		found = append(found, work...)
 	}
-	found = slices.DeleteFunc(found, func(w UncarriedWork) bool {
+	return slices.DeleteFunc(found, func(w UncarriedWork) bool {
 		return w.Commit != "" && e.isAncestor(ctx, store, w.Commit, head)
-	})
-	meta, err := e.readRunMeta(key)
-	if err != nil {
-		return guest.UncarriedList{}, err
-	}
-	moved, err := e.movedNested(ctx, store, found, meta.Base, head)
-	if err != nil {
-		return guest.UncarriedList{}, err
-	}
-	for i, w := range found {
-		found[i].Plain = w.Kind == uncarriedWorktree && w.Commit != "" && !unplain[w.Name] &&
-			!slices.ContainsFunc(moved, func(n guest.NestedRepository) bool { return n.Kind == w.Kind && n.Name == w.Name })
-	}
-	return guest.UncarriedList{Work: found, Nested: append(inWorktrees, moved...), NestedRead: true}, nil
-}
-
-// movedNested lists what each commit of found, down to the commits held,
-// moves of a nested repository: a commit names it by id alone, and that
-// repository can hold it in the checkout alone. store holds the commits.
-func (e *Engine) movedNested(ctx context.Context, store string, found []UncarriedWork, held ...string) ([]guest.NestedRepository, error) {
-	var tips []string
-	for _, w := range found {
-		if validObjectID(w.Commit) && !slices.Contains(tips, w.Commit) {
-			tips = append(tips, w.Commit)
-		}
-	}
-	if len(tips) == 0 {
-		return nil, nil
-	}
-	// One walk answers for them all where none moves any.
-	if p, err := e.movesGitlink(ctx, store, tips, held); err == nil && p == "" {
-		return nil, nil
-	}
-	var moved []guest.NestedRepository
-	for _, w := range found {
-		if !validObjectID(w.Commit) {
-			continue
-		}
-		p, err := e.movesGitlink(ctx, store, []string{w.Commit}, held)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if err != nil || p != "" {
-			moved = append(moved, guest.NestedRepository{Kind: w.Kind, Name: w.Name, Path: p, Commit: w.Commit})
-		}
-	}
-	return moved, nil
-}
-
-// movesGitlink is the path of a nested repository that a commit of tips,
-// down to those of held, adds or moves, or "".
-func (e *Engine) movesGitlink(ctx context.Context, repo string, tips, held []string) (string, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	args := []string{"-C", repo, "-c", "safe.directory=*", "-c", "core.quotePath=false", "-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false",
-		"-c", "log.showRoot=true", "--no-replace-objects", "log", "--format=", "--raw", "-r", "-c", "--no-renames", "--ignore-submodules=none"}
-	args = append(args, tips...)
-	for _, id := range held {
-		args = append(args, "^"+id)
-	}
-	cmd, err := e.repoCommand(ctx, repo, append(args, "--")...)
-	if err != nil {
-		return "", err
-	}
-	cmd.Env = e.gitEnv()
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return "", err
-	}
-	if err = cmd.Start(); err != nil {
-		return "", err
-	}
-	lines := bufio.NewReader(stdout)
-	for {
-		line, readErr := lines.ReadString('\n')
-		// "<a colon for each parent><mode at each parent> <mode> ...\t<path>"
-		modes, p, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "\t")
-		fields := strings.Fields(strings.TrimLeft(modes, ":"))
-		if parents := len(modes) - len(strings.TrimLeft(modes, ":")); parents > 0 && len(fields) > parents && fields[parents] == "160000" {
-			cancel()
-			_ = cmd.Wait()
-			return p, nil
-		}
-		if readErr != nil {
-			break
-		}
-	}
-	if err = cmd.Wait(); err != nil {
-		return "", fmt.Errorf("gitengine: read what commits move of nested repositories: %w: %s", err, strings.TrimSpace(stderr.String()))
-	}
-	return "", nil
+	}), nil
 }
 
 // worktreeGitReader reads the git folder of the linked worktree whose
@@ -456,211 +361,35 @@ func checkoutStashes(gitDir *os.Root) ([]UncarriedWork, error) {
 	return found, nil
 }
 
-// worktreeState is what a linked worktree holds beside its commit: files
-// that differ from it, more that no commit and no listing shows, and nested
-// repositories checked out in it, by their paths below it, "" for some that
-// could not be searched for.
-type worktreeState struct {
-	dirty, more bool
-	nested      []string
-}
-
-// maxWorktreeEntries bounds the files and folders of a linked worktree that
-// are searched for nested repositories.
-const maxWorktreeEntries = 1 << 20
-
-// openWorktree is the checkout's hardened git over the folder dir of
-// checkout as its work tree, with HEAD at head, and an index of its own,
-// of head, in the file index.
-func (e *Engine) openWorktree(ctx context.Context, key domain.RunID, checkout, store, dir, head string) (run func(limit int, args ...string) (string, error), index string, release func(), err error) {
-	scratch, err := e.scratchBeside(key, "worktree")
-	if err != nil {
-		return nil, "", nil, err
-	}
-	release = func() { _ = os.RemoveAll(scratch) }
-	defer func() {
-		if err != nil {
-			release()
-		}
-	}()
-	index = filepath.Join(scratch, "index")
-	if err = e.ensureScratchGitDir(ctx, scratch, checkout); err != nil {
-		return nil, "", nil, err
-	}
-	if _, err = borrowObjects(scratch, filepath.Join(store, "objects"), key); err != nil {
-		return nil, "", nil, err
-	}
-	call, err := e.worktreeGit(ctx, checkout, scratch, index, filepath.Join(scratch, "objects"))
-	if err != nil {
-		return nil, "", nil, err
-	}
-	run = func(limit int, args ...string) (string, error) {
-		out, _, runErr := e.runGitWith(ctx, call, nil, limit, append([]string{"--work-tree", filepath.Join(checkout, dir)}, args...)...)
-		return out, runErr
-	}
-	for _, args := range [][]string{{"update-ref", "--no-deref", "HEAD", head}, {"read-tree", head}} {
-		if _, err = run(0, args...); err != nil {
-			return nil, "", nil, err
-		}
-	}
-	return run, index, release, nil
-}
-
-// worktreeDirty reports whether the files of the worktree in dir, inside
-// checkout, differ from its HEAD head: whether git status, over an index of
-// head and with the checkout's ignore rules, lists anything.
+// worktreeDirty reports whether the files of the linked worktree in dir,
+// inside checkout, differ from its HEAD head: whether git status, over an
+// index of head and with the checkout's ignore rules, lists anything.
 func (e *Engine) worktreeDirty(ctx context.Context, key domain.RunID, checkout, store, dir, head string) (bool, error) {
-	run, _, release, err := e.openWorktree(ctx, key, checkout, store, dir, head)
+	scratch, err := e.scratchBeside(key, "worktree")
 	if err != nil {
 		return false, err
 	}
-	defer release()
-	out, err := run(256, "status", "--porcelain", "--untracked-files=normal")
+	defer func() { _ = os.RemoveAll(scratch) }()
+	if err = e.ensureScratchGitDir(ctx, scratch, checkout); err != nil {
+		return false, err
+	}
+	if _, err = borrowObjects(scratch, filepath.Join(store, "objects"), key); err != nil {
+		return false, err
+	}
+	call, err := e.worktreeGit(ctx, checkout, scratch, filepath.Join(scratch, "index"), filepath.Join(scratch, "objects"))
+	if err != nil {
+		return false, err
+	}
+	// The checkout's hardened git, with the worktree, a folder of the
+	// checkout, as its work tree.
+	tree := []string{"--work-tree", filepath.Join(checkout, dir)}
+	for _, args := range [][]string{{"update-ref", "--no-deref", "HEAD", head}, {"read-tree", head}} {
+		if _, _, err = e.runGitWith(ctx, call, nil, 0, append(tree, args...)...); err != nil {
+			return false, err
+		}
+	}
+	out, _, err := e.runGitWith(ctx, call, nil, 256, append(tree, "status", "--porcelain", "--untracked-files=normal")...)
 	return out != "", err
-}
-
-// worktreeState reads the linked worktree w of checkout, whose HEAD is head
-// and whose record is in gitDir. Of one outside the checkout only the
-// record is there to read.
-func (e *Engine) worktreeState(ctx context.Context, key domain.RunID, checkout, store string, gitDir *os.Root, tree checkoutTree, w linkedWorktree, head string) (s worktreeState, err error) {
-	admin := "worktrees/" + w.name + "/"
-	run, index, release, err := e.openWorktree(ctx, key, checkout, store, w.dir, head)
-	if err != nil {
-		return s, err
-	}
-	defer release()
-	if w.dir != "" {
-		out, statusErr := run(256, "status", "--porcelain", "--untracked-files=normal")
-		if statusErr != nil {
-			return s, statusErr
-		}
-		if s.dirty = out != ""; !s.dirty {
-			if out, err = run(256, "status", "--porcelain", "--untracked-files=normal", "--ignored"); err != nil {
-				return s, err
-			}
-			s.more = out != ""
-		}
-		if s.nested, err = nestedUnder(ctx, tree, w.dir); err != nil {
-			return s, err
-		}
-	}
-	own, err := e.readWorktreeIndex(gitDir, checkout, admin, len(head)/2)
-	if err == nil {
-		if err = writeIndexCopy(own, index); err != nil {
-			return s, err
-		}
-		out, diffErr := run(256, "diff-index", "--cached", "--name-only", "--ignore-submodules=none", head)
-		if diffErr != nil {
-			return s, diffErr
-		}
-		s.more = s.more || out != ""
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return s, err
-	}
-	modules, more, err := e.worktreeRecord(ctx, store, gitDir, admin, head)
-	s.nested, s.more = append(s.nested, modules...), s.more || more
-	return s, err
-}
-
-// nestedUnder lists the folders below dir, a folder of the checkout, that
-// have a .git entry, ignored ones too. What cannot be searched is "".
-func nestedUnder(ctx context.Context, tree checkoutTree, dir string) ([]string, error) {
-	root, err := rootfs.OpenRoot(tree.root, dir)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = root.Close() }()
-	var nested []string
-	seen := 0
-	err = fs.WalkDir(root.FS(), ".", func(p string, entry fs.DirEntry, walkErr error) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if walkErr != nil {
-			nested = append(nested, "")
-			return nil
-		}
-		if seen++; seen > maxWorktreeEntries {
-			nested = append(nested, "")
-			return fs.SkipAll
-		}
-		if entry.Name() != ".git" {
-			return nil
-		}
-		if p != ".git" {
-			nested = append(nested, path.Dir(p))
-		}
-		if entry.IsDir() {
-			return fs.SkipDir
-		}
-		return nil
-	})
-	return nested, err
-}
-
-// worktreeRecordFiles are what git keeps in the record of a linked worktree
-// that holds nothing beside its commit: its HEAD and index, which are read,
-// its place, its logs and the text of its last commit and fetch.
-var worktreeRecordFiles = []string{"HEAD", "index", "commondir", "gitdir", "logs", "COMMIT_EDITMSG", "FETCH_HEAD"}
-
-// worktreeRecord reads admin, the record in gitDir of a linked worktree at
-// head. modules names the git folders of its submodules, which can hold
-// commits and stashes though the worktree no longer shows them or is
-// outside the checkout. more says that it holds anything else that is not
-// known to be nothing: a ref of its own, a commit it was reset from, an
-// operation in progress or a file git keeps there for another reason.
-func (e *Engine) worktreeRecord(ctx context.Context, store string, gitDir *os.Root, admin, head string) (modules []string, more bool, err error) {
-	names := func(name string) ([]string, error) {
-		dir, openErr := rootfs.OpenRoot(gitDir, path.Clean(name))
-		if openErr != nil {
-			return nil, openErr
-		}
-		defer func() { _ = dir.Close() }()
-		list, openErr := dir.Open(".")
-		if openErr != nil {
-			return nil, openErr
-		}
-		defer func() { _ = list.Close() }()
-		return list.Readdirnames(maxUncarriedRefs)
-	}
-	entries, err := names(admin)
-	if err != nil {
-		return nil, false, fmt.Errorf("gitengine: list checkout %s: %w", admin, err)
-	}
-	more = len(entries) == maxUncarriedRefs
-	for _, name := range entries {
-		switch {
-		case slices.Contains(worktreeRecordFiles, name), strings.HasPrefix(name, "sharedindex."):
-		case name == "modules":
-			if modules, err = names(admin + name); err != nil && !errors.Is(err, io.EOF) {
-				return nil, false, fmt.Errorf("gitengine: list checkout %s%s: %w", admin, name, err)
-			}
-		case name == "refs":
-			own, refsErr := names(admin + name)
-			more = more || len(own) > 0 || !errors.Is(refsErr, io.EOF)
-		case name == "ORIG_HEAD":
-			data, readErr := readGitFile(gitDir, admin+name, maxCheckoutHeadBytes)
-			id := strings.TrimSpace(string(data))
-			more = more || readErr != nil || !validObjectID(id) || !e.isAncestor(ctx, store, id, head)
-		default:
-			more = true
-		}
-	}
-	return modules, more, nil
-}
-
-// readWorktreeIndex reads the index of the linked worktree whose record in
-// gitDir is admin, with its shared index when it is split.
-func (e *Engine) readWorktreeIndex(gitDir *os.Root, checkout, admin string, hashSize int) (checkoutIndex, error) {
-	data, mtime, err := readIndexFile(gitDir, checkout, admin+"index")
-	if err != nil {
-		return checkoutIndex{}, err
-	}
-	index := checkoutIndex{data: data, mtime: mtime, sharedName: sharedIndexName(data, hashSize)}
-	if index.sharedName != "" {
-		index.shared, _, err = readIndexFile(gitDir, checkout, admin+index.sharedName)
-	}
-	return index, err
 }
 
 // CheckUncarried privately saves local branches that would otherwise be
@@ -749,31 +478,31 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found guest.U
 			return found, true, storeErr
 		}
 		list = func() (guest.UncarriedList, error) {
-			work, listErr := g.Uncarried(ctx, string(key))
-			return work, vmErr(listErr)
+			listed, listErr := g.Uncarried(ctx, string(key))
+			return listed, vmErr(listErr)
 		}
 	}
-	listed, err := list()
+	found, err = list()
 	if err != nil {
 		return found, true, err
 	}
 	repo, err := e.existingRepoPath(meta.Workspace)
 	if errors.Is(err, ErrRepoNotFound) {
-		return listed, true, nil
+		return found, true, nil
 	} else if err != nil {
 		return found, true, err
 	}
-	// What a branch or tag of the workspace holds is not lost with the
-	// checkout.
-	nested := slices.DeleteFunc(slices.Clone(listed.Nested), func(n guest.NestedRepository) bool {
-		return len(n.Commit) == len(meta.Base) && validObjectID(n.Commit) && e.workspaceHolds(ctx, repo, meta, UncarriedWork{Kind: n.Kind, Commit: n.Commit})
+	// What a branch or tag of the workspace holds, no keep loses.
+	found.Unkept = slices.DeleteFunc(found.Unkept, func(u guest.Unkept) bool {
+		return len(u.Commit) == len(meta.Base) && validObjectID(u.Commit) && e.workspaceHolds(ctx, repo, meta, UncarriedWork{Kind: u.Kind, Commit: u.Commit})
 	})
-	left := func(work ...[]UncarriedWork) guest.UncarriedList {
-		return guest.UncarriedList{Work: slices.Concat(work...), Nested: nested, NestedRead: listed.NestedRead}
+	listed := found.Work
+	left := func(work []UncarriedWork) guest.UncarriedList {
+		found.Work = work
+		return found
 	}
-	// heads are linked worktrees that hold nothing but their commit.
-	var remaining, branches, heads []UncarriedWork
-	for _, w := range listed.Work {
+	var remaining, branches []UncarriedWork
+	for _, w := range listed {
 		if len(w.Commit) == len(meta.Base) && validObjectID(w.Commit) {
 			if e.workspaceHolds(ctx, repo, meta, w) {
 				continue
@@ -782,28 +511,14 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found guest.U
 				branches = append(branches, w)
 				continue
 			}
-			if w.Kind == uncarriedWorktree && w.Plain {
-				heads = append(heads, w)
-				continue
-			}
 		}
 		remaining = append(remaining, w)
 	}
-	if len(branches)+len(heads) == 0 {
+	if len(branches) == 0 {
 		return left(remaining), true, ctx.Err()
 	}
-	onBranch := func(w UncarriedWork) bool {
-		return w.Kind == uncarriedWorktree && slices.ContainsFunc(branches, func(b UncarriedWork) bool { return b.Commit == w.Commit })
-	}
-	tips := slices.Clone(branches)
-	for _, w := range heads {
-		if !onBranch(w) {
-			w.Name = savedWorktreeName(w)
-			tips = append(tips, w)
-		}
-	}
-	if err = e.saveBranches(ctx, key, meta, repo, tips); err != nil {
-		return left(remaining, heads, branches), true, fmt.Errorf("gitengine: save the session's local branches: %w", err)
+	if err = e.saveBranches(ctx, key, meta, repo, branches); err != nil {
+		return left(append(remaining, branches...)), true, fmt.Errorf("gitengine: save the session's local branches: %w", err)
 	}
 	// A pack can take long enough for another writer to move a branch or
 	// leave more work. Never retire the checkout on the earlier listing.
@@ -811,20 +526,12 @@ func (e *Engine) uncarried(ctx context.Context, key domain.RunID) (found guest.U
 	if err != nil {
 		return left(remaining), true, err
 	}
-	if !slices.Equal(listed.Work, again.Work) || !slices.Equal(listed.Nested, again.Nested) {
+	if !slices.Equal(listed, again.Work) {
 		return again, true, errors.New("gitengine: the checkout changed while saving its local branches")
 	}
-	return left(slices.DeleteFunc(remaining, onBranch)), true, nil
-}
-
-// savedWorktreeName names the saved branch of linked worktree w's commit:
-// after the worktree where git takes its name in a ref, else after the
-// commit.
-func savedWorktreeName(w UncarriedWork) string {
-	if name := "worktree/" + w.Name; carriableName(name) {
-		return name
-	}
-	return "worktree/" + w.Commit[:12]
+	return left(slices.DeleteFunc(remaining, func(w UncarriedWork) bool {
+		return w.Kind == uncarriedWorktree && slices.ContainsFunc(branches, func(b UncarriedWork) bool { return b.Commit == w.Commit })
+	})), true, nil
 }
 
 // workspaceHolds reports whether a branch or tag of repo holds w's commit.

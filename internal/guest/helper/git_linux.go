@@ -825,12 +825,12 @@ func (s *gitService) Uncarried(ctx context.Context, req *guestpb.UncarriedReques
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list the working copies: %v", err)
 	}
-	reply := &guestpb.UncarriedReply{NestedRead: found.NestedRead}
+	reply := &guestpb.UncarriedReply{UnkeptRead: found.UnkeptRead}
 	for _, w := range append(found.Work, copies...) {
-		reply.Work = append(reply.Work, &guestpb.UncarriedWork{Kind: w.Kind, Name: w.Name, Commit: w.Commit, Plain: w.Plain})
+		reply.Work = append(reply.Work, &guestpb.UncarriedWork{Kind: w.Kind, Name: w.Name, Commit: w.Commit})
 	}
-	for _, n := range found.Nested {
-		reply.Nested = append(reply.Nested, &guestpb.NestedRepository{Kind: n.Kind, Name: n.Name, Path: n.Path, Commit: n.Commit})
+	for _, u := range found.Unkept {
+		reply.Unkept = append(reply.Unkept, &guestpb.Unkept{Kind: u.Kind, Name: u.Name, Nested: u.Nested, Commit: u.Commit})
 	}
 	return reply, nil
 }

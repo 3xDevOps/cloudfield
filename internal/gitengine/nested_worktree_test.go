@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -48,97 +47,18 @@ func moveLib(t *testing.T, dir string) {
 	runCheckoutGit(t, dir, "add", "lib")
 }
 
-// A linked worktree whose submodule is checked out can hold work in it that
-// neither the worktree's commit nor its status shows, so it keeps the
-// checkout. One whose submodule was never checked out holds its commit
-// alone, which is saved.
-func TestALinkedWorktreesSubmoduleKeepsTheCheckout(t *testing.T) {
-	inside := func(checkout string) string { return filepath.Join(checkout, "wt") }
-	outside := func(string) string { return filepath.Join(t.TempDir(), "wt") }
-	record := func(wt, name string) string {
-		return filepath.Join(runCheckoutGit(t, wt, "rev-parse", "--absolute-git-dir"), name)
+// A linked worktree at a commit no branch or tag of the workspace holds
+// keeps the checkout, clean or not.
+func TestALinkedWorktreesCommitKeepsTheCheckout(t *testing.T) {
+	e, _, checkout := submoduleSession(t)
+	wt := filepath.Join(checkout, "wt")
+	agentGit(t, checkout, "worktree", "add", "--quiet", "--detach", wt)
+	reviewed := commitRandom(t, wt, "theirs", 64)
+	if err := endCheckout(t, e, t.Context()); !errors.Is(err, ErrCheckoutKept) || !strings.Contains(err.Error(), `linked worktree "wt" at `+reviewed) {
+		t.Fatalf("the end = %v, want the checkout kept for the worktree", err)
 	}
-	for _, tc := range []struct {
-		name  string
-		at    func(checkout string) string
-		leave func(t *testing.T, wt string)
-		goes  bool
-	}{
-		{"uncommitted edits", inside, func(t *testing.T, wt string) {
-			updateSubmodules(t, wt)
-			addFile(t, filepath.Join(wt, "lib"), "lib.txt")
-		}, false},
-		{"a stash", inside, func(t *testing.T, wt string) {
-			updateSubmodules(t, wt)
-			addFile(t, filepath.Join(wt, "lib"), "lib.txt")
-			agentGit(t, filepath.Join(wt, "lib"), "stash")
-		}, false},
-		{"a side branch", inside, func(t *testing.T, wt string) {
-			updateSubmodules(t, wt)
-			lib := filepath.Join(wt, "lib")
-			agentGit(t, lib, "switch", "--quiet", "-c", "side")
-			commitRandom(t, lib, "side.txt", 64)
-			agentGit(t, lib, "switch", "--quiet", "--detach", "side~1")
-		}, false},
-		{"a side branch outside the checkout", outside, func(t *testing.T, wt string) {
-			updateSubmodules(t, wt)
-			lib := filepath.Join(wt, "lib")
-			agentGit(t, lib, "switch", "--quiet", "-c", "side")
-			commitRandom(t, lib, "side.txt", 64)
-			agentGit(t, lib, "switch", "--quiet", "--detach", "side~1")
-		}, false},
-		{"what is staged", inside, func(t *testing.T, wt string) {
-			addFile(t, wt, "staged.txt")
-			agentGit(t, wt, "add", "staged.txt")
-			if err := os.Remove(filepath.Join(wt, "staged.txt")); err != nil {
-				t.Fatal(err)
-			}
-		}, false},
-		{"what is staged outside the checkout", outside, func(t *testing.T, wt string) {
-			addFile(t, wt, "staged.txt")
-			agentGit(t, wt, "add", "staged.txt")
-		}, false},
-		{"an ignored file", inside, func(t *testing.T, wt string) {
-			if err := os.WriteFile(filepath.Join(filepath.Dir(wt), ".git", "info", "exclude"), []byte("*.log\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			addFile(t, wt, "notes.log")
-		}, false},
-		{"a ref of its own", inside, func(t *testing.T, wt string) {
-			made := runCheckoutGit(t, wt, append(strings.Fields(testAuthor), "commit-tree", "-p", "HEAD", "-m", "only here", "HEAD^{tree}")...)
-			agentGit(t, wt, "update-ref", "refs/worktree/kept", made)
-		}, false},
-		{"a bisect in progress", inside, func(t *testing.T, wt string) {
-			agentGit(t, wt, "bisect", "start")
-		}, false},
-		{"a commit it was reset from", inside, func(t *testing.T, wt string) {
-			commitRandom(t, wt, "dropped", 64)
-			agentGit(t, wt, "reset", "--quiet", "--hard", "HEAD~1")
-		}, false},
-		{"a file git keeps for an unknown reason", inside, func(t *testing.T, wt string) {
-			addFile(t, filepath.Dir(record(wt, "x")), "UNKNOWN_STATE")
-		}, false},
-		{"never checked out outside the checkout", outside, func(*testing.T, string) {}, true},
-		{"never checked out", inside, func(*testing.T, string) {}, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			e, _, checkout := submoduleSession(t)
-			wt := tc.at(checkout)
-			agentGit(t, checkout, "worktree", "add", "--quiet", "--detach", wt)
-			reviewed := commitRandom(t, wt, "theirs", 64)
-			tc.leave(t, wt)
-			err := endCheckout(t, e, t.Context())
-			if tc.goes {
-				saved, savedErr := e.SavedBranches(t.Context(), "ws1", "run1")
-				if err != nil || savedErr != nil || !slices.Contains(saved, SavedBranch{"worktree/wt", reviewed}) {
-					t.Fatalf("the end = %v, saved %+v, %v; want the checkout gone and its commit saved", err, saved, savedErr)
-				}
-				return
-			}
-			if !errors.Is(err, ErrCheckoutKept) || !strings.Contains(err.Error(), `linked worktree "wt" at `+reviewed) {
-				t.Fatalf("the end = %v, want the checkout kept for the worktree", err)
-			}
-		})
+	if saved, err := e.SavedBranches(t.Context(), "ws1", "run1"); err != nil || len(saved) != 0 {
+		t.Fatalf("saved = %+v, %v; want nothing", saved, err)
 	}
 }
 
