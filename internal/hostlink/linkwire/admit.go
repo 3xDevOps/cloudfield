@@ -28,6 +28,14 @@ type Claim struct {
 	Seq       uint64 `json:"seq"`
 }
 
+// What an AdmissionAsk asks for: the admission the worker stored, or
+// that admission only where the worker would first start the VM the
+// create made.
+const (
+	AskAdmitted = 1
+	AskMade     = 2
+)
+
 // Admitted is the controller's answer to a claim it took: its own team
 // certificate.
 type Admitted struct {
@@ -36,9 +44,10 @@ type Admitted struct {
 
 // AdmissionAsk is the payload of a guest stream that asks a worker what
 // it answered the first create of one generation of a session with.
-// Admission is 1. The worker answers the admission as one frame
-// (WriteFrame), or ends the stream for a session the link does not hold
-// at that generation.
+// Admission is AskAdmitted or AskMade. The worker answers the admission
+// as one frame (WriteFrame), or ends the stream for a session the link
+// does not hold at that generation. A worker that knows no AskMade
+// refuses it.
 type AdmissionAsk struct {
 	Admission  int    `json:"admission"`
 	Run        string `json:"run"`

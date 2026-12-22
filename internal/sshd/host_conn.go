@@ -142,8 +142,18 @@ func (h *HostConn) DialGuest(ctx context.Context, run string, generation int64, 
 // first create of run's generation with. Anything but a whole answer is an
 // error.
 func (h *HostConn) Admitted(ctx context.Context, run string, generation int64) (workercheck.Admission, error) {
+	return h.admission(ctx, linkwire.AskAdmitted, run, generation)
+}
+
+// Made is Admitted answered only where the worker would first start the
+// VM that create made: an error says nothing of what the worker holds.
+func (h *HostConn) Made(ctx context.Context, run string, generation int64) (workercheck.Admission, error) {
+	return h.admission(ctx, linkwire.AskMade, run, generation)
+}
+
+func (h *HostConn) admission(ctx context.Context, asked int, run string, generation int64) (workercheck.Admission, error) {
 	none := workercheck.Admission{}
-	ask, err := json.Marshal(linkwire.AdmissionAsk{Admission: 1, Run: run, Generation: generation})
+	ask, err := json.Marshal(linkwire.AdmissionAsk{Admission: asked, Run: run, Generation: generation})
 	if err != nil {
 		return none, err
 	}

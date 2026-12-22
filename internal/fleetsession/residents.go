@@ -253,6 +253,12 @@ func (r *Residents) Admitted(ctx context.Context, run string, generation int64) 
 	return admission, nil
 }
 
+// Made is Admitted for a controller that settles a create whose answer
+// it lost.
+func (r *Residents) Made(ctx context.Context, run string, generation int64) (workercheck.Admission, error) {
+	return r.Admitted(ctx, run, generation)
+}
+
 func (r *Residents) Egress(ctx context.Context, req *hostpb.EgressRequest) (*hostpb.EgressReply, error) {
 	l, err := r.sessions.link(ctx)
 	if err != nil {
