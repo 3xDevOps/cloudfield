@@ -54,6 +54,12 @@ type Stored struct {
 // and sent: the worker reads the sandbox again for it and refuses one
 // that woke or changed since.
 //
+// A release that keeps no operation yet goes on only where the session's
+// newest kept point is of this generation and of r.Wake, the wake its
+// worker held when that point was read. It is read with the session held,
+// before the worker is reached. A kept operation is sent again without
+// it: its own wake is the one that counts.
+//
 // A non-nil error means the sandbox may still be on the worker. The same
 // call again, with the same ID and At, stores nothing twice. Once the
 // operation is kept the sandbox may be gone and is not read again: the
@@ -103,6 +109,18 @@ func (p Points) Release(ctx context.Context, s Session, r Stored) (workerrelease
 	// error of the link, whatever it wraps, is the kept operation's.
 	case asked || !errors.Is(err, fs.ErrNotExist):
 		return none, err
+	}
+
+	// A release that keeps no operation yet is of the sandbox the
+	// session's newest point was read from: the worker held that wake when
+	// the point was taken, and the caller says its work was done at it.
+	// The point says nothing of that work, which only the caller knows.
+	points, err := p.Records.StatePoints(ctx, s.Run)
+	if err != nil {
+		return none, fmt.Errorf("workerpoint: read the points of session %s: %w", s.Run, err)
+	}
+	if len(points) == 0 || points[0].Run != s.Run || points[0].Generation != s.Generation || points[0].Wake != r.Wake {
+		return none, errors.New("workerpoint: the session's newest point is not of the wake its checkout's work was done at")
 	}
 
 	worker, err := p.Reach(ctx, s.Worker)

@@ -43,13 +43,6 @@ func (f flattened) FlattenCheckout(_ context.Context, _ teamkey.Key, _ string, _
 	return gitengine.FlatDisk{Path: dst, Digest: hex.EncodeToString(sum[:]), Size: int64(len(f.image))}, nil
 }
 
-// unused is the part of a controller's points a release does not take.
-type unused struct{}
-
-func (unused) SaveState(context.Context, workerrecovery.Session, workerrecovery.State) (artifact.Point, error) {
-	return artifact.Point{}, errors.New("a release takes no recovery point")
-}
-
 // TestAControllerStoresAStoppedVMAndTheWorkerReleasesIt runs the whole
 // sequence between a controller and a worker in one process: the
 // controller's caller, its durable store and its delivery records, and
@@ -119,9 +112,13 @@ func TestAControllerStoresAStoppedVMAndTheWorkerReleasesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	recovery, err := workerrecovery.New(fleetsession.ReleaseTeam, db, objects, b.Dir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	holds := 0
 	points := workerpoint.Points{
-		Recovery: unused{}, Records: db,
+		Recovery: recovery, Records: db,
 		Reach: func(_ context.Context, worker string) (workerpoint.Worker, error) {
 			if worker != fleetsession.ReleaseWorker {
 				return nil, errors.New("another worker was reached for")
@@ -154,11 +151,16 @@ func TestAControllerStoresAStoppedVMAndTheWorkerReleasesIt(t *testing.T) {
 		}
 		return got, sendErr
 	}
-	// The wake the controller's work on the checkout was done at is the
-	// one the machine holds for the stopped VM: nothing booted it since.
-	wake := b.Wake()
-	if wake == 0 {
-		t.Fatal("the machine holds no wake for the VM")
+	// The controller reads the stopped VM for a point, which the release
+	// then is of: its wake is the one the machine holds for the VM, and
+	// its time the one the release stores the same disk at.
+	point, err := points.Stopped(ctx, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wake := point.Wake
+	if wake == 0 || wake != b.Wake() {
+		t.Fatalf("the point is of wake %d, and the machine holds %d for the VM", wake, b.Wake())
 	}
 	stored := func() workerpoint.Stored {
 		t.Helper()
@@ -167,7 +169,7 @@ func TestAControllerStoresAStoppedVMAndTheWorkerReleasesIt(t *testing.T) {
 			t.Fatal(openErr)
 		}
 		return workerpoint.Stored{
-			ID: "operation-1", At: b.Now().Add(time.Minute), Wake: wake, Readable: true, DB: db, Objects: objects, Kept: kept, Send: send,
+			ID: "operation-1", At: point.At, Wake: wake, Readable: true, DB: db, Objects: objects, Kept: kept, Send: send,
 			Admitted: workercapture.Admitted{Statement: statement, OrderRef: admission.GrantID, Admission: admission},
 		}
 	}
@@ -181,9 +183,9 @@ func TestAControllerStoresAStoppedVMAndTheWorkerReleasesIt(t *testing.T) {
 	if len(sent) != 1 || len(sent[0].Request.Receipts) != 2 || sent[0].Epoch != epoch {
 		t.Fatalf("the worker was sent %+v", sent)
 	}
-	recovery, err := db.StatePoints(ctx, run)
-	if err != nil || len(recovery) != 1 || recovery[0].Wake != sent[0].Wake {
-		t.Fatalf("the controller's recovery points: %+v, %v", recovery, err)
+	kept, err := db.StatePoints(ctx, run)
+	if err != nil || len(kept) != 1 || kept[0] != point || kept[0].Wake != sent[0].Wake {
+		t.Fatalf("the controller's recovery points: %+v, %v, want the one read before the release", kept, err)
 	}
 	if parked, parkErr := db.HasParkedCheckouts(ctx, run); parkErr != nil || !parked {
 		t.Fatalf("the controller holds no parked checkout: %v", parkErr)
@@ -215,8 +217,8 @@ func TestAControllerStoresAStoppedVMAndTheWorkerReleasesIt(t *testing.T) {
 	if n, pointsErr := db.StatePoints(ctx, run); pointsErr != nil || len(n) != 1 {
 		t.Fatalf("the retry stored again: %d recovery points, %v", len(n), pointsErr)
 	}
-	if sent[0].Wake != wake || recovery[0].Wake != wake {
-		t.Fatalf("the operation is of wake %d and the point of wake %d, and the work was done at %d", sent[0].Wake, recovery[0].Wake, wake)
+	if sent[0].Wake != wake {
+		t.Fatalf("the operation is of wake %d, and the work was done at %d", sent[0].Wake, wake)
 	}
 
 	// A caller whose work was done at another wake has no part in the

@@ -11,10 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/fleetsession"
 	"github.com/3xDevOps/cloudfield/internal/workercapture"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
+	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
@@ -26,6 +28,8 @@ import (
 type releasing struct {
 	*trial
 	stored Stored
+	// live is the point taken while the sandbox ran, before its stop.
+	live artifact.Point
 	// sent is each operation the link carried, and lose fails the sends
 	// it still counts after carrying them.
 	sent []workerrelease.Operation
@@ -35,10 +39,16 @@ type releasing struct {
 func newReleasing(t *testing.T) *releasing {
 	t.Helper()
 	f := &releasing{trial: newTrial(t)}
-	f.worker.stopped, f.worker.clean, f.worker.checkout = true, true, "the session's checkout, flattened"
-	// The worker keeps the stopped sandbox up for its checkout's work.
-	f.worker.lingers = true
 	f.s.CreateID = "create0000000001"
+	// The controller took a point while the sandbox ran, at wake 2. The
+	// sandbox then stopped, and its worker keeps it up for the work on
+	// its checkout.
+	live, err := f.points(t).Live(t.Context(), f.s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.live, f.log, f.worker.requests = live, nil, nil
+	f.worker.stopped, f.worker.clean, f.worker.lingers, f.worker.checkout = true, true, true, "the session's checkout, flattened"
 
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -123,7 +133,7 @@ func TestAStoppedSandboxIsStoredInsideItsExportAndReleasedAfterIt(t *testing.T) 
 	// The stopped disk is the session's newest point, at the chosen time,
 	// and its checkout is the one selected for the next sandbox.
 	points, err := f.db.StatePoints(t.Context(), f.s.Run)
-	if err != nil || len(points) != 1 || points[0].Live || !points[0].Clean || !points[0].At.Equal(f.stored.At) || points[0].Wake != 2 {
+	if err != nil || len(points) != 2 || points[0].Live || !points[0].Clean || !points[0].At.Equal(f.stored.At) || points[0].Wake != 2 || points[1] != f.live {
 		t.Fatalf("points = %+v, %v", points, err)
 	}
 	parks, err := f.db.SelectedParks(t.Context(), f.s.Run)
@@ -213,21 +223,14 @@ func TestAKeptOperationIsSentAgainOnlyForItsOwnSandbox(t *testing.T) {
 func TestAReleaseCutBeforeItsOperationIsKeptStoresNothingTwice(t *testing.T) {
 	f := newReleasing(t)
 	p := f.points(t)
-	// One live point is kept from while the sandbox ran.
-	f.worker.stopped = false
-	live, err := p.Live(t.Context(), f.s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.worker.stopped = true
-	f.after(time.Minute)
 	cut := errors.New("the link ended after the bytes")
 	f.worker.after = cut
-	if _, err = p.Release(t.Context(), f.s, f.stored); !errors.Is(err, cut) || len(f.sent) != 0 {
+	_, err := p.Release(t.Context(), f.s, f.stored)
+	if !errors.Is(err, cut) || len(f.sent) != 0 {
 		t.Fatalf("a release whose export failed = %v, after %d sends", err, len(f.sent))
 	}
 	before, err := f.db.StatePoints(t.Context(), f.s.Run)
-	if err != nil || len(before) != 2 || before[1] != live {
+	if err != nil || len(before) != 2 || before[1] != f.live {
 		t.Fatalf("points after the cut = %+v, %v", before, err)
 	}
 	f.worker.after = nil
@@ -236,7 +239,7 @@ func TestAReleaseCutBeforeItsOperationIsKeptStoresNothingTwice(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.kept(t, before...)
-	if len(f.sent) != 1 || len(f.worker.requests) != 3 {
+	if len(f.sent) != 1 || len(f.worker.requests) != 2 {
 		t.Fatalf("the retry made %d sends and %d exports in all", len(f.sent), len(f.worker.requests))
 	}
 }
@@ -264,12 +267,15 @@ func TestAReleaseIsOfTheSessionsOwnSandboxAndCreate(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newReleasing(t)
+			run := f.s.Run
 			change(f)
 			confirmation, err := f.points(t).Release(t.Context(), f.s, f.stored)
 			if err == nil || confirmation != (workerrelease.Confirmation{}) || len(f.sent) != 0 {
 				t.Fatalf("the release = %+v, %v, after %d sends", confirmation, err, len(f.sent))
 			}
-			f.kept(t)
+			if points, readErr := f.db.StatePoints(t.Context(), run); readErr != nil || len(points) != 1 || points[0] != f.live {
+				t.Fatalf("points = %+v, %v, want the one taken while the sandbox ran", points, readErr)
+			}
 			if holds, releases := count(f.log, "hold"), count(f.log, "release"); holds != releases {
 				t.Fatalf("the session was held %d times and released %d: %v", holds, releases, f.log)
 			}
@@ -293,5 +299,160 @@ func TestAReleaseIsOfTheSessionsOwnSandboxAndCreate(t *testing.T) {
 	g.stored.Kept = f.stored.Kept
 	if _, err := g.points(t).Release(t.Context(), g.s, g.stored); err == nil || len(g.worker.requests) != 0 {
 		t.Fatalf("a release under another sandbox's ID = %v, after %d exports", err, len(g.worker.requests))
+	}
+}
+
+// failing is Records whose read fails once fail is set, and answers
+// newest in place of the newest point once that is set.
+type failing struct {
+	Records
+	fail   error
+	newest *artifact.Point
+}
+
+func (r *failing) StatePoints(ctx context.Context, run domain.RunID) ([]artifact.Point, error) {
+	if r.fail != nil {
+		return nil, r.fail
+	}
+	points, err := r.Records.StatePoints(ctx, run)
+	if err == nil && r.newest != nil && len(points) > 0 {
+		points[0] = *r.newest
+	}
+	return points, err
+}
+
+// A release that keeps no operation yet is bound to the session's newest
+// kept point: the wake it names is the wake a worker held when that
+// point was read, or nothing is asked of the worker.
+func TestAFreshReleaseIsOfTheWakeOfTheSessionsNewestPoint(t *testing.T) {
+	refused := func(t *testing.T, f *releasing, p Points, why string) {
+		t.Helper()
+		if _, err := p.Release(t.Context(), f.s, f.stored); err == nil || len(f.worker.requests) != 0 || len(f.sent) != 0 {
+			t.Fatalf("a release with %s = %v, after %d exports and %d sends", why, err, len(f.worker.requests), len(f.sent))
+		}
+		if holds, releases := count(f.log, "hold"), count(f.log, "release"); holds != 1 || releases != 1 {
+			t.Fatalf("a release with %s held the session %d times and released it %d", why, holds, releases)
+		}
+	}
+
+	// No point was ever taken of the session.
+	none := &releasing{trial: newTrial(t)}
+	none.s.CreateID = "create0000000001"
+	with := newReleasing(t)
+	none.stored = with.stored
+	none.stored.DB, none.stored.Objects = none.db, none.objects
+	none.stored.Admitted.Statement.Session = string(none.s.Run)
+	none.worker.stopped, none.worker.checkout = true, "flattened"
+	refused(t, none, none.points(t), "no point of the session")
+
+	// The newest point is of another wake than the caller names.
+	wrong := newReleasing(t)
+	wrong.stored.Wake = 3
+	refused(t, wrong, wrong.points(t), "a point of another wake")
+
+	// The points cannot be read: that is the release's error.
+	unread := newReleasing(t)
+	closed := errors.New("the database is closed")
+	p := unread.points(t)
+	p.Records = &failing{Records: unread.db, fail: closed}
+	if _, err := p.Release(t.Context(), unread.s, unread.stored); !errors.Is(err, closed) || len(unread.worker.requests) != 0 || len(unread.sent) != 0 {
+		t.Fatalf("a release with points that cannot be read = %v, after %d exports and %d sends", err, len(unread.worker.requests), len(unread.sent))
+	}
+
+	// The newest point is of an earlier generation, or of another
+	// session, at the wake the caller names.
+	for why, change := range map[string]func(p *artifact.Point){
+		"a point of an earlier generation": func(p *artifact.Point) { p.Generation-- },
+		"a point of another session":       func(p *artifact.Point) { p.Run = "run-other" },
+	} {
+		stale := newReleasing(t)
+		newest := stale.live
+		change(&newest)
+		p = stale.points(t)
+		p.Records = &failing{Records: stale.db, newest: &newest}
+		refused(t, stale, p, why)
+	}
+
+	// A live point that was held back stored nothing: the newest point
+	// is still the earlier one, at its wake, and the release is of it.
+	early := newReleasing(t)
+	early.worker.stopped, early.worker.lingers = false, false
+	early.after(time.Minute)
+	if _, err := early.points(t).Live(t.Context(), early.s); !errors.Is(err, workerrecovery.ErrTooSoon) {
+		t.Fatalf("a live point a minute after another = %v", err)
+	}
+	early.kept(t, early.live)
+	early.worker.stopped, early.worker.lingers, early.worker.requests, early.log = true, true, nil, nil
+	if _, err := early.points(t).Release(t.Context(), early.s, early.stored); err != nil || early.worker.requests[0].Finish != early.live.Wake {
+		t.Fatalf("a release at the wake of the point that was kept = %v, asked with %+v", err, early.worker.requests)
+	}
+
+	// A kept operation is sent again without a point being read.
+	kept := newReleasing(t)
+	kept.lose = 1
+	if _, err := kept.points(t).Release(t.Context(), kept.s, kept.stored); !errors.Is(err, workerrelease.ErrUnconfirmed) {
+		t.Fatalf("a release whose answer was lost = %v", err)
+	}
+	p = kept.points(t)
+	p.Records = &failing{Records: kept.db, fail: errors.New("the database is closed")}
+	if _, err := p.Release(t.Context(), kept.s, kept.stored); err != nil || len(kept.sent) != 2 || len(kept.worker.requests) != 1 {
+		t.Fatalf("a kept release with points that cannot be read = %v, after %d sends and %d exports", err, len(kept.sent), len(kept.worker.requests))
+	}
+	if _, err := p.Release(t.Context(), kept.s, kept.stored); err != nil || len(kept.sent) != 2 {
+		t.Fatalf("a confirmed release with points that cannot be read = %v, after %d sends", err, len(kept.sent))
+	}
+}
+
+// One hold of the session covers the point, the stop, the work on the
+// checkout and the release: the wake the point returned is the wake the
+// release names, and nothing is asked of the worker without the hold.
+func TestOneHoldOfTheSessionCoversThePointAndTheRelease(t *testing.T) {
+	f := &releasing{trial: newTrial(t)}
+	with := newReleasing(t)
+	f.s.CreateID = "create0000000001"
+	f.stored = with.stored
+	f.stored.DB, f.stored.Objects = f.db, f.objects
+	f.stored.Admitted.Statement.Session = string(f.s.Run)
+	f.worker.checkout = "the session's checkout, flattened"
+	sent := 0
+	f.stored.Send = func(_ context.Context, op workerrelease.Operation) (workerrelease.Confirmation, error) {
+		sent++
+		digest, err := workerrelease.OperationDigest(op)
+		return workerrelease.Confirmation{ID: op.ID, OperationDigest: digest}, err
+	}
+	held, asked := false, 0
+	p := f.points(t)
+	p.Hold = func(context.Context, domain.RunID) (func(), error) {
+		asked++
+		if !held {
+			return nil, errors.New("the session is not held for the sequence")
+		}
+		return func() {}, nil
+	}
+
+	// Outside the hold nothing is asked of the worker.
+	if _, err := p.Live(t.Context(), f.s); err == nil || len(f.worker.requests) != 0 {
+		t.Fatalf("a point outside the session's hold = %v, after %d exports", err, len(f.worker.requests))
+	}
+
+	held = true
+	point, err := p.Live(t.Context(), f.s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The sandbox stops, and the caller finishes its work on the checkout
+	// while the worker keeps the sandbox up.
+	f.worker.stopped, f.worker.clean, f.worker.lingers = true, true, true
+	f.stored.Wake = point.Wake
+	confirmation, err := p.Release(t.Context(), f.s, f.stored)
+	if err != nil || confirmation.ID != f.stored.ID || sent != 1 {
+		t.Fatalf("the release inside the hold = %+v, %v, after %d sends", confirmation, err, sent)
+	}
+	if last := f.worker.requests[len(f.worker.requests)-1]; last.Finish != point.Wake || last.Kind != fleetsession.ExportParked {
+		t.Fatalf("the worker was asked %+v, want the stopped sandbox finished at wake %d", last, point.Wake)
+	}
+	held = false
+	if asked != 3 {
+		t.Fatalf("the hold was asked for %d times, want once by each call", asked)
 	}
 }
