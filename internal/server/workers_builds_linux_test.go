@@ -3,11 +3,20 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/workerplacement"
 )
 
 // mixedBuilds is each way the builds of a deployment stop being one while
@@ -37,6 +46,11 @@ func mixedBuilds(e *evidenceSite) map[string]func() (undo func()) {
 			return func() { e.s.build.Eligible = []string{"w1"} }
 		},
 	}
+}
+
+// reservations is the store of the controller's own placer.
+func (e *evidenceSite) reservations() workerplacement.Dir {
+	return workerplacement.Dir(filepath.Join(e.dir, "workers", "reservations"))
 }
 
 // named keeps a checkout for generation 1 of run-1 as its create named it.
@@ -114,6 +128,18 @@ func TestADiscardIsBoundWhileTheBuildsDiffer(t *testing.T) {
 	if err == nil {
 		t.Fatal("a discard of another create than the stored one passed its check")
 	}
+	if f, err = s.first(ctx, "run-1", r, true); err != nil {
+		t.Fatal(err)
+	}
+	made := r
+	made.Revision++
+	made.Create.State = hostcall.StatusDone
+	if err = e.reservations().Save(made); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Check(ctx); err == nil {
+		t.Fatal("a discard still stood once the create was stored as made")
+	}
 }
 
 // While the builds are not one, a session that has a sandbox is not
@@ -161,5 +187,151 @@ func TestBootsAndStagesWaitForOneBuild(t *testing.T) {
 		if err := boot(); !checked(err, "nothing is served") {
 			t.Fatalf("after %s the builds are one and the boot stopped at %v; want only the streams' refusal", name, err)
 		}
+	}
+}
+
+// Over real links, through an upgrade: a create that was staged and never
+// started is discarded on its worker when that worker's link opens again,
+// while the builds still differ, and the session is unplaced with its
+// pack gone. The session's next create is staged and made only once the
+// builds are one, and its sandbox is started only then too.
+func TestAnUpgradeCleansUpAndThenStartsSessions(t *testing.T) {
+	b := newLinkBed(t)
+	e, s := b.e, b.e.s
+	ctx := t.Context()
+	s.basePack = func(_ context.Context, _ domain.WorkspaceID, base string, w io.Writer) error {
+		_, err := w.Write([]byte("pack of " + base))
+		return err
+	}
+	before := b.link(t, "w1")
+
+	ws := &domain.Workspace{Name: "proj"}
+	if err := s.db.CreateWorkspace(ctx, ws); err != nil {
+		t.Fatal(err)
+	}
+	member := &domain.Member{DisplayName: "Ada", TailnetLogin: "ada@example.test", Color: "#e6194b", Role: domain.RoleCollaborator}
+	if err := s.db.CreateMember(ctx, member); err != nil {
+		t.Fatal(err)
+	}
+	row := &domain.Run{WorkspaceID: ws.ID, MemberID: member.ID, Task: "t", Harness: "codex", Mode: domain.LaunchTUI, Status: domain.RunQueued,
+		Branch: "work", BaseBranch: "main", BaseCommit: "c1"}
+	if err := s.db.CreateRun(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	run, id := row.ID, string(row.ID)
+	if _, err := s.Session(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	hosts := s.hosts().(workerHosts)
+	specAt := func(generation int64) *hostpb.HostSpec {
+		t.Helper()
+		checkout, err := hosts.Checkout(ctx, id, generation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkout.Target, checkout.Uid, checkout.Gid = "/work", 1000, 1000
+		return &hostpb.HostSpec{Image: "aether/standard:1", CpuLimit: 1.5, MemoryLimitBytes: 2 << 30, StateDisk: true,
+			Checkouts: []*hostpb.CheckoutStage{checkout}}
+	}
+	call := func(op string, generation int64, spec *hostpb.HostSpec) error {
+		t.Helper()
+		reply, err := hosts.Call(ctx, "", &hostpb.CallRequest{OpId: op + "-" + id, Op: op, RunId: id, Generation: generation, Spec: spec})
+		if err == nil && reply.GetStatus() != hostcall.StatusDone {
+			err = errors.New(reply.GetStatus() + ": " + reply.GetError())
+		}
+		return err
+	}
+
+	// Generation 1 is reserved, selected on w1 and staged there while the
+	// builds are one, as the lifecycle does before a create leaves. Its
+	// create never leaves, and its time to start passes.
+	first := specAt(1)
+	if _, err := s.db.ReserveWorkerGeneration(ctx, run, 0, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.packs.name(id, 1, first.GetCheckouts()[0]); err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.placer.Select(ctx, workerplacement.Want{Session: id, Generation: 1, Class: s.class, EndBy: time.Now().Add(s.lifetime)}, first)
+	if err != nil || r.Worker != "w1" {
+		t.Fatalf("the selection is %+v, %v; want w1", r, err)
+	}
+	if err = s.stage(ctx, run, r); err != nil {
+		t.Fatalf("the stage while the builds are one: %v", err)
+	}
+	if calls, stages := before.took(); calls != "" || len(stages) != 1 || stages[0].Op != linkwire.OpFresh || stages[0].Create != r.Request.CreateID {
+		t.Fatalf("w1 took the calls %q and the stages %+v; want one fresh checkout", calls, stages)
+	}
+	late, kept, err := s.placer.Reservation(id, 1)
+	if err != nil || !kept {
+		t.Fatalf("the staged reservation: %v, %v", kept, err)
+	}
+	late.Revision++
+	late.Closed = true
+	if err = e.reservations().Save(late); err != nil {
+		t.Fatal(err)
+	}
+
+	// The upgrade begins: the fleet names the next build, and w1 comes back
+	// on a new link. The reconciliation its link starts has the staged
+	// checkout discarded there.
+	running := e.fleet
+	e.fleet = strings.Repeat("0", 64)
+	_ = before.client.Close()
+	during := b.link(t, "w1")
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		p, readErr := s.db.WorkerPlacement(ctx, run)
+		if readErr == nil && p.State == store.WorkerUnplaced {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("while the builds differ the session stayed %+v, %v after its worker's link opened again", p, readErr)
+		}
+	}
+	calls, stages := during.took()
+	if calls != "" || len(stages) != 1 || stages[0].Op != linkwire.OpDiscard || stages[0].Run != id || stages[0].Generation != 1 || stages[0].Create != r.Request.CreateID {
+		t.Fatalf("w1 took the calls %q and the stages %+v; want only the discard of the create that never left", calls, stages)
+	}
+	if _, _, err = s.packs.open(id, 1, first.GetCheckouts()[0].GetPackDigest()); err == nil {
+		t.Fatal("the pack of a discarded create is still kept")
+	}
+
+	// The session's next create is not staged while the builds differ.
+	next := specAt(2)
+	if err = call("create", 2, next); err == nil {
+		t.Fatal("a create was made while the builds differ")
+	}
+	if calls, stages = during.took(); calls != "" || len(stages) != 1 {
+		t.Fatalf("while the builds differ w1 took the calls %q and %d stages; want nothing more", calls, len(stages))
+	}
+
+	// The builds are one again: the same create is staged and made.
+	e.fleet = running
+	if err = call("create", 2, next); err != nil {
+		t.Fatalf("the create once the builds are one: %v", err)
+	}
+	echoSocket(t, filepath.Join(e.dir, "coord.sock"), "coord")
+	if err = hosts.Serve(ctx, id, 2, next, nil, map[uint32]string{1025: filepath.Join(e.dir, "coord.sock")}); err != nil {
+		t.Fatal(err)
+	}
+
+	// A second window: the sandbox that is made is not started in it, and
+	// is started once it ends.
+	e.fleet = strings.Repeat("0", 64)
+	if err = call("boot", 2, nil); err == nil {
+		t.Fatal("a sandbox was started while the builds differ")
+	}
+	if calls, stages = during.took(); calls != "create" || len(stages) != 2 || stages[1].Op != linkwire.OpFresh || stages[1].Generation != 2 {
+		t.Fatalf("before the builds are one again w1 took the calls %q and the stages %+v; want the create and its fresh checkout", calls, stages)
+	}
+	if p, readErr := s.db.WorkerPlacement(ctx, run); readErr != nil || p.State != store.WorkerPlaced || p.Worker != "w1" || p.Generation != 2 {
+		t.Fatalf("after a refused boot the session is %+v, %v; want it placed on w1 at generation 2", p, readErr)
+	}
+	e.fleet = running
+	if err = call("boot", 2, nil); err != nil {
+		t.Fatalf("the boot once the builds are one: %v", err)
+	}
+	if calls, _ = during.took(); calls != "create boot" {
+		t.Fatalf("w1 took the calls %q; want the create and the boot", calls)
 	}
 }
