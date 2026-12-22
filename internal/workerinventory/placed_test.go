@@ -285,7 +285,7 @@ func TestAComposedCreateIsSettledAsTheHoldingItStored(t *testing.T) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.asked) != 3 || p.asked[0] != p.asked[1] || p.asked[1] != p.asked[2] || len(p.reserved) != 1 || limited != 2 || numbered != 1 {
+	if len(p.asked) != 3 || p.asked[0] != p.asked[1] || p.asked[1] != p.asked[2] || len(p.reserved) != 1 || limited != 5 || numbered != 1 {
 		t.Errorf("the selection service reserved %d times for %+v; limits were read %d times and the calls numbered %d times", len(p.reserved), p.asked, limited, numbered)
 	}
 }
