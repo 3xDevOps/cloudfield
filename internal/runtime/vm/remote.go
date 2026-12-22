@@ -326,7 +326,7 @@ func (m *remote) create(ctx context.Context, run string, host domain.HostID, gen
 	// before an answer that never came, and only a destroy there ends it. A
 	// definitive refusal made no VM, so forget the run and its spec (which
 	// carries the session's secret env) rather than route to it.
-	if err := m.call(ctx, v, "create"); err != nil {
+	if err = m.call(ctx, v, "create"); err != nil {
 		if errors.Is(err, errRefused) {
 			m.forget(run)
 		}
