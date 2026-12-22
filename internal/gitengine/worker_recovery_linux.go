@@ -130,7 +130,7 @@ func (e *Engine) RestoreWorkerGit(ctx context.Context, run *domain.Run, g recove
 	if err != nil {
 		return vmErr(err)
 	}
-	if before.Head != head || before.IndexError != "" || before.Index != clean || before.Tree != clean && before.Tree != tree {
+	if before.Head != head || before.IndexError != "" || before.Index != clean {
 		return errors.New("gitengine: replacement checkout differs from its expected starting point")
 	}
 	listing, err := g.Carry(ctx, string(key))
@@ -140,13 +140,35 @@ func (e *Engine) RestoreWorkerGit(ctx context.Context, run *domain.Run, g recove
 	if listing.Head != head || listing.HeadRef != "refs/heads/"+cmp.Or(meta.WorkingBranch, meta.Branch) {
 		return errors.New("gitengine: replacement is on a different branch or commit")
 	}
+	// The guest stages over the head's index, which leaves out a path of
+	// the tree that the checkout ignores and the head does not have. Where
+	// its stage is not the tree, apply answers for the files: it compares
+	// them with the tree itself, and writes nothing over the tree's. The
+	// stage always holds the paths the head has, so files staged as the
+	// head's are not the tree's where the tree changes one of those.
 	verifyFiles := func() error {
+		lost := errors.New("gitengine: replacement did not retain the session head, index and files")
 		after, stageErr := g.StageCommit(ctx, string(key))
 		if stageErr != nil {
 			return vmErr(stageErr)
 		}
-		if after.Head != head || after.Index != clean || after.IndexError != "" || after.Tree != tree {
-			return errors.New("gitengine: replacement did not retain the session head, index and files")
+		if after.Head != head || after.Index != clean || after.IndexError != "" {
+			return lost
+		}
+		if after.Tree == tree {
+			return nil
+		}
+		if after.Tree == clean {
+			changed, _, diffErr := e.gitBareBounded(ctx, store, 256, "diff-tree", "-r", "--name-only", "--diff-filter=a", clean, tree)
+			if diffErr != nil {
+				return diffErr
+			}
+			if changed != "" {
+				return lost
+			}
+		}
+		if applyErr := apply(ctx, key, head, tree); applyErr != nil {
+			return fmt.Errorf("%w: %w", lost, applyErr)
 		}
 		return nil
 	}

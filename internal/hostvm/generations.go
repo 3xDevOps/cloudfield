@@ -87,28 +87,56 @@ func (g *generations) set(run string, generation int64) error {
 		g.of[run] = generation
 		g.at[run] = g.changes
 	}
-	data, err := json.Marshal(g.of)
+	return g.write(g.of)
+}
+
+// forget is set(run, 0) that keeps run's record when the file cannot be
+// written, so that asking again forgets it.
+func (g *generations) forget(run string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	left := maps.Clone(g.of)
+	delete(left, run)
+	if err := g.write(left); err != nil {
+		return err
+	}
+	g.changes++
+	g.of = left
+	delete(g.at, run)
+	return nil
+}
+
+func (g *generations) write(of map[string]int64) error {
+	if err := writeWhole(g.path, of); err != nil {
+		return fmt.Errorf("record the VMs' generations: %w", err)
+	}
+	return nil
+}
+
+// writeWhole replaces the file at path with v as JSON, temp file then
+// rename, and has it survive a power loss.
+func writeWhole(path string, v any) error {
+	data, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(g.path), ".generations.*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
-		return fmt.Errorf("record the VMs' generations: %w", err)
+		return err
 	}
 	_, werr := tmp.Write(data)
 	serr := tmp.Sync()
 	cerr := tmp.Close()
 	if err = errors.Join(werr, serr, cerr); err == nil {
-		err = os.Rename(tmp.Name(), g.path)
+		err = os.Rename(tmp.Name(), path)
 	}
 	if err == nil {
-		err = syncDir(filepath.Dir(g.path))
+		err = syncDir(filepath.Dir(path))
 	}
 	if err != nil {
 		_ = os.Remove(tmp.Name())
-		return fmt.Errorf("record the VMs' generations: %w", err)
 	}
-	return nil
+	return err
 }
 
 // syncDir makes a rename in dir survive a power loss.
