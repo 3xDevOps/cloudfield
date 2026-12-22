@@ -434,7 +434,7 @@ checkout or a branch Cloudfield has not published, open subsessions, unread
 mail, or sessions waiting for it. An open pull request or unmerged commits
 are no warning here, as for **Mark complete**. Each warning says what closing
 does, such as `Closing stops them.` for open subsessions. If a check fails or
-runs out of time, **Check again** repeats it and clears your choices. The
+runs out of time, **Check again** repeats it; your choices clear when the new answer arrives. The
 server first reads the open pull requests of the listed sessions' subsessions
 again from GitHub, and checks each session
 again as it closes it, against what the dialog showed you; one that changed
