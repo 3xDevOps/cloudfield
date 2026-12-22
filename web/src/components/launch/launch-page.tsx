@@ -775,62 +775,67 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
         subtitle={<span className="flex items-center gap-1.5 coarse:hidden"><Kbd>Esc</Kbd>leaves and keeps the draft</span>}
         actions={actions}
       />
-      <div className="@container/chat relative isolate min-h-0 flex-1 overflow-y-auto pb-[var(--keyboard-inset,0px)] [scrollbar-gutter:stable_both-edges]">
+      {/* The field lies behind the scroller, so a task longer than the page never scrolls it or shows its end. */}
+      <div className="relative isolate min-h-0 flex-1">
         <PageField page={page} />
-        {/* Placed by the window's size alone, so a note or error appearing below never moves the box. */}
-        <form
-          id="launch-form"
-          className="mx-auto flex w-full max-w-250 flex-col px-3 pt-[max(--spacing(5),calc(40dvh_-_--spacing(40)))] pb-5 launch-stacked:pt-5"
-          onSubmit={(event) => { event.preventDefault(); submitIfReady() }}
-        >
-          <h2 data-slot="launch-heading" className="mb-6 text-center text-page-title text-text max-md:mb-4">What should the agent do?</h2>
-          <div data-slot="launch-notes" className="mb-2.5 flex flex-col gap-2.5 empty:hidden">
-            {offers}
-          </div>
-          <div className="rounded-composer border border-seam bg-canvas shadow-field">
-            <div data-slot="launch-box" className="sticky top-0 z-10 rounded-composer bg-canvas px-1 pt-1">
-              <LaunchBox
-                mode={mode}
-                task={task}
-                onTask={setTask}
-                shared={shared}
-                images={imagesOffered ? pictures : undefined}
-                chips={link && <LinkedIssue link={link} onUnlink={() => setLink(null)} />}
-                status={status}
-                launch={launch}
-                disabled={launching}
-                onEnter={submitIfReady}
-                onEscape={escape}
-              />
+        <div className="@container/chat relative h-full overflow-y-auto pb-[var(--keyboard-inset,0px)] [scrollbar-gutter:stable_both-edges]">
+          {/* Placed by the window's size alone, so a note or error appearing below never moves the box. */}
+          <form
+            id="launch-form"
+            className="mx-auto flex w-full max-w-250 flex-col px-3 pt-[max(--spacing(5),calc(40dvh_-_--spacing(40)))] pb-5 launch-stacked:pt-5"
+            onSubmit={(event) => { event.preventDefault(); submitIfReady() }}
+          >
+            <h2 data-slot="launch-heading" className="mb-6 text-center text-page-title text-text max-md:mb-4">What should the agent do?</h2>
+            <div data-slot="launch-notes" className="mb-2.5 flex flex-col gap-2.5 empty:hidden">
+              {offers}
             </div>
-            <LaunchStations
-              workspace={workspace}
-              where={{
-                workspace: allWorkspaces.length > 0 && <WorkspacePicker workspaces={allWorkspaces} value={workspaceID} onChange={(id) => { setError(null); setPickedWorkspace(id) }} disabled={launching} />,
-                branch: branchStart,
-                name: branchChoice,
-                repos: reposChoice,
-              }}
-              agent={{
-                choice, onSetUp: setUp, onChoice: edited, disabled: launching,
-                owner: sharedAccount ? accountName : undefined,
-                picked: codex.selected ? { agent: 'codex', problem: codex.selected.problem } : pickedAdded && { agent: loginAgent, problem: pickedAdded.problem },
-                account: accountChoice ? { label: sharedAccount ? accountName : 'Your account', member: accounts.find((member) => member.id === account), content: accountChoice } : undefined,
-                login: codex.pill ?? claudePill,
-              }}
-              guardrails={{
-                sandbox: permissionChoice, sandboxTone: permissionTone(permission), prompts: promptsChoice, promptsTone: promptSelection ? promptTone(promptSelection) : 'plain',
-                subsessions: childRunsChoice, limits: limitsChoice,
-                agents: showAgents && <SubsessionAgents id="launch-child-agents" settings={childSettings} onSignIn={setUp} disabled={launching} />,
-              }}
-              choices={[JSON.stringify([workspaceID, selectedStart, extras]), JSON.stringify([harness, model, effort, mode, account, login?.id, codex.pick?.id]), JSON.stringify([permission, prompts, childRuns])]}
-              onKeyDownCapture={optionKeyDown}
-            >
-              <NotesDrawer ref={closeNotes} notes={notes} openOn={error} />
-            </LaunchStations>
-          </div>
-          {summary}
-        </form>
+            <div className="relative rounded-composer border border-seam bg-canvas shadow-field">
+              {/* The empty box's place, which never sticks. The field parts around it, so a longer task moves no line. */}
+              <div aria-hidden data-slot="launch-rest" className="pointer-events-none absolute inset-x-1 top-1 h-26" />
+              <div data-slot="launch-box" className="sticky top-0 z-10 rounded-composer bg-canvas px-1 pt-1">
+                <LaunchBox
+                  mode={mode}
+                  task={task}
+                  onTask={setTask}
+                  shared={shared}
+                  images={imagesOffered ? pictures : undefined}
+                  chips={link && <LinkedIssue link={link} onUnlink={() => setLink(null)} />}
+                  status={status}
+                  launch={launch}
+                  disabled={launching}
+                  onEnter={submitIfReady}
+                  onEscape={escape}
+                />
+              </div>
+              <LaunchStations
+                workspace={workspace}
+                where={{
+                  workspace: allWorkspaces.length > 0 && <WorkspacePicker workspaces={allWorkspaces} value={workspaceID} onChange={(id) => { setError(null); setPickedWorkspace(id) }} disabled={launching} />,
+                  branch: branchStart,
+                  name: branchChoice,
+                  repos: reposChoice,
+                }}
+                agent={{
+                  choice, onSetUp: setUp, onChoice: edited, disabled: launching,
+                  owner: sharedAccount ? accountName : undefined,
+                  picked: codex.selected ? { agent: 'codex', problem: codex.selected.problem } : pickedAdded && { agent: loginAgent, problem: pickedAdded.problem },
+                  account: accountChoice ? { label: sharedAccount ? accountName : 'Your account', member: accounts.find((member) => member.id === account), content: accountChoice } : undefined,
+                  login: codex.pill ?? claudePill,
+                }}
+                guardrails={{
+                  sandbox: permissionChoice, sandboxTone: permissionTone(permission), prompts: promptsChoice, promptsTone: promptSelection ? promptTone(promptSelection) : 'plain',
+                  subsessions: childRunsChoice, limits: limitsChoice,
+                  agents: showAgents && <SubsessionAgents id="launch-child-agents" settings={childSettings} onSignIn={setUp} disabled={launching} />,
+                }}
+                choices={[JSON.stringify([workspaceID, selectedStart, extras]), JSON.stringify([harness, model, effort, mode, account, login?.id, codex.pick?.id]), JSON.stringify([permission, prompts, childRuns])]}
+                onKeyDownCapture={optionKeyDown}
+              >
+                <NotesDrawer ref={closeNotes} notes={notes} openOn={error} />
+              </LaunchStations>
+            </div>
+            {summary}
+          </form>
+        </div>
       </div>
     </section>
   )
@@ -839,7 +844,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
 /** The page's field, its own component so the hand-off renders only it. */
 function PageField({ page }: { page: React.RefObject<HTMLElement | null> }) {
   const { leave } = useLaunchLeave()
-  return <StreamField around={() => page.current?.querySelector<HTMLElement>('[data-slot=launch-box] [data-slot=composer]') ?? null} strength="full" enter leave={fieldLeave(leave)} />
+  return <StreamField around={() => page.current?.querySelector<HTMLElement>('[data-slot=launch-rest]') ?? null} strength="full" enter leave={fieldLeave(leave)} />
 }
 
 /** What Launch starts with, read out as its description. */
