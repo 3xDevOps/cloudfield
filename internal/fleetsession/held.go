@@ -52,23 +52,22 @@ var ErrHeldChanged = errors.New("fleet sessions: the held records changed while 
 //     known for any record, and neither is a session that holds a floor
 //     for another generation than it is counted at.
 //
-// Every read that can wait ends with ctx, and a capture ctx ended is an
-// error. A machine that holds no record reads no VM and no account.
+// A machine with no displaced record skips the VM and account reads.
 func (s *Sessions) HeldRecords(ctx context.Context, teams *hostvm.Teams, accounts *Accounts) ([]fleetlink.HeldRecord, error) {
 	if teams == nil || accounts == nil {
 		return nil, errors.New("fleet sessions: the held records need the VMs' call service and the accounts")
 	}
-	fence := s.fenced()
 	held := s.worker.Held()
+	if len(held) == 0 {
+		return []fleetlink.HeldRecord{}, ctx.Err()
+	}
+	fence := s.fenced()
 	s.linksMu.Lock()
 	kept, ending := map[teamkey.Key]bool{}, len(s.cut) > 0
 	for l := range s.links {
 		kept[l.Team] = true
 	}
 	s.linksMu.Unlock()
-	if len(held) == 0 {
-		return []fleetlink.HeldRecord{}, nil
-	}
 	counted, floors, countErr := accounts.Counted(ctx)
 
 	records := make([]fleetlink.HeldRecord, 0, len(held))

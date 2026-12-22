@@ -209,18 +209,16 @@ func heldWithin(ctx context.Context, t *testing.T, s *Sessions, teams *hostvm.Te
 // VM and does not wait for the accounts, whose turn a start may hold
 // behind a VM that stopped answering.
 func TestHeldRecordsOfNothingHeldReadNoVMAndNoAccount(t *testing.T) {
-	r := newReleasing(t)
-	if held := r.s.worker.Held(); len(held) != 0 {
-		t.Fatalf("the house holds %+v before any team's epoch rose", held)
-	}
+	s := newBench(t).start()
+	t.Cleanup(s.Close)
 	b := newAccountBench(t, 2, 0)
-	accounts, stalled, reads := stalledCensus(t, b.open(), func() []workercheck.Resident { return nil }, nil)
+	accounts, stalled, reads := stalledCensus(t, b.open(), s.worker.Residents, nil)
 	stalled.Store(true)
 	before := reads.Load()
 	accounts.mu.Lock()
 	defer accounts.mu.Unlock()
 
-	records, err := heldWithin(t.Context(), t, r.s, r.teams, accounts)
+	records, err := heldWithin(t.Context(), t, s, &hostvm.Teams{}, accounts)
 	if err != nil || len(records) != 0 {
 		t.Fatalf("the held records of a machine that holds none = %+v, %v", records, err)
 	}
