@@ -766,7 +766,8 @@ describe('child runs option', () => {
     await open()
     const agents = await screen.findByRole('button', { name: 'Subsession agents: All on, 1 needs attention' })
     expect(agents.querySelectorAll('[data-slot=agent-glyph]')).toHaveLength(2)
-    expect(agents.textContent).toBe('+2')
+    // The logos with "+2", then the count a shorter line shows in their place, then the warning.
+    expect([...agents.children].map((child) => child.textContent)).toEqual(['+2', '4', ''])
     expect(agents.querySelector('.lucide-triangle-alert')).not.toBeNull()
     expect(screen.getByRole('button', { name: 'Session limits: Default' }).textContent).toBe('Limits')
   })
@@ -1601,6 +1602,17 @@ describe('new run', () => {
     await userEvent.click(group.getByRole('radio', { name: 'Auto-allow' }))
     fireEvent.click(launchButton())
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp', account_member_id: bob.id }))
+  })
+
+  it('says in one line what the chosen permission prompts do, keeping the whole sentence as their description', async () => {
+    enablePromptDefaults()
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', sessions: 0 } })
+    await open()
+    const group = await screen.findByRole('radiogroup', { name: 'Permission prompts' })
+    fireEvent.keyDown(document.body, { key: 'Tab' })
+    act(() => within(group).getByRole('radio', { name: 'Auto-allow' }).focus())
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Allows each eligible tool request once; sudo and questions still ask.')
+    expect(document.getElementById(group.getAttribute('aria-describedby')!)?.textContent).toMatch(/Allow once for each eligible tool request on your own and shared accounts/)
   })
 
   it.each([

@@ -12,6 +12,7 @@ import type { ChildChoice, ChildChoiceSetting, ChildSettings } from '@/lib/types
 import { cn, pill } from '@/lib/utils'
 import { sameIdentity, useStore } from '@/store'
 import { saveChildSettings } from '@/store/children'
+import { stationFold } from '@/components/launch/station-fold'
 
 function stateWords(choice: ChildChoice): string {
   switch (choice.status) {
@@ -121,12 +122,15 @@ export function SubsessionAgents({ settings, id, inline, disabled, onSignIn, cli
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button id={id} type="button" variant="ghost" disabled={disabled} className={cn(pill, 'gap-1 font-normal')}
+        <Button id={id} type="button" variant="ghost" disabled={disabled} className={cn(pill, 'gap-1 font-normal', stationFold.agents)}
           aria-label={`Subsession agents: ${summary}${attention}`}
           hint={[`Subsession agents: ${summary}`, ...warnings.map((c) => `${rowLabel(c)}: ${stateWords(c)}`)].join('\n')}>
-          {enabled.slice(0, 2).map(([agent], index) => <AgentGlyph key={agent} agent={agent} colored className={cn(index > 0 && '-ml-1.5')} />)}
-          {enabled.length > 2 && `+${enabled.length - 2}`}
-          {!enabled.length && 'All off'}
+          <span className={cn('flex items-center gap-1', stationFold.agentLogos)}>
+            {enabled.slice(0, 2).map(([agent], index) => <AgentGlyph key={agent} agent={agent} colored className={cn(index > 0 && '-ml-1.5')} />)}
+            {enabled.length > 2 && `+${enabled.length - 2}`}
+            {!enabled.length && 'All off'}
+          </span>
+          <span className={stationFold.agentCount}>{enabled.length}</span>
           {warnings.length > 0 && <TriangleAlert aria-hidden className="text-state-warning" />}
         </Button>
       </PopoverTrigger>

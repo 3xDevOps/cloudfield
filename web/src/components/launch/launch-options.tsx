@@ -181,7 +181,7 @@ export function ChildRunsOption({ value, onChange, enabled, readError, unavailab
   const help = unavailable ?? (enabled === undefined ? (readError ? `Could not read your setting: ${readError}` : 'Reading your subsessions setting…') : value ? 'Lets the agent start other agents. This session only.' : 'Lets the agent start other agents.')
   return (
     <Tooltip content={help}>
-      <span className="flex shrink-0 items-center gap-2 px-0.5">
+      <span className="flex shrink-0 items-center gap-2">
         <Checkbox
           id="launch-child-runs"
           aria-describedby="launch-child-runs-help"

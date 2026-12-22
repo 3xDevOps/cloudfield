@@ -46,19 +46,25 @@ export function permissionPromptSelection({ value, setting, mode, agent, default
   const detail = !setting && !value
     ? 'The server will use your setting for tool requests sent to Cloudfield.'
     : defaults ? promptDetail(agent, mode, selected, value !== null) : selected === 'allow' && stillAsked
-  return { memberChoice, selected, defaultLabel, label, detail }
+  // What the chosen value does in about ten words; `detail` is the whole sentence.
+  const hint = !detail ? '' : !setting && !value ? 'Follows your setting for tool requests.'
+    : mode === 'tui' ? 'Leaves terminal prompts as they are.'
+    : selected === 'ask' ? 'Tool requests wait for you in Needs you.'
+    : selected === 'allow' || label === 'Auto-allow' || mode === 'headless' ? 'Allows each eligible tool request once; sudo and questions still ask.'
+    : 'Custom agents keep their own launch commands.'
+  return { memberChoice, selected, defaultLabel, label, detail, hint }
 }
 
-/** The choice as a segmented switch; the sentence on what it does is its tooltip and its description. */
+/** The choice as a segmented switch: a line on what it does is its tooltip, the whole sentence its description. */
 export function PermissionPromptsControl({ selection, onChange, disabled }: {
   selection: ReturnType<typeof permissionPromptSelection>
   onChange: (state: State | null) => void
   disabled: boolean
 }) {
   const id = useId()
-  const { memberChoice, selected, defaultLabel, detail } = selection
+  const { memberChoice, selected, defaultLabel, detail, hint } = selection
   return (
-    <Tooltip content={detail}>
+    <Tooltip content={hint}>
       <span className="flex min-w-0">
         <RadioPills
           aria-label="Permission prompts"

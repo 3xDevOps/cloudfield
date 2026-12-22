@@ -456,14 +456,14 @@ Write the task, pick agent, model, mode and workspace, launch.
   any width on a touch screen, the stations stack 16px apart beside the route's 16px lane, each line at most 384px wide
   so what ends it stays near what it belongs to. No line wraps: a short line lets words go first (`stationFold`,
   `web/src/components/launch/station-fold.ts`): the login's name, then the chosen mode's name, both sooner while Set
-  up shows, the effort's name, Subsessions, which the line's icon names, then on the narrowest lines Limits (on a touch
-  screen, Limits before Subsessions), and the words of Add repos; New | Continue, sandbox access and permission
-  prompts fold to their selects, and the agent rail holds fewer logos. Each choice takes the control for
-  its kind ([controls.md](controls.md#match-the-control-to-the-choice)).
+  up shows, the effort's name, the subsession agents' logos for their count, then that summary, the words of Add
+  repos, and the starting point's "from" or "on" before its branch name; Subsessions and Limits keep their words in
+  columns. New | Continue, sandbox access and permission prompts fold to their selects, and the agent rail holds fewer
+  logos. Each choice takes the control for its kind ([controls.md](controls.md#match-the-control-to-the-choice)).
   - **Where:** the workspace's name as a pill, its picture as the line's icon (plain text with one workspace); New |
     Continue, then the starting point as a pill ("from main", "on orders", "Continue #42") that opens Branches and
-    pull requests, a sheet on a phone; in New, the branch name field, "auto-named" until typed in and as wide as its
-    code-font text, with Add repos and its count at the line's end.
+    pull requests, a sheet on a phone, the whole starting point in its tooltip; in New, the branch name field,
+    "auto-named" until typed in and as wide as its code-font text, with Add repos and its count at the line's end.
   - **Agent:** the agents as a segmented control of their logos, off where they cannot launch; the chosen one adds its
     name in a place as wide as the longest, up to 96px, and each tooltip gives the name and its state ("Signed out",
     "Sign in after launch"). The rail holds as many as fit, the chosen one always, then the More pill (`Ellipsis`),
@@ -485,9 +485,11 @@ Write the task, pick agent, model, mode and workspace, launch.
     meaning in its tooltip, with what the agent can still change; the track fills in the chosen tone up to the chosen
     stop, so it reads as how much access, and chosen, Root access draws its `TriangleAlert` in `--state-warning`, and
     its name too in the dark theme, while the line keeps its shield. Permission prompts as a segmented control: Ask me
-    and Always allow, after the default entry (Default or Auto-allow) unless your own setting chooses; its sentence is
-    the tooltip. The Subsessions checkbox, the enabled subsession agents after it while it is on (two logos overlapping
-    slightly, +N for the rest, `TriangleAlert` when one needs attention), and Session limits at the line's end:
+    and Always allow, after the default entry (Default or Auto-allow) unless your own setting chooses; its tooltip says
+    in one line what the choice does, and its description is the whole sentence. The Subsessions checkbox, the enabled
+    subsession agents after it while it is on (two logos overlapping slightly, +N for the rest, `TriangleAlert` when one
+    needs attention; their count on a shorter line, and on a shorter one still only Settings > Subsessions and
+    assistive technology reach them), and Session limits at the line's end:
     "Limits" or the limits set, in full in its tooltip. A Background session cannot start subsessions, and the notes say so.
 - **Route line:** `RouteLine` (`web/src/components/launch/route-line.tsx`, `web/src/route-line.css`), decoration
   hidden from assistive technology that takes no pointer events: a 1px line in the stream field's colours at

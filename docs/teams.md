@@ -1562,8 +1562,9 @@ Subsessions may use every agent you have installed, on your own account and on
 each account shared with you. To keep them off an agent you do not want, or an
 account whose subscription no longer works, use **Subsession agents** in
 **Settings → Subsessions**, or the logos of the enabled agents after the
-checked **Subsessions** box in **New session**. Switch off an agent to block it
-on every account, including future shares. For agents with several accounts,
+checked **Subsessions** box in **New session**; a narrower window shows their
+count there, and a narrower one still only Settings. Switch off an agent to
+block it on every account, including future shares. For agents with several accounts,
 use the switches below the agent to block individual accounts. A single row
 for your own account controls the whole agent. A single row for a teammate
 controls only their account. Each change saves immediately and applies to

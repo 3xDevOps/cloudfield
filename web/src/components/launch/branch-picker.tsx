@@ -37,10 +37,17 @@ export function BranchPicker({ workspaceID, defaultBranch, start, disabled, phon
   }
   const label = startLabel(start, defaultBranch)
   const preview = pr ? `${label}${pr.head_branch ? ` ${prRoute(pr)}` : ''}` : `${label}${source?.workspace ? ' (workspace)' : ''}`
+  const [word, branch] = [label.slice(0, label.indexOf(' ')), label.slice(label.indexOf(' ') + 1)]
   const trigger = (
-    <Button type="button" variant="ghost" disabled={disabled} aria-label={`Starting point: ${preview}`} title={preview} className={cn(pill, 'shrink font-normal')}>
+    <Button type="button" variant="ghost" disabled={disabled} aria-label={`Starting point: ${preview}`} hint={preview} className={cn(pill, 'shrink font-normal')}>
       {pr && <GitPullRequest aria-hidden />}
-      <span className="min-w-0 truncate">{pr ? `#${pr.number} ${pr.title ?? ''}` : label}</span>
+      {pr ? <span className="min-w-0 truncate">{`#${pr.number} ${pr.title ?? ''}`}</span> : (
+        // Where both do not fit, the word wraps onto a hidden second line, then the branch name shortens at its end.
+        <span className="flex h-lh min-w-0 flex-row-reverse flex-wrap justify-end gap-x-1 overflow-hidden">
+          <span className="min-w-0 truncate">{branch}</span>
+          <span>{word}</span>
+        </span>
+      )}
       <ChevronDown aria-hidden className="size-3" />
     </Button>
   )
