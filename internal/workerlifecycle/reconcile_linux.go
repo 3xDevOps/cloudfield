@@ -10,6 +10,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/workerplacement"
 )
 
 // Finding is what Reconcile read of one session that is not simply placed
@@ -115,6 +116,17 @@ func (l *Lifecycle) reconcile(ctx context.Context, run domain.RunID, lists worke
 	if p.State == store.WorkerPlacing {
 		r, kept, readErr := l.cfg.Placer.Reservation(string(run), p.Generation)
 		switch {
+		case errors.Is(readErr, workerplacement.ErrSuperseded):
+			if leftErr := l.leftNothing(ctx, run, p); leftErr != nil {
+				finding.Note = fmt.Sprintf("its generation was reserved at an earlier epoch, and nothing shows that create left nothing: %v", leftErr)
+				return finding, nil
+			}
+			if err = l.cfg.Records.UnplaceRun(ctx, run, p.Generation, CauseNotMade, l.cfg.Now()); err != nil {
+				return Finding{}, err
+			}
+			finding.Now = store.WorkerPlacement{State: store.WorkerUnplaced, Generation: p.Generation}
+			finding.Note = "its generation was reserved at an earlier epoch, and that create left nothing"
+			return finding, nil
 		case readErr != nil:
 			return Finding{}, readErr
 		case !kept:
