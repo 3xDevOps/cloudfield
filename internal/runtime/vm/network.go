@@ -93,6 +93,9 @@ func guestNetwork(index int) *guest.Network {
 
 // allocateNet returns the lowest index no recorded or reserved VM holds,
 // and no team's tap rules hold for a VM whose record cannot be read.
+// On a machine that keeps teams apart it gives none while a VM's record
+// cannot be read and the network its unit may still run on is not known:
+// the next VM, of any team, would be given that network.
 // The caller releases the reservation once the record is stored.
 func (e *engine) allocateNet() (int, error) {
 	e.netMu.Lock()
@@ -101,32 +104,49 @@ func (e *engine) allocateNet() (int, error) {
 	for index := range e.reserved {
 		used[index] = true
 	}
+	teams := e.cfg.Teams != nil
 	keys, err := e.keys()
+	if teams {
+		// keys leaves out a VM whose record it could not look for.
+		keys, err = e.folders()
+	}
 	if err != nil {
 		return 0, err
 	}
 	for _, key := range keys {
-		rec, err := e.load(key)
-		if err != nil && e.teamTaps != nil {
+		rec, loadErr := e.load(key)
+		if loadErr == nil {
+			used[rec.Net] = true
+			continue
+		}
+		if teams && errors.Is(loadErr, runtime.ErrNotFound) {
+			// A folder with no record: a create holds its reservation, and a
+			// destroy removes the record only once the unit is down.
+			continue
+		}
+		known := false
+		if e.teamTaps != nil {
 			// Its unit may still run on the network a team's hold names for it.
 			if index, held := e.teamTaps.nets[key]; held {
-				used[index] = true
+				used[index], known = true, true
 			}
 		}
-		if errors.Is(err, errRecordRefused) {
-			// Its unit may still hold the tap its last launch named.
-			l, _ := readLaunch(e.dir(key))
+		if errors.Is(loadErr, errRecordRefused) {
+			// Its unit may still hold the tap its last launch named; a launch
+			// that named none was an offline VM's.
+			l, launchErr := readLaunch(e.dir(key))
 			tap, _ := argField(l.Args, "--net", "tap")
 			if index, atoiErr := strconv.Atoi(strings.TrimPrefix(strings.TrimPrefix(tap, egressTapPrefix), tapPrefix)); atoiErr == nil {
 				used[index] = true
 			}
-			continue
+			known = known || launchErr == nil
 		}
-		if err != nil {
-			slog.Warn("vm runtime: skip an unreadable VM record when allocating a network", "vm", key, "error", err)
-			continue
+		if teams && !known {
+			return 0, fmt.Errorf("vm runtime: no VM is given a network while the record of VM %s cannot be read, since the network its unit may still run on would count as free; destroy that VM or restore its record: %w", key, loadErr)
 		}
-		used[rec.Net] = true
+		if !errors.Is(loadErr, errRecordRefused) {
+			slog.Warn("vm runtime: skip an unreadable VM record when allocating a network", "vm", key, "error", loadErr)
+		}
 	}
 	for index := 1; index < maxNets; index++ {
 		if !used[index] {

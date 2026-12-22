@@ -326,8 +326,9 @@ func (t *TeamTaps) reload(ctx context.Context) error {
 // SetAddresses makes addrs, every controller and service address of every
 // team, the current ones and those still being retired, what no VM of the
 // machine reaches: the VM firewall rejects them from every tap and proxy
-// refuses them. The caller gives the whole set before the first link opens
-// and at every change, one call at a time.
+// refuses them, closing the connections it holds to them. The caller gives
+// the whole set before the first link opens and at every change, one call
+// at a time.
 //
 // Proxy refuses the last set and addrs from the call on, and addrs alone
 // once the call succeeds. The firewall is loaded with both sets first and
