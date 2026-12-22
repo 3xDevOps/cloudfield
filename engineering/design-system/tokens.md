@@ -86,7 +86,7 @@ theme darkens each colour until the contrast test passes.
 | | `bg-action-hover` | `--accent-fill` 88% over `--chrome` (`#b6beda`) | The primary button under the pointer. |
 | | `bg-action-pressed` | `--accent-fill` 80% over `--chrome` (`#a7afc9`) | The primary button while pressed. |
 | `--on-accent` | `text-on-accent` | `#11111b` | Text and icons on `bg-action` and `bg-accent`. |
-| `--accent-mark` | `bg-accent`, `border-accent` | `#89dceb` (sky) | Progress fills, info marks, drop targets, the resize line under the pointer, the unread stroke. Never a selected row's fill or a checked control. |
+| `--accent-mark` | `bg-accent`, `border-accent` | `#89dceb` (sky) | Progress and [slider](controls.md#sliders) fills, info marks, drop targets, the resize line under the pointer, the unread stroke. Never a selected row's fill or a checked control. |
 | `--accent-text` | `text-accent` | `#89dceb` | Links, info text, the Finished: review mark and word. |
 | `--focus-ring` | `outline-focus` | `#89dceb` | The keyboard focus outline, 2px wide at a 2px offset (`focusRing` in `lib/utils.ts`). |
 
@@ -243,7 +243,7 @@ gets its edge back as a forced-colors outline or a transparent 1px border
 | `shadow-hairline` | `inset 0 0 0 1px var(--seam)` | A chip on `bg-soft` that is not a button: an attachment in the composer. |
 | `shadow-composer`, `shadow-composer-focus` | lit, `0 0 0 1px` `--text` at 10% (20% with focus), then `--composer-drop`: `0 8px 24px -14px` black at 70% (20% in the light theme) | The message composer, and the box that stands in for it when the session takes no message. |
 | `shadow-scrim-up`, `shadow-scrim-up-raised` | `0 -1rem 1rem -0.5rem` in `--canvas` or `--raised` | The fade above pinned actions, over the content scrolling under them. |
-| `shadow-thumb` | lit, `0 0 0 1px` `--text` at 9%, `0 1px 2px rgb(0 0 0 / 30%)` | A small raised piece on the frame or a panel: the sidebar's search box, a side panel's title chip. |
+| `shadow-thumb` | lit, `0 0 0 1px` `--text` at 9%, `0 1px 2px rgb(0 0 0 / 30%)` | A small raised piece on the frame or a panel: the sidebar's search box, a side panel's title chip, a [slider](controls.md#sliders) thumb. |
 | `shadow-keycap` | lit, `inset 0 0 0 1px` and `inset 0 -2px 0`, both `currentColor` at 24% | Keyboard keys. `currentColor` keeps a keycap right on the primary button. |
 | `shadow-field` | sunk, `0 0 0 1px var(--seam)` | A field, select or time field at rest. |
 | `shadow-field-hover` | sunk, `0 0 0 1px` `--text` at 17% | The same under the pointer. |

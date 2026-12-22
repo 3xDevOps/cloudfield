@@ -1,5 +1,5 @@
 import { type ComponentProps, type CSSProperties, useEffect, useRef } from 'react'
-import { cn, focusRing } from '@/lib/utils'
+import { cn, focusRingInset } from '@/lib/utils'
 
 /**
  * A native range input, its drawing in `slider` (index.css). `onChange` hears every step of a drag, `onRelease` its end:
@@ -24,10 +24,10 @@ export function Slider({ value, min, max, onChange, onRelease, onCancel, classNa
       value={value}
       min={min}
       max={max}
-      style={{ '--filled': (value - min) / (max - min) } as CSSProperties}
+      style={{ '--filled': `${((value - min) / (max - min)) * 100}%` } as CSSProperties}
       className={cn(
-        focusRing,
-        'slider block h-7 w-full cursor-pointer rounded-chip coarse:h-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-muted',
+        focusRingInset,
+        'slider block h-7 w-full min-w-0 flex-1 cursor-pointer rounded-chip coarse:h-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-muted',
         className,
       )}
       onChange={(event) => onChange(event.target.valueAsNumber)}

@@ -146,7 +146,7 @@ export function usageLimited(login: AgentLogin): boolean {
 function limitDetail(login: AgentLogin, percent: number): string {
   if (login.kind !== 'subscription') return 'Does nothing here: only a Claude subscription login has plan usage to limit. Set it back to 100%.'
   if (percent === 100) return 'Sessions start on this login until its plan limit.'
-  return `No session starts on or moves to this login once its 5 hour or 7 day usage reads ${percent}% or more. A session already running here keeps going.`
+  return `Cloudfield passes this login over once its 5 hour or 7 day usage reads ${percent}% or more, when another login has usage left. A session already running here keeps going.`
 }
 
 /** What Use usage credits does for a login; while on, also what keeps it from acting, or that sessions of teammates it serves spend them. */
@@ -330,29 +330,29 @@ function UsageLimitRow({ login, pending, onChange }: { login: AgentLogin; pendin
   const percent = draft ?? stored
   return (
     <div className="flex flex-col">
-      <span className="flex min-h-7 items-center justify-between gap-2 text-ui-sm text-text">
-        <label htmlFor={id}>{limitLabel}</label>
-        <span className="tabular-nums">{percent}%</span>
+      <label htmlFor={id} className="pt-1.5 text-ui-sm text-text">{limitLabel}</label>
+      <span className="flex items-center gap-5 text-ui-sm text-muted">
+        <Slider
+          id={id}
+          value={percent}
+          min={5}
+          max={100}
+          step={5}
+          aria-label={`${limitLabel}, ${login.name}`}
+          aria-valuetext={`${percent}%`}
+          aria-describedby={`${id}-detail`}
+          aria-disabled={pending || undefined}
+          onChange={(value) => { if (!pending) setDraft(value) }}
+          onRelease={() => {
+            if (pending || draft === null) return
+            if (draft === stored) setDraft(null)
+            else onChange(draft)
+          }}
+          onCancel={() => { if (!pending) setDraft(null) }}
+        />
+        <span className="min-w-9 text-right tabular-nums">{percent}%</span>
       </span>
       {pending && <Pending label="Saving…" />}
-      <Slider
-        id={id}
-        value={percent}
-        min={5}
-        max={100}
-        step={5}
-        aria-label={`${limitLabel}, ${login.name}`}
-        aria-valuetext={`${percent}%`}
-        aria-describedby={`${id}-detail`}
-        aria-disabled={pending || undefined}
-        onChange={(value) => { if (!pending) setDraft(value) }}
-        onRelease={() => {
-          if (pending || draft === null) return
-          if (draft === stored) setDraft(null)
-          else onChange(draft)
-        }}
-        onCancel={() => { if (!pending) setDraft(null) }}
-      />
       <span id={`${id}-detail`} className="text-ui-sm text-muted">{limitDetail(login, percent)}</span>
     </div>
   )

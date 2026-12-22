@@ -358,7 +358,7 @@ describe('login list', () => {
 
   describe('usage limit', () => {
     const at100 = 'Sessions start on this login until its plan limit.'
-    const below = (percent: number) => `No session starts on or moves to this login once its 5 hour or 7 day usage reads ${percent}% or more. A session already running here keeps going.`
+    const below = (percent: number) => `Cloudfield passes this login over once its 5 hour or 7 day usage reads ${percent}% or more, when another login has usage left. A session already running here keeps going.`
     const slider = (name: string) => screen.getByRole<HTMLInputElement>('slider', { name: `Use only up to, ${name}` })
     const withWork = (work: Partial<AgentLogin>, client = fakeApi(), onChanged = async () => true) =>
       render(<LoginsWithUsage logins={[logins[0]!, { ...logins[1]!, ...work }, logins[2]!]} sharedWith={[bob]} client={client} onChanged={onChanged} />)

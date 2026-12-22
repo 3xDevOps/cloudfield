@@ -413,16 +413,20 @@ A hover card explains a term or previews what a name points to: a branch, a file
 ## Sliders
 
 A number is a number field. `Slider` (`slider.tsx`) sets a share of a whole in coarse steps, where the end points say
-what the ends do: Use only up to, 5% to 100% by 5.
+what the ends do: Use only up to, 5% to 100% by 5. It follows the percent sliders of
+[ui-dsn](https://github.com/3xDevOps/ui-dsn)'s Spend Planner (`screens/ai-chat-spend`; `.ws31-levers` in
+`src/collections/workspace/styles.css`) in this system's tokens.
 
-- A native range input the width of its row, 28px tall and 44px on a coarse pointer. Its track is 4px, `--text` at
-  `--tone-soft`, filled with `--accent-fill` up to the 16px `--text` thumb (`rounded-thumb`). Forced colours bring the
-  browser's own drawing back.
-- The label sits above its left end and the value (`60%`, `tabular-nums`) above its right; help goes under it. The
-  value is also its `aria-valuetext`.
+- A native range input. The track is 4px with an 8px radius, `--seam`, filled to the value with `--accent-mark`. The
+  thumb is a 16px `--text` circle with `shadow-thumb`, and the focus ring goes round it. Forced colours bring the browser's own drawing
+  back, with the ring inside the input.
+- The input is 28px tall, and 44px on a coarse pointer, so a finger can hit the 4px track.
+- The label sits above. The value (`60%`, `text-ui-sm` `--text-muted`, `tabular-nums`) sits 20px after the track in a
+  fixed width, so the track keeps its length; it is also the `aria-valuetext`. Help goes under the track, since it
+  changes with the value and must not move the thumb ([forms.md](forms.md#fields)).
 - The value and the help follow the drag. It saves once, when the pointer or the key is let go or the focus leaves;
-  while it saves it fades and "Saving…" shows, as for a compact switch.
+  while it saves it fades and "Saving…" shows under it.
 
-Where a person scrubs through a sequence, such as the edits in
-a session's playback, the track is `role="slider"`. Its value text names the step ("Edit 3 of 9, src/api/router.ts"),
-← and → step, Home and End jump to the ends, and a pointer drags.
+Where a person scrubs through a sequence, such as the edits in a session's playback, the track is `role="slider"`. Its
+value text names the step ("Edit 3 of 9, src/api/router.ts"), ← and → step, Home and End jump to the ends, and a
+pointer drags.
