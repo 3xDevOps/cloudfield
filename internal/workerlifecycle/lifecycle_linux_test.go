@@ -187,6 +187,16 @@ type placer struct {
 	selects     int
 	// settled counts the creates stored as made on a worker's record.
 	settled int
+	// earlier has the reservation read as one the team's controller
+	// stored at an earlier epoch: refused, and given by Superseded alone.
+	earlier bool
+}
+
+func (p *placer) Superseded(string, int64) (workerplacement.Reservation, bool, error) {
+	if !p.earlier {
+		return workerplacement.Reservation{}, false, nil
+	}
+	return p.reservation, p.reserved, nil
 }
 
 func (p *placer) Close(string, int64) (workerplacement.Reservation, error) {
@@ -219,6 +229,9 @@ func (p *placer) FirstBoot(_ context.Context, _ string, generation int64) (*host
 }
 
 func (p *placer) Reservation(string, int64) (workerplacement.Reservation, bool, error) {
+	if p.earlier {
+		return workerplacement.Reservation{}, false, workerplacement.ErrSuperseded
+	}
 	return p.reservation, p.reserved, nil
 }
 
@@ -293,6 +306,10 @@ type fixture struct {
 	// unstaged and unstageErr are the same of a discard.
 	unstaged   []workerplacement.Reservation
 	unstageErr error
+	// left is each superseded reservation that was asked about, and
+	// leftErr the answer: nil where it is shown to have left nothing.
+	left    []workerplacement.Reservation
+	leftErr error
 	// madeErr is what the worker's record says of a create: nil where it
 	// is of exactly that create.
 	madeErr error
@@ -343,7 +360,11 @@ func newFixture(t *testing.T) *fixture {
 			f.unstaged = append(f.unstaged, r)
 			return f.unstageErr
 		},
-		Made:     func(context.Context, domain.RunID, workerplacement.Reservation) error { return f.madeErr },
+		Made: func(context.Context, domain.RunID, workerplacement.Reservation) error { return f.madeErr },
+		LeftNothing: func(_ context.Context, _ domain.RunID, r workerplacement.Reservation) error {
+			f.left = append(f.left, r)
+			return f.leftErr
+		},
 		Recovery: noPoints{}, Points: noPoints{}, State: workerpoint.Mapping{Dir: "state", Target: "/state"},
 		Admitted: func(context.Context, domain.RunID, int64) (workercapture.Admitted, error) {
 			return workercapture.Admitted{}, errors.New("no admission is kept")
