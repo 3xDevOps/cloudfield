@@ -312,7 +312,8 @@ func (p *Provider) Prepare(ctx context.Context, b hostvm.Binding) error {
 // unpack puts the objects of the staged pack at path into repo and points
 // the checkout's base branch at its commit: the branch names the commit of
 // the newest checkout made from it, and a checkout made earlier keeps the
-// commit it was made at. It reads a private copy of the
+// commit it was made at. Its caller has claimed the checkout, so the base
+// branch is no held session's branch. It reads a private copy of the
 // pack, taken while its digest was counted, and gives git nothing when the
 // digest is not the one c names.
 func (p *Provider) unpack(ctx context.Context, repo, path string, c *hostpb.CheckoutStage) error {
