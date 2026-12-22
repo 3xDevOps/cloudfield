@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -76,7 +77,11 @@ func (s *Scheduler) startWithSetup(ctx context.Context, entry *supervised, run *
 	}
 	b, _ := ctx.Value(buildKey{}).(*sandboxBuild)
 	if b == nil {
-		return s.cfg.Runtime.Start(ctx, cid)
+		return s.cfg.Runtime.Start(runtime.WithStepObserver(ctx, func(name string) {
+			if name == "guest_setup" {
+				s.launchAt(entry, protocol.SandboxStepSetup)
+			}
+		}), cid)
 	}
 	before := b.excluded
 	finish := b.watchSetup(ctx, s, entry, func() runtime.ID { return cid })

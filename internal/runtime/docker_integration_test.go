@@ -690,11 +690,23 @@ func TestDockerStartTwiceSkipsSetup(t *testing.T) {
 	}
 	id := createContainer(t, d, spec)
 
-	if err := d.Start(t.Context(), id); err != nil {
+	// The step before the script ends once, with the script yet to run.
+	steps := 0
+	ctx := WithStepObserver(t.Context(), func(name string) {
+		_, err := os.Stat(filepath.Join(worktree, "only-once"))
+		if name != "guest_setup" || !os.IsNotExist(err) {
+			t.Errorf("step %s ended with the script's directory %v; want guest_setup, before the script", name, err)
+		}
+		steps++
+	})
+	if err := d.Start(ctx, id); err != nil {
 		t.Fatalf("first Start() error: %v", err)
 	}
-	if err := d.Start(t.Context(), id); err != nil {
+	if err := d.Start(ctx, id); err != nil {
 		t.Fatalf("second Start() error: %v (setup must not rerun)", err)
+	}
+	if steps != 1 {
+		t.Fatalf("steps of two starts = %d, want the first start's one", steps)
 	}
 	info, err := d.cli.ContainerInspect(t.Context(), string(id), client.ContainerInspectOptions{})
 	if err != nil {

@@ -26,6 +26,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -572,6 +573,7 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 		harness:     run.Harness,
 		packed:      sp == nil && s.packsIn(ws),
 		status:      domain.RunProvisioning,
+		launchStep:  protocol.SandboxStepCheckout,
 		startedAt:   time.Now().UTC(),
 		done:        make(chan struct{}),
 	}
@@ -602,6 +604,7 @@ func (s *Scheduler) provision(ctx context.Context, run *domain.Run, ws *domain.W
 		return err
 	}
 	s.noteUsage("start")
+	s.publishSleepAgent(entry, "", true)
 	run.Status = domain.RunProvisioning
 	if err := s.provisionSteps(ctx, entry, run, ws, actor, argv, profile, branch); err != nil {
 		if held, ok := errors.AsType[*carry.HeldError](err); ok && s.holdLaunch(ctx, entry, err) {
@@ -778,6 +781,9 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 	} else {
 		err = s.transitionLocked(ctx, run.ID, run.WorkspaceID, domain.RunProvisioning, domain.RunRunning, plan.ImageNotice, actor.ID)
 	}
+	if err == nil {
+		entry.launchStep = ""
+	}
 	s.mu.Unlock()
 	if err != nil {
 		s.cfg.Git.StopDiffWatch(run.ID)
@@ -785,6 +791,7 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 		return s.failContainer(ctx, entry, cid, "mark running", err)
 	}
 	run.Status = domain.RunRunning
+	s.publishSleepAgent(entry, "", true)
 	s.startSupervision(entry)
 	if perUse {
 		s.notePerUse(ctx, run, billed)
@@ -1297,6 +1304,7 @@ func (s *Scheduler) startRunContainer(ctx context.Context, entry *supervised, ru
 		return nil, s.failContainer(ctx, entry, cid, "start container", serr)
 	}
 	runtime.Step(ctx, "sandbox")
+	s.launchAt(entry, protocol.SandboxStepAgent)
 	if s.captures != nil {
 		// A failed start or setup rolls back the new checkout. Until
 		// startup succeeds, a parent still fetches the last release.
@@ -1465,6 +1473,10 @@ func (s *Scheduler) failProvisioning(run *domain.Run, actor domain.MemberID, cau
 			"provisioning: "+cause.Error(), actor)
 	}
 	destroyPending := entry != nil && entry.destroyPending
+	if entry != nil {
+		entry.launchStep = ""
+		defer s.publishSleepAgent(entry, "", true)
+	}
 	s.mu.Unlock()
 	if destroyPending {
 		return

@@ -1181,6 +1181,9 @@ type supervised struct {
 	// found gone. ending counts the kills and closes that stopped a build
 	// and have yet to end the session, during which none starts.
 	gone bool
+	// launchStep is the protocol.SandboxStep a launch is at, empty once it
+	// ended. Unlike starting it is no build to wait for or take over.
+	launchStep string
 	// yielding marks the next sleep as one a start that waits asked for:
 	// it does not wait out the sleep delay.
 	yielding   bool
