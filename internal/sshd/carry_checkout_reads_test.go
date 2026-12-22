@@ -295,3 +295,60 @@ func TestAKeptEntryWhoseSessionIsGoneLeavesTheList(t *testing.T) {
 		t.Errorf("the other item reads %+v, want %+v", items[1], unrelated)
 	}
 }
+
+// TestAnEndedItemReadsItsBranchAsItsSessionRecordDoes: the ended item of a
+// carried session with unmerged work names, to an Assistant that does not
+// read the session, the branch its record gives: none for a name its agent
+// chose, and one a person typed at launch. The new owner reads it as
+// written.
+func TestAnEndedItemReadsItsBranchAsItsSessionRecordDoes(t *testing.T) {
+	c := newLiftEnv(t)
+	f := keptFamily{testEnv: c.testEnv, t: t}
+	ada := c.member.ID
+	_, bob := addMember(t, c.testEnv, "Bob", domain.RoleCollaborator, false)
+	for _, tc := range []struct {
+		task, reason          string
+		status                domain.RunStatus
+		source                domain.BranchSource
+		person, agent, branch string
+	}{
+		{"quokka-named", "server restarted", domain.RunInterrupted, domain.BranchByAgent,
+			"Ended by a server restart with unmerged work on cloudfield/quokka-named · open it to continue from the branch",
+			"Ended by a server restart with unmerged work · open it to continue from the branch", ""},
+		{"quokka-failed", "agent exited 2", domain.RunFailed, domain.BranchByAgent,
+			"Ended: Agent exited with code 2 with unmerged work on cloudfield/quokka-failed · open it to continue from the branch",
+			"Ended: Agent exited with code 2 with unmerged work · open it to continue from the branch", ""},
+		{"typed", "server restarted", domain.RunInterrupted, domain.BranchLaunch,
+			"Ended by a server restart with unmerged work on cloudfield/typed · open it to continue from the branch",
+			"Ended by a server restart with unmerged work on cloudfield/typed · open it to continue from the branch", "cloudfield/typed"},
+	} {
+		t.Run(tc.task, func(t *testing.T) {
+			ctx := t.Context()
+			run := f.session(tc.task)
+			run.BaseCommit, run.LastCommit, run.BranchSource = "aaaa", "bbbb", tc.source
+			if err := c.store.CreateRun(ctx, run); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.db.AdoptCarriedTrees(ctx, ada, []domain.RunID{run.ID}, "dev-test", time.Now()); err != nil {
+				t.Fatalf("carry the tree: %v", err)
+			}
+			now := time.Now().UTC()
+			if _, err := c.store.UpdateRunStatus(ctx, run.ID, tc.status, tc.reason, "", nil, &now); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.db.TransferRun(ctx, run.ID, bob.ID); err != nil {
+				t.Fatal(err)
+			}
+			if it := attentionItems(t, c.testEnv, bob.ID, protocol.AttentionListParams{})[run.ID]; it.Kind != protocol.AttentionKindEnded || it.Reason != tc.person {
+				t.Errorf("Bob reads %+v, want ended %q", it, tc.person)
+			}
+			items, _ := assistantItems(t, c.testEnv, bob.ID)
+			if it := items[run.ID]; it.Kind != protocol.AttentionKindEnded || it.Reason != tc.agent {
+				t.Errorf("Bob's Assistant reads %+v, want ended %q", it, tc.agent)
+			}
+			if got := assistantRun(t, c.testEnv, bob.ID, run.ID).Branch; got != tc.branch {
+				t.Errorf("Bob's Assistant reads the record's branch %q, want %q", got, tc.branch)
+			}
+		})
+	}
+}

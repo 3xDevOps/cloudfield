@@ -234,14 +234,25 @@ func (s *Server) attentionRequest(ctx context.Context, member domain.MemberID, r
 // unopened, so a server's older history is not listed on an upgrade.
 const endedShownFor = 7 * 24 * time.Hour
 
+// unmergedWork and continueBranch are around " on <branch>" in the reason
+// of an ended item whose session has unmerged work, after its endedLead.
+const (
+	unmergedWork   = " with unmerged work"
+	continueBranch = " · open it to continue from the branch"
+)
+
+func endedLead(run *domain.Run) string {
+	if run.Status == domain.RunFailed {
+		return "Ended: " + cmp.Or(plainReason(run.Reason), "failed")
+	}
+	return "Ended by a server restart"
+}
+
 // endedItem is the row of a session of the viewer's that the server ended
 // and no member has opened since: it failed with no report from its agent,
 // or a server restart interrupted it. Its owner believes it is working.
 func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.AttentionItem, error) {
-	lead := "Ended by a server restart"
-	if run.Status == domain.RunFailed {
-		lead = "Ended: " + cmp.Or(plainReason(run.Reason), "failed")
-	}
+	lead := endedLead(run)
 	// Its words claim only what the server knows: a commit on the branch
 	// that workMerged finds merged nowhere. An open pull request of another
 	// repository says nothing of this branch.
@@ -263,7 +274,7 @@ func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.Atten
 		return protocol.AttentionItem{}, err
 	}
 	if merged, _ := s.workMerged(ctx, run, prs, false); !merged {
-		reason = lead + " with unmerged work on " + run.Branch + " · open it to continue from the branch"
+		reason = lead + unmergedWork + " on " + run.Branch + continueBranch
 	}
 	return item()
 }

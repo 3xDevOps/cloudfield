@@ -27,6 +27,7 @@ var sessionReasonKinds = map[string]bool{
 // wrote that member's agent does not read, what it reads: its title as Reads
 // reads the run, and the line for a status reason the session wrote, the
 // reason of its refused checkout or of its own kept one (keptForBranch), the
+// words of an ended item with no branch where Reads gives none, the
 // question it asks (hideQuestion) and the label of a default it
 // took, and its agent's request: its id and its options' ids as
 // Reads.RequestID and Reads.OptionID give them, its title and its
@@ -86,6 +87,9 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lis
 			}
 			if read.Reason != run.Reason && sessionReasonKinds[it.Kind] {
 				it.Reason = line
+			}
+			if it.Kind == protocol.AttentionKindEnded && read.Branch == "" && strings.HasSuffix(it.Reason, continueBranch) {
+				it.Reason = endedLead(&read) + unmergedWork + continueBranch
 			}
 			if it.Kind == protocol.AttentionKindCheckoutRefused || it.Kind == protocol.AttentionKindCheckoutKept && strings.HasPrefix(it.Reason, keptForBranch) {
 				it.Reason = line
