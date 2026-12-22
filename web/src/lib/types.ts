@@ -286,6 +286,10 @@ export interface CloseWarning {
   /** On a pull_request warning: its number and when Aether last observed it. */
   number?: number
   observed_at?: string
+  /** On an unmerged_work warning: the check ran out of time, so the commits may be merged. */
+  unconfirmed?: boolean
+  /** On an awaited, messages or subsessions warning: the sessions it is about that the viewer cannot reach, left out of `run_ids`. */
+  other_sessions?: number
 }
 
 /** A run's close warnings, or the error reading them. */
@@ -2006,7 +2010,7 @@ export interface AgentInfo {
   login_blocks_launch?: boolean
   /** The launch mode the agent starts in unless asked otherwise. */
   default_mode?: 'tui' | 'acp'
-  /** Whether the agent prefers Enhanced, installed yet or not. */
+  /** Whether setup recommends Enhanced and starts on it, installed yet or not. */
   enhanced_default?: boolean
   /** Whether a running run can switch between Standard and Enhanced. */
   switchable?: boolean

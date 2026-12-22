@@ -12,7 +12,7 @@ import { memberID, seedWorkspace } from './harness/setup'
 
 const iso = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString()
 
-const unmerged = { kind: 'unmerged_work', detail: 'Commits on cloudfield/run-finish-1 are not merged into main' }
+const unmerged = { kind: 'unmerged_work', detail: 'Commits on cloudfield/run-finish-1 are not merged into main. The branch stays; merge it or open a pull request' }
 
 const saved = 'Work is on cloudfield/run-finish-1 at 5f3e2a1c.'
 
@@ -138,7 +138,7 @@ test('a session can finish successfully without merging its commits', async ({ p
   await expect(row).toBeVisible()
   expect((await box(page).boundingBox())!.height).toBeLessThanOrEqual(38)
   await row.click()
-  await expect(box(page).getByText('Commits on cloudfield/run-finish-1 are not merged into main. The branch stays.')).toBeVisible()
+  await expect(box(page).getByText('Commits on cloudfield/run-finish-1 are not merged into main. The branch stays; merge it or open a pull request.')).toBeVisible()
   await expect(box(page).getByRole('button', { name: 'Close anyway' })).toHaveCount(0)
   await box(page).getByRole('button', { name: 'Mark complete' }).click()
   await ends(page, planted, 'Marked complete')

@@ -2960,7 +2960,7 @@ pressing first, joined with " · "; unmerged commits use muted text:
 | --- | --- |
 | one open pull request | PR #412 open, with the checks summary the header already holds |
 | several | 3 PRs open |
-| `unmerged_work` | commits not merged into main |
+| `unmerged_work` | commits not merged into main, or "merge not confirmed" when the check ran out of time (`unconfirmed`) |
 | `messages` | 3 unread or recent messages from other sessions |
 | `awaited` | other sessions wait on it, uncounted: the check leaves out sessions the viewer cannot reach |
 | `subsessions` | 2 open subsessions, or "ended subsessions with open work" when none is open |
@@ -2975,8 +2975,8 @@ the server's error and **Check again** on a red line under the row.
 The arrow opens a panel, at most 40% of the viewport or 20rem tall: every
 warning of the check as `CloseWarningLines` writes it, with the open
 subsessions and the ended ones the warning names in `ended_run_ids` under
-headings of their own ("Open subsessions close with it:" and "Ended
-subsessions with open work:"), the line that
+headings of their own ("2 subsessions are still open. Closing stops them."
+and "Ended subsessions with open work:"), the line that
 describes the lead button ("Mark complete commits any uncommitted files to
 *branch*, closes the session and removes its sandbox with the files git
 ignores. The branch stays; Resume starts a new sandbox on it.", or "The
@@ -3645,8 +3645,9 @@ way.
 **Mode**, under Agent, is a row of pills: **Enhanced** (`acp`, see
 [enhanced-sessions.md](../docs/enhanced-sessions.md)), **Standard** (`tui`) and
 **Background** (`headless`). A line under it describes the chosen one:
-"Native messages, approvals and progress.", "Your agent's own terminal." or
-"Runs the task once without a chat composer.". Enhanced is disabled, with the reason
+"Messages, approvals and progress as Cloudfield controls.",
+"Your agent's own terminal. Its conversation stays there, not in Chat." or
+"Runs the task once, without a chat.". Enhanced is disabled, with the reason
 as its tooltip and under the control, when the agent reports
 `enhanced: none` ("<agent> has no Enhanced support.") or the adapter is not
 installed ("The Enhanced adapter for <agent> is not installed.", with
@@ -3768,7 +3769,8 @@ it, without the selected account. **Run**, **Default mode** and **Set up** on
 Agents, and the onboarding wizard, save their agent and mode the same way
 (`rememberChoice`); **Default mode** leaves the preselected agent alone.
 Agents reads the saved choices too, and its **Default mode** and **Run** use
-the saved mode, else this browser's. Saves
+the saved mode, else this browser's. **Default mode** tags Enhanced as
+Recommended for an agent whose setup suggests it. Saves
 run one at a time, each from the last one's answer; a save after the
 signed-in member changes is refused, and a failed save reads the choices
 again. A read's answer is dropped when another read or a save started or
@@ -9570,7 +9572,7 @@ its configuration.
 **Set up** opens `agent-setup.tsx`, three numbered steps: **Choose how sessions
 show it**, **Install and log in** and **Check**. The first is
 `mode-comparison.tsx`: a `radiogroup` of two cards (`ModeOverview` draws the
-same cards as a static list with agent-neutral notes), side by side
+same cards as a static list, Enhanced first, with agent-neutral notes), side by side
 when its container is at least 640px wide and stacked below, each with a mock
 at least 160px tall above its description, trade-off and note. The mocks
 draw one canned item log (`mock-moment.ts`, `SessionItem` shapes): the
@@ -9586,7 +9588,21 @@ the Enhanced card disabled with the reason as its note; otherwise the note
 is `permissionNote` from `agent-copy.ts`, which says per shipped agent how it
 runs without asking and whether a session mode can ask. The selection starts
 on the remembered default, else Enhanced when `enhanced_default` is set,
-else `default_mode`.
+else `default_mode`. Setup reads the saved launch choices itself, and a read
+that lands late moves the selection until the member picks a mode. **Done**
+saves the picked mode. With none picked it keeps the remembered mode,
+Background included, or saves the shown one when none is remembered; while the
+read is pending or has failed it saves nothing.
+
+For an agent with `enhanced_default` and Enhanced support (`suggestsEnhanced`),
+the Enhanced card comes first with the tag **Recommended**, and a line above
+the cards says Enhanced is needed for full functionality. While Standard is
+selected, a warning callout under the cards lists what it lacks
+(`standardLosses` in `agent-copy.ts`; the cost line is for Claude Code only),
+and its **Use Enhanced** selects Enhanced and moves the focus to that card.
+Other agents get Standard first and none of these. For every agent the
+Standard card's trade-off says that Chat shows none of the agent's messages,
+tool calls or diffs, since on a phone the callout is below the fold.
 
 **Install and log in** calls `agent.install` with `enhanced` set when Enhanced
 is chosen and shows the answer: the log tail in an **Install output**

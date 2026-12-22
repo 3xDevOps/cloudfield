@@ -220,6 +220,9 @@ type Config struct {
 	// prSearchEvery is how often a session's pull requests are searched
 	// for at most; zero means defaultPRSearchEvery. Unexported test knob.
 	prSearchEvery time.Duration
+	// closeLimits bound a close check; zero means defaultCloseLimits.
+	// Unexported test knob.
+	closeLimits closeLimits
 	// release, build and hotfix are the release this server reports and
 	// gates clients on; an empty release means this binary's.
 	// Unexported test knobs.
@@ -236,9 +239,11 @@ type Server struct {
 	// revisions holds the checkout reads Needs you shares.
 	revisions revisionReads
 	// landedRefreshed holds, under landedMu, when a close check last
-	// started a fetch of each workspace's base branch.
+	// started a fetch of each workspace's base branch, and landedFetched
+	// what is closed once that fetch ended.
 	landedMu        sync.Mutex
 	landedRefreshed map[domain.WorkspaceID]time.Time
+	landedFetched   map[domain.WorkspaceID]chan struct{}
 	sshCfg          *ssh.ServerConfig
 	hostKey         ssh.Signer
 	// prSearched holds, under prMu, the sessions whose pull requests were
@@ -433,6 +438,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.prSearchEvery <= 0 {
 		cfg.prSearchEvery = defaultPRSearchEvery
+	}
+	if cfg.closeLimits == (closeLimits{}) {
+		cfg.closeLimits = defaultCloseLimits
 	}
 	if cfg.release == "" {
 		running := selfupdate.Running()
