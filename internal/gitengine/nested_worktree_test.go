@@ -417,6 +417,45 @@ func TestALargeFolderIsSearchedInParts(t *testing.T) {
 	}
 }
 
+// A commit can list far more paths than it has objects. What a keep reads
+// of one is bounded, and passing the bound refuses it.
+func TestATreeOfManyPathsIsReadWithinABound(t *testing.T) {
+	e, _, checkout := submoduleSession(t)
+	run := func(input string, args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", checkout}, args...)...)
+		cmd.Stdin = strings.NewReader(input)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	tree := run("x", "hash-object", "-w", "--stdin")
+	kind := "100644 blob"
+	// 40^3 files, each below four folders of 200 characters and more.
+	for level := range 5 {
+		var entries strings.Builder
+		width := 1
+		if level < 3 {
+			width = 40
+		}
+		for i := range width {
+			fmt.Fprintf(&entries, "%s %s\tn%02d%s\n", kind, tree, i, strings.Repeat("x", 240))
+		}
+		tree, kind = run(entries.String(), "mktree"), "040000 tree"
+	}
+	commit := runCheckoutGit(t, checkout, append(strings.Fields(testAuthor), "commit-tree", "-p", "HEAD", "-m", "wide", tree)...)
+	agentGit(t, checkout, "worktree", "add", "--quiet", "--no-checkout", "--detach", filepath.Join(checkout, "wt"), commit)
+	var err error
+	used := allocated(func() { _, err = e.KeepWork(t.Context(), "run1") })
+	if err == nil || !strings.Contains(err.Error(), `linked worktree "wt" could not be searched`) {
+		t.Errorf("KeepWork = %.300v, want it refused as not searched", err)
+	}
+	if used > 40<<20 {
+		t.Errorf("the keep allocated %d bytes to read the names of one commit", used)
+	}
+}
+
 // What the search does not reach, here folders nested too deep, refuses a
 // keep, which makes no branch.
 func TestAKeepRefusesWhatItsSearchDoesNotReach(t *testing.T) {

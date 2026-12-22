@@ -397,7 +397,8 @@ func (e *Engine) keptBranchesOf(ctx context.Context, p *keepPlan, store string, 
 	}
 	for _, w := range m.Worktrees {
 		holds := fmt.Sprintf("linked worktree %q", w.Name)
-		subject, err := e.git(ctx, p.archive, "show", "-s", "--format=%s", w.ID)
+		// A subject is of any length.
+		subject, _, err := e.gitBareBounded(ctx, p.archive, len(worktreeCommitSubject), "show", "-s", "--format=%s", w.ID)
 		if err != nil {
 			return nil, err
 		}

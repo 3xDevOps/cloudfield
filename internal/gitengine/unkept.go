@@ -146,23 +146,20 @@ func (s *unkeptSearch) filledGitlinks(ctx context.Context, w linkedWorktree, adm
 	if err != nil {
 		return nil, err
 	}
-	listed, _, err := s.e.gitBareBounded(ctx, s.store, -1, "ls-tree", "-r", "-z", head)
-	if err != nil {
-		return nil, err
-	}
 	var filled []string
-	for record := range strings.SplitSeq(listed, "\x00") {
-		if entry, name, ok := strings.Cut(record, "\t"); ok && strings.HasPrefix(entry, "160000 ") {
-			files, readErr := rootNames(s.tree.root, path.Join(w.dir, name))
-			if readErr != nil {
-				return nil, readErr
-			}
-			if len(files) > 0 {
-				filled = append(filled, name)
-			}
+	var readErr error
+	err = s.e.eachRecord(ctx, s.store, 0, func(record []byte) bool {
+		if !bytes.HasPrefix(record, []byte("160000 ")) {
+			return true
 		}
-	}
-	return filled, nil
+		_, name, _ := strings.Cut(string(record), "\t")
+		var files []string
+		if files, readErr = rootNames(s.tree.root, path.Join(w.dir, name)); len(files) > 0 {
+			filled = append(filled, name)
+		}
+		return readErr == nil && len(filled) < maxUnkept
+	}, "ls-tree", "-r", "-z", head)
+	return filled, cmp.Or(readErr, err)
 }
 
 // worktreeRecordFiles are what git keeps in the record of a linked worktree
@@ -351,45 +348,76 @@ func (s *unkeptSearch) moved(ctx context.Context, work []UncarriedWork) error {
 // movesGitlink is the path of a nested repository that a commit of tips,
 // down to those of held, adds or moves, or "".
 func (e *Engine) movesGitlink(ctx context.Context, repo string, tips, held []string) (string, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	args := []string{"-C", repo, "-c", "safe.directory=*", "-c", "core.quotePath=false", "-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false",
-		"-c", "log.showRoot=true", "--no-replace-objects", "log", "--format=", "--raw", "-r", "-c", "--no-renames", "--ignore-submodules=none"}
+	args := []string{"--format=", "--raw", "-r", "-c", "--no-renames", "--ignore-submodules=none"}
 	args = append(args, tips...)
 	for _, id := range held {
 		args = append(args, "^"+id)
 	}
-	cmd, err := e.repoCommand(ctx, repo, append(args, "--")...)
-	if err != nil {
-		return "", err
-	}
-	cmd.Env = e.gitEnv()
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return "", err
-	}
-	if err = cmd.Start(); err != nil {
-		return "", err
-	}
-	lines := bufio.NewReader(stdout)
-	for {
-		line, readErr := lines.ReadString('\n')
+	var moved string
+	err := e.eachRecord(ctx, repo, '\n', func(line []byte) bool {
+		if !bytes.Contains(line, []byte("160000 ")) {
+			return true
+		}
 		// "<a colon for each parent><mode at each parent> <mode> ...\t<path>"
-		modes, p, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "\t")
+		modes, p, _ := strings.Cut(string(line), "\t")
 		fields := strings.Fields(strings.TrimLeft(modes, ":"))
 		if parents := len(modes) - len(strings.TrimLeft(modes, ":")); parents > 0 && len(fields) > parents && fields[parents] == "160000" {
-			cancel()
-			_ = cmd.Wait()
-			return p, nil
+			moved = p
+		}
+		return moved == ""
+	}, append([]string{"log"}, append(args, "--")...)...)
+	return moved, err
+}
+
+// maxRecordsRead and maxRecordRead bound the output of one git that
+// eachRecord reads, and one record of it: a few objects can list any number
+// of paths, each of any length.
+const (
+	maxRecordsRead = 64 << 20
+	maxRecordRead  = 64 << 10
+)
+
+// eachRecord runs git in repo, whose objects a session can have made, and
+// gives each its output, one record ending in end at a time and valid for
+// that call, until it returns false. Output over the bounds is an error.
+func (e *Engine) eachRecord(ctx context.Context, repo string, end byte, each func([]byte) bool, args ...string) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd, err := e.repoCommand(ctx, repo, append([]string{"-C", repo, "-c", "safe.directory=*", "-c", "core.quotePath=false", "-c", "core.commitGraph=false",
+		"-c", "core.multiPackIndex=false", "-c", "log.showRoot=true", "--no-replace-objects"}, args...)...)
+	if err != nil {
+		return err
+	}
+	cmd.Env = e.gitEnv()
+	stderr := &boundedBuffer{limit: domain.PublishErrorLimit}
+	cmd.Stderr = stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err = cmd.Start(); err != nil {
+		return err
+	}
+	stop := func(err error) error {
+		cancel()
+		_ = cmd.Wait()
+		return err
+	}
+	out := bufio.NewReaderSize(stdout, maxRecordRead)
+	for read := 0; ; {
+		record, readErr := out.ReadSlice(end)
+		if read += len(record); errors.Is(readErr, bufio.ErrBufferFull) || read > maxRecordsRead {
+			return stop(fmt.Errorf("gitengine: git %s lists more than is read of it", args[0]))
+		}
+		if len(record) > 0 && !each(bytes.TrimSuffix(record, []byte{end})) {
+			return stop(nil)
 		}
 		if readErr != nil {
 			break
 		}
 	}
 	if err = cmd.Wait(); err != nil {
-		return "", fmt.Errorf("gitengine: read what commits move of nested repositories: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("gitengine: git %s: %w: %s", args[0], err, strings.TrimSpace(string(stderr.buf)))
 	}
-	return "", nil
+	return ctx.Err()
 }
