@@ -50,6 +50,13 @@ type teamEnd struct {
 
 func newTeamEnd(t *testing.T, checkout []byte) *teamEnd {
 	t.Helper()
+	return newTeamEndWith(t, checkout, func(*teamend.Stage) {})
+}
+
+// newTeamEndWith is newTeamEnd with its stage end changed by change
+// before any stream is served.
+func newTeamEndWith(t *testing.T, checkout []byte, change func(*teamend.Stage)) *teamEnd {
+	t.Helper()
 	b := fleetsession.NewReleaseBench(t)
 	exports, err := b.Residents().Exports(flattened{checkout}, b.Dir())
 	if err != nil {
@@ -58,12 +65,13 @@ func newTeamEnd(t *testing.T, checkout []byte) *teamEnd {
 	budgets := linkwire.ExportBudgets{Header: time.Minute, Idle: time.Minute, Answer: time.Minute}
 	disks, packs := &prepared{}, &hoststage.Stager{Dir: t.TempDir(), MinFree: -1}
 	space, scratch := &room{}, t.TempDir()
+	stage := &teamend.Stage{
+		Sessions: b.Sessions(), Disks: disks, Scratch: scratch, Turn: b.Residents().Staged, Room: space.book,
+		Packs: func(teamkey.Key) (*hoststage.Stager, error) { return packs, nil },
+	}
+	change(stage)
 	tunnel := teamend.Streams{
-		Residents: b.Residents(), Export: &teamend.Export{Source: exports, Budgets: budgets},
-		Stage: &teamend.Stage{
-			Sessions: b.Sessions(), Disks: disks, Scratch: scratch, Turn: b.Residents().Staged,
-			Packs: func(teamkey.Key) (*hoststage.Stager, error) { return packs, nil },
-		},
+		Residents: b.Residents(), Stage: stage, Export: &teamend.Export{Source: exports, Budgets: budgets},
 		Admitted: func(context.Context, string, int64) (workercheck.Admission, error) {
 			return workercheck.Admission{CreateID: "admitted"}, nil
 		},
@@ -292,8 +300,8 @@ func (*prepared) Held(teamkey.Key, string, int64) (workerdisks.Held, error) {
 
 // A stage stream is kept only while the machine takes a new VM for the
 // team: with its self-test not passed, as on a build the fleet does not
-// pin, the bytes are received and the commit is answered as refused, and
-// nothing is made. What the controller already has on the machine is
+// pin, the header is answered as refused before its bytes, and nothing
+// is made. What the controller already has on the machine is
 // still read meanwhile. Once the self-test passed the same stream is
 // kept, for the link's own team.
 func TestAStageStreamIsKeptOnlyWhileTheMachineTakesANewVM(t *testing.T) {
@@ -339,8 +347,12 @@ func TestAStageStreamIsKeptOnlyWhileTheMachineTakesANewVM(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.b.Sessions().LocalReady(false)
-	if received, kept := stage(); received != linkwire.Taken || kept != linkwire.Refused {
-		t.Fatalf("a stage on a machine that takes no new VM was answered %q then %q", received, kept)
+	unready := e.open(t, linkwire.StageStream)
+	if err = linkwire.WriteHeader(unready, header); err != nil {
+		t.Fatal(err)
+	}
+	if received := answered(t, unready); received != linkwire.Refused {
+		t.Fatalf("a stage on a machine that takes no new VM was answered %q", received)
 	}
 	if made := e.disks.made(); len(made) != 0 {
 		t.Fatalf("a refused stage made %+v", made)

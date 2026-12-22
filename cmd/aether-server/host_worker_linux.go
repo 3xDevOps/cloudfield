@@ -456,6 +456,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		Residents: residents,
 		Stage: &teamend.Stage{
 			Sessions: sessions, Disks: disks, Scratch: staging, Turn: residents.Staged,
+			Room: func(n uint64, what string) (func(), error) { return ledger.Book(disk.Growth, n, what) },
 			Packs: func(team teamkey.Key) (*hoststage.Stager, error) {
 				staged, stageErr := sharedhost.StageDir(dir, team)
 				if stageErr != nil {
