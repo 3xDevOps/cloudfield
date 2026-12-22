@@ -954,3 +954,40 @@ func TestTeamTapsLeaveTheNetworkOfAnUnreadableRecord(t *testing.T) {
 		})
 	}
 }
+
+// Records of one team that name one network hold each tap they name, once,
+// whichever record is read first.
+func TestTeamTapsHoldEachTapRecordedForANetwork(t *testing.T) {
+	for name, egressFirst := range map[string]bool{"the plain tap first": false, "the egress tap first": true} {
+		t.Run(name, func(t *testing.T) {
+			h := newTeamHarness(t)
+			e := h.engine
+			keys := []string{teamA + "-run-a", teamA + "-run-b", teamA + "-run-c", teamB + "-run-a"}
+			for _, key := range keys {
+				h.createStarted(key, sessionSpec(key))
+			}
+			index := mustLoad(t, e, keys[0]).Net
+			for i, key := range keys[:3] {
+				rec := mustLoad(t, e, key)
+				rec.Net, rec.Egress = index, (i == 0) == egressFirst
+				if err := e.store(rec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			l := watchNft(e)
+			taps := teamTaps(t, e)
+			both := tapSet(strconv.Quote(tapName(index, false)), strconv.Quote(tapName(index, true)))
+			if err := taps.Cut(teamA); err != nil {
+				t.Fatal(err)
+			}
+			expectHeld(t, l, "team A cut", "", both)
+			if err := taps.Restore(teamA); err != nil {
+				t.Fatal(err)
+			}
+			if err := taps.BlockNew(teamA); err != nil {
+				t.Fatal(err)
+			}
+			expectHeld(t, l, "team A blocked", both, "")
+		})
+	}
+}
