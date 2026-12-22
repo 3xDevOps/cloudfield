@@ -16,6 +16,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
@@ -335,22 +336,28 @@ func (s *Service) asked(ctx context.Context, req *hostpb.CallRequest) (runtime.S
 		return runtime.Spec{}, err
 	}
 	spec.WorktreeHostPath, spec.WorktreeMountPath = b.Checkout, h.GetCheckouts()[0].GetTarget()
-	spec.Mounts = append([]runtime.Mount{{HostPath: b.State, Subpath: stateSubpath, ContainerPath: b.StateTarget, Kind: runtime.MountState}}, sessionMounts(b)...)
+	spec.Mounts = append([]runtime.Mount{{HostPath: b.State, Subpath: stateSubpath, ContainerPath: b.StateTarget, Kind: runtime.MountState}}, sessionMounts(b, spec.Sudo)...)
 	spec.Mounts = append(spec.Mounts, b.streams...)
 	return spec, spec.Validate()
 }
 
 // sessionMounts is what this machine gives every session VM on disks
 // itself, as a server gives it to each of its own sessions: scratch space
-// on the VM's own data disk and the managed settings file. A controller
-// sends neither, and makes such a VM only for a session that has both.
-func sessionMounts(b Bound) []runtime.Mount {
-	return []runtime.Mount{
-		// The engine keeps scratch space on the VM's data disk and reads
-		// no path of this machine for it.
+// on the VM's own data disk, the managed settings file, and its own binary
+// at the paths a session has the server's at. A controller sends none of
+// them, and makes such a VM only for a session that has exactly these and
+// only while it knows this machine to run its own build.
+func sessionMounts(b Bound, sudo bool) []runtime.Mount {
+	// The engine keeps scratch space on the VM's data disk and binds its
+	// own binary: it reads no path of this machine for either.
+	mounts := []runtime.Mount{
 		{HostPath: b.State, ContainerPath: runtime.SessionScratch, Kind: runtime.MountScratch},
 		{HostPath: b.settings, ContainerPath: runtime.SessionSettingsTarget, ReadOnly: true, Kind: runtime.MountRootFile},
 	}
+	for _, target := range coordtransport.ServerBinaryTargets(sudo) {
+		mounts = append(mounts, runtime.Mount{HostPath: b.State, ContainerPath: target, ReadOnly: true, Kind: runtime.MountServerBinary})
+	}
+	return mounts
 }
 
 // sessionSettings keeps runtime.SessionSettings in a file of dir, which

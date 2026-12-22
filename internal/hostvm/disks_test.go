@@ -168,6 +168,9 @@ func TestACreateOnDisksGetsExactlyTheDisksBoundToIt(t *testing.T) {
 		{HostPath: disks.bound.State, ContainerPath: "/tmp", Kind: runtime.MountScratch},
 		{HostPath: settings, ContainerPath: "/etc/claude-code/managed-settings.d/cloudfield.json", ReadOnly: true, Kind: runtime.MountRootFile},
 	}
+	for _, target := range []string{"/opt/aether/aether-server", "/opt/cloudfield/cloudfield-server", "/usr/local/bin/aether-internal", "/usr/local/bin/cloudfield-internal", "/usr/local/bin/sudo"} {
+		want = append(want, runtime.Mount{HostPath: disks.bound.State, ContainerPath: target, ReadOnly: true, Kind: runtime.MountServerBinary})
+	}
 	if !slices.Equal(made.Mounts, want) {
 		t.Errorf("mounts = %+v, want %+v", made.Mounts, want)
 	}
@@ -338,8 +341,8 @@ func TestACreateWithAHomeAndSocketsReachesItsControllerByStreams(t *testing.T) {
 		{HostPath: files, ContainerPath: "/home/agent/.cache", Kind: runtime.MountRemoteOverlay},
 		{HostPath: files, ContainerPath: "/home/agent/.login.json", Kind: runtime.MountRemotePinned},
 	}
-	if len(made.Mounts) != 3+len(want) || !slices.Equal(made.Mounts[3:], want) {
-		t.Errorf("mounts = %+v, want the state, scratch and settings mounts and then %+v", made.Mounts, want)
+	if len(made.Mounts) != 8+len(want) || !slices.Equal(made.Mounts[8:], want) {
+		t.Errorf("mounts = %+v, want the machine's own eight mounts and then %+v", made.Mounts, want)
 	}
 	if made.WorktreeHostPath != disks.bound.Checkout {
 		t.Errorf("the checkout is %s", made.WorktreeHostPath)
