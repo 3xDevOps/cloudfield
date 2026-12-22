@@ -355,8 +355,9 @@ func liveStatusArgs() (string, []any) {
 }
 
 // RunSummary is the slim view of a live run that coordination lists. Task
-// holds at most the requested prefix of the task in bytes, or of the title
-// when the run was launched without a task; TaskBytes is its full length. Extras is the workspace of each extra repository.
+// holds the requested task prefix in bytes, or the entire title for a run
+// without a task. PersonTitle needs the uncut title to check authorship.
+// TaskBytes is the full length. Extras lists the extra workspaces.
 // Parent is the session that started the run, empty for a root.
 // Untasked marks a run launched without a task, whose Task is its title.
 type RunSummary struct {
@@ -387,7 +388,7 @@ const SearchRunSummaries = -1
 // recently created or status-changed first.
 func (d *DB) ListLiveRunSummaries(ctx context.Context, workspace domain.WorkspaceID, taskBytes int) ([]*RunSummary, error) {
 	placeholders, statuses := liveStatusArgs()
-	fields := `COALESCE(CAST(substr(CAST(CASE WHEN task = '' THEN title ELSE task END AS BLOB), 1, ?) AS TEXT), ''),
+	fields := `CASE WHEN task = '' THEN title ELSE CAST(substr(CAST(task AS BLOB), 1, ?) AS TEXT) END,
 		length(CAST(CASE WHEN task = '' THEN title ELSE task END AS BLOB)), task = ''`
 	args := []any{taskBytes, workspace}
 	if taskBytes == SearchRunSummaries {
@@ -405,12 +406,12 @@ func (d *DB) ListLiveRunSummaries(ctx context.Context, workspace domain.Workspac
 	summaries, err := collect(rows, func(row interface{ Scan(...any) error }) (*RunSummary, error) {
 		var r RunSummary
 		if taskBytes == SearchRunSummaries {
-			err := row.Scan(&r.ID, &r.Parent, &r.MemberID, &r.Status, &r.Activity, &r.Reason, &r.Protected, &r.Task, &r.Title, &r.Branch, &r.BranchSource)
+			scanErr := row.Scan(&r.ID, &r.Parent, &r.MemberID, &r.Status, &r.Activity, &r.Reason, &r.Protected, &r.Task, &r.Title, &r.Branch, &r.BranchSource)
 			if r.Task == "" {
 				r.Untasked, r.Task = true, r.Title
 			}
 			r.TaskBytes = len(r.Task)
-			return &r, err
+			return &r, scanErr
 		}
 		return &r, row.Scan(&r.ID, &r.Parent, &r.MemberID, &r.Status, &r.Activity, &r.Reason, &r.Protected, &r.Task, &r.TaskBytes, &r.Untasked)
 	})

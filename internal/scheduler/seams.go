@@ -45,7 +45,7 @@ type EvidencePurger interface {
 // see it, where the workspace's knowledge switch selects the pack, at the
 // version version gives its hash.
 type TeamMemory interface {
-	Brief(ctx context.Context, workspace domain.WorkspaceID, member, reader domain.MemberID, run domain.RunID) (string, error)
+	LaunchBrief(ctx context.Context, workspace domain.WorkspaceID, member domain.MemberID, run domain.RunID) (string, error)
 	KnowledgePack(ctx context.Context, reader domain.MemberID, p protocol.KnowledgeContextParams, quoted bool, version func(hash string) int) (pack, route protocol.KnowledgeContextResult, err error)
 }
 

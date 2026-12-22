@@ -486,6 +486,26 @@ func TestMembersPinUnpinAndRemove(t *testing.T) {
 	}
 }
 
+func TestRecentSessionsRequireExplicitBrief(t *testing.T) {
+	f := newFixture(t)
+	ada := f.member("Ada", domain.RoleCollaborator)
+	self := f.run(ada, "claude", "my task")
+	done := f.run(f.dana, "codex", "unrelated migration")
+	f.finish(done, time.Hour)
+	if text, err := f.svc.LaunchBrief(t.Context(), f.ws.ID, ada.ID, self.ID); err != nil || text != "" {
+		t.Fatalf("history alone produced a launch brief: %q, %v", text, err)
+	}
+	f.memberAdd(ada, protocol.MemoryAddParams{Kind: protocol.MemoryKindPreference, Scope: protocol.MemoryScopeMember, Text: "Prefer short commits.", Pin: true})
+	for _, launch := range []bool{true, false} {
+		raw, err := f.agent(self, protocol.MethodMemoryBrief, protocol.MemoryBriefAgentParams{Launch: launch})
+		var brief protocol.MemoryBriefResult
+		if err != nil || json.Unmarshal(raw, &brief) != nil || !strings.Contains(brief.Text, "Prefer short commits.") ||
+			!strings.Contains(brief.Text, coordhooks.MemoryRule) || strings.Contains(brief.Text, done.Task) == launch {
+			t.Fatalf("launch=%t: brief = %s, %v", launch, raw, err)
+		}
+	}
+}
+
 func TestBriefShape(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()

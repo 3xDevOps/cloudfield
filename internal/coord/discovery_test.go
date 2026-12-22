@@ -146,6 +146,33 @@ func TestDiscoveryRanksCoverageThenRelationshipAndRecency(t *testing.T) {
 	}
 }
 
+func TestCompactStatusChecksPersonTitleBeforeShortening(t *testing.T) {
+	h := newHarness(t, 2)
+	ctx := t.Context()
+	r := h.runs[1]
+	r.Task = ""
+	if err := h.db.UpdateRun(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.cfg.CarriedReads = carry.NewService(h.db, &carrytest.Marks{}, nil)
+	if _, err := h.db.AdoptCarriedTrees(ctx, r.MemberID, []domain.RunID{r.ID}, "dev-test", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	title := strings.Repeat("é", 120)
+	if err := h.db.CreateRoomMessage(ctx, &store.RoomMessage{WorkspaceID: h.workspace, RunID: r.ID, ActorID: r.MemberID,
+		Kind: store.RoomMessageComment, Body: title + " continued", IdempotencyKey: "title"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.db.SetRunTitle(ctx, r.ID, title+"…"); err != nil {
+		t.Fatal(err)
+	}
+	h.peers.pair(h.run(0), r.ID, "shared.go")
+	got := discover(t, h, protocol.CoordStatusParams{}).Peers
+	if len(got) != 1 || got[0].TaskRedacted || !got[0].TaskTruncated || got[0].Task != title[:120] {
+		t.Fatalf("person-written title: %+v", got)
+	}
+}
+
 func TestDiscoveryExcludesUnreachableAndHiddenMatches(t *testing.T) {
 	h := newHarness(t, 6, func(c *Config) { c.Store = c.Mail.(*store.DB) })
 	ctx := t.Context()

@@ -411,6 +411,15 @@ func TestBridgeInstructionsFollowTheRun(t *testing.T) {
 	}
 }
 
+// If the status call fails, don't inject a second, generic card that could
+// contradict a fixed branch or capabilities in the actual launch prompt.
+func TestBridgeStatusFailureWithLaunchCard(t *testing.T) {
+	t.Setenv(coordtransport.RoleCardEnv, "1")
+	if got := instructions(t.Context(), t.TempDir()+"/missing.sock", coordhooks.NewCLI); got != "" {
+		t.Errorf("bridge repeated guidance without status: %q", got)
+	}
+}
+
 // assertMainAskSchema checks schema is aether_ask's input schema before
 // questions: these three fields, with their words.
 func assertMainAskSchema(t *testing.T, schema []byte) {

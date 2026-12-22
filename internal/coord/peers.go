@@ -210,12 +210,12 @@ runs:
 		}
 		if hit.overlap != nil && reads.Line(ctx, r.ID) == "" {
 			files := hit.overlap.files
-			if !detailed {
-				files = files[:min(len(files), 2)]
+			if !detailed && len(files) > 2 {
+				peer.Files, _, _ = boundStatusFiles(files[:2])
+				peer.FileTotal, peer.FilesTruncated = len(files), true
+			} else {
+				peer.Files, peer.FileTotal, peer.FilesTruncated = boundStatusFiles(files)
 			}
-			peer.Files, _, _ = boundStatusFiles(files)
-			peer.FileTotal = len(hit.overlap.files)
-			peer.FilesTruncated = peer.FileTotal > len(peer.Files)
 		}
 		if hit.state == protocol.CoordPeerGrace {
 			peer.ExpiresAt = hit.overlap.expiry.UTC().Format(time.RFC3339)
@@ -260,7 +260,7 @@ func (s *Service) deniedPeer(ctx context.Context, method string, from, to domain
 	return &protocol.Error{
 		Code: protocol.CodeDenied,
 		Message: fmt.Sprintf("%s: session %s is not an authorized peer of session %s: %s; "+
-			"run `%s status` to list the sessions it can message", method, to, from, reason, s.cli(ctx, from)),
+			"run `%s status --full` to list up to 32 sessions it can message", method, to, from, reason, s.cli(ctx, from)),
 	}
 }
 
