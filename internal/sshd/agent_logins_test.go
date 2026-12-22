@@ -906,8 +906,8 @@ func TestNamedCodexProtocol(t *testing.T) {
 	if _, callErr := e.srv.AssistantLocal(member).Call(ctx, protocol.MethodRunLaunch, body); callErr == nil {
 		t.Fatal("assistant selected a named Codex login")
 	}
-	for _, method := range []string{protocol.MethodAgentLoginShare, protocol.MethodAgentLoginAutomatic, protocol.MethodAgentLoginOrder, protocol.MethodAgentLoginUsageCredits} {
-		if _, perr = e.call(t, member, method, map[string]any{"agent": "codex", "login_id": id, "automatic": true, "shared": true, "usage_credits": true, "login_ids": []string{"default", id}}); perr == nil {
+	for _, method := range []string{protocol.MethodAgentLoginShare, protocol.MethodAgentLoginAutomatic, protocol.MethodAgentLoginOrder, protocol.MethodAgentLoginUsageCredits, protocol.MethodAgentLoginUsageLimit} {
+		if _, perr = e.call(t, member, method, map[string]any{"agent": "codex", "login_id": id, "automatic": true, "shared": true, "usage_credits": true, "usage_limit": 60, "login_ids": []string{"default", id}}); perr == nil {
 			t.Fatal(method)
 		}
 	}

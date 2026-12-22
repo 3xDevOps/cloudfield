@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import type { Api } from '@/lib/api'
 import { handOverFocus } from '@/lib/hooks'
 import type { AgentInfo, AgentLogin } from '@/lib/types'
-import { currentWindows, limitWords } from '@/routes/settings/usage'
+import { currentWindows, loginLimit } from '@/routes/settings/usage'
 import { useCapability } from '@/store/hooks'
 import { openSignIn } from '@/store/sign-in-dialog'
 import { RemoveLogin } from './agent-logins'
@@ -36,7 +36,7 @@ export function CodexLogins({ agent, logins, client, onChanged, refusedBy, signi
             : login.kind === 'subscription' && agent.login_command && codexDevice(caps)
           const row = usage[login.id]
           const windows = currentWindows(row?.provider, now)
-          const limit = limitWords(row?.provider, now)
+          const limit = loginLimit(row?.provider, now)?.words
           const error = row?.error || row?.provider?.error
           return (
             <li key={login.id} aria-label={`Login ${login.name}`} className="flex min-w-0 flex-col gap-1.5 py-3 wrap-anywhere">

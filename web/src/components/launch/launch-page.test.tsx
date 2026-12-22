@@ -2034,7 +2034,7 @@ describe('new run', () => {
       const fallbacks = screen.getByRole('list', { name: 'Fallback accounts' })
       await waitFor(() => expect(within(fallbacks).getAllByRole('checkbox').map((box) => box.closest('label')?.textContent)).toEqual(['BobSharedReady', 'VeraSharedReady', 'CarolSharedReady']))
       expect(screen.getByRole('button', { name: /^Fallback/ }).textContent).toBe('FallbackAutomatic, ifAliceruns out')
-      expect(screen.getByText("At 95% of Alice's usage at launch, unless the login uses usage credits, or the vendor's limit mid-session, the session moves to the ticked account with the most usage left.")).toBeDefined()
+      expect(screen.getByText("At 95% of Alice's usage at launch, unless the login uses usage credits, at the login's own lower limit, or at the vendor's limit mid-session, the session moves to the ticked account with the most usage left.")).toBeDefined()
 
       await userEvent.click(screen.getByRole('button', { name: 'Move Carol up' }))
       await userEvent.click(screen.getByRole('checkbox', { name: /^Bob/ }))
@@ -2550,6 +2550,36 @@ describe('login', () => {
     expect(api.accountUsage).not.toHaveBeenCalledWith(expect.objectContaining({ login: expect.anything() }))
   })
 
+  it("reads your logins' usage with only your own account, for the menu and the help", async () => {
+    const mine = [{ ...logins[0]!, automatic: true, usage_limit: 50 }, { ...logins[1]!, usage_credits: true }, logins[2]!]
+    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: mine })
+    vi.mocked(api.accountUsage).mockClear().mockImplementation(async (params = {}) => ({
+      account_member_id: alice.id, login: params.login,
+      providers: [{ provider: 'claude', status: 'ok', checked_at: '2026-12-21T14:00:00Z', windows: [{ id: 'five_hour', label: '5 hours', used_percent: params.login ? 100 : 60 }] }],
+    }))
+    await open()
+    const picker = await screen.findByRole('combobox', { name: 'Login' })
+    await waitFor(() => expect(vi.mocked(api.accountUsage).mock.calls.map(([params]) => params)).toEqual([{}, { login: 'lgn-work0000001' }]))
+    await act(async () => {})
+    const menu = await openSelect(picker)
+    expect(within(menu).getByRole('option', { name: 'default' }).textContent).toContain('At its 50% limit (5 hours)')
+    expect(within(menu).getByRole('option', { name: 'work' }).textContent).toContain('At its limit (5 hours)')
+    fireEvent.keyDown(menu, { key: 'Escape' })
+    await pickOption(picker, 'default')
+    expect(screen.getByText('At its 50% limit, so the session may start on your first other automatic login with usage left.')).toBeDefined()
+    await pickOption(picker, 'work')
+    expect(screen.getByText('At its limit, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.')).toBeDefined()
+  })
+
+  it('reads no usage with only your own account and its default login', async () => {
+    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: [{ ...logins[0]!, usage_limit: 50 }] })
+    vi.mocked(api.accountUsage).mockClear()
+    await open()
+    await screen.findByRole('combobox', { name: 'Login' })
+    await act(async () => {})
+    expect(api.accountUsage).not.toHaveBeenCalled()
+  })
+
   it('says nothing of a limit for a per-model window or a stale read, which the server does not start a session on', async () => {
     vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: logins })
     vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
@@ -2684,13 +2714,57 @@ describe('login', () => {
 
   it('says a picked login on usage credits starts the session at its limit, unless Claude refused it there', () => {
     const help = (over: Partial<AgentLogin>) =>
-      render(<LoginHelp logins={[{ ...logins[1]!, ...over }]} value="lgn-work0000001" now={Date.parse('2026-12-21T14:00:00Z')} moves
+      render(<LoginHelp logins={[{ ...logins[0]!, automatic: true }, { ...logins[1]!, ...over }]} value="lgn-work0000001" now={Date.parse('2026-12-21T14:00:00Z')} moves
         usage={{ 'lgn-work0000001': { provider: 'claude', status: 'ok', checked_at: '2026-12-21T14:00:00Z', windows: [{ id: 'five_hour', label: '5 hours', used_percent: 100 }] } }} />)
     const { unmount } = help({ usage_credits: true })
     expect(screen.getByText('At its limit, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.')).toBeDefined()
     unmount()
     help({ usage_credits: true, credits_refused_until: '2026-12-21T14:10:00Z' })
     expect(screen.getByText('At its limit, so the session may start on your first other automatic login with usage left.')).toBeDefined()
+  })
+
+  it("says a picked login at its own usage limit may start the session on the next one, usage credits or not", () => {
+    const help = (over: Partial<AgentLogin>) =>
+      render(<LoginHelp logins={[{ ...logins[0]!, automatic: true }, { ...logins[1]!, ...over }]} value="lgn-work0000001" now={Date.parse('2026-12-21T14:00:00Z')} moves
+        usage={{ 'lgn-work0000001': { provider: 'claude', status: 'ok', checked_at: '2026-12-21T14:00:00Z', windows: [{ id: 'five_hour', label: '5 hours', used_percent: 60 }] } }} />)
+    for (const usage_credits of [false, true]) {
+      const { unmount } = help({ usage_credits, usage_limit: 60 })
+      expect(screen.getByText('At its 60% limit, so the session may start on your first other automatic login with usage left.')).toBeDefined()
+      unmount()
+    }
+    help({ usage_limit: 65 })
+    expect(screen.getByText('Moves to your first other automatic login with usage left when this one runs out.')).toBeDefined()
+  })
+
+  it.each([
+    ['its own limit', 60, 65, 'At its 60% limit'],
+    ['the plan limit', 100, 97, 'At its limit'],
+  ])('says a picked login at %s starts the session where no other automatic login can', async (_, usage_limit, used, at) => {
+    const only = [{ ...logins[0]!, automatic: false }, { ...logins[1]!, automatic: true, usage_limit }]
+    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: only })
+    vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({
+      account_member_id: alice.id, login: params.login,
+      providers: [{ provider: 'claude', status: 'ok', checked_at: '2026-12-21T14:00:00Z', windows: [{ id: 'five_hour', label: '5 hours', used_percent: params.login ? used : 10 }] }],
+    }))
+    await open()
+    await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'work')
+    expect(await screen.findByText(`${at}, but you have no other automatic login, so the session starts here.`)).toBeDefined()
+  })
+
+  it('says a picked login at its limit may start the session on another account where only that can take it', async () => {
+    vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: [{ ...logins[0]!, automatic: true, usage_limit: 60 }, { ...logins[1]!, automatic: false }] })
+    vi.mocked(api.accountList).mockResolvedValue({ accounts: [alice, bob], shared_with: [] })
+    vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({
+      account_member_id: params.account_member_id ?? alice.id,
+      providers: [{ provider: 'claude', status: 'ok', checked_at: '2026-12-21T14:00:00Z', windows: [{ id: 'five_hour', label: '5 hours', used_percent: 65 }] }],
+    }))
+    await open()
+    await pickOption(await screen.findByRole('combobox', { name: 'Login' }), 'default')
+    expect(await screen.findByText('At its 60% limit, and you have no other automatic login, so the session may start on another account with usage left.')).toBeDefined()
+    showOptions()
+    fireEvent.click(screen.getByRole('button', { name: /^Fallback/ }))
+    fireEvent.click(within(screen.getByRole('list', { name: 'Fallback accounts' })).getByRole('checkbox', { name: /^Bob/ }))
+    expect(screen.getByText('At its 60% limit, but you have no other automatic login, so the session starts here.')).toBeDefined()
   })
 
   it('keeps only the other accounts\' order under Fallback with several logins, and saves what the switch holds', async () => {
@@ -2706,7 +2780,7 @@ describe('login', () => {
     fireEvent.click(fallback)
     expect(within(screen.getByRole('list', { name: 'Fallback accounts' })).getAllByRole('listitem')).toHaveLength(1)
     expect(screen.getAllByRole('checkbox', { name: /^Move to another/ })).toHaveLength(1)
-    expect(screen.getByText("Moves at 95% usage at launch, unless the login uses usage credits, or at the vendor's limit mid-session.")).toBeDefined()
+    expect(screen.getByText("Moves at 95% usage at launch, unless the login uses usage credits, at the login's own lower limit, or at the vendor's limit mid-session.")).toBeDefined()
     fireEvent.click(moves)
     expect(screen.queryByRole('button', { name: /^Fallback/ })).toBeNull()
     setTask('stays put')

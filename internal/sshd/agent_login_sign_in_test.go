@@ -296,8 +296,8 @@ func TestTheShareChoiceIsRememberedForTheMembersNextAdd(t *testing.T) {
 
 	raw, perr := e.call(t, e.member.ID, protocol.MethodServerInfo, struct{}{})
 	var info protocol.ServerInfoResult
-	if perr != nil || json.Unmarshal(raw, &info) != nil || !slices.Contains(info.Features, protocol.FeatureLoginsShareChoice) || !slices.Contains(info.Features, protocol.FeatureLoginsUsageCredits) {
-		t.Fatalf("server.info = %s, %v; want features %s and %s", raw, perr, protocol.FeatureLoginsShareChoice, protocol.FeatureLoginsUsageCredits)
+	if perr != nil || json.Unmarshal(raw, &info) != nil || !slices.Contains(info.Features, protocol.FeatureLoginsShareChoice) || !slices.Contains(info.Features, protocol.FeatureLoginsUsageCredits) || !slices.Contains(info.Features, protocol.FeatureLoginsUsageLimit) {
+		t.Fatalf("server.info = %s, %v; want features %s, %s and %s", raw, perr, protocol.FeatureLoginsShareChoice, protocol.FeatureLoginsUsageCredits, protocol.FeatureLoginsUsageLimit)
 	}
 	if !shareNew(e.member.ID) {
 		t.Fatal("share_new before any choice = false; want true")

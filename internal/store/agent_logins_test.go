@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -177,7 +178,59 @@ func TestUsageCreditsStartOffAndStayAsSet(t *testing.T) {
 	}
 }
 
-// Logins an older server kept migrate with usage credits off.
+// A usage limit starts at 100, keeps through a rename and a reorder, and
+// holds the default login's row after the last added login goes, until it is
+// 100 again.
+func TestUsageLimitStartsAt100AndStaysAsSet(t *testing.T) {
+	db := openTestDB(t)
+	ctx := context.Background()
+	ada, bo := mustCreateMember(t, db), mustCreateMember(t, db)
+	work := addLogin(t, db, ada.ID, "work")
+	if work.UsageLimit != domain.NoUsageLimit {
+		t.Fatalf("the added login = %+v; want usage limit 100", work)
+	}
+	limits := func(want map[domain.LoginID]int, when string) {
+		t.Helper()
+		logins, err := db.ListAgentLogins(ctx, ada.ID, "claude")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[domain.LoginID]int{}
+		for _, l := range logins {
+			got[l.ID] = l.UsageLimit
+		}
+		if !maps.Equal(got, want) {
+			t.Fatalf("usage limits %s = %v; want %v", when, got, want)
+		}
+	}
+	limits(map[domain.LoginID]int{domain.DefaultLogin: 100, work.ID: 100}, "of new logins")
+	if err := db.SetAgentLoginUsageLimit(ctx, bo.ID, "claude", work.ID, 60); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("set another member's login: %v; want ErrNotFound", err)
+	}
+	for id, percent := range map[domain.LoginID]int{work.ID: 60, domain.DefaultLogin: 35} {
+		if err := db.SetAgentLoginUsageLimit(ctx, ada.ID, "claude", id, percent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.RenameAgentLogin(ctx, ada.ID, "claude", work.ID, "job"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.OrderAgentLogins(ctx, ada.ID, "claude", []domain.LoginID{work.ID, domain.DefaultLogin}); err != nil {
+		t.Fatal(err)
+	}
+	limits(map[domain.LoginID]int{domain.DefaultLogin: 35, work.ID: 60}, "after a rename and a reorder")
+	if err := db.DeleteAgentLogin(ctx, ada.ID, "claude", work.ID); err != nil {
+		t.Fatal(err)
+	}
+	limits(map[domain.LoginID]int{domain.DefaultLogin: 35}, "after removing the last added login")
+	if err := db.SetAgentLoginUsageLimit(ctx, ada.ID, "claude", domain.DefaultLogin, 100); err != nil {
+		t.Fatal(err)
+	}
+	limits(map[domain.LoginID]int{}, "once the lone default's is 100 again")
+}
+
+// Logins an older server kept migrate with usage credits off and no usage
+// limit.
 func TestUsageCreditsMigrationStartsOff(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "aether.db")
@@ -198,8 +251,9 @@ func TestUsageCreditsMigrationStartsOff(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	logins, err := db.ListAgentLogins(t.Context(), "m1", "claude")
-	if err != nil || len(logins) != 2 || logins[0].UsageCredits || logins[1].UsageCredits || !logins[1].Automatic || logins[1].Shared {
-		t.Fatalf("migrated logins = %+v, %v; want both kept, usage credits off", logins, err)
+	if err != nil || len(logins) != 2 || logins[0].UsageCredits || logins[1].UsageCredits || !logins[1].Automatic || logins[1].Shared ||
+		logins[0].UsageLimit != 100 || logins[1].UsageLimit != 100 {
+		t.Fatalf("migrated logins = %+v, %v; want both kept, usage credits off and usage limit 100", logins, err)
 	}
 }
 
@@ -250,6 +304,9 @@ func TestMergeGivesTheSurvivorTheAddedLogins(t *testing.T) {
 	if err := db.SetAgentLoginUsageCredits(ctx, b.ID, "claude", bWork.ID, true); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.SetAgentLoginUsageLimit(ctx, b.ID, "claude", bSpare.ID, 70); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.CreateMergeCode(ctx, a.ID, "code", now, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -287,6 +344,9 @@ func TestMergeGivesTheSurvivorTheAddedLogins(t *testing.T) {
 	}
 	if logins[0].UsageCredits || logins[1].UsageCredits || !logins[2].UsageCredits || logins[3].UsageCredits {
 		t.Fatalf("usage credits = %+v; want only the absorbed work login's on, as its owner set it", logins)
+	}
+	if logins[0].UsageLimit != 100 || logins[1].UsageLimit != 100 || logins[2].UsageLimit != 100 || logins[3].UsageLimit != 70 {
+		t.Fatalf("usage limits = %+v; want only the absorbed spare login's 70, as its owner set it", logins)
 	}
 }
 
