@@ -234,8 +234,9 @@ func TestAReleaseStreamEndsInTheSessionPath(t *testing.T) {
 // prepared stands in for the machine's disks: it keeps each binding a
 // fresh checkout was made for and makes nothing.
 type prepared struct {
-	mu    sync.Mutex
-	fresh []hostvm.Binding
+	mu     sync.Mutex
+	fresh  []hostvm.Binding
+	states int
 }
 
 func (p *prepared) Prepare(_ context.Context, b hostvm.Binding) error {
@@ -251,8 +252,17 @@ func (p *prepared) made() []hostvm.Binding {
 	return append([]hostvm.Binding(nil), p.fresh...)
 }
 
-func (*prepared) StageState(context.Context, hostvm.Binding, []string, workerdisks.Image) error {
-	return errors.New("no state is staged in this test")
+func (p *prepared) StageState(context.Context, hostvm.Binding, []string, workerdisks.Image) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.states++
+	return nil
+}
+
+func (p *prepared) staged() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.states
 }
 
 func (*prepared) StageCheckout(context.Context, hostvm.Binding, workerdisks.Image) error {

@@ -392,6 +392,9 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		return fmt.Errorf("host serve: settle what this machine's accounts left open: %w", err)
 	}
 	residents.BindStages(filepath.Join(dir, "host", "staged"), func(reading context.Context, b hostvm.Binding) error {
+		if size, digest, alone := fleetsession.StateOnlyOf(reading); alone {
+			return disks.StateStaged(b, size, digest)
+		}
 		_, boundErr := disks.Bound(reading, b)
 		return boundErr
 	})
