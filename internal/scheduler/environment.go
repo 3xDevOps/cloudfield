@@ -506,7 +506,7 @@ func (s *Scheduler) BuildEnvironmentPlan(ctx context.Context, run *domain.Run, w
 			if cacheErr != nil {
 				return nil, fmt.Errorf("scheduler: resolve member cache: %w", cacheErr)
 			}
-			cacheMount := runtime.Mount{HostPath: cachePath, ContainerPath: "/aether-cache"}
+			cacheMount := runtime.Mount{HostPath: cachePath, ContainerPath: runtime.SessionCache}
 			if purpose == EnvironmentPurposeRun {
 				cacheMount.Kind = runtime.MountCache
 				if s.sessionVMs() {
@@ -840,7 +840,7 @@ func (s *Scheduler) protectConfiguredLegacyCaches(ctx context.Context, memberID 
 
 // Explicit tool settings win; HOME, PATH, XDG and installation paths are not caches.
 func applyCacheEnvironment(env map[string]string) {
-	env[coordtransport.CacheDirEnv] = "/aether-cache"
+	env[coordtransport.CacheDirEnv] = runtime.SessionCache
 	for _, setting := range [...]struct{ key, value string }{
 		{"npm_config_cache", "/aether-cache/npm"},
 		{"PIP_CACHE_DIR", "/aether-cache/pip"},

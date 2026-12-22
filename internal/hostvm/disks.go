@@ -16,6 +16,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
@@ -59,6 +60,9 @@ type Bound struct {
 	// runtime.SessionSettingsTarget. It is the machine's to set, not a
 	// Disks'.
 	settings string
+	// cache names the cache of this one create, which no other VM reads
+	// or adds to. Nothing is kept at the path.
+	cache string
 	// streams is the mounts of the home and the sockets the create's VM
 	// reaches its controller by, which Streams carries.
 	streams []runtime.Mount
@@ -141,6 +145,21 @@ func (t *Teams) unbind(team teamkey.Key) func(ctx context.Context, run string, g
 	}
 }
 
+// unheard ends the streams asked had listen for req's create, which is
+// refused while its session has no VM here and none is being made. A
+// create whose VM may exist keeps them.
+func (s *Service) unheard(ctx context.Context, req *hostpb.CallRequest) error {
+	if s.unlisten == nil || !onStreams(req.GetSpec()) {
+		return nil
+	}
+	if err := s.unlisten(ctx, req.GetRunId(), req.GetGeneration()); err != nil {
+		// The reason may name this machine's paths: it is not answered.
+		slog.Warn("hostvm: the streams of a refused create are not ended", "session", req.GetRunId(), "generation", req.GetGeneration(), "error", err)
+		return fmt.Errorf("this machine did not end the streams of the refused create of session %s generation %d", req.GetRunId(), req.GetGeneration())
+	}
+	return nil
+}
+
 // onStreams reports whether h asks for a home or sockets.
 func onStreams(h *hostpb.HostSpec) bool {
 	return len(h.GetHome()) > 0 || len(h.GetSockets()) > 0
@@ -218,6 +237,7 @@ func (t *Teams) bind(team teamkey.Key) func(ctx context.Context, run string, gen
 		if err == nil {
 			b.settings, err = sessionSettings(settings)
 		}
+		b.cache = filepath.Join(own, "caches", run, strconv.FormatInt(generation, 10))
 		if err == nil && onStreams(h) {
 			var sockets map[uint32]string
 			if b.streams, sockets, err = streamMounts(filepath.Join(own, "streams", run, strconv.FormatInt(generation, 10)), h); err == nil {
@@ -286,12 +306,12 @@ func diskShape(h *hostpb.HostSpec) error {
 	return nil
 }
 
-// withoutDisks is h with no checkout and no state disk, as the checks of
-// every other VM read it, and with no home and no sockets where streams
+// withoutDisks is h with no checkout, no state disk and no cache, as the
+// checks of every other VM read it, and with no home and no sockets where streams
 // carry them: a machine that binds none still refuses both.
 func withoutDisks(h *hostpb.HostSpec, streams bool) *hostpb.HostSpec {
 	h = proto.CloneOf(h)
-	h.Checkouts, h.StateDisk = nil, false
+	h.Checkouts, h.StateDisk, h.Cache = nil, false, false
 	if streams {
 		h.Home, h.Sockets = nil, nil
 	}
@@ -320,22 +340,35 @@ func (s *Service) asked(ctx context.Context, req *hostpb.CallRequest) (runtime.S
 		return runtime.Spec{}, err
 	}
 	spec.WorktreeHostPath, spec.WorktreeMountPath = b.Checkout, h.GetCheckouts()[0].GetTarget()
-	spec.Mounts = append([]runtime.Mount{{HostPath: b.State, Subpath: stateSubpath, ContainerPath: b.StateTarget, Kind: runtime.MountState}}, sessionMounts(b)...)
+	spec.Mounts = append([]runtime.Mount{{HostPath: b.State, Subpath: stateSubpath, ContainerPath: b.StateTarget, Kind: runtime.MountState}}, sessionMounts(b, spec.Sudo)...)
+	if h.GetCache() {
+		// The engine names a VM's pool of caches by this path alone, and
+		// one that is not published adds nothing to it: the cache starts
+		// empty and goes with the VM.
+		spec.Mounts = append(spec.Mounts, runtime.Mount{HostPath: b.cache, ContainerPath: runtime.SessionCache, Kind: runtime.MountCache})
+		spec.CacheUnpublished = true
+	}
 	spec.Mounts = append(spec.Mounts, b.streams...)
 	return spec, spec.Validate()
 }
 
 // sessionMounts is what this machine gives every session VM on disks
 // itself, as a server gives it to each of its own sessions: scratch space
-// on the VM's own data disk and the managed settings file. A controller
-// sends neither, and makes such a VM only for a session that has both.
-func sessionMounts(b Bound) []runtime.Mount {
-	return []runtime.Mount{
-		// The engine keeps scratch space on the VM's data disk and reads
-		// no path of this machine for it.
+// on the VM's own data disk, the managed settings file, and its own binary
+// at the paths a session has the server's at. A controller sends none of
+// them, and makes such a VM only for a session that has exactly these and
+// only while it knows this machine to run its own build.
+func sessionMounts(b Bound, sudo bool) []runtime.Mount {
+	// The engine keeps scratch space on the VM's data disk and binds its
+	// own binary: it reads no path of this machine for either.
+	mounts := []runtime.Mount{
 		{HostPath: b.State, ContainerPath: runtime.SessionScratch, Kind: runtime.MountScratch},
 		{HostPath: b.settings, ContainerPath: runtime.SessionSettingsTarget, ReadOnly: true, Kind: runtime.MountRootFile},
 	}
+	for _, target := range coordtransport.ServerBinaryTargets(sudo) {
+		mounts = append(mounts, runtime.Mount{HostPath: b.State, ContainerPath: target, ReadOnly: true, Kind: runtime.MountServerBinary})
+	}
+	return mounts
 }
 
 // sessionSettings keeps runtime.SessionSettings in a file of dir, which

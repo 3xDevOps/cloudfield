@@ -168,6 +168,9 @@ func TestACreateOnDisksGetsExactlyTheDisksBoundToIt(t *testing.T) {
 		{HostPath: disks.bound.State, ContainerPath: "/tmp", Kind: runtime.MountScratch},
 		{HostPath: settings, ContainerPath: "/etc/claude-code/managed-settings.d/cloudfield.json", ReadOnly: true, Kind: runtime.MountRootFile},
 	}
+	for _, target := range []string{"/opt/aether/aether-server", "/opt/cloudfield/cloudfield-server", "/usr/local/bin/aether-internal", "/usr/local/bin/cloudfield-internal", "/usr/local/bin/sudo"} {
+		want = append(want, runtime.Mount{HostPath: disks.bound.State, ContainerPath: target, ReadOnly: true, Kind: runtime.MountServerBinary})
+	}
 	if !slices.Equal(made.Mounts, want) {
 		t.Errorf("mounts = %+v, want %+v", made.Mounts, want)
 	}
@@ -228,7 +231,6 @@ func TestOnlyOneCheckoutWithAStateDiskIsTakenOnDisks(t *testing.T) {
 		"a relative target":   func(h *hostpb.HostSpec) { h.Checkouts[0].Target = "workspace" },
 		"an unclean target":   func(h *hostpb.HostSpec) { h.Checkouts[0].Target = "/workspace/../etc" },
 		"another owner":       func(h *hostpb.HostSpec) { h.Checkouts[0].Uid = 0 },
-		"a cache as well":     func(h *hostpb.HostSpec) { h.Cache = true },
 		"a home as well":      func(h *hostpb.HostSpec) { h.Home = []*hostpb.HomeShare{{Target: "/home/aether"}} },
 		"another session":     func(h *hostpb.HostSpec) { h.Env = []string{"AETHER_RUN_ID=run-ffffffffff"} },
 	} {
@@ -338,8 +340,8 @@ func TestACreateWithAHomeAndSocketsReachesItsControllerByStreams(t *testing.T) {
 		{HostPath: files, ContainerPath: "/home/agent/.cache", Kind: runtime.MountRemoteOverlay},
 		{HostPath: files, ContainerPath: "/home/agent/.login.json", Kind: runtime.MountRemotePinned},
 	}
-	if len(made.Mounts) != 3+len(want) || !slices.Equal(made.Mounts[3:], want) {
-		t.Errorf("mounts = %+v, want the state, scratch and settings mounts and then %+v", made.Mounts, want)
+	if len(made.Mounts) != 8+len(want) || !slices.Equal(made.Mounts[8:], want) {
+		t.Errorf("mounts = %+v, want the machine's own eight mounts and then %+v", made.Mounts, want)
 	}
 	if made.WorktreeHostPath != disks.bound.Checkout {
 		t.Errorf("the checkout is %s", made.WorktreeHostPath)
@@ -404,5 +406,64 @@ func TestStreamsThatDoNotListenRefuseTheCreate(t *testing.T) {
 	}
 	if len(f.engine.specs) != 0 {
 		t.Errorf("made %d VMs", len(f.engine.specs))
+	}
+}
+
+// A create refused while its session has no VM ends the streams it had
+// listen. One asked again for a VM that exists keeps them.
+func TestOnlyARefusedCreateWithNoVMEndsItsStreams(t *testing.T) {
+	const run = "run-streamsrefused"
+	f := newDisksFixture(t)
+	f.bound(run)
+	streams := &fakeStreams{}
+	f.teams.BindStreams(streams)
+	ctx := Stated(t.Context(), "create-1")
+	call := func(req *hostpb.CallRequest) *hostpb.CallReply {
+		t.Helper()
+		f.seq++
+		req.OpId, req.RunId, req.Generation, req.Seq = fmt.Sprintf("op-%d", f.seq), run, 1, f.seq
+		reply, err := f.teams.Call(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reply
+	}
+	if r := call(&hostpb.CallRequest{Op: "create", Spec: streamSpec(run), Reservation: []byte("not a reservation")}); r.GetStatus() != hostcall.StatusRefused {
+		t.Fatalf("a create with no room admitted = %v", r)
+	}
+	ended := []string{disksTeam.String() + "/" + run + "/1"}
+	if len(streams.bindings) != 1 || !slices.Equal(streams.ended, ended) || len(f.engine.specs) != 0 {
+		t.Fatalf("listened %d times, ended %v, made %d VMs; want the refused create's streams ended", len(streams.bindings), streams.ended, len(f.engine.specs))
+	}
+	if r := f.create(ctx, run, streamSpec(run)); r.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("create = %v", r)
+	}
+	if r := f.create(ctx, run, streamSpec(run)); r.GetStatus() == hostcall.StatusDone && len(f.engine.specs) != 1 {
+		t.Fatalf("a second create made another VM: %v", r)
+	}
+	if !slices.Equal(streams.ended, ended) {
+		t.Errorf("ended %v; want the streams of the VM that exists kept", streams.ended)
+	}
+}
+
+// A VM on disks gets a cache that is this one create's own: its pool is
+// named by the team, the session and the generation, and it is published
+// to nobody. A machine that binds no disks takes no cache.
+func TestACacheOnDisksIsTheCreatesOwn(t *testing.T) {
+	const run = "run-diskscache"
+	f := newDisksFixture(t)
+	spec := diskSpec(run)
+	spec.Cache = true
+	if err := f.teams.Takes(run, 1, spec); err == nil || !strings.Contains(err.Error(), "does not take a VM with") {
+		t.Fatalf("Takes with no disks bound = %v", err)
+	}
+	f.bound(run)
+	if r := f.create(Stated(t.Context(), "create-1"), run, spec); r.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("create = %v", r)
+	}
+	made := f.engine.specs[0]
+	want := runtime.Mount{HostPath: filepath.Join(f.dir, "teams", disksTeam.String(), "caches", run, "1"), ContainerPath: "/aether-cache", Kind: runtime.MountCache}
+	if !made.CacheUnpublished || !slices.Contains(made.Mounts, want) {
+		t.Errorf("unpublished %v, mounts %+v; want the unpublished cache %+v", made.CacheUnpublished, made.Mounts, want)
 	}
 }

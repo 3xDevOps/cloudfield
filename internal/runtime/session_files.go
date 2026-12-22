@@ -7,6 +7,8 @@ import "fmt"
 const (
 	// SessionScratch is where a session finds scratch space of its own.
 	SessionScratch = "/tmp"
+	// SessionCache is where a session finds its caches.
+	SessionCache = "/aether-cache"
 	// SessionSettingsTarget is the server's file in the directory whose
 	// files Claude Code merges over its managed settings on Linux, in
 	// alphabetical order. No user or project settings file overrides

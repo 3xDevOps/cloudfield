@@ -14,6 +14,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
@@ -565,6 +566,15 @@ func hostSpec(spec runtime.Spec) (*hostpb.HostSpec, error) {
 	}, nil
 }
 
+// BuildChecker is a SessionStager that knows which build its machines run.
+// Without it no session with the server's binary runs on them.
+type BuildChecker interface {
+	// SameBuild is nil only while every machine a create may choose is
+	// known to run the very binary this server runs. A session VM has its
+	// machine's own binary at the paths the server's is mounted at.
+	SameBuild(ctx context.Context) error
+}
+
 // stagedSpec is the spec a SessionStager's machines take for run's VM at
 // generation, with what this server serves to that VM: the files of its
 // home and the socket here of each port. It reads this server's files
@@ -611,6 +621,8 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 	// settings file itself, and nothing in a spec says either: a session
 	// runs there only with exactly those two.
 	var scratch, settings bool
+	// Its machine has its own binary at every path the server's is at.
+	var binary []string
 	next := uint32(firstSocketPort)
 	for _, mount := range spec.Mounts {
 		switch mount.Kind {
@@ -622,8 +634,13 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 			hs.StateDisk = true
 			continue
 		case runtime.MountCache:
-			if hs.Cache || mount.Overlay != "" {
+			// Its machine gives it a cache of its own there, which starts
+			// empty and is published to nobody.
+			switch {
+			case hs.Cache || mount.Overlay != "":
 				return refuse("a cache it does not publish")
+			case mount.ContainerPath != runtime.SessionCache:
+				return refuse("a cache at " + mount.ContainerPath)
 			}
 			hs.Cache = true
 			continue
@@ -646,7 +663,8 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 			settings = true
 			continue
 		case runtime.MountServerBinary:
-			return refuse("the server's binary at " + mount.ContainerPath)
+			binary = append(binary, mount.ContainerPath)
+			continue
 		}
 		f, readErr := forwardedOf(mount, trusted)
 		if readErr != nil {
@@ -681,6 +699,19 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 	}
 	if !scratch || !settings {
 		return refuse("no scratch space at " + runtime.SessionScratch + " or no managed settings file")
+	}
+	want := coordtransport.ServerBinaryTargets(spec.Sudo)
+	slices.Sort(binary)
+	slices.Sort(want)
+	if !slices.Equal(binary, want) {
+		return refuse("the server's binary at other paths than every session has it at")
+	}
+	builds, checked := stager.(BuildChecker)
+	if !checked {
+		return refuse("the server's binary, of which its machine is not known to run the same build")
+	}
+	if err = builds.SameBuild(ctx); err != nil {
+		return nil, nil, nil, fmt.Errorf("vm runtime: a session with the server's binary does not run on a machine of another build: %w", err)
 	}
 	if len(files.Shares) == 0 {
 		files = nil
