@@ -87,7 +87,7 @@ function Drawer({ notes, openOn }: { notes: Note[]; openOn?: string | null }) {
           className="absolute inset-0 size-auto pointer-fine:active:not-aria-disabled:scale-100"
           onClick={() => setOpen(open ? false : 'pressed')}
         />
-        <span aria-hidden className="pointer-events-none relative grid w-4 shrink-0 place-items-center [&_svg]:size-3.5">{signs[top.tone]}</span>
+        <span aria-hidden className="pointer-events-none relative grid w-4 shrink-0 place-items-center [&_svg]:size-3.5">{!open && signs[top.tone]}</span>
         {open ? <span className="pointer-events-none relative min-w-0 flex-1 truncate text-muted">{notes.length === 1 ? '1 note' : `${notes.length} notes`}</span> : (
           // Each word is one box, so the line ends at a whole word before its ellipsis.
           <span aria-hidden={top.tone === 'failed' || undefined} data-slot="notes-title" className={cn('pointer-events-none relative min-w-0 flex-1 truncate', top.tone === 'neutral' ? 'text-muted' : 'text-text')}>
