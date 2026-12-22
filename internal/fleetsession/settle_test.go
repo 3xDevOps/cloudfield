@@ -83,10 +83,10 @@ func TestAMachineSettlesOnlyByASupersedingDocument(t *testing.T) {
 		return nil
 	}
 	opts := g.Options(fleetlink.Options{
-		ApplyAssignment: order, RemoveTeam: order,
+		ApplyAssignment: order, RemoveTeam: order, RetireHeldVM: order,
 		LocalReady: func(bool) { told = true }, DenyListPending: func(bool) { told = true },
 	})
-	if opts.ApplyAssignment != nil || opts.RemoveTeam != nil || opts.LocalReady != nil || opts.DenyListPending != nil || told {
+	if opts.ApplyAssignment != nil || opts.RemoveTeam != nil || opts.RetireHeldVM != nil || opts.LocalReady != nil || opts.DenyListPending != nil || told {
 		t.Error("a machine that is settling takes orders, or says it is ready or may open a link")
 	}
 	if opts.ApplyPolicy == nil || opts.ApplyDenyList == nil || settled(g) {
