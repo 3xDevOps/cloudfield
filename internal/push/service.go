@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -446,18 +447,21 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 		if n != nil && n.stamp == nil {
 			settled = false
 		}
-		// One recorded told that no device was sent yet can become another of
-		// its kind, as a session's kept checkouts become its subsessions' too:
-		// that one is handed on in its place.
+		// One recorded told and not handed on to every device yet can become
+		// another of its kind, as a session's kept checkouts become its
+		// subsessions' too: that one is handed on in its place, to the devices
+		// not sent the first.
 		if n != nil && n.told && !stamped[n.key] && inFlight != "" && needClass(inFlight) == needClass(n.key) {
-			sent := false
-			for device := range offered {
-				sent = sent || device[0] == inFlight
+			moved := map[[2]string]domain.MemberID{}
+			for device, member := range offered {
+				if device[0] == inFlight {
+					moved[[2]string{n.key, device[1]}] = member
+					delete(offered, device)
+				}
 			}
-			if !sent {
-				clear(stamped)
-				stamped[n.key], inFlight = true, n.key
-			}
+			maps.Copy(offered, moved)
+			clear(stamped)
+			stamped[n.key], inFlight = true, n.key
 		}
 		// A need the store keeps was told when it says so; pick judges any
 		// other one entered before this server started.
