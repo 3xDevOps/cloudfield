@@ -374,6 +374,22 @@ func (c *changedCarryStore) CarriesNothing() bool {
 	return c.CarryStore.CarriesNothing()
 }
 
+// goneCarryStore deletes gone, once, when a reader first asks who reads its
+// text, before it answers.
+type goneCarryStore struct {
+	store.CarryStore
+	gone   domain.RunID
+	delete func()
+}
+
+func (g *goneCarryStore) WroteCarried(ctx context.Context, run domain.RunID) (domain.MemberID, error) {
+	if remove := g.delete; remove != nil && run == g.gone {
+		g.delete = nil
+		remove()
+	}
+	return g.CarryStore.WroteCarried(ctx, run)
+}
+
 // TestAnItemReadsByTheStatusItWasBuiltFrom: an item built from a carried
 // session's status reads to an outsider's Assistant by that status when
 // the session's changes while the list is read: the line for a reason the
@@ -469,7 +485,8 @@ func TestAnItemReadsByTheStatusItWasBuiltFrom(t *testing.T) {
 
 // TestAnItemWhoseSessionIsGoneFailsTheList: a list whose item's session is
 // deleted once the item is built is refused, whatever run the item was
-// built from.
+// built from, also when the session goes as the list asks who reads its
+// text; an entry of Kept whose session goes then leaves the item.
 func TestAnItemWhoseSessionIsGoneFailsTheList(t *testing.T) {
 	c := newLiftEnv(t)
 	f := keptFamily{testEnv: c.testEnv, t: t}
@@ -489,6 +506,39 @@ func TestAnItemWhoseSessionIsGoneFailsTheList(t *testing.T) {
 	err := c.srv.attentionReads(context.WithValue(t.Context(), assistantCallKey{}, true), c.member.ID, map[domain.RunID]*domain.Run{run.ID: run}, items)
 	if !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("the list reads %+v, %v, want the session not found", items, err)
+	}
+
+	agent := context.WithValue(t.Context(), assistantCallKey{}, true)
+	_, bob := addMember(t, c.testEnv, "Bob", domain.RoleCollaborator, false)
+	for _, kept := range []bool{false, true} {
+		gone := f.session("typed")
+		if err := c.store.CreateRun(t.Context(), gone); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.db.AdoptCarriedTrees(t.Context(), c.member.ID, []domain.RunID{gone.ID}, "dev-test", time.Now()); err != nil {
+			t.Fatalf("carry the tree: %v", err)
+		}
+		asked := &goneCarryStore{CarryStore: c.db, gone: gone.ID, delete: func() {
+			if err := c.store.DeleteRun(t.Context(), gone.ID); err != nil {
+				t.Fatal(err)
+			}
+		}}
+		c.srv.cfg.Carry = carry.NewService(asked, c.marks, &carrytest.Sink{})
+		if kept {
+			items = []protocol.AttentionItem{{Kind: protocol.AttentionKindCheckoutKept, RunID: string(other.ID), Reason: "Checkout kept for 1 subsession",
+				Kept: []protocol.AttentionKept{{RunID: string(gone.ID), Title: "quokka", Reason: "quokka"}}}}
+			if err := c.srv.attentionReads(agent, bob.ID, nil, items); err != nil || len(items[0].Kept) != 0 {
+				t.Errorf("the item reads %+v, %v, want no entry", items, err)
+			}
+		} else {
+			items = []protocol.AttentionItem{{Kind: protocol.AttentionKindBlocked, RunID: string(gone.ID), Reason: "Blocked: quokka"}}
+			if err := c.srv.attentionReads(agent, bob.ID, map[domain.RunID]*domain.Run{gone.ID: gone}, items); !errors.Is(err, store.ErrNotFound) {
+				t.Errorf("the list reads %+v, %v, want the session not found", items, err)
+			}
+		}
+		if asked.delete != nil {
+			t.Fatal("the list did not ask who reads the session")
+		}
 	}
 }
 

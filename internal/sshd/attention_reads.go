@@ -80,8 +80,9 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, bui
 		for i := range items {
 			it := &items[i]
 			id := domain.RunID(it.RunID)
-			// Read even when built holds the run: the store no longer says
-			// who reads a deleted session's text.
+			// The line before the run, which is read even when built holds
+			// it: the store no longer says who reads a deleted session's text.
+			line := reads.Line(ctx, id)
 			run, err := get(id)
 			if err != nil {
 				return err
@@ -94,6 +95,8 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, bui
 			it.Title = push.RunTitle(&read)
 			kept := it.Kept[:0]
 			for _, k := range it.Kept {
+				// Asked before the run is read, as for the item.
+				reads.Line(ctx, domain.RunID(k.RunID))
 				of, getErr := get(domain.RunID(k.RunID))
 				if errors.Is(getErr, store.ErrNotFound) {
 					continue
@@ -108,7 +111,6 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, bui
 				kept = append(kept, k)
 			}
 			it.Kept = kept
-			line := reads.Line(ctx, id)
 			if line == "" {
 				continue
 			}
