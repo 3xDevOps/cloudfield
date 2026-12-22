@@ -242,6 +242,7 @@ func (w *Worker) OpenLink(certificate string, hostKey []byte, now time.Time) (li
 			if raised {
 				put(&s.Epochs, id, l.Epoch)
 				delete(s.Routes, id)
+				outrun(s, id, highest, now)
 			}
 			if unseen {
 				saw(s, l)
@@ -316,7 +317,7 @@ func (w *Worker) ApplyAssignment(ctx context.Context, operator, cellID, kind, en
 	}
 	w.policy.Lock()
 	defer w.policy.Unlock()
-	cut, err := w.assign(o, team, Reference(envelope))
+	cut, err := w.assign(o, team, Reference(envelope), now)
 	for _, l := range cut {
 		w.closed(l)
 	}
@@ -326,7 +327,7 @@ func (w *Worker) ApplyAssignment(ctx context.Context, operator, cellID, kind, en
 	return w.enforce(ctx, o.TeamID)
 }
 
-func (w *Worker) assign(o ServeOrder, team teamkey.Key, ref string) (cut []*Link, err error) {
+func (w *Worker) assign(o ServeOrder, team teamkey.Key, ref string, now time.Time) (cut []*Link, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	highest := w.state.Epochs[o.TeamID]
@@ -360,6 +361,9 @@ func (w *Worker) assign(o ServeOrder, team teamkey.Key, ref string) (cut []*Link
 		put(&s.Serve, o.TeamID, o)
 		put(&s.ServeRefs, o.TeamID, ref)
 		put(&s.Epochs, o.TeamID, o.Epoch)
+		if o.Epoch > highest {
+			outrun(s, o.TeamID, highest, now)
+		}
 		if o.Action == ActionAssign {
 			delete(s.Removed, o.TeamID)
 		}
