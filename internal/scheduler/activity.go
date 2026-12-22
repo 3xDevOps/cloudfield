@@ -124,7 +124,7 @@ func humanReason(reason string) bool {
 	return strings.HasPrefix(reason, needsInputReasonPrefix) || strings.HasPrefix(reason, blockedReasonPrefix) ||
 		strings.HasPrefix(reason, usageLimitReason) || reason == acpInterruptedReason || strings.HasPrefix(reason, acpStoppedReason) ||
 		strings.HasPrefix(reason, domain.GuestStoppedReasonPrefix) || strings.HasPrefix(reason, domain.SandboxNotStartedReasonPrefix) ||
-		strings.HasPrefix(reason, domain.DiskLimitReasonPrefix) || strings.HasPrefix(reason, terminalFailedReason)
+		strings.HasPrefix(reason, domain.DiskLimitReasonPrefix) || strings.HasPrefix(reason, domain.TerminalFailedReasonPrefix)
 }
 
 // failedReason reports a turn the agent could not finish, or its reported
@@ -391,7 +391,7 @@ func (s *Scheduler) refreshActivityLocked(ctx context.Context, entry *supervised
 	case strings.HasPrefix(reason, waitBrokenReasonPrefix):
 		// A broken wait with no wait left to show.
 		reason = turnEndedReason
-	case strings.HasPrefix(reason, terminalFailedReason) && s.terminalFailureLocked(entry) == "":
+	case strings.HasPrefix(reason, domain.TerminalFailedReasonPrefix) && s.terminalFailureLocked(entry) == "":
 		// The run has another terminal now.
 		reason = turnEndedReason
 	}

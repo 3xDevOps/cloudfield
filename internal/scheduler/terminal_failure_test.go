@@ -3,6 +3,7 @@ package scheduler
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -39,6 +40,60 @@ func TestFirstOutputFailureSurvivesProvisioning(t *testing.T) {
 	e.wantRow(t, run.ID, domain.RunNeedsAttention, domain.ActivityNeedsYou, titleFailure)
 	c.exitNow(0)
 	e.waitStoreStatus(t, run.ID, domain.RunCompleted)
+}
+
+func TestAnOlderTerminalsFailureLeavesTheNewerOneStanding(t *testing.T) {
+	t.Parallel()
+	e := newReportingEnv(t, nil)
+	run, _ := e.launchReporting(t)
+	key := ptyhost.RunSession(run.ID)
+	older := e.pty.SessionGeneration(key)
+	if err := e.pty.StartSession(t.Context(), key, e.pty.sessions[key].att); err != nil {
+		t.Fatal(err)
+	}
+	e.terminalFails(run.ID)
+	e.sched.TerminalFailed(run.ID, older, errors.New("older terminal not handled"))
+	if err := e.sched.ReportAgentState(t.Context(), run.ID, agentstatus.Report{State: agentstatus.Working}); err != nil {
+		t.Fatal(err)
+	}
+	e.sched.refreshActivities(t.Context())
+	e.wantRow(t, run.ID, domain.RunNeedsAttention, domain.ActivityNeedsYou, titleFailure)
+}
+
+func TestAShownQuestionStaysWhenTheTerminalFails(t *testing.T) {
+	t.Parallel()
+	e := newReportingEnv(t, nil)
+	run, _ := e.launchReporting(t)
+	if err := e.sched.ReportNeedsInput(t.Context(), run.ID, "needs-input-1", "which region?", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.sched.ReportAgentState(t.Context(), run.ID, waitingForInput); err != nil {
+		t.Fatal(err)
+	}
+	const question = "needs input: which region?"
+	e.wantRow(t, run.ID, domain.RunNeedsAttention, domain.ActivityNeedsYou, question)
+	e.terminalFails(run.ID)
+	if err := e.sched.ReportAgentState(t.Context(), run.ID, waitingForInput); err != nil {
+		t.Fatal(err)
+	}
+	e.wantRow(t, run.ID, domain.RunNeedsAttention, domain.ActivityNeedsYou, question)
+}
+
+func TestAnEnhancedSessionReportsSuccessAfterItsTerminalFailed(t *testing.T) {
+	t.Parallel()
+	e, _ := newACPEnv(t)
+	run := e.launchACP(t, "say pong")
+	waitItems(t, e.sched, run.ID, "first turn", turnEnded("end_turn", 1))
+	e.waitStoreStatus(t, run.ID, domain.RunNeedsAttention)
+	e.terminalFails(run.ID)
+	e.wantRow(t, run.ID, domain.RunNeedsAttention, domain.ActivityWaiting, turnEndedReason)
+	if err := e.sched.FinishReported(t.Context(), run.ID, "report-1", domain.RunCompleted, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the session to be finished for review", func() bool {
+		row, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && row.Reason == reportedSuccessReason && row.Activity == domain.ActivityFinished && row.Review == domain.ReviewReady
+	})
 }
 
 func TestWorkingReportKeepsEndedTerminalVisible(t *testing.T) {

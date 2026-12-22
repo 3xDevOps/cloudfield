@@ -229,6 +229,11 @@ const BaseFromRun = "run"
 // stopped, its disks kept, because it could no longer start a program.
 const GuestStoppedReasonPrefix = "VM stopped: "
 
+// TerminalFailedReasonPrefix starts the reason of a Standard session whose
+// terminal ended because the server failed to handle it. The failure
+// follows.
+const TerminalFailedReasonPrefix = "Cloudfield could not handle this session's terminal: "
+
 // CarriedOnlyReasonPrefix starts the reason of a session that ran as a
 // carried session and cannot start as one now: only a person starts it.
 const CarriedOnlyReasonPrefix = "This session ran as a carried session before and can only run that way."
