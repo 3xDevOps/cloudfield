@@ -16,6 +16,22 @@ import (
 
 const write = protocol.MethodAssistantMyMemoryWrite
 
+func TestAnExcerptStartsBeforeItsQueryWordWhateverItsLetters(t *testing.T) {
+	for _, c := range []struct{ name, text, query, want string }{
+		{"one-byte letters", strings.Repeat("a", 3000) + " Needle", "nEEdle", "…" + strings.Repeat("a", 511) + " Needle"},
+		{"longer lower case", strings.Repeat("Ⱥ", 2000) + " Needle", "needle", "…" + strings.Repeat("Ⱥ", 255) + " Needle"},
+		{"shorter lower case", strings.Repeat("İ", 2000) + " Needle", "needle", "…" + strings.Repeat("İ", 255) + " Needle"},
+		{"a query word with a longer lower case", strings.Repeat("Ⱥ", 2000) + " ȺB", "Ⱥb", "…" + strings.Repeat("Ⱥ", 255) + " ȺB"},
+		{"no query word", strings.Repeat("Ⱥ", 2000), "needle", strings.Repeat("Ⱥ", 1024) + "…"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := excerpt(c.text, c.query); got != c.want {
+				t.Errorf("excerpt = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 func TestMemoryRefusalTexts(t *testing.T) {
 	for _, c := range []struct {
 		got  *protocol.Error
