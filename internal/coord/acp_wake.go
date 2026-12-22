@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -102,8 +103,10 @@ func (s *Service) sweepEnhancedWakes() {
 			s.wg.Add(1)
 			go func() {
 				defer s.wg.Done()
-				s.wakeEnhanced(run)
-				s.steerEnhancedOverlap(run)
+				contain.Run(wakeWork, string(run), func() {
+					s.wakeEnhanced(run)
+					s.steerEnhancedOverlap(run)
+				}, nil)
 				s.mu.Lock()
 				delete(s.enhancedSweeps, run)
 				s.mu.Unlock()
@@ -121,18 +124,26 @@ func (s *Service) wakeEnhancedLocked(run domain.RunID) {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		for _, delay := range enhancedWakeRetries {
-			if !s.wakeEnhanced(run) {
-				return
-			}
-			select {
-			case <-s.serveCtx.Done():
-				return
-			case <-time.After(delay):
-			}
-		}
-		s.wakeEnhanced(run)
+		contain.Run(wakeWork, string(run), func() { s.wakeRetrying(run) }, nil)
 	}()
+}
+
+// wakeWork is contained alone: mail a wake did not deliver stays unread,
+// and the next sweep wakes the session for it.
+const wakeWork = "wake a session for its mail"
+
+func (s *Service) wakeRetrying(run domain.RunID) {
+	for _, delay := range enhancedWakeRetries {
+		if !s.wakeEnhanced(run) {
+			return
+		}
+		select {
+		case <-s.serveCtx.Done():
+			return
+		case <-time.After(delay):
+		}
+	}
+	s.wakeEnhanced(run)
 }
 
 // Each set of unread message IDs wakes at most once. retry means admission refused the wake while the session stayed

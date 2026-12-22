@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/memberevent"
@@ -733,31 +734,39 @@ func (s *Service) defaultDueQuestions(ctx context.Context) {
 			}
 			return
 		}
+		failed := false
 		for _, q := range due {
-			head := cleanNoticeText(fmt.Sprintf("Nobody answered your %s by its deadline, so your default stands: %s (%s).",
-				askedPhrase(q), q.Label(q.Default), q.Default), protocol.CoordMaxBodyBytes)
-			tail := pictureLines(q, q.Default)
-			if len(head)+len(tail) > protocol.CoordMaxBodyBytes {
-				tail = pictureReference(s.cli(ctx, q.RunID), q.ID, q.Version)
-			}
-			reply := &store.RunMessage{WorkspaceID: q.WorkspaceID, FromRun: q.RunID, CorrelationID: q.ID,
-				IdempotencyKey: replyKey(q, protocol.QuestionDefaulted), Body: head + tail}
-			closed, wrote, err := s.cfg.Questions.CloseQuestion(ctx, store.QuestionClose{ID: q.ID, To: protocol.QuestionDefaulted,
-				Answer: q.Default, Kind: protocol.AnswerKindDefault, OptionID: q.Default, Version: q.Version, At: s.now(), Reply: reply})
-			switch {
-			case errors.Is(err, store.ErrQuestionClosed), errors.Is(err, store.ErrQuestionsOff), errors.Is(err, store.ErrQuestionChanged):
-				continue
-			case err != nil:
+			if err = contain.Call("take a question's default", string(q.RunID), func() error { return s.takeDefault(ctx, q) }); err != nil {
 				slog.Warn("coord: take a question's default; the next sweep tries again", "question", q.ID, "error", err)
-				return
-			}
-			s.questionChanged(ctx, closed)
-			if wrote != nil {
-				s.wakeInbox(wrote.ToRun)
+				failed = true
 			}
 		}
-		if len(due) < questionSweepBatch {
+		if failed || len(due) < questionSweepBatch {
 			return
 		}
 	}
+}
+
+func (s *Service) takeDefault(ctx context.Context, q *store.Question) error {
+	head := cleanNoticeText(fmt.Sprintf("Nobody answered your %s by its deadline, so your default stands: %s (%s).",
+		askedPhrase(q), q.Label(q.Default), q.Default), protocol.CoordMaxBodyBytes)
+	tail := pictureLines(q, q.Default)
+	if len(head)+len(tail) > protocol.CoordMaxBodyBytes {
+		tail = pictureReference(s.cli(ctx, q.RunID), q.ID, q.Version)
+	}
+	reply := &store.RunMessage{WorkspaceID: q.WorkspaceID, FromRun: q.RunID, CorrelationID: q.ID,
+		IdempotencyKey: replyKey(q, protocol.QuestionDefaulted), Body: head + tail}
+	closed, wrote, err := s.cfg.Questions.CloseQuestion(ctx, store.QuestionClose{ID: q.ID, To: protocol.QuestionDefaulted,
+		Answer: q.Default, Kind: protocol.AnswerKindDefault, OptionID: q.Default, Version: q.Version, At: s.now(), Reply: reply})
+	switch {
+	case errors.Is(err, store.ErrQuestionClosed), errors.Is(err, store.ErrQuestionsOff), errors.Is(err, store.ErrQuestionChanged):
+		return nil
+	case err != nil:
+		return err
+	}
+	s.questionChanged(ctx, closed)
+	if wrote != nil {
+		s.wakeInbox(wrote.ToRun)
+	}
+	return nil
 }

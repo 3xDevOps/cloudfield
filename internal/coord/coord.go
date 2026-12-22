@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
@@ -279,6 +280,8 @@ type Service struct {
 	serveCtx context.Context
 	stop     context.CancelFunc
 	sub      events.Subscription
+	// unguard takes mu, which New gave contain.Guard, off its list.
+	unguard func()
 
 	mu                sync.Mutex
 	listeners         map[socketKey]*net.UnixListener
@@ -357,7 +360,7 @@ func New(cfg Config) (*Service, error) {
 		cfg.QuestionSweep = questionSweepInterval
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Service{
+	s := &Service{
 		cfg:               cfg,
 		radar:             newRadar(cfg.Peers, cfg.Grace, cfg.now),
 		now:               cfg.now,
@@ -385,7 +388,9 @@ func New(cfg Config) (*Service, error) {
 		reportPackets:     make(map[string]protocol.EvidencePacket),
 		runs:              make(map[domain.RunID]*runLifecycle),
 		outboxKick:        make(chan struct{}, 1),
-	}, nil
+	}
+	s.unguard = contain.Guard(&s.mu)
+	return s, nil
 }
 
 // Start recovers the host-side listeners left by the previous process and,
@@ -469,6 +474,7 @@ func (s *Service) Close() error {
 		}
 	}
 	s.wg.Wait()
+	s.unguard()
 	return errors.Join(errs...)
 }
 

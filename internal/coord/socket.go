@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -447,7 +448,7 @@ func (s *Service) accept(l *net.UnixListener, run domain.RunID, slots chan struc
 				<-slots
 				s.wg.Done()
 			}()
-			s.serve(conn, run, accepted)
+			contain.Run("serve a session's coordination connection", string(run), func() { s.serve(conn, run, accepted) }, nil)
 		}()
 	}
 }
@@ -501,6 +502,7 @@ func (s *Service) serve(conn net.Conn, run domain.RunID, accepted time.Time) {
 		// own budgets. Malformed and unknown requests spend foreground allowance.
 		req, resp, valid := protocol.ParseRequest(line)
 		var noted *turnRead
+		unhandled := false
 		method := ""
 		if valid {
 			method = req.Method
@@ -523,7 +525,12 @@ func (s *Service) serve(conn net.Conn, run domain.RunID, accepted time.Time) {
 				s.serveSudo(connCtx, conn, r, capped, run, accepted, req, resp)
 				return
 			}
-			resp = s.handleParsed(context.WithValue(connCtx, notedRead{}, &noted), run, req, resp)
+			contain.Run("answer a session's "+req.Method, string(run), func() {
+				resp = s.handleParsed(context.WithValue(connCtx, notedRead{}, &noted), run, req, resp)
+			}, func(err error) {
+				resp.Error = &protocol.Error{Code: protocol.CodeInternal, Message: "Cloudfield could not handle this request: " + err.Error()}
+				unhandled = true
+			})
 		}
 		if connCtx.Err() != nil {
 			return
@@ -539,7 +546,7 @@ func (s *Service) serve(conn net.Conn, run domain.RunID, accepted time.Time) {
 		if err = conn.SetWriteDeadline(time.Now().Add(s.cfg.idle)); err != nil {
 			return
 		}
-		if _, err = conn.Write(append(out, '\n')); err != nil {
+		if _, err = conn.Write(append(out, '\n')); err != nil || unhandled {
 			return
 		}
 		if noted != nil {

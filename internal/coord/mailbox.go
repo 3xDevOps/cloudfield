@@ -15,6 +15,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
@@ -1135,13 +1136,13 @@ func (s *Service) drainOutboxPage(ctx context.Context) (pending, progressed bool
 			pending = true
 			continue
 		}
-		packet, perr := s.loadReportPacket(ctx, report)
-		if perr != nil {
-			s.recordReportFailure(ctx, pub, perr, false)
-			pending = true
-			continue
-		}
-		if perr := s.publishReportEvidence(ctx, report, packet); perr != nil {
+		if perr := contain.Call("publish a session's report", string(report.RunID), func() error {
+			packet, err := s.loadReportPacket(ctx, report)
+			if err != nil {
+				return err
+			}
+			return s.publishReportEvidence(ctx, report, packet)
+		}); perr != nil {
 			permanent := errors.Is(perr, store.ErrCoordReportPublicationConflict) ||
 				errors.Is(perr, events.ErrEventIDConflict)
 			s.recordReportFailure(ctx, pub, perr, permanent)
@@ -1160,7 +1161,7 @@ func (s *Service) drainOutboxPage(ctx context.Context) (pending, progressed bool
 			if pub == nil {
 				continue
 			}
-			if aerr := s.publishCoordAudit(ctx, audit, pub); aerr != nil {
+			if aerr := contain.Call("publish a coordination record", pub.EventID, func() error { return s.publishCoordAudit(ctx, audit, pub) }); aerr != nil {
 				permanent := errors.Is(aerr, store.ErrCoordAuditPublicationConflict) ||
 					errors.Is(aerr, events.ErrEventIDConflict)
 				s.recordAuditFailure(ctx, audit, pub, aerr, permanent)
