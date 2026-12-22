@@ -118,10 +118,10 @@ func (s *Scheduler) attachTerminalLocked(ctx context.Context, run domain.RunID, 
 	if err != nil {
 		return fmt.Errorf("connect to the keeper: %w", err)
 	}
-	client, err := acpkeeper.AttachTerm(ctx, conn, acpkeeper.Hello{Gen: next.Gen, Token: next.Token}, 0)
+	key := ptyhost.RunShellSession(run, terminal.ID)
+	client, err := acpkeeper.AttachTerm(ctx, conn, acpkeeper.Hello{Gen: next.Gen, Token: next.Token, ID: string(key)}, 0)
 	if err == nil {
 		state := client.State()
-		key := ptyhost.RunShellSession(run, terminal.ID)
 		// Earlier server processes answered the terminal queries in the
 		// output up to state.Answered.
 		err = host.ResumeDevelopmentSession(ctx, key, client, uint(state.Cols), uint(state.Rows),

@@ -28,6 +28,7 @@ type ContextWriter interface {
 // terminal's runtime attachment: Stdout yields the PTY's output from the
 // offset the attach replayed from, and Stdin writes the PTY's input.
 type TermClient struct {
+	id    string
 	conn  io.ReadWriteCloser
 	br    *bufio.Reader
 	state TermState
@@ -69,7 +70,7 @@ func AttachTerm(ctx context.Context, conn io.ReadWriteCloser, hello Hello, from 
 		return nil, err
 	}
 	out, in := io.Pipe()
-	c := &TermClient{conn: conn, br: br, state: *state.Term, from: min(max(from, state.Term.Start), state.Term.End),
+	c := &TermClient{id: hello.ID, conn: conn, br: br, state: *state.Term, from: min(max(from, state.Term.Start), state.Term.End),
 		out: out, in: in, done: make(chan struct{}), kick: make(chan struct{}, 1), inputKick: make(chan struct{}, 1)}
 	go c.read()
 	go c.answerLoop()
@@ -268,7 +269,7 @@ func (c *TermClient) send(ctx context.Context, f frame) error {
 }
 
 func (c *TermClient) read() {
-	err := readKeeper(c.readFrames)
+	err := readKeeper(c.id, c.readFrames)
 	c.mu.Lock()
 	c.err = err
 	c.mu.Unlock()

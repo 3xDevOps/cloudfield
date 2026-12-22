@@ -43,11 +43,15 @@ type Hello struct {
 	// at most timingLines of them, each cut to stderrTail, whatever the
 	// guest sends.
 	Timing func(line string)
+	// ID names what the attachment is for in the server's log. The keeper
+	// is not sent it.
+	ID string
 }
 
 // Client is a server's attachment to a keeper. Reader and Writer carry the
 // ACP stream for acphost.
 type Client struct {
+	id    string
 	conn  io.ReadWriteCloser
 	br    *bufio.Reader
 	state State
@@ -98,7 +102,7 @@ func attach(conn io.ReadWriteCloser, hello Hello) (*Client, error) {
 	}
 	out, in := io.Pipe()
 	return &Client{
-		conn: conn, br: br, state: state, out: out, in: in,
+		id: hello.ID, conn: conn, br: br, state: state, out: out, in: in,
 		kick: make(chan struct{}, 1), done: make(chan struct{}), timing: hello.Timing,
 	}, nil
 }
@@ -226,13 +230,13 @@ func (c *Client) send(f frame) error {
 }
 
 func (c *Client) read() {
-	c.finish(readKeeper(c.readFrames))
+	c.finish(readKeeper(c.id, c.readFrames))
 }
 
 // readKeeper reads a keeper's frames to their end with read, whose failure
 // loses the attachment as a closed connection does.
-func readKeeper(read func() error) (err error) {
-	contain.Run("read a keeper's output", "", func() { err = read() }, func(failure error) {
+func readKeeper(id string, read func() error) (err error) {
+	contain.Run("read a keeper's output", id, func() { err = read() }, func(failure error) {
 		err = fmt.Errorf("%w: %w", ErrLost, failure)
 	})
 	return err

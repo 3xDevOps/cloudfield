@@ -262,7 +262,7 @@ func (d *acpDriver) attachKeeper(ctx context.Context, entry *supervised, managed
 		return nil, nil, fmt.Errorf("connect to the keeper: %w", err)
 	}
 	client, err := acpkeeper.Attach(ctx, conn, acpkeeper.Hello{
-		Gen: next.Gen, Token: next.Token,
+		Gen: next.Gen, Token: next.Token, ID: string(entry.runID),
 		Timing: func(line string) { slog.Info("scheduler: agent timing", "run", entry.runID, "line", line) },
 	})
 	if err != nil {

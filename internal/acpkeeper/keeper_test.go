@@ -2,6 +2,7 @@ package acpkeeper
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -973,9 +974,12 @@ func TestTimingLinesReachTheAttacher(t *testing.T) {
 }
 
 func TestAttachmentWhoseOutputFailsIsLost(t *testing.T) {
-	t.Parallel()
+	var log bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
 	a := newAgent(t, 0)
-	p, err := a.attachWith(Hello{Gen: 1, Token: token, Timing: func(string) { panic("line not handled") }})
+	p, err := a.attachWith(Hello{Gen: 1, Token: token, ID: "run-1", Timing: func(string) { panic("line not handled") }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -989,6 +993,9 @@ func TestAttachmentWhoseOutputFailsIsLost(t *testing.T) {
 	}
 	if err := p.Err(); !errors.Is(err, ErrLost) || !strings.Contains(err.Error(), "line not handled") {
 		t.Fatalf("Err = %v, want ErrLost with the failure", err)
+	}
+	if !strings.Contains(log.String(), "id=run-1 ") {
+		t.Errorf("log lacks the attachment's id:\n%s", log.String())
 	}
 }
 
