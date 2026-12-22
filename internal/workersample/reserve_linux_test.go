@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
 )
@@ -57,7 +58,7 @@ func TestObserveCarriesAMeasuredReserve(t *testing.T) {
 	reading := ReserveReading{CPUUsec: u64(10), MemoryBytes: u64(2 << 30), DiskBytes: u64(20 << 30)}
 	var readErr error
 	var asked []teamkey.Key
-	s.src.Reserve = func(_ context.Context, teams []teamkey.Key) (ReserveReading, error) {
+	s.src.Reserve = func(_ context.Context, teams []teamkey.Key, _ *disk.FileSet) (ReserveReading, error) {
 		asked = teams
 		return reading, readErr
 	}
@@ -148,7 +149,8 @@ func TestReserveOfReadsEveryCgroupOutsideTheTeams(t *testing.T) {
 	// The disk is not read: this folder's file system is the machine's.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	r, err := ReserveOf(root, t.TempDir())(ctx, []teamkey.Key{teamA})
+	data := t.TempDir()
+	r, err := ReserveOf(root, data, data)(ctx, []teamkey.Key{teamA}, &disk.FileSet{})
 	if !errors.Is(err, context.Canceled) || r.DiskBytes != nil {
 		t.Errorf("reading = %+v, %v, want no disk and the cancellation", r, err)
 	}
@@ -159,7 +161,7 @@ func TestReserveOfReadsEveryCgroupOutsideTheTeams(t *testing.T) {
 	if err = os.Remove(filepath.Join(root, "init.scope", "memory.stat")); err != nil {
 		t.Fatal(err)
 	}
-	r, err = ReserveOf(root, t.TempDir())(ctx, []teamkey.Key{teamA})
+	r, err = ReserveOf(root, data, data)(ctx, []teamkey.Key{teamA}, &disk.FileSet{})
 	if r.MemoryBytes != nil || r.CPUUsec == nil || err == nil || !strings.Contains(err.Error(), "memory.stat") {
 		t.Errorf("reading = %+v, %v, want CPU, no memory and the file that is missing", r, err)
 	}
@@ -188,7 +190,8 @@ func TestReserveDiskCountsEachFileOutsideATeamOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := blocksOutside(t.Context(), root, map[string]bool{folder: true})
+	var files disk.FileSet
+	got, err := blocksOutside(t.Context(), root, map[string]bool{folder: true}, &files)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,13 +200,13 @@ func TestReserveDiskCountsEachFileOutsideATeamOnce(t *testing.T) {
 	if got != want {
 		t.Errorf("blocks outside team A = %d, want %d", got, want)
 	}
-	if held, diskErr := DiskOf(data)(t.Context(), teamA); diskErr != nil || held != 10000 {
+	if held, diskErr := DiskOf(data)(t.Context(), teamA, &files); diskErr != nil || held != 10000 {
 		t.Errorf("team A's disk = %d, %v, want the 10000 bytes the walk left out", held, diskErr)
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err = blocksOutside(ctx, root, nil); !errors.Is(err, context.Canceled) {
+	if _, err = blocksOutside(ctx, root, nil, &disk.FileSet{}); !errors.Is(err, context.Canceled) {
 		t.Errorf("a cancelled walk = %v, want the cancellation", err)
 	}
 	if at, rootErr := fileSystemRoot(data); rootErr != nil || !strings.HasPrefix(root, at) {
@@ -215,7 +218,7 @@ func TestReserveCPUTracksTeamSetAndReadTime(t *testing.T) {
 	w := twoTeams()
 	s := w.sampler(t)
 	start := w.now
-	s.src.Reserve = func(_ context.Context, teams []teamkey.Key) (ReserveReading, error) {
+	s.src.Reserve = func(_ context.Context, teams []teamkey.Key, _ *disk.FileSet) (ReserveReading, error) {
 		at := w.now
 		cpu := uint64(at.Sub(start).Microseconds())
 		if !slices.Contains(teams, teamB) {
@@ -240,5 +243,62 @@ func TestReserveCPUTracksTeamSetAndReadTime(t *testing.T) {
 	w.assigned = nil
 	if empty := watch(t, w, s, Interval); empty.Reserve.CPUMillicores != nil {
 		t.Fatalf("after all teams left = %s", encode(t, empty))
+	}
+}
+
+func TestObserveCountsSharedImagesOnce(t *testing.T) {
+	data := t.TempDir()
+	teams := filepath.Join(data, "teams")
+	store := filepath.Join(data, "vm")
+	image := filepath.Join(store, "images", "base")
+	storeFile(t, image, 8192)
+	folders := map[string]bool{}
+	for _, key := range []teamkey.Key{teamA, teamB} {
+		dir := filepath.Join(teams, key.String())
+		folders[dir] = true
+		vm := filepath.Join(dir, "vm", "run")
+		storeFile(t, filepath.Join(vm, "data.img"), 4096)
+		if err := os.Link(image, filepath.Join(vm, "root.img.id.base")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := filepath.Join(teams, teamA.String(), "shared")
+	storeFile(t, a, 4096)
+	if err := os.Link(a, filepath.Join(teams, teamB.String(), "shared")); err != nil {
+		t.Fatal(err)
+	}
+	w := twoTeams()
+	w.machine.DiskHeldBackBytes = u64(0)
+	s := w.sampler(t)
+	s.src.Disk = DiskOf(data)
+	s.src.Reserve = func(ctx context.Context, _ []teamkey.Key, files *disk.FileSet) (ReserveReading, error) {
+		n, err := blocksOutside(ctx, data, folders, files)
+		return ReserveReading{DiskBytes: &n}, err
+	}
+	want := blocksOf(t, data, teams, store, filepath.Dir(image), image)
+	for range 2 {
+		sample, _ := observe(t, s)
+		reserve := sample.Reserve.DiskBytes
+		first, second := sample.Teams[0].Slice.DiskBytes, sample.Teams[1].Slice.DiskBytes
+		if reserve == nil || *reserve != want || first == nil || *first != 8192 || second == nil || *second != 4096 {
+			t.Fatalf("want reserve %d and teams 8192, 4096, got %s", want, encode(t, sample))
+		}
+		w.step(Interval)
+	}
+	sizes, partial, err := teamslice.Account(data, teamB)
+	if err != nil || partial || sizes["vm"] != 12288 || sizes["shared"] != 4096 {
+		t.Fatalf("independent team accounting = %v, partial %v, %v", sizes, partial, err)
+	}
+}
+
+func TestReserveUsesStoreFilesystem(t *testing.T) {
+	data := t.TempDir()
+	store := filepath.Join(data, "vm")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	// A missing store fails before the walk, even with a readable data directory.
+	_, err := reserveDisk(ctx, data, store, []teamkey.Key{teamA}, &disk.FileSet{})
+	if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), store) {
+		t.Fatalf("missing store = %v", err)
 	}
 }

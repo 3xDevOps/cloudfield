@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/sysstats"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
@@ -32,10 +34,10 @@ const quarantined = "quarantine"
 // and memory are those of every cgroup below cgroupRoot outside the
 // slices of the sample's teams. Kernel threads are in no such cgroup and
 // are not counted. Disk is every file and folder on the file system that
-// holds dataDir, outside what DiskOf counts for those teams, by the
+// holds store, outside what DiskOf counts for those teams, by the
 // blocks each holds.
-func ReserveOf(cgroupRoot, dataDir string) func(context.Context, []teamkey.Key) (ReserveReading, error) {
-	return func(ctx context.Context, teams []teamkey.Key) (ReserveReading, error) {
+func ReserveOf(cgroupRoot, dataDir, store string) func(context.Context, []teamkey.Key, *disk.FileSet) (ReserveReading, error) {
+	return func(ctx context.Context, teams []teamkey.Key, files *disk.FileSet) (ReserveReading, error) {
 		var r ReserveReading
 		var cpu, memory uint64
 		cpuErr := outsideTeams(cgroupRoot, teams, func(dir string) error {
@@ -54,9 +56,9 @@ func ReserveOf(cgroupRoot, dataDir string) func(context.Context, []teamkey.Key) 
 		if memErr == nil {
 			r.MemoryBytes = &memory
 		}
-		disk, diskErr := reserveDisk(ctx, dataDir, teams)
+		held, diskErr := reserveDisk(ctx, dataDir, store, teams, files)
 		if diskErr == nil {
-			r.DiskBytes = &disk
+			r.DiskBytes = &held
 		}
 		return r, errors.Join(cpuErr, memErr, diskErr)
 	}
@@ -136,16 +138,20 @@ func cgroupHeld(dir string) (uint64, error) {
 	return current - min(cache, current), nil
 }
 
-// reserveDisk adds up the blocks of every file and folder on dataDir's
+// reserveDisk adds up the blocks of every file and folder on store's
 // file system outside the folders of teams. A folder is entered once and
 // a file with several names counts once, so a second mount of the file
 // system adds nothing. Another file system mounted inside it is passed
 // over, and so is what it hides.
-func reserveDisk(ctx context.Context, dataDir string, teams []teamkey.Key) (uint64, error) {
-	dataDir, err := filepath.Abs(dataDir)
-	if err == nil {
-		dataDir, err = filepath.EvalSymlinks(dataDir)
+func reserveDisk(ctx context.Context, dataDir, store string, teams []teamkey.Key, files *disk.FileSet) (uint64, error) {
+	resolve := func(path string) (string, error) {
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return "", err
+		}
+		return filepath.EvalSymlinks(abs)
 	}
+	dataDir, err := resolve(dataDir)
 	if err != nil {
 		return 0, err
 	}
@@ -158,11 +164,15 @@ func reserveDisk(ctx context.Context, dataDir string, teams []teamkey.Key) (uint
 		folders[dir] = true
 	}
 
-	root, err := fileSystemRoot(dataDir)
+	store, err = resolve(store)
 	if err != nil {
 		return 0, err
 	}
-	return blocksOutside(ctx, root, folders)
+	root, err := fileSystemRoot(store)
+	if err != nil {
+		return 0, err
+	}
+	return blocksOutside(ctx, root, folders, files)
 }
 
 // fileSystemRoot is the highest folder above dir on dir's file system.
@@ -186,7 +196,7 @@ func fileSystemRoot(dir string) (string, error) {
 
 // blocksOutside adds up root and what is below it on its file system. Of
 // each of folders it reads only what was quarantined there.
-func blocksOutside(ctx context.Context, root string, folders map[string]bool) (uint64, error) {
+func blocksOutside(ctx context.Context, root string, folders map[string]bool, files *disk.FileSet) (uint64, error) {
 	var st unix.Stat_t
 	err := unix.Lstat(root, &st)
 	if err != nil {
@@ -194,7 +204,7 @@ func blocksOutside(ctx context.Context, root string, folders map[string]bool) (u
 	}
 	dev := st.Dev
 	total := uint64(st.Blocks) * 512
-	entered, linked := map[uint64]bool{st.Ino: true}, map[uint64]bool{}
+	entered := map[uint64]bool{st.Ino: true}
 	count := 0
 	for stack := []string{root}; len(stack) > 0; {
 		if err = ctx.Err(); err != nil {
@@ -228,15 +238,13 @@ func blocksOutside(ctx context.Context, root string, folders map[string]bool) (u
 				return 0, fmt.Errorf("workersample: the file system of %s has over %d entries", root, reserveEntries)
 			}
 			folder := st.Mode&unix.S_IFMT == unix.S_IFDIR
-			seen := linked
 			if folder {
-				seen = entered
-			}
-			if folder || st.Nlink > 1 {
-				if seen[st.Ino] {
+				if entered[st.Ino] {
 					continue
 				}
-				seen[st.Ino] = true
+				entered[st.Ino] = true
+			} else if st.Nlink > 1 && !files.Claim(st.Dev, st.Ino) {
+				continue
 			}
 			total += uint64(st.Blocks) * 512
 			if folder {
@@ -245,4 +253,29 @@ func blocksOutside(ctx context.Context, root string, folders map[string]bool) (u
 		}
 	}
 	return total, nil
+}
+
+// DiskOf adds up what a team holds under dataDir, for Sources.Disk.
+func DiskOf(dataDir string) func(context.Context, teamkey.Key, *disk.FileSet) (uint64, error) {
+	return func(ctx context.Context, key teamkey.Key, files *disk.FileSet) (uint64, error) {
+		dir, err := teamslice.Dir(dataDir, key)
+		if err != nil {
+			return 0, err
+		}
+		sizes, uncounted, err := files.MeasureStoredTree(ctx, filepath.Dir(dir), filepath.Base(dir), quarantined)
+		if err != nil {
+			return 0, err
+		}
+		if uncounted {
+			return 0, errors.New("workersample: the team's disk was not counted whole")
+		}
+		var total int64
+		for entry, size := range sizes {
+			if size < 0 || size > math.MaxInt64-total {
+				return 0, fmt.Errorf("workersample: the team's disk does not add up at %s", entry)
+			}
+			total += size
+		}
+		return uint64(total), nil
+	}
 }

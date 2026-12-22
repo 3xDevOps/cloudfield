@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 )
 
@@ -81,7 +82,7 @@ func (w *fakeWorker) sampler(t *testing.T) *Sampler {
 			}
 			return *slice, nil
 		},
-		Disk: func(_ context.Context, key teamkey.Key) (uint64, error) {
+		Disk: func(_ context.Context, key teamkey.Key, _ *disk.FileSet) (uint64, error) {
 			w.reads++
 			return w.disks[key], w.diskErr
 		},

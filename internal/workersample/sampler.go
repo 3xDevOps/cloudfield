@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/disk"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	fleet "github.com/3xDevOps/cloudfield/wire/fleet/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
@@ -33,7 +34,7 @@ type Sources struct {
 	Slice func(teamkey.Key) (SliceReading, error)
 	// Disk is what one team holds on the machine's disk. It fails when it
 	// could not count all of it.
-	Disk func(context.Context, teamkey.Key) (uint64, error)
+	Disk func(context.Context, teamkey.Key, *disk.FileSet) (uint64, error)
 	// Machine reads the machine. A reading with nil fields comes with the
 	// error that explains them.
 	Machine func() (MachineReading, error)
@@ -42,7 +43,7 @@ type Sources struct {
 	// It never reads what the other amounts leave over. A reading with
 	// nil fields comes with the error that explains them. A nil Reserve
 	// leaves the reserve out of every sample.
-	Reserve func(ctx context.Context, teams []teamkey.Key) (ReserveReading, error)
+	Reserve func(ctx context.Context, teams []teamkey.Key, files *disk.FileSet) (ReserveReading, error)
 }
 
 // ReserveReading is what the machine's own work has used outside every
@@ -237,7 +238,10 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 	keys := slices.Sorted(maps.Keys(groups))
 	m, machineErr := s.src.Machine()
 	machineGaps := s.machine(&sample, m, machineErr)
-	gaps := s.reserve(ctx, &sample, keys, m.DiskHeldBackBytes)
+	// The store owns images pinned by teams. Of files linked only
+	// between teams, the first team in key order counts each one.
+	var files disk.FileSet
+	gaps := s.reserve(ctx, &sample, keys, m.DiskHeldBackBytes, &files)
 	gaps = append(gaps, machineGaps...)
 
 	for _, key := range keys {
@@ -254,7 +258,7 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 		if err = ctx.Err(); err != nil {
 			return Sample{}, nil, err
 		}
-		if bytes, diskErr := s.src.Disk(ctx, key); diskErr != nil {
+		if bytes, diskErr := s.src.Disk(ctx, key, &files); diskErr != nil {
 			gaps = append(gaps, Gap{Source: SourceSliceDisk, Team: key, Err: diskErr})
 		} else {
 			team.Slice.DiskBytes = &bytes
@@ -296,11 +300,11 @@ func (s *Sampler) observe(ctx context.Context) (Sample, []Gap, error) {
 
 // reserve fills in the reserve of sample from its own reading. The disk's
 // held-back room is the machine's own and no team's, so it counts here.
-func (s *Sampler) reserve(ctx context.Context, sample *Sample, teams []teamkey.Key, heldBack *uint64) []Gap {
+func (s *Sampler) reserve(ctx context.Context, sample *Sample, teams []teamkey.Key, heldBack *uint64, files *disk.FileSet) []Gap {
 	if s.src.Reserve == nil {
 		return []Gap{{Source: SourceReserve}}
 	}
-	r, err := s.src.Reserve(ctx, teams)
+	r, err := s.src.Reserve(ctx, teams, files)
 	sample.Reserve.MemoryBytes = r.MemoryBytes
 	if r.CPUUsec != nil {
 		// A withdrawn team's entire counter enters the sum. Only compare

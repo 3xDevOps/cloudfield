@@ -464,7 +464,7 @@ func MeasureCachePools(cacheRoot string) (map[string]uint64, error) {
 // partial. A size past math.MaxInt64 counts as math.MaxInt64. A missing
 // tree is empty.
 func MeasureTree(parent, name string) (sizes map[string]int64, uncounted bool, err error) {
-	return measureTree(context.Background(), parent, name, "tree", "")
+	return measureTree(context.Background(), parent, name, "tree", "", nil)
 }
 
 // MeasureStoredTree is MeasureTree by what each file holds on disk: a
@@ -477,7 +477,7 @@ func MeasureStoredTree(parent, name, except string) (sizes map[string]int64, unc
 
 // MeasureStoredTreeContext discards partial sizes when the walk is cancelled.
 func MeasureStoredTreeContext(ctx context.Context, parent, name, except string) (sizes map[string]int64, uncounted bool, err error) {
-	return measureTree(ctx, parent, name, "vm", except)
+	return measureTree(ctx, parent, name, "vm", except, nil)
 }
 
 // without is FS with entry missing from the listing of dir.
@@ -494,7 +494,10 @@ func (w without) ReadDir(name string) ([]fs.DirEntry, error) {
 	return list, err
 }
 
-func measureTree(ctx context.Context, parent, name, kind, except string) (sizes map[string]int64, uncounted bool, err error) {
+// FileSet shares hard link ownership across the walks of one observation.
+type FileSet struct{ counted seen }
+
+func measureTree(ctx context.Context, parent, name, kind, except string, files *FileSet) (sizes map[string]int64, uncounted bool, err error) {
 	if err = ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -513,7 +516,10 @@ func measureTree(ctx context.Context, parent, name, kind, except string) (sizes 
 	if except != "" {
 		tree = without{FS: tree, dir: name, entry: except}
 	}
-	u := componentTreeOwners(ctx, tree, newSeen(root), func(path string) (string, string) {
+	if files == nil {
+		files = &FileSet{counted: newSeen(root)}
+	}
+	u := componentTreeOwners(ctx, tree, files.counted, func(path string) (string, string) {
 		_, rest, _ := strings.Cut(path, "/")
 		part, _, _ := strings.Cut(rest, "/")
 		if part == vmDatabasesDir {
