@@ -253,11 +253,13 @@ for a number, which stays a number field ([Sliders](#sliders)).
   fold to a select pill: the bars drawn small to the chosen step, then its name, which a `fold` container query can
   hide; its tooltip says the level.
 - **Track** (`LevelTrack`, `level-track.tsx`) when each step has a name, such as sandbox access: a
-  [segmented control](#segmented-controls) whose stops rise from the start, its track filled in `bg-chosen` from its
-  start up to the chosen stop, which takes the chosen look and meets the fill square, so the two read as one band. A
-  warning stop, chosen, draws its icon in `--state-warning`, and its name too in the dark theme; the light theme's
-  warning is under 4.5:1 on the chosen fill, so there the name keeps `--text`. Each stop's tooltip is its meaning in
-  one line.
+  [segmented control](#segmented-controls) whose stops rise from the start, its track filled from its start up to the
+  chosen stop, which takes the chosen look and meets the fill square, so the two read as one band. Each stop has a
+  tone for how much it lets an agent do: `safe` (`--state-done`), `plain` or `warning` (`--state-warning`). Chosen, a
+  toned stop draws its icon in its tone, and its name too in the dark theme; the light theme's tones are under 4.5:1
+  on the chosen fill, so there the name keeps `--text`. The fill is the tone's soft fill (`bg-chosen` for plain), so
+  the band turns with the level. `levelTones` holds the classes for a control that is not a track, such as a
+  segmented choice with the same meaning. Each stop's tooltip is its meaning in one line.
   Where the stops do not fit it folds to a select, each meaning under its choice.
 
 ## Tabs

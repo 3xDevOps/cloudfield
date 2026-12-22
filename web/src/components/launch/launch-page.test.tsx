@@ -1663,6 +1663,28 @@ describe('new run', () => {
     await waitFor(() => expect(api.runLaunch).toHaveBeenCalledWith({ workspace_id: workspace.id, harness: 'claude', mode: 'acp', account_member_id: bob.id }))
   })
 
+  it('tones sandbox access, permission prompts and their lines\' icons by how much the choice lets the agent do', async () => {
+    useStore.setState({ info: { ...serverInfo, features: ['permission', 'permission-prompt-defaults'] }, capabilities: { gateway: 'remote', methods: ['*'], ws: [] } })
+    vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', sessions: 0 } })
+    await open()
+    const prompts = within(await screen.findByRole('radiogroup', { name: 'Permission prompts' }))
+    const lead = (group: string) => screen.getByRole('radiogroup', { name: group }).closest('[data-slot=launch-options] .grid-cols-subgrid')!.querySelector('svg')!.classList
+    const name = (radio: HTMLElement) => radio.firstElementChild!.classList
+    expect(lead('Sandbox access')).not.toContain('text-state-done')
+    expect(lead('Permission prompts')).not.toContain('text-state-done')
+    fireEvent.click(sandboxTier('Isolated'))
+    expect(lead('Sandbox access')).toContain('text-state-done')
+    fireEvent.click(sandboxTier('Root access'))
+    expect(lead('Sandbox access')).toContain('text-state-warning')
+    fireEvent.click(prompts.getByRole('radio', { name: 'Ask me' }))
+    expect(name(prompts.getByRole('radio', { name: 'Ask me' }))).toContain('dark:text-state-done')
+    expect(lead('Permission prompts')).toContain('text-state-done')
+    fireEvent.click(prompts.getByRole('radio', { name: 'Always allow' }))
+    expect(name(prompts.getByRole('radio', { name: 'Always allow' }))).toContain('dark:text-state-warning')
+    expect(name(prompts.getByRole('radio', { name: 'Ask me' }))).not.toContain('dark:text-state-done')
+    expect(lead('Permission prompts')).toContain('text-state-warning')
+  })
+
   it('says in one line what the chosen permission prompts do, keeping the whole sentence as their description', async () => {
     enablePromptDefaults()
     vi.mocked(api.launchDefaultsGet).mockResolvedValue({ revision: 0, defaults: {}, permission_prompts: { state: 'allow', sessions: 0 } })

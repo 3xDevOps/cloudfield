@@ -12,8 +12,8 @@ import { LoginPicker, loginNotes, MoveChoice, useOwnLogins } from '@/components/
 import { automaticFallback, BranchField, ChildRunsOption, type ChildRunsChoice, fallbackParams, FallbackOptions, ownLoginsOnly, RunLimitsOption, WorkspacePicker } from '@/components/launch/launch-options'
 import { useModelSelection } from '@/components/launch/model-picker'
 import { note, NotesDrawer, quickAction, type Note } from '@/components/launch/launch-note'
-import { PermissionTrack, permissionFeature, permissionLabel } from '@/components/launch/permission-control'
-import { PermissionPromptsControl, permissionPromptSelection } from '@/components/launch/permission-prompts-control'
+import { PermissionTrack, permissionFeature, permissionLabel, permissionTone } from '@/components/launch/permission-control'
+import { PermissionPromptsControl, permissionPromptSelection, promptTone } from '@/components/launch/permission-prompts-control'
 import { ExtraRepos } from '@/components/launch/extra-repos'
 import { handLaunchImages, useLaunchImages } from '@/components/launch/launch-images'
 import { ClosedDrafts, LinkedIssue, OfferedFollowUp, OfferedIssue } from '@/components/launch/linked-issue'
@@ -801,7 +801,8 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
                 login: codex.pill ?? claudePill,
               }}
               guardrails={{
-                sandbox: permissionChoice, prompts: promptsChoice, subsessions: childRunsChoice, limits: limitsChoice,
+                sandbox: permissionChoice, sandboxTone: permissionTone(permission), prompts: promptsChoice, promptsTone: promptSelection ? promptTone(promptSelection) : 'plain',
+                subsessions: childRunsChoice, limits: limitsChoice,
                 agents: showAgents && <SubsessionAgents id="launch-child-agents" settings={childSettings} onSignIn={setUp} disabled={launching} />,
               }}
               choices={[JSON.stringify([workspaceID, selectedStart, extras]), JSON.stringify([harness, model, effort, mode, account, login?.id, codex.pick?.id]), JSON.stringify([permission, prompts, childRuns])]}

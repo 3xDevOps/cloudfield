@@ -1,5 +1,5 @@
-import { TriangleAlert } from '@/components/icons'
-import { LevelTrack } from '@/components/ui/level-track'
+import { ShieldCheck, TriangleAlert, type LucideIcon } from '@/components/icons'
+import { LevelTrack, type LevelTone } from '@/components/ui/level-track'
 import type { Permission } from '@/lib/types'
 
 export const permissionFeature = 'permission'
@@ -26,13 +26,16 @@ export function permissionLabel(permission: Permission): string {
   return permissions.find((p) => p.value === permission)?.label ?? permission
 }
 
+const looks: Record<Permission, { icon?: LucideIcon; tone: LevelTone }> = {
+  isolated: { icon: ShieldCheck, tone: 'safe' },
+  default: { tone: 'plain' },
+  root: { icon: TriangleAlert, tone: 'warning' },
+}
+
+export const permissionTone = (permission: Permission) => looks[permission].tone
+
 // Rising order; the tooltip keeps the whole detail, consequence included.
-const stops = [...permissions].reverse().map(({ value, label, detail }) => ({
-  value,
-  label,
-  hint: detail,
-  ...(value === 'root' && { icon: TriangleAlert, tone: 'warning' as const }),
-}))
+const stops = [...permissions].reverse().map(({ value, label, detail }) => ({ value, label, hint: detail, ...looks[value] }))
 
 /** The sandbox tier as a track that fills from Isolated up to the chosen tier. */
 export function PermissionTrack({ value, onChange, disabled = false }: { value: Permission; onChange: (permission: Permission) => void; disabled?: boolean }) {

@@ -481,12 +481,13 @@ Write the task, pick agent, model, mode and workspace, launch.
     fixes it. The Login pill (`KeyRound`) ends that line for Claude Code (Automatic or a login; the list ends with Add a
     login…) and for Codex with a private login (Default login or a login); where the mode switch leaves no room for
     Automatic, it is its key alone, the login in its tooltip.
-  - **Guardrails:** sandbox access as a [level track](controls.md#levels): Isolated, Default, Root access, each stop's
-    meaning in its tooltip, with what the agent can still change; the track fills in the chosen tone up to the chosen
-    stop, so it reads as how much access, and chosen, Root access draws its `TriangleAlert` in `--state-warning`, and
-    its name too in the dark theme, while the line keeps its shield. Permission prompts as a segmented control: Ask me
-    and Always allow, after the default entry (Default or Auto-allow) unless your own setting chooses; its tooltip says
-    in one line what the choice does, and its description is the whole sentence. The Subsessions checkbox, the enabled
+  - **Guardrails:** sandbox access as a [level track](controls.md#levels): Isolated (`ShieldCheck`, safe), Default
+    (plain), Root access (`TriangleAlert`, warning), each stop's meaning in its tooltip, with what the agent can still
+    change; the track fills up to the chosen stop in its tone's soft fill, so it reads as how much access. Permission
+    prompts as a segmented control: Ask me (safe) and Always allow (warning), after the default entry (Default or
+    Auto-allow, plain) unless your own setting chooses; its tooltip says in one line what the choice does, and its
+    description is the whole sentence. The chosen value's tone colours its icon, its name in the dark theme, and the
+    line's own icon (`Shield`, `MessagesSquare`). The Subsessions checkbox, the enabled
     subsession agents after it while it is on (two logos overlapping slightly, +N for the rest, `TriangleAlert` when one
     needs attention; their count on a shorter line, and on a shorter one still only Settings > Subsessions reaches
     them), and Session limits at the line's end:

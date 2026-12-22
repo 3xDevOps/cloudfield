@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { useState } from 'react'
-import { Shield, TriangleAlert } from '@/components/icons'
+import { ShieldCheck, TriangleAlert } from '@/components/icons'
 import { LevelTrack, type LevelStop } from '@/components/ui/level-track'
 import { openSelect } from '@/test/select'
 import { hintOn } from '@/test/tooltip'
@@ -8,8 +8,8 @@ import { hintOn } from '@/test/tooltip'
 type Tier = 'isolated' | 'default' | 'root'
 
 const stops: LevelStop<Tier>[] = [
-  { value: 'isolated', label: 'Isolated', icon: Shield, hint: 'No sudo, a throwaway home' },
-  { value: 'default', label: 'Default', icon: Shield, hint: 'Each sudo waits for you' },
+  { value: 'isolated', label: 'Isolated', icon: ShieldCheck, hint: 'No sudo, a throwaway home', tone: 'safe' },
+  { value: 'default', label: 'Default', hint: 'Each sudo waits for you', tone: 'plain' },
   { value: 'root', label: 'Root access', icon: TriangleAlert, hint: 'sudo runs without asking', tone: 'warning' },
 ]
 
@@ -74,22 +74,27 @@ test('a disabled track takes no choice', () => {
   expect(radio('Default').getAttribute('aria-checked')).toBe('true')
 })
 
-test('the warning stop is marked, and draws its icon, and in the dark theme its name, in the warning colour only while chosen', () => {
+test.each([['Isolated', 'safe', 'state-done'], ['Root access', 'warning', 'state-warning']])('%s is marked %s, and draws its icon, and in the dark theme its name, in its tone only while chosen', (name, tone, ink) => {
   render(<Track />)
-  const root = radio('Root access')
-  const [face, icon] = [root.firstElementChild!, root.querySelector('svg')!]
-  expect(root.dataset.tone).toBe('warning')
-  expect(radio('Default').hasAttribute('data-tone')).toBe(false)
-  expect(icon.classList).not.toContain('text-state-warning')
-  expect(face.classList).not.toContain('dark:text-state-warning')
-  fireEvent.click(root)
-  expect(icon.classList).toContain('text-state-warning')
-  expect(face.textContent).toBe('Root access')
-  expect(face.classList).toContain('dark:text-state-warning')
-  expect(face.classList).not.toContain('text-state-warning')
+  const stop = radio(name)
+  const [face, icon] = [stop.firstElementChild!, stop.querySelector('svg')!]
+  expect(stop.dataset.tone).toBe(tone)
+  expect(icon.classList).not.toContain(`text-${ink}`)
+  expect(face.classList).not.toContain(`dark:text-${ink}`)
+  fireEvent.click(stop)
+  expect(icon.classList).toContain(`text-${ink}`)
+  expect(face.textContent).toBe(name)
+  expect(face.classList).toContain(`dark:text-${ink}`)
+  expect(face.classList).not.toContain(`text-${ink}`)
 })
 
-test('fills the track in the chosen tone from its start up to the chosen stop, which it meets square', () => {
+test('a plain stop keeps the chosen look', () => {
+  render(<Track />)
+  expect(radio('Default').dataset.tone).toBe('plain')
+  expect(radio('Default').firstElementChild!.className).toBe('flex items-center gap-1.5')
+})
+
+test('fills the track in a soft fill of the chosen stop\'s tone from its start up to it, which it meets square', () => {
   render(<Track />)
   const group = screen.getByRole('radiogroup', { name: 'Sandbox access' })
   const fill = group.querySelector<HTMLElement>('[data-indicator-key="fill:default"]')!
@@ -97,6 +102,10 @@ test('fills the track in the chosen tone from its start up to the chosen stop, w
   const [band, thumb] = [...group.querySelectorAll('[data-slot=sliding-indicator]')]
   expect(band.classList).toContain('bg-chosen')
   expect(thumb.classList).toContain('rounded-l-none')
+  fireEvent.click(radio('Root access'))
+  expect(band.classList).toContain('bg-state-warning-soft')
+  expect(band.classList).not.toContain('bg-chosen')
+  expect(thumb.classList).toContain('bg-chosen')
   fireEvent.click(radio('Isolated'))
   expect(group.querySelector('[data-indicator-key="fill:isolated"]')!.classList).toContain('w-0')
   expect(thumb.classList).not.toContain('rounded-l-none')

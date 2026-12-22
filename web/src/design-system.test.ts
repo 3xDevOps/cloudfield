@@ -251,11 +251,14 @@ describe.each([
     expect(contrast(over(colours.text, on, ring), colours[bg])).toBeGreaterThanOrEqual(3)
     expect(contrast(on, hover)).toBeGreaterThanOrEqual(1.2)
   })
-  // A chosen warning stop on a level track sits on the chosen fill over the track's soft well. Its icon is a mark; its
-  // name takes the warning ink only in the dark theme.
-  it('a chosen warning stop on its track', () => {
+  // A chosen stop on a level track sits on the chosen fill over the track's soft well. Its icon is a mark; its name
+  // takes its tone's ink only in the dark theme. The stops below it sit on its tone's soft fill.
+  it.each(['state-done', 'state-warning'])('a chosen %s stop on its track', (tone) => {
     const [token, share] = mixes.chosen
-    expect(contrast(colours['state-warning'], over(colours[token], colours.soft, share))).toBeGreaterThanOrEqual(theme === 'dark' ? 4.5 : 3)
+    expect(contrast(colours[tone], over(colours[token], colours.soft, share))).toBeGreaterThanOrEqual(theme === 'dark' ? 4.5 : 3)
+    const soft = Number(themeBlock(selector).match(/--tone-soft:\s*([\d.]+)%;/)?.[1]) / 100
+    expect(soft).toBeGreaterThan(0)
+    expect(contrast(colours['text-muted'], over(colours[tone], colours.soft, soft))).toBeGreaterThanOrEqual(4.5)
   })
   it('an unread sidebar title stands apart from a receding one', () => {
     expect(contrast(colours['text-unread'], colours['text-recede'])).toBeGreaterThanOrEqual(2)

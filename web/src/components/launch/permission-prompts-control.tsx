@@ -1,7 +1,9 @@
 import { useId } from 'react'
+import { levelTones, type LevelTone } from '@/components/ui/level-track'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { Tooltip } from '@/components/ui/tooltip'
 import type { AgentInfo, LaunchMode, PermissionPrompts } from '@/lib/types'
+import { cn } from '@/lib/utils'
 import { implicitAllow, stillAsked } from '@/routes/run/auto-allow'
 
 type State = PermissionPrompts['state']
@@ -10,6 +12,11 @@ const choices: { value: State; label: string }[] = [
   { value: 'ask', label: 'Ask me' },
   { value: 'allow', label: 'Always allow' },
 ]
+
+const tones: Record<State | 'default', LevelTone> = { ask: 'safe', default: 'plain', allow: 'warning' }
+
+/** How much the chosen value lets the agent do without asking. */
+export const promptTone = (selection: ReturnType<typeof permissionPromptSelection>) => tones[selection.selected ?? 'default']
 
 function promptDetail(agent: AgentInfo | undefined, mode: LaunchMode, choice: State | null, explicit: boolean) {
   const native = agent?.source !== 'shipped'
@@ -82,7 +89,7 @@ export function PermissionPromptsControl({ selection, onChange, disabled }: {
               // A click on the choice already shown is a pick too, which the group's change event does not report.
               onClick={() => onChange(choice.value)}
             >
-              {choice.label}
+              <span className={cn(choice.value === selected && levelTones[tones[choice.value]].name)}>{choice.label}</span>
               {choice.value === memberChoice && <span className="sr-only">Your setting</span>}
             </RadioPillsItem>
           ))}

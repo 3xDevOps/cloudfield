@@ -13,6 +13,7 @@ import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Avatar } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import { LevelBars } from '@/components/ui/level-bars'
+import { levelTones, type LevelTone } from '@/components/ui/level-track'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { SectionLabel } from '@/components/ui/section-label'
@@ -45,7 +46,8 @@ export function LaunchStations({ workspace, where, agent, guardrails, choices, o
   workspace?: Workspace
   where: { workspace?: ReactNode; branch?: ReactNode; name?: ReactNode; repos?: ReactNode }
   agent: AgentStation
-  guardrails: { sandbox?: ReactNode; prompts?: ReactNode; subsessions?: ReactNode; agents?: ReactNode; limits?: ReactNode }
+  /** The tones say how much the chosen sandbox access and permission prompts let the agent do. */
+  guardrails: { sandbox?: ReactNode; sandboxTone: LevelTone; prompts?: ReactNode; promptsTone: LevelTone; subsessions?: ReactNode; agents?: ReactNode; limits?: ReactNode }
   /** One key per station that changes with its choices; typed names and limits stay out, so typing pops no stop. */
   choices: string[]
   onKeyDownCapture: (event: KeyboardEvent<HTMLElement>) => void
@@ -72,8 +74,8 @@ export function LaunchStations({ workspace, where, agent, guardrails, choices, o
     ]],
     ['Agent', agentLines(agent)],
     ['Guardrails', [
-      { icon: guardrails.sandbox && <Shield />, content: guardrails.sandbox },
-      { icon: guardrails.prompts && <MessagesSquare />, content: guardrails.prompts },
+      { icon: guardrails.sandbox && <Shield className={levelTones[guardrails.sandboxTone].mark} />, content: guardrails.sandbox },
+      { icon: guardrails.prompts && <MessagesSquare className={levelTones[guardrails.promptsTone].mark} />, content: guardrails.prompts },
       { icon: guardrails.subsessions && <Network />, content: <>{guardrails.subsessions}{guardrails.agents}</>, end: guardrails.limits },
     ]],
   ]
