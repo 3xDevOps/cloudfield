@@ -78,6 +78,9 @@ func TestASessionOnWorkersKeepsItsPlacementByGeneration(t *testing.T) {
 		t.Fatalf("a release of a session that is placing: %v; want ErrConflict", err)
 	}
 
+	if made, madeErr := db.WorkerGenerationMade(ctx, run); madeErr != nil || made != 0 {
+		t.Fatalf("WorkerGenerationMade before any worker made a VM = %d, %v; want 0", made, madeErr)
+	}
 	if err = db.PlaceRunOnWorker(ctx, run, 1, "worker-a", workerNow); err != nil {
 		t.Fatal(err)
 	}
@@ -132,6 +135,9 @@ func TestASessionOnWorkersKeepsItsPlacementByGeneration(t *testing.T) {
 	}
 	if generation, err = db.ReserveWorkerGeneration(ctx, run, 1, workerNow); err != nil || generation != 2 {
 		t.Fatalf("the next reserve = %d, %v; want 2", generation, err)
+	}
+	if made, madeErr := db.WorkerGenerationMade(ctx, run); madeErr != nil || made != 1 {
+		t.Fatalf("WorkerGenerationMade after a release and a reserve = %d, %v; want 1", made, madeErr)
 	}
 }
 
