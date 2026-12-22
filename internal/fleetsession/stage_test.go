@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
@@ -160,8 +161,19 @@ func TestNothingIsDiscardedForAGenerationThatEndedHere(t *testing.T) {
 	if reply := h.create(ctx, h.stated(teamA, firstOfA, nil), createCall("op-create", 2)); reply.GetStatus() != hostcall.StatusDone {
 		t.Fatalf("the create = %v", reply)
 	}
-	// As a release leaves the checks once the machine holds no VM.
-	if err := h.s.worker.Destroy(l, "run-1", 1); err != nil {
+	// As a release leaves them: the machine holds no VM of the session,
+	// and the checks retired the generation.
+	gone, err := h.teams.Call(ctx, &hostpb.CallRequest{OpId: "op-destroy", RunId: "run-1", Generation: 1, Seq: 3, Op: "destroy"})
+	if err != nil || gone.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("the machine's removal = %v, %v", gone, err)
+	}
+	h.yard.mu.Lock()
+	delete(h.yard.vms, teamA+"-run-1")
+	h.yard.mu.Unlock()
+	if made, madeErr := h.teams.Made(ctx, "run-1"); madeErr != nil || made != 0 {
+		t.Fatalf("after the removal the machine holds generation %d, %v", made, madeErr)
+	}
+	if err = h.s.worker.Destroy(l, "run-1", 1); err != nil {
 		t.Fatal(err)
 	}
 	if ran, err := h.step(l, stagedFor(teamA), DiscardStep); !errors.Is(err, ErrStageHeld) || ran {
