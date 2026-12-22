@@ -2454,8 +2454,13 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
   the exact reason `subsession start` would give. It lists the limit, how many
   of this session's subsessions are busy and queued, and each agent on the
   owner's own account and on every account shared with the owner whose owner
-  reaches the session's workspaces, with its state: `ready`, `exhausted` (95% of
-  its quota used), `not-installed`, `not-signed-in` or `off` (the owner turned it
+  reaches the session's workspaces, with its state: `ready`, `exhausted` (no
+  login of the account that the subsession may use has usage left, each read at
+  95% of its quota or more; a login set to [spend usage
+  credits](agents.md#spend-usage-credits-at-the-plan-limit) counts as having
+  usage left unless its owner's session ran out on it in the last 30 minutes;
+  in a session launched with `--no-fallback`, an account with added Claude Code
+  logins never reads `exhausted`), `not-installed`, `not-signed-in` or `off` (the owner turned it
   off for subsessions, [teams.md](teams.md#choose-the-agents-subsessions-use)),
   with the sentence that says how to fix it. A `ready` login the server found signed out says so
   in its sentence. Each agent lists its `modes` and `default_mode`;

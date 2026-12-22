@@ -155,3 +155,56 @@ func TestPlanMountsHandsHiddenPathsToTheFileService(t *testing.T) {
 		t.Errorf("the file service's shares = %+v, want the home, writable, with its two hidden paths", p.home)
 	}
 }
+
+func TestPlanMountsBindsAHomeAnotherMachineServesToItsSocket(t *testing.T) {
+	dir, err := os.MkdirTemp("", "vmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	streams, open := filepath.Join(dir, "1023"), filepath.Join(dir, "open")
+	for _, d := range []string{streams, open} {
+		if err = os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		listen(t, filepath.Join(d, "home.sock"))
+	}
+	socket := filepath.Join(streams, "home.sock")
+	trusted := func(d string) bool { return d == streams }
+	mounts := []runtime.Mount{
+		{HostPath: socket, ContainerPath: "/home/agent", Kind: runtime.MountRemoteHome},
+		{HostPath: socket, ContainerPath: "/home/agent/.gitconfig", ReadOnly: true, Kind: runtime.MountRemoteHome},
+	}
+	p, err := planMounts(nil, mounts, false, dir, trusted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []guest.Mount{
+		{Volume: guest.VolumeHome, Source: "0", Target: "/home/agent"},
+		{Volume: guest.VolumeHome, Source: "1", Target: "/home/agent/.gitconfig", ReadOnly: true},
+	}
+	if !reflect.DeepEqual(p.mounts, want) {
+		t.Errorf("mounts = %+v, want %+v", p.mounts, want)
+	}
+	if link := p.links[filepath.Join(dir, vsockSocket)+"_1023"]; link != socket || len(p.links) != 1 {
+		t.Errorf("links = %v; want the file service's port at %s only", p.links, socket)
+	}
+	if p.homeConfig("1000:1000") != nil {
+		t.Error("a file service of this machine was planned for a home another machine serves")
+	}
+	for name, bad := range map[string][]runtime.Mount{
+		"a socket anyone may replace": {{HostPath: filepath.Join(open, "home.sock"), ContainerPath: "/home/agent", Kind: runtime.MountRemoteHome}},
+		"a path that is no socket":    {{HostPath: streams, ContainerPath: "/home/agent", Kind: runtime.MountRemoteHome}},
+		"a socket that is gone":       {{HostPath: filepath.Join(streams, "gone.sock"), ContainerPath: "/home/agent", Kind: runtime.MountRemoteHome}},
+		"a home of this machine too":  {mounts[0], {HostPath: open, ContainerPath: "/home/agent/notes"}},
+	} {
+		if _, err = planMounts(nil, bad, false, dir, trusted); err == nil {
+			t.Errorf("%s: planned", name)
+		}
+	}
+	second := filepath.Join(streams, "second.sock")
+	listen(t, second)
+	if _, err = planMounts(nil, append(mounts[:1:1], runtime.Mount{HostPath: second, ContainerPath: "/home/agent/x", Kind: runtime.MountRemoteHome}), false, dir, trusted); err == nil {
+		t.Error("a home served by two file services was planned")
+	}
+}

@@ -34,6 +34,10 @@ type plan struct {
 	// links maps each vsock.sock_<port> to the host socket Cloud Hypervisor
 	// connects to for that port.
 	links map[string]string
+	// remoteHome is the socket that reaches the file service of another
+	// machine, which serves remoteShares shares in place of home.
+	remoteHome   string
+	remoteShares int
 }
 
 // planMounts reads the host once per boot. Checkouts go over virtio-fs;
@@ -78,6 +82,19 @@ func planMounts(checkouts, mounts []runtime.Mount, nestedDocker bool, dir string
 		case runtime.MountServerBinary:
 			p.mounts = append(p.mounts, guest.Mount{Volume: guest.VolumeHelper, Source: ".", Target: m.ContainerPath, ReadOnly: true})
 			continue
+		case runtime.MountRemoteHome:
+			info, err := os.Stat(m.HostPath)
+			switch {
+			case err != nil:
+				return plan{}, fmt.Errorf("vm runtime: the socket of the home at %s: %w", m.ContainerPath, err)
+			case info.Mode()&fs.ModeSocket == 0 || !trusted(filepath.Dir(m.HostPath)):
+				return plan{}, fmt.Errorf("vm runtime: the home at %s is not reached by a socket in a directory only root writes", m.ContainerPath)
+			case p.remoteHome != "" && p.remoteHome != m.HostPath:
+				return plan{}, fmt.Errorf("vm runtime: the home at %s is served by a second file service", m.ContainerPath)
+			}
+			p.mounts = append(p.mounts, guest.Mount{Volume: guest.VolumeHome, Source: strconv.Itoa(p.remoteShares), Target: m.ContainerPath, ReadOnly: m.ReadOnly})
+			p.remoteHome, p.remoteShares = m.HostPath, p.remoteShares+1
+			continue
 		}
 		f, err := forwardedOf(m, trusted)
 		if err != nil {
@@ -100,7 +117,12 @@ func planMounts(checkouts, mounts []runtime.Mount, nestedDocker bool, dir string
 		p.mounts = append(p.mounts, guest.Mount{Volume: guest.VolumeHome, Source: strconv.Itoa(len(p.home)), Target: m.ContainerPath, ReadOnly: m.ReadOnly, Overlay: overlay, Pinned: pinned})
 		p.home = append(p.home, home.Share{Source: m.HostPath, Subpath: m.Subpath, ReadOnly: m.ReadOnly || overlay, NoSymlinks: m.NoSymlinks, Hidden: m.Hidden})
 	}
-	if len(p.home) > 0 {
+	switch {
+	case p.remoteHome != "" && len(p.home) > 0:
+		return plan{}, errors.New("vm runtime: a VM's home is served by this machine or by another, not by both")
+	case p.remoteHome != "":
+		p.links[vsock+"_"+strconv.Itoa(home.Port)] = p.remoteHome
+	case len(p.home) > 0:
 		p.links[vsock+"_"+strconv.Itoa(home.Port)] = filepath.Join(dir, homeSocket)
 	}
 	if nestedDocker {

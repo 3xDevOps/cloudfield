@@ -214,7 +214,13 @@ func (f *returning) reserve(t *testing.T, from int64) {
 }
 
 // refuse is a return that must not reach the installer.
-func (f *returning) refuse(t *testing.T, dst Released) error {
+func (f *returning) refuse(t *testing.T, dst Released) {
+	t.Helper()
+	_ = f.refusal(t, dst)
+}
+
+// refusal is the error of a return that must not reach the installer.
+func (f *returning) refusal(t *testing.T, dst Released) error {
 	t.Helper()
 	p, err := f.controller(t).RestoreReleased(t.Context(), dst, func(context.Context, Target, Restore) error {
 		t.Error("unexpected install")
@@ -336,7 +342,7 @@ func TestReleasedReturnIsOfOneSandboxAndOneRelease(t *testing.T) {
 func TestReleasedReturnWaitsForTheWorkersConfirmation(t *testing.T) {
 	f := newReturning(t, releaseCase{lostAnswer: true})
 	for range 2 {
-		if err := f.refuse(t, f.dst); !errors.Is(err, workerrelease.ErrUnconfirmed) {
+		if err := f.refusal(t, f.dst); !errors.Is(err, workerrelease.ErrUnconfirmed) {
 			t.Fatalf("a release with no answer: %v", err)
 		}
 	}
@@ -354,7 +360,7 @@ func TestReleasedReturnWaitsForTheWorkersConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = f.refuse(t, f.dst); !errors.Is(err, workerrelease.ErrUnconfirmed) {
+	if err = f.refusal(t, f.dst); !errors.Is(err, workerrelease.ErrUnconfirmed) {
 		t.Fatalf("another operation's confirmation: %v", err)
 	}
 }

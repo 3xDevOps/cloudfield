@@ -323,8 +323,8 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 
 	// One login: the default, read from the home; no row is written and
 	// agent login without --as says what it said before.
-	if out := logins(); out != "#  LOGIN    KIND  PLAN  EMAIL  ORGANISATION  USAGE   AUTOMATIC  SHARES  BILLED  YOUR SESSIONS\n"+
-		"1  default  -     -     -      -             5h 12%  on         on      -       0\n" {
+	if out := logins(); out != "#  LOGIN    KIND  PLAN  EMAIL  ORGANISATION  USAGE   AUTOMATIC  SHARES  CREDITS  BILLED  YOUR SESSIONS\n"+
+		"1  default  -     -     -      -             5h 12%  on         on      off      -       0\n" {
 		t.Fatalf("agent logins with only the default login:\n%s", out)
 	}
 	out, stderr, code := ada.cli("agent", "logins", "claude", "--json")
@@ -438,9 +438,9 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 		t.Fatalf("--as work again = %d:\n%s", code, shown)
 	}
 
-	if out := logins(); out != "#  LOGIN    KIND          PLAN  EMAIL                  ORGANISATION  USAGE   AUTOMATIC  SHARES  BILLED  YOUR SESSIONS\n"+
-		"1  default  -             -     -                      -             5h 12%  on         on      -       0\n"+
-		"2  work     subscription  max   ada@work.example.test  Test Org      5h 40%  on         on      -       0\n" {
+	if out := logins(); out != "#  LOGIN    KIND          PLAN  EMAIL                  ORGANISATION  USAGE   AUTOMATIC  SHARES  CREDITS  BILLED  YOUR SESSIONS\n"+
+		"1  default  -             -     -                      -             5h 12%  on         on      off      -       0\n"+
+		"2  work     subscription  max   ada@work.example.test  Test Org      5h 40%  on         on      off      -       0\n" {
 		t.Fatalf("agent logins after adding work:\n%s", out)
 	}
 
@@ -459,9 +459,9 @@ func TestIntegrationAgentLoginsCLI(t *testing.T) {
 			t.Fatalf("agent logins %v = %d %q %q; want %q", step.args, code, out, stderr, step.out)
 		}
 	}
-	if out := logins(); out != "#  LOGIN    KIND          PLAN  EMAIL                  ORGANISATION  USAGE   AUTOMATIC  SHARES  BILLED  YOUR SESSIONS\n"+
-		"1  job      subscription  max   ada@work.example.test  Test Org      5h 40%  off        off     -       0\n"+
-		"2  default  -             -     -                      -             5h 12%  on         on      -       0\n" {
+	if out := logins(); out != "#  LOGIN    KIND          PLAN  EMAIL                  ORGANISATION  USAGE   AUTOMATIC  SHARES  CREDITS  BILLED  YOUR SESSIONS\n"+
+		"1  job      subscription  max   ada@work.example.test  Test Org      5h 40%  off        off     off      -       0\n"+
+		"2  default  -             -     -                      -             5h 12%  on         on      off      -       0\n" {
 		t.Fatalf("agent logins after rename, order and auto:\n%s", out)
 	}
 

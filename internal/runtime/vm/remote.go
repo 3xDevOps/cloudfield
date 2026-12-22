@@ -1,11 +1,13 @@
 package vm
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"net"
+	"os"
 	"slices"
 	"sync"
 	"time"
@@ -43,12 +45,12 @@ type SessionStager interface {
 	// generation: its pack, its base and its branches, the same at every
 	// call. Where the VM sees it and whose it is are the create's to set.
 	Checkout(ctx context.Context, run string, generation int64) (*hostpb.CheckoutStage, error)
-	// Serve keeps what this server answers the streams of the VM of run
-	// at generation with: the file service's with files, nil for a VM
-	// with no home, and each port of ports at its socket here. It is
-	// called before each create is sent, with the same values at every
-	// attempt of a generation, so that they are held before the VM is
-	// made or booted. A generation that is never made is served nothing.
+	// Serve has this server answer the streams the VM of run at
+	// generation opens to it: the file service's with files, nil for a
+	// VM with no home, and each port of ports at its socket here. It is
+	// called once the create of that generation is answered as made, with
+	// the same values at every call, and the VM is not booted by this
+	// runtime before it answered nil.
 	Serve(ctx context.Context, run string, generation int64, files *home.Config, ports map[uint32]string) error
 }
 
@@ -89,6 +91,9 @@ type remoteVM struct {
 	// fresh is a boot this server asked for whose Main no attach has
 	// seen yet, as the engine's fresh.
 	fresh bool
+	// unserved is a VM a create of this runtime made whose home and
+	// sockets its SessionStager does not serve yet.
+	unserved bool
 	// groupFrozen is the host's last answer that its VM group is frozen, so a
 	// routed exec would stall on a frozen monitor; set from each List.
 	groupFrozen bool
@@ -313,12 +318,7 @@ func (m *remote) create(ctx context.Context, run string, host domain.HostID, gen
 	if err != nil {
 		return err
 	}
-	if staged {
-		if err = stager.Serve(ctx, run, generation, files, ports); err != nil {
-			return fmt.Errorf("vm runtime: serve the home and sockets of session %s: %w", run, err)
-		}
-	}
-	v := &remoteVM{run: run, host: host, generation: generation, spec: hs}
+	v := &remoteVM{run: run, host: host, generation: generation, spec: hs, unserved: staged}
 	m.mu.Lock()
 	m.vms[run] = v
 	m.mu.Unlock()
@@ -343,7 +343,29 @@ func (m *remote) create(ctx context.Context, run string, host domain.HostID, gen
 		v.host, v.generation = made, generation
 		m.mu.Unlock()
 	}
+	// A create asked again is answered by its machine as made and makes
+	// nothing, so a Serve that failed is tried again by the same create.
+	if staged {
+		if err = stager.Serve(ctx, run, generation, files, ports); err != nil {
+			return fmt.Errorf("vm runtime: serve the home and sockets of session %s: %w", run, err)
+		}
+		m.mu.Lock()
+		v.unserved = false
+		m.mu.Unlock()
+	}
 	return nil
+}
+
+// boot boots v's VM, which a create of this runtime made only once its
+// home and sockets are served.
+func (m *remote) boot(ctx context.Context, v *remoteVM) error {
+	m.mu.Lock()
+	unserved := v.unserved
+	m.mu.Unlock()
+	if unserved {
+		return fmt.Errorf("vm runtime: boot VM %s on machine %s: its home and sockets are not served yet", v.run, v.host)
+	}
+	return m.call(ctx, v, "boot")
 }
 
 // call sends op for v and, when the host says it came back interrupted or
@@ -579,6 +601,10 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 	}
 	files := &home.Config{UID: uid, GID: gid}
 	ports := map[uint32]string{}
+	// Its machine gives every such session scratch space and the managed
+	// settings file itself, and nothing in a spec says either: a session
+	// runs there only with exactly those two.
+	var scratch, settings bool
 	next := uint32(firstSocketPort)
 	for _, mount := range spec.Mounts {
 		switch mount.Kind {
@@ -596,11 +622,23 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 			hs.Cache = true
 			continue
 		case runtime.MountScratch:
-			return refuse("scratch space at " + mount.ContainerPath)
+			if scratch || mount.ContainerPath != runtime.SessionScratch {
+				return refuse("scratch space at " + mount.ContainerPath)
+			}
+			scratch = true
+			continue
 		case runtime.MountSeed:
 			return refuse("a file copied onto its state disk at each boot")
 		case runtime.MountRootFile:
-			return refuse("a file written as root at each boot")
+			data, readErr := os.ReadFile(mount.HostPath)
+			if readErr != nil {
+				return nil, nil, nil, fmt.Errorf("vm runtime: read the file a session gets at %s: %w", mount.ContainerPath, readErr)
+			}
+			if settings || mount.ContainerPath != runtime.SessionSettingsTarget || !bytes.Equal(data, runtime.SessionSettings()) {
+				return refuse("a file written as root at " + mount.ContainerPath)
+			}
+			settings = true
+			continue
 		case runtime.MountServerBinary:
 			return refuse("the server's binary at " + mount.ContainerPath)
 		}
@@ -636,6 +674,9 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 		}
 		hs.Home = append(hs.Home, &hostpb.HomeShare{Target: mount.ContainerPath, ReadOnly: mount.ReadOnly})
 		files.Shares = append(files.Shares, home.Share{Source: mount.HostPath, Subpath: mount.Subpath, ReadOnly: mount.ReadOnly, NoSymlinks: mount.NoSymlinks, Hidden: mount.Hidden})
+	}
+	if !scratch || !settings {
+		return refuse("no scratch space at " + runtime.SessionScratch + " or no managed settings file")
 	}
 	if len(files.Shares) == 0 {
 		files = nil
