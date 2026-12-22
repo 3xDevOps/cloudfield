@@ -48,6 +48,16 @@ var (
 // before keep runs: it removes only what was staged for a create that
 // made nothing. Any other step is then refused.
 //
+// One create that is written down made nothing all the same: the one the
+// machine refused, at its admit or at its turn, before it made a VM, which
+// Create has the checks write down once the machine's record of calls
+// holds the refusal. A discard for exactly that create is kept while the
+// machine holds no VM of the session, and the checks then retire the
+// create's record as a release does: the generation and its statement
+// stay used, and no admission is answered for it. The same discard again
+// is kept again. A create the machine failed, stopped during or never
+// answered is not such a create.
+//
 // A stage or a fresh checkout that this machine kept and is asked again,
 // with the request it was asked then (StageRequest), is answered as kept
 // without running keep, once the disks of exactly b's create read as
@@ -76,7 +86,8 @@ func (r *Residents) Staged(ctx context.Context, l *workercheck.Link, b hostvm.Bi
 		return err
 	}
 	defer leave()
-	if err = r.unmade(ctx, l, b); err != nil {
+	retire, err := r.unmade(ctx, l, b, step == DiscardStep)
+	if err != nil {
 		if step == DiscardStep {
 			return fmt.Errorf("%w: %w", ErrStageHeld, err)
 		}
@@ -107,8 +118,18 @@ func (r *Residents) Staged(ctx context.Context, l *workercheck.Link, b hostvm.Bi
 			return fmt.Errorf("%w: %w", ErrStageRefused, err)
 		}
 	}
-	if err = keep(); err != nil || request == "" {
+	if err = keep(); err != nil {
 		return err
+	}
+	if retire {
+		if err = r.sessions.worker.Destroy(l, b.Run, b.Generation); err != nil {
+			// The reason may name this machine's paths.
+			slog.Warn("fleet sessions: the checks did not retire a create the machine refused", "team", l.Team, "session", b.Run, "generation", b.Generation, "error", err)
+			return errors.New("fleet sessions: what was staged is discarded, and the create's record is not retired: ask again")
+		}
+	}
+	if request == "" {
+		return nil
 	}
 	// The step is kept whether or not its request could be written down:
 	// one that could not is not answered from the record when asked again.
@@ -259,24 +280,47 @@ func (k *stages) forget(b hostvm.Binding) error {
 // generation ended here, and the machine holds no VM of the session,
 // whoever made it. What cannot be read counts as made. The session's turn
 // is held, and ctx carries l.
-func (r *Residents) unmade(ctx context.Context, l *workercheck.Link, b hostvm.Binding) error {
-	switch _, err := r.sessions.worker.VM(l, b.Run); {
-	case err == nil:
-		return errors.New("the session has a create on this machine")
-	case !errors.Is(err, workercheck.ErrNoSuchSession):
-		return errors.New("the session's record on this machine cannot be read")
+//
+// For a discard, a record of exactly b's create that the checks wrote
+// down as refused by the machine before it made a VM
+// (workercheck.VMRecord.Unmade) is no create that made something, whether
+// it stands or has ended. standing says such a record stands, for the
+// discard to retire. The machine must still hold no VM of the session.
+func (r *Residents) unmade(ctx context.Context, l *workercheck.Link, b hostvm.Binding, discard bool) (standing bool, err error) {
+	nothing := func(record workercheck.VMRecord) bool {
+		return discard && record.Unmade && record.Generation == b.Generation && record.Grant == b.Create
 	}
-	switch _, err := r.sessions.worker.Admitted(l, b.Run, b.Generation); {
-	case err == nil:
-		return errors.New("the generation was made on this machine before")
-	case !errors.Is(err, workercheck.ErrNoSuchSession):
-		return errors.New("what the generation was admitted under here cannot be read")
+	record, err := r.sessions.worker.VM(l, b.Run)
+	if err == nil && discard && !record.Unmade && record.Generation == b.Generation && record.Grant == b.Create {
+		// A refusal the machine's record holds and the checks do not, as
+		// where this machine stopped between the two.
+		if record.Call != "" {
+			r.refusedUnmade(ctx, l, record, record.Call)
+		}
+		r.refusedUnmade(ctx, l, record, "create")
+		record, err = r.sessions.worker.VM(l, b.Run)
 	}
-	switch made, err := r.teams.Made(ctx, b.Run); {
+	switch {
+	case err == nil && !nothing(record):
+		return false, errors.New("the session has a create on this machine")
+	case err != nil && !errors.Is(err, workercheck.ErrNoSuchSession):
+		return false, errors.New("the session's record on this machine cannot be read")
+	}
+	standing = err == nil
+	if !standing {
+		switch record, err = r.sessions.worker.Ended(l, b.Run, b.Generation); {
+		case err == nil && !nothing(record):
+			return false, errors.New("the generation was made on this machine before")
+		case err != nil && !errors.Is(err, workercheck.ErrNoSuchSession):
+			return false, errors.New("what became of the generation here cannot be read")
+		}
+	}
+	made, err := r.teams.Made(ctx, b.Run)
+	switch {
 	case err != nil:
-		return errors.New("this machine cannot read the session's VM")
+		return false, errors.New("this machine cannot read the session's VM")
 	case made != 0:
-		return errors.New("the session has a VM on this machine")
+		return false, errors.New("the session has a VM on this machine")
 	}
-	return nil
+	return standing, nil
 }
