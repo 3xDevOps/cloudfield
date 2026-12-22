@@ -516,6 +516,12 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			_, readErr := w.madeOf(ctx, r)
 			return readErr
 		},
+		LeftNothing: func(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error {
+			if r.Request.Session != string(run) {
+				return workerplacement.ErrReserved
+			}
+			return s.leftNothing(ctx, r)
+		},
 		Routed: s.routed, HandedOver: s.handedOver, Ended: s.streams.Ended, Released: s.released,
 		Held:     linkwire.IsTeamHeld,
 		Recovery: recovery, Points: db, State: state,
