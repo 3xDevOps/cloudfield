@@ -272,7 +272,15 @@ func (l *Lifecycle) kept(ctx context.Context, run domain.RunID) (func(), error) 
 // its time to start with a worker selected, only that worker says whether
 // the sandbox exists: Reconcile asks it.
 func (l *Lifecycle) Create(ctx context.Context, run domain.RunID, spec *hostpb.HostSpec, class string, endBy time.Time) (store.WorkerPlacement, error) {
-	return l.create(ctx, run, spec, class, endBy, false)
+	return l.create(ctx, run, spec, class, endBy, fresh)
+}
+
+// Make is Create for a session no worker ever made a sandbox of and
+// Return for every other, chosen from the session's record under the
+// operation's own hold. A session whose record does not bear a return out
+// is refused as Return refuses it: nothing is made anew for it.
+func (l *Lifecycle) Make(ctx context.Context, run domain.RunID, spec *hostpb.HostSpec, class string, endBy time.Time) (store.WorkerPlacement, error) {
+	return l.create(ctx, run, spec, class, endBy, byRecord)
 }
 
 // Return makes, and does not start, the next sandbox of run, a session
@@ -284,10 +292,17 @@ func (l *Lifecycle) Create(ctx context.Context, run domain.RunID, spec *hostpb.H
 // which was confirmed, and one whose record of it is not of the newest
 // generation a worker made are refused before anything is reserved.
 func (l *Lifecycle) Return(ctx context.Context, run domain.RunID, spec *hostpb.HostSpec, class string, endBy time.Time) (store.WorkerPlacement, error) {
-	return l.create(ctx, run, spec, class, endBy, true)
+	return l.create(ctx, run, spec, class, endBy, fromRelease)
 }
 
-func (l *Lifecycle) create(ctx context.Context, run domain.RunID, spec *hostpb.HostSpec, class string, endBy time.Time, saved bool) (store.WorkerPlacement, error) {
+// The sources a sandbox's checkout and state are made from.
+const (
+	fresh = iota
+	fromRelease
+	byRecord
+)
+
+func (l *Lifecycle) create(ctx context.Context, run domain.RunID, spec *hostpb.HostSpec, class string, endBy time.Time, source int) (store.WorkerPlacement, error) {
 	none := store.WorkerPlacement{}
 	ctx, release, err := l.hold(ctx, run)
 	if err != nil {
@@ -305,6 +320,7 @@ func (l *Lifecycle) create(ctx context.Context, run domain.RunID, spec *hostpb.H
 	if err != nil {
 		return none, err
 	}
+	saved := source == fromRelease || source == byRecord && made != 0
 	var src store.WorkerReturn
 	switch {
 	case p.State == store.WorkerPlaced:

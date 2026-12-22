@@ -21,6 +21,9 @@ import (
 //
 // A sandbox on a worker is made, started, paused, resumed and stopped
 // through it and never removed: it leaves its worker by a Release alone.
+// A create is the session's first, with its checkout made anew, only
+// while no worker ever made a sandbox of it; every later one is a return
+// from the release the session's record keeps, or is refused.
 type Hosts struct {
 	Life *Lifecycle
 	// Class is the class of every sandbox made, and EndBy the latest it
@@ -90,7 +93,7 @@ func (h Hosts) Call(ctx context.Context, _ domain.HostID, req *hostpb.CallReques
 	case "admit":
 	case "create":
 		var p store.WorkerPlacement
-		p, err = h.Life.Create(ctx, run, req.GetSpec(), h.Class, h.EndBy(h.Life.cfg.Now()))
+		p, err = h.Life.Make(ctx, run, req.GetSpec(), h.Class, h.EndBy(h.Life.cfg.Now()))
 		if err == nil && p.Generation != req.GetGeneration() {
 			err = fmt.Errorf("worker lifecycle: session %s was made at generation %d, and the call names %d", run, p.Generation, req.GetGeneration())
 		}
