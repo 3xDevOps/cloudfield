@@ -401,7 +401,7 @@ func (s *Scheduler) KeepForParent(ctx context.Context, run, parent domain.RunID,
 	if err != nil {
 		return nil, fmt.Errorf("scheduler: read session %s's unpublished branches: %w", run, err)
 	}
-	if !slices.ContainsFunc(rows, func(row domain.PublishRefusal) bool { return row.Outcome == domain.PublishCheckoutKept }) {
+	if !slices.ContainsFunc(rows, checkoutKept) {
 		return nil, refuse("session %s has no kept checkout", run)
 	}
 	keepCtx, cancel := context.WithTimeout(ctx, protocol.RunRepublishTimeout)
@@ -478,6 +478,8 @@ func (s *Scheduler) DiscardKeptForParent(ctx context.Context, run, parent domain
 	return held, keptBusyForParent(run, err)
 }
 
+func checkoutKept(row domain.PublishRefusal) bool { return row.Outcome == domain.PublishCheckoutKept }
+
 // keptBusyForParent words errKeptBusy for the parent of run, which can only
 // try again.
 func keptBusyForParent(run domain.RunID, err error) error {
@@ -516,6 +518,11 @@ func (s *Scheduler) discardKept(ctx context.Context, run domain.RunID, actor dom
 	}
 	if len(rows) == 0 {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s has no kept checkout to discard", run)}
+	}
+	// The parent was told of a kept checkout alone, not of a commit or a
+	// publish that failed, which the server tries again.
+	if by != "" && !slices.ContainsFunc(rows, checkoutKept) {
+		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s has no kept checkout", run)}
 	}
 	// Discard removes every checkout, even one without a refusal row.
 	// Commit the selection change first so a restart between removals
