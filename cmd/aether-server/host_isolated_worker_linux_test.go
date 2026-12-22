@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"math"
 	"strings"
 	"testing"
@@ -43,7 +42,7 @@ func TestIsolatedWorkerInputs(t *testing.T) {
 			Certificate: inventoryv1.CertificateDigest(joined.MachineCertificate),
 		},
 		BuildSHA256: build, Revision: "r1", Settings: *p.Slices, Share: p.Share,
-		Addresses: p.Addresses, CheckAddresses: p.CheckAddresses, Certificate: certificateNamed(t, "worker.example"),
+		TakeAddresses: p.TakeAddresses, Certificate: certificateNamed(t, "worker.example"),
 		Placement: fleetlink.Endpoint{URL: "https://10.0.0.1:9443", Pin: "sha256:" + strings.Repeat("B", 42) + "A"},
 		StateName: p.StateName, StateTarget: p.StateTarget,
 	}
@@ -74,8 +73,7 @@ func TestIsolatedWorkerInputs(t *testing.T) {
 		"other observation": func(i *workerInputs) { i.BuildSHA256 = strings.Repeat("b", 64) },
 		"no revision":       func(i *workerInputs) { i.Revision = "" },
 		"no share":          func(i *workerInputs) { i.Share = nil },
-		"no address set":    func(i *workerInputs) { i.Addresses = nil },
-		"no current head":   func(i *workerInputs) { i.CheckAddresses = nil },
+		"no address set":    func(i *workerInputs) { i.TakeAddresses = nil },
 		"no certificate":    func(i *workerInputs) { i.Certificate = tls.Certificate{} },
 		"root mount":        func(i *workerInputs) { i.StateTarget = "/" },
 		"outside state":     func(i *workerInputs) { i.StateName = "../state" },
@@ -89,12 +87,6 @@ func TestIsolatedWorkerInputs(t *testing.T) {
 	writeHostFile(t, dir, "fleet.json", joined)
 	lifted := false
 	lift := func(context.Context) error { lifted = true; return nil }
-	changed := errors.New("address head advanced")
-	parts.CheckAddresses = func(context.Context) error { return changed }
-	if err := parts.lift(t.Context(), dir, lift); !errors.Is(err, changed) || lifted {
-		t.Fatalf("changed address evidence: %v, lifted %t", err, lifted)
-	}
-	parts.CheckAddresses = in.CheckAddresses
 	renewed := *joined
 	renewed.MachineCertificate = "second"
 	writeHostFile(t, dir, "fleet.json", &renewed)

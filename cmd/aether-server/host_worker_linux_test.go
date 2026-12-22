@@ -278,6 +278,14 @@ var syntheticAddresses = []netip.Addr{
 	netip.MustParseAddr("198.51.100.7"), netip.MustParseAddr("198.51.100.9"),
 }
 
+type trialAddresses struct{}
+
+func (trialAddresses) Addresses() []netip.Addr { return syntheticAddresses }
+func (trialAddresses) Lift(ctx context.Context, lift func(context.Context) error) error {
+	return lift(ctx)
+}
+func (trialAddresses) Abandon() {}
+
 // syntheticParts is every part of a machine that makes session VMs, with
 // round figures and no fleet behind them: two teams with a part each of a
 // machine of two cores.
@@ -307,10 +315,9 @@ func syntheticParts() workerParts {
 			weight.Paused, weight.Stopped = 0, 0
 			return admission, weight, nil
 		},
-		Addresses:      func() ([]netip.Addr, error) { return syntheticAddresses, nil },
-		CheckAddresses: func(context.Context) error { return nil },
-		Inventory:      noInventory{},
-		StateName:      "var/lib/state", StateTarget: "/var/lib/state",
+		TakeAddresses: func(context.Context, []netip.Addr) (workerstart.AddressAttempt, error) { return trialAddresses{}, nil },
+		Inventory:     noInventory{},
+		StateName:     "var/lib/state", StateTarget: "/var/lib/state",
 	}
 }
 
@@ -325,7 +332,7 @@ func TestAWorkerWithEveryPartStillNeedsItsUnit(t *testing.T) {
 		t.Fatalf("a machine with every part lacks one: %v", err)
 	}
 	lacking := parts
-	lacking.Addresses = nil
+	lacking.TakeAddresses = nil
 	if err := lacking.check(); err == nil || !strings.Contains(err.Error(), "the addresses its VMs must not reach") {
 		t.Errorf("a machine with no set of addresses = %v", err)
 	}
@@ -357,7 +364,8 @@ func TestAWorkerWithEveryPartStillNeedsItsUnit(t *testing.T) {
 		t.Fatal(err)
 	}
 	held := []workerstart.Controller{{Team: "team-a", Address: "a.example:443"}}
-	if err = kept.Starting(t.Context(), parts.Addresses, syntheticAddresses[:1], held); err != nil || len(sets) != 1 || !slices.Equal(sets[0], syntheticAddresses) {
+	pass := func(context.Context) error { return nil }
+	if err = kept.ThawVerified(t.Context(), pass, parts.TakeAddresses, syntheticAddresses[:1], func() []workerstart.Controller { return held }, pass, pass); err != nil || len(sets) != 1 || !slices.Equal(sets[0], syntheticAddresses) {
 		t.Fatalf("the start's set = %v, with %v, want %v", err, sets, syntheticAddresses)
 	}
 }

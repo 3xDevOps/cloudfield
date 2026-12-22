@@ -114,6 +114,45 @@ func Thaw(ctx context.Context, hold, cover, prepare, lift func(context.Context) 
 	return nil
 }
 
+// AddressAttempt binds one verified delivery to its installation. Lift
+// confirms the installed set against the independent head before calling
+// the supplied function. Abandon is safe after Lift.
+type AddressAttempt interface {
+	Addresses() []netip.Addr
+	Lift(context.Context, func(context.Context) error) error
+	Abandon()
+}
+
+type TakeAddresses func(context.Context, []netip.Addr) (AddressAttempt, error)
+
+// ThawVerified takes a new delivery under hold. Only this attempt can
+// authorize lifting the hold, even when another publication arrives.
+func (k *Apart) ThawVerified(ctx context.Context, hold func(context.Context) error, take TakeAddresses,
+	service []netip.Addr, controllers func() []Controller, prepare, lift func(context.Context) error) error {
+	var attempt AddressAttempt
+	defer func() {
+		if attempt != nil {
+			attempt.Abandon()
+		}
+	}()
+	return Thaw(ctx, hold, func(ctx context.Context) error {
+		k.mu.Lock()
+		retained := slices.Clone(k.known)
+		k.mu.Unlock()
+		a, err := take(ctx, retained)
+		if err != nil {
+			return fmt.Errorf("host serve: take the protected addresses: %w", err)
+		}
+		if a == nil {
+			return errors.New("host serve: missing verified addresses")
+		}
+		attempt = a
+		return k.Starting(ctx, func() ([]netip.Addr, error) { return a.Addresses(), nil }, service, controllers())
+	}, prepare, func(ctx context.Context) error {
+		return attempt.Lift(ctx, lift)
+	})
+}
+
 // Starting keeps the VMs off every address of whole, which is the set
 // the fleet verified, off the fleet service and off the controller of
 // every order this machine holds, in one call, before any VM runs. A set

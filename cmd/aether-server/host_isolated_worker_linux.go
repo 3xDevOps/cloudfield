@@ -23,12 +23,13 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
 	"github.com/3xDevOps/cloudfield/internal/wakepool"
+	"github.com/3xDevOps/cloudfield/internal/workerstart"
 	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
 )
 
 // The launcher verifies these inputs for one enrolment. Share reads the
-// signed allocation at Revision. CheckAddresses checks the independent
-// current head against the set returned by Addresses, including retirements.
+// signed allocation at Revision. TakeAddresses retains a single
+// verified attempt through installation and the independent head check.
 type workerInputs struct {
 	Enrolment              inventoryv1.Enrolment
 	BuildSHA256            string
@@ -36,8 +37,7 @@ type workerInputs struct {
 	Revision               string
 	Settings               teamslice.Settings
 	Share                  func(teamkey.Key) (fleetsession.Share, bool, error)
-	Addresses              func() ([]netip.Addr, error)
-	CheckAddresses         func(context.Context) error
+	TakeAddresses          workerstart.TakeAddresses
 	Placement              fleetlink.Endpoint
 	Certificate            tls.Certificate
 }
@@ -95,7 +95,7 @@ func (in workerInputs) parts(dir string, joined *fleetlink.Joined, build string)
 			m, err := workerCapacity(fleetlink.VMStore(dir))
 			return fleetsession.Basis{Revision: in.Revision, Settings: in.Settings, Machine: m}, err
 		},
-		Addresses: in.Addresses, CheckAddresses: in.CheckAddresses, Inventory: inventory,
+		TakeAddresses: in.TakeAddresses, Inventory: inventory,
 		StateName: in.StateName, StateTarget: in.StateTarget,
 	}
 	if err := parts.check(); err != nil {

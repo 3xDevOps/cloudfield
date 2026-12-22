@@ -252,3 +252,96 @@ func TestAStartThatFailsLeavesTheVMsFrozen(t *testing.T) {
 		}
 	}
 }
+
+type addressTrial struct {
+	set                []netip.Addr
+	headErr            error
+	checked, abandoned bool
+}
+
+func (a *addressTrial) Addresses() []netip.Addr { return a.set }
+func (a *addressTrial) Abandon()                { a.abandoned = true }
+func (a *addressTrial) Lift(ctx context.Context, lift func(context.Context) error) error {
+	a.checked = true
+	if a.headErr != nil {
+		return a.headErr
+	}
+	return lift(ctx)
+}
+
+func TestVerifiedThawRetainsOneAttempt(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "kept.json")
+	old, newer := netip.MustParseAddr("192.0.2.4"), netip.MustParseAddr("192.0.2.7")
+	before, err := OpenApart(path, func(context.Context, []netip.Addr) error { return nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := before.Cover(ctx, []netip.Addr{old}); err != nil {
+		t.Fatal(err)
+	}
+	fail := errors.New("stop")
+	// A failed installation or head check must retain the union on restart.
+	want := []netip.Addr{old}
+	for _, stage := range []string{"hold", "delivery", "install", "prepare", "head", "lift", "ok"} {
+		t.Run(stage, func(t *testing.T) {
+			held, installed, prepared, lifted := false, false, false, false
+			a := &addressTrial{set: []netip.Addr{newer}}
+			k, err := OpenApart(path, func(_ context.Context, set []netip.Addr) error {
+				if !held || !slices.Equal(set, []netip.Addr{old, newer}) {
+					t.Fatalf("held %v, installed %v", held, set)
+				}
+				want = []netip.Addr{old, newer}
+				if stage == "install" {
+					return fail
+				}
+				installed = true
+				return nil
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = k.ThawVerified(ctx, func(context.Context) error {
+				if stage == "hold" {
+					return fail
+				}
+				held = true
+				return nil
+			}, func(_ context.Context, retained []netip.Addr) (AddressAttempt, error) {
+				if !held || !slices.Equal(retained, want) {
+					t.Fatalf("held %v, retained %v, want %v", held, retained, want)
+				}
+				retained[0] = newer
+				if stage == "delivery" {
+					return nil, fail
+				}
+				return a, nil
+			}, nil, func() []Controller { return nil }, func(context.Context) error {
+				if !installed {
+					t.Fatal("prepared before installation")
+				}
+				if stage == "prepare" {
+					return fail
+				}
+				if stage == "head" {
+					a.headErr = fail
+				}
+				prepared = true
+				return nil
+			}, func(context.Context) error {
+				if !prepared || !a.checked || a.abandoned {
+					t.Fatal("lift before head check or after abandon")
+				}
+				if stage == "lift" {
+					return fail
+				}
+				lifted = true
+				return nil
+			})
+			if (stage == "ok" && err != nil) || (stage != "ok" && !errors.Is(err, fail)) ||
+				lifted != (stage == "ok") || a.checked != prepared || a.abandoned != (stage != "hold" && stage != "delivery") {
+				t.Fatalf("err %v, lifted %v, attempt %+v", err, lifted, a)
+			}
+		})
+	}
+}

@@ -57,14 +57,9 @@ type workerParts struct {
 	Basis   func() (fleetsession.Basis, error)
 	Share   func(team teamkey.Key) (fleetsession.Share, bool, error)
 	Project fleetsession.Projection
-	// Addresses is every address no VM of this machine may reach, whole
-	// and from what the fleet verified: each machine of the cell, and each
-	// service and controller of every team, those being retired too. The
-	// orders this machine holds do not name them all, so a machine with
-	// no such set lets no VM run.
-	Addresses func() ([]netip.Addr, error)
-	// CheckAddresses confirms the installed set is still current before lift.
-	CheckAddresses func(context.Context) error
+	// TakeAddresses takes the whole protected set, including retiring
+	// machines and controllers, and binds it to the check before thaw.
+	TakeAddresses workerstart.TakeAddresses
 	// Inventory carries this machine's inventory to the fleet service.
 	Inventory interface {
 		workerinventory.Exchange
@@ -81,7 +76,7 @@ func (p workerParts) check() error {
 	if p.Slices == nil || p.Basis == nil || p.Share == nil || p.Project == nil {
 		missing = append(missing, "the operator's values for a team's slice and its part of this machine")
 	}
-	if p.Addresses == nil || p.CheckAddresses == nil {
+	if p.TakeAddresses == nil {
 		missing = append(missing, "the addresses its VMs must not reach")
 	}
 	if p.Inventory == nil {
@@ -395,14 +390,14 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 			err = errors.Join(err, proxy.Close())
 		}
 	}()
-	err = workerstart.Thaw(ctx, sessions.Recover,
-		func(covering context.Context) error {
+	err = apart.ThawVerified(ctx, sessions.Recover, parts.TakeAddresses, service,
+		func() []workerstart.Controller {
 			held := sessions.HeldTargets()
 			controllers := make([]workerstart.Controller, 0, len(held))
 			for _, target := range held {
 				controllers = append(controllers, workerstart.Controller{Team: target.Team, Address: target.Address})
 			}
-			return apart.Starting(covering, parts.Addresses, service, controllers)
+			return controllers
 		},
 		func(preparing context.Context) error {
 			_, prepareErr := proxy.Prepare(preparing)
@@ -529,9 +524,6 @@ func (p workerParts) lift(ctx context.Context, dir string, lift func(context.Con
 		current.WorkerID != j.WorkerID || current.MachineCertificate != j.MachineCertificate ||
 		current.Anchor != j.Anchor || current.Settings.BuildSHA256 != j.Settings.BuildSHA256 {
 		return errors.New("host serve: the worker enrolment or build changed during startup")
-	}
-	if err := p.CheckAddresses(ctx); err != nil {
-		return fmt.Errorf("host serve: confirm the installed addresses: %w", err)
 	}
 	return lift(ctx)
 }
