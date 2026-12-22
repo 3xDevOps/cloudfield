@@ -609,6 +609,8 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
           data={older ? [null, ...flat] : flat}
           shift={shift}
           bufferSize={readAhead}
+          // virtua looks no rows ahead while it estimates row sizes, and without this it starts again from kept ones.
+          itemSize={cache && 40}
           keepMounted={focusedIndex >= 0 ? [focusedIndex + Number(older)] : undefined}
           onScroll={(offset) => {
             const handle = list.current

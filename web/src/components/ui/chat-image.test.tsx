@@ -60,6 +60,32 @@ test('a picture whose row scrolled away comes back at once, at its size, without
   expect(api.devArtifactDownload).toHaveBeenCalledTimes(1)
 })
 
+test('an open picture stays when a session is deleted, and goes when access changes', async () => {
+  render(preview('![Desktop](sandbox:/tmp/a.png)'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Open Desktop full size' }))
+  act(() => useStore.getState().noteReachChange())
+  expect(screen.getByRole('dialog', { name: 'Desktop' })).toBeDefined()
+  expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+  act(() => useStore.getState().noteAccessChange())
+  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1)
+  await screen.findByAltText('Desktop')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(api.devArtifactDownload).toHaveBeenCalledTimes(2)
+})
+
+test('the pictures shown longest ago go once those kept weigh too much', async () => {
+  const large = new Blob(['picture'], { type: 'image/png' })
+  Object.defineProperty(large, 'size', { value: 8 * 1024 * 1024 })
+  vi.mocked(api.devArtifactDownload).mockResolvedValue(large)
+  vi.mocked(URL.createObjectURL).mockImplementation(() => `blob:${vi.mocked(URL.createObjectURL).mock.calls.length}`)
+  for (let shot = 1; shot <= 33; shot++) {
+    const row = render(preview(`![Shot](/tmp/${shot}.png)`, 'run_1', 'm1'))
+    await screen.findByAltText('Shot')
+    row.unmount()
+  }
+  expect(vi.mocked(URL.revokeObjectURL).mock.calls).toEqual([['blob:1']])
+})
+
 test('a later message shows what its path holds by then, and the earlier one keeps its picture', async () => {
   let made = 0
   vi.mocked(URL.createObjectURL).mockImplementation(() => `blob:${++made}`)
@@ -70,26 +96,28 @@ test('a later message shows what its path holds by then, and the earlier one kee
   await vi.waitFor(() => expect(screen.getAllByAltText('Shot').map((image) => image.getAttribute('src'))).toEqual(['blob:1', 'blob:2']))
 })
 
-test('pictures nearest the screen load first, in the place of those scrolled past', async () => {
+test.each(['/tmp', '/workspace'])('%s pictures nearest the screen load first, in the place of those scrolled past', async (root) => {
   const signals = new Map<string, AbortSignal>()
-  vi.mocked(api.devArtifactDownload).mockImplementation(({ artifact_id }, signal) => new Promise((_, reject) => {
-    signals.set(atob(artifact_id.slice(4)), signal!)
+  const read = (path: string, signal?: AbortSignal) => new Promise<never>((_, reject) => {
+    signals.set(/\d+/.exec(path)![0], signal!)
     signal!.addEventListener('abort', () => reject(signal!.reason))
-  }))
+  })
+  vi.mocked(api.devArtifactDownload).mockImplementation(({ artifact_id }, signal) => read(atob(artifact_id.slice(4)), signal))
+  vi.mocked(api.filesDownload).mockImplementation(({ path }, signal) => read(path, signal))
   const tops: Record<string, number> = {}
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     const top = tops[/\d+/.exec(this.textContent)![0]]!
     return { top, bottom: top } as DOMRect
   })
-  const shots = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `![${from + i}](/tmp/${from + i}.png)`).join('\n\n')
+  const shots = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => `![${from + i}](${root}/${from + i}.png)`).join('\n\n')
   for (let shot = 0; shot < 6; shot++) tops[shot] = -500 * (6 - shot)
   const passed = render(preview(shots(0, 6)))
-  await vi.waitFor(() => expect([...signals.keys()]).toEqual(['/tmp/5.png', '/tmp/4.png', '/tmp/3.png', '/tmp/2.png']))
+  await vi.waitFor(() => expect([...signals.keys()]).toEqual(['5', '4', '3', '2']))
   passed.unmount()
   expect([...signals.values()].some((signal) => signal.aborted)).toBe(false)
   Object.assign(tops, { 6: 3000, 7: 400 })
   render(preview(shots(6, 8)))
-  await vi.waitFor(() => expect([...signals.keys()].slice(4)).toEqual(['/tmp/7.png', '/tmp/6.png']))
+  await vi.waitFor(() => expect([...signals.keys()].slice(4)).toEqual(['7', '6']))
   expect([...signals.values()].filter((signal) => signal.aborted)).toHaveLength(2)
 })
 

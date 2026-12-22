@@ -25,9 +25,28 @@ test('pictures load before they scroll into view, and scrolling back does not lo
   await expect(log.getByText('pong').first()).toBeVisible({ timeout: 60_000 })
   const interrupt = page.getByRole('button', { name: 'Interrupt the agent' })
   const box = page.getByRole('combobox', { name: 'Message the agent' })
+  const file = (n: number) => `echo ${png} | base64 -d > /tmp/shot-${n}.png`
+
+  // While its pictures load, a table is no wider than the column.
+  let release = () => {}
+  const held = new Promise<void>((resolve) => { release = resolve })
+  await page.route('**/artifacts/**', async (route) => {
+    await held
+    await route.continue()
+  })
+  await expect(interrupt).toBeHidden()
+  await box.fill(`run: ${file(0)}; printf '| Before | After |\\n| --- | --- |\\n| ![Old](sandbox:/tmp/shot-0.png) | ![New](sandbox:/tmp/shot-0.png) |\\n'`)
+  await box.press('Enter')
+  const table = log.getByRole('table')
+  await expect(table.getByText('Loading New…')).toBeVisible()
+  expect(await table.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0)
+  release()
+  await expect(table.getByRole('img', { name: 'New' })).toBeVisible()
+  await page.unroute('**/artifacts/**')
+
   for (let n = 1; n <= pictures; n++) {
     await expect(interrupt).toBeHidden()
-    await box.fill(`run: echo ${png} | base64 -d > /tmp/shot-${n}.png; echo "![Shot ${n}](sandbox:/tmp/shot-${n}.png)"`)
+    await box.fill(`run: ${file(n)}; echo "![Shot ${n}](sandbox:/tmp/shot-${n}.png)"`)
     await box.press('Enter')
     await expect(log.getByRole('img', { name: `Shot ${n}`, exact: true })).toBeVisible()
   }
@@ -54,5 +73,15 @@ test('pictures load before they scroll into view, and scrolling back does not lo
   await scroll(1, -400)
   await scroll(pictures, 400)
   await scroll(1, -400)
-  expect(downloads).toBe(pictures)
+  // The table shows one picture twice, read once.
+  expect(downloads).toBe(pictures + 1)
+
+  // A session left and opened again looks as far ahead as the first time.
+  await alice.api.rpc('run.launch', { workspace_id: workspaces[0].id, harness: 'mock', mode: 'acp', task: 'Another session' })
+  await page.getByText('Another session').first().click()
+  await expect(picture(1)).toBeHidden()
+  await page.goBack()
+  await expect(picture(pictures)).toBeInViewport()
+  await expect(picture(pictures - 2)).toBeAttached()
+  await expect(picture(pictures - 2)).not.toBeInViewport()
 })

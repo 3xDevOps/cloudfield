@@ -5765,8 +5765,9 @@ scroll back, as in a group chat:
   `session-view.tsx`), and a mounted picture loads at once. `loading="lazy"`
   and an `IntersectionObserver` margin do not work here: neither reaches past
   the edge of a scroller inside the page.
-- `lib/chat-pictures.ts` keeps the last 100 pictures with their size, under
-  the session, the message and the source. The list unmounts a row that leaves
+- `lib/chat-pictures.ts` keeps up to 256 MiB of pictures with their size, under
+  the session, the message and the source, and lets go of those shown longest
+  ago first. The list unmounts a row that leaves
   the screen, and the server sends pictures as `no-store`, so without this each
   pass would download them again. The message is in the key because agents write
   new screenshots to the path of old ones.
@@ -5775,8 +5776,8 @@ scroll back, as in a group chat:
   turn.
 - A picture is decoded before it shows, so its row grows once. Until then a 16:9
   box holds its place.
-- A change of member, of what they can reach, or of the server's terminal cache
-  epoch releases every kept picture.
+- A change of member, of who may read what (`accessChanges`), or of the server's
+  terminal cache epoch releases every kept picture. Deleting a session does not.
 
 ### Dictation
 

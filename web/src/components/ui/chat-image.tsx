@@ -52,7 +52,7 @@ async function load(run: ImageRun, src: string, signal: AbortSignal): Promise<Bl
   const file = path.replace(/^\/workspace\//, '')
   const kind = fileKind(file)
   if (file.startsWith('/') || (kind !== 'svg' && kind !== 'image')) throw new Error('Expected an image in /workspace or /tmp.')
-  const result = await api.filesDownload({ workspace_id: run.workspace_id, run_id: run.id, path: file })
+  const result = await api.filesDownload({ workspace_id: run.workspace_id, run_id: run.id, path: file }, signal)
   // An SVG opened as a document must not inherit the gateway's origin.
   return `data:${kind === 'svg' ? 'image/svg+xml' : blobType(file)};base64,${result.content_base64}`
 }
@@ -82,7 +82,7 @@ function Picture({ src, alt, run, asleep }: { src: string; alt: string; run: Ima
     />
   )
   return (
-    <span ref={frame} className="inline-block max-w-full align-middle">
+    <span ref={frame} className={cn('inline-block max-w-full align-middle', !url && !error && 'w-[min(40rem,100%)]')}>
       {error ? (
         <span className="text-ui-sm wrap-anywhere text-muted">
           {alt} / {error}{' '}
@@ -94,7 +94,7 @@ function Picture({ src, alt, run, asleep }: { src: string; alt: string; run: Ima
           )}
         </span>
       ) : !url ? (
-        <span className="flex aspect-video max-h-[60dvh] w-160 max-w-full items-center justify-center rounded-control border border-seam p-3 text-ui-sm text-muted">Loading {alt}…</span>
+        <span className="flex aspect-video max-h-[60dvh] items-center justify-center rounded-control border border-seam p-3 text-ui-sm text-muted">Loading {alt}…</span>
       ) : linked ? image : (
         <>
           <button
@@ -116,5 +116,6 @@ export function ChatImage({ src, alt }: { src?: unknown; alt?: string }) {
   const run = useImageRun()
   const source = typeof src === 'string' ? src : ''
   const asleep = useStore((s) => run !== null && !!s.runs[run.id]?.asleep_since) && source.replace(local, '').startsWith('/tmp/')
-  return <Picture key={`${run?.id}:${run?.linked}:${asleep}:${source}`} src={source} alt={alt || 'Image'} run={run} asleep={asleep} />
+  const access = useStore((s) => s.accessChanges)
+  return <Picture key={`${access}:${run?.id}:${run?.linked}:${asleep}:${source}`} src={source} alt={alt || 'Image'} run={run} asleep={asleep} />
 }

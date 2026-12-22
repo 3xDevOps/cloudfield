@@ -17,14 +17,14 @@ interface Read {
   load: Load
   abort: AbortController
   state: State
+  bytes: number
   /** What to tell of a change, and where each shows the picture. */
   watchers: Map<() => void, Place>
 }
 
 // Browsers give a plain HTTP gateway six connections, which messages to the agent need too.
 const atOnce = 4
-// shortcut: counts pictures, not bytes, so 100 of the largest hold 800 MiB; weigh them if chats fill with pictures that size.
-const kept = 100
+const keptBytes = 256 * 1024 * 1024
 const loading: State = {}
 
 // The list unmounts a row that scrolls away and the server sends pictures as no-store, so without this every pass over
@@ -33,7 +33,19 @@ const reads = new Map<string, Read>()
 const waiting = new Set<Read>()
 const running = new Set<Read>()
 
-const reachOf = (s: ReturnType<typeof useStore.getState>) => `${s.identityKey}\n${s.reachChanges}\n${s.terminalCacheEpoch}`
+const reachOf = (s: ReturnType<typeof useStore.getState>) => `${s.identityKey}\n${s.accessChanges}\n${s.terminalCacheEpoch}`
+
+/** Lets go of the pictures shown longest ago once those kept weigh too much. One on the page stays. */
+function trim() {
+  let bytes = 0
+  for (const read of reads.values()) bytes += read.bytes
+  for (const read of reads.values()) {
+    if (bytes <= keptBytes) return
+    if (!read.state.picture || read.watchers.size > 0) continue
+    bytes -= read.bytes
+    forget(read)
+  }
+}
 
 function forget(read: Read) {
   if (read.state.picture) URL.revokeObjectURL(read.state.picture.url)
@@ -60,12 +72,14 @@ function decode(url: string): Promise<ChatPicture> {
 async function run(read: Read) {
   try {
     const source = await read.load(read.abort.signal)
+    read.bytes = typeof source === 'string' ? source.length : source.size
     read.state = { picture: await decode(typeof source === 'string' ? source : URL.createObjectURL(source)) }
   } catch (error) {
     read.state = { error: message(error) }
   }
   if (reads.get(read.key) !== read || (read.state.error && read.watchers.size === 0)) forget(read)
   read.watchers.forEach((_, changed) => changed())
+  trim()
 }
 
 /** Twice the distance from the middle of the window to the nearest place that shows the picture. */
@@ -106,17 +120,15 @@ function watch(key: string, load: Load | undefined, place: Place, changed: () =>
   let read = reads.get(key)
   if (!read || (read.abort.signal.aborted && !read.state.picture)) {
     if (!load) return () => {}
-    read = { key, load, abort: new AbortController(), state: loading, watchers: new Map() }
+    read = { key, load, abort: new AbortController(), state: loading, bytes: 0, watchers: new Map() }
     queue(read)
   }
+  // A session that reopened while the picture waited reads it another way.
+  if (load) read.load = load
   const { watchers } = read
   watchers.set(changed, place)
   reads.delete(key)
   reads.set(key, read)
-  for (const old of reads.values()) {
-    if (reads.size <= kept) break
-    if (old.state.picture && old.watchers.size === 0) forget(old)
-  }
   return () => {
     watchers.delete(changed)
     if (read.state.error && watchers.size === 0) forget(read)

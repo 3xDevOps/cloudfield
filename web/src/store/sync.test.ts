@@ -1913,11 +1913,11 @@ describe('applyEvent', () => {
     const store = createRootStore()
     await hydrate(store, fakeApi())
     await applyEvent(store, statusEvent({ id: 'evt_7', seq: 7, type: 'run.deleted', payload: {} }), fakeApi())
-    expect(store.getState().reachChanges).toBe(1)
+    expect(store.getState()).toMatchObject({ reachChanges: 1, accessChanges: 0 })
     for (const [seq, type] of [[8, 'workspace.access'], [9, 'member.access']] as const) {
       await applyEvent(store, statusEvent({ id: `evt_${seq}`, seq, run_id: '', type, payload: { workspace_id: workspace.id, member_id: alice.id, action: 'revoked' } }), fakeApi())
     }
-    expect(store.getState().reachChanges).toBe(3)
+    expect(store.getState()).toMatchObject({ reachChanges: 3, accessChanges: 2 })
   })
   it('drops the workspace read a steer-others note started when the signed-in member changed meanwhile', async () => {
     const store = createRootStore()
