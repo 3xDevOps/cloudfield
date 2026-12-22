@@ -4,14 +4,25 @@ package server
 
 import (
 	"context"
+	"encoding/pem"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
+	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/fleetlink"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/workerplacement"
+	"github.com/3xDevOps/cloudfield/internal/workerrelease"
 )
 
 // sessionRows is a controller's worker sessions over a real store, with
@@ -177,56 +188,162 @@ func TestACreateNamesTheCheckoutThisServerAnswered(t *testing.T) {
 	}
 }
 
-// A session with the server's binary is made only while the recorded
-// artifact, this server's binary, the fleet's settings and every worker a
-// create may choose name one build. A missing or unequal input, a failed
-// read and no evidence at all each refuse.
-func TestWorkersRunTheServersOwnBuild(t *testing.T) {
-	t.Parallel()
-	const build = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
-	const other = "ff112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
-	both := map[string]string{"worker-a": build, "worker-b": "00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF"}
-	if err := sameBuild(build, build, build, both); err != nil {
+// evidenceSite is a real controller's worker sessions over a workerSite's
+// view and selection service, with synthetic evidence of one build: the
+// artifact is this test binary's own digest, and w1 is the one worker a
+// create may be staged on. w1's link is open on the controller's own
+// links with no connection behind it: nothing here sends.
+type evidenceSite struct {
+	s     *workerSessions
+	fleet string
+	shown map[string]WorkerEvidence
+}
+
+func newEvidenceSite(t *testing.T) (*evidenceSite, workerplacement.Reservation) {
+	t.Helper()
+	site := newWorkerSite(t)
+	site.allow(1, 8<<30, false)
+	dir := t.TempDir()
+	block, err := ssh.MarshalPrivateKey(site.host, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	for name, err := range map[string]error{
-		"no artifact":              sameBuild("", "", "", both),
-		"an artifact of no digest": sameBuild("latest", "latest", "latest", map[string]string{"worker-a": "latest"}),
-		"another server binary":    sameBuild(build, other, build, both),
-		"no server binary":         sameBuild(build, "", build, both),
-		"another fleet build":      sameBuild(build, build, other, both),
-		"no fleet build":           sameBuild(build, build, "", both),
-		"no worker":                sameBuild(build, build, build, nil),
-		"a worker of another":      sameBuild(build, build, build, map[string]string{"worker-a": build, "worker-b": other}),
-		"a worker of none":         sameBuild(build, build, build, map[string]string{"worker-a": ""}),
-	} {
-		if err == nil {
-			t.Fatalf("%s passed as the same build", name)
+	if err = os.MkdirAll(filepath.Dir(HostKeyPath(dir)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(HostKeyPath(dir), pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.OpenDurable(StorePath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	objects, err := artifact.OpenLocal(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	running, err := fleetlink.BinarySHA256()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &evidenceSite{fleet: running, shown: map[string]WorkerEvidence{"w1": {Build: running, StateDir: "state", StateTarget: "/state"}}}
+	cfg := site.cfg
+	cfg.Mark, cfg.StateDir, cfg.StateTarget, cfg.Class, cfg.Lifetime = workerrelease.LocalDisk, "state", "/state", "std", time.Hour
+	cfg.Build = &WorkerBuild{
+		Artifact: running,
+		Fleet:    func(context.Context) (string, error) { return e.fleet, nil },
+		Eligible: []string{"w1"},
+		Worker: func(_ context.Context, worker string) (WorkerEvidence, error) {
+			shown, ok := e.shown[worker]
+			if !ok {
+				return WorkerEvidence{}, errors.New("no evidence")
+			}
+			return shown, nil
+		},
+	}
+	links, err := startWorkerSessions(cfg, dir, site.policy, db, objects, func() *gitengine.Engine { return nil }, &streamTestHomes{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.s = links.(*workerSessions)
+	ctx := t.Context()
+	go e.s.run(ctx)
+	p := site.presents()
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
+		if _, err = e.s.control.Open(p, nil, func() {}); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("w1's link did not open: %v", err)
 		}
 	}
+	want, spec := session("run-1", 1.5)
+	r, err := e.s.placer.Select(ctx, want, spec)
+	if err != nil || r.Worker != "w1" {
+		t.Fatalf("the selection is %+v, %v; want w1", r, err)
+	}
+	return e, r
+}
 
+// A create is staged only on a worker of the fixed set that is shown to
+// run the one recorded build with this server's state mapping. With all
+// of it shown, a stage gets as far as the checkout its create names.
+// Missing or unequal evidence, a worker left out of what is shown, and a
+// selected worker outside the set each stop it before anything is bound,
+// and what the evidence happens to list makes no worker eligible.
+func TestACreateIsStagedOnlyOnAWorkerShownToRunTheBuild(t *testing.T) {
+	e, r := newEvidenceSite(t)
 	ctx := t.Context()
-	hosts := workerHosts{s: &workerSessions{}}
-	if err := hosts.SameBuild(ctx); err == nil {
-		t.Fatal("a server with no build evidence passed")
+	s := e.s
+	hosts := s.hosts().(workerHosts)
+	good := e.shown["w1"]
+	// bound is a stage that passed every check of its worker and stopped
+	// only because no create named a checkout yet.
+	bound := func() bool {
+		err := s.stage(ctx, "run-1", r)
+		return err != nil && strings.Contains(err.Error(), "was asked for with a checkout")
 	}
-	failed := errors.New("unread")
-	evidence := &WorkerBuild{
-		Artifact: build,
-		Fleet:    func(context.Context) (string, error) { return build, nil },
-		Workers:  func(context.Context) (map[string]string, error) { return both, nil },
-	}
-	hosts.s.build, hosts.s.running = evidence, build
 	if err := hosts.SameBuild(ctx); err != nil {
 		t.Fatal(err)
 	}
-	evidence.Fleet = func(context.Context) (string, error) { return build, failed }
-	if err := hosts.SameBuild(ctx); !errors.Is(err, failed) {
-		t.Fatalf("with the fleet's build unread: %v", err)
+	if !bound() {
+		t.Fatalf("with all evidence shown the stage stopped at %v", s.stage(ctx, "run-1", r))
 	}
-	evidence.Fleet = func(context.Context) (string, error) { return build, nil }
-	evidence.Workers = func(context.Context) (map[string]string, error) { return both, failed }
-	if err := hosts.SameBuild(ctx); !errors.Is(err, failed) {
-		t.Fatalf("with the workers' builds unread: %v", err)
+
+	for name, change := range map[string]func(){
+		"no evidence of the worker": func() { delete(e.shown, "w1") },
+		"another build": func() {
+			e.shown["w1"] = WorkerEvidence{Build: strings.Repeat("0", 64), StateDir: good.StateDir, StateTarget: good.StateTarget}
+		},
+		"no build": func() { e.shown["w1"] = WorkerEvidence{StateDir: good.StateDir, StateTarget: good.StateTarget} },
+		"another state directory": func() {
+			e.shown["w1"] = WorkerEvidence{Build: good.Build, StateDir: "other", StateTarget: good.StateTarget}
+		},
+		"another state target": func() {
+			e.shown["w1"] = WorkerEvidence{Build: good.Build, StateDir: good.StateDir, StateTarget: "/other"}
+		},
+		"another fleet build":      func() { e.fleet = strings.Repeat("0", 64) },
+		"no fleet build":           func() { e.fleet = "" },
+		"another artifact":         func() { s.build.Artifact = strings.Repeat("0", 64) },
+		"an artifact of no digest": func() { s.build.Artifact = "latest" },
+	} {
+		artifact, fleet := s.build.Artifact, e.fleet
+		change()
+		if err := hosts.SameBuild(ctx); err == nil {
+			t.Fatalf("with %s the build passed as the same", name)
+		}
+		if err := s.stage(ctx, "run-1", r); err == nil || bound() {
+			t.Fatalf("with %s a stage was bound: %v", name, err)
+		}
+		if err := s.unstage(ctx, "run-1", r); err == nil {
+			t.Fatalf("with %s a discard was bound", name)
+		}
+		s.build.Artifact, e.fleet, e.shown["w1"] = artifact, fleet, good
+	}
+
+	// A second eligible worker with nothing shown of it stops every create.
+	s.build.Eligible = []string{"w1", "w2"}
+	if err := hosts.SameBuild(ctx); err == nil {
+		t.Fatal("the build passed with an eligible worker nothing is shown of")
+	}
+	// Evidence of a worker outside the set makes it no worker of the set.
+	e.shown["w3"] = good
+	if err := s.eligible(ctx, "w3"); err == nil {
+		t.Fatal("a worker outside the set passed because evidence lists it")
+	}
+	// The set no longer holds the selected worker: its stage is refused
+	// though every worker of the set is shown.
+	s.build.Eligible, e.shown["w2"] = []string{"w2"}, good
+	if err := hosts.SameBuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.stage(ctx, "run-1", r); err == nil || bound() {
+		t.Fatalf("a stage was bound on a worker outside the set: %v", err)
+	}
+	// With no evidence at all nothing passes.
+	s.build = nil
+	if err := hosts.SameBuild(ctx); err == nil || bound() {
+		t.Fatalf("a controller with no evidence passed: %v", err)
 	}
 }

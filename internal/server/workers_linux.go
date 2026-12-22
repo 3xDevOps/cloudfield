@@ -458,8 +458,8 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 		return nil, err
 	}
 	if cfg.Build != nil {
-		if cfg.Build.Artifact == "" || cfg.Build.Fleet == nil || cfg.Build.Workers == nil {
-			return nil, errors.New("sessions on workers: the build's evidence names its artifact and reads the fleet's and the workers' builds")
+		if cfg.Build.Artifact == "" || cfg.Build.Fleet == nil || len(cfg.Build.Eligible) == 0 || cfg.Build.Worker == nil {
+			return nil, errors.New("sessions on workers: the build's evidence names its artifact and its workers, and reads the fleet's build and each worker's")
 		}
 		if s.running, err = fleetlink.BinarySHA256(); err != nil {
 			return nil, fmt.Errorf("sessions on workers: read this server's own binary: %w", err)

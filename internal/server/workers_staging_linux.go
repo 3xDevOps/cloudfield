@@ -271,9 +271,13 @@ func (p *checkoutPacks) drop(run string, generation int64) error {
 
 // first binds the checkout of the create r is of to the link of the
 // worker r selected: the checkout that create's spec names, with the pack
-// kept for it.
-func (s *workerSessions) first(run domain.RunID, r workerplacement.Reservation) (sshd.FirstCheckout, error) {
+// kept for it. Nothing is bound for a worker that is not shown to run
+// this server's build, whatever selected it.
+func (s *workerSessions) first(ctx context.Context, run domain.RunID, r workerplacement.Reservation) (sshd.FirstCheckout, error) {
 	none := sshd.FirstCheckout{}
+	if err := s.eligible(ctx, r.Worker); err != nil {
+		return none, err
+	}
 	order, check, err := s.staging(run, r)
 	if err != nil {
 		return none, err
@@ -295,7 +299,7 @@ func (s *workerSessions) first(run domain.RunID, r workerplacement.Reservation) 
 
 // stage is workerlifecycle.Config.Stage.
 func (s *workerSessions) stage(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error {
-	f, err := s.first(run, r)
+	f, err := s.first(ctx, run, r)
 	if err != nil {
 		return err
 	}
@@ -305,7 +309,7 @@ func (s *workerSessions) stage(ctx context.Context, run domain.RunID, r workerpl
 // unstage is workerlifecycle.Config.Unstage. The pack goes only once the
 // worker answered that it holds nothing staged for the create.
 func (s *workerSessions) unstage(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error {
-	f, err := s.first(run, r)
+	f, err := s.first(ctx, run, r)
 	if err != nil {
 		return err
 	}
@@ -339,7 +343,7 @@ func releasedCreate(released workerplacement.Reservation, ok bool, scope workerp
 // the generation that was released, and the worker r selected takes
 // exactly that for the create r is of.
 func (s *workerSessions) stageSaved(ctx context.Context, run domain.RunID, r workerplacement.Reservation, src store.WorkerReturn) error {
-	f, err := s.first(run, r)
+	f, err := s.first(ctx, run, r)
 	if err != nil {
 		return err
 	}

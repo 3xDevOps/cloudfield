@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net"
 	"slices"
 	"strings"
@@ -53,12 +52,27 @@ var (
 )
 
 // SameBuild is nil only while the recorded artifact, the binary this
-// server was started from, the build the fleet's settings name and the
-// build of every worker a create may choose are one and the same. Each is
-// read again at every call but the server's own, which cannot change
-// while it runs.
+// server was started from and the build the fleet's settings name are one
+// and the same, and every worker a create may be staged on is shown to
+// run it with this server's own state mapping. Each is read again at
+// every call but the server's own binary, which cannot change while it
+// runs.
 func (h workerHosts) SameBuild(ctx context.Context) error {
-	b := h.s.build
+	if err := h.s.oneBuild(ctx); err != nil {
+		return err
+	}
+	for _, worker := range h.s.build.Eligible {
+		if err := h.s.shown(ctx, worker); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// oneBuild is nil only while there is build evidence and its artifact,
+// this server's binary and the fleet's named build are one SHA-256.
+func (s *workerSessions) oneBuild(ctx context.Context) error {
+	b := s.build
 	if b == nil {
 		return errors.New("server: nothing shows which build the workers run")
 	}
@@ -66,34 +80,45 @@ func (h workerHosts) SameBuild(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("server: read the build the fleet's settings name: %w", err)
 	}
-	workers, err := b.Workers(ctx)
-	if err != nil {
-		return fmt.Errorf("server: read the builds the workers run: %w", err)
-	}
-	return sameBuild(b.Artifact, h.s.running, fleet, workers)
-}
-
-// sameBuild is nil only where artifact, running and fleet are one SHA-256
-// in hex and every worker of workers, of which there is at least one,
-// runs it.
-func sameBuild(artifact, running, fleet string, workers map[string]string) error {
-	sum, err := hex.DecodeString(artifact)
+	sum, err := hex.DecodeString(b.Artifact)
 	switch {
 	case err != nil || len(sum) != sha256.Size:
 		return errors.New("server: the recorded artifact is no SHA-256")
-	case !strings.EqualFold(running, artifact):
-		return fmt.Errorf("server: this server runs the binary with SHA-256 %s, not the recorded artifact %s", running, artifact)
-	case !strings.EqualFold(fleet, artifact):
-		return fmt.Errorf("server: the fleet's settings name the build %q, not the recorded artifact %s", fleet, artifact)
-	case len(workers) == 0:
-		return errors.New("server: no worker a create may choose is shown to run any build")
-	}
-	for _, worker := range slices.Sorted(maps.Keys(workers)) {
-		if !strings.EqualFold(workers[worker], artifact) {
-			return fmt.Errorf("server: worker %s is shown to run the build %q, not the recorded artifact %s", worker, workers[worker], artifact)
-		}
+	case !strings.EqualFold(s.running, b.Artifact):
+		return fmt.Errorf("server: this server runs the binary with SHA-256 %s, not the recorded artifact %s", s.running, b.Artifact)
+	case !strings.EqualFold(fleet, b.Artifact):
+		return fmt.Errorf("server: the fleet's settings name the build %q, not the recorded artifact %s", fleet, b.Artifact)
 	}
 	return nil
+}
+
+// shown is nil only while worker is one of the workers a create may be
+// staged on and is shown to run the recorded artifact, keeping a state
+// disk as this server's own configuration has it.
+func (s *workerSessions) shown(ctx context.Context, worker string) error {
+	b := s.build
+	if b == nil || worker == "" || !slices.Contains(b.Eligible, worker) {
+		return fmt.Errorf("server: worker %q is not one a create may be staged on", worker)
+	}
+	e, err := b.Worker(ctx, worker)
+	switch {
+	case err != nil:
+		return fmt.Errorf("server: nothing shows what worker %s runs: %w", worker, err)
+	case !strings.EqualFold(e.Build, b.Artifact):
+		return fmt.Errorf("server: worker %s is shown to run the build %q, not the recorded artifact %s", worker, e.Build, b.Artifact)
+	case e.StateDir != s.state.Dir || e.StateTarget != s.state.Target:
+		return fmt.Errorf("server: worker %s keeps a state disk of %q at %q, not of %q at %q as this server does", worker, e.StateDir, e.StateTarget, s.state.Dir, s.state.Target)
+	}
+	return nil
+}
+
+// eligible is nil only while a create may be staged on worker now: the
+// one build stands and worker is shown to run it.
+func (s *workerSessions) eligible(ctx context.Context, worker string) error {
+	if err := s.oneBuild(ctx); err != nil {
+		return err
+	}
+	return s.shown(ctx, worker)
 }
 
 // Call keeps the checkout a create's spec names, with the record of its
