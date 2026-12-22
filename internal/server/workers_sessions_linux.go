@@ -52,7 +52,15 @@ type workerHosts struct {
 var (
 	_ vm.SessionStager = workerHosts{}
 	_ vm.BuildChecker  = workerHosts{}
+	_ vm.MovedHosts    = workerHosts{}
 )
+
+// OnMoved keeps what the VM runtime gave to be told of a handover: the
+// runtime knows each sandbox by the worker and generation it last
+// learned.
+func (h workerHosts) OnMoved(moved func(run string, host domain.HostID, generation int64)) {
+	h.s.moved.Store(&moved)
+}
 
 // SameBuild is nil only while the recorded artifact, the binary this
 // server was started from and the build the fleet's settings name are one
@@ -292,12 +300,19 @@ func (s *workerSessions) handed(ctx context.Context, run domain.RunID, from int6
 	return workerHandover{FromWorker: h.FromMachine, ToWorker: h.ToMachine, ToGeneration: h.ToGeneration}, nil
 }
 
-// handedOver is workerlifecycle.Config.HandedOver: the destination is the
-// worker this controller's stored create of the generation to is made on.
+// handedOver is workerlifecycle.Config.HandedOver, which the lifecycle
+// asks once the session's record names the generation to: the
+// destination is the worker this controller's stored create of that
+// generation is made on. The VM runtime is told first, whatever becomes
+// of the streams: the record has moved, and nothing of the session is to
+// be asked of the worker and generation it left.
 func (s *workerSessions) handedOver(ctx context.Context, run domain.RunID, from, to int64) error {
 	r, err := s.made(string(run), to)
 	if err != nil {
 		return err
+	}
+	if moved := s.moved.Load(); moved != nil {
+		(*moved)(string(run), domain.HostID(r.Worker), to)
 	}
 	return s.streams.HandedOver(ctx, run, from, r.Worker, to)
 }

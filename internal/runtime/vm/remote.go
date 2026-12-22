@@ -40,6 +40,15 @@ type Hosts interface {
 	DialGuest(ctx context.Context, run string, port uint32) (net.Conn, error)
 }
 
+// MovedHosts is a Hosts whose machines may make a session's VM again on
+// another of them. It tells the runtime, which knows each VM by the
+// machine and generation it last learned.
+type MovedHosts interface {
+	// OnMoved has moved called, from then on, once the record of run
+	// names host and generation instead of where its VM was before.
+	OnMoved(moved func(run string, host domain.HostID, generation int64))
+}
+
 // SessionStager is a Hosts whose machines take a session with a checkout,
 // a state disk, a cache, a home and sockets. What this server holds of
 // them it stages or serves itself: no create names a path on it.
@@ -126,7 +135,32 @@ func newRemote(ctx context.Context, hosts Hosts) (*remote, error) {
 	for _, r := range runs {
 		m.vms[r.Run] = &remoteVM{run: r.Run, host: r.Host, generation: r.Generation}
 	}
+	if moving, ok := hosts.(MovedHosts); ok {
+		moving.OnMoved(m.moved)
+	}
 	return m, nil
+}
+
+// moved has run's VM be the one on host at generation: every later list,
+// call and stream goes there, and what was kept of the VM it replaces,
+// its state and the connections into it, is dropped. A VM made again has
+// the layout of the one it replaces, and no VM is served anything by this
+// call. A generation that is not later than the one known changes
+// nothing.
+func (m *remote) moved(run string, host domain.HostID, generation int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v := m.vms[run]
+	if v == nil {
+		m.vms[run] = &remoteVM{run: run, host: host, generation: generation}
+		return
+	}
+	if generation <= v.generation {
+		return
+	}
+	closeGuest(v)
+	v.host, v.generation = host, generation
+	v.spec, v.state, v.listSeen, v.fresh, v.unserved, v.groupFrozen = nil, nil, false, false, false, false
 }
 
 // on is run's VM when it lives on a host. With no run on a host it is one
