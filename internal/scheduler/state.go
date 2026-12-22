@@ -260,6 +260,15 @@ func (s *Scheduler) transitionOutcomeLocked(ctx context.Context, run domain.RunI
 	if to.Terminal() && !from.Terminal() {
 		finishedAt = &now
 	}
+	// A live run whose terminal ended needs a person until it has another
+	// one. A reason that needs a person itself shows instead.
+	if failure := s.terminalFailureLocked(e); failure != "" && (to == domain.RunRunning ||
+		to == domain.RunNeedsAttention && !humanReason(reason) && !disconnectedReason(reason)) {
+		if from == domain.RunNeedsAttention && e.reason == publicRunStatusReason(failure) {
+			return nil
+		}
+		to, reason = domain.RunNeedsAttention, failure
+	}
 	// A turn ends when the run parks, or when a turn shown on a parked run
 	// (turnShown) gives way to another reason, which keeps the status.
 	// Mail read as owed during the turn is not owed at its end.

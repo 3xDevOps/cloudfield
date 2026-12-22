@@ -774,6 +774,8 @@ type supervised struct {
 	// diskRetryAt is when it tries next. A restart forgets both.
 	diskRetries int
 	diskRetryAt time.Time
+	// terminalFailure stands while the terminal it names is the run's.
+	terminalFailure terminalFailure
 	// agentReport is the last native execution report, independent of outcome
 	// presentation. Input deltas are never retained or replayed.
 	agentReport agentstatus.Report

@@ -409,7 +409,7 @@ func (s *Scheduler) checkStalls(ctx context.Context) {
 			limit := s.cfg.stallLimit(liveness.Phase, heldByTasks(e.agentReport), reminder)
 			// Released only by activity newer than what parked it.
 			released := e.status == domain.RunNeedsAttention && observed &&
-				idle <= min(limit, s.cfg.StallThreshold) && !heldForTheMember
+				idle <= min(limit, s.cfg.StallThreshold) && !heldForTheMember && s.terminalFailureLocked(e) == ""
 			if released && (e.agentReport.State == agentstatus.Idle || e.idleShown) {
 				released = e.unparks(activity, s.cfg.turnTail)
 			}

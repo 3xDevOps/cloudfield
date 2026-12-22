@@ -132,7 +132,7 @@ A live session carries a state that says what it is doing. The dashboard and
 | `waiting-tools` | Waiting for process | The agent waits on a background task it holds, or reported `waiting --for process`. |
 | `answered` | Answered | The agent reported `answered`: it replied or discussed, with nothing pending. Never needs you and sends no notification, unless mail to it then goes unread ([stalled](#stalled)). |
 | `waiting` | Turn ended, or Stale wait for a stale wait (`cfd sessions`: Waiting) | The turn ended with no report (`turn ended without a report`), the session stalled, a turn was cancelled, or a wait on agents went stale (`no update for <duration>`). Nothing is asked of you. |
-| `needs-you` | Needs you | A person is needed: a `needs-input` or `blocked` report, an open permission request or question, a usage limit Cloudfield cannot continue from, an Enhanced turn that waits for a reply, a sandbox that did not start, a [broken wait](#waits-cloudfield-can-check), or a [stalled session](#stalled). |
+| `needs-you` | Needs you | A person is needed: a `needs-input` or `blocked` report, an open permission request or question, a usage limit Cloudfield cannot continue from, an Enhanced turn that waits for a reply, a sandbox that did not start, a terminal [Cloudfield could not handle](#a-terminal-cloudfield-could-not-handle), a [broken wait](#waits-cloudfield-can-check), or a [stalled session](#stalled). |
 | `finished` | Finished: review | An interactive session reported `success`. Asks nothing of you. |
 | `failed` | Failed | The session reported `failure`, or its turn failed. |
 | `disconnected` | Disconnected | The Enhanced session failed or ended while the session is open. |
@@ -606,6 +606,23 @@ repeat it. When it ends, or the session is handed to another member, each
 browser that showed it gets a silent `No longer needs you` (`No longer
 awaiting review` for a finished session) in place of the notification, and the desktop app closes its own. A server restart forgets
 which browsers showed a need, so one announced before it is not replaced.
+
+## A terminal Cloudfield could not handle
+
+A session that needs you with `Cloudfield could not handle this session's
+terminal: <error>` has a terminal that ended. The error is the server's own.
+The sandbox and the agent in it still run. The session keeps this reason
+until it has another terminal or ends, unless something else in it needs a
+person.
+
+A Standard session's terminal shows no new output and takes no input or
+messages. To go on, run `cloudfield kill <session-id>`, which commits its
+work and removes its sandbox, then `cloudfield resume <session-id>`, which
+starts a new sandbox on its branch. An Enhanced session's conversation does
+not use this terminal and still takes messages.
+
+The server log has the error with its stack:
+`sudo journalctl -u aether-server | grep 'contain: work failed'`.
 
 ## Recover from disk pressure
 

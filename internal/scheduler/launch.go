@@ -778,13 +778,14 @@ func (s *Scheduler) provisionSteps(ctx context.Context, entry *supervised, run *
 	} else {
 		err = s.transitionLocked(ctx, run.ID, run.WorkspaceID, domain.RunProvisioning, domain.RunRunning, plan.ImageNotice, actor.ID)
 	}
+	status := entry.status
 	s.mu.Unlock()
 	if err != nil {
 		s.cfg.Git.StopDiffWatch(run.ID)
 		_ = driver.Stop(context.WithoutCancel(ctx), run.ID)
 		return s.failContainer(ctx, entry, cid, "mark running", err)
 	}
-	run.Status = domain.RunRunning
+	run.Status = status
 	s.startSupervision(entry)
 	if perUse {
 		s.notePerUse(ctx, run, billed)
