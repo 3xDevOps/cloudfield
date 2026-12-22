@@ -83,7 +83,13 @@ type workerCalls struct {
 	thaws int
 }
 
+// heldOp is the call the worker answers as for a team it holds frozen.
+const heldOp = "held-1"
+
 func (c *workerCalls) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	if req.GetOpId() == heldOp {
+		return nil, linkwire.TeamHeld("the words do not matter")
+	}
 	md, _ := metadata.FromIncomingContext(ctx)
 	c.mu.Lock()
 	c.seen = append(c.seen, req.GetOpId()+" statement="+strings.Join(md.Get(linkwire.StatementKey), "|")+" first="+strings.Join(md.Get(linkwire.FirstBootKey), "|"))
@@ -280,6 +286,13 @@ func TestACertifiedWorkerIsAdmittedBeforeItCarriesAnything(t *testing.T) {
 	}
 	if _, err = conn.Call(ctx, &hostpb.CallRequest{OpId: "pause-1"}); err != nil {
 		t.Fatal(err)
+	}
+	// A held team's answer keeps its mark across the down channel.
+	if _, err = conn.Call(ctx, &hostpb.CallRequest{OpId: heldOp}); !linkwire.IsTeamHeld(err) {
+		t.Fatalf("a held team's answer arrived as %v", err)
+	}
+	if _, err = conn.Create(ctx, "statement-2", &hostpb.CallRequest{OpId: heldOp}); !linkwire.IsTeamHeld(err) {
+		t.Fatalf("a held team's answer to a create arrived as %v", err)
 	}
 	want := []string{"create-1 statement=statement-1 first=", "boot-1 statement= first=1", "pause-1 statement= first="}
 	if got := calls.arrived(); strings.Join(got, ";") != strings.Join(want, ";") {
