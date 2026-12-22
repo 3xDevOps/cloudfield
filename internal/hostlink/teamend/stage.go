@@ -137,20 +137,23 @@ var errChecked = errors.New("the step is checked and not kept")
 // admit is what a stream passes on its header alone, before a byte of an
 // image is read: each image is no longer than the disk it is of may be,
 // the checks of the step's turn hold for b now, and the machine's ledger
-// books room for all the bytes the header names, until release. The turn
+// books room for all the bytes the stream writes, until release: a pack
+// once, and a disk image twice, since Disks writes its own copy of what
+// is held under Scratch before that is removed. The turn
 // is asked without the request, so a step kept before is checked as any
 // other and nothing is written down. A step that brings no bytes passes
 // with nothing checked or booked: its turn at the commit checks it.
 func (s *Stage) admit(ctx context.Context, link *workercheck.Link, h linkwire.Header, b hostvm.Binding) (release func(), err error) {
 	var need uint64
 	for _, image := range []struct {
-		name string
-		of   *linkwire.Image
-		most int64
+		name   string
+		of     *linkwire.Image
+		most   int64
+		copies uint64
 	}{
-		{"state", h.State, linkwire.ExportMaxState},
-		{"park", h.Park, linkwire.ExportMaxCheckout},
-		{"pack", h.Pack, linkwire.ExportMaxCheckout},
+		{"state", h.State, linkwire.ExportMaxState, 2},
+		{"park", h.Park, linkwire.ExportMaxCheckout, 2},
+		{"pack", h.Pack, linkwire.ExportMaxCheckout, 1},
 	} {
 		if image.of == nil {
 			continue
@@ -158,7 +161,7 @@ func (s *Stage) admit(ctx context.Context, link *workercheck.Link, h linkwire.He
 		if image.of.Size <= 0 || image.of.Size > image.most {
 			return nil, fmt.Errorf("a %s image of %d bytes is out of bounds", image.name, image.of.Size)
 		}
-		need += uint64(image.of.Size)
+		need += image.copies * uint64(image.of.Size)
 	}
 	if need == 0 {
 		return func() {}, nil
