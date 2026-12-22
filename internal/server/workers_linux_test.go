@@ -23,6 +23,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
+	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/operator"
@@ -491,11 +492,14 @@ func TestWorkerSessionsStartClosed(t *testing.T) {
 	dir := t.TempDir()
 	cfg := WorkerSessions{
 		Anchor: site.issuer.Anchor(), Operator: workersOperator, Cell: workersCell, Team: workersTeam, Epoch: 3, Reader: fleetlink.Endpoint{Pin: workersReader},
+		StateDir: "state", StateTarget: "/state", Class: "std", Lifetime: time.Hour,
 		Source:  func(workeradmission.Reports) (workeradmission.Source, error) { return site.source, nil },
 		Service: fleetlink.Endpoint{URL: "https://selection.example", Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(make([]byte, sha256.Size))},
 		Path:    "/test/select",
 		Mark:    workerrelease.LocalDisk,
 	}
+	git := func() *gitengine.Engine { return nil }
+	homes := &streamTestHomes{}
 	db, err := store.OpenDurable(StorePath(dir))
 	if err != nil {
 		t.Fatal(err)
@@ -505,7 +509,7 @@ func TestWorkerSessionsStartClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = startWorkerSessions(cfg, dir, site.policy, db, objects); err == nil {
+	if _, err = startWorkerSessions(cfg, dir, site.policy, db, objects, git, homes); err == nil {
 		t.Fatal("worker sessions started with no host key")
 	}
 	if _, err = sshd.LoadOrCreateHostKey(HostKeyPath(dir)); err != nil {
@@ -513,10 +517,25 @@ func TestWorkerSessionsStartClosed(t *testing.T) {
 	}
 	unmarked := cfg
 	unmarked.Mark = nil
-	if _, err = startWorkerSessions(unmarked, dir, site.policy, db, objects); err == nil {
+	if _, err = startWorkerSessions(unmarked, dir, site.policy, db, objects, git, homes); err == nil {
 		t.Fatal("worker sessions started with nothing that says when a release is durable")
 	}
-	links, err := startWorkerSessions(cfg, dir, site.policy, db, objects)
+	for name, without := range map[string]func(*WorkerSessions){
+		"state directory": func(c *WorkerSessions) { c.StateDir = "" },
+		"state target":    func(c *WorkerSessions) { c.StateTarget = "" },
+		"class":           func(c *WorkerSessions) { c.Class = "" },
+		"lifetime":        func(c *WorkerSessions) { c.Lifetime = 0 },
+	} {
+		less := cfg
+		without(&less)
+		if _, err = startWorkerSessions(less, dir, site.policy, db, objects, git, homes); err == nil {
+			t.Fatalf("worker sessions started with no %s", name)
+		}
+	}
+	if _, err = startWorkerSessions(cfg, dir, site.policy, db, objects, nil, homes); err == nil {
+		t.Fatal("worker sessions started with no git engine to pack a checkout's base from")
+	}
+	links, err := startWorkerSessions(cfg, dir, site.policy, db, objects, git, homes)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -220,6 +220,11 @@ func (s *Service) gone(ctx context.Context, disks Dropper, team teamkey.Key, run
 	if !ok || last.Generation != generation || last.Mark != mark || !last.Marked {
 		return fmt.Errorf("session %s generation %d: this machine holds no record that the removal's mark was in place", run, generation)
 	}
+	if s.unlisten != nil {
+		if err = s.unlisten(ctx, run, generation); err != nil {
+			return fmt.Errorf("end the streams of session %s generation %d: %w", run, generation, err)
+		}
+	}
 	if disks != nil {
 		if err = disks.Drop(ctx, team, run, generation, mark); err != nil {
 			return fmt.Errorf("drop the disks of session %s generation %d: %w", run, generation, err)

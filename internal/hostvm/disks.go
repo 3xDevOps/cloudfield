@@ -6,14 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/guest/home"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/sharedhost"
@@ -55,6 +59,9 @@ type Bound struct {
 	// runtime.SessionSettingsTarget. It is the machine's to set, not a
 	// Disks'.
 	settings string
+	// streams is the mounts of the home and the sockets the create's VM
+	// reaches its controller by, which Streams carries.
+	streams []runtime.Mount
 }
 
 // stateSubpath is the one directory a bound state disk holds.
@@ -79,10 +86,11 @@ func (t *Teams) BindDisks(d Disks) {
 
 // Takes is Takes for this machine: where disks are bound it also takes a
 // VM with one checkout and a state disk, of which it checks the shape and
-// leaves the binding to the create.
+// leaves the binding to the create. Such a VM may have a home and sockets
+// where streams are bound too.
 func (t *Teams) Takes(run string, generation int64, h *hostpb.HostSpec) error {
 	t.mu.Lock()
-	bound := t.disks != nil
+	bound, streams := t.disks != nil, t.streams != nil
 	t.mu.Unlock()
 	if !bound || !onDisks(h) {
 		return Takes(run, generation, h)
@@ -90,27 +98,131 @@ func (t *Teams) Takes(run string, generation int64, h *hostpb.HostSpec) error {
 	if err := diskShape(h); err != nil {
 		return err
 	}
-	return Takes(run, generation, withoutDisks(h))
+	if _, _, err := streamMounts("/", h); err != nil {
+		return err
+	}
+	return Takes(run, generation, withoutDisks(h, streams))
+}
+
+// Streams carries, on this machine, the connections a session VM makes to
+// its controller: to the file service of its home and to its sockets. A
+// machine has none until BindStreams gives it one, and until then refuses a
+// VM with a home or sockets.
+type Streams interface {
+	// Listen has each path of sockets, by port, carry the connections of
+	// the VM of exactly the create b names to that port of its controller.
+	// Each path is a socket in a directory of its own that only root
+	// writes when it returns, and stays one while that VM exists. The same
+	// call again changes nothing.
+	Listen(ctx context.Context, b Binding, sockets map[uint32]string) error
+	// Unlisten ends what Listen began for generation of team's session
+	// run, and is nil where nothing listens for it.
+	Unlisten(ctx context.Context, team teamkey.Key, run string, generation int64) error
+}
+
+// BindStreams has the machine take a VM on disks with a home and sockets,
+// which s carries. It is called before the machine takes a call, as
+// BindDisks is.
+func (t *Teams) BindStreams(s Streams) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.streams = s
+}
+
+// unbind is how team's Service ends the streams of a VM it removes, and
+// nil where the machine binds none.
+func (t *Teams) unbind(team teamkey.Key) func(ctx context.Context, run string, generation int64) error {
+	if t.streams == nil {
+		return nil
+	}
+	streams := t.streams
+	return func(ctx context.Context, run string, generation int64) error {
+		return streams.Unlisten(ctx, team, run, generation)
+	}
+}
+
+// onStreams reports whether h asks for a home or sockets.
+func onStreams(h *hostpb.HostSpec) bool {
+	return len(h.GetHome()) > 0 || len(h.GetSockets()) > 0
+}
+
+// homeSocketName is the socket of the file service's port under root.
+const homeSocketName = "home.sock"
+
+// streamMounts is the mounts of the home and the sockets h names, as the
+// engine takes them, and the socket of each port under root that they are
+// reached by: <root>/<port>/<name>. It refuses what the engine would read
+// another way than the controller meant it.
+func streamMounts(root string, h *hostpb.HostSpec) ([]runtime.Mount, map[uint32]string, error) {
+	var mounts []runtime.Mount
+	sockets := map[uint32]string{}
+	at := func(port uint32, name string) string {
+		return filepath.Join(root, strconv.FormatUint(uint64(port), 10), name)
+	}
+	for _, s := range h.GetSockets() {
+		port := s.GetPort()
+		_, used := sockets[port]
+		switch {
+		case used || port == 0 || port == home.Port || port == guest.APIPort || port == guest.GitPort:
+			return nil, nil, fmt.Errorf("a socket's port %d is taken or is the VM's own", port)
+		case !guestPath(s.GetPath()) || path.Dir(s.GetPath()) == "/":
+			return nil, nil, errors.New("a socket is not at a path inside a directory of the VM")
+		case s.GetLoopback() && port > math.MaxUint16:
+			return nil, nil, fmt.Errorf("a socket's port %d is no loopback port", port)
+		}
+		sockets[port] = at(port, path.Base(s.GetPath()))
+		if s.GetLoopback() {
+			mounts = append(mounts, runtime.Mount{HostPath: filepath.Dir(sockets[port]), ContainerPath: path.Dir(s.GetPath()), Port: uint16(port)})
+			continue
+		}
+		mounts = append(mounts, runtime.Mount{HostPath: sockets[port], ContainerPath: s.GetPath()})
+	}
+	if len(h.GetHome()) > 0 {
+		sockets[home.Port] = at(home.Port, homeSocketName)
+	}
+	for _, share := range h.GetHome() {
+		kind := runtime.MountRemoteHome
+		switch {
+		case !guestPath(share.GetTarget()):
+			return nil, nil, errors.New("a part of the home is not at a path of the VM")
+		case share.GetOverlay() && share.GetPinned(), share.GetReadOnly() && (share.GetOverlay() || share.GetPinned()):
+			return nil, nil, errors.New("a part of the home is read-only, kept in the VM or rewritten in place, and only one of them")
+		case share.GetOverlay():
+			kind = runtime.MountRemoteOverlay
+		case share.GetPinned():
+			kind = runtime.MountRemotePinned
+		}
+		mounts = append(mounts, runtime.Mount{HostPath: sockets[home.Port], ContainerPath: share.GetTarget(), ReadOnly: share.GetReadOnly(), Kind: kind})
+	}
+	return mounts, sockets, nil
 }
 
 // bind is how team's Service finds the disks of a create, and nil where the
 // machine binds none.
-func (t *Teams) bind(team teamkey.Key) func(ctx context.Context, run string, generation int64, stage *hostpb.CheckoutStage) (Bound, error) {
+func (t *Teams) bind(team teamkey.Key) func(ctx context.Context, run string, generation int64, h *hostpb.HostSpec) (Bound, error) {
 	if t.disks == nil {
 		return nil
 	}
-	disks, own, settings := t.disks, filepath.Join(t.dataDir, "teams", team.String()), filepath.Join(t.dataDir, "session-settings")
-	return func(ctx context.Context, run string, generation int64, stage *hostpb.CheckoutStage) (Bound, error) {
+	disks, streams, own, settings := t.disks, t.streams, filepath.Join(t.dataDir, "teams", team.String()), filepath.Join(t.dataDir, "session-settings")
+	return func(ctx context.Context, run string, generation int64, h *hostpb.HostSpec) (Bound, error) {
 		create, _ := ctx.Value(statedKey{}).(string)
 		if create == "" {
 			return Bound{}, errors.New("this machine makes a VM with a checkout and a state disk only under a create statement")
 		}
-		b, err := disks.Bound(ctx, Binding{Team: team, Run: run, Generation: generation, Create: create, Checkout: stage})
+		stage := h.GetCheckouts()[0]
+		binding := Binding{Team: team, Run: run, Generation: generation, Create: create, Checkout: stage}
+		b, err := disks.Bound(ctx, binding)
 		if err == nil {
 			err = b.within(own, stage.GetTarget())
 		}
 		if err == nil {
 			b.settings, err = sessionSettings(settings)
+		}
+		if err == nil && onStreams(h) {
+			var sockets map[uint32]string
+			if b.streams, sockets, err = streamMounts(filepath.Join(own, "streams", run, strconv.FormatInt(generation, 10)), h); err == nil {
+				err = streams.Listen(ctx, binding, sockets)
+			}
 		}
 		if err != nil {
 			// The reason may name this machine's paths: it is not answered.
@@ -175,10 +287,14 @@ func diskShape(h *hostpb.HostSpec) error {
 }
 
 // withoutDisks is h with no checkout and no state disk, as the checks of
-// every other VM read it.
-func withoutDisks(h *hostpb.HostSpec) *hostpb.HostSpec {
+// every other VM read it, and with no home and no sockets where streams
+// carry them: a machine that binds none still refuses both.
+func withoutDisks(h *hostpb.HostSpec, streams bool) *hostpb.HostSpec {
 	h = proto.CloneOf(h)
 	h.Checkouts, h.StateDisk = nil, false
+	if streams {
+		h.Home, h.Sockets = nil, nil
+	}
 	return h
 }
 
@@ -192,17 +308,20 @@ func (s *Service) asked(ctx context.Context, req *hostpb.CallRequest) (runtime.S
 	if err := diskShape(h); err != nil {
 		return runtime.Spec{}, err
 	}
-	spec, err := asked(run, generation, withoutDisks(h))
+	spec, err := asked(run, generation, withoutDisks(h, s.unlisten != nil))
 	if err != nil {
 		return runtime.Spec{}, err
 	}
-	stage := h.GetCheckouts()[0]
-	b, err := s.disks(ctx, run, generation, stage)
+	if _, _, err = streamMounts("/", h); err != nil {
+		return runtime.Spec{}, err
+	}
+	b, err := s.disks(ctx, run, generation, h)
 	if err != nil {
 		return runtime.Spec{}, err
 	}
-	spec.WorktreeHostPath, spec.WorktreeMountPath = b.Checkout, stage.GetTarget()
+	spec.WorktreeHostPath, spec.WorktreeMountPath = b.Checkout, h.GetCheckouts()[0].GetTarget()
 	spec.Mounts = append([]runtime.Mount{{HostPath: b.State, Subpath: stateSubpath, ContainerPath: b.StateTarget, Kind: runtime.MountState}}, sessionMounts(b)...)
+	spec.Mounts = append(spec.Mounts, b.streams...)
 	return spec, spec.Validate()
 }
 

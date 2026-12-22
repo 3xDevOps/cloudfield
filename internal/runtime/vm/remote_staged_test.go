@@ -120,6 +120,8 @@ func TestAStagedSessionNamesNoPathOfThisServer(t *testing.T) {
 	spec.Mounts = append(spec.Mounts, []runtime.Mount{
 		{HostPath: homeDir, ContainerPath: "/home/agent"},
 		{HostPath: homeDir, Subpath: ".gitconfig", ContainerPath: "/home/agent/.gitconfig", ReadOnly: true, NoSymlinks: true, Hidden: "secret"},
+		{HostPath: homeDir, Subpath: ".cache", ContainerPath: "/home/agent/.cache", Overlay: "/srv/overlays/run-a"},
+		{HostPath: homeDir, Subpath: ".login.json", ContainerPath: "/home/agent/.login.json", Kind: runtime.MountPinned},
 		{HostPath: filepath.Join(homeDir, "state"), Subpath: "0", ContainerPath: "/home/agent/.agent", Kind: runtime.MountState},
 		{HostPath: filepath.Join(homeDir, "pool"), ContainerPath: "/aether-cache", Kind: runtime.MountCache},
 		{HostPath: coord, ContainerPath: "/run/aether", ReadOnly: true},
@@ -138,7 +140,10 @@ func TestAStagedSessionNamesNoPathOfThisServer(t *testing.T) {
 			Target: "/workspace", Uid: 1000, Gid: 1001,
 		}},
 		StateDisk: true, Cache: true,
-		Home: []*hostpb.HomeShare{{Target: "/home/agent"}, {Target: "/home/agent/.gitconfig", ReadOnly: true}},
+		Home: []*hostpb.HomeShare{
+			{Target: "/home/agent"}, {Target: "/home/agent/.gitconfig", ReadOnly: true},
+			{Target: "/home/agent/.cache", Overlay: true}, {Target: "/home/agent/.login.json", Pinned: true},
+		},
 		Sockets: []*hostpb.GuestSocket{
 			{Port: 1025, Path: "/run/aether/coord3.sock"},
 			{Port: 47630, Path: "/run/aether-omp/broker.sock", Loopback: true},
@@ -152,7 +157,7 @@ func TestAStagedSessionNamesNoPathOfThisServer(t *testing.T) {
 	if hosts.stage.GetTarget() != "" {
 		t.Error("the create wrote into the stager's own answer")
 	}
-	for _, path := range []string{homeDir, coord, broker, spec.WorktreeHostPath} {
+	for _, path := range []string{homeDir, coord, broker, spec.WorktreeHostPath, "/srv/overlays"} {
 		if strings.Contains(prototext.Format(got), path) {
 			t.Errorf("the spec names %s, a path of this server", path)
 		}
@@ -160,6 +165,8 @@ func TestAStagedSessionNamesNoPathOfThisServer(t *testing.T) {
 	wantFiles := &home.Config{UID: 1000, GID: 1001, Shares: []home.Share{
 		{Source: homeDir},
 		{Source: homeDir, Subpath: ".gitconfig", ReadOnly: true, NoSymlinks: true, Hidden: "secret"},
+		{Source: homeDir, Subpath: ".cache", ReadOnly: true},
+		{Source: homeDir, Subpath: ".login.json"},
 	}}
 	if hosts.files == nil || hosts.files.UID != 1000 || hosts.files.GID != 1001 || !slices.Equal(hosts.files.Shares, wantFiles.Shares) {
 		t.Errorf("served files = %+v; want %+v", hosts.files, wantFiles)
@@ -217,8 +224,6 @@ func TestAStagedSessionWithWhatNoSpecSaysIsRefusedBeforeAnyCall(t *testing.T) {
 		"a root file that is gone": {func(s *runtime.Spec) { s.Mounts[1].HostPath = filepath.Join(homeDir, "gone") }, "read the file a session gets"},
 		"seed":                     {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/home/agent/.agent/config", Kind: runtime.MountSeed}), "copied onto its state disk"},
 		"server binary":            {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/usr/local/bin/cloudfield", Kind: runtime.MountServerBinary, ReadOnly: true}), "the server's binary at /usr/local/bin/cloudfield"},
-		"overlaid home":            {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/home/agent", Overlay: homeDir}), "writes over without changing"},
-		"pinned login":             {add(runtime.Mount{HostPath: homeDir, Subpath: ".login.json", ContainerPath: "/home/agent/.login.json", Kind: runtime.MountPinned}), "rewritten in place"},
 		"overlaid cache":           {add(runtime.Mount{HostPath: homeDir, ContainerPath: "/aether-cache", Kind: runtime.MountCache, Overlay: homeDir}), "a cache it does not publish"},
 		"unpublished cache":        {func(s *runtime.Spec) { s.CacheUnpublished = true }, "a cache it does not publish"},
 		"second state directory": {add(

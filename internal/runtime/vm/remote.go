@@ -672,14 +672,12 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 		if f.whole {
 			continue
 		}
-		switch {
-		case mount.Overlay != "":
-			return refuse("a home it writes over without changing")
-		case mount.Kind == runtime.MountPinned && mount.Subpath != "" && !mount.ReadOnly:
-			return refuse("a login file rewritten in place")
-		}
-		hs.Home = append(hs.Home, &hostpb.HomeShare{Target: mount.ContainerPath, ReadOnly: mount.ReadOnly})
-		files.Shares = append(files.Shares, home.Share{Source: mount.HostPath, Subpath: mount.Subpath, ReadOnly: mount.ReadOnly, NoSymlinks: mount.NoSymlinks, Hidden: mount.Hidden})
+		// As planMounts has them: an overlaid share is served read-only,
+		// and only a writable file of its own is pinned.
+		overlay := mount.Overlay != ""
+		pinned := mount.Kind == runtime.MountPinned && mount.Subpath != "" && !mount.ReadOnly && !overlay
+		hs.Home = append(hs.Home, &hostpb.HomeShare{Target: mount.ContainerPath, ReadOnly: mount.ReadOnly, Overlay: overlay, Pinned: pinned})
+		files.Shares = append(files.Shares, home.Share{Source: mount.HostPath, Subpath: mount.Subpath, ReadOnly: mount.ReadOnly || overlay, NoSymlinks: mount.NoSymlinks, Hidden: mount.Hidden})
 	}
 	if !scratch || !settings {
 		return refuse("no scratch space at " + runtime.SessionScratch + " or no managed settings file")

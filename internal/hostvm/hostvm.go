@@ -89,7 +89,11 @@ type Service struct {
 	removed removals
 	// disks finds the disks bound to a create of a VM on disks; nil where
 	// the machine binds none, and every such VM is refused.
-	disks func(ctx context.Context, run string, generation int64, stage *hostpb.CheckoutStage) (Bound, error)
+	disks func(ctx context.Context, run string, generation int64, h *hostpb.HostSpec) (Bound, error)
+	// unlisten ends the streams of a VM that is removed; nil where the
+	// machine carries none, and then a VM with a home or sockets is
+	// refused.
+	unlisten func(ctx context.Context, run string, generation int64) error
 
 	// mu orders an egress list's check of its generation and its keeping
 	// with a destroy's dropping of the list and with every change of a
@@ -125,7 +129,7 @@ func New(engine Engine, egress Egress, holds Holds, measure func() scheduler.Mac
 	return newService(engine, egress, holds, budget, budget, journal, now, gate, false, nil)
 }
 
-func newService(engine Engine, egress Egress, holds Holds, admit room, budget *admission, journal string, now time.Time, gate func(run string) (leave func(), err error), exact bool, disks func(ctx context.Context, run string, generation int64, stage *hostpb.CheckoutStage) (Bound, error)) (*Service, error) {
+func newService(engine Engine, egress Egress, holds Holds, admit room, budget *admission, journal string, now time.Time, gate func(run string) (leave func(), err error), exact bool, disks func(ctx context.Context, run string, generation int64, h *hostpb.HostSpec) (Bound, error)) (*Service, error) {
 	s := &Service{engine: engine, egress: egress, holds: holds, admit: admit, budget: budget, gate: gate, exact: exact, disks: disks, making: map[string]bool{}}
 	openJournal := hostcall.Open
 	if exact {
@@ -558,6 +562,13 @@ func (s *Service) op(ctx context.Context, req *hostpb.CallRequest) error {
 		// A destroy thaws the VM to stop it; a held one is killed first.
 		if len(s.held(run)) > 0 {
 			if err := s.engine.End(ctx, run); err != nil {
+				return err
+			}
+		}
+		// Before the VM goes: a destroy that fails is asked again, and
+		// ends streams that are ended already.
+		if s.unlisten != nil {
+			if err := s.unlisten(ctx, run, req.GetGeneration()); err != nil {
 				return err
 			}
 		}

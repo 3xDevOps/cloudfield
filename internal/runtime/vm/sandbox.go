@@ -240,7 +240,7 @@ func recordPlan(rec *record) plan {
 		switch m.Kind {
 		case runtime.MountScratch, runtime.MountCache, runtime.MountState, runtime.MountSeed, runtime.MountServerBinary, runtime.MountRootFile:
 			continue
-		case runtime.MountRemoteHome:
+		case runtime.MountRemoteHome, runtime.MountRemoteOverlay, runtime.MountRemotePinned:
 			p.links[m.HostPath] = m.HostPath
 			continue
 		}
