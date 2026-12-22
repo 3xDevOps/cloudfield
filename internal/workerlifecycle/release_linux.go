@@ -200,11 +200,8 @@ func (l *Lifecycle) Replace(ctx context.Context, run domain.RunID) (artifact.Poi
 	}
 	// The session's row names the destination now. Its streams are taken
 	// before its held agent may run: a failure here is returned with the
-	// handover kept, and Route takes them later without another Replace.
-	gone := l.cfg.Released(ctx, run, src.Generation)
-	if gone != nil {
-		gone = fmt.Errorf("%w: end the streams of session %s generation %d: %w", ErrUnsettled, run, src.Generation, gone)
-	}
-	_, err = l.routed(ctx, run, store.WorkerPlacement{State: store.WorkerPlaced, Worker: dst.Worker, Generation: dst.Generation})
-	return point, errors.Join(err, gone)
+	// handover kept, and Route takes them later, from the store's record
+	// of the handover, without another Replace. What the left generation
+	// kept is the destination's only source, so it is not ended here.
+	return point, l.handedOver(ctx, run, src.Generation, store.WorkerPlacement{State: store.WorkerPlaced, Worker: dst.Worker, Generation: dst.Generation})
 }

@@ -70,6 +70,7 @@ type Records interface {
 	// GetHost is the joined machine of that ID, and store.ErrNotFound
 	// where there is none.
 	GetHost(ctx context.Context, id domain.HostID) (*domain.Host, error)
+	LastRunHandover(ctx context.Context, run domain.RunID) (store.Handover, error)
 }
 
 var _ Records = (*store.DB)(nil)
@@ -181,9 +182,15 @@ type Config struct {
 	// sandbox that stopped and may boot again, and Released for one that
 	// is gone from its worker, each for exactly that generation: a newer
 	// generation's is left as it is.
-	Routed   func(ctx context.Context, run domain.RunID, worker string, generation int64) error
-	Ended    func(ctx context.Context, run domain.RunID, generation int64) error
-	Released func(ctx context.Context, run domain.RunID, generation int64) error
+	//
+	// HandedOver is Routed for the sandbox a handover moved the session
+	// to: it serves the destination's streams from what was kept for
+	// generation from, which the session left, and then ends from's.
+	// Asked again for the same handover it changes nothing.
+	Routed     func(ctx context.Context, run domain.RunID, worker string, generation int64) error
+	HandedOver func(ctx context.Context, run domain.RunID, from int64, worker string, generation int64) error
+	Ended      func(ctx context.Context, run domain.RunID, generation int64) error
+	Released   func(ctx context.Context, run domain.RunID, generation int64) error
 
 	// Held reports whether err is a worker's answer that it holds the
 	// team and so did not take the call (linkwire.IsTeamHeld).
@@ -208,7 +215,7 @@ func New(cfg Config) (*Lifecycle, error) {
 		return nil, ErrOff
 	}
 	switch {
-	case cfg.Records == nil || cfg.Placer == nil || cfg.Reach == nil || cfg.Stage == nil || cfg.Unstage == nil || cfg.StageSaved == nil || cfg.Held == nil || cfg.Routed == nil || cfg.Ended == nil || cfg.Released == nil ||
+	case cfg.Records == nil || cfg.Placer == nil || cfg.Reach == nil || cfg.Stage == nil || cfg.Unstage == nil || cfg.StageSaved == nil || cfg.Held == nil || cfg.Routed == nil || cfg.HandedOver == nil || cfg.Ended == nil || cfg.Released == nil ||
 		cfg.Recovery == nil || cfg.Points == nil || cfg.Admitted == nil || cfg.DB == nil || cfg.Objects == nil || cfg.Kept == nil ||
 		cfg.Lost == nil || cfg.Replacement == nil || cfg.Now == nil:
 		return nil, errors.New("worker lifecycle: incomplete configuration")
@@ -291,7 +298,9 @@ func (l *Lifecycle) Make(ctx context.Context, run domain.RunID, generation int64
 	return l.create(ctx, run, spec, class, endBy, byRecord, generation)
 }
 
-// Route takes the streams of run's placed sandbox, as a boot does first. It is for a session whose sandbox is up and whose
+// Route takes the streams of run's placed sandbox, as a boot does first.
+// A sandbox the session was handed over to, as the store's record of the
+// handover says, has them served from what its last generation kept. It is for a session whose sandbox is up and whose
 // streams could not be taken then, as after a handover: nothing else is
 // asked or changed.
 func (l *Lifecycle) Route(ctx context.Context, run domain.RunID) error {
@@ -304,8 +313,51 @@ func (l *Lifecycle) Route(ctx context.Context, run domain.RunID) error {
 	if err != nil {
 		return err
 	}
+	h, err := l.cfg.Records.LastRunHandover(ctx, run)
+	switch {
+	case err == nil && h.ToMachine == p.Worker && h.ToGeneration == p.Generation:
+		return l.handedOver(ctx, run, h.FromGeneration, p)
+	case err != nil && !errors.Is(err, store.ErrNotFound):
+		return err
+	}
 	_, err = l.routed(ctx, run, p)
 	return err
+}
+
+func (l *Lifecycle) handedOver(ctx context.Context, run domain.RunID, from int64, p store.WorkerPlacement) error {
+	if err := l.cfg.HandedOver(ctx, run, from, p.Worker, p.Generation); err != nil {
+		return fmt.Errorf("%w: take the streams of session %s generation %d on %s after its handover: %w", ErrUnsettled, run, p.Generation, p.Worker, err)
+	}
+	return nil
+}
+
+// EndStreams stops the streams of run's stopped sandbox, as Stop does,
+// for a Stop that could not. It asks the worker first: a sandbox that is
+// up, or that its worker does not list, keeps its streams.
+func (l *Lifecycle) EndStreams(ctx context.Context, run domain.RunID) error {
+	ctx, release, err := l.hold(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer release()
+	p, err := l.placed(ctx, run)
+	if err != nil {
+		return err
+	}
+	worker, err := l.reach(ctx, p.Worker)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUnsettled, err)
+	}
+	reply, err := worker.List(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: list worker %s: %w", ErrUnsettled, p.Worker, err)
+	}
+	for _, vm := range reply.GetVms() {
+		if vm.GetRunId() == string(run) && vm.GetGeneration() == p.Generation && vm.GetBooted() && (vm.GetExited() || !vm.GetUnitActive()) {
+			return l.cfg.Ended(ctx, run, p.Generation)
+		}
+	}
+	return fmt.Errorf("%w: worker %s does not list the sandbox of session %s generation %d as stopped", ErrState, p.Worker, run, p.Generation)
 }
 
 // Return makes, and does not start, the next sandbox of run, a session

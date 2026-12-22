@@ -36,6 +36,8 @@ type records struct {
 	open       bool
 	// made is the newest generation a worker made.
 	made int64
+	// handover is the newest handover recorded.
+	handover *store.Handover
 	// source is the confirmed release the session returns from.
 	source *store.WorkerReturn
 	// host is the ID of the one joined machine.
@@ -139,6 +141,13 @@ func (r *records) WorkerReturnOf(context.Context, domain.RunID) (store.WorkerRet
 		return store.WorkerReturn{}, store.ErrNotFound
 	}
 	return *r.source, nil
+}
+
+func (r *records) LastRunHandover(context.Context, domain.RunID) (store.Handover, error) {
+	if r.handover == nil {
+		return store.Handover{}, store.ErrNotFound
+	}
+	return *r.handover, nil
 }
 
 func (r *records) WorkerCallCount(context.Context, domain.RunID, int64) (int, error) {
@@ -334,6 +343,10 @@ func newFixture(t *testing.T) *fixture {
 		},
 		Routed: func(_ context.Context, run domain.RunID, worker string, generation int64) error {
 			f.routes = append(f.routes, fmt.Sprintf("route %s %s %d", run, worker, generation))
+			return f.routeErr
+		},
+		HandedOver: func(_ context.Context, run domain.RunID, from int64, worker string, generation int64) error {
+			f.routes = append(f.routes, fmt.Sprintf("handed over %s %d to %s %d", run, from, worker, generation))
 			return f.routeErr
 		},
 		Ended: func(_ context.Context, run domain.RunID, generation int64) error {
@@ -1073,5 +1086,56 @@ func TestRouteTakesOnlyTheStreamsOfAPlacedSandbox(t *testing.T) {
 	}
 	if fmt.Sprint(f.routes) != "[route run-0000000001 worker-b 2 route run-0000000001 worker-b 2]" || f.asked != 0 || f.placer.selects != 0 {
 		t.Fatalf("routes %q, replacements %d, selects %d; want the destination routed twice and nothing else", f.routes, f.asked, f.placer.selects)
+	}
+}
+
+// After a handover was kept and its destination's streams could not be
+// taken, also across a restart, Route serves them from the store's record
+// of the handover: no second replacement is asked for and what the left
+// generation kept is not ended by anything else.
+func TestRouteAfterAKeptHandoverReadsItsRecord(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.records.placements[testRun] = store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-b", Generation: 2}
+	f.records.handover = &store.Handover{Run: testRun, FromMachine: "worker-a", FromGeneration: 1, ToMachine: "worker-b", ToGeneration: 2}
+	f.routeErr = errors.New("nothing is served for that generation yet")
+	if err := f.life.Route(t.Context(), testRun); !errors.Is(err, ErrUnsettled) {
+		t.Fatalf("Route that failed: %v; want ErrUnsettled", err)
+	}
+	f.routeErr = nil
+	if err := f.life.Route(t.Context(), testRun); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(f.routes) != "[handed over run-0000000001 1 to worker-b 2 handed over run-0000000001 1 to worker-b 2]" || f.asked != 0 {
+		t.Fatalf("routes %q, replacements asked %d; want the handover's route twice and no replacement", f.routes, f.asked)
+	}
+
+	// A handover of an earlier placement is not this sandbox's.
+	f.routes = nil
+	f.records.placements[testRun] = store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-c", Generation: 3}
+	if err := f.life.Route(t.Context(), testRun); err != nil || fmt.Sprint(f.routes) != "[route run-0000000001 worker-c 3]" {
+		t.Fatalf("Route of a later placement: %v, routes %q; want a plain route", err, f.routes)
+	}
+}
+
+// The streams of a stopped sandbox are stopped again on request, and only
+// where its worker lists it as stopped.
+func TestEndStreamsOnlyForAStoppedSandbox(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.records.placements[testRun] = store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
+	w := f.workers["worker-a"]
+	w.vms = []*hostpb.VMState{{RunId: string(testRun), Generation: 1, Booted: true, UnitActive: true}}
+	if err := f.life.EndStreams(t.Context(), testRun); !errors.Is(err, ErrState) || len(f.routes) != 0 {
+		t.Fatalf("EndStreams of a sandbox that is up: %v, routes %q; want ErrState and nothing ended", err, f.routes)
+	}
+	w.vms = []*hostpb.VMState{{RunId: string(testRun), Generation: 1, Booted: true, UnitActive: true, Exited: true}}
+	for range 2 {
+		if err := f.life.EndStreams(t.Context(), testRun); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fmt.Sprint(f.routes) != "[end run-0000000001 1 end run-0000000001 1]" {
+		t.Fatalf("routes %q; want the stopped generation ended twice", f.routes)
 	}
 }
