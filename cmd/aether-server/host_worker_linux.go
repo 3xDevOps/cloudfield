@@ -357,14 +357,16 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if err != nil {
 		return err
 	}
-	kept := &keptApart{
-		set:     func(setting context.Context, addrs []netip.Addr) error { return taps.SetAddresses(setting, proxy, addrs) },
+	apart := &keptApart{
+		set: func(setting context.Context, addrs []netip.Addr) error {
+			return taps.SetAddresses(setting, proxy, addrs)
+		},
 		resolve: func(resolving context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(resolving, "ip", host)
 		},
 	}
 	// Before any link opens: the fleet service's addresses alone.
-	if err = kept.cover(ctx, service); err != nil {
+	if err = apart.cover(ctx, service); err != nil {
 		return fmt.Errorf("host serve: keep the VMs off the fleet service: %w", err)
 	}
 	defer func() { err = errors.Join(err, proxy.Close()) }()
@@ -482,7 +484,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if err != nil {
 		return err
 	}
-	connect := workerConnect(dir, sessions, kept, teamend.Streams{
+	connect := workerConnect(dir, sessions, apart, teamend.Streams{
 		Residents: residents,
 		Stage: &teamend.Stage{
 			Sessions: sessions, Disks: disks, Scratch: staging, Turn: residents.Staged,
