@@ -272,15 +272,38 @@ func (l *Lifecycle) kept(ctx context.Context, run domain.RunID) (func(), error) 
 // its time to start with a worker selected, only that worker says whether
 // the sandbox exists: Reconcile asks it.
 func (l *Lifecycle) Create(ctx context.Context, run domain.RunID, spec *hostpb.HostSpec, class string, endBy time.Time) (store.WorkerPlacement, error) {
-	return l.create(ctx, run, spec, class, endBy, fresh)
+	return l.create(ctx, run, spec, class, endBy, fresh, 0)
 }
 
 // Make is Create for a session no worker ever made a sandbox of and
 // Return for every other, chosen from the session's record under the
 // operation's own hold. A session whose record does not bear a return out
 // is refused as Return refuses it: nothing is made anew for it.
-func (l *Lifecycle) Make(ctx context.Context, run domain.RunID, spec *hostpb.HostSpec, class string, endBy time.Time) (store.WorkerPlacement, error) {
-	return l.create(ctx, run, spec, class, endBy, byRecord)
+//
+// generation is the generation its caller takes the sandbox to be of. It
+// is compared with the session's record under the hold, before anything
+// is reserved, asked or sent: a caller whose generation the record has
+// left behind, or not reached, does nothing.
+func (l *Lifecycle) Make(ctx context.Context, run domain.RunID, generation int64, spec *hostpb.HostSpec, class string, endBy time.Time) (store.WorkerPlacement, error) {
+	return l.create(ctx, run, spec, class, endBy, byRecord, generation)
+}
+
+// Route takes the streams of run's placed sandbox, as Create does once it
+// placed the session. It is for a session whose sandbox is up and whose
+// streams could not be taken then, as after a handover: nothing else is
+// asked or changed.
+func (l *Lifecycle) Route(ctx context.Context, run domain.RunID) error {
+	ctx, release, err := l.hold(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer release()
+	p, err := l.placed(ctx, run)
+	if err != nil {
+		return err
+	}
+	_, err = l.routed(ctx, run, p)
+	return err
 }
 
 // Return makes, and does not start, the next sandbox of run, a session
@@ -292,7 +315,7 @@ func (l *Lifecycle) Make(ctx context.Context, run domain.RunID, spec *hostpb.Hos
 // which was confirmed, and one whose record of it is not of the newest
 // generation a worker made are refused before anything is reserved.
 func (l *Lifecycle) Return(ctx context.Context, run domain.RunID, spec *hostpb.HostSpec, class string, endBy time.Time) (store.WorkerPlacement, error) {
-	return l.create(ctx, run, spec, class, endBy, fromRelease)
+	return l.create(ctx, run, spec, class, endBy, fromRelease, 0)
 }
 
 // The sources a sandbox's checkout and state are made from.
@@ -302,7 +325,7 @@ const (
 	byRecord
 )
 
-func (l *Lifecycle) create(ctx context.Context, run domain.RunID, spec *hostpb.HostSpec, class string, endBy time.Time, source int) (store.WorkerPlacement, error) {
+func (l *Lifecycle) create(ctx context.Context, run domain.RunID, spec *hostpb.HostSpec, class string, endBy time.Time, source int, expect int64) (store.WorkerPlacement, error) {
 	none := store.WorkerPlacement{}
 	ctx, release, err := l.hold(ctx, run)
 	if err != nil {
@@ -319,6 +342,9 @@ func (l *Lifecycle) create(ctx context.Context, run domain.RunID, spec *hostpb.H
 	made, err := l.cfg.Records.WorkerGenerationMade(ctx, run)
 	if err != nil {
 		return none, err
+	}
+	if _, next := machineOf(p); expect != 0 && expect != next {
+		return none, fmt.Errorf("%w: session %s is at generation %d, %s, and the call is of generation %d", ErrState, run, p.Generation, p.State, expect)
 	}
 	saved := source == fromRelease || source == byRecord && made != 0
 	var src store.WorkerReturn

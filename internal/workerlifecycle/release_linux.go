@@ -144,8 +144,10 @@ func (l *Lifecycle) CancelRelease(ctx context.Context, run domain.RunID) error {
 // replacement asks for again before it hands the session over. A worker
 // that does not answer is not lost.
 //
-// After an error that does not wrap workerreplace.ErrUnknown the session
-// is where it was.
+// After an error that wraps neither workerreplace.ErrUnknown nor
+// ErrUnsettled the session is where it was. ErrUnsettled is a handover
+// that was kept and whose destination's streams could not be taken: the
+// agent stays held until Route succeeds, and Replace is not called again.
 func (l *Lifecycle) Replace(ctx context.Context, run domain.RunID) (artifact.Point, error) {
 	ctx, release, err := l.hold(ctx, run)
 	if err != nil {
@@ -188,8 +190,13 @@ func (l *Lifecycle) Replace(ctx context.Context, run domain.RunID) (artifact.Poi
 		return again, lostErr
 	}
 	point, err := replacement.Replace(ctx, dst)
-	if err == nil {
-		l.cfg.Ended(run, src.Generation)
+	if err != nil {
+		return point, err
 	}
+	// The session's row names the destination now. Its streams are taken
+	// before its held agent may run: a failure here is returned with the
+	// handover kept, and Route takes them later without another Replace.
+	l.cfg.Ended(run, src.Generation)
+	_, err = l.routed(ctx, run, store.WorkerPlacement{State: store.WorkerPlaced, Worker: dst.Worker, Generation: dst.Generation})
 	return point, err
 }

@@ -57,6 +57,8 @@ func (h Hosts) Machine(ctx context.Context, run string) (domain.HostID, int64, e
 	return host, generation, nil
 }
 
+// machineOf is the machine of a session at p and the generation its
+// sandbox is, or will next be made, of.
 func machineOf(p store.WorkerPlacement) (domain.HostID, int64) {
 	switch p.State {
 	case store.WorkerUnplaced:
@@ -92,11 +94,12 @@ func (h Hosts) Call(ctx context.Context, _ domain.HostID, req *hostpb.CallReques
 	// The worker admits a create itself, under the statement.
 	case "admit":
 	case "create":
-		var p store.WorkerPlacement
-		p, err = h.Life.Make(ctx, run, req.GetSpec(), h.Class, h.EndBy(h.Life.cfg.Now()))
-		if err == nil && p.Generation != req.GetGeneration() {
-			err = fmt.Errorf("worker lifecycle: session %s was made at generation %d, and the call names %d", run, p.Generation, req.GetGeneration())
+		// A call with no generation would skip the comparison.
+		if req.GetGeneration() < 1 {
+			err = fmt.Errorf("%w: a create names its generation", ErrState)
+			break
 		}
+		_, err = h.Life.Make(ctx, run, req.GetGeneration(), req.GetSpec(), h.Class, h.EndBy(h.Life.cfg.Now()))
 	case "boot":
 		err = h.boot(ctx, run)
 	case "pause":
