@@ -30,6 +30,12 @@ type applying struct {
 // written.
 func newApplying(t *testing.T, stage func(a *applying)) *applying {
 	t.Helper()
+	return newApplyingOn(t, nil, stage)
+}
+
+// newApplyingOn is newApplying whose fork point seed adds to.
+func newApplyingOn(t *testing.T, seed func(dir string), stage func(a *applying)) *applying {
+	t.Helper()
 	a := &applying{t: t, synced: make(chan string, 8)}
 	a.gitPair = newGitPairOn(t, nil, func(dir string) {
 		for name, content := range map[string]string{
@@ -41,6 +47,9 @@ func newApplying(t *testing.T, stage func(a *applying)) *applying {
 			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
 				t.Fatal(err)
 			}
+		}
+		if seed != nil {
+			seed(dir)
 		}
 	})
 	a.git.syncFS = func(dir string) error {
@@ -306,6 +315,86 @@ func TestApplyTreeWritesAFileTheCheckoutIgnores(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A head can track a path its own rule ignores. A tree without the path is
+// the checkout's only once the file is gone: no stage over the tree's index
+// holds a file the checkout ignores.
+func TestApplyTreeRemovesAFileTheHeadTracksAndIgnores(t *testing.T) {
+	const name = "build/out.txt"
+	fixture := func(t *testing.T) *applying {
+		t.Helper()
+		return newApplyingOn(t, func(dir string) {
+			if err := os.Mkdir(filepath.Join(dir, "build"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("built\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, dir, "add", "-f", name)
+		}, func(a *applying) {
+			if err := os.Remove(filepath.Join(a.source, name)); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+
+	t.Run("the tree's only change", func(t *testing.T) {
+		a := fixture(t)
+		runGit(t, a.source, "read-tree", a.head)
+		runGit(t, a.source, "rm", "--quiet", "--cached", name)
+		alone := runGit(t, a.source, "write-tree")
+		commit := runGit(t, a.source, "commit-tree", alone, "-p", a.head, "-m", "less")
+		runGit(t, a.source, "update-ref", "refs/heads/less", commit)
+		runGit(t, a.checkout, "fetch", "--quiet", a.source, "refs/heads/less")
+
+		before := a.state()
+		if err := a.apply(a.head, alone); err != nil {
+			t.Fatal(err)
+		}
+		after := a.kept("apply", before)
+		if after.files != alone {
+			t.Errorf("the checkout's files are tree %s, want %s", after.files, alone)
+		}
+		if _, err := os.Lstat(filepath.Join(a.checkout, name)); !os.IsNotExist(err) {
+			t.Errorf("%s is still there: %v", name, err)
+		}
+		if n := a.syncs(); n != 1 {
+			t.Errorf("the checkout was synced %d times", n)
+		}
+		if err := a.apply(a.head, alone); err != nil {
+			t.Fatalf("the same apply again: %v", err)
+		}
+		if again := a.kept("replay", after); again.files != alone {
+			t.Errorf("a replay left the files as tree %s", again.files)
+		}
+	})
+
+	t.Run("left by a write that stopped", func(t *testing.T) {
+		a := fixture(t)
+		if err := a.apply(a.head, a.tree); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(filepath.Join(a.checkout, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s is still there: %v", name, err)
+		}
+		a.syncs()
+		// The tree's other files are there, and the file it lacks is too.
+		a.ignored()
+		before := a.state()
+		if err := a.apply(a.head, a.tree); err == nil {
+			t.Error("files written in part were answered as the tree's")
+		}
+		if after := a.kept("a write that stopped", before); after.files != before.files {
+			t.Errorf("the checkout's files changed from tree %s to %s", before.files, after.files)
+		}
+		if _, err := os.Lstat(filepath.Join(a.checkout, name)); err != nil {
+			t.Errorf("the refused apply changed %s: %v", name, err)
+		}
+		if n := a.syncs(); n != 0 {
+			t.Errorf("a refused apply synced the checkout %d times", n)
+		}
+	})
 }
 
 func TestApplyTreeReachesOnlyACheckoutSetupReached(t *testing.T) {
