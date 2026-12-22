@@ -420,7 +420,9 @@ func (s *Scheduler) launch(ctx context.Context, workspace domain.WorkspaceID, me
 	// A launch that may claim the member's spare captures its base first:
 	// the claim needs it, and takes no admission of its own.
 	var run *domain.Run
-	if sp == nil && (reserved != "" || reservedID == "" && opts.HelperHost == "" && s.spareReady(member)) {
+	// Where workers may take a session, a spare left from before is not
+	// claimed: its sandbox is this server's.
+	if sp == nil && (reserved != "" || reservedID == "" && opts.HelperHost == "" && s.cfg.WorkerSessions == nil && s.spareReady(member)) {
 		if run, err = s.launchRun(ctx, workspace, member, account, task, harness, mode, acp, perUse, extraRepos, opts); err != nil {
 			return nil, err
 		}
