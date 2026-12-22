@@ -52,7 +52,7 @@ func (l *Lifecycle) Release(ctx context.Context, run domain.RunID, work Work) (w
 	if (p.State != store.WorkerPlaced && p.State != store.WorkerReleasing) || p.Worker == "" || p.Generation < 1 {
 		return none, fmt.Errorf("%w: session %s is %s", ErrState, run, p.State)
 	}
-	s, err := l.session(run, p)
+	s, err := l.session(ctx, run, p)
 	if err != nil {
 		return none, err
 	}

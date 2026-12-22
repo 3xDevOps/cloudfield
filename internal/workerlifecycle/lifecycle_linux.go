@@ -563,20 +563,44 @@ func (l *Lifecycle) routed(ctx context.Context, run domain.RunID, p store.Worker
 // superseded answers a create whose generation the team's controller
 // reserved at an earlier epoch. Nothing is selected, staged, sent, closed
 // or settled under that reservation, and it stays as it was stored: the
-// session is unplaced with the generation used only once LeftNothing
+// session is unplaced with the generation used only once leftNothing
 // shows that the earlier create left nothing, and is placing until then.
 func (l *Lifecycle) superseded(ctx context.Context, run domain.RunID, p store.WorkerPlacement, cause error) (store.WorkerPlacement, error) {
-	r, ok, err := l.cfg.Placer.Superseded(string(run), p.Generation)
-	if err == nil && !ok {
-		err = errors.New("the reservation changed while it was read")
-	}
-	if err == nil {
-		err = l.cfg.LeftNothing(ctx, run, r)
-	}
-	if err != nil {
+	if err := l.leftNothing(ctx, run, p); err != nil {
 		return p, fmt.Errorf("%w: session %s generation %d: %w", ErrUnsettled, run, p.Generation, errors.Join(cause, err))
 	}
 	return l.notMade(ctx, run, p, cause)
+}
+
+// leftNothing is nil once the create the team's controller reserved for
+// p's generation of run at an earlier epoch is shown to have left
+// nothing, as Config.LeftNothing shows it.
+func (l *Lifecycle) leftNothing(ctx context.Context, run domain.RunID, p store.WorkerPlacement) error {
+	r, ok, err := l.cfg.Placer.Superseded(string(run), p.Generation)
+	switch {
+	case err != nil:
+		return err
+	case !ok:
+		return errors.New("the reservation changed while it was read")
+	}
+	return l.cfg.LeftNothing(ctx, run, r)
+}
+
+// reserved is what is kept of the create of run's placed sandbox, for
+// the calls that take the sandbox off its worker: its stop, its points
+// and its release. A reservation the team's controller stored at an
+// earlier epoch is read for them as it was stored, and only once
+// Config.Admitted answered for exactly that generation. Nothing is
+// created, first started, booted, staged or discarded under it.
+func (l *Lifecycle) reserved(ctx context.Context, run domain.RunID, p store.WorkerPlacement) (workerplacement.Reservation, bool, error) {
+	r, ok, err := l.cfg.Placer.Reservation(string(run), p.Generation)
+	if !errors.Is(err, workerplacement.ErrSuperseded) {
+		return r, ok, err
+	}
+	if _, admitErr := l.cfg.Admitted(ctx, run, p.Generation); admitErr != nil {
+		return workerplacement.Reservation{}, false, fmt.Errorf("%w: %w", err, admitErr)
+	}
+	return l.cfg.Placer.Superseded(string(run), p.Generation)
 }
 
 // expired answers a create asked for past its time to start. With no
@@ -770,8 +794,8 @@ func answered(op string, run domain.RunID, p store.WorkerPlacement, reply *hostp
 
 // session is run as workerpoint takes it, from the controller's records
 // alone.
-func (l *Lifecycle) session(run domain.RunID, p store.WorkerPlacement) (workerpoint.Session, error) {
-	r, ok, err := l.cfg.Placer.Reservation(string(run), p.Generation)
+func (l *Lifecycle) session(ctx context.Context, run domain.RunID, p store.WorkerPlacement) (workerpoint.Session, error) {
+	r, ok, err := l.reserved(ctx, run, p)
 	switch {
 	case err != nil:
 		return workerpoint.Session{}, err
@@ -805,6 +829,11 @@ func (l *Lifecycle) call(ctx context.Context, run domain.RunID, op string) (stor
 		return p, err
 	}
 	r, _, err := l.cfg.Placer.Reservation(string(run), p.Generation)
+	// A sandbox of an earlier epoch is stopped, to be taken off its
+	// worker, and never booted, paused or resumed.
+	if op == "stop" && errors.Is(err, workerplacement.ErrSuperseded) {
+		r, _, err = l.reserved(ctx, run, p)
+	}
 	if err != nil {
 		return p, err
 	}
@@ -874,7 +903,7 @@ func (l *Lifecycle) callThenPoint(ctx context.Context, run domain.RunID, op stri
 			ended = fmt.Errorf("%w: stop the streams of session %s generation %d: %w", ErrUnsettled, run, p.Generation, ended)
 		}
 	}
-	s, err := l.session(run, p)
+	s, err := l.session(ctx, run, p)
 	if err != nil {
 		return artifact.Point{}, errors.Join(err, ended)
 	}
@@ -947,7 +976,7 @@ func (l *Lifecycle) Point(ctx context.Context, run domain.RunID, take func(worke
 	if err != nil {
 		return artifact.Point{}, err
 	}
-	s, err := l.session(run, p)
+	s, err := l.session(ctx, run, p)
 	if err != nil {
 		return artifact.Point{}, err
 	}
