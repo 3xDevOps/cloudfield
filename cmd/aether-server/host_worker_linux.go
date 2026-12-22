@@ -494,6 +494,23 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	})
 }
 
+// The first settled deny list is the first point at which the fleet
+// link holds the placement keys and controller links are still closed.
+// Later list changes must not retry an interrupted quarantine.
+func beforeWorkerLinks(pending func(bool), finish func() error) func(bool) {
+	once := sync.OnceFunc(func() {
+		if err := finish(); err != nil {
+			slog.Warn("host serve: some held VM retirements remain unfinished", "error", err)
+		}
+	})
+	return func(waiting bool) {
+		if !waiting {
+			once()
+		}
+		pending(waiting)
+	}
+}
+
 // A failed feed starts a freeze of the parent group. Only startup can
 // lift it again, so stop reporting and let the service restart.
 func serveWithWorkerFence(ctx context.Context, keep func(context.Context, func()), feed func() error, serve func(context.Context) error) error {
