@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 )
 
@@ -119,15 +120,19 @@ func relayConn(ctx context.Context, conn net.Conn, vsock string, port uint32) {
 	defer stop()
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); halfCopy(vm, conn) }()
-	go func() { defer wg.Done(); halfCopy(conn, vm) }()
+	go func() { defer wg.Done(); halfCopy(vsock, vm, conn) }()
+	go func() { defer wg.Done(); halfCopy(vsock, conn, vm) }()
 	wg.Wait()
 }
 
 // halfCopy copies src to dst and then closes dst for writing, so each side
-// sees the other's end of input.
-func halfCopy(dst, src net.Conn) {
-	_, _ = io.Copy(dst, src)
+// sees the other's end of input. A copy that fails at run time closes both.
+// socket is the relay's, for the log.
+func halfCopy(socket string, dst, src net.Conn) {
+	contain.Run("copy a sandbox's connection", socket, func() { _, _ = io.Copy(dst, src) }, func(error) {
+		_ = src.Close()
+		_ = dst.Close()
+	})
 	if hc, ok := dst.(interface{ CloseWrite() error }); ok {
 		_ = hc.CloseWrite()
 	} else {

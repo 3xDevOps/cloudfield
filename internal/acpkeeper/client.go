@@ -10,6 +10,8 @@ import (
 	"io"
 	"sync"
 	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/contain"
 )
 
 // markEvery bounds how many frames a Client hands acphost between handled
@@ -224,12 +226,23 @@ func (c *Client) send(f frame) error {
 }
 
 func (c *Client) read() {
-	err := ErrLost
-	defer func() { c.finish(err) }()
+	c.finish(readKeeper(c.readFrames))
+}
+
+// readKeeper reads a keeper's frames to their end with read, whose failure
+// loses the attachment as a closed connection does.
+func readKeeper(read func() error) (err error) {
+	contain.Run("read a keeper's output", "", func() { err = read() }, func(failure error) {
+		err = fmt.Errorf("%w: %w", ErrLost, failure)
+	})
+	return err
+}
+
+func (c *Client) readFrames() error {
 	for {
 		line, readErr := readLine(c.br)
 		if readErr != nil {
-			return
+			return ErrLost
 		}
 		var f frame
 		if json.Unmarshal(line, &f) != nil {
@@ -238,16 +251,14 @@ func (c *Client) read() {
 		switch f.T {
 		case frameRPC:
 			if _, werr := c.in.Write(append(f.M, '\n')); werr != nil {
-				err = nil
-				return
+				return nil
 			}
 			c.mu.Lock()
 			c.handed = max(c.handed, f.Seq)
 			c.mu.Unlock()
 			if c.br.Buffered() == 0 || f.Seq-c.marked >= markEvery {
 				if c.mark() != nil {
-					err = nil
-					return
+					return nil
 				}
 			}
 		case frameExit:
@@ -257,15 +268,12 @@ func (c *Client) read() {
 			c.seq = c.handed
 			c.mu.Unlock()
 			c.flushAck()
-			err = nil
-			return
+			return nil
 		case frameBye:
 			_ = c.mark()
-			err = nil
-			return
+			return nil
 		case framePreempted:
-			err = ErrPreempted
-			return
+			return ErrPreempted
 		case frameTiming:
 			if c.timing != nil && c.timed < timingLines {
 				c.timed++

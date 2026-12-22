@@ -162,8 +162,8 @@ func (h *helperRelay) serve(ctx context.Context) {
 			defer func() { _ = host.Close() }()
 			defer context.AfterFunc(ctx, func() { _ = conn.Close(); _ = host.Close() })()
 			var wg sync.WaitGroup
-			wg.Go(func() { halfCopy(host, conn) })
-			wg.Go(func() { halfCopy(conn, host) })
+			wg.Go(func() { halfCopy(h.target, host, conn) })
+			wg.Go(func() { halfCopy(h.target, conn, host) })
 			wg.Wait()
 		})
 	}

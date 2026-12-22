@@ -7,6 +7,7 @@ import (
 	"io"
 	"sync"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 )
 
@@ -38,9 +39,16 @@ func (p *Process) Attach(fromStart bool) *Attachment {
 	a.stdout, stdoutW = io.Pipe()
 	a.stderr, stderrW = io.Pipe()
 	a.wg.Add(2)
-	go a.pump(guestpb.Stream_STREAM_STDOUT, stdoutW, offset)
-	go a.pump(guestpb.Stream_STREAM_STDERR, stderrW, offset)
+	go a.copyStream(guestpb.Stream_STREAM_STDOUT, stdoutW, offset)
+	go a.copyStream(guestpb.Stream_STREAM_STDERR, stderrW, offset)
 	return a
+}
+
+func (a *Attachment) copyStream(stream guestpb.Stream, w *io.PipeWriter, offset int64) {
+	defer a.wg.Done()
+	contain.Run("read a process's output", a.p.id, func() { a.pump(stream, w, offset) }, func(err error) {
+		_ = w.CloseWithError(fmt.Errorf("guest: read %s: %w", a.p.id, err))
+	})
 }
 
 // pump copies one stream until it ends or the attachment closes. A pipe
@@ -48,7 +56,6 @@ func (p *Process) Attach(fromStart bool) *Attachment {
 // helper for more, which then holds a lossless process or drops a lossy
 // process's oldest bytes.
 func (a *Attachment) pump(stream guestpb.Stream, w *io.PipeWriter, offset int64) {
-	defer a.wg.Done()
 	for {
 		reply, err := retry(a.ctx, func() (*guestpb.ReadReply, error) {
 			return a.p.c.api.Read(a.ctx, &guestpb.ReadRequest{Id: a.p.id, Stream: stream, Offset: offset, MaxBytes: readChunk})

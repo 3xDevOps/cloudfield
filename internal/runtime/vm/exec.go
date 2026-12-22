@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/devexec"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -291,7 +292,7 @@ func readLimited(ctx context.Context, att runtime.Attachment) (string, string, e
 			return into.Write(p)
 		})
 	}
-	err := copyStreams(ctx, att, limited(&out), limited(&errOut), func() {})
+	err := copyStreams(ctx, "", att, limited(&out), limited(&errOut), func() {})
 	return out.String(), errOut.String(), err
 }
 
@@ -301,8 +302,8 @@ func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 // copyStreams copies stdout and stderr at once. The first failure, or the
 // end of ctx, calls abort and closes the attachment, so neither copy is left
-// blocked on a guest that sends nothing.
-func copyStreams(ctx context.Context, att runtime.Attachment, stdout, stderr io.Writer, onFail func()) error {
+// blocked on a guest that sends nothing. key names the VM in the log.
+func copyStreams(ctx context.Context, key string, att runtime.Attachment, stdout, stderr io.Writer, onFail func()) error {
 	abort := sync.OnceFunc(func() {
 		onFail()
 		_ = att.Close()
@@ -315,7 +316,10 @@ func copyStreams(ctx context.Context, att runtime.Attachment, stdout, stderr io.
 		r io.Reader
 	}{{stdout, att.Stdout()}, {stderr, att.Stderr()}} {
 		go func() {
-			_, err := io.Copy(pair.w, pair.r)
+			err := contain.Call("copy an execution's output", key, func() error {
+				_, err := io.Copy(pair.w, pair.r)
+				return err
+			})
 			if err != nil {
 				abort()
 			}
@@ -373,7 +377,7 @@ func (e *engine) execAttached(ctx context.Context, key string, spec runtime.Atta
 			return 0, fmt.Errorf("vm runtime: exec input: %w", err)
 		}
 	}
-	if err = copyStreams(ctx, att, spec.Stdout, spec.Stderr, closeStdin); err != nil {
+	if err = copyStreams(ctx, key, att, spec.Stdout, spec.Stderr, closeStdin); err != nil {
 		return 0, fmt.Errorf("vm runtime: exec output: %w", err)
 	}
 	code, err := p.Wait(ctx)

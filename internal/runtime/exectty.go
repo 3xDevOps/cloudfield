@@ -7,7 +7,6 @@ import (
 	"io"
 	"sync"
 
-	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/client"
 )
 
@@ -49,15 +48,7 @@ func newExecAttachment(cli *client.Client, id string, tty, lossless bool, resp c
 		a.stderr = newLosslessStreamBuffer()
 		a.stdout.limit, a.stderr.limit = losslessExecBuffer, losslessExecBuffer
 	}
-	go func() {
-		var err error
-		if tty {
-			_, err = io.Copy(a.stdout, resp.Reader)
-		} else {
-			_, err = stdcopy.StdCopy(a.stdout, a.stderr, resp.Reader)
-		}
-		a.finish(err)
-	}()
+	go func() { a.finish(copyOutput(id, tty, a.stdout, a.stderr, resp.Reader)) }()
 	return a
 }
 
