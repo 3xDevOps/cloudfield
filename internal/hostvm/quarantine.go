@@ -21,6 +21,13 @@ type Quarantiner interface {
 
 var _ Quarantiner = (*vm.Host)(nil)
 
+// ErrQuarantineRefused is every refusal of a Quarantine that is proven to
+// have changed nothing: the engine found no VM it could quarantine and
+// nothing a quarantine left, and this machine has no binding of the ID,
+// before or after. An error that does not wrap it may come from a
+// quarantine that has begun, or from one this machine cannot tell.
+var ErrQuarantineRefused = errors.New("hostvm: the quarantine changed nothing")
+
 // quarantine is one quarantine of a run's VM: of which generation, and of
 // which VM.
 type quarantine struct {
@@ -154,7 +161,8 @@ func (r *quarantines) set(id string, change func(*quarantine)) error {
 // A session with no VM here, with one of another generation, one that is
 // being made, is half made, is running or frozen, one whose removal has
 // begun and one this machine cannot read are errors that change nothing.
-// So is an id that is not one, and one bound to another VM.
+// So is an id that is not one, and one bound to another VM. A refusal
+// that left no claim and no binding wraps ErrQuarantineRefused.
 //
 // Before the engine changes anything, id is bound for good to the VM the
 // engine read under its lock. Asked again, Quarantine goes on only over
@@ -178,10 +186,18 @@ func (t *Teams) Quarantine(ctx context.Context, team teamkey.Key, run string, ge
 		}
 		return nil
 	}
+	_, was, err := s.quarantined.of(id)
+	if err != nil {
+		return err
+	}
 	err = engine.Quarantine(ctx, sc.key(run), id, func(instance string) error {
 		return s.quarantined.bind(id, quarantine{Run: run, Generation: generation, Instance: instance}, standing)
 	})
 	if err != nil {
+		// A binding that failed to be written may be there all the same.
+		if _, bound, readErr := s.quarantined.of(id); !was && !bound && readErr == nil && errors.Is(err, vm.ErrQuarantineRefused) {
+			return fmt.Errorf("%w: %w", ErrQuarantineRefused, err)
+		}
 		return err
 	}
 	return s.quarantined.set(id, func(v *quarantine) { v.Moved = true })
