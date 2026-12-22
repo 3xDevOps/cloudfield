@@ -28,11 +28,13 @@ type Capabilities struct {
 	// messages, as a new turn when idle and as a steer mid-turn. The
 	// scheduler drives Codex's app-server only.
 	Steer bool
-	// EnhancedDefault makes setup offer the agent's ACP server, and a
-	// Background run then uses it. Claude's Background runs stay on its
-	// command line: its adapter runs on the Claude Agent SDK, whose terms
-	// favour API keys.
+	// EnhancedDefault makes setup recommend Enhanced and start on it before
+	// the agent's ACP server is installed.
 	EnhancedDefault bool
+	// BackgroundACP: a Background run uses the agent's ACP server once it is
+	// installed. Claude's Background runs stay on its command line: its
+	// adapter runs on the Claude Agent SDK, whose terms favour API keys.
+	BackgroundACP bool
 	// ModeSwitch: a running session moves between Standard and Enhanced. It
 	// needs an ACP server and a terminal that share one session store, and is
 	// set only once the live switch test (ACP_LIVE=1, switch_live_test.go)

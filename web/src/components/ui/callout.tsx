@@ -38,12 +38,14 @@ const looks: Record<NoticeTone, Look> = {
  * A notice about one place, or a banner about the whole app: the tone's icon tile, the sentence (`title`) with its
  * detail (`children`) beside it or under it, and at the trailing end the `actions`. Without a title, `children` is
  * the sentence. `icon={false}` drops the tile, for a notice folded to a row that draws its own leading mark.
+ * `blockDetail` is for a detail that is a list: the actions drop under the text below 20rem of it instead of 12rem.
  */
 export function Callout({
   tone,
   title,
   actions,
   icon,
+  blockDetail = false,
   children,
   className,
   ...props
@@ -52,6 +54,7 @@ export function Callout({
   title?: React.ReactNode
   actions?: React.ReactNode
   icon?: false
+  blockDetail?: boolean
 }) {
   const tile = icon !== false
   // A neutral tile draws no box, so the first line's letters are the top edge the eye reads.
@@ -78,8 +81,8 @@ export function Callout({
       <div ref={row} data-flow className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1.5">
         {(tile || title || children) && (
           // The tile and the text are one item, so the tile stays level with the first line wherever the actions centre it;
-          // the actions drop under the text when it would get narrower than 12rem.
-          <div className={cn('flex min-w-0 items-start gap-2.75', tile ? 'flex-[1_1_calc(12rem+--spacing(9.75))]' : 'flex-[1_1_12rem]')}>
+          // the actions drop under the text when it would get narrower than 12rem, or 20rem for a block detail.
+          <div className={cn('flex min-w-0 items-start gap-2.75', blockDetail ? 'flex-[1_1_calc(20rem+--spacing(9.75))]' : tile ? 'flex-[1_1_calc(12rem+--spacing(9.75))]' : 'flex-[1_1_12rem]')}>
             {tile && <IconTile aria-hidden className={cn('[&_svg]:size-3.5', looks[tone].tile)}>{looks[tone].icon}</IconTile>}
             {/* One flow: the detail follows the sentence and wraps under it; block content starts its own line. */}
             {/* Under a filled tile the margin hands back the last line's leading (the glyph box is 1.25em), so wrapped text ends as

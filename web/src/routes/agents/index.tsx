@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { AddAgent } from '@/components/agents/add-agent'
 import { firstAutomaticLogin, LoginList, LoginPanel, loginAgent, switchesChanged, useAgentLogins, useLoginEdits } from '@/components/agents/agent-logins'
-import { defaultMode, enhancedSupported, label } from '@/components/agents/agent-copy'
+import { defaultMode, enhancedSupported, label, suggestsEnhanced } from '@/components/agents/agent-copy'
 import { AgentExtras } from '@/components/agents/agent-extras'
 import { usable } from '@/components/agents/agent-list'
 import { useLoginUsage } from '@/components/agents/agent-usage'
@@ -58,7 +58,12 @@ function DefaultMode({ agent }: { agent: AgentInfo }) {
       </SelectTrigger>
       <SelectContent>
         {modes.map((mode) => (
-          <SelectItem key={mode.value} value={mode.value} disabled={mode.value === 'acp' && !enhancedSupported(agent)}>
+          <SelectItem
+            key={mode.value}
+            value={mode.value}
+            disabled={mode.value === 'acp' && !enhancedSupported(agent)}
+            description={mode.value === 'acp' && suggestsEnhanced(agent) ? 'Recommended' : undefined}
+          >
             {mode.label}
           </SelectItem>
         ))}

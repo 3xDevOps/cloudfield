@@ -2006,7 +2006,7 @@ export interface AgentInfo {
   login_blocks_launch?: boolean
   /** The launch mode the agent starts in unless asked otherwise. */
   default_mode?: 'tui' | 'acp'
-  /** Whether the agent prefers Enhanced, installed yet or not. */
+  /** Whether setup recommends Enhanced and starts on it, installed yet or not. */
   enhanced_default?: boolean
   /** Whether a running run can switch between Standard and Enhanced. */
   switchable?: boolean
