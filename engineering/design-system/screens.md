@@ -430,7 +430,8 @@ Write the task, pick agent, model, mode and workspace, launch.
 - **Field:** the [stream field](surfaces.md#stream-field) at full strength behind the column, parting around the box,
   under the toolbar and never over the sidebar or the page kept under New session. It is released from upstream each
   time the page opens while the box is already drawn and focused, and bends under a mouse pointer
-  ([motion.md](motion.md#stream-field)).
+  ([motion.md](motion.md#stream-field)). It fills the panel behind the scrolling column and parts around the empty
+  box's place, so neither a longer task nor scrolling moves a line.
 - **Above the box,** so nothing pushes the box from below: the newest closed draft as a neutral
   [callout](surfaces.md#banners-and-callouts) with Restore and Discard, the older ones behind "2 more closed drafts";
   a Linear issue or a Needs you follow-up offered while a draft is open ("Use ENG-9 instead", "Keep the draft"); text
