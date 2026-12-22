@@ -190,7 +190,7 @@ func runRun(args []string) error {
 		return errors.New(named("usage: cloudfield session [\"task\"|-] --agent <name> [--mode standard|enhanced|background] [--model <model>] [--effort <level>] [--permission root|default|isolated] [--permission-prompts ask|allow] [--workspace] [--account <member-id>] [--login <name>] [--fallback <member-id>,... | --no-fallback] [--cached-base <full-sha>] [--repo <workspace> ...] [--children on|off] [--linear-issue <url>] [[--from <branch>] [--branch <name>] | --continue-branch <branch> | --pr <number>] [--from-workspace] [--no-wait] [--idempotency-key <key>]\n   (a task is required with --mode background; - reads it from stdin)\n   or: cloudfield session --template <name> [--param k=v] [--workspace]\n   or: cloudfield session switch <session-id> --mode standard|enhanced\n   or: cloudfield session set <session-id> [--model <model>] [--effort <level>] [--permission-prompts allow|ask|follow]"))
 	}
 	fromStdin := task == "-"
-	task, err = stdinText(task, "task", os.Stdin)
+	task, err = stdinText(task, "task", stdin)
 	if err != nil {
 		return err
 	}

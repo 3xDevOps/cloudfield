@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/cli"
@@ -37,9 +38,6 @@ const updateLockWait = 2 * time.Minute
 var (
 	isRerun         bool
 	autoUpdateTried bool
-	// stdinRead is set by a command that reads standard input before its
-	// first call to the server: a re-run would find it empty.
-	stdinRead bool
 	// unrepeatable is set by a command that did something a second run
 	// cannot do again.
 	unrepeatable bool
@@ -64,24 +62,18 @@ func takeRerunMark() bool {
 // autoUpdate acts on err when it is the server's refusal of this client as
 // too old: it installs the server's release and runs the same command line
 // again, which on success does not return. Otherwise it returns err, after
-// printing why an update it tried failed, or why the new client did not
-// start.
+// printing why an update it tried failed.
 func autoUpdate(err error) error {
 	if !protocol.IsUpgradeRequired(err) || isRerun || autoUpdateTried || unrepeatable || protocol.Served() || !mayAutoUpdate() {
 		return err
 	}
 	autoUpdateTried = true
-	self, installed, uerr := installServerRelease()
-	if uerr != nil {
-		_, _ = fmt.Fprintf(os.Stderr, autoUpdateFailedLine, cli.SelfCommand(), printableLines(uerr.Error()))
-		return err
+	uerr := updateAndRerun()
+	var done exitCode
+	if errors.As(uerr, &done) {
+		return done
 	}
-	err = exitCode(1)
-	if !stdinRead {
-		_, _ = fmt.Fprintf(os.Stderr, autoUpdatedLine, cli.SelfCommand(), version.Version, installed)
-		err = rerun(self)
-	}
-	_, _ = fmt.Fprintf(os.Stderr, autoUpdateAgainLine, cli.SelfCommand(), installed)
+	_, _ = fmt.Fprintf(os.Stderr, autoUpdateFailedLine, cli.SelfCommand(), printableLines(uerr.Error()))
 	return err
 }
 
@@ -100,64 +92,93 @@ func mayAutoUpdate() bool {
 	return err == nil && !selfupdate.ServerBeside(self)
 }
 
-// installServerRelease replaces this binary with the linked server's
-// release, unless another process just did, and returns the binary's path
-// and the version now there.
-func installServerRelease() (self, installed string, err error) {
-	if self, err = executablePath(); err != nil {
-		return "", "", err
+// updateAndRerun replaces this binary with the linked server's release and
+// runs this process's command line on it. It returns an exitCode when the
+// person must run the command again, and any other error when no new client
+// took over.
+func updateAndRerun() error {
+	self, err := executablePath()
+	if err != nil {
+		return err
 	}
 	if err = selfupdate.CheckWritable(filepath.Dir(self)); err != nil {
-		return "", "", err
+		return err
 	}
 	if err = selfupdate.CheckSoleOwner(self); err != nil {
-		return "", "", err
+		return err
 	}
-	unlock, err := selfupdate.Lock(updateLockWait)
+	unlock, err := selfupdate.Lock(self, updateLockWait)
 	if err != nil {
-		return "", "", err
+		return err
 	}
+	unlock = sync.OnceFunc(unlock)
 	defer unlock()
+	installed, restore, err := installServerRelease(self)
+	if err != nil {
+		return err
+	}
+	if stdinRead.Load() {
+		selfupdate.RemoveKept(self)
+		_, _ = fmt.Fprintf(os.Stderr, autoUpdateAgainLine, cli.SelfCommand(), installed)
+		return exitCode(1)
+	}
+	_, _ = fmt.Fprintf(os.Stderr, autoUpdatedLine, cli.SelfCommand(), version.Version, installed)
+	err = rerun(self, unlock)
+	if restore == nil {
+		return err
+	}
+	if rerr := restore(); rerr != nil {
+		return fmt.Errorf("%w; putting %s back failed: %w", err, version.Version, rerr)
+	}
+	return fmt.Errorf("%w; %s was put back", err, version.Version)
+}
 
+// installServerRelease replaces the binary at self with the linked server's
+// release and returns that version, with the way back. When another process
+// already installed one as new, it replaces nothing and restore is nil.
+func installServerRelease(self string) (installed string, restore func() error, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	server := probeLinkedServer(ctx)
 	if !server.reachable {
-		return "", "", errors.New("the linked server did not say which release it runs")
+		return "", nil, errors.New("the linked server did not say which release it runs")
 	}
 	tag := matchServer(server)
 	if tag == "" {
-		return "", "", fmt.Errorf("the linked server runs %s, which is not a release newer than %s", server.version, version.Version)
+		return "", nil, fmt.Errorf("the linked server runs %s, which is not a release newer than %s", server.version, version.Version)
 	}
-	if got, verr := selfupdate.ReportedVersion(self); verr == nil && got != version.Version && !selfupdate.Behind(got, tag) {
-		return self, got, nil
-	}
-	if err = selfupdate.RefuseDowngrade(ctx, releaseBase, tag); err != nil {
-		return "", "", err
-	}
-	replaced, err := selfupdate.UpdateStarted(ctx, releaseBase, tag)
+	installed, behind, err := selfupdate.InstalledBehind(ctx, releaseBase, self, tag)
 	if err != nil {
-		return "", "", err
+		return "", nil, err
 	}
-	_ = linkBinaries(replaced)
-	return self, tag, nil
+	if installed != version.Version && !behind {
+		return installed, nil, nil
+	}
+	if restore, err = selfupdate.UpdateStarted(ctx, releaseBase, tag); err != nil {
+		return "", nil, err
+	}
+	_ = linkBinaries([]string{self})
+	return tag, restore, nil
 }
 
-// rerun runs this process's command line on the binary at self. It returns
-// only when that could not start.
-func rerun(self string) error {
+// rerun runs this process's command line on the binary at self, and calls
+// started once a child has. It returns only when that could not start.
+func rerun(self string, started func()) error {
 	env := append(os.Environ(), rerunEnv+"="+strconv.Itoa(os.Getpid()))
 	if runtime.GOOS != "windows" {
 		return fmt.Errorf("start %s: %w", self, execProcess(self, os.Args, env))
 	}
-	// Ctrl-C reaches both processes; the child decides what it does.
-	signal.Notify(make(chan os.Signal, 1), os.Interrupt)
 	cmd := exec.Command(self, os.Args[1:]...)
 	cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = env, os.Stdin, os.Stdout, os.Stderr
-	err := cmd.Run()
-	if cmd.ProcessState == nil {
+	// Ctrl-C reaches both processes; the child decides what it does.
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
+	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start %s: %w", self, err)
 	}
+	started()
+	_ = cmd.Wait()
 	os.Exit(cmd.ProcessState.ExitCode())
 	return nil
 }

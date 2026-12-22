@@ -4,12 +4,15 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +30,8 @@ import (
 const (
 	cliVersionEnv  = "CFD_TEST_VERSION"
 	cliReleasesEnv = "CFD_TEST_RELEASES"
+	// cliNextEnv is the version of this binary once downloaded.
+	cliNextEnv     = "CFD_TEST_NEXT_VERSION"
 	cliOtherKeyEnv = "CFD_TEST_OTHER_KEY"
 	cliOwnTopEnv   = "CFD_TEST_OWN_TOP"
 )
@@ -36,6 +41,10 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	}
 	version.Version, releaseBase = os.Getenv(cliVersionEnv), os.Getenv(cliReleasesEnv)
+	self, _ := os.Executable()
+	if next := os.Getenv(cliNextEnv); next != "" && (os.Getenv(rerunEnv) != "" || strings.Contains(filepath.Base(self), ".update-")) {
+		version.Version = next
+	}
 	key := releasetest.PublicKey()
 	if os.Getenv(cliOtherKeyEnv) != "" {
 		key = releasetest.NightlyKey.Public().(ed25519.PublicKey)
@@ -77,6 +86,7 @@ func newOutdated(t *testing.T, asset string) *outdated {
 		protocol.MethodServerInfo:    o.info,
 		protocol.MethodWorkspaceList: o.list,
 		protocol.MethodRunLaunch:     {err: refusal},
+		protocol.SubsystemEvents:     {err: refusal},
 	})
 	// Pin the server's host key, which the first dial prints.
 	cfg, err := cli.Load()
@@ -93,9 +103,10 @@ func newOutdated(t *testing.T, asset string) *outdated {
 		t.Setenv(envname.New(name), "")
 	}
 	o.rel = releasetest.Serve(t, "v1.1.0", map[string][]byte{assetFor(): []byte(asset)})
+	o.rel.SetBuild("v1.1.0", selfupdate.ChannelStable, 20, 0)
 	t.Setenv(cliVersionEnv, "v1.0.0")
 	t.Setenv(cliReleasesEnv, o.rel.URL)
-	t.Setenv("XDG_CACHE_HOME", "")
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(os.Getenv("HOME"), "cache"))
 	top, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -123,9 +134,14 @@ func testBinary(t *testing.T) string {
 
 func (o *outdated) run(t *testing.T, stdin string, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
+	return o.runWith(t, nil, stdin, args...)
+}
+
+func (o *outdated) runWith(t *testing.T, env []string, stdin string, args ...string) (stdout, stderr string, code int) {
+	t.Helper()
 	cmd := exec.Command(o.bin, args...)
 	var out, errOut bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errOut
+	cmd.Env, cmd.Stdout, cmd.Stderr = append(os.Environ(), env...), &out, &errOut
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
@@ -148,13 +164,13 @@ func (o *outdated) assertKept(t *testing.T) {
 	if err != nil || !os.SameFile(before, now) {
 		t.Fatalf("the binary was replaced (%v)", err)
 	}
-	if staged, _ := filepath.Glob(filepath.Join(filepath.Dir(o.bin), ".aether*")); len(staged) != 0 {
+	if staged, _ := filepath.Glob(filepath.Join(filepath.Dir(o.bin), ".aether.update-*")); len(staged) != 0 {
 		t.Fatalf("staged files left: %v", staged)
 	}
 }
 
 func TestAutoUpdateRunsTheCommandAgain(t *testing.T) {
-	for _, args := range [][]string{{"workspace", "list"}, {"status", "--json"}} {
+	for _, args := range [][]string{{"workspace", "list"}, {"status", "--json"}, {"sync", "--live", t.TempDir(), "run-1"}} {
 		o := newOutdated(t, releasedAsset)
 		t.Setenv(rerunEnv, "1")
 		stdout, stderr, code := o.run(t, "", args...)
@@ -164,23 +180,41 @@ func TestAutoUpdateRunsTheCommandAgain(t *testing.T) {
 		if got, err := os.ReadFile(o.bin); err != nil || string(got) != releasedAsset {
 			t.Fatalf("installed file = %q, %v", got, err)
 		}
+		// Under a sudo that keeps HOME it would be root's.
+		if _, err := os.Stat(os.Getenv("XDG_CACHE_HOME")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the update wrote to the user's cache (%v)", err)
+		}
 	}
 }
 
+// The release here is a real client, so its own start is what drops the
+// previous build.
 func TestAutoUpdateStopsWhenTheNewClientIsRefused(t *testing.T) {
-	o := newOutdated(t, "#!/bin/sh\n"+cliVersionEnv+"=v1.1.0 exec '"+testBinary(t)+"' \"$@\"\n")
+	client, err := os.ReadFile(testBinary(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := newOutdated(t, string(client))
+	t.Setenv(cliNextEnv, "v1.1.0")
 	_, stderr, code := o.run(t, "", "workspace", "list")
 	if code != 1 || stderr != "aether: updated v1.0.0 to v1.1.0\n"+refusalPrompt {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
 	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(o.bin), ".aether.update-*")); len(left) != 0 {
+		t.Fatalf("left beside the new client: %v", left)
+	}
 }
 
-func TestAutoUpdateSaysToRunAgainWhenTheNewClientDoesNotStart(t *testing.T) {
-	asset := "#!/bin/sh\nchmod a-x \"$0\"\necho aether v1.1.0\n"
-	o := newOutdated(t, asset)
+func TestAutoUpdatePutsTheOldClientBackWhenTheNewOneDoesNotStart(t *testing.T) {
+	o := newOutdated(t, "#!/bin/sh\nchmod a-x \"$0\"\necho aether v1.1.0\n")
 	_, stderr, code := o.run(t, "", "workspace", "list")
-	if code != 1 || !strings.HasPrefix(stderr, "aether: updated v1.0.0 to v1.1.0\naether: updated to v1.1.0; run the command again\naether: start "+o.bin+": ") {
+	reason, ok := strings.CutSuffix(stderr, refusalPrompt)
+	if code != 1 || !ok || !strings.Contains(reason, "\naether: automatic update failed: start "+o.bin+": ") || !strings.HasSuffix(reason, "; v1.0.0 was put back\n") {
 		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	o.assertKept(t)
+	if stdout, stderr, code := o.run(t, "", "version"); code != 0 || !strings.HasPrefix(stdout, "aether v1.0.0 ") {
+		t.Fatalf("version = %d, %q, %q", code, stdout, stderr)
 	}
 }
 
@@ -198,6 +232,10 @@ func TestAutoUpdateFailureKeepsTheBinary(t *testing.T) {
 		"older server": {releasedAsset, func(_ *testing.T, o *outdated) {
 			o.info.answer(protocol.ServerInfoResult{ServerVersion: "v0.9.0"})
 		}, "the linked server runs v0.9.0, which is not a release newer than v1.0.0"},
+		"release of another channel": {releasedAsset, func(_ *testing.T, o *outdated) {
+			o.info.answer(protocol.ServerInfoResult{ServerVersion: "v1.1.0-nightly.3"})
+			o.rel.SetBuild("v1.1.0-nightly.3", selfupdate.ChannelNightly, 20, 0)
+		}, "v1.1.0-nightly.3 is a nightly release, which an install on stable does not take"},
 		"unwritable directory": {releasedAsset, func(t *testing.T, o *outdated) {
 			if os.Geteuid() == 0 {
 				t.Skip("root writes into a read-only directory")
@@ -238,7 +276,7 @@ func TestAutoUpdateFailureKeepsTheBinary(t *testing.T) {
 
 func TestAutoUpdateDownloadsOnceForTwoCommands(t *testing.T) {
 	o := newOutdated(t, releasedAsset)
-	unlock, err := selfupdate.Lock(time.Minute)
+	unlock, err := selfupdate.Lock(o.resolved(t), time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,17 +285,13 @@ func TestAutoUpdateDownloadsOnceForTwoCommands(t *testing.T) {
 		code           int
 	}
 	results := make(chan result, 2)
-	for range 2 {
+	for _, cache := range []string{t.TempDir(), t.TempDir()} {
 		go func() {
-			stdout, stderr, code := o.run(t, "", "workspace", "list")
+			stdout, stderr, code := o.runWith(t, []string{"XDG_CACHE_HOME=" + cache}, "", "workspace", "list")
 			results <- result{stdout, stderr, code}
 		}()
 	}
-	for start := time.Now(); len(o.asked()) < 2; time.Sleep(10 * time.Millisecond) {
-		if time.Since(start) > time.Minute {
-			t.Fatal("both commands did not reach the server")
-		}
-	}
+	o.awaitRefusals(t, 2)
 	unlock()
 	for range 2 {
 		if got := <-results; got != (result{"reran workspace list\n", "aether: updated v1.0.0 to v1.1.0\n", 0}) {
@@ -269,6 +303,176 @@ func TestAutoUpdateDownloadsOnceForTwoCommands(t *testing.T) {
 	}
 	if got, err := os.ReadFile(o.bin); err != nil || string(got) != releasedAsset {
 		t.Fatalf("installed file = %q, %v", got, err)
+	}
+}
+
+// resolved is the installed path as the CLI sees it.
+func (o *outdated) resolved(t *testing.T) string {
+	t.Helper()
+	self, err := filepath.EvalSymlinks(o.bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return self
+}
+
+// awaitRefusals waits until n commands have reached the server.
+func (o *outdated) awaitRefusals(t *testing.T, n int) {
+	t.Helper()
+	for start := time.Now(); len(o.asked()) < n; time.Sleep(10 * time.Millisecond) {
+		if time.Since(start) > time.Minute {
+			t.Fatalf("%d of %d commands reached the server", len(o.asked()), n)
+		}
+	}
+}
+
+func TestAutoUpdateKeepsANewerClientInstalledMeanwhile(t *testing.T) {
+	o := newOutdated(t, releasedAsset)
+	o.rel.SetBuild("v1.2.0", selfupdate.ChannelStable, 30, 0)
+	unlock, err := selfupdate.Lock(o.resolved(t), time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan string, 1)
+	go func() {
+		stdout, stderr, _ := o.run(t, "", "workspace", "list")
+		done <- stdout + stderr
+	}()
+	o.awaitRefusals(t, 1)
+	newer := strings.ReplaceAll(releasedAsset, "v1.1.0", "v1.2.0")
+	tmp := o.bin + ".new"
+	if err := errors.Join(os.WriteFile(tmp, []byte(newer), 0o755), os.Rename(tmp, o.bin)); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if got := <-done; got != "reran workspace list\naether: updated v1.0.0 to v1.2.0\n" {
+		t.Fatalf("command = %q", got)
+	}
+	if got, err := os.ReadFile(o.bin); err != nil || string(got) != newer {
+		t.Fatalf("installed file = %q, %v", got, err)
+	}
+}
+
+func TestUpdateByHandHoldsTheUpdateLock(t *testing.T) {
+	self := filepath.Join(t.TempDir(), "aether")
+	old := selfUpdate
+	t.Cleanup(func() { selfUpdate = old })
+	selfUpdate = func(context.Context, string, string) ([]string, error) {
+		if _, err := selfupdate.Lock(self, 10*time.Millisecond); !errors.Is(err, selfupdate.ErrLocked) {
+			t.Errorf("lock during the update = %v, want it held", err)
+		}
+		return nil, nil
+	}
+	if _, err := updateLocked(t.Context(), "", "v1.2.0", self); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUpdateAutoRejectsAnEmptyValue(t *testing.T) {
+	o := newOutdated(t, releasedAsset)
+	stdout, stderr, code := o.run(t, "", "update", "--auto", "")
+	if code != 1 || stdout != "" || !strings.Contains(stderr, "--auto must be on or off") {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	o.assertKept(t)
+}
+
+func TestSyncRefusalKeepsItsWords(t *testing.T) {
+	o := newOutdated(t, releasedAsset)
+	t.Setenv(cli.NoAutoUpdateEnv, "1")
+	_, stderr, code := o.run(t, "", "sync", "--live", t.TempDir(), "run-1")
+	if code != 1 || stderr != "aether: cli: subscribe: "+refusal.Message+"\n" {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+}
+
+func TestAConfirmationCountsAsReadInput(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdin
+	os.Stdin = r
+	stdinRead.Store(false)
+	t.Cleanup(func() {
+		os.Stdin = old
+		_ = r.Close()
+		stdinRead.Store(false)
+	})
+	if _, err = w.WriteString("yes\n"); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+	if ok, err := confirmAutoUpdateAvailable(stdin, io.Discard); err != nil || !ok || !stdinRead.Load() {
+		t.Fatalf("confirmed %v (%v), read %v; want both", ok, err, stdinRead.Load())
+	}
+}
+
+// A command that reads os.Stdin itself would be run again with its input
+// gone. The files here hand it to a child or read it only once the server
+// has answered.
+func TestCommandsReadStdinThroughTheSharedReader(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") || slices.Contains([]string{"stdin.go", "attach.go", "ssh.go", "edgessh.go", "autoupdate.go"}, name) {
+			continue
+		}
+		body, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ReplaceAll(string(body), "os.Stdin.Fd()", ""), "os.Stdin") || strings.Contains(string(body), "term.ReadPassword") {
+			t.Errorf("%s reads os.Stdin itself; use stdin or readHidden", name)
+		}
+	}
+}
+
+// By version alone beta.2 sorts below nightly.9; their builds decide.
+func TestInstalledBehindOrdersByBuild(t *testing.T) {
+	rel := releasetest.Serve(t, "v1.1.0", nil)
+	rel.SetBuild("v1.1.0-nightly.9", selfupdate.ChannelNightly, 420, 0)
+	rel.SetBuild("v1.1.0-beta.2", selfupdate.ChannelBeta, 430, 0)
+	for _, tc := range []struct {
+		installed, target string
+		behind            bool
+	}{
+		{"v1.1.0-beta.2", "v1.1.0-nightly.9", false},
+		{"v1.1.0-nightly.9", "v1.1.0-beta.2", true},
+		{"v1.1.0-beta.2", "v1.1.0-beta.2", false},
+	} {
+		self := filepath.Join(t.TempDir(), "aether")
+		if err := os.WriteFile(self, []byte("#!/bin/sh\necho aether "+tc.installed+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		installed, behind, err := selfupdate.InstalledBehind(t.Context(), rel.URL, self, tc.target)
+		if err != nil || installed != tc.installed || behind != tc.behind {
+			t.Errorf("%s against %s = %q, %v, %v; want behind %v", tc.installed, tc.target, installed, behind, err, tc.behind)
+		}
+	}
+}
+
+func TestAutoUpdateRemovesStaleStagedFiles(t *testing.T) {
+	o := newOutdated(t, releasedAsset)
+	dir, old := filepath.Dir(o.bin), time.Now().Add(-2*time.Hour)
+	stale, fresh, other := filepath.Join(dir, ".aether.update-123"), filepath.Join(dir, ".aether.update-456"), filepath.Join(dir, ".aether.update-notes")
+	for path, at := range map[string]time.Time{stale: old, fresh: time.Now(), other: old} {
+		if err := errors.Join(os.WriteFile(path, nil, 0o600), os.Chtimes(path, at, at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, stderr, code := o.run(t, "", "workspace", "list"); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the stale staged file was kept (%v)", err)
+	}
+	for _, path := range []string{fresh, other} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("%s was removed: %v", path, err)
+		}
 	}
 }
 

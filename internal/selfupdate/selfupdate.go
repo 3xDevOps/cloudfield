@@ -254,18 +254,42 @@ func (s *Staged) commitChecked() error {
 	if cause == nil {
 		return nil
 	}
-	restore := func() error {
-		if s.aside == "" {
-			return retry(context.Background(), func() (bool, error) { return true, os.Remove(s.dst) })
-		}
-		return renameSettled(s.aside, s.dst)
-	}
-	if err := restore(); err != nil {
+	if err := s.restore(); err != nil {
 		return fmt.Errorf("replace %s: the new build does not start (%w) and the previous build could not be restored (%v); move %s back over %s", s.dst, cause, err, s.aside, s.dst)
 	}
 	s.committed = false
 	return fmt.Errorf("replace %s: the new build does not start, so the previous build was restored: %w", s.dst, cause)
 }
+
+// restore puts back the binary Commit replaced.
+func (s *Staged) restore() error {
+	if s.aside == "" {
+		return retry(context.Background(), func() (bool, error) { return true, os.Remove(s.dst) })
+	}
+	return renameSettled(s.aside, s.dst)
+}
+
+func keptPath(dst string) string {
+	return filepath.Join(filepath.Dir(dst), "."+filepath.Base(dst)+".update-old")
+}
+
+// keep gives the binary Commit is about to replace a second name, for
+// restore. Windows needs none: Commit moves it aside.
+func (s *Staged) keep() error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	RemoveKept(s.dst)
+	if err := os.Link(s.dst, keptPath(s.dst)); err != nil {
+		return fmt.Errorf("keep the previous build: %w", err)
+	}
+	s.aside = keptPath(s.dst)
+	return nil
+}
+
+// RemoveKept deletes the previous build UpdateStarted kept beside the
+// binary at self, once the new one has started.
+func RemoveKept(self string) { _ = os.Remove(keptPath(self)) }
 
 // RemoveOld deletes the binaries previous Windows updates left beside the
 // running one. It is best-effort: a file stays while a process still runs

@@ -149,7 +149,7 @@ func serverUpdate(args []string) error {
 // that interrupts and asks first, as an update applied now does.
 func serverUpdateAuto(opts serverUpdateOptions) error {
 	if opts.auto == protocol.AutoUpdateAvailable && !opts.yes && term.IsTerminal(int(os.Stdout.Fd())) {
-		ok, err := confirmAutoUpdateAvailable(os.Stdin, os.Stdout)
+		ok, err := confirmAutoUpdateAvailable(stdin, os.Stdout)
 		if err != nil {
 			return err
 		}
@@ -383,7 +383,7 @@ func serverUpdateNow(opts serverUpdateOptions) error {
 	}
 
 	if !opts.yes && term.IsTerminal(int(os.Stdout.Fd())) {
-		ok, cerr := confirmServerUpdateNow(os.Stdin, os.Stdout, opts.version, len(rl.Runs))
+		ok, cerr := confirmServerUpdateNow(stdin, os.Stdout, opts.version, len(rl.Runs))
 		if cerr != nil {
 			return cerr
 		}

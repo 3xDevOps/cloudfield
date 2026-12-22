@@ -3,6 +3,7 @@
 package selfupdate
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,13 +12,12 @@ import (
 )
 
 func TestLockGivesUpWhileAnotherHoldsIt(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CACHE_HOME", "")
-	unlock, err := Lock(time.Minute)
+	self := filepath.Join(t.TempDir(), "aether")
+	unlock, err := Lock(self, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = Lock(10 * time.Millisecond); err == nil || !strings.Contains(err.Error(), "another update still held") {
+	if _, err = Lock(self, 10*time.Millisecond); !errors.Is(err, ErrLocked) {
 		t.Fatalf("second lock = %v, want it to give up", err)
 	}
 	unlock()

@@ -394,7 +394,7 @@ func agentAdd(args []string) error {
 	}
 	var promptInput io.Reader
 	if interactive {
-		promptInput = os.Stdin
+		promptInput = stdin
 	}
 	standardArgs, backgroundArgs, err := resolveAgentArgs(opts.name, opts.standard, opts.background, false, promptInput)
 	if err != nil {

@@ -313,7 +313,7 @@ func edgeLinkOptions(opts linkOptions) (cli.LinkOptions, error) {
 	}
 	if opts.fromEdge {
 		interactive := term.IsTerminal(int(os.Stdin.Fd()))
-		if err := confirmFromEdge(context.Background(), client, opts.addr, opts.yes, interactive, os.Stdin, os.Stdout); err != nil {
+		if err := confirmFromEdge(context.Background(), client, opts.addr, opts.yes, interactive, stdin, os.Stdout); err != nil {
 			return cli.LinkOptions{}, err
 		}
 	}
