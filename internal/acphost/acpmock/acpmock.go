@@ -60,6 +60,9 @@ const (
 	// sh -c and stream each line it prints as an assistant message chunk.
 	// The turn ends when the command exits, or at session/cancel.
 	PromptRunPrefix = "run "
+	// PromptRateLimitPrefix makes the agent report the rate_limit_info JSON
+	// after it on a usage_update, as Claude's adapter does.
+	PromptRateLimitPrefix = "report rate limit "
 	// PromptAskForm makes the agent ask a form question and reply with the
 	// answer: "form: <action> <content as JSON>".
 	PromptAskForm = "ask form"
@@ -858,6 +861,12 @@ func (a *Agent) prompt(ctx context.Context, text string) (any, *acp.RequestError
 	}
 	if command, ok := strings.CutPrefix(text, PromptRunPrefix); ok {
 		return a.run(ctx, cancelled, command), nil
+	}
+	if info, ok := strings.CutPrefix(text, PromptRateLimitPrefix); ok {
+		usage, _ := json.Marshal(map[string]any{"sessionUpdate": "usage_update", "used": 1000, "size": 200000,
+			"_meta": map[string]any{"_claude/rateLimit": json.RawMessage(info)}})
+		a.update(ctx, usage)
+		return map[string]any{"stopReason": "end_turn"}, nil
 	}
 	if strings.HasPrefix(text, coordhooks.ReportReminderLead) {
 		// The mock cannot run aether-internal.

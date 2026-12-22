@@ -513,7 +513,8 @@ Which agent CLIs are installed and ready, which need a sign-in, and the defaults
   page, in half the page up to 640px after a `--seam` line, its 44px head sticking while it scrolls; below 900px they
   open as a full page with **All agents**. The row whose logins are open takes `bg-selection`. A login row: its rank,
   the name, a Tried first badge, **Move up** and **Move down**, `⋯` (Rename, Remove); kind and account on one line;
-  on the default login, that it cannot be renamed or removed; meters; Automatic and Use for shares as compact [switches](forms.md#switches); its sign-in action. Above the list one
+  on the default login, that it cannot be renamed or removed; meters; Automatic, Use for shares and, on a subscription
+  login, Use usage credits as compact [switches](forms.md#switches); its sign-in action. Above the list one
   line of help with How logins work, the sharing line, and a How it works fold.
 - **Meters** read the share used ("42% used") over the reset time, in `--state-warning` from 80%.
 - **Set up** is a page of numbered steps (how sessions show it, install and log in, check); a step that is done takes

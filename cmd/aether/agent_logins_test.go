@@ -26,7 +26,7 @@ func TestPrintLoginsInPriorityOrder(t *testing.T) {
 	var out bytes.Buffer
 	err := printLogins(&out, []loginUsage{
 		{
-			AgentLogin: protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max", Email: "ada@work.example.test", OrganizationID: "org-test1", OrganizationName: "Test Team", Automatic: true, Shared: true, Position: 3},
+			AgentLogin: protocol.AgentLogin{ID: "lgn-test1", Name: "work", Kind: "subscription", Plan: "max", Email: "ada@work.example.test", OrganizationID: "org-test1", OrganizationName: "Test Team", Automatic: true, Shared: true, UsageCredits: true, Position: 3},
 			Usage:      &protocol.UsageProvider{Provider: "claude", Status: "stale", Error: "usage endpoint answered 429; showing the last read", Windows: []protocol.UsageWindow{{Label: "5h", UsedPercent: 12}, {Label: "7d", UsedPercent: 40.4}}},
 			Sessions:   []string{"run-test1", "run-test2"},
 		},
@@ -43,10 +43,10 @@ func TestPrintLoginsInPriorityOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `#  LOGIN    KIND          PLAN  EMAIL                  ORGANISATION  USAGE           AUTOMATIC  SHARES  BILLED   YOUR SESSIONS
-1  work     subscription  max   ada@work.example.test  Test Team     5h 12%, 7d 40%  on         on      -        2
-2  default  subscription  pro   ada@home.example.test  -             not read        on         off     -        0
-3  console  console       -     ada@org.example.test   org-test2     unavailable     off        on      per use  -
+	want := `#  LOGIN    KIND          PLAN  EMAIL                  ORGANISATION  USAGE           AUTOMATIC  SHARES  CREDITS  BILLED   YOUR SESSIONS
+1  work     subscription  max   ada@work.example.test  Test Team     5h 12%, 7d 40%  on         on      on       -        2
+2  default  subscription  pro   ada@home.example.test  -             not read        on         off     off      -        0
+3  console  console       -     ada@org.example.test   org-test2     unavailable     off        on      off      per use  -
 usage of login work: usage endpoint answered 429; showing the last read
 usage of login default: account.usage: usage service not configured
 usage of login console: no usage for a Console login
@@ -863,9 +863,9 @@ func TestReadLoginsListsLoginsWhoseSessionsCouldNotBeRead(t *testing.T) {
 	if err := printLogins(&out, logins); err != nil {
 		t.Fatal(err)
 	}
-	want := `#  LOGIN    KIND  PLAN  EMAIL  ORGANISATION  USAGE   AUTOMATIC  SHARES  BILLED  YOUR SESSIONS
-1  default  -     -     -      -             5h 12%  off        off     -       -
-2  work     -     -     -      -             5h 12%  off        off     -       -
+	want := `#  LOGIN    KIND  PLAN  EMAIL  ORGANISATION  USAGE   AUTOMATIC  SHARES  CREDITS  BILLED  YOUR SESSIONS
+1  default  -     -     -      -             5h 12%  off        off     off      -       -
+2  work     -     -     -      -             5h 12%  off        off     off      -       -
 `
 	if out.String() != want {
 		t.Errorf("printLogins =\n%s\nwant\n%s", out.String(), want)
@@ -1001,6 +1001,40 @@ func TestRemoveLoginAsksOnlyAboutALoginItCanRemove(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "[y/N]") || remove.params() == nil {
 		t.Fatalf("removing the default login printed %q and called the server %v; want no question and the server asked", out.String(), remove.params() != nil)
+	}
+}
+
+func TestAgentLoginsCredits(t *testing.T) {
+	set := &fakeReply{result: struct{}{}}
+	fakeLinkedServer(t, map[string]*fakeReply{
+		protocol.MethodAgentLoginList:         {result: protocol.AgentLoginListResult{Agent: "claude", Logins: []protocol.AgentLogin{{ID: "default", Name: "default"}, {ID: "lgn-work000000", Name: "work"}}}},
+		protocol.MethodAgentLoginUsageCredits: set,
+	})
+	credits := func(args ...string) (string, error) {
+		return captureStdout(t, func() error { return agentLogins(append([]string{"credits"}, args...)) })
+	}
+	for _, tc := range []struct{ value, sent, out string }{
+		{"on", `{"agent":"claude","login_id":"lgn-work000000","usage_credits":true}`,
+			"login work: at its plan limit Cloudfield keeps choosing it, and its sessions spend the account's usage credits; turn those on for the account at claude.ai, Settings > Usage\n"},
+		{"off", `{"agent":"claude","login_id":"lgn-work000000","usage_credits":false}`,
+			"login work: at its plan limit Cloudfield passes it over when another login has usage left\n"},
+	} {
+		out, err := credits("work", tc.value)
+		if err != nil || out != tc.out || string(set.params()) != tc.sent {
+			t.Errorf("credits work %s = %q, %v, sent %s; want %q, sent %s", tc.value, out, err, set.params(), tc.out, tc.sent)
+		}
+	}
+	usage := named("usage: cloudfield agent logins credits <login> on|off")
+	for _, args := range [][]string{nil, {"work"}, {"work", "yes"}, {"work", "on", "now"}} {
+		if _, err := credits(args...); err == nil || err.Error() != usage {
+			t.Errorf("credits %q = %v; want %q", args, err, usage)
+		}
+	}
+	set.mu.Lock()
+	set.err = &protocol.Error{Code: protocol.CodeMethodNotFound, Message: "method not found: " + protocol.MethodAgentLoginUsageCredits}
+	set.mu.Unlock()
+	if _, err := credits("work", "on"); err == nil || !strings.Contains(err.Error(), "the server is older than this CLI") {
+		t.Errorf("credits against an older server = %v; want it to say the server is older", err)
 	}
 }
 

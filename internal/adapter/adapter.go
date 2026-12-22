@@ -28,6 +28,10 @@ type Adapter interface {
 	// last call, and whether there was one. A usage limit, which moves the
 	// run to another account, ends none.
 	TakeResult() (string, bool)
+	// TakeCredits returns whether the agent last reported that it spends
+	// the account's usage credits, and whether it reported either since the
+	// last call.
+	TakeCredits() (using, reported bool)
 }
 
 // adapters maps a run's Harness string to its adapter constructor.

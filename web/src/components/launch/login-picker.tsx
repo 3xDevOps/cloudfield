@@ -1,6 +1,6 @@
 import { OptionValue } from './option-value'
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
-import { kindWords, loginAgent } from '@/components/agents/agent-logins'
+import { creditsRefused, kindWords, loginAgent } from '@/components/agents/agent-logins'
 import { Coins, KeyRound, Plus } from '@/components/icons'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -139,7 +139,9 @@ export function LoginHelp({ logins, value, usage = {}, now, moves }: {
     ? !moves
       ? `Stays on this login${never}.`
       : pickedLimit
-        ? 'At its limit, so the session may start on your first other automatic login with usage left.'
+        ? picked.usage_credits && !creditsRefused(picked, now)
+          ? 'At its limit, but set to use usage credits: the session starts here, and moves on or stops if Claude refuses.'
+          : 'At its limit, so the session may start on your first other automatic login with usage left.'
         : picked.per_use
           ? "No usage windows: it moves on only if Anthropic reports it out of credit; otherwise it stops with Anthropic's error."
           : 'Moves to your first other automatic login with usage left when this one runs out.'

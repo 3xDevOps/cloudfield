@@ -36,6 +36,11 @@ const (
 	// MethodAgentLoginShare sets whether the caller's account shares reach
 	// a login; turning it off moves teammates' running sessions off it.
 	MethodAgentLoginShare = "agent.login.share"
+	// MethodAgentLoginUsageCredits sets whether sessions keep choosing a
+	// Claude subscription login at its plan limit, where Claude Code spends
+	// the account's paid usage credits. It neither turns those on nor buys
+	// them.
+	MethodAgentLoginUsageCredits = "agent.login.usage_credits"
 )
 
 // A sign-in agent.login.add reserved waits AgentLoginSignInOpenWithin for
@@ -135,6 +140,14 @@ type AgentLoginAutomaticParams struct {
 	Automatic *bool  `json:"automatic"`
 }
 
+// AgentLoginUsageCreditsParams sets a login's usage-credits switch;
+// UsageCredits is required.
+type AgentLoginUsageCreditsParams struct {
+	Agent        string `json:"agent"`
+	LoginID      string `json:"login_id"`
+	UsageCredits *bool  `json:"usage_credits"`
+}
+
 // AgentLoginListResult lists the logins in the order Cloudfield tries them,
 // and the caller's running sign-in, if any. ShareNew is the shared choice
 // of the caller's last agent.login.add that carried one, true when none
@@ -166,8 +179,13 @@ type AgentLoginSignIn struct {
 // empty when Cloudfield finds none. Plan, Email and the organisation are
 // what Claude Code recorded at sign-in, empty when it recorded none.
 // PerUse is a login billed per use rather than by a subscription's windows.
-// Shared is whether the caller's account shares reach the login. Problem is
-// why an added login cannot sign its agent in, the words a launch on it is
+// Shared is whether the caller's account shares reach the login.
+// UsageCredits is whether sessions keep choosing it at its plan limit.
+// CreditsRefusedUntil is set while Cloudfield passes such a login over at
+// that limit, after its owner's session was refused there. UsingCreditsAt is
+// when a session last reported spending the account's usage credits, unset
+// once one reports otherwise or the login's usage reads below its limit.
+// Problem is why an added login cannot sign its agent in, the words a launch on it is
 // refused with; empty when it can.
 type AgentLogin struct {
 	ID               string `json:"id"`
@@ -180,6 +198,10 @@ type AgentLogin struct {
 	PerUse           bool   `json:"per_use,omitempty"`
 	Automatic        bool   `json:"automatic"`
 	Shared           bool   `json:"shared"`
+	UsageCredits     bool   `json:"usage_credits,omitempty"`
 	Position         int    `json:"position"`
 	Problem          string `json:"problem,omitempty"`
+
+	CreditsRefusedUntil *time.Time `json:"credits_refused_until,omitempty"`
+	UsingCreditsAt      *time.Time `json:"using_credits_at,omitempty"`
 }
