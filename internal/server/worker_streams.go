@@ -55,6 +55,9 @@ type workerStreams[C streamConn] struct {
 	// placed is the worker this controller's stored, open reservation
 	// holds the made VM of generation of session on.
 	placed func(session string, generation int64) (worker string, err error)
+	// handed is nil while this controller's records hold a kept handover
+	// of run from the generation from to the generation to.
+	handed func(ctx context.Context, run domain.RunID, from, to int64) error
 	homes  sessionHomes
 	// dir holds one file a served session, so that a restarted controller
 	// serves the VMs it left running and a stopped VM boots with what its
@@ -94,8 +97,9 @@ var errNoWorkerSession = errors.New("no such session")
 // not; it carries a stream only while its create still stands.
 func newWorkerStreams[C streamConn](dataDir, dir string, homes sessionHomes,
 	reach func(ctx context.Context, worker string) (C, bool, error),
-	placed func(session string, generation int64) (string, error)) (*workerStreams[C], error) {
-	s := &workerStreams[C]{reach: reach, placed: placed, homes: homes, dir: dir, routes: map[string]workerRoute{}}
+	placed func(session string, generation int64) (string, error),
+	handed func(ctx context.Context, run domain.RunID, from, to int64) error) (*workerStreams[C], error) {
+	s := &workerStreams[C]{reach: reach, placed: placed, handed: handed, homes: homes, dir: dir, routes: map[string]workerRoute{}}
 	s.tunnel = hosttunnel.NewPrimary(guestOpener[C]{reach: reach}, func(run string) string {
 		// Called by the tunnel's Route alone, which runs with mu held.
 		if s.routes[run].Files == nil {
@@ -307,6 +311,46 @@ func (s *workerStreams[C]) End(ctx context.Context, run string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.end(ctx, run, path)
+}
+
+// HandedOver moves what is stored for run from the generation a kept
+// handover left to the generation it made, on the worker this
+// controller's stored create of that generation is made on: the same
+// session's own home and sockets, which no worker named. The route is
+// left stopped, for Routed to serve before the destination's agent runs.
+// It is refused, with the source's route as it was, unless the records
+// hold that handover and the destination's create stands. Asked again
+// once it moved, it changes nothing. Call it before Released for the
+// generation that left.
+func (s *workerStreams[C]) HandedOver(ctx context.Context, run domain.RunID, from, to int64) error {
+	path, err := s.file(string(run))
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.routes[string(run)]
+	worker, err := s.placed(string(run), to)
+	switch {
+	case err != nil:
+		return fmt.Errorf("server: move the route of session %s to generation %d: %w", run, to, err)
+	case ok && r.Generation == to && r.Worker == worker:
+		return nil
+	case !ok || r.Generation != from || to <= from:
+		return fmt.Errorf("server: nothing is stored for generation %d of session %s to move to generation %d", from, run, to)
+	}
+	if err = s.handed(ctx, run, from, to); err != nil {
+		return fmt.Errorf("server: move the route of session %s to generation %d: %w", run, to, err)
+	}
+	next := workerRoute{Worker: worker, Generation: to, Files: r.Files, Sockets: r.Sockets, Stopped: true}
+	if err = s.store(string(run), path, next); err != nil {
+		return err
+	}
+	s.route(string(run), next)
+	if err = s.homes.Stop(ctx, string(run)); err != nil {
+		return fmt.Errorf("server: stop the home of session %s: %w", run, err)
+	}
+	return nil
 }
 
 // Released does End for run once its VM of generation is released or
