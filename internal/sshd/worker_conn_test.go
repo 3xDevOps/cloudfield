@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -20,6 +21,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
 	"github.com/3xDevOps/cloudfield/internal/workeradmission"
 )
 
@@ -76,8 +78,9 @@ func (w *workerSide) claim(c linkwire.Claim) (string, error) {
 // what came with each call.
 type workerCalls struct {
 	hostpb.UnimplementedHostServer
-	mu   sync.Mutex
-	seen []string
+	mu    sync.Mutex
+	seen  []string
+	thaws int
 }
 
 func (c *workerCalls) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
@@ -86,6 +89,21 @@ func (c *workerCalls) Call(ctx context.Context, req *hostpb.CallRequest) (*hostp
 	c.seen = append(c.seen, req.GetOpId()+" statement="+strings.Join(md.Get(linkwire.StatementKey), "|")+" first="+strings.Join(md.Get(linkwire.FirstBootKey), "|"))
 	c.mu.Unlock()
 	return &hostpb.CallReply{OpId: req.GetOpId()}, nil
+}
+
+func (c *workerCalls) Group(_ context.Context, req *hostpb.GroupRequest) (*hostpb.GroupReply, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if req.GetAction() == "thaw" {
+		c.thaws++
+	}
+	return &hostpb.GroupReply{}, nil
+}
+
+func (c *workerCalls) thawed() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.thaws
 }
 
 func (c *workerCalls) arrived() []string {
@@ -102,6 +120,7 @@ type admissions struct {
 	presented []workeradmission.Presented
 	closed    []*HostConn
 	refuse    error
+	streams   []*HostConn
 }
 
 func (a *admissions) admit(_ context.Context, conn *HostConn, p workeradmission.Presented) (string, func(), error) {
@@ -126,9 +145,34 @@ func (a *admissions) read() (conns []*HostConn, presented []workeradmission.Pres
 	return append([]*HostConn(nil), a.conns...), append([]workeradmission.Presented(nil), a.presented...), append([]*HostConn(nil), a.closed...)
 }
 
+// stream takes a stream a VM opened and answers its own payload.
+func (a *admissions) stream(_ context.Context, conn *HostConn, nc ssh.NewChannel) {
+	a.mu.Lock()
+	a.streams = append(a.streams, conn)
+	a.mu.Unlock()
+	ch, reqs, err := nc.Accept()
+	if err != nil {
+		return
+	}
+	go ssh.DiscardRequests(reqs)
+	_, _ = ch.Write(nc.ExtraData())
+	_ = ch.Close()
+}
+
+// streamed is the connection of the one stream a VM opened, if there was
+// exactly one.
+func (a *admissions) streamed() *HostConn {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.streams) != 1 {
+		return nil
+	}
+	return a.streams[0]
+}
+
 func workerEnv(t *testing.T, a *admissions) *testEnv {
 	t.Helper()
-	return newTestEnv(t, func(c *Config) { c.WorkerAdmit = a.admit })
+	return newTestEnv(t, func(c *Config) { c.WorkerAdmit, c.WorkerStreams = a.admit, a.stream })
 }
 
 // A certified worker's connection carries nothing before its admission.
@@ -178,6 +222,11 @@ func TestACertifiedWorkerIsAdmittedBeforeItCarriesAnything(t *testing.T) {
 	if _, err = conn.Call(ctx, &hostpb.CallRequest{OpId: "early"}); !errors.Is(err, ErrHostNotLinked) {
 		t.Fatalf("a call before the down channel = %v", err)
 	}
+	early, stop := context.WithTimeout(ctx, 50*time.Millisecond)
+	if err = conn.Linked(early); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a wait for a down channel that is not open = %v", err)
+	}
+	stop()
 
 	up, reqs, err := w.client.OpenChannel(hostproto.ChannelControl, nil)
 	if err != nil {
@@ -209,11 +258,19 @@ func TestACertifiedWorkerIsAdmittedBeforeItCarriesAnything(t *testing.T) {
 		_ = served.Serve(chanconn.Listen(chanconn.New(downCh, w.client.LocalAddr(), w.client.RemoteAddr())))
 	}()
 	defer served.Stop()
-	for conn.worker.client() == nil {
-		if ctx.Err() != nil {
-			t.Fatal("the server never took the down channel")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if err = conn.Linked(ctx); err != nil {
+		t.Fatalf("the server never took the down channel: %v", err)
+	}
+	if err = conn.Thaw(ctx); err != nil || calls.thawed() != 1 {
+		t.Fatalf("a thaw = %v, and the worker took %d", err, calls.thawed())
+	}
+	up2, reqs, err := w.client.OpenChannel(hostproto.ChannelStream, []byte("from-a-vm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	go ssh.DiscardRequests(reqs)
+	if from, readErr := io.ReadAll(up2); readErr != nil || string(from) != "from-a-vm" || a.streamed() != conn {
+		t.Fatalf("a stream from a VM came back %q, %v", from, readErr)
 	}
 	if _, err = conn.Create(ctx, "statement-1", &hostpb.CallRequest{OpId: "create-1"}); err != nil {
 		t.Fatal(err)
@@ -249,6 +306,18 @@ func TestACertifiedWorkerIsAdmittedBeforeItCarriesAnything(t *testing.T) {
 	if err != nil || string(echoed) != "payload-1" {
 		t.Fatalf("the stream brought back %q, %v", echoed, err)
 	}
+	// A dialed guest port names its VM as the worker's tunnel reads it.
+	dialed, err := conn.DialGuest(ctx, "run-1", 4, 1100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := io.ReadAll(dialed)
+	var target hosttunnel.Target
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	dec.DisallowUnknownFields()
+	if err != nil || dec.Decode(&target) != nil || target != (hosttunnel.Target{RunID: "run-1", Generation: 4, Port: 1100}) {
+		t.Fatalf("a dialed guest port sent %q, %v", payload, err)
+	}
 
 	_ = w.client.Close()
 	for {
@@ -268,6 +337,9 @@ func TestACertifiedWorkerIsAdmittedBeforeItCarriesAnything(t *testing.T) {
 	}
 	if _, err = conn.OpenGuest(ctx, nil); !errors.Is(err, ErrHostNotLinked) {
 		t.Fatalf("a stream on a closed connection = %v", err)
+	}
+	if err = conn.Linked(ctx); !errors.Is(err, ErrHostNotLinked) {
+		t.Fatalf("a wait on a closed connection = %v", err)
 	}
 	if got := calls.arrived(); len(got) != len(want) {
 		t.Fatalf("a call reached the worker after its connection closed: %q", got)

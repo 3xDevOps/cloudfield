@@ -259,7 +259,7 @@ func (w *replacementWorker) Guest(ctx context.Context, dst workerrecovery.Target
 	}
 	made, err := r.SendCreate(ctx)
 	if err == nil {
-		err = carried("create", made)
+		err = answeredDone("create", made)
 	}
 	if err == nil {
 		err = w.still(ctx, on)
@@ -269,7 +269,7 @@ func (w *replacementWorker) Guest(ctx context.Context, dst workerrecovery.Target
 	}
 	booted, err := r.SendFirstBoot(ctx)
 	if err == nil {
-		err = carried("first boot", booted)
+		err = answeredDone("first boot", booted)
 	}
 	if err == nil {
 		err = w.still(ctx, on)
@@ -289,8 +289,8 @@ func (w *replacementWorker) Guest(ctx context.Context, dst workerrecovery.Target
 	return &replacementGuest{checkout: r.Checkout, run: dst.Source.Run, git: git}, nil
 }
 
-// carried is nil for the answer of a call the worker carried out.
-func carried(call string, reply *hostpb.CallReply) error {
+// answeredDone is nil for the answer of a call the worker carried out.
+func answeredDone(call string, reply *hostpb.CallReply) error {
 	if reply.GetStatus() != hostcall.StatusDone {
 		return fmt.Errorf("the worker answered the %s %s: %s", call, reply.GetStatus(), reply.GetError())
 	}
