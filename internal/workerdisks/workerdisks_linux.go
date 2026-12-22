@@ -25,7 +25,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/guest"
-	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/hoststage"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
@@ -64,6 +63,9 @@ type Provider struct {
 
 	mu   sync.Mutex
 	gits map[teamkey.Key]*gitengine.Engine
+	// writing is the scratch files a call of this provider has not ended
+	// with.
+	writing map[string]struct{}
 
 	// staging is held while a session is claimed for a create, and while a
 	// ref of a team's repository is written here.
@@ -77,7 +79,7 @@ type Provider struct {
 func New(dataDir string, disks gitengine.VMDisks, stateName, stateTarget string) *Provider {
 	return &Provider{
 		dataDir: dataDir, disks: disks, stateName: stateName, stateTarget: stateTarget,
-		gits: map[teamkey.Key]*gitengine.Engine{}, stopped: map[domain.RunID]int{},
+		gits: map[teamkey.Key]*gitengine.Engine{}, stopped: map[domain.RunID]int{}, writing: map[string]struct{}{},
 	}
 }
 
@@ -293,7 +295,7 @@ func (p *Provider) Prepare(ctx context.Context, b hostvm.Binding) error {
 	if err != nil {
 		return err
 	}
-	if err = p.unpack(ctx, repo, (&hoststage.Stager{Dir: stage}).PackPath(c.GetCommit()), c); err != nil {
+	if err = p.unpack(ctx, repo, (&hoststage.Stager{Dir: stage}).PackPath(c.GetCommit()), b); err != nil {
 		return err
 	}
 	checkout, branch, err := g.CreateNamedRunCheckoutAt(ctx, ws, domain.RunID(key), c.GetCommit(), c.GetBaseBranch(), c.GetBranch(), "", false)
@@ -314,9 +316,10 @@ func (p *Provider) Prepare(ctx context.Context, b hostvm.Binding) error {
 // the newest checkout made from it, and a checkout made earlier keeps the
 // commit it was made at. Its caller has claimed the checkout, so the base
 // branch is no held session's branch. It reads a private copy of the
-// pack, taken while its digest was counted, and gives git nothing when the
-// digest is not the one c names.
-func (p *Provider) unpack(ctx context.Context, repo, path string, c *hostpb.CheckoutStage) error {
+// pack, taken while its digest was counted and named as b's create's own,
+// and gives git nothing when the digest is not the one b's checkout names.
+func (p *Provider) unpack(ctx context.Context, repo, path string, b hostvm.Binding) error {
+	c := b.Checkout
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return fmt.Errorf("worker disks: no pack is staged for commit %s: %w", c.GetCommit(), errors.Join(err, os.ErrNotExist))
@@ -326,11 +329,14 @@ func (p *Provider) unpack(ctx context.Context, repo, path string, c *hostpb.Chec
 		return err
 	}
 	defer func() { _ = staged.Close() }()
-	private, err := os.CreateTemp(filepath.Dir(repo), ".pack-*")
+	private, done, err := p.scratch(filepath.Dir(repo), b)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = errors.Join(private.Close(), os.Remove(private.Name())) }()
+	defer func() {
+		_ = private.Close()
+		done()
+	}()
 	sum := sha256.New()
 	if _, err = io.Copy(io.MultiWriter(private, sum), staged); err != nil {
 		return err

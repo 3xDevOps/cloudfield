@@ -137,9 +137,10 @@ func (p *Provider) release(ctx context.Context, team teamkey.Key, root string, c
 // clear removes what the machine keeps of generation of team's session run
 // besides its binding and what ties it: the checkout with its disk, the
 // state disk's directory and a binding that was never published. With
-// claimed, the session's claim, it then frees the checkout's branch and
-// removes the claim, last. Asked again after a stop it goes on from what is
-// left.
+// claimed, the session's claim, it then removes what a stop left of the
+// files kept only while that create was staged, frees the checkout's
+// branch and removes the claim, last. Asked again after a stop it goes on
+// from what is left.
 func (p *Provider) clear(ctx context.Context, team teamkey.Key, run string, generation int64, root string, claimed *record) error {
 	key := checkoutKey(team, run)
 	_, err := os.Lstat(checkoutPath(root, key))
@@ -184,6 +185,20 @@ func (p *Provider) clear(ctx context.Context, team teamkey.Key, run string, gene
 	}
 	if claimed == nil {
 		return nil
+	}
+	// The leftovers go, for good, while the claim still says whose they
+	// are.
+	prefix := scratchPrefix(run, claimed.Generation, claimed.Create)
+	for _, dir := range []string{filepath.Join(root, "received"), filepath.Join(root, "repos")} {
+		p.mu.Lock()
+		err = p.sweep(dir, prefix)
+		p.mu.Unlock()
+		if err == nil {
+			err = syncDir(dir)
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 	}
 	if err = p.release(ctx, team, root, *claimed); err != nil {
 		return err
