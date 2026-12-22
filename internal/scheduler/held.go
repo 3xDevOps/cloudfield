@@ -12,6 +12,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -94,7 +95,14 @@ func (s *Scheduler) unpark(run domain.RunID) {
 	}
 	s.parkedMu.Unlock()
 	if start {
-		s.goMove(func() { s.deliverParked(run, p) })
+		s.goMove(func() {
+			contain.Run("hand held messages to an agent", string(run), func() { s.deliverParked(run, p) }, func(err error) {
+				s.parkedMu.Lock()
+				p.draining = false
+				s.parkedMu.Unlock()
+				s.SessionUnhandled(run, "held messages", err)
+			})
+		})
 	}
 }
 
@@ -306,34 +314,30 @@ func (s *Scheduler) deliverParked(run domain.RunID, p *parked) {
 		p.prompts = p.prompts[1:]
 		s.startTransfer(run)
 		s.parkedMu.Unlock()
-		s.changedHold(run, next.prompt.MessageID)
-		if codex {
-			s.appServer.deliverHeld(next, deadline)
-			s.endTransfer(run)
-			continue
-		}
-		// The session's mode now, not when the prompt was held: after a
-		// switch to Enhanced the terminal runs a login shell.
-		if next.member == nil || enhanced {
-			if next.member != nil {
-				if err := s.endRunWaits(next.ctx, run, "a person sent a new prompt"); err != nil {
-					if next.delivered != nil {
-						next.delivered(err)
+		func() {
+			defer s.endTransfer(run)
+			s.changedHold(run, next.prompt.MessageID)
+			switch {
+			case codex:
+				s.appServer.deliverHeld(next, deadline)
+			// The session's mode now, not when the prompt was held: after a
+			// switch to Enhanced the terminal runs a login shell.
+			case next.member == nil || enhanced:
+				if next.member != nil {
+					if err := s.endRunWaits(next.ctx, run, "a person sent a new prompt"); err != nil {
+						if next.delivered != nil {
+							next.delivered(err)
+						}
+						return
 					}
-					s.endTransfer(run)
-					continue
 				}
+				s.acp.deliverHeld(next.ctx, next.run, next.prompt, next.steer, next.delivered)
+			case !s.typeHeld(next):
+				s.parkedMu.Lock()
+				p.prompts = append([]parkedPrompt{next}, p.prompts...)
+				s.parkedMu.Unlock()
 			}
-			s.acp.deliverHeld(next.ctx, next.run, next.prompt, next.steer, next.delivered)
-			s.endTransfer(run)
-			continue
-		}
-		if !s.typeHeld(next) {
-			s.parkedMu.Lock()
-			p.prompts = append([]parkedPrompt{next}, p.prompts...)
-			s.parkedMu.Unlock()
-		}
-		s.endTransfer(run)
+		}()
 	}
 }
 

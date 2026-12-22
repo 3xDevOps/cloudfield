@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -173,7 +174,11 @@ func (s *Scheduler) probeAgentModels(ctx context.Context, key agentModelsKey, ex
 	s.agentModelsMu.Lock()
 	updates := s.agentModels[key].updates
 	s.agentModelsMu.Unlock()
-	list, err := s.execAgentModels(ctx, key, executable, passthrough, start)
+	var list modelList
+	err := contain.Call("list an agent's models", string(key.account), func() (err error) {
+		list, err = s.execAgentModels(ctx, key, executable, passthrough, start)
+		return err
+	})
 	var result protocol.AgentModelsResult
 	if err == nil {
 		result = protocol.AgentModelsResult{

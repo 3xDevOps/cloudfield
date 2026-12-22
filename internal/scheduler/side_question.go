@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -186,11 +187,8 @@ func (s *Scheduler) readSideAnswer(ctx context.Context, exec runtime.ManagedExec
 	}()
 	att := exec.Attachment()
 	stderr := &tailBuffer{max: acpStderrTail}
-	copied := make(chan struct{})
-	go func() {
-		_, _ = io.Copy(stderr, att.Stderr())
-		close(copied)
-	}()
+	id := exec.Identity().ExecID
+	copied := copyStderr(id, stderr, att.Stderr())
 	type result struct {
 		answer string
 		err    error
@@ -199,15 +197,18 @@ func (s *Scheduler) readSideAnswer(ctx context.Context, exec runtime.ManagedExec
 	answered := make(chan result, 1)
 	go func() {
 		var r result
-		switch name {
-		case "pi":
-			r.answer, r.err = askPiSideQuestion(att.Stdin(), att.Stdout(), prompt)
-		case "omp":
-			r.answer, r.err = askOMPSideQuestion(att.Stdin(), att.Stdout(), prompt)
-		default:
-			// Claude Code cancels a side question whose input ends.
-			r.answer, r.err = askSideQuestion(att.Stdin(), att.Stdout(), question, history)
-		}
+		r.err = contain.Call("read the answer to a side question", id, func() (err error) {
+			switch name {
+			case "pi":
+				r.answer, err = askPiSideQuestion(att.Stdin(), att.Stdout(), prompt)
+			case "omp":
+				r.answer, err = askOMPSideQuestion(att.Stdin(), att.Stdout(), prompt)
+			default:
+				// Claude Code cancels a side question whose input ends.
+				r.answer, err = askSideQuestion(att.Stdin(), att.Stdout(), question, history)
+			}
+			return err
+		})
 		answered <- r
 	}()
 	select {

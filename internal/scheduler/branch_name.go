@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -167,7 +168,7 @@ func (s *Scheduler) goNameBranchAtTurnEndLocked(entry *supervised) {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		s.nameBranchAtTurnEnd(entry)
+		contain.Run("name a session's branch", string(entry.runID), func() { s.nameBranchAtTurnEnd(entry) }, nil)
 	}()
 }
 

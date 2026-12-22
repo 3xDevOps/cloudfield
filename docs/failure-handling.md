@@ -132,7 +132,7 @@ A live session carries a state that says what it is doing. The dashboard and
 | `waiting-tools` | Waiting for process | The agent waits on a background task it holds, or reported `waiting --for process`. |
 | `answered` | Answered | The agent reported `answered`: it replied or discussed, with nothing pending. Never needs you and sends no notification, unless mail to it then goes unread ([stalled](#stalled)). |
 | `waiting` | Turn ended, or Stale wait for a stale wait (`cfd sessions`: Waiting) | The turn ended with no report (`turn ended without a report`), the session stalled, a turn was cancelled, or a wait on agents went stale (`no update for <duration>`). Nothing is asked of you. |
-| `needs-you` | Needs you | A person is needed: a `needs-input` or `blocked` report, an open permission request or question, a usage limit Cloudfield cannot continue from, an Enhanced turn that waits for a reply, a sandbox that did not start, a [broken wait](#waits-cloudfield-can-check), or a [stalled session](#stalled). |
+| `needs-you` | Needs you | A person is needed: a `needs-input` or `blocked` report, an open permission request or question, a usage limit Cloudfield cannot continue from, an Enhanced turn that waits for a reply, a sandbox that did not start, a part of the session [Cloudfield could not handle](#a-session-cloudfield-could-not-handle), a [broken wait](#waits-cloudfield-can-check), or a [stalled session](#stalled). |
 | `finished` | Finished: review | An interactive session reported `success`. Asks nothing of you. |
 | `failed` | Failed | The session reported `failure`, or its turn failed. |
 | `disconnected` | Disconnected | The Enhanced session failed or ended while the session is open. |
@@ -606,6 +606,23 @@ repeat it. When it ends, or the session is handed to another member, each
 browser that showed it gets a silent `No longer needs you` (`No longer
 awaiting review` for a finished session) in place of the notification, and the desktop app closes its own. A server restart forgets
 which browsers showed a need, so one announced before it is not replaced.
+
+## A session Cloudfield could not handle
+
+`Cloudfield could not handle this session's <part>: <error>` names the part of
+one session that the server stopped handling, and the server's own error.
+Other sessions go on. What to do depends on the session:
+
+- **Needs you** - The sandbox still runs. Send the session a message, or stop
+  it: `cloudfield kill <session-id>`.
+- **Disconnected** - The Enhanced agent was stopped. Select **Retry Enhanced**
+  on the session page.
+- **Failed** - The session ended. While its sandbox waits to be removed,
+  Cloudfield tries again to save its work.
+
+A command can end with `Cloudfield could not handle this request: <error>`;
+other requests go on. The server log has the full error:
+`sudo journalctl -u aether-server | grep 'contain: work failed'`.
 
 ## Recover from disk pressure
 

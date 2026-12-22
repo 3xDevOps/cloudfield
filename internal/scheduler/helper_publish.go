@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -72,7 +73,9 @@ func (s *Scheduler) PublishHelper(ctx context.Context, run domain.RunID) (bool, 
 func (s *Scheduler) publishReportedHelper(entry *supervised, report string, outcome domain.RunStatus) {
 	defer s.wg.Done()
 	ctx := s.superCtx
-	err := s.publishHelper(ctx, entry, report, commitPrefix(outcome)+taskLine(entry.task))
+	err := contain.Call("publish a subsession's work", string(entry.runID), func() error {
+		return s.publishHelper(ctx, entry, report, commitPrefix(outcome)+taskLine(entry.task))
+	})
 	if err == nil || ctx.Err() != nil || errors.Is(err, errHelperTaken) {
 		return
 	}

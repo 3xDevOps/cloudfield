@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/guest"
@@ -301,6 +302,14 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		}
 	}()
 	defer entry.lifecycleMu.Unlock()
+	contain.Run("end a session", string(entry.runID), func() {
+		released, startAfter = s.runEndSteps(entry, began)
+	}, func(err error) { s.endJobFailed(entry, err) })
+}
+
+// runEndSteps is runJob's work. released reports a release that left the
+// session open with no sandbox, startAfter one to start again.
+func (s *Scheduler) runEndSteps(entry *supervised, began time.Time) (released, startAfter bool) {
 	ctx := runtime.ForCapture(context.WithoutCancel(s.superCtx))
 	ctx, release, ok := s.holdForEnd(ctx, entry.runID)
 	if !ok {
@@ -580,6 +589,7 @@ func (s *Scheduler) runJob(entry *supervised, done chan struct{}) {
 		}
 	}
 	s.dropRecord(ctx, entry)
+	return released, startAfter
 }
 
 // holdForEnd holds run for the end, waiting while a capture holds it.

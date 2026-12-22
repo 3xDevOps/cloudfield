@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -98,15 +99,17 @@ func (d *acpDriver) startKeeperAhead(ctx context.Context, entry *supervised, cid
 	go func() {
 		defer d.s.wg.Done()
 		defer close(k.done)
-		a, err := d.agentCommand(ctx, entry.runID)
-		if err == nil {
-			err = d.restoreHome(ctx, entry)
-		}
-		if err != nil {
-			k.err = err
-			return
-		}
-		k.exec, k.keeper, k.bridge, k.startErr = d.startKept(ctx, entry, a.managed, cid, a.adapter[0], a.command, a.protect)
+		contain.Run("start an agent's keeper", string(entry.runID), func() {
+			a, err := d.agentCommand(ctx, entry.runID)
+			if err == nil {
+				err = d.restoreHome(ctx, entry)
+			}
+			if err != nil {
+				k.err = err
+				return
+			}
+			k.exec, k.keeper, k.bridge, k.startErr = d.startKept(ctx, entry, a.managed, cid, a.adapter[0], a.command, a.protect)
+		}, func(err error) { k.err = unhandledError("agent", err) })
 	}()
 }
 

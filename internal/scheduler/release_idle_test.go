@@ -835,7 +835,6 @@ func TestASupervisionStartedBeforeAReleaseLeavesTheSessionOpen(t *testing.T) {
 	entry := e.entryOf(run.ID)
 	e.sched.mu.Lock()
 	cid, gen := entry.containerID, entry.sleepGen
-	e.sched.wg.Add(1)
 	e.sched.mu.Unlock()
 
 	if err := e.sched.Release(t.Context(), run.ID, e.member.ID); err != nil {

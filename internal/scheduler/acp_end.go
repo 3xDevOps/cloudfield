@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
@@ -160,6 +161,23 @@ func (d *acpDriver) restoreHome(ctx context.Context, entry *supervised) error {
 	slog.Warn("scheduler: restored a member home a container had taken", "run", entry.runID, "member", member, "was", was, "now", user)
 	d.notice(entry.runID, "warning", "Home restored", fmt.Sprintf("The home this session shares with your other sessions was owned by %s (uid:gid mode), so no agent on it could read its login or run. A root command in one of your sessions changed it; a package that runs systemd-tmpfiles does. Cloudfield gave it back to %s before starting the agent.", was, user))
 	return nil
+}
+
+// goWatch starts watch. An agent whose end the server failed to handle is
+// stopped, and its session disconnected.
+func (d *acpDriver) goWatch(entry *supervised, r *acpRun) {
+	contain.Go("handle the end of an agent", string(entry.runID), func() { d.watch(entry, r) }, func(err error) {
+		defer d.lockOp(entry.runID)()
+		if d.current(entry.runID) != r || d.stopping(r) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), acpConnectTimeout)
+		defer cancel()
+		if stopErr := d.stopAdapterLocked(ctx, entry.runID); stopErr != nil {
+			slog.Warn("scheduler: stop the ACP server whose end was not handled", "run", entry.runID, "error", stopErr)
+		}
+		d.fail(entry, unhandledError("agent", err))
+	})
 }
 
 func (d *acpDriver) watch(entry *supervised, r *acpRun) {

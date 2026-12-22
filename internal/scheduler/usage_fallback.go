@@ -14,6 +14,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/adapter"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -201,7 +202,7 @@ func (s *Scheduler) continueLiveRun(entry *supervised, terminal bool, message st
 	}
 	// The claim may have kept an earlier move from sending its continuation.
 	if swap := s.acp.owedContinuation(entry); swap != nil {
-		s.goMove(func() { s.acp.sendContinuation(entry, swap) })
+		s.goContinuation(entry, swap)
 	}
 	return usageNoFallback, reason
 }
@@ -446,7 +447,7 @@ func (s *Scheduler) resumeUsageMove(entry *supervised) {
 	if message == "" {
 		return
 	}
-	s.goMove(func() {
+	s.goHandle(usageLimitWork, entry.runID, "usage limit", func() {
 		select {
 		case <-s.recoveryReady:
 		case <-s.superCtx.Done():
@@ -475,6 +476,13 @@ func (s *Scheduler) goMove(move func()) {
 		defer s.wg.Done()
 		move()
 	}()
+}
+
+const usageLimitWork = "act on a session's usage limit"
+
+// goContinuation sends entry's agent the continuation a move owes it.
+func (s *Scheduler) goContinuation(entry *supervised, swap *accountSwap) {
+	s.goHandle("continue a session that moved", entry.runID, "move to another account", func() { s.acp.sendContinuation(entry, swap) })
 }
 
 // continueTerminalRun takes a Standard run's report that its agent stopped
@@ -532,7 +540,7 @@ func (s *Scheduler) continueTerminalRun(ctx context.Context, run domain.RunID, r
 	if len(report.InputUpdates) != 0 {
 		_, err = s.applyAgentReport(ctx, run, agentstatus.Report{InputUpdates: report.InputUpdates})
 	}
-	s.goMove(func() { s.continueStandard(entry, report.Reason) })
+	s.goHandle(usageLimitWork, run, "usage limit", func() { s.continueStandard(entry, report.Reason) })
 	return true, err
 }
 
@@ -653,7 +661,15 @@ func (s *Scheduler) finalizeWithReason(entry *supervised, reason string) {
 // run where it is, with the reason it stops with; usageFailed means its
 // container is gone and the reason is what it fails with.
 func (s *Scheduler) moveAccount(ctx context.Context, entry *supervised, m accountMove) (usageOutcome, string) {
-	outcome, reason := s.tryMove(ctx, entry, m)
+	var outcome usageOutcome
+	var reason string
+	contain.Run("move a session to another account", string(entry.runID), func() {
+		outcome, reason = s.tryMove(ctx, entry, m)
+	}, func(err error) {
+		// The caller lets go of its claim on the run, or ends the run when
+		// its container is gone.
+		outcome, reason = usageNoFallback, unhandledError("move to another account", err).Error()
+	})
 	if outcome != usageContinued && s.superCtx.Err() != nil {
 		return usageShutdown, ""
 	}
@@ -1290,11 +1306,11 @@ func (s *Scheduler) replaceContainer(ctx context.Context, entry *supervised, f *
 	case run.ACP:
 		// The follow-up move supersedes the continuation this one owed.
 		s.clearAccountSwap(entry, swap)
-		s.goMove(func() {
+		s.goHandle(usageLimitWork, entry.runID, "usage limit", func() {
 			s.acp.usageLimit(entry, s.acp.current(entry.runID), run.Mode == domain.LaunchHeadless, acphost.TurnState{Reason: "error", Failed: errors.New(again)}, again)
 		})
 	case run.Mode == domain.LaunchTUI:
-		s.goMove(func() { s.continueStandard(entry, again) })
+		s.goHandle(usageLimitWork, entry.runID, "usage limit", func() { s.continueStandard(entry, again) })
 	}
 	// A follow-up move may give up and keep the container, so the share is
 	// checked whether or not one is pending; whichever claims the run first

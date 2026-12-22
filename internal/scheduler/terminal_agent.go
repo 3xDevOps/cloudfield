@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
@@ -259,16 +260,23 @@ func (s *Scheduler) TerminalChanged(_ context.Context, run domain.RunID) error {
 	if reading {
 		return nil
 	}
+	read := func() error {
+		if err := entry.lockLifecycle(s.superCtx); err != nil {
+			return err
+		}
+		defer entry.lifecycleMu.Unlock()
+		s.mu.Lock()
+		entry.terminalChanged = false
+		s.mu.Unlock()
+		_, err := s.syncTerminal(s.superCtx, entry)
+		return err
+	}
 	s.goMove(func() {
 		for {
-			if err := entry.lockLifecycle(s.superCtx); err != nil {
+			err := contain.Call("read a terminal whose agent exited", string(run), read)
+			if s.superCtx.Err() != nil {
 				return
 			}
-			s.mu.Lock()
-			entry.terminalChanged = false
-			s.mu.Unlock()
-			_, err := s.syncTerminal(s.superCtx, entry)
-			entry.lifecycleMu.Unlock()
 			if err != nil {
 				slog.Info("scheduler: read a terminal whose agent exited", "run", run, "error", err)
 			}

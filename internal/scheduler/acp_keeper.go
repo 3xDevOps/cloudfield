@@ -15,6 +15,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acpkeeper"
 	"github.com/3xDevOps/cloudfield/internal/collab"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/envname"
@@ -113,24 +114,23 @@ func keeperNotStopped(err error) error { return fmt.Errorf("%w: %w", errKeeperNo
 func keeperReady(ctx context.Context, exec runtime.ManagedExec, token string) (stderr *tailBuffer, copied <-chan struct{}, err error) {
 	att := exec.Attachment()
 	stderr = &tailBuffer{max: acpStderrTail}
-	done := make(chan struct{})
-	go func() {
-		_, _ = io.Copy(stderr, att.Stderr())
-		close(done)
-	}()
+	id := exec.Identity().ExecID
+	done := copyStderr(id, stderr, att.Stderr())
 	ready := make(chan error, 1)
 	go func() {
-		// A binary without a keeper answers and exits without reading its
-		// stdin, so its answer is read even when the token cannot be written.
-		_, werr := io.WriteString(att.Stdin(), token+"\n")
-		line, rerr := bufio.NewReader(att.Stdout()).ReadString('\n')
-		switch {
-		case rerr == nil && strings.TrimSpace(line) != "ready":
-			rerr = &keeperOutputError{line: line}
-		case werr != nil:
-			rerr = fmt.Errorf("hand the keeper its token: %w", werr)
-		}
-		ready <- rerr
+		ready <- contain.Call("read a keeper's first line", id, func() error {
+			// A binary without a keeper answers and exits without reading its
+			// stdin, so its answer is read even when the token cannot be written.
+			_, werr := io.WriteString(att.Stdin(), token+"\n")
+			line, rerr := bufio.NewReader(att.Stdout()).ReadString('\n')
+			switch {
+			case rerr == nil && strings.TrimSpace(line) != "ready":
+				rerr = &keeperOutputError{line: line}
+			case werr != nil:
+				rerr = fmt.Errorf("hand the keeper its token: %w", werr)
+			}
+			return rerr
+		})
 	}()
 	select {
 	case err = <-ready:
@@ -180,7 +180,7 @@ func (d *acpDriver) startDirect(ctx context.Context, entry *supervised, managed 
 	}
 	identity := exec.Identity()
 	d.record(entry, func() { entry.agentExec, entry.agentKeeper = &identity, nil })
-	go func() { _, _ = io.Copy(stderr, exec.Attachment().Stderr()) }()
+	copyStderr(string(entry.runID), stderr, exec.Attachment().Stderr())
 	return exec, nil
 }
 
@@ -238,7 +238,7 @@ func (s *Scheduler) dialKeeper(ctx context.Context, managed runtime.ManagedExecR
 	}
 	att := bridge.Attachment()
 	stderr := &tailBuffer{max: acpStderrTail}
-	go func() { _, _ = io.Copy(stderr, att.Stderr()) }()
+	copyStderr(bridge.Identity().ExecID, stderr, att.Stderr())
 	return bridgeConn{att}, bridge, stderr, nil
 }
 

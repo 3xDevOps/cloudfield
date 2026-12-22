@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -191,7 +192,9 @@ func (s *Scheduler) startCaptureJobLocked(h *runHold, booter runtime.CaptureRunt
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
-		s.endCaptureJob(h, job, r, s.runCaptureJob(job, booter, r, cid))
+		s.endCaptureJob(h, job, r, contain.Call("commit a stopped session's work", string(r.ID), func() error {
+			return s.runCaptureJob(job, booter, r, cid)
+		}))
 	}()
 	return job
 }

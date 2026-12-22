@@ -229,8 +229,13 @@ func (s *Scheduler) afterOwnership(run domain.RunID, f func()) {
 	}
 	s.ownersMu.Unlock()
 	if l == nil {
-		go f()
+		s.goOwned(run, f)
 	}
+}
+
+// goOwned runs f, which waited for run's ownership.
+func (s *Scheduler) goOwned(run domain.RunID, f func()) {
+	go s.handle("go on with a session whose handoff ended", run, "agent", f)
 }
 
 func (s *Scheduler) holdOwnership(run domain.RunID, lock func(*ctxlock.Mutex) error) (func(), error) {
@@ -264,7 +269,7 @@ func (s *Scheduler) holdOwnership(run domain.RunID, lock func(*ctxlock.Mutex) er
 		s.ownersMu.Unlock()
 		drop()
 		for _, f := range freed {
-			go f()
+			s.goOwned(run, f)
 		}
 	}), nil
 }

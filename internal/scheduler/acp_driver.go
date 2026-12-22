@@ -1481,7 +1481,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 				d.s.mu.Unlock()
 				// The move stops this session, which waits for this
 				// callback to return.
-				d.s.goMove(func() { d.usageLimit(entry, r, oneShot, st, message) })
+				d.s.goHandle(usageLimitWork, runID, "usage limit", func() { d.usageLimit(entry, r, oneShot, st, message) })
 				return
 			}
 			if acphost.AuthRequired(st.Failed) {
@@ -1501,7 +1501,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 				}
 				signIn := d.s.loginRefusedAdvice(login, st.Failed, how)
 				if due {
-					d.s.goMove(func() { d.reauth(entry, r, st, signIn, login.fileProblem) })
+					d.s.goHandle("restart an agent whose sign-in was refused", runID, "agent", func() { d.reauth(entry, r, st, signIn, login.fileProblem) })
 					return
 				}
 				st.Failed = fmt.Errorf("%w; %s", st.Failed, signIn)
@@ -1522,7 +1522,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 				}
 			}
 			if !oneShot && acphost.SessionLost(st.Failed) {
-				d.s.goMove(func() { d.reopenLost(entry, r, st.Failed) })
+				d.s.goHandle("restore a lost agent conversation", runID, "agent", func() { d.reopenLost(entry, r, st.Failed) })
 				return
 			}
 			d.turnState(entry, r, oneShot, st)
@@ -1623,7 +1623,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 		r.session, r.held = sess, true
 		d.setRun(runID, r)
 		close(published)
-		go d.watch(entry, r)
+		d.goWatch(entry, r)
 		return nil
 	}
 	// An adopted session keeps the mode, model and effort it had.
@@ -1752,7 +1752,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	// behind those the open hands on, or finds the session.
 	d.s.setConversationError(entry, "", false)
 	if held == nil {
-		go d.watch(entry, r)
+		d.goWatch(entry, r)
 	}
 	if packLater {
 		d.s.afterOwnership(runID, func() { d.packAfterOwnership(entry, notGivenAt(how)) })
@@ -1801,7 +1801,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 			slog.Warn("scheduler: send the task to the agent", "run", runID, "error", err)
 		}
 		if err == nil && receipt.Grace && packed {
-			d.s.goMove(func() { d.lateRefusal(entry, r, sess, late) })
+			d.s.goHandle("take an agent's answer to its first message", runID, "agent", func() { d.lateRefusal(entry, r, sess, late) })
 		}
 		accepted := "agent"
 		switch {
@@ -1825,7 +1825,7 @@ func (d *acpDriver) open(parent context.Context, entry *supervised, how acpOpen)
 	}
 	if how != openContinue && sess.SessionID() == sessionID {
 		if swap := d.owedContinuation(entry); swap != nil {
-			d.s.goMove(func() { d.sendContinuation(entry, swap) })
+			d.s.goContinuation(entry, swap)
 		}
 	}
 	// A move to another account takes no prompt until it ends, and unparks
@@ -1973,7 +1973,7 @@ func (d *acpDriver) fail(entry *supervised, err error) {
 		d.endOneShot(entry, r, false, idle)
 		return
 	}
-	go d.report(entry.runID, idle)
+	go d.s.handle("report a failed agent", entry.runID, "agent", func() { d.report(entry.runID, idle) })
 }
 
 // reportOpenError reports the failure of run's last open, for a caller

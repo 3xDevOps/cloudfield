@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"strings"
 	"sync"
@@ -14,6 +13,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/codexapp"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/ptyhost"
@@ -374,11 +374,20 @@ func (d *appServerDriver) connect(entry *supervised, replaces *appServerRun) {
 	if old != nil {
 		d.close(old)
 	}
-	go d.serve(entry, r, lost)
+	contain.Go("follow a Codex app-server", string(entry.runID), func() { d.serve(entry, r, lost) }, func(err error) {
+		d.close(r)
+		d.s.SessionUnhandled(entry.runID, "Codex app-server", err)
+	})
 }
 
 func (d *appServerDriver) serve(entry *supervised, r *appServerRun, lost bool) {
-	client, exec, err := d.dial(entry, r)
+	var client *codexapp.Client
+	var exec runtime.ManagedExec
+	// Contained apart: waiters on r.ready depend on what follows.
+	err := contain.Call("connect to a Codex app-server", string(entry.runID), func() (err error) {
+		client, exec, err = d.dial(entry, r)
+		return err
+	})
 	d.mu.Lock()
 	r.client, r.exec = client, exec
 	stopping := r.stopping
@@ -404,14 +413,8 @@ func (d *appServerDriver) serve(entry *supervised, r *appServerRun, lost bool) {
 		d.close(r)
 		return
 	}
-	if lost && entry.lockLifecycle(r.ctx) == nil {
-		d.s.mu.Lock()
-		live := d.s.runs[entry.runID] == entry && !entry.finalizing && entry.conversationErr == ""
-		d.s.mu.Unlock()
-		if live && r.ctx.Err() == nil {
-			d.s.noteInterruption(r.ctx, entry.workspaceID, entry.runID, runtime.Failure{Reason: "The connection to the Codex app-server closed. The cause is unknown."})
-		}
-		entry.lifecycleMu.Unlock()
+	if lost {
+		d.noteLost(entry, r)
 	}
 	if err != nil {
 		d.report(entry, r, agentstatus.Report{State: agentstatus.Idle, Reason: appServerFailedReason + err.Error()})
@@ -433,6 +436,19 @@ func (d *appServerDriver) serve(entry *supervised, r *appServerRun, lost bool) {
 	// terminal exits, its app-server is gone and the new connect says so.
 	time.Sleep(appServerReconnectDelay)
 	d.connect(entry, r)
+}
+
+func (d *appServerDriver) noteLost(entry *supervised, r *appServerRun) {
+	if entry.lockLifecycle(r.ctx) != nil {
+		return
+	}
+	defer entry.lifecycleMu.Unlock()
+	d.s.mu.Lock()
+	live := d.s.runs[entry.runID] == entry && !entry.finalizing && entry.conversationErr == ""
+	d.s.mu.Unlock()
+	if live && r.ctx.Err() == nil {
+		d.s.noteInterruption(r.ctx, entry.workspaceID, entry.runID, runtime.Failure{Reason: "The connection to the Codex app-server closed. The cause is unknown."})
+	}
 }
 
 func (d *appServerDriver) dial(entry *supervised, r *appServerRun) (*codexapp.Client, runtime.ManagedExec, error) {
@@ -465,11 +481,7 @@ func (d *appServerDriver) dial(entry *supervised, r *appServerRun) (*codexapp.Cl
 	}
 	att := exec.Attachment()
 	stderr := &tailBuffer{max: acpStderrTail}
-	copied := make(chan struct{})
-	go func() {
-		_, _ = io.Copy(stderr, att.Stderr())
-		close(copied)
-	}()
+	copied := copyStderr(string(entry.runID), stderr, att.Stderr())
 	client, err := codexapp.Dial(ctx, att.Stdout(), att.Stdin(), codexapp.Config{
 		Session:  session,
 		OnStatus: func(thread string, status codexapp.Status) { d.status(entry, r, thread, status) },
@@ -523,7 +535,7 @@ func (d *appServerDriver) status(entry *supervised, r *appServerRun, thread stri
 	}
 	r.reporting = true
 	d.mu.Unlock()
-	go func() {
+	contain.Go("report a Codex agent's status", string(entry.runID), func() {
 		// A status seen while dialing waits for serve to store the client
 		// that reads its thread. A dial that fails stores none, and serve
 		// reports that failure instead.
@@ -594,7 +606,12 @@ func (d *appServerDriver) status(entry *supervised, r *appServerRun, thread stri
 				}
 			}
 		}
-	}()
+	}, func(err error) {
+		d.mu.Lock()
+		r.pending, r.reporting = nil, false
+		d.mu.Unlock()
+		d.s.SessionUnhandled(entry.runID, "agent status", err)
+	})
 }
 
 // report follows conflict policy, as lifecycle reporting does, and only

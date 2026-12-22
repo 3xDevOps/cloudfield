@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
@@ -153,7 +154,9 @@ func (d *acpDriver) behindLaunch(entry *supervised, start func()) bool {
 	go func() {
 		defer d.s.wg.Done()
 		defer needed()
-		start()
+		contain.Run("open an agent's first conversation", string(entry.runID), start, func(err error) {
+			d.fail(entry, unhandledError("agent", err))
+		})
 		unlock()
 		for {
 			d.mu.Lock()
@@ -170,7 +173,7 @@ func (d *acpDriver) behindLaunch(entry *supervised, start func()) bool {
 			o.held = o.held[1:]
 			d.s.startTransfer(entry.runID)
 			d.mu.Unlock()
-			deliver.run()
+			d.s.handle("hand held messages to an agent", entry.runID, "held messages", deliver.run)
 			d.s.endTransfer(entry.runID)
 		}
 	}()

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/github"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -211,7 +212,11 @@ func (s *Scheduler) CancelGitHubOAuth(ctx context.Context, member domain.MemberI
 func (s *Scheduler) runGitHubOAuth(member domain.MemberID, a *githubOAuthAttempt) {
 	defer s.githubOAuthWG.Done()
 	defer a.cancel()
-	conn, err := s.authorizeGitHubOAuth(member, a)
+	var conn domain.GitHubConnection
+	err := contain.Call("connect a member to GitHub", string(member), func() (err error) {
+		conn, err = s.authorizeGitHubOAuth(member, a)
+		return err
+	})
 	stopErr := s.stopGitHubOAuthExec(a)
 	connected := false
 	defer func() {
@@ -391,8 +396,7 @@ func (s *Scheduler) waitGitHubOAuth(a *githubOAuthAttempt) error {
 			continue
 		}
 		readers.Add(1)
-		go func(reader io.Reader) {
-			defer readers.Done()
+		read := func(reader io.Reader) {
 			scan := bufio.NewScanner(reader)
 			scan.Buffer(make([]byte, 1024), githubOAuthOutputLimit)
 			for scan.Scan() {
@@ -409,7 +413,18 @@ func (s *Scheduler) waitGitHubOAuth(a *githubOAuthAttempt) error {
 				// malformed output exceeded the scanner's bounded line size.
 				_, _ = io.Copy(io.Discard, reader)
 			}
-		}(stream)
+		}
+		go func() {
+			defer readers.Done()
+			contain.Run("read a GitHub sign-in's output", a.exec.Identity().ExecID, func() { read(stream) }, func(err error) {
+				s.githubOAuthMu.Lock()
+				defer s.githubOAuthMu.Unlock()
+				if a.outputErr == nil {
+					a.outputErr = fmt.Errorf("github: read native authorization output: %w", err)
+				}
+				a.cancel()
+			})
+		}()
 	}
 	drained := make(chan struct{})
 	go func() {

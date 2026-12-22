@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/browser"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -83,7 +84,7 @@ func (s *Scheduler) DevelopmentBrowserFrames(ctx context.Context, id domain.RunI
 				}
 			}
 		}()
-		err := client.Stream(streamCtx, browserTarget(target), func(c browser.Capture) error {
+		show := func(c browser.Capture) error {
 			if err := auth(); err != nil {
 				return err
 			}
@@ -100,6 +101,9 @@ func (s *Scheduler) DevelopmentBrowserFrames(ctx context.Context, id domain.RunI
 			}
 			publish(protocol.DevBrowserFrame{Metadata: protocol.DevBrowserFrameMetadata{RunID: string(id), SessionID: m.SessionID, PageID: m.PageID, PageRevision: m.PageRevision, ViewportID: m.ViewportID, Width: m.Width, Height: m.Height, Timestamp: m.CapturedAt, MIMEType: m.ContentType, Sequence: m.Sequence, OffsetTop: m.OffsetTop, PageScaleFactor: m.PageScaleFactor, ScrollX: m.ScrollX, ScrollY: m.ScrollY}, Data: c.Bytes})
 			return nil
+		}
+		err := contain.Call("stream a session's browser", string(id), func() error {
+			return client.Stream(streamCtx, browserTarget(target), show)
 		})
 		if cause := context.Cause(streamCtx); cause != nil {
 			err = cause

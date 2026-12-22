@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -74,8 +75,11 @@ func (s *Scheduler) goWaitLocked(entry *supervised) {
 	cid, gen := entry.containerID, entry.sleepGen
 	s.wg.Add(1)
 	go func() {
+		defer s.wg.Done()
 		defer cancel()
-		s.superviseWait(ctx, entry, cid, gen)
+		contain.Run("supervise a session", string(entry.runID), func() {
+			s.superviseWait(ctx, entry, cid, gen)
+		}, func(err error) { s.endUnhandled(entry, err) })
 	}()
 }
 
@@ -83,7 +87,6 @@ func (s *Scheduler) goWaitLocked(entry *supervised) {
 // generation gen when the caller started this wait, exits. Cancelling ctx
 // ends supervision without touching the container or run.
 func (s *Scheduler) superviseWait(ctx context.Context, entry *supervised, cid runtime.ID, gen uint64) {
-	defer s.wg.Done()
 	st, err := waitForExit(ctx, func(ctx context.Context) (runtime.ExitStatus, error) {
 		return s.cfg.Runtime.Wait(ctx, cid)
 	})
@@ -166,9 +169,18 @@ func (s *Scheduler) recordExitObserved(entry *supervised, code int) {
 // stop recorded on it, the agent's report, or else the exit code. Its
 // caller holds the finalizing claim.
 func (s *Scheduler) finalize(entry *supervised, code int) {
-	if s.continueExitedRun(entry, code) {
-		return
-	}
+	contain.Run("end a session whose agent exited", string(entry.runID), func() {
+		if s.continueExitedRun(entry, code) {
+			return
+		}
+		s.recordExitEnd(entry, code)
+		s.publishSleep(entry)
+		s.runEnd(entry)
+	}, func(err error) { s.endUnhandled(entry, err) })
+}
+
+// recordExitEnd records the end of a session whose agent exited with code.
+func (s *Scheduler) recordExitEnd(entry *supervised, code int) {
 	s.mu.Lock()
 	recorded, failed := entry.end != nil, !entry.killRequested && entry.reported == "" && code != 0 && entry.failReason == ""
 	s.mu.Unlock()
@@ -179,6 +191,7 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 		cancel()
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.runs[entry.runID] == entry && entry.end == nil {
 		intent := exitIntent(entry, code, detail)
 		intent.Kind, intent.Step = endKindEnding, protocol.SandboxStepSave
@@ -187,9 +200,6 @@ func (s *Scheduler) finalize(entry *supervised, code int) {
 			slog.Warn("scheduler: record the end of an exited session", "run", entry.runID, "error", err)
 		}
 	}
-	s.mu.Unlock()
-	s.publishSleep(entry)
-	s.runEnd(entry)
 }
 
 // exitIntent is the end of entry's session when its agent exited with code.
@@ -260,7 +270,7 @@ func (s *Scheduler) retryDestroyPending(ctx context.Context, entry *supervised) 
 	}
 	entry.lifecycleMu.Lock()
 	defer entry.lifecycleMu.Unlock()
-	if err := s.retryDestroyPendingLocked(ctx, entry); err != nil {
+	if err := contain.Call("remove a session's sandbox", string(entry.runID), func() error { return s.retryDestroyPendingLocked(ctx, entry) }); err != nil {
 		slog.Warn("scheduler: retry destroy-pending cleanup", "run", entry.runID, "error", err)
 	}
 }

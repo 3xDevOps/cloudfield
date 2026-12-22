@@ -399,7 +399,7 @@ func (s *Scheduler) releaseAccountMove(ctx context.Context, entry *supervised) {
 		}
 	default:
 		if swap := s.acp.owedContinuation(entry); swap != nil {
-			s.goMove(func() { s.acp.sendContinuation(entry, swap) })
+			s.goContinuation(entry, swap)
 		}
 	}
 }

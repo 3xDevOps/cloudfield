@@ -217,6 +217,10 @@ const AgentNotRunningReasonPrefix = "agent not running: "
 // did not start: nothing starts one again until a person resumes it.
 const SandboxNotStartedReasonPrefix = "sandbox did not start: "
 
+// UnhandledReasonPrefix starts the reason of a session a part of which the
+// server failed at run time to handle. The part and the failure follow.
+const UnhandledReasonPrefix = "Cloudfield could not handle this session's "
+
 // ResetFailed is in the error of a failed reset of a checkout's git
 // settings after a confined sandbox, which names paths its agent chose.
 const ResetFailed = "reset the git settings"

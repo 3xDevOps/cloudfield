@@ -26,6 +26,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/carry/reason"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/control"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/ctxlock"
@@ -344,6 +345,9 @@ func defaultHarnesses() map[string]HarnessSpec {
 
 // Scheduler is the run lifecycle engine behind the sshd.RunController seam.
 type Scheduler struct {
+	// unguard takes the locks New gave contain.Guard off its list.
+	unguard []func()
+
 	images    checkoutImages
 	parks     checkoutParks
 	capture   workCapturer
@@ -1447,6 +1451,9 @@ func New(cfg Config) (*Scheduler, error) {
 			s.operatorHolds[h.Run] = h
 		}
 	}
+	for _, mu := range []sync.Locker{&s.mu, &s.parkedMu, &s.titleMu, &s.ownersMu, &s.awake.mu, &s.acp.mu, &s.appServer.mu} {
+		s.unguard = append(s.unguard, contain.Guard(mu))
+	}
 	s.wg.Go(func() { s.countCapacityEvents(ctx, cfg.Store) })
 	return s, nil
 }
@@ -1629,6 +1636,11 @@ func recoveryError(ctx context.Context, err error) error {
 // Close stops supervision and the Start loops and destroys the ready
 // assistant containers. Other containers keep running.
 func (s *Scheduler) Close() error {
+	defer func() {
+		for _, release := range s.unguard {
+			release()
+		}
+	}()
 	s.mu.Lock()
 	s.superCancel()
 	s.mu.Unlock()

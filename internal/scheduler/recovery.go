@@ -18,6 +18,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
 	"github.com/3xDevOps/cloudfield/internal/carry"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -165,12 +166,14 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 			if sc, err := s.readSidecar(r.ID); err == nil && sc.AsleepSince == nil && !s.sleepFrozen(ctx, r, sc) {
 				defer s.needGuest(runtime.ID(sc.ContainerID))()
 			}
-			switch r.Status {
-			case domain.RunQueued, domain.RunProvisioning:
-				s.recoverUnstarted(ctx, r)
-			case domain.RunRunning, domain.RunNeedsAttention:
-				s.recoverSupervised(ctx, r)
-			}
+			contain.Run("take a session up after a restart", string(r.ID), func() {
+				switch r.Status {
+				case domain.RunQueued, domain.RunProvisioning:
+					s.recoverUnstarted(ctx, r)
+				case domain.RunRunning, domain.RunNeedsAttention:
+					s.recoverSupervised(ctx, r)
+				}
+			}, func(err error) { s.recoveryUnhandled(ctx, r, err) })
 			slog.Info("scheduler: recovery: session done", "run", r.ID, "took", time.Since(start).Round(time.Millisecond))
 			recovered.Add(1)
 		})
@@ -214,6 +217,31 @@ func (s *Scheduler) recoverRuns(ctx context.Context) error {
 	// container holds.
 	s.collectStagedBridges()
 	return nil
+}
+
+// recoveryUnhandled keeps a session the server failed to take up after a
+// restart under supervision, for a person, or, with no sandbox to
+// supervise, ends it as interrupted.
+func (s *Scheduler) recoveryUnhandled(ctx context.Context, r *domain.Run, failure error) {
+	const part = "restart"
+	s.mu.Lock()
+	entry := s.runs[r.ID]
+	s.mu.Unlock()
+	if entry == nil {
+		if sc, err := s.readSidecar(r.ID); err == nil {
+			entry = s.adoptLiveSidecar(r, sc)
+		}
+	}
+	if entry != nil {
+		s.startSupervision(entry)
+		s.SessionUnhandled(r.ID, part, failure)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.transitionLocked(ctx, r.ID, r.WorkspaceID, r.Status, domain.RunInterrupted, unhandledError(part, failure).Error(), ""); err != nil {
+		slog.Error("scheduler: recovery: interrupt a session that was not taken up", "run", r.ID, "error", err)
+	}
 }
 
 // copyAgentCosts hands the cost an older server kept in each session's
@@ -296,7 +324,7 @@ func (s *Scheduler) cleanupTerminalSidecars(ctx context.Context) {
 		if !r.Status.Terminal() || elsewhere(r) {
 			continue
 		}
-		if err = s.adoptTerminalSidecar(ctx, run); err != nil {
+		if err = contain.Call("take up an ended session's record", string(run), func() error { return s.adoptTerminalSidecar(ctx, run) }); err != nil {
 			incomplete(run, err)
 			slog.Warn("scheduler: take up an ended session's record", "run", run, "error", err)
 		}
@@ -1261,11 +1289,13 @@ func (s *Scheduler) attachAndSupervise(ctx context.Context, r *domain.Run, sc si
 	s.settleSwitch(ctx, entry)
 	att, err := s.cfg.Runtime.Attach(ctx, cid)
 	if err == nil {
-		entry.branchMu.Lock()
-		if berr := s.settleBranch(ctx, entry, r); berr != nil {
-			slog.Warn("scheduler: settle the session's branch after the restart", "run", r.ID, "error", berr)
-		}
-		entry.branchMu.Unlock()
+		func() {
+			entry.branchMu.Lock()
+			defer entry.branchMu.Unlock()
+			if berr := s.settleBranch(ctx, entry, r); berr != nil {
+				slog.Warn("scheduler: settle the session's branch after the restart", "run", r.ID, "error", berr)
+			}
+		}()
 		if werr := s.cfg.Git.StartDiffWatch(ctx, r.WorkspaceID, r.ID); werr != nil {
 			slog.Warn("scheduler: restart diff watch", "run", r.ID, "error", werr)
 		}

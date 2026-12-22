@@ -11,6 +11,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 )
 
@@ -204,7 +205,7 @@ func (d *acpDriver) endOneShot(entry *supervised, r *acpRun, ok bool, idle agent
 	d.s.mu.Lock()
 	cid := entry.containerID
 	d.s.mu.Unlock()
-	go func() {
+	contain.Go("end a background session", string(entry.runID), func() {
 		// The signal is sent once: a frozen guest would never get it.
 		defer d.s.needGuest(cid)()
 		defer d.lockOp(entry.runID)()
@@ -239,7 +240,7 @@ func (d *acpDriver) endOneShot(entry *supervised, r *acpRun, ok bool, idle agent
 		if err := d.s.cfg.Runtime.Signal(ctx, cid, signal); err != nil {
 			slog.Warn("scheduler: end the background run's container", "run", entry.runID, "signal", signal, "error", err)
 		}
-	}()
+	}, func(err error) { d.s.endUnhandled(entry, err) })
 }
 
 // askedTurn is the turn end a report reminder deferred: the reminder turn's
@@ -305,7 +306,7 @@ func (d *acpDriver) askReport(entry *supervised, st acphost.TurnState, forward b
 	r.asked = turn
 	d.reminders.Add(1)
 	d.mu.Unlock()
-	go func() {
+	go d.s.handle("remind an agent to report", entry.runID, "report", func() {
 		defer d.reminders.Done()
 		ctx, cancel := context.WithTimeout(d.s.superCtx, acpSteerTimeout)
 		defer cancel()
@@ -354,6 +355,6 @@ func (d *acpDriver) askReport(entry *supervised, st acphost.TurnState, forward b
 			slog.Debug("scheduler: enhanced session report not applied", "run", entry.runID, "error", err)
 		}
 		d.wakeIdle(entry.runID)
-	}()
+	})
 	return true, nil
 }

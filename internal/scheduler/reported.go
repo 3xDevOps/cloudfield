@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/agentstatus"
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
@@ -696,9 +697,16 @@ func turnEnd(report agentstatus.Report) bool {
 // the run instead.
 func (s *Scheduler) finishReported(entry *supervised) {
 	defer s.wg.Done()
-	if err := s.finishReportedNow(entry); err != nil {
-		slog.Warn("scheduler: finish reported run", "run", entry.runID, "error", err)
-	}
+	contain.Run("finish a session that reported its outcome", string(entry.runID), func() {
+		if err := s.finishReportedNow(entry); err != nil {
+			slog.Warn("scheduler: finish reported run", "run", entry.runID, "error", err)
+		}
+	}, func(err error) {
+		s.mu.Lock()
+		entry.reportedAt = time.Now().UTC()
+		s.mu.Unlock()
+		s.SessionUnhandled(entry.runID, "report", err)
+	})
 	s.mu.Lock()
 	entry.reportFinishing = false
 	s.mu.Unlock()

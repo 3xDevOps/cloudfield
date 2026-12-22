@@ -326,7 +326,8 @@ func (s *Scheduler) applyAgentReportIf(ctx context.Context, run domain.RunID, re
 		// that ends here.
 		if entry.launchMode == domain.LaunchTUI && entry.switching == "" && priorReport.State == agentstatus.Working &&
 			!report.SessionEnd && (entry.heldMessage != "" || turnEnd(execution) && !report.Interrupted) {
-			go s.forwardTurnEnd(entry, entry.turnStartedAt, cmp.Or(entry.heldMessage, report.LastMessage))
+			started, message := entry.turnStartedAt, cmp.Or(entry.heldMessage, report.LastMessage)
+			go s.handle(forwardTurnEndWork, run, "report", func() { s.forwardTurnEnd(entry, started, message) })
 		}
 		if turnEnd(execution) && entry.switching == "" && priorReport.State == agentstatus.Working && !report.SessionEnd {
 			s.goNameBranchAtTurnEndLocked(entry)

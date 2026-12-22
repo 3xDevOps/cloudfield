@@ -37,11 +37,15 @@ func (s *Scheduler) TurnEnded(run domain.RunID, message string) {
 	}
 	s.mu.Unlock()
 	if naming {
-		s.nameBranchAtTurnEnd(entry)
-		s.wg.Done()
+		func() {
+			defer s.wg.Done()
+			s.nameBranchAtTurnEnd(entry)
+		}()
 	}
 	s.forwardTurnEnd(entry, started, message)
 }
+
+const forwardTurnEndWork = "forward a turn's last message to the parent session"
 
 // forwardTurnEnd is TurnEnded for the turn of entry that started at started.
 func (s *Scheduler) forwardTurnEnd(entry *supervised, started time.Time, message string) {
@@ -49,7 +53,7 @@ func (s *Scheduler) forwardTurnEnd(entry *supervised, started time.Time, message
 	if !s.hasParent(run) {
 		return
 	}
-	time.AfterFunc(provisionalGrace, func() {
+	forward := func() {
 		s.mu.Lock()
 		current := s.runs[run] == entry && entry.turnStartedAt.Equal(started) && (!entry.waits() || entry.answered())
 		s.mu.Unlock()
@@ -62,7 +66,8 @@ func (s *Scheduler) forwardTurnEnd(entry *supervised, started time.Time, message
 		if err := c.svc.ProvisionalReport(ctx, run, started, message); err != nil {
 			slog.Warn("scheduler: forward the child's last message to its parent", "run", run, "error", err)
 		}
-	})
+	}
+	time.AfterFunc(provisionalGrace, func() { s.handle(forwardTurnEndWork, run, "report", forward) })
 }
 
 // hasParent reports whether run is a child run.

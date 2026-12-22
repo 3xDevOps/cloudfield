@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/contain"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
 	"github.com/3xDevOps/cloudfield/internal/store"
@@ -78,7 +79,11 @@ func (s *Scheduler) setProvisionalRunTitle(runID domain.RunID, prompt string) {
 }
 
 func (s *Scheduler) flushRunTitle(runID domain.RunID) {
-	s.flushRunTitleWithRetry(runID, true)
+	contain.Run("store a session's title", string(runID), func() { s.flushRunTitleWithRetry(runID, true) }, func(error) {
+		s.titleMu.Lock()
+		defer s.titleMu.Unlock()
+		delete(s.titleUpdates, runID)
+	})
 }
 
 func (s *Scheduler) flushRunTitleWithRetry(runID domain.RunID, retry bool) {

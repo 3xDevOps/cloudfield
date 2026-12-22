@@ -51,9 +51,15 @@ func (s *Scheduler) HoldTurnEnd(ctx context.Context, run domain.RunID, message s
 	if entry.launchMode == domain.LaunchTUI {
 		entry.stopHeld, entry.heldMessage = true, message
 		heldAt := time.Now().UTC()
-		time.AfterFunc(heldStopGrace, func() { s.applyHeldStop(entry, started, heldAt) })
+		s.applyHeldStopAfter(heldStopGrace, entry, started, heldAt)
 	}
 	return reminder, nil
+}
+
+func (s *Scheduler) applyHeldStopAfter(d time.Duration, entry *supervised, started, heldAt time.Time) {
+	time.AfterFunc(d, func() {
+		s.handle("end a held turn that went quiet", entry.runID, "report", func() { s.applyHeldStop(entry, started, heldAt) })
+	})
 }
 
 // applyHeldStop ends a held Standard turn that reported no work since
@@ -72,7 +78,7 @@ func (s *Scheduler) applyHeldStop(entry *supervised, started, heldAt time.Time) 
 		return
 	}
 	if output := s.driver(false).LastActivity(entry.runID); time.Since(output) < heldStopGrace {
-		time.AfterFunc(heldStopGrace-time.Since(output), func() { s.applyHeldStop(entry, started, heldAt) })
+		s.applyHeldStopAfter(heldStopGrace-time.Since(output), entry, started, heldAt)
 		return
 	}
 	if _, err := s.applyAgentReportIf(s.superCtx, entry.runID, agentstatus.Report{State: agentstatus.Idle, Reason: agentstatus.ReasonIdle}, quiet); err != nil {
