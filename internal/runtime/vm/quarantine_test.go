@@ -185,6 +185,9 @@ func TestQuarantineMovesOneStoppedVMOfOneTeamAsideAndRemovesNothing(t *testing.T
 	if err = host.Quarantine(t.Context(), keyA, otherHeld, bind); !errors.Is(err, runtime.ErrNotFound) || !errors.Is(err, ErrQuarantineRefused) || len(bound) != 2 {
 		t.Fatalf("a quarantine of the same VM under another ID = %v, bind asked for %q", err, bound)
 	}
+	if exists(t, h.quarantined(teamA, otherHeld)) {
+		t.Fatal("a refused quarantine made a second VM folder")
+	}
 	// Another session's VM is not what this ID moved.
 	if err = host.Quarantine(t.Context(), keyB, testHeld, bind); err != nil {
 		t.Fatalf("team B's quarantine under the same ID = %v", err)

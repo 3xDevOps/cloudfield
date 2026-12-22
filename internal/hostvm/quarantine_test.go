@@ -275,15 +275,15 @@ func TestAQuarantineCutShortGoesOnOnlyOverTheVMItBound(t *testing.T) {
 	s.mu.Lock()
 	delete(s.making, "run-1")
 	s.mu.Unlock()
-	f.again(teamB, 2)
+	f.again(teamB, 3)
 	if err := f.teams.FinishQuarantine(ctx, teamB, "run-1", 1, heldA); err != nil {
-		t.Fatalf("the finish with generation 2 here = %v", err)
+		t.Fatalf("the finish with generation 3 here = %v", err)
 	}
-	f.whole(teamB, 2, 7, "after the finish of generation 1's quarantine")
+	f.whole(teamB, 3, 7, "after the finish of generation 1's quarantine")
 	if err := f.teams.FinishQuarantine(ctx, teamB, "run-1", 1, heldA); err != nil {
 		t.Fatalf("the same finish again = %v", err)
 	}
-	f.whole(teamB, 2, 7, "after a repeated finish")
+	f.whole(teamB, 3, 7, "after a repeated finish")
 }
 
 func TestQuarantineRefusesAVMWhoseRemovalHasBegun(t *testing.T) {
