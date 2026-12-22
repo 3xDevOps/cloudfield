@@ -276,19 +276,16 @@ func TestHeldSnapshotAsPostsNoPartOfACaptureItCannotSendWhole(t *testing.T) {
 func TestHeldSnapshotAsBoundsTheCaptureAndPostsNothingAfterIt(t *testing.T) {
 	shown, _ := heldCertificate(t)
 	s := newHeldService(t, heldAccepts)
-	began := time.Now()
-	var left time.Duration
-	bounded := false
+	earliest := time.Now().Add(15 * time.Second)
 	if err := s.HeldSnapshotAs(t.Context(), shown, testHeldWorker, func(ctx context.Context) ([]HeldRecord, error) {
-		var deadline time.Time
-		deadline, bounded = ctx.Deadline()
-		left = deadline.Sub(began)
+		latest := time.Now().Add(15 * time.Second)
+		deadline, bounded := ctx.Deadline()
+		if !bounded || deadline.Before(earliest) || deadline.After(latest) {
+			t.Errorf("capture deadline %v (bounded %v), want between %v and %v", deadline, bounded, earliest, latest)
+		}
 		return nil, nil
 	}); err != nil {
 		t.Fatal(err)
-	}
-	if !bounded || left > 15*time.Second || left < 5*time.Second {
-		t.Errorf("the capture's context ends %v after the call began (bounded %v), want within 15s", left, bounded)
 	}
 
 	s = newHeldService(t, heldAccepts)
