@@ -40,6 +40,26 @@ func TestEnhancedOverlapDoesNotNeedAWakeableMailbox(t *testing.T) {
 	}
 }
 
+func TestPendingPeerDoesNotHideAReadyConflict(t *testing.T) {
+	h := newHarness(t, 3)
+	self, ready, busy := h.run(0), h.run(1), h.run(2)
+	h.peers.hub(self, []domain.RunID{ready, busy}, "shared.go")
+	h.svc.cfg.PeerRisks = func(_ context.Context, _, peer domain.RunID) map[string]string {
+		if peer == busy {
+			return nil
+		}
+		return map[string]string{"shared.go": "conflict"}
+	}
+	got := h.svc.overlapState(t.Context(), self)
+	if !strings.Contains(got, string(ready)) || strings.Contains(got, string(busy)) {
+		t.Fatalf("partial alert: %q", got)
+	}
+	h.svc.enhancedOverlaps[self] = got
+	if next := h.svc.overlapState(t.Context(), self); next != got {
+		t.Fatalf("same pending peer re-announced the conflict: %q", next)
+	}
+}
+
 func TestPeerAlertPrioritizesConflictsWithoutAnnouncingDisjointEdits(t *testing.T) {
 	h := newHarness(t, 2)
 	self, peer := h.run(0), h.run(1)

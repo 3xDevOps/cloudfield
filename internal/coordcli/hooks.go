@@ -167,7 +167,7 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 		if !stopping && !hasNewMail(notices, seen.Mail) {
 			notices.Unread = 0
 		}
-		if stopping || status.OverlapsPending || notices.Overlap == seen.Overlap {
+		if stopping || notices.Overlap == seen.Overlap || status.OverlapsPending && protocol.KnownOverlaps(status.Overlaps, seen.Overlap) {
 			notices.Overlap = ""
 			announced.Overlap = seen.Overlap
 		}

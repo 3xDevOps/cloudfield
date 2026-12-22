@@ -361,8 +361,11 @@ func (s *Service) overlapState(ctx context.Context, run domain.RunID) string {
 	alerts, pending := s.overlapAlerts(ctx, run, active)
 	if pending {
 		s.mu.Lock()
-		defer s.mu.Unlock()
-		return s.enhancedOverlaps[run]
+		previous := s.enhancedOverlaps[run]
+		s.mu.Unlock()
+		if protocol.KnownOverlaps(alerts, previous) {
+			return previous
+		}
 	}
 	return protocol.CoordOverlapState(alerts)
 }

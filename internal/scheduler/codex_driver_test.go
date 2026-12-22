@@ -22,6 +22,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -170,6 +171,30 @@ func TestStandardCodexRunsThroughItsAppServer(t *testing.T) {
 		t.Fatalf("Kill: %v", err)
 	}
 	waitFor(t, "the bridge to stop", bridge.exited)
+}
+
+func TestCodexLateOverlapWithAnnouncedMailStartsNoTurn(t *testing.T) {
+	t.Parallel()
+	e, rt, _ := newCodexEnv(t)
+	run, _ := e.launchOn(t, "codex")
+	srv, _ := rt.bridge(t, 1)
+	dialed(t, srv, 1)
+	srv.StartThread("main", false, "")
+	waitFor(t, "the recorded thread", func() bool {
+		r, err := e.db.GetRun(t.Context(), run.ID)
+		return err == nil && r.HarnessSessionID == "main"
+	})
+	if _, err := e.sched.Inject(t.Context(), run.ID, e.member.ID, domain.AgentPrompt{Text: "start"}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	srv.FailSteers()
+	prompt := protocol.CoordInboxContext(1) + protocol.CoordOverlapContext("[]")
+	if err := e.sched.Wake(t.Context(), run.ID, prompt); !errors.Is(err, domain.ErrPromptNotSent) {
+		t.Fatalf("late overlap: %v", err)
+	}
+	if got := promptTexts(t, srv.Requests("turn/start")); !slices.Equal(got, []string{"start"}) {
+		t.Fatalf("late overlap started a turn: %q", got)
+	}
 }
 
 // A person's message reaches a Standard Codex agent through its app-server

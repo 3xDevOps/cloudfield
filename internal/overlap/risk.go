@@ -81,7 +81,13 @@ func (c *Checker) Risks(ctx context.Context, a, b domain.RunID) map[string]strin
 	case <-check.done:
 		return check.findings
 	case <-ctx.Done():
-		return nil
+		// A previous peer may have spent the budget. Still use ready results.
+		select {
+		case <-check.done:
+			return check.findings
+		default:
+			return nil
+		}
 	}
 }
 
@@ -103,6 +109,12 @@ func (c *Checker) check(key pair, left, right map[string]string, check *comparis
 	verified, err := c.compare(ctx, key.a, key.b, key.base, key.left, key.right, shared)
 	if err != nil {
 		slog.Debug("overlap: compare snapshots", "left", key.a, "right", key.b, "error", err)
+		c.mu.Lock()
+		if c.results[key] == check {
+			delete(c.results, key)
+		}
+		c.mu.Unlock()
+		return
 	}
 	if verified == nil {
 		verified = make(map[string]string)

@@ -9,6 +9,29 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/events"
 )
 
+func TestTransientFailureDoesNotHideAConflictUntilAnotherEdit(t *testing.T) {
+	idx := NewIndex(nil, oneWorkspace, nil)
+	for _, run := range []domain.RunID{"a", "b"} {
+		idx.apply(events.Event{WorkspaceID: "shop", RunID: run, Payload: events.RunDiffPayload{
+			Base: "base", Tree: string(run), Files: []events.FileDiffStat{{Path: "shared"}},
+		}})
+	}
+	first := true
+	checker := NewChecker(idx, func(context.Context, domain.RunID, domain.RunID, string, string, string, []string) (map[string]string, error) {
+		if first {
+			first = false
+			return nil, context.DeadlineExceeded
+		}
+		return map[string]string{"shared": "conflict"}, nil
+	})
+	if got := checker.Risks(t.Context(), "a", "b"); got != nil {
+		t.Fatalf("deadline was treated as a verdict: %v", got)
+	}
+	if got := checker.Risks(t.Context(), "a", "b"); got["shared"] != "conflict" {
+		t.Fatalf("same snapshots were not checked again: %v", got)
+	}
+}
+
 func TestRiskSharesInFlightCheckPastCallerDeadline(t *testing.T) {
 	idx := NewIndex(nil, oneWorkspace, nil)
 	for _, run := range []domain.RunID{"a", "b"} {
