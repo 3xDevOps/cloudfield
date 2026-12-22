@@ -310,6 +310,11 @@ func (w *Worker) admit(l *Link, doc string, a authority, r Request, residents in
 		}
 		return Created{ID: a.id, Repeat: true, Admission: used.Admission}, nil
 	}
+	// A displaced record is not replaced: it goes only when its VM is
+	// removed for what it is.
+	if at >= 0 && displaced(&w.state, w.state.VMs[at]) {
+		return Created{}, fmt.Errorf("%w: session %s", ErrDisplaced, r.Session)
+	}
 	if held, _ := w.held(team); held.Action != ActionAssign {
 		return Created{}, fmt.Errorf("%w: %s", ErrWithdrawn, team)
 	}

@@ -1,6 +1,11 @@
 package workercheck
 
-import "time"
+import (
+	"slices"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/teamkey"
+)
 
 // Behind is one VM record of a team that was admitted at an earlier epoch
 // than the team is at now, as this machine's own operator reads it. It
@@ -59,4 +64,32 @@ func outrun(s *State, team string, was int64, now time.Time) {
 			s.VMs[i].BehindAt = now.UTC()
 		}
 	}
+}
+
+// Displaced names one VM record whose team's epoch rose above it and
+// whose own controller has opened no link at that epoch since: no
+// controller that is linked now reads, stops or removes its VM.
+type Displaced struct {
+	Team    teamkey.Key
+	Session string
+}
+
+// Displaced is every such record this machine holds, in the order they
+// are stored. A controller that keeps its key and links at the team's new
+// epoch has none of its own here, and neither has any controller of the
+// team's current epoch, however many there are.
+func (w *Worker) Displaced() []Displaced {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var found []Displaced
+	for _, r := range w.state.VMs {
+		if displaced(&w.state, r) {
+			found = append(found, Displaced{Team: teamkey.Key(r.Team), Session: r.Session})
+		}
+	}
+	return found
+}
+
+func displaced(s *State, r VMRecord) bool {
+	return r.Admission.Epoch < s.Epochs[r.Team] && !slices.Contains(s.Current[r.Team], r.Controller)
 }

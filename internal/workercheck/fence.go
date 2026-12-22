@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -84,6 +85,28 @@ type Fence struct {
 
 	mu    sync.Mutex
 	teams map[teamkey.Key]*teamFence
+	// worker is what Guard gave.
+	worker *Worker
+}
+
+// Guard has the fence hold every team that w reads a displaced VM of,
+// whatever that team's controllers answer, until none of its VMs is
+// displaced. It is called before a link opens.
+func (f *Fence) Guard(w *Worker) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.worker = w
+}
+
+// Frozen reports whether team is held with its slice's freeze confirmed
+// and nothing of it in flight: no operation, no freeze being confirmed
+// and no thaw since. A thaw waits for the caller's read to end, and is
+// refused while the team has a displaced VM.
+func (f *Fence) Frozen(team teamkey.Key) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, ok := f.teams[team]
+	return ok && t.state == FenceHeld && t.frozen && !t.freezing && !t.thawed && t.ops == 0
 }
 
 func NewFence(times FenceTimes, slices Slices, taps Taps) (*Fence, error) {
@@ -200,6 +223,13 @@ func (f *Fence) Tick(ctx context.Context, now time.Time) error {
 		}
 	}
 	f.mu.Lock()
+	if f.worker != nil {
+		// A team with a displaced VM is held however lately its
+		// controllers answered, and is frozen below like any held team.
+		for _, d := range f.worker.Displaced() {
+			f.hold(d.Team, now)
+		}
+	}
 	for team, t := range f.teams {
 		freeze, err := f.tick(team, t, now)
 		fail(team, err)
@@ -234,6 +264,16 @@ func (f *Fence) Tick(ctx context.Context, now time.Time) error {
 	return errors.Join(errs...)
 }
 
+// hold holds team from now on, watched or not. mu is held.
+func (f *Fence) hold(team teamkey.Key, now time.Time) {
+	t, ok := f.teams[team]
+	if !ok {
+		t = &teamFence{last: now}
+		f.teams[team] = t
+	}
+	t.state = FenceHeld
+}
+
 // tick moves one team's state and reports whether its slice is to be
 // frozen now.
 func (f *Fence) tick(team teamkey.Key, t *teamFence, now time.Time) (freeze bool, err error) {
@@ -262,7 +302,8 @@ func (f *Fence) tick(team teamkey.Key, t *teamFence, now time.Time) (freeze bool
 
 // Thaw lifts the fence of l's team, for a thaw that arrived on l. Only a
 // live link at the team's current epoch lifts it, and only for its own
-// team.
+// team. While w reads a VM of the team as displaced nothing is lifted and
+// the team is held: a thaw would run a VM no linked controller stops.
 func (f *Fence) Thaw(w *Worker, l *Link, now time.Time) error {
 	if l == nil || !w.Current(l) {
 		return fmt.Errorf("workercheck: thaw: %w", ErrLinkClosed)
@@ -270,9 +311,17 @@ func (f *Fence) Thaw(w *Worker, l *Link, now time.Time) error {
 	team := l.Team
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if slices.ContainsFunc(w.Displaced(), func(d Displaced) bool { return d.Team == team }) {
+		f.hold(team, now)
+		return fmt.Errorf("workercheck: thaw team %s: %w", team, ErrDisplaced)
+	}
 	t, ok := f.teams[team]
 	if !ok || t.state != FenceHeld {
 		return nil
+	}
+	// The link may have been cut while this waited for the fence.
+	if !w.Current(l) {
+		return fmt.Errorf("workercheck: thaw: %w", ErrLinkClosed)
 	}
 	if err := f.slices.Thaw(team); err != nil {
 		return err
