@@ -2177,9 +2177,9 @@ not hold a snapshot across requests. Without `cursor`, or on an older server,
 `next_cursor` is absent.
 
 The member's `memory.brief` also returns `context` with `pins` (each
-`id`, `scope` and `title`) and `recent` (session lines without the bullet).
-Only lines that fit in `text` appear. Empty arrays are omitted. Older servers
-return `text` alone.
+`id`, `scope` and `title`). Only pins that fit in `text` appear. Empty
+arrays are omitted. Recent tasks are available on request inside the
+session with `cloudfield-internal memory brief`, not in the launch preview.
 
 A refusal for the role, a secret or a brief tag is `-32001`; a pin past
 its budget and pinning or replacing a replaced note are `-32003`; a bad

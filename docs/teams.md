@@ -1144,8 +1144,9 @@ On a continued branch without a PR, **conflicts if merged** is informational.
 You don’t need to merge the workspace default to push a release branch.
 
 Agents in one workspace can also message each other. `cloudfield-internal status`
-inside a session lists the sessions it can reach, and protection and the message-others
-policy limit this the same way. Every message appears in **Activity** as an
+inside a session shows current overlaps, its parent and subsessions. Use
+[`status --file <path>` or `status --search "<words>"`](coordination.md#inspect-the-assignment-and-peers)
+to find other sessions it can message. Every message appears in **Activity** as an
 **Agent message** ([coordination.md](coordination.md#seeing-agent-messages)).
 
 For one goal, start one session and let it split the work across subagents or

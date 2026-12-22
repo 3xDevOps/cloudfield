@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -279,6 +280,49 @@ func (i *Index) Overlaps(ctx context.Context) ([]Entry, error) {
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].RunID < out[b].RunID })
 	return out, nil
+}
+
+// MatchingFiles searches the latest usable snapshots, including files that
+// only one session has touched. The caller filters by live peer permissions.
+func (i *Index) MatchingFiles(workspace domain.WorkspaceID, path string, words []string) map[domain.RunID][]string {
+	matches := make(map[domain.RunID][]string)
+	// apply replaces whole file sets. Hold the radar lock only to take a
+	// reference, never while scanning a workspace for search words.
+	type snapshot struct {
+		id    domain.RunID
+		files map[string]struct{}
+	}
+	var search []snapshot
+	i.mu.Lock()
+	for id, st := range i.state {
+		if !st.live || st.workspace != workspace || workspace == "" {
+			continue
+		}
+		if path != "" {
+			if _, ok := st.files[path]; ok {
+				matches[id] = []string{path}
+			}
+			continue
+		}
+		if len(st.files) != 0 {
+			search = append(search, snapshot{id, st.files})
+		}
+	}
+	i.mu.Unlock()
+	for _, s := range search {
+		id := s.id
+		for file := range s.files {
+			lower := strings.ToLower(file)
+			for _, word := range words {
+				if strings.Contains(lower, word) {
+					matches[id] = append(matches[id], file)
+					break
+				}
+			}
+		}
+		sort.Strings(matches[id])
+	}
+	return matches
 }
 
 // Snapshot returns the latest complete diff file set for one active run.

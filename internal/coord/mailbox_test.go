@@ -40,7 +40,7 @@ func TestSendAuthorizationFollowsTheRadar(t *testing.T) {
 	}
 	if want := fmt.Sprintf("coord.send: session %s is not an authorized peer of session %s: member %s (collaborator) "+
 		"may not message it: session is protected: only its owner or an admin may message it; "+
-		"run `aether-internal status` to list the sessions it can message", b, a, h.runs[0].MemberID); err.Message != want {
+		"run `aether-internal status --full` to list up to 32 sessions it can message", b, a, h.runs[0].MemberID); err.Message != want {
 		t.Fatalf("denial message = %q, want %q", err.Message, want)
 	}
 

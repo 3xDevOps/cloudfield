@@ -200,12 +200,20 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 	if owner {
 		needsInput = "needs-input is only for a question a human must answer before anything can proceed: "
 	}
+	statusSchema, err := jsonschema.For[protocol.CoordStatusParams](nil)
+	if err != nil {
+		return fmt.Errorf("mcpbridge: status schema: %w", err)
+	}
+	for _, key := range []string{"file", "search", "peer"} {
+		statusSchema.Properties[key].MinLength = new(1)
+	}
 	mcp.AddTool(srv, &mcp.Tool{
+		InputSchema: statusSchema,
 		Name:        toolStatus,
-		Description: coordhooks.Named("Report this session's v3 identity, capabilities, and the peers it may message, each with state lineage, active, grace or workspace, task summary, overlapping files, activity (what it is doing: working, waiting-agents, waiting-ci, waiting-tools, waiting, answered, needs-you, finished, failed or disconnected) with its reason, wait while it shows a reported wait: the condition's last checked status, why Cloudfield cannot vouch for it, or not verified when the wait names no condition, which goes stale after 30 minutes with no activity by default, then run_status, where needs-attention only means parked, and, for peers you wrote to, last_sent: your newest message and whether it is sent, held (a person controls that subsession), delivered, acked or retired. A viewer-owned session has none. vm_held_back, when present, says this session's own VM was held back for CPU, frozen or saved to disk for memory. It lists the most relevant peers; any other live session's run_id works with aether_send and aether_ask. Capabilities with no MCP tool, such as dev.terminal.* and dev.browser.*, are aether-internal CLI commands; run the shell command `aether-internal skill` for how to use them.", cli),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, protocol.CoordStatusResult, error) {
+		Description: coordhooks.Named("Your state, capabilities, unread count, parent, subsessions and active overlaps. Choose at most one selector. Search and file return up to five matches with reasons. Use run_id with aether_send or aether_ask. For non-MCP capabilities use `aether-internal skill`.", cli),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.CoordStatusParams) (*mcp.CallToolResult, protocol.CoordStatusResult, error) {
 		out := protocol.CoordStatusResult{Peers: []protocol.CoordPeer{}, Capabilities: []string{}}
-		if err := coordtransport.Call(ctx, socket, protocol.MethodCoordStatus, nil, &out); err != nil {
+		if err := coordtransport.Call(ctx, socket, protocol.MethodCoordStatus, in, &out); err != nil {
 			return failed(err), out, nil
 		}
 		if out.Peers == nil {
@@ -220,7 +228,7 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 	mcp.AddTool(srv, &mcp.Tool{
 		Name: toolSend,
 		Description: "Send one durable, attributed message to any live run_id, listed by aether_status or not, that your owner may message. " +
-			"Use it before editing files a peer touches or its task covers (your plan, owned files and conflicts; keep it short), or when a decision, progress or blocker affects a peer. " +
+			"Send a short plan for a conflict, dependency or decision affecting that peer, not for disjoint edits. " +
 			coordhooks.Named(coordhooks.ReceiptRule, cli) + " recipient_status is the peer's status when the receipt is returned, or held while a person controls that subsession. " +
 			"An explicit stable idempotency_key is required; retries with the same key return the original receipt.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.CoordSendParams) (*mcp.CallToolResult, protocol.CoordSendResult, error) {
