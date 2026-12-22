@@ -19,9 +19,9 @@ export type LevelStop<T extends string> = {
 
 /**
  * A level on a short scale: a segmented control whose stops rise from the start, its track filled in the chosen tone
- * from the start up to the chosen stop, which takes the chosen ring. A chosen warning stop draws its icon and name in
- * the warning colour. Where the stops do not fit on one line it shows as a select with the same name, value and
- * choices, each hint under its choice.
+ * from the start up to the chosen stop, which takes the chosen ring. A chosen warning stop draws its icon in the warning
+ * colour, and its name too in the dark theme. Where the stops do not fit on one line it shows as a select with the same
+ * name, value and choices, each hint under its choice.
  */
 export function LevelTrack<T extends string>({
   label,
@@ -42,12 +42,16 @@ export function LevelTrack<T extends string>({
   const folded = useOverflowFold(node)
   const reach = stops.findIndex((stop) => stop.value === value)
   const change = (next: string) => onValueChange(next as T)
-  const face = (stop: LevelStop<T>) => (
-    <span className={cn('flex items-center gap-1.5', stop.tone === 'warning' && stop.value === value && 'text-state-warning')}>
-      {stop.icon && <stop.icon className="size-3.5" />}
-      {stop.label}
-    </span>
-  )
+  const face = (stop: LevelStop<T>) => {
+    const warns = stop.tone === 'warning' && stop.value === value
+    return (
+      // The light theme's warning ink is under 4.5:1 on the chosen fill, so there the name keeps the text colour.
+      <span className={cn('flex items-center gap-1.5', warns && 'dark:text-state-warning')}>
+        {stop.icon && <stop.icon className={cn('size-3.5', warns && 'text-state-warning')} />}
+        {stop.label}
+      </span>
+    )
+  }
 
   if (folded) {
     return (

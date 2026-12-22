@@ -39,7 +39,7 @@ export function ModeSwitch({ value, onChange, refused = {}, onSetUp, disabled = 
                 <Icon aria-hidden />
                 {refusal && <span id={`${id}-${mode.value}`} hidden>{refusal.reason}</span>}
                 {mode.value === value && (
-                  <span className={cn('grid', stationFold.mode)}>
+                  <span className={cn('grid', setUp ? stationFold.modeSetUp : stationFold.mode)}>
                     {modes.map((other) => <span key={other.value} aria-hidden className="invisible col-start-1 row-start-1">{other.label}</span>)}
                     <span className="col-start-1 row-start-1">{mode.label}</span>
                   </span>
@@ -55,7 +55,7 @@ export function ModeSwitch({ value, onChange, refused = {}, onSetUp, disabled = 
           })}
         </RadioPills>
       </span>
-      {setUp && <Button type="button" variant="link" size="sm" hint={setUp.reason} disabled={disabled} onClick={onSetUp}>Set up</Button>}
+      {setUp && <Button type="button" variant="link" size="sm" data-set-up="" hint={setUp.reason} disabled={disabled} onClick={onSetUp}>Set up</Button>}
     </>
   )
 }

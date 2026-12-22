@@ -255,7 +255,9 @@ for a number, which stays a number field ([Sliders](#sliders)).
 - **Track** (`LevelTrack`, `level-track.tsx`) when each step has a name, such as sandbox access: a
   [segmented control](#segmented-controls) whose stops rise from the start, its track filled in `bg-chosen` from its
   start up to the chosen stop, which takes the chosen look and meets the fill square, so the two read as one band. A
-  warning stop, chosen, draws its icon and name in `--state-warning`. Each stop's tooltip is its meaning in one line.
+  warning stop, chosen, draws its icon in `--state-warning`, and its name too in the dark theme; the light theme's
+  warning is under 4.5:1 on the chosen fill, so there the name keeps `--text`. Each stop's tooltip is its meaning in
+  one line.
   Where the stops do not fit it folds to a select, each meaning under its choice.
 
 ## Tabs

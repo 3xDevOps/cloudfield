@@ -3,14 +3,14 @@
 // More options control, mode, sandbox access and New or Continue each change
 // with one press, another agent leaves the message box where it was, no row
 // breaks onto a second line, and the stations keep three columns beside a
-// sidebar at 1100px.
+// sidebar at 1200px, a width where every switch still fits as a switch.
 
 import { expect, test } from './fixtures'
 import { memberID, seedWorkspace } from './harness/setup'
 import { rowProblems } from './layout-scan'
 import { open } from './rows-one-line'
 
-for (const { width, height } of [{ width: 1440, height: 900 }, { width: 1100, height: 720 }, { width: 390, height: 844 }]) {
+for (const { width, height } of [{ width: 1440, height: 900 }, { width: 1200, height: 720 }, { width: 390, height: 844 }]) {
   test(`New session's options take one press at ${width}px`, async ({ page, aether }) => {
     await page.setViewportSize({ width, height })
     const alice = await aether.member('alice')
@@ -29,7 +29,6 @@ for (const { width, height } of [{ width: 1440, height: 900 }, { width: 1100, he
     await expect(mock).toBeEnabled()
 
     await expect(launch.getByRole('button', { name: /more options/i })).toHaveCount(0)
-    // Beside a sidebar at 1100px the stations still stand in three columns.
     const tops = await Promise.all([where, agent, guardrails].map(async (station) => (await station.boundingBox())!.y))
     expect(new Set(tops).size, `${width}px station tops ${tops}`).toBe(width < 768 ? 3 : 1)
     for (const control of [

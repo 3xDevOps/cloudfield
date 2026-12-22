@@ -7,6 +7,7 @@ import { readClosedLaunchDrafts, readLaunchDraft, saveLaunchDraft, type LaunchDr
 import { takeLaunchImages } from '@/components/launch/launch-images'
 import { LaunchHost, LaunchPage } from '@/components/launch/launch-page'
 import { endLeave } from '@/components/launch/launch-leave'
+import { stationFold } from '@/components/launch/station-fold'
 import { ResumeDraftButton } from '@/components/shell/new-run-button'
 import { DialogTitle } from '@/components/ui/dialog'
 import { api } from '@/lib/api'
@@ -1749,6 +1750,9 @@ describe('new run', () => {
     const enhanced = within(modeSwitch()).getByRole('radio', { name: 'Enhanced', description: 'The Enhanced adapter for Claude Code is not installed.' })
     expect((enhanced as HTMLButtonElement).disabled).toBe(true)
     const setUp = screen.getByRole('button', { name: 'Set up' })
+    // The mode's name and the login fold sooner while it shows.
+    expect(within(modeSwitch()).getByRole('radio', { checked: true }).querySelector('.grid')!.className).toBe(`grid ${stationFold.modeSetUp}`)
+    expect(setUp.hasAttribute('data-set-up')).toBe(true)
     expect(await hintOn(setUp)).toBe('The Enhanced adapter for Claude Code is not installed.')
     expect(screen.queryByText('The Enhanced adapter for Claude Code is not installed.', { selector: '[role=status] p' })).toBeNull()
     await userEvent.click(setUp)

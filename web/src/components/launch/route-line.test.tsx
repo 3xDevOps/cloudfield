@@ -74,6 +74,10 @@ it('draws its last stretch twice, so the line brightens as it turns up under Lau
   expect(sheet).toMatch(/width: calc\(100% \+ var\(--route-overhang\) - var\(--route-arrive\)\)/)
 })
 
+it('stacks the stations at any width on a touch screen, where a short line would fold words no tooltip can name', () => {
+  expect(sheet).toMatch(/@custom-variant launch-stacked \{[^@]*@container chat \(width < [\d.]+em\) \{\s*@slot;\s*\}\s*@media \(pointer: coarse\) \{\s*@slot;/)
+})
+
 it('listens only for the pointer, and does nothing until the mouse moves', () => {
   const asked = frames()
   const host = document.createElement('div')

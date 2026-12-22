@@ -1,7 +1,16 @@
 /* New session's route line (components/launch/route-line.tsx) and the stations block it runs along. The line spans
    the block's tracks as a subgrid, so each stop sits at the start of its station's track: one row of columns, or
-   stacked down the leading edge where the page has no room for three columns of about 200px. */
-@custom-variant launch-stacked (@container chat (width < 54em));
+   stacked down the leading edge where the page has no room for three columns of about 200px, and always on a touch
+   screen, whose wider segments need a stacked line's room to keep their words, which no tooltip names there. */
+@custom-variant launch-stacked {
+  @container chat (width < 55em) {
+    @slot;
+  }
+
+  @media (pointer: coarse) {
+    @slot;
+  }
+}
 
 @layer components {
   .route-stations {

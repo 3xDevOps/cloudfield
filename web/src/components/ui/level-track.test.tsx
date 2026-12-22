@@ -74,15 +74,19 @@ test('a disabled track takes no choice', () => {
   expect(radio('Default').getAttribute('aria-checked')).toBe('true')
 })
 
-test('the warning stop is marked, and draws its icon and name in the warning colour only while chosen', () => {
+test('the warning stop is marked, and draws its icon, and in the dark theme its name, in the warning colour only while chosen', () => {
   render(<Track />)
   const root = radio('Root access')
+  const [face, icon] = [root.firstElementChild!, root.querySelector('svg')!]
   expect(root.dataset.tone).toBe('warning')
   expect(radio('Default').hasAttribute('data-tone')).toBe(false)
-  expect(root.firstElementChild!.classList).not.toContain('text-state-warning')
+  expect(icon.classList).not.toContain('text-state-warning')
+  expect(face.classList).not.toContain('dark:text-state-warning')
   fireEvent.click(root)
-  expect(root.firstElementChild!.classList).toContain('text-state-warning')
-  expect(root.firstElementChild!.textContent).toBe('Root access')
+  expect(icon.classList).toContain('text-state-warning')
+  expect(face.textContent).toBe('Root access')
+  expect(face.classList).toContain('dark:text-state-warning')
+  expect(face.classList).not.toContain('text-state-warning')
 })
 
 test('fills the track in the chosen tone from its start up to the chosen stop, which it meets square', () => {

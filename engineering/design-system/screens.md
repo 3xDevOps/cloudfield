@@ -452,12 +452,13 @@ Write the task, pick agent, model, mode and workspace, launch.
   three lines, 30px tall (44px on a coarse pointer) and 4px apart, each led by a 14px icon in `--icon-faint` in a 16px
   column, which names the line in place of a caption. A control that does not apply to the agent, mode or account leaves
   its place empty and its line stays, so the block keeps one height and nothing moves the box. Three equal columns
-  16 to 24px apart (2.5% of the `chat` container) down to a 54em container, about 205px a station; under it the
-  stations stack 16px apart beside the route's 16px lane, each line at most 384px wide so what ends it stays near what
-  it belongs to. No line wraps: a short line lets words go first (`stationFold`,
-  `web/src/components/launch/station-fold.ts`): the login's name, then the chosen mode's name, the effort's name,
-  Limits, then Subsessions, which the line's icon names, and the words of Add repos; New | Continue, sandbox access
-  and permission prompts fold to their selects, and the agent rail holds fewer logos. Each choice takes the control for
+  16 to 24px apart (2.5% of the `chat` container) down to a 55em container, about 210px a station; under it, and at
+  any width on a touch screen, the stations stack 16px apart beside the route's 16px lane, each line at most 384px wide
+  so what ends it stays near what it belongs to. No line wraps: a short line lets words go first (`stationFold`,
+  `web/src/components/launch/station-fold.ts`): the login's name, then the chosen mode's name, both sooner while Set
+  up shows, the effort's name, Subsessions, which the line's icon names, then on the narrowest lines Limits (on a touch
+  screen, Limits before Subsessions), and the words of Add repos; New | Continue, sandbox access and permission
+  prompts fold to their selects, and the agent rail holds fewer logos. Each choice takes the control for
   its kind ([controls.md](controls.md#match-the-control-to-the-choice)).
   - **Where:** the workspace's name as a pill, its picture as the line's icon (plain text with one workspace); New |
     Continue, then the starting point as a pill ("from main", "on orders", "Continue #42") that opens Branches and
@@ -479,12 +480,12 @@ Write the task, pick agent, model, mode and workspace, launch.
     Automatic, it is its key alone, the login in its tooltip.
   - **Guardrails:** sandbox access as a [level track](controls.md#levels): Isolated, Default, Root access, each stop's
     meaning in its tooltip, with what the agent can still change; the track fills in the chosen tone up to the chosen
-    stop, so it reads as how much access, and chosen, Root access draws its `TriangleAlert` and its name in
-    `--state-warning` while the line keeps its shield. Permission prompts as a segmented control: Ask me and Always allow, after the
-    default entry (Default or Auto-allow) unless your own setting chooses; its sentence is the tooltip. The Subsessions
-    checkbox, the enabled subsession agents after it while it is on (two logos overlapping slightly, +N for the rest,
-    `TriangleAlert` when one needs attention), and Session limits at the line's end: "Limits" or the limits set, in
-    full in its tooltip. A Background session cannot start subsessions, and the notes say so.
+    stop, so it reads as how much access, and chosen, Root access draws its `TriangleAlert` in `--state-warning`, and
+    its name too in the dark theme, while the line keeps its shield. Permission prompts as a segmented control: Ask me
+    and Always allow, after the default entry (Default or Auto-allow) unless your own setting chooses; its sentence is
+    the tooltip. The Subsessions checkbox, the enabled subsession agents after it while it is on (two logos overlapping
+    slightly, +N for the rest, `TriangleAlert` when one needs attention), and Session limits at the line's end:
+    "Limits" or the limits set, in full in its tooltip. A Background session cannot start subsessions, and the notes say so.
 - **Route line:** `RouteLine` (`web/src/components/launch/route-line.tsx`, `web/src/route-line.css`), decoration
   hidden from assistive technology that takes no pointer events: a 1px line in the stream field's colours at
   `--tone-strong`, with an 8px ring, a stop, at the start of each station above its name. In columns it crosses a 16px

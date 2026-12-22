@@ -303,7 +303,7 @@ export function RunLimitsOption({ value, onChange, effective, disabled }: {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button type="button" variant="ghost" aria-label={`Session limits: ${summary || 'Default'}`} hint={`Session limits: ${summary || 'Default'}`} fold={cn('min-w-0 truncate', stationFold.limits)} className={cn(pill, 'shrink font-normal')}>
+        <Button type="button" variant="ghost" aria-label={`Session limits: ${summary || 'Default'}`} hint={`Session limits: ${summary || 'Default'}`} fold={cn('min-w-0 truncate', summary ? stationFold.limitsSet : stationFold.limits)} className={cn(pill, 'shrink font-normal')}>
           <SlidersHorizontal aria-hidden />
           {summary || 'Limits'}
         </Button>
