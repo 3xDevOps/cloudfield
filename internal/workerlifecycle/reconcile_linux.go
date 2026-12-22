@@ -17,8 +17,7 @@ import (
 type Finding struct {
 	Run domain.RunID
 	// Was is the session's record before, and Now after. They differ only
-	// for a create a worker's own list settled, and for one that was never
-	// sent before its time to start had passed.
+	// for a create that settle moved.
 	Was, Now store.WorkerPlacement
 	// Note says what was read, for the session's page and the log.
 	Note string
@@ -27,15 +26,15 @@ type Finding struct {
 // Reconcile reads, once, what each worker says of the sessions this
 // controller records on workers, as after a restart of the controller.
 //
-// It settles two cases and no other. A session placing whose selected
-// worker lists its sandbox at that generation is placed there. A session
-// placing with no worker selected, past its create's time to start, is
-// unplaced with the generation used: nothing was sent for it. Every
-// other difference is returned and left as it is: a worker that cannot be
-// reached or does not answer, a sandbox its worker does not list, a
-// release under way. A worker's list leaves out a sandbox it cannot match
-// to its own record, so a sandbox that is not listed is not known to be
-// gone.
+// It moves only a session that is placing. One with no worker selected,
+// past its create's time to start, is unplaced with the generation used:
+// nothing was sent for it. One with a worker selected is settled as
+// settle does, on what is kept of its create or on that worker's own
+// record of it, and never on a list alone. Every other difference is
+// returned and left as it is: a worker that cannot be reached or does not
+// answer, a sandbox its worker does not list, a release under way. A
+// worker's list leaves out a sandbox it cannot match to its own record,
+// so a sandbox that is not listed is not known to be gone.
 //
 // A session another operation holds is left for the next Reconcile.
 func (l *Lifecycle) Reconcile(ctx context.Context) ([]Finding, error) {
@@ -43,7 +42,7 @@ func (l *Lifecycle) Reconcile(ctx context.Context) ([]Finding, error) {
 	if err != nil {
 		return nil, err
 	}
-	lists := workerLists{vms: map[string]map[string]*hostpb.VMState{}, failed: map[string]error{}}
+	lists := newWorkerLists()
 	var findings []Finding
 	for _, run := range slices.Sorted(maps.Keys(held)) {
 		finding, readErr := l.reconcile(ctx, run, lists)
@@ -65,6 +64,10 @@ var errBusy = errors.New("worker lifecycle: the session is held")
 type workerLists struct {
 	vms    map[string]map[string]*hostpb.VMState
 	failed map[string]error
+}
+
+func newWorkerLists() workerLists {
+	return workerLists{vms: map[string]map[string]*hostpb.VMState{}, failed: map[string]error{}}
 }
 
 func (l *Lifecycle) listed(ctx context.Context, worker string, lists workerLists) (map[string]*hostpb.VMState, error) {
@@ -109,7 +112,6 @@ func (l *Lifecycle) reconcile(ctx context.Context, run domain.RunID, lists worke
 	if p.State == store.WorkerUnplaced {
 		return finding, nil
 	}
-	worker := p.Worker
 	if p.State == store.WorkerPlacing {
 		r, kept, readErr := l.cfg.Placer.Reservation(string(run), p.Generation)
 		switch {
@@ -129,8 +131,12 @@ func (l *Lifecycle) reconcile(ctx context.Context, run domain.RunID, lists worke
 			finding.Note = "no worker is selected yet"
 			return finding, nil
 		}
-		worker = r.Worker
+		if finding.Now, finding.Note, err = l.settle(ctx, run, p, r, lists); err != nil {
+			return Finding{}, err
+		}
+		return finding, nil
 	}
+	worker := p.Worker
 	vms, err := l.listed(ctx, worker, lists)
 	if err != nil {
 		finding.Note = fmt.Sprintf("worker %s did not answer: %v", worker, err)
@@ -140,12 +146,6 @@ func (l *Lifecycle) reconcile(ctx context.Context, run domain.RunID, lists worke
 	switch {
 	case !ok || vm.GetGeneration() != p.Generation:
 		finding.Note = fmt.Sprintf("worker %s does not list the sandbox of generation %d", worker, p.Generation)
-	case p.State == store.WorkerPlacing:
-		if err = l.cfg.Records.PlaceRunOnWorker(ctx, run, p.Generation, worker, l.cfg.Now()); err != nil {
-			return Finding{}, err
-		}
-		finding.Now = store.WorkerPlacement{State: store.WorkerPlaced, Worker: worker, Generation: p.Generation}
-		finding.Note = fmt.Sprintf("worker %s lists the sandbox its create made", worker)
 	case p.State == store.WorkerReleasing:
 		finding.Note = fmt.Sprintf("worker %s still holds the sandbox of a release under way", worker)
 	case !vm.GetBooted():

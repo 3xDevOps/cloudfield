@@ -307,6 +307,65 @@ func (p *Placer) Reservation(session string, generation int64) (Reservation, boo
 	return r, true, nil
 }
 
+// Close closes the reservation of generation of session once its create's
+// time to start has passed, and returns it as it is stored. No create
+// leaves under a closed reservation, so one whose create is stored as
+// never sent never reaches a worker. Before that time it closes nothing
+// and is an error.
+func (p *Placer) Close(session string, generation int64) (Reservation, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	r, ok, err := p.Reservation(session, generation)
+	switch {
+	case err != nil:
+		return Reservation{}, err
+	case !ok:
+		return Reservation{}, ErrNoSelection
+	case r.Closed:
+		return r, nil
+	case !p.cfg.Now().After(r.Request.CreateBy.Time):
+		return Reservation{}, errors.New("worker placement: the create's time to start has not passed")
+	}
+	r.Closed = true
+	r.Revision++
+	if err = p.cfg.Reservations.Save(r); err != nil {
+		return Reservation{}, err
+	}
+	return r, nil
+}
+
+// Settle stores that the create of generation of session made its VM, and
+// returns the reservation as it is stored. It is for a create that left
+// and whose answer was lost: the caller read, from the selected worker's
+// own record, that exactly this create made the VM. It asks nobody, and
+// stores nothing for a create that never left or under a closed
+// reservation, which starts nothing.
+func (p *Placer) Settle(session string, generation int64) (Reservation, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	r, ok, err := p.Reservation(session, generation)
+	switch {
+	case err != nil:
+		return Reservation{}, err
+	case !ok || !r.selected():
+		return Reservation{}, ErrNoSelection
+	case !r.numbered():
+		return Reservation{}, fmt.Errorf("%w: its reservation holds no calls", ErrLane)
+	case r.Create.State == "":
+		return Reservation{}, fmt.Errorf("%w: it never left", ErrUnsettled)
+	case r.Create.State == statusDone:
+		return r, nil
+	case r.Closed:
+		return Reservation{}, ErrExpired
+	}
+	r.Create.State = statusDone
+	r.Revision++
+	if err = p.cfg.Reservations.Save(r); err != nil {
+		return Reservation{}, err
+	}
+	return r, nil
+}
+
 // vm is the CPU and memory ceilings of the VM spec asks for, as the
 // worker's create reads them, and the SHA-256 of spec, when w is a create
 // to ask for.
