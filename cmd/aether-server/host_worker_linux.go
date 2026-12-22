@@ -469,24 +469,39 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		Vsock:    engine.VsockPath,
 	})
 
-	background, stop := context.WithCancel(ctx)
+	return serveWithWorkerFence(ctx, sessions.KeepFence, freezer.Feed, func(serving context.Context) error {
+		background, stop := context.WithCancel(serving)
+		var running sync.WaitGroup
+		running.Go(func() { sessions.KeepLinks(background, connect) })
+		running.Go(func() { sendInventory(background, dir, sender) })
+		defer func() {
+			stop()
+			running.Wait()
+		}()
+		return fleetlink.Serve(serving, dir, sessions.Options(opts))
+	})
+}
+
+// A failed feed starts a freeze of the parent group. Only startup can
+// lift it again, so stop reporting and let the service restart.
+func serveWithWorkerFence(ctx context.Context, keep func(context.Context, func()), feed func() error, serve func(context.Context) error) error {
+	serving, stop := context.WithCancel(ctx)
 	var running sync.WaitGroup
-	running.Go(func() { sessions.KeepLinks(background, connect) })
-	running.Go(func() { sendInventory(background, dir, sender) })
-	// Fed from the fence alone: when it stops moving, or fails, the
-	// watchdog ends this process and the freeze service freezes the group.
+	var feedErr error
 	running.Go(func() {
-		sessions.KeepFence(background, func() {
-			if feedErr := freezer.Feed(); feedErr != nil {
-				slog.Error("host serve: the watchdog is not fed, and the VMs are being frozen", "error", feedErr)
+		keep(serving, func() {
+			if serving.Err() != nil {
+				return
+			}
+			if feedErr = feed(); feedErr != nil {
+				stop()
 			}
 		})
 	})
-	defer func() {
-		stop()
-		running.Wait()
-	}()
-	return fleetlink.Serve(ctx, dir, sessions.Options(opts))
+	err := serve(serving)
+	stop()
+	running.Wait()
+	return errors.Join(err, feedErr)
 }
 
 // fleetServiceAddrs resolves the fleet service at rawURL, which no VM may

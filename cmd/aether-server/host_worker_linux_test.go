@@ -338,3 +338,33 @@ func TestAWorkerWithEveryPartStillNeedsItsUnit(t *testing.T) {
 		t.Fatalf("the start's set = %v, with %v, want %v", err, sets, syntheticAddresses)
 	}
 }
+
+func TestWorkerStopsServingAfterOneFailedWatchdogFeed(t *testing.T) {
+	t.Parallel()
+	failed := errors.New("watchdog unavailable")
+	ticked := make(chan struct{})
+	keep := func(ctx context.Context, moved func()) {
+		moved()
+		moved()
+		close(ticked)
+		<-ctx.Done()
+	}
+	feeds := 0
+	feed := func() error {
+		feeds++
+		if feeds == 1 {
+			return failed
+		}
+		return nil
+	}
+	err := serveWithWorkerFence(t.Context(), keep, feed, func(ctx context.Context) error {
+		<-ticked
+		if ctx.Err() == nil {
+			t.Error("worker still serving after the watchdog failed")
+		}
+		return nil
+	})
+	if !errors.Is(err, failed) || feeds != 1 {
+		t.Fatalf("serve returned %v after %d feeds, want the first failure and no more feeds", err, feeds)
+	}
+}
