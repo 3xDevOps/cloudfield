@@ -149,6 +149,8 @@ type engine struct {
 	dns        *dnsRelay
 	listenDNS  func() (*dnsRelay, error)
 	primary    []netip.Addr
+	// teamTaps is set once a host asked for it (Host.TeamTaps), under netMu.
+	teamTaps *TeamTaps
 
 	promotions sync.WaitGroup
 	builds     sync.WaitGroup

@@ -245,6 +245,11 @@ table inet {{.Table}} {
 func (e *engine) ensureNetwork(ctx context.Context) error {
 	e.netMu.Lock()
 	defer e.netMu.Unlock()
+	return e.ensureNetworkLocked(ctx)
+}
+
+// ensureNetworkLocked is ensureNetwork for a caller holding netMu.
+func (e *engine) ensureNetworkLocked(ctx context.Context) error {
 	if err := e.run(ctx, "sysctl", "-q", "-w", "net.ipv4.ip_forward=1"); err != nil {
 		return err
 	}
@@ -299,6 +304,9 @@ func (e *engine) ensureNetwork(ctx context.Context) error {
 		if err = e.run(ctx, "iptables", append([]string{"-w", "-t", "filter", "-I"}, rule...)...); err != nil {
 			return err
 		}
+	}
+	if e.teamTaps != nil {
+		return e.teamTaps.reload(ctx)
 	}
 	return nil
 }
