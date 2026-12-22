@@ -1338,11 +1338,24 @@ machine reads as that teammate. That agent's search skips the words, and
 its live streams are refused. A carried session writes no team memory note
 or knowledge item.
 
-In the API, a session record's title, status reason, task and branch, a
-subsession's purpose and error, and a report's or message's summary each
-have a `<field>_redacted` flag, `true` when the field holds the line or the
-replacement title, or, for a branch, when it is left out. Other fields
-have no flag. For such an agent:
+In the API, these fields have a `<field>_redacted` flag, `true` when the
+field holds the line or the replacement title, or, for a branch, when it is
+left out:
+
+- a session record's `title`, `reason`, `task` and `branch`;
+  `task_redacted` also covers `child_purpose`
+- a subsession's `purpose`, `error` and `branch`, and its report's `summary`
+- a stored report's `summary`
+- a message's `body`, marked by `summary_redacted`, and its `summary` when
+  it is a report
+- a coordination peer's `task` and `reason`
+- a running container's `title`
+- a recent session's `title` and `reason` in insights
+- a change entry's `summary` and `reason`
+- in event payloads, a title event's `title`, a status event's `reason` and
+  a report entry's `summary`
+
+Other fields have no flag. For such an agent:
 
 - `conversation_error` holds the line, or the server's own words as written,
   such as `the agent exited with code 1`.
