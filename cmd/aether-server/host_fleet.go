@@ -37,6 +37,14 @@ type fleetConfig struct {
 	Identity string `json:"identity,omitempty"`
 }
 
+// workerSessionsEnv turns on the session path of a machine that joined a
+// fleet: with it and workerPreviewEnv both set to 1, host serve takes each
+// team's orders and makes session VMs for its controller. Without either
+// the machine tests and reports itself and takes no order.
+const workerSessionsEnv = "CLOUDFIELD_WORKER_SESSIONS"
+
+func workerSessions() bool { return workerPreview() && os.Getenv(workerSessionsEnv) == "1" }
+
 // errFleetNotReporting makes host status exit 3 on a fleet worker, as
 // errHostNotLinked does on a host.
 var errFleetNotReporting = errors.New("the fleet service has not taken a report from this machine in the last minute")
@@ -170,6 +178,7 @@ func neverHeldVMs(dataDir string) error {
 // aether-host.service it keeps the session VMs' slice frozen, as a host
 // does until its server thaws it.
 func hostFleetServe(ctx context.Context, dir string) error {
+	var freezer *hostfreeze.Freezer
 	if underHostService() {
 		f, err := hostfreeze.New(dir)
 		if err != nil {
@@ -179,8 +188,9 @@ func hostFleetServe(ctx context.Context, dir string) error {
 			return err
 		}
 		go f.FeedWhileFrozen(ctx)
+		freezer = f
 	}
-	return fleetlink.Serve(ctx, dir, fleetlink.Options{
+	opts := fleetlink.Options{
 		Machine:  fleetMachine(dir),
 		VMs:      func(context.Context) (int, error) { return residentVMs(dir) },
 		Released: func() error { return neverHeldVMs(dir) },
@@ -192,7 +202,11 @@ func hostFleetServe(ctx context.Context, dir string) error {
 			}
 			return goruntime.NumCPU(), m.MemoryTotalBytes, disk
 		},
-	})
+	}
+	if workerSessions() {
+		return hostWorkerServe(ctx, dir, opts, freezer, workerParts{})
+	}
+	return fleetlink.Serve(ctx, dir, opts)
 }
 
 // hostSelfTest prints every check of this machine and what it read. A

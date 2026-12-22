@@ -58,7 +58,9 @@ type Teams struct {
 	mu     sync.Mutex
 	closed bool
 	disks  Disks
-	of     map[teamkey.Key]*Service
+	// streams is what BindStreams gave, nil until then.
+	streams Streams
+	of      map[teamkey.Key]*Service
 }
 
 // NewTeams returns the service over engine, with dataDir the machine's
@@ -120,6 +122,7 @@ func (t *Teams) team(ctx context.Context) (*Service, scope, error) {
 	if err != nil {
 		return nil, scope{}, status.Errorf(codes.Unavailable, "team %s: %v", key, err)
 	}
+	s.unlisten = t.unbind(key)
 	t.of[key] = s
 	return s, sc, nil
 }
@@ -287,7 +290,58 @@ func (e scopedEngine) Start(ctx context.Context, run string) error {
 			return refusal{err}
 		}
 	}
+	if later, ok := ctx.Value(laterBootKey{}).(laterBoot); ok {
+		leave, err := e.teams.gate(e.key(run))
+		if err != nil {
+			return refusal{err}
+		}
+		defer leave()
+		if err = e.stopped(ctx, run, later); err != nil {
+			return refusal{err}
+		}
+	}
 	return e.engine.Start(ctx, e.key(run))
+}
+
+// stopped is why a later boot does not start run's VM now.
+func (e scopedEngine) stopped(ctx context.Context, run string, later laterBoot) error {
+	key := e.key(run)
+	v, err := e.engine.State(ctx, key)
+	switch {
+	case err != nil:
+		return fmt.Errorf("session %s has no VM this machine can read", run)
+	case v.Partial || !v.Booted || !v.Exited || v.Booting || v.Saved || v.Paused || v.UnitActive:
+		return fmt.Errorf("session %s has no VM that started before and is stopped", run)
+	}
+	if err = e.teams.budget.starting(key + "/" + strconv.FormatInt(later.generation, 10)); err != nil {
+		return err
+	}
+	if e.teams.holds != nil {
+		if generation, reasons := e.teams.holds.Of(key); generation == later.generation && len(reasons) > 0 {
+			return fmt.Errorf("session %s is held (%s): it runs only once every hold is released", run, strings.Join(reasons, ", "))
+		}
+	}
+	return later.still()
+}
+
+type laterBootKey struct{}
+
+type laterBoot struct {
+	generation int64
+	still      func() error
+}
+
+// LaterBoot is ctx for a boot Call of a VM of generation that starts it
+// only where it started before and is stopped now; a boot Call that names
+// another generation is refused, and a VM that never started is a first
+// boot's alone. The boot asks once it has waited its turn and the group's,
+// just before it starts the VM: the machine's gate is open, and is held
+// until the start has ended; the VM is whole, started before, exited, and
+// is neither saved, paused nor running; the machine has room for one more
+// start; the VM is not held; and, asked last, still returns nil. Any of
+// them failing refuses the boot, which starts nothing.
+func LaterBoot(ctx context.Context, generation int64, still func() error) context.Context {
+	return context.WithValue(ctx, laterBootKey{}, laterBoot{generation, still})
 }
 
 // unstarted is why a first boot does not start run's VM now.

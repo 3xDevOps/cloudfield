@@ -127,6 +127,11 @@ type VMRecord struct {
 	// first admitted, in UTC. A repeat does not move it, and a record
 	// stored before it was kept has none.
 	EndsAt time.Time `json:"ends_at,omitzero"`
+	// Unmade says the machine refused this generation's create before it
+	// made a VM, so none was made under it and none will be (Unmade).
+	Unmade bool `json:"unmade,omitempty"`
+	// Call is Request.Call of the create that first made this record.
+	Call string `json:"call,omitempty"`
 }
 
 // Store keeps a State. Save returns only once the state would survive a

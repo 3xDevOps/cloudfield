@@ -1,0 +1,133 @@
+package server
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/tls"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+
+	"github.com/3xDevOps/cloudfield/internal/fleetlink"
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/scheduler"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
+	"github.com/3xDevOps/cloudfield/internal/workeradmission"
+	"github.com/3xDevOps/cloudfield/internal/workerrelease"
+)
+
+// WorkerSessions is what a controller creates its team's sessions on
+// workers with. Nothing sets one yet: a server made without it runs every
+// session as it always has, and opens nothing to a worker.
+type WorkerSessions struct {
+	// Anchor is the operator's root key, pinned apart from anything a
+	// connection brings.
+	Anchor ed25519.PublicKey
+	// Operator, Cell, Team and Epoch are the scope of this controller's
+	// team certificate. Its key is the server's SSH host key.
+	Operator, Cell, Team string
+	Epoch                int64
+	// Reader is the service that reads this controller's snapshot of its
+	// workers, and the key it is pinned by.
+	Reader fleetlink.Endpoint
+	// Source overrides the client of Reader, primarily for tests.
+	Source func(workeradmission.Reports) (workeradmission.Source, error)
+	// Service and Path are the selection service, as
+	// workerplacement.Parts has them. Certificate is what this controller
+	// shows both services.
+	Service     fleetlink.Endpoint
+	Path        string
+	Certificate tls.Certificate
+	// Set both paths to hold a worker while staging and open its
+	// create window only when the controller is ready to send.
+	HoldPath, FinalizePath string
+	// Mark says when what the controller stored of a session is on every
+	// copy this deployment requires before a worker removes it. There is
+	// no default: workerrelease.LocalDisk is for a controller whose one
+	// required copy is its own disk.
+	Mark workerrelease.Mark
+	// StateDir is the one directory a session's state disk holds, a
+	// relative path, and StateTarget where a worker mounts it in the
+	// sandbox: what this server's own configuration gives every create.
+	StateDir, StateTarget string
+	// Class is the class every sandbox is asked for in, and Lifetime how
+	// long after its create is first asked a sandbox may exist on its
+	// worker. Neither has a default.
+	Class    string
+	Lifetime time.Duration
+	// Build is what shows that the workers run this server's own binary.
+	// Nil, no session that has the server's binary is made on a worker.
+	Build *WorkerBuild
+	// Replace is what a session whose worker is lost is replaced on. Nil,
+	// no session is replaced.
+	Replace *WorkerReplace
+}
+
+// WorkerCreate is one create as this controller stored it: the worker it
+// was selected for, under which order, and the session, generation and
+// create ID its statement names.
+type WorkerCreate struct {
+	Worker, OrderRef string
+	Session          string
+	Generation       int64
+	CreateID         string
+}
+
+// WorkerReplace is the proof and the inputs a replacement goes on. Every
+// field is set, and none of it is read from a worker's link.
+type WorkerReplace struct {
+	// Loss answers when the worker of src, a create this controller
+	// stored as made, was first confirmed lost: the same time at every
+	// call, and an error unless that worker is confirmed lost and fenced
+	// from the team now.
+	Loss func(ctx context.Context, src WorkerCreate) (time.Time, error)
+	// Confirm is nil only while dst is the create that replaces src under
+	// the loss at lostAt. It is asked before anything is sent and again
+	// before the session is handed over.
+	Confirm func(ctx context.Context, src, dst WorkerCreate, lostAt time.Time) error
+	// Prepared prepares, within ctx's time, what the create of
+	// generation of run would send and serve in place of its sandbox of
+	// the generation source, and answers it with the layout its caller
+	// holds of that sandbox. It keeps nothing: each replacement prepares
+	// its own.
+	Prepared func(ctx context.Context, run string, source, generation int64) (prepared vm.Prepared, layout string, err error)
+}
+
+// WorkerBuild is the evidence a controller holds of the one build its
+// deployment runs and of the workers that run it. Every field is set, and
+// nothing here is read from a worker's link.
+type WorkerBuild struct {
+	// Artifact is the SHA-256, in hex, of the server artifact, recorded
+	// apart from the binary itself.
+	Artifact string
+	// Fleet answers the build the fleet's settings have every worker run
+	// now.
+	Fleet func(ctx context.Context) (string, error)
+	// Eligible is every worker a create of this team may be staged on.
+	// It is fixed when the server starts: a worker outside it takes no
+	// create, whatever selects it.
+	Eligible []string
+	// Worker answers what worker, one of Eligible, was last shown to
+	// run. An error is a worker nothing is shown of.
+	Worker func(ctx context.Context, worker string) (WorkerEvidence, error)
+}
+
+// WorkerEvidence is what one worker was shown to run: its binary's
+// SHA-256 in hex, and the directory its state disks hold with where it
+// mounts one in a sandbox.
+type WorkerEvidence struct {
+	Build                 string
+	StateDir, StateTarget string
+}
+
+// workerLinks is a server's running WorkerSessions: admit is
+// sshd.Config.WorkerAdmit and streamsOf sshd.Config.WorkerStreams, run
+// keeps the team's view current until ctx ends, hosts is the VM runtime's
+// vm.Config.Hosts, and its Session the scheduler's.
+type workerLinks interface {
+	scheduler.WorkerSessions
+	admit(ctx context.Context, conn *sshd.HostConn, p workeradmission.Presented) (teamCertificate string, ended func(), err error)
+	streamsOf(ctx context.Context, conn *sshd.HostConn, nc ssh.NewChannel)
+	hosts() vm.Hosts
+	run(ctx context.Context)
+}

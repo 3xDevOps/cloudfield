@@ -8,4 +8,8 @@
 // caller fills a fresh disk with the base, calls PrepareGit before guest
 // Setup and RestoreGit after it, all with the agent held. These operations
 // never authorize deletion or start the agent.
+//
+// RestoreReleased returns a session whose worker confirmed its release,
+// from exactly what that release stored, on any worker. It takes no
+// machine to be lost.
 package workerrecovery

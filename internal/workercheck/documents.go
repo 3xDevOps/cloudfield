@@ -177,6 +177,9 @@ var (
 	ErrResident      = errors.New("the team still has a sandbox on this machine")
 	ErrNoSuchSession = errors.New("no such session")
 	ErrGeneration    = errors.New("the session's record is of another generation")
-	ErrNoStatements  = errors.New("this machine takes a create only with a placement grant")
-	ErrNoReference   = errors.New("this machine stored it without what it was admitted under, and nothing is made up in its place")
+	// ErrUnmade is a generation whose create the machine refused before
+	// it made a VM.
+	ErrUnmade       = errors.New("the machine refused the generation's create before it made a VM")
+	ErrNoStatements = errors.New("this machine takes a create only with a placement grant")
+	ErrNoReference  = errors.New("this machine stored it without what it was admitted under, and nothing is made up in its place")
 )

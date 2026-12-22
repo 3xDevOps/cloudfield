@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/harness"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
@@ -53,10 +54,127 @@ func PinnedLogin(homes, logins string) func(runtime.Mount) bool {
 	}
 }
 
+// layoutRuntime keeps, for a sandbox it made on another machine, the sum
+// of what of its spec must stay the same in a sandbox that replaces it
+// (vm.Runtime.Layout), and answers false for any other sandbox.
+type layoutRuntime interface {
+	Layout(runtime.ID) (string, bool)
+}
+
+// WorkerPlacements is a WorkerSessions that also reads where a session on
+// workers is, and changes nothing by it.
+type WorkerPlacements interface {
+	// Placed is the worker that holds run's sandbox and the generation it
+	// is of. worker is "" for a session on workers that none holds now,
+	// and err is set for a session that is not on workers.
+	Placed(ctx context.Context, run domain.RunID) (worker string, generation int64, err error)
+}
+
+// PrepareWorkerReplacement builds the sandbox that would replace, at
+// generation, the one session id has on a worker at the generation
+// source, and gives it to hand with the layout the session's record keeps
+// of the sandbox it has. It sends it nowhere and keeps nothing of it.
+// Only an Enhanced Codex session of one repository that a worker holds
+// now, at exactly source, is prepared, for a generation after it: which
+// later one is its caller's to justify, since an earlier attempt's
+// generation may have been given up. It reads the session's row and its
+// own record alone: no row is written,
+// nothing is held, reserved, reopened or provisioned, and the sandbox it
+// has, its record and its coordination socket stay as they are. A session
+// whose record keeps no layout is refused.
+func (s *Scheduler) PrepareWorkerReplacement(ctx context.Context, id domain.RunID, source, generation int64, hand func(ctx context.Context, spec runtime.Spec, layout string) error) error {
+	placements, ok := s.cfg.WorkerSessions.(WorkerPlacements)
+	if !ok {
+		return errors.New("scheduler: this server replaces no sandbox on a worker")
+	}
+	worker, placed, err := placements.Placed(ctx, id)
+	switch {
+	case err != nil:
+		return fmt.Errorf("prepare a sandbox in place of session %s's: %w", id, err)
+	case worker == "":
+		return fmt.Errorf("prepare a sandbox in place of session %s's: no worker holds one now", id)
+	case placed != source:
+		return fmt.Errorf("prepare a sandbox in place of session %s's: its sandbox is of generation %d, not the generation %d it is replaced from", id, placed, source)
+	case generation <= source:
+		return fmt.Errorf("prepare a sandbox in place of session %s's: its sandbox is of generation %d, and %d is not after it", id, source, generation)
+	}
+	run, err := s.cfg.Store.GetRun(ctx, id)
+	if err != nil {
+		return err
+	}
+	if run.Spare || !run.ACP || run.Mode != domain.LaunchACP || run.Harness != "codex" || len(run.Extras) > 0 {
+		return fmt.Errorf("prepare a sandbox in place of session %s's: only an Enhanced Codex session of one repository is replaced", id)
+	}
+	sc, err := s.readSidecar(id)
+	switch {
+	case err != nil:
+		return fmt.Errorf("prepare a sandbox in place of session %s's: %w", id, err)
+	case sc.WorkerLayout == "":
+		return fmt.Errorf("prepare a sandbox in place of session %s's: its record keeps no layout of the sandbox it has", id)
+	case sc.BridgePath == "" || sc.CoordDir == "":
+		return fmt.Errorf("prepare a sandbox in place of session %s's: its record names no coordination assets", id)
+	}
+	ws, err := s.cfg.Store.GetWorkspace(ctx, run.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	home, err := s.cfg.Store.GetMember(ctx, run.HomeMember())
+	if err != nil {
+		return err
+	}
+	profile, _, err := s.launchProfile(ctx, home.ID, run.AccountMember(), run.Harness)
+	if err != nil {
+		return err
+	}
+	plan, err := s.BuildEnvironmentPlan(ctx, run, ws, home, profile, EnvironmentPurposeRun)
+	if err != nil {
+		return err
+	}
+	// The assets the session's record names, which its start provisioned:
+	// they are read, and no socket is bound again.
+	mounts := sessionCoordinationMounts(sc.BridgePath, sc.CoordDir, run, cliMounts(sc.BridgePath), nil, s.sessionVMs())
+	if err = checkCoordinationMounts(mounts); err != nil {
+		return err
+	}
+	var native harness.NativeLaunch
+	seam := s.coordinationSeam()
+	launch, err := newCoordinationLaunch(seam != nil && seam.enabled, s.createdDir(), run, profile, native, "", false)
+	if err != nil {
+		return err
+	}
+	argv, err := joinCoordination(plan, nil, mounts, launch.args, launch.env, native, false, false)
+	if err != nil {
+		return err
+	}
+	if run.ParentRunID != "" {
+		plan.Env[coordtransport.SubsessionEnv] = "1"
+	}
+	limits, err := s.runLimits(ctx, run)
+	if err != nil {
+		return err
+	}
+	spec := s.sandboxSpec(run, home, argv, plan, limits, bootNotice{})
+	spec.Env = sessionEnv(spec.Env)
+	if err = hand(ctx, spec, sc.WorkerLayout); err != nil {
+		return fmt.Errorf("prepare a sandbox in place of session %s's: %w", id, err)
+	}
+	return nil
+}
+
 // elsewhere reports whether r's VM is on another machine. This server's
 // runtime and disks say nothing about such a session, so recovery and the
 // sweeps leave its row, sidecar and checkout as they are.
 func elsewhere(r *domain.Run) bool { return r.Machine != "" }
+
+// WorkerSessions is the sessions whose sandboxes workers make, and never
+// this server.
+type WorkerSessions interface {
+	// Session is the machine run's row names when run is a session on
+	// workers. A session that never had a sandbox and is theirs to take
+	// is made one first. It is "" for every other session, whose row is
+	// left as it is. After an error no sandbox is started anywhere.
+	Session(ctx context.Context, run *domain.Run) (machine string, err error)
+}
 
 // vmDatabasesDirName holds, in the scheduler's state directory, a directory
 // per session for the disk with its own copy of each agent database

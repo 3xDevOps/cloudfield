@@ -41,18 +41,30 @@ type conn struct {
 	shuts int
 	// sent is each call that went out on the connection.
 	sent []string
+	// held is how many of the next calls are answered as held.
+	held int
+}
+
+var errHeld = errors.New("the team's VMs are held")
+
+func (c *conn) answer(req *hostpb.CallRequest) (*hostpb.CallReply, error) {
+	if c.held > 0 {
+		c.held--
+		return nil, errHeld
+	}
+	return &hostpb.CallReply{OpId: req.GetOpId()}, nil
 }
 
 func (c *conn) shut() { c.shuts++ }
 
 func (c *conn) Create(_ context.Context, statement string, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	c.sent = append(c.sent, "create "+statement)
-	return &hostpb.CallReply{OpId: req.GetOpId()}, nil
+	return c.answer(req)
 }
 
 func (c *conn) FirstBoot(_ context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	c.sent = append(c.sent, "boot")
-	return &hostpb.CallReply{OpId: req.GetOpId()}, nil
+	return c.answer(req)
 }
 
 // bench is a Reader with the links of one controller on it. identity signs
@@ -591,5 +603,58 @@ func TestControllerCertificate(t *testing.T) {
 	}
 	if _, _, err = ControllerCertificate(certificate(identity, same), public(host), nil); !errors.Is(err, ErrEvidence) {
 		t.Errorf("ControllerCertificate with no key in force = %v", err)
+	}
+}
+
+// A create or first boot a worker answers as held is thawed on the
+// connection that answered and sent there once more, unchanged. A second
+// held answer, and a thaw that fails, leave the call unanswered.
+func TestAHeldCreateIsThawedAndSentOnceMore(t *testing.T) {
+	b := newBench(t)
+	b.install(v712())
+	_, c := b.open(1)
+	e, err := b.links.Assigned(scope, "w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := Creates(b.links, scope, e)
+	ctx, req := context.Background(), &hostpb.CallRequest{OpId: "op-1"}
+
+	c.held = 1
+	_, err = calls.Create(ctx, "statement-1", req)
+	wantErr(t, err, errHeld)
+	if len(c.sent) != 1 {
+		t.Fatalf("with nothing to thaw with, a held create was sent %d times", len(c.sent))
+	}
+
+	var thaws int
+	var failing error
+	b.links.OnHeld(func(err error) bool { return errors.Is(err, errHeld) }, func(_ context.Context, on *conn) error {
+		if on != c {
+			t.Error("the thaw went to another connection than the one that answered")
+		}
+		thaws++
+		return failing
+	})
+	c.held, c.sent = 1, nil
+	if reply, createErr := calls.Create(ctx, "statement-1", req); createErr != nil || reply.GetOpId() != "op-1" {
+		t.Fatalf("a held create after its thaw = %v, %v", reply, createErr)
+	}
+	if thaws != 1 || len(c.sent) != 2 || c.sent[0] != c.sent[1] {
+		t.Fatalf("thawed %d times, sent %q", thaws, c.sent)
+	}
+
+	c.held, c.sent = 2, nil
+	_, err = calls.FirstBoot(ctx, req)
+	wantErr(t, err, errHeld)
+	if thaws != 2 || len(c.sent) != 2 {
+		t.Fatalf("held twice: thawed %d times, sent %q", thaws, c.sent)
+	}
+
+	c.held, c.sent, failing = 1, nil, errors.New("the link is cut")
+	_, err = calls.Create(ctx, "statement-1", req)
+	wantErr(t, err, errHeld)
+	if thaws != 3 || len(c.sent) != 1 {
+		t.Fatalf("a failed thaw: thawed %d times, sent %q", thaws, c.sent)
 	}
 }

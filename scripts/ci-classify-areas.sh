@@ -85,7 +85,7 @@ vm() {
 		internal/acpkeeper/* | internal/version/* | internal/devexec/* | internal/disk/* | internal/egress/* | internal/repotoken/* | \
 		internal/gitengine/* | internal/gitview/* | internal/hostcall/* | internal/hostproto/hostpb/* | internal/hosthome/* | internal/rootfs/* | internal/sysstats/* | \
 		internal/teamkey/* | internal/teamlimit/* | internal/teamslice/* | \
-		internal/hoststage/* | internal/hostvm/* | internal/sharedhost/* | internal/workerdisks/* | \
+		internal/hoststage/* | internal/hostvm/* | internal/sharedhost/* | internal/workerdisks/* | internal/workerstart/* | \
 		internal/*/kvm*_test.go | internal/runtime/session.go | internal/runtime/stream.go | \
 		internal/runtime/managed_exec.go | internal/runtime/docker_image.go | internal/runtime/docker_cgroup.go | \
 		internal/*/vm*.go | internal/*/*_vm.go | internal/*/*_vm_test.go | go.mod | go.sum | \

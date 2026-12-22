@@ -214,8 +214,8 @@ func TestStageGuestAnswersForItsOwnSessionOnly(t *testing.T) {
 		t.Fatalf("the guest took %q under its own key, want %q", got, want)
 	}
 
-	// The machine's own key, another session's ID and a call a recovery
-	// does not make are refused, and none reaches a guest.
+	// The machine's own key, another session's ID and a call the relay
+	// does not carry are refused, and none reaches a guest.
 	if _, err = held.Git().StageCommit(within(), physical); err == nil {
 		t.Fatal("the machine's key was taken from the controller")
 	}
@@ -225,8 +225,8 @@ func TestStageGuestAnswersForItsOwnSessionOnly(t *testing.T) {
 	if err = held.Apply(within(), "run-2", "head-1", "tree-1"); err == nil {
 		t.Fatal("files were applied for another session")
 	}
-	if _, _, err = held.Git().Observe(within(), run); err == nil {
-		t.Fatal("a call a recovery does not make was answered")
+	if err = held.Git().Cut(within(), guest.HelperRef{}, run); status.Code(err) != codes.Unimplemented {
+		t.Fatalf("a call the relay does not carry = %v", err)
 	}
 	// Another generation, another port and a session the team has not
 	// here get no stream.

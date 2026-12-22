@@ -39,6 +39,9 @@ type Worker interface {
 	// Fresh makes dst's checkout anew from the session's recorded base,
 	// where Stage was given none.
 	Fresh(ctx context.Context, dst workerrecovery.Target) error
+	// Make makes dst's VM from what was staged and does not start it:
+	// where a parked checkout was staged, which is whole as it is.
+	Make(ctx context.Context, dst workerrecovery.Target) error
 	// Guest makes dst's VM from what was staged and starts it with its
 	// agent held.
 	Guest(ctx context.Context, dst workerrecovery.Target) (Guest, error)
@@ -180,9 +183,13 @@ func (r Replacement) restore(ctx context.Context, dst workerrecovery.Target) (po
 		return r.Worker.Stage(ctx, to, disks)
 	})
 	// A parked checkout is whole, its index too: no git work is replayed
-	// over it.
-	if err != nil || parked {
+	// over it. Its VM is made and left as the session's was, not started,
+	// so the session is handed over only to a VM that exists.
+	if err != nil {
 		return point, err
+	}
+	if parked {
+		return point, r.Worker.Make(ctx, dst)
 	}
 	if err = r.Worker.Fresh(ctx, dst); err != nil {
 		return point, err
