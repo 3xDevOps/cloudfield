@@ -253,7 +253,7 @@ test('an automatic update that fails shows its error on the gate and is not trie
   await page.goto(alice.url)
   const gate = gateOf(page)
   await expect(gate.getByText('The update failed. Nothing on the server changed.')).toBeVisible()
-  await expect(gate.getByText(error)).toBeVisible()
+  await expect(gate.getByRole('status')).toContainText(error)
   await expect(gate.getByRole('button', { name: 'Update now' })).toBeEnabled()
   const check = page.waitForResponse('**/local/v1/update.check')
   await refocus(page)
