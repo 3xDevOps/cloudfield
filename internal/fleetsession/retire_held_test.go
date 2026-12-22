@@ -35,6 +35,10 @@ type retiring struct {
 
 	frozen                    bool
 	vmErr, diskErr, finishErr error
+	// parts is what use made the hook with, and provenErr what the proof
+	// of the VM's move answers.
+	parts     HeldParts
+	provenErr error
 	// moved is each call that put something aside.
 	moved []string
 }
@@ -114,6 +118,16 @@ func (r *retiring) use(path string) {
 		}
 		return nil
 	}
+	parts.QuarantineMoved = func(_ context.Context, team teamkey.Key, session string, generation int64, id string) error {
+		if r.provenErr != nil {
+			return r.provenErr
+		}
+		r.moved = append(r.moved, "proven "+team.String()+" "+session+" "+id)
+		if generation != 2 {
+			r.t.Errorf("the move of the VM of generation %d was asked for", generation)
+		}
+		return nil
+	}
 	parts.Untouched = func(err error) bool { return errors.Is(err, errUnitUp) }
 	parts.FinishQuarantine = func(_ context.Context, team teamkey.Key, session string, _ int64, id string) error {
 		if r.finishErr != nil {
@@ -126,7 +140,7 @@ func (r *retiring) use(path string) {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	r.check = check
+	r.check, r.parts = check, parts
 }
 
 // retire hands the hook the order to retire team A's run-1, once change
