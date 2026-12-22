@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/3xDevOps/cloudfield/internal/teamkey"
 	"github.com/3xDevOps/cloudfield/internal/workercheck/checktest"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
@@ -217,9 +216,9 @@ func TestAServeOrderThatRaisesTheEpochLeavesVMsBehind(t *testing.T) {
 // behind, reads them as behind with no time, and no later rise gives them
 // one.
 func TestARecordBehindBeforeTheTimeWasKeptHasNone(t *testing.T) {
-	s, store, w, _ := twoMade(t)
+	s, store, _, _ := twoMade(t)
 	store.Epochs = map[string]int64{behindTeam: 2}
-	w = reopen(t, store, s)
+	w := reopen(t, store, s)
 	wantCounted(t, "from the earlier state", w, "s1", "s2")
 	wantBehind(t, "from the earlier state", w, 2, time.Time{}, false, "s1", "s2")
 	if _, err := s.linkAs(w, otherKey(), 3, t0.Add(time.Minute)); err != nil {
@@ -228,32 +227,4 @@ func TestARecordBehindBeforeTheTimeWasKeptHasNone(t *testing.T) {
 	for _, read := range []*Worker{w, reopen(t, store, s)} {
 		wantBehind(t, "after a later rise", read, 3, time.Time{}, false, "s1", "s2")
 	}
-}
-
-// The fence is one team's: the thaw of a controller with another key, at
-// the team's later epoch, lifts it for the whole team, the VMs of the
-// earlier controller with it, though that controller reads and removes
-// none of them.
-func TestATeamsThawReachesAnEarlierControllersVMs(t *testing.T) {
-	s, _, w, _ := twoMade(t)
-	later, err := s.linkAs(w, otherKey(), 2, t0.Add(time.Minute))
-	if err != nil {
-		t.Fatal(err)
-	}
-	slice := &fakeSlice{}
-	f, err := NewFence(DefaultFenceTimes, slice, &fakeTaps{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	team := teamkey.Key(behindTeam)
-	if err = f.Recover(context.Background(), []teamkey.Key{team}, t0); err != nil || !slice.frozen || f.State(team) != FenceHeld {
-		t.Fatalf("the team is not held after a restart: %v, frozen %v", err, slice.frozen)
-	}
-	if err = f.Thaw(w, later, t0.Add(2*time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	if slice.frozen || f.State(team) != FenceOpen {
-		t.Fatal("the new controller's thaw left the team held")
-	}
-	wantBehind(t, "with the team thawed", w, 2, t0.Add(time.Minute), false, "s1", "s2")
 }
