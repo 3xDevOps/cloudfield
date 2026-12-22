@@ -181,7 +181,7 @@ function claim(current: Job, late: boolean): boolean {
   const card = frame?.querySelector<HTMLElement>('[data-slot=chat-card]')
   const composer = card?.querySelector<HTMLElement>('[data-slot=composer]') ?? null
   const rows = card?.querySelector<HTMLElement>('.xterm-rows')
-  const loaded = Boolean(card?.querySelector('[data-slot=first-message], [aria-label="Session overview"]'))
+  const loaded = Boolean(card?.querySelector('[data-slot=first-message], [aria-label="Session overview"]:not(:has([data-slot=launch-track]))'))
   const way = chooseWay(current.mode, prefersReducedMotion(), { card: card !== undefined, composer: composer !== null, loaded, rows: Boolean(rows?.firstElementChild) }, late)
   if (!way) return false
   current.shield.remove()
@@ -211,11 +211,7 @@ function chat(current: Job, card: HTMLElement, composer: HTMLElement) {
   const to = composer.getBoundingClientRect()
   const head = card.querySelector('[data-slot=pane-header]')?.getBoundingClientRect().bottom ?? card.getBoundingClientRect().top
   const message = textIn(card.querySelector('[data-slot=first-message]'), current.text?.value ?? '')
-  // The checkpoints go on in the session, from where the page showed them.
-  const track = card.querySelector<HTMLElement>('[data-slot=launch-track]')
-  const shown = track && current.page.querySelector<HTMLElement>('[data-slot=launch-track]')
-  const start = shown?.getBoundingClientRect()
-  const conversation = card.querySelectorAll(`[role=log], [data-slot=session-overview] > ${start ? ':not([data-slot=launch-track])' : '*'}`)
+  const conversation = card.querySelectorAll('[role=log], [aria-label="Session overview"]')
   flushSync(() => send({ type: 'claimed', way: 'chat' }))
   // The card's fill is the page's own, which shows through it while the page leaves under the session; the box starts
   // where the page's box was, which can be past the card's edge, over a panel beside it.
@@ -229,28 +225,12 @@ function chat(current: Job, card: HTMLElement, composer: HTMLElement) {
   })
   const { box } = current
   keep(current, glideFrom(composer, { left: box.left + (box.width - to.width) / 2, top: box.top + (box.height - to.height) / 2 }, { duration: '--duration-launch-travel', easing: '--ease-standard' }))
-  if (track && shown && start) {
-    shown.style.visibility = 'hidden'
-    // The overview scrolls, and would cut the track where it starts past the card's edge.
-    const overview = track.closest('section')
-    if (overview) {
-      overview.style.overflow = 'visible'
-      current.undo.push(() => { overview.style.overflow = '' })
-    }
-    const end = track.getBoundingClientRect()
-    keep(current, glideFrom(track, { left: start.left + (start.width - end.width) / 2, top: start.top }, { duration: '--duration-launch-travel', easing: '--ease-standard' }))
-  }
   // The box's tools, and the conversation over the page's heading and options, arrive once those have gone.
   const parts = [...composer.children].flatMap((child, index) => (index ? [child] : [...child.children]))
-  const arrive = (part: Element, delay: DurationToken) => keep(current, play(part, [{ opacity: 0 }, { opacity: 1 }], { duration: '--duration-200', easing: '--ease-enter', delay }, { fill: 'backwards' }))
-  for (const part of parts) arrive(part, '--duration-150')
-  // The checkpoints cross the title's place on their way.
-  for (const part of conversation) arrive(part, start ? '--duration-360' : '--duration-150')
+  for (const part of [...parts, ...conversation]) keep(current, play(part, [{ opacity: 0 }, { opacity: 1 }], { duration: '--duration-200', easing: '--ease-enter', delay: '--duration-150' }, { fill: 'backwards' }))
   // shortcut: a session whose log is slow to load gets the words aimed at where a one-line message lands; aim at the row once a session shows its task before its log loads.
-  // The session's title says a starting session's task, so there the words go where they are.
-  const words = rise(current, (copy) => (start ? copy : message ?? { left: to.right - 16 - copy.width, top: head + 34 }))
-  if (words && start) keep(current, play(words.copy, [{ opacity: 1 }, { opacity: 0 }], { duration: '--duration-100', easing: '--ease-exit' }, { fill: 'forwards' }))
-  else if (words && message) {
+  const words = rise(current, (copy) => message ?? { left: to.right - 16 - copy.width, top: head + 34 })
+  if (words && message) {
     // The words wrap as the message does, so they land on its own lines.
     const wrap = blockOf(message.text).getBoundingClientRect()
     Object.assign(words.copy.style, { maxWidth: `${wrap.width}px`, maxHeight: `${wrap.height}px` })

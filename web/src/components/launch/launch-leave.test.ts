@@ -94,7 +94,7 @@ describe('a hand-off on the page', () => {
   const session = (runID: string) => {
     const frame = document.createElement('div')
     frame.dataset.runFrame = runID
-    frame.innerHTML = '<div data-slot="chat-card"><section aria-label="Session overview"><div data-slot="session-overview"></div></section><div data-slot="composer"><div></div></div></div>'
+    frame.innerHTML = '<div data-slot="chat-card"><section aria-label="Session overview"></section><div data-slot="composer"><div></div></div></div>'
     document.body.append(frame)
   }
 
@@ -159,34 +159,6 @@ describe('a hand-off on the page', () => {
     act(() => { vi.advanceTimersToNextTimer() })
     const copy = document.querySelector<HTMLElement>('.launch-words')!
     expect([copy.style.maxWidth, copy.style.maxHeight]).toEqual(['300px', '44px'])
-  })
-
-  it('carries the checkpoints from the page to the session, and leaves the words where they are', () => {
-    vi.useFakeTimers()
-    Object.defineProperty(Range.prototype, 'getBoundingClientRect', { configurable: true, value: () => new DOMRect() })
-    const place = (el: Element, rect: DOMRect) => { el.getBoundingClientRect = () => rect }
-    page.insertAdjacentHTML('afterbegin', '<div data-slot="launch-track"></div>')
-    const from = page.querySelector<HTMLElement>('[data-slot=launch-track]')!
-    place(from, new DOMRect(500, 180, 480, 68))
-    act(() => beginLeave(page, 'run-6', 'acp'))
-    const frame = document.createElement('div')
-    frame.dataset.runFrame = 'run-6'
-    frame.innerHTML = '<div data-slot="chat-card"><section aria-label="Session overview"><div data-slot="session-overview"><h2>Round the totals</h2><div data-slot="launch-track"></div></div></section><div data-slot="composer"><div></div></div></div>'
-    const to = frame.querySelector('[data-slot=launch-track]')!
-    place(to, new DOMRect(380, 340, 440, 68))
-    document.body.append(frame)
-    const played: [Element, Keyframe[]][] = []
-    vi.spyOn(Element.prototype, 'animate').mockImplementation(function (this: Element, frames) {
-      played.push([this, frames as Keyframe[]])
-      return { finish() {}, cancel() {}, finished: new Promise(() => {}) } as unknown as Animation
-    })
-    act(() => { vi.advanceTimersToNextTimer() })
-    const of = (el: Element) => played.filter(([on]) => on === el).map(([, frames]) => frames)
-    // Centre to centre, and it never fades.
-    expect(of(to)).toEqual([[{ translate: '140px -160px' }, { translate: '0 0' }]])
-    expect(from.style.visibility).toBe('hidden')
-    expect(of(frame.querySelector('h2')!)).toEqual([[{ opacity: 0 }, { opacity: 1 }]])
-    expect(of(document.querySelector('.launch-words')!)).toEqual([[{ translate: '0 0' }, { translate: '0px 0px' }], [{ opacity: 1 }, { opacity: 0 }]])
   })
 
   it('ends at once on Esc, leaving no listener or copy behind', () => {

@@ -1,8 +1,8 @@
-// A launch shows where it is as four checkpoints: in the heading's place on New
-// session while the server makes the sandbox, without moving the message box,
-// then in the session until its agent is up and the first message lands. The
-// workspace's setup script and the agent are both slow, so each is seen. A
-// session opened from elsewhere while it starts shows the same ones.
+// A launch shows where it is as four checkpoints in the heading's place on New
+// session, without moving the message box, until its agent has taken the task;
+// the session it then opens has the message in it. The workspace's setup script
+// and the agent are both slow, so each is seen. A session opened from elsewhere
+// while it starts shows the same checkpoints in its empty chat.
 
 import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './fixtures'
@@ -27,7 +27,7 @@ async function watchFacts(page: Page) {
 
 const current = (track: Locator) => track.locator('[aria-current="step"]')
 
-test('a launch shows its checkpoints on New session, then in its session', async ({ page, aether }) => {
+test('a launch shows its checkpoints on New session until its session has the message', async ({ page, aether }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const alice = await aether.member('alice')
   await seedWorkspace(alice, aether.server, await aether.seedRepo('project'))
@@ -51,14 +51,14 @@ test('a launch shows its checkpoints on New session, then in its session', async
   expect(await box.boundingBox()).toEqual(place)
   await expect(launchPage.getByRole('heading', { name: 'What should the agent do?' })).toHaveCSS('opacity', '0')
 
-  await expect(launchPage).toBeHidden({ timeout: 60_000 })
-  const card = page.locator('[data-slot="chat-card"]')
-  const inSession = card.getByRole('list', { name: 'Starting the session' })
-  await expect(current(inSession)).toContainText('Claude Code')
-  await expect(inSession.locator('[data-state="done"]')).toHaveCount(3)
+  await expect(current(onPage)).toContainText('Claude Code', { timeout: 60_000 })
+  expect(await box.boundingBox()).toEqual(place)
+  await expect(page.locator('[data-slot="chat-card"]')).toHaveCount(0)
 
+  const card = page.locator('[data-slot="chat-card"]')
   await expect(card.getByRole('log', { name: 'Chat' }).getByText(task, { exact: true })).toBeVisible({ timeout: 60_000 })
-  await expect(inSession).toHaveCount(0)
+  await expect(launchPage).toBeHidden()
+  await expect(card.getByRole('list', { name: 'Starting the session' })).toHaveCount(0)
   expect(await factsShown()).toBe(false)
 })
 

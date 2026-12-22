@@ -138,8 +138,9 @@ facts (Workspace, Agent, Branch, Owner, Created), centred in the log's place.
 
 While an Enhanced session with no message yet starts, its overview shows the session's title over four checkpoints
 in place of the mark and the facts: **Branch**, **Sandbox**, **Setup** and the agent (`LaunchTrack`,
-`web/src/components/launch/launch-track.tsx`). New session shows the same ones while it waits for the server
-([screens.md](screens.md#new-session)), and hands them over with their times.
+`web/src/components/launch/launch-track.tsx`). New session shows the same ones for a session launched there
+([screens.md](screens.md#new-session)) and opens it once the agent has taken the task, so a person meets them in the
+chat only when they left New session early or opened the session from elsewhere. The times carry over.
 
 - The checkpoints are the steps the server names (`sandbox.step` in
   [the gateway's reference](../../docs/local-gateway.md)), then the agent's own start. A step the server passes over

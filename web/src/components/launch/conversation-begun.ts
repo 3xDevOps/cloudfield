@@ -1,0 +1,31 @@
+import { useStore, type RootState } from '@/store'
+import { isTerminal } from '@/store/runs'
+import { subscribeSession } from '@/store/session-stream'
+
+/** Whether the session has something to show: its task taken, its agent up with no task to take, or that it did not start. */
+function begun(s: RootState, runID: string): boolean {
+  const run = s.runs[runID]
+  const session = s.acpSessions[runID]
+  if (!run || isTerminal(run.status) || run.status === 'needs-attention' || session?.stream === 'refused') return true
+  if (session?.stream === 'live' && !session.live && !session.starting) return true
+  return run.task ? Boolean(session?.turns.some((turn) => turn.items.some((item) => item.message?.role === 'user'))) : session?.live === true
+}
+
+/**
+ * Waits, while New session is open, for the conversation of the Enhanced session it launched to begin: the server
+ * answers a launch before the agent has started, and a session opened then is empty until it has. Leaving the page ends
+ * the wait. The session's stream stays open until the returned call, so its page finds the conversation loaded.
+ */
+export function conversationBegun(runID: string): Promise<() => void> {
+  const release = subscribeSession(useStore, runID, false)
+  return new Promise((resolve) => {
+    let stop: (() => void) | undefined
+    const look = (s: RootState) => {
+      if (s.route.name === 'launch' && !begun(s, runID)) return false
+      stop?.()
+      resolve(release)
+      return true
+    }
+    if (!look(useStore.getState())) stop = useStore.subscribe(look)
+  })
+}

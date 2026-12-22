@@ -429,7 +429,9 @@ Write the task, pick agent, model, mode and workspace, launch.
   the page's second heading: the toolbar's New session is the `h1`. Once a launch has taken 200ms, the
   [checkpoints](chat.md#a-start) of its start take the heading's place, growing upward from it, so the box never
   moves; stacked, without their times. They scroll into view if they are out of it, and Launch and the route line dim to
-  `--opacity-muted` with the rest of the panel. A refused launch gives the heading back.
+  `--opacity-muted` with the rest of the panel. For an Enhanced session they stay until its agent has taken the task,
+  or did not start; then the page hands over. Leaving before that leaves the person where they went. A refused launch
+  gives the heading back.
 - **Field:** the [stream field](surfaces.md#stream-field) at full strength behind the column, parting around the box,
   under the toolbar and never over the sidebar or the page kept under New session. It is released from upstream each
   time the page opens while the box is already drawn and focused, and bends under a mouse pointer

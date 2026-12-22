@@ -45,7 +45,7 @@ interface Clock {
   ends: Times
 }
 
-/** Kept past the page that started a session, so its track goes on in the session with the same times. */
+/** Kept past the page that started a session, so left early, its track goes on in the session with the same times. */
 const clocks = new Map<string, Clock>()
 
 const put = (times: Times, index: number, time: number): Times => Object.assign([...times], { [index]: time })
@@ -166,6 +166,7 @@ export function PageTrack({ press, task, workspaceID, harness, mode, agent }: Pi
     && run.workspace_id === workspaceID && run.harness === harness && run.mode === mode
     // A listed session holds only the start of a long task.
     && (run.task === task || (run.task_bytes !== undefined && task.startsWith(run.task)))))
+  const live = useStore((s) => run !== undefined && s.acpSessions[run.id]?.live === true)
   const place = useRef<HTMLDivElement>(null)
   // A launch that is refused or ready at once keeps the heading.
   const shown = useDelayed(true)
@@ -174,6 +175,6 @@ export function PageTrack({ press, task, workspaceID, harness, mode, agent }: Pi
     if (shown) place.current?.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
   }, [shown])
   return shown && (
-    <LaunchTrack ref={place} id={run?.id} at={run ? checkpointOf(run, true) ?? agentCheckpoint : 0} began={press.began} agent={agent} className="animate-fade-in motion-reduce:animate-none" />
+    <LaunchTrack ref={place} id={run?.id} at={run ? checkpointOf(run, !live) ?? agentCheckpoint + Number(live) : 0} began={press.began} agent={agent} className="animate-fade-in motion-reduce:animate-none" />
   )
 }

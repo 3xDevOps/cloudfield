@@ -14,6 +14,7 @@ import { useModelSelection } from '@/components/launch/model-picker'
 import { note, NotesDrawer, quickAction, type Note } from '@/components/launch/launch-note'
 import { PermissionTrack, permissionFeature, permissionLabel, permissionTone } from '@/components/launch/permission-control'
 import { PermissionPromptsControl, permissionPromptSelection, promptTone } from '@/components/launch/permission-prompts-control'
+import { conversationBegun } from '@/components/launch/conversation-begun'
 import { ExtraRepos } from '@/components/launch/extra-repos'
 import { handLaunchImages, useLaunchImages } from '@/components/launch/launch-images'
 import { ClosedDrafts, LinkedIssue, OfferedFollowUp, OfferedIssue } from '@/components/launch/linked-issue'
@@ -351,6 +352,8 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
 
   /** Ends the form; `keep` adds a form with a task to the closed drafts New session offers to restore, or collapses one with images, which a closed draft cannot hold. */
   const discard = (keep: boolean) => {
+    // The session has it now.
+    if (ended.current) return
     if (keep && pictures.images.length) {
       kept.current = true
       return collapse()
@@ -497,10 +500,17 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     if (useStore.getState().launchDraft?.id === draftID) discard(false)
     ended.current = true
     const session = { name: 'run', params: { runId: run?.id ?? waiting?.id ?? '' } }
-    // The session takes the page's place in history, so Back from it returns to where New session was opened from.
-    if (shown.current) window.history.replaceState({ ...window.history.state, entered: historyDepth() }, '', hrefFor(window.location.href, session))
-    if (run && shown.current && page.current) beginLeave(page.current, run.id, mode)
-    navigate(session.name, session.params)
+    const release = run?.acp && mode === 'acp' && shown.current ? await conversationBegun(run.id) : undefined
+    // The session's page has the stream by then.
+    if (release) setTimeout(release, 2000)
+    if (!signedIn()) return
+    // Left while the agent started, the person stays where they went.
+    if (!release || useStore.getState().route.name === 'launch') {
+      // The session takes the page's place in history, so Back from it returns to where New session was opened from.
+      if (shown.current) window.history.replaceState({ ...window.history.state, entered: historyDepth() }, '', hrefFor(window.location.href, session))
+      if (run && shown.current && page.current) beginLeave(page.current, run.id, mode)
+      navigate(session.name, session.params)
+    }
     const lowered = asked && given ? loweredText(asked, given) : ''
     const held = lowered ? `, within the server limit: ${lowered}` : ''
     if (run) toast.success(lowered ? `Session launched within the server limit: ${lowered}.` : 'Session launched')

@@ -221,9 +221,7 @@ function SessionWelcome({ run, agentName, checkpoint }: { run: RunRecord; agentN
   const started = checkpoint === null
   return (
     <section aria-label="Session overview" className="flex min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-[calc(var(--composer-height)+1.5rem)] [scrollbar-gutter:stable_both-edges]">
-      {/* The plate is a part of its own, so a hand-off from New session can fade it in under a track already in flight. */}
-      <div data-slot="session-overview" className={cn('relative isolate m-auto flex w-full min-w-0 flex-col items-center gap-6', started ? 'max-w-sm' : 'max-w-120')}>
-        <div aria-hidden className="field-plate absolute inset-0 -z-10" />
+      <div className={cn('field-plate m-auto flex w-full min-w-0 flex-col items-center gap-6', started ? 'max-w-sm' : 'max-w-120')}>
         {started && (
           <div
             aria-hidden="true"

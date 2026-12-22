@@ -21,6 +21,8 @@ import { useLaunchDefaults } from '@/store/launch-defaults'
 import { stillAsked } from '@/routes/run/auto-allow'
 import { hintOn } from '@/test/tooltip'
 import { atViewport } from '@/test/viewport'
+import { item, resetItems, say, ScriptedSession } from '@/test/acp-stream'
+import { StubSocket } from '@/test/stub-socket'
 import { agentInfo, alice, bob, otherWorkspace, run, runRecords, serverInfo, vera, workspace } from '@/test/fixtures'
 import { chooseModel, pickModel } from '@/test/model'
 import { openSelect, pickOption } from '@/test/select'
@@ -1910,6 +1912,57 @@ describe('new run', () => {
 
     await pickMode('Standard')
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  describe('into an Enhanced session whose agent is still starting', () => {
+    // A stream stays open past its test, so each test launches its own session.
+    let id = 'run_starting'
+    const starting = () => run({ id, mode: 'acp', acp: true, task: 'Round the totals', status: 'running' })
+    const sockets = () => StubSocket.opened.filter((s) => s.url.includes(`/ws/acp/${id}`))
+    const press = async () => {
+      id += '_next'
+      StubSocket.install()
+      resetItems()
+      useStore.setState({ route: { name: 'launch', params: {} } })
+      vi.mocked(api.runLaunch).mockResolvedValueOnce(starting())
+      await open()
+      setTask('Round the totals')
+      await pickMode('Enhanced')
+      fireEvent.click(launchButton())
+      await waitFor(() => expect(sockets()).toHaveLength(1))
+      new ScriptedSession(sockets()[0]!).open({ live: false, starting: true })
+    }
+    /** The server ends the stream of a session that had no agent once it has one, and the page opens another. */
+    const agentUp = async () => {
+      act(() => sockets()[0]!.onclose?.({ code: 1012 }))
+      await waitFor(() => expect(sockets()).toHaveLength(2))
+      return new ScriptedSession(sockets()[1]!).open({})
+    }
+    const track = () => within(screen.getByRole('list', { name: 'Starting the session' })).getAllByRole('listitem').map((li) => li.dataset.state)
+
+    it('stays until the agent has taken the task, then opens the session once', async () => {
+      await press()
+      await waitFor(() => expect(track()).toEqual(['done', 'done', 'done', 'active']))
+      expect(useStore.getState().route.name).toBe('launch')
+      expect(useStore.getState().launchDraft).toBeNull()
+      const stream = await agentUp()
+      await waitFor(() => expect(track()).toEqual(['done', 'done', 'done', 'done']))
+      expect(useStore.getState().route.name).toBe('launch')
+      stream.items(item('turn_start', 1), say(1, 'user', 'Round the totals'))
+      await waitFor(() => expect(useStore.getState().route).toMatchObject({ name: 'run', params: { runId: id } }))
+    })
+
+    it('leaves the person where they went, and keeps no draft of what it launched', async () => {
+      const launched = vi.spyOn(toast, 'success')
+      await press()
+      await waitFor(() => expect(useStore.getState().launchDraft).toBeNull())
+      fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+      act(() => useStore.setState({ route: { name: 'memory', params: {} } }))
+      await waitFor(() => expect(launched).toHaveBeenCalledWith('Session launched'))
+      await agentUp()
+      expect(useStore.getState().route.name).toBe('memory')
+      expect(useStore.getState().closedLaunchDrafts).toEqual([])
+    })
   })
 
   it('shows where a launch that takes a moment is, until it is refused', async () => {
