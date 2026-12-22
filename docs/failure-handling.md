@@ -609,17 +609,22 @@ which browsers showed a need, so one announced before it is not replaced.
 
 ## A terminal Cloudfield could not handle
 
-A session that needs you with `Cloudfield could not handle this session's
-terminal: <error>` has a terminal that ended. The error is the server's own.
-The sandbox and the agent in it still run. The session keeps this reason
-until it has another terminal or ends, unless something else in it needs a
-person.
+A Standard session that needs you with `Cloudfield could not handle this
+session's terminal: <error>` has a terminal that ended: it shows no new
+output and takes no input. The error is the server's own. Cloudfield has not
+stopped the sandbox. The session keeps this reason until it has another
+terminal or ends, unless something else in it needs a person.
 
-A Standard session's terminal shows no new output and takes no input or
-messages. To go on, run `cloudfield kill <session-id>`, which commits its
-work and removes its sandbox, then `cloudfield resume <session-id>`, which
-starts a new sandbox on its branch. An Enhanced session's conversation does
-not use this terminal and still takes messages.
+- To go on with the conversation of Codex on
+  [its app-server](terminal.md#messages-and-notes), send `cloudfield message <session-id>
+  "<text>"`: messages do not use the terminal. Other Standard agents take
+  messages only through it.
+- To get a terminal back, run `cloudfield kill <session-id>`, which commits
+  the session's work and removes its sandbox, then
+  `cloudfield resume <session-id>`, which starts a new sandbox on its branch.
+
+An Enhanced session's conversation does not use the terminal: the failure
+is only in the server log, and the session goes on.
 
 The server log has the error with its stack:
 `sudo journalctl -u aether-server | grep 'contain: work failed'`.

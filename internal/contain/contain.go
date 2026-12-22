@@ -1,10 +1,9 @@
 // Package contain runs the work of one session or stream so that a run-time
-// failure of it ends that work alone. A failure is always logged with its
-// stack, and the owner of the work is told, so that it can put the session
-// in a state that says so.
+// failure of it ends that work alone. The failure is logged with its stack,
+// and the owner of the work can ask to be told of it.
 //
 // Work the whole server depends on, or that holds what other sessions wait
-// for, does not belong here: its failure ends the process.
+// for, does not belong here.
 package contain
 
 import (
@@ -18,10 +17,11 @@ import (
 // Run runs work once. When work fails at run time, Run logs what was
 // running, the id it ran for, the failure and its stack, and calls failed,
 // unless nil, with the failure as an error. failed runs after work's
-// deferred calls, so a lock work releases in one is free. A failure of
-// failed itself is logged and goes no further.
+// deferred calls, so a lock work releases in one is free; Run releases
+// nothing itself. A failure of failed is logged and goes no further.
 //
-// runtime.Goexit and http.ErrAbortHandler pass through.
+// runtime.Goexit and http.ErrAbortHandler pass through: neither is logged,
+// and failed is not called.
 func Run(what, id string, work func(), failed func(error)) {
 	defer func() {
 		value := recover()
