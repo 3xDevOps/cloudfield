@@ -138,6 +138,15 @@ describe('Needs you cards', () => {
       expect(section.getAllByRole('listitem')).toHaveLength(5)
     })
 
+    // jsdom has no layout: these are the classes that keep the title inside its row.
+    it('wraps a long unbroken subsession title inside its row, cut with an ellipsis', async () => {
+      const title = 'x'.repeat(73)
+      const cards = await showNeedsYou([{ ...lead, kept: [{ ...lead.kept![1]!, title }] }])
+      const button = within(cards.getByRole('listitem', { name: title })).getByRole('button', { name: title })
+      expect([...button.classList]).toContain('max-w-full')
+      expect([...button.firstElementChild!.classList]).toEqual(expect.arrayContaining(['line-clamp-2', 'wrap-anywhere']))
+    })
+
     it('says what Resume and Discard do to a session, before the sessions load and after', async () => {
       const cards = await showNeedsYou([lead])
       const says = 'Resume opens that session in a new sandbox. Discard deletes all its kept checkouts and any work saved only there.'

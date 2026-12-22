@@ -529,8 +529,8 @@ function KeptRow({ runID, title, own = false, checkouts }: { runID: string; titl
     <InsetListItem aria-label={own ? undefined : title} className="flex-col items-stretch gap-2.5 @min-[34rem]:flex-row @min-[34rem]:items-start">
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         {!own && (
-          <Button variant="quiet" onClick={() => navigate('run', { runId: runID })} className="self-start text-left font-medium whitespace-normal text-text">
-            <span className="line-clamp-2">{title}</span>
+          <Button variant="quiet" onClick={() => navigate('run', { runId: runID })} className="max-w-full self-start text-left font-medium whitespace-normal text-text">
+            <span className="line-clamp-2 wrap-anywhere">{title}</span>
           </Button>
         )}
         {checkouts.map(({ branch, reason, repository }, index) => (
