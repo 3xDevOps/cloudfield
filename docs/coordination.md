@@ -2550,7 +2550,10 @@ another agent`. Who may turn them off is in [teams.md](teams.md#subsessions).
   subsession, with the work in it that no branch holds. This cannot be undone.
   It answers the `branch` and `reason` of each checkout it deleted, and both
   sessions' timelines note it. Both commands are refused with `-32002` for a
-  subsession that is open or still ending, or keeps no checkout, with `-32001`
+  subsession that is open or still ending, or keeps no checkout, and for one
+  with a final commit that failed in any repository; `subsession discard` also
+  for one with a branch that was not published. Nothing is removed then, and
+  the refusal names the repository. They are refused with `-32001`
   for a
   detached one, and with `-32000` for a session that is not this session's
   subsession.

@@ -404,6 +404,11 @@ func (s *Scheduler) KeepForParent(ctx context.Context, run, parent domain.RunID,
 	if !slices.ContainsFunc(rows, checkoutKept) {
 		return nil, refuse("session %s has no kept checkout", run)
 	}
+	// A failed publish is tried again below; no branch can hold what a
+	// failed commit left.
+	if err = s.unsaved(ctx, r, slices.DeleteFunc(rows, func(row domain.PublishRefusal) bool { return row.Outcome != domain.PublishCommitFailed })); err != nil {
+		return nil, err
+	}
 	keepCtx, cancel := context.WithTimeout(ctx, protocol.RunRepublishTimeout)
 	defer cancel()
 	made, err := s.cfg.Git.KeepWork(keepCtx, run)
@@ -478,6 +483,28 @@ func (s *Scheduler) DiscardKeptForParent(ctx context.Context, run, parent domain
 	return held, keptBusyForParent(run, err)
 }
 
+// unsaved refuses to settle r's checkouts for its parent while rows name
+// work of another outcome than checkout-kept, which the parent was not told
+// of.
+func (s *Scheduler) unsaved(ctx context.Context, r *domain.Run, rows []domain.PublishRefusal) error {
+	var named []string
+	for _, row := range rows {
+		if checkoutKept(row) {
+			continue
+		}
+		name := "branch " + row.Branch + " (" + string(row.Outcome) + ")"
+		if repo := s.repositoryName(ctx, r, row.Key); repo != "" {
+			name = fmt.Sprintf("repository %q, ", repo) + name
+		}
+		named = append(named, name)
+	}
+	if len(named) == 0 {
+		return nil
+	}
+	return &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf(
+		"session %s also has work that was never saved, so nothing is removed: %s. A person can settle it on the session's page", r.ID, strings.Join(named, "; "))}
+}
+
 func checkoutKept(row domain.PublishRefusal) bool { return row.Outcome == domain.PublishCheckoutKept }
 
 // keptBusyForParent words errKeptBusy for the parent of run, which can only
@@ -523,6 +550,11 @@ func (s *Scheduler) discardKept(ctx context.Context, run domain.RunID, actor dom
 	// publish that failed, which the server tries again.
 	if by != "" && !slices.ContainsFunc(rows, checkoutKept) {
 		return nil, &protocol.Error{Code: protocol.CodeInvalidState, Message: fmt.Sprintf("session %s has no kept checkout", run)}
+	}
+	if by != "" {
+		if err = s.unsaved(ctx, r, rows); err != nil {
+			return nil, err
+		}
 	}
 	// Discard removes every checkout, even one without a refusal row.
 	// Commit the selection change first so a restart between removals
