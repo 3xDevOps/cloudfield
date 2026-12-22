@@ -1611,7 +1611,7 @@ describe('new run', () => {
     const group = await screen.findByRole('radiogroup', { name: 'Permission prompts' })
     fireEvent.keyDown(document.body, { key: 'Tab' })
     act(() => within(group).getByRole('radio', { name: 'Auto-allow' }).focus())
-    expect((await screen.findByRole('tooltip')).textContent).toBe('Allows each eligible tool request once; sudo and questions still ask.')
+    expect((await screen.findByRole('tooltip')).textContent).toBe('Allows eligible tool requests once each.')
     expect(document.getElementById(group.getAttribute('aria-describedby')!)?.textContent).toMatch(/Allow once for each eligible tool request on your own and shared accounts/)
   })
 

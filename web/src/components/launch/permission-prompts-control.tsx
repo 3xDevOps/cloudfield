@@ -46,11 +46,11 @@ export function permissionPromptSelection({ value, setting, mode, agent, default
   const detail = !setting && !value
     ? 'The server will use your setting for tool requests sent to Cloudfield.'
     : defaults ? promptDetail(agent, mode, selected, value !== null) : selected === 'allow' && stillAsked
-  // What the chosen value does in about ten words; `detail` is the whole sentence.
+  // What the chosen value does, short enough for one tooltip line; `detail` is the whole sentence.
   const hint = !detail ? '' : !setting && !value ? 'Follows your setting for tool requests.'
     : mode === 'tui' ? 'Leaves terminal prompts as they are.'
     : selected === 'ask' ? 'Tool requests wait for you in Needs you.'
-    : selected === 'allow' || label === 'Auto-allow' || mode === 'headless' ? 'Allows each eligible tool request once; sudo and questions still ask.'
+    : selected === 'allow' || label === 'Auto-allow' || mode === 'headless' ? 'Allows eligible tool requests once each.'
     : 'Custom agents keep their own launch commands.'
   return { memberChoice, selected, defaultLabel, label, detail, hint }
 }
