@@ -446,6 +446,10 @@ func (s *session) finishLocked() (*checkpointCapture, *castWriter) {
 		} else {
 			s.finalSnapshot = s.screenSnapshotLocked()
 		}
+		// Host.Snapshot serves only a run's agent terminal; the others need the position alone.
+		if _, isRun := s.run.Run(); !isRun {
+			s.finalSnapshot = ScreenSnapshot{Position: s.finalSnapshot.Position}
+		}
 		if !s.development || s.stopped {
 			s.screen.dispose()
 			s.screen = nil
