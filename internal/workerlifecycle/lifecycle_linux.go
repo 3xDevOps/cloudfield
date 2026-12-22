@@ -109,12 +109,14 @@ func Called(records Records) func(ctx context.Context, scope workerplacement.Sco
 // Placer is the part of a controller's placement a Lifecycle uses: the
 // selection, create and first boot of *workerplacement.Placer, the
 // reservation it keeps of a generation, read under its own scope, and
-// what it stores of a create whose time to start has passed.
+// what it stores of a create whose time to start has passed. Superseded
+// reads a reservation of an earlier epoch, which nothing here acts under.
 type Placer interface {
 	Select(ctx context.Context, want workerplacement.Want, spec *hostpb.HostSpec) (workerplacement.Reservation, error)
 	Create(ctx context.Context, want workerplacement.Want, spec *hostpb.HostSpec) (*hostpb.CallReply, error)
 	FirstBoot(ctx context.Context, session string, generation int64) (*hostpb.CallReply, error)
 	Reservation(session string, generation int64) (workerplacement.Reservation, bool, error)
+	Superseded(session string, generation int64) (workerplacement.Reservation, bool, error)
 	Close(session string, generation int64) (workerplacement.Reservation, error)
 	Settle(session string, generation int64) (workerplacement.Reservation, error)
 }
@@ -182,6 +184,15 @@ type Config struct {
 	// not r is closed. A record of another create, none, and a worker
 	// that does not answer are each an error, and prove nothing.
 	Made func(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error
+	// LeftNothing returns nil only once r, the reservation the team's
+	// controller stored for a generation of run at an earlier epoch
+	// (Placer.Superseded), is shown to have left nothing on a worker:
+	// its create never left and can no longer start, with nothing staged
+	// for it, or the worker it selected is confirmed lost by an authority
+	// of its own. It asks no worker anything under r, and stores nothing.
+	// That the epoch rose is not such a showing, and anything short of
+	// one is an error.
+	LeftNothing func(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error
 
 	// Recovery, Points and State are those of workerpoint.Points.
 	Recovery workerpoint.Recovery
@@ -250,7 +261,7 @@ func New(cfg Config) (*Lifecycle, error) {
 		return nil, ErrOff
 	}
 	switch {
-	case cfg.Records == nil || cfg.Placer == nil || cfg.Reach == nil || cfg.Stage == nil || cfg.Unstage == nil || cfg.StageSaved == nil || cfg.Made == nil || cfg.Held == nil || cfg.Routed == nil || cfg.HandedOver == nil || cfg.Ended == nil || cfg.Released == nil ||
+	case cfg.Records == nil || cfg.Placer == nil || cfg.Reach == nil || cfg.Stage == nil || cfg.Unstage == nil || cfg.StageSaved == nil || cfg.Made == nil || cfg.LeftNothing == nil || cfg.Held == nil || cfg.Routed == nil || cfg.HandedOver == nil || cfg.Ended == nil || cfg.Released == nil ||
 		cfg.Recovery == nil || cfg.Points == nil || cfg.Admitted == nil || cfg.DB == nil || cfg.Objects == nil || cfg.Kept == nil ||
 		cfg.Lost == nil || cfg.Replacement == nil || cfg.Now == nil:
 		return nil, errors.New("worker lifecycle: incomplete configuration")
@@ -318,6 +329,11 @@ func (l *Lifecycle) kept(ctx context.Context, run domain.RunID) (func(), error) 
 // again: the session is placed on that worker's own record of exactly that
 // create, unplaced once the worker confirmed that it holds nothing of it,
 // and placing until one of the two is known.
+//
+// A generation the team's controller reserved at an earlier epoch is
+// never asked for under that reservation. The session stays placing
+// until that create is shown to have left nothing, and is then unplaced
+// with the generation used, as for a create that made no sandbox.
 func (l *Lifecycle) Create(ctx context.Context, run domain.RunID, spec *hostpb.HostSpec, class string, endBy time.Time) (store.WorkerPlacement, error) {
 	return l.create(ctx, run, spec, class, endBy, fresh, 0)
 }
@@ -476,6 +492,9 @@ func (l *Lifecycle) create(ctx context.Context, run domain.RunID, spec *hostpb.H
 	// may hold the sandbox, where a second stage would be refused, and
 	// nothing staged for it is touched until that worker answers.
 	r, reserved, err := l.cfg.Placer.Reservation(string(run), p.Generation)
+	if errors.Is(err, workerplacement.ErrSuperseded) {
+		return l.superseded(ctx, run, p, err)
+	}
 	if err != nil {
 		return p, fmt.Errorf("%w: read the create of session %s generation %d: %w", ErrUnsettled, run, p.Generation, err)
 	}
@@ -539,6 +558,25 @@ func (l *Lifecycle) routed(ctx context.Context, run domain.RunID, p store.Worker
 		return fmt.Errorf("%w: take the streams of session %s generation %d on %s: %w", ErrUnsettled, run, p.Generation, p.Worker, err)
 	}
 	return nil
+}
+
+// superseded answers a create whose generation the team's controller
+// reserved at an earlier epoch. Nothing is selected, staged, sent, closed
+// or settled under that reservation, and it stays as it was stored: the
+// session is unplaced with the generation used only once LeftNothing
+// shows that the earlier create left nothing, and is placing until then.
+func (l *Lifecycle) superseded(ctx context.Context, run domain.RunID, p store.WorkerPlacement, cause error) (store.WorkerPlacement, error) {
+	r, ok, err := l.cfg.Placer.Superseded(string(run), p.Generation)
+	if err == nil && !ok {
+		err = errors.New("the reservation changed while it was read")
+	}
+	if err == nil {
+		err = l.cfg.LeftNothing(ctx, run, r)
+	}
+	if err != nil {
+		return p, fmt.Errorf("%w: session %s generation %d: %w", ErrUnsettled, run, p.Generation, errors.Join(cause, err))
+	}
+	return l.notMade(ctx, run, p, cause)
 }
 
 // expired answers a create asked for past its time to start. With no

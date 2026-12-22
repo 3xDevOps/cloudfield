@@ -672,6 +672,9 @@ func (s *workerSessions) leftNothing(ctx context.Context, r workerplacement.Rese
 			return err
 		}
 	}
+	if s.replace == nil {
+		return errNoReplacement
+	}
 	if err := s.lostNow(ctx, r); err != nil {
 		return fmt.Errorf("server: the create of generation %d of session %s was reserved on %s at epoch %d, and that worker is not confirmed lost: %w", generation, run, r.Worker, r.Request.Epoch, err)
 	}
