@@ -882,3 +882,75 @@ func TestTeamTapsSetAddressesAfterAFailedStep(t *testing.T) {
 	}
 	expect("the retry", 7, third, third)
 }
+
+// A VM whose record stopped reading keeps its network, whatever its team's
+// hold: no VM is given a network while the one that VM may still run on is
+// not known, and another team's hold names that team's taps alone.
+func TestTeamTapsLeaveTheNetworkOfAnUnreadableRecord(t *testing.T) {
+	spoils := map[string]func(path string) error{
+		"a record that does not decode": func(path string) error {
+			return os.WriteFile(path, []byte("{"), 0o600)
+		},
+		"a record that cannot be looked for": func(path string) error {
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+			return os.Symlink(filepath.Base(path), path)
+		},
+	}
+	for name, spoil := range spoils {
+		t.Run(name, func(t *testing.T) {
+			h := newTeamHarness(t)
+			e := h.engine
+			for _, key := range []string{teamA + "-run-a", teamB + "-run-a"} {
+				h.createStarted(key, sessionSpec(key))
+			}
+			lost := mustLoad(t, e, teamA+"-run-a")
+			b := tapOf(t, e, teamB+"-run-a")
+			path := e.recordPath(lost.Key)
+			record, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = spoil(path); err != nil {
+				t.Fatal(err)
+			}
+			next := sessionSpec(teamB + "-run-b")
+			declined := func(when string) {
+				t.Helper()
+				_, createErr := e.create(t.Context(), next.CreationKey, next, options{Kind: vmkind.Session})
+				if createErr == nil {
+					t.Fatalf("%s: team B's VM was given network %d beside team A's VM on network %d, whose record cannot be read", when, mustLoad(t, e, next.CreationKey).Net, lost.Net)
+				}
+				if !strings.Contains(createErr.Error(), lost.Key) {
+					t.Fatalf("%s: a create beside an unreadable record = %v, want it to name %s", when, createErr, lost.Key)
+				}
+			}
+			declined("before any hold")
+
+			l := watchNft(e)
+			taps := teamTaps(t, e)
+			if err = taps.BlockNew(teamB); err != nil {
+				t.Fatalf("team A's unreadable VM stopped team B's block: %v", err)
+			}
+			expectHeld(t, l, "team B blocked", b, "")
+			declined("with team B blocked")
+			if err = e.ensureNetwork(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			expectHeld(t, l, "a boot beside it", b, "")
+
+			if err = os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(path, record, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			h.createStarted(next.CreationKey, next)
+			if got := mustLoad(t, e, next.CreationKey).Net; got == lost.Net {
+				t.Fatalf("team B's VM took network %d, which team A's VM holds", got)
+			}
+			expectHeld(t, l, "the record reads again", tapSet(b, tapOf(t, e, next.CreationKey)), "")
+		})
+	}
+}
