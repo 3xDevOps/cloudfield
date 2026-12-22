@@ -19,6 +19,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
 	"github.com/3xDevOps/cloudfield/internal/hosthome"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
@@ -86,6 +87,8 @@ type streamBench struct {
 	links map[string]*streamTestConn
 	// made is the worker each session's generation is made on.
 	made map[string]string
+	// kept is the handovers the records hold, as "run from>to".
+	kept map[string]bool
 }
 
 func madeKey(session string, generation int64) string {
@@ -120,7 +123,7 @@ func newStreamBench(t *testing.T) *streamBench {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	b := &streamBench{dataDir: dir, homes: &streamTestHomes{}, links: map[string]*streamTestConn{}, made: map[string]string{}}
+	b := &streamBench{dataDir: dir, homes: &streamTestHomes{}, links: map[string]*streamTestConn{}, made: map[string]string{}, kept: map[string]bool{}}
 	b.restart(t)
 	return b
 }
@@ -147,6 +150,14 @@ func (b *streamBench) restart(t *testing.T) {
 				return "", errors.New("no create is reserved")
 			}
 			return worker, nil
+		},
+		func(_ context.Context, run domain.RunID, from, to int64) error {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if !b.kept[fmt.Sprintf("%s %d>%d", run, from, to)] {
+				return errors.New("no such handover is kept")
+			}
+			return nil
 		})
 	if err != nil {
 		t.Fatal(err)
@@ -651,7 +662,7 @@ func TestWorkerStoredRouteMustRead(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "run-a.json"), []byte(stored), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		_, err := newWorkerStreams[*streamTestConn](dir, dir, &streamTestHomes{}, nil, nil)
+		_, err := newWorkerStreams[*streamTestConn](dir, dir, &streamTestHomes{}, nil, nil, nil)
 		if err == nil {
 			t.Fatalf("%s: the streams started", name)
 		}
@@ -691,5 +702,214 @@ func TestWorkerDialGuestUsesTheCurrentLink(t *testing.T) {
 	}
 	if len(second.opened) != 1 {
 		t.Fatalf("a refused DialGuest opened a stream")
+	}
+}
+
+// A route that Ended stopped carries nothing, also after a restart, and
+// Routed serves it again from what was stored: the same home and sockets,
+// for exactly the generation and worker that were served. Routed changes
+// nothing of a route that is served, and Ended nothing of another
+// generation's.
+func TestWorkerRouteStopsAndIsServedAgain(t *testing.T) {
+	t.Parallel()
+	b := newStreamBench(t)
+	ctx := context.Background()
+	conn := &streamTestConn{name: "worker-a"}
+	b.link("worker-a", conn)
+	b.make("run-a", 1, "worker-a")
+	echoSocket(t, hosthome.Socket(b.dataDir, "run-a"), "home-a")
+	echoSocket(t, filepath.Join(b.dataDir, "a.sock"), "socket-a")
+	b.serve(t, "run-a", 1, map[uint32]string{1025: filepath.Join(b.dataDir, "a.sock")})
+	b.homes.took()
+	client := b.workerEnd(t, conn)
+	open := func(port uint32) (ssh.Channel, error) {
+		ch, reqs, err := client.OpenChannel(hostproto.ChannelStream, streamTarget(t, "run-a", 1, port))
+		if err == nil {
+			go ssh.DiscardRequests(reqs)
+		}
+		return ch, err
+	}
+	ch, err := open(home.Port)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err = b.streams.Ended(ctx, "run-a", 2); err != nil {
+		t.Fatal(err)
+	}
+	if got := askStream(t, ch, "hello"); got != "home-a:hello" {
+		t.Fatalf("after another generation ended the stream answered %q", got)
+	}
+	if err = b.streams.Routed(ctx, "run-a", "worker-a", 1); err != nil {
+		t.Fatalf("Routed for a route that is served: %v", err)
+	}
+	if calls := b.homes.took(); len(calls) != 0 {
+		t.Fatalf("a route that is served reached the homes: %v", calls)
+	}
+
+	if err = b.streams.Ended(ctx, "run-a", 1); err != nil {
+		t.Fatal(err)
+	}
+	closesWithin(t, "the stream of a stopped route", ch)
+	if got := strings.Join(b.homes.took(), "; "); got != "stop run-a" {
+		t.Fatalf("Ended: %q", got)
+	}
+	b.restart(t)
+	if _, err = open(home.Port); err == nil {
+		t.Fatal("a stopped route carried a stream after a restart")
+	}
+	if _, err = b.streams.DialGuest(ctx, "run-a", 1024); !errors.Is(err, hosttunnel.ErrNoRoute) {
+		t.Fatalf("DialGuest on a stopped route: %v", err)
+	}
+
+	for name, routed := range map[string]func() error{
+		"a session nothing was served for": func() error { return b.streams.Routed(ctx, "run-x", "worker-a", 1) },
+		"another generation":               func() error { return b.streams.Routed(ctx, "run-a", "worker-a", 2) },
+		"another worker":                   func() error { return b.streams.Routed(ctx, "run-a", "worker-b", 1) },
+	} {
+		if err = routed(); err == nil {
+			t.Fatalf("Routed for %s: nil", name)
+		}
+	}
+	b.make("run-a", 1, "")
+	if err = b.streams.Routed(ctx, "run-a", "worker-a", 1); err == nil {
+		t.Fatal("Routed for a create that no longer stands: nil")
+	}
+	if calls := b.homes.took(); len(calls) != 0 {
+		t.Fatalf("a refused Routed reached the homes: %v", calls)
+	}
+
+	b.make("run-a", 1, "worker-a")
+	if err = b.streams.Routed(ctx, "run-a", "worker-a", 1); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(b.homes.took(), "; "), "stop run-a; start run-a uid 1000 shares 0"; got != want {
+		t.Fatalf("Routed: %q; want %q", got, want)
+	}
+	for port, want := range map[uint32]string{home.Port: "home-a:hello", 1025: "socket-a:hello"} {
+		if ch, err = open(port); err != nil {
+			t.Fatalf("stream to port %d of a route served again: %v", port, err)
+		}
+		if got := askStream(t, ch, "hello"); got != want {
+			t.Fatalf("port %d answered %q; want %q", port, got, want)
+		}
+	}
+
+	// A release of another generation leaves the route, a stop asked
+	// twice is one stop, and the release of this one forgets it.
+	if err = b.streams.Released(ctx, "run-a", 2); err != nil {
+		t.Fatal(err)
+	}
+	if got := askStream(t, ch, "still"); !strings.HasSuffix(got, ":still") {
+		t.Fatalf("after another generation's release the stream answered %q", got)
+	}
+	for range 2 {
+		if err = b.streams.Ended(ctx, "run-a", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	closesWithin(t, "the stream of a route stopped twice", ch)
+	if err = b.streams.Released(ctx, "run-a", 1); err != nil {
+		t.Fatal(err)
+	}
+	b.restart(t)
+	if err = b.streams.Routed(ctx, "run-a", "worker-a", 1); err == nil {
+		t.Fatal("a released route was served again after a restart")
+	}
+}
+
+// A kept handover moves what a session was served to the generation it
+// made, on the worker that generation's create stands on, and leaves it
+// stopped until Routed. Without the kept handover or the destination's
+// create the source's route stays as it was, and the release of the
+// generation that left takes nothing from the one that came.
+func TestWorkerRouteMovesWithAKeptHandover(t *testing.T) {
+	t.Parallel()
+	b := newStreamBench(t)
+	ctx := context.Background()
+	source, destination := &streamTestConn{name: "worker-a"}, &streamTestConn{name: "worker-b"}
+	b.link("worker-a", source)
+	b.link("worker-b", destination)
+	b.make("run-a", 1, "worker-a")
+	echoSocket(t, hosthome.Socket(b.dataDir, "run-a"), "home-a")
+	echoSocket(t, filepath.Join(b.dataDir, "a.sock"), "socket-a")
+	b.serve(t, "run-a", 1, map[uint32]string{1025: filepath.Join(b.dataDir, "a.sock")})
+	b.homes.took()
+	sourceEnd := b.workerEnd(t, source)
+	ch, reqs, err := sourceEnd.OpenChannel(hostproto.ChannelStream, streamTarget(t, "run-a", 1, home.Port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	go ssh.DiscardRequests(reqs)
+
+	if err = b.streams.HandedOver(ctx, "run-a", 1, 2); err == nil {
+		t.Fatal("moved with no create of the destination")
+	}
+	b.make("run-a", 2, "worker-b")
+	if err = b.streams.HandedOver(ctx, "run-a", 1, 2); err == nil {
+		t.Fatal("moved with no kept handover")
+	}
+	b.mu.Lock()
+	b.kept["run-a 1>2"], b.kept["run-a 3>2"] = true, true
+	b.mu.Unlock()
+	if err = b.streams.HandedOver(ctx, "run-a", 3, 2); err == nil {
+		t.Fatal("moved from a generation nothing is stored for")
+	}
+	if calls := b.homes.took(); len(calls) != 0 {
+		t.Fatalf("a refused move reached the homes: %v", calls)
+	}
+	if got := askStream(t, ch, "hello"); got != "home-a:hello" {
+		t.Fatalf("after refused moves the source's stream answered %q", got)
+	}
+
+	if err = b.streams.HandedOver(ctx, "run-a", 1, 2); err != nil {
+		t.Fatal(err)
+	}
+	closesWithin(t, "the source's stream after the handover", ch)
+	if got := strings.Join(b.homes.took(), "; "); got != "stop run-a" {
+		t.Fatalf("HandedOver: %q", got)
+	}
+	if err = b.streams.Released(ctx, "run-a", 1); err != nil {
+		t.Fatal(err)
+	}
+	b.restart(t)
+	if err = b.streams.HandedOver(ctx, "run-a", 1, 2); err != nil {
+		t.Fatalf("HandedOver asked again: %v", err)
+	}
+	if calls := b.homes.took(); len(calls) != 0 {
+		t.Fatalf("a repeated move or the source's release reached the homes: %v", calls)
+	}
+	nc := &refusedStream{extra: streamTarget(t, "run-a", 2, home.Port)}
+	b.streams.Stream(ctx, destination, nc)
+	if nc.accepted || nc.text != "no such session" {
+		t.Fatalf("the destination was served before Routed: accepted %v, refused %q", nc.accepted, nc.text)
+	}
+
+	if err = b.streams.Routed(ctx, "run-a", "worker-a", 1); err == nil {
+		t.Fatal("the generation that left was served again")
+	}
+	if err = b.streams.Routed(ctx, "run-a", "worker-b", 2); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(b.homes.took(), "; "), "stop run-a; start run-a uid 1000 shares 0"; got != want {
+		t.Fatalf("Routed for the destination: %q; want %q", got, want)
+	}
+	destinationEnd := b.workerEnd(t, destination)
+	for port, want := range map[uint32]string{home.Port: "home-a:hello", 1025: "socket-a:hello"} {
+		ch, reqs, err = destinationEnd.OpenChannel(hostproto.ChannelStream, streamTarget(t, "run-a", 2, port))
+		if err != nil {
+			t.Fatalf("stream to port %d of the destination: %v", port, err)
+		}
+		go ssh.DiscardRequests(reqs)
+		if got := askStream(t, ch, "hello"); got != want {
+			t.Fatalf("port %d answered %q; want %q", port, got, want)
+		}
+	}
+	for _, old := range []hosttunnel.Target{{RunID: "run-a", Generation: 1, Port: home.Port}, {RunID: "run-a", Generation: 2, Port: home.Port}} {
+		nc = &refusedStream{extra: streamTarget(t, old.RunID, old.Generation, old.Port)}
+		b.streams.Stream(ctx, source, nc)
+		if nc.accepted || nc.text != "no such session" {
+			t.Fatalf("the source's worker reached generation %d after the handover: accepted %v, refused %q", old.Generation, nc.accepted, nc.text)
+		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -100,3 +101,60 @@ func (g *Settling) reconcile(ctx context.Context) error {
 // machine then starts again as any other does: nothing put in force here
 // counts for the session path that start makes.
 func (g *Settling) Settled() <-chan struct{} { return g.settled }
+
+// errNotSettled is what a machine's self-test finds while it is settling,
+// so its fleet is told that it is not ready.
+var errNotSettled = errors.New("limits or settings this machine stored are not in force on it")
+
+// StartSettled is StartServing for the machine with data directory
+// dataDir, which first settles a machine whose start answers
+// ErrNotInForce. Such a machine serves its fleet link alone, with opts,
+// reporting that it is not ready and taking only what Settling takes,
+// until a document settles it; then it starts again, as strictly as any
+// start. It returns the session path of a start that passed, and an error
+// for any other failure and when ctx ends first. No link opens, no VM
+// starts and no order is taken before it returns.
+func StartSettled(ctx context.Context, dataDir string, enforcer workercheck.Enforcer, clock func() time.Time, opts fleetlink.Options) (*Sessions, error) {
+	for {
+		joined, err := fleetlink.ReadJoined(dataDir)
+		if err != nil {
+			return nil, err
+		}
+		s, err := StartServing(ctx, dataDir, joined, enforcer, clock)
+		if !errors.Is(err, ErrNotInForce) {
+			return s, err
+		}
+		slog.Warn("fleet sessions: this machine serves no session until what it stored is in force", "error", err)
+		settling, err := StartSettling(ctx, dataDir, joined, enforcer, clock)
+		if err != nil {
+			return nil, err
+		}
+		if err = settling.serve(ctx, dataDir, opts); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// serve runs the fleet link's Serve for a machine that is settling until
+// it is settled, which returns nil, or ctx ends.
+func (g *Settling) serve(ctx context.Context, dataDir string, opts fleetlink.Options) error {
+	opts.Machine.KVM = func() error { return errNotSettled }
+	serving, stop := context.WithCancel(ctx)
+	defer stop()
+	go func() {
+		select {
+		case <-g.settled:
+			stop()
+		case <-serving.Done():
+		}
+	}()
+	if err := fleetlink.Serve(serving, dataDir, g.Options(opts)); err != nil {
+		return err
+	}
+	select {
+	case <-g.settled:
+		return nil
+	default:
+		return context.Cause(serving)
+	}
+}

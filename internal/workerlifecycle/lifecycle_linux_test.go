@@ -36,6 +36,8 @@ type records struct {
 	open       bool
 	// made is the newest generation a worker made.
 	made int64
+	// handover is the newest handover recorded.
+	handover *store.Handover
 	// source is the confirmed release the session returns from.
 	source *store.WorkerReturn
 	// host is the ID of the one joined machine.
@@ -139,6 +141,13 @@ func (r *records) WorkerReturnOf(context.Context, domain.RunID) (store.WorkerRet
 		return store.WorkerReturn{}, store.ErrNotFound
 	}
 	return *r.source, nil
+}
+
+func (r *records) LastRunHandover(context.Context, domain.RunID) (store.Handover, error) {
+	if r.handover == nil {
+		return store.Handover{}, store.ErrNotFound
+	}
+	return *r.handover, nil
 }
 
 func (r *records) WorkerCallCount(context.Context, domain.RunID, int64) (int, error) {
@@ -276,6 +285,7 @@ type fixture struct {
 	// routes is each route taken or ended, and routeErr a route's answer.
 	routes   []string
 	routeErr error
+	carryErr error
 	// target is the replacement the controller gives.
 	target workerrecovery.Target
 	life   *Lifecycle
@@ -336,8 +346,17 @@ func newFixture(t *testing.T) *fixture {
 			f.routes = append(f.routes, fmt.Sprintf("route %s %s %d", run, worker, generation))
 			return f.routeErr
 		},
-		Ended: func(run domain.RunID, generation int64) {
+		HandedOver: func(_ context.Context, run domain.RunID, from, to int64) error {
+			f.routes = append(f.routes, fmt.Sprintf("handed over %s %d to %d", run, from, to))
+			return f.carryErr
+		},
+		Ended: func(_ context.Context, run domain.RunID, generation int64) error {
 			f.routes = append(f.routes, fmt.Sprintf("end %s %d", run, generation))
+			return nil
+		},
+		Released: func(_ context.Context, run domain.RunID, generation int64) error {
+			f.routes = append(f.routes, fmt.Sprintf("released %s %d", run, generation))
+			return nil
 		},
 		Held: func(err error) bool { return errors.Is(err, errHeld) },
 		Now:  func() time.Time { return testNow },
@@ -925,23 +944,25 @@ func TestACreateThatMayHaveLeftIsNotStagedAgain(t *testing.T) {
 	}
 }
 
-// A placed session's streams are taken before any boot: a failure leaves
-// it placed and unstarted, and the same Create asks again. A stop ends
-// them for its own generation, and a boot after it takes them again.
-func TestStreamsAreTakenBeforeABootAndEndedAfterAStop(t *testing.T) {
+// A sandbox's streams are taken just before its first boot and before
+// each later boot, not at its create: a failure sends no boot and leaves
+// the session placed. A stop stops them for its own generation.
+func TestStreamsAreTakenBeforeEachBootAndStoppedAfterAStop(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.placer.reservation, f.placer.reserved = selected(1), true
 	placed := store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
-	f.routeErr = errors.New("no route")
-	end := testNow.Add(time.Hour)
-	if got, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end); !errors.Is(err, ErrUnsettled) || got != placed {
-		t.Fatalf("Create with no route = %+v, %v; want placed and ErrUnsettled", got, err)
+	if _, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", testNow.Add(time.Hour)); err != nil || len(f.routes) != 0 {
+		t.Fatalf("Create: %v, routes %q; want none taken at the create", err, f.routes)
+	}
+	f.routeErr = errors.New("nothing is served for that generation")
+	if err := f.life.FirstBoot(t.Context(), testRun); !errors.Is(err, ErrUnsettled) || len(f.placer.booted) != 0 {
+		t.Fatalf("FirstBoot with no route: %v, boots %v; want ErrUnsettled and no boot sent", err, f.placer.booted)
 	}
 	f.want(t, placed)
 	f.routeErr = nil
-	if _, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end); err != nil || len(f.placer.created) != 1 {
-		t.Fatalf("Create again: %v, creates %d; want the route taken and no second create", err, len(f.placer.created))
+	if err := f.life.FirstBoot(t.Context(), testRun); err != nil {
+		t.Fatal(err)
 	}
 	// The stop is done; the point it owes cannot be stored here.
 	_, _ = f.life.Stop(t.Context(), testRun)
@@ -954,8 +975,8 @@ func TestStreamsAreTakenBeforeABootAndEndedAfterAStop(t *testing.T) {
 		t.Fatalf("routes %q; want %q", f.routes, want)
 	}
 	calls := f.workers["worker-a"].calls
-	if len(calls) != 2 || calls[0].GetOp() != "stop" || calls[1].GetOp() != "boot" {
-		t.Fatalf("calls on the worker: %v; want a stop then a boot", calls)
+	if len(calls) != 2 || calls[0].GetOp() != "stop" || calls[1].GetOp() != "boot" || len(f.placer.booted) != 1 {
+		t.Fatalf("calls on the worker %v, first boots %v; want one first boot, a stop, then a boot", calls, f.placer.booted)
 	}
 }
 
@@ -1066,5 +1087,65 @@ func TestRouteTakesOnlyTheStreamsOfAPlacedSandbox(t *testing.T) {
 	}
 	if fmt.Sprint(f.routes) != "[route run-0000000001 worker-b 2 route run-0000000001 worker-b 2]" || f.asked != 0 || f.placer.selects != 0 {
 		t.Fatalf("routes %q, replacements %d, selects %d; want the destination routed twice and nothing else", f.routes, f.asked, f.placer.selects)
+	}
+}
+
+// After a handover was kept and its destination's streams could not be
+// taken, also across a restart, Route serves them from the store's record
+// of the handover: no second replacement is asked for and what the left
+// generation kept is not ended by anything else.
+func TestRouteAfterAKeptHandoverReadsItsRecord(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.records.placements[testRun] = store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-b", Generation: 2}
+	f.records.handover = &store.Handover{Run: testRun, FromMachine: "worker-a", FromGeneration: 1, ToMachine: "worker-b", ToGeneration: 2}
+	f.carryErr = errors.New("the kept record could not be moved")
+	if err := f.life.Route(t.Context(), testRun); !errors.Is(err, ErrUnsettled) {
+		t.Fatalf("Route whose carry failed: %v; want ErrUnsettled", err)
+	}
+	f.carryErr, f.routeErr = nil, errors.New("the home unit did not start")
+	if err := f.life.Route(t.Context(), testRun); !errors.Is(err, ErrUnsettled) {
+		t.Fatalf("Route that failed: %v; want ErrUnsettled", err)
+	}
+	f.routeErr = nil
+	if err := f.life.Route(t.Context(), testRun); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"handed over run-0000000001 1 to 2",
+		"handed over run-0000000001 1 to 2", "route run-0000000001 worker-b 2",
+		"handed over run-0000000001 1 to 2", "route run-0000000001 worker-b 2",
+	}
+	if fmt.Sprint(f.routes) != fmt.Sprint(want) || f.asked != 0 {
+		t.Fatalf("routes %q, replacements asked %d; want %q and no replacement", f.routes, f.asked, want)
+	}
+
+	// A handover of an earlier placement is not this sandbox's.
+	f.routes = nil
+	f.records.placements[testRun] = store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-c", Generation: 3}
+	if err := f.life.Route(t.Context(), testRun); err != nil || fmt.Sprint(f.routes) != "[route run-0000000001 worker-c 3]" {
+		t.Fatalf("Route of a later placement: %v, routes %q; want a plain route", err, f.routes)
+	}
+}
+
+// The streams of a stopped sandbox are stopped again on request, and only
+// where its worker lists it as stopped.
+func TestEndStreamsOnlyForAStoppedSandbox(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.records.placements[testRun] = store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
+	w := f.workers["worker-a"]
+	w.vms = []*hostpb.VMState{{RunId: string(testRun), Generation: 1, Booted: true, UnitActive: true}}
+	if err := f.life.EndStreams(t.Context(), testRun); !errors.Is(err, ErrState) || len(f.routes) != 0 {
+		t.Fatalf("EndStreams of a sandbox that is up: %v, routes %q; want ErrState and nothing ended", err, f.routes)
+	}
+	w.vms = []*hostpb.VMState{{RunId: string(testRun), Generation: 1, Booted: true, UnitActive: true, Exited: true}}
+	for range 2 {
+		if err := f.life.EndStreams(t.Context(), testRun); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if fmt.Sprint(f.routes) != "[end run-0000000001 1 end run-0000000001 1]" {
+		t.Fatalf("routes %q; want the stopped generation ended twice", f.routes)
 	}
 }
