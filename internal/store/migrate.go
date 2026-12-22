@@ -4983,6 +4983,9 @@ CREATE TABLE owner_pictures (
 ALTER TABLE members ADD COLUMN picture TEXT NOT NULL DEFAULT '';
 ALTER TABLE workspaces ADD COLUMN icon_owner TEXT NOT NULL DEFAULT '';
 `,
+	// v211: whether sessions keep choosing a login at its plan limit, to
+	// spend its account's usage credits.
+	`ALTER TABLE agent_logins ADD COLUMN usage_credits INTEGER NOT NULL DEFAULT 0 CHECK (usage_credits IN (0, 1));`,
 }
 
 // existingDatabaseMigrations run after their version's migration, in the

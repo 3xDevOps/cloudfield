@@ -18,10 +18,11 @@ type AgentLoginStore interface {
 	// ListAgentLogins returns member's logins of agent in order; none when
 	// they added none.
 	ListAgentLogins(ctx context.Context, member domain.MemberID, agent string) ([]domain.AgentLogin, error)
-	// AddAgentLogin adds login, automatic and shared as login.Shared says,
-	// just before the login before, or last when before is empty, first
-	// writing the default login's row, automatic and shared, when it is the
-	// member's first. ErrConflict when its name or id is taken.
+	// AddAgentLogin adds login, automatic, shared as login.Shared says and
+	// with usage credits off, just before the login before, or last when
+	// before is empty, first writing the default login's row, automatic and
+	// shared, when it is the member's first. ErrConflict when its name or id
+	// is taken.
 	AddAgentLogin(ctx context.Context, login domain.AgentLogin, before domain.LoginID) (domain.AgentLogin, error)
 	// RenameAgentLogin renames an added login; ErrConflict when the name is
 	// taken.
@@ -36,6 +37,7 @@ type AgentLoginStore interface {
 	// SetAgentLoginShared sets whether member's account shares reach the
 	// login.
 	SetAgentLoginShared(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID, on bool) error
+	SetAgentLoginUsageCredits(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID, on bool) error
 	// AgentLoginOwner returns the member who holds the added login id of
 	// agent; ErrNotFound when none does.
 	AgentLoginOwner(ctx context.Context, agent string, id domain.LoginID) (domain.MemberID, error)
@@ -52,19 +54,20 @@ func NewLoginID() (domain.LoginID, error) {
 	return domain.LoginID(id), err
 }
 
-const agentLoginColumns = `member_id, agent, id, name, position, automatic, shared, created_at`
+const agentLoginColumns = `member_id, agent, id, name, position, automatic, shared, usage_credits, created_at`
 
 func scanAgentLogin(row interface{ Scan(...any) error }) (*domain.AgentLogin, error) {
 	var (
 		l         domain.AgentLogin
 		automatic int
 		shared    int
+		credits   int
 		created   int64
 	)
-	if err := row.Scan(&l.MemberID, &l.Agent, &l.ID, &l.Name, &l.Position, &automatic, &shared, &created); err != nil {
+	if err := row.Scan(&l.MemberID, &l.Agent, &l.ID, &l.Name, &l.Position, &automatic, &shared, &credits, &created); err != nil {
 		return nil, err
 	}
-	l.Automatic, l.Shared, l.CreatedAt = automatic != 0, shared != 0, decodeTime(created)
+	l.Automatic, l.Shared, l.UsageCredits, l.CreatedAt = automatic != 0, shared != 0, credits != 0, decodeTime(created)
 	return &l, nil
 }
 
@@ -117,7 +120,7 @@ func (d *DB) AddAgentLogin(ctx context.Context, login domain.AgentLogin, before 
 			login.MemberID, login.Agent).Scan(&next); err != nil {
 			return err
 		}
-		insert := `INSERT INTO agent_logins (` + agentLoginColumns + `) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+		insert := `INSERT INTO agent_logins (` + agentLoginColumns + `) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`
 		if next == 0 {
 			if _, err := tx.ExecContext(ctx, insert, login.MemberID, login.Agent, domain.DefaultLogin, domain.DefaultLogin, 0, true, true, created); err != nil {
 				return mapConstraint(err, ErrNotFound)
@@ -229,6 +232,10 @@ func (d *DB) SetAgentLoginShared(ctx context.Context, member domain.MemberID, ag
 	return d.setAgentLoginSwitch(ctx, member, agent, id, "shared", on)
 }
 
+func (d *DB) SetAgentLoginUsageCredits(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID, on bool) error {
+	return d.setAgentLoginSwitch(ctx, member, agent, id, "usage_credits", on)
+}
+
 func (d *DB) setAgentLoginSwitch(ctx context.Context, member domain.MemberID, agent string, id domain.LoginID, column string, on bool) error {
 	return d.inTx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE agent_logins SET `+column+` = ? WHERE member_id = ? AND agent = ? AND id = ?`, boolToInt(on), member, agent, id)
@@ -246,11 +253,11 @@ func (d *DB) setAgentLoginSwitch(ctx context.Context, member domain.MemberID, ag
 }
 
 // dropLoneDefault removes member's default login row when it is their only
-// one with both switches on, so a member with no added login and nothing
-// turned off keeps no row, as before they added one. A switch its owner
-// turned off keeps the row holding that choice.
+// one with every switch as it starts, so a member with no added login and
+// nothing changed keeps no row, as before they added one. A switch its owner
+// changed keeps the row holding that choice.
 func dropLoneDefault(ctx context.Context, tx *sql.Tx, member domain.MemberID, agent string) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM agent_logins WHERE member_id = ?1 AND agent = ?2 AND id = ?3 AND automatic = 1 AND shared = 1
+	_, err := tx.ExecContext(ctx, `DELETE FROM agent_logins WHERE member_id = ?1 AND agent = ?2 AND id = ?3 AND automatic = 1 AND shared = 1 AND usage_credits = 0
 		AND NOT EXISTS (SELECT 1 FROM agent_logins WHERE member_id = ?1 AND agent = ?2 AND id <> ?3)`, member, agent, domain.DefaultLogin)
 	return err
 }
@@ -331,7 +338,7 @@ func mergeAgentLogins(ctx context.Context, tx *sql.Tx, survivor, absorbed domain
 			if created, err = encodeTime(moved[0].CreatedAt); err != nil {
 				return err
 			}
-			if _, err = tx.ExecContext(ctx, `INSERT INTO agent_logins (`+agentLoginColumns+`) VALUES (?, ?, ?, ?, 0, 1, 1, ?)`,
+			if _, err = tx.ExecContext(ctx, `INSERT INTO agent_logins (`+agentLoginColumns+`) VALUES (?, ?, ?, ?, 0, 1, 1, 0, ?)`,
 				survivor, agent, domain.DefaultLogin, domain.DefaultLogin, created); err != nil {
 				return err
 			}

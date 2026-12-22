@@ -670,6 +670,9 @@ func (s *Scheduler) tryMove(ctx context.Context, entry *supervised, m accountMov
 	stop := func(cause string) (usageOutcome, string) {
 		return usageNoFallback, m.cannotContinue(fromName, cause)
 	}
+	if m.actor == "" && !m.revoked {
+		s.noteCreditsSpent(ctx, run, from)
+	}
 	s.mu.Lock()
 	shared := entry.sharedVMRefusalLocked("change account")
 	s.mu.Unlock()

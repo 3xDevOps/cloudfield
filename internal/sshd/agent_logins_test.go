@@ -671,6 +671,8 @@ func TestALoginSwitchNeedsItsValue(t *testing.T) {
 		{protocol.MethodAgentLoginShare, `{"agent":"claude","login_id":"lgn-work000000","share":true}`},
 		{protocol.MethodAgentLoginAutomatic, `{"agent":"claude","login_id":"lgn-work000000"}`},
 		{protocol.MethodAgentLoginAutomatic, `{"agent":"claude","login_id":"lgn-work000000","automatic":null}`},
+		{protocol.MethodAgentLoginUsageCredits, `{"agent":"claude","login_id":"lgn-work000000"}`},
+		{protocol.MethodAgentLoginUsageCredits, `{"agent":"claude","login_id":"lgn-work000000","usage_credits":null}`},
 	} {
 		if _, perr := e.srv.dispatch(context.Background(), e.member.ID, tc.method, json.RawMessage(tc.params)); perr == nil || perr.Code != protocol.CodeInvalidParams {
 			t.Errorf("%s %s: %v; want invalid params", tc.method, tc.params, perr)
@@ -683,6 +685,78 @@ func TestALoginSwitchNeedsItsValue(t *testing.T) {
 		t.Fatal(perr)
 	}
 	if out, _ := e.list(t, e.member.ID); out.Logins[1].Shared {
+		t.Fatalf("after turning it off: %+v", out.Logins[1])
+	}
+}
+
+// Only a login's owner sets its usage-credits switch, and only on a Claude
+// subscription login: one billed per use has no plan limit.
+func TestAgentLoginUsageCredits(t *testing.T) {
+	e := newLoginEnv(t)
+	ctx := t.Context()
+	set := func(member domain.MemberID, agent, id string, on bool) *protocol.Error {
+		t.Helper()
+		_, perr := e.call(t, member, protocol.MethodAgentLoginUsageCredits, protocol.AgentLoginUsageCreditsParams{Agent: agent, LoginID: id, UsageCredits: &on})
+		return perr
+	}
+	refused := func(what string, perr *protocol.Error, code int, message string) {
+		t.Helper()
+		if perr == nil || perr.Code != code || perr.Message != message {
+			t.Errorf("%s: %v; want code %d, %q", what, perr, code, message)
+		}
+	}
+	refused("the only login", set(e.member.ID, "claude", "default", true), protocol.CodeInvalidParams, "you have only the default login; add a login first")
+	e.seed(t, e.member.ID, "lgn-work000000", "work", "ada@work.example.test")
+	_, bo := addMember(t, e.testEnv, "Bo", domain.RoleCollaborator, false)
+	if _, err := e.db.ShareAccount(ctx, e.member.ID, bo.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.seed(t, bo.ID, "lgn-bos0000000", "bos", "bo@work.example.test")
+
+	if perr := set(e.member.ID, "claude", "lgn-work000000", true); perr != nil {
+		t.Fatal(perr)
+	}
+	out, raw := e.list(t, e.member.ID)
+	if out.Logins[0].UsageCredits || !out.Logins[1].UsageCredits || strings.Count(raw, "usage_credits") != 1 {
+		t.Fatalf("after turning it on for work: %s", raw)
+	}
+	refused("Bo on Ada's login", set(bo.ID, "claude", "lgn-work000000", false), protocol.CodeNotFound, `you have no login "lgn-work000000"`)
+	refused("codex", set(e.member.ID, "codex", "default", true), protocol.CodeInvalidParams, `only claude logins spend usage credits, not "codex"`)
+	params, err := json.Marshal(protocol.AgentLoginUsageCreditsParams{Agent: "claude", LoginID: "lgn-work000000", UsageCredits: new(false)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.srv.AssistantLocal(e.member.ID).Call(ctx, protocol.MethodAgentLoginUsageCredits, params); err == nil {
+		t.Error("the Assistant changed the switch")
+	}
+	if out, _ := e.list(t, e.member.ID); !out.Logins[1].UsageCredits {
+		t.Fatalf("after refused requests: %+v; want work's switch still on", out.Logins[1])
+	}
+
+	refused("a default login not signed in", set(e.member.ID, "claude", "default", true), protocol.CodeInvalidState,
+		`login "default" has no Claude subscription sign-in Cloudfield can read, so it has no usage credits to spend; sign it in with a Claude subscription first`)
+	home, err := e.srv.cfg.Homes.Path(e.member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, home, ".claude/settings.json", `{"apiKeyHelper":"/bin/helper"}`)
+	refused("a default login with only an apiKeyHelper", set(e.member.ID, "claude", "default", true), protocol.CodeInvalidState,
+		`login "default" has no Claude subscription sign-in Cloudfield can read, so it has no usage credits to spend; sign it in with a Claude subscription first`)
+	writeFixture(t, home, ".claude/.credentials.json", `{"claudeAiOauth":{"accessToken":"test-access","refreshToken":"test-refresh"}}`)
+	if perr := set(e.member.ID, "claude", "default", true); perr != nil {
+		t.Errorf("a default login signed in with a subscription: %v", perr)
+	}
+
+	for _, kind := range []string{memberhome.LoginConsole, memberhome.LoginAPIKey} {
+		if err := e.logins.Settle(e.member.ID, "claude", "lgn-work000000", memberhome.LoginIdentity{Kind: kind}); err != nil {
+			t.Fatal(err)
+		}
+		refused(kind, set(e.member.ID, "claude", "lgn-work000000", true), protocol.CodeInvalidState, `login "work" is billed per use, so it has no plan limit and spends no usage credits`)
+	}
+	if perr := set(e.member.ID, "claude", "lgn-work000000", false); perr != nil {
+		t.Fatalf("turning it off on a login now billed per use: %v", perr)
+	}
+	if out, _ := e.list(t, e.member.ID); out.Logins[1].UsageCredits {
 		t.Fatalf("after turning it off: %+v", out.Logins[1])
 	}
 }
@@ -757,8 +831,8 @@ func TestNamedCodexProtocol(t *testing.T) {
 	if _, callErr := e.srv.AssistantLocal(member).Call(ctx, protocol.MethodRunLaunch, body); callErr == nil {
 		t.Fatal("assistant selected a named Codex login")
 	}
-	for _, method := range []string{protocol.MethodAgentLoginShare, protocol.MethodAgentLoginAutomatic, protocol.MethodAgentLoginOrder} {
-		if _, perr = e.call(t, member, method, map[string]any{"agent": "codex", "login_id": id, "automatic": true, "shared": true, "login_ids": []string{"default", id}}); perr == nil {
+	for _, method := range []string{protocol.MethodAgentLoginShare, protocol.MethodAgentLoginAutomatic, protocol.MethodAgentLoginOrder, protocol.MethodAgentLoginUsageCredits} {
+		if _, perr = e.call(t, member, method, map[string]any{"agent": "codex", "login_id": id, "automatic": true, "shared": true, "usage_credits": true, "login_ids": []string{"default", id}}); perr == nil {
 			t.Fatal(method)
 		}
 	}
