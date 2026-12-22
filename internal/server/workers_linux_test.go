@@ -303,6 +303,13 @@ func TestWorkersCreateOnlyOnAnAdmittedLink(t *testing.T) {
 		t.Fatalf("admitted before the create was made = %v", err)
 	}
 
+	// The failed create stored its selection: w1 is where the generation
+	// is reserved, before anything was sent there.
+	here := workerrecovery.Target{Source: workerrecovery.Session{Run: "run-1"}, Worker: "w1", Generation: 1}
+	if err = s.reserved(ctx, here); err != nil || len(end.statements) != 0 {
+		t.Fatalf("reserved before the create left = %v, and the worker was sent %d creates", err, len(end.statements))
+	}
+
 	go s.control.Run(ctx)
 	ended := s.link(end)
 	if _, err = s.placer.Create(ctx, want, spec); err != nil {
@@ -351,12 +358,12 @@ func TestWorkersCreateOnlyOnAnAdmittedLink(t *testing.T) {
 		t.Error("admitted answered with no record read")
 	}
 
-	here := workerrecovery.Target{Source: workerrecovery.Session{Run: "run-1"}, Worker: "w1", Generation: 1}
 	if err = s.reserved(ctx, here); err != nil {
 		t.Fatal(err)
 	}
 	for name, edit := range map[string]func(*workerrecovery.Target){
 		"another worker":     func(d *workerrecovery.Target) { d.Worker = "w2" },
+		"no worker":          func(d *workerrecovery.Target) { d.Worker = "" },
 		"another generation": func(d *workerrecovery.Target) { d.Generation = 2 },
 		"another session":    func(d *workerrecovery.Target) { d.Source.Run = "run-9" },
 	} {

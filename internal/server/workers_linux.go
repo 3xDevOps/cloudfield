@@ -219,15 +219,16 @@ func (w *workers[C]) admitted(ctx context.Context, session string, generation in
 	return workercapture.Admitted{Statement: statement, OrderRef: r.OrderRef, Admission: a}, nil
 }
 
-// reserved is nil only while dst is where this controller's stored create
-// of dst's session put dst's generation.
+// reserved is nil only while dst is the worker this controller's stored,
+// open reservation of dst's session selected for dst's generation. The
+// create need not have left yet.
 func (w *workers[C]) reserved(_ context.Context, dst workerrecovery.Target) error {
-	r, err := w.made(string(dst.Source.Run), dst.Generation)
+	r, ok, err := w.placer.Reservation(string(dst.Source.Run), dst.Generation)
 	switch {
 	case err != nil:
 		return err
-	case r.Worker != dst.Worker:
-		return fmt.Errorf("generation %d of session %s is placed on another worker", dst.Generation, dst.Source.Run)
+	case !ok || r.Closed || r.Worker == "" || r.Worker != dst.Worker:
+		return fmt.Errorf("worker %q is not where generation %d of session %s is reserved", dst.Worker, dst.Generation, dst.Source.Run)
 	}
 	return nil
 }
