@@ -327,6 +327,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 	if err != nil {
 		return nil, err
 	}
+	w.control.OnHeld(linkwire.IsTeamHeld, func(ctx context.Context, conn *sshd.HostConn) error { return conn.Thaw(ctx) })
 	dir := filepath.Join(dataDir, "workers")
 	scratch := filepath.Join(dir, "scratch")
 	if err = os.MkdirAll(scratch, 0o700); err != nil {
@@ -350,6 +351,15 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 			}
 			return workerlink.Resident{Links: w.control.Links, Scope: w.scope, Worker: worker, Budgets: workerExport}, residentOnly, nil
 		},
+		// Nothing sends a first checkout to a worker yet, so no create
+		// leaves: the lifecycle stages before it creates.
+		Stage: func(context.Context, domain.RunID, workerplacement.Reservation) error {
+			return errors.New("this controller stages no checkout on a worker")
+		},
+		Unstage: func(context.Context, domain.RunID, workerplacement.Reservation) error {
+			return errors.New("this controller staged no checkout on a worker")
+		},
+		Held:     linkwire.IsTeamHeld,
 		Recovery: recovery, Points: db,
 		Admitted: func(ctx context.Context, run domain.RunID, generation int64) (workercapture.Admitted, error) {
 			return w.admitted(ctx, string(run), generation)
@@ -360,7 +370,7 @@ func startWorkerSessions(cfg WorkerSessions, dataDir string, policy *operator.Po
 		Lost: func(context.Context, workerrecovery.Session) (time.Time, error) {
 			return time.Time{}, errors.New("this controller reads no proof that a worker is lost")
 		},
-		Replacement: func(context.Context, workerrecovery.Session) (workerrecovery.Target, workerreplace.Replacement, error) {
+		Replacement: func(context.Context, workerrecovery.Session, time.Time) (workerrecovery.Target, workerreplace.Replacement, error) {
 			return workerrecovery.Target{}, workerreplace.Replacement{}, errors.New("this controller chooses no worker for a replacement")
 		},
 		Now: time.Now,

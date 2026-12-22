@@ -78,6 +78,9 @@ func TestASessionOnWorkersKeepsItsPlacementByGeneration(t *testing.T) {
 		t.Fatalf("a release of a session that is placing: %v; want ErrConflict", err)
 	}
 
+	if made, madeErr := db.WorkerGenerationMade(ctx, run); madeErr != nil || made != 0 {
+		t.Fatalf("WorkerGenerationMade before any worker made a VM = %d, %v; want 0", made, madeErr)
+	}
 	if err = db.PlaceRunOnWorker(ctx, run, 1, "worker-a", workerNow); err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +107,19 @@ func TestASessionOnWorkersKeepsItsPlacementByGeneration(t *testing.T) {
 		}
 	}
 	wantPlacement(t, db, run, WorkerPlacement{State: WorkerReleasing, Worker: "worker-a", Generation: 1}, "worker-a")
+	if err = db.CancelWorkerRelease(ctx, run, 2, workerNow); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a cancel of another generation's release: %v; want ErrConflict", err)
+	}
+	if err = db.CancelWorkerRelease(ctx, run, 1, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	wantPlacement(t, db, run, placed, "worker-a")
+	if err = db.CancelWorkerRelease(ctx, run, 1, workerNow); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a cancel with no release begun: %v; want ErrConflict", err)
+	}
+	if err = db.BeginWorkerRelease(ctx, run, 1, workerNow); err != nil {
+		t.Fatal(err)
+	}
 	if err = db.UnplaceRun(ctx, run, 2, "released", workerNow); !errors.Is(err, ErrConflict) {
 		t.Fatalf("an unplace of another generation: %v; want ErrConflict", err)
 	}
@@ -119,6 +135,9 @@ func TestASessionOnWorkersKeepsItsPlacementByGeneration(t *testing.T) {
 	}
 	if generation, err = db.ReserveWorkerGeneration(ctx, run, 1, workerNow); err != nil || generation != 2 {
 		t.Fatalf("the next reserve = %d, %v; want 2", generation, err)
+	}
+	if made, madeErr := db.WorkerGenerationMade(ctx, run); madeErr != nil || made != 1 {
+		t.Fatalf("WorkerGenerationMade after a release and a reserve = %d, %v; want 1", made, madeErr)
 	}
 }
 
@@ -222,8 +241,15 @@ func TestWorkerCallsAreNumberedAfterTheCreate(t *testing.T) {
 	if _, err = db.NextWorkerCall(ctx, run, 1, "resume", workerNow); !errors.Is(err, ErrConflict) {
 		t.Fatalf("another call before the answer: %v; want ErrConflict", err)
 	}
+	open, err := db.WorkerCallOpen(ctx, run, 1)
+	if err != nil || !open {
+		t.Fatalf("WorkerCallOpen before the answer = %v, %v; want true", open, err)
+	}
 	if err = db.AnswerWorkerCall(ctx, pause.ID, HostOpDone, "", workerNow); err != nil {
 		t.Fatal(err)
+	}
+	if open, err = db.WorkerCallOpen(ctx, run, 1); err != nil || open {
+		t.Fatalf("WorkerCallOpen after the answer = %v, %v; want false", open, err)
 	}
 	if err = db.AnswerWorkerCall(ctx, pause.ID, HostOpFailed, "late", workerNow); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a second answer: %v; want ErrConflict", err)

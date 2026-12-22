@@ -294,6 +294,17 @@ func (m *remote) create(ctx context.Context, run string, host domain.HostID, gen
 		}
 		return err
 	}
+	// Where the machine is chosen by the create itself, it is known only
+	// now: every later call goes to the machine the record names.
+	made, generation, err := m.hosts.Machine(ctx, run)
+	if err != nil {
+		return fmt.Errorf("vm runtime: find the machine that made session %s: %w", run, err)
+	}
+	if made != "" && made != host {
+		m.mu.Lock()
+		v.host, v.generation = made, generation
+		m.mu.Unlock()
+	}
 	return nil
 }
 

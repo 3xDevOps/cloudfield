@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"strings"
 	"testing"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestAHeaderTakesExactlyTheImagesOfItsStep(t *testing.T) {
@@ -107,5 +111,27 @@ func TestAFrameIsBoundedBothWays(t *testing.T) {
 	}
 	if err := ReadFrame(bytes.NewReader(binary.BigEndian.AppendUint32(nil, ReleaseMax+1)), &got); err == nil {
 		t.Error("a frame over the bound was read")
+	}
+}
+
+func TestAHeldTeamIsToldByItsMarkAndNotItsWords(t *testing.T) {
+	t.Parallel()
+	held := TeamHeld("any words")
+	if !IsTeamHeld(held) || status.Code(held) != codes.FailedPrecondition {
+		t.Fatalf("a held answer reads as %v", held)
+	}
+	// As it arrives over gRPC: rebuilt from the status it was sent as.
+	if crossed := status.FromProto(status.Convert(held).Proto()).Err(); !IsTeamHeld(crossed) {
+		t.Fatalf("a held answer that crossed a call reads as %v", crossed)
+	}
+	for name, err := range map[string]error{
+		"the same code with no mark": status.Error(codes.FailedPrecondition, "any words"),
+		"another code":               status.Error(codes.Unavailable, "any words"),
+		"an error that is no status": errors.New("any words"),
+		"no error":                   nil,
+	} {
+		if IsTeamHeld(err) {
+			t.Errorf("%s reads as a held team", name)
+		}
 	}
 }
