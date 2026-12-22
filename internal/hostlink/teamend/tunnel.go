@@ -21,6 +21,7 @@ import (
 type Streams struct {
 	Residents *fleetsession.Residents
 	Stage     *Stage
+	Export    *Export
 	// Vsock is the vsock device of the VM the machine's engine holds
 	// under key: vm.Host.VsockPath.
 	Vsock func(key string) (string, error)
@@ -45,12 +46,20 @@ func (s Streams) Tunnel(link *workercheck.Link) hostlink.Tunnel {
 }
 
 // Guest takes a stream the controller opened: one that stages a
-// session's disks, one to the git service of the controller's own VM,
-// which is answered through a relay, or one to another of that VM's
-// ports.
+// session's disks, one that asks for an export of them or carries a
+// release, one to the git service of the controller's own VM, which is
+// answered through a relay, or one to another of that VM's ports.
 func (t *tunnel) Guest(ctx context.Context, nc ssh.NewChannel) {
 	if string(nc.ExtraData()) == linkwire.StageStream {
 		t.streams.Stage.serve(ctx, t.link, nc)
+		return
+	}
+	if string(nc.ExtraData()) == linkwire.ReleaseStream {
+		t.release(ctx, t.link, nc)
+		return
+	}
+	if ask, ok := exportAsk(nc.ExtraData()); ok {
+		t.streams.Export.serve(fleetsession.WithLink(ctx, t.link), ask, nc)
 		return
 	}
 	var target hosttunnel.Target
