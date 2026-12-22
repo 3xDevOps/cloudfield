@@ -105,6 +105,16 @@ func TestAFirstBootTheWorkerRefusedIsAskedAgainAsANewCall(t *testing.T) {
 	}
 	// A second refusal is of the second call, and is numbered past again.
 	for seq := int64(4); seq <= 5; seq++ {
+		if seq == 5 {
+			// Closing the create window still permits a new boot of
+			// a VM that the worker confirmed it made.
+			r := s.kept()
+			r.Closed = true
+			r.Revision++
+			if err := s.store.Save(r); err != nil {
+				t.Fatal(err)
+			}
+		}
 		reply, err = placer().FirstBoot(t.Context(), "run-1", 1)
 		sent, kept := j.boots[len(j.boots)-1], s.kept().Boot
 		want := hostcall.StatusRefused
@@ -182,16 +192,8 @@ func TestARefusedFirstBootIsNotNumberedAnewForABootThatIsNotSent(t *testing.T) {
 		change func(s *site)
 		want   error
 	}{
-		"its worker is under a later order": {func(s *site) { s.assigned[workerX] = Assignment{Worker: workerX, Epoch: 7, Seq: 5, Ref: refY} }, ErrNotAssigned},
-		"its assignments cannot be read":    {func(s *site) { s.unverified = errors.New("the view is not current") }, ErrNotAssigned},
-		"its reservation is closed": {func(s *site) {
-			r := s.kept()
-			r.Closed = true
-			r.Revision++
-			if err := s.store.Save(r); err != nil {
-				s.t.Fatal(err)
-			}
-		}, ErrExpired},
+		"its worker is under a later order":      {func(s *site) { s.assigned[workerX] = Assignment{Worker: workerX, Epoch: 7, Seq: 5, Ref: refY} }, ErrNotAssigned},
+		"its assignments cannot be read":         {func(s *site) { s.unverified = errors.New("the view is not current") }, ErrNotAssigned},
 		"its reservation cannot be stored":       {func(s *site) { s.store.failing = true }, nil},
 		"a call of its generation has no answer": {func(s *site) { s.last, s.unknown = 4, errors.New("what a call did is not known") }, ErrLane},
 	} {
