@@ -76,6 +76,28 @@ type Worker struct {
 	// for each team. It is not stored: after a restart nothing is in
 	// force until Reconcile.
 	inForce map[string]uint64
+	// rose is what onRise gave.
+	rose func(team teamkey.Key, displaced bool, now time.Time)
+}
+
+// onRise has rose told of each rise of a team's epoch once it is stored,
+// with whether it left a VM record of the team displaced. It is told with
+// the checks' lock held, so nothing else is stored or opened before it
+// returns, and it must not ask the checks anything.
+func (w *Worker) onRise(rose func(team teamkey.Key, displaced bool, now time.Time)) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.rose = rose
+}
+
+// risen tells of the rise of team's epoch that was just stored. mu is
+// held.
+func (w *Worker) risen(team teamkey.Key, now time.Time) {
+	if w.rose == nil {
+		return
+	}
+	id := team.String()
+	w.rose(team, slices.ContainsFunc(w.state.VMs, func(r VMRecord) bool { return r.Team == id && displaced(&w.state, r) }), now)
 }
 
 // Link is one live, checked connection to a team's controller.
@@ -258,6 +280,7 @@ func (w *Worker) OpenLink(certificate string, hostKey []byte, now time.Time) (li
 		}
 	}
 	if raised {
+		w.risen(l.Team, now)
 		cut = w.cut(func(o *Link) bool { return o.Team == l.Team })
 	}
 	w.links[l] = struct{}{}
@@ -375,6 +398,9 @@ func (w *Worker) assign(o ServeOrder, team teamkey.Key, ref string, now time.Tim
 		}
 	}); err != nil {
 		return nil, err
+	}
+	if o.Epoch > highest {
+		w.risen(team, now)
 	}
 	// A link dialed under a withdrawal is to what the team had here then,
 	// so an assignment ends it at any epoch.

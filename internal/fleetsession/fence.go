@@ -27,7 +27,7 @@ func (s *Sessions) BindFence(f *workercheck.Fence) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fence = f
-	if f != nil {
+	if f != nil && s.worker != nil {
 		f.Guard(s.worker)
 	}
 }
