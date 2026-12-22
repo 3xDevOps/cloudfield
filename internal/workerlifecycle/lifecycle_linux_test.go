@@ -247,6 +247,10 @@ type worker struct {
 	held    bool
 	thaws   int
 	thawErr error
+	// release answers each release operation, and released is each one
+	// asked for.
+	release  func(workerrelease.Operation) (workerrelease.Confirmation, error)
+	released []workerrelease.Operation
 }
 
 var errHeld = errors.New("the team is held")
@@ -279,8 +283,12 @@ func (w *worker) Export(context.Context, fleetsession.ExportRequest, func(fleets
 	return errors.New("no export in this test")
 }
 
-func (w *worker) Release(context.Context, workerrelease.Operation) (workerrelease.Confirmation, error) {
-	return workerrelease.Confirmation{}, errors.New("no release in this test")
+func (w *worker) Release(_ context.Context, op workerrelease.Operation) (workerrelease.Confirmation, error) {
+	w.released = append(w.released, op)
+	if w.release == nil {
+		return workerrelease.Confirmation{}, errors.New("no release in this test")
+	}
+	return w.release(op)
 }
 
 type noPoints struct{}

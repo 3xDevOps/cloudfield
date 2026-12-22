@@ -9,6 +9,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/workercapture"
 	"github.com/3xDevOps/cloudfield/internal/workerpoint"
 	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
@@ -38,6 +39,11 @@ type Work struct {
 // still: the same
 // Release, with the same Work, goes on from what was kept. No error, no
 // silence and no time passed unplaces a session.
+//
+// A release whose operation is kept is sent again as it was kept, before
+// the sandbox's create is read: a worker that carried the operation out,
+// with its answer lost, has removed the sandbox and keeps no record of
+// that create, and answers the same operation with its confirmation.
 func (l *Lifecycle) Release(ctx context.Context, run domain.RunID, work Work) (workerrelease.Confirmation, error) {
 	none := workerrelease.Confirmation{}
 	ctx, release, err := l.hold(ctx, run)
@@ -52,30 +58,51 @@ func (l *Lifecycle) Release(ctx context.Context, run domain.RunID, work Work) (w
 	if (p.State != store.WorkerPlaced && p.State != store.WorkerReleasing) || p.Worker == "" || p.Generation < 1 {
 		return none, fmt.Errorf("%w: session %s is %s", ErrState, run, p.State)
 	}
-	s, err := l.session(ctx, run, p)
-	if err != nil {
-		return none, err
+	send := func(sendCtx context.Context, op workerrelease.Operation) (workerrelease.Confirmation, error) {
+		worker, reachErr := l.reach(sendCtx, p.Worker)
+		if reachErr != nil {
+			return workerrelease.Confirmation{}, reachErr
+		}
+		return worker.Release(sendCtx, op)
 	}
-	admitted, err := l.cfg.Admitted(ctx, run, p.Generation)
-	if err != nil {
-		return none, fmt.Errorf("worker lifecycle: the create kept for session %s generation %d: %w", run, p.Generation, err)
+	// A release whose operation is kept goes on from it before anything
+	// is asked of the sandbox: its worker may have carried the operation
+	// out with the answer lost, and then keeps no record of the create.
+	var (
+		confirmation workerrelease.Confirmation
+		resumed      bool
+	)
+	if p.State == store.WorkerReleasing {
+		var kept workerpoint.Session
+		if kept, err = l.releasing(run, p); err != nil {
+			return none, err
+		}
+		confirmation, resumed, err = l.points.Resume(ctx, kept, workerpoint.Stored{ID: work.ID, Wake: work.Wake, Kept: l.cfg.Kept, Send: send})
+		if err != nil {
+			return none, err
+		}
 	}
-	if err = l.cfg.Records.BeginWorkerRelease(ctx, run, p.Generation, l.cfg.Now()); err != nil {
-		return none, err
-	}
-	confirmation, err := l.points.Release(ctx, s, workerpoint.Stored{
-		ID: work.ID, Admitted: admitted, At: work.At, Wake: work.Wake, Readable: work.Readable,
-		DB: l.cfg.DB, Objects: l.cfg.Objects, Kept: l.cfg.Kept,
-		Send: func(sendCtx context.Context, op workerrelease.Operation) (workerrelease.Confirmation, error) {
-			worker, reachErr := l.reach(sendCtx, p.Worker)
-			if reachErr != nil {
-				return workerrelease.Confirmation{}, reachErr
-			}
-			return worker.Release(sendCtx, op)
-		},
-	})
-	if err != nil {
-		return none, err
+	if !resumed {
+		var (
+			s        workerpoint.Session
+			admitted workercapture.Admitted
+		)
+		if s, err = l.session(ctx, run, p); err != nil {
+			return none, err
+		}
+		if admitted, err = l.cfg.Admitted(ctx, run, p.Generation); err != nil {
+			return none, fmt.Errorf("worker lifecycle: the create kept for session %s generation %d: %w", run, p.Generation, err)
+		}
+		if err = l.cfg.Records.BeginWorkerRelease(ctx, run, p.Generation, l.cfg.Now()); err != nil {
+			return none, err
+		}
+		confirmation, err = l.points.Release(ctx, s, workerpoint.Stored{
+			ID: work.ID, Admitted: admitted, At: work.At, Wake: work.Wake, Readable: work.Readable,
+			DB: l.cfg.DB, Objects: l.cfg.Objects, Kept: l.cfg.Kept, Send: send,
+		})
+		if err != nil {
+			return none, err
+		}
 	}
 	if confirmation.ID != work.ID {
 		return none, fmt.Errorf("worker lifecycle: the confirmation kept for session %s is of operation %q, not %q", run, confirmation.ID, work.ID)
