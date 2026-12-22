@@ -16,8 +16,9 @@ type CloseDependents struct {
 	// Messages counts the mail from other runs that asks it something and
 	// it has not acknowledged, and any mail since the recent cutoff from
 	// runs other than its parent and subsessions. Mail an inbox read
-	// returned before the success now awaiting review is not counted: only a
-	// further read acknowledges it, and the agent makes none once it is done.
+	// returned before the success now awaiting review is not counted, but
+	// for a question it never answered: only a further read acknowledges
+	// it, and the agent makes none once it is done.
 	// While its success stands,
 	// it leaves out the quiet mail of attached subsessions that ended: that
 	// mail is held from waking it (RunMessage.Quiet).
@@ -49,12 +50,14 @@ func (d *DB) CloseDependents(ctx context.Context, run domain.RunID, recent time.
 	if err != nil {
 		return out, fmt.Errorf("store: close dependents: %w", err)
 	}
-	rows, err := d.db.QueryContext(ctx, `SELECT from_run, COUNT(*) FROM run_messages
+	rows, err := d.db.QueryContext(ctx, `SELECT from_run, COUNT(*) FROM run_messages m
 		WHERE to_run = ?1 AND from_run <> ?1 AND ((acked_at IS NULL AND retired_at IS NULL AND kind <> 'reply'
 				AND NOT (?3 AND quiet = 1 AND from_run IN (SELECT rc.run_id FROM run_children rc
 					WHERE rc.parent_run_id = ?1 AND rc.detached = 0 AND NOT (`+openChild+`)))
-				AND NOT COALESCE(delivered_at < (SELECT r.review_changed_at FROM visible_runs r
-					WHERE r.id = ?1 AND r.review IN ('ready', 'later')), 0))
+				AND NOT (COALESCE(delivered_at < (SELECT r.review_changed_at FROM visible_runs r
+						WHERE r.id = ?1 AND r.review IN ('ready', 'later')), 0)
+					AND (kind <> 'question' OR EXISTS (SELECT 1 FROM run_messages a
+						WHERE a.correlation_id = m.id AND a.correlation_id <> '' AND a.from_run = ?1 AND a.kind = 'reply'))))
 			OR (created_at > ?2 AND from_run NOT IN (SELECT parent_run_id FROM run_children WHERE run_id = ?1
 				UNION SELECT run_id FROM run_children WHERE parent_run_id = ?1)))
 		GROUP BY from_run ORDER BY MIN(created_at), from_run`, run, since, successStands)
