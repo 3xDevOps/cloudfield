@@ -204,6 +204,10 @@ func runLink(args []string) error {
 			}
 		}
 	}
+	// The setting can have changed while the link was made.
+	if current, serr := cli.Saved(); serr == nil {
+		cfg.AutoUpdate = current.AutoUpdate
+	}
 	if err = cli.Save(cfg); err != nil {
 		return err
 	}
