@@ -63,7 +63,7 @@ func (t *tunnel) git(ctx context.Context, nc ssh.NewChannel, target hosttunnel.T
 	go ssh.DiscardRequests(reqs)
 	conn := chanconn.New(ch, streamAddr{}, streamAddr{})
 	srv := grpc.NewServer(grpc.MaxRecvMsgSize(guestRequestBytes))
-	guestpb.RegisterGitServer(srv, &relay{logical: target.RunID, physical: held.Checkout.Key, git: guestpb.NewGitClient(client)})
+	guestpb.RegisterGitServer(srv, Relay(target.RunID, held.Checkout.Key, guestpb.NewGitClient(client)))
 	go func() { _ = srv.Serve(chanconn.Listen(conn)) }()
 	select {
 	case <-ctx.Done():

@@ -318,7 +318,7 @@ func relayed(t *testing.T) (*relayGuest, *grpc.ClientConn) {
 
 	relayLis := relayListen(t)
 	relaySrv := grpc.NewServer()
-	guestpb.RegisterGitServer(relaySrv, &relay{logical: relayRun, physical: relayKey, git: guestpb.NewGitClient(guestConn)})
+	guestpb.RegisterGitServer(relaySrv, Relay(relayRun, relayKey, guestpb.NewGitClient(guestConn)))
 	go func() { _ = relaySrv.Serve(relayLis) }()
 	t.Cleanup(relaySrv.Stop)
 	relayConn, err := grpc.NewClient("unix://"+relayLis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))

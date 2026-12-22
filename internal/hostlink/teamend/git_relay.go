@@ -31,6 +31,12 @@ type relay struct {
 	git               guestpb.GitClient
 }
 
+// Relay is the git service of the VM of session as its controller reaches
+// it, over git, the VM's own service, which knows the checkout as key.
+func Relay(session, key string, git guestpb.GitClient) guestpb.GitServer {
+	return &relay{logical: session, physical: key, git: git}
+}
+
 func (r *relay) key(key string) (string, error) {
 	if key != r.logical {
 		return "", status.Error(codes.NotFound, "no such checkout")
