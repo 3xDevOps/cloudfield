@@ -229,18 +229,82 @@ func TestApplyTreeGoesThroughTheGuestsGitService(t *testing.T) {
 	}
 }
 
-func TestApplyTreeFailsWhereTheFilesWrittenAreNotTheTree(t *testing.T) {
-	// The checkout's own rules ignore a file of the tree, so the files it
-	// then holds stage as another tree than the one asked for.
-	a := newApplying(t, func(a *applying) {
-		a.write("build/out.txt", "tracked in the tree\n")
-		runGit(a.t, a.source, "add", "-f", "build/out.txt")
-	})
-	if err := a.apply(a.head, a.tree); err == nil {
-		t.Fatal("an apply whose files are not the tree was answered as done")
+// A tree can hold a path the checkout ignores: one added by force under a
+// rule of the head's, or one a rule of the tree's own names. No stage over
+// the head's index holds such a path, and its file is written all the same.
+func TestApplyTreeWritesAFileTheCheckoutIgnores(t *testing.T) {
+	cases := map[string]struct {
+		name  string
+		stage func(a *applying)
+	}{
+		"under a rule of the head's": {name: "build/out.txt", stage: func(a *applying) {
+			a.write("build/out.txt", "tracked in the tree\n")
+			runGit(a.t, a.source, "add", "-f", "build/out.txt")
+		}},
+		"under a rule of the tree's": {name: "notes.txt", stage: func(a *applying) {
+			a.write("notes.txt", "tracked in the tree\n")
+			runGit(a.t, a.source, "add", "notes.txt")
+			a.write(".gitignore", "build/\nnotes.txt\n")
+		}},
 	}
-	if n := a.syncs(); n != 0 {
-		t.Errorf("the checkout was synced %d times", n)
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			a := newApplying(t, c.stage)
+			before := a.state()
+			if err := a.apply(a.head, a.tree); err != nil {
+				t.Fatal(err)
+			}
+			after := a.kept("apply", before)
+			if after.files == a.tree {
+				t.Fatalf("a stage over the head's index holds %s", c.name)
+			}
+			written := map[string]os.FileInfo{}
+			for file, want := range map[string]string{c.name: "tracked in the tree\n", "new.txt": "new\n"} {
+				path := filepath.Join(a.checkout, file)
+				if got, err := os.ReadFile(path); err != nil || string(got) != want {
+					t.Fatalf("%s holds %q, %v", file, got, err)
+				}
+				info, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				written[file] = info
+			}
+			if _, err := os.Lstat(filepath.Join(a.checkout, "old.txt")); !os.IsNotExist(err) {
+				t.Errorf("old.txt is still there: %v", err)
+			}
+			if n := a.syncs(); n != 1 {
+				t.Errorf("the checkout was synced %d times", n)
+			}
+
+			// The same call again writes nothing, and syncs again.
+			if err := a.apply(a.head, a.tree); err != nil {
+				t.Fatalf("the same apply again: %v", err)
+			}
+			if again := a.kept("replay", after); again.files != after.files {
+				t.Errorf("a replay changed the files from tree %s to %s", after.files, again.files)
+			}
+			for file, was := range written {
+				info, err := os.Stat(filepath.Join(a.checkout, file))
+				if err != nil || !info.ModTime().Equal(was.ModTime()) || info.Size() != was.Size() {
+					t.Errorf("a replay wrote %s again: %v", file, err)
+				}
+			}
+			if n := a.syncs(); n != 1 {
+				t.Errorf("a replay synced the checkout %d times", n)
+			}
+
+			// Other content at the ignored path is not the tree's.
+			if err := os.WriteFile(filepath.Join(a.checkout, c.name), []byte("written since\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.apply(a.head, a.tree); err == nil {
+				t.Error("files that are not the tree's were answered as the tree's")
+			}
+			if n := a.syncs(); n != 0 {
+				t.Errorf("a refused apply synced the checkout %d times", n)
+			}
+		})
 	}
 }
 

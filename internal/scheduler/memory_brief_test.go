@@ -53,7 +53,7 @@ func seedTeamMemory(t *testing.T, e *testEnv) teamMemory {
 	mem := e.cfg.Memory.(*memory.Service)
 	seed := teamMemory{
 		pin:       "convention (Ada): Use bun in web/; never npm.",
-		recentRun: "- Ada codex completed `aether/run-fix-reattach`, 1h: ",
+		recentRun: "Fix the reattach lease race",
 		agentNote: "The reattach race is DNS.",
 	}
 	if _, err := mem.Add(ctx, e.member.ID, protocol.MemoryAddParams{
@@ -85,8 +85,8 @@ func (m teamMemory) check(t *testing.T, where, text string) {
 	if rule := strings.Index(text, coordhooks.Named(coAuthorInstruction(coordtransport.CloudfieldMountDir), coordhooks.NewCLI)); rule < 0 || strings.Index(text, "<team-memory") < rule {
 		t.Fatalf("%s %q lacks the co-author rule before the brief", where, text)
 	}
-	if !strings.Contains(text, m.pin) || !strings.Contains(text, m.recentRun) {
-		t.Fatalf("%s %q lacks the pinned note or the recent run", where, text)
+	if !strings.Contains(text, m.pin) || strings.Contains(text, m.recentRun) {
+		t.Fatalf("%s %q must carry the pinned note but not the recent run", where, text)
 	}
 	if strings.Contains(text, m.agentNote) {
 		t.Fatalf("%s %q carries an unpinned agent note", where, text)
@@ -182,7 +182,7 @@ func TestEnhancedSystemPromptCarriesTheTeamMemoryBrief(t *testing.T) {
 
 type failingMemory struct{}
 
-func (failingMemory) Brief(context.Context, domain.WorkspaceID, domain.MemberID, domain.MemberID, domain.RunID) (string, error) {
+func (failingMemory) LaunchBrief(context.Context, domain.WorkspaceID, domain.MemberID, domain.RunID) (string, error) {
 	return "", errors.New("memory.brief: database is locked")
 }
 

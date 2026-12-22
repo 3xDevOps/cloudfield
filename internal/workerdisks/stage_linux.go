@@ -28,34 +28,35 @@ type Image struct {
 	Digest [sha256.Size]byte
 }
 
-// receive reads all of image into a new file in dir and returns its path.
-// Bytes that are not of the image's length and digest leave no file.
-func receive(dir string, image Image) (path string, err error) {
+// receive reads all of image into a new file in dir, one of the files kept
+// only while b's create is staged, and returns its path. Bytes that are not
+// of the image's length and digest leave no file. done removes the file.
+func (p *Provider) receive(dir string, b hostvm.Binding, image Image) (path string, done func(), err error) {
 	if image.Data == nil || image.Size <= 0 || image.Digest == [sha256.Size]byte{} {
-		return "", errors.New("worker disks: an image has its bytes, its length and its digest")
+		return "", nil, errors.New("worker disks: an image has its bytes, its length and its digest")
 	}
 	if err = os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	tmp, err := os.CreateTemp(dir, ".image-*")
+	tmp, remove, err := p.scratch(dir, b)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer func() {
 		if err != nil {
-			_ = os.Remove(tmp.Name())
+			remove()
 		}
 	}()
 	sum := sha256.New()
 	// One byte more than the image has is read, so a longer one is seen.
 	n, copyErr := copySparse(tmp, sum, io.LimitReader(image.Data, image.Size+1))
 	if err = errors.Join(copyErr, tmp.Sync(), tmp.Close()); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if n != image.Size || [sha256.Size]byte(sum.Sum(nil)) != image.Digest {
-		return "", errors.New("worker disks: the image's bytes are not of the length and digest it was sent with")
+		return "", nil, errors.New("worker disks: the image's bytes are not of the length and digest it was sent with")
 	}
-	return tmp.Name(), nil
+	return tmp.Name(), remove, nil
 }
 
 // copySparse writes src to dst and to sum, and leaves a hole in dst for
@@ -116,12 +117,13 @@ func (p *Provider) StageState(_ context.Context, b hostvm.Binding, dirs []string
 	if _, err = os.Lstat(disk); !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("worker disks: session %s generation %d has a state disk already: %w", b.Run, b.Generation, errors.Join(err, fs.ErrExist))
 	}
-	received, err := receive(dir, state)
+	received, done, err := p.receive(dir, b, state)
 	if err != nil {
 		return err
 	}
+	defer done()
 	if err = os.Rename(received, disk); err != nil {
-		return errors.Join(err, os.Remove(received))
+		return err
 	}
 	return syncDir(dir)
 }
@@ -155,17 +157,17 @@ func (p *Provider) StageCheckout(ctx context.Context, b hostvm.Binding, image Im
 	if err != nil {
 		return err
 	}
-	received, err := receive(filepath.Join(root, "received"), image)
+	received, done, err := p.receive(filepath.Join(root, "received"), b, image)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(received) }()
+	defer done()
 	ws := domain.WorkspaceID(b.Team.String())
 	repo, err := g.InitWorkspaceRepo(ctx, ws)
 	if err != nil {
 		return err
 	}
-	if err = p.unpack(ctx, repo, (&hoststage.Stager{Dir: stage}).PackPath(c.GetCommit()), c); err != nil {
+	if err = p.unpack(ctx, repo, (&hoststage.Stager{Dir: stage}).PackPath(c.GetCommit()), b); err != nil {
 		return err
 	}
 	checkout, branch, err := g.CreateNamedRunCheckoutAt(ctx, ws, domain.RunID(key), c.GetCommit(), c.GetBaseBranch(), c.GetBranch(), "", false)

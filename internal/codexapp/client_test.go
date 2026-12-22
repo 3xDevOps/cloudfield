@@ -229,6 +229,26 @@ func TestSendStartsATurnWhenTheSteerMisses(t *testing.T) {
 	}
 }
 
+func TestSteerOnlyDropsIdleAndLateOverlaps(t *testing.T) {
+	srv := codexmock.New()
+	c, _ := dial(t, srv, "")
+	srv.StartThread("main", false, "")
+	waitThread(t, c)
+	if err := c.SteerOnly(t.Context(), "idle"); err == nil {
+		t.Fatal("accepted an overlap without a turn")
+	}
+	if err := c.Send(t.Context(), "first"); err != nil {
+		t.Fatal(err)
+	}
+	srv.FailSteers()
+	if err := c.SteerOnly(t.Context(), "late"); err == nil {
+		t.Fatal("reported a missed steer as delivered")
+	}
+	if got := texts(t, srv.Requests("turn/start")); !slices.Equal(got, []string{"first"}) {
+		t.Fatalf("overlap started a turn: %q", got)
+	}
+}
+
 func TestInterruptStopsTheRunningTurn(t *testing.T) {
 	srv := codexmock.New()
 	c, changes := dial(t, srv, "")

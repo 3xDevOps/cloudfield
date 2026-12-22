@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -35,8 +36,9 @@ const (
 	argsEnv  = "SESSIONEVAL_ARGS"
 	argsFile = "command-args.jsonl"
 
-	helperCLI = "cli"
-	helperMCP = "mcp"
+	helperCLI   = "cli"
+	helperTrace = "cli-trace"
+	helperMCP   = "mcp"
 )
 
 //go:embed all:testdata/fixture
@@ -51,12 +53,35 @@ const fixtureModule = "module example.com/shop\n\ngo 1.21\n"
 func Helper(kind string, args []string) int {
 	socket := os.Getenv(socketEnv)
 	switch kind {
-	case helperCLI:
-		if err := logArgs(os.Getenv(argsEnv), args); err != nil {
+	case helperCLI, helperTrace:
+		path := os.Getenv(argsEnv)
+		if err := logArgs(path, args); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
-		code, err := coordcli.Run(context.Background(), args, coordcli.Config{Socket: socket})
+		cfg := coordcli.Config{Socket: socket}
+		var trace *os.File
+		if kind == helperTrace {
+			// Separate files keep concurrent commands' output from interleaving.
+			pattern := "output-*"
+			if len(args) > 0 && args[0] == "status" {
+				pattern = "status-*"
+			}
+			out, err := os.CreateTemp(filepath.Dir(path), pattern)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+			trace = out
+			cfg.Out = io.MultiWriter(os.Stdout, out)
+		}
+		code, err := coordcli.Run(context.Background(), args, cfg)
+		if trace != nil {
+			if closeErr := trace.Close(); closeErr != nil {
+				fmt.Fprintln(os.Stderr, closeErr)
+				return 1
+			}
+		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -189,6 +214,24 @@ func hostEnv() []string {
 	return out
 }
 
+func installCLI(dir, helper, socket, kind string) error {
+	bin := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, argsFile), nil, 0o600); err != nil {
+		return err
+	}
+	script := fmt.Sprintf("#!/bin/sh\n%s=%s %s=%s %s=%s exec %s \"$@\"\n", helperEnv, kind, socketEnv, shellquote.Quote(socket),
+		argsEnv, shellquote.Quote(filepath.Join(dir, argsFile)), shellquote.Quote(helper))
+	for _, name := range []string{coordhooks.OldCLI, coordhooks.NewCLI} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Stage builds the session of s. helper is the test binary, which Helper
 // turns into `aether-internal` on PATH and into the "aether" MCP server.
 func Stage(ctx context.Context, helper string, s Scenario, mode Mode) (_ *Launch, err error) {
@@ -242,19 +285,8 @@ func Stage(ctx context.Context, helper string, s Scenario, mode Mode) (_ *Launch
 			coord.Close()
 		}
 	}()
-	if err = os.Mkdir(bin, 0o755); err != nil {
+	if err = installCLI(dir, helper, coord.Path, helperCLI); err != nil {
 		return nil, err
-	}
-	if err = os.WriteFile(filepath.Join(dir, argsFile), nil, 0o600); err != nil {
-		return nil, err
-	}
-	script := fmt.Sprintf("#!/bin/sh\n%s=%s %s=%s %s=%s exec %s \"$@\"\n", helperEnv, helperCLI, socketEnv, shellquote.Quote(coord.Path),
-		argsEnv, shellquote.Quote(filepath.Join(dir, argsFile)), shellquote.Quote(helper))
-	// The real CLI and bridge name whichever command this machine has.
-	for _, name := range []string{coordhooks.OldCLI, coordhooks.NewCLI} {
-		if err = os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
-			return nil, err
-		}
 	}
 	servers := map[string]any{}
 	if mode == ModeEnhanced {

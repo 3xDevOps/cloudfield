@@ -1240,6 +1240,45 @@ scenario shows a direction, not a proof. Tests of the scorer and of the fake
 socket through the real command and bridge, `go test ./internal/sessioneval`,
 run in `make test`.
 
+### Peer discovery across harnesses
+
+`TestPeerInterop` probes compact, file, search, single-peer and full status
+through the real command and a private coordination service. It seeds one
+peer's draft in the diff index before the caller edits anything. Run just
+these probes without credentials or model calls:
+
+```sh
+go test -count=1 -tags sessioneval -run '^TestPeerInterop$' -v ./internal/sessioneval
+```
+
+For live turns use a **disposable Unix host outside a Cloudfield session**.
+The clients run with approvals disabled, not in a sandbox. Each gets its own
+temporary home, git checkout and session socket, not your project's files or
+saved login. Put `git`, `claude`, `codex` and `omp` on `PATH` and supply
+provider credentials through the environment (`ANTHROPIC_API_KEY` for Claude,
+`CODEX_API_KEY` for Codex, `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` for OMP).
+To select models set `CLOUDFIELD_SESSION_EVAL_CLAUDE_MODEL`,
+`CLOUDFIELD_SESSION_EVAL_CODEX_MODEL` or `CLOUDFIELD_SESSION_EVAL_OMP_MODEL`.
+This spends tokens for up to eight turns, four minutes each; only Claude
+has a dollar cap ($1 per turn).
+
+```sh
+CLOUDFIELD_SESSION_EVAL_LIVE=1 go test -count=1 -tags sessioneval \
+  -run '^TestPeerInterop$' -timeout 40m -v ./internal/sessioneval
+```
+
+Append `/same-file`, `/cross-file`, `/idle` or `/unrelated` to the `-run`
+pattern to select one pair. The writer alone gets a random new invoice field
+name. For related work its status must show the reader, the reader must fetch
+the field via mail and the edits in both checkouts must agree. In the same
+file the reader must preserve the export change too. The unrelated pair must
+finish both edits without messaging. `extra` counts every message beyond one
+correct handoff (including replies), or all mail for unrelated work. The log
+also shows queued mail, role-card bytes and actual command stdout bytes per
+client, not provider token counts. Turns run in sequence. The idle case queues
+mail while the recipient is waiting and starts its turn with an unread notice;
+it tests pickup, not automatic wake, hooks or a concurrent git merge.
+
 ## Native hook tests
 
 The pi, omp and opencode adapters are JavaScript that Go never runs.

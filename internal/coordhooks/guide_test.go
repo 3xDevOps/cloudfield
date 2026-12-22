@@ -55,7 +55,7 @@ func TestGuidanceOffersOnlyUsableOutcomes(t *testing.T) {
 	}
 }
 
-// The MCP brief must stand alone in the first 512 bytes of instructions, and
+// The MCP brief must stand alone in the first 448 bytes of instructions, and
 // the role card's reporting contract stays short enough to read every turn.
 func TestBriefFitsEveryLaunch(t *testing.T) {
 	for _, role := range []string{RoleInteractive, RoleBackground} {
@@ -68,15 +68,36 @@ func TestBriefFitsEveryLaunch(t *testing.T) {
 					if background {
 						rule = "End every turn with exactly one aether_report"
 					}
-					if len(brief) > 512 || !strings.Contains(brief, rule) ||
+					if len(brief) > 448 || !strings.Contains(brief, rule) ||
 						(background && strings.Contains(brief, "needs-input =")) || background == strings.Contains(brief, "answered =") {
 						t.Errorf("Brief(%+v) is %d bytes: %s", g, len(brief), brief)
 					}
-					if guide := ReportGuide(g); len(guide) > 1536 {
+					if guide := ReportGuide(g); len(guide) > 1408 {
 						t.Errorf("ReportGuide(%+v) is %d bytes: %s", g, len(guide), guide)
 					}
 				}
 			}
+		}
+	}
+}
+
+// Budget the complete recurring prompt, not just its reporting section. A
+// child needs extra room for the parent handoff. User-supplied text (issue,
+// repository list, etc.) is not truncated to meet these budgets.
+func TestRoleCardContextBudget(t *testing.T) {
+	for _, tc := range []struct {
+		g     Guide
+		limit int
+	}{
+		{Guide{Role: RoleInteractive, Wake: true, Questions: true, DiskLimit: true}, 2944},
+		{Guide{Role: RoleInteractive}, 2688},
+		{Guide{Role: RoleBackground, Background: true}, 2368},
+		{Guide{Role: RoleInteractive, Wake: true, Parent: "run-parent"}, 3200},
+	} {
+		g := tc.g
+		g.CLI, g.RunID = NewCLI, "run-0123456789abcdef"
+		if card := RoleCard(g); len(card) > tc.limit {
+			t.Errorf("RoleCard(%+v): %d bytes, budget %d", g, len(card), tc.limit)
 		}
 	}
 }
@@ -91,7 +112,7 @@ func TestAskOwnerLineNeedsQuestionsAndWake(t *testing.T) {
 	} {
 		card, report := RoleCard(g), ReportGuide(g)
 		on := g.Wake && g.Questions
-		if strings.Contains(card, AskOwnerLine) != on || strings.Contains(report, "ask --owner") != on {
+		if strings.Count(card, AskOwnerLine) > 1 || strings.Contains(card, AskOwnerLine) != on || strings.Contains(report, "ask --owner") != on {
 			t.Errorf("Guide%+v: card names the line = %t, report guide = %t; want %t", g, strings.Contains(card, AskOwnerLine), strings.Contains(report, "ask --owner"), on)
 		}
 	}
@@ -126,7 +147,7 @@ func TestTheCardNamesOnlyFeaturesTheSessionHas(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			card := RoleCard(tc.g)
-			const header = "Features, one line each; run its command when you use one:\n"
+			const header = "Commands:\n"
 			if tc.want == nil && strings.Contains(card, header) || tc.want != nil && !strings.HasSuffix(card, header+"- "+strings.Join(tc.want, "\n- ")) {
 				t.Errorf("card features are not %q:\n%s", tc.want, card)
 			}
@@ -153,9 +174,8 @@ func guideTexts(cli string) string {
 	return b.String()
 }
 
-// A container without the new path, and every caller that names no
-// command, gets the text main produced before the new name existed, byte
-// for byte: testdata/old-name.golden is guideTexts as main rendered it.
+// Containers without the new command and callers naming no command must
+// receive the same complete guidance using only the old command.
 func TestOldNameTextIsUnchanged(t *testing.T) {
 	want, err := os.ReadFile(filepath.Join("testdata", "old-name.golden"))
 	if err != nil {
@@ -224,7 +244,7 @@ func TestProtectedRunWaitsInItsTurn(t *testing.T) {
 // so the card must not tell every session to poll.
 func TestTheCardSendsASessionToTheSkillForHowMailArrives(t *testing.T) {
 	card := RoleCard(Guide{Role: RoleInteractive, Wake: true})
-	if !strings.Contains(card, "`aether-internal skill` ends with whether Cloudfield announces it to you; where it does not, read it between steps") {
+	if !strings.Contains(card, "read between steps if `aether-internal skill` says mail is not announced") {
 		t.Errorf("the mail line does not say where to learn how mail arrives: %s", card)
 	}
 }

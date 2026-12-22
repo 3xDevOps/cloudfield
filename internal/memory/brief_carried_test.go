@@ -36,11 +36,11 @@ func TestBriefNamesACarriedBranchOnlyToThoseWhoReadIt(t *testing.T) {
 	if strings.Contains(text, "ibex-agent") || !strings.Contains(text, "`cloudfield/ibex-launch`") {
 		t.Errorf("a session outside the carried trees reads the brief:\n%s\nwant only the branch typed at launch", text)
 	}
-	described, err := f.svc.DescribeBrief(ctx, f.ws.ID, f.dana.ID, carry.Person(f.dana.ID))
+	full, err := f.svc.Brief(ctx, f.ws.ID, f.dana.ID, f.dana.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(described.Text, "`cloudfield/ibex-agent`") || !strings.Contains(described.Text, "`cloudfield/ibex-launch`") {
-		t.Errorf("a person reads the brief:\n%s\nwant both branches", described.Text)
+	if !strings.Contains(full, "`cloudfield/ibex-agent`") || !strings.Contains(full, "`cloudfield/ibex-launch`") {
+		t.Errorf("a person reads the brief:\n%s\nwant both branches", full)
 	}
 }
