@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -156,11 +157,19 @@ func cleanNoticeText(text string, maxBytes int) string {
 		}
 		return ' '
 	}, text)
-	for len(text) > maxBytes {
-		runes := []rune(text)
-		text = string(runes[:len(runes)-1])
+	return cutText(text, maxBytes)
+}
+
+// cutText is the start of text, which is valid UTF-8, that whole characters
+// fill up to maxBytes.
+func cutText(text string, maxBytes int) string {
+	if len(text) <= maxBytes {
+		return text
 	}
-	return text
+	for maxBytes > 0 && !utf8.RuneStart(text[maxBytes]) {
+		maxBytes--
+	}
+	return text[:maxBytes]
 }
 
 func isChildMethod(method string) bool {
