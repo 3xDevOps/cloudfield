@@ -409,3 +409,32 @@ func TestTheEligibleSetIsFixedAtStart(t *testing.T) {
 		t.Fatal("a worker the caller added after the start is in the set")
 	}
 }
+
+// A create asked again keeps the end its reservation was stored with: the
+// placer takes that very time at a later clock, and refuses one counted
+// anew from it.
+func TestACreateAskedAgainKeepsItsEnd(t *testing.T) {
+	e, r := newEvidenceSite(t)
+	ctx := t.Context()
+	s := e.s
+	endBy, reserved, err := s.reservedEndBy("run-1", 1)
+	if err != nil || !reserved || !endBy.Equal(r.Request.EndBy.Time) {
+		t.Fatalf("the reserved end is %v, %v, %v; want %v", endBy, reserved, err, r.Request.EndBy.Time)
+	}
+	if _, reserved, err = s.reservedEndBy("run-1", 2); err != nil || reserved {
+		t.Fatalf("a generation nothing is reserved for has an end: %v, %v", reserved, err)
+	}
+	_, spec := session("run-1", 1.5)
+	// As the adapter counted it before: the lifetime from a clock that
+	// moved on since the reservation.
+	later := workerplacement.Want{Session: "run-1", Generation: 1, Class: "standard", EndBy: endBy.Add(5 * time.Minute)}
+	if _, err = s.placer.Select(ctx, later, spec); err == nil {
+		t.Fatal("the placer took a create of the same generation with a later end")
+	}
+	same := later
+	same.EndBy = endBy
+	again, err := s.placer.Select(ctx, same, spec)
+	if err != nil || again.Request.CreateID != r.Request.CreateID || !again.Request.EndBy.Equal(r.Request.EndBy.Time) {
+		t.Fatalf("the create asked again with its stored end is %+v, %v; want the reservation it was", again.Request, err)
+	}
+}
