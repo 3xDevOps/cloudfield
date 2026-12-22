@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -38,6 +39,64 @@ func wantPlacement(t *testing.T, db *DB, run domain.RunID, want WorkerPlacement,
 func joinHostRow(db *DB, id string) error {
 	_, err := db.db.Exec(`INSERT INTO hosts (id, name, public_key, joined_at, joined_addr) VALUES (?, ?, ?, 1, '')`, id, id, "key of "+id)
 	return err
+}
+
+// A database that stopped at the schema before worker placements takes
+// them at its next open: a session it already held is still this server's,
+// with no placement, and goes on workers through the same writes as one
+// made since.
+func TestAnEarlierDatabaseTakesWorkerPlacements(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "aether.db")
+	raw := openLegacy(t, path, 212)
+	if _, err := raw.Exec(`
+		INSERT INTO members (id, display_name, color, role, created_at) VALUES ('m1', 'Ada', '#e6194b', 'admin', 1);
+		INSERT INTO workspaces (id, name, created_at) VALUES ('w1', 'proj', 1);
+		INSERT INTO runs (id, workspace_id, member_id, account_member_id, task, harness, mode, status, branch, worktree, created_at)
+			VALUES ('run-held', 'w1', 'm1', 'm1', 'task', 'claude', 'tui', 'queued', 'b', '', 1);
+	`); err != nil {
+		t.Fatalf("seed the earlier database: %v", err)
+	}
+	var tables int
+	if err := raw.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name IN ('worker_placements', 'worker_calls', 'worker_returns')`).Scan(&tables); err != nil || tables != 0 {
+		t.Fatalf("the earlier database holds %d worker tables, %v; want none", tables, err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	db := openDurableDB(t, path)
+	ctx := context.Background()
+	const run = domain.RunID("run-held")
+	row, err := db.GetRun(ctx, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.Machine != "" || row.VMGeneration != 0 {
+		t.Fatalf("the held session is on %q at generation %d; want this server's, with no VM", row.Machine, row.VMGeneration)
+	}
+	if _, err = db.WorkerPlacement(ctx, run); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("WorkerPlacement of the held session: %v; want ErrNotFound", err)
+	}
+	if err = db.AssignRunToWorkers(ctx, run, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	wantPlacement(t, db, run, WorkerPlacement{State: WorkerUnplaced}, WorkersNone)
+	generation, err := db.ReserveWorkerGeneration(ctx, run, 0, workerNow)
+	if err != nil || generation != 1 {
+		t.Fatalf("ReserveWorkerGeneration = %d, %v; want 1", generation, err)
+	}
+	if err = db.PlaceRunOnWorker(ctx, run, 1, "worker-a", workerNow); err != nil {
+		t.Fatal(err)
+	}
+	wantPlacement(t, db, run, WorkerPlacement{State: WorkerPlaced, Worker: "worker-a", Generation: 1}, "worker-a")
+	if made, madeErr := db.WorkerGenerationMade(ctx, run); madeErr != nil || made != 1 {
+		t.Fatalf("WorkerGenerationMade = %d, %v; want 1", made, madeErr)
+	}
+	fresh := workerRun(t, db, "")
+	if err = db.AssignRunToWorkers(ctx, fresh, workerNow); err != nil {
+		t.Fatal(err)
+	}
+	wantPlacement(t, db, fresh, WorkerPlacement{State: WorkerUnplaced}, WorkersNone)
 }
 
 // A session on workers is never on this server: its row names its worker
