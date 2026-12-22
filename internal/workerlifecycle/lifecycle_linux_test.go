@@ -1016,3 +1016,55 @@ func TestHostsMakesAReleasedSessionFromItsRelease(t *testing.T) {
 		t.Fatalf("saved stages %+v then %+v, creates %d; want the recorded release each time and one create", f.saved, again.saved, len(f.placer.created))
 	}
 }
+
+// A create the runtime sends for a generation the session's record is not
+// at does nothing: the comparison comes before any reserve, selection,
+// stage or create, whichever way the row moved.
+func TestHostsDoesNothingForAStaleGeneration(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		was        store.WorkerPlacement
+		generation int64
+	}{
+		"the record moved on":        {was: store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 2}, generation: 2},
+		"the record is behind":       {was: store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 0}, generation: 2},
+		"placing another generation": {was: store.WorkerPlacement{State: store.WorkerPlacing, Generation: 3}, generation: 2},
+		"placed at a later one":      {was: store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 3}, generation: 2},
+		"no generation":              {was: store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 0}, generation: 0},
+	} {
+		f := newFixture(t)
+		f.records.placements[testRun] = c.was
+		f.placer.reservation, f.placer.reserved = selected(c.generation), true
+		h := Hosts{Life: f.life, Class: "std", EndBy: func(now time.Time) time.Time { return now.Add(time.Hour) }}
+		req := &hostpb.CallRequest{OpId: "op", RunId: string(testRun), Generation: c.generation, Op: "create", Spec: &hostpb.HostSpec{}}
+		if _, err := h.Call(t.Context(), noWorker, req); !errors.Is(err, ErrState) {
+			t.Fatalf("%s: create: %v; want ErrState", name, err)
+		}
+		f.want(t, c.was)
+		if f.placer.selects != 0 || len(f.staged) != 0 || len(f.placer.created) != 0 || len(f.routes) != 0 {
+			t.Fatalf("%s: selects %d, stages %d, creates %d, routes %d; want none", name, f.placer.selects, len(f.staged), len(f.placer.created), len(f.routes))
+		}
+	}
+}
+
+// Route takes the streams of a placed sandbox and nothing else, as a
+// retry does after a handover whose destination could not be routed.
+func TestRouteTakesOnlyTheStreamsOfAPlacedSandbox(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	if err := f.life.Route(t.Context(), testRun); !errors.Is(err, ErrState) {
+		t.Fatalf("Route of an unplaced session: %v; want ErrState", err)
+	}
+	f.records.placements[testRun] = store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-b", Generation: 2}
+	f.routeErr = errors.New("no route")
+	if err := f.life.Route(t.Context(), testRun); !errors.Is(err, ErrUnsettled) {
+		t.Fatalf("Route that failed: %v; want ErrUnsettled", err)
+	}
+	f.routeErr = nil
+	if err := f.life.Route(t.Context(), testRun); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(f.routes) != "[route run-0000000001 worker-b 2 route run-0000000001 worker-b 2]" || f.asked != 0 || f.placer.selects != 0 {
+		t.Fatalf("routes %q, replacements %d, selects %d; want the destination routed twice and nothing else", f.routes, f.asked, f.placer.selects)
+	}
+}
