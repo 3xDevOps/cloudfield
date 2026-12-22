@@ -236,7 +236,7 @@ func OpenAccounts(parts AccountParts) (*Accounts, error) {
 			continue
 		case e != nil && e.State == stateWaiting:
 			waiting = append(waiting, wakepool.Waiting{Hold: e.hold(), Kind: e.Kind, Unattended: e.Unattended, Since: e.Since, Order: e.Order})
-		case e != nil && !(ok && v.State == VMAwake):
+		case e != nil && (!ok || asleep):
 			ended = append(ended, e.hold())
 		}
 		switch {
