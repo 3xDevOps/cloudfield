@@ -550,9 +550,11 @@ function KeptRow({ runID, title, checkouts }: { runID: string; title?: string; c
 }
 
 const keptSection = 'md:@min-[21rem]:pl-14.5'
+const keptShown = 5
 
 /** The checkouts kept for an ended session's subsessions, one row a subsession, after its own. */
 function KeptGroup({ kept, own, runID }: { kept: Kept[]; own: Pick<Kept, 'branch' | 'reason'>[]; runID: string }) {
+  const [all, setAll] = useState(false)
   const subsessions = new Map<string, Kept[]>()
   for (const entry of kept) subsessions.set(entry.run_id, [...(subsessions.get(entry.run_id) ?? []), entry])
   return (
@@ -564,8 +566,13 @@ function KeptGroup({ kept, own, runID }: { kept: Kept[]; own: Pick<Kept, 'branch
       )}
       <RequestSection label="Subsessions" count={subsessions.size} className={keptSection}>
         <InsetList>
-          {Array.from(subsessions, ([id, checkouts]) => <KeptRow key={id} runID={id} title={checkouts[0]!.title} checkouts={checkouts} />)}
+          {Array.from(subsessions).slice(0, all ? undefined : keptShown).map(([id, checkouts]) => <KeptRow key={id} runID={id} title={checkouts[0]!.title} checkouts={checkouts} />)}
         </InsetList>
+        {subsessions.size > keptShown && (
+          <Button variant="quiet" size="sm" className="self-start" aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? 'Show less' : `Show ${subsessions.size - keptShown} more`}
+          </Button>
+        )}
       </RequestSection>
     </>
   )

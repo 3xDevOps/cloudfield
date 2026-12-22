@@ -126,6 +126,17 @@ describe('Needs you cards', () => {
       expect(within(cards.getByRole('listitem', { name: 'Fix the lexer' })).getByRole('button', { name: 'Check local work' })).toBeDefined()
     })
 
+    it('shows five subsessions, counts them all, and opens the rest on request', async () => {
+      const kept = Array.from({ length: 7 }, (_, i) => ({ run_id: `run_${i}`, title: `Part ${i}`, branch: `cloudfield/part-${i}`, reason: 'a stash holds work' }))
+      const cards = await showNeedsYou([{ ...lead, kept }])
+      const section = within(cards.getByRole('region', { name: /^Subsessions\s*7$/ }))
+      expect(section.getAllByRole('listitem')).toHaveLength(5)
+      fireEvent.click(section.getByRole('button', { name: 'Show 2 more' }))
+      expect(section.getAllByRole('listitem')).toHaveLength(7)
+      fireEvent.click(section.getByRole('button', { name: 'Show less' }))
+      expect(section.getAllByRole('listitem')).toHaveLength(5)
+    })
+
     it('says what Resume and Discard do to a session, before the sessions load and after', async () => {
       const cards = await showNeedsYou([lead])
       const says = 'Resume opens that session in a new sandbox. Discard deletes all its kept checkouts and any work saved only there.'
