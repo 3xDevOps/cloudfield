@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
 )
 
@@ -76,8 +75,9 @@ func (p *Provider) Mark(_ context.Context, team teamkey.Key, run string, generat
 
 // Drop removes the disks bound for generation of team's session run that
 // are tied to exactly mark: the binding first, so that no create finds
-// them, then the checkout with its disk, the state disk's directory and,
-// last, what ties them. Asked again after a stop it goes on from what is
+// them, then the checkout with its disk, the state disk's directory, the
+// branch and the claim of the create they were made for and, last, what
+// ties them. Asked again after a stop it goes on from what is
 // left, and with nothing left it answers nil. Disks of that generation
 // tied to another removal or to none are an error and are kept. A session
 // whose disks are of another generation has none of this one.
@@ -101,6 +101,10 @@ func (p *Provider) Drop(ctx context.Context, team teamkey.Key, run string, gener
 	case !mine:
 		return fmt.Errorf("worker disks: what is left of session %s's disks is another removal's", run)
 	}
+	claimed, isClaimed, err := readClaim(root, run)
+	if err != nil {
+		return err
+	}
 	if bound {
 		if err = os.Remove(recordPath(root, run)); err != nil {
 			return err
@@ -109,32 +113,13 @@ func (p *Provider) Drop(ctx context.Context, team teamkey.Key, run string, gener
 			return err
 		}
 	}
-	key := checkoutKey(team, run)
-	if _, err = os.Lstat(checkoutPath(root, key)); err == nil {
-		g, _, gitErr := p.git(team)
-		if gitErr != nil {
-			return gitErr
-		}
-		// The VM is gone: its remover holds the engine's lock of it.
-		if err = p.whileStopped(domain.RunID(key), func() error { return g.DiscardRunCheckout(ctx, domain.RunID(key)) }); err != nil {
-			return fmt.Errorf("worker disks: remove the checkout of session %s: %w", run, err)
-		}
-		if _, err = os.Lstat(checkoutPath(root, key)); err == nil {
-			return fmt.Errorf("worker disks: the checkout of session %s is still there", run)
-		}
+	// A claim of another generation is not this removal's.
+	var own *record
+	if isClaimed && claimed.Generation == generation {
+		own = &claimed
 	}
-	if !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	state := statePath(root, run, generation)
-	if err = os.RemoveAll(state); err != nil {
-		return err
-	}
-	// The session's own folder goes with its last generation's.
-	if err = os.Remove(filepath.Dir(state)); err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	if err = syncDir(filepath.Dir(filepath.Dir(state))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	// The VM is gone: its remover holds the engine's lock of it.
+	if err = p.clear(ctx, team, run, generation, root, own); err != nil {
 		return err
 	}
 	if err = os.Remove(tiePath(root, run)); err != nil {

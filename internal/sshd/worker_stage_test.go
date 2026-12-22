@@ -35,7 +35,9 @@ import (
 // The test stages a replacement's disks on a guest stream of the admitted
 // connection. The stream's payload is stageStream alone: what is staged
 // comes on the stream, as a header of at most stageHeaderMax bytes behind
-// its length, then each image's bytes. The worker answers one line once it
+// its length, then each image's bytes: the state, a parked checkout, and
+// the pack of the checkout's base commit, which goes with a parked checkout
+// or with the step that makes one anew. The worker answers one line once it
 // holds them, checked and kept nowhere a create looks, and one more after
 // the controller's stageCommit, when they are where a create of exactly
 // that team, session, generation and create finds them. Nothing outside
@@ -162,8 +164,10 @@ func (w *stageWorker) Stage(ctx context.Context, dst workerrecovery.Target, disk
 		if disks.Park.Checkout != dst.Source.Run {
 			return fmt.Errorf("the parked checkout is %s, not the session's own", disks.Park.Checkout)
 		}
-		h.Park = stageImageOf(disks.Park.Size, disks.Park.Disk)
-		bodies = append(bodies, stageBody{disks.Checkout, disks.Park.Size})
+		// The worker makes no checkout, a parked one neither, without the
+		// pack of its base commit, and no step follows a park to bring it.
+		h.Park, h.Pack = stageImageOf(disks.Park.Size, disks.Park.Disk), stageImageOf(int64(len(w.pack)), sha256.Sum256(w.pack))
+		bodies = append(bodies, stageBody{disks.Checkout, disks.Park.Size}, stageBody{bytes.NewReader(w.pack), int64(len(w.pack))})
 	}
 	return w.exchange(ctx, h, bodies...)
 }
@@ -459,10 +463,11 @@ func (e *stageEnd) header(ch io.Reader) (stageHeader, hostvm.Binding, error) {
 	if err := proto.Unmarshal(h.Checkout, checkout); err != nil {
 		return stageHeader{}, hostvm.Binding{}, err
 	}
-	images := map[string][]*stageImage{"stage": {h.Pack}, "fresh": {h.State, h.Park}, "discard": {h.State, h.Park, h.Pack}}
+	// A stage has its pack exactly where it has a parked checkout.
+	images := map[string][]*stageImage{"stage": nil, "fresh": {h.State, h.Park}, "discard": {h.State, h.Park, h.Pack}}
 	absent, known := images[h.Op]
 	if !known || slices.ContainsFunc(absent, func(i *stageImage) bool { return i != nil }) ||
-		h.Op == "stage" && h.State == nil || h.Op == "fresh" && h.Pack == nil {
+		h.Op == "stage" && (h.State == nil || (h.Park == nil) != (h.Pack == nil)) || h.Op == "fresh" && h.Pack == nil {
 		return stageHeader{}, hostvm.Binding{}, fmt.Errorf("a stage stream of %q with images it does not take, or without its own", h.Op)
 	}
 	return h, hostvm.Binding{Team: e.team, Run: h.Run, Generation: h.Generation, Create: h.Create, Checkout: checkout}, nil
