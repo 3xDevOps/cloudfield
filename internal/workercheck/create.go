@@ -13,6 +13,7 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/teamlimit"
 	"github.com/3xDevOps/cloudfield/internal/teamslice"
+	inventoryv1 "github.com/3xDevOps/cloudfield/wire/inventory/v1"
 	placementv1 "github.com/3xDevOps/cloudfield/wire/placement/v1"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
@@ -218,7 +219,10 @@ func (w *Worker) CreateUnderLease(l *Link, lease, made string, r Request, now ti
 		return Created{}, err
 	}
 	if !known || p.Seq > held.Lease.Seq {
-		if err = w.update(func(s *State) { put(&s.Leases, team, HeldLease{Lease: p, Ref: ref}) }); err != nil {
+		if err = w.update(func(s *State) {
+			put(&s.Leases, team, HeldLease{Lease: p, Ref: ref})
+			leased(s, p)
+		}); err != nil {
 			return Created{}, err
 		}
 	}
@@ -335,11 +339,13 @@ func (w *Worker) admit(l *Link, doc string, a authority, r Request, residents in
 		put(&s.Grants, entry, UsedGrant{Digest: digest, CreateBy: a.createBy, Admission: a.admission})
 		put(&s.Generations, team+"/"+r.Session, a.generation)
 		if at >= 0 {
+			w.journal(s, inventoryv1.EventEnd, s.VMs[at], now)
 			s.Ended = append(s.Ended, s.VMs[at])
 			s.VMs[at] = record
 		} else {
 			s.VMs = append(s.VMs, record)
 		}
+		w.journal(s, inventoryv1.EventCreate, record, record.Admission.CreatedAt.Time)
 	}); err != nil {
 		return Created{}, err
 	}
@@ -396,6 +402,7 @@ func (w *Worker) Destroy(l *Link, session string, generation int64) error {
 		if s.Generations[floor] < generation {
 			put(&s.Generations, floor, generation)
 		}
+		w.journal(s, inventoryv1.EventEnd, s.VMs[at], time.Time{})
 		s.Ended = append(s.Ended, s.VMs[at])
 		s.VMs = slices.Delete(s.VMs, at, at+1)
 	})

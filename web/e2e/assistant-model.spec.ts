@@ -159,7 +159,7 @@ for (const width of [1440, 360]) {
     const model = dialog.getByRole('combobox', { name: 'Model' })
     await expect(model).toBeVisible()
     await listed
-    await expect(model).toHaveText(process.env.AETHER_SHOT_LABEL === 'before' ? 'Agent default' : 'Agent default / Opus 5.5')
+    await expect(model).toHaveText(process.env.AETHER_SHOT_LABEL === 'before' ? 'Agent default' : 'ModelAgent default / Opus 5.5')
     if (process.env.AETHER_SCREENSHOT_DIR) {
       await model.scrollIntoViewIfNeeded()
       await page.screenshot({ path: `${process.env.AETHER_SCREENSHOT_DIR}/launch-model-${width}-${process.env.AETHER_SHOT_LABEL ?? 'after'}.png` })

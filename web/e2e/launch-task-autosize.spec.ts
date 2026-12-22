@@ -57,7 +57,7 @@ test('pasted tasks grow to the limit and scroll past it', async ({ page, aether 
   await task.fill(longPrompt)
 
   await page.setViewportSize({ width: 390, height: 844 })
-  await expect(launchPage.getByRole('button', { name: /^More options/ })).toBeVisible()
+  await expect(launchPage.getByRole('button', { name: /^Branch: / })).toBeVisible()
   const phoneTask = launchPage.getByLabel('Task')
   await expect(phoneTask).toHaveValue(longPrompt)
   // A phone keeps the box short, so Launch stays in sight over the keyboard.

@@ -2963,7 +2963,7 @@ pressing first, joined with " · "; unmerged commits use muted text:
 | `unmerged_work` | commits not merged into main |
 | `messages` | 3 unread or recent messages from other sessions |
 | `awaited` | other sessions wait on it, uncounted: the check leaves out sessions the viewer cannot reach |
-| `subsessions` | 2 unfinished subsessions |
+| `subsessions` | 2 open subsessions, or "ended subsessions with open work" when none is open |
 | `protected` | protected |
 
 With none of these it reads "ready for review"; without a base branch,
@@ -2973,7 +2973,10 @@ disabled. A failed check reads "could not check what closing affects", with
 the server's error and **Check again** on a red line under the row.
 
 The arrow opens a panel, at most 40% of the viewport or 20rem tall: every
-warning of the check as `CloseWarningLines` writes it, the line that
+warning of the check as `CloseWarningLines` writes it, with the open
+subsessions and the ended ones the warning names in `ended_run_ids` under
+headings of their own ("Open subsessions close with it:" and "Ended
+subsessions with open work:"), the line that
 describes the lead button ("Mark complete commits any uncommitted files to
 *branch*, closes the session and removes its sandbox with the files git
 ignores. The branch stays; Resume starts a new sandbox on it.", or "The
@@ -5413,8 +5416,8 @@ attachment is an image. Image-bearing ACP rows match room messages by those IDs
 rather than caption text, so separate image-only messages remain separate; an
 ACP row whose `resource_link` URIs name attached files matches the room
 message with the same text and the same attachment paths. `message-images.tsx`
-fetches authorized image blobs through `api.roomImage` and revokes its object
-URLs when identity, session or row changes, and shows each other file as a chip
+fetches authorized image blobs through `api.roomImage` and keeps them as
+[pictures in Chat](#pictures-in-chat) are, and shows each other file as a chip
 named by its basename with the path as its title. Attachments wrap within
 320px, so an image-only message bubble is no wider than its thumbnails.
 Thumbnails keep each image's aspect ratio within 320×192px; their composer
@@ -5758,6 +5761,32 @@ the message box ahead of what it holds, with its attachments as files by
 their uploaded paths, and focuses the box; a refusal shows on the row. The
 pull request chip reads the branch and checks only while the session has a
 sandbox, and otherwise shows the pull requests the server recorded.
+
+### Pictures in Chat
+
+A picture is on screen before the reader scrolls to it, and stays when they
+scroll back, as in a group chat:
+
+- The list mounts rows 2000px ahead of the scroll (`readAhead` in
+  `session-view.tsx`), and a mounted picture loads at once. `loading="lazy"`
+  and an `IntersectionObserver` margin do not work here: neither reaches past
+  the edge of a scroller inside the page.
+- `lib/chat-pictures.ts` keeps up to 256 MiB of pictures with their size, under
+  the session, the message and the source, and lets go of those shown longest
+  ago first. The list unmounts a row that leaves
+  the screen, and the server sends pictures as `no-store`, so without this each
+  pass would download them again. The message is in the key because agents write
+  new screenshots to the path of old ones.
+- Four download at a time, the nearest to the middle of the window first. A
+  picture scrolled past is finished and kept, unless one on the page needs its
+  turn.
+- A picture is decoded before it shows, so its row grows once. Until then a 16:9
+  box holds its place, and keeps it with the error and **Retry** if the read
+  fails. A picture nothing can read, such as one of a session whose checkout is
+  gone, is one line from the start.
+- A change of member, of a member's or a workspace's access (`accessChanges`),
+  or of the server's terminal cache epoch releases every kept picture. Deleting a
+  session does not.
 
 ### Dictation
 

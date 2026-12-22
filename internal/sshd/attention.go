@@ -243,9 +243,8 @@ func (s *Server) endedItem(ctx context.Context, run *domain.Run) (protocol.Atten
 		lead = "Ended: " + cmp.Or(plainReason(run.Reason), "failed")
 	}
 	// Its words claim only what the server knows: a commit on the branch
-	// that neither its base branch nor a merged pull request of the session's
-	// own repository holds. An open pull request of another repository says
-	// nothing of this branch.
+	// that workMerged finds merged nowhere. An open pull request of another
+	// repository says nothing of this branch.
 	reason := lead + " before it finished · open it to see where it stopped"
 	if held, ok := carriedParentRefusal(run.Reason); ok {
 		reason = held

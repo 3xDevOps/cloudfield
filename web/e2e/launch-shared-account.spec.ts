@@ -38,15 +38,15 @@ test('a member picks an account shared with them to launch on, and the server re
   await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
   const dialog = page.getByRole('region', { name: 'New session' })
   await expect(dialog.getByRole('combobox', { name: 'Agent' })).toContainText('Claude Code')
-  await dialog.getByRole('button', { name: /^More options/ }).click()
-  await dialog.getByRole('combobox', { name: 'Account' }).click()
+  await dialog.getByRole('button', { name: /^Account:/ }).click()
+  await dialog.page().getByRole('combobox', { name: 'Account' }).click()
   await expect(page.getByRole('option')).toHaveText([
     new RegExp(`^${bobName}YouSign in after launch$`),
     new RegExp(`^${aliceName}SharedReady$`),
   ])
   await expect(page.getByRole('option', { name: new RegExp(`^${carolName}`) })).toHaveCount(0)
   await page.getByRole('option', { name: aliceName, exact: true }).click()
-  await expect(dialog.getByText(`Uses ${aliceName}'s Claude Code login and quota.`, { exact: false })).toBeVisible()
+  await expect(page.getByText(`Uses ${aliceName}'s Claude Code login and quota.`, { exact: false })).toBeVisible()
   await expect(dialog.getByRole('combobox', { name: 'Agent' })).toContainText('Claude Code')
   const sent = page.waitForRequest((request) => request.url().endsWith('/api/v1/run.launch'))
   await dialog.getByRole('button', { name: 'Launch', exact: true }).click()

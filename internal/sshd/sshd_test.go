@@ -42,7 +42,7 @@ type fakeGit struct {
 	landed map[string]bool
 }
 
-func (g *fakeGit) Landed(_ context.Context, _ domain.WorkspaceID, base, tip string) (bool, error) {
+func (g *fakeGit) Landed(_ context.Context, _ domain.WorkspaceID, base, tip, _ string) (bool, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if tip == "unreadable" {
@@ -52,13 +52,15 @@ func (g *fakeGit) Landed(_ context.Context, _ domain.WorkspaceID, base, tip stri
 }
 
 // land has main hold tip.
-func (g *fakeGit) land(tip string) {
+func (g *fakeGit) land(tip string) { g.landOn("main", tip) }
+
+func (g *fakeGit) landOn(branch, tip string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.landed == nil {
 		g.landed = map[string]bool{}
 	}
-	g.landed["main "+tip] = true
+	g.landed[branch+" "+tip] = true
 }
 
 func pktLine(payload string) string {

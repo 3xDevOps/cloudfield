@@ -752,9 +752,9 @@ describe('command palette', () => {
     open()
 
     fireEvent.click(await screen.findByText('New session…'))
-    fireEvent.click(await screen.findByRole('button', { name: /^More options/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Account:/ }))
     await pickOption(await screen.findByRole('combobox', { name: 'Account' }), 'Bob')
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Agent' }).textContent).toMatch(/^bob-agent/))
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Agent' }).textContent).toContain('bob-agent'))
     await launchReady()
     fireEvent.click(screen.getByRole('button', { name: 'Launch' }))
 

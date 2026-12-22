@@ -1,3 +1,5 @@
+import { noticeFold } from '@/components/ui/notice-actions'
+import { X, RotateCw, MessageSquarePlus, Play, TriangleAlert } from '@/components/icons'
 import { useEffect, useId, useState } from 'react'
 import { toast } from 'sonner'
 import {
@@ -10,7 +12,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Clock } from '@/components/icons'
+import { Clock, Moon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutRow } from '@/components/ui/callout'
 import { Code } from '@/components/ui/code'
@@ -123,8 +125,8 @@ function CloseAsBefore({ run }: { run: RunRecord }) {
     }
   }
   return (
-    <Button size="sm" variant="secondary" disabled={busy} hint={`Ends the session again as ${before}, as it was before it was resumed`} onClick={() => void close()}>
-      Close session
+    <Button fold={noticeFold} size="sm" variant="secondary" disabled={busy} hint={`Ends the session again as ${before}, as it was before it was resumed`} onClick={() => void close()}>
+      <X aria-hidden />Close session
     </Button>
   )
 }
@@ -187,15 +189,15 @@ function StartFailed({ run, failure, maySteer, opensUp }: { run: RunRecord; fail
   }
   const before = run.sandbox?.ended_before
   return (
-    <CalloutRow
+    <CalloutRow mark={<TriangleAlert />}
       tone="failed"
       title={error ? 'Retry failed' : 'Sandbox did not start'}
       inline={error ?? failure}
       opensUp={opensUp}
       actions={maySteer && (
         <>
-          <Button size="sm" variant="secondary" hint="Starts a new sandbox on the session's branch" onClick={() => void retry()}>
-            Retry
+          <Button fold={noticeFold} size="sm" variant="secondary" hint="Starts a new sandbox on the session's branch" onClick={() => void retry()}>
+            <RotateCw aria-hidden />Retry
           </Button>
           <CloseAsBefore run={run} />
         </>
@@ -284,18 +286,18 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
     // A message to an agent that is not running waits without a wake.
     + (maySteer ? `${shellOnly ? ' Open the shell' : ' Send a message or press Resume'} to ${inMemory ? 'wake' : saved ? 'restore' : 'start'} it.` : '')
   const wakeButton = maySteer && (
-    <Button
+    <Button fold={noticeFold}
       size="sm"
       variant="secondary"
       hint={shellOnly ? 'Wakes the session to its shell' : inMemory ? 'Wakes the session from memory' : saved ? 'Restores the saved session' : 'Starts the container and restores the conversation'}
       onClick={() => void wake()}
     >
-      {shellOnly ? 'Open the shell' : 'Resume'}
+      <Play aria-hidden />{shellOnly ? 'Open the shell' : 'Resume'}
     </Button>
   )
   if (failed) {
     return (
-      <CalloutRow tone="failed" title="Wake failed" inline={failure.replace(/^wake the session: /, '')} actions={maySteer && <>{wakeButton}<CloseAsBefore run={run} /></>} opensUp={opensUp}>
+      <CalloutRow mark={<TriangleAlert />} tone="failed" title="Wake failed" inline={failure.replace(/^wake the session: /, '')} actions={maySteer && <>{wakeButton}<CloseAsBefore run={run} /></>} opensUp={opensUp}>
         <p>{failure}</p>
         <p className="mt-1 text-muted">
           Asleep since {at}. {about}
@@ -317,7 +319,7 @@ export function SleepCallout({ run, opensUp = false, noComposer = false }: { run
           <div className="flex items-center gap-3">
             <div className="min-w-0 flex-1">
               <WorkGroup
-                summary={<>Asleep since {at}{!saved && ', processes stopped'}</>}
+                summary={<><Moon aria-hidden className="mr-2 inline size-4" />Asleep since {at}{!saved && ', processes stopped'}</>}
                 expanded={open}
                 controls={aboutID}
                 wrap
@@ -383,18 +385,18 @@ function ConversationCallout({ run, error: lost, maySteer, opensUp }: { run: Run
   const failure = error ?? lost
   return (
     <>
-      <CalloutRow
+      <CalloutRow mark={<TriangleAlert />}
         tone="failed"
         title={failed ? failedTitle[failed] : 'Conversation not restored'}
         inline={failure.replace(/^(?:open the agent conversation: )?(?:restore conversation \S+: )?/, '')}
         opensUp={opensUp}
         actions={maySteer && (
           <>
-            <Button size="sm" variant="secondary" hint="Asks the agent to restore this session's conversation again" onClick={() => void act('retry')}>
-              Retry
+            <Button fold={noticeFold} size="sm" variant="secondary" hint="Asks the agent to restore this session's conversation again" onClick={() => void act('retry')}>
+              <RotateCw aria-hidden />Retry
             </Button>
-            <Button size="sm" variant="secondary" hint="Starts another conversation in this sandbox in place of this one" onClick={() => setConfirm(true)}>
-              Start a new conversation
+            <Button fold={noticeFold} size="sm" variant="secondary" hint="Starts another conversation in this sandbox in place of this one" onClick={() => setConfirm(true)}>
+              <MessageSquarePlus aria-hidden />Start a new conversation
             </Button>
           </>
         )}

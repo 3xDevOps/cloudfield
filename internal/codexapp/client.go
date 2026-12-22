@@ -198,12 +198,12 @@ func (c *Client) Busy() bool {
 // Send hands text to the terminal's thread: it steers the running turn, or
 // starts a turn when none runs. Either shows in the terminal.
 func (c *Client) Send(ctx context.Context, text string) error {
-	return c.send(ctx, "", text, true)
+	return c.send(ctx, "", text, steerOrStart)
 }
 
 // SendTo is Send to thread, the main conversation a read just found.
 func (c *Client) SendTo(ctx context.Context, thread, text string) error {
-	return c.send(ctx, thread, text, true)
+	return c.send(ctx, thread, text, steerOrStart)
 }
 
 // StartTurn hands text to the terminal's thread as a new turn, and fails
@@ -212,10 +212,23 @@ func (c *Client) SendTo(ctx context.Context, thread, text string) error {
 // shortcut: a turn that starts between the list and the turn/start still
 // takes text, until the app-server offers a start that refuses a running turn.
 func (c *Client) StartTurn(ctx context.Context, text string) error {
-	return c.send(ctx, "", text, false)
+	return c.send(ctx, "", text, startOnly)
 }
 
-func (c *Client) send(ctx context.Context, thread, text string, steer bool) error {
+// SteerOnly never turns a late advisory into a new turn.
+func (c *Client) SteerOnly(ctx context.Context, text string) error {
+	return c.send(ctx, "", text, steerOnly)
+}
+
+type sendMode int
+
+const (
+	steerOrStart sendMode = iota
+	startOnly
+	steerOnly
+)
+
+func (c *Client) send(ctx context.Context, thread, text string, mode sendMode) error {
 	// A frozen app-server answers no read either.
 	readCtx, cancelRead := context.WithTimeout(ctx, sendTimeout)
 	defer cancelRead()
@@ -229,7 +242,10 @@ func (c *Client) send(ctx context.Context, thread, text string, steer bool) erro
 	if err = readCtx.Err(); err != nil {
 		return fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
 	}
-	if turn != "" && !steer {
+	if turn == "" && mode == steerOnly {
+		return domain.ErrPromptNotSent
+	}
+	if turn != "" && mode == startOnly {
 		return errors.New("codex app-server: a turn is running")
 	}
 	// The app-server may act on a request whose answer the caller does not
@@ -248,6 +264,9 @@ func (c *Client) send(ctx context.Context, thread, text string, steer bool) erro
 			return fmt.Errorf("codex app-server: steer the running turn: %s", c.logged(ctx, "steer the running turn", err))
 		}
 		// The turn ended before the steer reached it.
+		if mode == steerOnly {
+			return fmt.Errorf("%w: %w", domain.ErrPromptNotSent, err)
+		}
 		if thread, err = c.Conversation(ctx); err != nil {
 			return err
 		}

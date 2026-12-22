@@ -355,8 +355,9 @@ func liveStatusArgs() (string, []any) {
 }
 
 // RunSummary is the slim view of a live run that coordination lists. Task
-// holds at most the requested prefix of the task in bytes, or of the title
-// when the run was launched without a task; TaskBytes is its full length. Extras is the workspace of each extra repository.
+// holds the requested task prefix in bytes, or the entire title for a run
+// without a task. PersonTitle needs the uncut title to check authorship.
+// TaskBytes is the full length. Extras lists the extra workspaces.
 // Parent is the session that started the run, empty for a root.
 // Untasked marks a run launched without a task, whose Task is its title.
 type RunSummary struct {
@@ -371,24 +372,47 @@ type RunSummary struct {
 	TaskBytes int
 	Untasked  bool
 	Extras    []domain.WorkspaceID
+
+	// Only populated for SearchRunSummaries. BranchSource determines
+	// whether a carried session's branch name may be searched.
+	Title        string
+	Branch       string
+	BranchSource domain.BranchSource
 }
+
+// SearchRunSummaries requests the full task, title and branch for keyword
+// lookup rather than a task prefix for display.
+const SearchRunSummaries = -1
 
 // ListLiveRunSummaries returns the non-terminal runs in workspace, most
 // recently created or status-changed first.
 func (d *DB) ListLiveRunSummaries(ctx context.Context, workspace domain.WorkspaceID, taskBytes int) ([]*RunSummary, error) {
 	placeholders, statuses := liveStatusArgs()
+	fields := `CASE WHEN task = '' THEN title ELSE CAST(substr(CAST(task AS BLOB), 1, ?) AS TEXT) END,
+		length(CAST(CASE WHEN task = '' THEN title ELSE task END AS BLOB)), task = ''`
+	args := []any{taskBytes, workspace}
+	if taskBytes == SearchRunSummaries {
+		fields = `task, title, branch, branch_source`
+		args = []any{workspace}
+	}
 	rows, err := d.db.QueryContext(ctx,
-		`SELECT id, COALESCE((SELECT parent_run_id FROM run_children WHERE run_id = visible_runs.id), ''), member_id, status, activity, reason, protected,
-		     COALESCE(CAST(substr(CAST(CASE WHEN task = '' THEN title ELSE task END AS BLOB), 1, ?) AS TEXT), ''),
-		     length(CAST(CASE WHEN task = '' THEN title ELSE task END AS BLOB)), task = ''
+		`SELECT id, COALESCE((SELECT parent_run_id FROM run_children WHERE run_id = visible_runs.id), ''), member_id, status, activity, reason, protected, `+fields+`
 		 FROM visible_runs WHERE workspace_id = ? AND status IN (`+placeholders+`)
 		 ORDER BY max(COALESCE(status_changed_at, created_at), created_at) DESC, rowid DESC`,
-		append([]any{taskBytes, workspace}, statuses...)...)
+		append(args, statuses...)...)
 	if err != nil {
 		return nil, fmt.Errorf("store: list live session summaries: %w", err)
 	}
 	summaries, err := collect(rows, func(row interface{ Scan(...any) error }) (*RunSummary, error) {
 		var r RunSummary
+		if taskBytes == SearchRunSummaries {
+			scanErr := row.Scan(&r.ID, &r.Parent, &r.MemberID, &r.Status, &r.Activity, &r.Reason, &r.Protected, &r.Task, &r.Title, &r.Branch, &r.BranchSource)
+			if r.Task == "" {
+				r.Untasked, r.Task = true, r.Title
+			}
+			r.TaskBytes = len(r.Task)
+			return &r, scanErr
+		}
 		return &r, row.Scan(&r.ID, &r.Parent, &r.MemberID, &r.Status, &r.Activity, &r.Reason, &r.Protected, &r.Task, &r.TaskBytes, &r.Untasked)
 	})
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -54,9 +55,11 @@ type Entry struct {
 // means the diff event carried no scope, and the run is left out of the
 // overlap view rather than matched against unrelated repositories.
 type runState struct {
-	workspace domain.WorkspaceID
-	files     map[string]struct{}
-	live      bool
+	workspace  domain.WorkspaceID
+	files      map[string]string // immutable path -> change kind
+	base, tree string
+	revision   uint64
+	live       bool
 }
 
 // Index tracks file overlap across active runs. It consumes run.diff
@@ -73,6 +76,7 @@ type Index struct {
 
 	mu        sync.Mutex
 	state     map[domain.RunID]*runState
+	revision  uint64
 	announced map[domain.RunID]events.OverlapPayload
 	sub       events.Subscription
 	closed    bool
@@ -216,19 +220,24 @@ func (i *Index) apply(e events.Event) bool {
 		if p.NotCurrent != nil {
 			return i.clear(e.RunID)
 		}
-		files := make(map[string]struct{}, len(p.Files))
+		files := make(map[string]string, len(p.Files))
 		for _, f := range p.Files {
-			files[f.Path] = struct{}{}
+			files[f.Path] = f.Status
 		}
 		i.mu.Lock()
 		st := i.state[e.RunID]
 		if st == nil {
 			st = &runState{}
 			i.state[e.RunID] = st
-		} else if st.live && st.workspace == e.WorkspaceID && maps.Equal(st.files, files) {
+		}
+		// Same paths can acquire a line conflict without a new overlap.
+		st.base, st.tree = p.Base, p.Tree
+		if st.live && st.workspace == e.WorkspaceID && maps.Equal(st.files, files) {
 			i.mu.Unlock()
 			return false
 		}
+		i.revision++
+		st.revision = i.revision
 		st.workspace, st.files, st.live = e.WorkspaceID, files, true
 		i.mu.Unlock()
 		return true
@@ -279,6 +288,49 @@ func (i *Index) Overlaps(ctx context.Context) ([]Entry, error) {
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].RunID < out[b].RunID })
 	return out, nil
+}
+
+// MatchingFiles searches the latest usable snapshots, including files that
+// only one session has touched. The caller filters by live peer permissions.
+func (i *Index) MatchingFiles(workspace domain.WorkspaceID, path string, words []string) map[domain.RunID][]string {
+	matches := make(map[domain.RunID][]string)
+	// apply replaces whole file sets. Hold the radar lock only to take a
+	// reference, never while scanning a workspace for search words.
+	type snapshot struct {
+		id    domain.RunID
+		files map[string]string
+	}
+	var search []snapshot
+	i.mu.Lock()
+	for id, st := range i.state {
+		if !st.live || st.workspace != workspace || workspace == "" {
+			continue
+		}
+		if path != "" {
+			if _, ok := st.files[path]; ok {
+				matches[id] = []string{path}
+			}
+			continue
+		}
+		if len(st.files) != 0 {
+			search = append(search, snapshot{id, st.files})
+		}
+	}
+	i.mu.Unlock()
+	for _, s := range search {
+		id := s.id
+		for file := range s.files {
+			lower := strings.ToLower(file)
+			for _, word := range words {
+				if strings.Contains(lower, word) {
+					matches[id] = append(matches[id], file)
+					break
+				}
+			}
+		}
+		sort.Strings(matches[id])
+	}
+	return matches
 }
 
 // Snapshot returns the latest complete diff file set for one active run.

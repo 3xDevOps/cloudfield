@@ -58,11 +58,11 @@ test('a member shares their agent account and a teammate launches on it', async 
       await bobPage.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
       const dialog = bobPage.getByRole('region', { name: 'New session' })
       await expect(dialog).toBeVisible()
-      await dialog.getByRole('button', { name: /^More options/ }).click()
       return dialog
     }
     const chooseAliceAccount = async (dialog: Locator) => {
-      await dialog.getByRole('combobox', { name: 'Account' }).click()
+      await dialog.getByRole('button', { name: /^Account:/ }).click()
+      await dialog.page().getByRole('combobox', { name: 'Account' }).click()
       await bobPage.getByRole('option', { name: aliceName, exact: true }).click()
     }
 
@@ -71,7 +71,7 @@ test('a member shares their agent account and a teammate launches on it', async 
     await bobPage.goto(bob.url)
     let dialog = await openLaunch()
     await expect(dialog.getByRole('combobox', { name: 'Agent' })).toBeVisible()
-    await expect(dialog.getByRole('combobox', { name: 'Account' })).toHaveCount(0)
+    await expect(dialog.getByRole('button', { name: /^Account:/ })).toHaveCount(0)
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     await expect(dialog).toBeHidden()
 

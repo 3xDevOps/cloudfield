@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import type * as React from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { VList, type CacheSnapshot, type VListHandle } from 'virtua'
-import { ArrowDown } from '@/components/icons'
+import { ArrowDown, ChevronUp } from '@/components/icons'
 import { StreamField } from '@/components/stream-field'
 import { useLanding } from '@/components/launch/launch-leave'
 import type { Tone } from '@/components/ui/status-dot'
@@ -68,6 +68,8 @@ useStore.subscribe((state, previous) => {
   for (const runID of measured.keys()) if (!(runID in state.runs)) measured.delete(runID)
 })
 const historyViewports = 3
+/** Pixels of rows mounted ahead of a scroll, so their pictures are read and take their height before they show. */
+const readAhead = 2000
 const userScrollWindow = 600
 const scrollKeys = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', 'Tab'])
 const onControl = (target: EventTarget) => target instanceof Element && target.closest('button, input, textarea, select, [role="button"]') !== null
@@ -215,7 +217,7 @@ function SessionWelcome({ run, agentName }: { run: RunRecord; agentName: string 
   const workspace = useStore((s) => s.workspaces[run.workspace_id]?.name ?? run.workspace_id)
   const owner = useStore((s) => memberName(s, run.member_id))
   return (
-    <section aria-label="Session overview" className="flex min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-6 [scrollbar-gutter:stable_both-edges]">
+    <section aria-label="Session overview" className="flex min-h-0 flex-1 overflow-y-auto px-4 pt-6 pb-[calc(var(--composer-height)+1.5rem)] [scrollbar-gutter:stable_both-edges]">
       <div className="field-plate m-auto flex w-full min-w-0 max-w-sm flex-col items-center gap-6">
         <div
           aria-hidden="true"
@@ -292,6 +294,42 @@ function LoadingChat() {
           </div>
         </div>
       ))}
+    </div>
+  )
+}
+
+function SessionNotices({ children }: { children: React.ReactNode }) {
+  const rows = useRef<HTMLDivElement>(null)
+  const [count, setCount] = useState(0)
+  const [expanded, setExpanded] = useState(false)
+  useLayoutEffect(() => {
+    const node = rows.current!
+    // Each notice decides whether it applies, including after asynchronous checks.
+    const update = () => {
+      setCount(node.childElementCount)
+      if (node.childElementCount < 2) setExpanded(false)
+    }
+    update()
+    const observer = new MutationObserver(update)
+    observer.observe(node, { childList: true })
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <div className={cn(sessionColumn, 'relative')}>
+      <div data-slot="session-notices" className="pointer-events-auto relative origin-bottom rounded-t-composer bg-soft ring-seam transition-transform duration-150 ease-standard motion-reduce:transition-none has-[>div:empty]:scale-y-0 has-[div:not(:empty)]:-mb-3.5 has-[div:not(:empty)]:pb-3.5 has-[div:not(:empty)]:ring-1">
+        <div ref={rows} className={cn(
+          'flex max-h-[45dvh] flex-col-reverse overflow-auto rounded-t-composer [&>[data-slot=callout]]:rounded-none [&>[data-slot=callout]]:bg-soft [&>[data-slot=callout]]:shadow-none [&>[data-slot=callout]]:ring-0 [&>*]:shrink-0',
+          !expanded && '[&>:not(:first-child)]:hidden',
+          count > 1 && '[&>:first-child]:pr-14',
+        )}>
+          {children}
+        </div>
+        {count > 1 && (
+          <Button size="sm" variant="ghost" className="absolute right-1 bottom-5" aria-expanded={expanded} aria-label={expanded ? 'Hide other notices' : 'Show other notices'} onClick={() => setExpanded(!expanded)}>
+            +{count - 1}<ChevronUp aria-hidden className={cn(expanded && 'rotate-180')} />
+          </Button>
+        )}
+      </div>
     </div>
   )
 }
@@ -508,6 +546,18 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
   const drop = useComposerDrop()
   const view = useRef<HTMLDivElement>(null)
 
+  const footer = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const pane = view.current
+    const box = footer.current
+    if (!pane || !box) return
+    const measure = () => pane.style.setProperty('--composer-height', box.offsetHeight + 'px')
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [])
+
   // The log's first row is the view's top unless a notice sits above it.
   return (
     <div ref={view} className="@container/chat relative isolate flex h-full min-h-0 flex-col" {...drop.handlers}>
@@ -554,10 +604,13 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
           role="log"
           aria-live="off"
           aria-label="Chat"
-          className="min-h-0 flex-1"
+          className="min-h-0 flex-1 scroll-pb-[calc(var(--composer-height)+1rem)] [mask-image:linear-gradient(black_calc(100%_-_var(--composer-height)_-_1rem),transparent_calc(100%_-_var(--composer-height)))]"
           style={loading || (enhanced && count === 0) ? { display: 'none' } : undefined}
           data={older ? [null, ...flat] : flat}
           shift={shift}
+          bufferSize={readAhead}
+          // virtua looks no rows ahead while it estimates row sizes, and without this it starts again from kept ones.
+          itemSize={cache && 40}
           keepMounted={focusedIndex >= 0 ? [focusedIndex + Number(older)] : undefined}
           onScroll={(offset) => {
             const handle = list.current
@@ -591,11 +644,15 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
               role="article"
               aria-posinset={index + (older ? 0 : 1)}
               aria-setsize={flat.length}
-              onFocus={() => setFocused(item.key)}
+              onFocus={(event) => {
+                setFocused(item.key)
+                const target = event.target
+                if (target.matches(':focus-visible')) target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+              }}
               onBlur={(event) => {
                 if (!event.currentTarget.contains(event.relatedTarget)) setFocused(null)
               }}
-              className={cn(sessionColumn, rowGap(item), index === count - 1 && 'pb-4', index === 0 && 'pt-6.5')}
+              className={cn(sessionColumn, 'min-w-0 overflow-x-clip', rowGap(item), index === count - 1 && 'pb-[calc(var(--composer-height)+1rem)]', index === 0 && 'pt-6.5')}
             >
               <RunFileLinks run={run}>
                 <TimelineRow item={item} ctx={ctx} />
@@ -606,22 +663,24 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
         {notesWide && <NotesRail run={run} room={room} />}
         {/* Over the thread's end, out of the layout: a row of its own would resize the log each time it came and went. */}
         {!following && count > 0 && !loading && (
-          <Button variant="secondary" size="sm" className="absolute bottom-2 left-1/2 -translate-x-1/2 animate-fade-in rounded-full bg-raised text-ui-sm shadow-overlay motion-reduce:animate-none" onClick={jumpToLatest}>
+          <Button variant="secondary" size="sm" className="absolute bottom-[calc(var(--composer-height)+0.5rem)] left-1/2 -translate-x-1/2 animate-fade-in rounded-full bg-raised text-ui-sm shadow-overlay motion-reduce:animate-none" onClick={jumpToLatest}>
             <ArrowDown />
             Jump to latest
           </Button>
         )}
       </div>
-      <div className={cn(sessionColumn, 'flex flex-col gap-2 pb-2 empty:hidden')}>
-        {enhanced && <SessionFailureCallout run={run} session={session} switchable={switchable} shells={shells} nav={nav} />}
-        {enhanced && <StallCallout run={run} agent={agent} rows={rows} nav={nav} />}
-        <SleepCallout run={run} opensUp />
-        {!changesBeside && <ChangesNote run={run} go={nav.go} />}
+      <div ref={footer} className="pointer-events-none absolute inset-x-0 bottom-0 [&_button]:pointer-events-auto [&_[data-slot=composer-frame]>*]:pointer-events-auto [&_section]:pointer-events-auto has-[[data-slot=session-notices]>div:not(:empty)]:[&_[data-slot=composer-shelf]]:w-full">
+        {!notesWide && <NotesStrip run={run} room={room} className={cn(sessionColumn, 'pb-2')} />}
+        <TypingIndicator runID={run.id} className={cn(sessionColumn, 'pb-2')} />
+        <SessionNotices key={run.id}>
+          {enhanced && <SessionFailureCallout run={run} session={session} switchable={switchable} shells={shells} nav={nav} />}
+          {enhanced && <StallCallout run={run} agent={agent} rows={rows} nav={nav} />}
+          <SleepCallout run={run} opensUp />
+          {!changesBeside && <ChangesNote run={run} go={nav.go} />}
+          <FinishBox run={run} />
+        </SessionNotices>
+        <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} shelf={<SessionShelf run={run} go={nav.go} changes={!changesBeside} />} tray={<SessionTray run={run} go={nav.go} changes={!changesBeside} active={active && !covered} openDetails={() => nav.reveal('details-people')} repo={repo} onBranch={() => nav.reveal('details-branches')} />} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} />
       </div>
-      {!notesWide && <NotesStrip run={run} room={room} className={cn(sessionColumn, 'pb-2')} />}
-      <FinishBox run={run} className={cn(sessionColumn, 'pb-2')} />
-      <TypingIndicator runID={run.id} className={cn(sessionColumn, 'pb-2')} />
-      <Composer run={run} agent={agent} room={room} textarea={textarea} autoFocus={focusComposer} onFocusChange={onComposing} dock={dock || undefined} shelf={<SessionShelf run={run} go={nav.go} changes={!changesBeside} />} tray={<SessionTray run={run} go={nav.go} changes={!changesBeside} active={active && !covered} openDetails={() => nav.reveal('details-people')} repo={repo} onBranch={() => nav.reveal('details-branches')} />} onEscape={() => viewport.current?.focus()} onDropStatus={drop.reportStatus} />
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{announcement}</span>
       {drop.overlay}
     </div>

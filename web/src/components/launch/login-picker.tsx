@@ -1,3 +1,4 @@
+import { OptionValue } from './option-value'
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { creditsRefused, kindWords, loginAgent, usageLimited } from '@/components/agents/agent-logins'
 import { Coins, KeyRound, Plus } from '@/components/icons'
@@ -102,8 +103,7 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
   return (
     <Select value={known ? value || automatic : ''} onOpenChange={(open) => { listOpen.current = open }} onValueChange={(next) => next === addLogin ? listOpen.current && onAdd?.() : onChange(next === automatic ? '' : next)} disabled={disabled}>
       <SelectTrigger look="pill" aria-label="Login">
-        <KeyRound aria-hidden className="size-3.5 text-icon-faint" />
-        <SelectValue placeholder="Pick a login" />
+        <OptionValue icon={<KeyRound className="size-4" />} caption="Login"><SelectValue placeholder="Pick a login" /></OptionValue>
       </SelectTrigger>
       <SelectContent className="w-72 max-w-[calc(100vw-16px)]">
         <SelectItem value={automatic} description={first ? `Tries ${first.name} first` : undefined}>Automatic</SelectItem>

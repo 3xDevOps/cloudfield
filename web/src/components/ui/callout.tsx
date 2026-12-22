@@ -1,3 +1,4 @@
+import { NoticeActions } from '@/components/ui/notice-actions'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type * as React from 'react'
 import { CircleAlert, CircleCheck, CircleX, Info, Pause, TriangleAlert } from '@/components/icons'
@@ -98,11 +99,13 @@ export function Callout({
 }
 
 /** A callout folded to one row: the title, then `inline` while folded, then the actions. `children` open behind the row's arrow, above the row unless `opensUp` is false; `note` stays shown under the row. */
-export function CalloutRow({ tone, title, inline, actions, note, defaultOpen = false, opensUp = true, children }: {
+export function CalloutRow({ mark, tone, title, inline, actions, menuLabel, note, defaultOpen = false, opensUp = true, children }: {
   tone: NoticeTone
   title: React.ReactNode
+  mark?: React.ReactNode
   inline?: React.ReactNode
   actions: React.ReactNode
+  menuLabel?: string
   note?: React.ReactNode
   defaultOpen?: boolean
   opensUp?: boolean
@@ -111,6 +114,29 @@ export function CalloutRow({ tone, title, inline, actions, note, defaultOpen = f
   const [open, setOpen] = useState(defaultOpen)
   const panelID = useId()
   const { text } = toneClasses(tone)
+  if (mark && opensUp) {
+    return (
+      <Callout tone={tone} role={tone === 'failed' ? 'alert' : undefined} icon={false} className="@container/notice min-h-0 bg-soft px-2 py-1">
+        <div id={panelID} hidden={!open} className="max-h-[35dvh] overflow-auto py-2 text-ui-sm wrap-anywhere">
+          {children}
+        </div>
+        <div className="flex min-h-8 items-center gap-2">
+          <span aria-hidden className={cn('shrink-0 [&_svg]:size-4', text)}>{mark}</span>
+          <div className="min-w-0 flex-1">
+            <WorkGroup
+              summary={<><span data-notice-title className={cn('font-medium', text)}>{title}</span>{!open && inline && <> / {inline}</>}</>}
+              expanded={open}
+              controls={panelID}
+              opensUp
+              onToggle={() => setOpen(!open)}
+            />
+          </div>
+          {actions && <NoticeActions label={menuLabel}>{actions}</NoticeActions>}
+        </div>
+        {note && <p className="text-ui-sm text-muted">{note}</p>}
+      </Callout>
+    )
+  }
   const summary = <span className="line-clamp-2 @max-xl:line-clamp-3"><span className={cn('font-medium', text === 'text-muted' ? 'text-text' : text)}>{title}</span>{!open && inline && <> / {inline}</>}</span>
   // A fixed room above the first line, whatever the line count, so the room under the buttons can match it.
   const line = 'min-h-0 py-1 coarse:min-h-0 coarse:py-3.5'

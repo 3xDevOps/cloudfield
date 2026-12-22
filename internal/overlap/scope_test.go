@@ -19,6 +19,30 @@ func (f *fakeLookup) ListActiveRuns(context.Context) ([]*domain.Run, error) { re
 // oneWorkspace is the single-workspace case: every run in workspace w1.
 var oneWorkspace = &fakeLookup{}
 
+func TestFindChangedFileBeforeOwnEdit(t *testing.T) {
+	idx := NewIndex(nil, oneWorkspace, nil)
+	for _, r := range []domain.RunID{"mine", "other"} {
+		idx.apply(events.Event{WorkspaceID: domain.WorkspaceID(r), RunID: r, Payload: events.RunDiffPayload{
+			Files: []events.FileDiffStat{{Path: "src/Account.go"}},
+		}})
+	}
+	for _, paths := range []map[domain.RunID][]string{
+		idx.MatchingFiles("mine", "src/Account.go", nil),
+		idx.MatchingFiles("mine", "", []string{"account"}),
+	} {
+		if len(paths) != 1 || len(paths["mine"]) != 1 || paths["mine"][0] != "src/Account.go" {
+			t.Fatalf("before any overlap, got %v", paths)
+		}
+	}
+	if paths := idx.MatchingFiles("mine", "src/account.go", nil); len(paths) != 0 {
+		t.Fatalf("exact lookup folded path case: %v", paths)
+	}
+	idx.apply(events.Event{WorkspaceID: "mine", RunID: "mine", Payload: events.RunDiffPayload{NotCurrent: &events.DiffNotCurrent{Error: "missing checkout"}}})
+	if paths := idx.MatchingFiles("mine", "src/Account.go", nil); len(paths) != 0 {
+		t.Fatalf("lookup returned stale paths: %v", paths)
+	}
+}
+
 // TestOverlapIsScopedToWorkspace pins the only scope in which two runs can
 // really conflict: the same workspace, which is the same git repository.
 // Files like README.md exist in every repo, so runs in different workspaces

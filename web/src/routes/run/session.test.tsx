@@ -198,7 +198,7 @@ describe('the Enhanced session view', () => {
     act(() => useStore.getState().noteDiffSnapshot('run_1', diffSnapshot('2026-08-14T10:06:00Z', {
       files: [], not_current: { since: '2026-08-14T10:06:00Z', error: 'git diff: exit status 128' },
     })))
-    const note = await screen.findByText(/^Diff not current since /)
+    const note = await screen.findByText(/^Diff not current since /, { selector: '[data-slot=callout] span' })
     expect(note.closest('[data-slot="composer-shelf"], [data-slot="composer-tray"]')).toBeNull()
     expect(note.compareDocumentPosition(screen.getByRole('combobox', { name: 'Message the agent' }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   })
@@ -692,12 +692,12 @@ describe('the Enhanced session view', () => {
     } as typeof Element.prototype.scrollTo)
     open()
     acpSocket().open({}, [
-      start, prompt, ...Array.from({ length: 40 }, (_, n) => say(1, 'assistant', `Reply ${n}`)),
+      start, prompt, ...Array.from({ length: 120 }, (_, n) => say(1, 'assistant', `Reply ${n}`)),
       item('turn_end', 1, { stop_reason: 'end_turn' }),
     ])
     const log = await screen.findByRole('log', { name: 'Chat' })
     act(() => useStore.getState().upsertRoomMessage(roomMessage({ id: 'msg_first', kind: 'steer_request', body: 'Round the totals', agent_delivery: 'delivered', created_at: prompt.time })))
-    expect(await within(log).findByText('Reply 39')).toBeDefined()
+    expect(await within(log).findByText('Reply 119')).toBeDefined()
     expect(within(log).queryByText('Round the totals')).toBeNull()
     act(() => useStore.getState().revealSessionRow('run_1', `message:1:${prompt.message!.message_id}`))
     expect(await within(log).findByText('Round the totals')).toBeDefined()

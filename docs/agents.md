@@ -572,7 +572,7 @@ logins**. Each row shows its method and any remaining ChatGPT usage.
 **Remove** on the login you chose.
 
 On the **New session** page, choose Codex, check that your own account is
-picked under **More options**, then choose the name in the **Login** menu
+picked under **Account**, then choose the name in the **Login** menu
 under the task box. New sessions start with **Default login** unless you
 choose a private login. On a phone, **New session** in **Private Codex logins**
 opens the same page.
