@@ -97,9 +97,10 @@ func lineBody(n *need) string {
 
 // keptOf is the need of the checkouts the server keeps for run, an ended
 // session, named by how many are kept, since the oldest of them its owner
-// was not told of.
+// was not told of. An attached subsession's is its parent's to settle, and
+// never pushed.
 func (s *Service) keptOf(ctx context.Context, run *domain.Run, n *need) (*need, error) {
-	if run.Worktree == "" || run.ArchivedAt != nil {
+	if run.Worktree == "" || run.ArchivedAt != nil || run.OutcomeHeld() {
 		return n, nil
 	}
 	rows, err := s.store.ListPublishRefusals(ctx, run.ID)

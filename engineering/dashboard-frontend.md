@@ -739,7 +739,10 @@ list, here and in the desktop sidebar, reads the session of each `ended` item
 that the store does not hold, with the sessions it is listed under
 (`useEndedRuns`), since a session the server ended may be older than the
 first page of finished sessions a load reads, or a subsession. A desktop
-window that has not read `attention.list` reads it once for this. A read
+window that has not read `attention.list` reads it once for this, and again
+when a session ends, reopens or is archived or its kept checkout changes
+(`useKeptRefresh`), since only the list groups subsessions' kept checkouts
+under their ended parent. A read
 that answers after the run list was replaced (a change of access) or the
 identity changed is dropped, and one that answers after a
 `run.finish_opened` for its session leaves the session opened. An archive
@@ -2810,7 +2813,7 @@ Without an item the rule stands in for `endedItem` in
 `internal/sshd/attention.go`: the owner's session, not `failed` with
 `outcome_unseen`, ended within 7 days of `status_changed_at` on the
 server's clock, and an attached subsession only once the store holds its
-parent as ended. Only the item can say the branch holds unmerged work. An attached subsession's
+parent as ended and until the list is read. Only the item can say the branch holds unmerged work. An attached subsession's
 success or failure is for its parent agent only (`outcomeHeld` in
 `src/lib/needs-you.ts`, [failure-handling.md](../docs/failure-handling.md#needs-you)),
 so it never counts either: the family stays in its parent's group and counts
@@ -2848,6 +2851,7 @@ they come from the room, which the session's `state` does not cover, so push and
 | `state` `needs-you` with a `disk limit: ` reason, which only an older server wrote when it removed a sandbox at its disk limit | owner | the reason as written, with **Open**, which **Resume** replaces where the session can resume |
 | `state` `needs-you`, any other reason: a permission or question not loaded yet | owner | Open the session to see its request, with **Open** |
 | `state` `failed` with `outcome_unseen` (labelled Failed) | owner | Agent reported failure; review the result / the reason: Turn failed: … |
+| An ended, unarchived session the server's `checkout-kept` item names (the store's `keptItems`), or a top-level or detached one with a kept checkout; an attached subsession without an item only until the list is read, once the store holds its parent as ended | owner | the item's reason: Checkout kept for branch …: … / Checkouts kept for 3 subsessions, with **Open** |
 | `interrupted`, or `failed` without `outcome_unseen`, unopened (labelled Interrupted or Failed) | owner | Ended by a server restart before it finished · open it to see where it stopped / Ended: … before it finished · …, `Ended: failed` for no reason, with **Open** |
 
 Failed and Disconnected rows show their reason in full-contrast text, as a
@@ -3618,8 +3622,8 @@ A note under the pills says which of the two match that session. A workspace
 chosen here affects only this launch. If the chosen workspace is deleted
 while the page is open, Launch turns off and a callout says so; the task is
 kept. With no workspace at all a note says so and offers **Add a
-workspace**, which opens Manage workspaces. A refusal shows above the box
-and scrolls into view. While the on-screen keyboard is up the phone tab bar
+workspace**, which opens Manage workspaces. A refusal shows first among the
+notes under the options, so the box stays put, and scrolls into view. While the on-screen keyboard is up the phone tab bar
 hides, and the page pads its end by the keyboard's height, so the box and
 **Launch** can be scrolled above it.
 
@@ -4387,6 +4391,10 @@ checkouts. Expand it for the affected backup branches, Git errors with
 not boot if the timeline says. Identical checkout errors share a block.
 The details scroll independently of the summary and actions. A kept
 checkout also has an expandable summary in the owner's **Needs you** list.
+An item with `kept` is one card under the ended parent: its own checkout
+under **This session**, then **Subsessions** with their count, each with its
+branches, a summary that folds open to the reason, **Resume** and
+**Discard…**. Past five rows it offers **Show N more**.
 The header and session tree keep the session's review state or outcome.
 
 **Publish again** makes one `run.republish` call for all retryable branches

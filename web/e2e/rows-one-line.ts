@@ -20,7 +20,7 @@ import { history, serveHistory } from './session-history'
  * box with its tools row and the strip under it, and a session's top bar.
  * Each fix deletes its line, and the list ends empty.
  */
-const open = ['[class*="@container/composer"]', '[data-slot=composer-tray]', '[class*="@container/views"]']
+export const open = ['[class*="@container/composer"]', '[data-slot=composer-tray]', '[class*="@container/views"]']
 
 export async function walkRows(page: Page, aether: Aether, widths: number[], phone: boolean) {
   const alice = await aether.member('alice')

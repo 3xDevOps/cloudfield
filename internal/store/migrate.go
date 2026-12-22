@@ -5009,7 +5009,10 @@ CREATE TABLE run_handovers (
 	// v213: the used percent at which sessions stop choosing a login; 100 is
 	// no limit but its plan's.
 	`ALTER TABLE agent_logins ADD COLUMN usage_limit INTEGER NOT NULL DEFAULT 100 CHECK (usage_limit BETWEEN 5 AND 100);`,
-	// v214: the sessions whose VM is made on workers the server does not
+	// v214: a subsession's kept checkout is its open parent's to settle.
+	// parent_told_at, in nanoseconds, is when that parent was told of it.
+	`ALTER TABLE run_publish_refusals ADD COLUMN parent_told_at INTEGER;`,
+	// v215: the sessions whose VM is made on workers the server does not
 	// choose (store/worker_placement_linux.go). Such a session's
 	// runs.machine is never '': it is its worker's name while one holds
 	// its VM and 'workers:none' while none does, so nothing takes the

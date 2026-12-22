@@ -4,21 +4,23 @@ import { DecisionButtons, type DecisionAnswers } from '@/components/decision-but
 import { deliveryLabel } from '@/components/palette/inject-dialog'
 import { AgentGlyph } from '@/components/ui/agent-glyph'
 import { Button } from '@/components/ui/button'
-import { CodeBlock } from '@/components/ui/code'
+import { Code, CodeBlock } from '@/components/ui/code'
 import { IconTile } from '@/components/ui/icon-tile'
+import { InsetList, InsetListItem } from '@/components/ui/inset-list'
 import { RelativeTime } from '@/components/ui/relative-time'
 import { Clamped, listedRequest, RequestCard } from '@/components/ui/request-card'
 import { AnswerRows, listedFooter, RequestAction, RequestActions, RequestFooter } from '@/components/ui/request-choice'
+import { RequestSection } from '@/components/ui/request-section'
 import { StateBadge, type Mark, type Tone } from '@/components/ui/status-dot'
 import { Textarea } from '@/components/ui/textarea'
-import { KeptCheckouts, useMayDiscard } from '@/components/unpublished-branches'
+import { KeptCheckouts, KeptReason, useMayDiscard } from '@/components/unpublished-branches'
 import { type Always, api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { useCanResume } from '@/lib/resume'
 import { memberName } from '@/lib/member-name'
 import { needsYouConditions, openAction, plainNeedsInputAction, replyAnswers, replyRefused, stallInReason, stallOf, type PrimaryAction } from '@/lib/needs-you'
 import type { AttentionItem, RoomPostResult, RunInputRespondResult } from '@/lib/types'
-import { noLongerAnswers, targetRoute, useRowResume } from '@/routes/board/card-action'
+import { noLongerAnswers, ResumeIfAllowed, targetRoute, useRowResume } from '@/routes/board/card-action'
 import { freshAttention, refreshAttention } from '@/routes/needs-you/attention'
 import { leadLine } from '@/routes/needs-you/lead-line'
 import { Held, Outcome, useQueued } from '@/routes/needs-you/queue'
@@ -512,9 +514,68 @@ function InterruptTurn({ run, held, note, onError }: { run: RunRecord; held: boo
 }
 
 /** A kept checkout's Discard, which asks first in the same dialog as the session's own Discard. */
-function DiscardKept({ run }: { run: RunRecord }) {
+function DiscardKept({ run, title }: { run: RunRecord; title?: string }) {
   const may = useMayDiscard(run)
-  return may ? <RequestAction label="Discard…" onClick={() => useStore.getState().openPaletteDialog('discard', run.id)} /> : null
+  return may ? <RequestAction label="Discard…" aria-label={title && `Discard… ${title}`} onClick={() => useStore.getState().openPaletteDialog('discard', run.id)} /> : null
+}
+
+type Kept = NonNullable<AttentionItem['kept']>[number]
+
+/** One session's kept checkouts, with the Resume and Discard that act on that session once its record loads. */
+function KeptRow({ runID, title, own = false, checkouts }: { runID: string; title: string; own?: boolean; checkouts: Pick<Kept, 'branch' | 'reason' | 'repository'>[] }) {
+  const run = useStore((s) => s.runs[runID])
+  const navigate = useStore((s) => s.navigate)
+  return (
+    <InsetListItem aria-label={own ? undefined : title} className="flex-col items-stretch gap-2.5 @min-[34rem]:flex-row @min-[34rem]:items-start">
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+        {!own && (
+          <Button variant="quiet" onClick={() => navigate('run', { runId: runID })} className="max-w-full self-start coarse:min-h-11 text-left font-medium whitespace-normal text-text">
+            <span className="line-clamp-2 wrap-anywhere">{title}</span>
+          </Button>
+        )}
+        {checkouts.map(({ branch, reason, repository }, index) => (
+          <KeptReason key={index} reason={reason}>
+            <p className="text-ui-sm wrap-anywhere text-muted"><Code>{branch}</Code>{repository && ` in ${repository}`}</p>
+          </KeptReason>
+        ))}
+      </div>
+      {run && (
+        <div className="flex shrink-0 gap-2 coarse:gap-3 max-md:[&>*]:flex-1">
+          <ResumeIfAllowed run={run} title={title} />
+          <DiscardKept run={run} title={title} />
+        </div>
+      )}
+    </InsetListItem>
+  )
+}
+
+const keptSection = 'md:@min-[21rem]:pl-14.5'
+const keptShown = 5
+
+/** The checkouts kept for an ended session's subsessions, one row a subsession, after its own. */
+function KeptGroup({ kept, own, runID, title }: { kept: Kept[]; own: Pick<Kept, 'branch' | 'reason'>[]; runID: string; title: string }) {
+  const [all, setAll] = useState(false)
+  const subsessions = new Map<string, Kept[]>()
+  for (const entry of kept) subsessions.set(entry.run_id, [...(subsessions.get(entry.run_id) ?? []), entry])
+  return (
+    <>
+      {own.length > 0 && (
+        <RequestSection label="This session" className={keptSection}>
+          <InsetList><KeptRow runID={runID} title={title} own checkouts={own} /></InsetList>
+        </RequestSection>
+      )}
+      <RequestSection label="Subsessions" count={subsessions.size} className={keptSection}>
+        <InsetList>
+          {Array.from(subsessions).slice(0, all ? undefined : keptShown).map(([id, checkouts]) => <KeptRow key={id} runID={id} title={checkouts[0]!.title} checkouts={checkouts} />)}
+        </InsetList>
+        {subsessions.size > keptShown && (
+          <Button variant="quiet" size="sm" className="self-start" aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? 'Show less' : `Show ${subsessions.size - keptShown} more`}
+          </Button>
+        )}
+      </RequestSection>
+    </>
+  )
 }
 
 /** The list's key for an item: a carried request is its own, every other request is its session's. */
@@ -554,6 +615,9 @@ export function AttentionCard({ item, focus }: { item: AttentionItem; focus?: ob
   const opens = action && action.kind === 'open' ? action.label : 'Open'
   const detail = shownDetail(item, reason)
   const checkouts = item.kind === 'checkout-kept' ? run?.publish_refusals?.filter((r) => r.outcome === 'checkout-kept') : undefined
+  // A deleted parent's item is named by one of the subsessions it lists.
+  const listsItself = item.kept?.some((entry) => entry.run_id === item.run_id)
+  const own = item.kept && !listsItself ? (checkouts ?? []).filter((r) => r.kept).map((r) => ({ branch: r.branch, reason: r.error || r.note })) : []
   const noteID = useId()
   // A carried session's start request is its owner's to answer, not an agent's permission: it is labelled as one, and
   // says in full why it waits and since when.
@@ -571,10 +635,15 @@ export function AttentionCard({ item, focus }: { item: AttentionItem; focus?: ob
             <span className="line-clamp-2">{item.title}</span>
           </Button>
         )}
-        lineage={leadLine(run)}
+        lineage={item.kept ? undefined : leadLine(run)}
         source={item.since && (start ? <span>Waiting <RelativeTime at={item.since} compact /></span> : <RelativeTime at={item.since} />)}
         badge={<StateBadge tone={badge.tone} mark={badge.mark}>{badge.word}</StateBadge>}
-        description={start ? (
+        description={item.kept ? (
+          <>
+            {!run && <p>{reason}</p>}
+            <p>Resume opens that session in a new sandbox. Discard deletes all its kept checkouts and any work saved only there.</p>
+          </>
+        ) : start ? (
           item.request?.carry_question ? <StartParts request={item.request} /> : detail && <p className="break-words text-text">{detail}</p>
         ) : (
           <>
@@ -615,15 +684,17 @@ export function AttentionCard({ item, focus }: { item: AttentionItem; focus?: ob
               <RequestActions>
                 {run && item.kind === 'conversation'
                   ? <ConversationAction run={run} label={action?.label ?? 'Open'} onOpen={openAction} />
-                  : run ? <OpenOrResume run={run} label={opens} onOpen={openAction} />
+                  : run && !item.kept ? <OpenOrResume run={run} label={opens} onOpen={openAction} />
                     : <RequestAction label={opens} onClick={openAction} />}
-                {run && item.kind === 'checkout-kept' && <DiscardKept run={run} />}
+                {run && item.kind === 'checkout-kept' && !item.kept && <DiscardKept run={run} />}
                 {queued.later}
               </RequestActions>
             )}
           </RequestFooter>
         )}
-      />
+      >
+        {item.kept && <KeptGroup kept={item.kept} own={own} runID={item.run_id} title={item.title} />}
+      </RequestCard>
     </li>
   )
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
@@ -66,9 +67,13 @@ func (s *Service) Notify(ctx context.Context, from, to domain.RunID, body, corre
 }
 
 // NotifyStored is Notify for a notice the server sends on its own clock: a
-// recipient with no sandbox keeps it unread, and none is started for it.
+// recipient with no sandbox keeps it unread, and none is started for it. A
+// recipient that ended is an error: it gets nothing.
 func (s *Service) NotifyStored(ctx context.Context, from, to domain.RunID, body, correlation, key string) error {
-	_, err := s.notifyRun(ctx, from, to, "", body, correlation, key, true, from != to)
+	reached, err := s.notifyRun(ctx, from, to, "", body, correlation, key, true, from != to)
+	if err == nil && !reached {
+		err = fmt.Errorf("notify session %s: it has ended", to)
+	}
 	return err
 }
 
@@ -152,17 +157,25 @@ func cleanNoticeText(text string, maxBytes int) string {
 		}
 		return ' '
 	}, text)
-	for len(text) > maxBytes {
-		runes := []rune(text)
-		text = string(runes[:len(runes)-1])
+	return cutText(text, maxBytes)
+}
+
+// cutText is the start of text, which is valid UTF-8, that whole characters
+// fill up to maxBytes.
+func cutText(text string, maxBytes int) string {
+	if len(text) <= maxBytes {
+		return text
 	}
-	return text
+	for maxBytes > 0 && !utf8.RuneStart(text[maxBytes]) {
+		maxBytes--
+	}
+	return text[:maxBytes]
 }
 
 func isChildMethod(method string) bool {
 	switch method {
 	case protocol.MethodChildOptions, protocol.MethodChildStart, protocol.MethodChildList,
-		protocol.MethodChildCancel, protocol.MethodChildFetch:
+		protocol.MethodChildCancel, protocol.MethodChildFetch, protocol.MethodChildDiscard:
 		return true
 	}
 	return false

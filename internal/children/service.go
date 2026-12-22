@@ -39,6 +39,11 @@ type Runs interface {
 	// completed one accepted; attached is asked where the close commits,
 	// and its error refuses it.
 	CloseForParent(ctx context.Context, run domain.RunID, actor domain.MemberID, outcome domain.RunStatus, attached func() error) error
+	// DiscardKeptForParent deletes the checkouts the server keeps of the
+	// ended child run on its parent's say-so and returns what each held;
+	// attached is asked while nothing can start in them, and its error
+	// refuses it.
+	DiscardKeptForParent(ctx context.Context, run, parent domain.RunID, attached func() error) ([]protocol.ChildKept, error)
 	DefaultMode(ctx context.Context, member, account domain.MemberID, harnessName string) (domain.LaunchMode, error)
 	// ReserveSpare returns the session ID of a spare session of member that
 	// a subsession can start as, for it to be reserved under, or "". launch
@@ -95,7 +100,8 @@ type Agents interface {
 
 // Mailer delivers a server-written message from one run to another and
 // wakes the recipient. NotifyStored is for a notice sent on a clock: a
-// recipient with no sandbox keeps it, and none is started for it.
+// recipient with no sandbox keeps it, and none is started for it. One that
+// ended gets nothing, which NotifyStored returns as an error.
 type Mailer interface {
 	Notify(ctx context.Context, from, to domain.RunID, body, correlation, key string) error
 	NotifyStored(ctx context.Context, from, to domain.RunID, body, correlation, key string) error
@@ -111,6 +117,8 @@ type Store interface {
 	store.Store
 	store.ChildStore
 	ReleasedTree(ctx context.Context, run domain.RunID) (artifact.Receipt, bool, error)
+	KeptUntoldParents(ctx context.Context) ([]domain.PublishRefusal, error)
+	TellKeptParent(ctx context.Context, run domain.RunID, keys []domain.RunID, at time.Time) error
 	GetRunMessageByIdempotency(ctx context.Context, from domain.RunID, key string) (*store.RunMessage, error)
 }
 
@@ -331,6 +339,9 @@ func (s *Service) reconcile(ctx context.Context) {
 	}
 	if err := s.noticeStopped(ctx); err != nil && ctx.Err() == nil {
 		slog.Warn("children: stopped notices failed", "error", err)
+	}
+	if err := s.noticeKept(ctx); err != nil && ctx.Err() == nil {
+		slog.Warn("subsessions: kept checkout notices failed", "error", err)
 	}
 	if err := s.publishWaiting(ctx); err != nil && ctx.Err() == nil {
 		slog.Warn("subsessions: publish waiting sessions", "error", err)

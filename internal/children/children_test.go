@@ -32,6 +32,9 @@ import (
 )
 
 type fakeRuns struct {
+	// discarded is each parent and the subsession whose kept checkout it
+	// discarded.
+	discarded []domain.RunID
 	// spare is the session ID of the spare session that waits for a
 	// subsession, and dropped those removed. A launch misses the spare
 	// while missed is set, which AwaitSpare clears after awaitGone.
@@ -212,6 +215,14 @@ func (f *fakeRuns) CloseForParent(ctx context.Context, run domain.RunID, _ domai
 	}
 	_, _, err := f.db.SetRunReview(ctx, run, domain.ReviewAccepted, "")
 	return err
+}
+
+func (f *fakeRuns) DiscardKeptForParent(_ context.Context, run, parent domain.RunID, attached func() error) ([]protocol.ChildKept, error) {
+	if err := attached(); err != nil {
+		return nil, err
+	}
+	f.discarded = append(f.discarded, parent+" discards "+run)
+	return []protocol.ChildKept{{Branch: "cloudfield/review", Reason: "a stash"}}, nil
 }
 
 func (f *fakeRuns) DefaultMode(_ context.Context, _, _ domain.MemberID, agent string) (domain.LaunchMode, error) {

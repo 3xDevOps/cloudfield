@@ -1,9 +1,8 @@
-import { OptionValue } from './option-value'
-import { Layers2 } from '@/components/icons'
 import { useCallback, useEffect, useState } from 'react'
 import { defaultFilter } from 'cmdk'
 import type * as React from 'react'
 import { Check, RefreshCw } from '@/components/icons'
+import { stationFold } from '@/components/launch/station-fold'
 import { Button } from '@/components/ui/button'
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverFieldTrigger } from '@/components/ui/popover'
@@ -86,9 +85,9 @@ export function ModelPicker({ harness, accountMemberID, value, onChange, disable
   return (
     <Popover modal open={open && !disabled} onOpenChange={(next) => { setOpen(next); if (!next) setSearch('') }}>
       <PopoverFieldTrigger look={look} disabled={disabled} className={className} {...trigger}>
-        {look === 'pill' ? <OptionValue icon={<Layers2 className="size-4" />} caption="Model">{!value && plainDefault ? 'Agent default' : label}</OptionValue> : <span className={cn('min-w-0 flex-1 truncate', !value && !plainDefault && !result?.default_label && 'text-muted')}>
-          {!value && plainDefault ? 'Agent default' : label}
-        </span>}
+        <span className={cn('min-w-0 flex-1 truncate', look !== 'pill' && !value && !plainDefault && !result?.default_label && 'text-muted')}>
+          {!value && plainDefault ? 'Agent default' : look === 'pill' && !value && result?.default_label ? <><span className={stationFold.model}>Agent default / </span>{result.default_label}</> : label}
+        </span>
       </PopoverFieldTrigger>
       <PopoverContent data-launch-option={look === 'pill' ? '' : undefined}
         align={align}

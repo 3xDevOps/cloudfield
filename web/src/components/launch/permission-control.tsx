@@ -1,7 +1,5 @@
-import { useId } from 'react'
-import { TriangleAlert } from '@/components/icons'
-import { Label } from '@/components/ui/label'
-import { ChoiceCard, RadioGroup } from '@/components/ui/radio'
+import { ShieldCheck, TriangleAlert, type LucideIcon } from '@/components/icons'
+import { LevelTrack, type LevelTone } from '@/components/ui/level-track'
 import type { Permission } from '@/lib/types'
 
 export const permissionFeature = 'permission'
@@ -28,25 +26,18 @@ export function permissionLabel(permission: Permission): string {
   return permissions.find((p) => p.value === permission)?.label ?? permission
 }
 
-export function PermissionControl({ value, onChange, disabled = false }: { value: Permission; onChange: (permission: Permission) => void; disabled?: boolean }) {
-  const id = useId()
-  return (
-    <div className="flex flex-col gap-1.5">
-      <Label asChild>
-        <p id={`${id}-label`}>Permission</p>
-      </Label>
-      <RadioGroup aria-labelledby={`${id}-label`} value={value} onValueChange={(next) => onChange(next as Permission)} disabled={disabled}>
-        {permissions.map((permission) => (
-          <ChoiceCard
-            key={permission.value}
-            value={permission.value}
-            label={permission.value === 'root'
-              ? <span className="inline-flex items-center gap-1.5">{permission.label}<TriangleAlert aria-hidden className="size-3.5 text-state-warning" /></span>
-              : permission.label}
-            description={permission.detail}
-          />
-        ))}
-      </RadioGroup>
-    </div>
-  )
+const looks: Record<Permission, { icon?: LucideIcon; tone: LevelTone }> = {
+  isolated: { icon: ShieldCheck, tone: 'safe' },
+  default: { tone: 'plain' },
+  root: { icon: TriangleAlert, tone: 'warning' },
+}
+
+export const permissionTone = (permission: Permission) => looks[permission].tone
+
+// Rising order; the tooltip keeps the whole detail, consequence included.
+const stops = [...permissions].reverse().map(({ value, label, detail }) => ({ value, label, hint: detail, ...looks[value] }))
+
+/** The sandbox tier as a track that fills from Isolated up to the chosen tier. */
+export function PermissionTrack({ value, onChange, disabled = false }: { value: Permission; onChange: (permission: Permission) => void; disabled?: boolean }) {
+  return <LevelTrack label="Sandbox access" stops={stops} value={value} onValueChange={onChange} disabled={disabled} />
 }

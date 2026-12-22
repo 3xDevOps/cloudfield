@@ -1606,13 +1606,5 @@ func cleanCoordText(text string, maxBytes int) string {
 		}
 		return ' '
 	}, text)
-	text = strings.Join(strings.Fields(text), " ")
-	for len([]byte(text)) > maxBytes {
-		runes := []rune(text)
-		if len(runes) == 0 {
-			return ""
-		}
-		text = string(runes[:len(runes)-1])
-	}
-	return text
+	return cutText(strings.Join(strings.Fields(text), " "), maxBytes)
 }

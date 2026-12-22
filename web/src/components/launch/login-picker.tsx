@@ -1,10 +1,12 @@
-import { OptionValue } from './option-value'
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { creditsRefused, kindWords, loginAgent, usageLimited } from '@/components/agents/agent-logins'
 import { Coins, KeyRound, Plus } from '@/components/icons'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Tooltip } from '@/components/ui/tooltip'
+import { note, type Note } from '@/components/launch/launch-note'
+import { stationFold } from '@/components/launch/station-fold'
 import type { Api } from '@/lib/api'
 import { message } from '@/lib/format'
 import type { AgentLogin, UsageProvider } from '@/lib/types'
@@ -73,13 +75,6 @@ function perUseReach(logins: AgentLogin[], start: AgentLogin | undefined) {
   return logins.filter((login) => login.automatic && login.per_use && login !== start)
 }
 
-/** Whether a launch with this Login choice can be billed per use, which LoginPicker spells out in its cost lines. */
-export function billedPerUse(logins: AgentLogin[], value: string, moves: boolean) {
-  const start = value ? logins.find((login) => login.id === value) : logins.find((login) => login.automatic)
-  if (value && !start) return false
-  return !!start?.per_use || (moves && perUseReach(logins, start).length > 0)
-}
-
 /**
  * Which of the member's own logins a launch starts on, as a pill in New session's options row; '' lets the server choose.
  * A `value` the list no longer holds shows no choice. `usage` is any login's usage already read, by login id, for its
@@ -102,9 +97,7 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
   const listOpen = useRef(false)
   return (
     <Select value={known ? value || automatic : ''} onOpenChange={(open) => { listOpen.current = open }} onValueChange={(next) => next === addLogin ? listOpen.current && onAdd?.() : onChange(next === automatic ? '' : next)} disabled={disabled}>
-      <SelectTrigger look="pill" aria-label="Login">
-        <OptionValue icon={<KeyRound className="size-4" />} caption="Login"><SelectValue placeholder="Pick a login" /></OptionValue>
-      </SelectTrigger>
+      <LoginTrigger value={!known ? 'Pick a login' : logins.find((login) => login.id === value)?.name ?? 'Automatic'} />
       <SelectContent className="w-72 max-w-[calc(100vw-16px)]">
         <SelectItem value={automatic} description={first ? `Tries ${first.name} first` : undefined}>Automatic</SelectItem>
         {logins.map((login) => (
@@ -121,18 +114,37 @@ export function LoginPicker({ logins, value, onChange, onAdd, addRefused, usage 
   )
 }
 
-/** What LoginPicker's choice does: where the session starts and moves, given `moves` and whether it may go to `otherAccounts`, and what it can be billed per use. */
-export function LoginHelp({ logins, value, usage = {}, now, moves, otherAccounts = false }: {
+/**
+ * The login as a pill on New session's mode line: its key, then the login, which folds away where the line has no
+ * room for it whole and is then said by the tooltip.
+ */
+export function LoginTrigger({ value }: { value: string }) {
+  return (
+    // On a wrapper, since a trigger takes the tooltip's open state as its own.
+    <Tooltip content={`Login: ${value}`}>
+      <span className="flex min-w-0">
+        <SelectTrigger look="pill" aria-label="Login" fold={stationFold.login} className="coarse:min-w-11 coarse:justify-center">
+          <KeyRound aria-hidden className="size-3.5" />
+          <span className={stationFold.login}><SelectValue placeholder="Pick a login" /></span>
+        </SelectTrigger>
+      </span>
+    </Tooltip>
+  )
+}
+
+/** What LoginPicker's choice does: where the session starts and moves, given `moves` and whether it may go to `otherAccounts`,
+ * then whether it can be billed per use, and to whom. */
+export function loginNotes({ logins, value, usage = {}, now, moves, otherAccounts = false }: {
   logins: AgentLogin[]
   value: string
   usage?: Record<string, UsageProvider | undefined>
   now: number
   moves: boolean
   otherAccounts?: boolean
-}) {
+}): Note[] {
   const first = logins.find((login) => login.automatic)
   const picked = logins.find((login) => login.id === value)
-  if (value !== '' && !picked) return null
+  if (value !== '' && !picked) return []
   const pickedLimit = picked && loginLimit(usage[picked.id], now, picked.usage_limit)
   const passedOver = logins.some((login) => login.automatic && login !== picked)
     ? ', so the session may start on your first other automatic login with usage left.'
@@ -154,12 +166,13 @@ export function LoginHelp({ logins, value, usage = {}, now, moves, otherAccounts
     : moves
       ? ''
       : `Starts on your first automatic login, even at its limit, and stays on it${never}.`
-  return (
-    <>
-      {help && <p className="text-ui-sm text-muted">{help}</p>}
-      {picked?.per_use && <CostLine>{picked.name} is billed per use to {payers([picked])}.</CostLine>}
-      {!picked && first?.per_use && <CostLine>Can start on {first.name}, billed per use to {payers([first])}.</CostLine>}
-      {moves && reach.length > 0 && <CostLine>Can move to {orList(reach.map((login) => login.name))}, billed per use to {payers(reach)}.</CostLine>}
-    </>
-  )
+  const costs = [
+    picked?.per_use && `${picked.name} is billed per use to ${payers([picked])}.`,
+    !picked && first?.per_use && `Can start on ${first.name}, billed per use to ${payers([first])}.`,
+    moves && reach.length > 0 && `Can move to ${orList(reach.map((login) => login.name))}, billed per use to ${payers(reach)}.`,
+  ].filter((line): line is string => !!line)
+  return [
+    ...(help ? [note('login-help', { tone: 'neutral', title: help })] : []),
+    ...(costs.length ? [note('billed', { tone: 'neutral', title: 'Billed per use', children: costs.map((line) => <CostLine key={line}>{line}</CostLine>) })] : []),
+  ]
 }

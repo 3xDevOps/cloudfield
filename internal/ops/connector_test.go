@@ -1589,6 +1589,28 @@ func unreadable(err error) func(json.RawMessage) (any, error) {
 	return func(json.RawMessage) (any, error) { return nil, err }
 }
 
+// A kept checkout's row names its subsessions, whose words are untrusted,
+// up to a cap its reason counts past.
+func TestNeedsAttentionListsKeptSubsessions(t *testing.T) {
+	f := newFake(t)
+	kept := make([]protocol.AttentionKept, maxKept+1)
+	for i := range kept {
+		kept[i] = protocol.AttentionKept{RunID: fmt.Sprintf("run-%d", i), Title: "review", Branch: "cloudfield/review", Reason: strings.Repeat("s", maxReport+50)}
+	}
+	f.answers[protocol.MethodAttentionList] = returns(protocol.AttentionListResult{Items: []protocol.AttentionItem{
+		{Kind: protocol.AttentionKindCheckoutKept, RunID: "run-lead", WorkspaceID: "ws-1", Reason: "Checkouts kept for 11 subsessions", Kept: kept},
+	}})
+	_, out := run(t, connectorSession(t, f), "aether_needs_attention", nil)
+	untrusted := out["items"].([]any)[0].(map[string]any)["untrusted"].(map[string]any)
+	rows, _ := untrusted["kept"].([]any)
+	if len(rows) != maxKept || untrusted["reason"] != "Checkouts kept for 11 subsessions" {
+		t.Fatalf("untrusted = %v, want %d subsessions under a reason that counts them all", untrusted, maxKept)
+	}
+	if row := rows[0].(map[string]any); row["run_id"] != "run-0" || row["branch"] != "cloudfield/review" || row["reason"] != clip(kept[0].Reason, maxReport) {
+		t.Fatalf("a kept subsession = %v, want its id and branch, and its reason cut", row)
+	}
+}
+
 // The server cuts the reason a blocked report puts on its session at 256
 // characters, label included, and marks nothing. An item whose reason shows
 // the start of its session's newest report and not its end says where the
