@@ -396,7 +396,9 @@ type Ask struct {
 	// Kind is the caller's finding, as wakepool.Ask has it.
 	Kind wakepool.Kind
 	// Key names this start or wake and no other of the session: the call
-	// it serves, sent again, has the same key.
+	// it serves, sent again, has the same key. Only the session's latest
+	// attempt is known by its key: a call older than that is answered
+	// from the caller's own record, and never asks again.
 	Key string
 	// Sandboxes is how many sandboxes with a disk a start adds to those
 	// the census counts: 0 where its disks are on the machine already.
@@ -451,9 +453,16 @@ func (a *Accounts) Begin(ask Ask) (Answer, error) {
 			d, err := a.pool.Acquire(wakepool.Ask{Hold: hold, Kind: ask.Kind, Unattended: ask.Unattended, Now: ask.Now})
 			return Answer{Decision: d, Hold: hold}, err
 		}
-	case e != nil && e.State != stateEnded:
+	case e.floor():
 		return Answer{}, wakepool.ErrBusy
 	default:
+		// An attempt that waits holds nothing: another start or wake of
+		// the session takes its place.
+		if e != nil && e.State == stateWaiting {
+			if err := a.giveUp(e); err != nil {
+				return Answer{}, err
+			}
+		}
 		if e != nil && e.Generation == ask.Generation {
 			hold.Attempt = e.Attempt + 1
 		}
@@ -530,6 +539,61 @@ func (a *Accounts) Begin(ask Ask) (Answer, error) {
 		return Answer{Hold: hold}, errors.Join(err, a.giveUp(e))
 	}
 	return Answer{Decision: d, Hold: hold}, nil
+}
+
+// Outcome is what became of an attempt that held a floor.
+type Outcome uint8
+
+const (
+	// OutcomePending leaves the floor held: the session's VM is made and
+	// not up, or the machine does not know what became of it.
+	OutcomePending Outcome = iota
+	OutcomeUp
+	OutcomeFailed
+)
+
+// Waits is the error of an attempt that holds no floor yet. Asked again
+// with the same key, it is the same attempt.
+type Waits struct{ Reason wakepool.Reason }
+
+func (w *Waits) Error() string { return "no floor: " + string(w.Reason) }
+
+// Admit is Begin for a caller that makes one call before it starts or
+// wakes a session and one after. It returns what settles the attempt,
+// which the caller calls once the session is up or the attempt failed, or
+// a *Waits where the attempt holds no floor.
+//
+// again says the attempt held its floor before this ask. The caller then
+// reads the session's VM, as it does before any start, and runs only what
+// has not run: after a restart this machine does not know whether such an
+// attempt is up, and holds its floor until the caller settles it.
+func (a *Accounts) Admit(ask Ask) (settle func(Outcome) error, again bool, err error) {
+	got, err := a.Begin(ask)
+	switch {
+	case err != nil:
+		return nil, false, err
+	case !got.Admitted && !got.Unsettled:
+		return nil, false, &Waits{Reason: got.Reason}
+	}
+	return func(o Outcome) error {
+		switch o {
+		case OutcomeUp:
+			return a.Up(got.Hold)
+		case OutcomeFailed:
+			return a.Failed(got.Hold)
+		}
+		return nil
+	}, got.Again || got.Unsettled, nil
+}
+
+// Ended is Slept for the attempt that holds a floor for a session at
+// generation, whichever it is. A session that holds none changes nothing.
+func (a *Accounts) Ended(id wakepool.ID, generation uint64, resumable bool) error {
+	h, ok := a.Holding(id)
+	if !ok || h.Generation != generation {
+		return nil
+	}
+	return a.Slept(h, resumable)
 }
 
 // place draws the machine with ask's start made and returns the team that

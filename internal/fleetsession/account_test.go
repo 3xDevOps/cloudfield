@@ -272,8 +272,9 @@ func TestTwoTeamsShareTheMachinesFloors(t *testing.T) {
 	}
 	other := second
 	other.Key = "create-3"
-	if _, err = a.Begin(other); !errors.Is(err, wakepool.ErrBusy) {
-		t.Fatalf("another start of the session that waits: %v, want ErrBusy", err)
+	// Another start of the session takes the place of the one that waits.
+	if waits, err = a.Begin(other); err != nil || waits.Admitted || waits.Hold.Attempt != 2 {
+		t.Fatalf("another start of the session that waits: %+v, %v", waits, err)
 	}
 	wake, err := a.Begin(accountAsk(accountTeamB, "run-b", "resume-1", wakepool.Wake))
 	if err != nil || !wake.Admitted {
@@ -289,9 +290,49 @@ func TestTwoTeamsShareTheMachinesFloors(t *testing.T) {
 	if err = a.Failed(waits.Hold); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = a.Begin(second); !errors.Is(err, wakepool.ErrStale) {
+	if _, err = a.Begin(other); !errors.Is(err, wakepool.ErrStale) {
 		t.Fatalf("the start that was given up, sent again: %v, want ErrStale", err)
 	}
+}
+
+func TestAnAdmittedStartIsSettledOnce(t *testing.T) {
+	b := newAccountBench(t, 1, 0)
+	b.shares[accountTeamA] = Share{PartMilli: 1000, Revision: "r1"}
+	a := b.open()
+	ask := accountAsk(accountTeamA, "run-a", "create-1", wakepool.Start)
+	settle, again, err := a.Admit(ask)
+	if err != nil || again {
+		t.Fatalf("the start: again %v, %v", again, err)
+	}
+	if err = settle(OutcomePending); err != nil {
+		t.Fatal(err)
+	}
+	wantUse(t, a, 0, 1, 0, 0)
+
+	// The VM is made; the machine restarts before its first boot.
+	b.has(accountVM(accountTeamA, "run-a", VMStopped))
+	a = b.open()
+	if settle, again, err = a.Admit(ask); err != nil || !again {
+		t.Fatalf("the start after a restart: again %v, %v", again, err)
+	}
+	if err = settle(OutcomeUp); err != nil {
+		t.Fatal(err)
+	}
+	b.has(accountVM(accountTeamA, "run-a", VMAwake))
+	wantUse(t, a, 1, 0, 0, 0)
+
+	if _, _, err = a.Admit(accountAsk(accountTeamA, "run-b", "create-2", wakepool.Start)); err != nil {
+		t.Fatal(err)
+	}
+	var waits *Waits
+	if _, _, err = a.Admit(accountAsk(accountTeamA, "run-c", "create-3", wakepool.Start)); !errors.As(err, &waits) || waits.Reason != wakepool.ReasonNoFloor {
+		t.Fatalf("a start with every floor held: %v, want one that waits for a floor", err)
+	}
+	b.has(accountVM(accountTeamA, "run-a", VMPaused))
+	if err = a.Ended(wakepool.ID{Team: accountTeamA, Session: "run-a"}, 1, true); err != nil {
+		t.Fatal(err)
+	}
+	wantUse(t, a, 0, 1, 0, 1)
 }
 
 func TestStartsAtOnceTakeNoMoreThanTheFloors(t *testing.T) {
