@@ -4,11 +4,16 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
+	"slices"
+	"strings"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -42,18 +47,67 @@ type workerHosts struct {
 	s *workerSessions
 }
 
-var _ vm.SessionStager = workerHosts{}
+var (
+	_ vm.SessionStager = workerHosts{}
+	_ vm.BuildChecker  = workerHosts{}
+)
 
-// Call keeps the checkout of a create's spec before the lifecycle takes
-// the create: its stage sends that checkout. A session on workers has
-// exactly one.
+// SameBuild is nil only while the recorded artifact, the binary this
+// server was started from, the build the fleet's settings name and the
+// build of every worker a create may choose are one and the same. Each is
+// read again at every call but the server's own, which cannot change
+// while it runs.
+func (h workerHosts) SameBuild(ctx context.Context) error {
+	b := h.s.build
+	if b == nil {
+		return errors.New("server: nothing shows which build the workers run")
+	}
+	fleet, err := b.Fleet(ctx)
+	if err != nil {
+		return fmt.Errorf("server: read the build the fleet's settings name: %w", err)
+	}
+	workers, err := b.Workers(ctx)
+	if err != nil {
+		return fmt.Errorf("server: read the builds the workers run: %w", err)
+	}
+	return sameBuild(b.Artifact, h.s.running, fleet, workers)
+}
+
+// sameBuild is nil only where artifact, running and fleet are one SHA-256
+// in hex and every worker of workers, of which there is at least one,
+// runs it.
+func sameBuild(artifact, running, fleet string, workers map[string]string) error {
+	sum, err := hex.DecodeString(artifact)
+	switch {
+	case err != nil || len(sum) != sha256.Size:
+		return errors.New("server: the recorded artifact is no SHA-256")
+	case !strings.EqualFold(running, artifact):
+		return fmt.Errorf("server: this server runs the binary with SHA-256 %s, not the recorded artifact %s", running, artifact)
+	case !strings.EqualFold(fleet, artifact):
+		return fmt.Errorf("server: the fleet's settings name the build %q, not the recorded artifact %s", fleet, artifact)
+	case len(workers) == 0:
+		return errors.New("server: no worker a create may choose is shown to run any build")
+	}
+	for _, worker := range slices.Sorted(maps.Keys(workers)) {
+		if !strings.EqualFold(workers[worker], artifact) {
+			return fmt.Errorf("server: worker %s is shown to run the build %q, not the recorded artifact %s", worker, workers[worker], artifact)
+		}
+	}
+	return nil
+}
+
+// Call keeps the checkout a create's spec names, with the record of its
+// pack, before the lifecycle takes the create: its stage sends that
+// checkout. A session on workers has exactly one.
 func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	if req.GetOp() == "create" {
 		checkouts := req.GetSpec().GetCheckouts()
 		if len(checkouts) != 1 {
 			return nil, fmt.Errorf("server: the create of session %s names %d checkouts, and a session on workers has one", req.GetRunId(), len(checkouts))
 		}
-		h.s.specs.keep(domain.RunID(req.GetRunId()), req.GetGeneration(), checkouts[0])
+		if err := h.s.packs.name(req.GetRunId(), req.GetGeneration(), checkouts[0]); err != nil {
+			return nil, err
+		}
 	}
 	return h.Hosts.Call(ctx, host, req)
 }
@@ -69,14 +123,14 @@ func (h workerHosts) Checkout(ctx context.Context, run string, generation int64)
 	if err = takes(r); err != nil {
 		return nil, err
 	}
-	git := h.s.git()
-	if git == nil {
-		return nil, errors.New("server: the git engine is not started")
-	}
 	return h.s.packs.stage(run, generation, r.BaseCommit, r.Branch, r.BaseBranch, func(w io.Writer) error {
-		return git.BasePack(ctx, r.WorkspaceID, r.BaseCommit, w)
+		return h.s.basePack(ctx, r.WorkspaceID, r.BaseCommit, w)
 	})
 }
+
+// StateTarget is where a worker mounts a sandbox's state disk, from this
+// server's own configuration.
+func (h workerHosts) StateTarget() string { return h.s.state.Target }
 
 func (h workerHosts) Serve(ctx context.Context, run string, generation int64, files *home.Config, ports map[uint32]string) error {
 	return h.s.streams.Serve(ctx, run, generation, files, ports)
@@ -130,6 +184,15 @@ func (s *workerSessions) routed(ctx context.Context, run domain.RunID, worker st
 		return err
 	}
 	return s.packs.drop(string(run), generation)
+}
+
+// released is workerlifecycle.Config.Released: with the route goes what
+// was kept for the creates of run up to the released generation.
+func (s *workerSessions) released(ctx context.Context, run domain.RunID, generation int64) error {
+	if err := s.streams.Released(ctx, run, generation); err != nil {
+		return err
+	}
+	return s.packs.forget(string(run), generation)
 }
 
 // handed answers no handover: nothing this controller holds shows that a

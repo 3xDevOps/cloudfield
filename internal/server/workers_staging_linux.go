@@ -41,10 +41,22 @@ type packRecord struct {
 	BaseBranch string `json:"base_branch"`
 	// File is the pack's name beside the record.
 	File string `json:"file"`
+	// Target, UID and GID are where the create's spec puts the checkout
+	// in the VM and whose it is there, once a create named them.
+	Target string `json:"target,omitempty"`
+	UID    uint32 `json:"uid,omitempty"`
+	GID    uint32 `json:"gid,omitempty"`
 }
 
 func (r packRecord) stage() *hostpb.CheckoutStage {
 	return &hostpb.CheckoutStage{PackDigest: r.Digest, Commit: r.Commit, Branch: r.Branch, BaseBranch: r.BaseBranch}
+}
+
+// named is the checkout as the create's spec names it.
+func (r packRecord) named() *hostpb.CheckoutStage {
+	c := r.stage()
+	c.Target, c.Uid, c.Gid = r.Target, r.UID, r.GID
+	return c
 }
 
 // checkoutPacks keeps the pack of the base commit of each create's
@@ -116,14 +128,78 @@ func (p *checkoutPacks) stage(run string, generation int64, commit, branch, base
 		return nil, err
 	}
 	r = packRecord{Digest: digest, Size: size, Commit: commit, Branch: branch, BaseBranch: baseBranch, File: filepath.Base(path)}
-	raw, err := json.Marshal(r)
-	if err == nil {
-		err = selfupdate.WriteFileAtomic(filepath.Join(d, packRecordFile), raw)
-	}
-	if err != nil {
+	if err = p.write(d, r); err != nil {
 		return nil, fmt.Errorf("server: keep the checkout of session %s generation %d: %w", run, generation, errors.Join(err, os.Remove(path)))
 	}
 	return r.stage(), nil
+}
+
+func (p *checkoutPacks) write(d string, r packRecord) error {
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	return selfupdate.WriteFileAtomic(filepath.Join(d, packRecordFile), raw)
+}
+
+// name keeps the checkout a create of generation of run names in its
+// spec: the checkout stage answered for that generation, with its place
+// in the VM and its owner. It is kept with the record, so a stage after a
+// restart sends the same checkout, and a create that names another one
+// under the same generation is refused.
+func (p *checkoutPacks) name(run string, generation int64, checkout *hostpb.CheckoutStage) error {
+	d, err := p.at(run, generation)
+	if err != nil {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	r, ok, err := p.read(d)
+	switch {
+	case err != nil:
+		return err
+	case !ok || !filepath.IsAbs(checkout.GetTarget()) || !proto.Equal(r.stage(), &hostpb.CheckoutStage{
+		PackDigest: checkout.GetPackDigest(), Commit: checkout.GetCommit(), Branch: checkout.GetBranch(), BaseBranch: checkout.GetBaseBranch(),
+	}):
+		return fmt.Errorf("server: the create of session %s generation %d names a checkout this server did not answer for it", run, generation)
+	case r.Target == "":
+		r.Target, r.UID, r.GID = checkout.GetTarget(), checkout.GetUid(), checkout.GetGid()
+		return p.write(d, r)
+	case !proto.Equal(r.named(), checkout):
+		return fmt.Errorf("server: the create of session %s generation %d names another checkout than its first create did", run, generation)
+	}
+	return nil
+}
+
+// named is the checkout the create of generation of run names, once name
+// kept it.
+func (p *checkoutPacks) named(run string, generation int64) (*hostpb.CheckoutStage, error) {
+	d, err := p.at(run, generation)
+	if err != nil {
+		return nil, err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	r, ok, err := p.read(d)
+	switch {
+	case err != nil:
+		return nil, err
+	case !ok || r.Target == "":
+		return nil, fmt.Errorf("server: no create of session %s generation %d was asked for with a checkout", run, generation)
+	}
+	return r.named(), nil
+}
+
+// forget removes everything kept for run up to generation: once a release
+// of that generation is confirmed, no create of it is asked for again.
+func (p *checkoutPacks) forget(run string, generation int64) error {
+	d, err := p.at(run, generation)
+	if err != nil {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.dropEarlier(filepath.Dir(d), generation+1)
 }
 
 // dropEarlier removes what generations of the session at dir before
@@ -193,71 +269,23 @@ func (p *checkoutPacks) drop(run string, generation int64) error {
 	return nil
 }
 
-// specCheckouts is the checkout of the spec each session's create was
-// last asked with, as the runtime sent it. A stage sends that very
-// message, so the worker binds what it keeps to the checkout the create
-// names.
-type specCheckouts struct {
-	mu   sync.Mutex
-	held map[domain.RunID]specCheckout
-}
-
-type specCheckout struct {
-	generation int64
-	checkout   *hostpb.CheckoutStage
-}
-
-func (c *specCheckouts) keep(run domain.RunID, generation int64, checkout *hostpb.CheckoutStage) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.held[run] = specCheckout{generation: generation, checkout: proto.CloneOf(checkout)}
-}
-
-func (c *specCheckouts) of(run domain.RunID, generation int64) (*hostpb.CheckoutStage, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if h, ok := c.held[run]; ok && h.generation == generation {
-		return h.checkout, nil
-	}
-	return nil, fmt.Errorf("server: no create of session %s generation %d was asked for with a checkout since this server started", run, generation)
-}
-
 // first binds the checkout of the create r is of to the link of the
-// worker r selected. The order is the one the controller's view assigns
-// that worker now, and must be the one r was selected under. Its Check
-// holds only while r is still the stored, open reservation of that
-// generation: the same worker, order, create and spec.
+// worker r selected: the checkout that create's spec names, with the pack
+// kept for it.
 func (s *workerSessions) first(run domain.RunID, r workerplacement.Reservation) (sshd.FirstCheckout, error) {
 	none := sshd.FirstCheckout{}
-	generation := r.Request.Generation
-	if r.Request.Session != string(run) || r.Worker == "" || r.Request.CreateID == "" || r.Seq < 1 || r.Closed {
-		return none, fmt.Errorf("the reservation is no open selection of a worker for session %s", run)
+	order, check, err := s.staging(run, r)
+	if err != nil {
+		return none, err
 	}
-	checkout, err := s.specs.of(run, generation)
+	generation := r.Request.Generation
+	checkout, err := s.packs.named(string(run), generation)
 	if err != nil {
 		return none, err
 	}
 	open, size, err := s.packs.open(string(run), generation, checkout.GetPackDigest())
 	if err != nil {
 		return none, err
-	}
-	order, err := s.control.Assigned(s.scope, r.Worker)
-	switch {
-	case err != nil:
-		return none, err
-	case order.OrderRef != r.OrderRef || order.OrderSeq != uint64(r.Seq):
-		return none, fmt.Errorf("worker %s is not assigned under the order generation %d of session %s was selected with", r.Worker, generation, run)
-	}
-	check := func(context.Context) error {
-		now, ok, readErr := s.placer.Reservation(string(run), generation)
-		switch {
-		case readErr != nil:
-			return readErr
-		case !ok || now.Closed || now.Worker != r.Worker || now.OrderRef != r.OrderRef || now.Seq != r.Seq ||
-			now.Request.CreateID != r.Request.CreateID || now.Spec != r.Spec:
-			return fmt.Errorf("generation %d of session %s is no longer reserved on worker %s as it was staged for", generation, run, r.Worker)
-		}
-		return nil
 	}
 	return sshd.FirstCheckout{
 		Links: s.control.Links, Scope: s.scope, Order: order, Run: run, Generation: generation, Create: r.Request.CreateID,

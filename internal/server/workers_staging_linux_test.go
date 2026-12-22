@@ -151,23 +151,85 @@ func TestALaterGenerationRemovesTheEarlier(t *testing.T) {
 	}
 }
 
-// A stage sends the checkout of the spec its generation's create was last
-// asked with, and none for another generation.
+// A stage sends the checkout its generation's create named, also from
+// another value over the same directory, as after a restart. A create
+// that names a checkout this server did not answer, or another one than
+// the generation's first create did, is refused.
 func TestAStageSendsTheCheckoutItsCreateNamed(t *testing.T) {
 	t.Parallel()
-	specs := &specCheckouts{held: map[domain.RunID]specCheckout{}}
-	sent := &hostpb.CheckoutStage{PackDigest: "sha256:aa", Commit: "c1", Branch: "work", BaseBranch: "main", Target: "/work", Uid: 1000, Gid: 1000}
-	specs.keep(packsRun, 2, sent)
-	sent.Target = "/elsewhere"
-	got, err := specs.of(packsRun, 2)
-	if err != nil || got.GetTarget() != "/work" || got.GetUid() != 1000 {
-		t.Fatalf("the kept checkout is %v, %v", got, err)
+	dir := t.TempDir()
+	packs, pack := &checkoutPacks{dir: dir}, &packWriter{}
+	if _, err := packs.named(packsRun, 1); err == nil {
+		t.Fatal("a checkout was answered for a generation nothing was staged for")
 	}
-	if _, err = specs.of(packsRun, 1); err == nil {
-		t.Fatal("a checkout was answered for a generation no create was asked for")
+	answered, err := packs.stage(packsRun, 1, "c1", "work", "main", pack.write)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err = specs.of("run-0000000002", 2); err == nil {
-		t.Fatal("a checkout was answered for another session")
+	if _, err = packs.named(packsRun, 1); err == nil {
+		t.Fatal("a checkout was answered before any create named it")
+	}
+	sent := proto.CloneOf(answered)
+	sent.Target, sent.Uid, sent.Gid = "/work", 1000, 1001
+	for name, change := range map[string]func(*hostpb.CheckoutStage){
+		"another pack":   func(c *hostpb.CheckoutStage) { c.PackDigest = "sha256:00" },
+		"another commit": func(c *hostpb.CheckoutStage) { c.Commit = "c2" },
+		"another branch": func(c *hostpb.CheckoutStage) { c.Branch = "other" },
+		"no place":       func(c *hostpb.CheckoutStage) { c.Target = "" },
+		"a relative one": func(c *hostpb.CheckoutStage) { c.Target = "work" },
+	} {
+		other := proto.CloneOf(sent)
+		change(other)
+		if err = packs.name(packsRun, 1, other); err == nil {
+			t.Fatalf("a create that names %s was taken", name)
+		}
+	}
+	if err = packs.name(packsRun, 2, sent); err == nil {
+		t.Fatal("a create of a generation nothing was staged for was taken")
+	}
+	for range 2 {
+		if err = packs.name(packsRun, 1, sent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := (&checkoutPacks{dir: dir}).named(packsRun, 1)
+	if err != nil || !proto.Equal(got, sent) {
+		t.Fatalf("after a restart the checkout is %v, %v; want %v", got, err, sent)
+	}
+	moved := proto.CloneOf(sent)
+	moved.Uid = 2000
+	if err = packs.name(packsRun, 1, moved); err == nil {
+		t.Fatal("a second create named another owner under the same generation")
+	}
+	again, err := packs.stage(packsRun, 1, "c1", "work", "main", pack.write)
+	if err != nil || !proto.Equal(again, answered) {
+		t.Fatalf("the stage answered after a create is %v, %v; want it without the create's own fields", again, err)
+	}
+}
+
+// A confirmed release removes what was kept for the session's creates up
+// to its generation, and nothing of a later one.
+func TestAReleaseForgetsTheCheckoutsItLeftBehind(t *testing.T) {
+	t.Parallel()
+	packs, pack := &checkoutPacks{dir: t.TempDir()}, &packWriter{}
+	if _, err := packs.stage(packsRun, 2, "c1", "work", "main", pack.write); err != nil {
+		t.Fatal(err)
+	}
+	later := filepath.Join(packs.dir, packsRun, "3")
+	if err := os.MkdirAll(later, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := packs.forget(packsRun, 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(packs.dir, packsRun, "2")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the released generation is still kept: %v", err)
+	}
+	if _, err := os.Stat(later); err != nil {
+		t.Fatalf("a later generation went with the release: %v", err)
+	}
+	if err := packs.forget("run-0000000009", 1); err != nil {
+		t.Fatalf("forget of a session nothing is kept for: %v", err)
 	}
 }
 
