@@ -38,7 +38,7 @@ type sessionStreams interface {
 	Ended(ctx context.Context, run domain.RunID, generation int64) error
 	Released(ctx context.Context, run domain.RunID, generation int64) error
 	Stream(ctx context.Context, conn *sshd.HostConn, nc ssh.NewChannel)
-	DialGuest(ctx context.Context, run string, port uint32) (net.Conn, error)
+	DialGuest(ctx context.Context, run string, generation int64, port uint32) (net.Conn, error)
 }
 
 // workerHosts is the sessions on workers as the server's VM runtime
@@ -313,7 +313,7 @@ func (s *workerSessions) dial(ctx context.Context, worker string, run domain.Run
 	case r.Worker != worker:
 		return nil, fmt.Errorf("server: generation %d of session %s is not made on worker %q", generation, run, worker)
 	}
-	return s.streams.DialGuest(ctx, string(run), port)
+	return s.streams.DialGuest(ctx, string(run), generation, port)
 }
 
 // reconcile reads what the workers say of this controller's sessions,

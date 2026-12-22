@@ -154,9 +154,12 @@ func (s *workerSessions) replacement(ctx context.Context, src workerrecovery.Ses
 		return none, nothing, errors.New("server: the git engine is not started")
 	}
 	run, generation := string(src.Run), src.Generation+1
-	prepared, layout, ok := s.replace.Prepared(run, generation)
-	if !ok || len(prepared.Spec.GetCheckouts()) != 1 {
-		return none, nothing, fmt.Errorf("server: nothing is prepared to replace session %s at generation %d with one checkout", run, generation)
+	prepared, layout, err := s.replace.Prepared(ctx, run, generation)
+	if err != nil {
+		return none, nothing, fmt.Errorf("server: prepare the replacement of session %s at generation %d: %w", run, generation, err)
+	}
+	if len(prepared.Spec.GetCheckouts()) != 1 {
+		return none, nothing, fmt.Errorf("server: what is prepared to replace session %s at generation %d has not one checkout", run, generation)
 	}
 	files, ports, err := s.served(run, src.Generation, src.Worker)
 	if err != nil {

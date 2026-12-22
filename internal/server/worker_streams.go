@@ -184,6 +184,14 @@ func newWorkerStreams[C streamConn](dataDir, dir string, homes sessionHomes,
 		if err != nil {
 			return nil, fmt.Errorf("server: the stored route of session %s: %w", run, err)
 		}
+		// A VM that was held in another's place when this controller
+		// stopped carries nothing until Hold is asked again, by a caller
+		// that checked it against its records anew.
+		if r.Held != nil {
+			held := *r.Held
+			held.Served = false
+			r.Held = &held
+		}
 		s.route(run, r)
 	}
 	return s, nil
@@ -446,7 +454,9 @@ func (s *workerStreams[C]) End(ctx context.Context, run string) error {
 // stored create of the generation to stands on worker, another machine
 // than the route's. spec is the sum of the spec that create sent, which
 // its caller holds to its reservation. Asked again with the same values
-// it serves what is not yet served and changes nothing else.
+// it serves what is not yet served and changes nothing else: so it is
+// after a restart, when nothing is carried for a held VM until it is
+// asked.
 func (s *workerStreams[C]) Hold(ctx context.Context, run domain.RunID, from int64, worker string, to int64, spec string) error {
 	path, err := s.file(string(run))
 	if err != nil {
@@ -662,17 +672,22 @@ func (s *workerStreams[C]) Stream(ctx context.Context, conn C, nc ssh.NewChannel
 	s.tunnel.Stream(ctx, domain.HostID(worker), nc)
 }
 
-// DialGuest opens a stream to port in the VM of run, on the link its
-// worker has open now, while the create of the route's generation stands
-// there. Close the connection when done.
-func (s *workerStreams[C]) DialGuest(ctx context.Context, run string, port uint32) (net.Conn, error) {
+// DialGuest opens a stream to port in the VM of run at generation, on the
+// link its worker has open now, while that is the VM the route carries
+// and its create stands there. A VM held in another's place is reached
+// only by its own generation, and the one it replaces by none. Close the
+// connection when done.
+func (s *workerStreams[C]) DialGuest(ctx context.Context, run string, generation int64, port uint32) (net.Conn, error) {
 	s.mu.Lock()
 	r, ok := s.routes[run]
 	s.mu.Unlock()
 	if !ok || !r.carries() {
 		return nil, fmt.Errorf("%w: %s", hosttunnel.ErrNoRoute, run)
 	}
-	worker, generation := r.active()
+	worker, active := r.active()
+	if active != generation {
+		return nil, fmt.Errorf("%w: %s at generation %d", hosttunnel.ErrNoRoute, run, generation)
+	}
 	switch made, err := s.placed(run, generation); {
 	case err != nil:
 		return nil, fmt.Errorf("server: open port %d of session %s: %w", port, run, err)

@@ -201,12 +201,12 @@ func (p *replacementProof) replace(run string) *WorkerReplace {
 			p.allow--
 			return nil
 		},
-		Prepared: func(asked string, generation int64) (vm.Prepared, string, bool) {
+		Prepared: func(_ context.Context, asked string, generation int64) (vm.Prepared, string, error) {
 			if !p.armed || asked != run || generation != 2 {
-				return vm.Prepared{}, "", false
+				return vm.Prepared{}, "", errors.New("nothing is prepared")
 			}
 			p.armed = false
-			return p.prepared, p.layout, true
+			return p.prepared, p.layout, nil
 		},
 	}
 }

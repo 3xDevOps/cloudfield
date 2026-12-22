@@ -489,7 +489,7 @@ func TestWorkerServeNeedsAStandingCreate(t *testing.T) {
 	if calls := b.homes.took(); len(calls) != 0 {
 		t.Fatalf("a refused Serve reached the homes: %v", calls)
 	}
-	if _, err := b.streams.DialGuest(context.Background(), "run-a", 1024); !errors.Is(err, hosttunnel.ErrNoRoute) {
+	if _, err := b.streams.DialGuest(context.Background(), "run-a", 1, 1024); !errors.Is(err, hosttunnel.ErrNoRoute) {
 		t.Fatalf("a refused Serve left the session reachable: %v", err)
 	}
 }
@@ -705,8 +705,11 @@ func TestWorkerDialGuestUsesTheCurrentLink(t *testing.T) {
 	b.make("run-a", 3, "worker-a")
 	b.serve(t, "run-a", 3, nil)
 	b.link("worker-a", second)
-	if _, err := b.streams.DialGuest(context.Background(), "run-a", 1024); !errors.Is(err, errStreamTestOpen) {
+	if _, err := b.streams.DialGuest(context.Background(), "run-a", 3, 1024); !errors.Is(err, errStreamTestOpen) {
 		t.Fatalf("DialGuest: %v", err)
+	}
+	if _, err := b.streams.DialGuest(context.Background(), "run-a", 2, 1024); !errors.Is(err, hosttunnel.ErrNoRoute) {
+		t.Fatalf("DialGuest of another generation than is served: %v", err)
 	}
 	if len(first.opened) != 0 || len(second.opened) != 1 {
 		t.Fatalf("opened %d streams on the earlier connection and %d on the link", len(first.opened), len(second.opened))
@@ -717,12 +720,12 @@ func TestWorkerDialGuestUsesTheCurrentLink(t *testing.T) {
 	}
 
 	b.make("run-a", 3, "")
-	if _, err := b.streams.DialGuest(context.Background(), "run-a", 1024); err == nil || errors.Is(err, errStreamTestOpen) {
+	if _, err := b.streams.DialGuest(context.Background(), "run-a", 3, 1024); err == nil || errors.Is(err, errStreamTestOpen) {
 		t.Fatalf("DialGuest for a create that no longer stands: %v", err)
 	}
 	b.link("worker-a", nil)
 	b.make("run-a", 3, "worker-a")
-	if _, err := b.streams.DialGuest(context.Background(), "run-a", 1024); err == nil || errors.Is(err, errStreamTestOpen) {
+	if _, err := b.streams.DialGuest(context.Background(), "run-a", 3, 1024); err == nil || errors.Is(err, errStreamTestOpen) {
 		t.Fatalf("DialGuest with no admitted link: %v", err)
 	}
 	if len(second.opened) != 1 {
@@ -783,7 +786,7 @@ func TestWorkerRouteStopsAndIsServedAgain(t *testing.T) {
 	if _, err = open(home.Port); err == nil {
 		t.Fatal("a stopped route carried a stream after a restart")
 	}
-	if _, err = b.streams.DialGuest(ctx, "run-a", 1024); !errors.Is(err, hosttunnel.ErrNoRoute) {
+	if _, err = b.streams.DialGuest(ctx, "run-a", 1, 1024); !errors.Is(err, hosttunnel.ErrNoRoute) {
 		t.Fatalf("DialGuest on a stopped route: %v", err)
 	}
 
@@ -942,8 +945,7 @@ func TestWorkerRouteIsHeldForAReplacementAndHandedOver(t *testing.T) {
 		held.Held == nil || *held.Held != (workerHeld{Worker: "worker-b", Generation: 2, Spec: "spec-2", Served: true}) {
 		t.Fatalf("the held route is %+v with %+v; want the source kept and worker-b held", held, held.Held)
 	}
-	live, got := streamTo(t, destinationEnd, 2, home.Port)
-	if got != "home-a:hello" {
+	if _, got = streamTo(t, destinationEnd, 2, home.Port); got != "home-a:hello" {
 		t.Fatalf("the held destination's home answered %q", got)
 	}
 	if _, got = streamTo(t, destinationEnd, 2, 1025); got != "socket-a:hello" {
@@ -981,13 +983,42 @@ func TestWorkerRouteIsHeldForAReplacementAndHandedOver(t *testing.T) {
 		t.Fatalf("refused calls changed the held route to %+v", now)
 	}
 
-	// A restart carries the held destination, and the source's record.
+	// The controller reaches only the VM the route carries, by the very
+	// generation it asks for.
+	if _, err := b.streams.DialGuest(ctx, "run-a", 1, 1024); !errors.Is(err, hosttunnel.ErrNoRoute) {
+		t.Fatalf("a dial of the replaced generation while another is held = %v", err)
+	}
+	if _, err := b.streams.DialGuest(ctx, "run-a", 2, 1024); !errors.Is(err, errStreamTestOpen) {
+		t.Fatalf("a dial of the held generation = %v; want it to reach the destination's link", err)
+	}
+
+	// A restart keeps the source's record and the held destination, and
+	// carries nothing for it until it is held again.
 	b.restart(t)
-	if now, _ := b.servedRoute(); !reflect.DeepEqual(now, held) {
-		t.Fatalf("after a restart the route is %+v; want %+v", now, held)
+	stored := held
+	unserved := *held.Held
+	unserved.Served = false
+	stored.Held = &unserved
+	if now, _ := b.servedRoute(); !reflect.DeepEqual(now, stored) {
+		t.Fatalf("after a restart the route is %+v with %+v; want the held destination not served", now, now.Held)
+	}
+	for name, nc := range map[string]*refusedStream{"the destination": b.refusedOn(t, destination, 2), "the source": b.refusedOn(t, source, 1)} {
+		if nc.accepted || nc.text != "no such session" {
+			t.Fatalf("%s was served after a restart with nothing held anew: accepted %v, refused %q", name, nc.accepted, nc.text)
+		}
+	}
+	if _, err := b.streams.DialGuest(ctx, "run-a", 2, 1024); !errors.Is(err, hosttunnel.ErrNoRoute) {
+		t.Fatalf("a dial of the held generation after a restart = %v", err)
+	}
+	b.homes.took()
+	if err := b.streams.Hold(ctx, "run-a", 1, "worker-b", 2, "spec-2"); err != nil {
+		t.Fatalf("Hold asked again after a restart: %v", err)
+	}
+	if calls := b.homes.took(); len(calls) != 0 {
+		t.Fatalf("holding again after a restart reached the homes: %v", calls)
 	}
 	if _, got = streamTo(t, b.workerEnd(t, destination), 2, home.Port); got != "home-a:hello" {
-		t.Fatalf("after a restart the held destination's home answered %q", got)
+		t.Fatalf("held again after a restart, the destination's home answered %q", got)
 	}
 
 	// The replacement is given up: the destination's streams close, the
@@ -999,8 +1030,8 @@ func TestWorkerRouteIsHeldForAReplacementAndHandedOver(t *testing.T) {
 	if err := b.streams.Unhold(ctx, "run-a", 2); err != nil {
 		t.Fatalf("Unhold asked again: %v", err)
 	}
-	if got, want := strings.Join(b.homes.took(), "; "), "stop run-a"; got != want {
-		t.Fatalf("Unhold: %q; want %q", got, want)
+	if calls := strings.Join(b.homes.took(), "; "); calls != "stop run-a" {
+		t.Fatalf("Unhold reached the homes with %q; want one stop", calls)
 	}
 	left, _ := b.servedRoute()
 	want := before
@@ -1036,10 +1067,10 @@ func TestWorkerRouteIsHeldForAReplacementAndHandedOver(t *testing.T) {
 	if err := b.streams.Hold(ctx, "run-a", 1, "worker-b", 2, "spec-2"); err != nil {
 		t.Fatalf("Hold asked again after the home failed: %v", err)
 	}
-	if got, want := strings.Join(b.homes.took(), "; "), "stop run-a; start run-a uid 1000 shares 0"; got != want {
-		t.Fatalf("Hold after a failed start: %q; want %q", got, want)
+	if calls := strings.Join(b.homes.took(), "; "); calls != "stop run-a; start run-a uid 1000 shares 0" {
+		t.Fatalf("Hold after a failed start reached the homes with %q; want a stop and a start", calls)
 	}
-	live, got = streamTo(t, b.workerEnd(t, destination), 2, home.Port)
+	live, got := streamTo(t, b.workerEnd(t, destination), 2, home.Port)
 	if got != "home-a:hello" {
 		t.Fatalf("the held destination's home answered %q", got)
 	}

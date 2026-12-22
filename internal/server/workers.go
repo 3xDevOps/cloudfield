@@ -82,10 +82,11 @@ type WorkerReplace struct {
 	// the loss at lostAt. It is asked before anything is sent and again
 	// before the session is handed over.
 	Confirm func(ctx context.Context, src, dst WorkerCreate, lostAt time.Time) error
-	// Prepared hands out, once, what the create of generation of run
-	// would send and serve, with the layout its caller holds of the
-	// sandbox it replaces. It is false while nothing is prepared.
-	Prepared func(run string, generation int64) (prepared vm.Prepared, layout string, ok bool)
+	// Prepared prepares, within ctx's time, what the create of
+	// generation of run would send and serve, and answers it with the
+	// layout its caller holds of the sandbox it replaces. It keeps
+	// nothing: each replacement prepares its own.
+	Prepared func(ctx context.Context, run string, generation int64) (prepared vm.Prepared, layout string, err error)
 }
 
 // WorkerBuild is the evidence a controller holds of the one build its
