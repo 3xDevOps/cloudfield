@@ -610,9 +610,8 @@ export function AttentionCard({ item, focus }: { item: AttentionItem; focus?: ob
   const detail = shownDetail(item, reason)
   const checkouts = item.kind === 'checkout-kept' ? run?.publish_refusals?.filter((r) => r.outcome === 'checkout-kept') : undefined
   // A deleted parent's item is named by one of the subsessions it lists.
-  const listsItself = item.kept?.some((entry) => entry.run_id === item.run_id) === true
+  const listsItself = item.kept?.some((entry) => entry.run_id === item.run_id)
   const own = item.kept && !listsItself ? (checkouts ?? []).filter((r) => r.kept).map((r) => ({ branch: r.branch, reason: r.error || r.note })) : []
-  const hasRow = listsItself || own.length > 0
   const noteID = useId()
   // A carried session's start request is its owner's to answer, not an agent's permission: it is labelled as one, and
   // says in full why it waits and since when.
@@ -674,7 +673,7 @@ export function AttentionCard({ item, focus }: { item: AttentionItem; focus?: ob
               <RequestActions>
                 {run && item.kind === 'conversation'
                   ? <ConversationAction run={run} label={action?.label ?? 'Open'} onOpen={openAction} />
-                  : run && !hasRow ? <OpenOrResume run={run} label={opens} onOpen={openAction} />
+                  : run && !item.kept ? <OpenOrResume run={run} label={opens} onOpen={openAction} />
                     : <RequestAction label={opens} onClick={openAction} />}
                 {run && item.kind === 'checkout-kept' && !item.kept && <DiscardKept run={run} />}
                 {queued.later}

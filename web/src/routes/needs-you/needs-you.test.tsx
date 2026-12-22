@@ -75,7 +75,7 @@ describe('Needs you cards', () => {
       expect(useStore.getState().route).toMatchObject({ name: 'run', params: { runId: 'run_b' } })
     })
 
-    it('resumes and discards the subsession whose row it is, and resumes the parent from the foot', async () => {
+    it('resumes and discards the subsession whose row it is, and only opens the parent from the foot', async () => {
       const resume = vi.spyOn(api, 'runResume').mockResolvedValue({})
       const get = vi.spyOn(api, 'runGet').mockReturnValue(new Promise(() => {}))
       onTestFinished(() => {
@@ -87,7 +87,7 @@ describe('Needs you cards', () => {
       load()
       const docs = cards.getByRole('listitem', { name: 'Write the docs' })
       expect(buttons(docs)).toEqual(['Write the docs', 'Resume', 'Discard…'])
-      expect(buttons(cards.getByLabelText('Ship the parser')).slice(-2)).toEqual(['Resume', expect.stringMatching(/^Later/)])
+      expect(buttons(cards.getByLabelText('Ship the parser')).slice(-2)).toEqual(['Open', expect.stringMatching(/^Later/)])
       fireEvent.click(within(docs).getByRole('button', { name: 'Discard…' }))
       expect(useStore.getState()).toMatchObject({ paletteDialog: 'discard', paletteRunID: 'run_b' })
       act(() => useStore.getState().closePaletteDialog())
