@@ -33,7 +33,8 @@ type Reservation struct {
 	Seq      int64  `json:"seq"`
 	OrderRef string `json:"order_ref"`
 	// Closed is set once the create was asked for past its time to start.
-	// Nothing more is asked or sent under a closed reservation.
+	// No worker is selected and no create sent under a closed reservation.
+	// A first boot leaves under one only for a create stored as made.
 	Closed bool `json:"closed"`
 	// Spec is the SHA-256 of the spec of the VM the create asks for.
 	Spec string `json:"spec"`

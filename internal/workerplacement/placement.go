@@ -36,8 +36,10 @@ import (
 var (
 	// ErrExpired is a create asked for past its time to start. Its
 	// reservation is closed for good. Whether a worker made its VM is not
-	// known here: the caller reads that from the worker before it creates
-	// the session again, and a Placer never moves to another generation.
+	// known here: the caller reads that from the worker, stores what it
+	// proves with Settle, and creates the session again only once the
+	// worker holds nothing of it. A Placer never moves to another
+	// generation.
 	ErrExpired = errors.New("worker placement: the create's time to start has passed")
 	// ErrReserved is a generation this controller already reserved for
 	// another VM than the one asked for.
@@ -261,7 +263,9 @@ func (p *Placer) limits(ctx context.Context, r Reservation) error {
 // create made it. The worker must still be the team's under the order the
 // create was made under, for new creates: a worker kept only for what it
 // already runs first starts nothing. The boot is the same call at every
-// attempt, stored as about to leave before it does.
+// attempt, stored as about to leave before it does. A closed reservation
+// starts nothing unless its create is stored as made: the time to start is
+// the create's, and the worker says whether the VM it made still stands.
 func (p *Placer) FirstBoot(ctx context.Context, session string, generation int64) (*hostpb.CallReply, error) {
 	r, ok, err := p.cfg.Reservations.Load(p.cfg.Scope.key(session, generation))
 	switch {
@@ -271,7 +275,7 @@ func (p *Placer) FirstBoot(ctx context.Context, session string, generation int64
 		return nil, ErrNoSelection
 	case r.scope() != p.cfg.Scope:
 		return nil, fmt.Errorf("%w: it was made in another controller's name", ErrReserved)
-	case r.Closed:
+	case r.Closed && r.Create.State != statusDone:
 		return nil, ErrExpired
 	case !r.numbered():
 		return nil, fmt.Errorf("%w: its reservation holds no calls", ErrLane)
@@ -338,8 +342,7 @@ func (p *Placer) Close(session string, generation int64) (Reservation, error) {
 // returns the reservation as it is stored. It is for a create that left
 // and whose answer was lost: the caller read, from the selected worker's
 // own record, that exactly this create made the VM. It asks nobody, and
-// stores nothing for a create that never left or under a closed
-// reservation, which starts nothing.
+// stores nothing for a create that never left.
 func (p *Placer) Settle(session string, generation int64) (Reservation, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -355,8 +358,6 @@ func (p *Placer) Settle(session string, generation int64) (Reservation, error) {
 		return Reservation{}, fmt.Errorf("%w: it never left", ErrUnsettled)
 	case r.Create.State == statusDone:
 		return r, nil
-	case r.Closed:
-		return Reservation{}, ErrExpired
 	}
 	r.Create.State = statusDone
 	r.Revision++
@@ -520,8 +521,9 @@ func bootOf(r *Reservation) *Call { return &r.Boot }
 
 // record stores state as what is known of the call of r that call
 // returns. Sent is stored once, for a call that has not left before, and
-// never under a closed reservation. An answer takes the place of Sent and
-// of an earlier answer, but for one that said the call was done.
+// under a closed reservation only for the first boot of a create stored
+// as made. An answer takes the place of Sent and of an earlier answer, but
+// for one that said the call was done.
 func (p *Placer) record(r Reservation, call func(*Reservation) *Call, state string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -531,7 +533,7 @@ func (p *Placer) record(r Reservation, call func(*Reservation) *Call, state stri
 		return err
 	case !ok || stored.Operator != r.Operator || stored.Request != r.Request || stored.Worker != r.Worker:
 		return fmt.Errorf("%w: the reservation changed while its call was made", ErrReserved)
-	case stored.Closed && state == Sent:
+	case stored.Closed && state == Sent && stored.Create.State != statusDone:
 		return ErrExpired
 	}
 	c := call(&stored)

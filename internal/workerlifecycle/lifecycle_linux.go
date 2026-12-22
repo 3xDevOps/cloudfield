@@ -573,9 +573,6 @@ func (l *Lifecycle) settle(ctx context.Context, run domain.RunID, p store.Worker
 	}
 	unproven := l.made(ctx, run, p, r, lists)
 	switch {
-	// A closed reservation starts nothing, so nothing is placed under it.
-	case unproven == nil && r.Closed:
-		return p, fmt.Sprintf("worker %s holds the sandbox its create made, under a reservation closed before that was known", r.Worker), nil
 	case unproven == nil:
 		if _, err := l.cfg.Placer.Settle(string(run), p.Generation); err != nil {
 			return p, "", err

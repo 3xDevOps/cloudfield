@@ -1,0 +1,133 @@
+package workerlifecycle
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/3xDevOps/cloudfield/internal/hostcall"
+	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/workerplacement"
+	"github.com/3xDevOps/cloudfield/wire/signed"
+)
+
+// A worker's list alone places nothing: a create that left and has no
+// answer stored stays placing while nothing of the worker's own record
+// says that exactly that create made the sandbox, whole.
+func TestReconcilePlacesNothingOnAListAlone(t *testing.T) {
+	t.Parallel()
+	for name, vm := range map[string]*hostpb.VMState{
+		"listed":           {RunId: string(testRun), Generation: 1},
+		"listed, not made": {RunId: string(testRun), Generation: 1, Partial: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			placing := store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1}
+			f.records.placements[testRun] = placing
+			f.placer.reservation, f.placer.reserved = selected(1), true
+			f.placer.reservation.Create.State = workerplacement.Sent
+			f.workers["worker-a"].vms = []*hostpb.VMState{vm}
+			findings, err := f.life.Reconcile(t.Context())
+			if err != nil || len(findings) != 1 || findings[0].Now != placing {
+				t.Fatalf("Reconcile = %+v, %v; want the session left placing", findings, err)
+			}
+			f.want(t, placing)
+		})
+	}
+}
+
+// A create that never left before its time to start had passed made
+// nothing: once its worker confirmed that it holds nothing staged for it,
+// the session is unplaced with the generation used, and the next create
+// takes the one after.
+func TestAnUnsentCreatePastItsTimeIsDiscardedAndAskedAnew(t *testing.T) {
+	t.Parallel()
+	end := testNow.Add(time.Hour)
+	f := newFixture(t)
+	f.placer.reservation, f.placer.reserved = selected(1), true
+	f.placer.reservation.Request.CreateBy = signed.At(testNow.Add(-time.Second))
+	f.placer.reply, f.placer.err = nil, workerplacement.ErrExpired
+	if _, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end); !errors.Is(err, workerplacement.ErrExpired) {
+		t.Fatalf("Create: %v; want ErrExpired", err)
+	}
+	f.want(t, store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1})
+	if len(f.unstaged) != 1 || len(f.records.causes) != 1 || f.records.causes[0] != CauseNotMade {
+		t.Fatalf("discards %d, unplaced for %v; want one discard and %q", len(f.unstaged), f.records.causes, CauseNotMade)
+	}
+	f.placer.reply, f.placer.err = &hostpb.CallReply{Status: hostcall.StatusDone}, nil
+	f.placer.reservation = selected(2)
+	if got, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end); err != nil || got.Generation != 2 {
+		t.Fatalf("the next Create = %+v, %v; want generation 2", got, err)
+	}
+}
+
+// A create that left and is asked for again past its time to start is
+// sent to nobody. The session is placed on the worker's own record of
+// exactly that create, which is stored as the create's answer so that its
+// first boot goes out, also under a reservation that was closed since.
+func TestALateCreateIsPlacedOnItsWorkersRecord(t *testing.T) {
+	t.Parallel()
+	placing := store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1}
+	placed := store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
+	for name, closed := range map[string]bool{"open": false, "closed": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.records.placements[testRun] = placing
+			f.placer.reservation, f.placer.reserved = selected(1), true
+			f.placer.reservation.Request.CreateBy = signed.At(testNow.Add(-time.Second))
+			f.placer.reservation.Create.State, f.placer.reservation.Closed = workerplacement.Sent, closed
+			f.workers["worker-a"].vms = []*hostpb.VMState{{RunId: string(testRun), Generation: 1}}
+			f.madeErr = nil
+			got, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", testNow.Add(time.Hour))
+			if err != nil || got != placed {
+				t.Fatalf("Create = %+v, %v; want %+v", got, err, placed)
+			}
+			f.want(t, placed)
+			if len(f.placer.created) != 0 || f.placer.settled != 1 || len(f.unstaged) != 0 {
+				t.Fatalf("creates %d, settled %d, discards %d; want no create, one settled and no discard", len(f.placer.created), f.placer.settled, len(f.unstaged))
+			}
+			if err = f.life.FirstBoot(t.Context(), testRun); err != nil || len(f.placer.booted) != 1 {
+				t.Fatalf("FirstBoot: %v, booted %v; want generation 1", err, f.placer.booted)
+			}
+		})
+	}
+}
+
+// A create that left and that its worker's record does not bear out is
+// discarded only once no worker within the clock tolerance still admits
+// its statement, and only on that worker's confirmation.
+func TestALateCreateIsDiscardedOnlyPastEveryWorkersClock(t *testing.T) {
+	t.Parallel()
+	placing := store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1}
+	for name, c := range map[string]struct {
+		past       time.Duration
+		unstageErr error
+		now        store.WorkerPlacement
+		discards   int
+	}{
+		"within the tolerance":  {past: 2 * signed.ClockTolerance, now: placing},
+		"past it":               {past: 2*signed.ClockTolerance + time.Second, now: store.WorkerPlacement{State: store.WorkerUnplaced, Generation: 1}, discards: 1},
+		"past it, not answered": {past: time.Hour, unstageErr: errors.New("the session's disks are held"), now: placing, discards: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.records.placements[testRun] = placing
+			f.placer.reservation, f.placer.reserved = selected(1), true
+			f.placer.reservation.Request.CreateBy = signed.At(testNow.Add(-c.past))
+			f.placer.reservation.Create.State = workerplacement.Sent
+			f.unstageErr = c.unstageErr
+			findings, err := f.life.Reconcile(t.Context())
+			if err != nil || len(findings) != 1 || findings[0].Now != c.now {
+				t.Fatalf("Reconcile = %+v, %v; want %+v", findings, err, c.now)
+			}
+			f.want(t, c.now)
+			if len(f.unstaged) != c.discards || f.placer.settled != 0 || f.placer.reservation.Closed {
+				t.Fatalf("discards %d, settled %d, closed %v; want %d discards and the reservation as it was", len(f.unstaged), f.placer.settled, f.placer.reservation.Closed, c.discards)
+			}
+		})
+	}
+}
