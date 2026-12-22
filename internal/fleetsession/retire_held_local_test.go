@@ -3,11 +3,14 @@ package fleetsession
 import (
 	"context"
 	"errors"
+	"os"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
+	"github.com/3xDevOps/cloudfield/internal/wakepool"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/wire/signed"
 )
@@ -186,4 +189,41 @@ func TestFinishingAHeldVMsRetirementNeedsEveryPartThatBeginsNothing(t *testing.T
 			t.Errorf("without %s the machine finishes a retirement", c.name)
 		}
 	}
+}
+
+// A stop after the checks ended the generation but before the accounts
+// forgot it leaves the old attempts file beside the new checks file.
+func TestRetirementBeforeTheAccountsWriteDoesNotRestoreTheOldCharge(t *testing.T) {
+	r := newRetiring(t)
+	wantUse(t, r.a, 0, 0, 0, 2)
+	parts := r.a.parts
+	before, err := os.ReadFile(parts.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = r.retire(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(parts.Path, before, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		r.restart()
+		parts.Census = CensusOf(r.s.worker.Residents, func(context.Context) ([]vm.VM, error) {
+			return []vm.VM{{Key: teamB + "-" + releaseRun}}, nil
+		}, nil)
+		r.a, err = OpenAccounts(parts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantUse(t, r.a, 0, 0, 0, 1)
+		if r.records(teamA, 2) || !r.records(teamB, 2) || len(r.s.worker.HeldRetirements()) != 0 {
+			t.Fatal("the restart restored the retired session or lost the other team's session")
+		}
+	}
+	next, err := r.a.Begin(Ask{ID: r.ids[teamA], Generation: 3, Kind: wakepool.Start, Key: "next", Sandboxes: 1, Now: r.now})
+	if err != nil || !next.Admitted || next.Again {
+		t.Fatalf("start after retirement: %+v, %v", next, err)
+	}
+	wantUse(t, r.a, 0, 1, 0, 1)
 }
