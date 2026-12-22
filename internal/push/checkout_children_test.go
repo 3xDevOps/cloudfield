@@ -193,3 +193,50 @@ func TestAnEndedParentsPushIsClearedByADetachedResume(t *testing.T) {
 	h.publish(child, events.RunStatusPayload{From: domain.RunInterrupted, To: domain.RunNeedsAttention})
 	phone.expect(t, notification{Title: "lead", Body: clearedBody, Run: string(parent.ID), Clear: true})
 }
+
+// Whoever asks for the kept checkouts of a parent's subsessions can go
+// before the push does, while its owner is on the dashboard: the ended
+// parent is archived or deleted, then so is the oldest subsession, or its
+// checkout is discarded. The next oldest is told of, once.
+func TestKeptCheckoutsAreToldAfterWhoeverAskedIsGone(t *testing.T) {
+	remove := func(h *harness, run *domain.Run) {
+		h.t.Helper()
+		if err := h.db.DeleteRun(h.ctx, run.ID); err != nil {
+			h.t.Fatal(err)
+		}
+		h.publish(run, events.RunDeletedPayload{})
+	}
+	type gone func(*harness, *domain.Run)
+	for _, tc := range []struct {
+		name          string
+		parent, first gone
+	}{
+		{"parent archived", (*harness).archive, nil},
+		{"parent deleted", remove, nil},
+		{"oldest archived too", (*harness).archive, (*harness).archive},
+		{"oldest deleted too", remove, remove},
+		{"oldest discarded too", (*harness).archive, (*harness).drop},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			phone := h.subscribe(h.ada)
+			parent := h.run(h.ada, "lead", domain.LaunchACP)
+			first, second := h.child(parent, "first"), h.child(parent, "second")
+			h.keep(first, first.ID, "a stash holds work")
+			h.keep(second, second.ID, "a stash holds work")
+			phone.expectNone(t, testQuiet)
+			h.svc.Active(h.ada.ID)
+			h.status(parent, domain.RunInterrupted, "", "server restarted")
+			phone.expectNone(t, testQuiet/3)
+			tc.parent(h, parent)
+			want := notification{Title: "first", Body: "Checkouts kept for 2 subsessions: Resume or Discard each", Run: string(first.ID)}
+			if tc.first != nil {
+				phone.expectNone(t, testQuiet/3)
+				tc.first(h, first)
+				want = notification{Title: "second", Body: "Checkout kept for 1 subsession: Resume it to work in it, or Discard it", Run: string(second.ID)}
+			}
+			phone.expect(t, want)
+			phone.expectNone(t, 2*testQuiet)
+		})
+	}
+}

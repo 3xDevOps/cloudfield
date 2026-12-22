@@ -2,6 +2,7 @@ package push
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -157,6 +158,54 @@ func (s *Service) keptOf(ctx context.Context, run *domain.Run, n *need) (*need, 
 	return &need{key: key, urgency: urgencyHigh, body: clip(keptBody(own, below), maxBodyRunes), since: since, told: told,
 		stamp: func(ctx context.Context, at time.Time) error { return s.store.TellKeptCheckouts(ctx, untold, at) },
 	}, nil
+}
+
+// passOn has the session that asks for the checkouts kept of a parent's
+// subsessions read again when id, the parent or one of them, was: the
+// parent or, once it is deleted or archived, the oldest of them. run is id's
+// row, nil when it was deleted.
+func (s *Service) passOn(ctx context.Context, id domain.RunID, run *domain.Run) error {
+	gone := func(r *domain.Run) bool { return r == nil || r.Status.Terminal() && r.ArchivedAt != nil }
+	oldest := func(parent domain.RunID) error {
+		below, err := s.store.KeptSubsessions(ctx, parent)
+		if err != nil {
+			return fmt.Errorf("read the kept checkouts of session %s's subsessions: %w", parent, err)
+		}
+		if len(below) > 0 && below[0].Run != id {
+			s.changed(ctx, below[0].Run)
+		}
+		return nil
+	}
+	if gone(run) {
+		if err := oldest(id); err != nil {
+			return err
+		}
+	}
+	var of domain.RunID
+	if run != nil {
+		of = run.ParentRunID
+	} else if child, err := s.store.GetChild(ctx, id); err == nil {
+		of = child.ParentRunID
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	if of == "" {
+		return nil
+	}
+	parent, err := s.store.GetRun(ctx, of)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("read the parent of session %s: %w", id, err)
+	}
+	switch {
+	case gone(parent):
+		return oldest(of)
+	case run != nil && run.OutcomeHeld() && run.Status.Terminal():
+		s.changed(ctx, of)
+	default:
+		// Resumed, detached or deleted, it is no longer the parent's need.
+		s.signal(of)
+	}
+	return nil
 }
 
 // keptBody words the checkouts kept of a session, own, and of its
