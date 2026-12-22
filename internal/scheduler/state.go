@@ -89,7 +89,14 @@ func publicRunStatusReason(reason string) string {
 		// shows whole.
 		return reason
 	}
-	lower := strings.ToLower(reason)
+	// Match the markers with ASCII case conversion.
+	ascii := []byte(reason)
+	for i, c := range ascii {
+		if 'A' <= c && c <= 'Z' {
+			ascii[i] = c + 'a' - 'A'
+		}
+	}
+	lower := string(ascii)
 	redactedSetup := false
 	for _, marker := range []string{"setup script exited ", "release setup gate exited ", "probe setup gate"} {
 		if i := strings.Index(lower, marker); i >= 0 {

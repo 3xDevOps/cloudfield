@@ -1577,6 +1577,75 @@ func TestRecoveryKeepsARunParkedForItsMember(t *testing.T) {
 	}
 }
 
+func TestRecoveryReadsAStoredReasonWhateverItsLetters(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, reason string
+		status       domain.RunStatus
+		shownIdle    string
+		store        func(t *testing.T, e *testEnv, run domain.RunID, c *fakeContainer, sc *sidecar)
+	}{
+		{"an idle reason", "blocked: ȺȾ Setup Script failed", domain.RunNeedsAttention, "blocked: ȺȾ Setup Script",
+			func(t *testing.T, e *testEnv, run domain.RunID, _ *fakeContainer, sc *sidecar) {
+				sc.IdleReason, sc.IdleShown = "blocked: ȺȾ Setup Script", true
+				if _, err := e.db.UpdateRunStatus(t.Context(), run, domain.RunNeedsAttention, "blocked: ȺȾ Setup Script failed", domain.ActivityNeedsYou, nil, nil); err != nil {
+					t.Fatalf("UpdateRunStatus: %v", err)
+				}
+			}},
+		{"a recorded end", "agent exited 1: ȺȾ Setup Script failed", domain.RunFailed, "",
+			func(_ *testing.T, _ *testEnv, _ domain.RunID, c *fakeContainer, sc *sidecar) {
+				c.exitNow(1)
+				sc.ExitObserved, sc.ExitCode = true, 1
+				sc.Ending = &endIntent{Kind: endKindEnding, Step: protocol.SandboxStepSave, Outcome: domain.RunFailed,
+					Reason: "agent exited 1: ȺȾ Setup Script", Prefix: "wip: "}
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newTestEnv(t, func(cfg *Config) { cfg.StallThreshold, cfg.PollInterval = time.Hour, 10*time.Millisecond })
+			run, c := e.launchFake(t, "first")
+			other, otherContainer := e.launchFake(t, "second")
+			if err := e.sched.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			sc, err := e.sched.readSidecar(run.ID)
+			if err != nil {
+				t.Fatalf("readSidecar: %v", err)
+			}
+			tc.store(t, e, run.ID, c, &sc)
+			if err = e.sched.writeSidecar(sc); err != nil {
+				t.Fatalf("writeSidecar: %v", err)
+			}
+
+			pty2 := newFakePTY()
+			s2 := e.newScheduler(t, e.rt, pty2)
+			startScheduler(t, s2)
+			select {
+			case <-s2.RecoveryReady():
+			case <-time.After(waitTimeout):
+				t.Fatal("recovery is not ready")
+			}
+			if tc.shownIdle != "" {
+				s2.mu.Lock()
+				var shown string
+				if entry := s2.runs[run.ID]; entry != nil && entry.idleShown {
+					shown = entry.idleReason
+				}
+				s2.mu.Unlock()
+				if shown != tc.shownIdle {
+					t.Fatalf("the recovered session's shown idle reason = %q, want %q", shown, tc.shownIdle)
+				}
+			}
+			waitFor(t, "supervision of session "+string(other.ID), func() bool { return pty2.session(other.ID) != nil })
+			if row := e.waitStoreStatus(t, run.ID, tc.status); row.Reason != tc.reason {
+				t.Fatalf("reason = %q, want %q", row.Reason, tc.reason)
+			}
+			otherContainer.exitNow(0)
+			e.waitStoreStatus(t, other.ID, domain.RunCompleted)
+		})
+	}
+}
+
 // The row says needs-attention but not that the agent asked for the member.
 // Without the report, the repaint reattaching triggers reads as work resuming.
 func TestRecoveryKeepsAWaitingReportAcrossARestart(t *testing.T) {
