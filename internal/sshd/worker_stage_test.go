@@ -20,6 +20,8 @@ import (
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/3xDevOps/cloudfield/internal/guest"
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/hoststage"
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
@@ -277,18 +279,31 @@ type stageDisks interface {
 	StageCheckout(ctx context.Context, b hostvm.Binding, image workerdisks.Image) error
 	Prepare(ctx context.Context, b hostvm.Binding) error
 	Discard(ctx context.Context, b hostvm.Binding) error
+	Held(team teamkey.Key, run string, generation int64) (workerdisks.Held, error)
 }
 
-// stageProvider is a worker's disks with the two steps that need an image
+// stageProvider is a worker's disks with the steps that need an image
 // store and a checkout's disk stood in: each keeps what it was given,
-// checked as the provider checks an image. The state disk is the
-// provider's own.
+// checked as the provider checks an image, and a session whose checkout
+// was made is held under the key the provider gives it. The state disk is
+// the provider's own.
 type stageProvider struct {
 	*workerdisks.Provider
 
 	mu        sync.Mutex
 	checkouts map[string][]byte
 	prepared  []string
+	bound     map[string]hostvm.Binding
+}
+
+func (p *stageProvider) Held(team teamkey.Key, run string, generation int64) (workerdisks.Held, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	b, ok := p.bound[run]
+	if !ok || b.Team != team || b.Generation != generation {
+		return workerdisks.Held{}, fmt.Errorf("session %s of team %s has no disks bound at generation %d", run, team, generation)
+	}
+	return workerdisks.Held{Create: b.Create, Run: run, Checkout: guest.Checkout{Key: team.String() + "-" + run}}, nil
 }
 
 func (p *stageProvider) StageCheckout(_ context.Context, b hostvm.Binding, image workerdisks.Image) error {
@@ -301,20 +316,23 @@ func (p *stageProvider) StageCheckout(_ context.Context, b hostvm.Binding, image
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.checkouts[b.Create] = data
+	p.checkouts[b.Create], p.bound[b.Run] = data, b
 	return nil
 }
 
 func (p *stageProvider) Prepare(_ context.Context, b hostvm.Binding) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.prepared = append(p.prepared, b.Create)
+	p.prepared, p.bound[b.Run] = append(p.prepared, b.Create), b
 	return nil
 }
 
 func (p *stageProvider) Discard(ctx context.Context, b hostvm.Binding) error {
 	p.mu.Lock()
 	delete(p.checkouts, b.Create)
+	if p.bound[b.Run].Create == b.Create {
+		delete(p.bound, b.Run)
+	}
 	p.mu.Unlock()
 	return p.Provider.Discard(ctx, b)
 }
@@ -336,10 +354,15 @@ func (p *stageProvider) preparedFor() []string {
 // names none. What it refuses it says only as stageRefused, since the
 // reason may name this machine's paths, and keeps for the test.
 type stageEnd struct {
+	hostpb.UnimplementedHostServer
 	team    teamkey.Key
 	disks   stageDisks
 	packs   *hoststage.Stager
 	scratch string
+	// vms is the machine's VMs, and guests the git service the machine's
+	// engine would start in the VM of each of its keys.
+	vms    *stageVMs
+	guests map[string]guestpb.GitClient
 
 	mu      sync.Mutex
 	streams int
@@ -350,7 +373,7 @@ func (e *stageEnd) Linked(context.Context, func([]byte) (ssh.Channel, error)) {}
 
 func (e *stageEnd) Guest(ctx context.Context, nc ssh.NewChannel) {
 	if string(nc.ExtraData()) != stageStream {
-		_ = nc.Reject(ssh.Prohibited, "not a stage stream")
+		e.guestStream(ctx, nc)
 		return
 	}
 	ch, reqs, err := nc.Accept()
@@ -497,6 +520,12 @@ func (e *stageEnd) keep(ctx context.Context, h stageHeader, b hostvm.Binding, he
 	case "fresh":
 		return e.disks.Prepare(ctx, b)
 	case "discard":
+		// The VM made under the create goes before its disks.
+		if physical, create, err := e.physical(b.Run, b.Generation); err == nil && create == b.Create {
+			e.vms.mu.Lock()
+			delete(e.vms.vms, physical)
+			e.vms.mu.Unlock()
+		}
 		return e.disks.Discard(ctx, b)
 	}
 	state, closeState, err := image("state", h.State)

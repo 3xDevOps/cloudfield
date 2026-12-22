@@ -23,9 +23,11 @@ import (
 
 	"github.com/3xDevOps/cloudfield/internal/artifact"
 	"github.com/3xDevOps/cloudfield/internal/domain"
+	"github.com/3xDevOps/cloudfield/internal/guest/guestpb"
 	"github.com/3xDevOps/cloudfield/internal/hostlink"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
 	"github.com/3xDevOps/cloudfield/internal/hoststage"
+	"github.com/3xDevOps/cloudfield/internal/hostvm"
 	"github.com/3xDevOps/cloudfield/internal/sharedhost"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/teamkey"
@@ -72,16 +74,19 @@ func newStageTrial(t *testing.T) *stageTrial {
 	}
 	host, pinned := env.TurnOn(t)
 	s := &stageTrial{env: env, host: host, data: t.TempDir()}
-	s.provider = &stageProvider{Provider: workerdisks.New(s.data, nil, stageName, stageTarget), checkouts: map[string][]byte{}}
+	s.provider = &stageProvider{Provider: workerdisks.New(s.data, nil, stageName, stageTarget), checkouts: map[string][]byte{}, bound: map[string]hostvm.Binding{}}
 	t.Cleanup(func() { _ = s.provider.Close() })
 	packs, err := sharedhost.StageDir(s.data, stageTeam)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.end = &stageEnd{team: stageTeam, disks: s.provider, packs: &hoststage.Stager{Dir: packs, MinFree: -1}, scratch: t.TempDir()}
+	s.end = &stageEnd{
+		team: stageTeam, disks: s.provider, packs: &hoststage.Stager{Dir: packs, MinFree: -1}, scratch: t.TempDir(),
+		vms: &stageVMs{vms: map[string]*stageVM{}}, guests: map[string]guestpb.GitClient{},
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
-	go func() { served <- hostlink.Serve(ctx, dir, 0, hostlink.ServeOptions{Calls: &hostEnd{}, Tunnel: s.end}) }()
+	go func() { served <- hostlink.Serve(ctx, dir, 0, hostlink.ServeOptions{Calls: s.end, Tunnel: s.end}) }()
 	t.Cleanup(func() {
 		cancel()
 		if serveErr := <-served; serveErr != nil {
