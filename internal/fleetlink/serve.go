@@ -54,6 +54,13 @@ type Options struct {
 	ApplyPolicy     Check
 	ApplyAssignment Check
 	RemoveTeam      Check
+	// RetireHeldVM, when set, takes each machine order to retire one VM
+	// this machine holds (RetireHeldVMOrder), under the conditions of
+	// RemoveTeam. It checks the order's dates and everything the order
+	// claims of the team, the VM and the controller: this package checks
+	// only that the order is whole and names this worker. With none, such
+	// an order is refused and nothing of it is kept.
+	RetireHeldVM Check
 	// ApplyDenyList, when set, takes each deny list newer than the one
 	// this worker holds, once the worker checked it and wrote it to disk,
 	// with the identity keys. It takes the list held again at each start.
