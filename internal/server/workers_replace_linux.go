@@ -651,8 +651,9 @@ func (s *workerSessions) destination(ctx context.Context, src workerrecovery.Ses
 
 // leftNothing is nil once r, a create this team's controller stored at an
 // earlier epoch, is shown to have left nothing on a worker: it never left,
-// its time to start has passed and nothing was staged for it, or the
-// authority of losses confirms its worker lost. No worker is asked or
+// its time to start has passed and no worker was selected or its checkout
+// was answered and never named, or the authority of losses confirms its
+// worker lost. No worker is asked or
 // sent anything for it: this controller never takes r up, closes it,
 // settles it or discards under the order it was selected with. That the
 // epoch rose shows none of this. A create that may still start, one that
@@ -667,8 +668,9 @@ func (s *workerSessions) leftNothing(ctx context.Context, r workerplacement.Rese
 		if r.Worker == "" {
 			return nil
 		}
-		// Nothing is staged before the create's checkout is named.
-		if _, named, err := s.namedCheckout(run, generation); err != nil || !named {
+		// Nothing is staged before the create's checkout is named. No
+		// record of a checkout shows nothing, and is held as a named one.
+		if unnamed, err := s.unnamedCheckout(run, generation); err != nil || unnamed {
 			return err
 		}
 	}
@@ -795,6 +797,21 @@ func (s *workerSessions) namedCheckout(run string, generation int64) (*hostpb.Ch
 		return nil, false, err
 	}
 	return r.named(), true, nil
+}
+
+// unnamedCheckout reports whether this controller answered the checkout
+// of generation of run and no create named it: its record is kept and
+// holds no target. A record goes when a later generation's checkout is
+// answered and when a release is confirmed, so none is not this.
+func (s *workerSessions) unnamedCheckout(run string, generation int64) (bool, error) {
+	d, err := s.packs.at(run, generation)
+	if err != nil {
+		return false, err
+	}
+	s.packs.mu.Lock()
+	defer s.packs.mu.Unlock()
+	r, ok, err := s.packs.read(d)
+	return ok && r.Target == "", err
 }
 
 // pack is the bytes of the pack kept for the checkout of generation of
