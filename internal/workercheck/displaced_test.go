@@ -302,3 +302,57 @@ func TestATeamStaysHeldWhileAnyOfItsVMsIsDisplaced(t *testing.T) {
 	b.beat(t, t0.Add(6*time.Second))
 	b.wantRunning(t, "with both controllers back")
 }
+
+// A link stores nothing unless its controller finds a VM of its own below
+// the team's epoch. That one write must be stored for the link to open:
+// with storage failing the link is refused and the VM stays displaced.
+// Every later link of that controller at the same epoch, and every link
+// of a controller with nothing to take back, writes nothing.
+func TestALinkWritesOnlyToTakeBackItsOwnVMs(t *testing.T) {
+	b := newDisplacedBed(t)
+	own := make([]byte, ed25519.PublicKeySize)
+	b.store.fail = true
+	for name, key := range map[string][]byte{"its own controller": own, "a second controller": otherKey()} {
+		if _, err := b.s.linkAs(b.w, key, 1, t0); err != nil {
+			t.Fatalf("at the VMs' own epoch a link of %s needed a write: %v", name, err)
+		}
+	}
+	b.store.fail = false
+	b.rise(t, 2, t0)
+	if got := b.w.Displaced(); len(got) != 2 {
+		t.Fatalf("after the rise %+v are displaced; want both", got)
+	}
+
+	b.store.fail = true
+	if _, err := b.s.linkAs(b.w, otherKey(), 2, t0); err != nil {
+		t.Fatalf("a link of a controller with no VM here needed a write: %v", err)
+	}
+	if l, err := b.s.linkAs(b.w, own, 2, t0); err == nil {
+		t.Fatalf("with nothing stored the VMs' own controller got the link %v", l)
+	}
+	if got := b.w.Displaced(); len(got) != 2 {
+		t.Fatalf("after a link that was not stored %+v are displaced; want both still", got)
+	}
+	b.store.fail = false
+	if got := reopen(t, b.store, b.s).Displaced(); len(got) != 2 {
+		t.Fatalf("after a restart %+v are displaced; want both still", got)
+	}
+	first, err := b.s.linkAs(b.w, own, 2, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := b.w.Displaced(); len(got) != 0 {
+		t.Fatalf("with their own controller's link stored %+v are displaced", got)
+	}
+	b.store.fail = true
+	b.w.CloseLink(first)
+	if _, err = b.s.linkAs(b.w, own, 2, t0); err != nil {
+		t.Fatalf("the same controller's next link at the same epoch needed a write: %v", err)
+	}
+	b.store.fail = false
+	again := reopen(t, b.store, b.s)
+	b.store.fail = true
+	if _, err = b.s.linkAs(again, own, 2, t0); err != nil || len(again.Displaced()) != 0 {
+		t.Fatalf("after a restart the same controller's link: %v, with %+v displaced", err, again.Displaced())
+	}
+}
