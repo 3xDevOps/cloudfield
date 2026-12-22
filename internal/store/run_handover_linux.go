@@ -43,7 +43,8 @@ func (h Handover) valid() bool {
 //
 // A handover that is already recorded, the same in every field but At, is
 // answered nil and changes nothing. An error says nothing of whether the
-// transaction was kept: RunHandover does.
+// transaction was kept: RunHandover does. A writer that does not sync each
+// commit is refused, and moves nothing.
 func (d *DB) HandOverRun(ctx context.Context, h Handover) error {
 	if !h.valid() {
 		return errors.New("store: hand over a session: the handover is incomplete")
@@ -65,6 +66,9 @@ func (d *DB) HandOverRun(ctx context.Context, h Handover) error {
 		return fmt.Errorf("store: begin hand over %s: %w", h.Run, err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err = requireDurableWriter(ctx, tx); err != nil {
+		return fmt.Errorf("store: hand over %s: %w", h.Run, err)
+	}
 	moved, err := tx.ExecContext(ctx,
 		`UPDATE runs SET machine = ?, vm_generation = ? WHERE id = ? AND machine = ? AND vm_generation = ?`,
 		h.ToMachine, h.ToGeneration, h.Run, h.FromMachine, h.FromGeneration)
@@ -76,7 +80,7 @@ func (d *DB) HandOverRun(ctx context.Context, h Handover) error {
 		return fmt.Errorf("store: hand over %s: %w", h.Run, err)
 	}
 	if rows == 0 {
-		return notHandedOver(ctx, tx, h)
+		return d.notHandedOver(ctx, tx, h)
 	}
 	if _, err = tx.ExecContext(ctx,
 		`INSERT INTO run_handovers (run_id, from_machine, from_generation, to_machine, to_generation,
@@ -94,7 +98,7 @@ func (d *DB) HandOverRun(ctx context.Context, h Handover) error {
 
 // notHandedOver is why h moved no session: nil where h itself is already
 // recorded.
-func notHandedOver(ctx context.Context, tx *sql.Tx, h Handover) error {
+func (d *DB) notHandedOver(ctx context.Context, tx *sql.Tx, h Handover) error {
 	recorded, err := scanHandover(tx.QueryRowContext(ctx, handoverQuery, h.Run, h.FromGeneration))
 	switch {
 	case err == nil && recorded.same(h):
@@ -107,7 +111,7 @@ func notHandedOver(ctx context.Context, tx *sql.Tx, h Handover) error {
 	}
 	var machine string
 	var generation int64
-	err = tx.QueryRowContext(ctx, `SELECT machine, vm_generation FROM runs WHERE id = ?`, h.Run).Scan(&machine, &generation)
+	err = tx.QueryRowContext(ctx, `SELECT machine, vm_generation FROM `+d.runTable()+` WHERE id = ?`, h.Run).Scan(&machine, &generation)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}

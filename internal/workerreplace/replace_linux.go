@@ -98,7 +98,20 @@ type Replacement struct {
 // back: kept, it is the replacement's success; not kept, the replacement
 // is discarded; unreadable, the error wraps ErrUnknown and nothing is
 // discarded.
+//
+// The handover an earlier Replace kept is read first, and nothing is
+// staged or discarded once the session has left dst.Source: kept for dst,
+// with Fenced and Reserved answering as recorded, it is this one's success
+// with the point as RunHandover gives it; unreadable, the error wraps
+// ErrUnknown.
 func (r Replacement) Replace(ctx context.Context, dst workerrecovery.Target) (artifact.Point, error) {
+	prior, err := r.Records.RunHandover(ctx, dst.Source.Run, dst.Source.Generation)
+	if err == nil {
+		return r.kept(ctx, dst, prior)
+	}
+	if !errors.Is(err, store.ErrNotFound) {
+		return artifact.Point{}, fmt.Errorf("%w: %w", ErrUnknown, err)
+	}
 	lostAt, err := r.evidence(ctx, dst)
 	if err != nil {
 		return artifact.Point{}, err
@@ -129,6 +142,22 @@ func (r Replacement) Replace(ctx context.Context, dst workerrecovery.Target) (ar
 		return artifact.Point{}, r.discard(ctx, dst, err)
 	}
 	return artifact.Point{}, fmt.Errorf("%w: %w", ErrUnknown, errors.Join(err, readErr))
+}
+
+// kept answers for prior, the handover already recorded of dst.Source.
+func (r Replacement) kept(ctx context.Context, dst workerrecovery.Target, prior store.Handover) (artifact.Point, error) {
+	if prior.FromMachine != dst.Source.Worker || prior.ToMachine != dst.Worker || prior.ToGeneration != dst.Generation {
+		return artifact.Point{}, fmt.Errorf("workerreplace: the session was handed over from %s to %s generation %d: %w",
+			prior.FromMachine, prior.ToMachine, prior.ToGeneration, store.ErrConflict)
+	}
+	lostAt, err := r.evidence(ctx, dst)
+	if err == nil && !lostAt.Equal(prior.LostAt) {
+		err = errors.New("workerreplace: the loss is not the one the handover recorded")
+	}
+	if err != nil {
+		return artifact.Point{}, err
+	}
+	return prior.Point, nil
 }
 
 // evidence is when the source was found lost, while it is fenced and dst
