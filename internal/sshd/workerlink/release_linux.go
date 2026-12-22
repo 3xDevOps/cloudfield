@@ -69,3 +69,12 @@ func (x Resident) List(ctx context.Context) (*hostpb.ListReply, error) {
 	}
 	return link.Conn.List(ctx)
 }
+
+// Thaw lifts the hold on the VMs the worker has for the team.
+func (x Resident) Thaw(ctx context.Context) error {
+	link, _, err := x.Links.ForResident(x.Scope, x.Worker)
+	if err != nil {
+		return err
+	}
+	return link.Conn.Thaw(ctx)
+}
