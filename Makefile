@@ -206,7 +206,7 @@ ANDROID_AAB   := aether-android-unsigned.aab
 ANDROID_BUILT := release-unsigned.apk
 endif
 
-.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-shards test-shards-1of2 test-shards-2of2 test-shard-rest test-wire test-store test-agents test-integration test-integration-apart test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
+.PHONY: all build proto chatgpt-plugin claude-connector agents-image browser-image browser-smoke edge-image test test-shards test-shards-1of2 test-shards-2of2 test-shard-rest test-shards-1of4 test-shards-2of4 test-shards-3of4 test-shards-4of4 test-shard-rest-of-8 test-wire test-store test-agents test-integration test-integration-apart test-e2e test-edge-upgrade test-scripts test-native-hooks vet lint vet-client lint-workflows vulncheck fmt-check public-audit dashboard android android-cli android-debug release release-binaries deploy clean
 
 all: build
 
@@ -266,6 +266,17 @@ test-shard-rest:
 	$(GO_TEST) -skip '[$(subst $(space),,$(TEST_SHARDS))]$$' $(TEST_PKGS)
 test-shard-%:
 	$(GO_TEST) -run '[$*]$$' $(TEST_PKGS)
+
+# The same tests in eight processes, two on each of four machines: each
+# process above cut in two, the last again skipping every range.
+TEST_SHARDS_8 = a-d e f-m n o-r s t
+TEST_SHARD_8_TARGETS = $(TEST_SHARDS_8:%=test-shard-%) test-shard-rest-of-8
+test-shards-1of4: $(wordlist 1,2,$(TEST_SHARD_8_TARGETS))
+test-shards-2of4: $(wordlist 3,4,$(TEST_SHARD_8_TARGETS))
+test-shards-3of4: $(wordlist 5,6,$(TEST_SHARD_8_TARGETS))
+test-shards-4of4: $(wordlist 7,8,$(TEST_SHARD_8_TARGETS))
+test-shard-rest-of-8:
+	$(GO_TEST) -skip '[$(subst $(space),,$(TEST_SHARDS_8))]$$' $(TEST_PKGS)
 
 # internal/store under the race detector, as the two halves of CI's
 # store-tests job run it between them.
