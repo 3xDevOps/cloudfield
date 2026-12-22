@@ -169,3 +169,27 @@ func TestArchivingAParentTellsNothingAgain(t *testing.T) {
 	h.restart()
 	phone.expectNone(t, testQuiet)
 }
+
+// Resuming a subsession on its own detaches it, so its parent's push of its
+// kept checkout is cleared though the parent itself did not move.
+func TestAnEndedParentsPushIsClearedByADetachedResume(t *testing.T) {
+	h := newHarness(t)
+	phone := h.subscribe(h.ada)
+	parent := h.run(h.ada, "lead", domain.LaunchACP)
+	child := h.child(parent, "child")
+	h.status(parent, domain.RunInterrupted, "", "server restarted")
+	h.keep(child, child.ID, "a stash holds work")
+	phone.expect(t, notification{Title: "lead", Body: "Checkout kept for 1 subsession: Resume it to work in it, or Discard it", Run: string(parent.ID)})
+	phone.expectNone(t, testQuiet)
+	row, err := h.db.GetRun(h.ctx, child.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	row.Status, row.Activity, row.Reason, row.StartedAt, row.FinishedAt, row.Detached = domain.RunNeedsAttention, "", "", &now, nil, true
+	if err = h.db.ClaimRunSandbox(h.ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(child, events.RunStatusPayload{From: domain.RunInterrupted, To: domain.RunNeedsAttention})
+	phone.expect(t, notification{Title: "lead", Body: clearedBody, Run: string(parent.ID), Clear: true})
+}

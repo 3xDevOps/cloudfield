@@ -431,9 +431,14 @@ func (s *Service) watch(ctx context.Context, id domain.RunID, signal chan struct
 		var holding time.Duration
 		if err == nil {
 			s.carrySeen(ctx, id, inputs)
-			// What the server keeps of an ended subsession is its parent's need.
-			if run != nil && run.OutcomeHeld() && run.Status.Terminal() {
+			// What the server keeps of an ended subsession is its parent's
+			// need, and no longer once it is resumed or detached.
+			switch {
+			case run == nil || run.ParentRunID == "":
+			case run.OutcomeHeld() && run.Status.Terminal():
 				s.changed(ctx, run.ParentRunID)
+			default:
+				s.signal(run.ParentRunID)
 			}
 			n, holding = s.pick(ctx, run, needs, announced, pushNow)
 			s.markRefused(id, run, n)
