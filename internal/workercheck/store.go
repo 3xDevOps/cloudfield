@@ -18,10 +18,6 @@ import (
 type State struct {
 	// Epochs is the highest epoch seen for each team.
 	Epochs map[string]int64 `json:"epochs,omitempty"`
-	// Current is, for each team, the controllers that opened a link at
-	// the team's epoch since it last rose. A rise empties it, and a
-	// state stored before it was kept has none until each links again.
-	Current map[string][]string `json:"current_controllers,omitempty"`
 	// Serve is the last serve order taken for each team, an assignment
 	// or a withdrawal. It stays when the team is removed, so its number
 	// and epoch still refuse what is older.
@@ -141,6 +137,10 @@ type VMRecord struct {
 	// rise does not move it. A record that was behind before the time was
 	// kept has none, and nothing stands in for it.
 	BehindAt time.Time `json:"behind_at,omitzero"`
+	// OwnEpoch is the latest epoch of the team, above the one this
+	// generation was admitted at, at which this record's own controller
+	// opened a link. It is written with that link and by nothing else.
+	OwnEpoch int64 `json:"own_epoch,omitempty"`
 }
 
 // Store keeps a State. Save returns only once the state would survive a

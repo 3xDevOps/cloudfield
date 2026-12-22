@@ -67,8 +67,8 @@ func outrun(s *State, team string, was int64, now time.Time) {
 }
 
 // Displaced names one VM record whose team's epoch rose above it and
-// whose own controller has opened no link at that epoch since: no
-// controller that is linked now reads, stops or removes its VM.
+// whose own controller has opened no link at that epoch: no controller
+// that is linked now reads, stops or removes its VM.
 type Displaced struct {
 	Team    teamkey.Key
 	Session string
@@ -91,5 +91,25 @@ func (w *Worker) Displaced() []Displaced {
 }
 
 func displaced(s *State, r VMRecord) bool {
-	return r.Admission.Epoch < s.Epochs[r.Team] && !slices.Contains(s.Current[r.Team], r.Controller)
+	epoch := s.Epochs[r.Team]
+	return r.Admission.Epoch < epoch && r.OwnEpoch < epoch
+}
+
+// owes reports whether controller, linking at team's epoch, finds a VM
+// record of its own that the epoch rose above and that is not written
+// down as its own at that epoch yet.
+func owes(s *State, team, controller string, epoch int64) bool {
+	return slices.ContainsFunc(s.VMs, func(r VMRecord) bool {
+		return r.Team == team && r.Controller == controller && r.Admission.Epoch < epoch && r.OwnEpoch < epoch
+	})
+}
+
+// own writes those records down as controller's own at epoch, inside the
+// update that opens its link.
+func own(s *State, team, controller string, epoch int64) {
+	for i, r := range s.VMs {
+		if r.Team == team && r.Controller == controller && r.Admission.Epoch < epoch && r.OwnEpoch < epoch {
+			s.VMs[i].OwnEpoch = epoch
+		}
+	}
 }

@@ -117,7 +117,7 @@ func (w *Worker) update(change func(*State)) error {
 	next := w.state
 	next.Epochs, next.Serve, next.ServeRefs = maps.Clone(next.Epochs), maps.Clone(next.Serve), maps.Clone(next.ServeRefs)
 	next.Removed, next.Grants, next.Orders = maps.Clone(next.Removed), maps.Clone(next.Grants), maps.Clone(next.Orders)
-	next.Routes, next.Current = maps.Clone(next.Routes), maps.Clone(next.Current)
+	next.Routes = maps.Clone(next.Routes)
 	next.VMs, next.Ended = slices.Clone(next.VMs), slices.Clone(next.Ended)
 	next.Leases, next.Limits, next.Generations = maps.Clone(next.Leases), maps.Clone(next.Limits), maps.Clone(next.Generations)
 	next.Inventory = next.Inventory.clone()
@@ -243,20 +243,21 @@ func (w *Worker) OpenLink(certificate string, hostKey []byte, now time.Time) (li
 		return nil, nil, fmt.Errorf("%w: certificate at epoch %d, team %s is at %d", ErrStaleEpoch, l.Epoch, l.Team, highest)
 	}
 	raised, unseen := l.Epoch > highest, w.unseen(l)
-	arrived := raised || !slices.Contains(w.state.Current[id], l.Controller)
-	if arrived || unseen {
+	// Only a controller that finds a VM of its own below the team's epoch
+	// has that written: every other link stores nothing more.
+	arrived := owes(&w.state, id, l.Controller, l.Epoch)
+	if raised || unseen || arrived {
 		if err := w.update(func(s *State) {
 			if raised {
 				put(&s.Epochs, id, l.Epoch)
 				delete(s.Routes, id)
 				outrun(s, id, highest, now)
-				delete(s.Current, id)
 			}
 			if unseen {
 				saw(s, l)
 			}
 			if arrived {
-				put(&s.Current, id, append(slices.Clone(s.Current[id]), l.Controller))
+				own(s, id, l.Controller, l.Epoch)
 			}
 		}); err != nil {
 			return nil, nil, err
@@ -374,7 +375,6 @@ func (w *Worker) assign(o ServeOrder, team teamkey.Key, ref string, now time.Tim
 		put(&s.Epochs, o.TeamID, o.Epoch)
 		if o.Epoch > highest {
 			outrun(s, o.TeamID, highest, now)
-			delete(s.Current, o.TeamID)
 		}
 		if o.Action == ActionAssign {
 			delete(s.Removed, o.TeamID)
