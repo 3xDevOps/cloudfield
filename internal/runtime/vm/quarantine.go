@@ -65,10 +65,23 @@ func ValidQuarantine(id string) bool { return quarantinePattern.MatchString(id) 
 // VM's. A directory both at key and moved is an error and neither is
 // touched, and so is one at neither.
 func (h *Host) Quarantine(ctx context.Context, key, id string, bind func(instance string) error) error {
-	return h.e.quarantine(ctx, key, id, bind)
+	return h.e.quarantine(ctx, key, id, bind, true)
 }
 
-func (e *engine) quarantine(ctx context.Context, key, id string, bind func(string) error) error {
+// QuarantineMoved goes on with the quarantine id of key's VM only where it
+// is proven to have moved the VM: with the VM's lock held, the VM's
+// directory is in the quarantine and none is under the key, the claim
+// there is id's, the VM's unit can be read and is not up, and bind takes
+// the instance the claim names. Then it removes the record the server
+// reads for key, as Quarantine asked again does. Anything else is an error
+// that changes nothing: it begins no quarantine, writes no claim and moves
+// no directory.
+func (h *Host) QuarantineMoved(ctx context.Context, key, id string, bind func(instance string) error) error {
+	return h.e.quarantine(ctx, key, id, bind, false)
+}
+
+// quarantine is Quarantine and, where begin is false, QuarantineMoved.
+func (e *engine) quarantine(ctx context.Context, key, id string, bind func(string) error, begin bool) error {
 	if err := checkKey(key); err != nil {
 		return fmt.Errorf("%w: %w", ErrQuarantineRefused, err)
 	}
@@ -105,8 +118,19 @@ func (e *engine) quarantine(ctx context.Context, key, id string, bind func(strin
 	switch {
 	case here && there:
 		return fmt.Errorf("vm runtime: VM %s: the quarantine %s holds a VM, and another is under the key", key, id)
+	case there && !begin:
+		up, stateErr := e.running(ctx, key)
+		if stateErr != nil {
+			return fmt.Errorf("vm runtime: VM %s: %w", key, stateErr)
+		}
+		if up {
+			return fmt.Errorf("vm runtime: VM %s: its unit is up", key)
+		}
+		return e.quarantined(key, id, moved, bind)
 	case there:
 		return e.quarantined(key, id, moved, bind)
+	case !begin:
+		return fmt.Errorf("vm runtime: VM %s: the quarantine %s has not moved it", key, id)
 	case !here:
 		return fmt.Errorf("%w: VM %q: %w", ErrQuarantineRefused, key, runtime.ErrNotFound)
 	}
