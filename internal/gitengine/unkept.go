@@ -240,6 +240,15 @@ func rootNames(root *os.Root, name string) ([]string, error) {
 	return names, err
 }
 
+const (
+	// maxSearched and maxSearchDepth bound the entries below one linked
+	// worktree that are looked at, and how deep, and searchBatch how many
+	// names are read at a time.
+	maxSearched    = 1 << 18
+	maxSearchDepth = 128
+	searchBatch    = 256
+)
+
 // nestedUnder lists up to maxUnkept folders below dir, a folder of the
 // checkout, that have a .git entry, ignored ones too.
 func nestedUnder(ctx context.Context, tree checkoutTree, dir string) ([]string, error) {
@@ -249,24 +258,58 @@ func nestedUnder(ctx context.Context, tree checkoutTree, dir string) ([]string, 
 	}
 	defer func() { _ = root.Close() }()
 	var nested []string
-	err = fs.WalkDir(root.FS(), ".", func(p string, entry fs.DirEntry, walkErr error) error {
-		if stop := cmp.Or(ctx.Err(), walkErr); stop != nil {
-			return stop
+	seen := 0
+	var search func(folder *os.Root, at string, depth int) error
+	search = func(folder *os.Root, at string, depth int) error {
+		if depth > maxSearchDepth {
+			return fmt.Errorf("folders more than %d deep", maxSearchDepth)
 		}
-		if entry.Name() != ".git" {
-			return nil
+		list, openErr := folder.Open(".")
+		if openErr != nil {
+			return openErr
 		}
-		if p != ".git" {
-			if nested = append(nested, path.Dir(p)); len(nested) == maxUnkept {
-				return fs.SkipAll
+		defer func() { _ = list.Close() }()
+		for {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			entries, readErr := list.ReadDir(searchBatch)
+			if errors.Is(readErr, io.EOF) {
+				return nil
+			}
+			if readErr != nil {
+				return readErr
+			}
+			if seen += len(entries); seen > maxSearched {
+				return fmt.Errorf("more than %d files and folders", maxSearched)
+			}
+			for _, entry := range entries {
+				if entry.Name() == ".git" {
+					if depth > 0 {
+						nested = append(nested, at)
+					}
+					continue
+				}
+				if !entry.IsDir() {
+					continue
+				}
+				if len(nested) >= maxUnkept {
+					return nil
+				}
+				below, belowErr := rootfs.OpenRoot(folder, entry.Name())
+				if belowErr != nil {
+					return belowErr
+				}
+				belowErr = search(below, path.Join(at, entry.Name()), depth+1)
+				_ = below.Close()
+				if belowErr != nil {
+					return belowErr
+				}
 			}
 		}
-		if entry.IsDir() {
-			return fs.SkipDir
-		}
-		return nil
-	})
-	return nested, err
+	}
+	err = search(root, "", 0)
+	return nested[:min(len(nested), maxUnkept)], err
 }
 
 // moved lists each work whose commits, down to the fork point and HEAD,

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 	"time"
@@ -359,5 +360,77 @@ func TestTellingAParentOfACheckoutRunsNoGit(t *testing.T) {
 	}
 	if _, err = e.KeepWork(t.Context(), "run1"); err == nil || !strings.Contains(err.Error(), `"nested"`) {
 		t.Errorf("KeepWork = %v, want the nested repository named", err)
+	}
+}
+
+// endsAfter is a context whose time is up once it was asked left times.
+type endsAfter struct {
+	context.Context
+	left int
+}
+
+func (c *endsAfter) Err() error {
+	if c.left--; c.left < 0 {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+// allocated is what fn allocates in all.
+func allocated(fn func()) uint64 {
+	var before, after goruntime.MemStats
+	goruntime.ReadMemStats(&before)
+	fn()
+	goruntime.ReadMemStats(&after)
+	return after.TotalAlloc - before.TotalAlloc
+}
+
+// A folder of any size is read a part at a time: the search ends soon after
+// its time does, and what it could not search refuses.
+func TestALargeFolderIsSearchedInParts(t *testing.T) {
+	checkout := t.TempDir()
+	flat := filepath.Join(checkout, "wt", "flat")
+	if err := os.MkdirAll(flat, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 50000 {
+		f, err := os.Create(filepath.Join(flat, fmt.Sprintf("file-%06d", i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = f.Close()
+	}
+	root, err := os.OpenRoot(checkout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	var searchErr error
+	used := allocated(func() {
+		_, searchErr = nestedUnder(&endsAfter{t.Context(), 4}, checkoutTree{root: root, real: checkout}, "wt")
+	})
+	if !errors.Is(searchErr, context.DeadlineExceeded) {
+		t.Errorf("the search = %v, want it cut at its deadline", searchErr)
+	}
+	if used > 2<<20 {
+		t.Errorf("a search cut at its deadline allocated %d bytes, want it to stop within the folder", used)
+	}
+}
+
+// What the search does not reach, here folders nested too deep, refuses a
+// keep, which makes no branch.
+func TestAKeepRefusesWhatItsSearchDoesNotReach(t *testing.T) {
+	e, repo, checkout := submoduleSession(t)
+	wt := filepath.Join(checkout, "wt")
+	agentGit(t, checkout, "worktree", "add", "--quiet", "--detach", wt)
+	commitRandom(t, wt, "theirs", 64)
+	if err := os.MkdirAll(filepath.Join(wt, strings.Repeat("d/", maxSearchDepth+1)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.KeepWork(t.Context(), "run1"); err == nil || !strings.Contains(err.Error(), `linked worktree "wt" could not be searched`) {
+		t.Errorf("KeepWork = %v, want it refused as not searched", err)
+	}
+	if made := keptNames(t, repo); len(made) != 0 {
+		t.Errorf("a refused keep made %q", made)
 	}
 }
