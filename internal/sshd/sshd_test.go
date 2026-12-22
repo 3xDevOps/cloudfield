@@ -40,6 +40,24 @@ type fakeGit struct {
 	calls []string
 	// landed holds the commits a base branch holds, as "branch commit".
 	landed map[string]bool
+	// held holds the commits another commit holds, as "holder commit".
+	held map[string]bool
+}
+
+func (g *fakeGit) Holds(ctx context.Context, _ domain.WorkspaceID, holder, tip, _ string) (bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return ctx.Err() == nil && g.held[holder+" "+tip], nil
+}
+
+// hold has commit holder hold tip.
+func (g *fakeGit) hold(holder, tip string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.held == nil {
+		g.held = map[string]bool{}
+	}
+	g.held[holder+" "+tip] = true
 }
 
 func (g *fakeGit) Landed(_ context.Context, _ domain.WorkspaceID, base, tip, _ string) (bool, error) {

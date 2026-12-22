@@ -101,7 +101,7 @@ func TestCloseCheckReadsStalePullRequestsAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, perr := e.srv.closeWarnings(t.Context(), actor, lead.ID, ""); perr != nil {
+	if _, _, perr := e.srv.closeWarnings(t.Context(), actor, lead.ID, closeAsk{own: true}); perr != nil {
 		t.Fatal(perr)
 	}
 	if got := gh.taken(); len(got) != 0 {
@@ -268,7 +268,7 @@ func TestCloseChecksAtOnceReadAPullRequestOnce(t *testing.T) {
 	}
 	var checks sync.WaitGroup
 	for range 8 {
-		checks.Go(func() { e.srv.refreshPullRequests(t.Context(), actor, []string{string(lead.ID)}) })
+		checks.Go(func() { e.srv.refreshPullRequests(t.Context(), actor, []string{string(lead.ID)}, true) })
 	}
 	checks.Wait()
 	if got := gh.taken(); !reflect.DeepEqual(got, want) {
@@ -344,7 +344,7 @@ func TestCloseCheckDoesNotWaitForASlowPullRequestWrite(t *testing.T) {
 	started := time.Now()
 	go func() {
 		defer close(returned)
-		e.srv.refreshPullRequests(t.Context(), actor, []string{string(lead.ID)})
+		e.srv.refreshPullRequests(t.Context(), actor, []string{string(lead.ID)}, true)
 	}()
 	<-stuck.writing
 	select {

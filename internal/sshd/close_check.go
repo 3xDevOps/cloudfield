@@ -1,7 +1,6 @@
 package sshd
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -21,6 +22,19 @@ import (
 // recentMail is how long mail from another session warns a close even
 // after the run read it.
 const recentMail = 30 * time.Minute
+
+// closeChecksAtOnce bounds the sessions one request checks at a time, and
+// apart from that the sessions and subsessions it reads the work of.
+const closeChecksAtOnce = 8
+
+// closeSlots is that second bound; closeSlotsKey holds it for the checks of
+// one request to share.
+type closeSlots chan struct{}
+
+type closeSlotsKey struct{}
+
+func (c closeSlots) take() { c <- struct{}{} }
+func (c closeSlots) free() { <-c }
 
 func init() {
 	registerMethod(protocol.MethodRunCloseCheck, (*Server).runCloseCheck)
@@ -42,34 +56,45 @@ func (s *Server) runCloseCheck(ctx context.Context, member domain.MemberID, para
 	if err != nil {
 		return nil, rpcError(err)
 	}
-	s.refreshPullRequests(ctx, actor, p.RunIDs)
+	s.refreshPullRequests(ctx, actor, p.RunIDs, true)
 	ctx = context.WithValue(ctx, landedByKey{}, time.Now().Add(landedRequestBudget))
-	out := protocol.RunCloseCheckResult{Runs: []protocol.RunCloseCheck{}}
-	seen := map[string]bool{}
+	ctx = context.WithValue(ctx, closeSlotsKey{}, make(closeSlots, closeChecksAtOnce))
+	var ids []string
 	for _, id := range p.RunIDs {
-		if seen[id] {
-			continue
+		if !slices.Contains(ids, id) {
+			ids = append(ids, id)
 		}
-		seen[id] = true
-		check := protocol.RunCloseCheck{RunID: id, Warnings: []protocol.CloseWarning{}}
-		warnings, merged, perr := s.closeWarnings(ctx, actor, domain.RunID(id), outcome)
-		if perr == nil {
-			s.discoverPullRequests(domain.RunID(id))
-			check.MergedPullRequest = merged
-			if since, err := s.idleSince(ctx, domain.RunID(id)); err != nil {
-				perr = rpcError(err)
-			} else {
-				check.IdleSince = since.UTC().Format(time.RFC3339)
-			}
-		}
-		if perr != nil {
-			check.Error = perr
-		} else {
-			check.Warnings = append(check.Warnings, warnings...)
-		}
-		out.Runs = append(out.Runs, check)
 	}
+	out := protocol.RunCloseCheckResult{Runs: make([]protocol.RunCloseCheck, len(ids))}
+	var checks errgroup.Group
+	checks.SetLimit(closeChecksAtOnce)
+	for i, id := range ids {
+		checks.Go(func() error {
+			out.Runs[i] = s.closeCheck(ctx, actor, domain.RunID(id), outcome)
+			return nil
+		})
+	}
+	_ = checks.Wait()
 	return out, nil
+}
+
+func (s *Server) closeCheck(ctx context.Context, actor permissions.Actor, id domain.RunID, outcome domain.RunStatus) protocol.RunCloseCheck {
+	check := protocol.RunCloseCheck{RunID: string(id), Warnings: []protocol.CloseWarning{}}
+	warnings, merged, perr := s.closeWarnings(ctx, actor, id, closeAsk{outcome: outcome, own: true})
+	if perr != nil {
+		check.Error = perr
+		return check
+	}
+	s.discoverPullRequests(id)
+	check.MergedPullRequest = merged
+	since, err := s.idleSince(ctx, id)
+	if err != nil {
+		check.Error = rpcError(err)
+		return check
+	}
+	check.IdleSince = since.UTC().Format(time.RFC3339)
+	check.Warnings = append(check.Warnings, warnings...)
+	return check
 }
 
 // idleSince is when a person last used run, or, on a row from before that
@@ -109,77 +134,80 @@ func (s *Server) closeTarget(ctx context.Context, actor permissions.Actor, id do
 	return run, deps, nil
 }
 
-// closeWarnings also reports whether a merged pull request of the run's
-// own repository holds its last commit.
-func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id domain.RunID, outcome domain.RunStatus) ([]protocol.CloseWarning, bool, *protocol.Error) {
+// closeAsk is what a close check is asked.
+type closeAsk struct {
+	outcome domain.RunStatus
+	// own includes the run's own pull requests and unmerged commits, and
+	// reads whether its work is merged.
+	own bool
+	// deliveredOpen counts as open a live subsession that delivered its
+	// result to its parent (domain.RunActivity.Delivered).
+	deliveredOpen bool
+}
+
+// closeWarnings also reports whether the run's work is merged, when ask.own
+// has it read that.
+func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id domain.RunID, ask closeAsk) ([]protocol.CloseWarning, bool, *protocol.Error) {
 	run, deps, perr := s.closeTarget(ctx, actor, id)
 	if perr != nil {
 		return nil, false, perr
 	}
 	known := map[domain.RunID]*domain.Run{id: run}
-	reads := s.cfg.Carry.Reads(carryViewer(ctx, actor.ID))
+	slots, ok := ctx.Value(closeSlotsKey{}).(closeSlots)
+	if !ok {
+		slots = make(closeSlots, closeChecksAtOnce)
+	}
 	var out []protocol.CloseWarning
 	if run.Protected {
 		out = append(out, protectedWarning)
 	}
-	work, merged, err := s.workWarnings(ctx, reads, run, outcome)
+	merged := false
+	if ask.own {
+		slots.take()
+		work, landed, err := s.workWarnings(ctx, s.cfg.Carry.Reads(carryViewer(ctx, actor.ID)), run, ask.outcome)
+		slots.free()
+		if err != nil {
+			return nil, false, rpcError(err)
+		}
+		merged, out = landed, append(out, withCloseEffect(work)...)
+	}
+	children, err := s.closingChildren(ctx, actor, run, known, deps.Children, ask.outcome, slots)
 	if err != nil {
 		return nil, false, rpcError(err)
 	}
-	out = append(out, work...)
 	if deps.Messages > 0 {
-		senders, labels := s.visibleRuns(ctx, actor, known, deps.Senders, false)
+		senders, labels, others := s.visibleRuns(ctx, actor, known, deps.Senders, false)
 		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningMessages, Count: deps.Messages, RunIDs: senders,
-			Detail: fmt.Sprintf("%d %s from %s %s unread or arrived in the last 30 minutes", deps.Messages, plural(deps.Messages, "message", "messages"),
-				labels, plural(deps.Messages, "is", "are"))})
+			OtherSessions: others, Detail: messagesDetail(deps.Messages, labels)})
 	}
 	tree := func(w domain.RunID) bool { return w == id || slices.Contains(deps.Children, w) }
 	out = append(out, s.awaitedWarnings(ctx, actor, known, slices.DeleteFunc(deps.Awaiting, tree))...)
 	// A subsession closes as its parent does, so what closing it would
 	// affect is part of this close.
 	var childOut []protocol.CloseWarning
-	for _, childID := range deps.Children {
-		child, read := known[childID]
-		if !read {
-			var err error
-			if child, err = s.cfg.Store.GetRun(ctx, childID); err != nil && !errors.Is(err, store.ErrNotFound) {
-				return nil, false, rpcError(err)
-			}
-		}
-		if child == nil || !reachesRun(actor, child) {
-			continue
-		}
-		waiters, err := s.cfg.Store.RunWaiters(ctx, childID)
-		if err != nil {
-			return nil, false, rpcError(err)
-		}
-		childWork, _, err := s.workWarnings(ctx, reads, child, outcome)
-		if err != nil {
-			return nil, false, rpcError(err)
-		}
-		unpublished, err := s.unpublishedWarnings(ctx, actor, child)
-		if err != nil {
-			return nil, false, rpcError(err)
-		}
-		childWork = append(childWork, unpublished...)
-		if child.Protected {
-			childWork = append(childWork, protectedWarning)
-		}
-		for _, w := range append(childWork, s.awaitedWarnings(ctx, actor, known, slices.DeleteFunc(waiters, tree))...) {
-			w.Subsession = string(childID)
+	for i, child := range children {
+		for _, w := range append(child.warnings, s.awaitedWarnings(ctx, actor, known, slices.DeleteFunc(child.waiters, tree))...) {
+			w.Subsession = string(deps.Children[i])
 			childOut = append(childOut, w)
 		}
 	}
-	// Count names the open subsessions; an ended one is listed for the
+	open := deps.Live
+	if !ask.deliveredOpen {
+		open = slices.DeleteFunc(slices.Clone(deps.Live), func(c domain.RunID) bool {
+			r := known[c]
+			return r != nil && r.Status.Live() && r.Activity.Delivered()
+		})
+	}
+	// Count names the open subsessions; any other is listed for the
 	// warnings of its own that close with the parent.
 	listed := slices.DeleteFunc(slices.Clone(deps.Children), func(c domain.RunID) bool {
-		return !slices.Contains(deps.Live, c) && !slices.ContainsFunc(childOut, func(w protocol.CloseWarning) bool { return w.Subsession == string(c) })
+		return !slices.Contains(open, c) && !slices.ContainsFunc(childOut, func(w protocol.CloseWarning) bool { return w.Subsession == string(c) })
 	})
 	if len(listed) > 0 {
-		children, labels := s.visibleRuns(ctx, actor, known, listed, true)
-		ended := slices.DeleteFunc(slices.Clone(children), func(c string) bool { return slices.Contains(deps.Live, domain.RunID(c)) })
-		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningSubsessions, Count: len(deps.Live), RunIDs: children, EndedRunIDs: ended,
-			Detail: fmt.Sprintf("%d %s close with it: %s", len(listed), plural(len(listed), "subsession", "subsessions"), labels)})
+		ids, labels, others := s.visibleRuns(ctx, actor, known, listed, true)
+		ended := slices.DeleteFunc(slices.Clone(ids), func(c string) bool { return slices.Contains(open, domain.RunID(c)) })
+		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningSubsessions, Count: len(open), RunIDs: ids, EndedRunIDs: ended,
+			OtherSessions: others, Detail: subsessionsDetail(len(listed), labels)})
 	}
 	return append(out, childOut...), merged, nil
 }
@@ -191,41 +219,57 @@ func (s *Server) workWarnings(ctx context.Context, reads *carry.Reads, run *doma
 	if err != nil {
 		return nil, false, err
 	}
-	var out []protocol.CloseWarning
-	open := false
+	out, open := pullRequestWarnings(prs)
+	merged, unconfirmed := s.workMerged(ctx, run, prs, true)
+	if !open && !merged && holdsWork(run, outcome) {
+		out = append(out, unmergedWarning(ctx, reads, run, unconfirmed))
+	}
+	return out, merged, nil
+}
+
+// pullRequestWarnings also reports whether one of the run's own repository
+// is open.
+func pullRequestWarnings(prs []*store.RunPullRequest) (out []protocol.CloseWarning, open bool) {
 	for _, pr := range prs {
 		if pr.State == "merged" || pr.State == "closed" {
 			continue
 		}
 		open = open || pr.RepoWorkspace == ""
-		observed := pr.ObservedAt.UTC().Format(time.RFC3339)
-		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningPullRequest, URL: pr.URL, Number: pr.Number, ObservedAt: observed,
-			Detail: fmt.Sprintf("Pull request %s#%d was %s, not merged, when Cloudfield last checked %s", pr.Repository, pr.Number, pr.State, observed)})
+		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningPullRequest, URL: pr.URL, Number: pr.Number,
+			ObservedAt: pr.ObservedAt.UTC().Format(time.RFC3339), Detail: pullRequestDetail(pr)})
 	}
-	merged := s.workMerged(ctx, run, prs, true)
+	return out, open
+}
+
+// holdsWork reports whether run has commits of its own that a close with
+// outcome does not say are merged.
+func holdsWork(run *domain.Run, outcome domain.RunStatus) bool {
+	return outcome != domain.RunMerged && run.Status != domain.RunMerged && run.LastCommit != "" && run.LastCommit != run.BaseCommit
+}
+
+func unmergedWarning(ctx context.Context, reads *carry.Reads, run *domain.Run, unconfirmed bool) protocol.CloseWarning {
 	branch, _ := reads.Branch(ctx, run.ID, run.Branch, run.BranchSource)
-	base := reads.Base(ctx, run.ParentRunID, run.BaseBranch, run.BaseSource)
-	if outcome != domain.RunMerged && run.Status != domain.RunMerged && run.LastCommit != "" && run.LastCommit != run.BaseCommit && !open && !merged {
-		detail := "Commits on " + cmp.Or(branch, "its branch") + " are not merged into " + cmp.Or(base, "its base branch")
-		if working := run.WorkingBranch; working != "" && reads.Line(ctx, run.ID) == "" {
-			detail = "Merge not confirmed for work on " + working + ". Cloudfield backup: " + cmp.Or(branch, "its branch")
-		}
-		out = append(out, protocol.CloseWarning{Kind: protocol.CloseWarningUnmergedWork, Detail: detail})
+	working := run.WorkingBranch
+	if working != "" && reads.Line(ctx, run.ID) != "" {
+		working = ""
 	}
-	return out, merged, nil
+	return protocol.CloseWarning{Kind: protocol.CloseWarningUnmergedWork, Unconfirmed: unconfirmed,
+		Detail: unmergedDetail(branch, reads.Base(ctx, run.ParentRunID, run.BaseBranch, run.BaseSource), working, unconfirmed)}
 }
 
 // WorkLander is implemented by a GitTransport that can tell from the
 // server's repository whether a branch holds a commit's changes, and with
-// since those since that commit (*gitengine.Engine).
+// since those since that commit, and whether one commit holds another's
+// (*gitengine.Engine).
 type WorkLander interface {
 	Landed(ctx context.Context, ws domain.WorkspaceID, base, tip, since string) (bool, error)
+	Holds(ctx context.Context, ws domain.WorkspaceID, holder, tip, since string) (bool, error)
 }
 
 const (
-	// landedBudget bounds one session's read of the repository, and
-	// landedRequestBudget those of one run.close_check; a later check goes
-	// on from where a read stopped.
+	// landedBudget bounds one session's read of the repository for merged
+	// work, and landedRequestBudget those of one request; a later check
+	// goes on from where a read stopped.
 	landedBudget        = 2 * time.Second
 	landedRequestBudget = 8 * time.Second
 	// landedRefreshWait is how long a check waits for the base branch to
@@ -234,7 +278,16 @@ const (
 	landedRefreshEvery = 30 * time.Second
 )
 
+// landedByKey holds the time by which a request's reads of merged work end.
 type landedByKey struct{}
+
+// landedLeft is how long one session's read of merged work may take now.
+func landedLeft(ctx context.Context) time.Duration {
+	if by, ok := ctx.Value(landedByKey{}).(time.Time); ok {
+		return min(landedBudget, time.Until(by))
+	}
+	return landedBudget
+}
 
 // fetchlessKey marks a check that only reads what the server holds, as a
 // card's does: it fetches no base branch.
@@ -244,9 +297,9 @@ type fetchlessKey struct{}
 // (onwardBranches), holds its last commit's changes, however they got there,
 // or that a pull request for the session's own branch merged after that
 // commit. With refresh, branches that do not hold them are fetched and read
-// again. A repository that cannot be read in time, or at all, leaves the
-// work not merged.
-func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.RunPullRequest, refresh bool) bool {
+// again. A repository that cannot be read leaves the work not merged, and
+// one not read to the end in time also unconfirmed.
+func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.RunPullRequest, refresh bool) (merged, unconfirmed bool) {
 	refresh = refresh && ctx.Value(fetchlessKey{}) == nil
 	// On a shared branch someone else can merge the PR while the session's
 	// latest commit exists only on its backup. The recorded PR has no head
@@ -254,55 +307,69 @@ func (s *Server) workMerged(ctx context.Context, run *domain.Run, prs []*store.R
 	if run.StartPR == nil && run.WorkingBranch == "" && slices.ContainsFunc(prs, func(pr *store.RunPullRequest) bool {
 		return pr.RepoWorkspace == "" && pr.State == "merged" && (pr.MergedAt == nil || !pr.MergedAt.Before(run.LastCommitAt))
 	}) {
-		return true
+		return true, false
 	}
 	git, ok := s.cfg.Git.(WorkLander)
 	if !ok || run.LastCommit == "" || run.LastCommit == run.BaseCommit {
-		return false
-	}
-	by, _ := ctx.Value(landedByKey{}).(time.Time)
-	left := func() time.Duration {
-		if by.IsZero() {
-			return landedBudget
-		}
-		return min(landedBudget, time.Until(by))
+		return false, false
 	}
 	onward := s.onwardBranches(ctx, run, prs)
 	landed := func() bool {
-		if left() <= 0 {
+		left := landedLeft(ctx)
+		if unconfirmed = left <= 0; unconfirmed {
 			return false
 		}
-		bounded, cancel := context.WithTimeout(ctx, left())
+		bounded, cancel := context.WithTimeout(ctx, left)
 		defer cancel()
 		holds := func(branch, since string) bool {
-			merged, err := git.Landed(bounded, run.WorkspaceID, branch, run.LastCommit, since)
+			held, err := git.Landed(bounded, run.WorkspaceID, branch, run.LastCommit, since)
 			if err != nil {
 				slog.Warn("sshd: read whether a session's work is merged", "run", run.ID, "branch", branch, "error", err)
 			}
-			return merged
+			return held
 		}
-		return run.BaseBranch != "" && holds(run.BaseBranch, "") ||
+		held := run.BaseBranch != "" && holds(run.BaseBranch, "") ||
 			slices.ContainsFunc(onward, func(branch string) bool { return holds(branch, run.BaseCommit) })
+		unconfirmed = !held && bounded.Err() != nil
+		return held
 	}
 	if landed() {
-		return true
+		return true, false
 	}
-	if !refresh || s.cfg.Services.Mirrors == nil || !by.IsZero() && time.Until(by) < landedRefreshWait || !s.claimLandedRefresh(run.WorkspaceID) {
-		return false
+	by, bounded := ctx.Value(landedByKey{}).(time.Time)
+	if !refresh || s.cfg.Services.Mirrors == nil || bounded && time.Until(by) < landedRefreshWait {
+		return false, unconfirmed
 	}
-	fetched := make(chan struct{})
-	go func() {
-		defer close(fetched)
-		// A failed fetch is kept on the workspace's mirror, where its
-		// settings show it; the check answers from what the server has.
-		_ = s.cfg.Services.Mirrors.WarmAhead(ctx, run.WorkspaceID)
-	}()
+	fetched, started := s.refreshLanded(ctx, run.WorkspaceID)
+	// At least a millisecond, so a fetch that ended is always seen.
+	timeout := time.NewTimer(max(time.Until(started.Add(landedRefreshWait)), time.Millisecond))
+	defer timeout.Stop()
 	select {
 	case <-fetched:
-		return landed()
-	case <-time.After(landedRefreshWait):
-		return false
+		merged = landed()
+		return merged, unconfirmed
+	case <-timeout.C:
+		return false, unconfirmed
 	}
+}
+
+// refreshLanded starts a fetch of ws's base branch when one is due
+// (claimLandedRefresh). It returns when the last one started and what is
+// closed once it ended, which every check that runs beside it waits for.
+func (s *Server) refreshLanded(ctx context.Context, ws domain.WorkspaceID) (<-chan struct{}, time.Time) {
+	claimed := s.claimLandedRefresh(ws)
+	s.landedMu.Lock()
+	fetched, started := s.landedFetched[ws], s.landedRefreshed[ws]
+	s.landedMu.Unlock()
+	if claimed {
+		go func() {
+			defer close(fetched)
+			// A failed fetch is kept on the workspace's mirror, where its
+			// settings show it; the check answers from what the server has.
+			_ = s.cfg.Services.Mirrors.WarmAhead(ctx, ws)
+		}()
+	}
+	return fetched, started
 }
 
 // onwardBranches are the branches besides its base that run's work can have
@@ -348,7 +415,7 @@ func (s *Server) onwardBranches(ctx context.Context, run *domain.Run, prs []*sto
 }
 
 // claimLandedRefresh reports whether ws's base branch is due a fetch, and
-// counts the caller's as started.
+// counts the caller's as started: the caller closes its landedFetched.
 func (s *Server) claimLandedRefresh(ws domain.WorkspaceID) bool {
 	s.landedMu.Lock()
 	defer s.landedMu.Unlock()
@@ -357,30 +424,29 @@ func (s *Server) claimLandedRefresh(ws domain.WorkspaceID) bool {
 		return false
 	}
 	if s.landedRefreshed == nil {
-		s.landedRefreshed = make(map[domain.WorkspaceID]time.Time)
+		s.landedRefreshed, s.landedFetched = make(map[domain.WorkspaceID]time.Time), make(map[domain.WorkspaceID]chan struct{})
 	}
-	s.landedRefreshed[ws] = now
+	s.landedRefreshed[ws], s.landedFetched[ws] = now, make(chan struct{})
 	return true
 }
 
-var protectedWarning = protocol.CloseWarning{Kind: protocol.CloseWarningProtected,
-	Detail: "Protected: only its owner or an admin can steer, message or close it"}
+var protectedWarning = protocol.CloseWarning{Kind: protocol.CloseWarningProtected, Detail: protectedDetail}
 
 func (s *Server) awaitedWarnings(ctx context.Context, actor permissions.Actor, known map[domain.RunID]*domain.Run, waiters []domain.RunID) []protocol.CloseWarning {
 	if len(waiters) == 0 {
 		return nil
 	}
-	ids, labels := s.visibleRuns(ctx, actor, known, waiters, false)
-	return []protocol.CloseWarning{{Kind: protocol.CloseWarningAwaited, RunIDs: ids, Detail: "Waiting for it to finish: " + labels}}
+	ids, labels, others := s.visibleRuns(ctx, actor, known, waiters, false)
+	return []protocol.CloseWarning{{Kind: protocol.CloseWarningAwaited, RunIDs: ids, OtherSessions: others, Detail: awaitedDetail(labels)}}
 }
 
 // visibleRuns is the IDs and labels of the runs in ids that actor reaches;
-// the rest are counted only, as "other sessions". It reads each run once
+// the rest are counted only, last and in the labels as "other sessions". It reads each run once
 // per check: known holds what the check already read, and a nil entry a
 // run with no record yet. With queued set, ids are the checked run's
 // subsessions and such a run is one still queued under it; otherwise it
 // was deleted and is left out.
-func (s *Server) visibleRuns(ctx context.Context, actor permissions.Actor, known map[domain.RunID]*domain.Run, ids []domain.RunID, queued bool) ([]string, string) {
+func (s *Server) visibleRuns(ctx context.Context, actor permissions.Actor, known map[domain.RunID]*domain.Run, ids []domain.RunID, queued bool) ([]string, string, int) {
 	visible, labels := []string{}, []string{}
 	reads := s.cfg.Carry.Reads(carryViewer(ctx, actor.ID))
 	for _, id := range ids {
@@ -407,10 +473,11 @@ func (s *Server) visibleRuns(ctx context.Context, actor permissions.Actor, known
 		}
 		visible, labels = append(visible, string(id)), append(labels, label)
 	}
-	if hidden := len(ids) - len(visible); hidden > 0 {
+	hidden := len(ids) - len(visible)
+	if hidden > 0 {
 		labels = append(labels, fmt.Sprintf("%d other %s", hidden, plural(hidden, "session", "sessions")))
 	}
-	return visible, strings.Join(labels, ", ")
+	return visible, strings.Join(labels, ", "), hidden
 }
 
 func plural(n int, one, many string) string {
@@ -441,7 +508,7 @@ func (s *Server) archiveHolds(ctx context.Context, member domain.MemberID, id do
 	if err != nil {
 		return rpcError(err)
 	}
-	warnings, _, perr := s.closeWarnings(ctx, actor, id, domain.RunCompleted)
+	warnings, _, perr := s.closeWarnings(ctx, actor, id, closeAsk{outcome: domain.RunCompleted, deliveredOpen: true})
 	if perr != nil {
 		return perr
 	}

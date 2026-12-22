@@ -21,9 +21,11 @@ const landedPathLimit = 500
 // dropped and read again.
 const landedCacheLimit = 4096
 
-type landedKey struct{ repo, base, tip, since string }
+// landedKey names a base branch for Landed, or a holder commit for Holds.
+type landedKey struct{ repo, base, holder, tip, since string }
 
-// landedSeen is how far along the base branch a tip was tried.
+// landedSeen is how far along the base branch a tip was tried, or the holder
+// commit once it was.
 type landedSeen struct {
 	through string
 	landed  bool
@@ -76,13 +78,16 @@ func (e *Engine) Landed(ctx context.Context, ws domain.WorkspaceID, base, tip, s
 		return false, err
 	}
 	baseTip := readRefBestEffort(ctx, e, repo, ref)
-	if baseTip == "" || readRefBestEffort(ctx, e, repo, tip+"^{commit}") == "" {
+	if baseTip == "" {
 		return false, nil
 	}
 	key := landedKey{repo: repo, base: base, tip: tip, since: since}
 	seen := e.landed.get(key)
 	if seen.landed || seen.through == baseTip {
 		return seen.landed, nil
+	}
+	if readRefBestEffort(ctx, e, repo, tip+"^{commit}") == "" {
+		return false, nil
 	}
 	landed, through, err := e.landedSince(ctx, repo, baseTip, tip, since, seen.through)
 	if through != "" {
@@ -92,6 +97,42 @@ func (e *Engine) Landed(ctx context.Context, ws domain.WorkspaceID, base, tip, s
 		return false, nil
 	}
 	return landed, err
+}
+
+// Holds reports whether commit holder of ws holds everything commit tip
+// changed since commit since, where tip's own work starts, as Landed reads
+// it from the newest commit of a branch. The answer for the two commits never
+// changes, so it is remembered; a commit the server does not have proves
+// nothing. When ctx ends first the answer is false.
+func (e *Engine) Holds(ctx context.Context, ws domain.WorkspaceID, holder, tip, since string) (bool, error) {
+	if !isSHA(holder) || !isSHA(tip) || !isSHA(since) {
+		return false, nil
+	}
+	repo, err := e.existingRepoPath(ws)
+	if errors.Is(err, ErrRepoNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	key := landedKey{repo: repo, holder: holder, tip: tip, since: since}
+	if seen := e.landed.get(key); seen.through != "" {
+		return seen.landed, nil
+	}
+	for _, commit := range []string{holder, tip, since} {
+		if readRefBestEffort(ctx, e, repo, commit+"^{commit}") == "" {
+			return false, nil
+		}
+	}
+	held, _, err := e.landedSince(ctx, repo, holder, tip, since, holder)
+	if ctx.Err() != nil {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	e.landed.put(key, landedSeen{through: holder, landed: held})
+	return held, nil
 }
 
 // errNoMergeTree is Git before 2.38, which has no merge-tree --write-tree
