@@ -195,8 +195,19 @@ func TestFinishingAHeldVMsRetirementNeedsEveryPartThatBeginsNothing(t *testing.T
 // forgot it leaves the old attempts file beside the new checks file.
 func TestRetirementBeforeTheAccountsWriteDoesNotRestoreTheOldCharge(t *testing.T) {
 	r := newRetiring(t)
-	wantUse(t, r.a, 0, 0, 0, 2)
 	parts := r.a.parts
+	listed := []vm.VM{{Key: teamA + "-" + releaseRun}, {Key: teamB + "-" + releaseRun}}
+	parts.Census = CensusOf(func() []workercheck.Resident { return r.s.worker.Residents() }, func(context.Context) ([]vm.VM, error) {
+		return listed, nil
+	}, nil)
+	var err error
+	r.a, err = OpenAccounts(parts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.use(r.audit)
+	// The checks include four more sessions with no VM in the list.
+	wantUse(t, r.a, 0, 0, 0, 6)
 	before, err := os.ReadFile(parts.Path)
 	if err != nil {
 		t.Fatal(err)
@@ -207,16 +218,14 @@ func TestRetirementBeforeTheAccountsWriteDoesNotRestoreTheOldCharge(t *testing.T
 	if err = os.WriteFile(parts.Path, before, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	listed = listed[1:]
 	for range 2 {
 		r.restart()
-		parts.Census = CensusOf(r.s.worker.Residents, func(context.Context) ([]vm.VM, error) {
-			return []vm.VM{{Key: teamB + "-" + releaseRun}}, nil
-		}, nil)
 		r.a, err = OpenAccounts(parts)
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantUse(t, r.a, 0, 0, 0, 1)
+		wantUse(t, r.a, 0, 0, 0, 5)
 		if r.records(teamA, 2) || !r.records(teamB, 2) || len(r.s.worker.HeldRetirements()) != 0 {
 			t.Fatal("the restart restored the retired session or lost the other team's session")
 		}
@@ -225,5 +234,5 @@ func TestRetirementBeforeTheAccountsWriteDoesNotRestoreTheOldCharge(t *testing.T
 	if err != nil || !next.Admitted || next.Again {
 		t.Fatalf("start after retirement: %+v, %v", next, err)
 	}
-	wantUse(t, r.a, 0, 1, 0, 1)
+	wantUse(t, r.a, 0, 1, 0, 5)
 }
