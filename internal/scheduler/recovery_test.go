@@ -1636,7 +1636,7 @@ func TestRecoveryReadsAStoredReasonWhateverItsLetters(t *testing.T) {
 					t.Fatalf("the recovered session's shown idle reason = %q, want %q", shown, tc.shownIdle)
 				}
 			}
-			waitFor(t, "the second session's supervision", func() bool { return pty2.session(other.ID) != nil })
+			waitFor(t, "supervision of session "+string(other.ID), func() bool { return pty2.session(other.ID) != nil })
 			if row := e.waitStoreStatus(t, run.ID, tc.status); row.Reason != tc.reason {
 				t.Fatalf("reason = %q, want %q", row.Reason, tc.reason)
 			}

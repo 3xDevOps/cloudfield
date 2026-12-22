@@ -49,7 +49,7 @@ func TestASessionEndsWithItsLastLineWhateverItsLetters(t *testing.T) {
 
 	e.rt.byName(string(runs[1])).exitNow(0)
 	if row := e.waitStoreStatus(t, runs[1], domain.RunCompleted); row.Reason != exitedCompletedReason {
-		t.Fatalf("the second session's reason = %q, want %q", row.Reason, exitedCompletedReason)
+		t.Fatalf("session %s reason = %q, want %q", runs[1], row.Reason, exitedCompletedReason)
 	}
 }
 

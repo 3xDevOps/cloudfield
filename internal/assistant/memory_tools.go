@@ -730,10 +730,10 @@ func excerpt(text, query string) string {
 	}
 	start := max(first-512, 0)
 	end := min(start+maxExcerptBytes, len(text))
-	for start > 0 && !isRuneStart(text[start]) {
+	for start > 0 && start < end && !isRuneStart(text[start]) {
 		start++
 	}
-	for end < len(text) && !isRuneStart(text[end]) {
+	for end > start && end < len(text) && !isRuneStart(text[end]) {
 		end--
 	}
 	out := text[start:end]

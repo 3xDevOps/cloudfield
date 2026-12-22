@@ -40,6 +40,13 @@ func TestExcerptKeepsWholeLetters(t *testing.T) {
 	}
 }
 
+func TestAnExcerptOfBytesOutsideUTF8(t *testing.T) {
+	text := strings.Repeat("\x80", maxExcerptBytes+1) + " tail"
+	if got, want := excerpt(text, "needle"), "…"; got != want {
+		t.Errorf("excerpt = %q, want %q", got, want)
+	}
+}
+
 func TestMemoryRefusalTexts(t *testing.T) {
 	for _, c := range []struct {
 		got  *protocol.Error
