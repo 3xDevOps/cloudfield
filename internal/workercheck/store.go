@@ -132,6 +132,11 @@ type VMRecord struct {
 	Unmade bool `json:"unmade,omitempty"`
 	// Call is Request.Call of the create that first made this record.
 	Call string `json:"call,omitempty"`
+	// BehindAt is this machine's clock, in UTC, when the team's epoch
+	// first rose above the one this generation was admitted at. A later
+	// rise does not move it. A record that was behind before the time was
+	// kept has none, and nothing stands in for it.
+	BehindAt time.Time `json:"behind_at,omitzero"`
 }
 
 // Store keeps a State. Save returns only once the state would survive a
