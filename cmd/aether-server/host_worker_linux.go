@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net"
@@ -28,6 +30,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostvm"
 	"github.com/3xDevOps/cloudfield/internal/operator"
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
+	"github.com/3xDevOps/cloudfield/internal/selfupdate"
 	"github.com/3xDevOps/cloudfield/internal/server"
 	"github.com/3xDevOps/cloudfield/internal/serversetup"
 	"github.com/3xDevOps/cloudfield/internal/sharedhost"
@@ -214,38 +217,92 @@ func workerConnect(dir string, sessions *fleetsession.Sessions, kept *keptApart,
 }
 
 // keptApart is the addresses no VM of this machine reaches: the fleet
-// service's and those of each controller this process dialed. set takes
+// service's and those of each controller this machine dialed. set takes
 // the whole of them, one call at a time ((*vm.TeamTaps).SetAddresses).
-// None is given up: a connection that ended retires no address, and
-// nothing here says that one is retired.
+// None is given up: no connection that ended, name that stopped
+// resolving, order that is gone or stop of this process retires an
+// address, and nothing here says that one is retired. They are written
+// down at path before set is given them, so a start has them again.
 type keptApart struct {
+	path    string
 	set     func(ctx context.Context, addrs []netip.Addr) error
 	resolve func(ctx context.Context, host string) ([]netip.Addr, error)
 
 	mu sync.Mutex
-	// taken is the set the last call that succeeded took, in order.
-	taken []netip.Addr
-	// owed says a call failed since: the next one is made whatever it
-	// would set.
-	owed bool
+	// known is what is written down, in order.
+	known []netip.Addr
+	// taken says set took known in this process and no call failed since.
+	taken bool
 }
 
-// cover has set take addrs with all it took before, unless it took
-// exactly that already and no call failed since.
+// openKeptApart reads the addresses a start before this one wrote down at
+// path. A machine that wrote none has none, and what cannot be read is an
+// error: an address kept from the VMs is not forgotten.
+func openKeptApart(path string, set func(context.Context, []netip.Addr) error, resolve func(context.Context, string) ([]netip.Addr, error)) (*keptApart, error) {
+	k := &keptApart{path: path, set: set, resolve: resolve}
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return k, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(raw, &k.known)
+	}
+	if err == nil && slices.ContainsFunc(k.known, func(a netip.Addr) bool { return !a.IsValid() }) {
+		err = errors.New("an entry is no address")
+	}
+	if err != nil {
+		return nil, fmt.Errorf("host serve: the addresses this machine keeps its VMs off: %w", err)
+	}
+	return k, nil
+}
+
+// cover has set take addrs with all that is written down, unless it took
+// exactly that in this process and no call failed since.
 func (k *keptApart) cover(ctx context.Context, addrs []netip.Addr) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	all := slices.Concat(k.taken, addrs)
+	all := slices.Concat(k.known, addrs)
 	slices.SortFunc(all, func(x, y netip.Addr) int { return x.Compare(y) })
 	all = slices.Compact(all)
-	if !k.owed && k.taken != nil && slices.Equal(all, k.taken) {
+	if k.taken && slices.Equal(all, k.known) {
 		return nil
 	}
+	if !slices.Equal(all, k.known) {
+		raw, err := json.Marshal(all)
+		if err == nil {
+			err = selfupdate.WriteFileAtomic(k.path, raw)
+		}
+		if err != nil {
+			return fmt.Errorf("write down the addresses the VMs are kept off: %w", err)
+		}
+		k.known = all
+	}
+	k.taken = false
 	if err := k.set(ctx, all); err != nil {
-		k.owed = true
 		return err
 	}
-	k.taken, k.owed = all, false
+	k.taken = true
+	return nil
+}
+
+// workerThaw lets the machine's VMs run again at a start, in the one
+// order that leaves none running unprotected: each team's VMs are held,
+// then all are kept off the fleet service and the controllers, then the
+// egress proxy starts, and only then is the group above them let run. A
+// step that fails leaves the group frozen and the steps after it undone.
+func workerThaw(ctx context.Context, hold, cover, prepare, lift func(context.Context) error) error {
+	if err := hold(ctx); err != nil {
+		return fmt.Errorf("host serve: hold the VMs this machine already has: %w", err)
+	}
+	if err := cover(ctx); err != nil {
+		return err
+	}
+	if err := prepare(ctx); err != nil {
+		return fmt.Errorf("host serve: start the egress proxy: %w", err)
+	}
+	if err := lift(ctx); err != nil {
+		return fmt.Errorf("host serve: let the teams' slices run under their own holds: %w", err)
+	}
 	return nil
 }
 
@@ -375,13 +432,15 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if err != nil {
 		return err
 	}
-	apart := &keptApart{
-		set: func(setting context.Context, addrs []netip.Addr) error {
+	apart, err := openKeptApart(filepath.Join(dir, "host", "kept-apart.json"),
+		func(setting context.Context, addrs []netip.Addr) error {
 			return taps.SetAddresses(setting, proxy, addrs)
 		},
-		resolve: func(resolving context.Context, host string) ([]netip.Addr, error) {
+		func(resolving context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(resolving, "ip", host)
-		},
+		})
+	if err != nil {
+		return err
 	}
 	if err = fleetlink.ClearStarting(dir); err != nil {
 		return err
@@ -445,21 +504,24 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	// group above them is still frozen as host serve began. Only then is
 	// the group let run: each team stays held until its own controller
 	// thaws it.
-	if err = sessions.Recover(ctx); err != nil {
-		return fmt.Errorf("host serve: hold the VMs this machine already has: %w", err)
-	}
-	// Still frozen: no VM runs before it is kept off the fleet service and
-	// off every controller this machine holds an order for, and a start
-	// that cannot do that leaves the group frozen.
-	if err = apart.starting(ctx, service, sessions.HeldTargets()); err != nil {
+	// A start that cannot keep every VM off the fleet service and off
+	// every controller this machine holds an order for, or kept a VM off
+	// before, leaves the group frozen.
+	prepared := false
+	defer func() {
+		if prepared {
+			err = errors.Join(err, proxy.Close())
+		}
+	}()
+	err = workerThaw(ctx, sessions.Recover,
+		func(covering context.Context) error { return apart.starting(covering, service, sessions.HeldTargets()) },
+		func(preparing context.Context) error {
+			_, prepareErr := proxy.Prepare(preparing)
+			prepared = prepareErr == nil
+			return prepareErr
+		}, freezer.Lift)
+	if err != nil {
 		return err
-	}
-	if _, err = proxy.Prepare(ctx); err != nil {
-		return fmt.Errorf("host serve: start the egress proxy: %w", err)
-	}
-	defer func() { err = errors.Join(err, proxy.Close()) }()
-	if err = freezer.Lift(ctx); err != nil {
-		return fmt.Errorf("host serve: let the teams' slices run under their own holds: %w", err)
 	}
 	teams := hostvm.NewTeams(engine, pushedEgress{pushed}, nil, measure, dir, sessions.Team,
 		func(key string) (func(), error) { return fleetlink.Admit(dir, key) })

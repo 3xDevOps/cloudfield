@@ -249,17 +249,19 @@ func TestAControllerIsKeptFromTheVMsBeforeItIsDialed(t *testing.T) {
 		sets   [][]netip.Addr
 		refuse error
 	)
-	kept := &keptApart{
-		set: func(_ context.Context, addrs []netip.Addr) error {
+	kept, openErr := openKeptApart(filepath.Join(t.TempDir(), "host", "kept-apart.json"),
+		func(_ context.Context, addrs []netip.Addr) error {
 			sets = append(sets, slices.Clone(addrs))
 			return refuse
 		},
-		resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
+		func(_ context.Context, host string) ([]netip.Addr, error) {
 			if found, ok := hosts[host]; ok {
 				return found, nil
 			}
 			return nil, errors.New("no such host")
-		},
+		})
+	if openErr != nil {
+		t.Fatal(openErr)
 	}
 	teamA, teamB := teamkey.Key("team-a"), teamkey.Key("team-b")
 	addrs := func(of ...string) []netip.Addr {
@@ -303,16 +305,16 @@ func TestAControllerIsKeptFromTheVMsBeforeItIsDialed(t *testing.T) {
 	if _, err := kept.dialing(t.Context(), workercheck.DialTarget{Team: teamA, Address: "moved.example:443"}); !errors.Is(err, refuse) {
 		t.Errorf("a dial whose addresses were not kept = %v", err)
 	}
-	// After a failure the set is given again even where it is one taken
-	// before, and the address a team moved from stays in it.
+	// After a failure the set is given again, with the address that was
+	// not taken still in it.
 	if _, err := kept.dialing(t.Context(), workercheck.DialTarget{Team: teamB, Address: "b.example:8443"}); !errors.Is(err, refuse) {
 		t.Errorf("a set owed after a failure was not given again: %v", err)
 	}
 	refuse = nil
 	all := []string{"192.0.2.1", "192.0.2.10", "192.0.2.20", "192.0.2.21", "192.0.2.30"}
-	dial("the set owed", teamB, "b.example:8443", "192.0.2.21:8443", "192.0.2.1", "192.0.2.10", "192.0.2.20", "192.0.2.21")
-	dial("the moved controller", teamA, "moved.example:443", "192.0.2.30:443", all...)
-	dial("the other team after the move", teamB, "b.example:8443", "192.0.2.21:8443")
+	dial("the set owed", teamB, "b.example:8443", "192.0.2.21:8443", all...)
+	dial("the moved controller", teamA, "moved.example:443", "192.0.2.30:443")
+	dial("the team's earlier controller", teamA, "a.example:443", "192.0.2.10:443")
 }
 
 // A start keeps the VMs off the fleet service and every controller it
@@ -325,21 +327,28 @@ func TestAStartKeepsEveryControllerFromTheVMsAtOnce(t *testing.T) {
 		sets   [][]netip.Addr
 		refuse error
 	)
-	kept := &keptApart{
-		set: func(_ context.Context, addrs []netip.Addr) error {
+	path := filepath.Join(t.TempDir(), "host", "kept-apart.json")
+	resolve := func(_ context.Context, host string) ([]netip.Addr, error) {
+		switch host {
+		case "a.example":
+			return []netip.Addr{netip.MustParseAddr("192.0.2.10")}, nil
+		case "b.example":
+			return []netip.Addr{netip.MustParseAddr("192.0.2.20")}, nil
+		}
+		return nil, errors.New("no such host")
+	}
+	open := func() *keptApart {
+		t.Helper()
+		opened, err := openKeptApart(path, func(_ context.Context, addrs []netip.Addr) error {
 			sets = append(sets, slices.Clone(addrs))
 			return refuse
-		},
-		resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
-			switch host {
-			case "a.example":
-				return []netip.Addr{netip.MustParseAddr("192.0.2.10")}, nil
-			case "b.example":
-				return []netip.Addr{netip.MustParseAddr("192.0.2.20")}, nil
-			}
-			return nil, errors.New("no such host")
-		},
+		}, resolve)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return opened
 	}
+	kept := open()
 	service := []netip.Addr{netip.MustParseAddr("192.0.2.1")}
 	held := []workercheck.DialTarget{
 		{Team: "team-a", Address: "a.example:443"}, {Team: "team-b", Address: "b.example:443", Withdrawn: true},
@@ -360,5 +369,79 @@ func TestAStartKeepsEveryControllerFromTheVMsAtOnce(t *testing.T) {
 	// Nothing is left for the first dial to set.
 	if got, err := kept.dialing(t.Context(), held[0]); err != nil || got.Address != "192.0.2.10:443" || len(sets) != 2 {
 		t.Errorf("the first dial after the start = %+v, %v, after %d sets", got, err, len(sets))
+	}
+
+	// The next start holds an order for team A alone: team B's address,
+	// which no order names now, is kept, and set is given it again by
+	// this process whatever the last one set.
+	kept = open()
+	if err := kept.starting(t.Context(), service, held[:1]); err != nil || len(sets) != 3 || !slices.Equal(sets[2], want) {
+		t.Fatalf("a start after a restart = %v, with %v", err, sets)
+	}
+	// A name that resolves no longer gives nothing up either.
+	kept = open()
+	if err := kept.starting(t.Context(), service, unknown); err == nil || len(sets) != 3 {
+		t.Fatalf("a start after a restart with a controller it cannot resolve = %v, after %d sets", err, len(sets))
+	}
+	kept = open()
+	if err := kept.starting(t.Context(), nil, nil); err != nil || len(sets) != 4 || !slices.Equal(sets[3], want) {
+		t.Fatalf("a start that holds no order = %v, with %v", err, sets)
+	}
+
+	// What was written down and cannot be read fails the start, and so
+	// does a set that cannot be written down, before anything is set.
+	if err := os.WriteFile(path, []byte(`["192.0.2.1", "not an address"]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if opened, err := openKeptApart(path, nil, resolve); err == nil {
+		t.Fatalf("addresses that cannot be read were opened as %+v", opened.known)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Dir(path)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Dir(path), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unwritten, err := openKeptApart(path, func(context.Context, []netip.Addr) error {
+		t.Error("a set that was not written down was given")
+		return nil
+	}, resolve)
+	if err == nil {
+		err = unwritten.starting(t.Context(), service, held)
+	}
+	if err == nil {
+		t.Error("a start that could not write its addresses down went on")
+	}
+}
+
+// A start lets the VMs run only after each step before it: a step that
+// fails stops the start there, with the group still frozen.
+func TestAStartThatFailsLeavesTheVMsFrozen(t *testing.T) {
+	t.Parallel()
+	names := []string{"hold", "cover", "prepare", "lift"}
+	for failing := range len(names) + 1 {
+		var ran []string
+		step := func(i int) func(context.Context) error {
+			return func(context.Context) error {
+				ran = append(ran, names[i])
+				if i == failing {
+					return errors.New(names[i] + " failed")
+				}
+				return nil
+			}
+		}
+		err := workerThaw(t.Context(), step(0), step(1), step(2), step(3))
+		if failing == len(names) {
+			if err != nil || !slices.Equal(ran, names) {
+				t.Errorf("a start with no failure ran %v: %v", ran, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), names[failing]+" failed") || !slices.Equal(ran, names[:failing+1]) {
+			t.Errorf("a start whose %s fails ran %v: %v", names[failing], ran, err)
+		}
 	}
 }
