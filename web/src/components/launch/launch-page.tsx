@@ -496,6 +496,10 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     if (run) upsertRun(run)
     if (waiting) useStore.getState().upsertWaitingLaunch(waiting, true)
     if (imagesOffered && mode === 'acp') handLaunchImages(run?.id ?? waiting?.id ?? '', pictures.images.map((image) => image.file))
+    // A waiting launch may still end without starting, so its question stays open until the person dismisses it.
+    if (run && followUp) {
+      api.questionDismiss(followUp.question).catch((err: unknown) => toast.error(`Session launched, but question ${followUp.question} stays in Needs you: ${message(err)}`))
+    }
     // X or a restore during the launch moved this form to the closed drafts.
     if (useStore.getState().closedLaunchDrafts.some((kept) => kept.id === draftID)) discardClosed(draftID)
     if (useStore.getState().launchDraft?.id === draftID) {
@@ -513,9 +517,10 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     if (!signedIn()) return
     // Left while its session started, New session leaves the person where they went.
     const left = enhanced && (!shown.current || useStore.getState().route.name !== 'launch')
-    if (left && run && hasLaunchImages(run.id)) {
-      void conversationBegun(run.id, true).then(async (done) => {
-        if (signedIn()) await sendLaunchImages(run.id)
+    const { runId } = session.params
+    if (left && hasLaunchImages(runId)) {
+      void conversationBegun(runId, true).then(async (done) => {
+        if (signedIn()) await sendLaunchImages(runId)
         done()
       })
     }
@@ -531,10 +536,6 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     if (run) toast.success(lowered ? `Session launched within the server limit: ${lowered}.` : 'Session launched', ...(offer ? [offer] : []))
     else if (waiting?.refusal) toast.message(`The launch waits and starts by itself${held}.`, { description: waiting.refusal, ...offer })
     else toast.message(`The server has no room yet. The launch waits and starts by itself${held}.`, ...(offer ? [offer] : []))
-    // A waiting launch may still end without starting, so its question stays open until the person dismisses it.
-    if (run && followUp) {
-      api.questionDismiss(followUp.question).catch((err: unknown) => toast.error(`Session launched, but question ${followUp.question} stays in Needs you: ${message(err)}`))
-    }
   }
 
   const submit = async () => {

@@ -57,18 +57,51 @@ it('counts a conversation replayed without its start as begun', async () => {
   await vi.waitFor(() => expect(begun).toHaveBeenCalled())
 })
 
-it('goes on after New session is left when asked to', async () => {
-  useStore.setState({ route: { name: 'board', params: {} } })
-  useStore.getState().upsertRun(run({ id, mode: 'acp', acp: true, status: 'running', task: 'Round the totals' }))
-  const begun = vi.fn()
-  void conversationBegun(id, true).then((done) => {
-    release = done
-    begun()
+describe('after New session is left, when asked to', () => {
+  const started = () => useStore.getState().upsertRun(run({ id, mode: 'acp', acp: true, status: 'running', task: 'Round the totals' }))
+  const away = () => {
+    const begun = vi.fn()
+    void conversationBegun(id, true).then((done) => {
+      release = done
+      begun()
+    })
+    return begun
+  }
+  const taken = () => [item('turn_start', 1), say(1, 'user', 'Round the totals')]
+
+  beforeEach(() => useStore.setState({ route: { name: 'board', params: {} } }))
+
+  it('goes on', async () => {
+    started()
+    const begun = away()
+    await settle()
+    expect(begun).not.toHaveBeenCalled()
+    new ScriptedSession(StubSocket.last()).open({}, taken())
+    await vi.waitFor(() => expect(begun).toHaveBeenCalled())
   })
-  await settle()
-  expect(begun).not.toHaveBeenCalled()
-  new ScriptedSession(StubSocket.last()).open({}, [item('turn_start', 1), say(1, 'user', 'Round the totals')])
-  await vi.waitFor(() => expect(begun).toHaveBeenCalled())
+
+  it('does not take a stream opened before the agent began to start for one that did not', async () => {
+    started()
+    const begun = away()
+    await settle()
+    const stream = new ScriptedSession(StubSocket.last())
+    stream.open({ live: false, starting: false })
+    await settle()
+    expect(begun).not.toHaveBeenCalled()
+    stream.items(...taken())
+    await vi.waitFor(() => expect(begun).toHaveBeenCalled())
+  })
+
+  it('reads a launch kept for room once it starts', async () => {
+    const begun = away()
+    await settle()
+    expect(begun).not.toHaveBeenCalled()
+    expect(StubSocket.opened).toHaveLength(0)
+    started()
+    await vi.waitFor(() => expect(StubSocket.opened).toHaveLength(1))
+    new ScriptedSession(StubSocket.last()).open({}, taken())
+    await vi.waitFor(() => expect(begun).toHaveBeenCalled())
+  })
 })
 
 it('needs only a live agent when there is no task', async () => {

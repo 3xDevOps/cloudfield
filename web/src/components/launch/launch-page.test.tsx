@@ -1996,6 +1996,14 @@ describe('new run', () => {
       await waitFor(() => expect(api.runInject).toHaveBeenCalledWith(id, '', expect.any(String), expect.objectContaining({ attachments: [expect.any(String)] })))
     })
 
+    it('settles the question it answers without waiting for the agent', async () => {
+      withFollowUpWorkspace()
+      useStore.getState().openLaunchWithTask('Round the totals', undefined, followUp)
+      await press()
+      await waitFor(() => expect(api.questionDismiss).toHaveBeenCalledWith('q-1'))
+      expect(useStore.getState().route.name).toBe('launch')
+    })
+
     it('does not keep what it launched when a closed draft is restored over it', async () => {
       act(() => { useStore.getState().closeLaunchDraft(draft({ id: 'older', task: 'an older task' })) })
       await press()
@@ -2029,7 +2037,9 @@ describe('new run', () => {
     expect(useStore.getState().closedLaunchDrafts).toEqual([])
   })
 
-  it('leaves the person where they went when an Enhanced launch waits for room', async () => {
+  it('leaves the person where they went when an Enhanced launch waits for room, and sends its images once it starts', async () => {
+    StubSocket.install()
+    resetItems()
     const said = vi.spyOn(toast, 'message')
     const answer = Promise.withResolvers<Awaited<ReturnType<typeof api.runLaunchOrWait>>>()
     useStore.setState({ info: { ...serverInfo, features: ['launch-wait'] }, route: { name: 'launch', params: {} } })
@@ -2039,6 +2049,7 @@ describe('new run', () => {
     setTask('Round the totals')
     await pickMode('Enhanced')
     fireEvent.click(launchButton())
+    handLaunchImages('run_w', [new File(['png'], 'a.png', { type: 'image/png' })])
     act(() => useStore.setState({ route: { name: 'memory', params: {} } }))
     view.rerender(<LaunchPage open={false} />)
     await act(async () => answer.resolve({
@@ -2046,6 +2057,12 @@ describe('new run', () => {
     } as Awaited<ReturnType<typeof api.runLaunchOrWait>>))
     await waitFor(() => expect(said).toHaveBeenCalledWith('The launch waits and starts by itself.', { description: 'No memory.', action: expect.objectContaining({ label: 'Open' }) }))
     expect(useStore.getState().route.name).toBe('memory')
+
+    act(() => useStore.getState().upsertRun(run({ id: 'run_w', mode: 'acp', acp: true, task: 'Round the totals', status: 'running' })))
+    await waitFor(() => expect(StubSocket.opened.filter((s) => s.url.includes('/ws/acp/run_w'))).toHaveLength(1))
+    expect(api.runInject).not.toHaveBeenCalled()
+    new ScriptedSession(StubSocket.last()).open({}, [item('turn_start', 1), say(1, 'user', 'Round the totals')])
+    await waitFor(() => expect(api.runInject).toHaveBeenCalledWith('run_w', '', expect.any(String), expect.objectContaining({ attachments: [expect.any(String)] })))
   })
 
   it('shows where a launch that takes a moment is, until it is refused', async () => {

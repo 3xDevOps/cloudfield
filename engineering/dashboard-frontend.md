@@ -3544,6 +3544,8 @@ while the agent starts would reach it ahead of the task. If the send fails, a
 toast shows the error and the images wait in the composer as attachments.
 Leaving the session page before the send holds the images until you return
 to it; reloading the page drops them, since the draft does not keep images.
+A launch left before it opened its session sends them at that same point from
+wherever you are, also when it first had to wait for room.
 Where the Task box takes no images, an image pasted into it shows an info
 toast that says where images can go, naming Enhanced when the gateway
 offers images; the Assistant composer and the Message
