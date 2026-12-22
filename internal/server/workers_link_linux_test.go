@@ -34,6 +34,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/runtime/vm"
 	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/workercheck"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
 	"github.com/3xDevOps/cloudfield/internal/workerrecovery"
 )
@@ -60,6 +61,18 @@ type linkEnd struct {
 	stages, refused []linkwire.Header
 	made            map[string]bool
 	thaws           int
+	// listed is the VMs a list answers, and admitted its record of each
+	// create it admitted, by linkMade.
+	listed     []*hostpb.VMState
+	admitted   map[string]workercheck.Admission
+	incomplete bool
+}
+
+// set changes what the worker's end answers from now on.
+func (l *linkEnd) set(change func(*linkEnd)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	change(l)
 }
 
 func linkMade(run string, generation int64) string {
@@ -86,7 +99,36 @@ func (l *linkEnd) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.Ca
 }
 
 func (l *linkEnd) List(context.Context, *hostpb.ListRequest) (*hostpb.ListReply, error) {
-	return &hostpb.ListReply{}, nil
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return &hostpb.ListReply{Vms: l.listed}, nil
+}
+
+// admission answers an ask for the record of a create, and reports
+// whether nc was one.
+func (l *linkEnd) admission(nc ssh.NewChannel) bool {
+	var ask linkwire.AdmissionAsk
+	if json.Unmarshal(nc.ExtraData(), &ask) != nil || (ask.Admission != linkwire.AskAdmitted && ask.Admission != linkwire.AskMade) {
+		return false
+	}
+	l.mu.Lock()
+	record, ok := l.admitted[linkMade(ask.Run, ask.Generation)]
+	if ask.Admission == linkwire.AskMade && l.incomplete {
+		ok = false
+	}
+	l.mu.Unlock()
+	if !ok {
+		_ = nc.Reject(ssh.Prohibited, "no such session")
+		return true
+	}
+	ch, reqs, err := nc.Accept()
+	if err != nil {
+		return true
+	}
+	go ssh.DiscardRequests(reqs)
+	_ = linkwire.WriteFrame(ch, record)
+	_ = ch.Close()
+	return true
 }
 
 func (l *linkEnd) Group(context.Context, *hostpb.GroupRequest) (*hostpb.GroupReply, error) {
@@ -98,6 +140,9 @@ func (l *linkEnd) Group(context.Context, *hostpb.GroupRequest) (*hostpb.GroupRep
 
 // stage is the worker's end of one stage stream.
 func (l *linkEnd) stage(nc ssh.NewChannel) {
+	if l.admission(nc) {
+		return
+	}
 	if string(nc.ExtraData()) != linkwire.StageStream {
 		_ = nc.Reject(ssh.Prohibited, "not a stage")
 		return
@@ -214,7 +259,7 @@ func (b *linkBed) link(t *testing.T, worker string) *linkEnd {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := &linkEnd{made: map[string]bool{}}
+	l := &linkEnd{made: map[string]bool{}, admitted: map[string]workercheck.Admission{}}
 	l.client, err = ssh.Dial("tcp", b.addr, &ssh.ClientConfig{
 		User: linkwire.UserWorker, Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
 		HostKeyCallback: ssh.FixedHostKey(b.hostKey), Timeout: 30 * time.Second,

@@ -245,7 +245,19 @@ func (s *workerSessions) replacement(ctx context.Context, src workerrecovery.Ses
 	}
 	worker, err := sshd.Replacement{
 		Links: s.control.Links, Scope: s.scope, Order: order, Dst: target, Create: dst.Request.CreateID,
-		SendCreate: func(ctx context.Context) (*hostpb.CallReply, error) { return s.placer.Create(ctx, want, prepared.Spec) },
+		// A create that is stored as made is answered from that record:
+		// it is not sent again, and no create leaves once its time to
+		// start has passed.
+		SendCreate: func(ctx context.Context) (*hostpb.CallReply, error) {
+			now, _, readErr := s.placer.Reservation(run, generation)
+			switch {
+			case readErr != nil:
+				return nil, readErr
+			case now.Create.State == hostcall.StatusDone:
+				return &hostpb.CallReply{OpId: now.Create.ID, Status: hostcall.StatusDone}, nil
+			}
+			return s.placer.Create(ctx, want, prepared.Spec)
+		},
 		// A sandbox that is made again boots with its home: it is held
 		// just before its first boot.
 		SendFirstBoot: func(ctx context.Context) (*hostpb.CallReply, error) {
@@ -550,10 +562,13 @@ const replacementWalk = 4
 //   - a create that never left and can no longer start: what was staged
 //     for it is discarded on its worker, and only that worker's answer, or
 //     its confirmed loss, passes it over;
-//   - a create that left and whose answer is not stored: its worker's own
-//     record of exactly that create settles it as made, its worker's
-//     confirmed loss passes it over, and with neither the replacement is
-//     held on it.
+//   - a create its worker refused or answered as failed: as one that can
+//     no longer start, and never taken as made;
+//   - a create that left and whose answer is not stored: its worker's
+//     list of the sandbox, whole at that generation, with its own record
+//     of exactly that create settles it as made, its worker's confirmed
+//     loss passes it over, and with neither the replacement is held on
+//     it.
 //
 // What passed a generation over is kept, so a later attempt does not ask a
 // worker that has since gone again.
@@ -591,14 +606,20 @@ func (s *workerSessions) destination(ctx context.Context, src workerrecovery.Ses
 			if s.lostNow(ctx, r) != nil {
 				return generation, nil
 			}
+		case state == hostcall.StatusRefused || state == hostcall.StatusFailed:
+			// Its worker answered that it made nothing: that is never
+			// stored as made, whatever the worker lists or records.
+			if err = s.retire(ctx, src, r); err != nil {
+				return 0, err
+			}
 		default:
-			_, unanswered := s.admissionOf(ctx, r)
-			if unanswered == nil {
+			unshown := s.madeWhole(ctx, r)
+			if unshown == nil {
 				_, err = s.placer.Settle(run, generation)
 				return generation, err
 			}
 			if lost := s.lostNow(ctx, r); lost != nil {
-				return 0, fmt.Errorf("server: the create of generation %d of session %s left for %s and nothing says what became of it: %w", generation, run, r.Worker, errors.Join(unanswered, lost))
+				return 0, fmt.Errorf("server: the create of generation %d of session %s left for %s and nothing says what became of it: %w", generation, run, r.Worker, errors.Join(unshown, lost))
 			}
 		}
 		if err = s.replacements().pass(run, generation, r.Request.CreateID); err != nil {
@@ -606,6 +627,35 @@ func (s *workerSessions) destination(ctx context.Context, src workerrecovery.Ses
 		}
 	}
 	return 0, fmt.Errorf("server: %d generations of session %s after %d were given up, and no more are tried in one replacement", replacementWalk, run, src.Generation)
+}
+
+// madeWhole is nil only where the worker of r, a create that left, lists
+// the session's sandbox whole at exactly r's generation and its own
+// journal confirms that the exact create finished.
+func (s *workerSessions) madeWhole(ctx context.Context, r workerplacement.Reservation) error {
+	link, _, err := s.control.ForResident(s.scope, r.Worker)
+	if err != nil {
+		return err
+	}
+	listed, err := link.Conn.List(ctx)
+	if err != nil {
+		return fmt.Errorf("server: worker %s did not list its sandboxes: %w", r.Worker, err)
+	}
+	whole := false
+	for _, vm := range listed.GetVms() {
+		if vm.GetRunId() != r.Request.Session {
+			continue
+		}
+		if vm.GetGeneration() != r.Request.Generation || vm.GetPartial() {
+			return fmt.Errorf("server: worker %s lists a sandbox of session %s that is not generation %d made whole", r.Worker, r.Request.Session, r.Request.Generation)
+		}
+		whole = true
+	}
+	if !whole {
+		return fmt.Errorf("server: worker %s lists no sandbox of session %s", r.Worker, r.Request.Session)
+	}
+	_, err = s.madeOf(ctx, r)
+	return err
 }
 
 // lostNow is nil only while the worker of r, a create this controller
@@ -621,20 +671,26 @@ func (s *workerSessions) lostNow(ctx context.Context, r workerplacement.Reservat
 	return err
 }
 
-// retire is nil once nothing of r, a create that never left and never
-// will, is left on its worker: no worker was selected for it, this
-// controller never named a checkout for it and so staged nothing, its
-// worker answered that it discarded what was staged, or that worker is
-// confirmed lost.
+// retire is nil once nothing of r, a create that made no sandbox and
+// never will, is left on its worker: no worker was selected for it, it
+// never left and this controller named no checkout for it and so staged
+// nothing, its worker answered that it discarded what was staged for
+// exactly that create, or that worker is confirmed lost.
 func (s *workerSessions) retire(ctx context.Context, src workerrecovery.Session, r workerplacement.Reservation) error {
 	run, generation := string(src.Run), r.Request.Generation
 	if r.Worker == "" {
 		return nil
 	}
-	// Nothing is staged before the create's checkout is named.
+	// Nothing is staged before the create's checkout is named, and no
+	// create leaves before it is.
 	checkout, named, err := s.namedCheckout(run, generation)
-	if err != nil || !named {
+	switch {
+	case err != nil:
 		return err
+	case !named && r.Create.State != "":
+		return fmt.Errorf("server: nothing is kept of the checkout the create of generation %d of session %s left with", generation, run)
+	case !named:
+		return nil
 	}
 	order, check, err := s.stageBinding(src.Run, r, true)
 	if err == nil {
