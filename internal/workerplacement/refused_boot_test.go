@@ -111,7 +111,7 @@ func TestAFirstBootTheWorkerRefusedIsAskedAgainAsANewCall(t *testing.T) {
 			r := s.kept()
 			r.Closed = true
 			r.Revision++
-			if err := s.store.Save(r); err != nil {
+			if err = s.store.Save(r); err != nil {
 				t.Fatal(err)
 			}
 		}
