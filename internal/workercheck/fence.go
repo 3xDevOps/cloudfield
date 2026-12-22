@@ -167,6 +167,22 @@ func (f *Fence) Frozen(team teamkey.Key) bool {
 	return ok && t.state == FenceHeld && t.frozen && !t.freezing && !t.thawed && t.ops == 0
 }
 
+// FrozenRead is Frozen of team, and whether the fence knows it. It knows
+// a team it holds frozen, and one it does not hold with no freeze of it
+// being confirmed. It does not know a team it never watched, or a held
+// team whose freeze is owed, failed, is being confirmed or was thawed
+// meanwhile: frozen is then false and says nothing.
+func (f *Fence) FrozenRead(team teamkey.Key) (frozen, known bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t, ok := f.teams[team]
+	if !ok {
+		return false, false
+	}
+	frozen = t.state == FenceHeld && t.frozen && !t.freezing && !t.thawed && t.ops == 0
+	return frozen, frozen || t.state != FenceHeld && !t.freezing
+}
+
 func NewFence(times FenceTimes, slices Slices, taps Taps) (*Fence, error) {
 	if times.BlockAfter <= 0 || times.LinkGrace < times.BlockAfter || times.PlannedGap < times.LinkGrace || times.PlannedEvery <= 0 {
 		return nil, fmt.Errorf("workercheck: fence times %+v are not in order", times)
