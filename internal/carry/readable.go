@@ -73,8 +73,9 @@ var agentAnswers = []string{"enhanced turn failed: ", "codex app-server unavaila
 
 // agentOutput are in any reason that holds what an agent printed on its
 // error output (the scheduler's adapterError), a JSON-RPC error it answered,
-// or the guest kernel's line that names the process it killed.
-var agentOutput = []string{"; stderr: ", `{"code":`, ": Killed process "}
+// the guest kernel's line that names the process it killed, or the id the
+// agent gave its conversation (acphost.RestoreError and its adopt).
+var agentOutput = []string{"; stderr: ", `{"code":`, ": Killed process ", "restore conversation ", `adopt session "`}
 
 // leftOut stands where the scheduler left out the middle of a long reason
 // (publicRunStatusReason). The words that tell the session's part, such as

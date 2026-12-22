@@ -279,6 +279,8 @@ func TestSessionReasonIsTextTheSessionWrote(t *testing.T) {
 		{"enhanced session failed: open the agent conversation: context dead ... ibex panic", domain.ActivityDisconnected, true},
 		{"enhanced session failed: open the agent conversation: Agent killed: guest ran out of memory (signal 9)\nOut of memory: Killed process 213 (ibex) total-vm:123kB EOF", domain.ActivityDisconnected, true},
 		{"enhanced session failed: inspect the container's user: not found", domain.ActivityDisconnected, false},
+		{"enhanced session failed: open the agent conversation: restore conversation ibex: acphost: session/load: context deadline exceeded", domain.ActivityDisconnected, true},
+		{"enhanced session failed: open the agent conversation: context deadline exceeded", domain.ActivityDisconnected, false},
 		{`enhanced turn failed: acphost: session/prompt: {"code":-32603,"message":"ibex"}`, domain.ActivityFailed, true},
 		{"agent not running: open the agent conversation: EOF; stderr: ibex panic", domain.ActivityWaiting, true},
 		{"agent not running: the agent exited with code 1", domain.ActivityWaiting, false},

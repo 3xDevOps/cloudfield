@@ -26,6 +26,7 @@ func TestACarriedPeersStatusReasonReadsByTheReadRule(t *testing.T) {
 	}{
 		{"agent exited 2: quokka boom", domain.RunFailed, "", true},
 		{"agent exited 2", domain.RunFailed, "", false},
+		{"enhanced session failed: open the agent conversation: restore conversation quokka: EOF", domain.RunNeedsAttention, domain.ActivityDisconnected, true},
 		{"wait broken: pr:acme/quokka#7:checks resolved, but the agent was not woken", domain.RunNeedsAttention, domain.ActivityNeedsYou, true},
 		{"wait broken: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn", domain.RunNeedsAttention, domain.ActivityNeedsYou, false},
 		{"turn ended: quokka", domain.RunNeedsAttention, domain.ActivityNeedsYou, true},

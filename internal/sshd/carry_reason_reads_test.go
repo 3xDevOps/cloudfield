@@ -29,6 +29,7 @@ func TestACarriedSessionsStatusReasonReadsByKind(t *testing.T) {
 	}{
 		{"an exit with the agent's last line", "agent exited 2: quokka boom", domain.RunFailed, "", true},
 		{"an exit code alone", "agent exited 2", domain.RunFailed, "", false},
+		{"a restore error that names a conversation", "enhanced session failed: open the agent conversation: restore conversation quokka: EOF", domain.RunNeedsAttention, domain.ActivityDisconnected, true},
 		{"a broken wait's condition", "wait broken: pr:acme/quokka#7:checks resolved, but the agent was not woken", domain.RunNeedsAttention, domain.ActivityNeedsYou, true},
 		{"a stall on a condition", "wait broken: pr:acme/quokka#7:checks resolved; the agent was told at 2026-11-29 03:12 UTC and started no turn", domain.RunNeedsAttention, domain.ActivityNeedsYou, true},
 		{"a stall on mail", "wait broken: mail from another session arrived at 2026-11-29 03:12 UTC and started no turn", domain.RunNeedsAttention, domain.ActivityNeedsYou, false},

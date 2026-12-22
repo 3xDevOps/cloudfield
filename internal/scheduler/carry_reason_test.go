@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
 
+	"github.com/3xDevOps/cloudfield/internal/acphost"
 	"github.com/3xDevOps/cloudfield/internal/acphost/acpmock"
 	"github.com/3xDevOps/cloudfield/internal/carry"
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -242,6 +245,43 @@ func TestAShortenedReasonReadsAsItsSessionsText(t *testing.T) {
 			if reason := publicRunStatusReason(withCleanupNote(tc.reason, note)); carry.SessionReason(reason, "") != tc.wrote {
 				t.Errorf("%q reads as the session's text %v, want %v", reason, !tc.wrote, tc.wrote)
 			}
+		}
+	}
+}
+
+// TestARestoreReasonThatNamesAConversationReadsAsItsSessionsText: the
+// reason of an Enhanced session whose conversation was not restored or
+// taken up is the session's text when it names the conversation, whose id
+// its agent chose, and the server's when it names none.
+func TestARestoreReasonThatNamesAConversationReadsAsItsSessionsText(t *testing.T) {
+	t.Parallel()
+	in, out := io.Pipe()
+	defer in.Close()  //nolint:errcheck // a test pipe
+	defer out.Close() //nolint:errcheck // a test pipe
+	_, unadopted := acphost.Start(t.Context(), in, out, acphost.Config{LogPath: filepath.Join(t.TempDir(), "run.items.jsonl"), Cwd: "/workspace",
+		Adopt: &acphost.Adoption{Initialize: []byte(`{"protocolVersion":1}`), Session: []byte(`[]`), SessionID: "linker-failed"}})
+	if unadopted == nil || !strings.Contains(unadopted.Error(), "linker-failed") {
+		t.Fatalf("adopt = %v, want an error that names the conversation", unadopted)
+	}
+	for _, tc := range []struct {
+		err   error
+		wrote bool
+	}{
+		{&acphost.RestoreError{SessionID: "linker-failed", Err: fmt.Errorf("acphost: session/load: %w", context.DeadlineExceeded)}, true},
+		{unadopted, true},
+		{context.DeadlineExceeded, false},
+	} {
+		e, rt := newACPEnv(t)
+		rt.startErr = fmt.Errorf("open the agent conversation: %w", tc.err)
+		run := e.launchACP(t, "say pong")
+		var got *domain.Run
+		waitFor(t, "the failed open's reason", func() bool {
+			row, err := e.db.GetRun(t.Context(), run.ID)
+			got = row
+			return err == nil && strings.HasPrefix(row.Reason, acpFailedReason)
+		})
+		if carry.SessionReason(got.Reason, got.Activity) != tc.wrote {
+			t.Errorf("%q reads as the session's text %v, want %v", got.Reason, !tc.wrote, tc.wrote)
 		}
 	}
 }
