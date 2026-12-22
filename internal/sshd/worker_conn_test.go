@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -20,6 +21,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
 	"github.com/3xDevOps/cloudfield/internal/workeradmission"
 )
 
@@ -248,6 +250,18 @@ func TestACertifiedWorkerIsAdmittedBeforeItCarriesAnything(t *testing.T) {
 	echoed, err := io.ReadAll(stream)
 	if err != nil || string(echoed) != "payload-1" {
 		t.Fatalf("the stream brought back %q, %v", echoed, err)
+	}
+	// A dialed guest port names its VM as the worker's tunnel reads it.
+	dialed, err := conn.DialGuest(ctx, "run-1", 4, 1100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := io.ReadAll(dialed)
+	var target hosttunnel.Target
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	dec.DisallowUnknownFields()
+	if err != nil || dec.Decode(&target) != nil || target != (hosttunnel.Target{RunID: "run-1", Generation: 4, Port: 1100}) {
+		t.Fatalf("a dialed guest port sent %q, %v", payload, err)
 	}
 
 	_ = w.client.Close()

@@ -16,7 +16,6 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
-	"github.com/3xDevOps/cloudfield/internal/hosttunnel"
 	"github.com/3xDevOps/cloudfield/internal/workercheck"
 )
 
@@ -116,11 +115,19 @@ func openGuest(ctx context.Context, conn ssh.Conn, extra []byte) (ssh.Channel, e
 	}
 }
 
+// guestTarget is hosttunnel.Target, the payload of a guest stream into a
+// VM. That package's tests import this one, so it is not imported here.
+type guestTarget struct {
+	RunID      string `json:"run_id"`
+	Generation int64  `json:"generation"`
+	Port       uint32 `json:"port"`
+}
+
 // DialGuest connects to port in the VM of run at generation, on this very
 // connection. The worker refuses a VM its record of this connection's
 // controller does not hold at that generation.
 func (h *HostConn) DialGuest(ctx context.Context, run string, generation int64, port uint32) (net.Conn, error) {
-	target, err := json.Marshal(hosttunnel.Target{RunID: run, Generation: generation, Port: port})
+	target, err := json.Marshal(guestTarget{RunID: run, Generation: generation, Port: port})
 	if err != nil {
 		return nil, err
 	}
