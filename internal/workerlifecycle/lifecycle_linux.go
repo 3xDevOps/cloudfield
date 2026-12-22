@@ -62,6 +62,11 @@ type Records interface {
 	NextWorkerCall(ctx context.Context, run domain.RunID, generation int64, op string, now time.Time) (store.WorkerCall, error)
 	AnswerWorkerCall(ctx context.Context, id, state, errText string, now time.Time) error
 	WorkerCallCount(ctx context.Context, run domain.RunID, generation int64) (int, error)
+	WorkerCallOpen(ctx context.Context, run domain.RunID, generation int64) (bool, error)
+	CancelWorkerRelease(ctx context.Context, run domain.RunID, generation int64, now time.Time) error
+	// GetHost is the joined machine of that ID, and store.ErrNotFound
+	// where there is none.
+	GetHost(ctx context.Context, id domain.HostID) (*domain.Host, error)
 }
 
 var _ Records = (*store.DB)(nil)

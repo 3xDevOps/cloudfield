@@ -32,6 +32,8 @@ type records struct {
 	causes     []string
 	calls      []store.WorkerCall
 	open       bool
+	// host is the ID of the one joined machine.
+	host domain.HostID
 }
 
 func (r *records) WorkerPlacement(_ context.Context, run domain.RunID) (store.WorkerPlacement, error) {
@@ -115,6 +117,27 @@ func (r *records) WorkerCallCount(context.Context, domain.RunID, int64) (int, er
 	return len(r.calls), nil
 }
 
+func (r *records) WorkerCallOpen(context.Context, domain.RunID, int64) (bool, error) {
+	return r.open, nil
+}
+
+func (r *records) CancelWorkerRelease(_ context.Context, run domain.RunID, generation int64, _ time.Time) error {
+	p := r.placements[run]
+	if p.State != store.WorkerReleasing || p.Generation != generation {
+		return store.ErrConflict
+	}
+	p.State = store.WorkerPlaced
+	r.placements[run] = p
+	return nil
+}
+
+func (r *records) GetHost(_ context.Context, id domain.HostID) (*domain.Host, error) {
+	if id != r.host {
+		return nil, store.ErrNotFound
+	}
+	return &domain.Host{ID: id}, nil
+}
+
 // placer answers each create and first boot with what the test set, and
 // keeps the reservation the test set.
 type placer struct {
@@ -189,7 +212,9 @@ type fixture struct {
 	workers map[string]*worker
 	lost    func(context.Context, workerrecovery.Session) (time.Time, error)
 	asked   int
-	life    *Lifecycle
+	// target is the replacement the controller gives.
+	target workerrecovery.Target
+	life   *Lifecycle
 }
 
 // newFixture is a Lifecycle over fakes, with testRun unplaced at
@@ -223,6 +248,9 @@ func newFixture(t *testing.T) *fixture {
 		Lost: func(ctx context.Context, src workerrecovery.Session) (time.Time, error) { return f.lost(ctx, src) },
 		Replacement: func(context.Context, workerrecovery.Session) (workerrecovery.Target, workerreplace.Replacement, error) {
 			f.asked++
+			if f.target.Worker != "" {
+				return f.target, workerreplace.Replacement{}, nil
+			}
 			return workerrecovery.Target{}, workerreplace.Replacement{}, errors.New("no replacement in this test")
 		},
 		Now: func() time.Time { return testNow },
@@ -429,6 +457,58 @@ func TestNoReplacementWithoutProofOfLoss(t *testing.T) {
 		t.Fatalf("Replace with proof: %v, asked %d; want the replacement asked for once", err, f.asked)
 	}
 	f.want(t, placed)
+
+	src := workerrecovery.Session{Team: "tlocal", Worker: "worker-a", Run: testRun, Generation: 1}
+	f.target = workerrecovery.Target{Source: src, Worker: "host-aaaaaaaaaa", Generation: 2}
+	f.records.host = "host-aaaaaaaaaa"
+	if _, err := f.life.Replace(t.Context(), testRun); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("Replace onto a joined machine's ID: %v; want ErrConflict", err)
+	}
+	f.want(t, placed)
+}
+
+// A release that was begun is taken back only on the worker's own answer
+// that the sandbox is up, with no call on it unanswered.
+func TestAReleaseIsCancelledOnlyWhileTheSandboxIsUp(t *testing.T) {
+	t.Parallel()
+	releasing := store.WorkerPlacement{State: store.WorkerReleasing, Worker: "worker-a", Generation: 1}
+	placed := store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
+	up := &hostpb.VMState{RunId: string(testRun), Generation: 1, Booted: true, UnitActive: true}
+	for name, c := range map[string]struct {
+		vm     *hostpb.VMState
+		silent bool
+		open   bool
+		want   store.WorkerPlacement
+	}{
+		"up":                    {vm: up, want: placed},
+		"exited":                {vm: &hostpb.VMState{RunId: string(testRun), Generation: 1, Booted: true, UnitActive: true, Exited: true}, want: releasing},
+		"powered off":           {vm: &hostpb.VMState{RunId: string(testRun), Generation: 1, Booted: true}, want: releasing},
+		"another generation":    {vm: &hostpb.VMState{RunId: string(testRun), Generation: 2, Booted: true, UnitActive: true}, want: releasing},
+		"not listed":            {want: releasing},
+		"silent":                {vm: up, silent: true, want: releasing},
+		"a call with no answer": {vm: up, open: true, want: releasing},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.records.placements[testRun] = releasing
+			if c.open {
+				f.records.calls, f.records.open = []store.WorkerCall{{ID: "call-0", Seq: 4, Op: "stop"}}, true
+			}
+			w := f.workers["worker-a"]
+			if c.vm != nil {
+				w.vms = []*hostpb.VMState{c.vm}
+			}
+			if c.silent {
+				w.err = errors.New("no answer")
+			}
+			err := f.life.CancelRelease(t.Context(), testRun)
+			if (err == nil) != (c.want == placed) || err != nil && !errors.Is(err, ErrUnsettled) {
+				t.Fatalf("CancelRelease: %v; want the session %s", err, c.want.State)
+			}
+			f.want(t, c.want)
+		})
+	}
 }
 
 // A release that cannot read the create kept for the sandbox asks the
