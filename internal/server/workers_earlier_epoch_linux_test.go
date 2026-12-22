@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -184,12 +185,35 @@ func TestAFirstCreateIsHeldWhileAnEarlierEpochsCreateMayStart(t *testing.T) {
 	c.unchanged(t, closed)
 }
 
+// That no record is kept of an earlier epoch's checkout shows nothing: a
+// record goes when a later generation's checkout is answered and when a
+// release is confirmed, and state may be incomplete. Only a checkout
+// that was answered and never named shows that nothing was staged, so
+// with no record the session is held, though the create can no longer
+// start.
+func TestAFirstCreateIsHeldWhereNoCheckoutRecordIsKept(t *testing.T) {
+	c := newFirstCreateCase(t)
+	s, id := c.e.s, string(c.run)
+	old := c.keep(t, c.reserved, func(r *workerplacement.Reservation) { r.Request.Epoch--; r.Closed = true })
+	if err := os.RemoveAll(filepath.Join(s.packs.dir, id)); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.create(1); !errors.Is(err, workerplacement.ErrSuperseded) || !errors.Is(err, workerlifecycle.ErrUnsettled) {
+		t.Fatalf("the create with no checkout record kept = %v; want ErrUnsettled of ErrSuperseded", err)
+	}
+	if p := c.placement(t); p != (store.WorkerPlacement{State: store.WorkerPlacing, Generation: 1}) {
+		t.Fatalf("the session's record is %+v; want it placing at generation 1", p)
+	}
+	c.unchanged(t, old)
+}
+
 // A started sandbox the team's controller made at an earlier epoch is
 // read, to take it off its worker, only under the key this controller
 // holds and only on its worker's own record of exactly that create at
 // the epoch it was admitted at. The reader of this controller's own
 // creates refuses it as before, and a stop is the only call that ever
-// leaves for it: it is never booted.
+// leaves for it: it is never booted. The stop ends the route kept for
+// the sandbox, and nothing takes its streams again.
 func TestAnEarlierEpochsSandboxIsReadOnlyOnItsWorkersRecord(t *testing.T) {
 	for name, c := range map[string]struct {
 		stored func(*workerplacement.Reservation)
@@ -254,6 +278,15 @@ func TestAnEarlierEpochsSandboxIsReadOnlyOnItsWorkersRecord(t *testing.T) {
 			}
 			if calls, _ := p.lost.took(); calls != want {
 				t.Fatalf("w0 took the calls %q; want %q", calls, want)
+			}
+			s.routes.mu.Lock()
+			route, routed := s.routes.routes[p.id]
+			s.routes.mu.Unlock()
+			if !routed || route.Generation != 1 || route.Stopped != c.read {
+				t.Fatalf("the route kept for the sandbox is %+v, %v; want it stopped only by the stop", route, routed)
+			}
+			if err = s.routes.Routed(p.ctx, p.run, "w0", 1); !errors.Is(err, workerplacement.ErrSuperseded) {
+				t.Fatalf("taking the streams of the earlier epoch's sandbox again = %v; want ErrSuperseded", err)
 			}
 			if now, stored, readErr := s.placer.Superseded(p.id, 1); readErr != nil || !stored || now != old {
 				t.Fatalf("the reservation of an earlier epoch is now %+v, %v, %v; want it as it was stored", now, stored, readErr)
