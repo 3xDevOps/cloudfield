@@ -34,13 +34,15 @@ import (
 // An egress list is set for the generation the checks record and no
 // other, and a list gives the controller's VMs of the recorded generation
 // and reads nothing else of the machine. A session of another team, of the team's
-// other controller and one nobody has are refused alike. The machine's
-// group is not one controller's to freeze, thaw or read.
+// other controller and one nobody has are refused alike. A controller
+// freezes nothing: it thaws its own team's VMs at the machine's fence,
+// where the machine has one (Group).
 //
 // A controller pauses, resumes and stops its own VM of the
-// generation the checks and the machine both record, and is answered a
-// repeat of its own call alone. A call with no ID, a save, and a call that
-// makes, starts or removes a VM are not taken. A call on a VM the machine
+// generation the checks and the machine both record, boots it again once
+// it started and is stopped, and is answered a repeat of its own call
+// alone. A call with no ID, a save, and a call that makes a VM, starts
+// one for the first time or removes one are not taken. A call on a VM the machine
 // cannot read is neither carried out nor refused.
 //
 // Create and FirstBoot make and first start a VM under the team's serve
@@ -87,9 +89,9 @@ func refused(err error) error {
 }
 
 // taken is the calls a controller makes on its own VM: those that change
-// a VM that exists, start none and write none down. A save is the
-// machine's own to make.
-var taken = map[string]bool{"pause": true, "resume": true, "stop": true}
+// a VM that exists and write none down. A boot starts only a VM that
+// started before and is stopped; a save is the machine's own to make.
+var taken = map[string]bool{"pause": true, "resume": true, "stop": true, "boot": true}
 
 func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.CallReply, error) {
 	l, err := r.sessions.link(ctx)
@@ -101,6 +103,15 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 	if op := req.GetOp(); req.GetOpId() == "" || !taken[op] && op != "" {
 		reply.Error = "this machine does not take that call on a VM from a team's controller yet"
 		return reply, nil
+	}
+	// A boot waits the turn the session's exports and releases take, so
+	// none reads or removes the VM while it starts.
+	if req.GetOp() == "boot" {
+		leave, turnErr := r.turn(ctx, l.Team.String()+"/"+req.GetRunId())
+		if turnErr != nil {
+			return nil, status.FromContextError(turnErr).Err()
+		}
+		defer leave()
 	}
 	record, err := r.sessions.worker.VM(l, req.GetRunId())
 	if errors.Is(err, workercheck.ErrNoSuchSession) {
@@ -120,6 +131,17 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 		reply.Error = fmt.Sprintf("the session has no VM of generation %d on this machine", req.GetGeneration())
 		return reply, nil
 	}
+	// Asking for an earlier answer is no operation on the VM.
+	if req.GetOp() != "" {
+		done, heldErr := r.during(l.Team)
+		if heldErr != nil {
+			return nil, heldErr
+		}
+		defer done()
+	}
+	if req.GetOp() == "boot" {
+		ctx = hostvm.LaterBoot(ctx, record.Generation, func() error { return r.wakes(l, record) })
+	}
 	id := callID(record.Controller, req)
 	answer, err := r.teams.Call(ctx, &hostpb.CallRequest{
 		OpId: id, RunId: req.GetRunId(), Generation: req.GetGeneration(), Seq: req.GetSeq(), Op: req.GetOp(),
@@ -127,7 +149,7 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 	if err != nil {
 		return nil, errUntaken
 	}
-	reply.Status, reply.Repeat, reply.State = answer.GetStatus(), answer.GetRepeat(), answer.GetState()
+	reply.Status, reply.Repeat, reply.State, reply.RefusedClass = answer.GetStatus(), answer.GetRepeat(), answer.GetState(), answer.GetRefusedClass()
 	// The machine's own words name its paths and its other VMs.
 	switch {
 	case hostcall.NeverReceived(answer):
@@ -140,6 +162,25 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 		reply.Error = "this machine stopped during the call, which may have run"
 	}
 	return reply, nil
+}
+
+// wakes is nil while the stopped VM the checks wrote down as record may
+// start again for l's controller, asked at the moment it would: this
+// machine starts a VM for the team, the record is the session's on l
+// still, and the VM's end has not come. It asks for no order: a VM that
+// exists is woken under a withdrawal too.
+func (r *Residents) wakes(l *workercheck.Link, record workercheck.VMRecord) error {
+	if err := r.sessions.MayStart(l.Team); err != nil {
+		return err
+	}
+	held, err := r.sessions.worker.VM(l, record.Session)
+	if err != nil || held.Grant != record.Grant || held.Generation != record.Generation {
+		return errors.New("the session's record is no longer of this VM on its controller's link")
+	}
+	if !record.EndsAt.IsZero() && !r.now().Before(record.EndsAt) {
+		return errors.New("the VM's end has come")
+	}
+	return nil
 }
 
 // callID names a call in the team's record of calls and answers by who
@@ -216,13 +257,6 @@ func (r *Residents) List(ctx context.Context, _ *hostpb.ListRequest) (*hostpb.Li
 		return nil, errUnread
 	}
 	return &hostpb.ListReply{Vms: vms}, nil
-}
-
-func (r *Residents) Group(ctx context.Context, _ *hostpb.GroupRequest) (*hostpb.GroupReply, error) {
-	if _, err := r.sessions.Team(ctx); err != nil {
-		return nil, refused(err)
-	}
-	return nil, status.Error(codes.Unimplemented, "this machine's VMs are no one controller's to freeze, thaw or read as a group")
 }
 
 // Guests is the VMs a controller may open a stream into on l, for the
@@ -355,6 +389,9 @@ func (streams) Vsock(string, int64) (string, error) {
 // stream.
 func (s streams) OpenStream(run string, generation int64, extra []byte) (ssh.Channel, context.Context, error) {
 	r := s.residents
+	if f := r.sessions.fenced(); f != nil && !f.Forwarding(s.team) {
+		return nil, nil, errors.New("the team's VMs are held on this machine")
+	}
 	r.mu.Lock()
 	outlets := maps.Clone(r.outlets)
 	r.mu.Unlock()

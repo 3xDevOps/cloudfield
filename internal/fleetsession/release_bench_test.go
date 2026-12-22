@@ -31,6 +31,9 @@ func (b *ReleaseBench) Residents() *Residents { return b.r.service }
 // epoch.
 func (b *ReleaseBench) Link() (context.Context, int64) { return b.r.ctx, b.r.link.Epoch }
 
+// Handle is the link itself, for what binds a connection to it.
+func (b *ReleaseBench) Handle() *workercheck.Link { return b.r.link }
+
 func (b *ReleaseBench) Dir() string { return b.r.dir }
 
 func (b *ReleaseBench) Now() time.Time { return b.r.now }

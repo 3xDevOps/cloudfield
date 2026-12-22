@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -75,6 +76,8 @@ type Sessions struct {
 	keys *fleetlink.LiveKeys
 	// clock is Parts.InventoryClock.
 	clock func() time.Time
+	// guards numbers the links' guards.
+	guards atomic.Uint64
 
 	// mu is held while a link is opened, so no deny list becomes owed or
 	// pending between the check for it and the link.
@@ -95,6 +98,8 @@ type Sessions struct {
 	// localReady is what LocalReady last took. Nothing else sets it.
 	localReady bool
 	closed     bool
+	// fence is set by BindFence.
+	fence *workercheck.Fence
 
 	// linksMu is taken after mu and is not held while a connection is
 	// shut. links holds each open link's connection, and cut those of the
@@ -541,6 +546,9 @@ func (s *Sessions) openLink(target workercheck.DialTarget, certificate string, h
 		return nil, err
 	}
 	s.links[l] = &conn{shut: shut, done: make(chan struct{})}
+	if s.fence != nil {
+		s.fence.Watch(l.Team, now)
+	}
 	return l, nil
 }
 

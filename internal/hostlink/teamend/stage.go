@@ -47,13 +47,12 @@ type Stage struct {
 	Scratch string
 	// Turn runs keep with the turn of b's session held, as the session's
 	// creates, exports and releases take it, once the worker's checks let
-	// link stage exactly b: the session has no VM on this machine but one
-	// made under b's create, and they record no other create of b's
-	// generation. It returns keep's error.
-	Turn func(ctx context.Context, link *workercheck.Link, b hostvm.Binding, keep func() error) error
-	// Unmake removes the VM this machine made under exactly b's create,
-	// if it made one, before b's disks are discarded.
-	Unmake func(ctx context.Context, link *workercheck.Link, b hostvm.Binding) error
+	// link take the step op for exactly b, and returns keep's error. A
+	// stage or a fresh checkout is for a session that has no VM on this
+	// machine and no other create recorded at b's generation. A discard
+	// is only of what was staged and never bound or made into a VM:
+	// anything bound, made or uncertain is refused before a disk goes.
+	Turn func(ctx context.Context, link *workercheck.Link, b hostvm.Binding, op string, keep func() error) error
 }
 
 // serve takes one stage stream of link's connection. The team is the
@@ -96,7 +95,7 @@ func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewCha
 	if line, lineErr := linkwire.ReadLine(ch); lineErr != nil || line != linkwire.Commit {
 		return
 	}
-	answer(h.Op, s.Turn(ctx, link, b, func() error { return s.keep(ctx, link, h, b, held) }))
+	answer(h.Op, s.Turn(ctx, link, b, h.Op, func() error { return s.keep(ctx, h, b, held) }))
 }
 
 // header reads the stream's header for the team the session path names
@@ -182,7 +181,7 @@ func (s *Stage) receive(ctx context.Context, ch io.Reader, h linkwire.Header, b 
 
 // keep puts what was received where a create of exactly b finds it, while
 // the session path still names b's team for the link.
-func (s *Stage) keep(ctx context.Context, link *workercheck.Link, h linkwire.Header, b hostvm.Binding, held map[string]string) error {
+func (s *Stage) keep(ctx context.Context, h linkwire.Header, b hostvm.Binding, held map[string]string) error {
 	if team, err := s.Sessions.Team(ctx); err != nil || team != b.Team {
 		return errors.Join(err, errors.New("the link is no longer its team's"))
 	}
@@ -201,10 +200,6 @@ func (s *Stage) keep(ctx context.Context, link *workercheck.Link, h linkwire.Hea
 	case linkwire.OpFresh:
 		return s.Disks.Prepare(ctx, b)
 	case linkwire.OpDiscard:
-		// The VM made under the create goes before its disks.
-		if err := s.Unmake(ctx, link, b); err != nil {
-			return err
-		}
 		return s.Disks.Discard(ctx, b)
 	}
 	state, closeState, err := image("state", h.State)

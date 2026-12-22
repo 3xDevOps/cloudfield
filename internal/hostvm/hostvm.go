@@ -390,6 +390,9 @@ func (s *Service) declared(ctx context.Context, req *hostpb.CallRequest) error {
 	if first, ok := ctx.Value(firstBootKey{}).(firstBoot); ok && kind == "boot" && first.generation != req.GetGeneration() {
 		return refusal{fmt.Errorf("session %s's first boot is of generation %d, not this call's %d", run, first.generation, req.GetGeneration())}
 	}
+	if later, ok := ctx.Value(laterBootKey{}).(laterBoot); ok && kind == "boot" && later.generation != req.GetGeneration() {
+		return refusal{fmt.Errorf("session %s's boot is of generation %d, not this call's %d", run, later.generation, req.GetGeneration())}
+	}
 	var bound time.Duration
 	switch kind {
 	case "create":

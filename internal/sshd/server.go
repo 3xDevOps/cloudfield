@@ -22,6 +22,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	edgeclient "github.com/3xDevOps/cloudfield/internal/edge/client"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
 	"github.com/3xDevOps/cloudfield/internal/memberhome"
 	"github.com/3xDevOps/cloudfield/internal/operator"
@@ -31,6 +32,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/serverunit"
 	"github.com/3xDevOps/cloudfield/internal/signing"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/workeradmission"
 )
 
 // memberIDExtension is the ssh.Permissions extension carrying the
@@ -182,6 +184,17 @@ type Config struct {
 	// HostStreams takes each tunnel stream a host opens from a VM: it
 	// accepts or rejects nc. Nil refuses them.
 	HostStreams func(ctx context.Context, host domain.HostID, nc ssh.NewChannel)
+	// WorkerAdmit admits the connection of a certified worker, which has
+	// no host record: p is the key the connection proved and what the
+	// worker claims. It returns this controller's team certificate once it
+	// holds a link for conn, and ended, which is called once when that
+	// connection is gone. An error ends the connection, which was told
+	// nothing of the team. Nil, the default, takes no such connection:
+	// the worker's user name is then any other name.
+	WorkerAdmit func(ctx context.Context, conn *HostConn, p workeradmission.Presented) (teamCertificate string, ended func(), err error)
+	// WorkerStreams takes each tunnel stream an admitted certified worker
+	// opens from a VM: it accepts or rejects nc. Nil refuses them.
+	WorkerStreams func(ctx context.Context, conn *HostConn, nc ssh.NewChannel)
 
 	// handshakeTimeout bounds the pre-auth SSH handshake; zero means
 	// defaultHandshakeTimeout. Unexported: a knob for tests only.
@@ -465,6 +478,9 @@ func (s *Server) authenticate(cm ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Perm
 	ctx, cancel := context.WithTimeout(s.authCtx(), authTimeout)
 	defer cancel()
 	if cm != nil {
+		if s.cfg.WorkerAdmit != nil && cm.User() == linkwire.UserWorker {
+			return s.authenticateWorker(key)
+		}
 		if kind, _ := hostproto.ParseUser(cm.User()); kind != hostproto.UserMember {
 			return s.authenticateHost(ctx, cm, key, kind)
 		}
@@ -743,6 +759,10 @@ func (s *Server) serveConn(ctx context.Context, c net.Conn, cfg *ssh.ServerConfi
 		cancelConn()
 	})
 
+	if perms := sconn.Permissions; perms != nil && perms.Extensions[workerExtension] != "" {
+		s.serveWorker(connCtx, sconn, chans, reqs, abortConn)
+		return
+	}
 	if perms := sconn.Permissions; perms != nil && perms.Extensions[hostIDExtension] != "" {
 		s.serveHost(connCtx, domain.HostID(perms.Extensions[hostIDExtension]), sconn, chans, reqs, abortConn)
 		return
