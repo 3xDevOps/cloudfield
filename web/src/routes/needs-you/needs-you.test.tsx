@@ -138,6 +138,11 @@ describe('Needs you cards', () => {
       expect(section.getAllByRole('listitem')).toHaveLength(5)
     })
 
+    it('gives the row title its own 44px of height on a touch screen, so its tap area stays off the summary below', async () => {
+      const cards = await showNeedsYou([lead])
+      expect([...cards.getByRole('button', { name: 'Write the docs' }).classList]).toContain('coarse:min-h-11')
+    })
+
     // jsdom has no layout: these are the classes that keep the title inside its row.
     it('wraps a long unbroken subsession title inside its row, cut with an ellipsis', async () => {
       const title = 'x'.repeat(73)
