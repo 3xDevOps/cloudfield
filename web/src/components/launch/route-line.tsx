@@ -15,6 +15,8 @@ const quarter = 0.5523
 /** Near the pointer the line runs through points this many px apart. */
 const step = 4
 const round = (n: number) => Math.round(n * 10) / 10
+/** A gap between mouse moves, in ms, after which the drawing's place is read again: the options can move under a still pointer. */
+const pause = 150
 
 /** How far the pointer at `bow` is from the line through a `width` by `height` drawing, across the line. */
 const reachOf = (width: number, height: number, bow: Bow) => (width > height ? bow.y - height / 2 : bow.x - width / 2)
@@ -63,7 +65,7 @@ export function RouteLine({ stops, changed, enter = false, over }: {
 }) {
   const svg = useRef<SVGSVGElement>(null)
   const ink = useId()
-  /** The drawing's place in the window, read again on the first bow after the mouse comes in, a resize or a scroll. */
+  /** The drawing's place in the window, read again on the first bow after the mouse comes in or pauses, a resize or a scroll. */
   const place = useRef<DOMRect | null>(null)
 
   useLayoutEffect(() => {
@@ -81,6 +83,7 @@ export function RouteLine({ stops, changed, enter = false, over }: {
     const host = over()
     if (!host) return
     let frame = 0
+    let last = 0
     let pointer = { x: 0, y: 0 }
     let bowed: { box: DOMRect; bow: Bow } | null = null
     let settling: Animation[] = []
@@ -105,6 +108,8 @@ export function RouteLine({ stops, changed, enter = false, over }: {
     }
     const move = (event: PointerEvent) => {
       if (event.pointerType !== 'mouse' || prefersReducedMotion()) return
+      if (event.timeStamp - last > pause) moved()
+      last = event.timeStamp
       pointer = { x: event.clientX, y: event.clientY }
       frame ||= requestAnimationFrame(bow)
     }

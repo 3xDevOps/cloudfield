@@ -122,6 +122,7 @@ it('bows toward the mouse near it, and glides back flat when it leaves', () => {
 it('reads its place once per visit and asks one frame per burst of moves, and again after a scroll or once the mouse leaves', () => {
   const reads = observeAt({ width: 400, height: 64 })
   const asked = frames()
+  vi.spyOn(Date, 'now').mockReturnValue(0)
   const { host, line } = mount()
   const svg = line.querySelector('svg')!
   const placeReads = () => reads.mock.contexts.filter((context) => context === svg).length
@@ -141,6 +142,22 @@ it('reads its place once per visit and asks one frame per burst of moves, and ag
   expect(placeReads()).toBe(3)
   // The drawing's own box: a bow lays out the drawing alone, not the page.
   expect(sheet).toMatch(/\.route-drawing \{\s*position: absolute;\s*contain: strict;/)
+})
+
+it('reads its place again after the mouse pauses, as the options can move under a still pointer', () => {
+  const reads = observeAt({ width: 400, height: 64 })
+  const asked = frames()
+  const now = vi.spyOn(Date, 'now').mockReturnValue(0)
+  const { host, trace } = mount()
+  mouse(host, 200, 68)
+  act(() => asked.shift()!(0))
+  const bowed = trace.getAttribute('d')
+  // The sidebar folds while the pointer rests: the drawing moves sideways with no resize, scroll or pointerleave.
+  reads.mockReturnValue({ left: 129, top: 0, width: 400, height: 64 } as DOMRect)
+  now.mockReturnValue(1000)
+  mouse(host, 329, 68)
+  act(() => asked.shift()!(0))
+  expect(trace.getAttribute('d')).toBe(bowed)
 })
 
 it('redraws nothing while the mouse moves out of the bow\'s reach, and lies flat once it moves out', () => {
