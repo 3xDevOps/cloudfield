@@ -73,6 +73,9 @@ func (s *Server) serveWorker(ctx context.Context, sconn *ssh.ServerConn, chans <
 	var ended func()
 	defer func() {
 		conn.worker.ended.Store(true)
+		if conn.worker.silence != nil {
+			conn.worker.silence.Stop()
+		}
 		if ended != nil {
 			ended()
 		}
@@ -88,7 +91,6 @@ func (s *Server) serveWorker(ctx context.Context, sconn *ssh.ServerConn, chans <
 			}
 			idle.Stop()
 			conn.worker.silence = time.AfterFunc(hostproto.Grace, abort)
-			defer conn.worker.silence.Stop()
 		case !admitted:
 			_ = nc.Reject(ssh.Prohibited, "the connection is not admitted")
 		case kind == hostproto.ChannelControl && !control:
