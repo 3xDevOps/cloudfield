@@ -44,6 +44,14 @@ func (b *ReleaseBench) Admission() workercheck.Admission { return admitted(b.r.n
 // State is the bytes of the VM's state disk.
 func (b *ReleaseBench) State() []byte { return releaseState }
 
+// Wake is the wake the machine holds for the VM now, and zero once the VM
+// is gone.
+func (b *ReleaseBench) Wake() uint64 {
+	b.r.machine.mu.Lock()
+	defer b.r.machine.mu.Unlock()
+	return b.r.machine.vms[teamA+"-"+releaseRun].Wake
+}
+
 // Left is whether the machine still holds the VM, and the checks its
 // generation.
 func (b *ReleaseBench) Left() (held, recorded bool) {

@@ -154,6 +154,12 @@ func TestAControllerStoresAStoppedVMAndTheWorkerReleasesIt(t *testing.T) {
 		}
 		return got, sendErr
 	}
+	// The wake the controller's work on the checkout was done at is the
+	// one the machine holds for the stopped VM: nothing booted it since.
+	wake := b.Wake()
+	if wake == 0 {
+		t.Fatal("the machine holds no wake for the VM")
+	}
 	stored := func() workerpoint.Stored {
 		t.Helper()
 		kept, openErr := workerrelease.OpenDeliveries(filepath.Join(b.Dir(), "controller", "deliveries"), workerrelease.LocalDisk)
@@ -161,7 +167,7 @@ func TestAControllerStoresAStoppedVMAndTheWorkerReleasesIt(t *testing.T) {
 			t.Fatal(openErr)
 		}
 		return workerpoint.Stored{
-			ID: "operation-1", At: b.Now().Add(time.Minute), Readable: true, DB: db, Objects: objects, Kept: kept, Send: send,
+			ID: "operation-1", At: b.Now().Add(time.Minute), Wake: wake, Readable: true, DB: db, Objects: objects, Kept: kept, Send: send,
 			Admitted: workercapture.Admitted{Statement: statement, OrderRef: admission.GrantID, Admission: admission},
 		}
 	}
@@ -208,6 +214,18 @@ func TestAControllerStoresAStoppedVMAndTheWorkerReleasesIt(t *testing.T) {
 	}
 	if n, pointsErr := db.StatePoints(ctx, run); pointsErr != nil || len(n) != 1 {
 		t.Fatalf("the retry stored again: %d recovery points, %v", len(n), pointsErr)
+	}
+	if sent[0].Wake != wake || recovery[0].Wake != wake {
+		t.Fatalf("the operation is of wake %d and the point of wake %d, and the work was done at %d", sent[0].Wake, recovery[0].Wake, wake)
+	}
+
+	// A caller whose work was done at another wake has no part in the
+	// kept operation: nothing is sent and nothing is read.
+	later := stored()
+	later.Wake = wake + 1
+	asked = b.Asked()
+	if other, otherErr := points.Release(ctx, session, later); otherErr == nil || len(sent) != 2 || !slices.Equal(b.Asked(), asked) {
+		t.Fatalf("a release at another wake under the kept ID = %+v, %v, after %d sends", other, otherErr, len(sent))
 	}
 	if holds != 0 {
 		t.Errorf("the session is still held %d times", holds)

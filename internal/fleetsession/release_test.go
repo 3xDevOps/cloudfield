@@ -78,8 +78,34 @@ func (e *engine) ExportStopped(_ context.Context, key string, visit func(vm.Expo
 	return e.removing.export(key, visit)
 }
 
+func (e *engine) ExportFinished(_ context.Context, key string, wake uint64, allow func(vm.Held) error, visit func(vm.Exported) error) error {
+	if e.removing == nil {
+		return errors.New("this engine exports no VM")
+	}
+	return e.removing.finished(key, wake, allow, visit)
+}
+
 func (e *engine) CloneState(context.Context, string, bool) (vm.Exported, error) {
 	return vm.Exported{}, errors.New("this engine clones no state disk")
+}
+
+// finished is export for a whole VM at exactly wake, once allow let it:
+// the engine's VMs are down already, so nothing is powered off.
+func (m *removing) finished(key string, wake uint64, allow func(vm.Held) error, visit func(vm.Exported) error) error {
+	m.mu.Lock()
+	h, ok := m.vms[key]
+	_, remains := m.remains[key]
+	m.mu.Unlock()
+	switch {
+	case remains || !ok:
+		return fmt.Errorf("no whole VM %s", key)
+	case wake == 0 || h.Wake != wake:
+		return fmt.Errorf("VM %s is not at wake %d", key, wake)
+	}
+	if err := allow(h); err != nil {
+		return err
+	}
+	return m.export(key, visit)
 }
 
 // export shows visit a whole VM that no removal has begun on.
