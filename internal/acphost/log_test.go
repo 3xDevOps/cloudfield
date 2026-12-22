@@ -300,6 +300,26 @@ func TestUnprompted(t *testing.T) {
 	}
 }
 
+func TestLastMessageSkipsAStoredItemWithNoMessage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "run.items.jsonl")
+	stored := `{"seq":1,"kind":"turn_start"}
+{"seq":2,"kind":"message","message":{"role":"assistant","message_id":"a","text":"Done: "}}
+{"seq":3,"kind":"message"}
+{"seq":4,"kind":"message","message":{"role":"assistant","message_id":"a","text":"PR #7"}}
+`
+	if err := os.WriteFile(path, []byte(stored), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := OpenLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	if got := LastMessage(l); got != "Done: PR #7" {
+		t.Fatalf("LastMessage = %q, want %q", got, "Done: PR #7")
+	}
+}
+
 func TestLastMessageIsTheMainAgentsLastMessageOfTheNewestTurn(t *testing.T) {
 	l, err := OpenLog(filepath.Join(t.TempDir(), "run.items.jsonl"))
 	if err != nil {

@@ -537,7 +537,7 @@ scan:
 			if it.Kind == KindTurnStart || it.Kind == KindReset {
 				break scan
 			}
-			if it.Kind != KindMessage || it.Message.Role != "assistant" || it.Message.ParentID != "" ||
+			if it.Kind != KindMessage || it.Message == nil || it.Message.Role != "assistant" || it.Message.ParentID != "" ||
 				(id != "" && it.Message.MessageID != id) {
 				continue
 			}
