@@ -185,6 +185,7 @@ func TestSelectTakesALoginWhoseUsageLimitWasRaised(t *testing.T) {
 				}
 				w.limitUsage(t, map[string]int{"Lena/work": tc.raised})
 				got, excluded := Select(t.Context(), w.db, measured, lena, from, "claude", []domain.WorkspaceID{w.ws}, domain.AccountFallback{}, nil)
+				noneHeld(t, measured)
 				if excluded != nil || w.name(got) != tc.want || measured[work] != tc.value {
 					t.Fatalf("chose %s, %v, with work measured %v; want %s, work at %v", w.name(got), excluded, measured[work], tc.want, tc.value)
 				}
@@ -207,6 +208,160 @@ func TestSelectKeepsARequestedLoginWhoseUsageLimitWasRaised(t *testing.T) {
 	got, excluded := Select(t.Context(), w.db, measured, lena, requested, "claude", []domain.WorkspaceID{w.ws}, domain.AccountFallback{}, nil)
 	if excluded != nil || got != requested || measured[requested] != 70 {
 		t.Fatalf("chose %s, %v, measured %v; want Lena/default at 70", w.name(got), excluded, measured[requested])
+	}
+}
+
+// noneHeld checks that Select left no reading held over 100 for its caller.
+func noneHeld(t *testing.T, measured Measured) {
+	t.Helper()
+	for account, used := range measured {
+		if used > 100 {
+			t.Errorf("%s is left measured %v after the choice; want at most 100", account, used)
+		}
+	}
+}
+
+// A login at its usage limit that goes while the usage is read gains nothing
+// from the reading kept for a raised limit: neither one removed, which has no
+// limit any more, nor one its owner takes off automatic use or shares.
+func TestSelectKeepsALoginThatWentExhausted(t *testing.T) {
+	remove := func(t *testing.T, w *loginWorld, login domain.Account) {
+		if err := w.db.DeleteAgentLogin(t.Context(), login.Member, "claude", login.Login); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manual := func(t *testing.T, w *loginWorld, login domain.Account) {
+		if err := w.db.SetAgentLoginAutomatic(t.Context(), login.Member, "claude", login.Login, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unshare := func(t *testing.T, w *loginWorld, login domain.Account) {
+		if err := w.db.SetAgentLoginShared(t.Context(), login.Member, "claude", login.Login, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name, requested, login string
+		raised                 bool
+		went                   func(*testing.T, *loginWorld, domain.Account)
+		want                   string
+	}{
+		{"the requested login removed", "Lena/work", "Lena/work", false, remove, "Lena/default"},
+		{"the requested login off automatic, its limit raised", "Lena/work", "Lena/work", true, manual, "Lena/default"},
+		{"a teammate's requested login off shares, its limit raised", "Ada/work", "Ada/work", true, unshare, "Ada/default"},
+		{"a candidate removed", "Lena/default", "Lena/work", false, remove, "Lena/spare"},
+		{"a candidate off automatic, its limit raised", "Lena/default", "Lena/work", true, manual, "Lena/spare"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newLoginWorld(t, "Lena/work", "Lena/spare", "Ada/work")
+			w.limitUsage(t, map[string]int{tc.login: 60})
+			lena, requested, login := w.ids["Lena"], w.logins[tc.requested], w.logins[tc.login]
+			usage := usageByLogin{w.logins["Lena/default"]: 10, w.logins["Lena/spare"]: 20, w.logins["Ada/default"]: 10}
+			if requested != login {
+				usage[requested] = 97
+			}
+			usage[login] = 70
+			measured, err := Measure(t.Context(), w.db, usage, lena, requested, "claude", domain.AccountFallback{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.raised {
+				w.limitUsage(t, map[string]int{tc.login: 100})
+			}
+			tc.went(t, w, login)
+			got, excluded := Select(t.Context(), w.db, measured, lena, requested, "claude", []domain.WorkspaceID{w.ws}, domain.AccountFallback{}, nil)
+			noneHeld(t, measured)
+			if excluded != nil || w.name(got) != tc.want || measured[login] != 100 {
+				t.Fatalf("chose %s, %v, with %s measured %v; want %s, and it exhausted at 100", w.name(got), excluded, tc.login, measured[login], tc.want)
+			}
+		})
+	}
+}
+
+// The only login of a member keeps no row once its settings are as they
+// start: a default login whose limit goes back to 100 as the last added one
+// is removed has usage left by its reading.
+func TestSelectJudgesALoneDefaultLoginWithoutARow(t *testing.T) {
+	w := newLoginWorld(t, "Lena/work")
+	w.limitUsage(t, map[string]int{"Lena/default": 60})
+	lena, requested, work := w.ids["Lena"], w.logins["Lena/default"], w.logins["Lena/work"]
+	measured, err := Measure(t.Context(), w.db, usageByLogin{requested: 70, w.logins["Ada/default"]: 0}, lena, requested, "claude", domain.AccountFallback{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.limitUsage(t, map[string]int{"Lena/default": 100})
+	if err = w.db.DeleteAgentLogin(t.Context(), lena, "claude", work.Login); err != nil {
+		t.Fatal(err)
+	}
+	if rows, listErr := w.db.ListAgentLogins(t.Context(), lena, "claude"); listErr != nil || len(rows) != 0 {
+		t.Fatalf("Lena's logins = %v, %v; want no row", rows, listErr)
+	}
+	got, excluded := Select(t.Context(), w.db, measured, lena, requested, "claude", []domain.WorkspaceID{w.ws}, domain.AccountFallback{}, nil)
+	noneHeld(t, measured)
+	if excluded != nil || got != requested || measured[requested] != 70 {
+		t.Fatalf("chose %s, %v, measured %v; want Lena/default at 70", w.name(got), excluded, measured[requested])
+	}
+}
+
+// A login's run-out is noted without the mutex Select runs under, so Select
+// reads the mark when it comes to the login: credits refused while an earlier
+// candidate is checked are not chosen.
+func TestSelectSeesARunOutNotedWhileItChecksACandidate(t *testing.T) {
+	for _, limit := range []int{100, 60} {
+		w := newLoginWorld(t, "Lena/unread", "Lena/work", "Lena/spare")
+		w.spendCredits(t, "Lena/work")
+		w.limitUsage(t, map[string]int{"Lena/work": limit})
+		lena, requested, work := w.ids["Lena"], w.logins["Lena/default"], w.logins["Lena/work"]
+		t.Cleanup(func() { ForgetRunOuts(lena, "claude") })
+		usage := usageByLogin{requested: 100, work: 97, w.logins["Lena/spare"]: 20}
+		measured, err := Measure(t.Context(), w.db, usage, lena, requested, "claude", domain.AccountFallback{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.limitUsage(t, map[string]int{"Lena/work": 100})
+		got, excluded := Select(t.Context(), w.db, measured, lena, requested, "claude", []domain.WorkspaceID{w.ws}, domain.AccountFallback{}, func(_ context.Context, account domain.Account) (bool, error) {
+			if account == w.logins["Lena/unread"] {
+				NoteRunOut(work, "claude", time.Now())
+				return false, nil
+			}
+			return true, nil
+		})
+		noneHeld(t, measured)
+		if excluded != nil || w.name(got) != "Lena/spare" || measured[work] != 100 {
+			t.Errorf("with work's limit at %d when measured, chose %s, %v, with work measured %v; want Lena/spare, and work exhausted at 100", limit, w.name(got), excluded, measured[work])
+		}
+	}
+}
+
+// Whatever ends the choice, no reading stays held: a start with usage left
+// returns before the candidates are judged, and a failed listing judges none.
+func TestSelectLeavesNoReadingHeldOnAnyReturn(t *testing.T) {
+	for _, name := range []string{"the start keeps its credits", "the candidates cannot be listed", "automatic changes are off"} {
+		t.Run(name, func(t *testing.T) {
+			w := newLoginWorld(t, "Lena/work")
+			w.limitUsage(t, map[string]int{"Lena/work": 60})
+			lena, requested := w.ids["Lena"], w.logins["Lena/default"]
+			policy := domain.AccountFallback{}
+			if name == "the start keeps its credits" {
+				w.spendCredits(t, "Lena/default")
+			}
+			measured, err := Measure(t.Context(), w.db, usageByLogin{requested: 97, w.logins["Lena/work"]: 70}, lena, requested, "claude", policy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch name {
+			case "the candidates cannot be listed":
+				if err = w.db.Close(); err != nil {
+					t.Fatal(err)
+				}
+			case "automatic changes are off":
+				policy.Disabled = true
+			}
+			if got, _ := Select(t.Context(), w.db, measured, lena, requested, "claude", []domain.WorkspaceID{w.ws}, policy, nil); got != requested {
+				t.Fatalf("chose %s; want Lena/default", w.name(got))
+			}
+			noneHeld(t, measured)
+		})
 	}
 }
 
