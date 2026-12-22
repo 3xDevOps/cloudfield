@@ -12,6 +12,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/hostcall"
 	"github.com/3xDevOps/cloudfield/internal/hostlink/linkwire"
 	"github.com/3xDevOps/cloudfield/internal/store"
+	"github.com/3xDevOps/cloudfield/internal/workerplacement"
 )
 
 // held reports whether the streams hold a sandbox in place of id's now.
@@ -28,6 +29,12 @@ func (c *parkedCase) held() bool {
 // handed over to the sandbox that already exists. Until then the session
 // stays on its source, whose record is kept.
 func TestAReplacementIsFinishedOnTheSandboxItAlreadyMade(t *testing.T) {
+	t.Run("open window", func(t *testing.T) { finishMadeReplacement(t, false) })
+	t.Run("closed window", func(t *testing.T) { finishMadeReplacement(t, true) })
+}
+
+func finishMadeReplacement(t *testing.T, closed bool) {
+	t.Helper()
 	c := newParkedCase(t)
 	ctx, s, run, id, proof := c.ctx, c.e.s, c.run, c.id, c.proof
 
@@ -69,6 +76,10 @@ func TestAReplacementIsFinishedOnTheSandboxItAlreadyMade(t *testing.T) {
 	made, ok, err := s.placer.Reservation(id, 2)
 	if err != nil || !ok || made.Worker != "w1" || made.Create.State != hostcall.StatusDone {
 		t.Fatalf("the destination's reservation is %+v, %v, %v; want its create stored as made", made, ok, err)
+	}
+
+	if closed {
+		c.keep(t, made, func(r *workerplacement.Reservation) { r.Closed = true })
 	}
 
 	// The next attempt, prepared anew for the same generation.

@@ -47,7 +47,7 @@ type replacedSandbox struct {
 // checkReplacement is nil only where prepared, what a create of run at
 // the generation of dst would send and serve, may take the place of src
 // on the worker dst selected: src's create is stored as made on its
-// worker under this controller's own statement, dst is the open
+// worker under this controller's own statement, dst is the open or made
 // reservation of a later generation on another worker for exactly
 // prepared's spec, and prepared has src's layout, home and sockets. A
 // create of dst that already left is taken only with sent, which is the
@@ -62,7 +62,7 @@ func checkReplacement(scope workerplacement.Scope, run domain.RunID, src replace
 	_, selected := dst.Statement()
 	held := dst.Held && dst.HoldID != "" && dst.Worker != "" && q.IssuedAt.IsZero() && q.CreateBy.IsZero() && dst.Create.State == ""
 	switch {
-	case (!selected && !held) || dst.Closed || q.CreateID == "" || !sent && dst.Create.State != "":
+	case (!selected && !held) || dst.Seq < 1 || (dst.Closed && dst.Create.State != hostcall.StatusDone) || q.CreateID == "" || !sent && dst.Create.State != "":
 		return fmt.Errorf("server: no open create that may still be sent is reserved to replace generation %d of session %s", src.Generation, run)
 	case dst.Operator != scope.Operator || q.Cell != scope.Cell || q.Team != scope.Team || q.Controller != scope.Controller:
 		return fmt.Errorf("server: the create reserved to replace generation %d of session %s is not this controller's", src.Generation, run)
@@ -221,7 +221,7 @@ func (s *workerSessions) replacement(ctx context.Context, src workerrecovery.Ses
 	if err = confirm(ctx); err != nil {
 		return none, nothing, err
 	}
-	order, check, err := s.staging(src.Run, dst)
+	order, err := s.assignedOrder(dst)
 	if err != nil {
 		return none, nothing, err
 	}
@@ -255,12 +255,7 @@ func (s *workerSessions) replacement(ctx context.Context, src workerrecovery.Ses
 			return s.placer.FirstBoot(ctx, run, generation)
 		},
 		Checkout: checkout, Dirs: []string{s.state.Dir}, Pack: pack,
-		Check: func(ctx context.Context) error {
-			if checkErr := check(ctx); checkErr != nil {
-				return checkErr
-			}
-			return confirm(ctx)
-		},
+		Check: confirm,
 	}.Worker()
 	if err != nil {
 		return none, nothing, err
@@ -491,6 +486,13 @@ func (h heldReplacement) Stage(ctx context.Context, dst workerrecovery.Target, d
 			}
 		}
 		return nil
+	}
+	state, err := h.create()
+	if err != nil {
+		return err
+	}
+	if state != "" {
+		return fmt.Errorf("server: missing staged disks for a replacement already sent for session %s", h.run)
 	}
 	if err = h.Worker.Stage(ctx, dst, disks); err != nil {
 		return err

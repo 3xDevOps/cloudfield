@@ -216,7 +216,8 @@ func (p *Placer) Create(ctx context.Context, want Want, spec *hostpb.HostSpec) (
 // as Create does and with every check Create makes before it signs, and
 // sends no worker anything. It returns the reservation with the selection
 // stored: Create, asked afterwards for the same VM, is sent the same
-// selection.
+// selection. A confirmed VM keeps its stored selection after the create
+// window closes. Selecting it again never reopens that window.
 //
 // With a Holder the worker is held and no window to start is opened: the
 // reservation's IssuedAt and CreateBy stay zero until that Create, however
@@ -244,6 +245,15 @@ func (p *Placer) choose(ctx context.Context, want Want, spec *hostpb.HostSpec, s
 		return fail(err)
 	}
 	switch {
+	case staged && r.Create.State == statusDone:
+		if err = p.limits(ctx, r); err != nil {
+			return fail(err)
+		}
+		a, authErr := p.authorized(ctx, r)
+		if authErr != nil {
+			return fail(authErr)
+		}
+		return r, placementv1.Statement{}, a, nil
 	case r.Held && staged:
 		r, err = p.hold(ctx, r)
 		return r, placementv1.Statement{}, Assignment{}, err

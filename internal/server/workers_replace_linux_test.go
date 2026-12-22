@@ -687,6 +687,9 @@ func TestAReplacementsDisksAreStagedOnce(t *testing.T) {
 		t.Fatalf("the worker was sent %q; want the failed stage and one more", got)
 	}
 	again := &madeWorker{}
+	if err := stage(again.held(t.TempDir(), hostcall.StatusDone), "state", "park"); err == nil || len(again.steps) != 0 {
+		t.Fatalf("a made destination without a stage record took disks: %v, %q", err, again.steps)
+	}
 	if err := stage(again.held(dir, hostcall.StatusDone), "state", "park"); err != nil || len(again.steps) != 0 {
 		t.Fatalf("another attempt staged again: %v, %q", err, again.steps)
 	}

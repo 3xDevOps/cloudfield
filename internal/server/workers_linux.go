@@ -248,6 +248,17 @@ func (w *workers[C]) reach(_ context.Context, worker string) (conn C, residentOn
 	return k.Conn, residentOnly, nil
 }
 
+func (w *workers[C]) assignedOrder(r workerplacement.Reservation) (workeradmission.Entry, error) {
+	order, err := w.control.Assigned(w.scope, r.Worker)
+	switch {
+	case err != nil:
+		return workeradmission.Entry{}, err
+	case order.OrderRef != r.OrderRef || order.OrderSeq != uint64(r.Seq):
+		return workeradmission.Entry{}, fmt.Errorf("worker %s is not assigned under the order generation %d of session %s was selected with", r.Worker, r.Request.Generation, r.Request.Session)
+	}
+	return order, nil
+}
+
 // staging is what a stage for the create r is of goes out under: the
 // order the controller's view assigns the worker r selected now, which
 // must be the one r was selected under, and a check that holds only while
@@ -265,12 +276,9 @@ func (w *workers[C]) stageBinding(run domain.RunID, r workerplacement.Reservatio
 	if r.Request.Session != string(run) || r.Worker == "" || r.Request.CreateID == "" || r.Seq < 1 || (r.Closed && !discard) {
 		return none, nil, fmt.Errorf("the reservation is no usable selection of a worker for session %s", run)
 	}
-	order, err := w.control.Assigned(w.scope, r.Worker)
-	switch {
-	case err != nil:
+	order, err := w.assignedOrder(r)
+	if err != nil {
 		return none, nil, err
-	case order.OrderRef != r.OrderRef || order.OrderSeq != uint64(r.Seq):
-		return none, nil, fmt.Errorf("worker %s is not assigned under the order generation %d of session %s was selected with", r.Worker, generation, run)
 	}
 	return order, func(context.Context) error {
 		now, ok, readErr := w.placer.Reservation(string(run), generation)
