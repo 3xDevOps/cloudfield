@@ -384,8 +384,7 @@ func (s *Server) unpublishedWarnings(ctx context.Context, actor permissions.Acto
 		if line != "" {
 			branch, reason = "", line
 		}
-		warnings = append(warnings, protocol.CloseWarning{Kind: protocol.CloseWarningUnpublished, Kept: refusal.Kept,
-			Detail: unpublishedDetail(branch, reason, refusal.Kept)})
+		warnings = append(warnings, protocol.CloseWarning{Kind: protocol.CloseWarningUnpublished, Detail: unpublishedDetail(branch, reason, refusal.Kept)})
 	}
 	return warnings, nil
 }

@@ -173,7 +173,7 @@ func TestCloseCheckWarnsOfASubsessionsUnpublishedWork(t *testing.T) {
 	e.runs.mu.Unlock()
 	want := []protocol.CloseWarning{
 		{Kind: protocol.CloseWarningSubsessions, RunIDs: []string{string(kept.ID)}, EndedRunIDs: []string{string(kept.ID)}, Detail: "1 subsession close with it: " + string(kept.ID) + " (kept)"},
-		{Kind: protocol.CloseWarningUnpublished, Subsession: string(kept.ID), Kept: true,
+		{Kind: protocol.CloseWarningUnpublished, Subsession: string(kept.ID),
 			Detail: "Checkout kept for branch cloudfield/kept: pre-commit hook failed. Resume the session to save what it holds, or discard it and lose that work"},
 	}
 	if check := closeCheckOf(t, e, lead); !reflect.DeepEqual(check.Warnings, want) {

@@ -141,7 +141,8 @@ type closeAsk struct {
 	// reads whether its work is merged.
 	own bool
 	// deliveredOpen counts as open a live subsession that delivered its
-	// result to its parent (domain.RunActivity.Delivered).
+	// result to its parent (domain.RunActivity.Delivered). One that failed
+	// always does: nobody may have looked at it.
 	deliveredOpen bool
 }
 
@@ -195,7 +196,7 @@ func (s *Server) closeWarnings(ctx context.Context, actor permissions.Actor, id 
 	if !ask.deliveredOpen {
 		open = slices.DeleteFunc(slices.Clone(deps.Live), func(c domain.RunID) bool {
 			r := known[c]
-			return r != nil && r.Status.Live() && r.Activity.Delivered()
+			return r != nil && r.Status.Live() && r.Activity.Delivered() && r.Activity != domain.ActivityFailed
 		})
 	}
 	// Count names the open subsessions; any other is listed for the
