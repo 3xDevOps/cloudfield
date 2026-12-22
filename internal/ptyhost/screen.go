@@ -61,7 +61,7 @@ type terminalScreen struct {
 	offReason           any
 	offStack            []byte
 
-	combining int    // bytes of combining characters in the cells, at most
+	combining int    // bytes of combining characters in the cells, by estimate
 	repeated  bool   // whether the current piece holds a repeat
 	leaveOut  bool   // whether left collects the output being followed
 	left      []byte // that output without its combining characters

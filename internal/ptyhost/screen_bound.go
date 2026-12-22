@@ -60,11 +60,11 @@ func (s *terminalScreen) bound() {
 	t.RegisterOscHandler(8, &linkBound{term: t})
 }
 
-// repeats is how many of count copies the library is to print. Up to most it
-// is count. With wrapping on, that many copies fill the screen and its
-// scrollback, with maxScreenCols for the columns that the alternate screen
-// keeps when it gets narrower. More are left out by whole rows, for the cursor
-// to end in the same column.
+// repeats is how many of count copies the library is to print: count, unless it
+// is more than most or the copies are of long combined text. With wrapping on,
+// most copies fill the screen and its scrollback, with maxScreenCols for the
+// columns that the alternate screen keeps when it gets narrower. More are left
+// out by whole rows, for the cursor to end in the same column.
 func (s *terminalScreen) repeats(count int) int {
 	cols := s.term.Cols()
 	most := (2*s.term.Rows()+snapshotScrollback+1)*cols + maxScreenCols
@@ -169,8 +169,8 @@ func combines(char rune) bool {
 	return char >= utf8.RuneSelf && characters.Wcwidth(char) == 0
 }
 
-// combiningBytes is the most bytes of combining characters that p adds. A byte
-// of a character that p does not hold whole counts.
+// combiningBytes counts the bytes of combining characters in p, also those in
+// a control string, and the bytes of characters that p does not hold whole.
 func combiningBytes(p []byte) (size int) {
 	for i := 0; i < len(p); {
 		if p[i] < utf8.RuneSelf {
@@ -212,9 +212,9 @@ func (s *terminalScreen) compact() {
 }
 
 // linkBound has the library forget the links it has when a new one finds
-// maxLinkMarkers, or passes maxLinkBytes with them. The linked text keeps its
-// look and the cursor its place. A snapshot holds no addresses of links, with
-// or without this.
+// maxLinkMarkers, or passes maxLinkBytes with them. That changes neither the
+// cells nor the cursor. A snapshot holds no addresses of links, with or
+// without this.
 type linkBound struct {
 	term      *xterm.Terminal
 	kept, new int // bytes of the links the library has, and of the new one
