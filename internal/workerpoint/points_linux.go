@@ -25,6 +25,7 @@ type Worker interface {
 // through.
 type Recovery interface {
 	SaveState(ctx context.Context, src workerrecovery.Session, state workerrecovery.State) (artifact.Point, error)
+	CheckState(ctx context.Context, point artifact.Point) error
 }
 
 var _ Recovery = (*workerrecovery.Controller)(nil)
@@ -100,8 +101,10 @@ func (p Points) Stopped(ctx context.Context, s Session) (artifact.Point, error) 
 // the worker is asked, so the bytes are never older than it says.
 //
 // A stopped or paused disk that the session's newest point already is, by
-// generation, wake and digest, is not stored again: the kept point is
-// returned, so a repeat never takes the place of the older good point.
+// generation, wake and digest, is not stored again while that point's
+// objects read back whole: the kept point is returned, so a repeat never
+// takes the place of the older good point. A kept point with a lost or
+// damaged object is no answer: the disk is stored again from the export.
 func (p Points) take(ctx context.Context, s Session, kind fleetsession.ExportKind) (point artifact.Point, err error) {
 	if err = p.usable(); err != nil {
 		return artifact.Point{}, err
@@ -135,8 +138,14 @@ func (p Points) take(ctx context.Context, s Session, kind fleetsession.ExportKin
 			if len(points) > 0 {
 				if last := points[0]; !last.Live && last.Generation == s.Generation && last.Wake == e.Inventory.Wake &&
 					last.Disk == e.Inventory.Disk && last.Size == e.Size {
-					point = last
-					return nil
+					check := p.Recovery.CheckState(ctx, last)
+					if check == nil {
+						point = last
+						return nil
+					}
+					if !errors.Is(check, fs.ErrNotExist) && !errors.Is(check, artifact.ErrCorrupt) {
+						return fmt.Errorf("workerpoint: check the kept point of session %s: %w", s.Run, check)
+					}
 				}
 			}
 		}
