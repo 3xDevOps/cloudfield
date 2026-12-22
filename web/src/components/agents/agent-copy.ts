@@ -114,7 +114,7 @@ export function ready(agent: AgentInfo): boolean {
   return agent.installed === true && agent.login_found !== false && !agent.login_problem
 }
 
-export const enhancedAdvice = "Enhanced is needed for full functionality. Standard shows only the agent's terminal."
+export const enhancedAdvice = "Enhanced is needed for full functionality. In Standard, the agent's conversation stays in its terminal."
 
 export const standardNoteTitle = 'Standard leaves out parts of Cloudfield'
 

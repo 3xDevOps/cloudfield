@@ -21,7 +21,7 @@ import type { AgentInfo, AgentInstallResult } from '@/lib/types'
 import { cn, focusRing } from '@/lib/utils'
 import { TerminalDock } from '@/routes/environment/terminal-dock'
 import { useStore } from '@/store'
-import { rememberChoice } from '@/store/launch-defaults'
+import { rememberChoice, rememberedChoice, useLaunchDefaultsRead } from '@/store/launch-defaults'
 import { useCapability, useCommandName } from '@/store/hooks'
 
 function SetupStep({ number, title, done = false, headingRef, children }: {
@@ -124,7 +124,11 @@ export function AgentSetup({
   const caps = useCapability()
   const cli = useCommandName()
   const [agent, setAgent] = useState(initial)
-  const [mode, setMode] = useState<SetupMode>(() => requireEnhanced ? 'acp' : setupMode(initial, useStore.getState().launchDefaults[initial.name]?.mode))
+  // The parent's refreshed row must not move the selection after an install.
+  const [opened] = useState(initial)
+  const saved = useLaunchDefaultsRead(client)
+  const [picked, setPicked] = useState<SetupMode | null>(null)
+  const mode = requireEnhanced ? 'acp' : picked ?? setupMode(opened, rememberedChoice(opened.name, saved.result).mode)
   const [installing, setInstalling] = useState(false)
   const [result, setResult] = useState<AgentInstallResult | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -196,7 +200,13 @@ export function AgentSetup({
   }
 
   const finish = (done = agent) => {
-    if (!requireEnhanced) rememberChoice(done.name, enhanced && done.enhanced_installed ? 'acp' : 'tui')
+    if (!requireEnhanced) {
+      const chosen = enhanced && done.enhanced_installed ? 'acp' : 'tui'
+      const read = saved.fresh && (saved.result || !caps.hasMethod('launch.defaults.get'))
+      // Unread saved choices may hold another mode, which a mode nobody picked must not replace.
+      if (picked || read) rememberChoice(done.name, chosen)
+      else useStore.getState().rememberLaunch(done.name, chosen)
+    }
     onDone(done)
   }
 
@@ -267,7 +277,7 @@ export function AgentSetup({
         <p className="text-ui text-text">The assistant uses {name} in Enhanced mode, so its Enhanced adapter is installed too.</p>
       ) : (
         <SetupStep number={1} title="Choose how sessions show it">
-          <ModeComparison agent={agent} value={mode} onChange={setMode} />
+          <ModeComparison agent={agent} value={mode} onChange={setPicked} />
           {!enhancedSupported(agent) && <p className="text-ui-sm text-muted">Sessions of {name} use Standard.</p>}
         </SetupStep>
       )}

@@ -120,6 +120,25 @@ func TestAgentListReportsEnhancedModeAndLogin(t *testing.T) {
 	})
 }
 
+// A server definition replaces the shipped command and may have no ACP one, so
+// setup must not start on Enhanced for it.
+func TestAgentListRecommendsNoEnhancedForAnOverriddenAgent(t *testing.T) {
+	t.Parallel()
+	s, member := newAgentTestServer(t)
+	s.cfg.Runs = &fakeRuns{overridden: map[string]bool{"claude": true}}
+	agents, err := s.ListAgents(t.Context(), member.ID, member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, agent := range agents {
+		got[agent.Name] = agent.EnhancedDefault
+	}
+	if got["claude"] || !got["codex"] {
+		t.Fatalf("enhanced_default = claude %v, codex %v; want false for the overridden claude and true for codex", got["claude"], got["codex"])
+	}
+}
+
 // Claude Code keeps an Anthropic Console sign-in outside its login file. It
 // is a login on the member's own account and not on one shared with them,
 // whose launches carry the owner's login file alone.

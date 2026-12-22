@@ -1372,7 +1372,7 @@ describe('new run', () => {
     expect(agentSelect().textContent).toContain('Claude Code')
     expect(modeSelect().textContent).toContain('Enhanced')
     const [first] = within(await openSelect(modeSelect())).getAllByRole('option')
-    expect(first.textContent).toBe('EnhancedRecommended. Messages, approvals and progress as Cloudfield controls.')
+    expect(first.textContent).toBe('EnhancedMessages, approvals and progress as Cloudfield controls.')
     fireEvent.keyDown(first, { key: 'Escape' })
     setTask('fix the flaky test')
     fireEvent.click(launchButton())

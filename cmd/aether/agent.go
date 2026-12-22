@@ -420,7 +420,7 @@ func agentAdd(args []string) error {
 
 // enhancedHint points an install of Claude Code alone to its Enhanced adapter.
 func enhancedHint(agent protocol.AgentInfo, enhanced bool) string {
-	if agent.Name != "claude" || enhanced || agent.EnhancedInstalled {
+	if agent.Name != "claude" || !agent.EnhancedDefault || enhanced || agent.EnhancedInstalled {
 		return ""
 	}
 	return named("Enhanced is recommended: cloudfield agent add claude --enhanced")

@@ -3645,8 +3645,8 @@ way.
 **Mode**, under Agent, is a row of pills: **Enhanced** (`acp`, see
 [enhanced-sessions.md](../docs/enhanced-sessions.md)), **Standard** (`tui`) and
 **Background** (`headless`). A line under it describes the chosen one:
-"Recommended. Messages, approvals and progress as Cloudfield controls.",
-"Your agent's own terminal only. Chat shows none of its work." or
+"Messages, approvals and progress as Cloudfield controls.",
+"Your agent's own terminal. Its conversation stays there, not in Chat." or
 "Runs the task once, without a chat.". Enhanced is disabled, with the reason
 as its tooltip and under the control, when the agent reports
 `enhanced: none` ("<agent> has no Enhanced support.") or the adapter is not
@@ -3769,7 +3769,8 @@ it, without the selected account. **Run**, **Default mode** and **Set up** on
 Agents, and the onboarding wizard, save their agent and mode the same way
 (`rememberChoice`); **Default mode** leaves the preselected agent alone.
 Agents reads the saved choices too, and its **Default mode** and **Run** use
-the saved mode, else this browser's. Saves
+the saved mode, else this browser's. **Default mode** tags Enhanced as
+Recommended for an agent whose setup suggests it. Saves
 run one at a time, each from the last one's answer; a save after the
 signed-in member changes is refused, and a failed save reads the choices
 again. A read's answer is dropped when another read or a save started or
@@ -9572,7 +9573,10 @@ the Enhanced card disabled with the reason as its note; otherwise the note
 is `permissionNote` from `agent-copy.ts`, which says per shipped agent how it
 runs without asking and whether a session mode can ask. The selection starts
 on the remembered default, else Enhanced when `enhanced_default` is set,
-else `default_mode`.
+else `default_mode`. Setup reads the saved launch choices itself, and a read
+that lands late moves the selection until the member picks a mode. **Done**
+before a successful read, with no mode picked, is kept on this browser only,
+so it never replaces a saved mode the member was not shown.
 
 For an agent with `enhanced_default` and Enhanced support (`suggestsEnhanced`),
 the Enhanced card comes first with the tag **Recommended**, and a line above

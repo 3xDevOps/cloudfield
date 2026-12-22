@@ -1,9 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { AgentSetup } from '@/components/agents/agent-setup'
 import { ModeComparison } from '@/components/agents/mode-comparison'
-import { ApiError, type Api } from '@/lib/api'
+import { api, ApiError, type Api } from '@/lib/api'
 import type { AgentInfo, GatewayCapabilities } from '@/lib/types'
 import { useStore } from '@/store'
+import { useLaunchDefaults } from '@/store/launch-defaults'
 import { agentInfo, fakeApi, serverInfo } from '@/test/fixtures'
 import { StubSocket } from '@/test/stub-socket'
 
@@ -28,6 +29,7 @@ beforeEach(() => {
   terminalDock.mockClear()
   useStore.setState(useStore.getInitialState(), true)
   useStore.setState({ capabilities: caps })
+  useLaunchDefaults.setState({ result: null, error: null })
 })
 
 function setUp(agent: AgentInfo, client: Api = fakeApi()) {
@@ -134,7 +136,7 @@ describe('an agent whose setup recommends Enhanced', () => {
     expect(checked('Enhanced')).toBe('true')
     expect(within(radios()[0]).getByText('Recommended')).toBeDefined()
     expect(within(radios()[1]).queryByText('Recommended')).toBeNull()
-    expect(screen.getByText("Enhanced is needed for full functionality. Standard shows only the agent's terminal.")).toBeDefined()
+    expect(screen.getByText("Enhanced is needed for full functionality. In Standard, the agent's conversation stays in its terminal.")).toBeDefined()
     expect(note()).toBeNull()
   })
 
@@ -161,6 +163,37 @@ describe('an agent whose setup recommends Enhanced', () => {
     setUp(fresh)
     expect(checked('Standard')).toBe('true')
     expect(note()).not.toBeNull()
+  })
+
+  it('starts on a Standard saved on the server that this browser does not know, and Done keeps it', async () => {
+    const ready = { ...fresh, installed: true, login_found: true }
+    const client = fakeApi({
+      launchDefaultsGet: vi.fn(async () => ({ revision: 2, defaults: { agents: { claude: { mode: 'tui' as const } } } })),
+      agentList: vi.fn(async () => [ready]),
+    })
+    const { onDone } = setUp(ready, client)
+    await waitFor(() => expect(checked('Standard')).toBe('true'))
+    fireEvent.click(screen.getByRole('button', { name: 'Check' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Done' }))
+    expect(onDone).toHaveBeenCalledTimes(1)
+    expect(useStore.getState().launchDefaults.claude.mode).toBe('tui')
+  })
+
+  it('saves no unpicked mode on the server while the saved choices are unread', async () => {
+    const save = vi.spyOn(api, 'launchDefaultsSet').mockResolvedValue({ revision: 1, defaults: {} })
+    const ready = { ...fresh, installed: true, enhanced_installed: true, login_found: true }
+    const client = fakeApi({
+      launchDefaultsGet: vi.fn(async () => { throw new Error('launch.defaults.get: connection refused') }),
+      agentList: vi.fn(async () => [ready]),
+    })
+    const { onDone } = setUp(ready, client)
+    fireEvent.click(screen.getByRole('button', { name: 'Check' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Done' }))
+    expect(onDone).toHaveBeenCalledTimes(1)
+    expect(useStore.getState().launchDefaults.claude.mode).toBe('acp')
+    await act(async () => {})
+    expect(save).not.toHaveBeenCalled()
+    save.mockRestore()
   })
 
   it('leaves cost out of the note for Codex, which reports none in Enhanced either', () => {

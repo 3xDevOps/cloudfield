@@ -66,7 +66,8 @@ otherwise; `cfd session` and the connector do so
 whenever no mode is named. **New session** lists Enhanced first. Before an
 agent's Enhanced mode is installed, **Set up**
 suggests Enhanced for Claude Code, Codex, oh-my-pi, OpenCode, Copilot, Gemini
-and Cursor, and Standard for the rest. Once it is installed, Set up starts on
+and Cursor, and Standard for the rest and for an agent whose command an
+administrator [overrode](harnesses.md#custom-and-unlisted-agents). Once it is installed, Set up starts on
 Enhanced. A mode the dashboard remembers for the agent comes first.
 
 ## Launch an Enhanced session

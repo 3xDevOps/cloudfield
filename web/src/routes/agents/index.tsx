@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { AddAgent } from '@/components/agents/add-agent'
 import { firstAutomaticLogin, LoginList, LoginPanel, loginAgent, useAgentLogins, useLoginEdits } from '@/components/agents/agent-logins'
-import { defaultMode, enhancedSupported, label } from '@/components/agents/agent-copy'
+import { defaultMode, enhancedSupported, label, suggestsEnhanced } from '@/components/agents/agent-copy'
 import { AgentExtras } from '@/components/agents/agent-extras'
 import { usable } from '@/components/agents/agent-list'
 import { useLoginUsage } from '@/components/agents/agent-usage'
@@ -16,7 +16,7 @@ import { AgentSetup } from '@/components/agents/agent-setup'
 import { RemoveAgent } from '@/components/agents/remove-agent'
 import { ModeOverview } from '@/components/agents/mode-comparison'
 import { RunningSignIn, useSignInResult } from '@/components/agents/sign-in-parts'
-import { modeRefusal, modes } from '@/components/launch/modes'
+import { modes } from '@/components/launch/modes'
 import { ArrowLeft, ArrowRightLeft, Bot, ChevronRight, Columns2, LogIn, MessagesSquare, Play, Plus, SquareTerminal, TriangleAlert, X } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Callout } from '@/components/ui/callout'
@@ -56,15 +56,17 @@ function DefaultMode({ agent }: { agent: AgentInfo }) {
         {value === 'acp' ? <MessagesSquare className="size-3.5 shrink-0 text-icon-faint" /> : <SquareTerminal className="size-3.5 shrink-0 text-icon-faint" />}
         <SelectValue>{modes.find((mode) => mode.value === value)?.label}</SelectValue>
       </SelectTrigger>
-      <SelectContent className="w-72 max-w-[calc(100vw-16px)]">
-        {modes.map((mode) => {
-          const off = mode.value === 'acp' && !enhancedSupported(agent)
-          return (
-            <SelectItem key={mode.value} value={mode.value} disabled={off} description={off ? modeRefusal(agent, agent.name, 'acp')?.reason : mode.description}>
-              {mode.label}
-            </SelectItem>
-          )
-        })}
+      <SelectContent>
+        {modes.map((mode) => (
+          <SelectItem
+            key={mode.value}
+            value={mode.value}
+            disabled={mode.value === 'acp' && !enhancedSupported(agent)}
+            description={mode.value === 'acp' && suggestsEnhanced(agent) ? 'Recommended' : undefined}
+          >
+            {mode.label}
+          </SelectItem>
+        ))}
       </SelectContent>
     </Select>
   )

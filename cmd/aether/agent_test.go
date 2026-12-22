@@ -167,13 +167,14 @@ func TestAgentInstallScriptPrefersTheEnhancedOne(t *testing.T) {
 
 func TestEnhancedHint(t *testing.T) {
 	want := "Enhanced is recommended: " + cli.SelfCommand() + " agent add claude --enhanced"
-	if got := enhancedHint(protocol.AgentInfo{Name: "claude"}, false); got != want {
+	if got := enhancedHint(protocol.AgentInfo{Name: "claude", EnhancedDefault: true}, false); got != want {
 		t.Errorf("hint after agent add claude = %q, want %q", got, want)
 	}
 	for name, got := range map[string]string{
-		"with --enhanced":             enhancedHint(protocol.AgentInfo{Name: "claude"}, true),
-		"with the adapter installed":  enhancedHint(protocol.AgentInfo{Name: "claude", EnhancedInstalled: true}, false),
-		"for an agent besides Claude": enhancedHint(protocol.AgentInfo{Name: "codex"}, false),
+		"with --enhanced":             enhancedHint(protocol.AgentInfo{Name: "claude", EnhancedDefault: true}, true),
+		"with the adapter installed":  enhancedHint(protocol.AgentInfo{Name: "claude", EnhancedDefault: true, EnhancedInstalled: true}, false),
+		"for an overridden claude":    enhancedHint(protocol.AgentInfo{Name: "claude"}, false),
+		"for an agent besides Claude": enhancedHint(protocol.AgentInfo{Name: "codex", EnhancedDefault: true}, false),
 	} {
 		if got != "" {
 			t.Errorf("hint %s = %q, want none", name, got)
