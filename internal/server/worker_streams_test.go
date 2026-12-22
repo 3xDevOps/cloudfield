@@ -19,7 +19,6 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/guest/home"
 	"github.com/3xDevOps/cloudfield/internal/hosthome"
 	"github.com/3xDevOps/cloudfield/internal/hostproto"
@@ -46,10 +45,41 @@ func (c *streamTestConn) OpenGuest(_ context.Context, extra []byte) (ssh.Channel
 	return nil, errStreamTestOpen
 }
 
+// streamTestHomes records the homes started and stopped, in order.
+type streamTestHomes struct {
+	mu    sync.Mutex
+	calls []string
+	// fail is what Start answers.
+	fail error
+}
+
+func (h *streamTestHomes) Start(_ context.Context, runID string, cfg home.Config) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.calls = append(h.calls, fmt.Sprintf("start %s uid %d shares %d", runID, cfg.UID, len(cfg.Shares)))
+	return h.fail
+}
+
+func (h *streamTestHomes) Stop(_ context.Context, runID string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.calls = append(h.calls, "stop "+runID)
+	return nil
+}
+
+func (h *streamTestHomes) took() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	calls := h.calls
+	h.calls = nil
+	return calls
+}
+
 // streamBench is a workerStreams over links and reservations a test sets.
 type streamBench struct {
 	streams *workerStreams[*streamTestConn]
 	dataDir string
+	homes   *streamTestHomes
 
 	mu sync.Mutex
 	// links is the connection each worker's admitted link is on.
@@ -58,7 +88,9 @@ type streamBench struct {
 	made map[string]string
 }
 
-func madeKey(session string, generation int64) string { return fmt.Sprintf("%s/%d", session, generation) }
+func madeKey(session string, generation int64) string {
+	return fmt.Sprintf("%s/%d", session, generation)
+}
 
 func (b *streamBench) link(worker string, conn *streamTestConn) {
 	b.mu.Lock()
@@ -88,8 +120,16 @@ func newStreamBench(t *testing.T) *streamBench {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	b := &streamBench{dataDir: dir, links: map[string]*streamTestConn{}, made: map[string]string{}}
-	b.streams = newWorkerStreams(dir,
+	b := &streamBench{dataDir: dir, homes: &streamTestHomes{}, links: map[string]*streamTestConn{}, made: map[string]string{}}
+	b.restart(t)
+	return b
+}
+
+// restart replaces the streams as a restarted controller does: over the
+// same directory, links and reservations.
+func (b *streamBench) restart(t *testing.T) {
+	t.Helper()
+	streams, err := newWorkerStreams(b.dataDir, filepath.Join(b.dataDir, "routes"), b.homes,
 		func(_ context.Context, worker string) (*streamTestConn, bool, error) {
 			b.mu.Lock()
 			defer b.mu.Unlock()
@@ -108,7 +148,26 @@ func newStreamBench(t *testing.T) *streamBench {
 			}
 			return worker, nil
 		})
-	return b
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	b.streams = streams
+	b.mu.Unlock()
+}
+
+func (b *streamBench) current() *workerStreams[*streamTestConn] {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.streams
+}
+
+// serve serves run at generation with a home and ports.
+func (b *streamBench) serve(t *testing.T, run string, generation int64, ports map[uint32]string) {
+	t.Helper()
+	if err := b.streams.Serve(context.Background(), run, generation, &home.Config{UID: 1000, GID: 1000}, ports); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // echoSocket answers each line on a new unix socket at path with name, a
@@ -182,7 +241,7 @@ func (b *streamBench) workerEnd(t *testing.T, conn *streamTestConn) *ssh.Client 
 			cancel()
 		}()
 		for nc := range chans {
-			go b.streams.Stream(ctx, conn, nc)
+			go b.current().Stream(ctx, conn, nc)
 		}
 	}()
 	client, err := ssh.Dial("tcp", ln.Addr().String(), &ssh.ClientConfig{User: "worker", HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: streamWait})
@@ -281,12 +340,8 @@ func TestWorkerStreamReachesTheSessionsOwnSockets(t *testing.T) {
 	echoSocket(t, hosthome.Socket(b.dataDir, "run-a"), "home-a")
 	echoSocket(t, hosthome.Socket(b.dataDir, "run-b"), "home-b")
 	echoSocket(t, filepath.Join(b.dataDir, "a.sock"), "socket-a")
-	if err := b.streams.Route("run-a", "worker-a", 1, map[uint32]string{1025: filepath.Join(b.dataDir, "a.sock")}); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.streams.Route("run-b", "worker-a", 1, nil); err != nil {
-		t.Fatal(err)
-	}
+	b.serve(t, "run-a", 1, map[uint32]string{1025: filepath.Join(b.dataDir, "a.sock")})
+	b.serve(t, "run-b", 1, nil)
 	client := b.workerEnd(t, conn)
 	for _, c := range []struct {
 		run  string
@@ -323,33 +378,27 @@ func TestWorkerStreamRefusals(t *testing.T) {
 	admitted := &streamTestConn{name: "worker-a"}
 	other := &streamTestConn{name: "worker-b"}
 	stale := &streamTestConn{name: "worker-a, an earlier connection"}
+	target := func(run string, generation int64) func(*testing.T) []byte {
+		return func(t *testing.T) []byte { return streamTarget(t, run, generation, home.Port) }
+	}
 	cases := []struct {
 		name  string
 		setup func(b *streamBench)
 		from  *streamTestConn
 		extra func(t *testing.T) []byte
 	}{
-		{name: "a session nobody routed", from: admitted,
-			extra: func(t *testing.T) []byte { return streamTarget(t, "run-x", 1, home.Port) }},
-		{name: "another generation", from: admitted,
-			extra: func(t *testing.T) []byte { return streamTarget(t, "run-a", 2, home.Port) }},
-		{name: "another worker's connection", from: other,
-			extra: func(t *testing.T) []byte { return streamTarget(t, "run-a", 1, home.Port) }},
-		{name: "a connection that is no longer the worker's link", from: stale,
-			extra: func(t *testing.T) []byte { return streamTarget(t, "run-a", 1, home.Port) }},
-		{name: "a worker with no admitted link", from: admitted,
-			setup: func(b *streamBench) { b.link("worker-a", nil) },
-			extra: func(t *testing.T) []byte { return streamTarget(t, "run-a", 1, home.Port) }},
-		{name: "a create that no longer stands", from: admitted,
-			setup: func(b *streamBench) { b.make("run-a", 1, "") },
-			extra: func(t *testing.T) []byte { return streamTarget(t, "run-a", 1, home.Port) }},
-		{name: "a create that stands on another worker", from: admitted,
-			setup: func(b *streamBench) { b.make("run-a", 1, "worker-b") },
-			extra: func(t *testing.T) []byte { return streamTarget(t, "run-a", 1, home.Port) }},
-		{name: "a session routed on another worker", from: admitted,
-			extra: func(t *testing.T) []byte { return streamTarget(t, "run-c", 1, home.Port) }},
-		{name: "no target", from: admitted,
-			extra: func(*testing.T) []byte { return []byte("{") }},
+		{name: "a session nobody serves", from: admitted, extra: target("run-x", 1)},
+		{name: "another generation", from: admitted, extra: target("run-a", 2)},
+		{name: "another worker's connection", from: other, extra: target("run-a", 1)},
+		{name: "a connection that is no longer the worker's link", from: stale, extra: target("run-a", 1)},
+		{name: "a worker with no admitted link", from: admitted, extra: target("run-a", 1),
+			setup: func(b *streamBench) { b.link("worker-a", nil) }},
+		{name: "a create that no longer stands", from: admitted, extra: target("run-a", 1),
+			setup: func(b *streamBench) { b.make("run-a", 1, "") }},
+		{name: "a create that stands on another worker", from: admitted, extra: target("run-a", 1),
+			setup: func(b *streamBench) { b.make("run-a", 1, "worker-b") }},
+		{name: "a session served on another worker", from: admitted, extra: target("run-c", 1)},
+		{name: "no target", from: admitted, extra: func(*testing.T) []byte { return []byte("{") }},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -361,12 +410,8 @@ func TestWorkerStreamRefusals(t *testing.T) {
 			b.make("run-c", 1, "worker-b")
 			echoSocket(t, hosthome.Socket(b.dataDir, "run-a"), "home-a")
 			echoSocket(t, hosthome.Socket(b.dataDir, "run-c"), "home-c")
-			if err := b.streams.Route("run-a", "worker-a", 1, nil); err != nil {
-				t.Fatal(err)
-			}
-			if err := b.streams.Route("run-c", "worker-b", 1, nil); err != nil {
-				t.Fatal(err)
-			}
+			b.serve(t, "run-a", 1, nil)
+			b.serve(t, "run-c", 1, nil)
 			if c.setup != nil {
 				c.setup(b)
 			}
@@ -379,49 +424,100 @@ func TestWorkerStreamRefusals(t *testing.T) {
 	}
 }
 
-// A route is made only for a create that stands on the worker it names,
-// and only to sockets a route may carry.
-func TestWorkerRouteNeedsAStandingCreate(t *testing.T) {
+// Nothing is served without a standing create of that generation, for a
+// name that is no session's, or to a socket no route may carry, and what
+// is refused starts no home.
+func TestWorkerServeNeedsAStandingCreate(t *testing.T) {
 	t.Parallel()
 	b := newStreamBench(t)
 	b.make("run-a", 1, "worker-a")
+	b.make("../run-a", 1, "worker-a")
 	socket := func(port uint32, path string) map[uint32]string { return map[uint32]string{port: path} }
 	for _, c := range []struct {
 		name       string
-		run        domain.RunID
-		worker     string
+		run        string
 		generation int64
-		sockets    map[uint32]string
+		ports      map[uint32]string
 	}{
-		{"no create", "run-x", "worker-a", 1, nil},
-		{"another generation", "run-a", "worker-a", 2, nil},
-		{"another worker", "run-a", "worker-b", 1, nil},
-		{"no worker", "run-a", "", 1, nil},
-		{"the home's port", "run-a", "worker-a", 1, socket(home.Port, "/x.sock")},
-		{"no port", "run-a", "worker-a", 1, socket(0, "/x.sock")},
-		{"a path that is not set", "run-a", "worker-a", 1, socket(1025, "")},
-		{"a relative path", "run-a", "worker-a", 1, socket(1025, "x.sock")},
+		{"no create", "run-x", 1, nil},
+		{"another generation", "run-a", 2, nil},
+		{"a name with a path in it", "../run-a", 1, nil},
+		{"the home's port", "run-a", 1, socket(home.Port, "/x.sock")},
+		{"no port", "run-a", 1, socket(0, "/x.sock")},
+		{"a path that is not set", "run-a", 1, socket(1025, "")},
+		{"a relative path", "run-a", 1, socket(1025, "x.sock")},
 	} {
-		if err := b.streams.Route(c.run, c.worker, c.generation, c.sockets); err == nil {
-			t.Fatalf("%s: routed", c.name)
+		if err := b.streams.Serve(context.Background(), c.run, c.generation, &home.Config{}, c.ports); err == nil {
+			t.Fatalf("%s: served", c.name)
 		}
 	}
+	if calls := b.homes.took(); len(calls) != 0 {
+		t.Fatalf("a refused Serve reached the homes: %v", calls)
+	}
 	if _, err := b.streams.DialGuest(context.Background(), "run-a", 1024); !errors.Is(err, hosttunnel.ErrNoRoute) {
-		t.Fatalf("a refused route left the session reachable: %v", err)
+		t.Fatalf("a refused Serve left the session reachable: %v", err)
 	}
 }
 
-// An open stream closes when its session's route ends, when a later route
-// replaces it and when its worker's routes end, and no later stream of
-// the ended route is taken.
+// Serve starts the session's own home, after stopping one an earlier
+// create left, and End stops it. A VM with no home gets no unit and no
+// stream to the home's port, and a home that does not start serves
+// nothing.
+func TestWorkerServeRunsTheSessionsHome(t *testing.T) {
+	t.Parallel()
+	b := newStreamBench(t)
+	conn := &streamTestConn{name: "worker-a"}
+	b.link("worker-a", conn)
+	b.make("run-a", 1, "worker-a")
+	ctx := context.Background()
+	files := &home.Config{UID: 1001, GID: 1001, Shares: []home.Share{{Source: "/srv/home"}}}
+	if err := b.streams.Serve(ctx, "run-a", 1, files, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(b.homes.took(), "; "), "stop run-a; start run-a uid 1001 shares 1"; got != want {
+		t.Fatalf("Serve with a home: %q; want %q", got, want)
+	}
+	if err := b.streams.Serve(ctx, "run-a", 1, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(b.homes.took(), "; "); got != "stop run-a" {
+		t.Fatalf("Serve with no home: %q", got)
+	}
+	echoSocket(t, hosthome.Socket(b.dataDir, "run-a"), "home-a")
+	nc := &refusedStream{extra: streamTarget(t, "run-a", 1, home.Port)}
+	b.streams.Stream(ctx, conn, nc)
+	if nc.accepted || nc.reason != ssh.Prohibited {
+		t.Fatalf("a VM with no home reached a home: accepted %v, refused %v %q", nc.accepted, nc.reason, nc.text)
+	}
+	if err := b.streams.End(ctx, "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(b.homes.took(), "; "); got != "stop run-a" {
+		t.Fatalf("End: %q", got)
+	}
+
+	b.homes.fail = errors.New("the unit did not start")
+	if err := b.streams.Serve(ctx, "run-a", 1, files, nil); err == nil {
+		t.Fatal("served with a home that did not start")
+	}
+	nc = &refusedStream{extra: streamTarget(t, "run-a", 1, home.Port)}
+	b.streams.Stream(ctx, conn, nc)
+	if nc.accepted || nc.text != "no such session" {
+		t.Fatalf("a session whose home did not start is served: accepted %v, refused %q", nc.accepted, nc.text)
+	}
+}
+
+// An open stream closes when its session ends, when a later create is
+// served and when its worker's sessions end, and no later stream of what
+// ended is taken.
 func TestWorkerStreamsCloseWithTheirRoute(t *testing.T) {
 	t.Parallel()
 	for name, end := range map[string]func(b *streamBench) error{
-		"End":       func(b *streamBench) error { b.streams.End("run-a"); return nil },
-		"EndWorker": func(b *streamBench) error { b.streams.EndWorker("worker-a"); return nil },
+		"End":       func(b *streamBench) error { return b.streams.End(context.Background(), "run-a") },
+		"EndWorker": func(b *streamBench) error { return b.streams.EndWorker(context.Background(), "worker-a") },
 		"a later generation": func(b *streamBench) error {
 			b.make("run-a", 2, "worker-a")
-			return b.streams.Route("run-a", "worker-a", 2, nil)
+			return b.streams.Serve(context.Background(), "run-a", 2, &home.Config{}, nil)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -431,9 +527,7 @@ func TestWorkerStreamsCloseWithTheirRoute(t *testing.T) {
 			b.link("worker-a", conn)
 			b.make("run-a", 1, "worker-a")
 			echoSocket(t, hosthome.Socket(b.dataDir, "run-a"), "home-a")
-			if err := b.streams.Route("run-a", "worker-a", 1, nil); err != nil {
-				t.Fatal(err)
-			}
+			b.serve(t, "run-a", 1, nil)
 			client := b.workerEnd(t, conn)
 			ch, reqs, err := client.OpenChannel(hostproto.ChannelStream, streamTarget(t, "run-a", 1, home.Port))
 			if err != nil {
@@ -464,9 +558,7 @@ func TestWorkerStreamFollowsTheAdmittedLink(t *testing.T) {
 	b.link("worker-a", first)
 	b.make("run-a", 1, "worker-a")
 	echoSocket(t, hosthome.Socket(b.dataDir, "run-a"), "home-a")
-	if err := b.streams.Route("run-a", "worker-a", 1, nil); err != nil {
-		t.Fatal(err)
-	}
+	b.serve(t, "run-a", 1, nil)
 	firstEnd := b.workerEnd(t, first)
 	ch, reqs, err := firstEnd.OpenChannel(hostproto.ChannelStream, streamTarget(t, "run-a", 1, home.Port))
 	if err != nil {
@@ -496,6 +588,76 @@ func TestWorkerStreamFollowsTheAdmittedLink(t *testing.T) {
 	}
 }
 
+// A restarted controller serves the VMs it left running from what it
+// stored, starts and stops no home for it, and asks of each stream what
+// it asks of any: one whose create no longer stands is refused. A session
+// that ended before the restart is not served after it.
+func TestWorkerRoutesOutliveARestart(t *testing.T) {
+	t.Parallel()
+	b := newStreamBench(t)
+	conn := &streamTestConn{name: "worker-a"}
+	b.link("worker-a", conn)
+	for _, run := range []string{"run-a", "run-b", "run-c"} {
+		b.make(run, 1, "worker-a")
+		echoSocket(t, hosthome.Socket(b.dataDir, run), "home-"+run)
+	}
+	echoSocket(t, filepath.Join(b.dataDir, "a.sock"), "socket-a")
+	b.serve(t, "run-a", 1, map[uint32]string{1025: filepath.Join(b.dataDir, "a.sock")})
+	b.serve(t, "run-b", 1, nil)
+	b.serve(t, "run-c", 1, nil)
+	if err := b.streams.End(context.Background(), "run-c"); err != nil {
+		t.Fatal(err)
+	}
+	b.homes.took()
+
+	b.restart(t)
+	if calls := b.homes.took(); len(calls) != 0 {
+		t.Fatalf("a restart reached the homes: %v", calls)
+	}
+	b.make("run-b", 1, "")
+	client := b.workerEnd(t, conn)
+	for port, want := range map[uint32]string{home.Port: "home-run-a:hello", 1025: "socket-a:hello"} {
+		ch, reqs, err := client.OpenChannel(hostproto.ChannelStream, streamTarget(t, "run-a", 1, port))
+		if err != nil {
+			t.Fatalf("stream to port %d after a restart: %v", port, err)
+		}
+		go ssh.DiscardRequests(reqs)
+		if got := askStream(t, ch, "hello"); got != want {
+			t.Fatalf("port %d answered %q; want %q", port, got, want)
+		}
+		_ = ch.Close()
+	}
+	for _, run := range []string{"run-b", "run-c"} {
+		nc := &refusedStream{extra: streamTarget(t, run, 1, home.Port)}
+		b.streams.Stream(context.Background(), conn, nc)
+		if nc.accepted || nc.text != "no such session" {
+			t.Fatalf("%s is served after the restart: accepted %v, refused %q", run, nc.accepted, nc.text)
+		}
+	}
+}
+
+// A stored route that does not read stops the controller's streams from
+// starting, rather than serve a session by half of what was stored.
+func TestWorkerStoredRouteMustRead(t *testing.T) {
+	t.Parallel()
+	for name, stored := range map[string]string{
+		"not JSON":      "{",
+		"no worker":     `{"generation":1}`,
+		"no generation": `{"worker":"worker-a"}`,
+		"a home port":   `{"worker":"worker-a","generation":1,"sockets":{"1023":"/x.sock"}}`,
+		"a loose path":  `{"worker":"worker-a","generation":1,"sockets":{"1025":"x.sock"}}`,
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "run-a.json"), []byte(stored), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := newWorkerStreams[*streamTestConn](dir, dir, &streamTestHomes{}, nil, nil)
+		if err == nil {
+			t.Fatalf("%s: the streams started", name)
+		}
+	}
+}
+
 // The controller's own stream into a VM is opened on the link its worker
 // has open now, names the route's generation, and is not opened once the
 // create no longer stands.
@@ -505,9 +667,7 @@ func TestWorkerDialGuestUsesTheCurrentLink(t *testing.T) {
 	first, second := &streamTestConn{name: "first"}, &streamTestConn{name: "second"}
 	b.link("worker-a", first)
 	b.make("run-a", 3, "worker-a")
-	if err := b.streams.Route("run-a", "worker-a", 3, nil); err != nil {
-		t.Fatal(err)
-	}
+	b.serve(t, "run-a", 3, nil)
 	b.link("worker-a", second)
 	if _, err := b.streams.DialGuest(context.Background(), "run-a", 1024); !errors.Is(err, errStreamTestOpen) {
 		t.Fatalf("DialGuest: %v", err)
