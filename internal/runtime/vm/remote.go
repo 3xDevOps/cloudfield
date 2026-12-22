@@ -142,25 +142,34 @@ func newRemote(ctx context.Context, hosts Hosts) (*remote, error) {
 }
 
 // moved has run's VM be the one on host at generation: every later list,
-// call and stream goes there, and what was kept of the VM it replaces,
-// its state and the connections into it, is dropped. A VM made again has
-// the layout of the one it replaces, and no VM is served anything by this
+// call and stream goes there, and the connections into the VM it replaces
+// are closed. The VM is a new one to this runtime, so what a list or a
+// call still under way says of the one it replaces is not taken for it; a
+// wait on that one goes on as a wait on this. A VM made again has the
+// layout of the one it replaces, and no VM is served anything by this
 // call. A generation that is not later than the one known changes
 // nothing.
 func (m *remote) moved(run string, host domain.HostID, generation int64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	v := m.vms[run]
-	if v == nil {
-		m.vms[run] = &remoteVM{run: run, host: host, generation: generation}
-		return
+	next := &remoteVM{run: run, host: host, generation: generation}
+	if v := m.vms[run]; v != nil {
+		if generation <= v.generation {
+			return
+		}
+		closeGuest(v)
+		next.layout = v.layout
 	}
-	if generation <= v.generation {
-		return
-	}
-	closeGuest(v)
-	v.host, v.generation = host, generation
-	v.spec, v.state, v.listSeen, v.fresh, v.unserved, v.groupFrozen = nil, nil, false, false, false, false
+	m.vms[run] = next
+}
+
+// replaced reports whether another VM took v's place when its session's
+// VM was made again.
+func (m *remote) replaced(v *remoteVM) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	next := m.vms[v.run]
+	return next != nil && next != v
 }
 
 // on is run's VM when it lives on a host. With no run on a host it is one
@@ -509,13 +518,17 @@ func (m *remote) answer(v *remoteVM, op string, reply *hostpb.CallReply) error {
 // listed is v's VM as its host lists it now, nil when it lists none, and
 // keeps it as v's state.
 func (m *remote) listed(ctx context.Context, v *remoteVM) (*hostpb.VMState, error) {
-	list, err := m.hosts.List(ctx, v.host)
+	// Read once: the list is of that machine, matched at that generation.
+	m.mu.Lock()
+	host, generation := v.host, v.generation
+	m.mu.Unlock()
+	list, err := m.hosts.List(ctx, host)
 	if err != nil {
-		return nil, fmt.Errorf("vm runtime: list the VMs of machine %s: %w", v.host, err)
+		return nil, fmt.Errorf("vm runtime: list the VMs of machine %s: %w", host, err)
 	}
 	var found *hostpb.VMState
 	for _, st := range list.GetVms() {
-		if st.GetRunId() == v.run && st.GetGeneration() == v.generation {
+		if st.GetRunId() == v.run && st.GetGeneration() == generation {
 			found = st
 		}
 	}
@@ -535,11 +548,18 @@ func (v *remoteVM) gone() error {
 
 // wait blocks until Main of v's current boot exits, the VM is saved or a
 // later boot starts. It asks the host every remoteWaitPoll; a host it cannot
-// reach is waited for, never an error.
+// reach is waited for, never an error. Once the session's VM is made again
+// elsewhere it waits on that VM, from that VM's own boot: nothing it read
+// of the one it replaces ends the wait.
 func (m *remote) wait(ctx context.Context, v *remoteVM) (runtime.ExitStatus, error) {
 	boot := int32(-1)
 	for {
+		// One hold for both: a list of the VM that was replaced, answered
+		// late, is never read as the state of the one waited on.
 		m.mu.Lock()
+		if next := m.vms[v.run]; next != nil && next != v {
+			v, boot = next, -1
+		}
 		st := v.state
 		m.mu.Unlock()
 		if boot < 0 && st.GetBooted() {
@@ -554,7 +574,7 @@ func (m *remote) wait(ctx context.Context, v *remoteVM) (runtime.ExitStatus, err
 		case <-time.After(remoteWaitPoll):
 		}
 		// A host out of reach is waited for: the link may come back.
-		if st, err := m.listed(ctx, v); err == nil && st == nil {
+		if st, err := m.listed(ctx, v); err == nil && st == nil && !m.replaced(v) {
 			return runtime.ExitStatus{}, v.gone()
 		}
 	}
