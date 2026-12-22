@@ -87,6 +87,8 @@ type Service struct {
 	exact bool
 	// removed is the removal last begun of each run's VM.
 	removed removals
+	// quarantined is every quarantine of a VM this machine bound.
+	quarantined quarantines
 	// disks finds the disks bound to a create of a VM on disks; nil where
 	// the machine binds none, and every such VM is refused.
 	disks func(ctx context.Context, run string, generation int64, h *hostpb.HostSpec) (Bound, error)
@@ -144,6 +146,7 @@ func newService(engine Engine, egress Egress, holds Holds, admit room, budget *a
 	}
 	s.runner = runner
 	s.removed.path = filepath.Join(filepath.Dir(journal), "removals.json")
+	s.quarantined.path = filepath.Join(filepath.Dir(journal), "quarantines.json")
 	return s, nil
 }
 

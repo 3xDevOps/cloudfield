@@ -8,7 +8,7 @@ import { AccountPicker, readiness, useAccountStatus } from '@/components/launch/
 import { agentLabel, refusals } from '@/components/launch/modes'
 import { loginAgent } from '@/components/agents/agent-logins'
 import { useCodexPicker } from '@/components/launch/codex-login-picker'
-import { LoginPicker, loginNotes, MoveChoice, useOwnLogins } from '@/components/launch/login-picker'
+import { LoginPicker, loginNotes, modelLimited, MoveChoice, useOwnLogins, usePayer } from '@/components/launch/login-picker'
 import { automaticFallback, BranchField, ChildRunsOption, type ChildRunsChoice, fallbackParams, FallbackOptions, ownLoginsOnly, RunLimitsOption, WorkspacePicker } from '@/components/launch/launch-options'
 import { useModelSelection } from '@/components/launch/model-picker'
 import { note, NotesDrawer, quickAction, type Note } from '@/components/launch/launch-note'
@@ -547,10 +547,14 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     ? { default: accountStatus[ownAccountID]?.usage?.find((provider) => provider.provider === loginAgent) }
     : Object.fromEntries(Object.entries(ownUsage).map(([id, read]) => [id, read.provider]))
   const moves = !fallbackParams(fallback, accounts, account, ownForm).no_fallback
+  const askedModel = choice.model.trim()
+  // No added login runs where the server refuses them.
+  const loginsPay = usePayer(api, loginsOffered && !addedRefused && !!ownLogins && modelLimited(ownLogins, loginUsage, now, askedModel), workspaceID) === ''
+  const loginModel = loginsPay ? askedModel : ''
   const setMoves = (on: boolean) => { fallbackPicked.current = true; setFallback({ ...fallback, off: !on }) }
   const moveChoice = severalLogins && <MoveChoice accounts={accounts.length > 1} moves={moves} onMoves={setMoves} disabled={launching} />
   const claudePill = loginsOffered && ownLogins && (
-    <LoginPicker logins={ownLogins} value={login?.id ?? ''} onChange={(id) => setLogin(id ? { id, name: ownLogins.find((item) => item.id === id)?.name ?? id } : null)} onAdd={canSignIn ? () => openSignIn({ agent: loginAgent, mode: 'add', onAdded: pickAdded }) : undefined} addRefused={addedRefused} usage={loginUsage} now={now} disabled={launching} />
+    <LoginPicker logins={ownLogins} value={login?.id ?? ''} onChange={(id) => setLogin(id ? { id, name: ownLogins.find((item) => item.id === id)?.name ?? id } : null)} onAdd={canSignIn ? () => openSignIn({ agent: loginAgent, mode: 'add', onAdded: pickAdded }) : undefined} addRefused={addedRefused} usage={loginUsage} now={now} model={loginModel} disabled={launching} />
   )
   const fallbackOffered = accounts.length > 1 || severalLogins
   const accountChoice = fallbackOffered && (
@@ -606,6 +610,12 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
   const retryLogins = () => setLoginAttempt((n) => n + 1)
   const savedIssues = (saved?.invalid ?? []).filter((issue) => !issue.field.startsWith('agents.') || issue.field.split('.')[1] === harness)
   const branchNote = useBranchNote({ workspaceID, defaultBranch, start, branch: branch.trim() })
+  const loginChoice = loginsOffered && ownLogins ? loginNotes({
+    logins: ownLogins, value: login?.id ?? '', usage: loginUsage, now, model: loginModel, moves,
+    otherAccounts: accounts.length > 1 && !ownLoginsOnly(fallback, accounts, account), isolated: permission === 'isolated',
+  }) : []
+  // The drawer keeps this order within a tone, and its closed line shows the first.
+  const loginWarns = loginChoice.some((item) => item.tone === 'warning')
   const notes = [
     failure,
     launchDraftError && note('draft', {
@@ -639,6 +649,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     }),
     showAgents && childSettings.choices_error && note('subsession-agents', { tone: 'failed', title: childSettings.choices_error }),
     loginsOffered && ownLogins && loginWait === 'gone' && login && note('login-gone', { tone: 'failed', title: `You have no login ${login.name} any more. Pick another to launch.` }),
+    ...(loginWarns ? loginChoice : []),
     agents && agentError === null && !codex.selected && signedOutNote(choice.agent, sharedAccount ? accountName : undefined, !!pickedAdded && !pickedAdded.problem, canSignIn),
     pickedAdded?.problem && note('added-login', {
       tone: 'warning',
@@ -669,7 +680,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     }),
     childRunsOffered && childRunsRefused && note('background', { tone: 'neutral', title: childRunsRefused }),
     branchStart && branchNote,
-    ...(loginsOffered && ownLogins ? loginNotes({ logins: ownLogins, value: login?.id ?? '', usage: loginUsage, now, moves, otherAccounts: accounts.length > 1 && !ownLoginsOnly(fallback, accounts, account) }) : []),
+    ...(loginWarns ? [] : loginChoice),
     loginsOffered && !ownLogins && listMatters && ownRead === null && note('login-reading', { tone: 'neutral', title: login ? `${login.name}: reading your logins…` : 'Reading your logins…' }),
     ...codex.notes,
     lastSessionNote && note('last-session', { tone: 'neutral', title: lastSessionNote }),

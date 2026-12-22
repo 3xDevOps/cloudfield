@@ -26,7 +26,7 @@ import (
 // Awake is a VM whose unit is up or that is booting, and is not paused.
 // A team's sandboxes are its VMs the engine lists. A worker makes no
 // member VM.
-func (r *Residents) Census(list func(context.Context) ([]vm.VM, error), staged func() ([]Staged, error)) func() (Census, error) {
+func (r *Residents) Census(list func(context.Context) ([]vm.VM, error), staged func() ([]Staged, error)) func(context.Context) (Census, error) {
 	return CensusOf(r.sessions.worker.Residents, list, staged)
 }
 
@@ -44,8 +44,8 @@ type Staged struct {
 // staged, when not nil, lists the sessions whose disks are on the machine:
 // one with no VM in the engine's list counts as a sandbox of its team too,
 // so a session's disks are counted from when they are staged, and once.
-func CensusOf(records func() []workercheck.Resident, list func(context.Context) ([]vm.VM, error), staged func() ([]Staged, error)) func() (Census, error) {
-	return func() (Census, error) {
+func CensusOf(records func() []workercheck.Resident, list func(context.Context) ([]vm.VM, error), staged func() ([]Staged, error)) func(context.Context) (Census, error) {
+	return func(ctx context.Context) (Census, error) {
 		// Before the list: disks staged between the two reads are missed
 		// here and counted by the start that stages them, never twice.
 		var disks []Staged
@@ -58,7 +58,7 @@ func CensusOf(records func() []workercheck.Resident, list func(context.Context) 
 		// The records first: a VM made between the two reads is in the
 		// list with no record, and is reported, not missed.
 		recorded := records()
-		vms, err := list(context.Background())
+		vms, err := list(ctx)
 		if err != nil {
 			return Census{}, fmt.Errorf("fleet sessions: this machine cannot list its VMs: %w", err)
 		}

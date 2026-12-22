@@ -147,16 +147,22 @@ func (h workerHosts) Call(ctx context.Context, host domain.HostID, req *hostpb.C
 	if len(checkouts) != 1 {
 		return nil, fmt.Errorf("server: the create of session %s names %d checkouts, and a session on workers has one", req.GetRunId(), len(checkouts))
 	}
-	if err := h.s.packs.name(req.GetRunId(), req.GetGeneration(), checkouts[0]); err != nil {
-		return nil, err
-	}
 	// One read of what is reserved answers both: the worker a create that
 	// was sent before would leave for again without a stage, and the end
 	// that create was first asked with. A create asked again is asked
 	// with that very end, since one counted from the later clock would be
 	// another create.
 	r, reserved, err := h.s.placer.Reservation(req.GetRunId(), req.GetGeneration())
+	// A generation an earlier epoch reserved is the lifecycle's to answer,
+	// and no checkout is named for it here: whether one is named says
+	// whether that earlier create could have been staged for.
+	if errors.Is(err, workerplacement.ErrSuperseded) {
+		return h.Hosts.Call(ctx, host, req)
+	}
 	if err != nil {
+		return nil, err
+	}
+	if err = h.s.packs.name(req.GetRunId(), req.GetGeneration(), checkouts[0]); err != nil {
 		return nil, err
 	}
 	hosts := h.Hosts
@@ -183,9 +189,16 @@ func (h workerHosts) Checkout(ctx context.Context, run string, generation int64)
 	if err = takes(r); err != nil {
 		return nil, err
 	}
-	return h.s.packs.stage(run, generation, r.BaseCommit, r.Branch, r.BaseBranch, func(w io.Writer) error {
+	write := func(w io.Writer) error {
 		return h.s.basePack(ctx, r.WorkspaceID, r.BaseCommit, w)
-	})
+	}
+	if _, _, err = h.s.placer.Reservation(run, generation); errors.Is(err, workerplacement.ErrSuperseded) {
+		// A new pack would look like proof that no earlier create named it.
+		write = nil
+	} else if err != nil {
+		return nil, err
+	}
+	return h.s.packs.stage(run, generation, r.BaseCommit, r.Branch, r.BaseBranch, write)
 }
 
 // StateTarget is where a worker mounts a sandbox's state disk, from this

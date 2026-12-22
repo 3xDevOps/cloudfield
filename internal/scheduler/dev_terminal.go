@@ -853,6 +853,9 @@ func terminalTarget(set *runTerminalSet, target protocol.DevTerminalTarget) (*ru
 	return terminal, nil
 }
 
+// CaptureDevelopmentTerminal reads a terminal and its screen. With the screen
+// off it returns ErrSnapshotUnavailable with what the observation knows
+// without one, which is enough for access to the terminal's bytes.
 func (s *Scheduler) CaptureDevelopmentTerminal(ctx context.Context, run domain.RunID, target protocol.DevTerminalTarget) (protocol.DevTerminal, ptyhost.ScreenObservation, error) {
 	lock := s.lockForShell(run)
 	lock.Lock()
@@ -877,10 +880,11 @@ func (s *Scheduler) CaptureDevelopmentTerminal(ctx context.Context, run domain.R
 		return description, ptyhost.ScreenObservation{}, runtime.ErrExecUnavailable
 	}
 	observation, err := host.ObserveSession(ptyhost.RunShellSession(run, terminal.ID))
-	if err == nil && observation.Generation != terminal.Generation {
-		err = ptyhost.ErrSessionReplaced
+	known := err == nil || errors.Is(err, ptyhost.ErrSnapshotUnavailable)
+	if known && observation.Generation != terminal.Generation {
+		return description, observation, ptyhost.ErrSessionReplaced
 	}
-	if err == nil {
+	if known {
 		description.Cols, description.Rows = observation.Cols, observation.Rows
 	}
 	return description, observation, err
@@ -944,7 +948,7 @@ func (s *Scheduler) AttachDevelopmentTerminal(ctx context.Context, run domain.Ru
 		return err
 	}
 	_, observation, err := s.CaptureDevelopmentTerminal(ctx, run, target)
-	if err != nil {
+	if err != nil && !errors.Is(err, ptyhost.ErrSnapshotUnavailable) {
 		return err
 	}
 	client.SessionGeneration, client.Member = observation.Generation, principal.MemberID

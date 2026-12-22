@@ -187,6 +187,16 @@ type placer struct {
 	selects     int
 	// settled counts the creates stored as made on a worker's record.
 	settled int
+	// earlier has the reservation read as one the team's controller
+	// stored at an earlier epoch: refused, and given by Superseded alone.
+	earlier bool
+}
+
+func (p *placer) Superseded(string, int64) (workerplacement.Reservation, bool, error) {
+	if !p.earlier {
+		return workerplacement.Reservation{}, false, nil
+	}
+	return p.reservation, p.reserved, nil
 }
 
 func (p *placer) Close(string, int64) (workerplacement.Reservation, error) {
@@ -219,6 +229,9 @@ func (p *placer) FirstBoot(_ context.Context, _ string, generation int64) (*host
 }
 
 func (p *placer) Reservation(string, int64) (workerplacement.Reservation, bool, error) {
+	if p.earlier {
+		return workerplacement.Reservation{}, false, workerplacement.ErrSuperseded
+	}
 	return p.reservation, p.reserved, nil
 }
 
@@ -234,6 +247,10 @@ type worker struct {
 	held    bool
 	thaws   int
 	thawErr error
+	// release answers each release operation, and released is each one
+	// asked for.
+	release  func(workerrelease.Operation) (workerrelease.Confirmation, error)
+	released []workerrelease.Operation
 }
 
 var errHeld = errors.New("the team is held")
@@ -266,8 +283,12 @@ func (w *worker) Export(context.Context, fleetsession.ExportRequest, func(fleets
 	return errors.New("no export in this test")
 }
 
-func (w *worker) Release(context.Context, workerrelease.Operation) (workerrelease.Confirmation, error) {
-	return workerrelease.Confirmation{}, errors.New("no release in this test")
+func (w *worker) Release(_ context.Context, op workerrelease.Operation) (workerrelease.Confirmation, error) {
+	w.released = append(w.released, op)
+	if w.release == nil {
+		return workerrelease.Confirmation{}, errors.New("no release in this test")
+	}
+	return w.release(op)
 }
 
 type noPoints struct{}
@@ -293,6 +314,13 @@ type fixture struct {
 	// unstaged and unstageErr are the same of a discard.
 	unstaged   []workerplacement.Reservation
 	unstageErr error
+	// left is each superseded reservation that was asked about, and
+	// leftErr the answer: nil where it is shown to have left nothing.
+	left    []workerplacement.Reservation
+	leftErr error
+	// admitErr is the answer to an ask for the admission kept of a
+	// create.
+	admitErr error
 	// madeErr is what the worker's record says of a create: nil where it
 	// is of exactly that create.
 	madeErr error
@@ -317,6 +345,7 @@ func newFixture(t *testing.T) *fixture {
 		workers: map[string]*worker{"worker-a": {status: hostcall.StatusDone}},
 	}
 	f.madeErr = errors.New("the worker keeps no record of that create")
+	f.admitErr = errors.New("no admission is kept")
 	f.lost = func(context.Context, workerrecovery.Session) (time.Time, error) {
 		return time.Time{}, errors.New("no fence is confirmed")
 	}
@@ -343,10 +372,14 @@ func newFixture(t *testing.T) *fixture {
 			f.unstaged = append(f.unstaged, r)
 			return f.unstageErr
 		},
-		Made:     func(context.Context, domain.RunID, workerplacement.Reservation) error { return f.madeErr },
+		Made: func(context.Context, domain.RunID, workerplacement.Reservation) error { return f.madeErr },
+		LeftNothing: func(_ context.Context, _ domain.RunID, r workerplacement.Reservation) error {
+			f.left = append(f.left, r)
+			return f.leftErr
+		},
 		Recovery: noPoints{}, Points: noPoints{}, State: workerpoint.Mapping{Dir: "state", Target: "/state"},
 		Admitted: func(context.Context, domain.RunID, int64) (workercapture.Admitted, error) {
-			return workercapture.Admitted{}, errors.New("no admission is kept")
+			return workercapture.Admitted{}, f.admitErr
 		},
 		DB: new(store.DB), Objects: new(artifact.Folder), Kept: new(workerrelease.Deliveries),
 		Lost: func(ctx context.Context, src workerrecovery.Session) (time.Time, error) { return f.lost(ctx, src) },

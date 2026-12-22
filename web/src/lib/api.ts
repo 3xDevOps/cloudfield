@@ -1300,8 +1300,8 @@ export const api = {
     }).then((r) => r.agents),
   agentLoginList: (agent: string) =>
     call<AgentLoginListResult>('agent.login.list', { agent }).then((r) => r.logins),
-  /** The logins with the running sign-in and the remembered share choice. */
-  agentLoginState: (agent: string) => call<AgentLoginListResult>('agent.login.list', { agent }),
+  /** The logins with the running sign-in and the remembered share choice, and with `workspaceID` what pays there instead of them. */
+  agentLoginState: (agent: string, workspaceID?: string) => call<AgentLoginListResult>('agent.login.list', { agent, ...(workspaceID && { workspace_id: workspaceID }) }),
   /**
    * Reserves the sign-in that agentLoginSocket then runs. `shared` is the new login's Use for shares, which the server remembers;
    * `replace` signs an added login in again, swapped in under its id once the sign-in ends.

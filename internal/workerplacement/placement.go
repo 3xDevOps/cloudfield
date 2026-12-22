@@ -45,6 +45,12 @@ var (
 	// ErrReserved is a generation this controller already reserved for
 	// another VM than the one asked for.
 	ErrReserved = errors.New("worker placement: the generation is reserved for another VM")
+	// ErrSuperseded is a reservation this team's controller stored at an
+	// earlier epoch than this one's. It is ErrReserved too: nothing is
+	// selected, created, first started, closed or settled under it, and
+	// its generation is never this controller's to create. Superseded
+	// reads it.
+	ErrSuperseded = fmt.Errorf("%w: its controller's epoch was superseded", ErrReserved)
 	// ErrReply is an answer of the selection service that is not a
 	// selection for the request it was sent.
 	ErrReply = errors.New("worker placement: the selection service's answer is not for this request")
@@ -310,8 +316,11 @@ func (p *Placer) FirstBoot(ctx context.Context, session string, generation int64
 		return nil, err
 	case !ok || !r.selected():
 		return nil, ErrNoSelection
-	case r.scope() != p.cfg.Scope:
-		return nil, fmt.Errorf("%w: it was made in another controller's name", ErrReserved)
+	}
+	if err = p.cfg.Scope.refuses(r); err != nil {
+		return nil, err
+	}
+	switch {
 	case r.Closed && r.Create.State != statusDone:
 		return nil, ErrExpired
 	case !r.numbered():
@@ -350,16 +359,36 @@ func (p *Placer) FirstBoot(ctx context.Context, session string, generation int64
 
 // Reservation returns what is stored of the create of generation of
 // session, and whether anything is. One stored in another controller's
-// name is ErrReserved.
+// name is ErrReserved, and ErrSuperseded where that controller was this
+// team's at an earlier epoch.
 func (p *Placer) Reservation(session string, generation int64) (Reservation, bool, error) {
 	r, ok, err := p.cfg.Reservations.Load(p.cfg.Scope.key(session, generation))
-	switch {
-	case err != nil || !ok:
+	if err != nil || !ok {
 		return Reservation{}, false, err
-	case r.scope() != p.cfg.Scope:
-		return Reservation{}, false, fmt.Errorf("%w: it was made in another controller's name", ErrReserved)
+	}
+	if err = p.cfg.Scope.refuses(r); err != nil {
+		return Reservation{}, false, err
 	}
 	return r, true, nil
+}
+
+// Superseded returns what this team's controller stored of the create of
+// generation of session at an earlier epoch than this one's, exactly as it
+// was stored, and whether there is such a reservation. It is that
+// controller's record and gives this one nothing to act under: no call
+// here takes it, and nothing stores it anew. That the epoch rose says
+// nothing of what the create left on its worker. A reservation of this
+// controller's own is none, and one of another controller at this epoch
+// or a later one is ErrReserved.
+func (p *Placer) Superseded(session string, generation int64) (Reservation, bool, error) {
+	r, ok, err := p.cfg.Reservations.Load(p.cfg.Scope.key(session, generation))
+	if err != nil || !ok {
+		return Reservation{}, false, err
+	}
+	if err = p.cfg.Scope.refuses(r); errors.Is(err, ErrSuperseded) {
+		return r, true, nil
+	}
+	return Reservation{}, false, err
 }
 
 // Close closes the reservation of generation of session once its create's
@@ -451,6 +480,19 @@ func (s Scope) key(session string, generation int64) Key {
 	return Key{Operator: s.Operator, Cell: s.Cell, Team: s.Team, Session: session, Generation: generation}
 }
 
+// refuses is nil for a reservation s's controller made itself. Any other
+// is ErrReserved, and ErrSuperseded where it is of s's team at an earlier
+// epoch, under whatever key: only the epoch orders a team's controllers.
+func (s Scope) refuses(r Reservation) error {
+	switch made := r.scope(); {
+	case made == s:
+		return nil
+	case made.Operator == s.Operator && made.Cell == s.Cell && made.Team == s.Team && made.Epoch < s.Epoch:
+		return fmt.Errorf("%w: it was made at epoch %d, and this controller is at %d", ErrSuperseded, made.Epoch, s.Epoch)
+	}
+	return fmt.Errorf("%w: it was made in another controller's name", ErrReserved)
+}
+
 // reserve returns the reservation of want, which it stores first where
 // there is none: a create ID and two call IDs of its own, the calls'
 // numbers and the window to start in, from now. A stored one is for the
@@ -465,9 +507,12 @@ func (p *Placer) reserve(ctx context.Context, want Want, shape placementv1.Shape
 		return Reservation{}, err
 	}
 	if ok {
+		if err = scope.refuses(r); err != nil {
+			return Reservation{}, err
+		}
 		q := r.Request
 		switch {
-		case r.scope() != scope || q.Kind != string(vmkind.Session) || q.Class != want.Class || q.Shape != shape || !q.EndBy.Equal(signed.At(want.EndBy).Time):
+		case q.Kind != string(vmkind.Session) || q.Class != want.Class || q.Shape != shape || !q.EndBy.Equal(signed.At(want.EndBy).Time):
 			return Reservation{}, ErrReserved
 		case !r.numbered():
 			return Reservation{}, fmt.Errorf("%w: its reservation holds no calls", ErrLane)

@@ -38,8 +38,11 @@ type UsageProvider struct {
 // UsageWindow is one provider-reported quota window. A missing reset time is
 // represented by an omitted resets_at field; it is never synthesized.
 type UsageWindow struct {
-	ID          string  `json:"id"`
-	Label       string  `json:"label"`
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	// Model is the model whose own limit this is, omitted for a limit every
+	// model draws on.
+	Model       string  `json:"model,omitempty"`
 	UsedPercent float64 `json:"used_percent"`
 	ResetsAt    *string `json:"resets_at,omitempty"`
 }

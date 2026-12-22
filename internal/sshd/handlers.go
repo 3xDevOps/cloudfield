@@ -496,11 +496,12 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 		}
 	}
 	account := cmp.Or(domain.MemberID(p.AccountMemberID), member)
+	asked := &fallback.ModelLaunch{Model: p.Model, Payer: payer}
 	measure := func() (fallback.Measured, error) {
 		if p.Login != "" {
-			return fallback.Measure(ctx, s.cfg.Store, s.cfg.Services.Usage, member, domain.Account{Member: account, Login: login}, p.Harness, policy)
+			return asked.Measure(ctx, s.cfg.Store, s.cfg.Services.Usage, member, domain.Account{Member: account, Login: login}, p.Harness, policy)
 		}
-		return MeasureUnnamed(ctx, &s.cfg, member, domain.Account{Member: account, Login: login}, p.Harness, policy, payer)
+		return MeasureUnnamed(ctx, &s.cfg, member, domain.Account{Member: account, Login: login}, p.Harness, policy, asked)
 	}
 	var warming sync.WaitGroup
 	// A waiting launch starts from the base it kept.
@@ -552,13 +553,16 @@ func (s *Server) launchRun(ctx, caller context.Context, member domain.MemberID, 
 			return nil, rpcError(err)
 		}
 	}
-	chosen, excluded := fallback.Select(ctx, s.cfg.Store, measured, member, domain.Account{Member: requested, Login: login}, p.Harness, workspaces, policy,
+	chosen, excluded, refusal := asked.Select(ctx, s.cfg.Store, measured, member, domain.Account{Member: requested, Login: login}, p.Harness, workspaces, policy,
 		Launchable(s.cfg.Runs, payer, member, requested, p.Harness, mode, permission))
 	account = chosen.Member
 	if excluded != nil {
 		slog.Warn("sshd: fallback accounts left out of a launch", "member", member, "error", excluded)
 	}
 	*skipped = fallback.Skipped(excluded)
+	if refusal != nil {
+		return nil, rpcError(refusal)
+	}
 	var limits domain.RunLimits
 	if p.Limits != nil {
 		limits = domain.RunLimits{CPUs: p.Limits.CPUs, MemoryBytes: p.Limits.MemoryBytes, Pids: p.Limits.Pids}

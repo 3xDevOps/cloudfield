@@ -58,6 +58,28 @@ type State struct {
 	Settings *SettingsDocument            `json:"settings,omitempty"`
 	// Inventory is nil on a worker that never kept the journal.
 	Inventory *InventoryJournal `json:"inventory,omitempty"`
+	// Retiring is, for each team, the one order to retire a held VM that
+	// began to put the VM aside, until the VM's record is ended. No link
+	// of the team opens while it has an entry (RetireHeldVM).
+	Retiring map[string]HeldRetirement `json:"retiring,omitempty"`
+}
+
+// HeldRetirement is the order that began to put a held VM aside, by its
+// id and the digest of the signed order, and the record it is of.
+type HeldRetirement struct {
+	OrderID    string   `json:"order_id"`
+	Digest     [32]byte `json:"digest"`
+	Session    string   `json:"session"`
+	Generation int64    `json:"generation"`
+	CreateID   string   `json:"create_id"`
+	Controller string   `json:"controller"`
+	// Envelope is the signed order exactly as it was verified, kept from
+	// before anything moved so that FinishHeldVM can verify it again. An
+	// order bound before it was kept has none.
+	Envelope string `json:"envelope,omitempty"`
+	// BoundAt is this machine's clock, in UTC, when it took the order and
+	// bound it, which was before the order's end.
+	BoundAt time.Time `json:"bound_at,omitzero"`
 }
 
 // WithdrawnRoute is the address of the last assignment a team had before
@@ -132,6 +154,15 @@ type VMRecord struct {
 	Unmade bool `json:"unmade,omitempty"`
 	// Call is Request.Call of the create that first made this record.
 	Call string `json:"call,omitempty"`
+	// BehindAt is this machine's clock, in UTC, when the team's epoch
+	// first rose above the one this generation was admitted at. A later
+	// rise does not move it. A record that was behind before the time was
+	// kept has none, and nothing stands in for it.
+	BehindAt time.Time `json:"behind_at,omitzero"`
+	// OwnEpoch is the latest epoch of the team, above the one this
+	// generation was admitted at, at which this record's own controller
+	// opened a link. It is written with that link and by nothing else.
+	OwnEpoch int64 `json:"own_epoch,omitempty"`
 }
 
 // Store keeps a State. Save returns only once the state would survive a

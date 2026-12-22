@@ -89,31 +89,9 @@ func (p Points) Release(ctx context.Context, s Session, r Stored) (workerrelease
 	}
 	defer release()
 
-	// An operation kept under the ID is sent again only as this session's
-	// own, of the wake this release names: it is checked before the link
-	// carries it, and a confirmed one before its confirmation is answered.
-	mine := func(op workerrelease.Operation) bool {
-		q := op.Request
-		return op.Wake == r.Wake && q.Run == s.Run && q.Generation == s.Generation && q.Worker == s.Worker && q.Team == s.Team && q.CreateID == s.CreateID
-	}
-	other := errors.New("workerpoint: the operation kept under this ID is of another sandbox or another wake")
-	asked := false
-	kept, confirmation, err := r.Kept.Resume(ctx, r.ID, func(sendCtx context.Context, op workerrelease.Operation) (workerrelease.Confirmation, error) {
-		asked = true
-		if !mine(op) {
-			return workerrelease.Confirmation{}, other
-		}
-		return r.Send(sendCtx, op)
-	})
-	switch {
-	case err == nil && !mine(kept):
-		return none, other
-	case err == nil:
-		return confirmation, nil
-	// Only an ID that keeps no operation goes on to read the worker: an
-	// error of the link, whatever it wraps, is the kept operation's.
-	case asked || !errors.Is(err, fs.ErrNotExist):
-		return none, err
+	confirmation, kept, err := r.resume(ctx, s)
+	if kept || err != nil {
+		return confirmation, err
 	}
 
 	// A release that keeps no operation yet is of the sandbox the
@@ -168,4 +146,60 @@ func (p Points) Release(ctx context.Context, s Session, r Stored) (workerrelease
 	return r.Kept.Deliver(ctx, workerrelease.Operation{
 		ID: r.ID, Epoch: s.Epoch, Wake: inventory.Wake, InventoryDigest: bound, Request: request,
 	}, inventory, r.Send)
+}
+
+// Resume goes on with the release kept under r.ID, where one is kept, and
+// reads nothing of the sandbox: its worker may have removed it and may
+// keep no record of its create, so r.Admitted is not read and s is made
+// from what the controller stored alone. It answers false, with nothing
+// sent, where no operation is kept under the ID. The session is held
+// throughout.
+func (p Points) Resume(ctx context.Context, s Session, r Stored) (workerrelease.Confirmation, bool, error) {
+	none := workerrelease.Confirmation{}
+	if err := p.usable(); err != nil {
+		return none, false, err
+	}
+	if r.ID == "" || r.Wake == 0 || r.Kept == nil || r.Send == nil || s.CreateID == "" {
+		return none, false, errors.New("workerpoint: incomplete release")
+	}
+	release, err := p.Hold(ctx, s.Run)
+	if err != nil {
+		return none, false, fmt.Errorf("workerpoint: hold session %s: %w", s.Run, err)
+	}
+	defer release()
+	return r.resume(ctx, s)
+}
+
+// resume sends again the operation kept under r.ID and answers its
+// confirmation once r.Kept holds it. It answers false, with nothing
+// sent, only where no operation is kept under the ID.
+func (r Stored) resume(ctx context.Context, s Session) (workerrelease.Confirmation, bool, error) {
+	none := workerrelease.Confirmation{}
+	// An operation kept under the ID is sent again only as this session's
+	// own, of the wake this release names: it is checked before the link
+	// carries it, and a confirmed one before its confirmation is answered.
+	mine := func(op workerrelease.Operation) bool {
+		q := op.Request
+		return op.Wake == r.Wake && q.Run == s.Run && q.Generation == s.Generation && q.Worker == s.Worker && q.Team == s.Team && q.CreateID == s.CreateID
+	}
+	other := errors.New("workerpoint: the operation kept under this ID is of another sandbox or another wake")
+	asked := false
+	kept, confirmation, err := r.Kept.Resume(ctx, r.ID, func(sendCtx context.Context, op workerrelease.Operation) (workerrelease.Confirmation, error) {
+		asked = true
+		if !mine(op) {
+			return workerrelease.Confirmation{}, other
+		}
+		return r.Send(sendCtx, op)
+	})
+	switch {
+	case err == nil && !mine(kept):
+		return none, true, other
+	case err == nil:
+		return confirmation, true, nil
+	// Only an ID that keeps no operation is answered as not kept: an
+	// error of the link, whatever it wraps, is the kept operation's.
+	case asked || !errors.Is(err, fs.ErrNotExist):
+		return none, true, err
+	}
+	return none, false, nil
 }

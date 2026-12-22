@@ -95,7 +95,7 @@ func (p *checkoutPacks) read(d string) (packRecord, bool, error) {
 // and every later one is that answer again: a generation whose record
 // names another commit or branch is refused. What earlier generations of
 // run left is removed, since each of them was settled before this one was
-// reserved.
+// reserved. With no writer it only reads an earlier epoch's answer.
 func (p *checkoutPacks) stage(run string, generation int64, commit, branch, baseBranch string, write func(io.Writer) error) (*hostpb.CheckoutStage, error) {
 	d, err := p.at(run, generation)
 	if err != nil {
@@ -103,8 +103,10 @@ func (p *checkoutPacks) stage(run string, generation int64, commit, branch, base
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if err = p.dropEarlier(filepath.Dir(d), generation); err != nil {
-		return nil, err
+	if write != nil {
+		if err = p.dropEarlier(filepath.Dir(d), generation); err != nil {
+			return nil, err
+		}
 	}
 	r, ok, err := p.read(d)
 	if err != nil {
@@ -115,6 +117,9 @@ func (p *checkoutPacks) stage(run string, generation int64, commit, branch, base
 			return nil, fmt.Errorf("server: generation %d of session %s was staged from %s on %s, not %s on %s", generation, run, r.Commit, r.Branch, commit, branch)
 		}
 		return r.stage(), nil
+	}
+	if write == nil {
+		return nil, fmt.Errorf("server: no checkout kept for generation %d of session %s: %w", generation, run, workerplacement.ErrSuperseded)
 	}
 	// A pack with no record was never answered: nothing names its digest.
 	if err = os.RemoveAll(d); err != nil {
@@ -271,12 +276,16 @@ func (p *checkoutPacks) drop(run string, generation int64) error {
 
 // first binds the checkout of the create r is of to the link of the
 // worker r selected: the checkout that create's spec names, with the pack
-// kept for it. Nothing is bound for a worker that is not shown to run
-// this server's build, whatever selected it.
+// kept for it. Nothing is staged on a worker that is not shown to run
+// this server's build, whatever selected it. A discard makes nothing and
+// asks for no build: what was staged while the builds were one is removed
+// while they differ, under the same order and stored reservation.
 func (s *workerSessions) first(ctx context.Context, run domain.RunID, r workerplacement.Reservation, discard bool) (sshd.FirstCheckout, error) {
 	none := sshd.FirstCheckout{}
-	if err := s.eligible(ctx, r.Worker); err != nil {
-		return none, err
+	if !discard {
+		if err := s.eligible(ctx, r.Worker); err != nil {
+			return none, err
+		}
 	}
 	order, check, err := s.stageBinding(run, r, discard)
 	if err != nil {
@@ -351,6 +360,12 @@ func (s *workerSessions) stageSaved(ctx context.Context, run domain.RunID, r wor
 		return err
 	}
 	released, ok, err := s.placer.Reservation(string(run), src.Generation)
+	// A confirmed release of a sandbox the team's controller made at an
+	// earlier epoch is read as that controller stored it: madeCreate
+	// refuses one of another key.
+	if errors.Is(err, workerplacement.ErrSuperseded) {
+		released, ok, err = s.placer.Superseded(string(run), src.Generation)
+	}
 	if err != nil {
 		return err
 	}

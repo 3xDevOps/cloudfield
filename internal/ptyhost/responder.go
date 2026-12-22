@@ -135,6 +135,7 @@ func (s *session) queueProtocolReplyLocked(data string) {
 		s.protocolErr = errors.New("ptyhost: terminal protocol response queue overflow")
 	} else {
 		s.protocolPending = append(s.protocolPending, data...)
+		s.replies++
 	}
 	select {
 	case s.protocolWake <- struct{}{}:
@@ -146,11 +147,58 @@ func (s *session) queueProtocolReplyLocked(data string) {
 // queries in the output were answered, for a later server process.
 type answerer interface{ Answered(uint64) }
 
-// answeredLocked reports the output position to an answerer once every
-// reply to the output before it was written.
+// renderLocked writes p, the output after the current position, to the screen
+// and moves rendered to the end of p. If the screen goes off in p, rendered
+// moves to the end of the last query the screen queued a reply to.
+func (s *session) renderLocked(p []byte) {
+	if s.screen == nil || s.screen.term == nil || s.ring == nil {
+		s.screen.write(p)
+		return
+	}
+	at, replies, unfinished := s.ring.position().Sequence, s.replies, s.screen.unfinished()
+	s.screen.write(p)
+	if s.screen.term != nil {
+		s.rendered = at + TerminalSequence(len(p))
+	} else if s.replies > replies {
+		s.rendered = at + TerminalSequence(queriesEnd(s.screen.cols, s.screen.rows, unfinished, p, s.replies-replies))
+	}
+}
+
+// queriesEnd returns the length of the shortest prefix of p that holds count
+// queries. The library does not say where in a write a query ended, so a
+// second terminal reads p one byte at a time. unfinished is what came before
+// p of a sequence p continues.
+func queriesEnd(cols, rows uint, unfinished, p []byte, count int) int {
+	screen, err := newTerminalScreen(cols, rows)
+	if err != nil {
+		return 0
+	}
+	defer screen.dispose()
+	seen, end := 0, 0
+	screen.term.OnData(func(string) { seen++ })
+	screen.term.OnColor(func(events []xterm.ColorEvent) {
+		for _, event := range events {
+			if event.Type == xterm.ColorRequestReport {
+				seen++
+			}
+		}
+	})
+	screen.guard(func() { _, _ = screen.term.Write(unfinished) })
+	for i := 0; i < len(p) && seen < count && screen.term != nil; i++ {
+		before := seen
+		screen.guard(func() { _, _ = screen.term.Write(p[i : i+1]) })
+		if seen > before {
+			end = i + 1
+		}
+	}
+	return end
+}
+
+// answeredLocked reports rendered to an answerer once every queued reply was
+// written.
 func (s *session) answeredLocked() {
 	if a, ok := s.att.(answerer); ok && s.ring != nil && len(s.protocolPending) == 0 && !s.answering {
-		a.Answered(uint64(s.ring.position().Sequence))
+		a.Answered(uint64(s.rendered))
 	}
 }
 
@@ -164,7 +212,7 @@ func (s *session) respond() {
 		for {
 			s.mu.Lock()
 			failure := s.protocolErr
-			data := s.protocolPending
+			data, through := s.protocolPending, s.rendered
 			s.protocolPending = nil
 			s.answering = len(data) != 0
 			ended := s.ended || s.stopped
@@ -193,6 +241,9 @@ func (s *session) respond() {
 			}
 			s.mu.Lock()
 			s.answering = false
+			if a, ok := s.att.(answerer); ok {
+				a.Answered(uint64(through))
+			}
 			s.answeredLocked()
 			s.mu.Unlock()
 		}

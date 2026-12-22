@@ -63,7 +63,10 @@ type workerParts struct {
 	// no such set lets no VM run.
 	Addresses func() ([]netip.Addr, error)
 	// Inventory carries this machine's inventory to the fleet service.
-	Inventory workerinventory.Exchange
+	Inventory interface {
+		workerinventory.Exchange
+		HeldSnapshot(context.Context, fleetlink.HeldWorker, func(context.Context) ([]fleetlink.HeldRecord, error)) error
+	}
 	// StateName and StateTarget are the one directory every session's
 	// state disk holds: the name a controller gives it, and where it
 	// appears in the VM.
@@ -438,11 +441,28 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		slog.Warn("host serve: some VMs' sockets do not listen again", "error", reattachErr)
 	}
 	teams.BindStreams(listeners)
-	exporting, staging := filepath.Join(dir, "host", "exports"), filepath.Join(dir, "host", "stages")
-	for _, scratch := range []string{exporting, staging} {
-		if err = os.MkdirAll(scratch, 0o700); err != nil {
-			return err
-		}
+	held := fleetsession.HeldParts{
+		Frozen:           fence.Frozen,
+		QuarantineVM:     teams.Quarantine,
+		QuarantineMoved:  teams.QuarantineMoved,
+		Untouched:        func(err error) bool { return errors.Is(err, hostvm.ErrQuarantineRefused) },
+		QuarantineDisks:  disks.Quarantine,
+		FinishQuarantine: teams.FinishQuarantine,
+		Accounts:         accounts,
+		AuditPath:        filepath.Join(dir, "host", "retired-held.jsonl"),
+	}
+	opts.RetireHeldVM, err = sessions.RetireHeldVM(held)
+	if err != nil {
+		return fmt.Errorf("host serve: prepare to retire held VMs: %w", err)
+	}
+	opts.ReportHeld = func(reporting context.Context, worker fleetlink.HeldWorker) error {
+		return parts.Inventory.HeldSnapshot(reporting, worker, func(capture context.Context) ([]fleetlink.HeldRecord, error) {
+			return sessions.HeldRecords(capture, teams, accounts)
+		})
+	}
+	exporting, staging, err := workerScratch(dir)
+	if err != nil {
+		return err
 	}
 	exports, err := residents.Exports(disks, exporting)
 	if err != nil {
@@ -456,6 +476,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		Residents: residents,
 		Stage: &teamend.Stage{
 			Sessions: sessions, Disks: disks, Scratch: staging, Turn: residents.Staged,
+			Room: func(n uint64, what string) (func(), error) { return ledger.Book(disk.Growth, n, what) },
 			Packs: func(team teamkey.Key) (*hoststage.Stager, error) {
 				staged, stageErr := sharedhost.StageDir(dir, team)
 				if stageErr != nil {
@@ -479,8 +500,29 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 			stop()
 			running.Wait()
 		}()
-		return fleetlink.Serve(serving, dir, sessions.Options(opts))
+		link := sessions.Options(opts)
+		link.DenyListPending = beforeWorkerLinks(link.DenyListPending, func() error {
+			return sessions.FinishHeldVMs(serving, held, time.Now())
+		})
+		return fleetlink.Serve(serving, dir, link)
 	})
+}
+
+// The first settled deny list is the first point at which the fleet
+// link holds the placement keys and controller links are still closed.
+// Later list changes must not retry an interrupted quarantine.
+func beforeWorkerLinks(pending func(bool), finish func() error) func(bool) {
+	once := sync.OnceFunc(func() {
+		if err := finish(); err != nil {
+			slog.Warn("host serve: some held VM retirements remain unfinished", "error", err)
+		}
+	})
+	return func(waiting bool) {
+		if !waiting {
+			once()
+		}
+		pending(waiting)
+	}
 }
 
 // A failed feed starts a freeze of the parent group. Only startup can

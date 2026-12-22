@@ -944,7 +944,9 @@ does any login at 95%, for your sessions and your teammates': a session
 [starts on](#which-login-a-session-starts-on) or
 [moves to](#when-a-login-runs-out) another login or account with usage left.
 **Agents** then says **At its 60% limit** on the login, without a warning, since
-you chose it; from 95% it warns **At its limit**. **New session** says so too
+you chose it; from 95% it warns **At its limit**. A session that asks for a
+model the plan limits [on its own](#when-a-plan-limits-one-model) goes by that
+figure too. **New session** says so too
 where it reads the login's usage: every subscription login's when only your own
 account is offered and you have several logins, and the default login's alone
 when a teammate's account is offered too. It does not read a lone default
@@ -955,7 +957,9 @@ The limit does not cap what the login spends:
 - A session already on the login keeps going past the limit. Cloudfield moves
   a running session only when Claude Code itself reports a usage limit.
 - A launch starts on the login anyway when no other login or account it may
-  use has, or may have, usage left, and always with `--no-fallback`.
+  use has, or may have, usage left, and always with `--no-fallback`. A login
+  that reads 95% or more of the [own limit of the model a launch asks
+  for](#when-a-plan-limits-one-model) refuses it instead.
 - [Switch subscription](teams.md#switch-subscriptions-mid-session) still moves
   a session there.
 - While the login's usage cannot be read, the limit has nothing to compare.
@@ -1058,9 +1062,8 @@ no candidate has usage left, the session takes the first whose usage cannot be
 read, and otherwise starts where it was going to. A launch that names no login and would start
 on a login [billed per use](#when-a-login-runs-out) starts on the first
 candidate with usage known to be left instead, and otherwise stays. The
-dashboard's **At its limit** mark counts any current window at 95%, a
-model's weekly one included, so a launch can still start on a login marked
-so. The CLI says where the session started when that is not the login you
+**At its limit** mark on **Agents** goes by the five-hour and seven-day windows
+alone, not by a model's own. The CLI says where the session started when that is not the login you
 named, and when the login is billed per use:
 
 ```text
@@ -1072,6 +1075,67 @@ started on your login console, not work; billed per use
 too: the session starts on the login you named or, unnamed, on the first
 automatic login that can serve it, whatever its usage or billing, and never
 moves.
+
+### When a plan limits one model
+
+A Claude plan can limit one model beside its five-hour and seven-day limits.
+Where Anthropic's usage answer has a figure for a model, **Agents** draws it as
+a bar of its own on the login, and `cloudfield agent logins` prints it under
+`USAGE`, such as `7 days (Opus) 97%`. A launch that asks for that model, with
+`--model`, a template's model or a subsession's, counts the figure with the
+login's five-hour and seven-day usage: a login that reads 95% or more on any of
+them, or its lower [usage limit](#use-only-part-of-a-plan), is passed over for
+that model. It still serves the others.
+
+The launch then goes on as for any login at its limit, in the same order. A
+subscription set to [spend usage
+credits](#spend-usage-credits-at-the-plan-limit) keeps its place. When no
+subscription is known to have the model left below its usage limit, the launch
+goes to the next login in the order that can serve it, such as one [billed per
+use](#when-a-login-runs-out), and is then billed. A login billed per use that
+you name with `--login` starts the session whatever the others have left,
+except for 30 minutes after your own session on it reported a usage limit: it
+is then passed over like any login at its limit. A
+subsession tries the login it would start on first, its parent's where it
+inherits one, then the order.
+
+When none can serve the model and the login the launch would start on reads 95%
+or more of the model's own limit, the launch is refused:
+
+```text
+No login has Opus usage left; choose another model
+```
+
+A subsession's parent gets that as the reason it did not start. A launch is not
+refused when:
+
+- the login it would start on is held back only by its five-hour or seven-day
+  usage, or by the usage limit its owner set: it starts there, as for any
+  model;
+- one of the logins has usage Cloudfield cannot read, and did not run out in
+  your own session in the last 30 minutes: it starts there. A
+  teammate's default login does not count while neither of you has added a
+  login;
+- it has `--no-fallback`, or a variable or `~/.claude/settings.json` signs
+  Claude Code in: a model's own figure then changes nothing.
+
+Cloudfield uses a model's own limit only where the plan reports a figure for
+it. It matches the figure to an alias or a full id: a figure for Opus counts
+for `opus`, `opus[1m]` and `claude-opus-5-5`, and one for Fable 5 for `fable`
+and `claude-fable-5-1` but not `claude-fable-4`. An alias counts none when the
+plan reports several versions of its model, since it does not say which one it
+is: ask for the full id. Without a figure, without `--model`, and for a name
+that mixes models such as `opusplan`, the five-hour and seven-day windows
+decide alone.
+
+Once **New session** has read every subscription login of yours and none can
+serve the model, it warns `Can only start on a login billed per use` and names each
+login it can bill, or, with none, `Launch may be refused`. Where a workspace
+variable or `~/.claude/settings.json` signs Claude Code in, it says nothing of
+the model's limit.
+
+A running session does not go by the model's figure: it moves as below, and
+the login it moves to can be out of its model.
 
 ### When a login runs out
 

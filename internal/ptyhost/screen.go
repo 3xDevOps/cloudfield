@@ -56,6 +56,10 @@ type terminalScreen struct {
 	rows                uint
 	palette             *terminalPalette
 	unsupportedGraphics []string
+	session             SessionKey
+	tail                *screenTail
+	offReason           any
+	offStack            []byte
 
 	// xterm-go deliberately keeps parser and UTF-8 decoder state private to
 	// Terminal. This mirror tracks only the bytes that have not reached a
@@ -86,6 +90,7 @@ func newTerminalScreen(cols, rows uint) (*terminalScreen, error) {
 	if err := validateScreenDimensions(cols, rows); err != nil {
 		return nil, fmt.Errorf("%w: %dx%d", err, cols, rows)
 	}
+	// Outside the guard: the library is set up from the checked size alone.
 	t := xterm.New(
 		xterm.WithCols(int(cols)),
 		xterm.WithRows(int(rows)),
@@ -97,16 +102,20 @@ func newTerminalScreen(cols, rows uint) (*terminalScreen, error) {
 		cols:               cols,
 		rows:               rows,
 		continuationParser: xterm.NewEscapeSequenceParser(),
+		tail:               &screenTail{},
 	}, nil
 }
 
 func (s *terminalScreen) write(p []byte) {
-	if s == nil || s.term == nil || len(p) == 0 {
+	if s == nil || s.tail == nil || len(p) == 0 {
 		return
 	}
-	_, _ = s.term.Write(p)
+	if s.term != nil {
+		s.guard(func() { _, _ = s.term.Write(p) })
+	}
 	s.trackContinuation(p)
 }
+
 func isCSIContinuationState(state xterm.ParserState) bool {
 	switch state {
 	case xterm.ParserStateCSIEntry, xterm.ParserStateCSIParam,
@@ -240,10 +249,9 @@ func canonicalCSI(raw []byte, state xterm.ParserState) ([]byte, bool) {
 }
 
 func (s *terminalScreen) rebuildContinuationParser() {
-	s.continuationParser.Reset()
+	s.guard(s.continuationParser.Reset)
 	for _, b := range s.continuation {
-		s.parserCodepoint[0] = uint32(b)
-		s.continuationParser.Parse(s.parserCodepoint[:], 1)
+		s.parse(uint32(b))
 	}
 }
 
@@ -284,19 +292,33 @@ func utf8SequenceLength(b byte) int {
 	}
 }
 
-func (s *terminalScreen) trackCodepoint(codepoint uint32, raw []byte) {
-	if s.continuationParser == nil {
-		return
-	}
-	before := s.continuationParser.CurrentState()
+// parse follows one codepoint with the continuation parser. A parser whose
+// call does not complete is replaced, so the tail of an off screen still
+// begins between two sequences.
+func (s *terminalScreen) parse(codepoint uint32) {
 	s.parserCodepoint[0] = codepoint
-	s.continuationParser.Parse(s.parserCodepoint[:], 1)
+	parsed := false
+	s.guard(func() {
+		s.continuationParser.Parse(s.parserCodepoint[:], 1)
+		parsed = true
+	})
+	if !parsed {
+		s.continuationParser = xterm.NewEscapeSequenceParser()
+	}
+}
+
+func (s *terminalScreen) trackCodepoint(codepoint uint32, raw []byte) {
+	before := s.continuationParser.CurrentState()
+	s.parse(codepoint)
 	after := s.continuationParser.CurrentState()
 
-	if before != xterm.ParserStateGround || after != xterm.ParserStateGround {
+	if before == xterm.ParserStateGround && after == xterm.ParserStateGround {
+		s.tail.add(raw)
+	} else {
 		s.appendContinuationBytes(raw)
 	}
 	if after == xterm.ParserStateGround {
+		s.tail.add(s.continuation)
 		s.continuation = nil
 		s.continuationOverflow = false
 		s.continuationState = xterm.ParserStateGround
@@ -328,8 +350,10 @@ func (s *terminalScreen) trackContinuation(p []byte) {
 		if s.utf8PendingLen == 0 && s.continuationParser.CurrentState() == xterm.ParserStateGround {
 			candidate := continuationCandidate(p[i:])
 			if candidate < 0 {
+				s.tail.addText(p[i:])
 				return
 			}
+			s.tail.addText(p[i : i+candidate])
 			i += candidate
 		}
 		b := p[i]
@@ -383,33 +407,30 @@ func (s *terminalScreen) trackContinuation(p []byte) {
 }
 
 func (s *terminalScreen) resize(cols, rows uint) error {
-	if s == nil || s.term == nil {
+	if s == nil || s.tail == nil {
 		return nil
 	}
 	if err := validateScreenDimensions(cols, rows); err != nil {
 		return fmt.Errorf("%w: %dx%d", err, cols, rows)
 	}
-	s.term.Resize(int(cols), int(rows))
+	if s.term != nil {
+		s.guard(func() { s.term.Resize(int(cols), int(rows)) })
+	}
 	s.cols, s.rows = cols, rows
 	return nil
 }
 
 func (s *terminalScreen) dispose() {
-	if s == nil || s.term == nil {
+	if s == nil {
 		return
 	}
-	s.term.Dispose()
+	s.tail = nil
+	if s.term == nil {
+		return
+	}
+	s.guard(s.term.Dispose)
 	s.term = nil
 	s.addon = nil
-}
-
-// snapshot returns the serialized state without the reset prefix. Callers
-// prepend a reset because dashboard terminals may retain an earlier screen.
-func (s *terminalScreen) snapshot() []byte {
-	if s == nil || s.term == nil || s.addon == nil {
-		return nil
-	}
-	return s.addon.Serialize(nil)
 }
 
 // Modes and DECSTBM home the cursor after SerializeAddon has positioned it.
@@ -529,23 +550,37 @@ func (s *terminalScreen) appendPendingContinuation(data []byte) []byte {
 	return append(data, s.utf8Pending[:s.utf8PendingLen]...)
 }
 
+// unfinished returns the sequence or character the output so far ends inside.
+func (s *terminalScreen) unfinished() []byte {
+	if s.utf8PendingLen == 0 && !s.continuationOverflow {
+		return s.continuation
+	}
+	return s.appendPendingContinuation(nil)
+}
+
 func makeScreenSnapshot(screen *terminalScreen, modes modeScanner, position TerminalPosition) ScreenSnapshot {
-	if screen == nil || screen.term == nil {
+	if screen == nil || screen.tail == nil {
 		return ScreenSnapshot{Position: position}
 	}
-	serialized := screen.snapshot()
+	var serialized []byte
+	if screen.term != nil {
+		screen.guard(func() { serialized = screen.appendSnapshotCursor(screen.addon.Serialize(nil)) })
+	}
 	preamble := modes.preamble()
 	data := make([]byte, 0, 2+len(serialized)+len(preamble)+len(screen.continuation)+screen.utf8PendingLen+160)
+	// A reset first: dashboard terminals may retain an earlier screen.
 	data = append(data, '\x1b', 'c')
 	if screen.palette != nil {
 		data = screen.palette.appendSnapshot(data)
 	}
-	data = append(data, serialized...)
-	data = screen.appendSnapshotCursor(data)
 	// Mode restoration must be complete before an unfinished sequence is
 	// replayed; otherwise its bytes can be interpreted as part of a mode
 	// preamble or cancel the parser state we are handing off.
-	data = append(data, preamble...)
+	if screen.term != nil {
+		data = append(append(data, serialized...), preamble...)
+	} else {
+		data = screen.tail.appendTo(append(data, preamble...))
+	}
 	data = screen.appendPendingContinuation(data)
 	return ScreenSnapshot{Cols: screen.cols, Rows: screen.rows, Data: data, Position: position}
 }

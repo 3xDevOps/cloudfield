@@ -125,7 +125,8 @@ func (s *Scheduler) developmentTerminalOutput(ctx context.Context, run domain.Ru
 func (s *Scheduler) developmentTerminalInput(ctx context.Context, run domain.RunID, principal control.Principal, params protocol.DevTerminalInputParams, authorize func() error) (protocol.DevTerminalInputResult, error) {
 	var result protocol.DevTerminalInputResult
 	_, observation, err := s.CaptureDevelopmentTerminal(ctx, run, params.DevTerminalTarget)
-	if err != nil {
+	// Only text is sent the same in every mode a program can set.
+	if err != nil && (params.Kind != "text" || !errors.Is(err, ptyhost.ErrSnapshotUnavailable)) {
 		return result, err
 	}
 	data, err := encodeTerminalInput(params, observation)
@@ -161,7 +162,7 @@ func (s *Scheduler) developmentTerminalResize(ctx context.Context, run domain.Ru
 		return result, resizeErr
 	}
 	terminal, observation, err := s.CaptureDevelopmentTerminal(ctx, run, params.DevTerminalTarget)
-	if err != nil {
+	if err != nil && !errors.Is(err, ptyhost.ErrSnapshotUnavailable) {
 		return result, &CallRanError{Err: err}
 	}
 	return protocol.DevTerminalResizeResult{Terminal: terminal, ScreenRevision: observation.Revision, GeometryRevision: observation.GeometryRevision}, nil
@@ -267,7 +268,7 @@ func (s *Scheduler) developmentTerminalWait(ctx context.Context, run domain.RunI
 				result.Matched = observation.Matched
 			} else {
 				observation, observeErr := host.ObserveSession(ptyhost.RunShellSession(run, params.TerminalID))
-				if observeErr != nil {
+				if observeErr != nil && !errors.Is(observeErr, ptyhost.ErrSnapshotUnavailable) {
 					return result, observeErr
 				}
 				if observation.Generation != generation {

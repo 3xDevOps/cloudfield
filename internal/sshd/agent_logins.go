@@ -122,7 +122,7 @@ func addedLogin(logins []domain.AgentLogin, id string) (domain.AgentLogin, *prot
 }
 
 func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw json.RawMessage) (any, *protocol.Error) {
-	p, perr := decodeParams[protocol.AgentLoginParams](raw)
+	p, perr := decodeParams[protocol.AgentLoginListParams](raw)
 	if perr != nil {
 		return nil, perr
 	}
@@ -135,6 +135,21 @@ func (s *Server) agentLoginList(ctx context.Context, member domain.MemberID, raw
 	logins, perr := s.agentLoginCaller(ctx, member, p.Agent)
 	if perr != nil {
 		return nil, perr
+	}
+	if p.WorkspaceID != "" {
+		workspace := domain.WorkspaceID(p.WorkspaceID)
+		actor, err := resolveActor(ctx, s.cfg.Store, member)
+		if err == nil {
+			err = checkLaunchIn(actor, []domain.WorkspaceID{workspace})
+		}
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		paidBy, err := s.cfg.Runs.LoginPayer(ctx, workspace, member, p.Agent, "")
+		if err != nil {
+			return nil, rpcError(err)
+		}
+		out.PaidBy = &paidBy
 	}
 	if len(logins) == 0 {
 		logins = []domain.AgentLogin{{MemberID: member, Agent: p.Agent, ID: domain.DefaultLogin, Name: string(domain.DefaultLogin), Automatic: true, Shared: true, UsageLimit: domain.NoUsageLimit}}
@@ -736,9 +751,9 @@ func (s *Server) launchLogin(ctx context.Context, workspace domain.WorkspaceID, 
 // login billed per use, or whose kind cannot be read, is taken only when no
 // candidate with readable usage is left. An account whose owner keeps no
 // login rows is measured as before logins existed, and so is a launch where
-// something else signs the agent in (payer, a RunController.LoginPayer
-// answer): that pays on every account.
-func MeasureUnnamed(ctx context.Context, cfg *Config, member domain.MemberID, login domain.Account, harness string, policy domain.AccountFallback, payer func() (string, error)) (fallback.Measured, error) {
+// something else signs the agent in (asked.Payer): that pays on every
+// account.
+func MeasureUnnamed(ctx context.Context, cfg *Config, member domain.MemberID, login domain.Account, harness string, policy domain.AccountFallback, asked *fallback.ModelLaunch) (fallback.Measured, error) {
 	rows, err := cfg.Store.ListAgentLogins(ctx, login.Member, harness)
 	if err != nil {
 		return nil, err
@@ -750,13 +765,13 @@ func MeasureUnnamed(ctx context.Context, cfg *Config, member domain.MemberID, lo
 		}
 	}
 	if unknown {
-		paidBy, payerErr := payer()
+		paidBy, payerErr := asked.Payer()
 		if payerErr != nil {
 			return nil, payerErr
 		}
 		unknown = paidBy == ""
 	}
-	return fallback.MeasureStart(ctx, cfg.Store, cfg.Services.Usage, member, login, harness, policy, unknown)
+	return asked.MeasureStart(ctx, cfg.Store, cfg.Services.Usage, member, login, harness, policy, unknown)
 }
 
 // Launchable is the fallback.Launchable of member's launch on requested: a

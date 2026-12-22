@@ -37,6 +37,76 @@ const hiddenOwner = "Its owner"
 // (its waitedReasonPrefix); after the span, ": " and the agent's summary.
 const waitedSummary = "no update for "
 
+// exitedLine starts the scheduler's reason for a failed exit (exitIntent)
+// that goes on with the last line the agent printed.
+var exitedLine = regexp.MustCompile(`^agent exited -?\d+: `)
+
+// sandboxStopped starts the scheduler's reason for a sandbox that stopped
+// (sandboxExit). It may end with the last line the agent printed, with
+// nothing to tell the two apart, so serverStop matches each cause a runtime
+// or the scheduler gives, alone or with the scheduler's cleanupNotes.
+const sandboxStopped = "Sandbox stopped: "
+
+var serverStop = regexp.MustCompile(`^(?:` +
+	`The sandbox disappeared without an exit status\. The cause is unknown\.|` +
+	`The runtime reported status -?\d+\. The cause is unknown\.|` +
+	`Docker recorded an out-of-memory kill \(exit code \d+, OOMKilled=true\)\.|` +
+	`Docker reported exit code \d+\. The cause is unknown\.|` +
+	`Remote VM or main process exited with code 255; cause unknown|` +
+	`Guest requested a reboot; cause unknown|` +
+	`Guest kernel panic stopped the VM|` +
+	`(?:Host out-of-memory killer \(oom-kill\); )?(?:VM file service stopped; |VM powered off; )?(?:` +
+	`VM stopped; cause unknown|` +
+	`(?:Cloud Hypervisor|VM monitor) killed by signal \d+(?: \(SIG[A-Z0-9]+\))?|` +
+	`Cloud Hypervisor exited with code \d+|` +
+	`VM monitor exited with code \d+; cause unknown)` +
+	`)(?:; (?:` +
+	`evidence unavailable: session checkout missing|` +
+	`evidence unavailable: evidence storage limit exceeded|` +
+	`work could not be captured: the session VM stopped before its final commit and is gone` +
+	`(?:; the checkout's changes since the branch's last published commit are lost)?))?$`)
+
+// agentAnswers start the reasons that go on with an error the agent
+// answered the server with (the scheduler's acpTurnFailedReason, and its
+// appServerFailedReason once the app-server was reached).
+var agentAnswers = []string{"enhanced turn failed: ", "codex app-server unavailable: codex app-server: "}
+
+// agentOutput are in any reason that holds what an agent printed on its
+// error output (the scheduler's adapterError), a JSON-RPC error it answered,
+// the guest kernel's line that names the process it killed, or the id the
+// agent gave its conversation (acphost.RestoreError and its adopt).
+var agentOutput = []string{"; stderr: ", `{"code":`, ": Killed process ", "restore conversation ", `adopt session "`}
+
+// leftOut stands where the scheduler left out the middle of a long reason
+// (publicRunStatusReason). The words that tell the session's part, such as
+// agentOutput or domain.ResetFailed, may go with it, so such a reason reads
+// as the session's, but for one that starts with launchFailed, written
+// before the session's agent ran, and a refused start
+// (domain.CarriedRefusal).
+const (
+	leftOut      = " ... "
+	launchFailed = "provisioning: "
+)
+
+// serverWait matches what the scheduler writes after
+// domain.WaitBrokenReasonPrefix when it names no wait condition: a pull
+// request nobody queued (readyNotQueued), a store that cannot be read
+// (conditionsUnread), mail that started no turn (owedText) and the message
+// behind a turn of an earlier release. Any other names a condition the
+// session's agent chose.
+var serverWait = regexp.MustCompile(`^(?:` +
+	`a pull request this session waits on can merge and is not queued` + domain.MergeOrQueueIt + `|` +
+	`cannot read this session's wait conditions for over [0-9hms]+, so the agent will not be woken|` +
+	`(?:a Cloudfield notice|mail from another session|mail from subsession \S+) arrived at ` + reasonTime + ` and started no turn|` +
+	`a message has waited since ` + reasonTime + ` behind a turn that shows no progress` + domain.LegacyInterruptOrWait + `)$`)
+
+const reasonTime = `\d{4}-\d\d-\d\d \d\d:\d\d UTC`
+
+// serverStopReasons are the stop reasons of a turn ACP defines and those the
+// server sets itself. An agent may answer a prompt with any other string,
+// which goes on from domain.StoppedShortReasonPrefix.
+var serverStopReasons = []string{"end_turn", "max_tokens", "max_turn_requests", "refusal", "cancelled", "interrupted", "error"}
+
 // Viewer is who reads what a session wrote. A person, built by Person,
 // reads everything. Every other Viewer is an agent: a session, with Run
 // set, which reads as a session of its own tree whatever member it runs
@@ -106,7 +176,10 @@ func (s *Service) PullRequestWriter(ctx context.Context, runs []domain.RunID) do
 // session wrote: a summary it reported (the only reason a run in an
 // activity that shows one gives), a blocked or needs-input report, a
 // reporter's own text, an agent's usage-limit message, a stale wait with
-// its summary, or a failed reset's error (domain.ResetFailed).
+// its summary, a broken wait or a stall that names a condition its agent
+// chose, a stop reason of its agent's own, a failed reset's error
+// (domain.ResetFailed), or what its agent printed or answered as it failed
+// (agentPrinted).
 func SessionReason(reason string, activity domain.RunActivity) bool {
 	if reason == "" {
 		return false
@@ -119,7 +192,28 @@ func SessionReason(reason string, activity domain.RunActivity) bool {
 			return true
 		}
 	}
-	return strings.HasPrefix(reason, waitedSummary) && strings.Contains(reason, ": ")
+	if broken, ok := strings.CutPrefix(reason, domain.WaitBrokenReasonPrefix); ok {
+		return !serverWait.MatchString(broken)
+	}
+	if stop, ok := strings.CutPrefix(reason, domain.StoppedShortReasonPrefix); ok {
+		return !slices.Contains(serverStopReasons, stop)
+	}
+	return strings.HasPrefix(reason, waitedSummary) && strings.Contains(reason, ": ") || agentPrinted(reason)
+}
+
+// agentPrinted reports whether reason, of an agent or a sandbox that
+// failed, holds what the agent printed or answered, or may have before its
+// middle was left out.
+func agentPrinted(reason string) bool {
+	if cause, ok := strings.CutPrefix(reason, sandboxStopped); ok {
+		return !serverStop.MatchString(cause)
+	}
+	if strings.Contains(reason, leftOut) && !strings.HasPrefix(reason, launchFailed) && !domain.CarriedRefusal(reason) {
+		return true
+	}
+	return exitedLine.MatchString(reason) ||
+		slices.ContainsFunc(agentAnswers, func(prefix string) bool { return strings.HasPrefix(reason, prefix) }) ||
+		slices.ContainsFunc(agentOutput, func(mark string) bool { return strings.Contains(reason, mark) })
 }
 
 // serverConversationError matches a reason no conversation is open that

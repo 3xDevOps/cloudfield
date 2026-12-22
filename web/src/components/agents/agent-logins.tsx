@@ -142,7 +142,7 @@ export function usageLimited(login: AgentLogin): boolean {
   return (login.usage_limit ?? 100) < 100
 }
 
-const limitHow = `${limitLabel} counts 5 hour and 7 day usage. A running session keeps going past it, and a session still starts here when no other login has usage left.`
+const limitHow = `${limitLabel} counts 5 hour and 7 day usage, and a model's own usage for a session that asks for that model. A running session keeps going past it. When no other login has usage left, a session still starts here, unless the plan's own limit of the model it asks for is used up.`
 
 /** Whether a login's row offers its usage limit: one that is no longer a subscription only to set it back. */
 function offersLimit(login: AgentLogin): boolean {

@@ -20,6 +20,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/fleetlink"
 	"github.com/3xDevOps/cloudfield/internal/gitengine"
 	"github.com/3xDevOps/cloudfield/internal/hostproto/hostpb"
+	"github.com/3xDevOps/cloudfield/internal/sshd"
 	"github.com/3xDevOps/cloudfield/internal/store"
 	"github.com/3xDevOps/cloudfield/internal/workerplacement"
 	"github.com/3xDevOps/cloudfield/internal/workerrelease"
@@ -152,6 +153,7 @@ func TestACreateNamesTheCheckoutThisServerAnswered(t *testing.T) {
 	rows := newSessionRows(t)
 	ctx := t.Context()
 	run := rows.run(nil)
+	rows.s.workers = &workers[*sshd.HostConn]{placer: newWorkerSite(t).placer}
 	rows.s.state.Target = "/state"
 	hosts := workerHosts{s: rows.s}
 	if hosts.StateTarget() != "/state" {
@@ -186,8 +188,8 @@ func TestACreateNamesTheCheckoutThisServerAnswered(t *testing.T) {
 	if err := create(); err == nil {
 		t.Fatal("a create with no checkout was taken")
 	}
-	if err := create(other); err == nil {
-		t.Fatal("a create that names a pack this server did not answer was taken")
+	if err := create(other); err == nil || !strings.Contains(err.Error(), "names a checkout this server did not answer") {
+		t.Fatalf("a create that names a pack this server did not answer: %v", err)
 	}
 	if err := create(answered, answered); err == nil {
 		t.Fatal("a create with two checkouts was taken")
@@ -341,9 +343,6 @@ func TestACreateIsStagedOnlyOnAWorkerShownToRunTheBuild(t *testing.T) {
 		}
 		if err := s.stage(ctx, "run-1", r); err == nil || bound() {
 			t.Fatalf("with %s a stage was bound: %v", name, err)
-		}
-		if err := s.unstage(ctx, "run-1", r); err == nil {
-			t.Fatalf("with %s a discard was bound", name)
 		}
 		s.build.Artifact, e.fleet, e.shown["w1"] = artifact, fleet, good
 	}

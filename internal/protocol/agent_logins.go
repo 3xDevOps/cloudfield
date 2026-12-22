@@ -98,6 +98,13 @@ type AgentLoginParams struct {
 	LoginID string `json:"login_id,omitempty"`
 }
 
+// AgentLoginListParams names an agent, and a workspace whose sessions the
+// caller asks PaidBy of.
+type AgentLoginListParams struct {
+	Agent       string `json:"agent"`
+	WorkspaceID string `json:"workspace_id,omitempty"`
+}
+
 // AgentLoginAddParams names the agent and the new login. Codex takes
 // Name or Replace and refuses Shared and Console. For Claude, Shared is whether
 // the login starts on for shares; the server remembers it as the caller's
@@ -165,13 +172,16 @@ type AgentLoginUsageLimitParams struct {
 // of the caller's last agent.login.add that carried one, true when none
 // did. AddedRefused, when set, is why no added login of the agent can
 // start the caller's sessions on this server, the server's words verbatim;
-// a sign-in of a new login is refused with them.
+// a sign-in of a new login is refused with them. PaidBy, set only for a
+// request that names a workspace, is what signs the agent in there whatever
+// the login, such as a workspace variable; empty when nothing does.
 type AgentLoginListResult struct {
 	Agent        string            `json:"agent"`
 	Logins       []AgentLogin      `json:"logins"`
 	SignIn       *AgentLoginSignIn `json:"sign_in,omitempty"`
 	ShareNew     bool              `json:"share_new"`
 	AddedRefused string            `json:"added_refused,omitempty"`
+	PaidBy       *string           `json:"paid_by,omitempty"`
 }
 
 // AgentLoginSignIn is a running sign-in: the login id its terminal opens

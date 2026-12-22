@@ -21,6 +21,7 @@ type Inventory struct {
 	endpoint      Endpoint
 	client        *http.Client
 	request, part string
+	authenticated bool
 }
 
 // Inventory returns the exchange with the service at e, which takes signed
@@ -52,7 +53,12 @@ func (e Endpoint) InventoryAs(certificate tls.Certificate) (*Inventory, error) {
 	if err != nil {
 		return nil, err
 	}
-	return e.inventory(client, InventoryRequestPath, InventoryPartPath)
+	i, err := e.inventory(client, InventoryRequestPath, InventoryPartPath)
+	if err != nil {
+		return nil, err
+	}
+	i.authenticated = true
+	return i, nil
 }
 
 func (e Endpoint) inventory(client *http.Client, requestPath, partPath string) (*Inventory, error) {

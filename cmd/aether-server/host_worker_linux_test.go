@@ -240,6 +240,10 @@ func TestATeamWithNoKnownPartIsHeldToNothing(t *testing.T) {
 // noInventory is an exchange no test here expects a call on.
 type noInventory struct{}
 
+func (noInventory) HeldSnapshot(context.Context, fleetlink.HeldWorker, func(context.Context) ([]fleetlink.HeldRecord, error)) error {
+	return errors.New("no held snapshot is expected in this test")
+}
+
 func (noInventory) Request(context.Context, inventoryv1.RequestBody) (inventoryv1.Reply, error) {
 	return inventoryv1.Reply{}, errors.New("no inventory request is expected in this test")
 }
@@ -366,5 +370,28 @@ func TestWorkerStopsServingAfterOneFailedWatchdogFeed(t *testing.T) {
 	})
 	if !errors.Is(err, failed) || feeds != 1 {
 		t.Fatalf("serve returned %v after %d feeds, want the first failure and no more feeds", err, feeds)
+	}
+}
+
+func TestWorkerAttemptsHeldRecoveryOnceBeforeLinksOpen(t *testing.T) {
+	var calls []string
+	notify := beforeWorkerLinks(func(pending bool) {
+		if pending {
+			calls = append(calls, "closed")
+		} else {
+			calls = append(calls, "open")
+		}
+	}, func() error {
+		calls = append(calls, "finish")
+		return errors.New("one team remains held")
+	})
+	notify(true)
+	notify(false)
+	notify(true)
+	notify(false)
+	notify(true)
+	want := []string{"closed", "finish", "open", "closed", "open", "closed"}
+	if !slices.Equal(calls, want) {
+		t.Errorf("worker startup and deny list changes: got %v, want %v", calls, want)
 	}
 }

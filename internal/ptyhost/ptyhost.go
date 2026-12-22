@@ -451,6 +451,7 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 			recoveredTranscript = true
 		}
 	}
+	screen.logAs(key)
 	initialCols, initialRows = screen.cols, screen.rows
 
 	tr, err := newCastWriter(path, initialCols, initialRows)
@@ -530,6 +531,7 @@ func (h *Host) startSession(ctx context.Context, key SessionKey, att runtime.Att
 			s.ring.write(seed)
 		}
 	}
+	s.rendered = s.ring.position().Sequence
 	if fresh && recoveredTranscript {
 		s.mu.Lock()
 		resetErr := s.commitOutputLocked([]byte(freshTerminalReset), "")
