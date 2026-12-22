@@ -87,7 +87,7 @@ func TestQuarantineMovesOneStoppedVMOfOneTeamAsideAndRemovesNothing(t *testing.T
 	stateA := h.stoppedWithState(keyA)
 	stateB := h.stoppedWithState(keyB)
 	h.stoppedWithState("run-a")
-	instanceA := h.instance(keyA)
+	instanceA, instanceB := h.instance(keyA), h.instance(keyB)
 	record, err := os.ReadFile(h.engine.recordPath(keyA))
 	if err != nil {
 		t.Fatal(err)
@@ -189,6 +189,9 @@ func TestQuarantineMovesOneStoppedVMOfOneTeamAsideAndRemovesNothing(t *testing.T
 	if err = host.Quarantine(t.Context(), keyB, testHeld, bind); err != nil {
 		t.Fatalf("team B's quarantine under the same ID = %v", err)
 	}
+	if !exists(t, h.quarantined(teamB, testHeld)) || !slices.Equal(bound, []string{instanceA, instanceA, instanceB}) {
+		t.Fatalf("missing team B's quarantine or wrong instances bound: %v", bound)
+	}
 	if got := names(t, moved); !slices.Equal(got, want) {
 		t.Fatalf("team B's quarantine changed team A's folder to %v", got)
 	}
@@ -216,9 +219,13 @@ func TestQuarantineRefusesWhatIsNotOneStoppedVMMadeWhole(t *testing.T) {
 	host := &Host{e: h.engine}
 	key := teamA + "-run-a"
 	h.stoppedWithState(key)
+	want := h.instance(key)
 	asked := 0
-	bind := func(string) error {
+	bind := func(instance string) error {
 		asked++
+		if instance != want {
+			return errors.New("the VM is not the original instance")
+		}
 		return nil
 	}
 	refused := func(when string) {

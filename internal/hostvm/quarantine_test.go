@@ -230,60 +230,60 @@ func TestQuarantineMovesOneGenerationOfOneTeamAndFinishForgetsOnlyThat(t *testin
 
 func TestAQuarantineCutShortGoesOnOnlyOverTheVMItBound(t *testing.T) {
 	f, e, _ := newQuarantineFixture(t)
-	f.stopped(teamA)
+	f.stopped(teamB)
 	ctx := t.Context()
 	cut := errors.New("the machine stopped")
 	e.cutAtClaim = cut
-	if err := f.teams.Quarantine(ctx, teamA, "run-1", 1, heldA); !errors.Is(err, cut) || !f.bound(teamA, heldA) {
-		t.Fatalf("a quarantine cut short = %v, recorded %t", err, f.bound(teamA, heldA))
+	if err := f.teams.Quarantine(ctx, teamB, "run-1", 1, heldA); !errors.Is(err, cut) || !f.bound(teamB, heldA) {
+		t.Fatalf("a quarantine cut short = %v, recorded %t", err, f.bound(teamB, heldA))
 	}
 	e.cutAtClaim = nil
 	// Its folder has not moved: nothing is forgotten for it.
-	if err := f.teams.FinishQuarantine(ctx, teamA, "run-1", 1, heldA); err == nil {
+	if err := f.teams.FinishQuarantine(ctx, teamB, "run-1", 1, heldA); err == nil {
 		t.Fatal("a quarantine whose VM has not moved was finished")
 	}
-	f.whole(teamA, 1, 3, "after a quarantine cut short")
+	f.whole(teamB, 1, 3, "after a quarantine cut short")
 
 	// The machine restarts. A VM that is another instance is not the one
 	// the ID was bound to, whatever the engine finds.
 	f.over(e, nil)
 	e.mu.Lock()
-	v := e.vms[keyA]
+	v := e.vms[keyB]
 	bound := e.ids[v]
 	e.ids[v] = "instance-other"
-	delete(e.claims, keyA)
+	delete(e.claims, keyB)
 	e.mu.Unlock()
-	if err := f.teams.Quarantine(ctx, teamA, "run-1", 1, heldA); err == nil || errors.Is(err, ErrQuarantineRefused) || len(e.moved) != 0 {
+	if err := f.teams.Quarantine(ctx, teamB, "run-1", 1, heldA); err == nil || errors.Is(err, ErrQuarantineRefused) || len(e.moved) != 0 {
 		t.Fatalf("a quarantine went on over another instance: %v, moved %v", err, e.moved)
 	}
 	e.mu.Lock()
 	e.ids[v] = bound
 	e.mu.Unlock()
-	if err := f.teams.Quarantine(ctx, teamA, "run-1", 1, heldA); err != nil || e.moved[keyA+"/"+heldA] != bound {
+	if err := f.teams.Quarantine(ctx, teamB, "run-1", 1, heldA); err != nil || e.moved[keyB+"/"+heldA] != bound {
 		t.Fatalf("the quarantine that began = %v, moved %v", err, e.moved)
 	}
 
 	// A create of the session is at the engine: the finish forgets
 	// nothing, and neither does it once a later generation is recorded.
-	s := f.teams.of[teamA]
+	s := f.teams.of[teamB]
 	s.mu.Lock()
 	s.making["run-1"] = true
 	s.mu.Unlock()
-	if err := f.teams.FinishQuarantine(ctx, teamA, "run-1", 1, heldA); err == nil || f.recorded(teamA) != `{"run-1":1}` || !f.egress.has(keyA) {
-		t.Fatalf("a finish with a create at the engine = %v, recorded %s", err, f.recorded(teamA))
+	if err := f.teams.FinishQuarantine(ctx, teamB, "run-1", 1, heldA); err == nil || f.recorded(teamB) != `{"run-1":1}` || !f.egress.has(keyB) {
+		t.Fatalf("a finish with a create at the engine = %v, recorded %s", err, f.recorded(teamB))
 	}
 	s.mu.Lock()
 	delete(s.making, "run-1")
 	s.mu.Unlock()
-	f.again(teamA, 2)
-	if err := f.teams.FinishQuarantine(ctx, teamA, "run-1", 1, heldA); err != nil {
+	f.again(teamB, 2)
+	if err := f.teams.FinishQuarantine(ctx, teamB, "run-1", 1, heldA); err != nil {
 		t.Fatalf("the finish with generation 2 here = %v", err)
 	}
-	f.whole(teamA, 2, 7, "after the finish of generation 1's quarantine")
-	if err := f.teams.FinishQuarantine(ctx, teamA, "run-1", 1, heldA); err != nil {
+	f.whole(teamB, 2, 7, "after the finish of generation 1's quarantine")
+	if err := f.teams.FinishQuarantine(ctx, teamB, "run-1", 1, heldA); err != nil {
 		t.Fatalf("the same finish again = %v", err)
 	}
-	f.whole(teamA, 2, 7, "after a repeated finish")
+	f.whole(teamB, 2, 7, "after a repeated finish")
 }
 
 func TestQuarantineRefusesAVMWhoseRemovalHasBegun(t *testing.T) {
