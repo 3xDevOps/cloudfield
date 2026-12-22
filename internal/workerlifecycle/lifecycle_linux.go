@@ -183,12 +183,13 @@ type Config struct {
 	// is gone from its worker, each for exactly that generation: a newer
 	// generation's is left as it is.
 	//
-	// HandedOver is Routed for the sandbox a handover moved the session
-	// to: it serves the destination's streams from what was kept for
-	// generation from, which the session left, and then ends from's.
-	// Asked again for the same handover it changes nothing.
+	// HandedOver moves what was kept for generation from, which a
+	// handover the controller's records hold moved the session off, to
+	// generation to, so that Routed serves the destination from it. It
+	// is asked before Routed and never after a Released of from; asked
+	// again for the same handover it changes nothing.
 	Routed     func(ctx context.Context, run domain.RunID, worker string, generation int64) error
-	HandedOver func(ctx context.Context, run domain.RunID, from int64, worker string, generation int64) error
+	HandedOver func(ctx context.Context, run domain.RunID, from, to int64) error
 	Ended      func(ctx context.Context, run domain.RunID, generation int64) error
 	Released   func(ctx context.Context, run domain.RunID, generation int64) error
 
@@ -325,10 +326,11 @@ func (l *Lifecycle) Route(ctx context.Context, run domain.RunID) error {
 }
 
 func (l *Lifecycle) handedOver(ctx context.Context, run domain.RunID, from int64, p store.WorkerPlacement) error {
-	if err := l.cfg.HandedOver(ctx, run, from, p.Worker, p.Generation); err != nil {
-		return fmt.Errorf("%w: take the streams of session %s generation %d on %s after its handover: %w", ErrUnsettled, run, p.Generation, p.Worker, err)
+	if err := l.cfg.HandedOver(ctx, run, from, p.Generation); err != nil {
+		return fmt.Errorf("%w: carry the streams of session %s from generation %d to %d: %w", ErrUnsettled, run, from, p.Generation, err)
 	}
-	return nil
+	_, err := l.routed(ctx, run, p)
+	return err
 }
 
 // EndStreams stops the streams of run's stopped sandbox, as Stop does,

@@ -285,6 +285,7 @@ type fixture struct {
 	// routes is each route taken or ended, and routeErr a route's answer.
 	routes   []string
 	routeErr error
+	carryErr error
 	// target is the replacement the controller gives.
 	target workerrecovery.Target
 	life   *Lifecycle
@@ -345,9 +346,9 @@ func newFixture(t *testing.T) *fixture {
 			f.routes = append(f.routes, fmt.Sprintf("route %s %s %d", run, worker, generation))
 			return f.routeErr
 		},
-		HandedOver: func(_ context.Context, run domain.RunID, from int64, worker string, generation int64) error {
-			f.routes = append(f.routes, fmt.Sprintf("handed over %s %d to %s %d", run, from, worker, generation))
-			return f.routeErr
+		HandedOver: func(_ context.Context, run domain.RunID, from, to int64) error {
+			f.routes = append(f.routes, fmt.Sprintf("handed over %s %d to %d", run, from, to))
+			return f.carryErr
 		},
 		Ended: func(_ context.Context, run domain.RunID, generation int64) error {
 			f.routes = append(f.routes, fmt.Sprintf("end %s %d", run, generation))
@@ -1098,7 +1099,11 @@ func TestRouteAfterAKeptHandoverReadsItsRecord(t *testing.T) {
 	f := newFixture(t)
 	f.records.placements[testRun] = store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-b", Generation: 2}
 	f.records.handover = &store.Handover{Run: testRun, FromMachine: "worker-a", FromGeneration: 1, ToMachine: "worker-b", ToGeneration: 2}
-	f.routeErr = errors.New("nothing is served for that generation yet")
+	f.carryErr = errors.New("the kept record could not be moved")
+	if err := f.life.Route(t.Context(), testRun); !errors.Is(err, ErrUnsettled) {
+		t.Fatalf("Route whose carry failed: %v; want ErrUnsettled", err)
+	}
+	f.carryErr, f.routeErr = nil, errors.New("the home unit did not start")
 	if err := f.life.Route(t.Context(), testRun); !errors.Is(err, ErrUnsettled) {
 		t.Fatalf("Route that failed: %v; want ErrUnsettled", err)
 	}
@@ -1106,8 +1111,13 @@ func TestRouteAfterAKeptHandoverReadsItsRecord(t *testing.T) {
 	if err := f.life.Route(t.Context(), testRun); err != nil {
 		t.Fatal(err)
 	}
-	if fmt.Sprint(f.routes) != "[handed over run-0000000001 1 to worker-b 2 handed over run-0000000001 1 to worker-b 2]" || f.asked != 0 {
-		t.Fatalf("routes %q, replacements asked %d; want the handover's route twice and no replacement", f.routes, f.asked)
+	want := []string{
+		"handed over run-0000000001 1 to 2",
+		"handed over run-0000000001 1 to 2", "route run-0000000001 worker-b 2",
+		"handed over run-0000000001 1 to 2", "route run-0000000001 worker-b 2",
+	}
+	if fmt.Sprint(f.routes) != fmt.Sprint(want) || f.asked != 0 {
+		t.Fatalf("routes %q, replacements asked %d; want %q and no replacement", f.routes, f.asked, want)
 	}
 
 	// A handover of an earlier placement is not this sandbox's.
