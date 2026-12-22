@@ -862,7 +862,7 @@ func creditsLogin(args []string) error {
 			return l.ID == id && l.UsageLimit != 0 && l.UsageLimit < domain.NoUsageLimit
 		})
 		if on && limited {
-			fmt.Printf(named("login %s: usage credits are on, but have no effect until its usage limit is back at 100%%: cloudfield agent logins limit %s 100\n"), args[0], args[0])
+			fmt.Printf(named("login %s: usage credits are on, but have no effect until they are on for the account at claude.ai, Settings > Usage, and its usage limit is back at 100%%: cloudfield agent logins limit %s 100\n"), args[0], args[0])
 		} else if on {
 			fmt.Printf("login %s: at its plan limit Cloudfield keeps choosing it, and its sessions spend the account's usage credits; turn those on for the account at claude.ai, Settings > Usage\n", args[0])
 		} else {
@@ -889,16 +889,24 @@ func limitLogin(args []string) error {
 		if err := c.Call(protocol.MethodAgentLoginUsageLimit, protocol.AgentLoginUsageLimitParams{Agent: addedLoginsAgent, LoginID: id, UsageLimit: &percent}, nil); err != nil {
 			return olderServer(err)
 		}
-		credits := slices.ContainsFunc(logins, func(l protocol.AgentLogin) bool { return l.ID == id && l.UsageCredits })
+		login := logins[slices.IndexFunc(logins, func(l protocol.AgentLogin) bool { return l.ID == id })]
 		switch {
 		case percent < domain.NoUsageLimit:
 			passed := fmt.Sprintf("login %s: once its 5 hour or 7 day usage reads %d%% or more, Cloudfield passes it over when another login has usage left", args[0], percent)
-			if credits {
+			if login.UsageCredits {
 				passed += ", and does not keep choosing it to spend usage credits"
 			}
 			fmt.Println(passed + "; a session already running there keeps going")
-		case credits:
-			fmt.Printf("login %s: no usage limit; at its plan limit Cloudfield keeps choosing it, and its sessions spend the account's usage credits\n", args[0])
+		case login.Kind != "subscription" && login.UsageCredits:
+			why := "without a Claude subscription sign-in"
+			if login.PerUse {
+				why = "on a login billed per use"
+			}
+			fmt.Printf(named("login %s: its usage limit is cleared; its usage credits switch is still on and does nothing %s: cloudfield agent logins credits %s off\n"), args[0], why, args[0])
+		case login.Kind != "subscription":
+			fmt.Printf("login %s: its usage limit is cleared\n", args[0])
+		case login.UsageCredits:
+			fmt.Printf("login %s: no usage limit; at its plan limit Cloudfield keeps choosing it, and its sessions spend the account's usage credits; turn those on for the account at claude.ai, Settings > Usage\n", args[0])
 		default:
 			fmt.Printf("login %s: no usage limit; sessions start on it until its plan limit\n", args[0])
 		}

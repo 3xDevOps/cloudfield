@@ -1007,7 +1007,7 @@ func TestRemoveLoginAsksOnlyAboutALoginItCanRemove(t *testing.T) {
 func TestAgentLoginsLimit(t *testing.T) {
 	set := &fakeReply{result: struct{}{}}
 	fakeLinkedServer(t, map[string]*fakeReply{
-		protocol.MethodAgentLoginList:       {result: protocol.AgentLoginListResult{Agent: "claude", Logins: []protocol.AgentLogin{{ID: "default", Name: "default"}, {ID: "lgn-work000000", Name: "work"}}}},
+		protocol.MethodAgentLoginList:       {result: protocol.AgentLoginListResult{Agent: "claude", Logins: []protocol.AgentLogin{{ID: "default", Name: "default"}, {ID: "lgn-work000000", Name: "work", Kind: "subscription"}}}},
 		protocol.MethodAgentLoginUsageLimit: set,
 	})
 	limit := func(args ...string) (string, error) {
@@ -1090,13 +1090,19 @@ func TestTheUsageLimitAndCreditsCommandsSayHowTheyMeet(t *testing.T) {
 		args  []string
 		wants string
 	}{
-		{"credits on below 100", protocol.AgentLogin{UsageLimit: 60}, []string{"credits", "work", "on"},
-			named("login work: usage credits are on, but have no effect until its usage limit is back at 100%: cloudfield agent logins limit work 100\n")},
-		{"credits off below 100", protocol.AgentLogin{UsageCredits: true, UsageLimit: 60}, []string{"credits", "work", "off"},
+		{"credits on below 100", protocol.AgentLogin{Kind: "subscription", UsageLimit: 60}, []string{"credits", "work", "on"},
+			named("login work: usage credits are on, but have no effect until they are on for the account at claude.ai, Settings > Usage, and its usage limit is back at 100%: cloudfield agent logins limit work 100\n")},
+		{"credits off below 100", protocol.AgentLogin{Kind: "subscription", UsageCredits: true, UsageLimit: 60}, []string{"credits", "work", "off"},
 			"login work: at its plan limit Cloudfield passes it over when another login has usage left\n"},
-		{"100 with credits on", protocol.AgentLogin{UsageCredits: true, UsageLimit: 60}, []string{"limit", "work", "100"},
-			"login work: no usage limit; at its plan limit Cloudfield keeps choosing it, and its sessions spend the account's usage credits\n"},
-		{"below 100 with credits on", protocol.AgentLogin{UsageCredits: true, UsageLimit: 100}, []string{"limit", "work", "60"},
+		{"100 with credits on", protocol.AgentLogin{Kind: "subscription", UsageCredits: true, UsageLimit: 60}, []string{"limit", "work", "100"},
+			"login work: no usage limit; at its plan limit Cloudfield keeps choosing it, and its sessions spend the account's usage credits; turn those on for the account at claude.ai, Settings > Usage\n"},
+		{"100 with credits on, billed per use", protocol.AgentLogin{Kind: "console", PerUse: true, UsageCredits: true, UsageLimit: 60}, []string{"limit", "work", "100"},
+			named("login work: its usage limit is cleared; its usage credits switch is still on and does nothing on a login billed per use: cloudfield agent logins credits work off\n")},
+		{"100 with credits on, no sign-in", protocol.AgentLogin{UsageCredits: true, UsageLimit: 60}, []string{"limit", "work", "100"},
+			named("login work: its usage limit is cleared; its usage credits switch is still on and does nothing without a Claude subscription sign-in: cloudfield agent logins credits work off\n")},
+		{"100 with credits off, billed per use", protocol.AgentLogin{Kind: "console", PerUse: true, UsageLimit: 60}, []string{"limit", "work", "100"},
+			"login work: its usage limit is cleared\n"},
+		{"below 100 with credits on", protocol.AgentLogin{Kind: "subscription", UsageCredits: true, UsageLimit: 100}, []string{"limit", "work", "60"},
 			"login work: once its 5 hour or 7 day usage reads 60% or more, Cloudfield passes it over when another login has usage left, and does not keep choosing it to spend usage credits; a session already running there keeps going\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
