@@ -151,6 +151,32 @@ func callID(controller string, req *hostpb.CallRequest) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// Admitted is the admission this machine stored when it first accepted
+// the create of generation of the link's own session, with the time on
+// this machine's clock then: the checks' own record, never rewritten, so
+// it is answered the same after a restart and on a later link of the same
+// controller. It is answered for a generation that stands, was replaced or
+// was removed, until the checks settled it. A session of another team, of
+// the team's other controller and a generation this machine has no record
+// of are refused alike. It is not a Host call, and nothing carries one to
+// it yet.
+func (r *Residents) Admitted(ctx context.Context, run string, generation int64) (workercheck.Admission, error) {
+	l, err := r.sessions.link(ctx)
+	if err != nil {
+		return workercheck.Admission{}, refused(err)
+	}
+	admission, err := r.sessions.worker.Admitted(l, run, generation)
+	switch {
+	case errors.Is(err, workercheck.ErrNoSuchSession):
+		return workercheck.Admission{}, errNoSession
+	case errors.Is(err, workercheck.ErrNoReference):
+		return workercheck.Admission{}, status.Error(codes.FailedPrecondition, "this machine stored no admission for that generation")
+	case err != nil:
+		return workercheck.Admission{}, refused(err)
+	}
+	return admission, nil
+}
+
 func (r *Residents) Egress(ctx context.Context, req *hostpb.EgressRequest) (*hostpb.EgressReply, error) {
 	l, err := r.sessions.link(ctx)
 	if err != nil {
