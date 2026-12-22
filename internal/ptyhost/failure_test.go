@@ -8,8 +8,12 @@ import (
 	"os"
 	goruntime "runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	xterm "github.com/gitpod-io/xterm-go"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
@@ -35,6 +39,16 @@ func captureLog(t *testing.T) *sink {
 	return out
 }
 
+func receive[T any](t *testing.T, what string, from <-chan T) (got T) {
+	t.Helper()
+	select {
+	case got = <-from:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+	return got
+}
+
 func startRun(t *testing.T, h *Host, run domain.RunID) *fakeAtt {
 	t.Helper()
 	att := newFakeAtt()
@@ -49,7 +63,7 @@ func startRun(t *testing.T, h *Host, run domain.RunID) *fakeAtt {
 // still handles output.
 func expectFailed(t *testing.T, h *Host, failed <-chan failedSession, log *sink, other *fakeAtt, want string) {
 	t.Helper()
-	got := <-failed
+	got := receive(t, "the failure", failed)
 	if got.key != RunSession(failingRun) || !strings.Contains(got.err.Error(), want) {
 		t.Fatalf("failed = %s: %v, want %s: %s", got.key, got.err, failingRun, want)
 	}
@@ -100,7 +114,7 @@ func TestAFailureToHandleOutputEndsOneSession(t *testing.T) {
 	att.writeOutput(t, "first\r\n")
 	waitFor(t, "the first output", func() bool { return strings.Contains(viewer.out.String(), "first") })
 	att.writeOutput(t, "\x1b]0;fail\a")
-	if err := <-viewer.errCh; err != nil {
+	if err := receive(t, "the attach to end", viewer.errCh); err != nil {
 		t.Errorf("Attach = %v, want nil", err)
 	}
 	expectFailed(t, h, failed, log, other, "title not handled")
@@ -125,7 +139,7 @@ func TestAFailureToResizeEndsOneSession(t *testing.T) {
 	}
 	other := startRun(t, h, otherRun)
 	viewer := startAttach(t, h, failingRun, "m1", 77, 24, false)
-	if err := <-viewer.errCh; err != nil {
+	if err := receive(t, "the attach to end", viewer.errCh); err != nil {
 		t.Errorf("Attach = %v, want nil", err)
 	}
 	expectFailed(t, h, failed, log, other, "resize not handled")
@@ -185,12 +199,8 @@ func TestAFailedTerminalReleasesItsReader(t *testing.T) {
 				t.Fatal(err)
 			}
 			tc.fail(t, h)
-			<-failed
-			select {
-			case <-att.released:
-			case <-time.After(5 * time.Second):
-				t.Fatal("the terminal's output is still being read")
-			}
+			receive(t, "the failure", failed)
+			receive(t, "the read of the terminal's output to end", att.released)
 		})
 	}
 }
@@ -249,7 +259,20 @@ func TestInitialResizeFailureReleasesTranscript(t *testing.T) {
 	}
 }
 
+// askedContext closes asked when a call first asks whether it is canceled.
+type askedContext struct {
+	context.Context
+	once  sync.Once
+	asked chan struct{}
+}
+
+func (c *askedContext) Err() error {
+	c.once.Do(func() { close(c.asked) })
+	return c.Context.Err()
+}
+
 func TestWaitDeadlineIncludesSessionLock(t *testing.T) {
+	const timeout = 50 * time.Millisecond
 	h, key, _ := observationSession(t, 64)
 	initial, err := h.ObserveSession(key)
 	if err != nil {
@@ -261,18 +284,21 @@ func TestWaitDeadlineIncludesSessionLock(t *testing.T) {
 		err  error
 	}
 	done := make(chan result, 1)
+	ctx := &askedContext{Context: context.Background(), asked: make(chan struct{})}
 	s.mu.Lock()
 	go func() {
-		wait, waitErr := h.WaitSession(context.Background(), key, WaitRequest{Generation: initial.Generation, AfterOutput: &initial.Position, Timeout: 50 * time.Millisecond})
+		wait, waitErr := h.WaitSession(ctx, key, WaitRequest{Generation: initial.Generation, AfterOutput: &initial.Position, Timeout: timeout})
 		done <- result{wait, waitErr}
 	}()
-	time.Sleep(200 * time.Millisecond)
+	// The wait fixed its deadline before it first asked.
+	receive(t, "the wait to begin", ctx.asked)
+	<-time.After(timeout)
 	err = s.commitOutputLocked([]byte("late"), "")
 	s.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := <-done; got.err != nil || got.wait.Matched || !got.wait.TimedOut {
+	if got := receive(t, "the wait to end", done); got.err != nil || got.wait.Matched || !got.wait.TimedOut {
 		t.Fatalf("matched = %v, timed out = %v, err = %v, want a timeout alone", got.wait.Matched, got.wait.TimedOut, got.err)
 	}
 }
@@ -285,7 +311,7 @@ func TestASessionEndsWhenItsLastScreenIsNotSaved(t *testing.T) {
 	s.tr.bw = nil
 	s.tr.mu.Unlock()
 	_ = att.outW.Close()
-	<-s.done
+	receive(t, "the end", s.done)
 	if err := h.StopSession(context.Background(), RunSession(failingRun)); err != nil {
 		t.Fatal(err)
 	}
@@ -307,13 +333,13 @@ func TestAFailureToRepairATranscriptIsThatSessionsError(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	repair := repairTranscript
-	t.Cleanup(func() { repairTranscript = repair })
-	repairTranscript = func(path string) (ScreenSnapshot, error) {
+	original := reconstructSnapshot
+	t.Cleanup(func() { reconstructSnapshot = original })
+	reconstructSnapshot = func(path string) (recordedScreen, error) {
 		if path == h.transcriptPath(RunSession(failingRun)) {
 			panic("transcript not handled")
 		}
-		return repair(path)
+		return original(path)
 	}
 	var err error
 	waitFor(t, "the repair to end", func() bool {
@@ -332,32 +358,190 @@ func TestAFailureToRepairATranscriptIsThatSessionsError(t *testing.T) {
 	}
 }
 
-type failingConn struct{ io.Reader }
+// stopTracking makes the next output the screen is given fail in its mirror
+// of the parser.
+func stopTracking(screen *terminalScreen) { screen.continuationParser = nil }
 
-func (failingConn) Write([]byte) (int, error) { panic("viewer not handled") }
-
-func TestAFailureToWriteToAViewerEndsItsAttach(t *testing.T) {
+func TestAScreenThatIsOffKeepsLaterOutput(t *testing.T) {
 	log := captureLog(t)
 	h, _ := newTestHost(t)
-	att := startRun(t, h, otherRun)
-	kr, kw := io.Pipe()
-	defer func() { _ = kw.Close() }()
-	attached := make(chan error, 1)
-	go func() {
-		attached <- h.Attach(context.Background(), RunSession(otherRun), AttachClient{ReadOnly: true, Cols: 80, Rows: 24}, failingConn{kr}, nil)
-	}()
-	waitFor(t, "the viewer to join", func() bool {
-		s := h.lookup(RunSession(otherRun))
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return len(s.clients) == 1
+	att := startRun(t, h, failingRun)
+	att.writeOutput(t, "first \x1b[3")
+	waitSnapshot(t, h, failingRun, "first \x1b[3")
+	s := h.lookup(RunSession(failingRun))
+	s.mu.Lock()
+	stopTracking(s.screen)
+	s.mu.Unlock()
+	att.writeOutput(t, "1msecond")
+	waitSnapshot(t, h, failingRun, "first \x1b[31msecond")
+	s.mu.Lock()
+	s.screen.continuationParser = xterm.NewEscapeSequenceParser()
+	calls := 0
+	s.screen.continuationParser.RegisterCsiHandler(xterm.FunctionIdentifier{Final: 'm'}, func(*xterm.Params) bool {
+		calls++
+		return true
 	})
-	att.writeOutput(t, "still here")
-	if err := <-attached; err == nil || !strings.Contains(err.Error(), "viewer not handled") {
-		t.Errorf("Attach = %v, want the viewer's failure", err)
+	s.mu.Unlock()
+	att.writeOutput(t, " \x1b[0mthird")
+	waitSnapshot(t, h, failingRun, "first \x1b[31msecond \x1b[0mthird")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if calls != 0 {
+		t.Errorf("the parser took output %d times once off, want none", calls)
 	}
-	waitSnapshot(t, h, otherRun, "still here")
-	if !strings.Contains(log.String(), "goroutine ") {
-		t.Errorf("log lacks a stack:\n%s", log)
+	if n := strings.Count(log.String(), "the session's screen is off"); n != 1 {
+		t.Errorf("logged %d times, want 1:\n%s", n, log)
 	}
+}
+
+func TestARepairReportsAScreenThatIsOff(t *testing.T) {
+	store := func(t *testing.T, h *Host, output string) string {
+		t.Helper()
+		path := h.transcriptPath(RunSession(failingRun))
+		tr, err := newCastWriter(path, 120, 30)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr.output([]byte(output))
+		if err := tr.close(); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	wantLogged := func(t *testing.T, log *sink) {
+		t.Helper()
+		for _, text := range []string{"level=ERROR", "restore run-failing.cast", "goroutine "} {
+			if !strings.Contains(log.String(), text) {
+				t.Errorf("log lacks %q:\n%s", text, log)
+			}
+		}
+	}
+	t.Run("write", func(t *testing.T) {
+		log := captureLog(t)
+		h, _ := newTestHost(t)
+		store(t, h, recordedOutputs[0].output)
+		waitSnapshot(t, h, failingRun, recordedOutputs[0].output)
+		wantLogged(t, log)
+	})
+	t.Run("parser", func(t *testing.T) {
+		log := captureLog(t)
+		h, _ := newTestHost(t)
+		path := store(t, h, "stored")
+		original := reconstructSnapshot
+		t.Cleanup(func() { reconstructSnapshot = original })
+		reconstructSnapshot = func(string) (recordedScreen, error) {
+			screen, err := newTerminalScreen(120, 30)
+			if err != nil {
+				return recordedScreen{}, err
+			}
+			screen.work = "restore run-failing.cast"
+			stopTracking(screen)
+			screen.write([]byte("stored"))
+			return recordedScreen{screen: screen}, nil
+		}
+		var err error
+		waitFor(t, "the repair to end", func() bool {
+			_, err = h.Snapshot(failingRun)
+			return !errors.Is(err, ErrSnapshotPending)
+		})
+		if !errors.Is(err, ErrSnapshotUnavailable) || !strings.Contains(err.Error(), "nil pointer") {
+			t.Errorf("Snapshot = %v, want why the screen is off", err)
+		}
+		if _, err := os.Stat(checkpointPath(path)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("checkpoint: %v, want none saved", err)
+		}
+		wantLogged(t, log)
+		if got := recordedOutput(t, h, failingRun); got != "stored" {
+			t.Errorf("transcript = %q, want stored", got)
+		}
+		startStored(t, h, RunSession(failingRun)).writeOutput(t, " and more")
+		waitSnapshot(t, h, failingRun, "stored and more")
+	})
+}
+
+func TestAFailedFlushClosesTheTranscript(t *testing.T) {
+	h, failed, _ := failureHost(t)
+	startRun(t, h, failingRun)
+	tr := h.lookup(RunSession(failingRun)).tr
+	tr.mu.Lock()
+	file := tr.f
+	tr.bw = nil
+	tr.mu.Unlock()
+	receive(t, "the failure", failed)
+	if _, err := file.Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Errorf("Stat of the transcript = %v, want %v", err, os.ErrClosed)
+	}
+}
+
+// lockedLog counts the lines logged while mu is locked.
+type lockedLog struct {
+	slog.Handler
+	mu     *sync.Mutex
+	lines  atomic.Int32
+	locked atomic.Int32
+}
+
+func (l *lockedLog) Enabled(context.Context, slog.Level) bool { return true }
+
+func (l *lockedLog) Handle(context.Context, slog.Record) error {
+	l.lines.Add(1)
+	if !l.mu.TryLock() {
+		l.locked.Add(1)
+		return nil
+	}
+	l.mu.Unlock()
+	return nil
+}
+
+func TestATerminalsFailureIsLoggedWithItsLockFree(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fail func(*testing.T, *session, *fakeAtt)
+	}{
+		{"record output", func(t *testing.T, s *session, att *fakeAtt) {
+			_ = s.tr.f.Close()
+			att.writeOutput(t, "output")
+		}},
+		{"finish", func(_ *testing.T, s *session, att *fakeAtt) {
+			s.mu.Lock()
+			s.tr.bw = nil
+			s.mu.Unlock()
+			_ = att.outW.Close()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			captureLog(t)
+			h, _ := newTestHost(t, func(cfg *Config) { cfg.DurableHistory = true })
+			att := startRun(t, h, failingRun)
+			s := h.lookup(RunSession(failingRun))
+			log := &lockedLog{mu: &s.mu}
+			slog.SetDefault(slog.New(log))
+			tc.fail(t, s, att)
+			receive(t, "the end", s.done)
+			if log.lines.Load() == 0 || log.locked.Load() != 0 {
+				t.Errorf("%d of %d lines were logged under the session's lock, want none of some", log.locked.Load(), log.lines.Load())
+			}
+		})
+	}
+}
+
+func TestACheckpointIsOfTheScreenThatHasItsOutput(t *testing.T) {
+	h, failed, _ := failureHost(t, func(cfg *Config) {
+		cfg.DurableHistory = true
+		cfg.OnTitle = func(_ SessionKey, title string) {
+			if title == "fail" {
+				panic("title not handled")
+			}
+		}
+	})
+	att := startRun(t, h, failingRun)
+	att.writeOutput(t, "first ")
+	waitSnapshot(t, h, failingRun, "first ")
+	att.writeOutput(t, "second \x1b]0;fail\a")
+	receive(t, "the failure", failed)
+	if got := recordedOutput(t, h, failingRun); got != "first second \x1b]0;fail\a" {
+		t.Fatalf("transcript = %q, want all the output", got)
+	}
+	startStored(t, h, RunSession(failingRun)).writeOutput(t, "third")
+	waitSnapshot(t, h, failingRun, "first second third")
 }

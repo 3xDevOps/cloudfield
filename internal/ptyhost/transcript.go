@@ -960,18 +960,27 @@ func castLine(start time.Time, code string, data []byte) []byte {
 	line = append(line, ']', '\n')
 	return line
 }
-func (w *castWriter) close() error {
+func (w *castWriter) close() (err error) {
 	lifecycle := acquireTranscriptLifecycle(w.path)
 	lifecycle.entry.mu.Lock()
 	defer func() {
 		lifecycle.entry.mu.Unlock()
 		lifecycle.release()
 	}()
-	w.mu.Lock()
-	defer w.mu.Unlock()
+	// closed and f change under the lifecycle lock too.
 	if w.closed {
 		return nil
 	}
+	defer func() { err = w.f.Close() }()
+	w.finish()
+	_ = w.f.Sync()
+	return nil
+}
+
+// finish writes what the writer still holds and takes no more output.
+func (w *castWriter) finish() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	w.closed = true
 	close(w.stop)
 	if len(w.pending) > 0 {
@@ -980,8 +989,6 @@ func (w *castWriter) close() error {
 	}
 	_ = w.flushStagedLocked()
 	_ = w.bw.Flush()
-	_ = w.f.Sync()
-	return w.f.Close()
 }
 
 // utf8Boundary returns the length of the longest prefix of p that does not

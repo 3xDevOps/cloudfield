@@ -55,7 +55,7 @@ func (r castRetention) expired(path, name string) bool {
 // session lock. Captures from an older incarnation are superseded, never allowed
 // to publish a checkpoint referring to files that rotation has retired.
 func (s *session) maintainTranscriptLocked() {
-	if s.tr == nil || s.screen == nil {
+	if s.tr == nil || s.screen == nil || s.applying {
 		return
 	}
 	s.tr.mu.Lock()

@@ -47,7 +47,7 @@ type screenCheckpoint struct {
 }
 
 func (s *session) captureCheckpointLocked() (*checkpointCapture, error) {
-	if s.tr == nil || s.screen == nil {
+	if s.tr == nil || s.screen == nil || s.applying {
 		return nil, nil
 	}
 	if s.checkpoint == "" {
@@ -128,6 +128,10 @@ func (s *session) checkpointNow() error {
 	capture, err := func() (*checkpointCapture, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if s.ended || s.stopped {
+			// finish took the last one.
+			return nil, nil
+		}
 		s.maintainTranscriptLocked()
 		return s.captureCheckpointLocked()
 	}()

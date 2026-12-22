@@ -917,9 +917,6 @@ func (h *Host) replayWindow(run domain.RunID, maxBytes int) (ReplayWindow, error
 	return window, nil
 }
 
-// repairTranscript is a variable so tests can make a repair fail.
-var repairTranscript = repairColdSnapshot
-
 func (h *Host) startSnapshotRepair(key SessionKey, path string) *snapshotResult {
 	h.mu.Lock()
 	if existing := h.snapshots[key]; existing != nil {
@@ -933,7 +930,7 @@ func (h *Host) startSnapshotRepair(key SessionKey, path string) *snapshotResult 
 	go func() {
 		var snapshot ScreenSnapshot
 		err := contain.Call("repair a terminal's transcript", string(key), func() (err error) {
-			snapshot, err = repairTranscript(path)
+			snapshot, err = repairColdSnapshot(path)
 			return err
 		})
 		if err != nil {
@@ -1315,16 +1312,16 @@ func (h *Host) Attach(ctx context.Context, key SessionKey, a AttachClient, conn 
 
 	readErr := make(chan error, 1)
 	readDone := make(chan struct{})
-	report := func(err error) {
-		if err != nil && !errors.Is(err, io.EOF) {
-			readErr <- err
-		}
-		close(readDone)
-	}
-	contain.Go("read a viewer's input", string(key), func() {
+	go func() {
+		defer close(readDone)
 		buf := make([]byte, readBufferBytes)
 		var scan inputScanner
 		typed := false
+		report := func(err error) {
+			if err != nil && !errors.Is(err, io.EOF) {
+				readErr <- err
+			}
+		}
 		for {
 			if a.InputGuard != nil {
 				if err := a.InputGuard(); err != nil {
@@ -1340,7 +1337,6 @@ func (h *Host) Attach(ctx context.Context, key SessionKey, a AttachClient, conn 
 				}
 			}
 			if c.isClosed() {
-				report(nil)
 				return
 			}
 			if n > 0 && s.clientWritable(c) {
@@ -1367,9 +1363,9 @@ func (h *Host) Attach(ctx context.Context, key SessionKey, a AttachClient, conn 
 				return
 			}
 		}
-	}, report)
+	}()
 	writeDone := make(chan error, 1)
-	go func() { writeDone <- contain.Call("write to a viewer", string(key), c.writeLoop) }()
+	go func() { writeDone <- c.writeLoop() }()
 
 	for {
 		select {

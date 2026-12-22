@@ -105,11 +105,15 @@ type session struct {
 	finalSnapshot      ScreenSnapshot
 	checkpointErr      error
 	finishDone         chan struct{}
-	onTitle            func(string)
-	revision           uint64
-	geometryRevision   uint64
-	changed            chan struct{}
-	development        bool
+	// applying is set while the transcript and the screen differ by the
+	// output or resize being applied. It stays set when that does not
+	// complete, and no checkpoint pairs the two from then on.
+	applying         bool
+	onTitle          func(string)
+	revision         uint64
+	geometryRevision uint64
+	changed          chan struct{}
+	development      bool
 	// quiet is the output position up to which terminal queries are not
 	// answered: a resumed terminal replays output whose queries were.
 	quiet           TerminalSequence
@@ -200,20 +204,24 @@ func (s *session) deliver(p []byte) bool {
 		return true
 	}
 	now := time.Now()
-	observer, ok := s.take(p, now)
-	if ok && observer != nil {
+	observer, err := s.take(p, now)
+	if err != nil {
+		slog.Error("ptyhost: recording terminal output", "session", s.run, "err", err)
+		return false
+	}
+	if observer != nil {
 		observer.AgentOutput(p, now)
 	}
-	return ok
+	return true
 }
 
 // take gives p, read at now, to the session, and returns who is told that
 // the agent wrote it, nil for nobody.
-func (s *session) take(p []byte, now time.Time) (observer OutputObserver, ok bool) {
+func (s *session) take(p []byte, now time.Time) (observer OutputObserver, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stopped || s.ended {
-		return nil, true
+		return nil, nil
 	}
 	// These scanners and clocks describe when bytes arrived from the PTY,
 	// rather than when a slow geometry RPC eventually lets the emulator
@@ -245,7 +253,7 @@ func (s *session) take(p []byte, now time.Time) (observer OutputObserver, ok boo
 				<-done
 				s.mu.Lock()
 				if s.stopped || s.ended {
-					return observer, true
+					return observer, nil
 				}
 				continue
 			}
@@ -253,7 +261,7 @@ func (s *session) take(p []byte, now time.Time) (observer OutputObserver, ok boo
 			// from Resize. Buffer it here and publish after syncing the geometry.
 			if s.tr != nil && s.tr.durable {
 				s.pendingScreen = append(s.pendingScreen, p...)
-				return observer, true
+				return observer, nil
 			}
 			s.queuePendingOutputLocked(p, true, "")
 			// Raw consumers (notably the adapter tap) must remain live while
@@ -263,13 +271,9 @@ func (s *session) take(p []byte, now time.Time) (observer OutputObserver, ok boo
 			for c := range s.clients {
 				c.enqueue(p)
 			}
-			return observer, true
+			return observer, nil
 		}
-		if err := s.commitOutputLocked(p, ""); err != nil {
-			slog.Error("ptyhost: recording terminal output", "session", s.run, "err", err)
-			return nil, false
-		}
-		return observer, true
+		return observer, s.commitOutputLocked(p, "")
 	}
 }
 
@@ -302,9 +306,11 @@ func (s *session) commitOutputLocked(p []byte, marker string) error {
 			p = p[n:]
 		}
 	}
+	s.applying = true
 	if s.tr != nil {
 		if s.tr.durable {
 			if err := s.tr.commit(p, marker); err != nil {
+				s.applying = false
 				return err
 			}
 			if marker == "" {
@@ -322,6 +328,7 @@ func (s *session) commitOutputLocked(p []byte, marker string) error {
 	if s.ring != nil {
 		s.ring.write(p)
 	}
+	s.applying = false
 	s.maintainTranscriptLocked()
 	s.changedLocked()
 	for c := range s.clients {
@@ -338,7 +345,13 @@ func (s *session) commitPendingOutputLocked(p []byte) {
 	if len(p) == 0 {
 		return
 	}
-	defer s.maintainTranscriptLocked()
+	s.applying = true
+	s.applyPendingLocked(p)
+	s.applying = false
+	s.maintainTranscriptLocked()
+}
+
+func (s *session) applyPendingLocked(p []byte) {
 	s.renderLocked(p)
 	s.modes.scan(p)
 	s.changedLocked()
@@ -411,25 +424,23 @@ func (s *session) fail(err error) {
 }
 
 func (s *session) endWith(failure error) bool {
-	// Finalization must not race an in-flight Resize: otherwise the resize
-	// applier could write to a nil ring or the final snapshot could capture
-	// the old grid while deferred output is still outstanding.
-	s.resizeMu.Lock()
-	s.mu.Lock()
-	if s.ended || s.stopped {
-		s.mu.Unlock()
-		s.resizeMu.Unlock()
+	capture, begun := s.finish(func() bool {
+		if s.ended || s.stopped {
+			return false
+		}
+		if failure != nil {
+			s.protocolErr = failure
+			s.pendingScreen, s.pendingEvents = nil, nil
+		}
+		s.ended, s.exited = true, true
+		return true
+	})
+	if !begun {
 		return false
 	}
-	if failure != nil {
-		s.protocolErr = failure
-		s.pendingScreen, s.pendingEvents = nil, nil
-	}
-	s.ended = true
-	s.exited = true
-	s.changedLocked()
-	s.finishDone = make(chan struct{})
-	capture, tr := s.finishLocked()
+	s.resizeMu.Lock()
+	s.mu.Lock()
+	tr := s.releaseScreenLocked()
 	if !s.development {
 		s.ring = nil // development output remains readable after process exit
 	}
@@ -451,7 +462,7 @@ func (s *session) endWith(failure error) bool {
 	return true
 }
 
-// saveFinished writes what finishLocked left of the session, and calls
+// saveFinished writes what finish left of the session, and calls
 // release before it forgets a sign-in tab.
 func (s *session) saveFinished(capture *checkpointCapture, tr *castWriter, release func()) {
 	contain.Run("save an ended terminal", string(s.run), func() {
@@ -466,12 +477,25 @@ func (s *session) saveFinished(capture *checkpointCapture, tr *castWriter, relea
 	}, nil)
 }
 
-// finishLocked takes the last output and the final screen. The session ends
-// whether or not that succeeds, so a failure is contained here, where the
-// caller's locks and the waiters on finishDone depend on its return.
-func (s *session) finishLocked() (*checkpointCapture, *castWriter) {
-	var capture *checkpointCapture
+// finish marks the session as over with begin, unless begin reports that it
+// is, and then takes the last output and the final screen. A failure of that
+// is contained: whoever waits on finishDone depends on the session's end. The
+// caller goes on with releaseScreenLocked, saveFinished and finishDone.
+func (s *session) finish(begin func() bool) (capture *checkpointCapture, begun bool) {
 	contain.Run("finish a terminal", string(s.run), func() {
+		// Finalization must not race an in-flight Resize: otherwise the
+		// resize applier could write to a nil ring or the final snapshot
+		// could capture the old grid while deferred output is still
+		// outstanding.
+		s.resizeMu.Lock()
+		defer s.resizeMu.Unlock()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if begun = begin(); !begun {
+			return
+		}
+		s.changedLocked()
+		s.finishDone = make(chan struct{})
 		if len(s.pendingScreen) > 0 {
 			s.commitPendingOutputLocked(s.pendingScreen)
 		}
@@ -484,7 +508,17 @@ func (s *session) finishLocked() (*checkpointCapture, *castWriter) {
 		} else {
 			s.finalSnapshot = s.screenSnapshotLocked()
 		}
-	}, func(err error) { s.protocolErr = cmp.Or(s.protocolErr, err) })
+	}, func(err error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.protocolErr = cmp.Or(s.protocolErr, err)
+	})
+	return capture, begun
+}
+
+// releaseScreenLocked lets go of the screen, the transcript and a pending
+// resize of a session finish ended. Callers hold s.resizeMu and s.mu.
+func (s *session) releaseScreenLocked() *castWriter {
 	s.pendingEvents, s.pendingScreen = nil, nil
 	if s.screen != nil && (!s.development || s.stopped) {
 		s.screen.dispose()
@@ -499,33 +533,33 @@ func (s *session) finishLocked() (*checkpointCapture, *castWriter) {
 	} else {
 		s.resizeActive = false
 	}
-	return capture, tr
+	return tr
 }
 
 func (s *session) stop() error {
 	for {
-		s.resizeMu.Lock()
-		s.mu.Lock()
-		if s.stopped {
-			done := s.finishDone
-			s.mu.Unlock()
-			s.resizeMu.Unlock()
-			if done != nil {
-				<-done
+		var finishing chan struct{}
+		stopped := false
+		capture, begun := s.finish(func() bool {
+			finishing, stopped = s.finishDone, s.stopped
+			if s.stopped || s.ended && s.finishDone != nil {
+				return false
 			}
-			return nil
-		}
-		if s.ended && s.finishDone != nil {
-			done := s.finishDone
-			s.mu.Unlock()
-			s.resizeMu.Unlock()
-			<-done
+			s.stopped = true
+			return true
+		})
+		if !begun {
+			if finishing != nil {
+				<-finishing
+			}
+			if stopped {
+				return nil
+			}
 			continue
 		}
-		s.stopped = true
-		s.changedLocked()
-		s.finishDone = make(chan struct{})
-		capture, tr := s.finishLocked()
+		s.resizeMu.Lock()
+		s.mu.Lock()
+		tr := s.releaseScreenLocked()
 		// The sessions map keeps a lightweight stopped entry so StopSession
 		// remains idempotent. Release all attachment and transcript state that
 		// would otherwise retain runtime stream buffers for the life of the host.
@@ -922,6 +956,7 @@ func (s *session) resizeTerminal(parent context.Context) (next bool, historyErr,
 	applied := rpcOK && !s.ended && !s.stopped
 	s.paintQuietUntil = time.Now().Add(paintQuiet)
 	changed := cols != s.acceptedCols || rows != s.acceptedRows
+	s.applying = applied && changed
 	if applied && changed && s.tr != nil {
 		s.tr.resize(cols, rows)
 		if s.tr.durable {
@@ -943,6 +978,7 @@ func (s *session) resizeTerminal(parent context.Context) (next bool, historyErr,
 		// retry loop here. A subsequent client resize or attach calls force.
 		s.geoApplied = gen - 1
 	}
+	s.applying = false
 	if len(s.pendingScreen) > 0 {
 		if s.tr != nil && s.tr.durable {
 			if historyErr == nil {
