@@ -234,11 +234,14 @@ func TestCheckoutItemsOfAnOrdinarySessionReadAsWritten(t *testing.T) {
 	}
 	person := f.items()
 	agent, _ := assistantItems(t, c.testEnv, c.member.ID)
-	if len(person) != 2 || !reflect.DeepEqual(agent, person) {
+	if !reflect.DeepEqual(agent, person) {
 		t.Errorf("Bob's Assistant reads %+v, want what Bob reads: %+v", agent, person)
 	}
-
 	it := person[f.parent.ID]
+	if len(person) != 2 || it.Kind != protocol.AttentionKindCheckoutKept || len(it.Kept) != 1 || person[refused.ID].Kind != protocol.AttentionKindCheckoutRefused {
+		t.Fatalf("Bob reads %+v, want a checkout-kept item with one entry and a checkout-refused item", person)
+	}
+
 	ordinary := it.Kept[0]
 	it.Kept = []protocol.AttentionKept{ordinary, {RunID: string(carried.ID), Title: "quokka-lead-title", Repository: "docs", Branch: carried.Branch, Reason: "a stash holds work"}}
 	reason, items := it.Reason, []protocol.AttentionItem{it}
@@ -248,5 +251,47 @@ func TestCheckoutItemsOfAnOrdinarySessionReadAsWritten(t *testing.T) {
 	want := []protocol.AttentionKept{ordinary, {RunID: string(carried.ID), Title: fmt.Sprintf(carry.HiddenTitle, "Ada"), Repository: "docs", Reason: fmt.Sprintf(carry.HiddenLine, "Ada")}}
 	if items[0].Reason != reason || !slices.Equal(items[0].Kept, want) {
 		t.Errorf("the item reads %+v, want %q listing %+v", items[0], reason, want)
+	}
+}
+
+// TestAKeptEntryWhoseSessionIsGoneLeavesTheList: an entry of a
+// checkout-kept item whose session is deleted once the item is built is
+// left out, and the item, its other entries and the other items read as
+// they do beside it.
+func TestAKeptEntryWhoseSessionIsGoneLeavesTheList(t *testing.T) {
+	c, f := carriedKeptFamily(t)
+	gone, sibling := f.child("quokka-gone"), f.child("quokka-sibling")
+	for _, run := range []*domain.Run{gone, sibling} {
+		f.named(run)
+		c.carried(t, run.ID, true, "")
+	}
+	f.end(f.parent)
+	f.handOver()
+	other := f.session("other")
+	if err := c.store.CreateRun(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.db.SetCheckoutRefused(t.Context(), other.ID, other.ID, time.Now(), "an object is cut short", ""); err != nil {
+		t.Fatal(err)
+	}
+	built := f.items()
+	group, unrelated := built[f.parent.ID], built[other.ID]
+	if len(built) != 2 || group.Kind != protocol.AttentionKindCheckoutKept || len(group.Kept) != 2 || unrelated.Kind != protocol.AttentionKindCheckoutRefused {
+		t.Fatalf("items = %+v, want a checkout-kept item with two entries and a checkout-refused item", built)
+	}
+	if err := c.store.DeleteRun(t.Context(), gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	items := []protocol.AttentionItem{group, unrelated}
+	if err := c.srv.attentionReads(context.WithValue(t.Context(), assistantCallKey{}, true), c.member.ID, items); err != nil {
+		t.Fatalf("read the items: %v", err)
+	}
+	title := fmt.Sprintf(carry.HiddenTitle, "Ada")
+	want := []protocol.AttentionKept{{RunID: string(sibling.ID), Title: title, Reason: fmt.Sprintf(carry.HiddenLine, "Ada")}}
+	if it := items[0]; it.Title != title || it.Reason != "Checkouts kept for 2 subsessions" || !slices.Equal(it.Kept, want) {
+		t.Errorf("the item reads %+v, want its title %q and its reason as built, listing %+v", it, title, want)
+	}
+	if !reflect.DeepEqual(items[1], unrelated) {
+		t.Errorf("the other item reads %+v, want %+v", items[1], unrelated)
 	}
 }

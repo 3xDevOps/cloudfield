@@ -2,6 +2,7 @@ package sshd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/push"
+	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // sessionReasonKinds are the items whose reason carries the session's
@@ -32,7 +34,8 @@ var sessionReasonKinds = map[string]bool{
 // server raised for it reads as the server wrote it, a carried session's
 // to its person as Name. An entry of Kept reads by its own session: its
 // title as an item's, its branch as Reads.Head and its reason as Reads.Text
-// read them.
+// read them; one whose session is deleted since the item was built is left
+// out.
 func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lists ...[]protocol.AttentionItem) error {
 	reads := s.cfg.Carry.Reads(carryViewer(ctx, member))
 	if reads.HidesNothing() {
@@ -61,17 +64,22 @@ func (s *Server) attentionReads(ctx context.Context, member domain.MemberID, lis
 			read := *run
 			reads.DomainRun(ctx, &read)
 			it.Title = push.RunTitle(&read)
-			for k := range it.Kept {
-				kept := &it.Kept[k]
-				of, getErr := get(domain.RunID(kept.RunID))
+			kept := it.Kept[:0]
+			for _, k := range it.Kept {
+				of, getErr := get(domain.RunID(k.RunID))
+				if errors.Is(getErr, store.ErrNotFound) {
+					continue
+				}
 				if getErr != nil {
 					return getErr
 				}
 				readOf := *of
 				reads.DomainRun(ctx, &readOf)
-				kept.Title, kept.Branch = push.RunTitle(&readOf), reads.Head(ctx, of, kept.Branch)
-				kept.Reason, _ = reads.Text(ctx, of.ID, kept.Reason)
+				k.Title, k.Branch = push.RunTitle(&readOf), reads.Head(ctx, of, k.Branch)
+				k.Reason, _ = reads.Text(ctx, of.ID, k.Reason)
+				kept = append(kept, k)
 			}
+			it.Kept = kept
 			line := reads.Line(ctx, id)
 			if line == "" {
 				continue
