@@ -66,7 +66,7 @@ test('New session keeps its box and Launch in sight with the keyboard up', async
   })
 })
 
-test('a launch refusal sits above the box, not over it', async ({ page, aether }) => {
+test('a launch refusal sits under the stations, scrolled into view, not over the box', async ({ page, aether }) => {
   const alice = await aether.member('alice')
   const repo = await aether.seedRepo('project')
   await seedWorkspace(alice, aether.server, repo)
@@ -83,10 +83,12 @@ test('a launch refusal sits above the box, not over it', async ({ page, aether }
   await launchPage.getByRole('button', { name: 'Launch', exact: true }).tap()
 
   const refusal = launchPage.getByRole('alert').filter({ hasText: 'Launch failed' })
-  await refusal.scrollIntoViewIfNeeded()
+  await expect(refusal).toBeInViewport()
   const callout = await refusal.boundingBox()
   const task = await launchPage.getByLabel('Task').boundingBox()
-  if (!task || !callout) throw new Error('New session did not render')
-  expect(callout.y + callout.height).toBeLessThanOrEqual(task.y)
+  const guardrails = await launchPage.getByRole('group', { name: /^Guardrails$/i }).boundingBox()
+  if (!task || !callout || !guardrails) throw new Error('New session did not render')
+  expect(callout.y).toBeGreaterThanOrEqual(guardrails.y + guardrails.height)
+  expect(callout.y).toBeGreaterThanOrEqual(task.y + task.height)
   await expect(launchPage.getByLabel('Task')).toHaveValue('say hello')
 })

@@ -202,7 +202,7 @@ const reserved = [...tones, 'accent-fill', 'accent-mark', 'accent-text']
 describe.each([
   ['light', ':root'],
   ['dark', '\\.dark'],
-])('%s theme contrast', (_, selector) => {
+])('%s theme contrast', (theme, selector) => {
   const colours = themeColours(selector)
   const mixes = themeMixes(selector)
   // A mixed fill is measured over the surfaces it lies on; a selected row also sits in dialogs, menus and wells.
@@ -250,6 +250,15 @@ describe.each([
     expect(contrast(colours['text-muted'], on)).toBeGreaterThanOrEqual(3)
     expect(contrast(over(colours.text, on, ring), colours[bg])).toBeGreaterThanOrEqual(3)
     expect(contrast(on, hover)).toBeGreaterThanOrEqual(1.2)
+  })
+  // A chosen stop on a level track sits on the chosen fill over the track's soft well. Its icon is a mark; its name
+  // takes its tone's ink only in the dark theme. The stops below it sit on its tone's soft fill.
+  it.each(['state-done', 'state-warning'])('a chosen %s stop on its track', (tone) => {
+    const [token, share] = mixes.chosen
+    expect(contrast(colours[tone], over(colours[token], colours.soft, share))).toBeGreaterThanOrEqual(theme === 'dark' ? 4.5 : 3)
+    const soft = Number(themeBlock(selector).match(/--tone-soft:\s*([\d.]+)%;/)?.[1]) / 100
+    expect(soft).toBeGreaterThan(0)
+    expect(contrast(colours['text-muted'], over(colours[tone], colours.soft, soft))).toBeGreaterThanOrEqual(4.5)
   })
   it('an unread sidebar title stands apart from a receding one', () => {
     expect(contrast(colours['text-unread'], colours['text-recede'])).toBeGreaterThanOrEqual(2)

@@ -3618,8 +3618,8 @@ A note under the pills says which of the two match that session. A workspace
 chosen here affects only this launch. If the chosen workspace is deleted
 while the page is open, Launch turns off and a callout says so; the task is
 kept. With no workspace at all a note says so and offers **Add a
-workspace**, which opens Manage workspaces. A refusal shows above the box
-and scrolls into view. While the on-screen keyboard is up the phone tab bar
+workspace**, which opens Manage workspaces. A refusal shows first among the
+notes under the options, so the box stays put, and scrolls into view. While the on-screen keyboard is up the phone tab bar
 hides, and the page pads its end by the keyboard's height, so the box and
 **Launch** can be scrolled above it.
 

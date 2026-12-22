@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ChevronDown, GitBranch, GitPullRequest, Users } from '@/components/icons'
+import { ChevronDown, GitBranch, GitPullRequest } from '@/components/icons'
 import type { BranchStart } from '@/components/launch/draft'
+import { note, type Note } from '@/components/launch/launch-note'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
@@ -9,25 +10,97 @@ import { RadioPills, RadioPillsItem } from '@/components/ui/radio-pills'
 import { api } from '@/lib/api'
 import { message } from '@/lib/format'
 import { workingBranch, type WorkspaceBranches } from '@/lib/types'
+import { cn, pill } from '@/lib/utils'
 import { useStore } from '@/store'
 import { isTerminal } from '@/store/runs'
 
 type Branch = WorkspaceBranches['branches'][number]
 
-export function BranchPicker({ workspaceID, defaultBranch, start, branch, disabled, phone, onChange }: {
+function parts(start: BranchStart | undefined, defaultBranch: string | undefined) {
+  const pr = start && 'number' in start ? start : undefined
+  const source = start && 'name' in start ? start : undefined
+  return { pr, source, name: source?.name ?? defaultBranch, continuing: Boolean(pr || source?.continue) }
+}
+
+/** New branch or Continue, then the starting point, which opens the server's search for branches and pull requests. */
+export function BranchPicker({ workspaceID, defaultBranch, start, disabled, phone, onChange }: {
   phone: boolean
   workspaceID: string
   defaultBranch?: string
   start?: BranchStart
-  branch: string
   disabled: boolean
   onChange: (start?: BranchStart) => void
 }) {
   const [open, setOpen] = useState(false)
-  const pr = start && 'number' in start ? start : undefined
-  const source = start && 'name' in start ? start : undefined
-  const name = source?.name ?? defaultBranch
-  const continuing = Boolean(pr || source?.continue)
+  const { pr, source, name, continuing } = parts(start, defaultBranch)
+  const choose = (item: Branch, keep: boolean) => {
+    onChange({ name: item.name, workspace: item.workspace, continue: keep })
+  }
+  const label = startLabel(start, defaultBranch)
+  const preview = pr ? `${label}${pr.head_branch ? ` ${prRoute(pr)}` : ''}` : `${label}${source?.workspace ? ' (workspace)' : ''}`
+  const [word, branch] = [label.slice(0, label.indexOf(' ')), label.slice(label.indexOf(' ') + 1)]
+  const trigger = (
+    <Button type="button" variant="ghost" disabled={disabled} aria-label={`Starting point: ${preview}`} hint={preview} className={cn(pill, 'shrink font-normal')}>
+      {pr && <GitPullRequest aria-hidden />}
+      {pr ? <span className="min-w-0 truncate">{`#${pr.number} ${pr.title ?? ''}`}</span> : (
+        // Where both do not fit, the word wraps onto a hidden second line, then the branch name shortens at its end.
+        <span className="flex h-lh min-w-0 flex-row-reverse flex-wrap justify-end gap-x-1 overflow-hidden">
+          <span className="min-w-0 truncate">{branch}</span>
+          <span>{word}</span>
+        </span>
+      )}
+      <ChevronDown aria-hidden className="size-3" />
+    </Button>
+  )
+  const search = (
+    <BranchSearch workspaceID={workspaceID} defaultBranch={defaultBranch} onBranch={(item) => { choose(item, continuing); setOpen(false) }}
+      onPR={(item) => { onChange(item); setOpen(false) }} />
+  )
+  return (
+    <>
+      {/* The starting point keeps a fixed share whatever its name, so a long name never folds the switch to its select. */}
+      <RadioPills aria-label="Session branch" disabled={disabled} value={continuing ? 'continue' : 'new'} className="min-w-0"
+        onValueChange={(mode) => {
+          if (pr) onChange(undefined)
+          else if (name) choose(source ?? { name }, mode === 'continue')
+        }}>
+        <RadioPillsItem value="new">New</RadioPillsItem>
+        <RadioPillsItem disabled={!name && !pr} value="continue">Continue</RadioPillsItem>
+      </RadioPills>
+      <span className="flex min-w-[7.5em] flex-1">{phone ? (
+        <Dialog open={open && !disabled} onOpenChange={setOpen}>
+          <DialogTrigger asChild>{trigger}</DialogTrigger>
+          <DialogContent data-launch-option="" variant="bottom" aria-describedby={undefined} className="grid-rows-[auto_minmax(0,1fr)] overflow-hidden">
+            <DialogTitle>Branches and pull requests</DialogTitle>
+            {search}
+          </DialogContent>
+        </Dialog>
+      ) : (
+        <Popover modal open={open && !disabled} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+          <PopoverContent data-launch-option="" aria-label="Branches and pull requests" className="flex w-[min(360px,calc(100vw-16px))] flex-col overflow-hidden p-1">
+            {search}
+          </PopoverContent>
+        </Popover>
+      )}</span>
+    </>
+  )
+}
+
+/** "head → target" for a pull request, each side with its repository when known. */
+function prRoute(pr: Extract<BranchStart, { number: number }>): string {
+  return `${pr.head_repository ? `${pr.head_repository}:` : ''}${pr.head_branch} → ${pr.repository ? `${pr.repository}:${pr.base_branch}` : pr.base_branch}`
+}
+
+/** What the starting point means for the session: a branch another live session works on, a separate checkout or a
+ * fork's risk, then the pull request's branches. */
+export function useBranchNote({ workspaceID, defaultBranch, start, branch }: {
+  workspaceID: string
+  defaultBranch?: string
+  start?: BranchStart
+  branch: string
+}): Note | null {
+  const { pr, source, name, continuing } = parts(start, defaultBranch)
   const working = pr ? pr.head_branch : continuing ? name : branch
   const shared = useStore((s) => {
     if (!working) return false
@@ -37,66 +110,19 @@ export function BranchPicker({ workspaceID, defaultBranch, start, branch, disabl
     }
     return false
   })
-  const choose = (item: Branch, keep: boolean) => {
-    onChange({ name: item.name, workspace: item.workspace, continue: keep })
-  }
-  const label = startLabel(start, defaultBranch)
-  const head = pr?.head_branch && `${pr.head_repository ? `${pr.head_repository}:` : ''}${pr.head_branch}`
-  const target = pr?.repository ? `${pr.repository}:${pr.base_branch}` : pr?.base_branch
-  const preview = pr ? `${label}${head ? ` ${head} → ${target}` : ''}` : `${label}${source?.workspace ? ' (workspace)' : ''}`
-  const trigger = (
-    <Button type="button" variant="secondary" disabled={disabled} aria-label={`Starting point: ${preview}`} title={preview}
-      className="h-auto min-h-7 w-full min-w-0 justify-start px-2 py-1 text-left text-ui-sm whitespace-normal coarse:h-auto coarse:min-h-11">
-      {pr ? <GitPullRequest aria-hidden /> : <GitBranch aria-hidden />}
-      <span className="min-w-0 truncate">{pr ? `#${pr.number} ${pr.title ?? ''}` : label}</span>
-      <ChevronDown aria-hidden className="ml-auto" />
-    </Button>
-  )
-  const search = (
-    <BranchSearch workspaceID={workspaceID} defaultBranch={defaultBranch} onBranch={(item) => { choose(item, continuing); setOpen(false) }}
-      onPR={(item) => { onChange(item); setOpen(false) }} />
-  )
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <div className="grid min-w-0 gap-2">
-        <RadioPills aria-label="Session branch" disabled={disabled} value={continuing ? 'continue' : 'new'}
-          onValueChange={(mode) => {
-            if (pr) onChange(undefined)
-            else if (name) choose(source ?? { name }, mode === 'continue')
-          }}>
-          <RadioPillsItem value="new">New branch</RadioPillsItem>
-          <RadioPillsItem disabled={!name && !pr} value="continue">Continue</RadioPillsItem>
-        </RadioPills>
-        {phone ? (
-          <Dialog open={open && !disabled} onOpenChange={setOpen}>
-            <DialogTrigger asChild>{trigger}</DialogTrigger>
-            <DialogContent data-launch-option="" variant="bottom" aria-describedby={undefined} className="grid-rows-[auto_minmax(0,1fr)] overflow-hidden">
-              <DialogTitle>Branches and pull requests</DialogTitle>
-              {search}
-            </DialogContent>
-          </Dialog>
-        ) : (
-          <Popover modal open={open && !disabled} onOpenChange={setOpen}>
-            <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-            <PopoverContent data-launch-option="" aria-label="Branches and pull requests" className="flex w-[min(360px,calc(100vw-16px))] flex-col overflow-hidden p-1">
-              {search}
-            </PopoverContent>
-          </Popover>
-        )}
-      </div>
-      {pr && head && <p className="font-code text-ui-sm text-muted [overflow-wrap:anywhere]">{head} → {target}</p>}
-      {(shared || continuing || source?.workspace) && (
-        <p className="flex items-start gap-1 text-ui-sm text-muted">
-          {shared && <span className="flex h-lh shrink-0 items-center"><Users className="size-3.5 text-accent" aria-hidden /></span>}
-          <span className="min-w-0">
-            {shared && 'Another live session uses this branch. '}
-            {source?.workspace && 'Uses the copy saved in this workspace. '}
-            {pr && pr.head_repository !== pr.repository ? 'From a fork. Only launch code you trust: setup scripts can run.' : continuing && 'Separate checkout. No automatic push.'}
-          </span>
-        </p>
-      )}
-    </div>
-  )
+  const fork = !!pr && pr.head_repository !== pr.repository
+  const [title, ...rest] = [
+    shared && 'Another live session uses this branch.',
+    source?.workspace && 'Uses the copy saved in this workspace.',
+    fork ? 'From a fork. Only launch code you trust: setup scripts can run.' : continuing && 'Separate checkout. No automatic push.',
+    pr?.head_branch && prRoute(pr),
+  ].filter((line): line is string => !!line)
+  if (!title) return null
+  return note('branch', {
+    tone: fork ? 'warning' : 'neutral',
+    title,
+    children: rest.length > 0 && rest.map((line) => <p key={line} className={cn(pr && line === prRoute(pr) && 'font-code [overflow-wrap:anywhere]')}>{line}</p>),
+  })
 }
 
 /** The starting point in words: "from main", "on orders" or "Continue #12". */

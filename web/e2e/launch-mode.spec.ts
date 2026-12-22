@@ -26,13 +26,12 @@ test('a run starts in Enhanced unless Standard is picked', async ({ page, aether
   const launch = async (task: string, pick?: string) => {
     await page.getByRole('navigation', { name: 'Cloudfield' }).getByRole('button', { name: 'New session' }).click()
     const dialog = page.getByRole('region', { name: 'New session' })
-    await expect(dialog.getByRole('combobox', { name: 'Agent' })).toContainText('Claude Code')
-    const mode = dialog.getByRole('combobox', { name: 'Mode', exact: true })
-    await expect(mode).toContainText('Enhanced')
+    await expect(dialog.getByRole('radiogroup', { name: 'Agent', exact: true }).getByRole('radio', { name: 'Claude Code' })).toBeChecked()
+    const mode = (name: string) => dialog.getByRole('radiogroup', { name: 'Mode', exact: true }).getByRole('radio', { name, exact: true })
+    await expect(mode('Enhanced')).toBeChecked()
     if (pick) {
-      await mode.click()
-      await page.getByRole('option', { name: pick }).click()
-      await expect(mode).toContainText(pick)
+      await mode(pick).click()
+      await expect(mode(pick)).toBeChecked()
     }
     await dialog.getByLabel('Task').fill(task)
     await dialog.getByRole('button', { name: 'Launch', exact: true }).click()

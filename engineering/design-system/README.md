@@ -49,7 +49,7 @@ Every rule in these pages follows from one of these.
 | [foundations.md](foundations.md) | Colour roles, contrast, type, alignment, shape, surfaces and elevation, density, icons, the two bans. |
 | [motion.md](motion.md) | Motion patterns and where each is used, live loops, the launch splash, reduced motion, the idle budget. |
 | [components.md](components.md) | Every shared component: the part it draws, its file, the props the pages use. |
-| [controls.md](controls.md) | Buttons, row actions, segmented controls, tabs, chips, filtering, counts, keycaps, menus, tooltips, hover cards. |
+| [controls.md](controls.md) | Buttons, row actions, matching a control to a choice, segmented controls, levels, tabs, chips, filtering, counts, keycaps, menus, tooltips, hover cards. |
 | [forms.md](forms.md) | Form layout, fields, the time field, selects, checkboxes, radios, switches. |
 | [surfaces.md](surfaces.md) | Cards, rows, tables, icon tiles and wells, panels, dialogs, sheets, popovers, toasts, notices, empty states, loading, steps, diffs, charts, lanes. |
 | [chat.md](chat.md) | A session's chat: the composer, messages, steps, request and moment cards, the dock. |

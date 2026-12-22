@@ -17,13 +17,14 @@ its page in the same pull request. Never build a second copy of a part that has 
 | Field, text area | `Input` (`input.tsx`), `Textarea` (`textarea.tsx`), in `FormField` (`form-field.tsx`) with `Label` (`label.tsx`) | `FormField`: `label`, `optional`, `action` (a control at the label row's trailing end), `help`, `error` (replaces the help) | [forms.md](forms.md#fields) |
 | Search field | `SearchField` (`input.tsx`) | The input's props; `className` places the box; `children` sit at its trailing end | [forms.md](forms.md#fields) |
 | Time field | None yet | | [forms.md](forms.md#fields) |
-| Select | `Select`, `SelectTrigger`, `SelectContent`, `SelectItem` (`select.tsx`) | `SelectTrigger`: `look`: `field`, `pill`, `quiet`; `SelectItem`: `description`, `detail` | [forms.md](forms.md#selects-and-comboboxes) |
+| Select | `Select`, `SelectTrigger`, `SelectContent`, `SelectItem` (`select.tsx`) | `SelectTrigger`: `look`: `field`, `pill`, `quiet`, and `fold`; `SelectItem`: `description`, `detail` | [forms.md](forms.md#selects-and-comboboxes) |
 | Popover and its field trigger | `Popover`, `PopoverContent`, `PopoverFieldTrigger` (`popover.tsx`) | `PopoverFieldTrigger`: `look`: `field`, `pill` | [surfaces.md](surfaces.md#popovers) |
 | Checkbox | `Checkbox` (`checkbox.tsx`) | | [forms.md](forms.md#checkboxes) |
 | Radio, choice card | `RadioGroup`, `Radio`, `ChoiceCard`, `RadioMark` (`radio.tsx`) | `ChoiceCard`: `label`, `description`, or a fuller body as children; `RadioMark` alone inside another surface that is the radio item | [forms.md](forms.md#radios-and-choice-cards) |
 | Switch | `Switch` (`switch.tsx`) | `size`: `compact` in list rows and dense panels | [forms.md](forms.md#switches) |
 | Slider | `Slider` (`slider.tsx`) | `value`, `min`, `max`, `step`; `onChange` for each step, `onRelease` to save | [controls.md](controls.md#sliders) |
 | Segmented control | `RadioPills`, `RadioPillsItem` (`radio-pills.tsx`); the glide is `SlidingIndicator` (`sliding-indicator.tsx`) | | [controls.md](controls.md#segmented-controls) |
+| Level | `LevelBars` (`level-bars.tsx`), `LevelTrack` (`level-track.tsx`) | `label`, `value`, `onValueChange`; `LevelBars`: `levels`, `emptyLabel`, `offScale`, `icon`, `fold`; `LevelTrack`: `stops`, each with `hint` and an optional `icon` and `tone="warning"` | [controls.md](controls.md#levels) |
 | In-panel tabs | `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent` (`tabs.tsx`) | `look`: `underline`, `segmented` | [controls.md](controls.md#tabs) |
 | Count | `CountBadge` (`count-badge.tsx`) | `tone`: `needs-you`, `done` | [controls.md](controls.md#counts-and-tags) |
 | Input chip | `InputChip` (`input-chip.tsx`) | `removeLabel` (Remove Session state), `onRemove` | [controls.md](controls.md#input-chips) |

@@ -64,6 +64,8 @@
   --duration-launch-travel: 540ms;
   --duration-launch-rise: 420ms;
   --duration-launch-handoff: 560ms;
+  /* New session's route line drawn in with the page's entrance; stop i of n shows at i / n of it (components/launch/route-line.tsx). */
+  --duration-route-draw: 620ms;
 
   --default-transition-duration: var(--duration-hover);
   --default-transition-timing-function: var(--ease-hover);
@@ -73,6 +75,7 @@
   --scale-enter: 0.95;
   --scale-lift: 0.985;
   --scale-count: 1.15;
+  --scale-route-stop: 1.75;
   --opacity-track: 0.2;
   --opacity-muted: 0.45;
   --blur-swap: 4px;
