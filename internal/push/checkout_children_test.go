@@ -104,8 +104,7 @@ func TestAnEndedParentsPushIsClearedByItsSubsessions(t *testing.T) {
 }
 
 // A checkout kept while the server was down is told when it starts, also a
-// subsession's, under its ended parent; a deleted parent's go under the
-// oldest subsession.
+// subsession's, under its ended parent; a deleted parent's are not.
 func TestAnEndedParentsKeptCheckoutsAreToldAtStart(t *testing.T) {
 	for _, deleted := range []bool{false, true} {
 		h := newHarness(t)
@@ -119,15 +118,13 @@ func TestAnEndedParentsKeptCheckoutsAreToldAtStart(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.status(parent, domain.RunInterrupted, "", "server restarted")
-		under := parent
 		if deleted {
-			under = first
-			if err := h.db.DeleteRun(h.ctx, parent.ID); err != nil {
-				t.Fatal(err)
-			}
+			h.remove(parent)
 		}
 		h.start()
-		phone.expect(t, notification{Title: under.Task, Body: "Checkouts kept for 2 subsessions: Resume or Discard each", Run: string(under.ID)})
+		if !deleted {
+			phone.expect(t, notification{Title: "lead", Body: "Checkouts kept for 2 subsessions: Resume or Discard each", Run: string(parent.ID)})
+		}
 		phone.expectNone(t, testQuiet)
 	}
 }
@@ -141,33 +138,83 @@ func (h *harness) archive(run *domain.Run) {
 	h.publish(run, events.RunArchivedPayload{})
 }
 
-// A checkout kept once the ended parent is archived is told under the
-// subsession, as a deleted parent's is.
-func TestAnArchivedParentsSubsessionIsToldUnderItself(t *testing.T) {
-	h := newHarness(t)
-	phone := h.subscribe(h.ada)
-	parent := h.run(h.ada, "lead", domain.LaunchACP)
-	child := h.child(parent, "child")
-	h.status(parent, domain.RunInterrupted, "", "server restarted")
-	h.archive(parent)
-	h.keep(child, child.ID, "a stash holds work")
-	phone.expect(t, notification{Title: "child", Body: "Checkout kept for 1 subsession: Resume it to work in it, or Discard it", Run: string(child.ID)})
+func (h *harness) remove(run *domain.Run) {
+	h.t.Helper()
+	if err := h.db.DeleteRun(h.ctx, run.ID); err != nil {
+		h.t.Fatal(err)
+	}
+	h.publish(run, events.RunDeletedPayload{})
 }
 
-// Archiving the parent clears the push of its subsessions' checkouts, and
-// they are not told again, also after a restart.
-func TestArchivingAParentTellsNothingAgain(t *testing.T) {
-	h := newHarness(t)
-	phone := h.subscribe(h.ada)
-	parent := h.run(h.ada, "lead", domain.LaunchACP)
-	child := h.child(parent, "child")
-	h.status(parent, domain.RunInterrupted, "", "server restarted")
-	h.keep(child, child.ID, "a stash holds work")
-	phone.expect(t, notification{Title: "lead", Body: "Checkout kept for 1 subsession: Resume it to work in it, or Discard it", Run: string(parent.ID)})
-	h.archive(parent)
-	phone.expect(t, notification{Title: "lead", Body: clearedBody, Run: string(parent.ID), Clear: true})
-	h.restart()
-	phone.expectNone(t, testQuiet)
+// watchers waits until the service watches n sessions.
+func (h *harness) watchers(n int) {
+	h.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		h.svc.mu.Lock()
+		got := len(h.svc.watched)
+		h.svc.mu.Unlock()
+		if got == n {
+			return
+		}
+		if time.Now().After(deadline) {
+			h.t.Fatalf("the service watches %d sessions, want %d", got, n)
+		}
+	}
+}
+
+// Once an ended parent is archived or deleted, nobody is pushed its
+// subsessions' kept checkouts: not a push that waited for its owner to
+// leave the dashboard, nor one of a checkout kept later, also after a
+// restart. Nothing is recorded told, and no session stays watched.
+func TestAGoneParentsKeptCheckoutsAreNotPushed(t *testing.T) {
+	for name, gone := range map[string]func(*harness, *domain.Run){"archived": (*harness).archive, "deleted": (*harness).remove} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			phone := h.subscribe(h.ada)
+			parent := h.run(h.ada, "lead", domain.LaunchACP)
+			first, late := h.child(parent, "first"), h.child(parent, "late")
+			h.keep(first, first.ID, "a stash holds work")
+			h.watchers(0)
+			h.clock.freeze()
+			h.svc.Active(h.ada.ID)
+			h.status(parent, domain.RunInterrupted, "", "server restarted")
+			h.watchers(1)
+			gone(h, parent)
+			h.watchers(0)
+			h.keep(late, late.ID, "a stash holds work")
+			h.clock.resume(testQuiet)
+			phone.expectNone(t, testQuiet)
+			h.watchers(0)
+			h.restart()
+			phone.expectNone(t, testQuiet)
+			h.watchers(0)
+			for _, run := range []*domain.Run{first, late} {
+				if rows, err := h.db.ListPublishRefusals(h.ctx, run.ID); err != nil || len(rows) != 1 || rows[0].Told {
+					t.Errorf("rows of %s = %+v, %v; want its checkout kept and not recorded told", run.Task, rows, err)
+				}
+			}
+		})
+	}
+}
+
+// Archiving or deleting the parent clears the push of its subsessions'
+// checkouts once, and they are not told again, also after a restart. A
+// deleted session has no title left to give.
+func TestAGoneParentsPushIsClearedOnce(t *testing.T) {
+	for title, gone := range map[string]func(*harness, *domain.Run){"lead": (*harness).archive, "": (*harness).remove} {
+		h := newHarness(t)
+		phone := h.subscribe(h.ada)
+		parent := h.run(h.ada, "lead", domain.LaunchACP)
+		child := h.child(parent, "child")
+		h.status(parent, domain.RunInterrupted, "", "server restarted")
+		h.keep(child, child.ID, "a stash holds work")
+		phone.expect(t, notification{Title: "lead", Body: "Checkout kept for 1 subsession: Resume it to work in it, or Discard it", Run: string(parent.ID)})
+		gone(h, parent)
+		phone.expect(t, notification{Title: title, Body: clearedBody, Run: string(parent.ID), Clear: true})
+		h.watchers(0)
+		h.restart()
+		phone.expectNone(t, testQuiet)
+	}
 }
 
 // Resuming a subsession on its own detaches it, so its parent's push of its
@@ -192,51 +239,4 @@ func TestAnEndedParentsPushIsClearedByADetachedResume(t *testing.T) {
 	}
 	h.publish(child, events.RunStatusPayload{From: domain.RunInterrupted, To: domain.RunNeedsAttention})
 	phone.expect(t, notification{Title: "lead", Body: clearedBody, Run: string(parent.ID), Clear: true})
-}
-
-// Whoever asks for the kept checkouts of a parent's subsessions can go
-// before the push does, while its owner is on the dashboard: the ended
-// parent is archived or deleted, then so is the oldest subsession, or its
-// checkout is discarded. The next oldest is told of, once.
-func TestKeptCheckoutsAreToldAfterWhoeverAskedIsGone(t *testing.T) {
-	remove := func(h *harness, run *domain.Run) {
-		h.t.Helper()
-		if err := h.db.DeleteRun(h.ctx, run.ID); err != nil {
-			h.t.Fatal(err)
-		}
-		h.publish(run, events.RunDeletedPayload{})
-	}
-	type gone func(*harness, *domain.Run)
-	for _, tc := range []struct {
-		name          string
-		parent, first gone
-	}{
-		{"parent archived", (*harness).archive, nil},
-		{"parent deleted", remove, nil},
-		{"oldest archived too", (*harness).archive, (*harness).archive},
-		{"oldest deleted too", remove, remove},
-		{"oldest discarded too", (*harness).archive, (*harness).drop},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newHarness(t)
-			phone := h.subscribe(h.ada)
-			parent := h.run(h.ada, "lead", domain.LaunchACP)
-			first, second := h.child(parent, "first"), h.child(parent, "second")
-			h.keep(first, first.ID, "a stash holds work")
-			h.keep(second, second.ID, "a stash holds work")
-			phone.expectNone(t, testQuiet)
-			h.svc.Active(h.ada.ID)
-			h.status(parent, domain.RunInterrupted, "", "server restarted")
-			phone.expectNone(t, testQuiet/3)
-			tc.parent(h, parent)
-			want := notification{Title: "first", Body: "Checkouts kept for 2 subsessions: Resume or Discard each", Run: string(first.ID)}
-			if tc.first != nil {
-				phone.expectNone(t, testQuiet/3)
-				tc.first(h, first)
-				want = notification{Title: "second", Body: "Checkout kept for 1 subsession: Resume it to work in it, or Discard it", Run: string(second.ID)}
-			}
-			phone.expect(t, want)
-			phone.expectNone(t, 2*testQuiet)
-		})
-	}
 }

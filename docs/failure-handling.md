@@ -583,7 +583,7 @@ reported to its parent" in a muted check, and `cfd sessions` as
 | `failed`, result not yet seen by the owner | Yes, while the session is live | Once: `Failed, review the result`. |
 | `failed`, result seen | No | No. |
 | `interrupted`, or `failed` with no report from its agent, not opened since | Yes, as Ended, for 7 days, the owner only | No. |
-| Ended, unarchived, with a [kept checkout](#a-kept-checkout) | Yes, as Checkout kept, in place of Ended or Finished: review, the owner only. A subsession's makes no row while its parent is open, and is on the parent's one row once the parent ended | Once each time a repository's checkout is first kept: `Checkout kept for branch <branch>: Resume the session to work in it, or Discard it`, or with more than one kept, `Checkouts kept in <n> repositories for branch <branch>: Resume the session to work in them, or Discard them` (`branches <a>, <b>` when they differ). Once for a session and its subsessions together: `Checkouts kept for <n> subsessions: Resume or Discard each`, `Checkout kept for 1 subsession: Resume it to work in it, or Discard it`, or `Checkouts kept for this session and <n> subsessions: Resume or Discard each`. |
+| Ended, unarchived, with a [kept checkout](#a-kept-checkout) | Yes, as Checkout kept, in place of Ended or Finished: review, the owner only. A subsession's makes no row while its parent is open, and is on the parent's one row once the parent ended | Once each time a repository's checkout is first kept: `Checkout kept for branch <branch>: Resume the session to work in it, or Discard it`, or with more than one kept, `Checkouts kept in <n> repositories for branch <branch>: Resume the session to work in them, or Discard them` (`branches <a>, <b>` when they differ). Once for a session and its subsessions together: `Checkouts kept for <n> subsessions: Resume or Discard each`, `Checkout kept for 1 subsession: Resume it to work in it, or Discard it`, or `Checkouts kept for this session and <n> subsessions: Resume or Discard each`. A subsession's is never pushed once its parent is archived or deleted, not on its own either. |
 | Live, its diff not current because the server refused an object of its checkout, with no unseen reported failure or success awaiting review | Yes, as Diff not current, the owner only, asleep too | Once per refusal, at most once an hour for the session: `Diff not current: <error>`; over 240 characters, `Diff not current: Reported by the session: <the VM's error>` when a session VM reported it and that fits, else `Diff not current: open the session's Changes tab to see what to do.` Not while a check runs, or while a check past its limit waits to run again. |
 | Review ready, live or `completed`, no subsession open | No: Finished: review | Once per success, quietly: `Finished: review the result`, at normal urgency, never in the desktop badge. |
 | Review marked **Review later**, **Not yet** or complete | No | No. |
@@ -3883,12 +3883,11 @@ removed, or the session is archived.
 parent is open: the person has no **Needs you** item and gets no push. The
 parent's agent gets one message about it, and either deletes the checkout with
 `subsession discard` ([Subsessions](coordination.md#subsessions)) or leaves it.
-Once
-the parent has ended, one item under the parent covers its own kept checkout
+Once the parent has ended, one item under the parent covers its own kept checkout
 and those of its subsessions: `attention.list` gives each subsession's id,
 title, branch and reason in the item's `kept`, and the owner gets one push for
 all of them. If the parent was deleted or is archived, the item is under the
-oldest of the subsessions that are not archived. A subsession resumed on its own or handed to another member is
+oldest of the subsessions that are not archived, and no push is sent. A subsession resumed on its own or handed to another member is
 listed as any other session is.
 
 At start and then hourly, a pass goes over every ended session with an

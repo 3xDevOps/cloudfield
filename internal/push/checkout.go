@@ -2,7 +2,6 @@ package push
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -11,7 +10,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
-	"github.com/3xDevOps/cloudfield/internal/store"
 )
 
 // refusedEvery is how often a refusal of a session's checkout is pushed at
@@ -99,30 +97,23 @@ func lineBody(n *need) string {
 
 // keptOf is the need of the checkouts the server keeps for run, an ended
 // session, and for its subsessions, since the oldest of them its owner was
-// not told of. A subsession's are its open parent's to settle, and in the
-// need of one that ended, or of the oldest such subsession once the parent
-// is deleted or archived.
+// not told of. An attached subsession has none of its own, also once its
+// parent is deleted or archived.
 func (s *Service) keptOf(ctx context.Context, run *domain.Run, n *need) (*need, error) {
-	under, err := store.KeptUnder(ctx, s.store, run)
-	if err != nil || under.ID != run.ID || run.ArchivedAt != nil {
-		return n, err
+	if run.OutcomeHeld() || run.ArchivedAt != nil {
+		return n, nil
 	}
-	parent := run.ID
 	var own []domain.PublishRefusal
-	if run.OutcomeHeld() {
-		parent = run.ParentRunID
-	} else if run.Worktree != "" {
+	if run.Worktree != "" {
+		var err error
 		if own, err = s.store.ListPublishRefusals(ctx, run.ID); err != nil {
 			return nil, fmt.Errorf("read session %s's kept checkout: %w", run.ID, err)
 		}
 		own = slices.DeleteFunc(own, func(r domain.PublishRefusal) bool { return r.Outcome != domain.PublishCheckoutKept })
 	}
-	below, err := s.store.KeptSubsessions(ctx, parent)
+	below, err := s.store.KeptSubsessions(ctx, run.ID)
 	if err != nil {
-		return nil, fmt.Errorf("read the kept checkouts of session %s's subsessions: %w", parent, err)
-	}
-	if run.OutcomeHeld() && (len(below) == 0 || below[0].Run != run.ID) {
-		return n, nil
+		return nil, fmt.Errorf("read the kept checkouts of session %s's subsessions: %w", run.ID, err)
 	}
 	kept := slices.Concat(own, below)
 	if len(kept) == 0 {
@@ -153,59 +144,11 @@ func (s *Service) keptOf(ctx context.Context, run *domain.Run, n *need) (*need, 
 	key := "kept:" + strings.Join(names, ",")
 	if len(below) > 0 {
 		// One need as subsessions come and go: it is told once.
-		key = "kept:" + string(parent) + "/"
+		key = "kept:" + string(run.ID) + "/"
 	}
 	return &need{key: key, urgency: urgencyHigh, body: clip(keptBody(own, below), maxBodyRunes), since: since, told: told,
 		stamp: func(ctx context.Context, at time.Time) error { return s.store.TellKeptCheckouts(ctx, untold, at) },
 	}, nil
-}
-
-// passOn has the session that asks for the checkouts kept of a parent's
-// subsessions read again when id, the parent or one of them, was: the
-// parent or, once it is deleted or archived, the oldest of them. run is id's
-// row, nil when it was deleted.
-func (s *Service) passOn(ctx context.Context, id domain.RunID, run *domain.Run) error {
-	gone := func(r *domain.Run) bool { return r == nil || r.Status.Terminal() && r.ArchivedAt != nil }
-	oldest := func(parent domain.RunID) error {
-		below, err := s.store.KeptSubsessions(ctx, parent)
-		if err != nil {
-			return fmt.Errorf("read the kept checkouts of session %s's subsessions: %w", parent, err)
-		}
-		if len(below) > 0 && below[0].Run != id {
-			s.changed(ctx, below[0].Run)
-		}
-		return nil
-	}
-	if gone(run) {
-		if err := oldest(id); err != nil {
-			return err
-		}
-	}
-	var of domain.RunID
-	if run != nil {
-		of = run.ParentRunID
-	} else if child, err := s.store.GetChild(ctx, id); err == nil {
-		of = child.ParentRunID
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return err
-	}
-	if of == "" {
-		return nil
-	}
-	parent, err := s.store.GetRun(ctx, of)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		return fmt.Errorf("read the parent of session %s: %w", id, err)
-	}
-	switch {
-	case gone(parent):
-		return oldest(of)
-	case run != nil && run.OutcomeHeld() && run.Status.Terminal():
-		s.changed(ctx, of)
-	default:
-		// Resumed, detached or deleted, it is no longer the parent's need.
-		s.signal(of)
-	}
-	return nil
 }
 
 // keptBody words the checkouts kept of a session, own, and of its
