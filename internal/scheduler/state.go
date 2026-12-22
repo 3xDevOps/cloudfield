@@ -89,7 +89,7 @@ func publicRunStatusReason(reason string) string {
 		// shows whole.
 		return reason
 	}
-	// Only ASCII letters are lowered, so an index in lower is the same index in reason.
+	// Match the markers with ASCII case conversion.
 	ascii := []byte(reason)
 	for i, c := range ascii {
 		if 'A' <= c && c <= 'Z' {

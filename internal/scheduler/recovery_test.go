@@ -1582,16 +1582,17 @@ func TestRecoveryReadsAStoredReasonWhateverItsLetters(t *testing.T) {
 	for _, tc := range []struct {
 		name, reason string
 		status       domain.RunStatus
+		shownIdle    string
 		store        func(t *testing.T, e *testEnv, run domain.RunID, c *fakeContainer, sc *sidecar)
 	}{
-		{"an idle reason", "blocked: ȺȾ Setup Script failed", domain.RunNeedsAttention,
+		{"an idle reason", "blocked: ȺȾ Setup Script failed", domain.RunNeedsAttention, "blocked: ȺȾ Setup Script",
 			func(t *testing.T, e *testEnv, run domain.RunID, _ *fakeContainer, sc *sidecar) {
 				sc.IdleReason, sc.IdleShown = "blocked: ȺȾ Setup Script", true
 				if _, err := e.db.UpdateRunStatus(t.Context(), run, domain.RunNeedsAttention, "blocked: ȺȾ Setup Script failed", domain.ActivityNeedsYou, nil, nil); err != nil {
 					t.Fatalf("UpdateRunStatus: %v", err)
 				}
 			}},
-		{"a recorded end", "agent exited 1: ȺȾ Setup Script failed", domain.RunFailed,
+		{"a recorded end", "agent exited 1: ȺȾ Setup Script failed", domain.RunFailed, "",
 			func(_ *testing.T, _ *testEnv, _ domain.RunID, c *fakeContainer, sc *sidecar) {
 				c.exitNow(1)
 				sc.ExitObserved, sc.ExitCode = true, 1
@@ -1617,7 +1618,24 @@ func TestRecoveryReadsAStoredReasonWhateverItsLetters(t *testing.T) {
 			}
 
 			pty2 := newFakePTY()
-			startScheduler(t, e.newScheduler(t, e.rt, pty2))
+			s2 := e.newScheduler(t, e.rt, pty2)
+			startScheduler(t, s2)
+			select {
+			case <-s2.RecoveryReady():
+			case <-time.After(waitTimeout):
+				t.Fatal("recovery is not ready")
+			}
+			if tc.shownIdle != "" {
+				s2.mu.Lock()
+				var shown string
+				if entry := s2.runs[run.ID]; entry != nil && entry.idleShown {
+					shown = entry.idleReason
+				}
+				s2.mu.Unlock()
+				if shown != tc.shownIdle {
+					t.Fatalf("the recovered session's shown idle reason = %q, want %q", shown, tc.shownIdle)
+				}
+			}
 			waitFor(t, "the second session's supervision", func() bool { return pty2.session(other.ID) != nil })
 			if row := e.waitStoreStatus(t, run.ID, tc.status); row.Reason != tc.reason {
 				t.Fatalf("reason = %q, want %q", row.Reason, tc.reason)

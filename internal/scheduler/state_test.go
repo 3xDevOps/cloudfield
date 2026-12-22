@@ -153,13 +153,13 @@ func TestAPublicReasonKeepsItsMarkersWhateverItsLetters(t *testing.T) {
 		{"probe", "runtime: probe setup gate: output", "runtime: probe setup gate failed"},
 		{"script", "runtime: setup script: output", "runtime: setup script failed"},
 		{"gate", "runtime: Release Setup Gate: output", "runtime: Release Setup Gate failed"},
-		{"longer lower case before the script", "agent exited 1: Ⱥ Setup Script", "agent exited 1: Ⱥ Setup Script failed"},
-		{"longer lower case before the exit code", "ȺȾ SETUP script Exited 17: output", "ȺȾ SETUP script Exited 17"},
-		{"longer lower case before the gate exit code", "ȺȾ Release Setup Gate exited 3", "ȺȾ Release Setup Gate exited 3"},
-		{"longer lower case before the probe", "ȺȾ Probe setup gate", "ȺȾ Probe setup gate failed"},
-		{"longer lower case before the gate", "ȺȾ release setup GATE", "ȺȾ release setup GATE failed"},
-		{"shorter lower case before the script", "İẞK Setup Script: output", "İẞK Setup Script failed"},
-		{"shorter lower case before the exit code", "İẞK setup script exited 17: output", "İẞK setup script exited 17"},
+		{"script label", "agent exited 1: Ⱥ Setup Script", "agent exited 1: Ⱥ Setup Script failed"},
+		{"script status 17", "ȺȾ SETUP script Exited 17: output", "ȺȾ SETUP script Exited 17"},
+		{"gate status 3", "ȺȾ Release Setup Gate exited 3", "ȺȾ Release Setup Gate exited 3"},
+		{"probe label", "ȺȾ Probe setup gate", "ȺȾ Probe setup gate failed"},
+		{"gate label", "ȺȾ release setup GATE", "ȺȾ release setup GATE failed"},
+		{"mixed script label", "İẞK Setup Script: output", "İẞK Setup Script failed"},
+		{"mixed script status 17", "İẞK setup script exited 17: output", "İẞK setup script exited 17"},
 		{"after the script", "Setup Script: ȺİẞK", "Setup Script failed"},
 		{"after the exit code", "setup script exited 17ȺİẞK", "setup script exited 17"},
 		{"both sides", "Ⱥİ Probe Setup Gate Ⱥİ", "Ⱥİ Probe Setup Gate failed"},
@@ -173,6 +173,19 @@ func TestAPublicReasonKeepsItsMarkersWhateverItsLetters(t *testing.T) {
 				t.Fatalf("the public reason of %q is %q, want %q", tc.reason, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestPublicReasonUsesASCIIMarkers(t *testing.T) {
+	t.Parallel()
+	for reason, want := range map[string]string{
+		"probe setup gate SETUP SCRİPT exited 17": "probe setup gate failed",
+		"release setup gate SETUP SCRİPT":         "release setup gate failed",
+		"SETUP SCRİPT exited 17":                  "SETUP SCRİPT exited 17",
+	} {
+		if got := publicRunStatusReason(reason); got != want {
+			t.Errorf("the public reason of %q is %q, want %q", reason, got, want)
+		}
 	}
 }
 
