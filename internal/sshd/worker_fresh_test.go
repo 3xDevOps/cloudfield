@@ -72,7 +72,9 @@ func TestAFirstCheckoutIsStagedOnItsWorkersAdmittedLink(t *testing.T) {
 	if err = first.Send(ctx); err != nil {
 		t.Fatalf("the same checkout again = %v", err)
 	}
-	if err = first.Discard(ctx); err != nil {
+	retry := first
+	retry.Pack = nil // The previous discard dropped the pack before the placement changed.
+	if err = retry.Discard(ctx); err != nil {
 		t.Fatal(err)
 	}
 	staged := b.steps(t, 3)

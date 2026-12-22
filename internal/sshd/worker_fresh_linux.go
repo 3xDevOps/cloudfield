@@ -30,7 +30,7 @@ const packDigestPrefix = "sha256:"
 // the session's base commit, where only the create of exactly Run,
 // Generation and Create finds it. A session that returns after its
 // release is staged from its saved disks under the same binding. Every
-// field is set.
+// field is set except that a repeated discard needs no pack.
 type FirstCheckout struct {
 	Links *workeradmission.Links[*HostConn]
 	Scope workeradmission.Scope
@@ -59,7 +59,7 @@ type FirstCheckout struct {
 func (f FirstCheckout) step(op string) (linkwire.Header, *replacementWorker, error) {
 	c := f.Checkout
 	switch {
-	case f.Links == nil || f.Order.Worker == "" || f.Run == "" || f.Generation < 1 || f.Create == "" || c == nil || f.Pack == nil || f.Check == nil:
+	case f.Links == nil || f.Order.Worker == "" || f.Run == "" || f.Generation < 1 || f.Create == "" || c == nil || (op != linkwire.OpDiscard && f.Pack == nil) || f.Check == nil:
 		return linkwire.Header{}, nil, errors.New("sshd: a first checkout names its links and order, its session, generation and create, its checkout with the pack, and its check")
 	case c.GetBranch() == "" || c.GetBaseBranch() == "" || c.GetBranch() == c.GetBaseBranch() || !filepath.IsAbs(c.GetTarget()):
 		return linkwire.Header{}, nil, errors.New("sshd: a first checkout names its branch, another base branch and its place in the VM")

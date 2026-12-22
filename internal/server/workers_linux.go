@@ -251,10 +251,16 @@ func (w *workers[C]) reach(_ context.Context, worker string) (conn C, residentOn
 // r is still the stored, open reservation of its generation, with the
 // same worker, order, create and spec.
 func (w *workers[C]) staging(run domain.RunID, r workerplacement.Reservation) (workeradmission.Entry, func(context.Context) error, error) {
+	return w.stageBinding(run, r, false)
+}
+
+// A closed selection still identifies what must be discarded. It never
+// authorizes a new transfer, and a made VM precludes a discard.
+func (w *workers[C]) stageBinding(run domain.RunID, r workerplacement.Reservation, discard bool) (workeradmission.Entry, func(context.Context) error, error) {
 	none := workeradmission.Entry{}
 	generation := r.Request.Generation
-	if r.Request.Session != string(run) || r.Worker == "" || r.Request.CreateID == "" || r.Seq < 1 || r.Closed {
-		return none, nil, fmt.Errorf("the reservation is no open selection of a worker for session %s", run)
+	if r.Request.Session != string(run) || r.Worker == "" || r.Request.CreateID == "" || r.Seq < 1 || (r.Closed && !discard) {
+		return none, nil, fmt.Errorf("the reservation is no usable selection of a worker for session %s", run)
 	}
 	order, err := w.control.Assigned(w.scope, r.Worker)
 	switch {
@@ -268,7 +274,7 @@ func (w *workers[C]) staging(run domain.RunID, r workerplacement.Reservation) (w
 		switch {
 		case readErr != nil:
 			return readErr
-		case !ok || now.Closed || now.Worker != r.Worker || now.OrderRef != r.OrderRef || now.Seq != r.Seq ||
+		case !ok || (now.Closed && !discard) || (discard && now.Create.State == hostcall.StatusDone) || now.Worker != r.Worker || now.OrderRef != r.OrderRef || now.Seq != r.Seq ||
 			now.Request.CreateID != r.Request.CreateID || now.Spec != r.Spec:
 			return fmt.Errorf("generation %d of session %s is no longer reserved on worker %s as it was staged for", generation, run, r.Worker)
 		}
@@ -277,7 +283,8 @@ func (w *workers[C]) staging(run domain.RunID, r workerplacement.Reservation) (w
 }
 
 // made returns the stored reservation of generation of session once its
-// create is answered as made and it is still open.
+// create is answered as made. Closing the dispatch window does not
+// invalidate a VM confirmed after its reply was lost.
 func (w *workers[C]) made(session string, generation int64) (workerplacement.Reservation, error) {
 	r, ok, err := w.placer.Reservation(session, generation)
 	switch {
@@ -285,7 +292,7 @@ func (w *workers[C]) made(session string, generation int64) (workerplacement.Res
 		return workerplacement.Reservation{}, err
 	case !ok:
 		return workerplacement.Reservation{}, fmt.Errorf("no create is reserved for generation %d of session %s", generation, session)
-	case r.Closed:
+	case r.Closed && r.Create.State != hostcall.StatusDone:
 		return workerplacement.Reservation{}, workerplacement.ErrExpired
 	case r.Create.State != hostcall.StatusDone:
 		return workerplacement.Reservation{}, fmt.Errorf("%w: what is stored of its answer is %q", workerplacement.ErrUnsettled, r.Create.State)
@@ -303,7 +310,18 @@ func (w *workers[C]) admitted(ctx context.Context, session string, generation in
 	if err != nil {
 		return workercapture.Admitted{}, err
 	}
-	statement, _ := r.Statement()
+	return w.admissionOf(ctx, r)
+}
+
+// admissionOf also serves reconciliation, where the worker may have
+// admitted the create before the controller lost its reply.
+func (w *workers[C]) admissionOf(ctx context.Context, r workerplacement.Reservation) (workercapture.Admitted, error) {
+	statement, selected := r.Statement()
+	if !selected || r.Operator != w.placing.Operator || statement.Cell != w.placing.Cell || statement.Team != w.placing.Team ||
+		statement.Controller != w.placing.Controller || statement.Epoch != w.placing.Epoch || statement.CreateID == "" {
+		return workercapture.Admitted{}, workerplacement.ErrNoSelection
+	}
+	session, generation := statement.Session, statement.Generation
 	conn, _, err := w.reach(ctx, r.Worker)
 	if err != nil {
 		return workercapture.Admitted{}, err

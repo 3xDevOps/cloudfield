@@ -148,6 +148,7 @@ type workerSite struct {
 	now      time.Time
 	host     ed25519.PrivateKey
 	identity ed25519.PrivateKey
+	records  workerplacement.Dir
 	source   *viewSource
 	policy   *operator.Policy
 	limits   *operator.SignedLimits
@@ -246,7 +247,9 @@ func newWorkerSite(t *testing.T) *workerSite {
 		Service:     fleetlink.Endpoint{URL: srv.URL, Pin: "sha256:" + base64.RawURLEncoding.EncodeToString(pin[:])},
 		Certificate: tls.Certificate{Certificate: [][]byte{der}, PrivateKey: s.host}, Path: "/test/select",
 	}
-	s.workers, err = newWorkers[*workerEnd](s.cfg, t.TempDir(), s.host, s.policy, func(context.Context, workerplacement.Scope, string, int64) error { return s.used }, func(error) {})
+	dir := t.TempDir()
+	s.records = workerplacement.Dir(filepath.Join(dir, "workers", "reservations"))
+	s.workers, err = newWorkers[*workerEnd](s.cfg, dir, s.host, s.policy, func(context.Context, workerplacement.Scope, string, int64) error { return s.used }, func(error) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -644,5 +647,61 @@ func TestAStageGoesOutUnderItsReservationsOrder(t *testing.T) {
 	}
 	if err = check(ctx); err != nil {
 		t.Fatalf("the reservation still stands with the link gone: %v", err)
+	}
+}
+
+func TestClosedWorkerCreateCanBeDiscardedOrSettled(t *testing.T) {
+	s := newWorkerSite(t)
+	s.allow(1, 8<<30, false)
+	ctx := t.Context()
+	go s.control.Run(ctx)
+	end := &workerEnd{}
+	defer s.link(end)()
+	want, spec := session("run-1", 1.5)
+	r, err := s.placer.Select(ctx, want, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func() {
+		t.Helper()
+		r.Revision++
+		if saveErr := s.records.Save(r); saveErr != nil {
+			t.Fatal(saveErr)
+		}
+	}
+	r.Closed = true
+	save()
+	if _, _, err = s.staging("run-1", r); err == nil {
+		t.Fatal("a closed create could stage new bytes")
+	}
+	_, check, err := s.stageBinding("run-1", r, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := check(ctx); err != nil {
+		t.Fatalf("discard of an expired unsent create: %v", err)
+	}
+	r.Create.State = workerplacement.Sent
+	save()
+	if _, err := s.made("run-1", 1); err == nil {
+		t.Fatal("an unanswered create counted as made")
+	}
+	end.admission = workercheck.Admission{
+		Under: workercheck.UnderOrder, GrantID: workersRef, Epoch: 3, Seq: 5, CreateID: "another", CreatedAt: signed.At(s.now),
+	}
+	if _, err := s.admissionOf(ctx, r); err == nil {
+		t.Fatal("accepted evidence from another create")
+	}
+	end.admission.CreateID = r.Request.CreateID
+	if _, err := s.admissionOf(ctx, r); err != nil {
+		t.Fatalf("evidence for a lost answer: %v", err)
+	}
+	r.Create.State = hostcall.StatusDone
+	save()
+	if err := check(ctx); err == nil {
+		t.Fatal("a discard still stood after the create was settled as made")
+	}
+	if _, err := s.admitted(ctx, "run-1", 1); err != nil {
+		t.Fatalf("settled after expiry: %v", err)
 	}
 }

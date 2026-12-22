@@ -273,12 +273,12 @@ func (p *checkoutPacks) drop(run string, generation int64) error {
 // worker r selected: the checkout that create's spec names, with the pack
 // kept for it. Nothing is bound for a worker that is not shown to run
 // this server's build, whatever selected it.
-func (s *workerSessions) first(ctx context.Context, run domain.RunID, r workerplacement.Reservation) (sshd.FirstCheckout, error) {
+func (s *workerSessions) first(ctx context.Context, run domain.RunID, r workerplacement.Reservation, discard bool) (sshd.FirstCheckout, error) {
 	none := sshd.FirstCheckout{}
 	if err := s.eligible(ctx, r.Worker); err != nil {
 		return none, err
 	}
-	order, check, err := s.staging(run, r)
+	order, check, err := s.stageBinding(run, r, discard)
 	if err != nil {
 		return none, err
 	}
@@ -287,19 +287,22 @@ func (s *workerSessions) first(ctx context.Context, run domain.RunID, r workerpl
 	if err != nil {
 		return none, err
 	}
-	open, size, err := s.packs.open(string(run), generation, checkout.GetPackDigest())
-	if err != nil {
-		return none, err
-	}
-	return sshd.FirstCheckout{
+	f := sshd.FirstCheckout{
 		Links: s.control.Links, Scope: s.scope, Order: order, Run: run, Generation: generation, Create: r.Request.CreateID,
-		Checkout: checkout, Pack: open, PackSize: size, Check: check,
-	}, nil
+		Checkout: checkout, Check: check,
+	}
+	if !discard {
+		f.Pack, f.PackSize, err = s.packs.open(string(run), generation, checkout.GetPackDigest())
+		if err != nil {
+			return none, err
+		}
+	}
+	return f, nil
 }
 
 // stage is workerlifecycle.Config.Stage.
 func (s *workerSessions) stage(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error {
-	f, err := s.first(ctx, run, r)
+	f, err := s.first(ctx, run, r, false)
 	if err != nil {
 		return err
 	}
@@ -309,7 +312,7 @@ func (s *workerSessions) stage(ctx context.Context, run domain.RunID, r workerpl
 // unstage is workerlifecycle.Config.Unstage. The pack goes only once the
 // worker answered that it holds nothing staged for the create.
 func (s *workerSessions) unstage(ctx context.Context, run domain.RunID, r workerplacement.Reservation) error {
-	f, err := s.first(ctx, run, r)
+	f, err := s.first(ctx, run, r, true)
 	if err != nil {
 		return err
 	}
@@ -343,7 +346,7 @@ func madeCreate(made workerplacement.Reservation, ok bool, scope workerplacement
 // the generation that was released, and the worker r selected takes
 // exactly that for the create r is of.
 func (s *workerSessions) stageSaved(ctx context.Context, run domain.RunID, r workerplacement.Reservation, src store.WorkerReturn) error {
-	f, err := s.first(ctx, run, r)
+	f, err := s.first(ctx, run, r, false)
 	if err != nil {
 		return err
 	}
