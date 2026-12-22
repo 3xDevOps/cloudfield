@@ -91,7 +91,11 @@ func guestNetwork(index int) *guest.Network {
 	return &guest.Network{Address: netip.PrefixFrom(guestAddr, 30), Gateway: host}
 }
 
-// allocateNet returns the lowest index no recorded or reserved VM holds.
+// allocateNet returns the lowest index no recorded or reserved VM holds,
+// and no team's tap rules hold for a VM whose record cannot be read.
+// On a machine that keeps teams apart it gives none while a VM's record
+// cannot be read and the network its unit may still run on is not known:
+// the next VM, of any team, would be given that network.
 // The caller releases the reservation once the record is stored.
 func (e *engine) allocateNet() (int, error) {
 	e.netMu.Lock()
@@ -100,26 +104,49 @@ func (e *engine) allocateNet() (int, error) {
 	for index := range e.reserved {
 		used[index] = true
 	}
+	teams := e.cfg.Teams != nil
 	keys, err := e.keys()
+	if teams {
+		// keys leaves out a VM whose record it could not look for.
+		keys, err = e.folders()
+	}
 	if err != nil {
 		return 0, err
 	}
 	for _, key := range keys {
-		rec, err := e.load(key)
-		if errors.Is(err, errRecordRefused) {
-			// Its unit may still hold the tap its last launch named.
-			l, _ := readLaunch(e.dir(key))
+		rec, loadErr := e.load(key)
+		if loadErr == nil {
+			used[rec.Net] = true
+			continue
+		}
+		if teams && errors.Is(loadErr, runtime.ErrNotFound) {
+			// A folder with no record: a create holds its reservation, and a
+			// destroy removes the record only once the unit is down.
+			continue
+		}
+		known := false
+		if e.teamTaps != nil {
+			// Its unit may still run on the network a team's hold names for it.
+			if index, held := e.teamTaps.nets[key]; held {
+				used[index], known = true, true
+			}
+		}
+		if errors.Is(loadErr, errRecordRefused) {
+			// Its unit may still hold the tap its last launch named; a launch
+			// that named none was an offline VM's.
+			l, launchErr := readLaunch(e.dir(key))
 			tap, _ := argField(l.Args, "--net", "tap")
 			if index, atoiErr := strconv.Atoi(strings.TrimPrefix(strings.TrimPrefix(tap, egressTapPrefix), tapPrefix)); atoiErr == nil {
 				used[index] = true
 			}
-			continue
+			known = known || launchErr == nil
 		}
-		if err != nil {
-			slog.Warn("vm runtime: skip an unreadable VM record when allocating a network", "vm", key, "error", err)
-			continue
+		if teams && !known {
+			return 0, fmt.Errorf("vm runtime: no VM is given a network while the record of VM %s cannot be read, since the network its unit may still run on would count as free; destroy that VM or restore its record: %w", key, loadErr)
 		}
-		used[rec.Net] = true
+		if !errors.Is(loadErr, errRecordRefused) {
+			slog.Warn("vm runtime: skip an unreadable VM record when allocating a network", "vm", key, "error", loadErr)
+		}
 	}
 	for index := 1; index < maxNets; index++ {
 		if !used[index] {
@@ -245,6 +272,20 @@ table inet {{.Table}} {
 func (e *engine) ensureNetwork(ctx context.Context) error {
 	e.netMu.Lock()
 	defer e.netMu.Unlock()
+	return e.ensureNetworkLocked(ctx)
+}
+
+// ensureNetworkLocked is ensureNetwork for a caller holding netMu.
+func (e *engine) ensureNetworkLocked(ctx context.Context) error {
+	if err := e.loadFirewallLocked(ctx); err != nil {
+		return err
+	}
+	return e.finishNetworkLocked(ctx)
+}
+
+// loadFirewallLocked replaces the VM firewall, for a caller holding netMu.
+// The load is its last step: an error leaves the table that was loaded.
+func (e *engine) loadFirewallLocked(ctx context.Context) error {
 	if err := e.run(ctx, "sysctl", "-q", "-w", "net.ipv4.ip_forward=1"); err != nil {
 		return err
 	}
@@ -286,9 +327,12 @@ func (e *engine) ensureNetwork(ctx context.Context) error {
 	if err = writeFileAtomic(e.root, path, []byte(rules.String())); err != nil {
 		return err
 	}
-	if err = e.run(ctx, "nft", "-f", path); err != nil {
-		return err
-	}
+	return e.run(ctx, "nft", "-f", path)
+}
+
+// finishNetworkLocked is what ensureNetworkLocked sets up once the firewall
+// is loaded.
+func (e *engine) finishNetworkLocked(ctx context.Context) error {
 	// A DROP policy, as Docker sets on FORWARD and ufw on INPUT, would drop
 	// what the table lets through; without the table it drops VM traffic.
 	for _, chain := range []string{"INPUT", "FORWARD"} {
@@ -296,9 +340,12 @@ func (e *engine) ensureNetwork(ctx context.Context) error {
 		if e.run(ctx, "iptables", append([]string{"-w", "-t", "filter", "-C"}, rule...)...) == nil {
 			continue
 		}
-		if err = e.run(ctx, "iptables", append([]string{"-w", "-t", "filter", "-I"}, rule...)...); err != nil {
+		if err := e.run(ctx, "iptables", append([]string{"-w", "-t", "filter", "-I"}, rule...)...); err != nil {
 			return err
 		}
+	}
+	if e.teamTaps != nil {
+		return e.teamTaps.reload(ctx)
 	}
 	return nil
 }
