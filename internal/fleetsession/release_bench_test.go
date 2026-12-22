@@ -27,6 +27,19 @@ func NewReleaseBench(t *testing.T) *ReleaseBench { return &ReleaseBench{newRelea
 
 func (b *ReleaseBench) Residents() *Residents { return b.r.service }
 
+// Sessions is the session path the machine's Residents answer on.
+func (b *ReleaseBench) Sessions() *Sessions { return b.r.s }
+
+// TakeNew has the machine take a new VM for ReleaseTeam: its limits are
+// put in force and its self-test passes.
+func (b *ReleaseBench) TakeNew(t *testing.T) {
+	t.Helper()
+	if err := b.r.limit(b.r.s, teamA, 1); err != nil {
+		t.Fatal(err)
+	}
+	b.r.s.LocalReady(true)
+}
+
 // Link is the context of a call on the controller's link, and the link's
 // epoch.
 func (b *ReleaseBench) Link() (context.Context, int64) { return b.r.ctx, b.r.link.Epoch }

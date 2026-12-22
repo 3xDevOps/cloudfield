@@ -35,6 +35,13 @@ type teamEnd struct {
 
 func newTeamEnd(t *testing.T, checkout []byte) *teamEnd {
 	t.Helper()
+	return newTeamEndWith(t, checkout, func(*fleetsession.ReleaseBench) *teamend.Stage { return nil })
+}
+
+// newTeamEndWith is newTeamEnd with the stage end that staged makes for
+// the bench.
+func newTeamEndWith(t *testing.T, checkout []byte, staged func(*fleetsession.ReleaseBench) *teamend.Stage) *teamEnd {
+	t.Helper()
 	b := fleetsession.NewReleaseBench(t)
 	exports, err := b.Residents().Exports(flattened{checkout}, b.Dir())
 	if err != nil {
@@ -42,7 +49,7 @@ func newTeamEnd(t *testing.T, checkout []byte) *teamEnd {
 	}
 	budgets := linkwire.ExportBudgets{Header: time.Minute, Idle: time.Minute, Answer: time.Minute}
 	tunnel := teamend.Streams{
-		Residents: b.Residents(), Export: &teamend.Export{Source: exports, Budgets: budgets},
+		Residents: b.Residents(), Export: &teamend.Export{Source: exports, Budgets: budgets}, Stage: staged(b),
 	}.Tunnel(b.Handle())
 
 	_, hostKey, err := ed25519.GenerateKey(rand.Reader)
