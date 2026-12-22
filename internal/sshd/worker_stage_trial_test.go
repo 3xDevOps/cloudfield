@@ -74,14 +74,18 @@ func newStageTrial(t *testing.T) *stageTrial {
 	}
 	host, pinned := env.TurnOn(t)
 	s := &stageTrial{env: env, host: host, data: t.TempDir()}
-	s.provider = &stageProvider{Provider: workerdisks.New(s.data, nil, stageName, stageTarget), checkouts: map[string][]byte{}, bound: map[string]hostvm.Binding{}}
-	t.Cleanup(func() { _ = s.provider.Close() })
-	packs, err := sharedhost.StageDir(s.data, stageTeam)
+	staged, err := sharedhost.StageDir(s.data, stageTeam)
 	if err != nil {
 		t.Fatal(err)
 	}
+	packs := &hoststage.Stager{Dir: staged, MinFree: -1}
+	s.provider = &stageProvider{
+		Provider: workerdisks.New(s.data, nil, stageName, stageTarget), packs: packs,
+		checkouts: map[string][]byte{}, bound: map[string]hostvm.Binding{},
+	}
+	t.Cleanup(func() { _ = s.provider.Close() })
 	s.end = &stageEnd{
-		team: stageTeam, disks: s.provider, packs: &hoststage.Stager{Dir: packs, MinFree: -1}, scratch: t.TempDir(),
+		team: stageTeam, disks: s.provider, packs: packs, scratch: t.TempDir(),
 		vms: &stageVMs{vms: map[string]*stageVM{}}, guests: map[string]guestpb.GitClient{},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -430,6 +434,63 @@ func TestStageOnAnAdmittedLinkToAnEmptyDestination(t *testing.T) {
 	s.nothingHeld(t)
 	if _, refused := s.end.seen(); len(refused) != 3 {
 		t.Fatalf("the worker refused %d steps, want the misnamed, the changed and the second: %v", len(refused), refused)
+	}
+}
+
+// A session whose checkout was parked is restored by its stage alone, also
+// as the first step to reach a destination that holds nothing of the team:
+// the pack of the checkout's base commit goes with the parked image, since
+// the worker makes no checkout without it, and no checkout is made anew.
+func TestStageAParkedCheckoutFirstOnAnEmptyDestination(t *testing.T) {
+	t.Parallel()
+	s := newStageTrial(t)
+	ctx := t.Context()
+	w := s.worker(&stageChecks{})
+	s.view(t, s.row)
+	s.admit(t, nil)
+	staged := s.end.packs.PackPath(w.checkout.GetCommit())
+	if _, err := os.Lstat(staged); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the destination's staged pack before any step: %v", err)
+	}
+
+	state := bytes.Repeat([]byte("the session's state "), 4096)
+	checkout := bytes.Repeat([]byte("the parked checkout "), 4096)
+	parked := stageRestore(state)
+	parked.Park = &artifact.Park{Point: parked.Point, Checkout: stageDst.Source.Run, Readable: true}
+	parked.Park.Size, parked.Park.Disk = int64(len(checkout)), sha256.Sum256(checkout)
+	parked.Checkout = bytes.NewReader(checkout)
+	if err := w.Stage(ctx, stageDst, parked); err != nil {
+		_, refused := s.end.seen()
+		t.Fatalf("a parked checkout staged first: %v, the worker refused %v", err, refused)
+	}
+	if kept := s.staged(t); !bytes.Equal(kept, state) || !bytes.Equal(s.provider.checkout(stageCreate), checkout) {
+		t.Fatalf("the worker keeps %d bytes of state and %d of the checkout", len(kept), len(s.provider.checkout(stageCreate)))
+	}
+	if pack, err := os.ReadFile(staged); err != nil || !bytes.Equal(pack, w.pack) {
+		t.Fatalf("the staged pack: %d bytes, %v", len(pack), err)
+	}
+	held, err := s.provider.Held(stageTeam, string(stageDst.Source.Run), stageDst.Generation)
+	if err != nil || held.Create != stageCreate {
+		t.Fatalf("after the stage the session's disks are held as %+v, %v", held, err)
+	}
+	if prepared := s.provider.preparedFor(); len(prepared) != 0 {
+		t.Fatalf("checkouts were made anew for %q", prepared)
+	}
+	s.end.vms.mu.Lock()
+	made := len(s.end.vms.vms)
+	s.end.vms.mu.Unlock()
+	if made != 0 {
+		t.Fatalf("%d VMs were made for a parked checkout, which takes no git work", made)
+	}
+	if _, refused := s.end.seen(); len(refused) != 0 {
+		t.Fatalf("the worker refused %v", refused)
+	}
+
+	if err = w.Discard(ctx, stageDst); err != nil {
+		t.Fatal(err)
+	}
+	if kept := s.staged(t); kept != nil || s.provider.checkout(stageCreate) != nil {
+		t.Fatal("the discard left a staged disk")
 	}
 }
 

@@ -137,9 +137,15 @@ func seedGit(t *testing.T, dir string, stdin []byte, args ...string) []byte {
 // checkout a create of that commit names.
 func seedPack(t *testing.T) ([]byte, *hostpb.CheckoutStage) {
 	t.Helper()
+	return seedPackOf(t, "a staged checkout\n")
+}
+
+// seedPackOf is seedPack for a commit whose one file holds readme.
+func seedPackOf(t *testing.T, readme string) ([]byte, *hostpb.CheckoutStage) {
+	t.Helper()
 	seed := t.TempDir()
 	seedGit(t, seed, nil, "init", "--quiet", "--initial-branch=main")
-	if err := os.WriteFile(filepath.Join(seed, "README.md"), []byte("a staged checkout\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(seed, "README.md"), []byte(readme), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	seedGit(t, seed, nil, "add", ".")
@@ -425,7 +431,9 @@ func TestKVMWorkerDisksRestoreAReleasedSessionOnAnotherMachine(t *testing.T) {
 
 	// The destination runs an unrelated session of the team from before
 	// the images arrive.
-	unrelated := hostvm.Binding{Team: kvmTeam, Run: other, Generation: 1, Create: "create-other", Checkout: onBranch(stage, "work/other")}
+	// Neither it nor the third session is released: each run of the test
+	// has branches of its own for them.
+	unrelated := hostvm.Binding{Team: kvmTeam, Run: other, Generation: 1, Create: "create-other", Checkout: onBranch(stage, "work/"+other)}
 	if err = dst.provider.Prepare(ctx, unrelated); err != nil {
 		t.Fatal(err)
 	}
@@ -453,7 +461,7 @@ func TestKVMWorkerDisksRestoreAReleasedSessionOnAnotherMachine(t *testing.T) {
 	// The images are installed while a third checkout is prepared.
 	prepared := make(chan error, 1)
 	go func() {
-		prepared <- dst.provider.Prepare(ctx, hostvm.Binding{Team: kvmTeam, Run: third, Generation: 1, Create: "create-third", Checkout: onBranch(stage, "work/third")})
+		prepared <- dst.provider.Prepare(ctx, hostvm.Binding{Team: kvmTeam, Run: third, Generation: 1, Create: "create-third", Checkout: onBranch(stage, "work/"+third)})
 	}()
 	if err = dst.provider.StageState(ctx, second, []string{kvmStateName}, imageOf(t, stateCopy)); err != nil {
 		t.Fatal(err)
@@ -504,5 +512,29 @@ func TestKVMWorkerDisksRestoreAReleasedSessionOnAnotherMachine(t *testing.T) {
 	}
 	if _, err = dst.provider.Held(kvmTeam, third, 1); err != nil {
 		t.Fatalf("after the release the prepared checkout: %v", err)
+	}
+
+	// The released session's branch is free on the destination again, from
+	// a base branch that has moved on and with the other two sessions held:
+	// its next create is prepared, discarded and prepared again.
+	newer, moved := seedPackOf(t, fmt.Sprintf("a later commit %d\n", stamp))
+	dst.receive(t, newer, moved)
+	again := hostvm.Binding{Team: kvmTeam, Run: run, Generation: 3, Create: "create-4", Checkout: moved}
+	for range 2 {
+		if err = dst.provider.Prepare(ctx, again); err != nil {
+			t.Fatalf("the released session's next generation on its branch: %v", err)
+		}
+		if _, err = dst.provider.Bound(ctx, again); err != nil {
+			t.Fatal(err)
+		}
+		if err = dst.provider.Discard(ctx, again); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inGuest(t, otherVsock, `test "$(cat `+kvmTarget+`/theirs.txt)" = theirs && test "$(cat `+kvmTarget+`/README.md)" = "a staged checkout"`)
+	for _, kept := range []string{other, third} {
+		if _, err = dst.provider.Held(kvmTeam, kept, 1); err != nil {
+			t.Fatalf("after the discards the disks of %s: %v", kept, err)
+		}
 	}
 }

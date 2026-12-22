@@ -285,10 +285,12 @@ type stageDisks interface {
 // stageProvider is a worker's disks with the steps that need an image
 // store and a checkout's disk stood in: each keeps what it was given,
 // checked as the provider checks an image, and a session whose checkout
-// was made is held under the key the provider gives it. The state disk is
-// the provider's own.
+// was made is held under the key the provider gives it. As the provider
+// does, it makes no checkout whose pack is not staged for the team under
+// the digest the checkout names. The state disk is the provider's own.
 type stageProvider struct {
 	*workerdisks.Provider
+	packs *hoststage.Stager
 
 	mu        sync.Mutex
 	checkouts map[string][]byte
@@ -306,7 +308,21 @@ func (p *stageProvider) Held(team teamkey.Key, run string, generation int64) (wo
 	return workerdisks.Held{Create: b.Create, Run: run, Checkout: guest.Checkout{Key: team.String() + "-" + run}}, nil
 }
 
+func (p *stageProvider) packed(c *hostpb.CheckoutStage) error {
+	pack, err := os.ReadFile(p.packs.PackPath(c.GetCommit()))
+	if err != nil {
+		return fmt.Errorf("no pack is staged for commit %s: %w", c.GetCommit(), err)
+	}
+	if sum := sha256.Sum256(pack); "sha256:"+hex.EncodeToString(sum[:]) != c.GetPackDigest() {
+		return fmt.Errorf("the pack staged for commit %s is not of the checkout's digest", c.GetCommit())
+	}
+	return nil
+}
+
 func (p *stageProvider) StageCheckout(_ context.Context, b hostvm.Binding, image workerdisks.Image) error {
+	if err := p.packed(b.Checkout); err != nil {
+		return err
+	}
 	data, err := io.ReadAll(image.Data)
 	if err != nil {
 		return err
@@ -321,6 +337,9 @@ func (p *stageProvider) StageCheckout(_ context.Context, b hostvm.Binding, image
 }
 
 func (p *stageProvider) Prepare(_ context.Context, b hostvm.Binding) error {
+	if err := p.packed(b.Checkout); err != nil {
+		return err
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.prepared, p.bound[b.Run] = append(p.prepared, b.Create), b
