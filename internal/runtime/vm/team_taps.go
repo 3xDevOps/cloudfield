@@ -135,7 +135,8 @@ type tapInventory struct {
 
 // inventory reads each held team's taps from the VM records, for a caller
 // holding netMu: a VM is its team's by the place of its key, and its tap
-// is the one its record's network names. A VM whose record cannot be read
+// is the one its record's network names; records of one team that name one
+// network hold each tap they name. A VM whose record cannot be read
 // keeps the tap the last rules held for it until it reads again or its
 // folder is gone: its unit may still run. A record that reads and names
 // that network takes nothing from the hold, which then is the stricter of
@@ -151,7 +152,7 @@ func (t *TeamTaps) inventory() (tapInventory, error) {
 	type claim struct {
 		keys  []string
 		teams []teamkey.Key
-		tap   string
+		taps  []string
 	}
 	claims := map[int]*claim{}
 	var kept []string
@@ -174,10 +175,13 @@ func (t *TeamTaps) inventory() (tapInventory, error) {
 		}
 		c := claims[rec.Net]
 		if c == nil {
-			c = &claim{tap: tapName(rec.Net, rec.Egress)}
+			c = &claim{}
 			claims[rec.Net] = c
 		}
 		c.keys = append(c.keys, key)
+		if tap := tapName(rec.Net, rec.Egress); !slices.Contains(c.taps, tap) {
+			c.taps = append(c.taps, tap)
+		}
 		if !slices.Contains(c.teams, team) {
 			c.teams = append(c.teams, team)
 		}
@@ -233,7 +237,9 @@ func (t *TeamTaps) inventory() (tapInventory, error) {
 		if t.holds[c.teams[0]] == tapsOpen {
 			continue
 		}
-		add(t.holds[c.teams[0]], c.tap)
+		for _, tap := range c.taps {
+			add(t.holds[c.teams[0]], tap)
+		}
 		for _, key := range c.keys {
 			inv.nets[key] = index
 		}
