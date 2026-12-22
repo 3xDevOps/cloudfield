@@ -356,9 +356,16 @@ func TestAutoUpdateKeepsANewerClientInstalledMeanwhile(t *testing.T) {
 
 func TestUpdateByHandHoldsTheUpdateLock(t *testing.T) {
 	self := filepath.Join(t.TempDir(), "aether")
-	old := selfUpdate
+	stale, old := filepath.Join(filepath.Dir(self), ".aether.update-123"), selfUpdate
+	at := time.Now().Add(-2 * time.Hour)
+	if err := errors.Join(os.WriteFile(stale, nil, 0o600), os.Chtimes(stale, at, at)); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { selfUpdate = old })
 	selfUpdate = func(context.Context, string, string) ([]string, error) {
+		if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the stale staged file was kept (%v)", err)
+		}
 		if _, err := selfupdate.Lock(self, 10*time.Millisecond); !errors.Is(err, selfupdate.ErrLocked) {
 			t.Errorf("lock during the update = %v, want it held", err)
 		}
@@ -366,6 +373,26 @@ func TestUpdateByHandHoldsTheUpdateLock(t *testing.T) {
 	}
 	if _, err := updateLocked(t.Context(), "", "v1.2.0", self); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestUpdateByHandGoesOnWithoutALockFile(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root opens any file")
+	}
+	self := filepath.Join(t.TempDir(), "aether")
+	if err := os.WriteFile(filepath.Join(filepath.Dir(self), ".aether.update.lock"), nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	old := selfUpdate
+	t.Cleanup(func() { selfUpdate = old })
+	ran := false
+	selfUpdate = func(context.Context, string, string) ([]string, error) {
+		ran = true
+		return nil, nil
+	}
+	if _, err := updateLocked(t.Context(), "", "v1.2.0", self); err != nil || !ran {
+		t.Fatalf("update = %v, ran %v; want it to go on", err, ran)
 	}
 }
 
@@ -409,6 +436,14 @@ func TestAConfirmationCountsAsReadInput(t *testing.T) {
 	}
 }
 
+func TestAutoUpdateLeavesAPipeReadByPathToThePerson(t *testing.T) {
+	o := newOutdated(t, releasedAsset)
+	stdout, stderr, code := o.run(t, "A=B\n", "workspace", "env", "import", "/dev/stdin")
+	if code != 1 || stdout != "" || stderr != "aether: updated to v1.1.0; run the command again\n" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
 // A command that reads os.Stdin itself would be run again with its input
 // gone. The files here hand it to a child or read it only once the server
 // has answered.
@@ -433,7 +468,7 @@ func TestCommandsReadStdinThroughTheSharedReader(t *testing.T) {
 
 // By version alone beta.2 sorts below nightly.9; their builds decide.
 func TestInstalledBehindOrdersByBuild(t *testing.T) {
-	rel := releasetest.Serve(t, "v1.1.0", nil)
+	rel := releasetest.Serve(t, "v1.1.0", map[string][]byte{assetFor(): []byte(releasedAsset)})
 	rel.SetBuild("v1.1.0-nightly.9", selfupdate.ChannelNightly, 420, 0)
 	rel.SetBuild("v1.1.0-beta.2", selfupdate.ChannelBeta, 430, 0)
 	for _, tc := range []struct {

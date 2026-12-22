@@ -34,3 +34,12 @@ var readHidden = func(fd int) ([]byte, error) {
 	stdinRead.Store(true)
 	return term.ReadPassword(fd)
 }
+
+// readNamedFile is os.ReadFile for a path the person gave. A pipe there,
+// such as /dev/stdin, is empty once read, so it counts as standard input.
+func readNamedFile(path string) ([]byte, error) {
+	if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
+		stdinRead.Store(true)
+	}
+	return os.ReadFile(path)
+}
