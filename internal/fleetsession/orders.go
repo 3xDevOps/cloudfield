@@ -133,8 +133,12 @@ func (r *Residents) Create(ctx context.Context, statement string, req *hostpb.Ca
 		}
 		// Before the checks write the create down: a create the machine's
 		// accounts give no floor uses no generation.
+		var adds int64
+		if adds, err = r.adds(l.Team, run); err != nil {
+			return nil, errUnread
+		}
 		var noFloor *errNoFloor
-		if settle, err = r.floor(l.Team, run, generation, wakepool.Start, s.CreateID, 1); errors.As(err, &noFloor) {
+		if settle, err = r.floor(l.Team, run, generation, wakepool.Start, s.CreateID, adds); errors.As(err, &noFloor) {
 			reply.Error, reply.RefusedClass = noFloor.Error(), string(noFloor.class)
 			return reply, nil
 		} else if err != nil {

@@ -42,7 +42,7 @@ func reopened(t *testing.T, h *lot, b *accountBench) *Accounts {
 			s, ok := b.shares[team]
 			return s, ok, nil
 		},
-		Census: h.service.Census(h.yard.List),
+		Census: h.service.Census(h.yard.List, nil),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -255,7 +255,7 @@ func TestARestartWeighsEachTeamFromAccountsOpenedBeforeItsLimits(t *testing.T) {
 				s, ok := b.shares[team]
 				return s, ok, nil
 			},
-			Census: CensusOf(records, h.yard.List),
+			Census: CensusOf(records, h.yard.List, nil),
 		})
 		if err != nil {
 			return err
@@ -494,4 +494,69 @@ func TestARetryOfACreateWrittenDownAndNeverMadeMakesNothing(t *testing.T) {
 	if _, held := a.Holding(id); held {
 		t.Error("the refused retry took a floor")
 	}
+}
+
+// A pause gives the session's floor up and a resume asks for one again,
+// once however often it is sent. A resume that gets none is refused with
+// the line it crossed and leaves the VM paused.
+func TestAPauseGivesTheFloorUpAndAResumeAsksForItAgain(t *testing.T) {
+	h := newLot(t, true)
+	a, _ := accounted(t, h, teamA, teamB)
+	ctx, _ := h.on(teamA, firstOfA)
+	other, _ := h.on(teamB, onlyOfB)
+	id := wakepool.ID{Team: teamA, Session: "run-1"}
+	if reply := h.create(ctx, h.stated(teamA, firstOfA, nil), createCall("op-create", 2)); reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("the create = %v", reply)
+	}
+	if reply := h.boot(ctx, bootCall("op-boot", 3)); reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("the first boot = %v", reply)
+	}
+	call := func(op, opID string, seq int64) *hostpb.CallReply {
+		t.Helper()
+		reply, err := h.service.Call(ctx, &hostpb.CallRequest{OpId: opID, RunId: "run-1", Generation: 1, Seq: seq, Op: op})
+		if err != nil {
+			t.Fatalf("the %s %s: %v", op, opID, err)
+		}
+		return reply
+	}
+	holds := func(when string, want bool) {
+		t.Helper()
+		if _, held := a.Holding(id); held != want {
+			t.Fatalf("%s the session holds a floor: %v, want %v", when, held, want)
+		}
+	}
+	paused := func() bool {
+		h.yard.mu.Lock()
+		defer h.yard.mu.Unlock()
+		return h.yard.vms[teamA+"-run-1"].Paused
+	}
+
+	if reply := call("pause", "op-pause", 4); reply.GetStatus() != hostcall.StatusDone || !paused() {
+		t.Fatalf("the pause = %v", reply)
+	}
+	holds("once paused", false)
+	if reply := call("resume", "op-resume", 5); reply.GetStatus() != hostcall.StatusDone || paused() {
+		t.Fatalf("the resume = %v", reply)
+	}
+	holds("once resumed", true)
+	if reply := call("resume", "op-resume", 5); reply.GetStatus() != hostcall.StatusDone || !reply.GetRepeat() {
+		t.Fatalf("the same resume again = %v", reply)
+	}
+	holds("after the same resume again", true)
+	if use, err := a.Use(); err != nil || use.Awake+use.InFlight != 1 {
+		t.Fatalf("a resume sent twice holds %+v, %v", use, err)
+	}
+
+	if reply := call("pause", "op-pause-2", 6); reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("the second pause = %v", reply)
+	}
+	holds("once paused again", false)
+	if reply := h.create(other, h.stated(teamB, onlyOfB, nil), createCall("op-create", 2)); reply.GetStatus() != hostcall.StatusDone {
+		t.Fatalf("another team's create once the floor is free = %v", reply)
+	}
+	refused := call("resume", "op-resume-2", 7)
+	if refused.GetStatus() != hostcall.StatusRefused || refused.GetRefusedClass() == "" || !paused() {
+		t.Fatalf("a resume with no floor left = %v, paused %v", refused, paused())
+	}
+	holds("after a resume that got no floor", false)
 }

@@ -26,15 +26,35 @@ import (
 // Awake is a VM whose unit is up or that is booting, and is not paused.
 // A team's sandboxes are its VMs the engine lists. A worker makes no
 // member VM.
-func (r *Residents) Census(list func(context.Context) ([]vm.VM, error)) func() (Census, error) {
-	return CensusOf(r.sessions.worker.Residents, list)
+func (r *Residents) Census(list func(context.Context) ([]vm.VM, error), staged func() ([]Staged, error)) func() (Census, error) {
+	return CensusOf(r.sessions.worker.Residents, list, staged)
+}
+
+// Staged is one session whose disks are on this machine for a create,
+// whether or not a VM was made of them.
+type Staged struct {
+	Team    teamkey.Key
+	Session string
 }
 
 // CensusOf is Residents.Census over records, which reads the VM records
 // the machine's checks hold: for what counts the machine before it has a
 // session path, as Parts.Loaded is given it.
-func CensusOf(records func() []workercheck.Resident, list func(context.Context) ([]vm.VM, error)) func() (Census, error) {
+//
+// staged, when not nil, lists the sessions whose disks are on the machine:
+// one with no VM in the engine's list counts as a sandbox of its team too,
+// so a session's disks are counted from when they are staged, and once.
+func CensusOf(records func() []workercheck.Resident, list func(context.Context) ([]vm.VM, error), staged func() ([]Staged, error)) func() (Census, error) {
 	return func() (Census, error) {
+		// Before the list: disks staged between the two reads are missed
+		// here and counted by the start that stages them, never twice.
+		var disks []Staged
+		if staged != nil {
+			var stagedErr error
+			if disks, stagedErr = staged(); stagedErr != nil {
+				return Census{}, fmt.Errorf("fleet sessions: this machine cannot list its staged disks: %w", stagedErr)
+			}
+		}
 		// The records first: a VM made between the two reads is in the
 		// list with no record, and is reported, not missed.
 		recorded := records()
@@ -47,6 +67,12 @@ func CensusOf(records func() []workercheck.Resident, list func(context.Context) 
 			listed[v.Key] = v
 		}
 		census := Census{MemberVMs: map[teamkey.Key]int64{}, Sandboxes: map[teamkey.Key]int64{}}
+		for _, d := range disks {
+			census.MemberVMs[d.Team] += 0
+			if _, made := listed[d.Team.String()+"-"+d.Session]; !made {
+				census.Sandboxes[d.Team]++
+			}
+		}
 		for _, record := range recorded {
 			team := teamkey.Key(record.Team)
 			key := record.Team + "-" + record.Session

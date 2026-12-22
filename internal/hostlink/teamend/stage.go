@@ -107,6 +107,14 @@ func (s *Stage) serve(ctx context.Context, link *workercheck.Link, nc ssh.NewCha
 	// The whole request, so the session path answers this very step again
 	// as kept where it kept it before and its answer was lost.
 	asked := fleetsession.StageRequest(ctx, request)
+	if h.Op == linkwire.OpStage && h.State != nil && h.Park == nil {
+		digest, sumErr := h.State.Sum()
+		if sumErr != nil {
+			answer(h.Op, sumErr)
+			return
+		}
+		asked = fleetsession.StateOnly(asked, h.State.Size, digest)
+	}
 	answer(h.Op, s.Turn(asked, link, b, h.Op, func() error { return s.keep(ctx, h, b, held) }))
 }
 

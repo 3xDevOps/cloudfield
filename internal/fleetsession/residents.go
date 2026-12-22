@@ -67,6 +67,8 @@ type Residents struct {
 	stages *stages
 	// accounts is set by BindAccounts.
 	accounts *Accounts
+	// claims is set by BindClaims.
+	claims func() ([]Staged, error)
 }
 
 // outlet opens a stream on one link's connection, which ends with ctx.

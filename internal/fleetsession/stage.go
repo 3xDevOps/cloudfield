@@ -2,6 +2,7 @@ package fleetsession
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -136,6 +137,28 @@ func StageRequest(ctx context.Context, digest string) context.Context {
 	return context.WithValue(ctx, stageRequestKey{}, digest)
 }
 
+type stageStateKey struct{}
+
+// StateOnly is ctx for a stage that brings a state disk of size bytes
+// with digest and no checkout disk. What BindStages reads such a step's
+// disks with finds them by StateOnlyOf: the create has no checkout yet,
+// so its state disk alone is what the step made.
+func StateOnly(ctx context.Context, size int64, digest [sha256.Size]byte) context.Context {
+	return context.WithValue(ctx, stageStateKey{}, stagedState{size, digest})
+}
+
+type stagedState struct {
+	size   int64
+	digest [sha256.Size]byte
+}
+
+// StateOnlyOf is the state disk a step under ctx brings alone, and false
+// for any other step.
+func StateOnlyOf(ctx context.Context) (size int64, digest [sha256.Size]byte, ok bool) {
+	state, ok := ctx.Value(stageStateKey{}).(stagedState)
+	return state.size, state.digest, ok
+}
+
 // stages is the requests of the stage steps this machine kept, in dir,
 // and what reads the disks of a create as complete and ready.
 type stages struct {
@@ -147,7 +170,9 @@ type stages struct {
 // stage step it kept, so the same request again is answered from that
 // record while ready returns nil for the step's create: ready reads the
 // disks of exactly that create and nothing else, and is the machine's own
-// (*workerdisks.Provider).Bound. Without it every step is carried out.
+// (*workerdisks.Provider).Bound, or its StateStaged for a step that
+// brought a state disk alone (StateOnlyOf). Without it every step is
+// carried out.
 func (r *Residents) BindStages(dir string, ready func(ctx context.Context, b hostvm.Binding) error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

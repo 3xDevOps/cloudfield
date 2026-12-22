@@ -109,3 +109,99 @@ func TestAStageStreamAskedAgainIsKeptOnce(t *testing.T) {
 		t.Errorf("the last checkout was made for %+v", got)
 	}
 }
+
+// state asks the machine, on one stage stream, to stage disk as the state
+// disk of stagedRun under create with no checkout disk, and returns its
+// two answers.
+func (e *teamEnd) state(t *testing.T, create string, disk []byte) (received, kept string) {
+	t.Helper()
+	ch := e.open(t, linkwire.StageStream)
+	h := linkwire.Header{
+		Op: linkwire.OpStage, Run: stagedRun, Generation: 1, Create: create,
+		State: linkwire.ImageOf(int64(len(disk)), sha256.Sum256(disk)),
+	}
+	if err := linkwire.WriteHeader(ch, h); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ch.Write(disk); err != nil {
+		t.Fatal(err)
+	}
+	received, err := linkwire.ReadLine(ch)
+	if err != nil {
+		t.Fatalf("the machine's answer to a state disk's bytes: %v", err)
+	}
+	if received != linkwire.Taken {
+		return received, ""
+	}
+	if err = linkwire.WriteLine(ch, linkwire.Commit); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err = linkwire.ReadLine(ch); err != nil {
+		t.Fatalf("the machine's answer to a state disk's commit: %v", err)
+	}
+	return received, kept
+}
+
+// A state disk staged alone and asked again exactly as it was is answered
+// as kept without being staged again, also once the machine reads what it
+// wrote down anew, while the machine reads that very disk as there: the
+// check is told the size and digest asked for, and that no checkout came.
+// Other bytes, another create and a disk that is not there are staged. A
+// fresh checkout for the same create after it is carried out, and read by
+// the create's checkout as any other.
+func TestAStateDiskStagedAloneAskedAgainIsKeptOnce(t *testing.T) {
+	e := newTeamEnd(t, nil)
+	bench := e.b
+	if err := bench.Limit(); err != nil {
+		t.Fatal(err)
+	}
+	bench.Sessions().LocalReady(true)
+	disk := []byte("the session's state disk\n")
+	var (
+		there   error
+		alone   int
+		checked [sha256.Size]byte
+		length  int64
+	)
+	bind := func() {
+		bench.Residents().BindStages(filepath.Join(bench.Dir(), "staged"), func(reading context.Context, _ hostvm.Binding) error {
+			size, digest, only := fleetsession.StateOnlyOf(reading)
+			if !only {
+				return nil
+			}
+			alone++
+			length, checked = size, digest
+			return there
+		})
+	}
+	bind()
+	ask := func(what, create string, bytes []byte, stagings int) {
+		t.Helper()
+		received, kept := e.state(t, create, bytes)
+		if received != linkwire.Taken || kept != linkwire.Taken || e.disks.staged() != stagings {
+			t.Fatalf("%s was answered %q then %q, with %d state disks staged, want %d", what, received, kept, e.disks.staged(), stagings)
+		}
+	}
+
+	ask("the first request", "create-a", disk, 1)
+	ask("the same request, its answer lost", "create-a", disk, 1)
+	if alone != 1 || length != int64(len(disk)) || checked != sha256.Sum256(disk) {
+		t.Errorf("the state disk was checked %d times, as %d bytes of %x", alone, length, checked)
+	}
+	bind()
+	ask("the same request after the record was read anew", "create-a", disk, 1)
+
+	there = errors.New("the state disk is not there")
+	ask("the same request while its disk is not there", "create-a", disk, 2)
+	there = nil
+	ask("a request that brings other bytes", "create-a", []byte("another disk\n"), 3)
+	ask("the same bytes for another create", "create-b", []byte("another disk\n"), 4)
+
+	checks := alone
+	if received, kept := e.fresh(t, "create-b", []byte("the pack\n")); received != linkwire.Taken || kept != linkwire.Taken || len(e.disks.made()) != 1 {
+		t.Fatalf("a fresh checkout after the state disk was answered %q then %q, with %d made", received, kept, len(e.disks.made()))
+	}
+	if alone != checks {
+		t.Errorf("a fresh checkout was checked as a state disk staged alone")
+	}
+}

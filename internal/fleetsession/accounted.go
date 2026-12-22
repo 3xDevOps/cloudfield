@@ -23,6 +23,36 @@ func (r *Residents) BindAccounts(a *Accounts) {
 	r.accounts = a
 }
 
+// BindClaims gives the listing of sessions whose disks are on the machine
+// that the accounts' census counts with: a create of one of them adds no
+// sandbox to the count. It is called before a link opens.
+func (r *Residents) BindClaims(staged func() ([]Staged, error)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.claims = staged
+}
+
+// adds is how many sandboxes a create of team's session adds to those the
+// census counts.
+func (r *Residents) adds(team teamkey.Key, run string) (int64, error) {
+	r.mu.Lock()
+	claims := r.claims
+	r.mu.Unlock()
+	if claims == nil {
+		return 1, nil
+	}
+	staged, err := claims()
+	if err != nil {
+		return 0, err
+	}
+	for _, d := range staged {
+		if d.Team == team && d.Session == run {
+			return 0, nil
+		}
+	}
+	return 1, nil
+}
+
 func (r *Residents) accounted() *Accounts {
 	r.mu.Lock()
 	defer r.mu.Unlock()

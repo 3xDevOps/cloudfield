@@ -90,14 +90,25 @@ func (y *yard) Stop(context.Context, string, time.Duration) error { return nil }
 func (y *yard) End(context.Context, string) error                 { return nil }
 func (y *yard) Save(context.Context, string) error                { return nil }
 func (y *yard) Restore(context.Context, string) error             { return nil }
-func (y *yard) Pause(context.Context, string) error               { return nil }
-func (y *yard) Resume(context.Context, string) error              { return nil }
+func (y *yard) Pause(_ context.Context, key string) error         { return y.pause(key, true) }
+func (y *yard) Resume(_ context.Context, key string) error        { return y.pause(key, false) }
 func (y *yard) Destroy(context.Context, string) error             { return nil }
 func (y *yard) Freeze(string) (bool, error)                       { return true, nil }
 func (y *yard) Thaw(string) error                                 { return nil }
 func (y *yard) MemoryMiB(string) (int64, error)                   { return 0, nil }
 
 // did is every create and start the engine was asked for.
+func (y *yard) pause(key string, paused bool) error {
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	v := y.vms[key]
+	if v == nil {
+		return runtime.ErrNotFound
+	}
+	v.Paused = paused
+	return nil
+}
+
 func (y *yard) did() []string {
 	y.mu.Lock()
 	defer y.mu.Unlock()
