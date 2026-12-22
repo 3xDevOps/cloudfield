@@ -360,10 +360,10 @@ func (p *stageProvider) Discard(ctx context.Context, b hostvm.Binding) error {
 	return p.Provider.Discard(ctx, b)
 }
 
-func (p *stageProvider) checkout(create string) []byte {
+func (p *stageProvider) checkout() []byte {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.checkouts[create]
+	return p.checkouts[stageCreate]
 }
 
 func (p *stageProvider) preparedFor() []string {
