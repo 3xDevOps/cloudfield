@@ -108,3 +108,14 @@ var NewNameReadEnv = [...]string{RunIDEnv, EnhancedEnv, ManagedHooksEnv, Backgro
 // session or an exec in it, the whole list. Neither name of one reaches a
 // session from a workspace's variables or secrets.
 var SessionEnv = append(NewNameReadEnv[:], WorkspaceIDEnv, AccountMemberEnv, CacheDirEnv, ManagedNativeWakeEnv, acpkeeper.CommandPrefixEnv, devexec.ControlGroupEnv)
+
+// ServerBinaryTargets is every path at which a session's sandbox has the
+// server's binary: the binary and the coordination CLI under both names,
+// and the sudo shim unless the session runs sudo as root.
+func ServerBinaryTargets(root bool) []string {
+	targets := []string{BinaryPath, CloudfieldBinaryPath, CLIPath, CloudfieldCLIPath}
+	if !root {
+		targets = append(targets, SudoPath)
+	}
+	return targets
+}

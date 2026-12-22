@@ -474,6 +474,27 @@ func (w *Worker) List(l *Link) ([]VMRecord, error) {
 	return own, nil
 }
 
+// Resident names one VM record this machine holds: its team, its session
+// and its generation, and nothing of who made it.
+type Resident struct {
+	Team       string
+	Session    string
+	Generation int64
+}
+
+// Residents is every VM record this machine holds now, of every team, in
+// the order they are stored. It is the machine's own count of itself: no
+// controller is answered it, and it reads no link.
+func (w *Worker) Residents() []Resident {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	held := make([]Resident, 0, len(w.state.VMs))
+	for _, r := range w.state.VMs {
+		held = append(held, Resident{Team: r.Team, Session: r.Session, Generation: r.Generation})
+	}
+	return held
+}
+
 // Teams is every team with a VM record here.
 func (w *Worker) Teams() []string {
 	w.mu.Lock()

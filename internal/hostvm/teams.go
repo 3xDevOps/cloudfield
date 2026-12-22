@@ -58,7 +58,9 @@ type Teams struct {
 	mu     sync.Mutex
 	closed bool
 	disks  Disks
-	of     map[teamkey.Key]*Service
+	// streams is what BindStreams gave, nil until then.
+	streams Streams
+	of      map[teamkey.Key]*Service
 }
 
 // NewTeams returns the service over engine, with dataDir the machine's
@@ -120,6 +122,7 @@ func (t *Teams) team(ctx context.Context) (*Service, scope, error) {
 	if err != nil {
 		return nil, scope{}, status.Errorf(codes.Unavailable, "team %s: %v", key, err)
 	}
+	s.unlisten = t.unbind(key)
 	t.of[key] = s
 	return s, sc, nil
 }

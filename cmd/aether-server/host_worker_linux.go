@@ -350,6 +350,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	if reattachErr := listeners.Reattach(ctx); reattachErr != nil {
 		slog.Warn("host serve: some VMs' sockets do not listen again", "error", reattachErr)
 	}
+	teams.BindStreams(listeners)
 	exporting, staging := filepath.Join(dir, "host", "exports"), filepath.Join(dir, "host", "stages")
 	for _, scratch := range []string{exporting, staging} {
 		if err = os.MkdirAll(scratch, 0o700); err != nil {
