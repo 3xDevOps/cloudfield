@@ -566,6 +566,9 @@ func stagedSpec(ctx context.Context, stager SessionStager, run string, generatio
 	}
 	if spec.WorktreeHostPath != "" {
 		stage, stageErr := stager.Checkout(ctx, run, generation)
+		if stageErr == nil && stage == nil {
+			stageErr = errors.New("no stage was given")
+		}
 		if stageErr != nil {
 			return nil, nil, nil, fmt.Errorf("vm runtime: stage the checkout of session %s: %w", run, stageErr)
 		}
