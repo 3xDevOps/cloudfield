@@ -119,10 +119,8 @@ func (e *Engine) Holds(ctx context.Context, ws domain.WorkspaceID, holder, tip, 
 	if seen := e.landed.get(key); seen.through != "" {
 		return seen.landed, nil
 	}
-	for _, commit := range []string{holder, tip, since} {
-		if readRefBestEffort(ctx, e, repo, commit+"^{commit}") == "" {
-			return false, nil
-		}
+	if _, missing := e.git(ctx, repo, "rev-parse", holder+"^{commit}", tip+"^{commit}", since+"^{commit}"); missing != nil {
+		return false, nil
 	}
 	held, _, err := e.landedSince(ctx, repo, holder, tip, since, holder)
 	if ctx.Err() != nil {
@@ -207,7 +205,7 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, since, fro
 		return since == "", baseTip, nil
 	}
 	// A base branch rewritten since from starts over at the fork.
-	if from != "" {
+	if from != "" && from != baseTip {
 		if _, ancestorErr := git("merge-base", "--is-ancestor", from, baseTip); ancestorErr != nil {
 			from = ""
 		}
@@ -215,42 +213,46 @@ func (e *Engine) landedSince(ctx context.Context, repo, baseTip, tip, since, fro
 	if from == "" {
 		from = fork
 	}
-	args := []string{"log", "--first-parent", "--reverse", "--format=%H %T", from + ".." + baseTip}
-	if len(paths) <= landedPathLimit {
-		// A squash after a rename may touch only the new path. Limit the
-		// walk to the original paths only if none disappeared since the fork.
-		removed, logErr := git(append([]string{"log", "--first-parent", "--no-renames", "--diff-filter=D", "-1", "--format=%H", fork + ".." + baseTip, "--"}, paths...)...)
-		if logErr != nil {
-			return false, "", logErr
-		}
-		if removed == "" {
-			args = append(append(args, "--"), paths...)
-		}
-	}
-	commits, err := git(args...)
-	if err != nil {
-		return false, "", err
-	}
-	// A commit base had before it merged some of tip's history never held
-	// what tip may have undone, so one counts only if it has every merge base.
+	var commits string
 	missing := map[string]bool{}
-	if since != "" {
-		forks, baseErr := git("merge-base", "--all", tip, baseTip)
-		if baseErr != nil {
-			return false, "", baseErr
+	// From the tip itself, as Holds asks, there is nothing to walk.
+	if from != baseTip {
+		args := []string{"log", "--first-parent", "--reverse", "--format=%H %T", from + ".." + baseTip}
+		if len(paths) <= landedPathLimit {
+			// A squash after a rename may touch only the new path. Limit the
+			// walk to the original paths only if none disappeared since the fork.
+			removed, logErr := git(append([]string{"log", "--first-parent", "--no-renames", "--diff-filter=D", "-1", "--format=%H", fork + ".." + baseTip, "--"}, paths...)...)
+			if logErr != nil {
+				return false, "", logErr
+			}
+			if removed == "" {
+				args = append(append(args, "--"), paths...)
+			}
 		}
-		for _, base := range strings.Fields(forks) {
-			descends, listErr := git("rev-list", "--ancestry-path", base+".."+baseTip)
-			if listErr != nil {
-				return false, "", listErr
+		commits, err = git(args...)
+		if err != nil {
+			return false, "", err
+		}
+		// A commit base had before it merged some of tip's history never held
+		// what tip may have undone, so one counts only if it has every merge base.
+		if since != "" {
+			forks, baseErr := git("merge-base", "--all", tip, baseTip)
+			if baseErr != nil {
+				return false, "", baseErr
 			}
-			after := map[string]bool{}
-			for _, commit := range strings.Fields(descends) {
-				after[commit] = true
-			}
-			for _, line := range strings.Split(commits, "\n") {
-				if commit, _, _ := strings.Cut(line, " "); !after[commit] {
-					missing[commit] = true
+			for _, base := range strings.Fields(forks) {
+				descends, listErr := git("rev-list", "--ancestry-path", base+".."+baseTip)
+				if listErr != nil {
+					return false, "", listErr
+				}
+				after := map[string]bool{}
+				for _, commit := range strings.Fields(descends) {
+					after[commit] = true
+				}
+				for _, line := range strings.Split(commits, "\n") {
+					if commit, _, _ := strings.Cut(line, " "); !after[commit] {
+						missing[commit] = true
+					}
 				}
 			}
 		}
