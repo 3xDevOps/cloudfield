@@ -32,6 +32,8 @@ import (
 type sessionStreams interface {
 	Serve(ctx context.Context, run string, generation int64, spec string, files *home.Config, ports map[uint32]string) error
 	Routed(ctx context.Context, run domain.RunID, worker string, generation int64) error
+	Hold(ctx context.Context, run domain.RunID, from int64, worker string, to int64, spec string) error
+	Unhold(ctx context.Context, run domain.RunID, to int64) error
 	HandedOver(ctx context.Context, run domain.RunID, from int64, worker string, to int64) error
 	Ended(ctx context.Context, run domain.RunID, generation int64) error
 	Released(ctx context.Context, run domain.RunID, generation int64) error
@@ -278,11 +280,16 @@ func (s *workerSessions) released(ctx context.Context, run domain.RunID, generat
 	return s.packs.forget(string(run), generation)
 }
 
-// handed answers no handover: nothing this controller holds shows that a
-// replacement's sandbox is given the home and the sockets its source
-// had, so no route moves to one.
-func (s *workerSessions) handed(_ context.Context, run domain.RunID, from int64) (workerHandover, error) {
-	return workerHandover{}, fmt.Errorf("server: this controller moves no route of session %s from generation %d to a replacement", run, from)
+// handed is the handover this controller's records keep of run from the
+// generation from. The streams hand a route over only to a sandbox they
+// already hold in its place, which a replacement holds only after it was
+// checked against what it replaces.
+func (s *workerSessions) handed(ctx context.Context, run domain.RunID, from int64) (workerHandover, error) {
+	h, err := s.db.RunHandover(ctx, run, from)
+	if err != nil {
+		return workerHandover{}, fmt.Errorf("server: the handover of session %s from generation %d: %w", run, from, err)
+	}
+	return workerHandover{FromWorker: h.FromMachine, ToWorker: h.ToMachine, ToGeneration: h.ToGeneration}, nil
 }
 
 // handedOver is workerlifecycle.Config.HandedOver: the destination is the

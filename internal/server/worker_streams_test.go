@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -848,113 +850,284 @@ func (b *streamBench) keep(run string, from int64, h workerHandover) {
 	b.kept[madeKey(run, from)] = h
 }
 
-// A kept handover serves the generation it made from what the session
-// was served before, on the worker that generation's create stands on.
-// Unless the records hold exactly that handover and the destination's
-// create stands, the source's route stays as it was. The release of the
-// generation that left takes nothing from the one that came.
-func TestWorkerRouteMovesWithAKeptHandover(t *testing.T) {
+// streamTo opens a stream of run-a at generation to port on end and
+// returns what it answers.
+func streamTo(t *testing.T, end *ssh.Client, generation int64, port uint32) (ssh.Channel, string) {
+	t.Helper()
+	ch, reqs, err := end.OpenChannel(hostproto.ChannelStream, streamTarget(t, "run-a", generation, port))
+	if err != nil {
+		t.Fatalf("stream to port %d of generation %d: %v", port, generation, err)
+	}
+	go ssh.DiscardRequests(reqs)
+	return ch, askStream(t, ch, "hello")
+}
+
+// refusedOn reports how conn's stream of run-a at generation to its home
+// is refused.
+func (b *streamBench) refusedOn(t *testing.T, conn *streamTestConn, generation int64) *refusedStream {
+	t.Helper()
+	nc := &refusedStream{extra: streamTarget(t, "run-a", generation, home.Port)}
+	b.current().Stream(context.Background(), conn, nc)
+	return nc
+}
+
+// A VM that is taking another's place is served that VM's home and
+// sockets before the session is handed over, and only one of the two is
+// carried at a time. What is stored of the VM it replaces stays through
+// the hold, a restart, a home that does not start and a replacement that
+// is given up, so the next attempt holds from the same record. A kept
+// handover makes the held VM the session's own without closing its
+// streams, and moves nothing to a VM that was never held.
+func TestWorkerRouteIsHeldForAReplacementAndHandedOver(t *testing.T) {
 	t.Parallel()
 	b := newStreamBench(t)
 	ctx := context.Background()
-	source, destination := &streamTestConn{name: "worker-a"}, &streamTestConn{name: "worker-b"}
+	source, destination, third := &streamTestConn{name: "worker-a"}, &streamTestConn{name: "worker-b"}, &streamTestConn{name: "worker-c"}
 	b.link("worker-a", source)
 	b.link("worker-b", destination)
+	b.link("worker-c", third)
 	b.make("run-a", 1, "worker-a")
 	echoSocket(t, hosthome.Socket(b.dataDir, "run-a"), "home-a")
 	echoSocket(t, filepath.Join(b.dataDir, "a.sock"), "socket-a")
-	b.serve(t, "run-a", 1, map[uint32]string{1025: filepath.Join(b.dataDir, "a.sock")})
+	sockets := map[uint32]string{1025: filepath.Join(b.dataDir, "a.sock")}
+	b.serve(t, "run-a", 1, sockets)
 	b.homes.took()
-	sourceEnd := b.workerEnd(t, source)
-	ch, reqs, err := sourceEnd.OpenChannel(hostproto.ChannelStream, streamTarget(t, "run-a", 1, home.Port))
-	if err != nil {
-		t.Fatal(err)
+	before, _ := b.servedRoute()
+	sourceEnd, destinationEnd := b.workerEnd(t, source), b.workerEnd(t, destination)
+	old, got := streamTo(t, sourceEnd, 1, home.Port)
+	if got != "home-a:hello" {
+		t.Fatalf("the source's home answered %q", got)
 	}
-	go ssh.DiscardRequests(reqs)
+	kept := workerHandover{FromWorker: "worker-a", ToWorker: "worker-b", ToGeneration: 2}
 
-	if err = b.streams.HandedOver(ctx, "run-a", 1, "worker-b", 2); err == nil {
-		t.Fatal("served with no create of the destination")
+	// Nothing is held without the destination's own create, for another
+	// worker or generation than it is made on, or with no spec.
+	if err := b.streams.Hold(ctx, "run-a", 1, "worker-b", 2, "spec-2"); err == nil {
+		t.Fatal("held with no create of the destination")
 	}
 	b.make("run-a", 2, "worker-b")
-	if err = b.streams.HandedOver(ctx, "run-a", 1, "worker-b", 2); err == nil {
-		t.Fatal("served with no kept handover")
+	for name, hold := range map[string]func() error{
+		"on another worker than its create's":     func() error { return b.streams.Hold(ctx, "run-a", 1, "worker-c", 2, "spec-2") },
+		"from a generation nothing is stored for": func() error { return b.streams.Hold(ctx, "run-a", 3, "worker-b", 2, "spec-2") },
+		"with no spec":        func() error { return b.streams.Hold(ctx, "run-a", 1, "worker-b", 2, "") },
+		"for another session": func() error { return b.streams.Hold(ctx, "run-none", 1, "worker-b", 2, "spec-2") },
+	} {
+		if err := hold(); err == nil {
+			t.Fatalf("held %s", name)
+		}
 	}
-	if err = b.streams.HandedOver(ctx, "run-a", 1, "worker-c", 2); err == nil {
-		t.Fatal("served on a worker the destination's create is not on")
+	// A handover of a VM that was never held moves nothing.
+	b.keep("run-a", 1, kept)
+	if err := b.streams.HandedOver(ctx, "run-a", 1, "worker-b", 2); err == nil {
+		t.Fatal("handed over to a VM that was never held")
 	}
+	if now, _ := b.servedRoute(); !reflect.DeepEqual(now, before) || len(b.homes.took()) != 0 {
+		t.Fatalf("refused holds changed the route to %+v", now)
+	}
+	if got = askStream(t, old, "again"); got != "home-a:again" {
+		t.Fatalf("after refused holds the source's stream answered %q", got)
+	}
+
+	// Held: the source's stream closes, the destination reaches the same
+	// home and socket, and the home's unit is left running.
+	if err := b.streams.Hold(ctx, "run-a", 1, "worker-b", 2, "spec-2"); err != nil {
+		t.Fatal(err)
+	}
+	closesWithin(t, "the source's stream once the destination is held", old)
+	if calls := b.homes.took(); len(calls) != 0 {
+		t.Fatalf("holding a served route reached the homes: %v", calls)
+	}
+	held, _ := b.servedRoute()
+	if held.Worker != "worker-a" || held.Generation != 1 || held.Spec != before.Spec || !sameHome(held.Files, before.Files) || !maps.Equal(held.Sockets, before.Sockets) ||
+		held.Held == nil || *held.Held != (workerHeld{Worker: "worker-b", Generation: 2, Spec: "spec-2", Served: true}) {
+		t.Fatalf("the held route is %+v with %+v; want the source kept and worker-b held", held, held.Held)
+	}
+	live, got := streamTo(t, destinationEnd, 2, home.Port)
+	if got != "home-a:hello" {
+		t.Fatalf("the held destination's home answered %q", got)
+	}
+	if _, got = streamTo(t, destinationEnd, 2, 1025); got != "socket-a:hello" {
+		t.Fatalf("the held destination's socket answered %q", got)
+	}
+	for name, nc := range map[string]*refusedStream{
+		"the source at its own generation":  b.refusedOn(t, source, 1),
+		"the source at the held generation": b.refusedOn(t, source, 2),
+		"a third worker":                    b.refusedOn(t, third, 2),
+		"the destination at the source's":   b.refusedOn(t, destination, 1),
+	} {
+		if nc.accepted || nc.text != "no such session" {
+			t.Fatalf("%s was served while the destination is held: accepted %v, refused %q", name, nc.accepted, nc.text)
+		}
+	}
+	// While it is held nothing else takes or ends the route.
+	if err := b.streams.Hold(ctx, "run-a", 1, "worker-b", 2, "spec-2"); err != nil {
+		t.Fatalf("Hold asked again: %v", err)
+	}
+	b.make("run-a", 3, "worker-c")
+	for name, call := range map[string]func() error{
+		"a second hold":          func() error { return b.streams.Hold(ctx, "run-a", 1, "worker-c", 3, "spec-3") },
+		"a hold of another spec": func() error { return b.streams.Hold(ctx, "run-a", 1, "worker-b", 2, "other") },
+		"the source's boot":      func() error { return b.streams.Routed(ctx, "run-a", "worker-a", 1) },
+		"the source's stop":      func() error { return b.streams.Ended(ctx, "run-a", 1) },
+		"the source's release":   func() error { return b.streams.Released(ctx, "run-a", 1) },
+		"a serve":                func() error { return b.streams.Serve(ctx, "run-a", 2, "spec-2", before.Files, sockets) },
+		"giving up another":      func() error { return b.streams.Unhold(ctx, "run-a", 3) },
+	} {
+		if err := call(); err == nil {
+			t.Fatalf("%s was taken while the destination is held", name)
+		}
+	}
+	if now, _ := b.servedRoute(); !reflect.DeepEqual(now, held) {
+		t.Fatalf("refused calls changed the held route to %+v", now)
+	}
+
+	// A restart carries the held destination, and the source's record.
+	b.restart(t)
+	if now, _ := b.servedRoute(); !reflect.DeepEqual(now, held) {
+		t.Fatalf("after a restart the route is %+v; want %+v", now, held)
+	}
+	if _, got = streamTo(t, b.workerEnd(t, destination), 2, home.Port); got != "home-a:hello" {
+		t.Fatalf("after a restart the held destination's home answered %q", got)
+	}
+
+	// The replacement is given up: the destination's streams close, the
+	// home stops, and the source's record stays, stopped, as it was.
+	b.homes.took()
+	if err := b.streams.Unhold(ctx, "run-a", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.streams.Unhold(ctx, "run-a", 2); err != nil {
+		t.Fatalf("Unhold asked again: %v", err)
+	}
+	if got, want := strings.Join(b.homes.took(), "; "), "stop run-a"; got != want {
+		t.Fatalf("Unhold: %q; want %q", got, want)
+	}
+	left, _ := b.servedRoute()
+	want := before
+	want.Stopped = true
+	if !reflect.DeepEqual(left, want) {
+		t.Fatalf("after the replacement was given up the route is %+v; want %+v", left, want)
+	}
+	for name, nc := range map[string]*refusedStream{"the destination": b.refusedOn(t, destination, 2), "the source": b.refusedOn(t, source, 1)} {
+		if nc.accepted || nc.text != "no such session" {
+			t.Fatalf("%s was served after the replacement was given up: accepted %v, refused %q", name, nc.accepted, nc.text)
+		}
+	}
+	if err := b.streams.HandedOver(ctx, "run-a", 1, "worker-b", 2); err == nil {
+		t.Fatal("handed over to a VM that is no longer held")
+	}
+
+	// The next attempt: the home does not start, so the destination is
+	// stored as held and not served, also across a restart, and the same
+	// Hold serves it once the home starts.
+	b.homes.fail = errors.New("the unit did not start")
+	if err := b.streams.Hold(ctx, "run-a", 1, "worker-b", 2, "spec-2"); err == nil {
+		t.Fatal("held with a home that did not start")
+	}
+	b.homes.fail = nil
+	b.restart(t)
+	if now, _ := b.servedRoute(); now.Held == nil || now.Held.Served || now.Generation != 1 || now.Worker != "worker-a" {
+		t.Fatalf("after a failed hold and a restart the route is %+v with %+v", now, now.Held)
+	}
+	if nc := b.refusedOn(t, destination, 2); nc.accepted || nc.text != "no such session" {
+		t.Fatalf("the destination was served with no home: accepted %v, refused %q", nc.accepted, nc.text)
+	}
+	b.homes.took()
+	if err := b.streams.Hold(ctx, "run-a", 1, "worker-b", 2, "spec-2"); err != nil {
+		t.Fatalf("Hold asked again after the home failed: %v", err)
+	}
+	if got, want := strings.Join(b.homes.took(), "; "), "stop run-a; start run-a uid 1000 shares 0"; got != want {
+		t.Fatalf("Hold after a failed start: %q; want %q", got, want)
+	}
+	live, got = streamTo(t, b.workerEnd(t, destination), 2, home.Port)
+	if got != "home-a:hello" {
+		t.Fatalf("the held destination's home answered %q", got)
+	}
+
+	// The handover: only the one the records keep, from the source's
+	// worker to exactly the held VM.
 	for name, h := range map[string]workerHandover{
 		"from another worker":   {FromWorker: "worker-c", ToWorker: "worker-b", ToGeneration: 2},
 		"to another worker":     {FromWorker: "worker-a", ToWorker: "worker-c", ToGeneration: 2},
 		"to another generation": {FromWorker: "worker-a", ToWorker: "worker-b", ToGeneration: 3},
 	} {
 		b.keep("run-a", 1, h)
-		if err = b.streams.HandedOver(ctx, "run-a", 1, "worker-b", 2); err == nil {
-			t.Fatalf("served under a handover kept %s", name)
+		if err := b.streams.HandedOver(ctx, "run-a", 1, "worker-b", 2); err == nil {
+			t.Fatalf("handed over under a handover kept %s", name)
 		}
 	}
-	kept := workerHandover{FromWorker: "worker-a", ToWorker: "worker-b", ToGeneration: 2}
+	if err := b.streams.HandedOver(ctx, "run-a", 1, "worker-c", 3); err == nil {
+		t.Fatal("handed over to another VM than the held one")
+	}
 	b.keep("run-a", 1, kept)
-	b.keep("run-a", 3, kept)
-	if err = b.streams.HandedOver(ctx, "run-a", 3, "worker-b", 2); err == nil {
-		t.Fatal("served from a generation nothing is stored for")
+	b.homes.took()
+	for range 2 {
+		if err := b.streams.HandedOver(ctx, "run-a", 1, "worker-b", 2); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if calls := b.homes.took(); len(calls) != 0 {
-		t.Fatalf("a refused handover reached the homes: %v", calls)
+		t.Fatalf("handing over a served VM reached the homes: %v", calls)
 	}
-	if got := askStream(t, ch, "hello"); got != "home-a:hello" {
-		t.Fatalf("after refused handovers the source's stream answered %q", got)
+	if got = askStream(t, live, "still"); got != "home-a:still" {
+		t.Fatalf("the destination's stream across the handover answered %q", got)
 	}
-
-	// The home does not start: the move is kept, stopped, and the same
-	// call serves it later, also after a restart.
-	b.homes.fail = errors.New("the unit did not start")
-	if err = b.streams.HandedOver(ctx, "run-a", 1, "worker-b", 2); err == nil {
-		t.Fatal("served with a home that did not start")
+	final, _ := b.servedRoute()
+	if final.Worker != "worker-b" || final.Generation != 2 || final.Spec != "spec-2" || final.Held != nil || final.Stopped ||
+		!sameHome(final.Files, before.Files) || !maps.Equal(final.Sockets, before.Sockets) {
+		t.Fatalf("after the handover the route is %+v", final)
 	}
-	closesWithin(t, "the source's stream after the handover", ch)
-	nc := &refusedStream{extra: streamTarget(t, "run-a", 2, home.Port)}
-	b.streams.Stream(ctx, destination, nc)
-	if nc.accepted || nc.text != "no such session" {
-		t.Fatalf("the destination was served with no home: accepted %v, refused %q", nc.accepted, nc.text)
-	}
-	if err = b.streams.Released(ctx, "run-a", 1); err != nil {
+	// The generation that left is released: it takes nothing from the one
+	// that came, and is served nothing again.
+	if err := b.streams.Released(ctx, "run-a", 1); err != nil {
 		t.Fatal(err)
 	}
-	b.homes.fail = nil
-	b.homes.took()
-	b.restart(t)
-	if err = b.streams.Routed(ctx, "run-a", "worker-a", 1); err == nil {
+	if err := b.streams.Routed(ctx, "run-a", "worker-a", 1); err == nil {
 		t.Fatal("the generation that left was served again")
 	}
-	if err = b.streams.HandedOver(ctx, "run-a", 1, "worker-b", 2); err != nil {
-		t.Fatalf("HandedOver asked again: %v", err)
-	}
-	if got, want := strings.Join(b.homes.took(), "; "), "stop run-a; start run-a uid 1000 shares 0"; got != want {
-		t.Fatalf("HandedOver: %q; want %q", got, want)
-	}
-	if err = b.streams.HandedOver(ctx, "run-a", 1, "worker-b", 2); err != nil {
-		t.Fatalf("HandedOver asked a third time: %v", err)
-	}
-	if calls := b.homes.took(); len(calls) != 0 {
-		t.Fatalf("a handover that is served reached the homes: %v", calls)
-	}
-
-	destinationEnd := b.workerEnd(t, destination)
-	for port, want := range map[uint32]string{home.Port: "home-a:hello", 1025: "socket-a:hello"} {
-		ch, reqs, err = destinationEnd.OpenChannel(hostproto.ChannelStream, streamTarget(t, "run-a", 2, port))
-		if err != nil {
-			t.Fatalf("stream to port %d of the destination: %v", port, err)
-		}
-		go ssh.DiscardRequests(reqs)
-		if got := askStream(t, ch, "hello"); got != want {
-			t.Fatalf("port %d answered %q; want %q", port, got, want)
-		}
+	if err := b.streams.Routed(ctx, "run-a", "worker-b", 2); err != nil {
+		t.Fatal(err)
 	}
 	for _, generation := range []int64{1, 2} {
-		nc = &refusedStream{extra: streamTarget(t, "run-a", generation, home.Port)}
-		b.streams.Stream(ctx, source, nc)
-		if nc.accepted || nc.text != "no such session" {
+		if nc := b.refusedOn(t, source, generation); nc.accepted || nc.text != "no such session" {
 			t.Fatalf("the source's worker reached generation %d after the handover: accepted %v, refused %q", generation, nc.accepted, nc.text)
+		}
+	}
+}
+
+// A home with no shares is still a home, the same after it was stored
+// and read again, and no home is not one.
+func TestWorkerHomeIsTheSameAcrossAStoredRoute(t *testing.T) {
+	t.Parallel()
+	for name, files := range map[string]*home.Config{
+		"no home":        nil,
+		"an empty home":  {UID: 1000, GID: 1000},
+		"an empty list":  {UID: 1000, GID: 1000, Shares: []home.Share{}},
+		"a home's share": {UID: 1000, GID: 1000, Shares: []home.Share{{Source: "/data/homes/ada", ReadOnly: true}}},
+	} {
+		data, err := json.Marshal(workerRoute{Worker: "worker-a", Generation: 1, Files: files})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var read workerRoute
+		if err = json.Unmarshal(data, &read); err != nil {
+			t.Fatal(err)
+		}
+		if !sameHome(files, read.Files) || !sameHome(read.Files, files) {
+			t.Fatalf("%s is not the same once stored: %+v", name, read.Files)
+		}
+	}
+	empty, share := &home.Config{UID: 1000, GID: 1000}, &home.Config{UID: 1000, GID: 1000, Shares: []home.Share{{Source: "/data/homes/ada"}}}
+	for name, pair := range map[string][2]*home.Config{
+		"no home and an empty one": {nil, empty},
+		"an empty one and no home": {empty, nil},
+		"another owner":            {empty, {UID: 0, GID: 1000}},
+		"another group":            {empty, {UID: 1000, GID: 0}},
+		"a share more":             {empty, share},
+		"another share":            {share, {UID: 1000, GID: 1000, Shares: []home.Share{{Source: "/data/homes/eve"}}}},
+	} {
+		if sameHome(pair[0], pair[1]) {
+			t.Fatalf("%s passed as the same home", name)
 		}
 	}
 }

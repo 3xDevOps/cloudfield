@@ -383,6 +383,16 @@ func TestAReplacementIsAssembledOnlyOnProof(t *testing.T) {
 	// are confirmed, the restore finds nothing stored of the session, and
 	// the discard is refused before anything is sent because the pair is
 	// no longer confirmed. The session stays where it was.
+	// The destination was made and is held in place of the lost sandbox,
+	// as it is just before its first boot.
+	sentNow, _, err := s.placer.Reservation(id, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store1(sentNow, hostcall.StatusDone)
+	if err = s.streams.Hold(ctx, run, 1, "w1", 2, sentNow.Spec); err != nil {
+		t.Fatal(err)
+	}
 	asked := len(proof.confirms)
 	proof.armed, proof.allow = true, 2
 	if _, err = s.lifecycle.Replace(ctx, run); err == nil || errors.Is(err, workerlifecycle.ErrNotLost) || errors.Is(err, errNoReplacement) {
@@ -396,5 +406,13 @@ func TestAReplacementIsAssembledOnlyOnProof(t *testing.T) {
 	}
 	if _, err = s.db.RunHandover(ctx, run, 1); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("a handover was recorded: %v", err)
+	}
+	// Giving the replacement up also gave up what was held for it: the
+	// lost sandbox's route is kept, stopped, for the next attempt.
+	s.routes.mu.Lock()
+	left := s.routes.routes[id]
+	s.routes.mu.Unlock()
+	if left.Worker != "w0" || left.Generation != 1 || left.Held != nil || !left.Stopped || !maps.Equal(left.Sockets, ports) {
+		t.Fatalf("after the failed replacement the route is %+v with %+v; want w0's, stopped, nothing held", left, left.Held)
 	}
 }

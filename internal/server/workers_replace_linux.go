@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"reflect"
 	"time"
 
 	"github.com/3xDevOps/cloudfield/internal/domain"
@@ -76,7 +75,7 @@ func checkReplacement(scope workerplacement.Scope, run domain.RunID, src replace
 		return fmt.Errorf("server: the replacement of session %s is not prepared with the spec its create is reserved for", run)
 	case src.Layout == "" || layout != src.Layout || prepared.Layout != layout:
 		return fmt.Errorf("server: the replacement of session %s would not be laid out as generation %d was", run, src.Generation)
-	case !reflect.DeepEqual(prepared.Files, src.Files):
+	case !sameHome(prepared.Files, src.Files):
 		return fmt.Errorf("server: the replacement of session %s would not be served the home generation %d was", run, src.Generation)
 	case !maps.Equal(prepared.Ports, src.Ports):
 		return fmt.Errorf("server: the replacement of session %s would not be served the sockets generation %d was", run, src.Generation)
@@ -219,9 +218,17 @@ func (s *workerSessions) replacement(ctx context.Context, src workerrecovery.Ses
 	target := workerrecovery.Target{Source: src, Worker: dst.Worker, Generation: generation}
 	worker, err := sshd.Replacement{
 		Links: s.control.Links, Scope: s.scope, Order: order, Dst: target, Create: dst.Request.CreateID,
-		SendCreate:    func(ctx context.Context) (*hostpb.CallReply, error) { return s.placer.Create(ctx, want, prepared.Spec) },
-		SendFirstBoot: func(ctx context.Context) (*hostpb.CallReply, error) { return s.placer.FirstBoot(ctx, run, generation) },
-		Checkout:      checkout, Dirs: []string{s.state.Dir}, Pack: pack,
+		SendCreate: func(ctx context.Context) (*hostpb.CallReply, error) { return s.placer.Create(ctx, want, prepared.Spec) },
+		// A sandbox that is made again boots with its home: the streams
+		// hold it in place of the lost one, whose record they keep, just
+		// before its first boot.
+		SendFirstBoot: func(ctx context.Context) (*hostpb.CallReply, error) {
+			if holdErr := s.streams.Hold(ctx, src.Run, src.Generation, dst.Worker, generation, dst.Spec); holdErr != nil {
+				return nil, holdErr
+			}
+			return s.placer.FirstBoot(ctx, run, generation)
+		},
+		Checkout: checkout, Dirs: []string{s.state.Dir}, Pack: pack,
 		Check: func(ctx context.Context) error {
 			if checkErr := check(ctx); checkErr != nil {
 				return checkErr
@@ -233,7 +240,8 @@ func (s *workerSessions) replacement(ctx context.Context, src workerrecovery.Ses
 		return none, nothing, err
 	}
 	return target, workerreplace.Replacement{
-		Recovery: s.recovery, Engine: engine, Worker: worker, Records: s.db, Now: time.Now,
+		Recovery: s.recovery, Engine: engine, Records: s.db, Now: time.Now,
+		Worker: heldReplacement{Worker: worker, unhold: func(ctx context.Context) error { return s.streams.Unhold(ctx, src.Run, generation) }},
 		Reserved: func(ctx context.Context, to workerrecovery.Target) error {
 			if to != target {
 				return fmt.Errorf("server: the replacement of session %s is on %s at generation %d, not what is asked", run, target.Worker, target.Generation)
@@ -241,6 +249,18 @@ func (s *workerSessions) replacement(ctx context.Context, src workerrecovery.Ses
 			return confirm(ctx)
 		},
 	}, nil
+}
+
+// heldReplacement is a replacement's worker whose discard also gives up
+// the streams held for the sandbox it made: what is stored of the sandbox
+// it would have replaced stays for the next attempt.
+type heldReplacement struct {
+	workerreplace.Worker
+	unhold func(ctx context.Context) error
+}
+
+func (h heldReplacement) Discard(ctx context.Context, dst workerrecovery.Target) error {
+	return errors.Join(h.unhold(ctx), h.Worker.Discard(ctx, dst))
 }
 
 // pack is the bytes of the pack kept for the checkout of generation of

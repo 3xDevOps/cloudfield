@@ -62,10 +62,10 @@ type workerStreams[C streamConn] struct {
 	// names that generation on that create's worker now.
 	reserved func(ctx context.Context, session string, generation int64) (spec string, err error)
 	// handed is the kept handover this controller's records hold of run
-	// from the generation from, and an error where they hold none. It is
-	// also an error unless the VM the handover made presents the sockets
-	// and home entries the source's did: what was served is carried over
-	// as it is.
+	// from the generation from, and an error where they hold none. That
+	// the VM the handover made presents the home and the sockets the
+	// source's did is the caller's of Hold to have checked: only a held
+	// VM is handed over to.
 	handed func(ctx context.Context, run domain.RunID, from int64) (workerHandover, error)
 	homes  sessionHomes
 	// dir holds one file a served session, so that a restarted controller
@@ -103,6 +103,40 @@ type workerRoute struct {
 	// Sockets is the socket on this machine of each port the session's
 	// own mounts forward.
 	Sockets map[uint32]string `json:"sockets,omitempty"`
+	// Held is the VM that is taking this one's place while its handover
+	// is not recorded yet, and nil where there is none. The rest of the
+	// route stays the VM it replaces: what a retry or a kept handover
+	// goes on.
+	Held *workerHeld `json:"held,omitempty"`
+}
+
+// workerHeld is the VM of a later generation, on another worker, that a
+// route's home and sockets are served to in its place until the session
+// is handed over or the replacement is given up.
+type workerHeld struct {
+	Worker     string `json:"worker"`
+	Generation int64  `json:"generation"`
+	// Spec is the sum of the spec its create sent.
+	Spec string `json:"spec"`
+	// Served is set once the home's unit runs for it.
+	Served bool `json:"served,omitempty"`
+}
+
+// active is the VM whose streams r carries: the held one while there is
+// one, and never both.
+func (r workerRoute) active() (worker string, generation int64) {
+	if r.Held != nil {
+		return r.Held.Worker, r.Held.Generation
+	}
+	return r.Worker, r.Generation
+}
+
+// carries reports whether r carries any stream now.
+func (r workerRoute) carries() bool {
+	if r.Held != nil {
+		return r.Held.Served
+	}
+	return !r.Stopped
 }
 
 // errNoWorkerSession is every refusal of a stream that names a session
@@ -166,17 +200,21 @@ func (r workerRoute) check() error {
 			return fmt.Errorf("it forwards port %d to %q, which no route carries", port, path)
 		}
 	}
+	if h := r.Held; h != nil && (h.Worker == "" || h.Worker == r.Worker || h.Generation <= r.Generation || h.Spec == "") {
+		return fmt.Errorf("it holds worker %q at generation %d in place of worker %q at generation %d", h.Worker, h.Generation, r.Worker, r.Generation)
+	}
 	return nil
 }
 
 // route puts r in place for run. mu is held, or s is not yet shared.
 func (s *workerStreams[C]) route(run string, r workerRoute) {
 	s.routes[run] = r
-	if r.Stopped {
+	if !r.carries() {
 		s.tunnel.End(run)
 		return
 	}
-	s.tunnel.Route(run, domain.HostID(r.Worker), r.Generation, r.Sockets)
+	worker, generation := r.active()
+	s.tunnel.Route(run, domain.HostID(worker), generation, r.Sockets)
 }
 
 // store writes r as the stored route of run.
@@ -248,6 +286,9 @@ func (s *workerStreams[C]) Serve(ctx context.Context, run string, generation int
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	old, served := s.routes[run]
+	if served && old.Held != nil {
+		return fmt.Errorf("server: serve the streams of session %s: generation %d is held in place of what is served", run, old.Held.Generation)
+	}
 	if served && old.Generation > generation {
 		return fmt.Errorf("server: serve the streams of session %s: generation %d is served, and %d is before it", run, old.Generation, generation)
 	}
@@ -288,11 +329,18 @@ func (s *workerStreams[C]) Serve(ctx context.Context, run string, generation int
 // same worker, generation, spec, home and sockets. Whether it is stopped
 // is not asked.
 func (r workerRoute) serves(next workerRoute) bool {
-	sameHome := r.Files == nil && next.Files == nil
-	if r.Files != nil && next.Files != nil {
-		sameHome = r.Files.UID == next.Files.UID && r.Files.GID == next.Files.GID && slices.Equal(r.Files.Shares, next.Files.Shares)
+	return r.Worker == next.Worker && r.Generation == next.Generation && r.Spec != "" && r.Spec == next.Spec &&
+		sameHome(r.Files, next.Files) && maps.Equal(r.Sockets, next.Sockets)
+}
+
+// sameHome reports whether a and b are one home: both none, or both the
+// same owner's with the same shares in the same order. No home is not an
+// empty one.
+func sameHome(a, b *home.Config) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
 	}
-	return r.Worker == next.Worker && r.Generation == next.Generation && r.Spec != "" && r.Spec == next.Spec && sameHome && maps.Equal(r.Sockets, next.Sockets)
+	return a.UID == b.UID && a.GID == b.GID && slices.Equal(a.Shares, b.Shares)
 }
 
 // Routed is nil once the VM of run at generation on worker is served
@@ -309,7 +357,7 @@ func (s *workerStreams[C]) Routed(ctx context.Context, run domain.RunID, worker 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.routes[string(run)]
-	if !ok || r.Worker != worker || r.Generation != generation {
+	if !ok || r.Held != nil || r.Worker != worker || r.Generation != generation {
 		return fmt.Errorf("server: nothing is served for generation %d of session %s on worker %q", generation, run, worker)
 	}
 	switch on, placedErr := s.placed(string(run), generation); {
@@ -357,6 +405,9 @@ func (s *workerStreams[C]) Ended(ctx context.Context, run domain.RunID, generati
 	if !ok || r.Generation != generation {
 		return nil
 	}
+	if r.Held != nil {
+		return fmt.Errorf("server: generation %d of session %s is held in place of generation %d, whose route is kept", r.Held.Generation, run, generation)
+	}
 	r.Stopped = true
 	if err = s.store(string(run), path, r); err != nil {
 		return err
@@ -382,16 +433,108 @@ func (s *workerStreams[C]) End(ctx context.Context, run string) error {
 	return s.end(ctx, run, path)
 }
 
-// HandedOver serves the VM of run at generation to on worker from what
-// is stored for the generation from, which a kept handover left: the
-// same session's own home and sockets, which no worker named. The move
-// is stored, stopped, before anything of the destination is served, and
-// the source's streams close with it. It is refused, with the source's
-// route as it was, unless the records hold a handover of run from that
-// generation and the stored route's worker to exactly that worker and
-// generation, and the stored create of the destination stands there.
-// Asked again for the same handover, it serves what is not yet served
-// and changes nothing else.
+// Hold serves the home and the sockets of run to the VM of generation to
+// on worker, which is taking the place of the VM of generation from
+// before the session is handed over to it: a VM that is made again boots
+// with its home. What is stored of the VM it replaces stays as it is, and
+// carries no stream while the other is held: its streams close, and one
+// route is carried at a time. The held VM is stored before anything is
+// served to it, so a controller that stops in between finds it.
+//
+// It is refused, with the route as it was, unless a route of exactly the
+// generation from is stored, nothing else is held in its place, and the
+// stored create of the generation to stands on worker, another machine
+// than the route's. spec is the sum of the spec that create sent, which
+// its caller holds to its reservation. Asked again with the same values
+// it serves what is not yet served and changes nothing else.
+func (s *workerStreams[C]) Hold(ctx context.Context, run domain.RunID, from int64, worker string, to int64, spec string) error {
+	path, err := s.file(string(run))
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch on, placedErr := s.placed(string(run), to); {
+	case placedErr != nil:
+		return fmt.Errorf("server: hold session %s for its replacement: %w", run, placedErr)
+	case worker == "" || on != worker:
+		return fmt.Errorf("server: generation %d of session %s is not made on worker %q", to, run, worker)
+	}
+	r, ok := s.routes[string(run)]
+	held := workerHeld{Worker: worker, Generation: to, Spec: spec}
+	switch {
+	case !ok || r.Generation != from || to <= from || worker == r.Worker || spec == "":
+		return fmt.Errorf("server: nothing is stored for generation %d of session %s that generation %d on worker %q may take the place of", from, run, to, worker)
+	case r.Held != nil && (r.Held.Worker != worker || r.Held.Generation != to || r.Held.Spec != spec):
+		return fmt.Errorf("server: generation %d of session %s is held already, in place of generation %d", r.Held.Generation, run, from)
+	case r.Held != nil && r.Held.Served:
+		return nil
+	}
+	// The unit serves the same home to either VM: it is started only
+	// where the route it was started for is stopped.
+	start := r.Stopped
+	r.Held = &held
+	if err = s.store(string(run), path, r); err != nil {
+		return err
+	}
+	s.route(string(run), r)
+	if start {
+		if err = s.homes.Stop(ctx, string(run)); err != nil {
+			return fmt.Errorf("server: stop the home of session %s: %w", run, err)
+		}
+		if r.Files != nil {
+			if err = s.homes.Start(ctx, string(run), *r.Files); err != nil {
+				return fmt.Errorf("server: serve the home of session %s: %w", run, err)
+			}
+		}
+	}
+	held.Served = true
+	r.Held, r.Stopped = &held, false
+	if err = s.store(string(run), path, r); err != nil {
+		return err
+	}
+	s.route(string(run), r)
+	return nil
+}
+
+// Unhold gives up the VM of generation to that Hold serves in place of
+// run's: its streams close, the home's unit stops, and the route of the
+// VM it would have replaced stays stored, stopped, for the next Hold.
+// With nothing held it changes nothing.
+func (s *workerStreams[C]) Unhold(ctx context.Context, run domain.RunID, to int64) error {
+	path, err := s.file(string(run))
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.routes[string(run)]
+	switch {
+	case !ok || r.Held == nil:
+		return nil
+	case r.Held.Generation != to:
+		return fmt.Errorf("server: generation %d of session %s is held, not %d", r.Held.Generation, run, to)
+	}
+	r.Held, r.Stopped = nil, true
+	if err = s.store(string(run), path, r); err != nil {
+		return err
+	}
+	s.route(string(run), r)
+	if err = s.homes.Stop(ctx, string(run)); err != nil {
+		return fmt.Errorf("server: stop the home of session %s: %w", run, err)
+	}
+	return nil
+}
+
+// HandedOver makes the VM of run at generation to on worker, which Hold
+// serves in place of the generation from, the session's own once its
+// handover is kept. Its streams stay open: nothing is served anew. It is
+// refused, with the route as it was, unless exactly that VM is held, the
+// records hold a handover of run from that generation and the stored
+// route's worker to exactly that worker and generation, and the stored
+// create of the destination stands there. A handover of a VM that was
+// never held moves no route. Asked again for the same handover, it
+// serves what is not yet served and changes nothing else.
 func (s *workerStreams[C]) HandedOver(ctx context.Context, run domain.RunID, from int64, worker string, to int64) error {
 	path, err := s.file(string(run))
 	if err != nil {
@@ -406,24 +549,26 @@ func (s *workerStreams[C]) HandedOver(ctx context.Context, run domain.RunID, fro
 		return fmt.Errorf("server: generation %d of session %s is not made on worker %q", to, run, worker)
 	}
 	r, ok := s.routes[string(run)]
-	if !ok || r.Generation != to || r.Worker != worker {
-		if !ok || r.Generation != from || to <= from {
-			return fmt.Errorf("server: nothing is stored for generation %d of session %s to serve generation %d from", from, run, to)
-		}
-		h, handedErr := s.handed(ctx, run, from)
-		switch {
-		case handedErr != nil:
-			return fmt.Errorf("server: serve session %s after its handover: %w", run, handedErr)
-		case h.FromWorker != r.Worker || h.ToWorker != worker || h.ToGeneration != to:
-			return fmt.Errorf("server: the handover kept of generation %d of session %s is not from its worker to generation %d on worker %q", from, run, to, worker)
-		}
-		r = workerRoute{Worker: worker, Generation: to, Files: r.Files, Sockets: r.Sockets, Stopped: true}
-		if err = s.store(string(run), path, r); err != nil {
-			return err
-		}
-		s.route(string(run), r)
+	if ok && r.Held == nil && r.Generation == to && r.Worker == worker {
+		return s.again(ctx, string(run), path, r)
 	}
-	return s.again(ctx, string(run), path, r)
+	if !ok || r.Generation != from || r.Held == nil || r.Held.Worker != worker || r.Held.Generation != to {
+		return fmt.Errorf("server: generation %d of session %s on worker %q is not held in place of generation %d", to, run, worker, from)
+	}
+	h, handedErr := s.handed(ctx, run, from)
+	switch {
+	case handedErr != nil:
+		return fmt.Errorf("server: serve session %s after its handover: %w", run, handedErr)
+	case h.FromWorker != r.Worker || h.ToWorker != worker || h.ToGeneration != to:
+		return fmt.Errorf("server: the handover kept of generation %d of session %s is not from its worker to generation %d on worker %q", from, run, to, worker)
+	}
+	next := workerRoute{Worker: worker, Generation: to, Spec: r.Held.Spec, Files: r.Files, Sockets: r.Sockets, Stopped: !r.Held.Served}
+	if err = s.store(string(run), path, next); err != nil {
+		return err
+	}
+	// The tunnel carries the held VM's streams already: they stay.
+	s.routes[string(run)] = next
+	return s.again(ctx, string(run), path, next)
 }
 
 // Released does End for run once its VM of generation is released or
@@ -435,8 +580,12 @@ func (s *workerStreams[C]) Released(ctx context.Context, run domain.RunID, gener
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if r, ok := s.routes[string(run)]; !ok || r.Generation != generation {
+	r, ok := s.routes[string(run)]
+	if !ok || r.Generation != generation {
 		return nil
+	}
+	if r.Held != nil {
+		return fmt.Errorf("server: generation %d of session %s is held in place of generation %d, whose route is kept", r.Held.Generation, run, generation)
 	}
 	return s.end(ctx, string(run), path)
 }
@@ -481,14 +630,15 @@ func (s *workerStreams[C]) routed(ctx context.Context, conn C, run string, gener
 	s.mu.Lock()
 	r, ok := s.routes[run]
 	s.mu.Unlock()
-	if !ok || r.Stopped || r.Generation != generation {
+	worker, active := r.active()
+	if !ok || !r.carries() || active != generation {
 		return workerRoute{}, errNoWorkerSession
 	}
-	on, _, err := s.reach(ctx, r.Worker)
+	on, _, err := s.reach(ctx, worker)
 	if err != nil || on != conn {
 		return workerRoute{}, errNoWorkerSession
 	}
-	if worker, placedErr := s.placed(run, generation); placedErr != nil || worker != r.Worker {
+	if made, placedErr := s.placed(run, generation); placedErr != nil || made != worker {
 		return workerRoute{}, errNoWorkerSession
 	}
 	return r, nil
@@ -508,7 +658,8 @@ func (s *workerStreams[C]) Stream(ctx context.Context, conn C, nc ssh.NewChannel
 		_ = nc.Reject(ssh.Prohibited, err.Error())
 		return
 	}
-	s.tunnel.Stream(ctx, domain.HostID(r.Worker), nc)
+	worker, _ := r.active()
+	s.tunnel.Stream(ctx, domain.HostID(worker), nc)
 }
 
 // DialGuest opens a stream to port in the VM of run, on the link its
@@ -518,14 +669,15 @@ func (s *workerStreams[C]) DialGuest(ctx context.Context, run string, port uint3
 	s.mu.Lock()
 	r, ok := s.routes[run]
 	s.mu.Unlock()
-	if !ok || r.Stopped {
+	if !ok || !r.carries() {
 		return nil, fmt.Errorf("%w: %s", hosttunnel.ErrNoRoute, run)
 	}
-	switch worker, err := s.placed(run, r.Generation); {
+	worker, generation := r.active()
+	switch made, err := s.placed(run, generation); {
 	case err != nil:
 		return nil, fmt.Errorf("server: open port %d of session %s: %w", port, run, err)
-	case worker != r.Worker:
-		return nil, fmt.Errorf("server: open port %d of session %s: generation %d is made on another worker", port, run, r.Generation)
+	case made != worker:
+		return nil, fmt.Errorf("server: open port %d of session %s: generation %d is made on another worker", port, run, generation)
 	}
 	return s.tunnel.DialGuest(ctx, run, port)
 }
