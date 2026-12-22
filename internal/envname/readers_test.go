@@ -157,6 +157,7 @@ func TestEveryReaderTakesTheNewName(t *testing.T) {
 // environment no workspace variable or secret reaches, each with the
 // reason.
 var outsideSessions = map[string]string{
+	"cmd/aether/autoupdate.go":           "the client's own re-run of itself; it holds a process id, so a workspace variable of that name is ignored",
 	"internal/assistant/assistant.go":    "the assistant's exec: its container has HOME and PATH only, and its launch the agent's own settings",
 	"internal/runtime/docker_browser.go": "the browser companion's container: the browser image and these names only",
 	"internal/runtime/vm/browser.go":     "the browser companion in a VM: the browser image's ENV and these names only",
