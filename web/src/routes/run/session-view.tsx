@@ -68,6 +68,8 @@ useStore.subscribe((state, previous) => {
   for (const runID of measured.keys()) if (!(runID in state.runs)) measured.delete(runID)
 })
 const historyViewports = 3
+/** Pixels of rows mounted ahead of a scroll, so their pictures are read and take their height before they show. */
+const readAhead = 2000
 const userScrollWindow = 600
 const scrollKeys = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', 'Tab'])
 const onControl = (target: EventTarget) => target instanceof Element && target.closest('button, input, textarea, select, [role="button"]') !== null
@@ -606,6 +608,7 @@ export function SessionView({ run, agent, agentName, room, nav, active, covered,
           style={loading || (enhanced && count === 0) ? { display: 'none' } : undefined}
           data={older ? [null, ...flat] : flat}
           shift={shift}
+          bufferSize={readAhead}
           keepMounted={focusedIndex >= 0 ? [focusedIndex + Number(older)] : undefined}
           onScroll={(offset) => {
             const handle = list.current

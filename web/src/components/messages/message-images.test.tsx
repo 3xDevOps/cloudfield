@@ -1,15 +1,21 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MessageAttachments } from '@/components/messages/message-images'
 import { api } from '@/lib/api'
+import { useStore } from '@/store'
+import { loadPictures } from '@/test/pictures'
 
 beforeEach(() => {
   let made = 0
+  // Another member signing in drops the pictures the last test kept.
+  useStore.setState({ identityKey: crypto.randomUUID() })
+  loadPictures()
   Object.assign(URL, { createObjectURL: () => `blob:sent-${++made}`, revokeObjectURL: () => {} })
   vi.spyOn(api, 'roomImage').mockResolvedValue(new Blob(['png'], { type: 'image/png' }))
 })
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
@@ -71,12 +77,11 @@ test('a lone image is the attached image', async () => {
 })
 
 test('a thumbnail fits its natural aspect ratio inside the 320 by 192 pixel bounds', async () => {
+  loadPictures(1800, 180)
   render(<MessageAttachments runID="run_1" images={[{ messageID: 'm1', index: 0 }]} />)
   const button = await screen.findByRole('button', { name: 'Open attached image full size' })
   const image = button.querySelector('img')!
   expect(image.getAttribute('data-message-image')).toBe('["run_1","m1",0]')
-  Object.defineProperties(image, { naturalWidth: { value: 1800 }, naturalHeight: { value: 180 } })
-  fireEvent.load(image)
   const frame = button.parentElement!
   expect(frame.style.width).toBe('320px')
   expect(frame.style.aspectRatio).toBe('1800 / 180')
@@ -192,6 +197,15 @@ test('reopening an image starts fitted again', async () => {
   const reopened = await screen.findByRole('dialog')
   load(reopened, [2400, 1400])
   expect(width(reopened)).toBe('800px')
+})
+
+test('an image whose row scrolled away comes back without another download', async () => {
+  const row = render(<MessageAttachments runID="run_1" images={[{ messageID: 'm1', index: 0 }]} />)
+  await screen.findByRole('button', { name: 'Open attached image full size' })
+  row.unmount()
+  render(<MessageAttachments runID="run_1" images={[{ messageID: 'm1', index: 0 }]} />)
+  expect(screen.getByRole('button', { name: 'Open attached image full size' })).toBeDefined()
+  expect(api.roomImage).toHaveBeenCalledTimes(1)
 })
 
 test('an image that fails to load shows the error instead of a button', async () => {
