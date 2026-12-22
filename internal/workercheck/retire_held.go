@@ -65,6 +65,7 @@ var (
 	ErrCurrentKey = errors.New("the VM is its team's current controller's to release")
 	ErrUncertain  = errors.New("this machine has not seen the team's current controller")
 	ErrNotRetired = errors.New("the VM was not put aside, and its record stands")
+	ErrRetiring   = errors.New("a held VM of the team is being put aside: no link of the team opens meanwhile")
 )
 
 // RetireHeldVM takes, from the fleet link, the machine order that ends
@@ -83,7 +84,8 @@ var (
 // returns nil only once none of it is where a VM is made or counted from;
 // it is asked again for the same VM after an interruption. Only then,
 // with the same checks made again, is the record ended and the order
-// written down, in one write. The same order again returns nil and does
+// written down, in one write. From the first checks until then no link of
+// the team opens (ErrRetiring). The same order again returns nil and does
 // nothing. The VM named is returned once the order is verified as this
 // machine's, also with an error.
 func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time, quarantine func(context.Context, HeldVM) error) (HeldVM, error) {
@@ -132,15 +134,26 @@ func (w *Worker) RetireHeldVM(ctx context.Context, operator, cellID, kind, envel
 	default:
 		_, err = w.heldVM(o, team)
 	}
+	if err == nil && !seen {
+		// With no link of the team open, none opens until the VM is put
+		// aside and its record ended, or the order failed. A call still
+		// under way on a link that closed is refused at its next check.
+		if w.retiring == nil {
+			w.retiring = map[teamkey.Key]struct{}{}
+		}
+		w.retiring[team] = struct{}{}
+	}
 	w.mu.Unlock()
 	if err != nil || seen {
 		return vm, err
 	}
-	if err = quarantine(ctx, vm); err != nil {
-		return vm, fmt.Errorf("%w: %w", ErrNotRetired, err)
-	}
+	err = quarantine(ctx, vm)
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	delete(w.retiring, team)
+	if err != nil {
+		return vm, fmt.Errorf("%w: %w", ErrNotRetired, err)
+	}
 	// Read again: what held before the VM was put aside holds as its
 	// record goes.
 	at, err := w.heldVM(o, team)
