@@ -438,11 +438,9 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		slog.Warn("host serve: some VMs' sockets do not listen again", "error", reattachErr)
 	}
 	teams.BindStreams(listeners)
-	exporting, staging := filepath.Join(dir, "host", "exports"), filepath.Join(dir, "host", "stages")
-	for _, scratch := range []string{exporting, staging} {
-		if err = os.MkdirAll(scratch, 0o700); err != nil {
-			return err
-		}
+	exporting, staging, err := workerScratch(dir)
+	if err != nil {
+		return err
 	}
 	exports, err := residents.Exports(disks, exporting)
 	if err != nil {
@@ -481,6 +479,19 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		}()
 		return fleetlink.Serve(serving, dir, sessions.Options(opts))
 	})
+}
+
+// workerScratch makes the two directories under dir that only this service
+// writes: where an export flattens a checkout, and where a stage step
+// keeps the images it receives.
+func workerScratch(dir string) (exporting, staging string, err error) {
+	exporting, staging = filepath.Join(dir, "host", "exports"), filepath.Join(dir, "host", "stages")
+	for _, scratch := range []string{exporting, staging} {
+		if err = os.MkdirAll(scratch, 0o700); err != nil {
+			return "", "", err
+		}
+	}
+	return exporting, staging, nil
 }
 
 // A failed feed starts a freeze of the parent group. Only startup can
