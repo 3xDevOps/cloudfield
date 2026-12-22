@@ -84,7 +84,7 @@ func (e *Engine) ApplyCheckoutTree(ctx context.Context, key domain.RunID, head, 
 		if files == tree {
 			return true, nil
 		}
-		return e.holdsTree(ctx, key, checkout, store, tree)
+		return e.checkoutHoldsTree(ctx, key, checkout, store, tree)
 	}
 	held, err := holds()
 	switch {
@@ -112,11 +112,11 @@ func (e *Engine) ApplyCheckoutTree(ctx context.Context, key domain.RunID, head, 
 
 const applyIndexName = "apply-index"
 
-// holdsTree reports whether the files of checkout are tree's, by staging
+// checkoutHoldsTree reports whether the files of checkout are tree's, by staging
 // them in the store over an index that is tree's. A path of the tree that
 // the checkout ignores stays in that index, and is in no stage over the
 // index of a head without it.
-func (e *Engine) holdsTree(ctx context.Context, key domain.RunID, checkout, store, tree string) (held bool, err error) {
+func (e *Engine) checkoutHoldsTree(ctx context.Context, key domain.RunID, checkout, store, tree string) (held bool, err error) {
 	index := filepath.Join(store, applyIndexName)
 	// Every writer holds snapshotLock, so what is here was left by a git
 	// killed with its service.
