@@ -80,7 +80,7 @@ func (p workerParts) check() error {
 		missing = append(missing, "the directory a session's state disk holds")
 	}
 	if len(missing) != 0 {
-		return fmt.Errorf("host serve: %s=1 has this machine make session VMs, and it lacks %s: unset it to test and report this machine only", workerSessionsEnv, strings.Join(missing, ", "))
+		return fmt.Errorf("host serve: %s=1 makes this machine create session VMs, but it still needs %s. Unset it to test and report this machine only", workerSessionsEnv, strings.Join(missing, ", "))
 	}
 	return nil
 }
