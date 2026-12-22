@@ -3060,7 +3060,7 @@ describe('login', () => {
     })
 
     describe('and a login billed per use', () => {
-      const costs = 'Starts on a login billed per use: no subscription login has Opus usage left.'
+      const costs = 'Can only start on a login billed per use: no subscription login has Opus usage left.'
       const three: AgentLogin[] = [...own, { ...logins[2]!, automatic: true, organization_name: 'Test Org' }]
       const out = { default: read([general(97)]), 'lgn-work0000001': read([general(10), opus(100)]) }
       const consoleID = three[2]!.id
@@ -3169,7 +3169,7 @@ describe('login', () => {
         ['work has Opus left', { usage: { ...both, 'lgn-work0000001': read([general(10), opus(5)]) } }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
         ['work is unread', { usage: { default: both.default } }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
         ['work is on usage credits', { logins: [own[0]!, { ...own[1]!, usage_credits: true }] }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
-        ['a login billed per use is eligible', { logins: [...own, console] }, 'Starts on a login billed per use: no subscription login has Opus usage left.'],
+        ['a login billed per use is eligible', { logins: [...own, console] }, 'Can only start on a login billed per use: no subscription login has Opus usage left.'],
         ['another account is offered', { otherAccounts: true }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
         ['another account is offered, with Automatic', { otherAccounts: true, value: '' }],
         ['the start is only at its general limit', { usage: { ...both, default: read([general(97), opus(5)]) } }, 'At its limit, so the session may start on your first other automatic login with usage left.'],

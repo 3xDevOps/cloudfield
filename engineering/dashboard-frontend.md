@@ -3892,7 +3892,7 @@ none can serve the model (`modelOut`): every subscription login the launch could
 start on is read and at its plan limit, one of them on the model's own window
 and none on usage credits, and no other account may serve.
 
-- "Starts on a login billed per use: no subscription login has Opus usage left."
+- "Can only start on a login billed per use: no subscription login has Opus usage left."
   when a login billed per use that the session can run on is on Automatic: an
   Isolated session cannot run on an added Console login. It names no login,
   since the page is not told of one that ran out; the **Billed per use** note

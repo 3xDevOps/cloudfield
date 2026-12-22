@@ -215,7 +215,7 @@ export function loginNotes(props: LoginNotesProps): Note[] {
   const never = reach.length ? `: it never moves to ${orList(reach.map((login) => login.name))}` : ''
   // The consequence first: the closed notes line cuts the end off.
   const warning = out && (out.perUse
-    ? `Starts on a login billed per use: no subscription login has ${out.model} usage left.`
+    ? `Can only start on a login billed per use: no subscription login has ${out.model} usage left.`
     : `Launch may be refused: ${others ? `no login has ${out.model} usage left.` : `at its ${limitName}, and you have no other automatic login.`}`)
   const help = picked
     ? !moves

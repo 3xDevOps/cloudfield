@@ -1129,7 +1129,7 @@ that mixes models such as `opusplan`, the five-hour and seven-day windows
 decide alone.
 
 Once **New session** has read every subscription login of yours and none can
-serve the model, it warns `Starts on a login billed per use` and names each
+serve the model, it warns `Can only start on a login billed per use` and names each
 login it can bill, or, with none, `Launch may be refused`. Where a workspace
 variable or `~/.claude/settings.json` signs Claude Code in, it says nothing of
 the model's limit.
