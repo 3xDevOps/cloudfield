@@ -174,7 +174,9 @@ func (r *Residents) Call(ctx context.Context, req *hostpb.CallRequest) (*hostpb.
 	if err != nil {
 		return nil, errUntaken
 	}
-	if op := req.GetOp(); (op == "pause" || op == "stop") && answer.GetStatus() == hostcall.StatusDone {
+	// Not for an answer read again from the record: the session may have
+	// woken since, and that wake's floor is not this call's to give up.
+	if op := req.GetOp(); (op == "pause" || op == "stop") && answer.GetStatus() == hostcall.StatusDone && !answer.GetRepeat() {
 		r.slept(l.Team, req.GetRunId(), req.GetGeneration())
 	}
 	reply.Status, reply.Repeat, reply.State, reply.RefusedClass = answer.GetStatus(), answer.GetRepeat(), answer.GetState(), answer.GetRefusedClass()

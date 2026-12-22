@@ -51,7 +51,7 @@ func TestAServingMachineKeepsItsJournalFromTheFirstOrder(t *testing.T) {
 		t.Errorf("a machine that keeps no journal has the sender %v, %v", sender, sendErr)
 	}
 
-	if _, err = StartServing(t.Context(), plain.dir, plain.joined, plain.machine, nil); err == nil {
+	if _, err = StartServing(t.Context(), plain.dir, plain.joined, plain.machine, nil, nil); err == nil {
 		t.Error("a machine was started to serve with no clock for its journal")
 	}
 }

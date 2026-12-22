@@ -45,12 +45,16 @@ import (
 // on it supplies yet. Every one is required: a machine that lacks one
 // serves no session.
 type workerParts struct {
-	// Slices is the operator's values for this machine's team slices, and
-	// Team what a team has on this machine now, with the machine's part of
-	// the team's sessions. An error is a part that is missing or out of
-	// date: the team is then held to nothing and gets no VM.
+	// Slices is the operator's values for this machine's team slices.
 	Slices *teamslice.Settings
-	Team   func(teamkey.Key) (teamslice.Team, error)
+	// Basis is the machine's figures and their revision, Share the part of
+	// the machine verified for a team against a revision of them, and
+	// Project how a team's sessions count for a placement and for its
+	// weight. The machine's accounts are kept with them: a team with no
+	// share, or one of another revision, is held to nothing and gets no VM.
+	Basis   func() (fleetsession.Basis, error)
+	Share   func(team teamkey.Key) (fleetsession.Share, bool, error)
+	Project fleetsession.Projection
 	// Taps acts on the network taps of one team's VMs and no other's.
 	Taps workercheck.Taps
 	// Inventory carries this machine's inventory to the fleet service.
@@ -63,7 +67,7 @@ type workerParts struct {
 
 func (p workerParts) check() error {
 	var missing []string
-	if p.Slices == nil || p.Team == nil {
+	if p.Slices == nil || p.Basis == nil || p.Share == nil || p.Project == nil {
 		missing = append(missing, "the operator's values for a team's slice and its part of this machine")
 	}
 	if p.Taps == nil {
@@ -92,8 +96,21 @@ type allotted struct {
 	teams map[teamkey.Key]teamslice.Team
 }
 
+// use has a read the parts of teams with part from now on.
+func (a *allotted) use(part func(teamkey.Key) (teamslice.Team, error)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.part = part
+}
+
 func (a *allotted) read(team teamkey.Key) error {
-	t, err := a.part(team)
+	a.mu.Lock()
+	part := a.part
+	a.mu.Unlock()
+	if part == nil {
+		return fmt.Errorf("team %s: this machine's accounts are not open", team)
+	}
+	t, err := part(team)
 	if err != nil {
 		return fmt.Errorf("team %s: this machine's part of the team is not known: %w", team, err)
 	}
@@ -296,7 +313,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	// Neither a CPU quota nor a memory cap is set: nothing here guards a
 	// cap. No entry of a removed team's folder has a receipt here, so all
 	// of it is kept in the folder's quarantine.
-	enforcer := &allotted{part: parts.Team, teams: map[teamkey.Key]teamslice.Team{}}
+	enforcer := &allotted{teams: map[teamkey.Key]teamslice.Team{}}
 	enforcer.Enforcer = &workercheck.SliceEnforcer{
 		Manager: manager, DataDir: dir, Base: *parts.Slices, Team: enforcer.team,
 		Receipt:   func(teamkey.Key, string) bool { return false },
@@ -311,7 +328,23 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 	// A machine that cannot put in force what it stored settles first,
 	// with the group still frozen: it serves its fleet link alone and
 	// takes only limits and settings until they are in force.
-	sessions, err := fleetsession.StartSettled(ctx, dir, enforcer, time.Now, opts)
+	// The machine's accounts are opened over the records each start
+	// loaded, before that start puts any team's limits in force: a team's
+	// slice is weighed from them and from nothing else.
+	var accounts *fleetsession.Accounts
+	loaded := func(records func() []workercheck.Resident) error {
+		opened, openErr := fleetsession.OpenAccounts(fleetsession.AccountParts{
+			Path: filepath.Join(dir, "host", "attempts.json"), Project: parts.Project, Basis: parts.Basis, Share: parts.Share,
+			Census: fleetsession.CensusOf(records, engine.List),
+		})
+		if openErr != nil {
+			return openErr
+		}
+		accounts = opened
+		enforcer.use(opened.Team)
+		return nil
+	}
+	sessions, err := fleetsession.StartSettled(ctx, dir, enforcer, time.Now, loaded, opts)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil
@@ -340,6 +373,7 @@ func hostWorkerServe(ctx context.Context, dir string, opts fleetlink.Options, fr
 		return err
 	}
 	residents.BindRemovals(kept)
+	residents.BindAccounts(accounts)
 	residents.BindStages(filepath.Join(dir, "host", "staged"), func(reading context.Context, b hostvm.Binding) error {
 		_, boundErr := disks.Bound(reading, b)
 		return boundErr

@@ -49,6 +49,11 @@ type Parts struct {
 	// machine's inventory is read from, from before the fleet link hands
 	// them their first document.
 	InventoryClock func() time.Time
+	// Loaded, when set, is called once the checks have loaded what this
+	// machine stored and before any of it is put in force, with what reads
+	// the VM records they hold. What a team's limits are set from is made
+	// ready there. Its error ends the start.
+	Loaded func(records func() []workercheck.Resident) error
 }
 
 func (p Parts) check() error {
@@ -197,6 +202,11 @@ func Start(ctx context.Context, dataDir string, joined *fleetlink.Joined, parts 
 	if err != nil {
 		return nil, err
 	}
+	if parts.Loaded != nil {
+		if err = parts.Loaded(s.worker.Residents); err != nil {
+			return nil, fmt.Errorf("fleet sessions: make ready what this machine's limits are set from: %w", err)
+		}
+	}
 	if err = s.worker.Reconcile(ctx); err != nil {
 		if ctx.Err() == nil {
 			err = fmt.Errorf("%w: %w", ErrNotInForce, err)
@@ -232,12 +242,12 @@ func StartLinked(ctx context.Context, dataDir string, joined *fleetlink.Joined, 
 
 // StartServing is StartLinked for a machine that makes session VMs: its
 // checks take a controller's create statements, and keep the inventory
-// journal at clock.
-func StartServing(ctx context.Context, dataDir string, joined *fleetlink.Joined, enforcer workercheck.Enforcer, clock func() time.Time) (*Sessions, error) {
+// journal at clock. loaded, when not nil, is Parts.Loaded.
+func StartServing(ctx context.Context, dataDir string, joined *fleetlink.Joined, enforcer workercheck.Enforcer, clock func() time.Time, loaded func(records func() []workercheck.Resident) error) (*Sessions, error) {
 	if clock == nil {
 		return nil, errors.New("fleet sessions: a machine that makes session VMs keeps its inventory journal, and has no clock for it")
 	}
-	return startLinked(ctx, dataDir, joined, Parts{Enforcer: enforcer, Statements: true, InventoryClock: clock})
+	return startLinked(ctx, dataDir, joined, Parts{Enforcer: enforcer, Statements: true, InventoryClock: clock, Loaded: loaded})
 }
 
 func startLinked(ctx context.Context, dataDir string, joined *fleetlink.Joined, parts Parts) (*Sessions, error) {
