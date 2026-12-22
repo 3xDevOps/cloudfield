@@ -9,7 +9,7 @@ import { AccountPicker, readiness, useAccountStatus } from '@/components/launch/
 import { agentLabel } from '@/components/launch/modes'
 import { loginAgent } from '@/components/agents/agent-logins'
 import { useCodexPicker } from '@/components/launch/codex-login-picker'
-import { billedPerUse, LoginHelp, LoginPicker, MoveChoice, perUseStart, useOwnLogins, usePayer } from '@/components/launch/login-picker'
+import { billedPerUse, LoginHelp, LoginPicker, modelOut, MoveChoice, useOwnLogins, usePayer } from '@/components/launch/login-picker'
 import { automaticFallback, BranchField, ChildRunsOption, type ChildRunsChoice, fallbackParams, FallbackOptions, ownLoginsOnly, RunLimitsOption, WorkspacePicker } from '@/components/launch/launch-options'
 import { useModelSelection } from '@/components/launch/model-picker'
 import { LaunchNote } from '@/components/launch/launch-note'
@@ -627,7 +627,7 @@ export function LaunchPage({ open = true, onLeave }: { open?: boolean; onLeave?:
     otherAccounts: accounts.length > 1 && !ownLoginsOnly(fallback, accounts, account), isolated: permission === 'isolated',
   }
   // No added login runs where the server refuses them.
-  const paidBy = usePayer(api, loginsOffered && !addedRefused && !!perUseStart(loginHelp), workspaceID)
+  const paidBy = usePayer(api, loginsOffered && !addedRefused && !!modelOut(loginHelp), workspaceID)
   const setMoves = (on: boolean) => { fallbackPicked.current = true; setFallback({ ...fallback, off: !on }) }
   const moveChoice = severalLogins && <MoveChoice accounts={accounts.length > 1} moves={moves} onMoves={setMoves} disabled={launching} />
   const claudePill = loginsOffered && ownLogins && (

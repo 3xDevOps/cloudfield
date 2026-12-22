@@ -2842,6 +2842,48 @@ describe('login', () => {
       })
     })
 
+    describe('and no login left to start on', () => {
+      const refused = 'No login has Opus usage left, so the launch may be refused.'
+      const both = { default: read([general(10), opus(100)]), 'lgn-work0000001': read([general(10), opus(100)]) }
+      const console: AgentLogin = { ...logins[2]!, automatic: true }
+      const starts = (props: Partial<Parameters<typeof LoginHelp>[0]>) => show({ value: 'default', usage: both, paidBy: '', ...props })
+
+      it.each([['default'], ['']])('says the launch may be refused with login %j picked', (value) => {
+        starts({ value })
+        expect(screen.getByText(refused)).toBeDefined()
+        expect(screen.queryByText(/^At its/)).toBeNull()
+      })
+
+      it.each<[string, Partial<Parameters<typeof LoginHelp>[0]>, string?]>([
+        ['work has Opus left', { usage: { ...both, 'lgn-work0000001': read([general(10), opus(5)]) } }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
+        ['work is unread', { usage: { default: both.default } }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
+        ['work is on usage credits', { logins: [own[0]!, { ...own[1]!, usage_credits: true }] }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
+        ['a login billed per use is eligible', { logins: [...own, console] }, 'No subscription login has Opus usage left, so the session can only start on a login billed per use.'],
+        ['a workspace variable pays', { paidBy: 'a workspace or server variable signs the agent in' }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
+        ['the server does not say what pays', { paidBy: undefined }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
+        ['another account is offered', { otherAccounts: true }, 'At its Opus limit, so the session may start on your first other automatic login with usage left.'],
+        ['another account is offered, with Automatic', { otherAccounts: true, value: '' }],
+        ['a workspace variable pays, with Automatic', { paidBy: 'a workspace or server variable signs the agent in', value: '' }],
+        ['the start is only at its general limit', { usage: { ...both, default: read([general(97), opus(5)]) } }, 'At its limit, so the session may start on your first other automatic login with usage left.'],
+        ['it is the only automatic login', { logins: [own[0]!, { ...own[1]!, automatic: false }] }, 'At its Opus limit, but you have no other automatic login, so the launch may be refused.'],
+        ['the session stays on its login', { moves: false }, 'Stays on this login.'],
+      ])('does not say so when %s', (_, props, words) => {
+        starts(props)
+        expect(screen.queryByText(refused)).toBeNull()
+        if (words) expect(screen.getByText(words)).toBeDefined()
+      })
+
+      it('asks the server what pays before it says so', async () => {
+        vi.mocked(api.agentLoginState).mockImplementation(async (_, workspaceID) => ({ agent: 'claude', logins: own, ...(workspaceID === workspace.id && { paid_by: '' }) }))
+        vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [both.default] }))
+        await open()
+        await screen.findByRole('combobox', { name: 'Login' })
+        await chooseModel(screen.getByRole('combobox', { name: 'Model' }), 'opus')
+        expect(await screen.findByText(refused)).toBeDefined()
+        expect(launchButton('Model opus').disabled).toBe(false)
+      })
+    })
+
     it('goes by the model chosen in the form', async () => {
       vi.mocked(api.agentLoginState).mockResolvedValue({ agent: 'claude', logins: own })
       vi.mocked(api.accountUsage).mockImplementation(async (params = {}) => ({ account_member_id: alice.id, login: params.login, providers: [read([general(10), opus(100)])] }))

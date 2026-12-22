@@ -1129,8 +1129,9 @@ that mixes models such as `opusplan`, the five-hour and seven-day windows
 decide alone.
 
 Once **New session** has read every subscription login of yours and none can
-serve the model, it says that the session can only start on a login billed per use, and
-names each login it can bill.
+serve the model, it says that the session can only start on a login billed per
+use, and names each login it can bill, or, with none, that the launch may be
+refused.
 
 A running session does not go by the model's figure: it moves as below, and
 the login it moves to can be out of its model.
