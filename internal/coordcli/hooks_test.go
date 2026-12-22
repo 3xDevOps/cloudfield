@@ -80,6 +80,9 @@ func hookRun(t *testing.T, files []string, unread bool) (*coord.Service, *store.
 	admission := control.New(control.Config{})
 	service, err := coord.New(coord.Config{
 		Dir: filepath.Join(dir, "coord"), Store: storetest.Unscoped{DB: db}, Mail: db, Bus: bus, Peers: peers,
+		PeerRisks: func(context.Context, domain.RunID, domain.RunID) map[string]string {
+			return map[string]string{"shared.go": "warning"}
+		},
 		WakeAdmission: func(_ context.Context, run domain.RunID, dispatch func() error) error {
 			return admission.Admit(string(run), dispatch)
 		},
@@ -295,7 +298,7 @@ func TestCommandHooksAnnounceUnchangedStateOnce(t *testing.T) {
 		return out.String()
 	}
 	first := hook("PostToolBatch", "{}")
-	for _, want := range []string{"aether-internal inbox", "overlapping edits"} {
+	for _, want := range []string{"aether-internal inbox", "overlapping edits", "shared.go", "warning", "send --to"} {
 		if !strings.Contains(first, want) {
 			t.Fatalf("first hook lacks %q: %s", want, first)
 		}

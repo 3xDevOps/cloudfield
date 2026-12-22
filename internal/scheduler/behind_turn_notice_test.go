@@ -58,6 +58,25 @@ func behindTurnNotices(t *testing.T, e *testEnv, run domain.RunID) []string {
 	return notices
 }
 
+func TestOverlapSteersOnlyIntoAnActiveEnhancedTurn(t *testing.T) {
+	t.Parallel()
+	for _, supported := range []bool{true, false} {
+		e, rt := newACPEnv(t)
+		if !supported {
+			rt.fixture.Initialize = bytes.Replace(rt.fixture.Initialize, []byte(`"supported": true`), []byte(`"supported": false`), 1)
+		}
+		run := e.launchACP(t, acpmock.PromptWait)
+		e.waitAgentWorking(t, run.ID)
+		sent, err := e.sched.SteerOverlap(t.Context(), run.ID, "Conflict on a.go")
+		if err != nil || sent != supported || e.sched.acp.session(run.ID).State().Queued != 0 {
+			t.Fatalf("steering supported=%v, sent=%v err=%v", supported, sent, err)
+		}
+		if err = e.sched.ACPCancel(t.Context(), run.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // The notice offers Deliver now only when the agent can take the message
 // into its turn.
 func TestAMessageLongQueuedBehindARunningTurnIsToldOnce(t *testing.T) {

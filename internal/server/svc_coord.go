@@ -11,6 +11,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coord"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/evidence"
+	"github.com/3xDevOps/cloudfield/internal/overlap"
 	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/store"
 )
@@ -41,6 +42,10 @@ func init() {
 		if !ok {
 			return nil, errors.New("coordination needs the collaboration service, which must register before it")
 		}
+		var risks func(context.Context, domain.RunID, domain.RunID) map[string]string
+		if d.Git != nil {
+			risks = overlap.NewChecker(d.Radar, d.Git.CompareSnapshots).Risks
+		}
 		svc, err := coord.New(coord.Config{
 			Dir:              filepath.Join(d.DataDir, "coord"),
 			Disabled:         d.Config.CoordinationDisabled,
@@ -51,6 +56,8 @@ func init() {
 			Bus:              d.Bus,
 			Peers:            d.Radar,
 			PeerFiles:        d.Radar.MatchingFiles,
+			PeerRisks:        risks,
+			SteerOverlap:     d.Runs.SteerOverlap,
 			// The scheduler is the single writer of run statuses, so the
 			// agent's own status reports land on it.
 			Reports:      d.Runs,

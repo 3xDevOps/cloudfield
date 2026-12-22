@@ -222,6 +222,8 @@ File and word searches show up to five matches with reasons. Use run_id with
 send --to or ask --to. In last_sent, sent means queued, held means waiting
 for control to return, delivered means fetched, acked means acknowledged,
 not agreed, and retired means removed before acknowledgement.
+For overlapping files, risk is conflict (Git), warning (shared lines or
+competing changes), info (disjoint lines) or unknown. Strongest risk first.
 Status is a bounded summary, not the full task. Its capabilities describe
 current authority; --help describes syntax, not permission.
 `,

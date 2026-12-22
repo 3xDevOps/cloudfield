@@ -1127,6 +1127,10 @@ can merge cleanly. An overlap never blocks work. A failed diff drops stale
 overlaps until the next successful snapshot. Changes merged from the base
 and edits in extra `--repo` repositories do not count.
 
+The agent sees [overlap alerts](coordination.md#overlap-alerts) for competing
+edits or a Git conflict, not every shared file. Different lines and unknown
+comparisons remain visible in `cloudfield-internal status`.
+
 Home's **Overlaps** view lists every file that more than one live session of
 the workspace changes: one row per file, one column per session grouped by
 owner, and each session's `+a -d` for that file. Open it from Home's view

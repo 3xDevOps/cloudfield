@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -176,7 +175,7 @@ func hook(ctx context.Context, cfg Config, args []string) (int, error) {
 		}
 		defer writeHookNotices(path, announced)
 	}
-	text := coordhooks.Named(hookContext(notices, stopping), cfg.cli)
+	text := hookContext(notices, stopping, cfg.cli)
 	// The server gives the pack only where the knowledge switch is on, in
 	// place of the brief.
 	pack := status.ContextPack
@@ -215,16 +214,7 @@ type hookNotices struct {
 }
 
 func currentHookNotices(status protocol.CoordStatusResult) hookNotices {
-	n := hookNotices{Unread: status.Unread, Mail: status.UnreadMessageIDs}
-	var overlap []string
-	for _, peer := range status.Overlaps {
-		for _, file := range peer.Files {
-			overlap = append(overlap, peer.RunID+":"+file)
-		}
-	}
-	sort.Strings(overlap)
-	n.Overlap = strings.Join(overlap, "\n")
-	return n
+	return hookNotices{Unread: status.Unread, Mail: status.UnreadMessageIDs, Overlap: protocol.CoordOverlapState(status.Overlaps)}
 }
 
 // hasNewMail reports unread mail the hook has not announced. Without unread
@@ -292,16 +282,18 @@ func validHookEvent(harness, event string) bool {
 	}
 }
 
-func hookContext(notices hookNotices, stopping bool) string {
+func hookContext(notices hookNotices, stopping bool, cli string) string {
 	var text strings.Builder
 	if notices.Unread > 0 {
-		text.WriteString(protocol.CoordInboxContext(notices.Unread))
+		text.WriteString(coordhooks.Named(protocol.CoordInboxContext(notices.Unread), cli))
 	}
 	if notices.Overlap != "" && !stopping {
-		text.WriteString(protocol.CoordOverlapContext(notices.Overlap))
+		prompt := protocol.CoordOverlapContext(notices.Overlap)
+		head, data, _ := strings.Cut(prompt, protocol.CoordOverlapEvidence)
+		text.WriteString(coordhooks.Named(head, cli) + protocol.CoordOverlapEvidence + data)
 	}
 	if stopping && text.Len() > 0 {
-		text.WriteString(protocol.CoordReportReminder)
+		text.WriteString(coordhooks.Named(protocol.CoordReportReminder, cli))
 	}
 	return text.String()
 }

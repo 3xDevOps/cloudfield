@@ -55,9 +55,11 @@ type Entry struct {
 // means the diff event carried no scope, and the run is left out of the
 // overlap view rather than matched against unrelated repositories.
 type runState struct {
-	workspace domain.WorkspaceID
-	files     map[string]struct{}
-	live      bool
+	workspace  domain.WorkspaceID
+	files      map[string]string // immutable path -> change kind
+	base, tree string
+	revision   uint64
+	live       bool
 }
 
 // Index tracks file overlap across active runs. It consumes run.diff
@@ -74,6 +76,7 @@ type Index struct {
 
 	mu        sync.Mutex
 	state     map[domain.RunID]*runState
+	revision  uint64
 	announced map[domain.RunID]events.OverlapPayload
 	sub       events.Subscription
 	closed    bool
@@ -217,19 +220,24 @@ func (i *Index) apply(e events.Event) bool {
 		if p.NotCurrent != nil {
 			return i.clear(e.RunID)
 		}
-		files := make(map[string]struct{}, len(p.Files))
+		files := make(map[string]string, len(p.Files))
 		for _, f := range p.Files {
-			files[f.Path] = struct{}{}
+			files[f.Path] = f.Status
 		}
 		i.mu.Lock()
 		st := i.state[e.RunID]
 		if st == nil {
 			st = &runState{}
 			i.state[e.RunID] = st
-		} else if st.live && st.workspace == e.WorkspaceID && maps.Equal(st.files, files) {
+		}
+		// Same paths can acquire a line conflict without a new overlap.
+		st.base, st.tree = p.Base, p.Tree
+		if st.live && st.workspace == e.WorkspaceID && maps.Equal(st.files, files) {
 			i.mu.Unlock()
 			return false
 		}
+		i.revision++
+		st.revision = i.revision
 		st.workspace, st.files, st.live = e.WorkspaceID, files, true
 		i.mu.Unlock()
 		return true
@@ -290,7 +298,7 @@ func (i *Index) MatchingFiles(workspace domain.WorkspaceID, path string, words [
 	// reference, never while scanning a workspace for search words.
 	type snapshot struct {
 		id    domain.RunID
-		files map[string]struct{}
+		files map[string]string
 	}
 	var search []snapshot
 	i.mu.Lock()

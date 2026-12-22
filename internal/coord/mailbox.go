@@ -62,6 +62,9 @@ var coordinationCapabilities = []string{
 // agent's status command. Hooks read Status and are not told.
 func (s *Service) ownStatus(ctx context.Context, run domain.RunID, p protocol.CoordStatusParams) (protocol.CoordStatusResult, *protocol.Error) {
 	status, rpcErr := s.status(ctx, run, p)
+	if rpcErr == nil {
+		s.peerRisks(ctx, run, &status)
+	}
 	if rpcErr == nil && s.cfg.Held != nil {
 		status.VMHeldBack = s.cfg.Held.Held(run).Lines
 	}

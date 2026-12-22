@@ -210,7 +210,7 @@ func registerTools(ctx context.Context, srv *mcp.Server, socket string, g *gate,
 	mcp.AddTool(srv, &mcp.Tool{
 		InputSchema: statusSchema,
 		Name:        toolStatus,
-		Description: coordhooks.Named("Your state, capabilities, unread count, parent, subsessions and active overlaps. Choose at most one selector. Search and file return up to five matches with reasons. Use run_id with aether_send or aether_ask. For non-MCP capabilities use `aether-internal skill`.", cli),
+		Description: coordhooks.Named("Your state, capabilities, unread count, parent, subsessions and active overlaps. Risk: conflict (Git), warning (shared edits), info (disjoint lines) or unknown. Choose one selector at most. File and search give up to five matches with reasons. Use run_id with aether_send or aether_ask. For non-MCP capabilities use `aether-internal skill`.", cli),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in protocol.CoordStatusParams) (*mcp.CallToolResult, protocol.CoordStatusResult, error) {
 		out := protocol.CoordStatusResult{Peers: []protocol.CoordPeer{}, Capabilities: []string{}}
 		if err := coordtransport.Call(ctx, socket, protocol.MethodCoordStatus, in, &out); err != nil {

@@ -17,6 +17,7 @@ import (
 	"github.com/3xDevOps/cloudfield/internal/coordtransport"
 	"github.com/3xDevOps/cloudfield/internal/domain"
 	"github.com/3xDevOps/cloudfield/internal/events"
+	"github.com/3xDevOps/cloudfield/internal/protocol"
 	"github.com/3xDevOps/cloudfield/internal/runtime"
 )
 
@@ -488,7 +489,12 @@ func (s *Scheduler) wakeNamed(ctx context.Context, run domain.RunID, prompt stri
 	if strings.HasPrefix(prompt, coordhooks.ReportReminderLead) || s.RunCLI(ctx, run) != coordhooks.NewCLI {
 		return prompt
 	}
-	return strings.ReplaceAll(prompt, coordtransport.CLIPath, coordtransport.CloudfieldCLIPath)
+	head, data, quoted := strings.Cut(prompt, protocol.CoordOverlapEvidence)
+	head = strings.ReplaceAll(head, coordtransport.CLIPath, coordtransport.CloudfieldCLIPath)
+	if quoted {
+		return head + protocol.CoordOverlapEvidence + data
+	}
+	return head
 }
 
 // RunCLI is the command name run's container has (containerCLI), for text
@@ -628,6 +634,18 @@ func (s *Scheduler) IdleEnhanced(run domain.RunID) bool {
 	}
 	st := sess.State()
 	return !st.TurnInFlight && st.Queued == 0
+}
+
+// SteerOverlap never brings up a sandbox, queues input or starts a turn.
+func (s *Scheduler) SteerOverlap(ctx context.Context, run domain.RunID, prompt string) (bool, error) {
+	if s.standsStill(run) {
+		return false, nil
+	}
+	sess, err, _ := s.acp.liveNow(run)
+	if err != nil {
+		return false, err
+	}
+	return sess.SteerNotice(ctx, s.wakeNamed(ctx, run, prompt))
 }
 
 func (s *Scheduler) WakeEnhanced(ctx context.Context, run domain.RunID, prompt string) error {
