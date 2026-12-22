@@ -43,6 +43,14 @@ func TestCloseDependentsLeavesOutMailReadBeforeTheSuccess(t *testing.T) {
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
+	success := func() {
+		t.Helper()
+		stamp, err := db.FinishRunReported(ctx, run.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil)
+		if err != nil || stamp.Review != domain.ReviewReady {
+			t.Fatalf("report success: review %q (%v), want ready", stamp.Review, err)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
 	counts := func(want int, why string) {
 		t.Helper()
 		deps, err := db.CloseDependents(ctx, run.ID, time.Now().Add(-30*time.Minute), true)
@@ -58,7 +66,7 @@ func TestCloseDependentsLeavesOutMailReadBeforeTheSuccess(t *testing.T) {
 	counts(1, "unread mail")
 	read()
 	counts(1, "mail read by an agent that reported no success")
-	review(domain.ReviewReady, "")
+	success()
 	counts(0, "mail read before the success")
 	review(domain.ReviewLater, domain.ReviewReady)
 	counts(0, "mail read before a success put off")
@@ -69,20 +77,34 @@ func TestCloseDependentsLeavesOutMailReadBeforeTheSuccess(t *testing.T) {
 
 	other := mustCreateRun(t, db, workspace.ID, member.ID, domain.RunRunning)
 	run = other
-	review(domain.ReviewReady, "")
+	success()
 	mail(old)
 	read()
 	counts(1, "mail read after the success")
+	review(domain.ReviewLater, domain.ReviewReady)
+	counts(1, "mail read after the success, which was then put off")
+	review(domain.ReviewReady, domain.ReviewLater)
+	counts(1, "mail read after the success, put off and taken up again")
+	if _, err := db.UpdateRunStatus(ctx, run.ID, domain.RunRunning, "", domain.ActivityWorking, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	success()
+	counts(0, "mail read before a later success")
+	if _, err := db.HoldRunForOwner(ctx, run.ID, domain.RunNeedsAttention, domain.ReportedSuccessReason, domain.ActivityFinished, nil, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	counts(1, "a success whose time a held start moved")
 	run = mustCreateRun(t, db, workspace.ID, member.ID, domain.RunRunning)
 	mail(time.Now())
 	read()
-	review(domain.ReviewReady, "")
+	success()
 	counts(1, "mail of the last 30 minutes, read before the success")
 
 	run = mustCreateRun(t, db, workspace.ID, member.ID, domain.RunRunning)
 	question := send(&RunMessage{FromRun: sender.ID, ToRun: run.ID, Kind: RunMessageKindQuestion, CreatedAt: old})
 	read()
-	review(domain.ReviewReady, "")
+	success()
 	counts(1, "a question read and never answered")
 	send(&RunMessage{FromRun: run.ID, ToRun: sender.ID, Kind: RunMessageKindReply, CorrelationID: question, CreatedAt: old})
 	counts(0, "a question read and answered")
