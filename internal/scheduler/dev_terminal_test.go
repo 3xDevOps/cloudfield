@@ -673,6 +673,8 @@ func TestDevelopmentTerminalRawAccess(t *testing.T) {
 			n, err := client.Read(buf)
 			seen.Write(buf[:n])
 			if err != nil {
+				cancel()
+				_ = client.Close()
 				return seen.String(), <-done
 			}
 		}

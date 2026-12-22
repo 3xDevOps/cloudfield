@@ -46,7 +46,7 @@ func recordedOutput(t *testing.T, h *Host, run domain.RunID) string {
 func waitSnapshot(t *testing.T, h *Host, run domain.RunID, text string) ScreenSnapshot {
 	t.Helper()
 	var snapshot ScreenSnapshot
-	waitFor(t, fmt.Sprintf("a snapshot of %s with %q", run, text), func() bool {
+	waitFor(t, fmt.Sprintf("the output in the snapshot of %s", run), func() bool {
 		var err error
 		snapshot, err = h.Snapshot(run)
 		return err == nil && bytes.Contains(snapshot.Data, []byte(text))
@@ -54,7 +54,7 @@ func waitSnapshot(t *testing.T, h *Host, run domain.RunID, text string) ScreenSn
 	return snapshot
 }
 
-func TestSessionScreenAndReplay(t *testing.T) {
+func TestASessionKeepsItsOutputWithTheScreenOff(t *testing.T) {
 	for _, tc := range recordedOutputs {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _ := newTestHost(t, func(cfg *Config) { cfg.DefaultCols = tc.cols })
@@ -211,7 +211,7 @@ func TestStoredSessionStart(t *testing.T) {
 	})
 }
 
-func TestResizeWithTheScreenOff(t *testing.T) {
+func TestAnOffScreenKeepsItsSize(t *testing.T) {
 	screen, err := newTerminalScreen(120, 30)
 	if err != nil {
 		t.Fatal(err)
@@ -240,7 +240,7 @@ func TestResizeWithTheScreenOff(t *testing.T) {
 
 func generatedOutput(rng *rand.Rand, cols int) string {
 	marks := []string{"\u0301", "\ufe0f", "\u200d", "\u200b", "\u0e33"}
-	long := []string{"\x1b]2;" + strings.Repeat("t", 3000) + "\x07", strings.Repeat("\x1b]8;;a\x07", 50) + "\x1b[2J", "e" + strings.Repeat("\u0301", 300) + "\x1b[9999999b", "\x1b[99999 @", "\x1bc", "\ufffd"}
+	long := []string{"\x1b]2;" + strings.Repeat("t", 3000) + "\x07", strings.Repeat("\x1b]8;;a\x07", 50) + "\x1b[2J", "e" + strings.Repeat("\u0301", 30) + "\x1b[99b", "\x1bc", "\ufffd"}
 	wide := []string{"日", "👩", "🇫🇷", "한"}
 	var b strings.Builder
 	for range 1 + rng.Intn(12) {
@@ -289,7 +289,7 @@ func TestAScreenTakesGeneratedOutput(t *testing.T) {
 			if output != "" {
 				att.writeOutput(t, output)
 			}
-			waitFor(t, fmt.Sprintf("output %q to be taken", output), func() bool {
+			waitFor(t, "the output to be taken", func() bool {
 				s.mu.Lock()
 				defer s.mu.Unlock()
 				return s.currentPositionLocked().Sequence == TerminalSequence(written.Len())

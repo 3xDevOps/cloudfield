@@ -1,42 +1,51 @@
 package ptyhost
 
 import (
-	"fmt"
 	"log/slog"
 	"runtime/debug"
-	"time"
 	"unicode/utf8"
 )
 
-const (
-	// screenBudget is how long one write may render, or one snapshot take,
-	// before the screen goes off. The largest write, maxClientBuffer of plain
-	// output, takes a small part of it.
-	screenBudget = 2 * time.Second
-	// screenWritePiece is how much the library renders between two looks at
-	// the clock: a call into it cannot be interrupted.
-	screenWritePiece = 1 << 10
-)
+// screenTailPart is the size at which screenTail starts a new part.
+const screenTailPart = 32 << 10
 
-// render feeds p, whole characters, to the library within the write budget.
-func (s *terminalScreen) render(p []byte) {
-	s.deadline = time.Now().Add(s.budget)
-	for len(p) > 0 && s.term != nil {
-		n := min(len(p), screenWritePiece)
-		for n < len(p) && !utf8.RuneStart(p[n]) {
-			n++
-		}
-		piece := p[:n]
-		p = p[n:]
-		s.guard(func() { _, _ = s.term.Write(piece) })
-		if s.term != nil && time.Now().After(s.deadline) {
-			s.turnOff(fmt.Errorf("ptyhost: rendering one write took longer than %s", s.budget))
-		}
+// screenTail keeps the latest output in two parts. Each part begins between
+// two characters or control sequences, so what is kept never begins inside
+// one.
+type screenTail struct{ older, newer []byte }
+
+// add keeps p, one character or one whole control sequence. It passes over a
+// sequence longer than a part.
+func (t *screenTail) add(p []byte) {
+	if len(p) > screenTailPart {
+		return
 	}
+	if len(t.newer) >= screenTailPart {
+		t.older, t.newer = t.newer, t.older[:0]
+	}
+	t.newer = append(t.newer, p...)
 }
 
-// guard runs one call into the terminal library. A screen whose call fails is
-// off from then on: its snapshot is the tail of the raw output it was given.
+// addText keeps p, whole characters without a control sequence.
+func (t *screenTail) addText(p []byte) {
+	for len(p) > screenTailPart {
+		n := screenTailPart
+		for n > screenTailPart-utf8.UTFMax && !utf8.RuneStart(p[n]) {
+			n--
+		}
+		t.add(p[:n])
+		p = p[n:]
+	}
+	t.add(p)
+}
+
+func (t *screenTail) appendTo(data []byte) []byte {
+	return append(append(data, t.older...), t.newer...)
+}
+
+// guard runs one call into the terminal library. A screen whose call does not
+// complete is off from then on: its snapshot is the tail of the output it was
+// given.
 func (s *terminalScreen) guard(call func()) {
 	defer func() {
 		if err := recover(); err != nil {
@@ -46,6 +55,7 @@ func (s *terminalScreen) guard(call func()) {
 	call()
 }
 
+// turnOff keeps the first reason.
 func (s *terminalScreen) turnOff(reason any) {
 	if s.offReason != nil {
 		return
@@ -55,8 +65,8 @@ func (s *terminalScreen) turnOff(reason any) {
 	s.logOff()
 }
 
-// logAs names the session that owns the screen, so that the screen going off
-// is logged once, also when it went off while it was restored.
+// logAs names the session that owns the screen. The screen going off is
+// logged once under that name, also when it went off before it had one.
 func (s *terminalScreen) logAs(session SessionKey) {
 	s.session = session
 	s.logOff()
