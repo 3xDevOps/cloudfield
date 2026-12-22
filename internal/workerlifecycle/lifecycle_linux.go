@@ -173,6 +173,15 @@ type Config struct {
 	// held to lostAt.
 	Replacement func(ctx context.Context, src workerrecovery.Session, lostAt time.Time) (workerrecovery.Target, workerreplace.Replacement, error)
 
+	// Routed has the streams a sandbox opens to this controller taken
+	// for generation of run from worker, and from no other machine or
+	// generation, from the controller's own records alone. It is asked
+	// once the session is placed and before each boot; asked again it
+	// changes nothing. Ended ends that, for exactly that generation: a
+	// newer generation's is left as it is.
+	Routed func(ctx context.Context, run domain.RunID, worker string, generation int64) error
+	Ended  func(run domain.RunID, generation int64)
+
 	// Held reports whether err is a worker's answer that it holds the
 	// team and so did not take the call (linkwire.IsTeamHeld).
 	Held func(err error) bool
@@ -196,7 +205,7 @@ func New(cfg Config) (*Lifecycle, error) {
 		return nil, ErrOff
 	}
 	switch {
-	case cfg.Records == nil || cfg.Placer == nil || cfg.Reach == nil || cfg.Stage == nil || cfg.Unstage == nil || cfg.StageSaved == nil || cfg.Held == nil ||
+	case cfg.Records == nil || cfg.Placer == nil || cfg.Reach == nil || cfg.Stage == nil || cfg.Unstage == nil || cfg.StageSaved == nil || cfg.Held == nil || cfg.Routed == nil || cfg.Ended == nil ||
 		cfg.Recovery == nil || cfg.Points == nil || cfg.Admitted == nil || cfg.DB == nil || cfg.Objects == nil || cfg.Kept == nil ||
 		cfg.Lost == nil || cfg.Replacement == nil || cfg.Now == nil:
 		return nil, errors.New("worker lifecycle: incomplete configuration")
@@ -322,7 +331,7 @@ func (l *Lifecycle) create(ctx context.Context, run domain.RunID, spec *hostpb.H
 		p.State = store.WorkerPlacing
 	case store.WorkerPlacing:
 	case store.WorkerPlaced:
-		return p, nil
+		return l.routed(ctx, run, p)
 	default:
 		return none, fmt.Errorf("%w: session %s is %s", ErrState, run, p.State)
 	}
@@ -381,7 +390,17 @@ func (l *Lifecycle) create(ctx context.Context, run domain.RunID, spec *hostpb.H
 	if err != nil {
 		return p, fmt.Errorf("%w: record the worker of session %s generation %d: %w", ErrUnsettled, run, p.Generation, err)
 	}
-	return store.WorkerPlacement{State: store.WorkerPlaced, Worker: r.Worker, Generation: p.Generation}, nil
+	return l.routed(ctx, run, store.WorkerPlacement{State: store.WorkerPlaced, Worker: r.Worker, Generation: p.Generation})
+}
+
+// routed answers a placed session once its streams are taken. A failure
+// leaves the session placed, and is an error: the same Create asks again
+// before any boot.
+func (l *Lifecycle) routed(ctx context.Context, run domain.RunID, p store.WorkerPlacement) (store.WorkerPlacement, error) {
+	if err := l.cfg.Routed(ctx, run, p.Worker, p.Generation); err != nil {
+		return p, fmt.Errorf("%w: take the streams of session %s generation %d on %s: %w", ErrUnsettled, run, p.Generation, p.Worker, err)
+	}
+	return p, nil
 }
 
 // dispatched reports whether the create of generation of run was stored
@@ -564,6 +583,9 @@ func (l *Lifecycle) callThenPoint(ctx context.Context, run domain.RunID, op stri
 	if err != nil {
 		return artifact.Point{}, err
 	}
+	if op == "stop" {
+		l.cfg.Ended(run, p.Generation)
+	}
 	s, err := l.session(run, p)
 	if err != nil {
 		return artifact.Point{}, err
@@ -605,6 +627,9 @@ func (l *Lifecycle) Boot(ctx context.Context, run domain.RunID) error {
 	}
 	if !started {
 		return fmt.Errorf("%w: session %s generation %d never started", ErrState, run, p.Generation)
+	}
+	if _, err = l.routed(ctx, run, p); err != nil {
+		return err
 	}
 	_, err = l.call(ctx, run, "boot")
 	return err

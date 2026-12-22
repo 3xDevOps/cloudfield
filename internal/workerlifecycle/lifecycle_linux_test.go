@@ -273,6 +273,9 @@ type fixture struct {
 	unstageErr error
 	// saved is each source a saved stage was asked for.
 	saved []store.WorkerReturn
+	// routes is each route taken or ended, and routeErr a route's answer.
+	routes   []string
+	routeErr error
 	// target is the replacement the controller gives.
 	target workerrecovery.Target
 	life   *Lifecycle
@@ -328,6 +331,13 @@ func newFixture(t *testing.T) *fixture {
 				return f.target, workerreplace.Replacement{}, nil
 			}
 			return workerrecovery.Target{}, workerreplace.Replacement{}, errors.New("no replacement in this test")
+		},
+		Routed: func(_ context.Context, run domain.RunID, worker string, generation int64) error {
+			f.routes = append(f.routes, fmt.Sprintf("route %s %s %d", run, worker, generation))
+			return f.routeErr
+		},
+		Ended: func(run domain.RunID, generation int64) {
+			f.routes = append(f.routes, fmt.Sprintf("end %s %d", run, generation))
 		},
 		Held: func(err error) bool { return errors.Is(err, errHeld) },
 		Now:  func() time.Time { return testNow },
@@ -912,5 +922,39 @@ func TestACreateThatMayHaveLeftIsNotStagedAgain(t *testing.T) {
 	}
 	if f.placer.selects != 0 || len(f.staged) != 0 || len(f.unstaged) != 0 || len(f.placer.created) != 1 {
 		t.Fatalf("selects %d, stages %d, discards %d, creates %d; want only the one create again", f.placer.selects, len(f.staged), len(f.unstaged), len(f.placer.created))
+	}
+}
+
+// A placed session's streams are taken before any boot: a failure leaves
+// it placed and unstarted, and the same Create asks again. A stop ends
+// them for its own generation, and a boot after it takes them again.
+func TestStreamsAreTakenBeforeABootAndEndedAfterAStop(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.placer.reservation, f.placer.reserved = selected(1), true
+	placed := store.WorkerPlacement{State: store.WorkerPlaced, Worker: "worker-a", Generation: 1}
+	f.routeErr = errors.New("no route")
+	end := testNow.Add(time.Hour)
+	if got, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end); !errors.Is(err, ErrUnsettled) || got != placed {
+		t.Fatalf("Create with no route = %+v, %v; want placed and ErrUnsettled", got, err)
+	}
+	f.want(t, placed)
+	f.routeErr = nil
+	if _, err := f.life.Create(t.Context(), testRun, &hostpb.HostSpec{}, "std", end); err != nil || len(f.placer.created) != 1 {
+		t.Fatalf("Create again: %v, creates %d; want the route taken and no second create", err, len(f.placer.created))
+	}
+	// The stop is done; the point it owes cannot be stored here.
+	_, _ = f.life.Stop(t.Context(), testRun)
+	f.placer.reservation.Boot.State = hostcall.StatusDone
+	if err := f.life.Boot(t.Context(), testRun); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"route run-0000000001 worker-a 1", "route run-0000000001 worker-a 1", "end run-0000000001 1", "route run-0000000001 worker-a 1"}
+	if fmt.Sprint(f.routes) != fmt.Sprint(want) {
+		t.Fatalf("routes %q; want %q", f.routes, want)
+	}
+	calls := f.workers["worker-a"].calls
+	if len(calls) != 2 || calls[0].GetOp() != "stop" || calls[1].GetOp() != "boot" {
+		t.Fatalf("calls on the worker: %v; want a stop then a boot", calls)
 	}
 }
