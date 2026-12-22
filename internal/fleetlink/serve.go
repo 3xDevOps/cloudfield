@@ -558,6 +558,10 @@ func (w *worker) apply(ctx context.Context, reply fleet.ReportReply, now time.Ti
 			keep(err)
 			continue
 		}
+		if action == ActionRetireHeldVM {
+			keep(w.retire(ctx, payload, token, first == nil, now))
+			continue
+		}
 		if action != fleet.ActionDrain {
 			keep(fmt.Errorf("the machine order asks for %q, which this machine does not do", action))
 			continue
