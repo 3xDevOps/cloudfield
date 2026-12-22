@@ -20,7 +20,9 @@ import (
 )
 
 // HeldParts is what the machine retires a held VM with
-// (workercheck.RetireHeldVMOrder). Every one is required.
+// (workercheck.RetireHeldVMOrder). RetireHeldVM requires every one but
+// QuarantineMoved, and FinishHeldVMs every one but QuarantineVM and
+// Untouched.
 type HeldParts struct {
 	// Frozen reports whether team's VMs are held at the fence with their
 	// slice's freeze confirmed.
@@ -31,6 +33,11 @@ type HeldParts struct {
 	// read as that generation's. It answers nil for a VM already aside
 	// under id, and calls nothing of the checks.
 	QuarantineVM func(ctx context.Context, team teamkey.Key, session string, generation int64, id string) error
+	// QuarantineMoved goes on with the quarantine id of that VM only where
+	// the VM is proven moved under id, with the engine's lock of it held,
+	// and begins none: any other VM, and one that has not moved, is an
+	// error that changes nothing.
+	QuarantineMoved func(ctx context.Context, team teamkey.Key, session string, generation int64, id string) error
 	// Untouched reports whether an error of QuarantineVM says it changed
 	// nothing, as for a VM whose unit is up: only then is the order not
 	// left bound to its team.
@@ -83,28 +90,7 @@ func (s *Sessions) RetireHeldVM(parts HeldParts) (fleetlink.Check, error) {
 		parts.Accounts == nil || !filepath.IsAbs(parts.AuditPath) {
 		return nil, errors.New("fleet sessions: retiring a held VM needs the fence, the VM's and the disks' quarantine and its finish, the accounts and an audit file")
 	}
-	var writing sync.Mutex
-	audit := func(now time.Time, step string, vm workercheck.HeldVM, outcome string, failed error) error {
-		line := heldAudit{
-			At: now.UTC(), Step: step, Worker: s.worker.Name(), Actor: vm.Actor, Team: vm.Team.String(), Session: vm.Session,
-			Generation: vm.Generation, Create: vm.CreateID, Order: vm.OrderID, Quarantine: vm.Quarantine, Outcome: outcome,
-		}
-		if failed != nil {
-			line.Error = failed.Error()
-		}
-		raw, err := json.Marshal(line)
-		if err != nil {
-			return err
-		}
-		writing.Lock()
-		defer writing.Unlock()
-		f, err := os.OpenFile(parts.AuditPath, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
-		if err != nil {
-			return err
-		}
-		_, err = f.Write(append(raw, '\n'))
-		return errors.Join(err, f.Sync(), f.Close())
-	}
+	audit := s.heldAuditor(parts.AuditPath)
 	return func(ctx context.Context, operator, cellID, kind, envelope string, keys []ed25519.PublicKey, now time.Time) error {
 		// A move that began is finished or refused, not cut off.
 		ctx = context.WithoutCancel(ctx)
@@ -143,6 +129,95 @@ func (s *Sessions) RetireHeldVM(parts HeldParts) (fleetlink.Check, error) {
 			"session", vm.Session, "generation", vm.Generation, "create", vm.CreateID, "order", vm.OrderID, "error", errors.Join(err, auditErr))
 		return errors.Join(err, auditErr)
 	}, nil
+}
+
+// heldAuditor appends one line to the audit file at path for each call.
+func (s *Sessions) heldAuditor(path string) func(now time.Time, step string, vm workercheck.HeldVM, outcome string, failed error) error {
+	var writing sync.Mutex
+	return func(now time.Time, step string, vm workercheck.HeldVM, outcome string, failed error) error {
+		line := heldAudit{
+			At: now.UTC(), Step: step, Worker: s.worker.Name(), Actor: vm.Actor, Team: vm.Team.String(), Session: vm.Session,
+			Generation: vm.Generation, Create: vm.CreateID, Order: vm.OrderID, Quarantine: vm.Quarantine, Outcome: outcome,
+		}
+		if failed != nil {
+			line.Error = failed.Error()
+		}
+		raw, err := json.Marshal(line)
+		if err != nil {
+			return err
+		}
+		writing.Lock()
+		defer writing.Unlock()
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+		if err != nil {
+			return err
+		}
+		_, err = f.Write(append(raw, '\n'))
+		return errors.Join(err, f.Sync(), f.Close())
+	}
+}
+
+// FinishHeldVMs has the machine end, by itself and once, each retirement
+// of a held VM that an earlier run of it began and did not end
+// (workercheck.Worker.FinishHeldVM): it takes no order, begins no move
+// and tries each team once. A caller asks it once after a start, when the
+// fence is back and the checks take machine orders.
+//
+// For each team the intent is appended to the audit file first, and an
+// intent that cannot be written refuses the team. The team's VMs must be
+// held frozen. The VM must be proven moved under the order's quarantine
+// (HeldParts.QuarantineMoved); only then are its disks put aside under
+// the same name and what the machine keeps beside the VM forgotten, the
+// record ended by the checks, and that generation forgotten by the
+// accounts last. Anything else leaves the team as it was, held and
+// counted. Every outcome is appended and logged, and the errors of the
+// teams that stay held are returned together.
+func (s *Sessions) FinishHeldVMs(ctx context.Context, parts HeldParts, now time.Time) error {
+	if parts.Frozen == nil || parts.QuarantineMoved == nil || parts.QuarantineDisks == nil || parts.FinishQuarantine == nil ||
+		parts.Accounts == nil || !filepath.IsAbs(parts.AuditPath) {
+		return errors.New("fleet sessions: finishing a held VM's retirement needs the fence, the proof of the VM's move, the disks' quarantine and its finish, the accounts and an audit file")
+	}
+	audit := s.heldAuditor(parts.AuditPath)
+	// A move that is finished is not cut off.
+	ctx = context.WithoutCancel(ctx)
+	ready := func(_ context.Context, vm workercheck.HeldVM) error {
+		if auditErr := audit(now, "local-intent", vm, "", nil); auditErr != nil {
+			return fmt.Errorf("the retirement is not written down before it goes on: %w", auditErr)
+		}
+		if !parts.Frozen(vm.Team) {
+			return errors.New("the team's VMs are not held frozen at the fence")
+		}
+		return nil
+	}
+	finish := func(moving context.Context, vm workercheck.HeldVM) error {
+		if moveErr := parts.QuarantineMoved(moving, vm.Team, vm.Session, vm.Generation, vm.Quarantine); moveErr != nil {
+			return moveErr
+		}
+		if moveErr := parts.QuarantineDisks(moving, vm.Team, vm.Session, vm.Generation, vm.CreateID, vm.Quarantine); moveErr != nil {
+			return moveErr
+		}
+		return parts.FinishQuarantine(moving, vm.Team, vm.Session, vm.Generation, vm.Quarantine)
+	}
+	var held error
+	for _, team := range s.worker.HeldRetirements() {
+		vm, err := s.worker.FinishHeldVM(ctx, team, now, ready, finish)
+		vm.Team = team
+		outcome := "retired"
+		if err == nil {
+			if err = s.forgetHeld(parts.Accounts, vm); err != nil {
+				outcome = "retired, still counted"
+			}
+		} else {
+			outcome = "held"
+		}
+		auditErr := audit(now, "local-outcome", vm, outcome, err)
+		slog.Warn("fleet sessions: a held VM's retirement that began before this start", "outcome", outcome, "actor", vm.Actor, "worker", s.worker.Name(), "team", team,
+			"session", vm.Session, "generation", vm.Generation, "create", vm.CreateID, "order", vm.OrderID, "error", errors.Join(err, auditErr))
+		if err = errors.Join(err, auditErr); err != nil {
+			held = errors.Join(held, fmt.Errorf("%s: %w", team, err))
+		}
+	}
+	return held
 }
 
 // forgetHeld ends in the accounts what they hold of the generation vm
